@@ -1,0 +1,1880 @@
+diff --git a/crates/nsh-core/src/core/measure.rs b/crates/nsh-core/src/core/measure.rs
+index a53ca1f..41102c3 100644
+--- a/crates/nsh-core/src/core/measure.rs
++++ b/crates/nsh-core/src/core/measure.rs
+@@ -667,8 +667,9 @@ impl<M: TextEngine> Core<M> {
+     /// Completes a selectable view's `onSelectionChange` payload from its
+     /// platform: adds `pageBounds`, its `bounds` (the selected text in the
+     /// view) moved by where the view is in its root view, as
+-    /// [`Self::locate_caret`] does for a caret. A payload without `bounds`
+-    /// (nothing selected, an input's selection) stays as it is.
++    /// [`Self::locate_caret`] does for a caret; and so the bounds of an
++    /// input's decoration. A payload without `bounds` (nothing selected, an
++    /// input's selection, no decoration) stays as it is.
+     pub fn locate_selection(&self, id: NodeId, payload: &mut EventPayload) {
+         let EventPayload::Map(fields) = payload else {
+             return;
+diff --git a/crates/nsh-core/src/input_decorations/cases.json b/crates/nsh-core/src/input_decorations/cases.json
+new file mode 100644
+index 0000000..e5c94ba
+--- /dev/null
++++ b/crates/nsh-core/src/input_decorations/cases.json
+@@ -0,0 +1,51 @@
++{
++  "edited": [
++    { "name": "typing before a range moves it", "ranges": [[4, 9]], "edit": [1, 0, 2], "want": [[6, 11]] },
++    { "name": "typing after it leaves it", "ranges": [[4, 9]], "edit": [10, 0, 2], "want": [[4, 9]] },
++    { "name": "typing at its start moves it", "ranges": [[4, 9]], "edit": [4, 0, 1], "want": [[5, 10]] },
++    { "name": "typing at its end leaves it", "ranges": [[4, 9]], "edit": [9, 0, 1], "want": [[4, 9]] },
++    { "name": "typing inside drops it", "ranges": [[4, 9]], "edit": [6, 0, 1], "want": [] },
++    { "name": "a deletion up to its start moves it", "ranges": [[4, 9]], "edit": [2, 2, 0], "want": [[2, 7]] },
++    { "name": "a deletion from its end leaves it", "ranges": [[4, 9]], "edit": [9, 3, 0], "want": [[4, 9]] },
++    { "name": "a deletion into it drops it alone", "ranges": [[0, 2], [4, 9], [12, 15]], "edit": [8, 2, 1], "want": [[0, 2], [11, 14]] },
++    { "name": "a replacement of all of it drops it", "ranges": [[4, 9]], "edit": [4, 5, 3], "want": [] },
++    { "name": "a surrogate pair counts as two", "ranges": [[4, 9]], "edit": [0, 0, 2], "want": [[6, 11]] }
++  ],
++  "snap": [
++    { "name": "a caret beside a chip stays", "atomic": [[4, 9]], "old": [3, 3], "proposed": [4, 4], "want": [4, 4] },
++    { "name": "stepping right goes past it", "atomic": [[4, 9]], "old": [4, 4], "proposed": [5, 5], "want": [9, 9] },
++    { "name": "stepping left goes before it", "atomic": [[4, 9]], "old": [9, 9], "proposed": [8, 8], "want": [4, 4] },
++    { "name": "a click in it from inside takes the nearer edge", "atomic": [[4, 9]], "old": [6, 6], "proposed": [8, 8], "want": [9, 9] },
++    { "name": "a selection into it takes all of it", "atomic": [[4, 9]], "old": [2, 2], "proposed": [2, 6], "want": [2, 9] },
++    { "name": "a selection out of it takes all of it", "atomic": [[4, 9]], "old": [12, 12], "proposed": [6, 12], "want": [4, 12] },
++    { "name": "a selection between two takes both", "atomic": [[0, 3], [5, 8]], "old": [1, 1], "proposed": [1, 7], "want": [0, 8] },
++    { "name": "a selection around it stays", "atomic": [[4, 9]], "old": [0, 0], "proposed": [2, 12], "want": [2, 12] }
++  ],
++  "atomicEdit": [
++    { "name": "an edit beside a chip stays", "atomic": [[4, 9]], "edit": [9, 10], "want": null },
++    { "name": "Backspace at its end takes it whole", "atomic": [[4, 9]], "edit": [8, 9], "want": [4, 9] },
++    { "name": "Delete at its start takes it whole", "atomic": [[4, 9]], "edit": [4, 5], "want": [4, 9] },
++    { "name": "a deletion across an edge keeps its own end", "atomic": [[4, 9]], "edit": [2, 6], "want": [2, 9] },
++    { "name": "an edit between two takes both", "atomic": [[0, 3], [5, 8]], "edit": [2, 6], "want": [0, 8] },
++    { "name": "an edit around it stays", "atomic": [[4, 9]], "edit": [3, 10], "want": null }
++  ],
++  "pointer": [
++    { "name": "down and up on one presses it", "events": [["press", "a"], ["release", "a"]], "want": ["a"] },
++    { "name": "up on another presses none", "events": [["press", "a"], ["release", "b"]], "want": [] },
++    { "name": "up beside it presses none", "events": [["press", "a"], ["release", null]], "want": [] },
++    { "name": "down beside it presses none", "events": [["press", null], ["release", "a"]], "want": [] },
++    { "name": "a drag ends the press", "events": [["press", "a"], ["cancel", null], ["release", "a"]], "want": [] },
++    { "name": "two clicks press it twice", "events": [["press", "a"], ["release", "a"], ["press", "a"], ["release", "a"]], "want": ["a", "a"] }
++  ],
++  "fill": [
++    { "name": "no height covers the font's box", "height": 0, "baseline": 16, "font": [13, 3, 7], "want": [3, 16] },
++    { "name": "a height is centered on half an x", "height": 16, "baseline": 16, "font": [13, 3, 7], "want": [4.5, 16] }
++  ],
++  "chip": [
++    { "name": "a short label takes its width", "insets": [24, 7], "margin": 1, "maxWidth": 288, "container": 600, "zero": 8, "charWidth": 6, "label": "a.ts", "want": { "label": "a.ts", "fill": 55, "room": 57 } },
++    { "name": "a long one is cut at maxWidth", "insets": [24, 7], "margin": 1, "maxWidth": 61, "container": 600, "zero": 8, "charWidth": 6, "label": "abcdefgh", "want": { "label": "abcd…", "fill": 61, "room": 63 } },
++    { "name": "a narrow input cuts it sooner", "insets": [24, 7], "margin": 0, "maxWidth": 288, "container": 65, "zero": 8, "charWidth": 6, "label": "abcdefgh", "want": { "label": "ab…", "fill": 49, "room": 49 } },
++    { "name": "the cut leaves no space before the ellipsis", "insets": [0, 0], "margin": 0, "maxWidth": 24, "container": 600, "zero": 8, "charWidth": 6, "label": "ab cdef", "want": { "label": "ab…", "fill": 18, "room": 18 } },
++    { "name": "no maxWidth, no cut", "insets": [0, 0], "margin": 0, "maxWidth": 0, "container": 10, "zero": 8, "charWidth": 6, "label": "abcdefgh", "want": { "label": "abcdefgh", "fill": 48, "room": 48 } }
++  ]
++}
+diff --git a/crates/nsh-core/src/input_decorations/mod.rs b/crates/nsh-core/src/input_decorations/mod.rs
+new file mode 100644
+index 0000000..fa49701
+--- /dev/null
++++ b/crates/nsh-core/src/input_decorations/mod.rs
+@@ -0,0 +1,422 @@
++//! What the platforms share of drawing an input's decorations
++//! ([`crate::InputDecoration`]): the list kept between JS's updates, the
++//! caret and the edits around atomic ranges, the geometry of fills and
++//! chips, and the pointer over them. Nothing here knows a text system, and
++//! every offset is in UTF-16 units of the input's text.
++//!
++//! `cases.json`, beside this file, holds the cases of these rules. The
++//! platforms that cannot call Rust here (Android's Java, the web's
++//! JavaScript) run their own copies against the same file.
++
++use std::{borrow::Cow, sync::Arc};
++
++use crate::{
++    Bounds, Color, EventPayload, InputDecoration, PayloadValue, Points, keymap::Modifiers,
++};
++
++#[cfg(test)]
++mod tests;
++
++/// An input's decorations as its platform keeps them.
++#[derive(Debug, Default)]
++pub struct DecorState {
++    list: Arc<[InputDecoration]>,
++    generation: u64,
++    pending: bool,
++}
++
++impl DecorState {
++    /// The list: as JS set it, moved by the edits made since.
++    pub fn list(&self) -> &Arc<[InputDecoration]> {
++        &self.list
++    }
++
++    /// Changes with every change of the list, for caches of what it draws.
++    pub fn generation(&self) -> u64 {
++        self.generation
++    }
++
++    /// Whether no range is decorated.
++    pub fn is_empty(&self) -> bool {
++        self.list.is_empty()
++    }
++
++    /// Whether a range is atomic.
++    pub fn has_atomic(&self) -> bool {
++        self.list.iter().any(|d| d.atomic)
++    }
++
++    /// JS's new list.
++    pub fn set(&mut self, list: Arc<[InputDecoration]>) {
++        self.list = list;
++        self.generation += 1;
++    }
++
++    /// Whether to show the list in the text now. Not while an input method
++    /// is `composing`: restyling the text it is composing may end the
++    /// composition. The list then waits for [`Self::composition_ended`].
++    pub fn applies(&mut self, composing: bool) -> bool {
++        self.pending = composing;
++        !composing
++    }
++
++    /// The composition ended: whether a list waited for it.
++    pub fn composition_ended(&mut self) -> bool {
++        std::mem::take(&mut self.pending)
++    }
++
++    /// Moves the list past an edit that replaced `removed` units at `start`
++    /// with `inserted`: the ranges after it shift, those it cuts go, and one
++    /// it only touches keeps its extent. So until JS's next list, typing
++    /// never repaints a style one character off.
++    pub fn edited(&mut self, start: u32, removed: u32, inserted: u32) {
++        if self.list.is_empty() {
++            return;
++        }
++        let end = start + removed;
++        let shift = |at: u32| (at - removed) + inserted;
++        self.list = self
++            .list
++            .iter()
++            .filter_map(|d| {
++                if d.end <= start {
++                    return Some(d.clone());
++                }
++                if d.start >= end {
++                    let mut d = d.clone();
++                    d.start = shift(d.start);
++                    d.end = shift(d.end);
++                    return Some(d);
++                }
++                None
++            })
++            .collect();
++        self.generation += 1;
++    }
++
++    /// The selection (start, end) a change from `old` to `proposed` should
++    /// make: a caret inside an atomic range moves to its edge, in the
++    /// direction it was going, and a selection that cuts one takes all of
++    /// it.
++    pub fn snap_selection(&self, old: (u32, u32), proposed: (u32, u32)) -> (u32, u32) {
++        let (mut start, mut end) = proposed;
++        for d in self.list.iter().filter(|d| d.atomic) {
++            let (s, e) = (d.start, d.end);
++            if proposed.0 == proposed.1 {
++                if start > s && start < e {
++                    let caret = if old.0 <= s {
++                        e
++                    } else if old.0 >= e || start - s < e - start {
++                        s
++                    } else {
++                        e
++                    };
++                    return (caret, caret);
++                }
++                continue;
++            }
++            if start > s && start < e {
++                start = s;
++            }
++            if end > s && end < e {
++                end = e;
++            }
++        }
++        (start, end)
++    }
++
++    /// The range an edit of `start..end` must replace so that it cuts no
++    /// atomic range: all of each one it reaches into. `None` when it cuts
++    /// none.
++    pub fn atomic_edit(&self, start: u32, end: u32) -> Option<(u32, u32)> {
++        let (mut from, mut to) = (start, end);
++        let mut grown = false;
++        for d in self.list.iter().filter(|d| d.atomic) {
++            let inside = |at: u32| at > d.start && at < d.end;
++            if inside(from) || inside(to) {
++                from = from.min(d.start);
++                to = to.max(d.end);
++                grown = true;
++            }
++        }
++        grown.then_some((from, to))
++    }
++}
++
++/// Whether the range's own text takes no room: it is collapsed, or a label
++/// is drawn in its place.
++pub fn takes_no_room(d: &InputDecoration) -> bool {
++    d.collapsed || d.label.is_some()
++}
++
++/// Whether something is drawn under or in place of the range's text.
++pub fn has_fill(d: &InputDecoration) -> bool {
++    d.background.is_some() || d.border.is_some() || d.icon.is_some()
++}
++
++/// The style of a piece of the text no two decorations share an edge inside.
++#[derive(Debug, Clone, PartialEq, Default)]
++#[non_exhaustive]
++pub struct StyleRun {
++    /// Where the piece starts.
++    pub start: u32,
++    /// Where it ends (exclusive).
++    pub end: u32,
++    /// The text's color.
++    pub color: Option<Color>,
++    /// The font's weight.
++    pub weight: Option<u16>,
++    /// The font's size times this; 0 keeps it.
++    pub font_scale: f32,
++    /// Slanted.
++    pub italic: bool,
++    /// Underlined.
++    pub underline: bool,
++    /// Struck through.
++    pub strikethrough: bool,
++    /// Not drawn, but keeps its room.
++    pub hidden: bool,
++    /// Not drawn and takes no room ([`takes_no_room`]).
++    pub no_room: bool,
++}
++
++/// `list`'s text styles as pieces that do not overlap, in order. Where
++/// decorations overlap, the later one's color, weight and scale win and the
++/// rest add up. Ranges that change no text (a fill alone) make no piece.
++pub fn runs(list: &[InputDecoration]) -> Vec<StyleRun> {
++    let styled = |d: &&InputDecoration| {
++        d.color.is_some()
++            || d.weight.is_some()
++            || d.font_scale > 0.0
++            || d.italic
++            || d.underline
++            || d.strikethrough
++            || d.hidden
++            || takes_no_room(d)
++    };
++    let styled: Vec<&InputDecoration> = list.iter().filter(styled).collect();
++    let mut edges: Vec<u32> = styled.iter().flat_map(|d| [d.start, d.end]).collect();
++    edges.sort_unstable();
++    edges.dedup();
++    let mut out = Vec::new();
++    // In the list's order, which is that of `start`.
++    let mut next = 0;
++    let mut over: Vec<&InputDecoration> = Vec::new();
++    for pair in edges.windows(2) {
++        let (start, end) = (pair[0], pair[1]);
++        over.retain(|d| d.end > start);
++        while next < styled.len() && styled[next].start <= start {
++            over.push(styled[next]);
++            next += 1;
++        }
++        if over.is_empty() {
++            continue;
++        }
++        let mut run = StyleRun {
++            start,
++            end,
++            ..StyleRun::default()
++        };
++        for d in &over {
++            run.color = d.color.or(run.color);
++            run.weight = d.weight.or(run.weight);
++            if d.font_scale > 0.0 {
++                run.font_scale = d.font_scale;
++            }
++            run.italic |= d.italic;
++            run.underline |= d.underline;
++            run.strikethrough |= d.strikethrough;
++            run.hidden |= d.hidden;
++            run.no_room |= takes_no_room(d);
++        }
++        out.push(run);
++    }
++    out
++}
++
++/// What places a fill on a line: the input's font there, in points.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct FontBox {
++    /// From the baseline up to the top of the font's box.
++    pub ascent: f32,
++    /// From the baseline down to its bottom.
++    pub descent: f32,
++    /// The height of its `x`.
++    pub x_height: f32,
++}
++
++/// The top and the height of a fill on a line whose text stands on
++/// `baseline`. Without a height of its own it covers the font's box, as CSS
++/// paints the background of an inline element: never the space between
++/// lines, so each line of a code block has a fill of its own. With one
++/// (`height`: a chip's) it is centered as `vertical-align: middle` centers
++/// it, on half an `x` above the baseline.
++pub fn fill_vertical(height: f32, baseline: f32, font: FontBox) -> (f32, f32) {
++    if height > 0.0 {
++        return (baseline - font.x_height / 2.0 - height / 2.0, height);
++    }
++    (baseline - font.ascent, font.ascent + font.descent)
++}
++
++/// A chip's label as it fits, and the room it takes.
++#[derive(Debug, Clone, PartialEq)]
++pub struct ChipFit<'a> {
++    /// The label, cut to fit.
++    pub label: Cow<'a, str>,
++    /// The fill's width.
++    pub fill: f32,
++    /// The room the chip takes in the line: its fill and the margins around
++    /// it.
++    pub room: f32,
++}
++
++/// Fits the label `d` shows in place of its range: as wide as it is, but
++/// with a `max_width` at most that and at most the text's `container` width
++/// less two `0`s (`zero` wide), as CSS's `min(18rem, 100% - 2ch)` has it.
++/// `width` measures a label in the label's font.
++pub fn fit_chip<'a>(
++    d: &InputDecoration,
++    label: &'a str,
++    container: f32,
++    zero: f32,
++    mut width: impl FnMut(&str) -> f32,
++) -> ChipFit<'a> {
++    let around = d.label_inset + d.space_after;
++    let label = if d.max_width > 0.0 {
++        let most = d.max_width.min(container - 2.0 * zero).max(0.0);
++        ellipsize(label, (most - around).max(0.0), &mut width)
++    } else {
++        Cow::Borrowed(label)
++    };
++    let fill = around + width(&label);
++    ChipFit {
++        label,
++        fill,
++        room: fill + 2.0 * d.margin,
++    }
++}
++
++/// The longest start of `label` that is at most `max` wide with an ellipsis
++/// after it, or all of it when it fits.
++fn ellipsize<'a>(label: &'a str, max: f32, width: &mut impl FnMut(&str) -> f32) -> Cow<'a, str> {
++    if width(label) <= max {
++        return Cow::Borrowed(label);
++    }
++    let cut = |at: usize| format!("{}…", label[..at].trim_end());
++    let ends: Vec<usize> = label.char_indices().map(|(at, _)| at).collect();
++    // The first end that is too wide; the one before it fits.
++    let too_wide = ends.partition_point(|&at| width(&cut(at)) <= max);
++    Cow::Owned(cut(ends
++        .get(too_wide.saturating_sub(1))
++        .copied()
++        .unwrap_or(0)))
++}
++
++/// The pointer over an input's decorations: what it is over and what it
++/// went down on, by the decorations' keys. One without a key hears nothing.
++#[derive(Debug, Default)]
++pub struct DecorPointer {
++    hovered: Option<Arc<str>>,
++    pressed: Option<Arc<str>>,
++}
++
++impl DecorPointer {
++    /// The pointer is over the decoration `key`, or over none: whether that
++    /// changed.
++    pub fn hover(&mut self, key: Option<Arc<str>>) -> bool {
++        let changed = self.hovered != key;
++        self.hovered = key;
++        changed
++    }
++
++    /// The main button or a finger went down on `key`.
++    pub fn press(&mut self, key: Option<Arc<str>>) {
++        self.pressed = key;
++    }
++
++    /// It came up on `key`: whether that presses it, which it does on the
++    /// decoration it went down on.
++    pub fn release(&mut self, key: Option<&Arc<str>>) -> bool {
++        let pressed = self.pressed.take();
++        pressed.is_some() && pressed.as_ref() == key
++    }
++
++    /// The press turned into something else (a scroll, a drag of a touch).
++    pub fn cancel(&mut self) {
++        self.pressed = None;
++    }
++
++    /// The decorations are `list` now: whether the one the pointer was over
++    /// is gone, which its listener hears as leaving it.
++    pub fn retain(&mut self, list: &[InputDecoration]) -> bool {
++        let has = |key: &Arc<str>| list.iter().any(|d| d.key.as_ref() == Some(key));
++        if self.pressed.as_ref().is_some_and(|k| !has(k)) {
++            self.pressed = None;
++        }
++        if self.hovered.as_ref().is_some_and(|k| !has(k)) {
++            self.hovered = None;
++            return true;
++        }
++        false
++    }
++}
++
++/// `onDecorationPress`: `d` was pressed at its fill `bounds` (in the input),
++/// the `clicks`th time in a row, with `modifiers` held. The core adds
++/// `pageBounds`.
++pub fn press_payload(
++    d: &InputDecoration,
++    bounds: Bounds<Points>,
++    clicks: u32,
++    modifiers: Modifiers,
++) -> EventPayload {
++    let mut fields = target(d, bounds);
++    fields.extend([
++        ("clicks", PayloadValue::Number(f64::from(clicks))),
++        ("control", PayloadValue::Bool(modifiers.ctrl)),
++        ("alt", PayloadValue::Bool(modifiers.alt)),
++        ("shift", PayloadValue::Bool(modifiers.shift)),
++        ("platform", PayloadValue::Bool(modifiers.cmd)),
++    ]);
++    EventPayload::Map(fields)
++}
++
++/// `onDecorationHover`: the pointer came over a decoration and its fill's
++/// bounds (in the input), or left the one it was over.
++pub fn hover_payload(over: Option<(&InputDecoration, Bounds<Points>)>) -> EventPayload {
++    EventPayload::Map(match over {
++        Some((d, bounds)) => target(d, bounds),
++        None => vec![("key", PayloadValue::Null)],
++    })
++}
++
++fn target(d: &InputDecoration, bounds: Bounds<Points>) -> Vec<(&'static str, PayloadValue)> {
++    let key = match &d.key {
++        Some(key) => PayloadValue::Str(key.to_string()),
++        None => PayloadValue::Null,
++    };
++    vec![
++        ("key", key),
++        ("start", PayloadValue::Number(f64::from(d.start))),
++        ("end", PayloadValue::Number(f64::from(d.end))),
++        ("bounds", PayloadValue::Bounds(bounds)),
++    ]
++}
++
++/// An icon of `svg` `px` pixels on its longer side, as a decoration draws
++/// it: every shape in `tint`, or in the document's own colors without one.
++/// `None` for a document that cannot be drawn.
++pub fn icon_raster(svg: &str, tint: Option<Color>, px: u32) -> Option<crate::svg::Raster> {
++    let mut raster = crate::svg::rasterize(svg.as_bytes(), px.max(1)).ok()?;
++    if let Some(tint) = tint {
++        let (r, g, b, a) = tint.to_f64();
++        for pixel in raster.pixels.chunks_exact_mut(4) {
++            let alpha = f64::from(pixel[3]) * a;
++            pixel[0] = (r * alpha).round() as u8;
++            pixel[1] = (g * alpha).round() as u8;
++            pixel[2] = (b * alpha).round() as u8;
++            pixel[3] = alpha.round() as u8;
++        }
++    }
++    Some(raster)
++}
+diff --git a/crates/nsh-core/src/input_decorations/tests.rs b/crates/nsh-core/src/input_decorations/tests.rs
+new file mode 100644
+index 0000000..983dd19
+--- /dev/null
++++ b/crates/nsh-core/src/input_decorations/tests.rs
+@@ -0,0 +1,274 @@
++use serde_json::Value;
++
++use super::*;
++use crate::geometry::{Point, Size, px};
++
++fn cases(kind: &str) -> Vec<Value> {
++    let all: Value = serde_json::from_str(include_str!("cases.json")).expect("cases.json");
++    all[kind].as_array().expect(kind).clone()
++}
++
++fn name(case: &Value) -> &str {
++    case["name"].as_str().expect("a name")
++}
++
++fn units(value: &Value) -> u32 {
++    value.as_u64().expect("a number") as u32
++}
++
++fn number(value: &Value) -> f32 {
++    value.as_f64().expect("a number") as f32
++}
++
++fn pair(value: &Value) -> (u32, u32) {
++    (units(&value[0]), units(&value[1]))
++}
++
++fn range(start: u32, end: u32) -> InputDecoration {
++    InputDecoration {
++        start,
++        end,
++        ..InputDecoration::default()
++    }
++}
++
++/// The state of a list of `ranges`, all atomic.
++fn state(ranges: &Value) -> DecorState {
++    let list = ranges.as_array().expect("ranges").iter().map(|r| {
++        let (start, end) = pair(r);
++        InputDecoration {
++            atomic: true,
++            ..range(start, end)
++        }
++    });
++    let mut state = DecorState::default();
++    state.set(list.collect());
++    state
++}
++
++fn key(value: &Value) -> Option<Arc<str>> {
++    value.as_str().map(Arc::from)
++}
++
++#[test]
++fn an_edit_moves_the_list() {
++    for case in cases("edited") {
++        let mut state = state(&case["ranges"]);
++        let before = state.generation();
++        let edit = &case["edit"];
++        state.edited(units(&edit[0]), units(&edit[1]), units(&edit[2]));
++        let got: Vec<_> = state.list().iter().map(|d| (d.start, d.end)).collect();
++        let want: Vec<_> = case["want"].as_array().unwrap().iter().map(pair).collect();
++        assert_eq!(got, want, "{}", name(&case));
++        assert_ne!(state.generation(), before, "{}", name(&case));
++    }
++}
++
++#[test]
++fn the_caret_steps_over_atomic_ranges() {
++    for case in cases("snap") {
++        let got =
++            state(&case["atomic"]).snap_selection(pair(&case["old"]), pair(&case["proposed"]));
++        assert_eq!(got, pair(&case["want"]), "{}", name(&case));
++    }
++}
++
++#[test]
++fn an_edit_into_an_atomic_range_takes_all_of_it() {
++    for case in cases("atomicEdit") {
++        let (start, end) = pair(&case["edit"]);
++        let got = state(&case["atomic"]).atomic_edit(start, end);
++        let want = (!case["want"].is_null()).then(|| pair(&case["want"]));
++        assert_eq!(got, want, "{}", name(&case));
++    }
++}
++
++#[test]
++fn a_press_goes_down_and_up_on_one_decoration() {
++    for case in cases("pointer") {
++        let mut pointer = DecorPointer::default();
++        let mut pressed = Vec::new();
++        for event in case["events"].as_array().unwrap() {
++            let key = key(&event[1]);
++            match event[0].as_str().unwrap() {
++                "press" => pointer.press(key),
++                "cancel" => pointer.cancel(),
++                "release" => {
++                    if pointer.release(key.as_ref()) {
++                        pressed.push(event[1].clone());
++                    }
++                }
++                other => panic!("{other}"),
++            }
++        }
++        assert_eq!(
++            &pressed,
++            case["want"].as_array().unwrap(),
++            "{}",
++            name(&case)
++        );
++    }
++}
++
++#[test]
++fn fills_sit_where_css_puts_them() {
++    for case in cases("fill") {
++        let font = FontBox {
++            ascent: number(&case["font"][0]),
++            descent: number(&case["font"][1]),
++            x_height: number(&case["font"][2]),
++        };
++        let got = fill_vertical(number(&case["height"]), number(&case["baseline"]), font);
++        let want = (number(&case["want"][0]), number(&case["want"][1]));
++        assert_eq!(got, want, "{}", name(&case));
++    }
++}
++
++#[test]
++fn chips_fit_their_room() {
++    for case in cases("chip") {
++        let d = InputDecoration {
++            label_inset: number(&case["insets"][0]),
++            space_after: number(&case["insets"][1]),
++            margin: number(&case["margin"]),
++            max_width: number(&case["maxWidth"]),
++            ..range(0, 1)
++        };
++        let char_width = number(&case["charWidth"]);
++        let label = case["label"].as_str().unwrap();
++        let got = fit_chip(
++            &d,
++            label,
++            number(&case["container"]),
++            number(&case["zero"]),
++            |text| text.chars().count() as f32 * char_width,
++        );
++        let want = &case["want"];
++        assert_eq!(
++            got.label,
++            want["label"].as_str().unwrap(),
++            "{}",
++            name(&case)
++        );
++        assert_eq!(got.fill, number(&want["fill"]), "{}", name(&case));
++        assert_eq!(got.room, number(&want["room"]), "{}", name(&case));
++    }
++}
++
++#[test]
++fn a_list_that_comes_while_composing_waits() {
++    let mut state = DecorState::default();
++    assert!(state.applies(false));
++    assert!(!state.composition_ended(), "nothing waited");
++    state.set([range(2, 4)].into());
++    assert!(!state.applies(true));
++    // What is composed moves the list that waits.
++    state.edited(0, 0, 3);
++    assert!(state.composition_ended(), "it applies once");
++    assert!(!state.composition_ended());
++    assert_eq!((state.list()[0].start, state.list()[0].end), (5, 7));
++}
++
++#[test]
++fn overlapping_styles_make_runs() {
++    let red = Color::rgba(255, 0, 0, 255);
++    let blue = Color::rgba(0, 0, 255, 255);
++    let list = [
++        InputDecoration {
++            color: Some(red),
++            underline: true,
++            ..range(0, 10)
++        },
++        InputDecoration {
++            color: Some(blue),
++            weight: Some(600),
++            ..range(4, 6)
++        },
++        // A fill alone changes no text.
++        InputDecoration {
++            background: Some(red),
++            ..range(12, 14)
++        },
++        InputDecoration {
++            label: Some("a".into()),
++            ..range(20, 25)
++        },
++    ];
++    let got = runs(&list);
++    let ends: Vec<_> = got.iter().map(|r| (r.start, r.end)).collect();
++    assert_eq!(ends, [(0, 4), (4, 6), (6, 10), (20, 25)]);
++    assert_eq!(got[0].color, Some(red));
++    assert_eq!(got[1].color, Some(blue), "the later color wins");
++    assert_eq!(got[1].weight, Some(600));
++    assert!(got[1].underline, "the earlier underline stays");
++    assert_eq!(got[2].weight, None);
++    assert!(got[3].no_room);
++}
++
++#[test]
++fn a_decoration_that_goes_is_left() {
++    let keyed = |key: &str| InputDecoration {
++        key: Some(key.into()),
++        ..range(0, 1)
++    };
++    let mut pointer = DecorPointer::default();
++    assert!(pointer.hover(Some("a".into())));
++    assert!(!pointer.hover(Some("a".into())), "still over it");
++    pointer.press(Some("a".into()));
++    assert!(
++        !pointer.retain(&[keyed("b"), keyed("a")]),
++        "it is still there"
++    );
++    assert!(pointer.retain(&[keyed("b")]), "it went");
++    assert!(!pointer.release(Some(&"a".into())), "and its press with it");
++    assert!(!pointer.hover(None), "already left");
++}
++
++#[test]
++fn events_name_the_decoration() {
++    let d = InputDecoration {
++        key: Some("file:1".into()),
++        ..range(3, 8)
++    };
++    let bounds = Bounds {
++        origin: Point::new(px(1.0), px(2.0)),
++        size: Size::new(px(30.0), px(16.0)),
++    };
++    let command = Modifiers {
++        cmd: true,
++        ..Modifiers::default()
++    };
++    let EventPayload::Map(fields) = press_payload(&d, bounds, 2, command) else {
++        panic!("a press's payload has fields");
++    };
++    let field = |name: &str| {
++        fields
++            .iter()
++            .find(|(k, _)| *k == name)
++            .map(|(_, v)| v.clone())
++    };
++    assert_eq!(field("key"), Some(PayloadValue::Str("file:1".into())));
++    assert_eq!(field("start"), Some(PayloadValue::Number(3.0)));
++    assert_eq!(field("end"), Some(PayloadValue::Number(8.0)));
++    assert_eq!(field("bounds"), Some(PayloadValue::Bounds(bounds)));
++    assert_eq!(field("clicks"), Some(PayloadValue::Number(2.0)));
++    assert_eq!(field("platform"), Some(PayloadValue::Bool(true)));
++    assert_eq!(field("control"), Some(PayloadValue::Bool(false)));
++    assert_eq!(
++        hover_payload(None),
++        EventPayload::Map(vec![("key", PayloadValue::Null)]),
++        "leaving names none"
++    );
++}
++
++#[cfg(feature = "svg")]
++#[test]
++fn icons_are_tinted_or_keep_their_colors() {
++    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="#ff0000"/></svg>"##;
++    let own = icon_raster(svg, None, 2).expect("drawn");
++    assert_eq!((own.width, own.height), (2, 2));
++    assert_eq!(own.pixels[..4], [255, 0, 0, 255]);
++    let tinted = icon_raster(svg, Some(Color::rgba(0, 0, 255, 128)), 2).expect("drawn");
++    assert_eq!(tinted.pixels[..4], [0, 0, 128, 128], "premultiplied");
++    assert!(icon_raster("no svg", None, 2).is_none());
++}
+diff --git a/crates/nsh-core/src/js/host.rs b/crates/nsh-core/src/js/host.rs
+index d96dd8a..625ee48 100644
+--- a/crates/nsh-core/src/js/host.rs
++++ b/crates/nsh-core/src/js/host.rs
+@@ -714,7 +714,7 @@ export interface InputDecoration {
+   borderColor?: ColorValue;
+   /** The fill's corners, in points. */
+   borderRadius?: number;
+-  /** The fill's height in points, centered on its line (0: the line's). */
++  /** The fill's height in points, centered on half an `x` above the baseline (0: the font's box, as CSS fills an inline element). */
+   height?: number;
+   fontWeight?: number | "normal" | "bold";
+   fontStyle?: "normal" | "italic";
+@@ -741,6 +741,48 @@ export interface InputDecoration {
+   atomic?: boolean;
+   /** The fill spans its lines' whole width (a fenced code block). */
+   block?: boolean;
++  /** What `onDecorationPress` and `onDecorationHover` name it by, unlike any other's in the list. The pointer goes through a decoration without one, to the text. */
++  key?: string;
++  /** `"pointer"`: the mouse over it shows the pointing hand. Only with a `key`. */
++  cursor?: "pointer";
++  /** The hairline around the fill: `"dashed"` or solid. */
++  borderStyle?: "solid" | "dashed";
++  /** Room on both sides of a label's fill, in points. */
++  margin?: number;
++  /** The widest a label's fill gets, in points, and never wider than the text less two `0`s: a longer label ends in an ellipsis. */
++  maxWidth?: number;
++  /** The icon keeps its document's colors, untinted. */
++  iconOriginal?: boolean;
++}
++
++/** A decoration of an input's text was pressed (`onDecorationPress`). */
++export interface DecorationPressEvent {
++  /** The decoration's `key`. */
++  key: string;
++  /** Its range now: the edits since the app set it moved it. */
++  start: number;
++  end: number;
++  /** Its fill in the input. */
++  bounds: Bounds;
++  /** Its fill in the root view the input is in: an `Overlay`'s `anchor`. */
++  pageBounds: Bounds;
++  /** Presses in a row at the same place: 1 for a click, 2 for the second of a double click. */
++  clicks: number;
++  control: boolean;
++  /** Option on Apple platforms, Alt elsewhere. */
++  alt: boolean;
++  shift: boolean;
++  /** Command on Apple platforms, the Windows / Super key elsewhere. */
++  platform: boolean;
++}
++
++/** The mouse came over a decoration of an input's text, or left the one it was over (`key` is `null`, the rest absent): the payload of `onDecorationHover`. */
++export interface DecorationHoverEvent {
++  key: string | null;
++  start?: number;
++  end?: number;
++  bounds?: Bounds;
++  pageBounds?: Bounds;
+ }
+ 
+ /** One end of a selection across a list's items: `onSelectionChange`'s `anchor` and `focus`. */
+@@ -1122,6 +1164,18 @@ pub const EVENTS: &[(EventKind, u32, &str, &str)] = &[
+         "(e: CaretEvent) => void",
+         "The caret moved: with the selection, or as the text scrolled or wrapped again. `bounds` is where it is in the input, `pageBounds` in the root view (an `Overlay`'s `anchor`): an `@` mention's suggestions open there.",
+     ),
++    (
++        EventKind::DecorationPress,
++        on::INPUT,
++        "(e: DecorationPressEvent) => void",
++        "A decoration of the text that has a `key` was pressed: the main button or a finger went down and up on it. The press still places the caret, as anywhere in the text.",
++    ),
++    (
++        EventKind::DecorationHover,
++        on::INPUT,
++        "(e: DecorationHoverEvent) => void",
++        "The mouse came over a decoration of the text that has a `key`, or left it (never on touches): show what it stands for in an `Overlay` at `pageBounds`.",
++    ),
+     (
+         EventKind::KeyPress,
+         on::INPUT,
+diff --git a/crates/nsh-core/src/js/host_values.rs b/crates/nsh-core/src/js/host_values.rs
+index 70766e5..cee15be 100644
+--- a/crates/nsh-core/src/js/host_values.rs
++++ b/crates/nsh-core/src/js/host_values.rs
+@@ -794,8 +794,8 @@ pub(crate) fn selection<I: HostInput>(input: &I, _: &mut HostCx) -> Option<Prop>
+ /// `decorations`: `[{ start, end, color, backgroundColor, borderColor,
+ /// borderRadius, height, fontWeight, fontStyle, fontScale, spaceAfter, icon,
+ /// iconColor, iconInset, iconSize, label, labelInset, underline,
+-/// strikethrough, hidden,
+-/// collapsed, atomic, block }]`,
++/// strikethrough, hidden, collapsed, atomic, block, key, cursor,
++/// borderStyle, margin, maxWidth, iconOriginal }]`,
+ /// sorted by `start`; an entry without a range, or with an empty one, is
+ /// left out.
+ pub(crate) fn decorations<I: HostInput>(input: &I, _: &mut HostCx) -> Option<Prop> {
+@@ -865,6 +865,13 @@ fn decoration<I: HostInput>(item: &I) -> Option<crate::InputDecoration> {
+     d.collapsed = flag("collapsed");
+     d.atomic = flag("atomic");
+     d.block = flag("block");
++    let string = |key| item.field(key).and_then(|v| v.as_string());
++    d.key = string("key").filter(|s| !s.is_empty()).map(std::sync::Arc::from);
++    d.pointer = string("cursor").is_some_and(|s| s == "pointer");
++    d.border_dashed = string("borderStyle").is_some_and(|s| s == "dashed");
++    d.margin = number("margin").unwrap_or(0.0).max(0.0) as f32;
++    d.max_width = number("maxWidth").unwrap_or(0.0).max(0.0) as f32;
++    d.icon_original = flag("iconOriginal");
+     Some(d)
+ }
+ 
+diff --git a/crates/nsh-core/src/lib.rs b/crates/nsh-core/src/lib.rs
+index 0debd2c..d52e6ba 100644
+--- a/crates/nsh-core/src/lib.rs
++++ b/crates/nsh-core/src/lib.rs
+@@ -37,6 +37,7 @@ pub mod i18n;
+ pub mod id_table;
+ pub mod image;
+ pub mod input;
++pub mod input_decorations;
+ pub mod js;
+ pub mod keyboard;
+ pub mod keymap;
+diff --git a/crates/nsh-core/src/mount.rs b/crates/nsh-core/src/mount.rs
+index 5f904d7..a0ba44d 100644
+--- a/crates/nsh-core/src/mount.rs
++++ b/crates/nsh-core/src/mount.rs
+@@ -655,7 +655,9 @@ pub struct InputDecoration {
+     pub border: Option<Color>,
+     /// The corners of the fill, in points: a chip's pill.
+     pub radius: f32,
+-    /// The fill's height in points, centered on its line; 0 is the line's.
++    /// The fill's height in points, centered on half an `x` above the
++    /// baseline; 0 is the font's box, as CSS fills an inline element
++    /// ([`crate::input_decorations::fill_vertical`]).
+     pub height: f32,
+     /// The weight of the font (100 to 900); `None` keeps the input's.
+     pub weight: Option<u16>,
+@@ -696,6 +698,22 @@ pub struct InputDecoration {
+     /// The fill spans the whole width of the lines the range is on (a
+     /// fenced code block) instead of its text alone.
+     pub block: bool,
++    /// What `onDecorationPress` and `onDecorationHover` name it by. The
++    /// pointer goes through a decoration without one, to the text.
++    pub key: Option<std::sync::Arc<str>>,
++    /// The mouse over it shows the pointing hand (a chip a click opens)
++    /// rather than the text's cursor. Only with a `key`.
++    pub pointer: bool,
++    /// The hairline around the fill is dashed (a chip of an attachment that
++    /// is missing).
++    pub border_dashed: bool,
++    /// Room on both sides of a label's fill, in points.
++    pub margin: f32,
++    /// The widest a label's fill gets, in points, and never wider than the
++    /// text less two `0`s: a longer label ends in an ellipsis. 0: no limit.
++    pub max_width: f32,
++    /// The icon keeps the colors of its document (a file type's), untinted.
++    pub icon_original: bool,
+ }
+ 
+ /// Everything about a text input except its text.
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+index a0eeea2..6b96390 100644
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -284,6 +284,8 @@ events! {
+     BackProgress = "onBackProgress" as "": "A step of the system's back gesture that no modal takes, while the app listens (root only; Android 14 and later; payload: [`BackProgressEvent::payload`], `phase`, `progress` and `edge`).",
+     FloatingCursor = "onFloatingCursor" as "": "The keyboard's trackpad (UIKit's floating cursor: the space bar held, two fingers on an iPad's keyboard) started, moved or ended on an input that listens, and leaves the input's own caret where it is: a Rust component that draws the caret itself, such as `RichEditor`, moves it (iOS 17 and later; payload: `phase`, `\"start\"`, `\"move\"` or `\"end\"`; `position`, but at the end, the trackpad's point in the input, which moves as the finger does).",
+     Ready = "onReady": "A shader fill or effect drew its first frame for the current source (no payload; reported by the backend, once per source).",
++    DecorationPress = "onDecorationPress": "A decoration of an input's text that has a key was pressed (payload: [`crate::input_decorations::press_payload`]; the core adds `pageBounds`).",
++    DecorationHover = "onDecorationHover": "The mouse came over a decoration of an input's text that has a key, or left it (payload: [`crate::input_decorations::hover_payload`]; the core adds `pageBounds`).",
+ }
+ 
+ /// What an input holds, for the system's autofill and suggestions
+diff --git a/crates/nsh-engine/src/lib.rs b/crates/nsh-engine/src/lib.rs
+index 43bac73..f8199c2 100644
+--- a/crates/nsh-engine/src/lib.rs
++++ b/crates/nsh-engine/src/lib.rs
+@@ -5227,6 +5227,12 @@ fn handle<M: TextEngine>(script: Option<&Script>, state: &mut State<M>, message:
+             if event == EventKind::CaretMove {
+                 state.core.locate_caret(id, &mut payload);
+             }
++            if matches!(
++                event,
++                EventKind::DecorationPress | EventKind::DecorationHover
++            ) {
++                state.core.locate_selection(id, &mut payload);
++            }
+             // The core knows the list rows the selection's ends are in,
+             // the runtime the keys of its lists' items; rows of other
+             // lists go by their index.
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/Native.java b/crates/nsh-platform-android/java/com/longbridge/nsh/Native.java
+index 4e306a1..815c502 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/Native.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Native.java
+@@ -107,6 +107,8 @@ final class Native {
+     static final int BACK_PROGRESS = 95;
+     static final int FLOATING_CURSOR = 96;
+     static final int READY = 97;
++    static final int DECORATION_PRESS = 98;
++    static final int DECORATION_HOVER = 99;
+ 
+     /**
+      * Draws the SVG {@code bytes} for a view {@code maxPx} pixels on its longer side, with its shorter side that long
+diff --git a/crates/nsh-platform-macos/src/input.rs b/crates/nsh-platform-macos/src/input.rs
+index 192784d..f77cd5a 100644
+--- a/crates/nsh-platform-macos/src/input.rs
++++ b/crates/nsh-platform-macos/src/input.rs
+@@ -789,6 +789,11 @@ fn set_cursor_at(surface: &Surface, root: &NshView, x: f32, y: f32, always: bool
+         x,
+         y,
+     );
++    let editor = hit.as_ref().filter(|h| h.native.is_some()).map(|h| {
++        let (x, y) = local(surface, &h.view, x, y);
++        (&h.view, x, y)
++    });
++    crate::text_input::pointer_over(surface, editor);
+     let cursor = match hit {
+         // the hosted view sets its own: the next one is set again
+         Some(hit) if hit.native.is_some() => return surface.input.cursor.set(None),
+@@ -896,6 +901,7 @@ fn leave_pointer_root(surface: &Surface, root: NodeId, mouse: Mouse, keep_drag_h
+     if !keep_drag_hover || input.pointer.borrow().is_none() {
+         set_hovered(surface, Vec::new(), previous.x, previous.y, mouse);
+         hover_link(surface, None, previous.x, previous.y);
++        crate::text_input::pointer_over(surface, None);
+     }
+ }
+ 
+diff --git a/crates/nsh-platform-macos/src/text_decorations.rs b/crates/nsh-platform-macos/src/text_decorations.rs
+index 2768a07..42e9a3f 100644
+--- a/crates/nsh-platform-macos/src/text_decorations.rs
++++ b/crates/nsh-platform-macos/src/text_decorations.rs
+@@ -16,16 +16,12 @@
+ //! - Fills (a chip's pill, inline code, a fenced block's band) are drawn
+ //!   by the text view under its text ([`draw_fills`]), from the segments
+ //!   TextKit 2 laid the range out in.
+-//! - Atomic ranges: the caret steps over them, a selection that cuts one
+-//!   takes all of it, and an edit that reaches into one replaces all of
+-//!   it ([`snap_selection`], [`atomic_edit`]).
+ //!
+-//! The list answers the text JS last read. Until the next one comes, an
+-//! edit moves the decorations after it by its length and drops the ones it
+-//! cuts ([`Decor::edited`]), so typing never repaints a color one letter
+-//! off for a frame. Nothing changes while an input method composes: the
+-//! marked text keeps the platform's look, and the list applies when the
+-//! composition ends.
++//! What no text system decides (how an edit moves the list, the caret and
++//! edits around atomic ranges, where a fill sits, how wide a chip gets) is
++//! [`nsh_core::input_decorations`], which the other platforms share. Nothing
++//! changes while an input method composes: the marked text keeps the
++//! platform's look, and the list applies when the composition ends.
+ 
+ use std::{
+     cell::{Cell, RefCell},
+@@ -35,7 +31,13 @@ use std::{
+ };
+ 
+ use block2::RcBlock;
+-use nsh_core::InputDecoration;
++use nsh_core::{
++    InputDecoration,
++    input_decorations::{
++        ChipFit, DecorPointer, DecorState, FontBox, fill_vertical, fit_chip, has_fill,
++        takes_no_room,
++    },
++};
+ use objc2::{
+     AnyThread, ClassType, msg_send,
+     rc::Retained,
+@@ -57,69 +59,68 @@ pub(crate) struct Base {
+     pub(crate) kern: Option<f64>,
+ }
+ 
+-/// An input's decorations, shared with its TextKit 2 validator.
++/// An input's decorations.
+ #[derive(Default)]
+ pub(crate) struct Decor {
+-    /// As JS sent them, moved by the edits made since.
+-    list: Rc<RefCell<Arc<[InputDecoration]>>>,
++    /// The list, shared with the TextKit 2 validator.
++    state: Rc<RefCell<DecorState>>,
+     /// The storage ranges given a font or a kern of a decoration's, reset
+     /// to the input's before the next list applies.
+     fonts: RefCell<Vec<NSRange>>,
+     /// The validator is installed on the view's text layout manager.
+     validating: Cell<bool>,
+-    /// A list came while an input method composed.
+-    pending: Cell<bool>,
++    /// The width of the text its chips were last fitted to.
++    fitted: Cell<CGFloat>,
++    /// What the mouse is over, and went down on.
++    pointer: RefCell<DecorPointer>,
+ }
+ 
+ impl Decor {
++    fn list(&self) -> Arc<[InputDecoration]> {
++        self.state.borrow().list().clone()
++    }
++
+     /// Whether any range is decorated.
+     pub(crate) fn is_empty(&self) -> bool {
+-        self.list.borrow().is_empty()
++        self.state.borrow().is_empty()
+     }
+ 
+     pub(crate) fn has_styled_fonts(&self) -> bool {
+         !self.fonts.borrow().is_empty()
+     }
+ 
+-    /// Whether a range is atomic.
+-    fn has_atomic(&self) -> bool {
+-        self.list.borrow().iter().any(|d| d.atomic)
++    /// The editor replaces `range` with `inserted` UTF-16 units.
++    pub(crate) fn edited(&self, range: NSRange, inserted: usize) {
++        self.state
++            .borrow_mut()
++            .edited(range.location as u32, range.length as u32, inserted as u32);
+     }
+ 
+-    /// Moves the decorations past an edit that replaced `range` with
+-    /// `inserted` UTF-16 units: those after it shift, those it cuts go,
+-    /// one it ends at or starts at keeps its extent.
+-    pub(crate) fn edited(&self, range: NSRange, inserted: usize) {
+-        let mut list = self.list.borrow_mut();
+-        if list.is_empty() {
+-            return;
+-        }
+-        let start = range.location as i64;
+-        let end = (range.location + range.length) as i64;
+-        let delta = inserted as i64 - range.length as i64;
+-        let moved: Vec<InputDecoration> = list
+-            .iter()
+-            .filter_map(|d| {
+-                let (s, e) = (i64::from(d.start), i64::from(d.end));
+-                if e <= start {
+-                    return Some(d.clone());
+-                }
+-                if s >= end {
+-                    let mut d = d.clone();
+-                    d.start = (s + delta).max(0) as u32;
+-                    d.end = (e + delta).max(0) as u32;
+-                    return Some(d);
+-                }
+-                None
+-            })
+-            .collect();
+-        *list = moved.into();
++    /// The mouse is over the decoration `key`: whether that is news.
++    pub(crate) fn hover(&self, key: Option<Arc<str>>) -> bool {
++        self.pointer.borrow_mut().hover(key)
++    }
++
++    /// The mouse went down on `key`.
++    pub(crate) fn press(&self, key: Option<Arc<str>>) {
++        self.pointer.borrow_mut().press(key);
++    }
++
++    /// The mouse came up on `key`: whether that presses it.
++    pub(crate) fn release(&self, key: Option<&Arc<str>>) -> bool {
++        self.pointer.borrow_mut().release(key)
++    }
++
++    /// Whether the decoration the mouse was over left with the last list.
++    pub(crate) fn left(&self) -> bool {
++        let list = self.list();
++        self.pointer.borrow_mut().retain(&list)
+     }
+ }
+ 
+ /// Sets `list` as the input's decorations and shows them in `view`.
+ pub(crate) fn set(view: &NSTextView, decor: &Decor, list: Arc<[InputDecoration]>, base: &Base) {
+-    *decor.list.borrow_mut() = list;
++    decor.state.borrow_mut().set(list);
+     apply(view, decor, base);
+ }
+ 
+@@ -127,11 +128,9 @@ pub(crate) fn set(view: &NSTextView, decor: &Decor, list: Arc<[InputDecoration]>
+ /// list, a value from JS (which replaced the text's attributes) or the end
+ /// of a composition.
+ pub(crate) fn apply(view: &NSTextView, decor: &Decor, base: &Base) {
+-    if view.hasMarkedText() {
+-        decor.pending.set(true);
++    if !decor.state.borrow_mut().applies(view.hasMarkedText()) {
+         return;
+     }
+-    decor.pending.set(false);
+     install_validator(view, decor);
+     apply_fonts(view, decor, base);
+     if let Some((manager, content)) = text_kit_2(view) {
+@@ -146,11 +145,22 @@ pub(crate) fn apply(view: &NSTextView, decor: &Decor, base: &Base) {
+ 
+ /// Applies a list that came during a composition, once it ended.
+ pub(crate) fn composition_ended(view: &NSTextView, decor: &Decor, base: &Base) {
+-    if decor.pending.get() {
++    let waited = decor.state.borrow_mut().composition_ended();
++    if waited {
+         apply(view, decor, base);
+     }
+ }
+ 
++/// Fits the chips again when the text got wider or narrower than they were
++/// fitted to.
++pub(crate) fn resized(view: &NSTextView, decor: &Decor, base: impl FnOnce() -> Base) {
++    if (view.bounds().size.width - decor.fitted.get()).abs() > 0.5
++        && decor.list().iter().any(|d| d.label.is_some() && d.max_width > 0.0)
++    {
++        apply(view, decor, &base());
++    }
++}
++
+ /// The text view's TextKit 2 layout manager and content manager; `None`
+ /// for a view on TextKit 1 (never asked for its layout manager, which would
+ /// switch it).
+@@ -211,14 +221,15 @@ fn install_validator(view: &NSTextView, decor: &Decor) {
+     let Some((manager, _)) = text_kit_2(view) else {
+         return;
+     };
+-    let list = Rc::downgrade(&decor.list);
++    let state = Rc::downgrade(&decor.state);
+     let block = RcBlock::new(move |manager: NonNull<AnyObject>, fragment: NonNull<AnyObject>| {
+-        let Some(list) = list.upgrade() else {
++        let Some(state) = state.upgrade() else {
+             return;
+         };
++        let list = state.borrow().list().clone();
+         // SAFETY: TextKit 2 hands the validator its own manager and a
+         // fragment, on the main thread.
+-        unsafe { validate(manager.as_ref(), fragment.as_ref(), &list.borrow()) };
++        unsafe { validate(manager.as_ref(), fragment.as_ref(), &list) };
+     });
+     // SAFETY: the property copies the block; on the main thread.
+     let _: () = unsafe { msg_send![&*manager, setRenderingAttributesValidator: &*block] };
+@@ -280,12 +291,6 @@ fn font_for(base: &NSFont, d: &InputDecoration) -> Option<Retained<NSFont>> {
+     styled_font(base, d, takes_no_room(d))
+ }
+ 
+-/// The range's own text takes no room: it is collapsed, or a label is
+-/// drawn in its place.
+-fn takes_no_room(d: &InputDecoration) -> bool {
+-    d.collapsed || d.label.is_some()
+-}
+-
+ /// The font of a label drawn in place of a range.
+ fn label_font(base: &NSFont, d: &InputDecoration) -> Retained<NSFont> {
+     styled_font(base, d, false).unwrap_or_else(|| objc2::Message::retain(base))
+@@ -352,7 +357,8 @@ fn apply_fonts(view: &NSTextView, decor: &Decor, base: &Base) {
+         let (start, end) = (start.min(length), end.min(length));
+         (end > start).then(|| NSRange::new(start, end - start))
+     };
+-    let list = decor.list.borrow().clone();
++    let list = decor.list();
++    decor.fitted.set(view.bounds().size.width);
+     let mut fonts: Vec<(NSRange, Retained<NSFont>)> = Vec::new();
+     let mut kerns: Vec<(NSRange, f64)> = Vec::new();
+     for d in list.iter() {
+@@ -362,7 +368,7 @@ fn apply_fonts(view: &NSTextView, decor: &Decor, base: &Base) {
+             fonts.push((range, font));
+         }
+         let room = match &d.label {
+-            Some(label) => label_room(label, &label_font(&base.font, d), d),
++            Some(label) => f64::from(chip(view, d, label, &base.font).room),
+             None => f64::from(d.space_after),
+         };
+         if room != 0.0
+@@ -428,90 +434,67 @@ pub(crate) fn keep_typing_font(view: &NSTextView, base: &Base, decor: &Decor) {
+     }
+ }
+ 
+-/// The range a selection change to `proposed` should take: a caret inside
+-/// an atomic range moves to its edge in the direction it was going (from
+-/// `old`), and a selection that cuts one takes all of it.
++/// The range a selection change from `old` to `proposed` should take
++/// ([`DecorState::snap_selection`]).
+ pub(crate) fn snap_selection(decor: &Decor, old: NSRange, proposed: NSRange) -> NSRange {
+-    if !decor.has_atomic() {
++    let state = decor.state.borrow();
++    if !state.has_atomic() {
+         return proposed;
+     }
+-    let list = decor.list.borrow();
+-    let mut start = proposed.location;
+-    let mut end = proposed.location + proposed.length;
+-    for d in list.iter().filter(|d| d.atomic) {
+-        let (s, e) = (d.start as usize, d.end as usize);
+-        if proposed.length == 0 {
+-            if start > s && start < e {
+-                let caret = if old.location <= s {
+-                    e
+-                } else if old.location >= e {
+-                    s
+-                } else if start - s < e - start {
+-                    s
+-                } else {
+-                    e
+-                };
+-                return NSRange::new(caret, 0);
+-            }
+-            continue;
+-        }
+-        if start > s && start < e {
+-            start = s;
+-        }
+-        if end > s && end < e {
+-            end = e;
+-        }
+-    }
+-    NSRange::new(start, end - start)
++    let (start, end) = state.snap_selection(units(old), units(proposed));
++    NSRange::new(start as usize, (end - start) as usize)
+ }
+ 
+ /// The range an edit of `range` must replace so that it cuts no atomic
+-/// range: all of every atomic range it reaches into. `None` when it cuts
+-/// none.
++/// range ([`DecorState::atomic_edit`]).
+ pub(crate) fn atomic_edit(decor: &Decor, range: NSRange) -> Option<NSRange> {
+-    if !decor.has_atomic() {
+-        return None;
+-    }
+-    let list = decor.list.borrow();
+-    let mut start = range.location;
+-    let mut end = range.location + range.length;
+-    let mut grown = false;
+-    for d in list.iter().filter(|d| d.atomic) {
+-        let (s, e) = (d.start as usize, d.end as usize);
+-        let cuts = (start > s && start < e) || (end > s && end < e);
+-        if cuts {
+-            start = start.min(s);
+-            end = end.max(e);
+-            grown = true;
+-        }
+-    }
+-    grown.then(|| NSRange::new(start, end - start))
++    let (start, end) = units(range);
++    let (start, end) = decor.state.borrow().atomic_edit(start, end)?;
++    Some(NSRange::new(start as usize, (end - start) as usize))
+ }
+ 
+-/// Draws the fills of the decorations shown in `rect` under the text of
+-/// `view`.
+-pub(crate) fn draw_fills(
+-    view: &NSTextView,
+-    decor: &Decor,
++/// Where `range` starts and ends.
++fn units(range: NSRange) -> (u32, u32) {
++    let unit = |at: usize| u32::try_from(at).unwrap_or(u32::MAX);
++    (
++        unit(range.location),
++        unit(range.location.saturating_add(range.length)),
++    )
++}
++
++/// One line's piece of a decoration's fill.
++struct Piece<'a> {
++    decoration: &'a InputDecoration,
++    /// The fill, in the text view's coordinates.
+     rect: NSRect,
+-    base_font: impl FnOnce() -> Retained<NSFont>,
+-) {
+-    let list = decor.list.borrow();
+-    if !list.iter().any(|d| d.background.is_some() || d.border.is_some() || d.icon.is_some()) {
+-        return;
+-    }
++    /// The chip's label, on the piece that shows it.
++    chip: Option<ChipFit<'a>>,
++    /// The decoration's first piece, which has its icon.
++    first: bool,
++}
++
++/// The fills of the decorations of `list` that `wanted` takes, as `view`
++/// lays their text out now: those in the lines it shows, in `list`'s order.
++fn pieces<'a>(
++    view: &NSTextView,
++    list: &'a [InputDecoration],
++    base: &NSFont,
++    wanted: impl Fn(&InputDecoration) -> bool,
++) -> Vec<Piece<'a>> {
++    let mut out = Vec::new();
+     let Some((manager, content)) = text_kit_2(view) else {
+-        return;
++        return out;
+     };
+     let origin = view.textContainerOrigin();
+     let width = view.bounds().size.width;
+-    let base_font = list.iter().any(|d| d.label.is_some()).then(base_font);
++    let font = FontBox {
++        ascent: base.ascender() as f32,
++        descent: -base.descender() as f32,
++        x_height: base.xHeight() as f32,
++    };
+     // SAFETY: TextKit 2 objects of the view, on the main thread.
+     let visible = unsafe { viewport_offsets(&manager, &content) };
+-    for d in list.iter() {
+-        if d.background.is_none() && d.border.is_none() && d.icon.is_none() {
+-            continue;
+-        }
++    for d in list.iter().filter(|d| wanted(d)) {
+         if let Some((from, to)) = visible
+             && (d.end as usize <= from || d.start as usize >= to)
+         {
+@@ -536,66 +519,130 @@ pub(crate) fn draw_fills(
+                 msg_send![&*manager, enumerateTextSegmentsInRange: &*range, type: 0isize, options: 0usize, usingBlock: &*block]
+             };
+         }
+-        let mut first = true;
+-        for frame in frames {
+-            let is_first = std::mem::replace(&mut first, false);
+-            let mut r = NSRect::new(
++        for (i, frame) in frames.into_iter().enumerate() {
++            let first = i == 0;
++            let mut rect = NSRect::new(
+                 NSPoint::new(frame.origin.x + origin.x, frame.origin.y + origin.y),
+                 NSSize::new(frame.size.width, frame.size.height),
+             );
+-            if r.origin.y > rect.origin.y + rect.size.height || r.origin.y + r.size.height < rect.origin.y {
+-                continue;
+-            }
+-            let label = d.label.as_deref().filter(|_| is_first);
+-            let font = label.zip(base_font.as_deref()).map(|(_, base)| label_font(base, d));
+-            if let (Some(label), Some(font)) = (label, &font) {
+-                // TextKit's segment frame excludes the trailing kern used to reserve the label's width.
+-                r.size.width = r.size.width.max(label_room(label, font, d));
++            let chip = d
++                .label
++                .as_deref()
++                .filter(|_| first)
++                .map(|label| chip(view, d, label, base));
++            if let Some(chip) = &chip {
++                // The segment's frame leaves out the kern that keeps the
++                // chip's room.
++                rect.origin.x += CGFloat::from(d.margin);
++                rect.size.width = CGFloat::from(chip.fill);
+             }
+             if d.block {
+-                r.origin.x = 0.0;
+-                r.size.width = width;
+-            }
+-            if d.height > 0.0 && CGFloat::from(d.height) < r.size.height {
+-                let height = CGFloat::from(d.height);
+-                r.origin.y += (r.size.height - height) / 2.0;
+-                r.size.height = height;
++                rect.origin.x = 0.0;
++                rect.size.width = width;
+             }
+-            let radius = CGFloat::from(d.radius).min(r.size.height / 2.0);
+-            if let Some(color) = d.background {
+-                crate::text_input::ns_color(color).setFill();
+-                NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(r, radius, radius).fill();
+-            }
+-            if let Some(color) = d.border {
+-                crate::text_input::ns_color(color).setStroke();
+-                let line = NSRect::new(
+-                    NSPoint::new(r.origin.x + 0.5, r.origin.y + 0.5),
+-                    NSSize::new((r.size.width - 1.0).max(0.0), (r.size.height - 1.0).max(0.0)),
+-                );
+-                let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(line, (radius - 0.5).max(0.0), (radius - 0.5).max(0.0));
+-                path.setLineWidth(1.0);
+-                path.stroke();
+-            }
+-            if let (Some(label), Some(font)) = (label, &font) {
+-                draw_label(label, d, font, r);
++            // A line's frame starts at the top of its font's box, with the
++            // space of the line's height below it (`LineBox`).
++            let baseline = font.ascent;
++            let (top, height) = fill_vertical(d.height, baseline, font);
++            rect.origin.y += CGFloat::from(top);
++            rect.size.height = if d.height > 0.0 {
++                CGFloat::from(height)
++            } else {
++                CGFloat::from(height).min(frame.size.height)
++            };
++            out.push(Piece {
++                decoration: d,
++                rect,
++                chip,
++                first,
++            });
++        }
++    }
++    out
++}
++
++/// Draws the fills of the decorations shown in `rect` under the text of
++/// `view`.
++pub(crate) fn draw_fills(
++    view: &NSTextView,
++    decor: &Decor,
++    rect: NSRect,
++    base_font: impl FnOnce() -> Retained<NSFont>,
++) {
++    let list = decor.list();
++    if !list.iter().any(has_fill) {
++        return;
++    }
++    let base_font = base_font();
++    for piece in pieces(view, &list, &base_font, has_fill) {
++        let (d, r) = (piece.decoration, piece.rect);
++        if r.origin.y > rect.origin.y + rect.size.height || r.origin.y + r.size.height < rect.origin.y {
++            continue;
++        }
++        let radius = CGFloat::from(d.radius).min(r.size.height / 2.0);
++        if let Some(color) = d.background {
++            crate::text_input::ns_color(color).setFill();
++            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(r, radius, radius).fill();
++        }
++        if let Some(color) = d.border {
++            crate::text_input::ns_color(color).setStroke();
++            let line = NSRect::new(
++                NSPoint::new(r.origin.x + 0.5, r.origin.y + 0.5),
++                NSSize::new((r.size.width - 1.0).max(0.0), (r.size.height - 1.0).max(0.0)),
++            );
++            let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(line, (radius - 0.5).max(0.0), (radius - 0.5).max(0.0));
++            path.setLineWidth(1.0);
++            if d.border_dashed {
++                // As Chromium dashes a hairline.
++                let dash: [CGFloat; 2] = [3.0, 2.0];
++                // SAFETY: the pattern's two lengths, which the path copies.
++                unsafe { path.setLineDash_count_phase(dash.as_ptr(), 2, 0.0) };
+             }
+-            if is_first
+-                && let Some(svg) = &d.icon
+-                && let Some(tint) = d.icon_color.or(d.color)
+-            {
+-                let side = if d.icon_size > 0.0 { CGFloat::from(d.icon_size) } else { r.size.height * 0.8 };
+-                let at = NSRect::new(
+-                    NSPoint::new(r.origin.x + CGFloat::from(d.icon_inset), r.origin.y + (r.size.height - side) / 2.0),
+-                    NSSize::new(side, side),
+-                );
+-                if let Some(image) = icon(svg, tint) {
+-                    image.drawInRect(at);
+-                }
++            path.stroke();
++        }
++        if let Some(chip) = &piece.chip {
++            draw_label(&chip.label, d, &label_font(&base_font, d), r);
++        }
++        let tint = d.icon_color.or(d.color).filter(|_| !d.icon_original);
++        if piece.first
++            && let Some(svg) = &d.icon
++            && (d.icon_original || tint.is_some())
++        {
++            let side = if d.icon_size > 0.0 { CGFloat::from(d.icon_size) } else { r.size.height * 0.8 };
++            let at = NSRect::new(
++                NSPoint::new(r.origin.x + CGFloat::from(d.icon_inset), r.origin.y + (r.size.height - side) / 2.0),
++                NSSize::new(side, side),
++            );
++            if let Some(image) = icon(svg, tint) {
++                image.drawInRect(at);
+             }
+         }
+     }
+ }
+ 
++/// The decoration with a key whose fill is at `point` (in the text view's
++/// coordinates), the last drawn on top, and that fill.
++pub(crate) fn decoration_at(
++    view: &NSTextView,
++    decor: &Decor,
++    point: NSPoint,
++    base_font: impl FnOnce() -> Retained<NSFont>,
++) -> Option<(InputDecoration, NSRect)> {
++    let keyed = |d: &InputDecoration| d.key.is_some();
++    let list = decor.list();
++    if !list.iter().any(keyed) {
++        return None;
++    }
++    let inside = |r: NSRect| {
++        (r.origin.x..r.origin.x + r.size.width).contains(&point.x)
++            && (r.origin.y..r.origin.y + r.size.height).contains(&point.y)
++    };
++    pieces(view, &list, &base_font(), keyed)
++        .into_iter()
++        .rfind(|piece| inside(piece.rect))
++        .map(|piece| (piece.decoration.clone(), piece.rect))
++}
++
+ /// The UTF-16 offsets TextKit 2's viewport lays out now, when it says.
+ ///
+ /// # Safety
+@@ -614,26 +661,32 @@ unsafe fn viewport_offsets(manager: &AnyObject, content: &AnyObject) -> Option<(
+ }
+ 
+ thread_local! {
+-    /// Icons as tinted images, by their SVG and tint (main thread).
+-    static ICONS: RefCell<std::collections::HashMap<(Arc<str>, u32), Option<Retained<NSImage>>>> =
++    /// Icons as images, by their SVG and tint (main thread).
++    static ICONS: RefCell<std::collections::HashMap<(Arc<str>, Option<u32>), Option<Retained<NSImage>>>> =
+         RefCell::new(std::collections::HashMap::new());
+ }
+ 
+-/// The SVG `svg` as an image whose opaque shapes take `tint`, made once.
+-fn icon(svg: &Arc<str>, tint: nsh_core::Color) -> Option<Retained<NSImage>> {
+-    let (r, g, b, a) = tint.to_f64();
+-    let key = ((r * 255.0) as u32) << 24 | ((g * 255.0) as u32) << 16 | ((b * 255.0) as u32) << 8 | (a * 255.0) as u32;
++/// The SVG `svg` as an image, made once: its opaque shapes in `tint`, or in
++/// its own colors without one.
++fn icon(svg: &Arc<str>, tint: Option<nsh_core::Color>) -> Option<Retained<NSImage>> {
+     ICONS.with_borrow_mut(|icons| {
+         icons
+-            .entry((svg.clone(), key))
+-            .or_insert_with(|| tinted(svg, tint))
++            .entry((svg.clone(), tint.map(|t| t.0)))
++            .or_insert_with(|| match tint {
++                Some(tint) => tinted(svg, tint),
++                None => document(svg),
++            })
+             .clone()
+     })
+ }
+ 
+-fn tinted(svg: &str, tint: nsh_core::Color) -> Option<Retained<NSImage>> {
++fn document(svg: &str) -> Option<Retained<NSImage>> {
+     let data = objc2_foundation::NSData::with_bytes(svg.as_bytes());
+-    let image = NSImage::initWithData(NSImage::alloc(), &data)?;
++    NSImage::initWithData(NSImage::alloc(), &data)
++}
++
++fn tinted(svg: &str, tint: nsh_core::Color) -> Option<Retained<NSImage>> {
++    let image = document(svg)?;
+     let size = image.size();
+     let color = crate::text_input::ns_color(tint);
+     let source = image.clone();
+@@ -655,8 +708,12 @@ fn label_width(label: &str, font: &NSFont) -> f64 {
+     size.width
+ }
+ 
+-fn label_room(label: &str, font: &NSFont, d: &InputDecoration) -> f64 {
+-    f64::from(d.label_inset) + label_width(label, font) + f64::from(d.space_after)
++/// The label of `d` as it fits `view`'s text.
++fn chip<'a>(view: &NSTextView, d: &InputDecoration, label: &'a str, base: &NSFont) -> ChipFit<'a> {
++    let font = label_font(base, d);
++    let zero = if d.max_width > 0.0 { label_width("0", base) } else { 0.0 };
++    let container = view.bounds().size.width;
++    fit_chip(d, label, container as f32, zero as f32, |text| label_width(text, &font) as f32)
+ }
+ 
+ fn label_string(label: &str, font: &NSFont, color: Option<&NSColor>) -> Retained<objc2_foundation::NSAttributedString> {
+diff --git a/crates/nsh-platform-macos/src/text_input.rs b/crates/nsh-platform-macos/src/text_input.rs
+index 24a4124..4a74c01 100644
+--- a/crates/nsh-platform-macos/src/text_input.rs
++++ b/crates/nsh-platform-macos/src/text_input.rs
+@@ -78,7 +78,7 @@ use objc2::{
+ };
+ use objc2_app_kit::{
+     NSAccessibilityConfirmAction, NSApplication, NSBorderType, NSCell, NSColor, NSControl,
+-    NSControlTextEditingDelegate, NSDragOperation, NSDraggingInfo, NSEvent, NSEventModifierFlags,
++    NSControlTextEditingDelegate, NSCursor, NSDragOperation, NSDraggingInfo, NSEvent, NSEventModifierFlags,
+     NSEventPhase, NSEventType, NSFocusRingType, NSFont, NSFontAttributeName,
+     NSForegroundColorAttributeName, NSGestureRecognizer, NSGestureRecognizerState,
+     NSKernAttributeName, NSLineBreakMode, NSMutableParagraphStyle, NSParagraphStyle,
+@@ -1855,16 +1855,40 @@ define_text_view!(
+         fn mouse_down(&self, event: &NSEvent) {
+             let input = self.ivars().get().and_then(|cx| cx.input.upgrade());
+             if let Some(input) = &input {
++                // Where a press opens the context menu it presses nothing.
++                let pressed = (!event.modifierFlags().contains(NSEventModifierFlags::Control))
++                    .then(|| input.decoration_at(event))
++                    .flatten();
++                input.decor.press(pressed.and_then(|(d, _)| d.key));
+                 input.track_press(event, || {
+                     // SAFETY: NSTextView's own mouseDown handler on the main thread.
+                     let _: () = unsafe { msg_send![super(self), mouseDown: event] };
+                 });
++                // AppKit tracked the press up to here: its last event is the
++                // release.
++                input.decoration_released(event);
+             } else {
+                 // SAFETY: NSTextView's own mouseDown handler on the main thread.
+                 let _: () = unsafe { msg_send![super(self), mouseDown: event] };
+             }
+         }
+ 
++        /// The text's cursor, but the pointing hand over a decoration that
++        /// asks for it.
++        #[unsafe(method(mouseMoved:))]
++        fn mouse_moved(&self, event: &NSEvent) {
++            // SAFETY: NSTextView's own method.
++            let _: () = unsafe { msg_send![super(self), mouseMoved: event] };
++            self.point_at_decoration(event);
++        }
++
++        #[unsafe(method(cursorUpdate:))]
++        fn cursor_update(&self, event: &NSEvent) {
++            // SAFETY: NSTextView's own method.
++            let _: () = unsafe { msg_send![super(self), cursorUpdate: event] };
++            self.point_at_decoration(event);
++        }
++
+         #[unsafe(method(becomeFirstResponder))]
+         fn become_first_responder(&self) -> bool {
+             // SAFETY: NSTextView's own method.
+@@ -3118,7 +3142,124 @@ define_class!(
+     }
+ );
+ 
++impl TextArea {
++    fn point_at_decoration(&self, event: &NSEvent) {
++        let input = self.ivars().get().and_then(|cx| cx.input.upgrade());
++        if input
++            .and_then(|input| input.decoration_at(event))
++            .is_some_and(|(d, _)| d.pointer)
++        {
++            NSCursor::pointingHandCursor().set();
++        }
++    }
++}
++
++thread_local! {
++    /// The input the mouse is over (main thread).
++    static POINTED: RefCell<Option<objc2::rc::Weak<NSView>>> = const { RefCell::new(None) };
++}
++
++/// The mouse is over the editor hosted in input view `over`, at a point in
++/// its coordinates, or over no editor: `onDecorationHover`.
++pub(crate) fn pointer_over(surface: &Surface, over: Option<(&NshView, f32, f32)>) {
++    let over = over.filter(|(view, ..)| view.state().input.is_some());
++    let next = over.map(|(view, ..)| objc2::rc::Weak::new(view.ns()));
++    let last = POINTED.replace(next).and_then(|weak| weak.load());
++    if let Some(last) = last.as_deref().and_then(NshView::from_ns)
++        && over.is_none_or(|(view, ..)| view.id() != last.id())
++    {
++        hover_decoration(surface, &last, None);
++    }
++    if let Some((view, x, y)) = over {
++        hover_decoration(surface, view, Some(NSPoint::new(x.into(), y.into())));
++    }
++}
++
++/// Reports the decoration at `at` in input view `view` (`None`: the mouse
++/// left it) when that changed.
++fn hover_decoration(surface: &Surface, view: &NshView, at: Option<NSPoint>) {
++    let (id, input) = {
++        let state = view.state();
++        if !state.events.contains(EventKind::DecorationHover) {
++            return;
++        }
++        let Some(input) = state.input.clone() else {
++            return;
++        };
++        (state.id, input)
++    };
++    let over = at.and_then(|at| input.decoration_under(at, &input.pad));
++    if !input.decor.hover(over.as_ref().and_then(|(d, _)| d.key.clone())) {
++        return;
++    }
++    let over = over.as_ref().map(|(d, bounds)| (d, *bounds));
++    surface.event(
++        id,
++        EventKind::DecorationHover,
++        nsh_core::input_decorations::hover_payload(over),
++    );
++}
++
+ impl InputState {
++    /// The decoration with a key at `at`, a point in `from`'s coordinates,
++    /// and its fill in the input.
++    fn decoration_under(
++        &self,
++        at: NSPoint,
++        from: &NSView,
++    ) -> Option<(nsh_core::InputDecoration, Bounds<Points>)> {
++        let Editor::Area { view, .. } = self.editor.borrow().clone() else {
++            return None;
++        };
++        let at = view.convertPoint_fromView(at, Some(from));
++        let (d, fill) =
++            crate::text_decorations::decoration_at(&view, &self.decor, at, || self.decor_base().font)?;
++        let fill = view.convertRect_toView(fill, Some(&self.pad));
++        let bounds = Bounds {
++            origin: Point::new(px(fill.origin.x as f32), px(fill.origin.y as f32)),
++            size: Size::new(px(fill.size.width as f32), px(fill.size.height as f32)),
++        };
++        Some((d, bounds))
++    }
++
++    /// The decoration under mouse `event`.
++    fn decoration_at(&self, event: &NSEvent) -> Option<(nsh_core::InputDecoration, Bounds<Points>)> {
++        let at = self.pad.convertPoint_fromView(event.locationInWindow(), None);
++        self.decoration_under(at, &self.pad)
++    }
++
++    /// The press `down` began is over: `onDecorationPress` when it came up
++    /// on the decoration it went down on.
++    fn decoration_released(&self, down: &NSEvent) {
++        let Some((surface, view, _)) = self.cx.get() else {
++            return;
++        };
++        let up = NSApplication::sharedApplication(surface.mtm)
++            .currentEvent()
++            .filter(|e| e.r#type() == NSEventType::LeftMouseUp);
++        let over = up.and_then(|up| self.decoration_at(&up));
++        let key = over.as_ref().and_then(|(d, _)| d.key.as_ref());
++        if !self.decor.release(key) {
++            return;
++        }
++        let (id, listens) = {
++            let state = view.state();
++            (state.id, state.events.contains(EventKind::DecorationPress))
++        };
++        if listens && let Some((d, bounds)) = over {
++            surface.event(
++                id,
++                EventKind::DecorationPress,
++                nsh_core::input_decorations::press_payload(
++                    &d,
++                    bounds,
++                    down.clickCount().max(1) as u32,
++                    crate::input::modifiers(down.modifierFlags()),
++                ),
++            );
++        }
++    }
++
+     /// The input's font and letter spacing, for its decorations.
+     fn decor_base(&self) -> crate::text_decorations::Base {
+         let config = self.config.borrow();
+@@ -4696,6 +4837,7 @@ fn place(view: &NshView, input: &InputState) {
+             if scroller.frame().size != before && editor.focused() {
+                 reveal_caret_later(view);
+             }
++            crate::text_decorations::resized(view, &input.decor, || input.decor_base());
+         }
+     }
+ }
+@@ -5177,6 +5319,15 @@ pub(crate) fn decorations(view: &NshView, list: std::sync::Arc<[nsh_core::InputD
+         return;
+     };
+     crate::text_decorations::set(text, &input.decor, list, &input.decor_base());
++    if input.decor.left()
++        && let Some((surface, ..)) = input.cx.get()
++    {
++        surface.event(
++            view.id(),
++            EventKind::DecorationHover,
++            nsh_core::input_decorations::hover_payload(None),
++        );
++    }
+ }
+ 
+ /// The view's animated values changed (a frame of a native animation):
+diff --git a/docs/dev/input-decorations.md b/docs/dev/input-decorations.md
+index 45c9278..a280401 100644
+--- a/docs/dev/input-decorations.md
++++ b/docs/dev/input-decorations.md
+@@ -1,7 +1,10 @@
+ # Input decorations
+ 
+ Status: macOS implemented (`crates/nsh-platform-macos/src/text_decorations.rs`); the other platforms receive the
+-decorations and draw the text undecorated, with the design below.
++decorations and draw the text undecorated, with the design below. What no text system decides is shared
++(`crates/nsh-core/src/input_decorations`): how an edit moves the list, the caret and edits around atomic ranges, where
++a fill sits, how wide a chip gets, and the pointer. Its cases are in `cases.json` there, for the platforms that have to
++write those rules again in their own language (Android's Java, the web's JavaScript).
+ 
+ `decorations` on `Input` (`Prop::Decorations`, [`nsh_core::InputDecoration`]) styles ranges of a text input's text
+ without changing the text: syntax colors in a chat composer, a mention or an attached file shown as a chip. The text,
+@@ -17,17 +20,30 @@ again. A decoration is the union of what the platforms need to draw a code edito
+ | Field | What it does |
+ |---|---|
+ | `color`, `underline`, `strikethrough`, `hidden` | Drawing only: never changes where text is |
+-| `background`, `border`, `radius`, `height`, `block` | A fill behind the range (a pill, inline code's box, a fenced block's band) |
++| `background`, `border`, `border_dashed`, `radius`, `height`, `block` | A fill behind the range (a pill, inline code's box). Without a `height` it covers the font's box on each line, as CSS fills an inline element, so the space between lines shows; with one it is centered as `vertical-align: middle` centers it |
+ | `weight`, `italic`, `font_scale` | Font of the range: changes the glyphs' widths |
+ | `space_after` | Room after the range's last character (kerning) |
+-| `collapsed`, `label`, `label_inset` | The range takes no room; a `label` is drawn in the fill in its place |
+-| `icon`, `icon_color`, `icon_inset`, `icon_size` | An SVG drawn in the fill |
++| `collapsed`, `label`, `label_inset`, `margin`, `max_width` | The range takes no room; a `label` is drawn in the fill in its place, cut with an ellipsis at `max_width`, with `margin` on both sides |
++| `icon`, `icon_color`, `icon_original`, `icon_inset`, `icon_size` | An SVG drawn in the fill, tinted or in its own colors |
+ | `atomic` | The caret steps over the range; an edit that reaches into it replaces all of it |
++| `key`, `pointer` | The pointer is on the range: `onDecorationPress`, `onDecorationHover`, the pointing hand |
+ 
+ The list answers the text JS last read. A platform moves it by each edit until the next list comes (ranges after the
+ edit shift by its length, ranges it cuts go), so typing never repaints a style one character off. Nothing is applied
+ over an input method's marked text; the list applies once the composition ends.
+ 
++## The pointer
++
++A decoration with a `key` hears the pointer over its fill. The input reports, with the key, the range as the edits
++since moved it, and the fill's `bounds` in the input (the engine adds `pageBounds`, as for `onCaretMove`):
++
++- `onDecorationPress` when the main button or a finger goes down and up on the same decoration, with `clicks` in a
++  row and the modifier keys held. The press still does what a press in the text does: an app that opens a chip on
++  `clicks === 1` and takes it apart on `clicks === 2` behaves as a web page with `click` and `dblclick`.
++- `onDecorationHover` when the mouse comes over a decoration, and with a `null` key when it leaves: by moving, by the
++  text scrolling, or by the decoration going with an edit. A tooltip is the app's `Overlay` at `pageBounds`; the
++  core's own hints belong to elements, and a decoration is none.
++
+ ## macOS (implemented)
+ 
+ - Drawing attributes are TextKit 2 rendering attributes, set by a `renderingAttributesValidator` per laid-out fragment
+@@ -37,7 +53,8 @@ over an input method's marked text; the list applies once the composition ends.
+   point font), reset to the input's own where the previous list set them; the typing attributes keep the input's font
+   and kerning.
+ - Fills, borders, icons and labels are drawn by the text view under its text (`drawViewBackgroundInRect:`), from the
+-  segments `enumerateTextSegmentsInRange:` gives, limited to the viewport's range.
++  segments `enumerateTextSegmentsInRange:` gives, limited to the viewport's range. Those rectangles also find what the
++  pointer is on.
+ - Atomic ranges: `textView:willChangeSelectionFromCharacterRange:toCharacterRange:` snaps the caret and selection;
+   `textView:shouldChangeTextInRange:replacementString:` turns an edit that cuts one into the replacement of all of it,
+   through `insertText:replacementRange:`, so it is one user edit (reported, undone as one).
