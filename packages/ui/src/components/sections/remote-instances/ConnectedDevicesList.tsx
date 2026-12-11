@@ -1,10 +1,12 @@
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { SettingsCheckboxRow } from '@/components/sections/shared/SettingsSection';
 import { useId } from 'react';
 import type { PendingPairingRecord, RemoteClientRecord } from '@/lib/api/types';
 import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
 import { formatDateTimeForPreference } from '@/lib/timeFormat';
 import { useUIStore } from '@/stores/useUIStore';
+import { allowHubAgents, type HubAgentsActions } from './hubAgents';
 
 function accessMethod(client: RemoteClientRecord) {
   if (client.clientKind === 'desktop-local' || client.authMethod === 'desktop') return 'settings.machines.devices.byDesktop';
@@ -18,11 +20,12 @@ function accessMethod(client: RemoteClientRecord) {
   }
 }
 
-export function ConnectedDevicesList({ clients, pending, loading, onRevoke, onCancelPending }: {
+export function ConnectedDevicesList({ clients, pending, loading, onRevoke, agents, onCancelPending }: {
   clients: RemoteClientRecord[];
   pending: PendingPairingRecord[];
   loading: boolean;
   onRevoke: (client: RemoteClientRecord) => void;
+  agents: HubAgentsActions;
   onCancelPending: (id: string) => void;
 }) {
   const { t } = useI18n();
@@ -45,6 +48,7 @@ export function ConnectedDevicesList({ clients, pending, loading, onRevoke, onCa
     <ul className="oc-tile rounded-xl px-3.5 py-1">
       {rows.map((client) => {
         const name = client.authMethod === 'account-grant' ? client.deviceName || client.label : client.label;
+        const hubs = active.filter((entry) => entry.agentsOff !== undefined && (entry.id === client.id || entry.issuedBy === client.id));
         const isLocalDesktop = client.clientKind === 'desktop-local' || client.authMethod === 'desktop';
         const created = new Date(client.createdAt);
         const since = Number.isFinite(created.getTime()) && created.getTime() > 0
@@ -53,26 +57,38 @@ export function ConnectedDevicesList({ clients, pending, loading, onRevoke, onCa
             : new Intl.DateTimeFormat(getCurrentIntlLocale(), { dateStyle: 'medium' }).format(created)
           : null;
         return (
-          <li key={client.id} className="flex min-h-11 items-center gap-2 py-1.5">
-            <Icon name={isLocalDesktop ? 'server' : 'smartphone'} className="size-4 shrink-0 text-muted-foreground" />
-            <span className="flex min-w-0 flex-1 items-baseline gap-2">
-              <span dir="auto" className="shrink-0 truncate typography-ui-label font-medium max-w-[60%]" title={name}>{name}</span>
-              <span id={`${descriptionId}-${client.id}`} className="min-w-0 truncate typography-meta text-muted-foreground">
-                {t(accessMethod(client))}
-                {since && <> · {t('settings.machines.devices.usesSince', { time: since })}</>}
+          <li key={client.id} className="py-1.5">
+            <div className="flex min-h-8 items-center gap-2">
+              <Icon name={isLocalDesktop ? 'server' : 'smartphone'} className="size-4 shrink-0 text-muted-foreground" />
+              <span className="flex min-w-0 flex-1 items-baseline gap-2">
+                <span dir="auto" className="shrink-0 truncate typography-ui-label font-medium max-w-[60%]" title={name}>{name}</span>
+                <span id={`${descriptionId}-${client.id}`} className="min-w-0 truncate typography-meta text-muted-foreground">
+                  {t(accessMethod(client))}
+                  {since && <> · {t('settings.machines.devices.usesSince', { time: since })}</>}
+                </span>
               </span>
-            </span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              className="-me-1.5 shrink-0 !font-normal text-muted-foreground hover:text-destructive"
-              aria-label={t('settings.machines.devices.revoke', { name })}
-              aria-describedby={`${descriptionId}-${client.id}`}
-              onClick={() => onRevoke(client)}
-            >
-              {t('settings.remoteInstances.clientAuth.actions.revoke')}
-            </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="-me-1.5 shrink-0 !font-normal text-muted-foreground hover:text-destructive"
+                aria-label={t('settings.machines.devices.revoke', { name })}
+                aria-describedby={`${descriptionId}-${client.id}`}
+                onClick={() => onRevoke(client)}
+              >
+                {t('settings.remoteInstances.clientAuth.actions.revoke')}
+              </Button>
+            </div>
+            {hubs.length > 0 ? (
+              <SettingsCheckboxRow
+                className="ms-6 pb-1"
+                checked={hubs.every((hub) => !hub.agentsOff)}
+                onChange={(allowed) => void allowHubAgents(hubs, allowed, agents)}
+                label={t('settings.machines.devices.agents', { name })}
+                ariaLabel={t('settings.machines.devices.agents', { name })}
+                description={t('settings.machines.devices.agentsHint', { name })}
+              />
+            ) : null}
           </li>
         );
       })}

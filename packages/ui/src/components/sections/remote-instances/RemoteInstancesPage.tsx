@@ -1416,7 +1416,7 @@ export const RemoteInstancesPage: React.FC = () => {
           >
             <MachineAccessField onChange={() => void loadRemoteClients({ silent: true })} />
             <RelayConflictNotice clientAuth={deviceAuth} />
-            <ConnectedDevicesList clients={remoteClients} pending={pendingPairings} loading={remoteClientsLoading} onRevoke={(client) => void revokeRemoteClient(client)} onCancelPending={(id) => void cancelPendingPairing(id)} />
+            <ConnectedDevicesList clients={remoteClients} pending={pendingPairings} loading={remoteClientsLoading} onRevoke={(client) => void revokeRemoteClient(client)} agents={{ clientAuth, onChanged: () => void loadRemoteClients({ silent: true }), onError: setRemoteClientError }} onCancelPending={(id) => void cancelPendingPairing(id)} />
             {remoteClientError ? <p dir="auto" className="typography-meta text-[var(--status-error)]">{remoteClientError}</p> : null}
           </SettingsSection>
         ) : null}

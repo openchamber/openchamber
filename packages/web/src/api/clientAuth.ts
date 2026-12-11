@@ -120,6 +120,17 @@ export const createWebClientAuthAPI = (): ClientAuthAPI => ({
     return payload;
   },
 
+  async setAgentsOff(id: string, agentsOff: boolean): Promise<void> {
+    const response = await runtimeFetch(`/api/client-auth/clients/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ agentsOff }),
+    });
+    if (response.ok) return;
+    const payload = await jsonOrNull<{ error?: string }>(response);
+    throw new Error(payload?.error || response.statusText || 'Failed to change what this computer may do');
+  },
+
   getRelayHostStatus: () => requestRelayHostStatus('/api/openchamber/relay/status', 'GET'),
 
   resetRelayIdentity: () => requestRelayHostStatus('/api/openchamber/relay/reset-identity', 'POST'),

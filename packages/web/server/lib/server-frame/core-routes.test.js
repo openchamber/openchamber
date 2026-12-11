@@ -11,6 +11,7 @@ import { rememberRequestAccount } from '../client-auth/client-connections.js';
 import { createGitRepositoryCredentialRuntime } from '../git/repository-credential-runtime.js';
 import { createTunnelAuth } from '../tunnels/tunnel-auth.js';
 import { registerAuthAndAccessRoutes, registerCommonRequestMiddleware, registerHttpResponseDiagnostics, registerServerStatusRoutes, registerSettingsUtilityRoutes } from './core-routes.js';
+import { registerAgentsOffRoute } from '../client-auth/agents-off-route.js';
 import { registerHubExchangeRoute } from '../client-auth/hub-exchange-route.js';
 import { createPluginNotificationEmitter, registerNotificationEmitRoutes } from '../notifications/emit-route.js';
 import { createServerDiagnosticJournal } from '../diagnostics/server-journal.js';
@@ -1330,6 +1331,27 @@ describe('client auth routes', () => {
     expect(revoked.status).toBe(200);
     expect(revoked.body.revoked).toBe(true);
     expect(revoked.body.client.id).toBe(other.body.client.id);
+  });
+
+  it('lets the owner turn a hub\'s agents off, and never the hub itself', async () => {
+    const app = express();
+    const hub = { id: 'hub-1', clientKind: 'hub' };
+    let authContext = { type: 'client', clientId: hub.id, client: hub };
+    const dependencies = createDependencies({ resolveAuthContext: async () => authContext });
+    dependencies.remoteClientAuthRuntime.setAgentsOff = vi.fn(async (id, agentsOff) => (id === hub.id ? { ...hub, agentsOff } : null));
+    const { runWithClientManagementAuth } = registerAuthAndAccessRoutes(app, dependencies);
+    registerAgentsOffRoute(app, { express, runWithClientManagementAuth, remoteClientAuthRuntime: dependencies.remoteClientAuthRuntime });
+    const change = (id, body) => request(app).patch(`/api/client-auth/clients/${id}`).send(body);
+
+    await change(hub.id, { agentsOff: false }).expect(403);
+    expect(dependencies.remoteClientAuthRuntime.setAgentsOff).not.toHaveBeenCalled();
+
+    authContext = { type: 'session' };
+    await change(hub.id, { agentsOff: true }).expect(200, { client: { ...hub, agentsOff: true } });
+    await change(hub.id, { agentsOff: 'yes' }).expect(400);
+    await change('phone-1', { agentsOff: true }).expect(404);
+    authContext = { type: 'client', clientId: 'desktop', client: { id: 'desktop', clientKind: 'desktop-local' } };
+    await change(hub.id, { agentsOff: false }).expect(200, { client: { ...hub, agentsOff: false } });
   });
 
   it('lets the local desktop client list and revoke every device', async () => {

@@ -1,6 +1,11 @@
 export const NODE_AGENT_TOOLS_CAPABILITY = 'node.agent-tools.v1';
 export const NODE_AGENT_ROUTE = '/api/openchamber/node/agent-action';
 
+export const AGENTS_OFF = {
+  error: "This machine's owner turned off agent tools and workflows from your computer. Do the work somewhere else, or ask the user.",
+  code: 'refused_by_policy',
+} as const;
+
 export const SCHEDULER_ACTIONS = new Set([
   'schedule.list', 'schedule.create', 'schedule.update', 'schedule.run', 'schedule.delete', 'schedule.toggle',
 ]);

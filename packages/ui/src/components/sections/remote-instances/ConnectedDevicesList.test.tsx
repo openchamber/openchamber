@@ -20,8 +20,9 @@ test('revokes only the selected way a computer can use this computer', async () 
   const root = createRoot(host);
   const hub = (overrides: Partial<RemoteClientRecord>): RemoteClientRecord => ({ id: 'hub-1', label: 'laptop', createdAt: '2026-01-01T17:01:00Z', lastUsedAt: null, revokedAt: null, clientKind: 'hub', ...overrides });
   const revoked: string[] = [];
+  const agents: [string, boolean][] = [];
   const render = (clients: RemoteClientRecord[]) => act(async () => root.render(
-    <I18nProvider><ConnectedDevicesList clients={clients} pending={[]} loading={false} onRevoke={(client) => revoked.push(client.id)} onCancelPending={() => undefined} /></I18nProvider>,
+    <I18nProvider><ConnectedDevicesList clients={clients} pending={[]} loading={false} onRevoke={(client) => revoked.push(client.id)} agents={{ clientAuth: { setAgentsOff: async (id, off) => { agents.push([id, off]); } }, onChanged: () => undefined, onError: () => undefined }} onCancelPending={() => undefined} /></I18nProvider>,
   ));
   try {
     const paired = hub({ id: 'paired', authMethod: 'pairing' });
@@ -41,6 +42,17 @@ test('revokes only the selected way a computer can use this computer', async () 
     expect(host.querySelectorAll('button')).toHaveLength(1);
     await act(async () => host.querySelector('button')?.click());
     expect(revoked).toEqual(['paired', 'account']);
+
+    const setting = 'Allow agent tools and workflows from laptop';
+    expect(host.textContent).not.toContain(setting);
+    const window = hub({ id: 'window', clientKind: 'desktop', authMethod: 'pairing' });
+    for (const clients of [[hub({ agentsOff: false })], [window, hub({ issuedBy: 'window', agentsOff: false }), hub({ id: 'hub-2', issuedBy: 'window', agentsOff: false })]]) {
+      await render(clients);
+      const rows = [...host.querySelectorAll<HTMLElement>('[aria-pressed]')].filter((row) => row.textContent?.includes(setting));
+      expect(rows.map((row) => row.getAttribute('aria-pressed'))).toEqual(['true']);
+      await act(async () => rows[0]?.click());
+    }
+    expect(agents).toEqual([['hub-1', true], ['hub-1', true], ['hub-2', true]]);
   } finally {
     await act(async () => root.unmount());
     browser.close();
