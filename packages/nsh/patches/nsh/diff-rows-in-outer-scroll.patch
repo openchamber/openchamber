@@ -1,0 +1,642 @@
+diff --git a/crates/nsh-base/src/diff/controller.rs b/crates/nsh-base/src/diff/controller.rs
+index c26cec2..54e47de 100644
+--- a/crates/nsh-base/src/diff/controller.rs
++++ b/crates/nsh-base/src/diff/controller.rs
+@@ -32,6 +32,40 @@ use crate::{
+     syntax::Token,
+ };
+ 
++/// Rows made of a view whose place is not known yet, and at least of one in
++/// view.
++const SCREEN: f32 = 40.0;
++
++/// The part of a view `own` tall to make rows for, as its top and height:
++/// `in_view` is the part the scroll views around it show (it may lie
++/// outside the view), `None` before it is known; `screen` is the least.
++/// `None` for a view further out of view than a viewport.
++fn shown_part(
++    in_view: Option<(Points, Points)>,
++    own: Points,
++    screen: Points,
++) -> Option<(Points, Points)> {
++    let Some((top, bottom)) = in_view else {
++        return Some((Points::ZERO, screen));
++    };
++    let viewport = (bottom - top).max(Points::ZERO);
++    if top - viewport > own || bottom + viewport < Points::ZERO {
++        return None;
++    }
++    let top = top.clamp(Points::ZERO, own);
++    let bottom = bottom.clamp(top, own);
++    Some((top, (bottom - top).max(screen)))
++}
++
++/// `rows` and those of `also`, in order.
++fn rows_with(rows: Range<usize>, also: Option<Range<usize>>) -> Vec<usize> {
++    let also = also.unwrap_or(0..0);
++    (also.start..also.end.min(rows.start))
++        .chain(rows.clone())
++        .chain(also.start.max(rows.end)..also.end)
++        .collect()
++}
++
+ /// Columns a tab takes.
+ pub(crate) const TAB: usize = 4;
+ 
+@@ -787,6 +821,13 @@ pub(crate) struct Dv {
+     /// The views standing there, in the old side and in the new one (or the
+     /// one column).
+     pub(crate) position_view: [ElementRef; 2],
++    /// The view, and the box of its rows.
++    pub(crate) root: ElementRef,
++    pub(crate) rows_view: ElementRef,
++    /// The part of the view that the scroll views around it show.
++    pub(crate) in_view: Signal<Option<(Points, Points)>>,
++    /// The part of the rows a text selection reaches.
++    pub(crate) selected_part: Signal<Option<(Points, Points)>>,
+     /// The rows made last.
+     rows_window: crate::window::RowWindow,
+     /// A jump the ref asked for before the first layout, made once the
+@@ -835,6 +876,10 @@ impl Dv {
+             marks: computed(move || props.marks.with(|list| marks::by_line(list))),
+             position: signal(None),
+             position_view: [element_ref(), element_ref()],
++            root: element_ref(),
++            rows_view: element_ref(),
++            in_view: signal(None),
++            selected_part: signal(None),
+             rows_window: Default::default(),
+             pending_jump: Rc::default(),
+         };
+@@ -956,16 +1001,42 @@ impl Dv {
+     }
+ 
+     /// The rows in view, and a few around them.
++    ///
++    /// None of a view out of view by a viewport or more: one as tall as its
++    /// rows, in a scroll view of the app's.
+     pub(crate) fn visible_rows(&self) -> Range<usize> {
+         self.geo.get();
++        let inset = self.content_inset();
++        let scroll = self.content_scroll_y.get() - inset.top;
++        let own = self.viewport.get().height;
+         let st = self.st.borrow();
+-        let lh = st.font.line_height.max(px(1.0));
+-        let y = (self.content_scroll_y.get() - self.content_inset().top).max(Points::ZERO);
+-        let height = self.viewport.get().height.max(lh * 40.0);
+-        let visible = st.geometry.range(y, height, 0);
++        let screen = st.font.line_height.max(px(1.0)) * SCREEN;
++        let own = match own > Points::ZERO {
++            true => own,
++            // Not laid out yet: as tall as its rows, at most.
++            false => st.geometry.height() + inset.top + inset.bottom,
++        };
++        let Some((top, height)) = shown_part(self.in_view.get(), own, screen) else {
++            return 0..0;
++        };
++        let visible = st
++            .geometry
++            .range((scroll + top).max(Points::ZERO), height, 0);
+         self.rows_window.rows(visible, st.geometry.rows())
+     }
+ 
++    /// The rows to make: those in view and around it, and those a text
++    /// selection reaches, which letting them go would cut.
++    pub(crate) fn made_rows(&self) -> Vec<usize> {
++        let rows = self.visible_rows();
++        let selected = self.selected_part.get().map(|(top, bottom)| {
++            let st = self.st.borrow();
++            let last = (bottom - px(1.0)).max(top);
++            st.geometry.range(top, last - top, 0)
++        });
++        rows_with(rows, selected)
++    }
++
+     // The ref.
+ 
+     pub(crate) fn hunks(&self) -> Vec<DiffHunk> {
+@@ -1394,6 +1465,64 @@ mod tests {
+         assert_eq!(texts, vec![("a", false), ("b", true), ("  c", false)]);
+     }
+ 
++    #[test]
++    fn a_view_makes_rows_for_its_part_in_view() {
++        let part = |top: f32, bottom: f32, own: f32| {
++            shown_part(Some((px(top), px(bottom))), px(own), px(100.0))
++                .map(|(top, height)| (top.0, height.0))
++        };
++        // Its place not known yet: a screenful, however tall it is.
++        assert_eq!(
++            shown_part(None, px(9000.0), px(100.0)),
++            Some((px(0.0), px(100.0)))
++        );
++        // All of it in view, and a screenful at least.
++        assert_eq!(part(0.0, 600.0, 600.0), Some((0.0, 600.0)));
++        assert_eq!(part(0.0, 50.0, 50.0), Some((0.0, 100.0)));
++        // As tall as its rows, in a viewport of 600: what shows of it.
++        assert_eq!(part(4000.0, 4600.0, 9000.0), Some((4000.0, 600.0)));
++        assert_eq!(part(-400.0, 200.0, 9000.0), Some((0.0, 200.0)));
++        assert_eq!(part(8800.0, 9400.0, 9000.0), Some((8800.0, 200.0)));
++        // Within a viewport of it: its near end, ahead of the scroll.
++        assert_eq!(part(-1100.0, -500.0, 9000.0), Some((0.0, 100.0)));
++        assert_eq!(part(9500.0, 10100.0, 9000.0), Some((9000.0, 100.0)));
++        // Further: nothing.
++        assert_eq!(part(-1300.0, -700.0, 9000.0), None);
++        assert_eq!(part(9700.0, 10300.0, 9000.0), None);
++    }
++
++    #[test]
++    fn small_scroll_steps_around_a_view_keep_its_rows() {
++        let geometry = Geometry::new(&[1; 1000], &[], px(20.0));
++        let window = crate::window::RowWindow::default();
++        let made = |top: f32| {
++            let part = Some((px(top), px(top + 800.0)));
++            let (top, height) = shown_part(part, geometry.height(), px(800.0)).unwrap();
++            window.rows(geometry.range(top, height, 0), geometry.rows())
++        };
++        let first = made(4000.0);
++        assert!(first.len() < 150, "{first:?}");
++        for step in 1..=10 {
++            assert_eq!(made(4000.0 + step as f32 * 10.0), first);
++        }
++        // Far down, the rows before are let go.
++        let far = made(15000.0);
++        assert!(far.start > first.end && far.len() < 150, "{far:?}");
++    }
++
++    #[test]
++    fn rows_a_selection_reaches_are_made_too() {
++        assert_eq!(rows_with(5..8, None), [5, 6, 7]);
++        assert_eq!(rows_with(5..8, Some(1..3)), [1, 2, 5, 6, 7]);
++        assert_eq!(rows_with(5..8, Some(9..11)), [5, 6, 7, 9, 10]);
++        // Over them, around them, and with none in view.
++        assert_eq!(rows_with(5..8, Some(4..6)), [4, 5, 6, 7]);
++        assert_eq!(rows_with(5..8, Some(7..9)), [5, 6, 7, 8]);
++        assert_eq!(rows_with(5..8, Some(4..9)), [4, 5, 6, 7, 8]);
++        assert_eq!(rows_with(5..8, Some(6..7)), [5, 6, 7]);
++        assert_eq!(rows_with(0..0, Some(3..5)), [3, 4]);
++    }
++
+     #[test]
+     fn wide_characters_take_two_columns() {
+         assert_eq!(display_columns("a中文"), 5);
+diff --git a/crates/nsh-base/src/diff/view.rs b/crates/nsh-base/src/diff/view.rs
+index a3301eb..f25a93a 100644
+--- a/crates/nsh-base/src/diff/view.rs
++++ b/crates/nsh-base/src/diff/view.rs
+@@ -84,9 +84,24 @@ pub(crate) fn render(dv: Dv) -> impl IntoElement {
+         move || dv.rows_height()
+     };
+     let rows = visible_rows(dv.clone());
++    {
++        let dv = dv.clone();
++        nsh_core::element::watch_viewport(dv.root, move |part| {
++            let before = rows.get_untracked();
++            dv.in_view.set(part);
++            // Rows scrolled into view by a scroll view around it are
++            // highlighted as by its own.
++            if rows.get_untracked() != before {
++                dv.schedule_highlight();
++            }
++        });
++    }
++    let selected_part = dv.selected_part;
++    nsh_core::element::watch_selection(dv.rows_view, move |part| selected_part.set(part));
+     let split_dv = dv.clone();
+     let unified_dv = dv.clone();
+     view()
++        .element_ref(&dv.root)
+         .relative()
+         .overflow_hidden()
+         .text_color(move || theme().foreground)
+@@ -122,6 +137,7 @@ pub(crate) fn render(dv: Dv) -> impl IntoElement {
+                 )
+                 .child(
+                     view()
++                        .element_ref(&dv.rows_view)
+                         .relative()
+                         .flex_shrink_0()
+                         .ml(move || super::controller::clamp_inset(props.content_inset.get()).left)
+@@ -177,7 +193,7 @@ fn line_height(dv: &Dv) -> impl Fn() -> Points + Clone + 'static {
+ fn visible_rows(dv: Dv) -> Memo<Vec<usize>> {
+     computed(move || {
+         dv.rev.get();
+-        dv.visible_rows().collect()
++        dv.made_rows()
+     })
+ }
+ 
+diff --git a/crates/nsh-core/src/core/resize_anchor.rs b/crates/nsh-core/src/core/resize_anchor.rs
+index 6fa0653..9a72dca 100644
+--- a/crates/nsh-core/src/core/resize_anchor.rs
++++ b/crates/nsh-core/src/core/resize_anchor.rs
+@@ -84,7 +84,7 @@ impl<M: TextEngine> Core<M> {
+ 
+     /// Where view `key` is in the content of scroll view `view`, if it is
+     /// still inside.
+-    fn content_y(&self, view: Key, mut key: Key) -> Option<f32> {
++    pub(super) fn content_y(&self, view: Key, mut key: Key) -> Option<f32> {
+         let mut y = 0.0;
+         while key != view {
+             let node = self.nodes.get(key as usize)?;
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index 70cca91..f009171 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -28354,6 +28354,87 @@ fn reveals_a_view() {
+     assert_eq!(scroll(&mut c, Nearest), Some(250.0));
+ }
+ 
++#[test]
++fn a_view_s_part_in_view_follows_the_scroll_view_around_it() {
++    // 30 tall, 520 down the content of a scroll view 300 tall.
++    let mut c = scroll_around_view(500.0, 30.0);
++    let part = |c: &Core<FakeEngine>| {
++        let (top, bottom) = c.viewport_in(c.key(6).unwrap()).unwrap();
++        (top.0, bottom.0)
++    };
++    assert_eq!(part(&c), (-520.0, -220.0));
++    c.set_scroll_offset(2, point(px(0.0), px(510.0)), u32::MAX);
++    assert_eq!(part(&c), (-10.0, 290.0));
++    c.set_scroll_offset(2, point(px(0.0), px(535.0)), u32::MAX);
++    assert_eq!(part(&c), (15.0, 315.0));
++}
++
++#[test]
++fn a_text_selection_s_ends_are_found_in_a_view() {
++    let mut c = scroll_around_view(500.0, 30.0);
++    let of = |c: &Core<FakeEngine>, id| c.selection_in(c.key(id).unwrap());
++    assert_eq!(of(&c, 4), None);
++    c.set_kept(&[6]);
++    assert_eq!(of(&c, 4), Some((px(520.0), px(550.0))));
++    assert_eq!(of(&c, 6), Some((px(0.0), px(30.0))));
++    c.set_kept(&[]);
++    assert_eq!(of(&c, 4), None);
++}
++
++mod part_in_view {
++    use super::*;
++    use crate::{
++        element::{Root, watch_viewport},
++        prelude::*,
++    };
++
++    thread_local! {
++        /// What [`WatchesItsPart`] heard.
++        static PARTS: std::cell::RefCell<Vec<Option<(f32, f32)>>> = const {
++            std::cell::RefCell::new(Vec::new())
++        };
++    }
++
++    /// A view 50 tall, 400 down a scroll view 100 tall, that watches the part
++    /// of it in view.
++    #[component]
++    fn WatchesItsPart() -> impl IntoElement {
++        let part = element_ref();
++        watch_viewport(part, |at| {
++            PARTS.with_borrow_mut(|heard| heard.push(at.map(|(top, bottom)| (top.0, bottom.0))));
++        });
++        scroll()
++            .h(px(100.0))
++            .child(view().flex_shrink_0().h(px(400.0)))
++            .child(view().element_ref(&part).flex_shrink_0().h(px(50.0)))
++    }
++
++    #[test]
++    fn a_watch_hears_its_view_s_part_in_view_once_for_each_change() {
++        PARTS.with_borrow_mut(Vec::clear);
++        let mut c = core();
++        c.mount_root(&Root::new::<WatchesItsPart>(|| ()));
++        let mut scroll = None;
++        while let Some(batch) = c.commit() {
++            scroll = scroll.or(batch.items.iter().find_map(|i| match i {
++                MountItem::Create {
++                    id,
++                    kind: ViewKind::Scroll,
++                } => Some(*id),
++                _ => None,
++            }));
++        }
++        let heard = || PARTS.with_borrow(Vec::clone);
++        assert_eq!(heard(), [Some((-400.0, -300.0))]);
++        let scroll = scroll.expect("the scroll view");
++        for _ in 0..2 {
++            c.set_scroll_offset(scroll, point(px(0.0), px(350.0)), u32::MAX);
++            while c.commit().is_some() {}
++        }
++        assert_eq!(heard(), [Some((-400.0, -300.0)), Some((-50.0, 50.0))]);
++    }
++}
++
+ #[test]
+ fn revealing_an_inline_attachment_first_lays_out_its_culled_text() {
+     for nested in [false, true] {
+diff --git a/crates/nsh-core/src/core/watch.rs b/crates/nsh-core/src/core/watch.rs
+index 58f886f..dce40e3 100644
+--- a/crates/nsh-core/src/core/watch.rs
++++ b/crates/nsh-core/src/core/watch.rs
+@@ -13,8 +13,11 @@ use crate::{
+     NodeId, TextEngine,
+     element::{
+         ElementRef, ScrollEvent, caught, untracked,
+-        watch::{FocusHandler, Order, OrderElements, OrderHandler, ScrollHandler},
++        watch::{
++            FocusHandler, Order, OrderElements, OrderHandler, Place, PlaceHandler, ScrollHandler,
++        },
+     },
++    geometry::Points,
+ };
+ 
+ /// An order watch due to be looked at, taken out of the executor's list so
+@@ -42,6 +45,15 @@ struct SeenFocus {
+     last: Option<bool>,
+ }
+ 
++/// A place watch as one round sees it, taken out of the executor's list.
++struct SeenPlace {
++    id: u32,
++    place: Place,
++    target: Rc<dyn Fn() -> Option<NodeId>>,
++    handler: PlaceHandler,
++    last: Option<(Points, Points)>,
++}
++
+ impl<M: TextEngine> Core<M> {
+     /// Resolves the watches' targets and runs those whose target moved, was
+     /// laid out again or was found; whether a handler ran (another round
+@@ -49,7 +61,113 @@ impl<M: TextEngine> Core<M> {
+     pub(super) fn sync_watches(&mut self) -> bool {
+         let ordered = self.sync_orders();
+         let focused = self.sync_focus_watches();
+-        self.sync_scroll_watches() || ordered || focused
++        let placed = self.sync_place_watches();
++        self.sync_scroll_watches() || ordered || focused || placed
++    }
++
++    /// Tells the place watches whose part of their element changed; whether
++    /// a handler ran.
++    fn sync_place_watches(&mut self) -> bool {
++        let watches = self.components.executor.watches.clone();
++        let seen: Vec<SeenPlace> = watches
++            .borrow()
++            .places
++            .iter()
++            .map(|w| SeenPlace {
++                id: w.id,
++                place: w.place,
++                target: w.target.clone(),
++                handler: w.handler.clone(),
++                last: w.last,
++            })
++            .collect();
++        if seen.is_empty() {
++            return false;
++        }
++        let _entered = self.components.runtime.enter();
++        let mut ran = false;
++        for w in seen {
++            let now = untracked(|| (w.target)())
++                .and_then(|id| self.key(id).ok())
++                .and_then(|key| match w.place {
++                    // Under `display: none` it is as it was when it showed.
++                    Place::Viewport if self.displays_none(key) => w.last,
++                    Place::Viewport => self.viewport_in(key),
++                    Place::Selection => self.selection_in(key),
++                });
++            if now == w.last {
++                continue;
++            }
++            if let Some(kept) = watches
++                .borrow_mut()
++                .places
++                .iter_mut()
++                .find(|k| k.id == w.id)
++            {
++                kept.last = now;
++            }
++            if let Err(message) = caught(|| (w.handler)(now)) {
++                log::error!(target: "js", "a place watch failed: {message}");
++            }
++            self.apply_actions();
++            ran = true;
++        }
++        ran
++    }
++
++    /// The part of view `key` that the vertical scroll views around it and
++    /// its root view show, as its top and bottom in the view; `None` while
++    /// something between is not laid out.
++    pub(super) fn viewport_in(&self, key: Key) -> Option<(Points, Points)> {
++        let (mut from, mut to) = (f32::NEG_INFINITY, f32::INFINITY);
++        // Where the view starts in what `k` holds.
++        let mut start = 0.0;
++        let mut k = key;
++        loop {
++            let node = &self.nodes[k as usize];
++            let root = k == self.root || node.kind.is_root();
++            let viewport = match node.scroll.as_deref() {
++                _ if k == key => None,
++                _ if k == self.root => Some(self.viewport.height.0),
++                _ if root => Some(self.rounded_layout(node.layout?).size.height),
++                // A list in its parent's viewport scrolls nothing itself.
++                Some(scroll)
++                    if !scroll.horizontal && node.list.as_ref().is_none_or(|l| !l.parent) =>
++                {
++                    start -= self.content_offset(node, scroll).1;
++                    Some(node.frame.size.height.0)
++                }
++                _ => None,
++            };
++            if let Some(height) = viewport {
++                from = from.max(-start);
++                to = to.min(height - start);
++            }
++            if root {
++                break;
++            }
++            if node.parent == NO_KEY {
++                return None;
++            }
++            start += node.frame.origin.y.0;
++            k = node.parent;
++        }
++        // Frames are NaN until they are laid out.
++        (!start.is_nan() && !from.is_nan() && !to.is_nan()).then_some((Points(from), Points(to)))
++    }
++
++    /// Where the texts at the ends of the text selection are in view `key`:
++    /// the top of the first and the bottom of the last.
++    pub(super) fn selection_in(&self, key: Key) -> Option<(Points, Points)> {
++        self.selection_kept
++            .iter()
++            .filter_map(|&id| {
++                let end = self.key(id).ok()?;
++                let top = self.content_y(key, end)?;
++                let bottom = top + self.nodes[end as usize].frame.size.height.0;
++                (!bottom.is_nan()).then_some((Points(top), Points(bottom)))
++            })
++            .reduce(|(top, bottom), (t, b)| (top.min(t), bottom.max(b)))
+     }
+ 
+     /// Tells the focus watches whose element the focus came into or left
+diff --git a/crates/nsh-core/src/element/ambient.rs b/crates/nsh-core/src/element/ambient.rs
+index f27865e..aded378 100644
+--- a/crates/nsh-core/src/element/ambient.rs
++++ b/crates/nsh-core/src/element/ambient.rs
+@@ -2112,6 +2112,60 @@ impl super::NodeRef {
+     }
+ }
+ 
++/// Watches the part of `element` in view while the current owner lives:
++/// what the viewports of the scroll views and lists around it leave of it,
++/// down to the root view's, as its top and bottom in the element, which may
++/// lie outside it (it is scrolled out of view). `None` while the element is
++/// not laid out. The scroll views are whatever holds the element, the
++/// app's own included, each where it shows now.
++///
++/// `handler` hears it at the end of the commit round that changed it, so
++/// with each step of a scroll around the element; what it changes goes out
++/// in the same batch. A view as tall as its rows makes those in view this
++/// way (a list's, [`super::ListViewport::Parent`], for rows that are no
++/// list's).
++#[doc(hidden)]
++pub fn watch_viewport(
++    element: super::ElementRef,
++    handler: impl Fn(Option<(Points, Points)>) + 'static,
++) {
++    watch_place(super::watch::Place::Viewport, element, handler);
++}
++
++/// Watches where the ends of the surface's text selection are in `element`
++/// while the current owner lives: from the top of the first text to the
++/// bottom of the last, in the element (no scroll view between them
++/// scrolls vertically); `None` while it has none of them. A view that makes
++/// its rows as they scroll into view keeps those with the selection made,
++/// as lists do.
++#[doc(hidden)]
++pub fn watch_selection(
++    element: super::ElementRef,
++    handler: impl Fn(Option<(Points, Points)>) + 'static,
++) {
++    watch_place(super::watch::Place::Selection, element, handler);
++}
++
++fn watch_place(
++    place: super::watch::Place,
++    element: super::ElementRef,
++    handler: impl Fn(Option<(Points, Points)>) + 'static,
++) {
++    let owner = Owner::current();
++    let handler = Rc::new(move |at: Option<(Points, Points)>| owner.run(|| handler(at)));
++    let watches = executor().watches.clone();
++    let id = watches
++        .borrow_mut()
++        .add_place(place, Rc::new(move || element.node()), handler);
++    let weak = Rc::downgrade(&watches);
++    cleanup(move || {
++        if let Some(watches) = weak.upgrade() {
++            let removed = watches.borrow_mut().remove_place(id);
++            drop(removed);
++        }
++    });
++}
++
+ /// Watches the order the tree has the elements `elements` gives in, while
+ /// the current owner lives: `handler` hears it as indices into that list
+ /// (`[2, 0, 1]`: the third element comes first; elements carried by no
+diff --git a/crates/nsh-core/src/element/watch.rs b/crates/nsh-core/src/element/watch.rs
+index b155181..753e0c8 100644
+--- a/crates/nsh-core/src/element/watch.rs
++++ b/crates/nsh-core/src/element/watch.rs
+@@ -29,11 +29,19 @@
+ //! which views are in `focus-within`, so such a watch costs nothing until
+ //! the focus moves, and its handler runs at the end of that commit round.
+ 
++//!
++//! And views watch where an element of theirs shows, and where the ends of a
++//! text selection in it are ([`super::watch_viewport`],
++//! [`super::watch_selection`]): a view as tall as its rows makes those in the
++//! viewport of whatever scroll view it is in. The core reads both from its
++//! layout at the end of each commit round.
++
+ use std::{cell::Cell, rc::Rc};
+ 
+ use crate::{
+     NodeId,
+     element::{ElementRef, events::ScrollEvent},
++    geometry::Points,
+ };
+ 
+ /// A scroll watch's handler.
+@@ -89,6 +97,30 @@ pub(crate) struct FocusWatch {
+     pub(crate) last: Option<bool>,
+ }
+ 
++/// What a place watch asks of its element.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub(crate) enum Place {
++    /// The part of it in view ([`super::watch_viewport`]).
++    Viewport,
++    /// The part a text selection reaches ([`super::watch_selection`]).
++    Selection,
++}
++
++/// A place watch's handler: the part's top and bottom in the element,
++/// `None` while there is none.
++pub(crate) type PlaceHandler = Rc<dyn Fn(Option<(Points, Points)>)>;
++
++/// One view's watch of a part of an element.
++pub(crate) struct PlaceWatch {
++    pub(crate) id: u32,
++    pub(crate) place: Place,
++    /// The element watched, resolved again in every commit.
++    pub(crate) target: Rc<dyn Fn() -> Option<NodeId>>,
++    pub(crate) handler: PlaceHandler,
++    /// What it last reported.
++    pub(crate) last: Option<(Points, Points)>,
++}
++
+ /// The views' watches, oldest first.
+ #[derive(Default)]
+ pub(crate) struct Watches {
+@@ -96,6 +128,7 @@ pub(crate) struct Watches {
+     pub(crate) list: Vec<Watch>,
+     pub(crate) orders: Vec<Order>,
+     pub(crate) focus: Vec<FocusWatch>,
++    pub(crate) places: Vec<PlaceWatch>,
+ }
+ 
+ impl Watches {
+@@ -178,6 +211,32 @@ impl Watches {
+         Some(self.focus.remove(i))
+     }
+ 
++    /// Adds a place watch; its id.
++    pub(crate) fn add_place(
++        &mut self,
++        place: Place,
++        target: Rc<dyn Fn() -> Option<NodeId>>,
++        handler: PlaceHandler,
++    ) -> u32 {
++        let id = self.next;
++        self.next += 1;
++        self.places.push(PlaceWatch {
++            id,
++            place,
++            target,
++            handler,
++            last: None,
++        });
++        id
++    }
++
++    /// Removes place watch `id`; returns it so it is dropped outside the
++    /// borrow.
++    pub(crate) fn remove_place(&mut self, id: u32) -> Option<PlaceWatch> {
++        let i = self.places.iter().position(|w| w.id == id)?;
++        Some(self.places.remove(i))
++    }
++
+     /// Whether a focus watch has not found its element yet.
+     pub(crate) fn focus_unresolved(&self) -> bool {
+         self.focus.iter().any(|w| w.last.is_none())

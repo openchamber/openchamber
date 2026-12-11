@@ -90,7 +90,7 @@ Only the app's own workspaces share the build directory. Tools and scratch crate
 
 The series also applies [`nsh-linux-dialog-before-window-opens.patch`](patches/nsh-linux-dialog-before-window-opens.md), kept in `patches/` beside its pull request text: it moves a dialog presented in the same commit that opens its `<Window>` into that window on Linux; without it the dialog stays in the hidden host window and never draws.
 
-[`diff-marks.patch`](patches/nsh/diff-marks.md) gives nsh-base's `DiffView` `marks`, ranges of characters with a background of their own (a find's matches). It also makes a nested `Text`'s translucent background show the one around it, in every text of the app. [`diff-scroll-to-position.patch`](patches/nsh/diff-scroll-to-position.md) gives its ref `scrollToPosition`, which brings a match into view.
+[`diff-marks.patch`](patches/nsh/diff-marks.md) gives nsh-base's `DiffView` `marks`, ranges of characters with a background of their own (a find's matches). It also makes a nested `Text`'s translucent background show the one around it, in every text of the app. [`diff-scroll-to-position.patch`](patches/nsh/diff-scroll-to-position.md) gives its ref `scrollToPosition`, which brings a match into view. [`diff-rows-in-outer-scroll.patch`](patches/nsh/diff-rows-in-outer-scroll.md) makes an inline `DiffView` make only the rows its outer scroll view shows.
 
 ## A writer's worktree
 

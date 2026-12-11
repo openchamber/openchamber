@@ -9,3 +9,4 @@ web-transcript-native-scrollbar.patch
 ../nsh-linux-dialog-before-window-opens.patch
 diff-marks.patch
 diff-scroll-to-position.patch
+diff-rows-in-outer-scroll.patch
