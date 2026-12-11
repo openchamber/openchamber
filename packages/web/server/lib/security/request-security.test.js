@@ -235,6 +235,9 @@ describe('client CORS headers', () => {
     const headers = preflight('openchamber-ui://app', 'content-type, x-token');
     expect(headers['Access-Control-Allow-Origin']).toBe('openchamber-ui://app');
     expect(headers['Access-Control-Allow-Headers']).toBe('content-type, x-token');
+    const exposed = headers['Access-Control-Expose-Headers'].split(',').map((h) => h.trim().toLowerCase());
+    expect(exposed).toContain('content-length');
+    expect(exposed).toContain('content-encoding');
   });
 
   test('reflects any valid field-name token, with space or tab around commas', () => {

@@ -1,6 +1,6 @@
-import { toast } from '@/components/ui';
 import { type ToolbarGroup } from '@/components/ui/action-toolbar';
 import { isDesktopLocalOriginActive } from '@/lib/desktop';
+import { startFileDownload } from '@/lib/fileDownloadManager';
 import { type useFileKinds } from './useFileKinds';
 import { type useFileAssets } from './useFileAssets';
 import { useFileClipboard } from './useFileClipboard';
@@ -28,10 +28,7 @@ export function buildFileActions({ clipboard, fileAssets, fileKinds, tabs, copyP
   if (!selectedFile) return [];
     const downloadSelectedFile = () => {
       const fn = files.downloadFile;
-      if (fn) void fn(selectedFile.path, selectedFileReadOptions).catch((error) => {
-        console.error('Download failed:', error);
-        toast.error(t('sidebarFilesTree.toast.operationFailed'));
-      });
+      if (fn) void startFileDownload(fn, selectedFile.path, selectedFileReadOptions, t);
     };
 
     const fileActions: ToolbarGroup = [

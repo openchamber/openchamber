@@ -184,6 +184,13 @@ const desktopBridge = {
 if (isLocalPage) {
   desktopBridge.openExternal = (url) => ipcRenderer.invoke('openchamber:invoke', 'desktop_open_external_url', { url });
   desktopBridge.pickThemeFile = () => ipcRenderer.invoke('openchamber:invoke', 'desktop_pick_theme_file', {});
+  desktopBridge.fileDownload = {
+    open: (suggestedName) => ipcRenderer.invoke('openchamber:invoke', 'desktop_file_download_open', { suggestedName }),
+    write: (id, chunk) => ipcRenderer.invoke('openchamber:invoke', 'desktop_file_download_write', { id, chunk }),
+    finish: (id) => ipcRenderer.invoke('openchamber:invoke', 'desktop_file_download_finish', { id }),
+    abort: (id) => ipcRenderer.invoke('openchamber:invoke', 'desktop_file_download_abort', { id }),
+    reveal: (filePath) => ipcRenderer.invoke('openchamber:invoke', 'desktop_reveal_path', { path: filePath }),
+  };
   if (process.platform === 'linux') {
     desktopBridge.clipboard = {
       readSelection: () => ipcRenderer.invoke('openchamber:invoke', 'desktop_clipboard_read_selection', {}),
