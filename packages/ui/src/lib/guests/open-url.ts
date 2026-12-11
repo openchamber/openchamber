@@ -47,7 +47,7 @@ export const openGuestUrl = async (url: string, directory: string | null, suppor
     openContextPreview(directory, url);
     return true;
   }
-  return openExternalUrl(url);
+  return openExternalUrl(url, { system: true });
 };
 
 export const openGuestLink = async (

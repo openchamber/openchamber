@@ -222,7 +222,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
     activeAttemptRef.current = attempt.attemptID;
 
     if (!attempt.machineOnly && shouldOpenAuthorizationUrl(integrationId, attempt.url)) {
-      void openExternalUrl(attempt.url);
+      void openExternalUrl(attempt.url, { system: true });
     }
 
     if (attempt.mode === 'code') {
@@ -379,7 +379,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
                 variant="outline"
                 size="xs"
                 className="!font-normal"
-                onClick={() => void openExternalUrl(attempt.url)}
+                onClick={() => void openExternalUrl(attempt.url, { system: true })}
               >
                 {t('settings.providers.page.actions.open')}
               </Button>}

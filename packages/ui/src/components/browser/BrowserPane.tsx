@@ -910,7 +910,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
         onBack={() => { try { webviewRef.current?.goBack(); } catch { /* not attached */ } }}
         onForward={() => { try { webviewRef.current?.goForward(); } catch { /* not attached */ } }}
         onReload={handleReload}
-        onOpenExternal={() => void openExternalUrl(navigation.url || address)}
+        onOpenExternal={() => void openExternalUrl(navigation.url || address, { system: true })}
         addressMark={addressMarkOf(directory, address, spaceMark ?? t('contextPanel.browser.spaceAddress'))}
         canOpenExternal={opensPreviewOutsideTheApp(directory)}
         canGoBack={navigation.canGoBack}
@@ -1183,7 +1183,7 @@ const IframeBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabs
         onBack={goBack}
         onForward={() => goTo(historyIndex + 1)}
         onReload={reload}
-        onOpenExternal={() => void frameExternalUrl(address, loadedUrl, directory).then((url) => openExternalUrl(url), (error: unknown) => failTunnel(address, error))}
+        onOpenExternal={() => void frameExternalUrl(address, loadedUrl, directory).then((url) => openExternalUrl(url, { system: true }), (error: unknown) => failTunnel(address, error))}
         addressMark={addressMarkOf(directory, address, spaceMark ?? t('contextPanel.browser.spaceAddress'))}
         canOpenExternal={!unreachableUrl && !tunnelFailedUrl && canOpenFrameExternally(address, loadedUrl, directory)}
         canGoBack={historyIndex > 0 || (showHome && historyIndex === 0)}

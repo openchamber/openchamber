@@ -229,7 +229,7 @@ export const NotificationChannelCard: React.FC<NotificationChannelCardProps> = (
         {createTokenUrl || tokenFormat.scopes.length > 0 ? (
           <div className="typography-meta flex flex-col items-start gap-0.5 text-muted-foreground">
             {createTokenUrl ? (
-              <Button size="xs" variant="link" className="h-auto p-0" onClick={() => void openExternalUrl(createTokenUrl)}>
+              <Button size="xs" variant="link" className="h-auto p-0" onClick={() => void openExternalUrl(createTokenUrl, { system: true })}>
                 {t('settings.sourceControl.token.create')}
               </Button>
             ) : null}

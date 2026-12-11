@@ -191,7 +191,7 @@ function referenceChips(text: string, context: ComposerLanguageContext, typingEn
 
     if (context.knownSkillNames) {
         for (const token of filterKnownTokens(scanPrefixTokens(text, '$'), context.knownSkillNames)) {
-            addToken(token.start, token.end, new ReferenceChipWidget(token.name, `$${token.name}`, SKILL_CHIP_ICON_HREF));
+            addToken(token.start, token.end, new ReferenceChipWidget(token.name, `$${token.name}`, SKILL_CHIP_ICON_HREF, { openTarget: `skill:${token.name}` }));
         }
     }
 
@@ -321,6 +321,7 @@ const chipOpening = EditorView.domEventHandlers({
         if (kind === 'attachment') context.onChipOpen({ kind, filename: value });
         else if (kind === 'path') context.onChipOpen({ kind, path: value });
         else if (kind === 'link') context.onChipOpen({ kind, url: value });
+        else if (kind === 'skill') context.onChipOpen({ kind, name: value });
         else return false;
         return true;
     },

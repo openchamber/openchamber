@@ -294,7 +294,7 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
     ? updateStore.info?.downloadUrl ?? null
     : null;
   const appUpdateButton = appDownloadUrl ? (
-    <Button type="button" size="sm" variant="outline" onClick={() => void openExternalUrl(appDownloadUrl)}>
+    <Button type="button" size="sm" variant="outline" onClick={() => void openExternalUrl(appDownloadUrl, { system: true })}>
       <Icon name="download" className="size-4" />
       {t('settings.openchamber.about.actions.downloadAppVersion', {
         version: describeVersion(updateStore.info?.version || '', nativeAppVersion),

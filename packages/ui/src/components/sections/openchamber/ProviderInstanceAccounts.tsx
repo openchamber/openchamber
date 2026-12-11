@@ -190,7 +190,7 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
       setFlow(nextFlow);
       setPollAttempt(0);
       setPollDelayMs(Math.max(1, nextFlow.interval) * 1_000);
-      await openExternalUrl(nextFlow.verificationUriComplete || nextFlow.verificationUri);
+      await openExternalUrl(nextFlow.verificationUriComplete || nextFlow.verificationUri, { system: true });
     } catch {
       if (isCurrentRuntime()) setOperationFailed(true);
     } finally {
@@ -545,7 +545,7 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
               code={flow.userCode}
               description={t(copy.deviceWaiting, { provider })}
               openLabel={t(copy.openProvider, { provider })}
-              onOpen={() => void openExternalUrl(flow.verificationUriComplete || flow.verificationUri)}
+              onOpen={() => void openExternalUrl(flow.verificationUriComplete || flow.verificationUri, { system: true })}
               onCancel={cancelAddAccount}
             />
           )}
@@ -571,7 +571,7 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
               description={createTokenUrl || scopes ? (
                 <span className="flex flex-col items-start gap-0.5">
                   {createTokenUrl ? (
-                    <Button size="xs" variant="link" className="h-auto p-0" onClick={() => void openExternalUrl(createTokenUrl)}>
+                    <Button size="xs" variant="link" className="h-auto p-0" onClick={() => void openExternalUrl(createTokenUrl, { system: true })}>
                       {t(copy.createToken)}
                     </Button>
                   ) : null}
