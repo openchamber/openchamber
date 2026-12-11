@@ -1095,6 +1095,76 @@ describe('message queue runtime', () => {
     expect(sendPosts(openCode)).toEqual([{ path: `/api/session/${SESSION}/command`, body: { name: 'review', text: 'src' } }]);
   });
 
+  it('resolves a uniquely capitalized queued slash command to its registered spelling and keeps arguments verbatim', async () => {
+    const { runtime, openCode, emit, replayAfterSend } = createRuntime();
+    runtime.start();
+    openCode.state.commands = [{ name: 'reflect' }];
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/Reflect Auth Flow', text: '/Reflect Auth Flow' }));
+    emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+    await vi.waitFor(() => expect(openCode.state.sent).toHaveLength(1));
+    await replayAfterSend();
+    expect(sendPosts(openCode)).toEqual([
+      { path: `/api/session/${SESSION}/command`, body: { name: 'reflect', text: 'Auth Flow' } },
+    ]);
+  });
+
+  it('keeps a queued slash word followed by a newline or tab a plain prompt', async () => {
+    const { runtime, openCode, emit, replayAfterSend } = createRuntime();
+    runtime.start();
+    openCode.state.commands = [{ name: 'review' }];
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/review\nsrc', text: '/review\nsrc' }));
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/review\tsrc', text: '/review\tsrc' }));
+    emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+    await vi.waitFor(() => expect(openCode.state.sent).toHaveLength(1));
+    emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+    await vi.waitFor(() => expect(openCode.state.sent).toHaveLength(2));
+    await replayAfterSend();
+    expect(sendPosts(openCode)).toEqual([
+      { path: `/api/session/${SESSION}/prompt`, body: { text: '/review\nsrc' } },
+      { path: `/api/session/${SESSION}/prompt`, body: { text: '/review\tsrc' } },
+    ]);
+  });
+
+  it('prefers exact match and leaves ambiguous case-only queued slash commands as plain prompts', async () => {
+    const { runtime, openCode, emit, replayAfterSend } = createRuntime();
+    runtime.start();
+    openCode.state.commands = [{ name: 'clash' }, { name: 'Clash' }];
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/Clash Exact', text: '/Clash Exact' }));
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/CLASH Keep Raw', text: '/CLASH Keep Raw' }));
+    emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+    await vi.waitFor(() => expect(openCode.state.sent).toHaveLength(1));
+    emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+    await vi.waitFor(() => expect(openCode.state.sent).toHaveLength(2));
+    await replayAfterSend();
+    expect(sendPosts(openCode)).toEqual([
+      { path: `/api/session/${SESSION}/command`, body: { name: 'Clash', text: 'Exact' } },
+      { path: `/api/session/${SESSION}/prompt`, body: { text: '/CLASH Keep Raw' } },
+    ]);
+  });
+
+  it('does not route a queued non-exact command when an exact-case or conflicting-case skill exists', async () => {
+    const { runtime, openCode, emit, replayAfterSend } = createRuntime();
+    runtime.start();
+    openCode.state.commands = [{ name: 'reflect' }, { name: 'shared' }];
+    openCode.state.skills = [
+      { id: 'reflect-upper', name: 'Reflect' },
+      { id: 'shared-same', name: 'shared' },
+    ];
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/Reflect Exact Skill', text: '/Reflect Exact Skill' }));
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/REFLECT Conflict', text: '/REFLECT Conflict' }));
+    await runtime.enqueue(SESSION, DIRECTORY, item({ content: '/Shared Same Name', text: '/Shared Same Name' }));
+    for (let count = 1; count <= 3; count += 1) {
+      emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+      await vi.waitFor(() => expect(openCode.state.sent).toHaveLength(count));
+    }
+    await replayAfterSend();
+    expect(sendPosts(openCode)).toEqual([
+      { path: `/api/session/${SESSION}/prompt`, body: { text: '/Reflect Exact Skill' } },
+      { path: `/api/session/${SESSION}/prompt`, body: { text: '/REFLECT Conflict' } },
+      { path: `/api/session/${SESSION}/command`, body: { name: 'shared', text: 'Same Name' } },
+    ]);
+  });
+
   it('delivers captured context as synthetic messages, instructions first', async () => {
     const { runtime, openCode, emit, replayAfterSend } = createRuntime();
     runtime.start();

@@ -18,6 +18,7 @@ import { useProjectsStore } from "@/stores/useProjectsStore";
 import { opencodeClient } from '@/lib/opencode/client';
 import type { IntegrationPolicy } from '@/lib/opencode/projection';
 import { filterSkillsByRuntimeFlags } from './skillVisibility';
+import { mergePartialSkills } from './skillsPartialRead';
 import { readSkillFile, skillDirectoryQuery } from './skillSupportingFile';
 import {
   applySkillSwitch,
@@ -157,6 +158,7 @@ interface SkillsStore {
   skills: DiscoveredSkill[];
   skillsByDirectory: Record<string, DiscoveredSkill[]>;
   policiesByDirectory: Record<string, IntegrationPolicy[]>;
+  skillsCompleteByDirectory: Record<string, boolean>;
   isLoading: boolean;
   skillDraft: SkillDraft | null;
 
@@ -193,15 +195,6 @@ let skillsGeneration = 0;
 const skillSwitchWrites = new Map<string, number>();
 const SKILL_SWITCH_RECHECK_MS = [300, 1000, 2000];
 const EMPTY_POLICIES: IntegrationPolicy[] = [];
-
-const mergePartialSkills = (
-  partial: DiscoveredSkill[],
-  previous: DiscoveredSkill[],
-): DiscoveredSkill[] => {
-  const partialNames = new Set(partial.map((skill) => skill.name));
-  const carried = previous.filter((skill) => !partialNames.has(skill.name) && skill.renamable !== true);
-  return carried.length > 0 ? [...partial, ...carried] : partial;
-};
 
 const switchedOffSkillFromId = (id: string): DiscoveredSkill => ({
   id,
@@ -282,6 +275,11 @@ export const selectSkillsLoadedForDirectory = (
   state: Pick<SkillsStore, 'skillsByDirectory'>,
   directory?: string | null,
 ): boolean => Object.hasOwn(state.skillsByDirectory, getSkillsCacheKey(resolveDirectory(directory)));
+
+export const selectSkillsCatalogCompleteForDirectory = (
+  state: Pick<SkillsStore, 'skillsCompleteByDirectory'>,
+  directory?: string | null,
+): boolean => state.skillsCompleteByDirectory[getSkillsCacheKey(resolveDirectory(directory))] === true;
 
 export const selectSkillPoliciesForDirectory = (
   state: Pick<SkillsStore, 'policiesByDirectory'>,
@@ -389,6 +387,7 @@ export const useSkillsStore = create<SkillsStore>()(
         skills: [],
         skillsByDirectory: {},
         policiesByDirectory: {},
+        skillsCompleteByDirectory: {},
         isLoading: false,
         skillDraft: null,
 
@@ -396,7 +395,7 @@ export const useSkillsStore = create<SkillsStore>()(
           skillsGeneration += 1;
           skillsLastLoadedAt.clear();
           skillsLoadInFlight.clear();
-          set({ skills: [], skillsByDirectory: {}, policiesByDirectory: {}, isLoading: false });
+          set({ skills: [], skillsByDirectory: {}, policiesByDirectory: {}, skillsCompleteByDirectory: {}, isLoading: false });
         },
 
         setSelectedSkill: (name: string | null) => {
@@ -488,6 +487,7 @@ export const useSkillsStore = create<SkillsStore>()(
                   );
                   const next: Partial<SkillsStore> = {
                     skillsByDirectory: { ...state.skillsByDirectory, [cacheKey]: directorySkills },
+                    skillsCompleteByDirectory: { ...state.skillsCompleteByDirectory, [cacheKey]: !isPartial },
                     isLoading: false,
                   };
                   if (freshPolicies) {

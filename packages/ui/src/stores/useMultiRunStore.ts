@@ -112,10 +112,12 @@ export async function dispatchRunPrompt(input: {
   const text = await expandText(input.prompt).catch(() => input.prompt);
   input.assertCurrent();
   if (input.goal) {
+    const objective = await resolveGoalObjective(text, input.directory);
+    input.assertCurrent();
     await setSessionGoal(
       input.sessionId,
       input.directory,
-      { objective: resolveGoalObjective(text, input.directory), tokenBudget: input.goal.tokenBudget },
+      { objective, tokenBudget: input.goal.tokenBudget },
       null,
       input.runtimeKey,
     );

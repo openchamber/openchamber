@@ -913,6 +913,50 @@ describe('slash-command goal objectives', () => {
       template: 'Review the requested scope.',
     }])).toBe('Review the requested scope.\n\nauth module');
   });
+
+  test('expands a uniquely matched capitalization variant and keeps arguments unchanged', () => {
+    expect(expandSlashCommandGoalObjective('/Issue--to-pr LIN-123 --Draft', [{
+      name: 'issue--to-pr',
+      template: 'Run the issue pipeline for $ARGUMENTS.',
+    }])).toBe('Run the issue pipeline for LIN-123 --Draft.');
+    expect(expandSlashCommandGoalObjective('/Move "Src Old" Dist Extra', [{
+      name: 'move',
+      template: 'Move $1 to $2',
+    }])).toBe('Move Src Old to Dist Extra');
+    // Only a space ends the command name; a newline keeps the text as typed.
+    expect(expandSlashCommandGoalObjective('/Review\nAuth Module', [{
+      name: 'review',
+      template: 'Review the requested scope.',
+    }])).toBe('/Review\nAuth Module');
+    expect(expandSlashCommandGoalObjective('/Issue--to-pr LIN-123', [{ name: 'issue--to-pr' }]))
+      .toBe('/issue--to-pr LIN-123');
+    expect(expandSlashCommandGoalObjective('/Reflect Focus on Auth', [], [{ name: 'reflect' }]))
+      .toBe('/reflect Focus on Auth');
+  });
+
+  test('prefers exact matches and refuses ambiguous or unknown slash text without rewriting', () => {
+    const dualCommands = [
+      { name: 'reflect', template: 'lower $ARGUMENTS' },
+      { name: 'Reflect', template: 'upper $ARGUMENTS' },
+    ];
+    expect(expandSlashCommandGoalObjective('/reflect Auth', dualCommands)).toBe('lower Auth');
+    expect(expandSlashCommandGoalObjective('/Reflect Auth', dualCommands)).toBe('upper Auth');
+    expect(expandSlashCommandGoalObjective('/REFLECT Auth', dualCommands)).toBe('/REFLECT Auth');
+
+    // Exact skill beats a case-insensitive command, and cross-kind case ambiguity does not expand.
+    expect(expandSlashCommandGoalObjective(
+      '/Reflect Auth',
+      [{ name: 'reflect', template: 'cmd $ARGUMENTS' }],
+      [{ name: 'Reflect' }],
+    )).toBe('/Reflect Auth');
+    expect(expandSlashCommandGoalObjective(
+      '/REFLECT Auth',
+      [{ name: 'reflect', template: 'cmd $ARGUMENTS' }],
+      [{ name: 'Reflect' }],
+    )).toBe('/REFLECT Auth');
+    expect(expandSlashCommandGoalObjective('/Unknown Auth', dualCommands)).toBe('/Unknown Auth');
+    expect(expandSlashCommandGoalObjective('/ reflect', dualCommands)).toBe('/ reflect');
+  });
 });
 
 describe('runtime worktree topology', () => {
@@ -2092,7 +2136,9 @@ describe('routeMessage skill invocation', () => {
     // Commands and skills are resolved per directory. The commands store
     // excludes user skills, so a skill is only known to the skills store.
     useCommandsStore.setState({ commands: [], commandsByDirectory: {} });
-    useSkillsStore.setState({ skills: [], skillsByDirectory: {} });
+    // A complete skills read, so case variants may resolve; partial reads are
+    // covered through the real loader in slash-invocation.test.ts.
+    useSkillsStore.setState({ skills: [], skillsByDirectory: {}, skillsCompleteByDirectory: { '/skills/project': true } });
 
     originalSendCommand = opencodeClient.sendCommand;
     originalSendMessage = opencodeClient.sendMessage;
@@ -2118,8 +2164,27 @@ describe('routeMessage skill invocation', () => {
     opencodeClient.sendCommand = originalSendCommand;
     opencodeClient.sendMessage = originalSendMessage;
     opencodeClient.listCommands = originalListCommands;
-    useSkillsStore.setState({ skills: [], skillsByDirectory: {}, loadSkills: originalLoadSkills });
+    useSkillsStore.setState({ skills: [], skillsByDirectory: {}, skillsCompleteByDirectory: {}, loadSkills: originalLoadSkills });
     useCommandsStore.setState({ commands: [], commandsByDirectory: {} });
+  });
+
+  test('a newline or tab after the slash word keeps the text a plain prompt', async () => {
+    useCommandsStore.setState({ commandsByDirectory: { '/skills/project': [{ name: 'review' }] } });
+    liveLookup = async () => [{ name: 'review' }];
+
+    for (const content of ['/review\nsrc', '/review\tsrc']) {
+      const route = await routeMessage({
+        sessionId: 'session-command',
+        directory: '/skills/project',
+        content,
+        providerID: 'provider-a',
+        modelID: 'model-a',
+      });
+      expect(route).toBe('prompt');
+    }
+
+    expect(sendCommandCalls).toHaveLength(0);
+    expect(sendMessageCalls.map((call) => call.text)).toEqual(['/review\nsrc', '/review\tsrc']);
   });
 
   test('loads skills for an unloaded directory and attaches a skill found there', async () => {
@@ -2692,6 +2757,238 @@ describe('routeMessage skill invocation', () => {
     expect(sendCommandCalls).toHaveLength(0);
     expect(sendMessageCalls).toHaveLength(0);
   });
+
+  test('accepts a uniquely matched capitalized command and preserves registered spelling and arguments', async () => {
+    liveLookup = async () => [
+      { name: 'reflect', template: 'Reflect on $ARGUMENTS' },
+      { name: 'MyCmd', template: 'Run $ARGUMENTS' },
+    ];
+    useSkillsStore.setState({ skillsByDirectory: { '/skills/project': [] } });
+
+    const route1 = await routeMessage({
+      sessionId: 'session-command',
+      directory: '/skills/project',
+      content: '/Reflect  Keep Case  And Spacing',
+      providerID: 'provider-a',
+      modelID: 'model-a',
+    });
+    const route2 = await routeMessage({
+      sessionId: 'session-command',
+      directory: '/skills/project',
+      content: '/Mycmd Line Two',
+      providerID: 'provider-a',
+      modelID: 'model-a',
+    });
+
+    expect(route1).toBe('command');
+    expect(route2).toBe('command');
+    expect(sendMessageCalls).toHaveLength(0);
+    expect(sendCommandCalls).toHaveLength(2);
+    expect(sendCommandCalls[0]).toMatchObject({ command: 'reflect', arguments: ' Keep Case  And Spacing' });
+    expect(sendCommandCalls[1]).toMatchObject({ command: 'MyCmd', arguments: 'Line Two' });
+  });
+
+  test('accepts a uniquely matched capitalized skill, uses registered spelling, and preserves arguments', async () => {
+    const optimisticMessages = [];
+    setOptimisticRefs((input) => { optimisticMessages.push(input.parts?.[0]?.text ?? null); }, () => {});
+    liveSkillsLoad = async (directory) => {
+      useSkillsStore.setState({
+        skillsByDirectory: {
+          [directory]: [{ name: 'reflect', path: '/skills/reflect/SKILL.md', scope: 'user', source: 'opencode' }],
+        },
+      });
+      return true;
+    };
+
+    const route = await routeMessage({
+      sessionId: 'session-skill',
+      directory: '/skills/project',
+      content: '/Reflect Focus on Auth',
+      providerID: 'provider-a',
+      modelID: 'model-a',
+    });
+
+    expect(route).toBe('prompt');
+    expect(sendCommandCalls).toHaveLength(0);
+    expect(sendMessageCalls).toHaveLength(1);
+    expect(sendMessageCalls[0].text).toBe('/reflect Focus on Auth');
+    expect(sendMessageCalls[0].skills.names).toEqual(['reflect']);
+    expect(optimisticMessages).toEqual(['/reflect Focus on Auth']);
+  });
+
+  test('resolves a capitalized command or skill via live discovery and keeps same-name command precedence', async () => {
+    liveLookup = async () => [{ name: 'reflect' }];
+    liveSkillsLoad = async (directory) => {
+      useSkillsStore.setState({
+        skillsByDirectory: {
+          [directory]: [{ name: 'reflect', path: '/skills/reflect/SKILL.md', scope: 'project', source: 'opencode' }],
+        },
+      });
+      return true;
+    };
+
+    const route = await routeMessage({
+      sessionId: 'session-command',
+      directory: '/skills/project',
+      content: '/Reflect Auth Flow',
+      providerID: 'provider-a',
+      modelID: 'model-a',
+    });
+
+    expect(route).toBe('command');
+    expect(liveLookupCalls).toEqual(['/skills/project']);
+    expect(sendCommandCalls).toHaveLength(1);
+    expect(sendCommandCalls[0]).toMatchObject({ command: 'reflect', arguments: 'Auth Flow' });
+    expect(sendMessageCalls).toHaveLength(0);
+  });
+
+  test('prefers exact matches over case-insensitive matches across commands and skills', async () => {
+    useCommandsStore.setState({
+      commandsByDirectory: {
+        '/skills/project': [{ name: 'reflect' }, { name: 'goal' }, { name: 'Goal' }],
+      },
+    });
+    useSkillsStore.setState({
+      skillsByDirectory: {
+        '/skills/project': [{ name: 'Reflect', path: '/skills/Reflect/SKILL.md', scope: 'project', source: 'opencode' }],
+      },
+    });
+
+    const skillRoute = await routeMessage({
+      sessionId: 'session-exact-skill',
+      directory: '/skills/project',
+      content: '/Reflect Exact Skill',
+      providerID: 'provider-a',
+      modelID: 'model-a',
+    });
+    const commandRoute = await routeMessage({
+      sessionId: 'session-exact-command',
+      directory: '/skills/project',
+      content: '/Goal Exact Command',
+      providerID: 'provider-a',
+      modelID: 'model-a',
+    });
+
+    expect(liveLookupCalls).toEqual([]);
+    expect(skillRoute).toBe('prompt');
+    expect(sendMessageCalls).toHaveLength(1);
+    expect(sendMessageCalls[0].text).toBe('/Reflect Exact Skill');
+    expect(sendMessageCalls[0].skills.names).toEqual(['Reflect']);
+
+    expect(commandRoute).toBe('command');
+    expect(sendCommandCalls).toHaveLength(1);
+    expect(sendCommandCalls[0]).toMatchObject({ command: 'Goal', arguments: 'Exact Command' });
+  });
+
+  test('never silently chooses between names differing only by case and never rewrites unknown or bare slash text', async () => {
+    liveLookup = async () => [{ name: 'clash' }, { name: 'Clash' }, { name: 'mixed' }];
+    liveSkillsLoad = async (directory) => {
+      useSkillsStore.setState({
+        skillsByDirectory: {
+          [directory]: [
+            { name: 'Mixed', path: '/skills/Mixed/SKILL.md', scope: 'project', source: 'opencode' },
+            { name: 'duo', path: '/skills/duo/SKILL.md', scope: 'project', source: 'opencode' },
+            { name: 'Duo', path: '/skills/Duo/SKILL.md', scope: 'project', source: 'opencode' },
+          ],
+        },
+      });
+      return true;
+    };
+
+    const cases = [
+      '/CLASH Keep Arg',
+      '/MIXED Cross Kind',
+      '/DUO Two Skills',
+      '/Unknown Arg',
+      '/',
+      '/ clash',
+    ];
+    for (const content of cases) {
+      const route = await routeMessage({
+        sessionId: 'session-ambiguous',
+        directory: '/skills/project',
+        content,
+        providerID: 'provider-a',
+        modelID: 'model-a',
+      });
+      expect(route).toBe('prompt');
+    }
+
+    expect(sendCommandCalls).toHaveLength(0);
+    expect(sendMessageCalls.map((call) => ({ text: call.text, skills: call.skills }))).toEqual(
+      cases.map((content) => ({ text: content, skills: undefined })),
+    );
+    // Bare '/' and '/ clash' never trigger live discovery.
+    expect(liveLookupCalls).toHaveLength(4);
+  });
+
+  test('rechecks live skills on retry after an earlier failed load wrote an empty entry, so an exact-case skill still wins', async () => {
+    useCommandsStore.setState({
+      commandsByDirectory: { '/skills/project': [{ name: 'reflect' }] },
+    });
+    // Simulate a previous failed loadSkills writing an empty array into skillsByDirectory.
+    useSkillsStore.setState({
+      skillsByDirectory: { '/skills/project': [] },
+    });
+    liveLookup = async () => [{ name: 'reflect' }];
+    let attempt = 0;
+    liveSkillsLoad = async (directory) => {
+      attempt += 1;
+      if (attempt === 1) {
+        useSkillsStore.setState({ skillsByDirectory: { [directory]: [] } });
+        return false;
+      }
+      useSkillsStore.setState({
+        skillsByDirectory: {
+          [directory]: [{ name: 'Reflect', path: '/skills/Reflect/SKILL.md', scope: 'project', source: 'opencode' }],
+        },
+      });
+      return true;
+    };
+
+    await expect(routeMessage({
+      sessionId: 'session-retry-skill',
+      directory: '/skills/project',
+      content: '/Reflect Check Exact',
+      providerID: 'provider-a',
+      modelID: 'model-a',
+    })).rejects.toThrow('Could not load skills to resolve /Reflect');
+    expect(sendCommandCalls).toHaveLength(0);
+    expect(sendMessageCalls).toHaveLength(0);
+
+    const route = await routeMessage({
+      sessionId: 'session-retry-skill',
+      directory: '/skills/project',
+      content: '/Reflect Check Exact',
+      providerID: 'provider-a',
+      modelID: 'model-a',
+    });
+
+    expect(route).toBe('prompt');
+    expect(sendCommandCalls).toHaveLength(0);
+    expect(sendMessageCalls).toHaveLength(1);
+    expect(sendMessageCalls[0].text).toBe('/Reflect Check Exact');
+    expect(sendMessageCalls[0].skills.names).toEqual(['Reflect']);
+  });
+
+  test('treats duplicate entries with the same exact spelling as one registered name', async () => {
+    liveLookup = async () => [
+      { name: 'reflect', template: 'First' },
+      { name: 'reflect', template: 'Second' },
+    ];
+
+    const route = await routeMessage({
+      sessionId: 'session-dup',
+      directory: '/skills/project',
+      content: '/Reflect Arg',
+      providerID: 'provider-a',
+      modelID: 'model-a',
+    });
+
+    expect(route).toBe('command');
+    expect(sendCommandCalls).toHaveLength(1);
+    expect(sendCommandCalls[0]).toMatchObject({ command: 'reflect', arguments: 'Arg' });
+  });
 });
 
 describe('goal objective directory scoping', () => {
@@ -2782,6 +3079,91 @@ describe('goal objective directory scoping', () => {
     expect(metadataWrites).toHaveLength(1);
     expect(metadataWrites[0].directory).toBe('/repo/worktree');
     expect(metadataWrites[0].patch.openchamber.goal.objective).toBe('Worktree inspects auth flow.');
+  });
+
+  test('a capitalized slash-command goal objective expands with the target directory template and preserves argument casing', async () => {
+    const originalListCommands = opencodeClient.listCommands;
+    const originalLoadSkills = useSkillsStore.getState().loadSkills;
+    opencodeClient.listCommands = async () => [{ name: 'inspect' }];
+    useSkillsStore.setState({
+      skillsByDirectory: {},
+      skillsCompleteByDirectory: { '/repo/worktree': true },
+      loadSkills: async () => true,
+    });
+    try {
+      await useSessionUIStore.getState().sendMessage(
+        '/Inspect Auth Flow',
+        'provider-a',
+        'model-a',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        'normal',
+        { target: { runtimeKey: getRuntimeKey(), sessionId: 'session-worktree', directory: '/repo/worktree' } },
+      );
+
+      expect(metadataWrites).toHaveLength(1);
+      expect(metadataWrites[0].directory).toBe('/repo/worktree');
+      expect(metadataWrites[0].patch.openchamber.goal.objective).toBe('Worktree inspects Auth Flow.');
+    } finally {
+      opencodeClient.listCommands = originalListCommands;
+      useSkillsStore.setState({ skillsByDirectory: {}, skillsCompleteByDirectory: {}, loadSkills: originalLoadSkills });
+    }
+  });
+
+  test('goal mode loads unloaded skills before expanding a non-exact command so an exact skill or cross-kind conflict does not expand the wrong template', async () => {
+    const originalListCommands = opencodeClient.listCommands;
+    const originalLoadSkills = useSkillsStore.getState().loadSkills;
+    opencodeClient.listCommands = async () => [{ name: 'inspect' }];
+    useSkillsStore.setState({
+      skillsByDirectory: {},
+      skillsCompleteByDirectory: { '/repo/worktree': true },
+      loadSkills: async (directory) => {
+        useSkillsStore.setState({
+          skillsByDirectory: {
+            [directory]: [{ name: 'Inspect', path: '/skills/Inspect/SKILL.md', scope: 'project', source: 'opencode' }],
+          },
+        });
+        return true;
+      },
+    });
+    try {
+      await useSessionUIStore.getState().sendMessage(
+        '/Inspect Auth Flow',
+        'provider-a',
+        'model-a',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        'normal',
+        { target: { runtimeKey: getRuntimeKey(), sessionId: 'session-worktree', directory: '/repo/worktree' } },
+      );
+      expect(metadataWrites).toHaveLength(1);
+      expect(metadataWrites[0].patch.openchamber.goal.objective).toBe('/Inspect Auth Flow');
+
+      useSessionGoalArmStore.getState().setArmed(true, null);
+      await useSessionUIStore.getState().sendMessage(
+        '/INSPECT Auth Flow',
+        'provider-a',
+        'model-a',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        'normal',
+        { target: { runtimeKey: getRuntimeKey(), sessionId: 'session-worktree', directory: '/repo/worktree' } },
+      );
+      expect(metadataWrites).toHaveLength(2);
+      expect(metadataWrites[1].patch.openchamber.goal.objective).toBe('/INSPECT Auth Flow');
+    } finally {
+      opencodeClient.listCommands = originalListCommands;
+      useSkillsStore.setState({ skillsByDirectory: {}, skillsCompleteByDirectory: {}, loadSkills: originalLoadSkills });
+    }
   });
 
   const sendQueued = (content, queuedGoal) => useSessionUIStore.getState().sendMessage(

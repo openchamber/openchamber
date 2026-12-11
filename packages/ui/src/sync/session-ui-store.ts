@@ -23,8 +23,13 @@ import { useGlobalSessionsStore, resolveGlobalSessionDirectory } from "@/stores/
 import { isDirectoryUnknown, useDirectoryStore } from "@/stores/useDirectoryStore"
 import { fileDraftSessionInFolder } from "./draft-folder-target"
 import { useSessionTabsStore } from "@/stores/useSessionTabsStore"
-import { selectCommandsForDirectory, useCommandsStore } from "@/stores/useCommandsStore"
-import { selectAvailableSkillsForDirectory, useSkillsStore } from "@/stores/useSkillsStore"
+import {
+  expandSlashCommandGoalObjective,
+  parseLeadingSlash,
+  resolveGoalObjective,
+  resolveSlashInvocationForDirectory,
+} from "./slash-invocation"
+export { expandSlashCommandGoalObjective, resolveGoalObjective }
 import { getDeferredSafeStorage } from "@/stores/utils/safeStorage"
 import { markPendingUserSendAnimation } from "@/lib/userSendAnimation"
 import { prepareUserMessageResume } from "./user-message-resume"
@@ -116,40 +121,6 @@ import {
   useInputHistoryStore,
 } from '@/stores/useInputHistoryStore'
 
-type GoalCommand = { name: string; template?: string }
-
-export function expandSlashCommandGoalObjective(content: string, commands: GoalCommand[]): string {
-  if (!content.startsWith("/")) return content
-  const [head, ...tail] = content.split(" ")
-  const command = commands.find((candidate) => candidate.name === head.slice(1))
-  if (!command?.template?.trim()) return content
-  const argumentsText = tail.join(" ")
-  if (command.template.includes("$ARGUMENTS")) {
-    return command.template.replaceAll("$ARGUMENTS", argumentsText)
-  }
-
-  const positions = [...command.template.matchAll(/\$(\d+)/g)].map((match) => Number(match[1]))
-  if (positions.length > 0) {
-    const parsedArguments = [...argumentsText.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)]
-      .map((match) => match[1] ?? match[2] ?? match[3] ?? "")
-    const lastPosition = Math.max(...positions)
-    return command.template.replace(/\$(\d+)/g, (_match, value: string) => {
-      const position = Number(value)
-      return position === lastPosition
-        ? parsedArguments.slice(position - 1).join(" ")
-        : (parsedArguments[position - 1] ?? "")
-    })
-  }
-
-  return argumentsText ? `${command.template}\n\n${argumentsText}` : command.template
-}
-
-export function resolveGoalObjective(content: string, directory: string | null | undefined): string {
-  if (!content.startsWith("/")) return content
-  return expandSlashCommandGoalObjective(content, selectCommandsForDirectory(useCommandsStore.getState(), directory))
-}
-
-
 export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRuntime" | "keepSessionModel" | "keepSessionAgent" | "shownModelFallback"> & {
   runtimeKey?: string
   sessionId: string
@@ -204,32 +175,13 @@ export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRu
 
   const sendFiles = await filesForModel(params, [...(params.files ?? []), ...(params.additionalParts ?? []).flatMap((part) => part.files ?? [])], requestDirectory, params.isCurrentRuntime ?? captureRuntimeInstance())
 
+  let promptContent = params.content
   let skills = params.skills
-  if (params.content.startsWith("/")) {
-    const [head, ...tail] = params.content.split(" ")
-    const cmdName = head.slice(1)
+  const parsedSlash = parseLeadingSlash(params.content)
+  if (parsedSlash) {
+    const resolved = await resolveSlashInvocationForDirectory(parsedSlash, requestDirectory)
 
-    let matchedCommand = selectCommandsForDirectory(useCommandsStore.getState(), requestDirectory)
-      .find((c) => c.name === cmdName)
-    let matchedSkill = selectAvailableSkillsForDirectory(useSkillsStore.getState(), requestDirectory)
-      .find((s) => s.name === cmdName)
-
-    if (!matchedCommand && !matchedSkill) {
-      const [liveCommands, skillsLoaded] = await Promise.all([
-        opencodeClient.listCommands(requestDirectory),
-        useSkillsStore.getState().loadSkills(requestDirectory),
-      ])
-      matchedCommand = liveCommands.find((c) => c.name === cmdName)
-      if (!matchedCommand) {
-        if (!skillsLoaded) {
-          throw new Error(`Could not load skills to resolve /${cmdName}`)
-        }
-        matchedSkill = selectAvailableSkillsForDirectory(useSkillsStore.getState(), requestDirectory)
-          .find((s) => s.name === cmdName)
-      }
-    }
-
-    if (matchedCommand) {
+    if (resolved.kind === "command") {
       await params.ready
       assertRuntimeCurrent()
       await waitForPendingRevert(params.sessionId, sendDirectory())
@@ -244,8 +196,8 @@ export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRu
         runtimeKey: params.runtimeKey,
         id: params.sessionId,
         resolveSelection: sendSelection,
-        command: cmdName,
-        arguments: tail.join(" "),
+        command: resolved.command.name,
+        arguments: parsedSlash.argumentsText,
         files: sendFiles,
         context: commandContext.length > 0 ? commandContext : undefined,
         delivery: params.delivery,
@@ -256,9 +208,10 @@ export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRu
       return 'command'
     }
 
-    if (matchedSkill) {
+    if (resolved.kind === "skill") {
+      promptContent = `/${resolved.skill.name}${parsedSlash.rest}`
       skills = {
-        names: [...new Set([matchedSkill.name, ...(params.skills?.names ?? [])])],
+        names: [...new Set([resolved.skill.name, ...(params.skills?.names ?? [])])],
         instructionFor: params.skills?.instructionFor ?? buildSkillMentionInstruction,
       }
     }
@@ -267,7 +220,7 @@ export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRu
   await optimisticSend({
     runtimeKey: params.runtimeKey,
     sessionId: params.sessionId,
-    content: params.content,
+    content: promptContent,
     directory: requestDirectory,
     files: sendFiles,
     context: contextItems,
@@ -282,7 +235,7 @@ export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRu
         id: params.sessionId,
         providerID: params.providerID,
         resolveSelection: sendSelection,
-        text: params.content,
+        text: promptContent,
         agentMentions: params.agentMentionName ? [{ name: params.agentMentionName }] : undefined,
         files: sendFiles,
         context: context.length > 0 ? context : undefined,
@@ -1806,8 +1759,8 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       const applyArmedGoal = async (goalSessionId: string, goalDirectory: string | null | undefined) => {
         if (!goalArmed) return
         const tokenBudget = goalTokenBudget
-        const objective = goalArm.objectiveOverride?.trim() || resolveGoalObjective(content, goalDirectory)
         try {
+          const objective = goalArm.objectiveOverride?.trim() || await resolveGoalObjective(content, goalDirectory)
           await setSessionGoal(goalSessionId, goalDirectory ?? undefined, { objective, tokenBudget }, null, capturedRuntimeKey)
         } catch (error) {
           if (queuedGoal === undefined) useSessionGoalArmStore.getState().setArmed(true, goalArm.objectiveOverride)
