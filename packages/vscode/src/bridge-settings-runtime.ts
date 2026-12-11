@@ -145,7 +145,7 @@ export const loadSkillBody = async (
   if (skill.path !== BUILT_IN_SKILL_LOCATION || skill.content || !apiUrl) return skill;
   const route = `/api/experimental/skill/${encodeURIComponent(skill.id ?? skill.name)}/file/SKILL.md`;
   if (await checkOpenCodeDirectoryTrust(workingDirectory, { path: route, trust })) return skill;
-  const headers = new Headers(ctx?.manager?.getOpenCodeAuthHeaders());
+  const headers = new Headers(ctx?.manager?.getOpenCodeAuthHeaders(apiUrl));
   if (workingDirectory) headers.set('x-opencode-directory', encodeURIComponent(workingDirectory));
   try {
     const response = await fetch(new URL(route, apiUrl).toString(), { headers, signal: AbortSignal.timeout(8_000) });

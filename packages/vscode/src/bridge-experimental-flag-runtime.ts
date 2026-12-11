@@ -21,7 +21,7 @@ export const handleExperimentalFlagBridgeMessage = async ({ id, type, payload }:
   const apiUrl = ctx?.manager?.getApiUrl();
   if (changed) writeConfig(target.config, target.path);
   if (changed && apiUrl) {
-    const clientFor = createSkillClientFactory(() => ctx?.manager?.getOpenCodeAuthHeaders() || {}, (route) => `${apiUrl.replace(/\/+$/, '')}${route}`);
+    const clientFor = createSkillClientFactory(() => ctx?.manager?.getOpenCodeAuthHeaders(apiUrl) || {}, (route) => `${apiUrl.replace(/\/+$/, '')}${route}`);
     await applyExperimentalFlag(clientFor, target.path, flag, enabled).catch(() => undefined);
   }
   return { id, type, success: true, data: { success: true, changed } };

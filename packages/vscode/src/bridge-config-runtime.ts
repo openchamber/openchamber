@@ -505,7 +505,7 @@ export async function handleConfigBridgeMessage(
       const workingDirectory = resolveWorkingDirectory(ctx, directory);
       const manager = ctx?.manager;
       const switchDirectory = ctx?.context ? normalizeWindowsDriveLetter(ctx.context.globalStorageUri.fsPath) : null;
-      const switchAvailable = manager ? manager.getDebugInfo().mode !== 'external' : false;
+      const switchAvailable = manager?.getDebugInfo().mode === 'managed';
 
       if ((target === 'list' || !target) && normalizedMethod === 'GET') {
         const listSwitchDirectory = switchAvailable && switchDirectory ? switchDirectory : undefined;

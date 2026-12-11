@@ -317,6 +317,12 @@
           "scope": "machine-overridable",
           "description": "%configuration.opencodeBinary.description%"
         },
+        "openchamber.useSharedOpenCodeService": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "markdownDescription": "%configuration.useSharedOpenCodeService.description%"
+        },
         "openchamber.openSessionsInEditorTabs": {
           "type": "boolean",
           "default": false,

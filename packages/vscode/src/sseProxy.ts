@@ -59,14 +59,6 @@ const createSseUrl = (baseUrl: string, searchParams: URLSearchParams): URL => {
   return url;
 };
 
-const createSseHeaders = (manager: OpenCodeManager, headers?: Record<string, string>): Record<string, string> => ({
-  Accept: 'text/event-stream',
-  'Cache-Control': 'no-cache',
-  Connection: 'keep-alive',
-  ...(headers || {}),
-  ...manager.getOpenCodeAuthHeaders(),
-});
-
 const createSseResponseHeaders = (response: Response): Record<string, string> => ({
   'content-type': response.headers.get('content-type') || SSE_RESPONSE_HEADERS['content-type'],
   'cache-control': response.headers.get('cache-control') || SSE_RESPONSE_HEADERS['cache-control'],
@@ -87,7 +79,13 @@ const fetchSseResponse = async (
 
   const response = await fetch(targetUrl.toString(), {
     method: 'GET',
-    headers: createSseHeaders(manager, headers),
+    headers: {
+      Accept: 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+      ...headers,
+      ...manager.getOpenCodeAuthHeaders(baseUrl),
+    },
     signal,
   });
 
@@ -197,6 +195,10 @@ export const openSseProxy = async ({
     try {
       console.log(`[SSE] Connecting to ${OPENCODE_EVENT_PATH} (attempt ${reconnectAttempts + 1}/${MAX_RECONNECTS + 1})`);
 
+      if (reconnectAttempts > 0 && manager.getDebugInfo().mode === 'shared') {
+        await manager.probeHealth();
+        if (signal.aborted) throw getAbortReason(signal);
+      }
       const result = await fetchSseResponse(manager, path, headers, signal);
       reconnectAttempts = 0;
       return result;
@@ -237,7 +239,7 @@ export const openSseProxy = async ({
       const cause = (error as { cause?: { code?: string } } | null)?.cause;
 
       if (!signal.aborted) {
-        if (cause?.code === 'UND_ERR_SOCKET' || cause?.code === 'ECONNRESET') {
+        if (manager.getDebugInfo().mode !== 'shared' && (cause?.code === 'UND_ERR_SOCKET' || cause?.code === 'ECONNRESET')) {
           console.warn('[SSE] Socket error detected, attempting reconnect...');
 
           if (reconnectAttempts < MAX_RECONNECTS) {
