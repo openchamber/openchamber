@@ -20,20 +20,35 @@ type SheetGrid = {
 
 const MAX_GRID_COLUMNS = 256;
 
-export const sheetGrid = (sheet: BookSheet, rowCap: number, editable: boolean): SheetGrid => {
+const shownRows = (sheet: BookSheet, rowCap: number, editable: boolean): number[] => {
   const filled = new Set<number>();
-  let lastColumn = -1;
   let lastRow = 0;
   for (const cell of sheet.cells.values()) {
     filled.add(cell.row);
-    if (cell.column > lastColumn) lastColumn = cell.column;
     if (cell.row > lastRow) lastRow = cell.row;
   }
   const spare = editable ? 1 : 0;
-  const columnCount = Math.min(MAX_GRID_COLUMNS, lastColumn + 1 + spare);
-  const ordered = lastRow + spare <= rowCap
+  return lastRow + spare <= rowCap
     ? Array.from({ length: lastRow + spare }, (_, index) => index + 1)
     : Array.from(filled).sort((left, right) => left - right).slice(0, rowCap);
+};
+
+export const lastShownRow = (sheet: BookSheet, rowCap: number): number => {
+  let lastRow = 0;
+  for (const cell of sheet.cells.values()) {
+    if (cell.row > lastRow) lastRow = cell.row;
+  }
+  return lastRow <= rowCap ? lastRow : shownRows(sheet, rowCap, false).at(-1) ?? 0;
+};
+
+export const sheetGrid = (sheet: BookSheet, rowCap: number, editable: boolean): SheetGrid => {
+  let lastColumn = -1;
+  for (const cell of sheet.cells.values()) {
+    if (cell.column > lastColumn) lastColumn = cell.column;
+  }
+  const spare = editable ? 1 : 0;
+  const columnCount = Math.min(MAX_GRID_COLUMNS, lastColumn + 1 + spare);
+  const ordered = shownRows(sheet, rowCap, editable);
   return {
     header: Array.from({ length: columnCount }, (_, column) => columnName(column)),
     rowNumbers: ordered,
