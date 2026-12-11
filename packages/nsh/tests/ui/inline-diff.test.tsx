@@ -3,7 +3,7 @@ import type { App } from "nsh/test";
 
 const FAR = "text:/^line 2400 /";
 
-const openDiff = (params: { collapsed?: boolean; jumpOnMount?: boolean } = {}) =>
+const openDiff = (params: { collapsed?: boolean } = {}) =>
   open("./inline-diff-app.tsx", { platform: "macos", width: 800, height: 600, host: { params } });
 
 const rows = (app: App) => app.texts().filter((line) => line.startsWith("line "));
@@ -91,11 +91,8 @@ describe("an inline DiffView in the page's scroll", () => {
   });
 
   test("navigates changes and ruler presses in the surrounding scroll", async () => {
-    const app = await openDiff({ jumpOnMount: true });
-    expect(app.layout("id:diff")?.height).toBe(400);
-    await app.waitFor("text:early hunk scrolled");
-    await app.press("id:inline");
-    await app.waitUntil(() => atPageTop(app, "text:/^old last$/"));
+    const app = await openDiff();
+    await app.waitUntil(() => app.layout("id:diff")?.height === 3002 * 20);
     await app.press("id:first");
     await app.waitUntil(() => atPageTop(app, "text:/^old first$/"));
     await app.press("id:next");

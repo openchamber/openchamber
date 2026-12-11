@@ -1,5 +1,5 @@
 diff --git a/crates/nsh-base/src/diff/controller.rs b/crates/nsh-base/src/diff/controller.rs
-index c26cec2e..76169627 100644
+index c26cec2e..c992e57a 100644
 --- a/crates/nsh-base/src/diff/controller.rs
 +++ b/crates/nsh-base/src/diff/controller.rs
 @@ -32,6 +32,40 @@ use crate::{
@@ -60,15 +60,7 @@ index c26cec2e..76169627 100644
      /// The rows made last.
      rows_window: crate::window::RowWindow,
      /// A jump the ref asked for before the first layout, made once the
-@@ -799,6 +843,7 @@ pub(crate) struct Dv {
- pub(crate) enum Jump {
-     File(String),
-     Hunk(usize),
-+    InlineHunk(usize, Points),
-     Position(super::DiffPosition, ScrollAlignment),
- }
- 
-@@ -835,6 +880,12 @@ impl Dv {
+@@ -835,6 +879,12 @@ impl Dv {
              marks: computed(move || props.marks.with(|list| marks::by_line(list))),
              position: signal(None),
              position_view: [element_ref(), element_ref()],
@@ -81,7 +73,7 @@ index c26cec2e..76169627 100644
              rows_window: Default::default(),
              pending_jump: Rc::default(),
          };
-@@ -956,16 +1007,43 @@ impl Dv {
+@@ -956,16 +1006,43 @@ impl Dv {
      }
  
      /// The rows in view, and a few around them.
@@ -129,69 +121,7 @@ index c26cec2e..76169627 100644
      // The ref.
  
      pub(crate) fn hunks(&self) -> Vec<DiffHunk> {
-@@ -1040,6 +1118,13 @@ impl Dv {
-             };
-             st.geometry.top(row)
-         };
-+        let enclosed = self.in_view.get_untracked().map(|(_, _, has_scroll)| has_scroll);
-+        if self.outer_viewport().is_none() && enclosed != Some(false) {
-+            // The app may grow the diff to its content size after it receives its
-+            // first scroll report. Remember the hunk while using the inner scroller.
-+            let height = enclosed.map_or(Points::ZERO, |_| self.viewport.get_untracked().height);
-+            *self.pending_jump.borrow_mut() = Some(Jump::InlineHunk(index, height));
-+        }
-         self.scroll_to_y(y, Some(index), animated);
-     }
- 
-@@ -1220,17 +1305,34 @@ impl Dv {
-         *self.pending_jump.borrow_mut() = None;
-     }
- 
-+    pub(crate) fn drop_inline_hunk(&self) {
-+        let mut pending = self.pending_jump.borrow_mut();
-+        if matches!(*pending, Some(Jump::InlineHunk(..))) {
-+            *pending = None;
-+        }
-+    }
-+
-+    fn pending_jump_ready(&self) -> bool {
-+        self.laid_out()
-+            && match self.pending_jump.borrow().as_ref() {
-+                Some(Jump::InlineHunk(_, height)) => {
-+                    self.viewport.get_untracked().height > *height && self.outer_viewport().is_some()
-+                }
-+                other => other.is_some(),
-+            }
-+    }
-+
-     /// Makes the jump asked for before the first layout, now that the view
-     /// is laid out: at once, after this layout's handlers, which wrap the
-     /// rows to the text's width.
-     pub(crate) fn jump_pending(&self) {
--        if self.pending_jump.borrow().is_none() || !self.laid_out() {
-+        if !self.pending_jump_ready() {
-             return;
-         }
-         let dv = self.clone();
-         nsh_core::element::after_render(move || {
-             // The view can be taken down in the same update.
--            if dv.viewport.try_get().is_none() {
-+            if dv.viewport.try_get().is_none() || !dv.pending_jump_ready() {
-                 return;
-             }
-             let Some(jump) = dv.pending_jump.borrow_mut().take() else {
-@@ -1241,7 +1343,9 @@ impl Dv {
-                 Jump::File(path) if dv.st.borrow().files.index(&path).is_some() => {
-                     dv.scroll_to_file_top(&path, false)
-                 }
--                Jump::Hunk(index) if index < dv.st.borrow().model.hunks.len() => {
-+                Jump::Hunk(index) | Jump::InlineHunk(index, _)
-+                    if index < dv.st.borrow().model.hunks.len() =>
-+                {
-                     dv.scroll_to_hunk(index, false)
-                 }
-                 Jump::Position(position, align) => {
-@@ -1394,6 +1498,64 @@ mod tests {
+@@ -1394,6 +1471,64 @@ mod tests {
          assert_eq!(texts, vec![("a", false), ("b", true), ("  c", false)]);
      }
  
@@ -257,7 +187,7 @@ index c26cec2e..76169627 100644
      fn wide_characters_take_two_columns() {
          assert_eq!(display_columns("a中文"), 5);
 diff --git a/crates/nsh-base/src/diff/review.rs b/crates/nsh-base/src/diff/review.rs
-index ba2196f9..23550ea1 100644
+index ba2196f9..53d47932 100644
 --- a/crates/nsh-base/src/diff/review.rs
 +++ b/crates/nsh-base/src/diff/review.rs
 @@ -4,7 +4,7 @@
@@ -330,7 +260,7 @@ index ba2196f9..23550ea1 100644
          }));
          self.vscroll.scroll_to(point(px(0.0), offset), animated);
      }
-@@ -524,22 +555,49 @@ impl Dv {
+@@ -524,7 +555,19 @@ impl Dv {
      /// The view scrolled to `y`: a navigation got there, or the user
      /// scrolled away from it (once it got there, or far on the way).
      pub(crate) fn scrolled_to(&self, y: Points) {
@@ -351,8 +281,7 @@ index ba2196f9..23550ea1 100644
              return;
          };
          if nav.inset_top != self.content_inset_untracked().top {
-             self.nav.set(None);
-+            self.drop_inline_hunk();
+@@ -532,14 +575,25 @@ impl Dv {
              return;
          }
          let off = (nav.y - y).abs();
@@ -368,9 +297,6 @@ index ba2196f9..23550ea1 100644
 -        } else if nav.reached || off > self.viewport.get_untracked().height.max(px(1.0)) {
 +        } else if nav.reached || off > height.max(px(1.0)) {
              self.nav.set(None);
-+            if !outer && self.outer_viewport().is_none() {
-+                self.drop_inline_hunk();
-+            }
          }
      }
  
@@ -383,7 +309,7 @@ index ba2196f9..23550ea1 100644
      /// Reports where the rows are scrolled, their size and the
      /// viewport's (`onScroll`) once the view is laid out, and again
      /// whenever one of them changes.
-@@ -625,7 +683,9 @@ impl Dv {
+@@ -625,7 +679,9 @@ impl Dv {
      /// navigated to, while the view is still there.
      fn nav_from(&self, spans: &[(usize, Points, Points)], by: isize) -> Option<usize> {
          let nav = self.nav.get()?;
@@ -394,7 +320,7 @@ index ba2196f9..23550ea1 100644
              self.nav.set(None);
              return None;
          }
-@@ -654,6 +714,13 @@ impl Dv {
+@@ -654,6 +710,13 @@ impl Dv {
  
      pub(crate) fn current_hunk(&self) -> Option<usize> {
          let spans = self.spans();
@@ -409,10 +335,10 @@ index ba2196f9..23550ea1 100644
              let height = self.viewport.get_untracked().height;
              current_of(&spans, self.row_scroll_y(), height)
 diff --git a/crates/nsh-base/src/diff/view.rs b/crates/nsh-base/src/diff/view.rs
-index a3301eb8..23898d56 100644
+index a3301eb8..11f26747 100644
 --- a/crates/nsh-base/src/diff/view.rs
 +++ b/crates/nsh-base/src/diff/view.rs
-@@ -84,9 +84,30 @@ pub(crate) fn render(dv: Dv) -> impl IntoElement {
+@@ -84,9 +84,26 @@ pub(crate) fn render(dv: Dv) -> impl IntoElement {
          move || dv.rows_height()
      };
      let rows = visible_rows(dv.clone());
@@ -422,11 +348,7 @@ index a3301eb8..23898d56 100644
 +            let before = rows.get_untracked();
 +            let previous = dv.in_view.get_untracked();
 +            dv.in_view.set(part);
-+            if part.is_some_and(|(_, _, has_scroll)| !has_scroll) {
-+                dv.drop_inline_hunk();
-+            }
 +            dv.outer_scrolled_to(previous);
-+            dv.jump_pending();
 +            // Rows scrolled into view by a scroll view around it are
 +            // highlighted as by its own.
 +            if rows.get_untracked() != before {
@@ -443,7 +365,7 @@ index a3301eb8..23898d56 100644
          .relative()
          .overflow_hidden()
          .text_color(move || theme().foreground)
-@@ -122,6 +143,7 @@ pub(crate) fn render(dv: Dv) -> impl IntoElement {
+@@ -122,6 +139,7 @@ pub(crate) fn render(dv: Dv) -> impl IntoElement {
                  )
                  .child(
                      view()
@@ -451,7 +373,7 @@ index a3301eb8..23898d56 100644
                          .relative()
                          .flex_shrink_0()
                          .ml(move || super::controller::clamp_inset(props.content_inset.get()).left)
-@@ -163,6 +185,15 @@ pub(crate) fn render(dv: Dv) -> impl IntoElement {
+@@ -163,6 +181,15 @@ pub(crate) fn render(dv: Dv) -> impl IntoElement {
                      }),
                  ),
          )
@@ -467,7 +389,7 @@ index a3301eb8..23898d56 100644
  }
  
  fn line_height(dv: &Dv) -> impl Fn() -> Points + Clone + 'static {
-@@ -177,7 +208,7 @@ fn line_height(dv: &Dv) -> impl Fn() -> Points + Clone + 'static {
+@@ -177,7 +204,7 @@ fn line_height(dv: &Dv) -> impl Fn() -> Points + Clone + 'static {
  fn visible_rows(dv: Dv) -> Memo<Vec<usize>> {
      computed(move || {
          dv.rev.get();

@@ -14,7 +14,9 @@ The full height never depended on the rows made: it comes from the texts, the co
 
 ## Navigation
 
-When the diff fits its own viewport and an ancestor vertical `Scroll` encloses it, `goToHunk`, `nextHunk`, `previousHunk`, and `scrollToFile` reveal a point in the surrounding scroll instantly. The split sides keep their horizontal offsets. A ruler press passes the selected mark's `index` from `hunkBounds()` to `goToHunk`. A hunk requested before the app grows the diff to fit is revealed again at the new height.
+When the diff fits its own viewport and an ancestor vertical `Scroll` encloses it, `goToHunk`, `nextHunk`, `previousHunk`, and `scrollToFile` reveal a point in the surrounding scroll instantly. The split sides keep their horizontal offsets. A ruler press passes the selected mark's `index` from `hunkBounds()` to `goToHunk`.
+
+A jump requested before the app sets the inline height can be lost when the height changes. Wait for the inline height to be laid out before asking the page to reveal a hunk.
 
 `onScroll`, `scrollOffset`, and `setScrollOffset` always describe or control the diff's own scroller. With an inline diff, `currentHunk` looks within the band visible in the surrounding viewport.
 
@@ -32,4 +34,4 @@ An app that sets the view's height from `onScroll` sets it a commit after the ro
 
 `cargo test -p nsh-core --lib part_in_view`, `a_view_s_part_in_view`, `a_text_selection_s_ends`, and `cargo test -p nsh-base --lib diff::controller`.
 
-OpenChamber's `tests/ui/inline-diff.test.tsx` drives a diff of 3,000 lines in the app's own scroll view, including a jump before the diff fits, change navigation, and a ruler press.
+OpenChamber's `tests/ui/inline-diff.test.tsx` drives a diff of 3,000 lines in the app's own scroll view, including change navigation and a ruler press.
