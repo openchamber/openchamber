@@ -1,0 +1,1165 @@
+diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+index 1be7696f424f76084fd2a2ec7dba681cd14e277f..998c15fecdf76d53be492e002731755f91ea2819 100644
+--- a/crates/nsh-base/src/lib.rs
++++ b/crates/nsh-base/src/lib.rs
+@@ -121,9 +121,12 @@ pub use crate::emoji_picker::{
+ };
+ #[cfg(feature = "term")]
+ pub use crate::term::{
+-    Terminal, TerminalApi, TerminalColor, TerminalCursor, TerminalElement, TerminalEmulator,
+-    TerminalEmulatorEvent, TerminalEmulatorFactory, TerminalEvent, TerminalLine, TerminalModes,
+-    TerminalProps, TerminalRun, TerminalSize, TerminalStyle, VtEmulator, terminal,
++    Terminal, TerminalApi, TerminalCell, TerminalColor, TerminalColors, TerminalCursor,
++    TerminalElement, TerminalEmulator, TerminalEmulatorEvent, TerminalEmulatorFactory,
++    TerminalEvent, TerminalKey, TerminalLine, TerminalModes, TerminalMouse, TerminalMouseAction,
++    TerminalMouseButton, TerminalMouseFormat, TerminalMouseTracking, TerminalPoint, TerminalProps,
++    TerminalRange, TerminalRun, TerminalSelect, TerminalSize, TerminalStyle, VtEmulator,
++    set_default_terminal_emulator, terminal,
+ };
+ pub use crate::{
+     accordion::{
+diff --git a/crates/nsh-base/src/term/emulator.rs b/crates/nsh-base/src/term/emulator.rs
+index 126cde968f77a47c6d9ff349f67e2923806847da..ba37f8fdc9f225ff85bfe2260c3444295234158f 100644
+--- a/crates/nsh-base/src/term/emulator.rs
++++ b/crates/nsh-base/src/term/emulator.rs
+@@ -4,7 +4,7 @@
+ //! (libghostty, `alacritty_terminal`, ...) through [`TerminalEmulator`] and
+ //! [`TerminalEmulatorFactory`], without NSH building it.
+ 
+-use std::rc::Rc;
++use std::{rc::Rc, sync::OnceLock};
+ 
+ /// A terminal's size in character cells.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -73,6 +73,22 @@ pub struct TerminalRun {
+     pub text: String,
+     /// How it is drawn.
+     pub style: TerminalStyle,
++    /// How its text divides into cells, in order, from an emulator that
++    /// keeps a cluster of characters (an emoji sequence, a letter and its
++    /// accents) in one cell. `None`: each character is as wide as Unicode
++    /// says, the zero-width ones in the cell before them.
++    pub cells: Option<Vec<TerminalCell>>,
++    /// The URL the program linked these cells to (OSC 8).
++    pub link: Option<Rc<str>>,
++}
++
++/// One cell of a [`TerminalRun`]'s text.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct TerminalCell {
++    /// How many bytes of the run's text it holds.
++    pub bytes: u16,
++    /// How many columns it takes: 2 for a wide one.
++    pub cols: u8,
+ }
+ 
+ impl TerminalRun {
+@@ -81,8 +97,22 @@ impl TerminalRun {
+         Self {
+             text: text.into(),
+             style,
++            cells: None,
++            link: None,
+         }
+     }
++
++    /// The run with its text divided into `cells`.
++    pub fn with_cells(mut self, cells: Vec<TerminalCell>) -> Self {
++        self.cells = Some(cells);
++        self
++    }
++
++    /// The run linked to `url`.
++    pub fn with_link(mut self, url: Rc<str>) -> Self {
++        self.link = Some(url);
++        self
++    }
+ }
+ 
+ /// One line: scrollback or screen.
+@@ -91,12 +121,24 @@ impl TerminalRun {
+ pub struct TerminalLine {
+     /// Its runs, left to right; trailing default cells may be left out.
+     pub runs: Vec<TerminalRun>,
++    /// It did not end here: the program's text went on past the last
++    /// column, on the next line. Its trailing blanks are then all there.
++    pub wrapped: bool,
+ }
+ 
+ impl TerminalLine {
+     /// A line of `runs`.
+     pub fn new(runs: Vec<TerminalRun>) -> Self {
+-        Self { runs }
++        Self {
++            runs,
++            wrapped: false,
++        }
++    }
++
++    /// The line, going on on the next one when `wrapped`.
++    pub fn with_wrapped(mut self, wrapped: bool) -> Self {
++        self.wrapped = wrapped;
++        self
+     }
+ 
+     /// Its text.
+@@ -123,6 +165,178 @@ pub struct TerminalModes {
+     pub application_cursor: bool,
+     /// Pastes are wrapped in `ESC [ 200~` … `ESC [ 201~` (mode 2004).
+     pub bracketed_paste: bool,
++    /// The alternate screen shows (a full-screen program's).
++    pub alternate_screen: bool,
++    /// Which mouse events the program wants.
++    pub mouse: TerminalMouseTracking,
++    /// How it wants them written.
++    pub mouse_format: TerminalMouseFormat,
++}
++
++/// The mouse events a program asked for.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
++pub enum TerminalMouseTracking {
++    /// None: the mouse is the user's.
++    #[default]
++    Off,
++    /// Presses only (mode 9).
++    X10,
++    /// Presses and releases (mode 1000).
++    Normal,
++    /// Those and moves with a button down (mode 1002).
++    Button,
++    /// Those and every move (mode 1003).
++    Any,
++}
++
++/// How mouse events are written to the program.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
++pub enum TerminalMouseFormat {
++    /// `ESC [ M` and three characters.
++    #[default]
++    X10,
++    /// The same with positions in UTF-8 (mode 1005).
++    Utf8,
++    /// `ESC [ <` and decimal numbers (mode 1006).
++    Sgr,
++    /// `ESC [` and decimal numbers (mode 1015).
++    Urxvt,
++    /// [`Self::Sgr`] in pixels (mode 1016).
++    SgrPixels,
++}
++
++/// A cell, by line (as [`TerminalEmulator::line`] counts them) and column.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
++pub struct TerminalPoint {
++    /// Its line.
++    pub line: usize,
++    /// Its column.
++    pub col: u16,
++}
++
++impl TerminalPoint {
++    /// The cell in `line` at column `col`.
++    pub fn new(line: usize, col: u16) -> Self {
++        Self { line, col }
++    }
++}
++
++/// The cells from `start` to `end`, both in it, along the lines.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
++pub struct TerminalRange {
++    /// The first cell.
++    pub start: TerminalPoint,
++    /// The last.
++    pub end: TerminalPoint,
++}
++
++impl TerminalRange {
++    /// The cells between `a` and `b`, whichever is first.
++    pub fn new(a: TerminalPoint, b: TerminalPoint) -> Self {
++        Self {
++            start: a.min(b),
++            end: a.max(b),
++        }
++    }
++}
++
++/// What to select ([`TerminalEmulator::select`]).
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum TerminalSelect {
++    /// Nothing.
++    Clear,
++    /// Every line.
++    All,
++    /// These cells.
++    Range(TerminalRange),
++    /// The word at a cell.
++    Word(TerminalPoint),
++    /// The line at a cell, with the lines it wraps from and onto.
++    Line(TerminalPoint),
++}
++
++/// The colors a terminal draws with, red, green and blue.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct TerminalColors {
++    /// The default text color.
++    pub foreground: (u8, u8, u8),
++    /// The default background.
++    pub background: (u8, u8, u8),
++    /// The cursor's.
++    pub cursor: (u8, u8, u8),
++    /// The 16 ANSI colors.
++    pub ansi: [(u8, u8, u8); 16],
++}
++
++/// What the mouse did ([`TerminalMouse`]).
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum TerminalMouseAction {
++    /// A button went down, or the wheel turned one notch.
++    Press,
++    /// A button came up.
++    Release,
++    /// It moved.
++    Move,
++}
++
++/// A mouse button ([`TerminalMouse`]).
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum TerminalMouseButton {
++    /// The primary button.
++    Left,
++    /// The middle button, the wheel's.
++    Middle,
++    /// The secondary button.
++    Right,
++    /// The wheel, away from the user.
++    WheelUp,
++    /// The wheel, toward the user.
++    WheelDown,
++}
++
++/// A mouse event over the screen ([`TerminalEmulator::encode_mouse`]).
++#[derive(Debug, Clone, Copy, PartialEq)]
++#[non_exhaustive]
++pub struct TerminalMouse {
++    /// What happened.
++    pub action: TerminalMouseAction,
++    /// The button it is about; for a move the one held down, if any.
++    pub button: Option<TerminalMouseButton>,
++    /// The column of the cell under the mouse.
++    pub col: u16,
++    /// Its row on the screen.
++    pub row: u16,
++    /// How far the mouse is from the screen's left edge, in points.
++    pub x: f32,
++    /// How far from its top.
++    pub y: f32,
++    /// A cell's width, in points.
++    pub cell_width: f32,
++    /// A cell's height.
++    pub cell_height: f32,
++    /// Shift is held.
++    pub shift: bool,
++    /// Alt (Option) is held.
++    pub alt: bool,
++    /// Control is held.
++    pub ctrl: bool,
++}
++
++/// A key the terminal has bound ([`TerminalEmulator::encode_key`]).
++#[derive(Debug, Clone, PartialEq, Eq)]
++#[non_exhaustive]
++pub struct TerminalKey {
++    /// Its name as shortcuts write it, without the modifiers: `enter`,
++    /// `up`, `f1`, `a`.
++    pub key: String,
++    /// Shift is held.
++    pub shift: bool,
++    /// Alt (Option) is held.
++    pub alt: bool,
++    /// Control is held.
++    pub ctrl: bool,
++    /// Command (Super) is held.
++    pub cmd: bool,
+ }
+ 
+ /// What an emulator reports while it takes output.
+@@ -165,6 +379,58 @@ pub trait TerminalEmulator {
+     fn modes(&self) -> TerminalModes {
+         TerminalModes::default()
+     }
++    /// How big a cell is drawn, in points: for an emulator that reports
++    /// sizes in pixels. Called before a [`Self::resize`].
++    fn set_cell_size(&mut self, width: f32, height: f32) {
++        let _ = (width, height);
++    }
++    /// Starts over: an empty screen, no scrollback, every mode at its
++    /// default.
++    fn reset(&mut self) {
++        self.feed(b"\x1bc");
++    }
++    /// How many lines have ever gone from the start of the lines, where
++    /// the oldest scrollback is let go: line `n` is line `n - 1` after one
++    /// more.
++    fn dropped_lines(&self) -> u64 {
++        0
++    }
++    /// The colors the terminal draws with, for the answers to a program
++    /// that asks.
++    fn set_colors(&mut self, colors: &TerminalColors) {
++        let _ = colors;
++    }
++    /// Selects `what`, in place of what was: the cells selected, `None`
++    /// for none (a word where there is no text). The emulator keeps the
++    /// selection on its text as lines come and go.
++    fn select(&mut self, what: TerminalSelect) -> Option<TerminalRange> {
++        let _ = what;
++        None
++    }
++    /// The cells selected.
++    fn selection(&self) -> Option<TerminalRange> {
++        None
++    }
++    /// The text selected, as a copy gives it: a wrapped line in one piece,
++    /// the blanks at the ends of the others left out.
++    fn selection_text(&self) -> String {
++        String::new()
++    }
++    /// What pasting `text` sends.
++    fn encode_paste(&self, text: &str) -> String {
++        super::keys::encode_paste(text, self.modes().bracketed_paste)
++    }
++    /// What `mouse` sends in the modes the program set, `None` nothing.
++    fn encode_mouse(&mut self, mouse: &TerminalMouse) -> Option<Vec<u8>> {
++        let _ = mouse;
++        None
++    }
++    /// What `key` sends, for an emulator with a keyboard protocol of its
++    /// own (Kitty's); `None`: what xterm sends.
++    fn encode_key(&mut self, key: &TerminalKey) -> Option<Vec<u8>> {
++        let _ = key;
++        None
++    }
+ }
+ 
+ type MakeFn = dyn Fn(TerminalSize, usize) -> Box<dyn TerminalEmulator>;
+@@ -197,3 +463,75 @@ impl std::fmt::Debug for TerminalEmulatorFactory {
+         f.write_str("TerminalEmulatorFactory")
+     }
+ }
++
++type MakeDefault = fn(TerminalSize, usize) -> Box<dyn TerminalEmulator>;
++
++/// What makes the emulators no factory does.
++static DEFAULT: OnceLock<MakeDefault> = OnceLock::new();
++
++/// Makes the emulator of every terminal with no [`TerminalEmulatorFactory`]
++/// above it, in place of NSH's own: for an app whose terminals are made in
++/// TSX, which provides no context to Rust. Call it as the app's crate
++/// registers itself (`#[native_module]`). The first call holds: whether
++/// this one was it.
++pub fn set_default_terminal_emulator(
++    make: fn(TerminalSize, usize) -> Box<dyn TerminalEmulator>,
++) -> bool {
++    DEFAULT.set(make).is_ok()
++}
++
++/// An emulator for a terminal with no factory above it.
++pub(crate) fn default_emulator(size: TerminalSize, scrollback: usize) -> Box<dyn TerminalEmulator> {
++    match DEFAULT.get() {
++        Some(make) => make(size, scrollback),
++        None => Box::new(super::VtEmulator::new(size, scrollback)),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    struct Lines(usize);
++
++    impl TerminalEmulator for Lines {
++        fn feed(&mut self, _: &[u8]) {}
++        fn resize(&mut self, _: TerminalSize) {}
++        fn line_count(&self) -> usize {
++            self.0
++        }
++        fn line(&self, _: usize) -> TerminalLine {
++            TerminalLine::default()
++        }
++        fn cursor(&self) -> Option<TerminalCursor> {
++            None
++        }
++        fn take_events(&mut self) -> Vec<TerminalEmulatorEvent> {
++            Vec::new()
++        }
++    }
++
++    /// The only test that sets the process's default.
++    #[test]
++    fn the_default_emulator_is_made_without_a_factory() {
++        let size = TerminalSize::new(4, 2);
++        assert_eq!(default_emulator(size, 10).line_count(), 2, "NSH's own");
++        assert!(set_default_terminal_emulator(|_, scrollback| Box::new(
++            Lines(scrollback)
++        )));
++        assert_eq!(default_emulator(size, 10).line_count(), 10);
++        assert!(!set_default_terminal_emulator(|_, _| Box::new(Lines(0))));
++        assert_eq!(
++            default_emulator(size, 10).line_count(),
++            10,
++            "the first holds"
++        );
++    }
++
++    #[test]
++    fn a_range_starts_at_its_first_cell() {
++        let (a, b) = (TerminalPoint::new(3, 1), TerminalPoint::new(2, 9));
++        let range = TerminalRange::new(a, b);
++        assert_eq!((range.start, range.end), (b, a));
++    }
++}
+diff --git a/crates/nsh-base/src/term/mod.rs b/crates/nsh-base/src/term/mod.rs
+index 30103184fd7f04d29a815143747c7bc57122647f..3058730788cbc8b06ed7743b2d2fc9982a595fba 100644
+--- a/crates/nsh-base/src/term/mod.rs
++++ b/crates/nsh-base/src/term/mod.rs
+@@ -10,7 +10,9 @@
+ //!
+ //! The emulator is NSH's own ([`VtEmulator`], on `vte`) unless a Rust app
+ //! gives the terminals below a [`TerminalEmulatorFactory`] with
+-//! `provide_context`, to use libghostty, `alacritty_terminal` or any other
++//! `provide_context`, or every terminal one with
++//! [`set_default_terminal_emulator`],
++//! to use libghostty, `alacritty_terminal` or any other
+ //! through [`TerminalEmulator`]; NSH builds none of them. An app that wants
+ //! another program's whole view (its own renderer) registers it as a
+ //! native component instead (`docs/dev/embedding.md`).
+@@ -34,9 +36,11 @@ use nsh_core::{
+ 
+ pub use self::{
+     emulator::{
+-        TerminalColor, TerminalCursor, TerminalEmulator, TerminalEmulatorEvent,
+-        TerminalEmulatorFactory, TerminalLine, TerminalModes, TerminalRun, TerminalSize,
+-        TerminalStyle,
++        TerminalCell, TerminalColor, TerminalColors, TerminalCursor, TerminalEmulator,
++        TerminalEmulatorEvent, TerminalEmulatorFactory, TerminalKey, TerminalLine, TerminalModes,
++        TerminalMouse, TerminalMouseAction, TerminalMouseButton, TerminalMouseFormat,
++        TerminalMouseTracking, TerminalPoint, TerminalRange, TerminalRun, TerminalSelect,
++        TerminalSize, TerminalStyle, set_default_terminal_emulator,
+     },
+     vt::VtEmulator,
+ };
+@@ -429,8 +433,8 @@ impl Term {
+     }
+ 
+     fn paste(&self, text: &str) {
+-        let bracketed = self.emu.borrow().modes().bracketed_paste;
+-        self.send(&keys::encode_paste(text, bracketed));
++        let data = self.emu.borrow().encode_paste(text);
++        self.send(&data);
+     }
+ 
+     fn bind_keys(&self) {
+@@ -530,7 +534,7 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+     let scrollback = props.scrollback.get_untracked() as usize;
+     let emu = match use_context::<TerminalEmulatorFactory>() {
+         Some(factory) => factory.make(size, scrollback),
+-        None => Box::new(VtEmulator::new(size, scrollback)),
++        None => emulator::default_emulator(size, scrollback),
+     };
+     let term = Term {
+         emu: Rc::new(RefCell::new(emu)),
+@@ -556,6 +560,7 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+         let term = term.clone();
+         effect(move || {
+             let (cw, lh) = (cell_width.get(), lh.get());
++            term.emu.borrow_mut().set_cell_size(cw.0, lh.0);
+             fit_cells(&term, term.rows_frame.get_untracked(), cw, lh);
+         });
+     }
+@@ -665,7 +670,7 @@ fn row(
+             let mut col = 0usize;
+             let mut boxes = Vec::new();
+             for run in backgrounds.get().runs {
+-                let cols = text_width(&run.text);
++                let cols = columns(&run);
+                 if let (_, Some(bg)) = colors(run.style) {
+                     boxes.push(
+                         view()
+@@ -777,9 +782,48 @@ struct Segment {
+     runs: Vec<TerminalRun>,
+ }
+ 
+-/// `line` as segments placed by cell, `cell` points wide. A cell's text
+-/// is a character with a width and the zero-width ones after it (as
+-/// [`text_width`] counts the line's columns): the cells one wide that the
++/// The text of each of `run`'s cells and how many columns it takes: as the
++/// emulator divided it, else a character with a width and the zero-width
++/// ones after it (as [`text_width`] counts columns).
++fn cells(run: &TerminalRun) -> Vec<(&str, usize)> {
++    use unicode_width::UnicodeWidthChar;
++    let mut out = Vec::new();
++    let mut start = 0;
++    if let Some(cells) = &run.cells {
++        for cell in cells {
++            let end = start + cell.bytes as usize;
++            let Some(text) = run.text.get(start..end) else {
++                break;
++            };
++            out.push((text, cell.cols as usize));
++            start = end;
++        }
++    }
++    // Text they leave out.
++    let first = start;
++    for (i, c) in run.text[first..].char_indices() {
++        let i = first + i;
++        if i > start && c.width().unwrap_or(0) > 0 {
++            out.push((&run.text[start..i], text_width(&run.text[start..i])));
++            start = i;
++        }
++    }
++    if start < run.text.len() {
++        out.push((&run.text[start..], text_width(&run.text[start..])));
++    }
++    out
++}
++
++/// How many columns `run` takes.
++fn columns(run: &TerminalRun) -> usize {
++    match run.cells {
++        Some(_) => cells(run).iter().map(|(_, cols)| cols).sum(),
++        None => text_width(&run.text),
++    }
++}
++
++/// `line` as segments placed by cell ([`cells`]), `cell` points wide. The
++/// cells one wide that the
+ /// font draws one cell wide go in one segment from where they start (in
+ /// whatever styles), and each stretch of other cells of one advance (as
+ /// `advance` measures a cell's text) in a segment of its own, letter-spaced
+@@ -790,7 +834,6 @@ struct Segment {
+ /// ending in a zero-width joiner ends its segment, so characters the font
+ /// would join into one glyph keep the cells the emulator gave them.
+ fn segments(line: &TerminalLine, cell: f32, mut advance: impl FnMut(&str) -> f32) -> Vec<Segment> {
+-    use unicode_width::UnicodeWidthChar;
+     // A segment's kind: a cell wide as drawn, or `cells` wide drawn at
+     // one advance (in hundredths of a point, so equal advances compare
+     // equal).
+@@ -802,21 +845,7 @@ fn segments(line: &TerminalLine, cell: f32, mut advance: impl FnMut(&str) -> f32
+     let mut out: Vec<(Kind, bool, Segment)> = Vec::new();
+     let mut col = 0usize;
+     for run in &line.runs {
+-        // The run's cells: each character with a width, and the zero-width
+-        // ones after it.
+-        let mut cells: Vec<&str> = Vec::new();
+-        let mut start = 0;
+-        for (i, c) in run.text.char_indices() {
+-            if i > start && c.width().unwrap_or(0) > 0 {
+-                cells.push(&run.text[start..i]);
+-                start = i;
+-            }
+-        }
+-        if start < run.text.len() {
+-            cells.push(&run.text[start..]);
+-        }
+-        for g in cells {
+-            let width = text_width(g);
++        for (g, width) in cells(run) {
+             let kind = if width < 2 && g.is_ascii() {
+                 Kind::Narrow
+             } else {
+@@ -1133,6 +1162,36 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn given_cells_place_a_cluster_by_its_columns() {
++        // A family of three, one cell two columns wide, then a letter.
++        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F466}";
++        let run =
++            TerminalRun::new(format!("{family}x"), TerminalStyle::default()).with_cells(vec![
++                TerminalCell {
++                    bytes: family.len() as u16,
++                    cols: 2,
++                },
++                TerminalCell { bytes: 1, cols: 1 },
++            ]);
++        assert_eq!(cells(&run), [(family, 2), ("x", 1)]);
++        assert_eq!(columns(&run), 3);
++        let line = TerminalLine::new(vec![run.clone()]);
++        assert_eq!(
++            texts(&segments(&line, 8.0, |_| 13.0)),
++            [(1.5, 3.0, family.into()), (16.0, 0.0, "x".into())]
++        );
++        // Without them it is as wide as its characters; text the cells
++        // leave out, or that they cut inside a character, keeps its own.
++        assert_eq!(columns(&TerminalRun::new(family, red())), 6);
++        let short =
++            TerminalRun::new("ab", red()).with_cells(vec![TerminalCell { bytes: 1, cols: 1 }]);
++        assert_eq!(cells(&short), [("a", 1), ("b", 1)]);
++        let cut =
++            TerminalRun::new("中", red()).with_cells(vec![TerminalCell { bytes: 1, cols: 1 }]);
++        assert_eq!(cells(&cut), [("中", 2)]);
++    }
++
+     #[test]
+     fn an_empty_line_has_no_segments() {
+         assert!(segments(&TerminalLine::default(), 8.0, |_| 13.0).is_empty());
+diff --git a/crates/nsh-base/src/term/vt.rs b/crates/nsh-base/src/term/vt.rs
+index 867f675a328c722dd696693bef8e2e7c0ad68322..bc191fc1303bd4a1fcb25a66f6a44f3e3f23e00e 100644
+--- a/crates/nsh-base/src/term/vt.rs
++++ b/crates/nsh-base/src/term/vt.rs
+@@ -3,16 +3,22 @@
+ //! use: printing with wrap and wide characters, cursor moves, erasing,
+ //! inserting and deleting, scroll regions, SGR colors (16, 256, 24-bit),
+ //! the alternate screen, cursor visibility, bracketed paste, application
+-//! cursor keys, titles, the bell and the device queries programs wait on.
++//! cursor keys, the mouse modes, links, titles, the bell and the device
++//! queries programs wait on.
+ 
+-use std::collections::VecDeque;
++use std::{
++    collections::{HashMap, VecDeque},
++    ops::{Deref, DerefMut},
++    rc::Rc,
++};
+ 
+ use unicode_width::UnicodeWidthChar;
+ use vte::{Params, Parser, Perform};
+ 
+ use super::emulator::{
+     TerminalColor, TerminalCursor, TerminalEmulator, TerminalEmulatorEvent, TerminalLine,
+-    TerminalModes, TerminalRun, TerminalSize, TerminalStyle,
++    TerminalModes, TerminalMouseFormat, TerminalMouseTracking, TerminalRun, TerminalSize,
++    TerminalStyle,
+ };
+ 
+ /// How much of a character a cell holds.
+@@ -42,6 +48,9 @@ struct Cell {
+     // size of a character and a style.
+     width: Width,
+     style: TerminalStyle,
++    /// The link it is part of, by its place in [`Links`] counted from 1; 0
++    /// none.
++    link: u16,
+ }
+ 
+ impl Default for Cell {
+@@ -50,11 +59,72 @@ impl Default for Cell {
+             ch: ' ',
+             width: Width::Narrow,
+             style: TerminalStyle::default(),
++            link: 0,
+         }
+     }
+ }
+ 
+-type Row = Vec<Cell>;
++/// A row's cells.
++#[derive(Debug, Clone)]
++struct Row {
++    cells: Vec<Cell>,
++    /// Its text goes on on the next row.
++    wrapped: bool,
++}
++
++impl Deref for Row {
++    type Target = Vec<Cell>;
++
++    fn deref(&self) -> &Vec<Cell> {
++        &self.cells
++    }
++}
++
++impl DerefMut for Row {
++    fn deref_mut(&mut self) -> &mut Vec<Cell> {
++        &mut self.cells
++    }
++}
++
++/// The longest URL kept, and how many bytes of them in all: a program may
++/// print as many as it likes.
++const LINK_BYTES: usize = 1024;
++const LINKS_BYTES: usize = 4 << 20;
++
++/// The URLs the program linked cells to (OSC 8), each once.
++#[derive(Debug, Default)]
++struct Links {
++    urls: Vec<Rc<str>>,
++    ids: HashMap<Rc<str>, u16>,
++    bytes: usize,
++}
++
++impl Links {
++    /// What cells linked to `url` hold, 0 when it is too long or there is
++    /// no room for another.
++    fn id(&mut self, url: &str) -> u16 {
++        if let Some(id) = self.ids.get(url) {
++            return *id;
++        }
++        if url.len() > LINK_BYTES
++            || self.bytes + url.len() > LINKS_BYTES
++            || self.urls.len() >= u16::MAX as usize
++        {
++            return 0;
++        }
++        let url: Rc<str> = url.into();
++        self.bytes += url.len();
++        self.urls.push(url.clone());
++        let id = self.urls.len() as u16;
++        self.ids.insert(url, id);
++        id
++    }
++
++    /// The URL of the cells that hold `id`.
++    fn url(&self, id: u16) -> Option<Rc<str>> {
++        self.urls.get((id as usize).checked_sub(1)?).cloned()
++    }
++}
+ 
+ fn blank_cell(style: TerminalStyle) -> Cell {
+     // Erased cells keep only the background, as xterm's do.
+@@ -68,7 +138,10 @@ fn blank_cell(style: TerminalStyle) -> Cell {
+ }
+ 
+ fn blank(cols: usize, style: TerminalStyle) -> Row {
+-    vec![blank_cell(style); cols]
++    Row {
++        cells: vec![blank_cell(style); cols],
++        wrapped: false,
++    }
+ }
+ 
+ /// Repairs the wide character that the edge before column `x` splits:
+@@ -99,9 +172,10 @@ fn unmark_wrap_spacer(row: &mut [Cell]) {
+ }
+ 
+ /// Fits a row to `cols` columns, blanking a wide character the new edge
+-/// cuts.
++/// cuts. At another width it no longer ends where its text wrapped.
+ fn resize_row(row: &mut Row, cols: usize) {
+     clear_wide_at(row, cols);
++    row.wrapped &= cols == row.len();
+     if cols > row.len() {
+         unmark_wrap_spacer(row);
+     }
+@@ -146,6 +220,11 @@ struct State {
+     auto_wrap: bool,
+     modes: TerminalModes,
+     events: Vec<TerminalEmulatorEvent>,
++    links: Links,
++    /// The link of what is printed, 0 none.
++    link: u16,
++    /// How many lines have gone from the start of the lines.
++    dropped: u64,
+ }
+ 
+ /// NSH's own [`TerminalEmulator`] (see the module doc).
+@@ -178,6 +257,9 @@ impl VtEmulator {
+                 auto_wrap: true,
+                 modes: TerminalModes::default(),
+                 events: Vec::new(),
++                links: Links::default(),
++                link: 0,
++                dropped: 0,
+             },
+         }
+     }
+@@ -203,7 +285,7 @@ impl TerminalEmulator for VtEmulator {
+             None => s.scrollback.get(index),
+             Some(i) => s.screen.get(i),
+         };
+-        row.map(runs).unwrap_or_default()
++        row.map(|row| runs(row, &s.links)).unwrap_or_default()
+     }
+ 
+     fn cursor(&self) -> Option<TerminalCursor> {
+@@ -227,27 +309,45 @@ impl TerminalEmulator for VtEmulator {
+     }
+ 
+     fn modes(&self) -> TerminalModes {
+-        self.state.modes
++        TerminalModes {
++            alternate_screen: self.state.primary.is_some(),
++            ..self.state.modes
++        }
++    }
++
++    fn dropped_lines(&self) -> u64 {
++        self.state.dropped
+     }
+ }
+ 
+-/// A row as runs, its trailing default blanks left out.
+-fn runs(row: &Row) -> TerminalLine {
+-    let end = row
+-        .iter()
+-        .rposition(|c| c.ch != ' ' || c.style != TerminalStyle::default())
+-        .map_or(0, |i| i + 1);
++/// A row as runs, its trailing default blanks left out, unless its text
++/// goes on on the next row: they are then part of it, all but the spacer
++/// of a wide character that wrapped.
++fn runs(row: &Row, links: &Links) -> TerminalLine {
++    let end = if row.wrapped {
++        row.len() - usize::from(row.last().is_some_and(|c| c.width == Width::SpacerHead))
++    } else {
++        row.iter()
++            .rposition(|c| c.ch != ' ' || c.style != TerminalStyle::default())
++            .map_or(0, |i| i + 1)
++    };
+     let mut out: Vec<TerminalRun> = Vec::new();
++    let mut link = 0;
+     for cell in &row[..end] {
+         if cell.width == Width::SpacerTail {
+             continue;
+         }
+         match out.last_mut() {
+-            Some(run) if run.style == cell.style => run.text.push(cell.ch),
+-            _ => out.push(TerminalRun::new(cell.ch.to_string(), cell.style)),
++            Some(run) if run.style == cell.style && link == cell.link => run.text.push(cell.ch),
++            _ => {
++                let mut run = TerminalRun::new(cell.ch.to_string(), cell.style);
++                run.link = links.url(cell.link);
++                link = cell.link;
++                out.push(run);
++            }
+         }
+     }
+-    TerminalLine::new(out)
++    TerminalLine::new(out).with_wrapped(row.wrapped)
+ }
+ 
+ impl State {
+@@ -302,11 +402,15 @@ impl State {
+     }
+ 
+     fn push_scrollback(&mut self, row: Row) {
+-        if self.primary.is_some() || self.max_scrollback == 0 {
++        if self.primary.is_some() {
+             return;
+         }
+         if self.scrollback.len() == self.max_scrollback {
+             self.scrollback.pop_front();
++            self.dropped += 1;
++        }
++        if self.max_scrollback == 0 {
++            return;
+         }
+         self.scrollback.push_back(row);
+     }
+@@ -358,6 +462,7 @@ impl State {
+         clear_wide_at(row, from);
+         clear_wide_at(row, to);
+         row[from..to].fill(cell);
++        row.wrapped &= to < row.len();
+         self.check_row(y);
+     }
+ 
+@@ -425,12 +530,41 @@ impl State {
+                 (true, 7) => self.auto_wrap = on,
+                 (true, 25) => self.cursor_visible = on,
+                 (true, 2004) => self.modes.bracketed_paste = on,
++                (true, 9) => self.track_mouse(TerminalMouseTracking::X10, on),
++                (true, 1000) => self.track_mouse(TerminalMouseTracking::Normal, on),
++                (true, 1002) => self.track_mouse(TerminalMouseTracking::Button, on),
++                (true, 1003) => self.track_mouse(TerminalMouseTracking::Any, on),
++                (true, 1005) => self.write_mouse(TerminalMouseFormat::Utf8, on),
++                (true, 1006) => self.write_mouse(TerminalMouseFormat::Sgr, on),
++                (true, 1015) => self.write_mouse(TerminalMouseFormat::Urxvt, on),
++                (true, 1016) => self.write_mouse(TerminalMouseFormat::SgrPixels, on),
+                 (true, 47 | 1047 | 1049) => self.alternate(on, p[0] == 1049),
+                 _ => {}
+             }
+         }
+     }
+ 
++    fn track_mouse(&mut self, tracking: TerminalMouseTracking, on: bool) {
++        self.modes.mouse = if on {
++            tracking
++        } else {
++            TerminalMouseTracking::Off
++        };
++    }
++
++    fn write_mouse(&mut self, format: TerminalMouseFormat, on: bool) {
++        self.modes.mouse_format = if on { format } else { TerminalMouseFormat::X10 };
++    }
++
++    /// What the program prints from here on is linked to `url`, empty to
++    /// nothing (OSC 8).
++    fn link_to(&mut self, url: &[u8]) {
++        self.link = match std::str::from_utf8(url) {
++            Ok("") | Err(_) => 0,
++            Ok(url) => self.links.id(url),
++        };
++    }
++
+     fn alternate(&mut self, on: bool, save_cursor: bool) {
+         let cursor = Saved {
+             x: self.x,
+@@ -487,6 +621,8 @@ impl Perform for State {
+             return;
+         }
+         if self.wrap_pending && self.auto_wrap {
++            let y = self.y;
++            self.screen[y].wrapped = true;
+             self.x = 0;
+             self.linefeed();
+         }
+@@ -505,11 +641,12 @@ impl Perform for State {
+             let row = &mut self.screen[y];
+             clear_wide_at(row, x);
+             row[x] = spacer;
++            row.wrapped = true;
+             self.check_row(y);
+             self.x = 0;
+             self.linefeed();
+         }
+-        let (x, y, style) = (self.x, self.y, self.style);
++        let (x, y, style, link) = (self.x, self.y, self.style, self.link);
+         let wide = width == 2 && x + 1 < self.cols;
+         let row = &mut self.screen[y];
+         clear_wide_at(row, x);
+@@ -519,23 +656,28 @@ impl Perform for State {
+                 ch,
+                 width: Width::Wide,
+                 style,
++                link,
+             };
+             row[x + 1] = Cell {
+                 ch: ' ',
+                 width: Width::SpacerTail,
+                 style,
++                link,
+             };
+         } else {
+             row[x] = Cell {
+                 ch,
+                 width: Width::Narrow,
+                 style,
++                link,
+             };
+         }
+         self.check_row(y);
+         if self.x + width >= self.cols {
+             self.x = self.cols - 1;
+             self.wrap_pending = true;
++            // Until what is printed next wraps.
++            self.screen[y].wrapped = false;
+         } else {
+             self.x += width;
+             self.wrap_pending = false;
+@@ -562,10 +704,22 @@ impl Perform for State {
+     }
+ 
+     fn osc_dispatch(&mut self, params: &[&[u8]], _bell_terminated: bool) {
+-        if let [b"0" | b"2", title, ..] = params {
+-            self.events.push(TerminalEmulatorEvent::Title(
++        match params {
++            [b"0" | b"2", title, ..] => self.events.push(TerminalEmulatorEvent::Title(
+                 String::from_utf8_lossy(title).into_owned(),
+-            ));
++            )),
++            // `8 ; id=… ; url`, the URL split where it holds a `;`.
++            // A parser without `std` cuts a longer one short.
++            [b"8", _, url @ ..] if params.len() < 16 => {
++                let bytes: usize = params.iter().map(|p| p.len()).sum();
++                let url = if bytes < 1024 {
++                    url.join(&b';')
++                } else {
++                    Vec::new()
++                };
++                self.link_to(&url);
++            }
++            _ => {}
+         }
+     }
+ 
+@@ -605,7 +759,10 @@ impl Perform for State {
+                             self.erase(r, 0, self.cols);
+                         }
+                     }
+-                    3 => self.scrollback.clear(),
++                    3 => {
++                        self.dropped += self.scrollback.len() as u64;
++                        self.scrollback.clear();
++                    }
+                     _ => {}
+                 }
+             }
+@@ -646,6 +803,7 @@ impl Perform for State {
+                 unmark_wrap_spacer(row);
+                 row[x..].rotate_left(n);
+                 row[cols - n..].fill(cell);
++                row.wrapped = false;
+                 self.check_row(y);
+             }
+             'L' | 'M' if (self.top..=self.bottom).contains(&self.y) => {
+@@ -687,8 +845,10 @@ impl Perform for State {
+                 self.events
+                     .push(TerminalEmulatorEvent::Reply(b"\x1b[?62;22c".to_vec()));
+             }
+-            's' if !private => self.save(),
+-            'u' if !private => self.restore(),
++            // With an intermediate these are others' (`CSI > 1 u` sets
++            // Kitty's keyboard protocol).
++            's' if intermediates.is_empty() => self.save(),
++            'u' if intermediates.is_empty() => self.restore(),
+             _ => {}
+         }
+     }
+@@ -712,8 +872,10 @@ impl Perform for State {
+             ([], b'c') => {
+                 let (cols, rows, max) = (self.cols, self.rows, self.max_scrollback);
+                 let events = std::mem::take(&mut self.events);
++                let dropped = self.dropped + (self.scrollback.len() + rows) as u64;
+                 *self = VtEmulator::new(TerminalSize::new(cols as u16, rows as u16), max).state;
+                 self.events = events;
++                self.dropped = dropped;
+             }
+             _ => {}
+         }
+@@ -846,11 +1008,141 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn a_cell_is_the_size_of_a_character_and_a_style() {
++    fn a_cell_stays_small() {
++        // A character, a style, a width and a link, padded.
++        assert!(std::mem::size_of::<Cell>() <= 24);
++    }
++
++    #[test]
++    fn a_wrapped_line_says_so() {
++        let wrapped = |t: &VtEmulator| -> Vec<bool> {
++            (0..t.line_count()).map(|i| t.line(i).wrapped).collect()
++        };
++        let mut t = term(4, 3);
++        t.feed(b"ab  cd\r\nx");
++        assert_eq!(wrapped(&t), [true, false, false]);
++        assert_eq!(t.line(0).text(), "ab  ", "the blanks before the wrap");
++        // A line that fills its row and ends there is not.
++        let mut t = term(4, 3);
++        t.feed(b"abcd\r\nx");
++        assert_eq!(wrapped(&t), [false, false, false]);
++        // Nor one whose end was erased, or printed over without wrapping.
++        let mut t = term(4, 3);
++        t.feed(b"abcdef\x1b[1;3H\x1b[K");
++        assert_eq!(wrapped(&t), [false, false, false]);
++        let mut t = term(4, 3);
++        t.feed(b"abcdef\x1b[1;1Hwxyz\r\n");
++        assert_eq!(wrapped(&t), [false, false, false]);
++        // A wide character that wraps, without its spacer.
++        let mut t = term(3, 2);
++        t.feed("ab中".as_bytes());
++        assert_eq!(wrapped(&t), [true, false]);
++        assert_eq!(t.line(0).text(), "ab");
++        // In the scrollback too; not at another width.
++        let mut t = term(4, 1);
++        t.feed(b"abcdef");
++        assert_eq!(wrapped(&t), [true, false]);
++        let mut t = term(4, 2);
++        t.feed(b"abcdef");
++        t.resize(TerminalSize::new(6, 2));
++        assert_eq!(wrapped(&t), [false, false]);
++    }
++
++    #[test]
++    fn osc_8_links_the_cells_it_covers() {
++        let mut t = term(20, 2);
++        t.feed(b"a\x1b]8;id=1;https://x.y/?a;b\x1b\\\x1b[1mli\x1b[mnk\x1b]8;;\x1b\\z");
++        let line = t.line(0);
++        let runs: Vec<_> = line
++            .runs
++            .iter()
++            .map(|r| (r.text.as_str(), r.link.as_deref()))
++            .collect();
++        let url = Some("https://x.y/?a;b");
+         assert_eq!(
+-            std::mem::size_of::<Cell>(),
+-            std::mem::size_of::<(char, TerminalStyle)>()
++            runs,
++            [("a", None), ("li", url), ("nk", url), ("z", None)],
++            "the link outlasts a style"
+         );
++        // What is printed or erased over it is not linked.
++        t.feed(b"\x1b[1;2HX\x1b[1;4H\x1b[K");
++        let line = t.line(0);
++        let runs: Vec<_> = line
++            .runs
++            .iter()
++            .map(|r| (r.text.as_str(), r.link.is_some()))
++            .collect();
++        assert_eq!(runs, [("aX", false), ("i", true)]);
++    }
++
++    #[test]
++    fn links_have_a_limit() {
++        let mut links = Links::default();
++        assert_eq!(links.id("a"), 1);
++        assert_eq!(links.id("b"), 2);
++        assert_eq!(links.id("a"), 1, "each once");
++        assert_eq!(links.url(2).as_deref(), Some("b"));
++        assert_eq!(links.url(0), None);
++        assert_eq!(links.id(&"x".repeat(LINK_BYTES + 1)), 0);
++        links.bytes = LINKS_BYTES;
++        assert_eq!(links.id("c"), 0);
++        assert_eq!(links.id("b"), 2, "the ones kept still link");
++    }
++
++    #[test]
++    fn mouse_modes_set_and_reset() {
++        let mut t = term(5, 2);
++        assert_eq!(t.modes(), TerminalModes::default());
++        t.feed(b"\x1b[?1000h\x1b[?1006h");
++        assert_eq!(t.modes().mouse, TerminalMouseTracking::Normal);
++        assert_eq!(t.modes().mouse_format, TerminalMouseFormat::Sgr);
++        t.feed(b"\x1b[?1003h");
++        assert_eq!(t.modes().mouse, TerminalMouseTracking::Any);
++        t.feed(b"\x1b[?1003;1006l");
++        assert_eq!(t.modes(), TerminalModes::default());
++        t.feed(b"\x1b[?1002;1016h\x1bc");
++        assert_eq!(t.modes(), TerminalModes::default(), "a reset ends them");
++    }
++
++    #[test]
++    fn the_alternate_screen_is_a_mode() {
++        let mut t = term(5, 2);
++        t.feed(b"\x1b[?1049h");
++        assert!(t.modes().alternate_screen);
++        t.feed(b"\x1b[?1049l");
++        assert!(!t.modes().alternate_screen);
++    }
++
++    #[test]
++    fn lines_dropped_off_the_start_are_counted() {
++        // Two lines of scrollback.
++        let mut t = VtEmulator::new(TerminalSize::new(5, 2), 2);
++        t.feed(b"1\r\n2\r\n3\r\n4");
++        assert_eq!((t.line_count(), t.dropped_lines()), (4, 0));
++        t.feed(b"\r\n5\r\n6");
++        assert_eq!((t.line_count(), t.dropped_lines()), (4, 2));
++        assert_eq!(t.line(0).text(), "3");
++        // The alternate screen drops none.
++        t.feed(b"\x1b[?1049h\r\n\n\n\x1b[?1049l");
++        assert_eq!(t.dropped_lines(), 2);
++        // Erasing the scrollback, and a reset, drop what there is.
++        t.feed(b"\x1b[3J");
++        assert_eq!((t.line_count(), t.dropped_lines()), (2, 4));
++        t.feed(b"\x1bc");
++        assert_eq!(t.dropped_lines(), 6);
++        // Without scrollback every line that scrolls off is.
++        let mut t = VtEmulator::new(TerminalSize::new(5, 2), 0);
++        t.feed(b"1\r\n2\r\n3");
++        assert_eq!((t.line_count(), t.dropped_lines()), (2, 1));
++    }
++
++    #[test]
++    fn others_sequences_ending_in_s_and_u_leave_the_cursor() {
++        let mut t = term(9, 2);
++        t.feed(b"abc\x1b[>1u\x1b[?u\x1b[<u\x1b[=1;1u");
++        assert_eq!(t.cursor().map(|c| c.col), Some(3));
++        t.feed(b"\x1b[sde\x1b[u");
++        assert_eq!(t.cursor().map(|c| c.col), Some(3), "the plain ones move it");
+     }
+ 
+     #[test]

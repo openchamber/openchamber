@@ -21,3 +21,4 @@ diff-rows-in-outer-scroll.patch
 0007-code-scopes.patch
 0008-input-decorations-linux-input.patch
 0009-input-decorations-windows.patch
+terminal-emulator-seam.patch
