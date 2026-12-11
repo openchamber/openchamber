@@ -257,7 +257,7 @@ The virtualized chat list owns its scroll element, so it cannot hand that elemen
 
 ### Why provider logos pair masks with load detection
 
-Uploaded and extension logos keep their own colours, while app monochrome logos can follow the text colour through a mask. Masks provide no load-failure signal, so a hidden image detects failures using matching CORS mode to share the request; bundled logos remain during replacement loads to avoid a wasted models.dev request, and URL-plus-attempt image state avoids an effect clearing a fast cached load.
+Uploaded and extension logos keep their own colours, while app monochrome logos can follow the text colour through a mask. Masks provide no load-failure signal, so a hidden image detects failures using matching CORS mode to share the request; bundled logos remain during replacement loads to avoid a wasted models.dev request, and URL-plus-attempt image state avoids an effect clearing a fast cached load. A successful models.dev load stores the bytes as a data URL in `lib/providerLogoCache`, so the next mount paints that copy immediately; a copy older than the refresh window revalidates in the background, and a failed refresh keeps the stored copy. A failed request with no cached copy is retried twice on the shared delay schedule while its fallback mark stays visible; each retry remounts the image so the browser asks again instead of keeping the failed load, and the last failure leaves the fallback in place.
 
 ### Why number inputs keep the latest committed value
 

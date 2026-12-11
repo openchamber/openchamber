@@ -63,10 +63,13 @@ existing sheet and menu primitives only when requested.
 
 ### Why most model marks are native
 
-Bundled, remote and custom icon marks need only the shared source lookup and
-an image error listener. Uploaded and guest marks keep `ProviderLogo` for its
-runtime asset loader, object URL lifetime and fallback behavior. Both renderers
-use the same facts fitting logic and refit on changes in text, size or fonts.
+Bundled, remote and custom icon marks need only the shared source lookup, the
+shared retry delays and image error and load listeners. Remote marks paint a
+cached data URL when one exists and refresh it in the background; a successful
+image load stores it for the next row. Uploaded and guest marks keep
+`ProviderLogo` for its runtime asset loader, object URL lifetime and fallback
+behavior. Both renderers use the same facts fitting logic and refit on changes
+in text, size or fonts.
 
 ### Why some island hosts use `display: contents`
 

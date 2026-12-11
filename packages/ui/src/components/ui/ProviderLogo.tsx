@@ -31,7 +31,7 @@ export const ProviderLogo: React.FC<ProviderLogoProps> = ({
     fallback,
     tint = false,
 }) => {
-    const { src, onError: handleInternalError, hasLogo, isBundled } = useProviderLogo(providerId);
+    const { src, onError: handleInternalError, onLoad, hasLogo, isBundled, retryKey, retrying } = useProviderLogo(providerId);
     const customIcon = useUIStore((state) => state.customProviderIcons[providerId]);
     const storedLogo = useUIStore((state) => state.customProviderLogos[providerId]);
     const wantsUploadedLogo = Boolean(storedLogo) && !ignoreCustomIcon && providerLogoUploadSupported();
@@ -45,6 +45,9 @@ export const ProviderLogo: React.FC<ProviderLogoProps> = ({
     const wantsGuestLogo = guestLogo !== null && !showsUpload && !chosenIcon;
     const guestLogoUrl = useGuestProviderLogoUrl(wantsGuestLogo ? guestLogo : null, themeVariant);
     const fallbackIcon = getProviderLogoFallbackIcon(providerId);
+    const fallbackMark = fallback !== undefined
+        ? <>{fallback}</>
+        : fallbackIcon ? <Icon name={fallbackIcon} className={cn('text-muted-foreground', className)} /> : null;
 
     const handleError = React.useCallback(() => {
         handleInternalError();
@@ -74,42 +77,47 @@ export const ProviderLogo: React.FC<ProviderLogoProps> = ({
         if (!isBundled) return slot;
     }
 
-    if (!hasLogo || !src) {
-        if (fallback !== undefined) return <>{fallback}</>;
-        return fallbackIcon ? <Icon name={fallbackIcon} className={cn('text-muted-foreground', className)} /> : null;
-    }
+    if (!hasLogo || !src) return fallbackMark;
 
     if (tint) {
         return (
-            <>
-            <img src={src} alt="" aria-hidden hidden crossOrigin="anonymous" onError={handleError} />
-            <span
-                role={alt === '' ? undefined : 'img'}
-                aria-label={alt === '' ? undefined : alt ?? `${providerId} logo`}
-                aria-hidden={alt === '' ? true : undefined}
-                className={cn('inline-block bg-current', className)}
-                style={{
-                    maskImage: `url("${src}")`, WebkitMaskImage: `url("${src}")`,
-                    maskSize: 'contain', WebkitMaskSize: 'contain',
-                    maskRepeat: 'no-repeat', WebkitMaskRepeat: 'no-repeat',
-                    maskPosition: 'center', WebkitMaskPosition: 'center',
-                }}
-            />
-            </>
+            <React.Fragment key={`${retryKey}:${src}`}>
+            <img src={src} alt="" aria-hidden hidden crossOrigin="anonymous" onError={handleError} onLoad={onLoad} />
+            {retrying ? fallbackMark : (
+                <span
+                    role={alt === '' ? undefined : 'img'}
+                    aria-label={alt === '' ? undefined : alt ?? `${providerId} logo`}
+                    aria-hidden={alt === '' ? true : undefined}
+                    className={cn('inline-block bg-current', className)}
+                    style={{
+                        maskImage: `url("${src}")`, WebkitMaskImage: `url("${src}")`,
+                        maskSize: 'contain', WebkitMaskSize: 'contain',
+                        maskRepeat: 'no-repeat', WebkitMaskRepeat: 'no-repeat',
+                        maskPosition: 'center', WebkitMaskPosition: 'center',
+                    }}
+                />
+            )}
+            </React.Fragment>
         );
     }
 
     return (
-        <img
-            src={src}
-            alt={alt ?? `${providerId} logo`}
-            aria-hidden={alt === '' ? true : undefined}
-            className={cn('dark:invert object-contain', className)}
-            loading="eager"
-            decoding="async"
-            fetchPriority="high"
-            draggable={false}
-            onError={handleError}
-        />
+        <>
+            <img
+                key={`${retryKey}:${src}`}
+                src={src}
+                alt={alt ?? `${providerId} logo`}
+                aria-hidden={alt === '' ? true : undefined}
+                className={cn('dark:invert object-contain', className)}
+                loading="eager"
+                decoding="async"
+                fetchPriority="high"
+                draggable={false}
+                hidden={retrying}
+                onError={handleError}
+                onLoad={onLoad}
+            />
+            {retrying ? fallbackMark : null}
+        </>
     );
 };

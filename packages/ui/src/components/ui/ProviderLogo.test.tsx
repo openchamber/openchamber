@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import React, { act } from 'react';
 import { plugin } from 'bun';
-import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import type { ThemeContextValue } from '@/contexts/theme-system-context';
@@ -42,6 +42,7 @@ const { getDefaultTheme } = await import('@/lib/theme/themes');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useGuestsStore } = await import('@/lib/guests/store');
 const { preloadProviderLogos } = await import('@/hooks/useProviderLogo');
+const { getCachedProviderLogo, refreshProviderLogo, resetProviderLogoCache } = await import('@/lib/providerLogoCache');
 const { ProviderLogo } = await import('./ProviderLogo');
 
 const originalFetch = globalThis.fetch;
@@ -91,7 +92,9 @@ const render = async (element: React.ReactElement) => {
 };
 
 afterEach(async () => {
+  jest.useRealTimers();
   await act(async () => { root?.unmount(); });
+  resetProviderLogoCache();
   container?.remove();
   root = undefined;
   globalThis.fetch = originalFetch;
@@ -402,5 +405,145 @@ describe('ProviderLogo with an extension\'s logo', () => {
 
     expect(preloaded).toHaveLength(1);
     expect(preloaded[0]).toContain('provider-logos/anthropic.svg');
+  });
+});
+
+test('uses a cached models.dev logo without waiting for the network', async () => {
+  await refreshProviderLogo('https://models.dev/logos/acme.svg');
+  const cached = getCachedProviderLogo('https://models.dev/logos/acme.svg');
+
+  const view = await render(<ProviderLogo providerId="acme" />);
+  await act(async () => {});
+
+  expect(cached?.dataUrl.startsWith('data:image/png;base64,')).toBe(true);
+  expect(view.querySelector('img')?.getAttribute('src')).toBe(cached?.dataUrl);
+});
+
+test('a bundled logo load does not fetch the models.dev copy', async () => {
+  const view = await render(<ProviderLogo providerId="anthropic" ignoreCustomIcon />);
+  const image = view.querySelector('img');
+  expect(image?.getAttribute('src')).toContain('provider-logos/anthropic.svg');
+
+  await act(async () => { image?.dispatchEvent(new Event('load')); });
+
+  expect(requests.filter((url) => url.includes('logos/anthropic'))).toEqual([]);
+});
+
+describe('ProviderLogo when a models.dev request fails', () => {
+  const MODELS_DEV_ACME = 'https://models.dev/logos/acme.svg';
+  const MODELS_DEV_ZAI = 'https://models.dev/logos/zai.svg';
+
+  const rerender = async (element: React.ReactElement) => {
+    await act(async () => {
+      root?.render(<ThemeSystemContext.Provider value={themeContext}>{element}</ThemeSystemContext.Provider>);
+    });
+    return container!;
+  };
+
+  test('keeps the fallback while it retries twice, then gives up', async () => {
+    const view = await render(<ProviderLogo providerId="acme" fallback={<span data-fallback="" />} />);
+    const first = view.querySelector('img');
+    expect(first?.getAttribute('src')).toBe(MODELS_DEV_ACME);
+    expect(first?.hasAttribute('hidden')).toBe(false);
+    expect(view.querySelector('[data-fallback]')).toBeNull();
+
+    jest.useFakeTimers();
+    try {
+      await act(async () => { first?.dispatchEvent(new Event('error')); });
+      expect(view.querySelector('img')).toBe(first);
+      expect(view.querySelector('img')?.hasAttribute('hidden')).toBe(true);
+      expect(view.querySelector('[data-fallback]')).not.toBeNull();
+
+      await act(async () => { jest.advanceTimersByTime(1500); });
+      const second = view.querySelector('img');
+      expect(second).not.toBe(first);
+      expect(second?.getAttribute('src')).toBe(MODELS_DEV_ACME);
+      expect(second?.hasAttribute('hidden')).toBe(true);
+
+      await act(async () => { second?.dispatchEvent(new Event('error')); });
+      await act(async () => { jest.advanceTimersByTime(5000); });
+      const third = view.querySelector('img');
+      expect(third).not.toBe(second);
+      expect(third?.getAttribute('src')).toBe(MODELS_DEV_ACME);
+
+      await act(async () => { third?.dispatchEvent(new Event('error')); });
+      expect(view.querySelector('img')).toBeNull();
+      expect(view.querySelector('[data-fallback]')).not.toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('shows the mark again when a retry succeeds', async () => {
+    const view = await render(<ProviderLogo providerId="acme" fallback={<span data-fallback="" />} />);
+    const first = view.querySelector('img');
+
+    jest.useFakeTimers();
+    try {
+      await act(async () => { first?.dispatchEvent(new Event('error')); });
+      await act(async () => { jest.advanceTimersByTime(1500); });
+      const retried = view.querySelector('img');
+      expect(retried).not.toBe(first);
+
+      await act(async () => {
+        retried?.dispatchEvent(new Event('load'));
+        for (let index = 0; index < 20; index += 1) await Promise.resolve();
+      });
+      await act(async () => {});
+      const cached = getCachedProviderLogo(MODELS_DEV_ACME);
+      expect(cached).not.toBeNull();
+      const restored = view.querySelector('img');
+      expect(restored).not.toBeNull();
+      expect(restored?.hasAttribute('hidden')).toBe(false);
+      expect(restored?.getAttribute('src')).toBe(cached?.dataUrl);
+      expect(view.querySelector('[data-fallback]')).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('a cache entry that arrives after the retries give up paints the mark', async () => {
+    const view = await render(<ProviderLogo providerId="acme" fallback={<span data-fallback="" />} />);
+    const first = view.querySelector('img');
+
+    jest.useFakeTimers();
+    try {
+      await act(async () => { first?.dispatchEvent(new Event('error')); });
+      await act(async () => { jest.advanceTimersByTime(1500); });
+      await act(async () => { view.querySelector('img')?.dispatchEvent(new Event('error')); });
+      await act(async () => { jest.advanceTimersByTime(5000); });
+      await act(async () => { view.querySelector('img')?.dispatchEvent(new Event('error')); });
+      expect(view.querySelector('img')).toBeNull();
+      expect(view.querySelector('[data-fallback]')).not.toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+
+    await act(async () => { await refreshProviderLogo(MODELS_DEV_ACME); });
+    await act(async () => {});
+    expect(view.querySelector('img')?.getAttribute('src')).toBe(getCachedProviderLogo(MODELS_DEV_ACME)?.dataUrl);
+    expect(view.querySelector('[data-fallback]')).toBeNull();
+  });
+
+  test('a provider change that keeps the same URL clears exhausted retries', async () => {
+    const view = await render(<ProviderLogo providerId="z-ai" fallback={<span data-fallback="" />} />);
+    const first = view.querySelector('img');
+    expect(first?.getAttribute('src')).toBe(MODELS_DEV_ZAI);
+
+    jest.useFakeTimers();
+    try {
+      await act(async () => { first?.dispatchEvent(new Event('error')); });
+      await act(async () => { jest.advanceTimersByTime(1500); });
+      await act(async () => { view.querySelector('img')?.dispatchEvent(new Event('error')); });
+      await act(async () => { jest.advanceTimersByTime(5000); });
+      await act(async () => { view.querySelector('img')?.dispatchEvent(new Event('error')); });
+      expect(view.querySelector('img')).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+
+    await rerender(<ProviderLogo providerId="zai" fallback={<span data-fallback="" />} />);
+    expect(view.querySelector('img')?.getAttribute('src')).toBe(MODELS_DEV_ZAI);
+    expect(view.querySelector('img')?.hasAttribute('hidden')).toBe(false);
   });
 });
