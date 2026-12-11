@@ -1,5 +1,5 @@
 diff --git a/crates/nsh-base/src/tree.rs b/crates/nsh-base/src/tree.rs
-index ab7b059..1ac1a3b 100644
+index ab7b059..7c29bd3 100644
 --- a/crates/nsh-base/src/tree.rs
 +++ b/crates/nsh-base/src/tree.rs
 @@ -25,6 +25,15 @@
@@ -18,15 +18,18 @@ index ab7b059..1ac1a3b 100644
  //! - **Where it is scrolled** (`onScroll`, the ref's `scrollOffset` and
  //!   `setScrollOffset`): watched with the core's scroll watch
  //!   (`watch_scroll`), which costs nothing until the offset, the content or
-@@ -51,6 +60,7 @@
+@@ -49,8 +58,10 @@
+ //! tree takes the keyboard focus.
+ 
  use std::{
++    collections::HashMap,
      hash::{Hash, Hasher},
      rc::Rc,
 +    time::Duration,
  };
  
  use nsh_core::{
-@@ -58,7 +68,7 @@ use nsh_core::{
+@@ -58,7 +69,7 @@ use nsh_core::{
      element::{Style, TextPartStyle, layout_rtl},
      keymap::{Modifiers, When},
      prelude::*,
@@ -35,13 +38,17 @@ index ab7b059..1ac1a3b 100644
  };
  use rustc_hash::{FxHashMap, FxHasher};
  
-@@ -82,6 +92,14 @@ const LIT: usize = 32;
+@@ -82,6 +93,18 @@ const LIT: usize = 32;
  /// A row is in view when this much of it shows.
  const IN_VIEW: Percentage = Percentage(0.995);
  
 +/// How long after a folder starts to open or close a row rendered for it
 +/// moves with it: one rendered later (scrolled to meanwhile) is just there.
 +const JOINS_WITHIN: Duration = Duration::from_millis(100);
++
++/// How many rows past the last in view a closing folder's edge starts, at
++/// most: further ones are out of sight.
++const STARTS_PAST: usize = 12;
 +
 +/// How long a folder's items are waited for (an app that loads them as it
 +/// opens, or that has not answered yet) before it opens without animating.
@@ -50,7 +57,7 @@ index ab7b059..1ac1a3b 100644
  /// No parent: a node at the top.
  const ROOT: u32 = u32::MAX;
  
-@@ -352,7 +370,7 @@ fn starts_folded(label: &str, prefix: &str) -> bool {
+@@ -352,7 +375,7 @@ fn starts_folded(label: &str, prefix: &str) -> bool {
  
  /// The rows the items show: every top item, and the children of each
  /// expanded item that shows.
@@ -59,7 +66,7 @@ index ab7b059..1ac1a3b 100644
  pub(crate) struct Shown {
      /// The nodes shown, in order (increasing).
      pub(crate) rows: Vec<u32>,
-@@ -400,6 +418,15 @@ impl Shown {
+@@ -400,6 +423,15 @@ impl Shown {
          self.rows.binary_search(&(node as u32)).ok()
      }
  
@@ -75,7 +82,7 @@ index ab7b059..1ac1a3b 100644
      /// The row of `node`, else of its nearest ancestor that shows.
      fn row_near(&self, flat: &Flat, node: usize) -> Option<usize> {
          self.row_of(node)
-@@ -463,6 +490,207 @@ impl Shown {
+@@ -463,6 +495,249 @@ impl Shown {
      }
  }
  
@@ -95,14 +102,18 @@ index ab7b059..1ac1a3b 100644
 +}
 +
 +/// A folder opening or closing.
-+#[derive(Debug, Clone, Copy, PartialEq)]
++#[derive(Debug, Clone, PartialEq)]
 +struct Unfold {
 +    open: bool,
-+    /// The first row of the list under the folder, and how many there are.
++    /// The first row of the list under the folder.
 +    first: usize,
-+    count: usize,
-+    /// A row's height, and how long it takes, in milliseconds.
-+    height: f32,
++    /// Where each of the rows under it starts, from the first's start, then
++    /// where the last ends.
++    tops: Rc<[f32]>,
++    /// How far its edge goes: to the end of the rows, or (closing) from
++    /// somewhere out of sight.
++    travel: f32,
++    /// How long it takes, in milliseconds.
 +    duration: f32,
 +    started: Instant,
 +}
@@ -119,38 +130,64 @@ index ab7b059..1ac1a3b 100644
 +}
 +
 +impl Unfold {
-+    fn part(self, row: usize) -> Part {
++    /// How many rows are under the folder, and how tall they are together.
++    fn count(&self) -> usize {
++        self.tops.len() - 1
++    }
++
++    fn height(&self) -> f32 {
++        self.tops[self.count()]
++    }
++
++    fn part(&self, row: usize) -> Part {
 +        match row.checked_sub(self.first) {
 +            None => Part::Above,
-+            Some(i) if i < self.count => Part::Under(i),
++            Some(i) if i < self.count() => Part::Under(i),
 +            Some(_) => Part::Below,
 +        }
 +    }
 +
-+    /// How much of the folder's row `i` the edge hides, 0 to 1, at `p`: how
-+    /// far it has come, 0 to 1.
-+    fn hidden(self, i: usize, p: f32) -> f32 {
-+        let edge = self.count as f32 * if self.open { p } else { 1.0 - p };
-+        1.0 - (edge - i as f32).clamp(0.0, 1.0)
++    /// Where the folder's row `i` starts, and its height.
++    fn row(&self, i: usize) -> (f32, f32) {
++        (self.tops[i], self.tops[i + 1] - self.tops[i])
++    }
++
++    /// How much of the folder's row `i` the edge hides, at `p`: how far it
++    /// has come, 0 to 1.
++    fn hidden(&self, i: usize, p: f32) -> f32 {
++        let (top, height) = self.row(i);
++        let edge = self.travel * if self.open { p } else { 1.0 - p };
++        height - (edge - top).clamp(0.0, height)
 +    }
 +
 +    /// The opacity of the folder's row `i` at `p`: opening, it comes as
 +    /// the edge passes its first half; closing, all go together, faster.
-+    fn opacity(self, i: usize, p: f32) -> f32 {
++    fn opacity(&self, i: usize, p: f32) -> f32 {
 +        if self.open {
-+            ((p * self.count as f32 - i as f32) * 2.0).clamp(0.0, 1.0)
++            let (top, height) = self.row(i);
++            ((p * self.travel - top) * 2.0 / height.max(1.0)).clamp(0.0, 1.0)
 +        } else {
 +            (1.0 - p / FADES_BY).max(0.0)
 +        }
 +    }
 +
 +    /// Where the two change course for row `i`.
-+    fn turns(self, i: usize) -> [f32; 3] {
-+        let (i, count) = (i as f32, self.count as f32);
++    fn turns(&self, i: usize) -> [f32; 3] {
++        let (top, height) = self.row(i);
++        let at = |edge: f32| edge / self.travel;
 +        if self.open {
-+            [i / count, (i + 0.5) / count, (i + 1.0) / count]
++            [at(top), at(top + height / 2.0), at(top + height)]
 +        } else {
-+            [(count - i - 1.0) / count, (count - i) / count, FADES_BY]
++            [1.0 - at(top + height), 1.0 - at(top), FADES_BY]
++        }
++    }
++
++    /// Where the rows below move from and to, from their places in the list.
++    fn slide(&self) -> (f32, f32) {
++        if self.open {
++            (-self.height(), 0.0)
++        } else {
++            (self.travel - self.height(), -self.height())
 +        }
 +    }
 +}
@@ -190,14 +227,22 @@ index ab7b059..1ac1a3b 100644
 +#[derive(Clone, Copy)]
 +struct Unfolding {
 +    now: Signal<Option<Unfold>>,
-+    /// A row's height, once one is laid out.
++    /// The heights of the rows laid out, by their items, as the list has
++    /// them, and an item's.
++    heights: Stored<HashMap<SharedString, f32>>,
 +    height: Stored<Option<f32>>,
 +}
 +
 +impl Unfolding {
 +    /// `row`, the list's at `at`, moving as the folders open and close.
-+    /// `inert`: not as tall as the others, maybe.
-+    fn wrap(self, at: Position, inert: Memo<bool>, row: AnyElement) -> AnyElement {
++    /// `item`: its item, and whether it is one (no inert row, which may be
++    /// of another height).
++    fn wrap(
++        self,
++        at: Position,
++        item: impl Fn() -> Option<(SharedString, bool)> + 'static,
++        row: AnyElement,
++    ) -> AnyElement {
 +        let (shift, hold, fade) = (
 +            animated_value(0.0),
 +            animated_value(0.0),
@@ -210,23 +255,22 @@ index ab7b059..1ac1a3b 100644
 +            untracked(|| {
 +                let part = unfold
 +                    .filter(|u| now().duration_since(u.started) < JOINS_WITHIN)
-+                    .map(|u| (u, u.part(index)));
++                    .map(|u| (u.part(index), u));
 +                match part {
-+                    Some((u, Part::Under(i))) => {
++                    Some((Part::Under(i), u)) => {
 +                        moved.replace(true);
 +                        let timing = KeyframeTiming::new(u.duration).easing(Easing::Linear);
 +                        let play = |value: AnimatedValue, f: &dyn Fn(f32) -> f32| {
 +                            value.set(f(0.0));
 +                            drop(value.keyframes(frames(&u.turns(i), f), timing));
 +                        };
-+                        play(shift, &|p| -u.hidden(i, p) * u.height);
-+                        play(hold, &|p| u.hidden(i, p) * u.height);
++                        play(shift, &|p| -u.hidden(i, p));
++                        play(hold, &|p| u.hidden(i, p));
 +                        play(fade, &|p| u.opacity(i, p));
 +                    }
-+                    Some((u, Part::Below)) => {
++                    Some((Part::Below, u)) => {
 +                        moved.replace(true);
-+                        let far = -(u.count as f32) * u.height;
-+                        let (from, to) = if u.open { (far, 0.0) } else { (0.0, far) };
++                        let (from, to) = u.slide();
 +                        shift.set(from);
 +                        drop(shift.timing(to, u.duration, Easing::EaseOut));
 +                        hold.set(0.0);
@@ -258,7 +302,6 @@ index ab7b059..1ac1a3b 100644
 +                PointerEvents::BoxNone
 +            }
 +        };
-+        let height = self.height;
 +        view()
 +            .pointer_events(pointer)
 +            .app_class(move || cut.get().then(|| SharedString::from("overflow-hidden")))
@@ -270,8 +313,14 @@ index ab7b059..1ac1a3b 100644
 +                    .pointer_events(pointer)
 +                    .bind_translate_y(&hold)
 +                    .on_layout(move |b: &Bounds<Points>| {
-+                        if b.size.height.0 > 0.0 && !inert.get_untracked() {
-+                            height.replace(Some(b.size.height.0));
++                        let height = b.size.height.0;
++                        if height > 0.0
++                            && let Some((id, item)) = untracked(&item)
++                        {
++                            self.heights.with(|h| h.insert(id, height));
++                            if item {
++                                self.height.replace(Some(height));
++                            }
 +                        }
 +                    })
 +                    .child(row),
@@ -283,7 +332,7 @@ index ab7b059..1ac1a3b 100644
  /// The props of [`Tree`].
  #[derive(Debug, Clone, PartialEq, Props)]
  pub struct TreeProps {
-@@ -559,6 +787,15 @@ pub struct TreeProps {
+@@ -559,6 +834,15 @@ pub struct TreeProps {
      /// Read when the tree is made (default false).
      #[prop(default)]
      pub horizontal_scroll: Prop<bool>,
@@ -299,7 +348,7 @@ index ab7b059..1ac1a3b 100644
  }
  
  /// Where `revealItem` brings an item that is not in view.
-@@ -799,7 +1036,10 @@ impl Lit {
+@@ -799,7 +1083,10 @@ impl Lit {
  struct TreeModel {
      flat: Memo<Flatted>,
      open: Memo<Rc<Open>>,
@@ -311,7 +360,7 @@ index ab7b059..1ac1a3b 100644
      /// The selected node.
      selected: Lit,
      /// The node the keys act on ([`Shown::cursor`]).
-@@ -859,8 +1099,25 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -859,8 +1146,25 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
      });
      let shown = computed(move || {
          let flat = flat.get().0;
@@ -338,7 +387,7 @@ index ab7b059..1ac1a3b 100644
      // The selected node.
      let current = computed(move || {
          let id = selected.get()?;
-@@ -985,7 +1242,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -985,7 +1289,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
              let Some((id, position)) = pending.replace(None) else {
                  return;
              };
@@ -347,7 +396,7 @@ index ab7b059..1ac1a3b 100644
              if let Some(row) = row {
                  bring_to(row, position);
              }
-@@ -1000,12 +1257,130 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1000,12 +1304,175 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
          untracked(|| {
              let same = last_flat.with(|l| l.as_ref() == Some(&now));
              last_flat.replace(Some(now));
@@ -361,10 +410,12 @@ index ab7b059..1ac1a3b 100644
 +    // Folders that take a while to open and close (`expandDuration`).
 +    let unfolding = Unfolding {
 +        now: signal(None),
++        heights: stored(HashMap::new()),
 +        height: stored(None),
 +    };
 +    // What the user asked and the rows do not show yet, and the items whose
-+    // rows, in view before a folder opened, go down past the viewport.
++    // rows go down past the viewport as a folder opens, or come up into it
++    // as one closes.
 +    let asked = stored(None::<Asked>);
 +    let sliding = signal(Vec::<SharedString>::new());
 +    // What ends it: the `run` it is for, after how long. A run over by then
@@ -396,6 +447,13 @@ index ab7b059..1ac1a3b 100644
 +                if run.get() == of {
 +                    settle();
 +                }
++            });
++        });
++        // A row that left the list is measured anew when it is back.
++        effect(move || {
++            let (flat, rows) = (flat.get(), listed.get());
++            unfolding.heights.with(|h| {
++                h.retain(|id, _| flat.0.find(id).is_some_and(|n| rows.row_of(n).is_some()));
 +            });
 +        });
 +        // The rows changed: they show what was asked, or something else.
@@ -430,12 +488,41 @@ index ab7b059..1ac1a3b 100644
 +                    return;
 +                }
 +                asked.replace(None);
-+                let height = unfolding.height.get();
++                let first = row + 1;
++                let estimated = props.estimated_item_size.get().0;
++                let measured = unfolding.height.get().unwrap_or(estimated);
++                // How far rows are rendered, about.
++                let (from, last) = visible.get().unwrap_or_default();
++                let rendered = last + (last - from.min(last)) + STARTS_PAST;
++                let mut end = 0.0;
++                let mut tops = vec![end];
++                unfolding.heights.with(|h| {
++                    for at in first..first + count {
++                        // As the list has it; opening, as it is about to.
++                        let id = flat.0.id(rows.rows[at] as usize);
++                        end += match id.and_then(|id| h.get(&id).copied()) {
++                            Some(height) => height,
++                            None if to_open && at <= rendered => measured,
++                            None => estimated,
++                        };
++                        tops.push(end);
++                    }
++                });
++                let travel = if to_open {
++                    end
++                } else {
++                    tops[(last + 1 + STARTS_PAST)
++                        .saturating_sub(first)
++                        .clamp(1, count)]
++                };
++                if travel <= 0.0 {
++                    return settle();
++                }
 +                unfolding.now.set(Some(Unfold {
 +                    open: to_open,
-+                    first: row + 1,
-+                    count,
-+                    height: height.unwrap_or(props.estimated_item_size.get().0),
++                    first,
++                    tops: tops.into(),
++                    travel,
 +                    duration: expand_duration,
 +                    started: now(),
 +                }));
@@ -457,16 +544,23 @@ index ab7b059..1ac1a3b 100644
 +        }
 +        let flat = flat.get_untracked();
 +        let rows = listed.get_untracked();
-+        let (Some(row), Some((_, last))) = (rows.row_of(node), visible.get()) else {
++        let (Some(row), Some((from, last))) = (rows.row_of(node), visible.get()) else {
 +            return;
 +        };
-+        if next {
-+            // Those still in the list as they go down.
-+            let after = rows.rows.iter().take(last + 1).skip(row + 1);
-+            sliding.set(after.filter_map(|&n| flat.0.id(n as usize)).collect());
-+        } else if rows.under(&flat.0, row) == 0 {
++        let count = rows.under(&flat.0, row);
++        if !next && count == 0 {
 +            return;
++        }
++        // The rows below that show before or after.
++        let below = row + 1 + count;
++        let show = if next {
++            (last + 1).saturating_sub(below)
 +        } else {
++            last + 1 - from.min(last)
++        };
++        let after = rows.rows.iter().skip(below).take(show);
++        sliding.set(after.filter_map(|&n| flat.0.id(n as usize)).collect());
++        if !next {
 +            held.set(Some(Held { flat, rows }));
 +        }
 +        asked.replace(Some(Asked {
@@ -479,7 +573,7 @@ index ab7b059..1ac1a3b 100644
      // Expands (`true`) or collapses `node`, reported to the app.
      let set_open = move |node: usize, next: bool| {
          let (id, folder) = flat.with_untracked(|f| (f.0.id(node), f.0.folder(node)));
-@@ -1029,6 +1404,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1029,6 +1496,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
          if ids.len() == before {
              return;
          }
@@ -487,7 +581,7 @@ index ab7b059..1ac1a3b 100644
          expanded.change(ids.clone());
          cx.emit(TreeEvent::ExpandedChange(ids));
          cx.emit(if next {
-@@ -1051,7 +1427,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1051,7 +1519,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
              };
              cx.emit(TreeEvent::SelectedChange(id, reason));
          }
@@ -496,7 +590,7 @@ index ab7b059..1ac1a3b 100644
              bring(row);
              if untracked(screen_reader) {
                  a11y.set(Some(node));
-@@ -1183,6 +1559,10 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1183,6 +1651,10 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
          if props.disabled.get_untracked() || !flat.with_untracked(|f| f.0.enabled(node)) {
              return;
          }
@@ -507,7 +601,7 @@ index ab7b059..1ac1a3b 100644
          let (id, folder) = flat.with_untracked(|f| (f.0.id(node), f.0.folder(node)));
          select_node(node, false);
          set_open(node, !is_open(node));
-@@ -1231,7 +1611,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1231,7 +1703,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
              // and the rows not yet followed).
              let waiting = pending.with(|p| p.is_some());
              if (waiting || !expanding)
@@ -516,7 +610,7 @@ index ab7b059..1ac1a3b 100644
              {
                  pending.replace(None);
                  bring_to(row, position);
-@@ -1251,17 +1631,23 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1251,17 +1723,23 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
          let mut nodes: Vec<usize> = flat.with(|f| {
              (props.kept_items).with(|ids| ids.iter().filter_map(|id| f.0.find(id)).collect())
          });
@@ -542,7 +636,7 @@ index ab7b059..1ac1a3b 100644
          selected: lit_selected,
          cursor: lit_cursor,
          focused,
-@@ -1273,10 +1659,10 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1273,10 +1751,10 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
          press,
      };
      let rows = nsh_core::element::list(
@@ -555,7 +649,7 @@ index ab7b059..1ac1a3b 100644
      .kept_indices(move || kept.get())
      .estimated_item_size(move || props.estimated_item_size.get())
      .viewport(ListViewport::Parent)
-@@ -1325,7 +1711,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1325,7 +1803,7 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
              untracked(|| {
                  if screen_reader()
                      && let Some(node) = cursor.get()
@@ -564,7 +658,7 @@ index ab7b059..1ac1a3b 100644
                  {
                      bring(row);
                      a11y.set(Some(node));
-@@ -1359,8 +1745,8 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
+@@ -1359,8 +1837,8 @@ pub fn Tree(props: TreeProps, cx: Scope<TreeEvent>) -> impl IntoElement {
  
  /// The row the list shows at `at`: an item, its state its classes'.
  fn row(m: TreeModel, at: Position) -> AnyElement {
@@ -575,7 +669,7 @@ index ab7b059..1ac1a3b 100644
      let flat = m.flat;
      let entry = computed(move || node.get().and_then(|n| flat.with(|f| f.0.entry(n))));
      let disabled = {
-@@ -1401,7 +1787,8 @@ fn row(m: TreeModel, at: Position) -> AnyElement {
+@@ -1401,7 +1879,8 @@ fn row(m: TreeModel, at: Position) -> AnyElement {
      let custom = computed(move || render_item.with(Option::is_some));
      let label = move || entry.with(|e| e.as_ref().map(|e| e.label.clone()).unwrap_or_default());
      let terminal = is_terminal();
@@ -585,14 +679,20 @@ index ab7b059..1ac1a3b 100644
          .role(move || {
              if inert.get() {
                  AccessibilityRole::Group
-@@ -1451,14 +1838,18 @@ fn row(m: TreeModel, at: Position) -> AnyElement {
+@@ -1451,14 +1930,24 @@ fn row(m: TreeModel, at: Position) -> AnyElement {
              }
              text(label).into_element()
          }))
 -        .into_element()
 +        .into_element();
 +    match unfolding {
-+        Some(unfolding) => unfolding.wrap(at, inert, item),
++        Some(unfolding) => {
++            let id = move || {
++                let n = node.get()?;
++                Some((flat.with(|f| f.0.id(n))?, !inert.get()))
++            };
++            unfolding.wrap(at, id, item)
++        }
 +        None => item,
 +    }
  }
@@ -606,7 +706,7 @@ index ab7b059..1ac1a3b 100644
  
      /// src (lib.rs, ui (tree.rs, list.rs)), docs (guide.md, disabled
      /// old.md), README.md.
-@@ -1580,6 +1971,80 @@ mod tests {
+@@ -1580,6 +2069,105 @@ mod tests {
          assert!(entry.inert && !entry.disabled);
      }
  
@@ -626,8 +726,8 @@ index ab7b059..1ac1a3b 100644
 +        Unfold {
 +            open,
 +            first: 3,
-+            count: 4,
-+            height: 30.0,
++            tops: [0.0, 30.0, 60.0, 90.0, 120.0].into(),
++            travel: 120.0,
 +            duration: 200.0,
 +            started: now(),
 +        }
@@ -642,31 +742,56 @@ index ab7b059..1ac1a3b 100644
 +        );
 +        // A quarter of the way, the first row shows; the next is half there
 +        // an eighth later, and drawn in full by then.
-+        assert_eq!(opening.hidden(0, 0.0), 1.0);
++        assert_eq!(opening.hidden(0, 0.0), 30.0);
 +        assert_eq!(opening.hidden(0, 0.25), 0.0);
-+        assert_eq!(opening.hidden(1, 0.375), 0.5);
++        assert_eq!(opening.hidden(1, 0.375), 15.0);
 +        assert_eq!(
 +            (opening.opacity(1, 0.25), opening.opacity(1, 0.375)),
 +            (0.0, 1.0)
 +        );
 +        assert_eq!(
 +            (opening.hidden(3, 0.75), opening.hidden(3, 1.0)),
-+            (1.0, 0.0)
++            (30.0, 0.0)
 +        );
 +        // Back up: the last row goes first, and all fade by three fifths.
 +        let closing = unfold(false);
 +        assert_eq!(
 +            (closing.hidden(3, 0.0), closing.hidden(3, 0.25)),
-+            (0.0, 1.0)
++            (0.0, 30.0)
 +        );
 +        assert_eq!(
 +            (closing.hidden(0, 0.75), closing.hidden(0, 1.0)),
-+            (0.0, 1.0)
++            (0.0, 30.0)
 +        );
 +        assert_eq!(closing.opacity(0, 0.0), 1.0);
 +        assert_eq!(
 +            (closing.opacity(0, 0.6), closing.opacity(0, 1.0)),
 +            (0.0, 0.0)
++        );
++    }
++
++    #[test]
++    fn a_folders_rows_unfold_by_the_height_of_each() {
++        // The second is 50 tall.
++        let tops: std::rc::Rc<[f32]> = [0.0, 30.0, 80.0, 100.0].into();
++        let opening = Unfold {
++            tops: tops.clone(),
++            travel: 100.0,
++            ..unfold(true)
++        };
++        assert_eq!(opening.hidden(1, 0.5), 30.0);
++        assert_eq!(opening.slide(), (-100.0, 0.0));
++        // One closing from the end of its second row, out of sight: the rows
++        // below come from there, not from the end of the third.
++        let closing = Unfold {
++            tops,
++            travel: 80.0,
++            ..unfold(false)
++        };
++        assert_eq!(closing.slide(), (-20.0, -100.0));
++        assert_eq!(
++            (closing.hidden(1, 0.0), closing.hidden(2, 0.0)),
++            (0.0, 20.0)
 +        );
 +    }
 +
@@ -688,7 +813,7 @@ index ab7b059..1ac1a3b 100644
      fn typeahead_finds_the_next_enabled_label_starting_with_what_was_typed() {
          let flat = Flat::new(&items());
 diff --git a/crates/nsh-base/tests/base/tree.rs b/crates/nsh-base/tests/base/tree.rs
-index 7702b62..1a88f58 100644
+index 7702b62..dc9bf1f 100644
 --- a/crates/nsh-base/tests/base/tree.rs
 +++ b/crates/nsh-base/tests/base/tree.rs
 @@ -27,8 +27,11 @@ use nsh_base::{
@@ -730,7 +855,7 @@ index 7702b62..1a88f58 100644
                  .default_expanded(
                      props
                          .open
-@@ -1889,3 +1896,161 @@ fn a_horizontal_tree_scrolls_sideways_and_keeps_left_and_right_for_folders() {
+@@ -1889,3 +1896,171 @@ fn a_horizontal_tree_scrolls_sideways_and_keeps_left_and_right_for_folders() {
      key(&mut app, "f1");
      see(&mut app, "at:300,0 600x300");
  }
@@ -751,14 +876,18 @@ index 7702b62..1a88f58 100644
 +    let shown = rows(&app);
 +    assert!(shown < 60, "{shown} rows made");
 +    single_press_pause(&mut app);
++    // Closing, the folder far below it comes up as it does.
++    let moves = watch_moves(&mut app);
 +    app.press("role:treeitem[Folder 0]").unwrap();
 +    app.wait_for_gone("role:treeitem[File 0]", Duration::from_secs(5))
 +        .unwrap();
 +    assert!(rows(&app) < 60);
++    let moves = moves.lock().unwrap();
++    assert!(moves.iter().any(|to| *to < -10_000.0), "{moves:?}");
 +}
 +
-+/// [`files`], rows 30 points tall, whose folders take 200 ms to open and
-+/// close; what the user selected as `log:…`.
++/// [`files`], rows 30 points tall (the disabled 50), whose folders take
++/// 200 ms to open and close; what the user selected as `log:…`.
 +#[component]
 +fn Unfolds() -> impl IntoElement {
 +    let log = signal(Vec::<String>::new());
@@ -766,7 +895,7 @@ index 7702b62..1a88f58 100644
 +        .child(
 +            tree()
 +                .items(files())
-+                .item_class("h-[30px]")
++                .item_class("h-[30px] disabled:h-[50px]")
 +                .estimated_item_size(px(30.0))
 +                .expand_duration(200.0)
 +                .on_selected_change(move |e: &TreeEvent| {
@@ -794,6 +923,11 @@ index 7702b62..1a88f58 100644
 +    let mut app = Headless::start(config).unwrap();
 +    app.first_render().unwrap();
 +    app.wait_for("role:treeitem[docs]").unwrap();
++    let moves = watch_moves(&mut app);
++    (app, moves)
++}
++
++fn watch_moves(app: &mut Headless) -> Moves {
 +    let moves = Moves::default();
 +    let into = moves.clone();
 +    app.observe(move |_, batch| {
@@ -810,7 +944,7 @@ index 7702b62..1a88f58 100644
 +            }
 +        }
 +    });
-+    (app, moves)
++    moves
 +}
 +
 +#[test]
@@ -824,7 +958,8 @@ index 7702b62..1a88f58 100644
 +    let opened = std::mem::take(&mut *moves.lock().unwrap());
 +    assert!(opened.len() >= 2, "{opened:?}");
 +    assert!(opened.iter().all(|to| *to == 0.0), "{opened:?}");
-+    // Closing: they move up by the two rows, which go once they have.
++    // Closing: they move up by the heights of the two rows, which go once
++    // they have.
 +    app.press("role:treeitem[docs]").unwrap();
 +    let seen = moves.clone();
 +    app.wait_until(
@@ -834,7 +969,7 @@ index 7702b62..1a88f58 100644
 +            seen.lock()
 +                .unwrap()
 +                .iter()
-+                .filter(|to| **to == -60.0)
++                .filter(|to| **to == -80.0)
 +                .count()
 +                >= 2
 +        },
