@@ -13,7 +13,7 @@ import { type RelayTunnelWebSocket } from "@/lib/relay/tunnel-client"
 import { openRuntimeWebSocket } from "@/lib/relay/runtime-socket"
 import { isVSCodeRuntime } from "@/lib/desktop"
 import { isServerOffline } from "@/lib/server-offline"
-import { spaceCreationStepSchema, spaceTaskTitleSchema, type SpaceTaskTitle } from "@/lib/spaces/spaces-api"
+import { openchamberSpaceProgressSchema, openchamberSpaceSetupSchema, openchamberSpaceTaskTitleSchema, type SpaceProgress, type SpaceTaskTitle } from "@/lib/spaces/spaces-api"
 import { workflowRunSchema } from "@/lib/workflows/model"
 import { syncDebug } from "./debug"
 import { readUpstreamStream, type UpstreamStream } from "./upstream-stream"
@@ -128,27 +128,6 @@ const openchamberWorkflowRunSchema = z.object({
 const openchamberWorkflowRunRemovedSchema = z.object({
   type: z.literal("openchamber:workflow-run-removed"),
   properties: z.object({ runId: z.string().min(1), parentSessionId: z.string().min(1).nullable() }),
-})
-
-const openchamberSpaceProgressSchema = z.object({
-  type: z.literal("openchamber:space-progress"),
-  properties: z.object({
-    spaceId: z.string().regex(/^[0-9a-f]{12}$/),
-    step: z.union([spaceCreationStepSchema, z.literal("failed"), z.literal("removed")]),
-    failure: z.object({ code: z.string(), message: z.string() }).nullable(),
-  }),
-})
-
-const openchamberSpaceTaskTitleSchema = z.object({
-  type: z.literal("openchamber:space-task-title.updated"),
-  properties: z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/), taskTitle: spaceTaskTitleSchema.nullable() }),
-})
-
-export type SpaceProgress = z.infer<typeof openchamberSpaceProgressSchema>["properties"]
-
-const openchamberSpaceSetupSchema = z.object({
-  type: z.literal("openchamber:space-setup"),
-  properties: z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/) }),
 })
 
 const payloadTypeSchema = z.object({ type: z.string() })

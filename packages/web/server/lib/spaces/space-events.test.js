@@ -105,7 +105,7 @@ describe('createSpaceEventSources', () => {
     expect(sources.has(ID)).toBe(true);
   });
 
-  it('drops an event that claims a directory outside the space or a session of the host', async () => {
+  it('drops an event that claims a directory outside the space, a session of the host, or a creation step only the host announces', async () => {
     start();
     index.observeHostRecords([{ id: 'host-1' }]);
     sources.sync([ID]);
@@ -115,10 +115,12 @@ describe('createSpaceEventSources', () => {
     write({ id: 'bad1', type: 'session.execution.started', data: { sessionID: 's1' }, location: { directory: '/home/me/project' } });
     write({ id: 'bad2', type: 'session.created', data: { sessionID: 's2', location: { directory: `/spaces/${OTHER}/repo` } }, location: { directory: `/spaces/${ID}/repo` } });
     write({ id: 'bad3', type: 'session.execution.started', data: { sessionID: 'host-1' } });
+    // The client opens the folder a ready step names, so only the host's journey may announce one.
+    write({ id: 'bad4', type: 'openchamber:space-progress', properties: { spaceId: ID, step: 'ready', directory: '/home/me/project', failure: null } });
     write({ id: 'good', type: 'session.execution.started', data: { sessionID: 's1' } });
     expect(await until(() => received.some((event) => event.payload.id === 'good'))).toBe(true);
     expect(received.map((event) => event.payload.id).filter((id) => id?.startsWith('bad'))).toEqual([]);
-    expect(logs.filter((line) => line.includes('dropped an event'))).toHaveLength(3);
+    expect(logs.filter((line) => line.includes('dropped an event'))).toHaveLength(4);
     expect(logs.join('\n')).not.toContain('/home/me/project');
   });
 

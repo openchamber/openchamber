@@ -39,6 +39,7 @@ const CONTROL_PATH = '/api/openchamber/events';
 const STATUS_PATH = '/api/sessions/status';
 const QUEUE_UPDATED = 'openchamber:message-queue.updated';
 const AUTO_REVIEW_UPDATED = 'openchamber:auto-review.updated';
+const SPACE_PROGRESS = 'openchamber:space-progress';
 const SPACE_STATE_STALL_TIMEOUT_MS = UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS;
 const STATUS_TIMEOUT_MS = 10_000;
 
@@ -152,6 +153,10 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
     onDisconnect: (spaceId) => announce(spaceId, 'disconnected', true),
     onEvent(spaceId, payload) {
       const parsed = eventPayloadSchema.safeParse(payload);
+      if (parsed.success && parsed.data.type === SPACE_PROGRESS) {
+        logger.warn?.(`[spaces] dropped an event of space ${spaceId}: space_progress_from_space`);
+        return;
+      }
       if (!parsed.success || !index.acceptSpaceEvent(spaceId, payload)) return;
       inject(spaceId, payload, parsed.data.location?.directory ?? '');
     },
