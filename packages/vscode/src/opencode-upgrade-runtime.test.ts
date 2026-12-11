@@ -17,7 +17,7 @@ afterEach(() => {
   else process.env.npm_config_userconfig = originalUserConfig;
 });
 
-const createManager = (mode: 'managed' | 'external' = 'managed'): OpenCodeUpgradeManager => ({
+const createManager = (mode: ReturnType<OpenCodeUpgradeManager['getDebugInfo']>['mode'] = 'managed'): OpenCodeUpgradeManager => ({
   getApiUrl: () => 'http://127.0.0.1:4096',
   getOpenCodeAuthHeaders: () => ({ Authorization: 'Basic test' }),
   getDebugInfo: () => ({ mode, cliPath: '/test/opencode' }),
@@ -87,18 +87,18 @@ describe('VS Code OpenCode upgrades', () => {
     assert.deepEqual(status.upgrade, { supported: false, manager: 'external', reason: 'external' });
   });
 
-  test('rejects external upgrades without contacting OpenCode', async () => {
-    const manager = createManager('external');
+  test('rejects external and shared service upgrades without contacting OpenCode', async () => {
     let fetchCount = 0;
     globalThis.fetch = (async () => {
       fetchCount += 1;
       return new Response('{}');
     }) as typeof fetch;
 
-    const result = await upgradeManagedOpenCode(manager);
-    assert.equal(result.status, 409);
-    if (result.status !== 409) assert.fail('Expected unsupported response');
-    assert.equal(result.body.code, 'OPENCODE_UPGRADE_UNSUPPORTED');
+    for (const mode of ['external', 'shared'] as const) {
+      const result = await upgradeManagedOpenCode(createManager(mode));
+      if (result.status !== 409) assert.fail('Expected unsupported response');
+      assert.equal(result.body.code, 'OPENCODE_UPGRADE_UNSUPPORTED');
+    }
     assert.equal(fetchCount, 0);
   });
   test('shares concurrent upgrades and permits a new attempt after failure', async () => {

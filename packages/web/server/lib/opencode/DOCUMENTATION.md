@@ -946,7 +946,7 @@ ConPTY or Console Window Host behavior.
   - `ensureOpencodeCliEnv()`
   - `applyOpencodeBinaryFromSettings()`
   - `resolveOpencodeCliPath()`
-  - `resolveManagedOpenCodeLaunchSpec(opencodePath)`: resolves the effective managed OpenCode launch target, unwrapping Windows package-manager shims to a direct native binary or explicit runtime+script when possible.
+  - `resolveManagedOpenCodeLaunchSpec(opencodePath, options?)`: resolves the effective managed OpenCode launch target, unwrapping Windows package-manager shims to a direct native binary or explicit runtime+script when possible. VS Code sets `allowBundled: false` for detached shared-service startup because the bundled web server cannot serve as the standalone CLI.
   - `resolveGitBinaryForSpawn()`
   - `isExecutable(filePath)`
   - `searchPathFor(binaryName, searchPath?)`: resolves an executable from the supplied PATH value, defaulting to the process PATH.
@@ -1870,6 +1870,10 @@ error screen that no binary path could fix. Replacing the service with the
 installed CLI was rejected: it stops a daemon another app started and runs its
 sessions on a different OpenCode build. A version that cannot be read is
 attached as before and left to the readiness check.
+
+VS Code reuses `sharedOpenCodeServiceEnvironment` to remove the same instance
+credentials and config overrides from its detached daemon launch. It owns its
+own lifecycle and does not call the web server's service replacement code.
 
 ### External local OpenCode plugin bridge (`external-plugin-bridge.ts`)
 

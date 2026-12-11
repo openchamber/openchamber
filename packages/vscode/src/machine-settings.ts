@@ -1,11 +1,12 @@
 import * as vscode from 'vscode';
 
-type MachineSettingKey = 'apiUrl' | 'opencodeBinary';
+const defaults = { apiUrl: '', opencodeBinary: '', useSharedOpenCodeService: false };
+type MachineSettingKey = keyof typeof defaults;
 
 type MachineSettingLevels = {
-  globalLocalValue?: string;
-  globalRemoteValue?: string;
-  workspaceValue?: string;
+  globalLocalValue?: unknown;
+  globalRemoteValue?: unknown;
+  workspaceValue?: unknown;
 };
 
 function comesOnlyFromLocalUserSettings(levels: MachineSettingLevels | undefined): boolean {
@@ -14,10 +15,13 @@ function comesOnlyFromLocalUserSettings(levels: MachineSettingLevels | undefined
     && levels.workspaceValue === undefined;
 }
 
-export function readMachineSetting(key: MachineSettingKey): string {
+export function readMachineSetting<Key extends MachineSettingKey>(key: Key): (typeof defaults)[Key] {
   const config = vscode.workspace.getConfiguration('openchamber');
-  if (vscode.env.remoteName && comesOnlyFromLocalUserSettings(config.inspect<string>(key))) {
-    return '';
+  if (vscode.env.remoteName) {
+    const levels: MachineSettingLevels | undefined = config.inspect(key);
+    if (comesOnlyFromLocalUserSettings(levels)) {
+      return defaults[key];
+    }
   }
-  return config.get<string>(key) || '';
+  return config.get<(typeof defaults)[Key]>(key) ?? defaults[key];
 }

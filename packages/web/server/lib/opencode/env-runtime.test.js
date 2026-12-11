@@ -192,6 +192,8 @@ describe('OpenCode env runtime', () => {
       wrapperType: 'bundled-server',
       nodeVersion: process.versions.bun ? expect.anything() : process.versions.node,
     });
+    expect(runtime.resolveManagedOpenCodeLaunchSpec(entry, { allowBundled: false }))
+      .toEqual({ binary: entry, args: [], wrapperType: null });
     const binary = createExecutable('openchamber-plain-opencode-');
     expect(runtime.resolveManagedOpenCodeLaunchSpec(binary)).toEqual({ binary, args: [], wrapperType: null });
   });

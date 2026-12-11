@@ -67,7 +67,18 @@ If `OPENCODE_HOST` is missing its port or has a path, OpenChamber ignores it and
 
 The desktop app and VS Code extension normally start separate OpenCode servers. On Windows, some plugins, including `opencode-mem`, cannot open the same database in two processes. Point both apps at one server to avoid that conflict.
 
-The shared server needs OpenCode 2.2.4 or newer. With an older version, both apps stop at the "update OpenCode" screen.
+The shared server needs OpenCode 2.2.4 or newer.
+
+1. In Desktop, turn on **Use shared OpenCode service** under **Settings → General → OpenCode Server**.
+2. In VS Code's Settings editor, turn on **OpenChamber: Use Shared OpenCode Service** (`openchamber.useSharedOpenCodeService`). Clear `openchamber.apiUrl` if it is set, then run **Developer: Reload Window**. Reload any other VS Code windows that should join the service.
+
+Both apps connect to the same background service when they run under the same user on the same host. Closing VS Code leaves the service running. **OpenChamber: Restart API Connection** reconnects without stopping the daemon. Manage service upgrades from OpenCode or Desktop.
+
+For SSH, WSL, or a dev container, set the VS Code option under **Remote** settings to use the daemon on that extension host. Enterprise mode can attach to an already running local daemon; it cannot start one. If the extension cannot connect, turn the option off and reload to use a private server again.
+
+### Point both apps at a manually managed server
+
+If you run your own OpenCode server, leave the shared-service settings off and configure both apps to use an explicit URL.
 
 1. Quit OpenChamber Desktop and VS Code so their managed servers stop. Stop any other OpenCode server that uses the same plugin data too, such as one running in a terminal. The OpenCode TUI also starts a background server that keeps running after you close it. Check it with `opencode service status` and stop it with `opencode service stop`.
 2. Start one OpenCode server and leave it running:
