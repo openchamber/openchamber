@@ -1101,9 +1101,9 @@ Why: only navigation tools use the compact static path; all other tools need obs
   (`lib/messages/inlineMessageLinks.ts`) that `markdown/MarkdownLink.tsx`
   renders as a chip; the plain-text path builds the same chip directly.
   Brackets around anything that is not an attachment stay text.
-  In a sent message a citation opens what its attachment chip above the
-  message opens: one resolver (`lib/messages/attachmentPreview.ts`) decides for
-  both, and `message/useOpenAttachment.ts` carries it out per runtime. An image
+  In a sent message a citation opens what the file's tile above the message
+  would open, and a non-image file cited this way outside code gets no tile:
+  one resolver (`lib/messages/attachmentPreview.ts`) decides for both, and `message/useOpenAttachment.ts` carries it out per runtime. An image
   opens the viewer, text sent inline (a pasted text, a picked text file) the
   text dialog, a PDF sent inline the document dialog (the Files view's PDF
   preview, `ToolOutputDialog`; not in VS Code, whose webview policy blocks

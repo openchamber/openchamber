@@ -9,6 +9,7 @@ import type { ToolPopupContent, AgentMentionInfo } from '../types';
 import { cn } from '@/lib/utils';
 import { contextPartClipsWhenCollapsed, contextPartsPastCollapse, isEmptyTextPart, extractTextContent } from '../partUtils';
 import { attachmentBasename } from '@/lib/attachmentIdentity';
+import { withoutCitedAttachmentTiles } from '@/lib/messages/attachmentPreview';
 import type { PromptOrigin } from '@/lib/opencode/prompt-origin';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -121,10 +122,9 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
     )), [userContentParts]);
     const referenceLinkChips = useReferenceLinkChips(userTexts, parts);
     const attachmentRowParts = React.useMemo(() => {
-        if (referenceLinkChips.size === 0) return parts;
         const inline = new Set([...referenceLinkChips.values()].map(({ part }) => part));
-        return parts.filter((part) => !inline.has(part));
-    }, [parts, referenceLinkChips]);
+        return withoutCitedAttachmentTiles(parts.filter((part) => !inline.has(part)), userTexts);
+    }, [parts, referenceLinkChips, userTexts]);
     const attachmentFilenames = React.useMemo(() => parts.flatMap((part) => (
         part.type === 'file' && part.filename ? [attachmentBasename(part.filename)] : []
     )), [parts]);

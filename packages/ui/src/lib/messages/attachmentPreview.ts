@@ -1,5 +1,6 @@
 import { getLanguageFromExtension } from '@/lib/toolHelpers';
 import { attachmentBasename } from '@/lib/attachmentIdentity';
+import { findAttachmentCitationRanges } from '@/components/chat/attachmentCitations';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { normalizeDroppedPath } from '@/components/chat/composer/attachments/filePaths';
 import type { ToolPopupContent } from '@/components/chat/message/types';
@@ -169,3 +170,24 @@ export const collectOpenableAttachmentNames = (files: readonly AttachmentFile[])
 export const isOpenableAttachmentName = (openable: ReadonlySet<string>, filename: string): boolean => (
     openable.has(filenameKey(filename))
 );
+
+// Markdown draws no chip inside code. Dropping too much here only keeps a tile.
+const CODE_PATTERN = /(?:```|~~~)[\s\S]*?(?:```|~~~|(?![\s\S]))|(`+)[\s\S]*?\1|^(?: {4}|\t).*$/gm;
+
+/** Leaves out the files the message text already shows as a chip that opens them. Images keep their thumbnail. */
+export const withoutCitedAttachmentTiles = <T extends AttachmentFile & { type: string }>(
+    parts: readonly T[],
+    texts: readonly string[],
+): T[] => {
+    const files = parts.filter((part) => part.type === 'file' && Boolean(part.url));
+    const prose = texts.map((text) => text.replace(CODE_PATTERN, ' '));
+    return parts.filter((part) => {
+        const { filename } = part;
+        if (part.type !== 'file' || !filename || part.mime?.startsWith('image/')) return true;
+        if (getIssueLinkKind(part) !== null || resolveAttachmentOpenTarget(part, files) === null) return true;
+        // A chip opens the first file of its name, so a later one is only reachable from its tile.
+        if (findAttachmentPart(filename, files) !== part) return true;
+        const name = attachmentBasename(filename);
+        return !prose.some((text) => findAttachmentCitationRanges(text, [name]).length > 0);
+    });
+};
