@@ -42,7 +42,7 @@ describe("packages/ui code on NSH's window seam", () => {
   test("phone account opt-in is mobile-only and the missing native keychain rejects", async () => {
     const phone = await openApp("ios");
     await phone.press("id:probe-phone-account");
-    await phone.waitUntil(() => read(phone).log.includes("keychain:UNIMPLEMENTED"));
+    await phone.waitUntil(() => read(phone).log.includes("keychain:UNAVAILABLE"));
     expect(read(phone).log).toContain("accounts:false:true");
 
     const desktop = await openApp("macos");

@@ -110,8 +110,10 @@ mod tests {
 
     #[test]
     fn a_tail_delta_does_not_project_the_preceding_924_messages() {
+        // opencode-kit tracks open parts by message ID across transcripts.
+        let tail_id = "msg_rows_projection_tail";
         let make_step = |index| Message::Assistant(Assistant {
-            id: format!("msg_{index}"),
+            id: format!("msg_rows_projection_{index}"),
             completed: OptTimestamp::some(1),
             parts: Parts::from_vec(vec![
                 Part::tool("call", "glob", ToolStatus::Completed, Vec::new(), ToolPayload::default()),
@@ -123,16 +125,17 @@ mod tests {
             session: "long".into(), messages: (0..924).map(make_step).collect(), ..Transcript::default()
         };
         for ty in ["session.step.started", "session.text.started"] {
-            assert!(t.apply(ty, &json!({ "sessionID": "long", "assistantMessageID": "msg_tail" }), 1));
+            assert!(t.apply(ty, &json!({ "sessionID": "long", "assistantMessageID": tail_id }), 1));
         }
         let projected: Vec<_> = t.messages.iter().map(row).collect();
         let at = t.apply_from("session.text.delta", &json!({
-            "sessionID": "long", "assistantMessageID": "msg_tail", "delta": "Hello",
+            "sessionID": "long", "assistantMessageID": tail_id, "delta": "Hello",
         }), 1).unwrap();
         let (from, suffix) = super::project_suffix(&t.messages, at);
         assert_eq!(from, 924);
         assert_eq!(suffix, projected[from..]);
         assert_eq!(text(&t.messages[from]), "Hello");
+        assert!(t.apply("session.text.ended", &json!({ "sessionID": "long", "assistantMessageID": tail_id }), 1));
     }
 
     fn apply(t: &mut Transcript, ty: &str, data: serde_json::Value) {

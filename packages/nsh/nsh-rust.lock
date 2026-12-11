@@ -2669,12 +2669,23 @@ dependencies = [
 [[package]]
 name = "net-trust"
 version = "0.0.1"
+dependencies = [
+ "rustls",
+ "rustls-native-certs",
+ "ureq",
+ "ureq-web 0.0.1",
+ "webpki-root-certs",
+]
+
+[[package]]
+name = "net-trust"
+version = "0.0.1"
 source = "git+https://github.com/anomalyco/opencode-rune?rev=e3c954cece700cbe72b341675aa8db4b9071e4f1#e3c954cece700cbe72b341675aa8db4b9071e4f1"
 dependencies = [
  "rustls",
  "rustls-native-certs",
  "ureq",
- "ureq-web",
+ "ureq-web 0.0.1 (git+https://github.com/anomalyco/opencode-rune?rev=e3c954cece700cbe72b341675aa8db4b9071e4f1)",
  "webpki-root-certs",
 ]
 
@@ -2860,8 +2871,6 @@ dependencies = [
 [[package]]
 name = "nsh-base"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f3ae811d476a63b86f9f72e9faeb79fb5142905aa56fc1a1226dc3cacb9225f"
 dependencies = [
  "chrono",
  "html5ever",
@@ -2934,8 +2943,6 @@ dependencies = [
 [[package]]
 name = "nsh-dev"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e446e591f227049e1688165a297f7aa32b14bb48ecddd43ab61292f9af51ca6"
 dependencies = [
  "base64 0.22.1",
  "dunce",
@@ -3576,7 +3583,7 @@ version = "0.1.0"
 dependencies = [
  "core-foundation-sys",
  "libloading",
- "net-trust",
+ "net-trust 0.0.1 (git+https://github.com/anomalyco/opencode-rune?rev=e3c954cece700cbe72b341675aa8db4b9071e4f1)",
  "nsh-base",
  "nsh-core",
  "nsh-js",
@@ -3592,13 +3599,12 @@ dependencies = [
 [[package]]
 name = "opencode-kit"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/opencode-rune?rev=e3c954cece700cbe72b341675aa8db4b9071e4f1#e3c954cece700cbe72b341675aa8db4b9071e4f1"
 dependencies = [
  "base64 0.22.1",
  "flate2",
  "getrandom 0.3.4",
  "js-sys",
- "net-trust",
+ "net-trust 0.0.1",
  "polling",
  "rune-core",
  "rune-text",
@@ -3608,7 +3614,7 @@ dependencies = [
  "tempfile",
  "tungstenite 0.28.0",
  "ureq",
- "ureq-web",
+ "ureq-web 0.0.1",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -5913,6 +5919,17 @@ dependencies = [
  "http",
  "httparse",
  "log",
+]
+
+[[package]]
+name = "ureq-web"
+version = "0.0.1"
+dependencies = [
+ "http",
+ "js-sys",
+ "rune-core",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
