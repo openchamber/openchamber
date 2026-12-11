@@ -1,0 +1,607 @@
+diff --git a/crates/nsh-base/src/term/links.rs b/crates/nsh-base/src/term/links.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..30ccc7f74cdff873e90b09417882748c56799607
+--- /dev/null
++++ b/crates/nsh-base/src/term/links.rs
+@@ -0,0 +1,257 @@
++//! The links in a terminal's lines: the ones a program made (OSC 8), and
++//! the web addresses its text holds, which may run over wrapped lines.
++
++use std::{ops::Range, rc::Rc};
++
++use super::{cells, emulator::*};
++
++/// How many lines a wrapped line is followed over each way from the one
++/// under the pointer.
++const WRAPS: usize = 50;
++
++/// A link.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub(super) struct Link {
++    pub(super) url: String,
++    /// The cells it is on.
++    pub(super) range: TerminalRange,
++}
++
++/// A cell of the text a link is looked for in.
++struct Place {
++    at: TerminalPoint,
++    cols: u16,
++    /// Where its text ends in the whole.
++    end: usize,
++    link: Option<Rc<str>>,
++}
++
++/// The link at `at` in `emu`'s lines: the program's, else an address in
++/// the text. Only `http` and `https` ones are links.
++pub(super) fn link_at(emu: &dyn TerminalEmulator, at: TerminalPoint) -> Option<Link> {
++    let mut first = at.line;
++    while first > 0 && at.line - first < WRAPS && emu.line(first - 1).wrapped {
++        first -= 1;
++    }
++    let mut text = String::new();
++    let mut places = Vec::new();
++    for index in first..emu.line_count().min(at.line + WRAPS) {
++        let line = emu.line(index);
++        let mut col = 0;
++        for run in &line.runs {
++            for (cell, cols) in cells(run) {
++                text.push_str(cell);
++                places.push(Place {
++                    at: TerminalPoint::new(index, col),
++                    cols: cols.max(1) as u16,
++                    end: text.len(),
++                    link: run.link.clone(),
++                });
++                col += cols as u16;
++            }
++        }
++        if !line.wrapped {
++            break;
++        }
++    }
++    let here = places
++        .iter()
++        .position(|p| p.at.line == at.line && (p.at.col..p.at.col + p.cols).contains(&at.col))?;
++    if let Some(url) = &places[here].link {
++        if !is_web(url) {
++            return None;
++        }
++        let same = |p: &&Place| p.link.as_ref() == Some(url);
++        let before = places[..here].iter().rev().take_while(same).count();
++        let after = places[here..].iter().take_while(same).count();
++        return Some(Link {
++            url: url.to_string(),
++            range: range_of(&places[here - before..here + after])?,
++        });
++    }
++    let start = match here {
++        0 => 0,
++        _ => places[here - 1].end,
++    };
++    let found = addresses(&text).into_iter().find(|a| a.contains(&start))?;
++    let from = places.partition_point(|p| p.end <= found.start);
++    let to = places.partition_point(|p| p.end <= found.end);
++    Some(Link {
++        url: text[found].to_owned(),
++        range: range_of(&places[from..to])?,
++    })
++}
++
++/// The cells from the first of `places` to the last.
++fn range_of(places: &[Place]) -> Option<TerminalRange> {
++    let (first, last) = (places.first()?, places.last()?);
++    Some(TerminalRange {
++        start: first.at,
++        end: TerminalPoint::new(last.at.line, last.at.col + last.cols - 1),
++    })
++}
++
++/// Whether `url` is a web address.
++fn is_web(url: &str) -> bool {
++    scheme(url).is_some()
++}
++
++/// How long the web scheme `text` starts with is.
++fn scheme(text: &str) -> Option<usize> {
++    ["http://", "https://"].into_iter().find_map(|s| {
++        text.get(..s.len())
++            .is_some_and(|start| start.eq_ignore_ascii_case(s))
++            .then_some(s.len())
++    })
++}
++
++/// Where the web addresses in `text` are, without the punctuation after
++/// them: a sentence's, or the closing half of brackets around them.
++fn addresses(text: &str) -> Vec<Range<usize>> {
++    let mut out = Vec::new();
++    let mut from = 0;
++    while let Some(found) = text[from..].find(['h', 'H']) {
++        let start = from + found;
++        let Some(scheme) = scheme(&text[start..]) else {
++            from = start + 1;
++            continue;
++        };
++        let rest = &text[start + scheme..];
++        let len = rest
++            .find(|c: char| c.is_whitespace() || "\"'`<>".contains(c))
++            .unwrap_or(rest.len());
++        let end = start + scheme + len;
++        let len = trimmed(&text[start..end]).len();
++        if len > scheme {
++            out.push(start..start + len);
++        }
++        from = end;
++    }
++    out
++}
++
++/// `address` without the punctuation at its end that is not its own.
++fn trimmed(address: &str) -> &str {
++    let mut out = address.trim_end_matches(['.', ',', ';', '!', '?']);
++    for (open, close) in [('(', ')'), ('[', ']'), ('{', '}')] {
++        while out.ends_with(close) && out.matches(open).count() < out.matches(close).count() {
++            out = &out[..out.len() - close.len_utf8()];
++        }
++    }
++    out
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::term::VtEmulator;
++
++    fn found(text: &str) -> Vec<&str> {
++        addresses(text).into_iter().map(|a| &text[a]).collect()
++    }
++
++    fn term(cols: u16, output: &str) -> VtEmulator {
++        let mut t = VtEmulator::new(TerminalSize::new(cols, 6), 10);
++        t.feed(output.as_bytes());
++        t
++    }
++
++    fn at(line: usize, col: u16) -> TerminalPoint {
++        TerminalPoint::new(line, col)
++    }
++
++    fn link(url: &str, start: TerminalPoint, end: TerminalPoint) -> Option<Link> {
++        Some(Link {
++            url: url.into(),
++            range: TerminalRange::new(start, end),
++        })
++    }
++
++    #[test]
++    fn addresses_end_before_the_punctuation_around_them() {
++        assert_eq!(
++            found("open http://localhost:3000/a?b=c#d, then (https://x.y/z)."),
++            ["http://localhost:3000/a?b=c#d", "https://x.y/z"]
++        );
++        // Brackets of its own stay.
++        assert_eq!(found("https://x.y/a_(b)"), ["https://x.y/a_(b)"]);
++        assert_eq!(found("[https://x.y/a_(b)]"), ["https://x.y/a_(b)"]);
++        assert_eq!(
++            found("<https://x.y> \"https://z.w\""),
++            ["https://x.y", "https://z.w"]
++        );
++        assert_eq!(found("HTTPS://X.Y"), ["HTTPS://X.Y"]);
++        assert_eq!(found("https://x.y/дім!"), ["https://x.y/дім"]);
++    }
++
++    #[test]
++    fn only_web_addresses_are_found() {
++        for text in [
++            "",
++            "hhttp:/x",
++            "file:///etc/passwd",
++            "ftp://x.y",
++            "https://",
++            "https://.)",
++            "h",
++        ] {
++            assert!(found(text).is_empty(), "{text:?}");
++        }
++    }
++
++    #[test]
++    fn a_link_is_where_its_text_is() {
++        let t = term(40, "中 https://x.y/a b");
++        let here = link("https://x.y/a", at(0, 3), at(0, 15));
++        assert_eq!(link_at(&t, at(0, 2)), None);
++        assert_eq!(link_at(&t, at(0, 3)), here);
++        assert_eq!(link_at(&t, at(0, 15)), here);
++        assert_eq!(link_at(&t, at(0, 16)), None);
++        assert_eq!(link_at(&t, at(0, 30)), None, "past the text");
++        assert_eq!(link_at(&t, at(3, 3)), None, "another line");
++        assert_eq!(link_at(&t, at(99, 3)), None);
++    }
++
++    #[test]
++    fn a_link_runs_across_wrapped_lines() {
++        // `see https:` / `//x.y/abcd` / `ef ok`.
++        let t = term(10, "see https://x.y/abcdef ok");
++        let here = link("https://x.y/abcdef", at(0, 4), at(2, 1));
++        for p in [at(0, 4), at(1, 0), at(1, 9), at(2, 1)] {
++            assert_eq!(link_at(&t, p), here, "{p:?}");
++        }
++        assert_eq!(link_at(&t, at(2, 3)), None);
++        // Lines that end there are not one.
++        let t = term(40, "https://x.y/ab\r\ncd");
++        assert_eq!(
++            link_at(&t, at(0, 0)),
++            link("https://x.y/ab", at(0, 0), at(0, 13))
++        );
++        assert_eq!(link_at(&t, at(1, 0)), None);
++    }
++
++    #[test]
++    fn the_programs_link_wins_over_the_text() {
++        let t = term(
++            40,
++            "\x1b]8;;https://a.b/\x1b\\\x1b[1mhttps\x1b[m://x.y\x1b]8;;\x1b\\ https://x.y",
++        );
++        assert_eq!(
++            link_at(&t, at(0, 7)),
++            link("https://a.b/", at(0, 0), at(0, 10)),
++            "whatever styles it is in"
++        );
++        assert_eq!(
++            link_at(&t, at(0, 12)),
++            link("https://x.y", at(0, 12), at(0, 22))
++        );
++    }
++
++    #[test]
++    fn only_web_links_of_the_program_are_links() {
++        for url in ["javascript:alert(1)", "file:///etc/passwd", "mailto:a@b.c"] {
++            let t = term(60, &format!("\x1b]8;;{url}\x1b\\https://x.y\x1b]8;;\x1b\\"));
++            assert_eq!(link_at(&t, at(0, 3)), None, "{url}");
++        }
++    }
++}
+diff --git a/crates/nsh-base/src/term/mod.rs b/crates/nsh-base/src/term/mod.rs
+index 8e763ab49523776e793cabe4235a115af3e5ca7b..150190642a978b820993da98b5c1a0da699b87a8 100644
+--- a/crates/nsh-base/src/term/mod.rs
++++ b/crates/nsh-base/src/term/mod.rs
+@@ -19,6 +19,7 @@
+ 
+ mod emulator;
+ mod keys;
++mod links;
+ mod pointer;
+ mod vt;
+ 
+@@ -35,7 +36,6 @@ use nsh_core::{
+     time::{Instant, now},
+ };
+ 
+-use self::pointer::{Drag, ScrolledTo, columns_in};
+ pub use self::{
+     emulator::{
+         TerminalCell, TerminalColor, TerminalColors, TerminalCursor, TerminalCursorShape,
+@@ -46,6 +46,10 @@ pub use self::{
+     },
+     vt::VtEmulator,
+ };
++use self::{
++    links::Link,
++    pointer::{Drag, ScrolledTo, columns_in},
++};
+ use crate::{input, theme};
+ 
+ /// The props of [`Terminal`].
+@@ -103,6 +107,13 @@ pub struct TerminalProps {
+     /// itself: the app calls `selectWordAt` and `extendSelectionTo`.
+     #[prop(default)]
+     pub cell_selection: Prop<bool>,
++    /// Links are pressed with the mouse (default false): the `http` and
++    /// `https` addresses in the text, over the lines they wrap onto too,
++    /// and the links the program made (OSC 8). With Command held on Apple
++    /// platforms, Control elsewhere, the one under the mouse is underlined
++    /// and a press reports `onLinkActivate`; the app opens it.
++    #[prop(default)]
++    pub links: Prop<bool>,
+ }
+ 
+ /// The colors of a [`Terminal`] (its `palette`).
+@@ -201,6 +212,9 @@ pub enum TerminalEvent {
+     /// (`cellSelection`): `null` for none.
+     #[args(selection)]
+     SelectionChange(Option<TerminalSelection>),
++    /// A link was pressed (`links`): its address, an `http` or `https` one.
++    #[args(url)]
++    LinkActivate(SharedString),
+ }
+ 
+ /// A cell of a [`Terminal`].
+@@ -390,8 +404,16 @@ struct Term {
+     /// The press that may drag, and the scrolling of one past the edge.
+     drag: Rc<Cell<Option<Drag>>>,
+     drag_scroll: Rc<Cell<Option<Spawned<()>>>>,
++    /// Links are pressed.
++    links: Prop<bool>,
++    /// The cells of the link marked under the mouse.
++    hovered: Signal<Option<TerminalRange>>,
++    /// The link pressed, and from the root view to the terminal.
++    pressed_link: Rc<RefCell<Option<PressedLink>>>,
+ }
+ 
++type PressedLink = (Link, (f32, f32));
++
+ /// What the hidden input's text held and what of it the program has, so
+ /// each change sends only what is new, and an input method's composition
+ /// only what it commits, once.
+@@ -849,6 +871,9 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+         selection: signal(None),
+         drag: Rc::default(),
+         drag_scroll: Rc::default(),
++        links: props.links,
++        hovered: signal(None),
++        pressed_link: Rc::default(),
+     };
+     cx.methods(TerminalApi { term: term.clone() });
+     term.bind_keys();
+@@ -879,11 +904,16 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+     term.blink(props.live_cursor);
+     if term.cells {
+         term.bind_copy();
++    }
++    // Where the mouse is is of use.
++    let pointed = term.cells || props.links.get_untracked();
++    if pointed {
+         let term = term.clone();
+         effect(move || {
+             // The lines there are, and where the rows end up for them.
+             term.rev.get();
+             term.selected(false);
++            term.unhover();
+             term.find_scroll();
+         });
+     }
+@@ -902,7 +932,7 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+     .alignment(ListAlignment::Bottom)
+     .estimated_item_size(lh.get_untracked())
+     .element_ref(&term.rows);
+-    let rows = if term.cells {
++    let rows = if pointed {
+         let term = term.clone();
+         rows.on_scroll(move |_: &ScrollEvent| term.find_scroll())
+     } else {
+@@ -912,7 +942,7 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+     let (layout_term, press_term) = (term.clone(), term.clone());
+     let paint = term.paint;
+     let cells = term.cells;
+-    let mouse = (cells && is_desktop()).then(|| term.clone());
++    let mouse = (pointed && is_desktop()).then(|| term.clone());
+     view()
+         .overflow_hidden()
+         .font_family(family)
+@@ -920,21 +950,50 @@ pub fn Terminal(props: TerminalProps, cx: Scope<TerminalEvent>) -> impl IntoElem
+         .text_color(move || foreground(paint.get()))
+         .on_press(move |_: &PressEvent| press_term.sink.focus())
+         .when_some(mouse, |v, term| {
+-            let (down, drag, up, end) = (term.clone(), term.clone(), term.clone(), term);
+-            v.cursor(Cursor::Text)
++            let (down, claim, drag, up, end) = (
++                term.clone(),
++                term.clone(),
++                term.clone(),
++                term.clone(),
++                term.clone(),
++            );
++            let (moved, hovered) = (term.clone(), term.hovered);
++            v.when(cells, |v| v.cursor(Cursor::Text))
++                .style_when(
++                    move || hovered.with(Option::is_some),
++                    |s| s.cursor(Cursor::Pointer),
++                )
++                .on_mouse_move(move |e: &MouseEvent| {
++                    if moved.links.get_untracked() {
++                        moved.hover(e.position.x.0, e.position.y.0, e.modifiers);
++                    }
++                })
++                .on_mouse_leave(move |_: &MouseEvent| term.unhover())
+                 .on_press_down(move |e: &PressEvent| {
+-                    down.sink.focus();
+-                    down.press(e);
++                    if down.for_link(e.modifiers) {
++                        down.press_link(e);
++                    } else if cells {
++                        down.sink.focus();
++                        down.press(e);
++                    }
+                 })
+                 // The drag is the terminal's, wherever it goes.
+-                .claim_touches(TouchClaim::on_start())
++                .claim_touches(TouchClaim::on_start().ask(move |request: &ClaimRequest| {
++                    if cells || claim.for_link(request.event.modifiers) {
++                        request.claim();
++                    }
++                }))
+                 .keep_touches(true)
+                 .on_responder_move(move |e: &ResponderEvent| drag.dragged(e.page))
+-                .on_responder_release(move |_: &ResponderEvent| {
++                .on_responder_release(move |e: &ResponderEvent| {
+                     up.released();
++                    up.release_link(e.page);
+                     up.sink.focus();
+                 })
+-                .on_responder_terminate(move |_: &ResponderEvent| end.released())
++                .on_responder_terminate(move |_: &ResponderEvent| {
++                    end.released();
++                    end.pressed_link.borrow_mut().take();
++                })
+         })
+         // A press focuses the sink: Tab goes to the sink, not to the box.
+         .focusable(false)
+@@ -1019,7 +1078,20 @@ fn row(
+     };
+     // The cursor's outline alone, while the keyboard is elsewhere.
+     let hollow = move || props.live_cursor.get() && !focused.get();
+-    let (cells, size, selection) = (selectable.cells, selectable.size, selectable.selection);
++    let (cells, size, selection, hovered) = (
++        selectable.cells,
++        selectable.size,
++        selectable.selection,
++        selectable.hovered,
++    );
++    // The columns of the link marked on this line.
++    let link = {
++        let size = size.clone();
++        computed(move || {
++            let range = hovered.get()?;
++            columns_in(range, at.index(), size.get()?.cols)
++        })
++    };
+     // The columns selected on this line.
+     let selected = computed(move || {
+         let range = selection.get()?;
+@@ -1134,6 +1206,21 @@ fn row(
+                 )
+                 .into_element()
+         }))
++        .child(when(
++            move || link.with(Option::is_some),
++            move || {
++                let from = move || link.get().map_or(0, |(from, _)| from);
++                let cols = move || link.get().map_or(0, |(from, to)| to + 1 - from);
++                view()
++                    .absolute()
++                    .bottom_0()
++                    .h(px(1.0))
++                    .left(move || Length::from(cell_width.get() * from() as f32))
++                    .w(move || Length::from(cell_width.get() * cols() as f32))
++                    .pointer_events(PointerEvents::None)
++                    .bg(move || foreground(paint.get()))
++            },
++        ))
+         // What an input method is composing, over the cells from the cursor
+         // on, underlined as platforms mark it, on the theme's background.
+         .child(when(
+diff --git a/crates/nsh-base/src/term/pointer.rs b/crates/nsh-base/src/term/pointer.rs
+index a0ed5bd8f29fbcbd79dde29038aff8a0cdb6af84..9dfe00166b683ec1a9fa722634882dac08d6effc 100644
+--- a/crates/nsh-base/src/term/pointer.rs
++++ b/crates/nsh-base/src/term/pointer.rs
+@@ -3,9 +3,13 @@
+ 
+ use std::time::Duration;
+ 
+-use nsh_core::prelude::*;
++use nsh_core::{keymap::Modifiers, prelude::*};
+ 
+-use super::{Term, TerminalEvent, emulator::*};
++use super::{
++    Term, TerminalEvent,
++    emulator::*,
++    links::{Link, link_at},
++};
+ 
+ /// How often a drag past the rows' edge scrolls.
+ const SCROLL_PERIOD: Duration = Duration::from_millis(50);
+@@ -90,6 +94,16 @@ pub(super) fn columns_in(range: TerminalRange, line: usize, cols: u16) -> Option
+     (from <= to).then_some((from, to))
+ }
+ 
++/// Whether the modifier keys are those that open a link: Command on Apple
++/// platforms, Control elsewhere, not both.
++fn opens_links(held: Modifiers, apple: bool) -> bool {
++    if apple {
++        held.cmd && !held.ctrl
++    } else {
++        held.ctrl && !held.cmd
++    }
++}
++
+ /// What a drag selects by.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ enum By {
+@@ -375,6 +389,63 @@ impl Term {
+         self.drag_scroll.set(Some(task));
+     }
+ 
++    /// The link at `x`, `y` in the terminal.
++    fn link_at(&self, x: f32, y: f32) -> Option<Link> {
++        let at = self.cell_at(x, y)?;
++        // Beside the rows there is none, though there is a nearest cell.
++        let frame = self.rows_frame.get_untracked();
++        let inside = |v: f32, from: f32, size: f32| (from..from + size).contains(&v);
++        if !inside(x, frame.origin.x.0, frame.size.width.0)
++            || !inside(y, frame.origin.y.0, frame.size.height.0)
++        {
++            return None;
++        }
++        link_at(&**self.emu.borrow(), at)
++    }
++
++    /// The mouse is at `x`, `y` in the terminal, with `modifiers`: the
++    /// link under it, with the keys that open one, is marked.
++    pub(super) fn hover(&self, x: f32, y: f32, modifiers: Modifiers) {
++        let link = (self.drag.get().is_none() && opens_links(modifiers, apple_keys()))
++            .then(|| self.link_at(x, y))
++            .flatten();
++        let range = link.map(|link| link.range);
++        if self.hovered.get_untracked() != range {
++            self.hovered.set(range);
++        }
++    }
++
++    /// No link is marked.
++    pub(super) fn unhover(&self) {
++        if self.hovered.get_untracked().is_some() {
++            self.hovered.set(None);
++        }
++    }
++
++    /// Whether a press with `modifiers` is for a link, rather than for
++    /// the selection.
++    pub(super) fn for_link(&self, modifiers: Modifiers) -> bool {
++        self.links.get_untracked() && opens_links(modifiers, apple_keys())
++    }
++
++    /// A press for a link: it opens once released on the same one.
++    pub(super) fn press_link(&self, e: &PressEvent) {
++        let (x, y) = (e.position.x.0, e.position.y.0);
++        let shift = (x - e.page_position.x.0, y - e.page_position.y.0);
++        *self.pressed_link.borrow_mut() = self.link_at(x, y).map(|link| (link, shift));
++    }
++
++    /// A press came up at `page` in the root view.
++    pub(super) fn release_link(&self, page: Point<Points>) {
++        let Some((link, shift)) = self.pressed_link.borrow_mut().take() else {
++            return;
++        };
++        let here = self.link_at(page.x.0 + shift.0, page.y.0 + shift.1);
++        if here.is_some_and(|here| here.url == link.url) {
++            self.cx.emit(TerminalEvent::LinkActivate(link.url.into()));
++        }
++    }
++
+     /// Copies the selection.
+     pub(super) fn copy(&self) {
+         let text = self.emu.borrow().selection_text();
+@@ -497,6 +568,23 @@ mod tests {
+         assert_eq!(columns_in(range, 2, 4), None);
+     }
+ 
++    #[test]
++    fn the_keys_that_open_a_link() {
++        let keys = |ctrl, cmd| Modifiers {
++            ctrl,
++            cmd,
++            ..Modifiers::default()
++        };
++        assert!(opens_links(keys(false, true), true));
++        assert!(!opens_links(keys(true, false), true));
++        assert!(opens_links(keys(true, false), false));
++        assert!(!opens_links(keys(false, true), false));
++        for apple in [true, false] {
++            assert!(!opens_links(keys(false, false), apple));
++            assert!(!opens_links(keys(true, true), apple));
++        }
++    }
++
+     #[test]
+     fn a_drag_keeps_what_it_began_with_as_lines_drop() {
+         let drag = Drag {
