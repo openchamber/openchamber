@@ -70,6 +70,28 @@ export const upstreamRootDirectory = (key: UpstreamKey): string | null => {
 
 export const isSameUpstream = (a: string | null | undefined, b: string | null | undefined): boolean => upstreamKeyOf(a) === upstreamKeyOf(b);
 
+const routedPath = (directory: string) => {
+  const folders: string[] = [];
+  for (const folder of directory.trim().replace(/\\/g, '/').split('/')) {
+    if (folder === '..') folders.pop();
+    else if (folder !== '' && folder !== '.') folders.push(folder);
+  }
+  return `/${folders.join('/')}`;
+};
+
+const decodedOnce = (directory: string) => {
+  try {
+    return decodeURIComponent(directory);
+  } catch {
+    return directory;
+  }
+};
+
+export const routesToUpstream = (directory: string, key: UpstreamKey): boolean =>
+  upstreamKeyOf(directory) === key
+  && upstreamKeyOf(routedPath(directory)) === key
+  && upstreamKeyOf(routedPath(decodedOnce(directory))) === key;
+
 export const spaceIdOfLocation = (directory: string | null | undefined): string | null => {
   const location = locationOf(directory);
   return location.kind === 'space' ? location.spaceId : null;

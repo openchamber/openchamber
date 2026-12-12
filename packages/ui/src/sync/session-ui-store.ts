@@ -53,6 +53,7 @@ import { resolveDraftProjectForDirectory } from "./draft-project"
 import { isCheckoutRoot } from "@/lib/worktrees/integrateCheckouts"
 import type { ReadOnlySessionAssociation } from "@/lib/worktrees/readOnlySessionAssociation"
 import { admitSession, confirmNestedSessionTrust, isMachineWorktreeOfProject, isSessionAdmitted, nestedLineageProject, resolveAdmittedSessionProject, resolveProjectRefForWorktreeDirectory, withAdmittedLineage } from "./session-admission"
+import { admitUnlistedSession } from "./unlisted-session"
 import { isSessionDirectoryAdmitted } from "./session-admission-rule"
 import { revertAndReportFiles } from "./revert-outcome"
 import {
@@ -1157,14 +1158,13 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       if (directory && !isSessionAdmitted(directory) && nestedLineageProject(id, directory)) {
         if (!await confirmNestedSessionTrust(directory, () => navigationRevision === admissionNavigationRevision && Boolean(nestedLineageProject(id, directory)))) return
       } else if (!directory || !isSessionAdmitted(directory)) {
-        const runtimeKey = getRuntimeKey()
-        const stillSelected = () => navigationRevision === admissionNavigationRevision && runtimeKey === getRuntimeKey()
+        const isCurrentRuntime = captureRuntimeInstance()
+        const stillSelected = () => navigationRevision === admissionNavigationRevision && isCurrentRuntime()
         void (async () => {
-          const destination = directory ?? resolveGlobalSessionDirectory(await opencodeClient.getSession(id))
-          if (!destination || !stillSelected()) return
-          const admitted = await admitSession(id, destination, true, stillSelected)
-          if (!admitted || !stillSelected()) return
-          get().setCurrentSession(id, admitted, options)
+          const admitted = directory
+            ? await admitSession(id, directory, true, stillSelected)
+            : await admitUnlistedSession(id, { activeDirectory: get().currentSessionDirectory ?? opencodeClient.getDirectory() }, stillSelected)
+          if (admitted && stillSelected()) get().setCurrentSession(id, admitted, options)
         })().catch((error) => console.warn('[session-admission] Could not open the session:', error))
         return
       }

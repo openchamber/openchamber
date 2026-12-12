@@ -1,12 +1,17 @@
 // @vitest-environment happy-dom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { useRouter } from '@openchamber/ui/hooks/useRouter';
 import { navigateFromNotification } from '@openchamber/ui/lib/router/notificationNavigation';
 import { useSessionUIStore } from '@openchamber/ui/sync/session-ui-store';
 
-const { loadSessions } = vi.hoisted(() => ({ loadSessions: vi.fn() }));
+const { loadSessions } = vi.hoisted(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
+  vi.stubGlobal('fetch', async () => Response.json({ home: '/project' }));
+  return { loadSessions: vi.fn() };
+});
 
 vi.mock('@openchamber/ui/stores/useGlobalSessionsStore', () => ({
   ensureGlobalSessionsLoaded: loadSessions,
@@ -38,9 +43,6 @@ vi.mock('@openchamber/ui/stores/useUIStore', async () => {
     })),
   };
 });
-vi.mock('@openchamber/ui/stores/useDirectoryStore', () => ({
-  useDirectoryStore: { getState: () => ({ currentDirectory: '/project' }) },
-}));
 vi.mock('@openchamber/ui/lib/settings/metadata', () => ({ resolveSettingsSlug: (slug: string) => slug }));
 
 let root: Root;
@@ -52,7 +54,6 @@ function Router() {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   window.history.replaceState({}, '', '/?session=ses_A');
   useSessionUIStore.setState({ currentSessionId: 'ses_A', currentSessionDirectory: '/project' });
   loadSessions.mockReset().mockResolvedValue({ activeSessions: [], archivedSessions: [] });
@@ -65,6 +66,9 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   vi.restoreAllMocks();
+});
+
+afterAll(() => {
   vi.unstubAllGlobals();
 });
 
