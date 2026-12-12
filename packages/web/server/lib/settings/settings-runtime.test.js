@@ -2083,4 +2083,46 @@ describe('settings runtime with the real sanitizer', () => {
       await fsPromises.rm(tempRoot, { recursive: true, force: true });
     }
   });
+
+  it('preserves symbolic links for settings.json and preferences.json across saves', async () => {
+    const tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-settings-symlink-'));
+    try {
+      const sharedDir = path.join(tempRoot, 'shared');
+      const localDir = path.join(tempRoot, 'local');
+      await fsPromises.mkdir(sharedDir, { recursive: true });
+      await fsPromises.mkdir(localDir, { recursive: true });
+
+      const sharedSettingsPath = path.join(sharedDir, 'settings.json');
+      const sharedPreferencesPath = path.join(sharedDir, 'preferences.json');
+      const localSettingsPath = path.join(localDir, 'settings.json');
+      const localPreferencesPath = path.join(localDir, 'preferences.json');
+
+      await fsPromises.writeFile(sharedSettingsPath, JSON.stringify({ themeVariant: 'light' }));
+      await fsPromises.writeFile(sharedPreferencesPath, JSON.stringify({
+        version: 1,
+        fields: { themeVariant: { value: 'light', updatedAt: 1 } },
+      }));
+
+      try {
+        await fsPromises.symlink(sharedSettingsPath, localSettingsPath, 'file');
+        await fsPromises.symlink(sharedPreferencesPath, localPreferencesPath, 'file');
+      } catch (error) {
+        if (error != null && Object(error) === error && error.code === 'EPERM') {
+          return;
+        }
+        throw error;
+      }
+
+      const runtime = await createRealSanitizerRuntime(localSettingsPath);
+      const saved = await runtime.persistSettings({ themeVariant: 'dark' });
+
+      expect(saved.themeVariant).toBe('dark');
+      expect((await fsPromises.lstat(localSettingsPath)).isSymbolicLink()).toBe(true);
+      expect((await fsPromises.lstat(localPreferencesPath)).isSymbolicLink()).toBe(true);
+      expect(JSON.parse(await fsPromises.readFile(sharedSettingsPath, 'utf8')).themeVariant).toBe('dark');
+      expect(JSON.parse(await fsPromises.readFile(sharedPreferencesPath, 'utf8')).fields.themeVariant.value).toBe('dark');
+    } finally {
+      await fsPromises.rm(tempRoot, { recursive: true, force: true });
+    }
+  });
 });
