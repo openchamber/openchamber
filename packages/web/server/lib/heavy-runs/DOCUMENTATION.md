@@ -25,7 +25,10 @@ The default takes one slot per 8 GiB and per three available CPU cores,
 bounded to one through four slots. `openchamber-heavy limit N` sets one shared
 limit on this computer; `limit auto` restores the hardware default. Lowering
 the limit allows current work to finish. Memory pressure can delay even the
-first queued job. Shell commands started outside the wrapper do not reserve
+first queued job. On Windows, memory pressure checks only the `os.freemem()`
+reserve without probing page-file usage, because desktop page files routinely
+stay above 1 GiB during healthy operation and a page-file heuristic falsely
+doubles the reserve and blocks admission. Shell commands started outside the wrapper do not reserve
 capacity.
 
 ## Checking that admission wakes an agent
