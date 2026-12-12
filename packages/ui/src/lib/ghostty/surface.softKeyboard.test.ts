@@ -142,8 +142,32 @@ describe('soft keyboard Backspace on Android', () => {
     key('keyup', IME_KEY);
     key('keydown', { key: 'Enter', code: '', keyCode: 13 });
     edited(' \n', { inputType: 'insertLineBreak', data: null });
-    expect(sent).toEqual(['l', 's', 'ach ', '\n']);
+    expect(sent).toEqual(['l', 's', 'ach ', '\r']);
     expect(field.value).toBe(' ');
+  });
+
+  test('soft keyboard Enter delivered as a line-break input sends CR (and Kitty Enter when enabled)', async () => {
+    const { sent, field, key, edited, write } = await createSurface(ANDROID_UA);
+    // Samsung Keyboard / Leantype: Process/229 keydown followed by insertLineBreak or insertParagraph.
+    key('keydown', IME_KEY);
+    edited(' \n', { inputType: 'insertLineBreak', data: null });
+    key('keyup', IME_KEY);
+    expect(sent).toEqual(['\r']);
+    expect(field.value).toBe(' ');
+
+    sent.length = 0;
+    edited(' \n', { inputType: 'insertParagraph', data: null });
+    expect(sent).toEqual(['\r']);
+
+    sent.length = 0;
+    edited(' \n', { inputType: 'insertText', data: '\n' });
+    expect(sent).toEqual(['\r']);
+
+    // Kitty keyboard protocol: Enter encodes with press and release sequences.
+    sent.length = 0;
+    write('\x1b[>11u');
+    edited(' \n', { inputType: 'insertLineBreak', data: null });
+    expect(sent).toEqual(['\x1b[13u\x1b[13;1:3u']);
   });
 
   test('the next key puts the caret back after the space when a swipe moved it', async () => {
