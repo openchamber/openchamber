@@ -1,6 +1,7 @@
 import { routesToUpstream, upstreamKeyOf, upstreamRootDirectory, type UpstreamKey } from '@/lib/locations/location';
 import { OpencodeApiError, opencodeClient } from '@/lib/opencode/client';
 import type { Session } from '@/lib/opencode/model';
+import { isSessionPinnedInMetadata } from '@/lib/sessionPins';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { stripSessionListDetails } from './sanitize';
 import { admitSession } from './session-admission';
@@ -35,6 +36,8 @@ export async function admitUnlistedSession(sessionId: string, source: OpenSource
   const admitted = await admitSession(sessionId, directory, true, canOpen);
   if (!admitted || !canOpen()) return null;
   const store = useGlobalSessionsStore.getState();
-  if (!store.entityById.has(sessionId)) store.upsertSession(stripSessionListDetails({ ...session, directory: admitted }));
+  if (!store.entityById.has(sessionId) && (store.hasLoaded || 'machineRoot' in source || isSessionPinnedInMetadata(session))) {
+    store.upsertSession(stripSessionListDetails({ ...session, directory: admitted }));
+  }
   return admitted;
 }

@@ -702,7 +702,10 @@ the open.
 
 The sidebar can show a synced pin before the global list has its session.
 Opening it can unmount the row and cancel its detail read. After admission,
-the open adds the fetched list fields so the title and pin remain visible.
+the open keeps the list fields for pins and reported rows so the title and
+pin remain visible. Other links fill gaps only once the global list has loaded.
+Publishing ordinary session details before that first list gives the opening
+chat an unread baseline of zero and lands it on the first reply.
 Both reads keep a newer record. An archive or deletion marks the session's
 revision even when it is missing, so neither read can add it back as active.
 

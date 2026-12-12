@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 
 import { ChildStoreManager } from "./child-store"
 import { applySessionEventToGlobalSessions } from "./session-event-router"
+import { readVisitBaseline } from "./session-unread"
 import { setSyncRefs } from "./sync-refs"
 import { useSessionUIStore } from "./session-ui-store"
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
@@ -82,17 +83,29 @@ describe("adoptAuthoritativeSessionDirectory", () => {
     }
   })
 
-  test("waits for authoritative session detail before opening an unknown selection", async () => {
+  test("a cold link waits for the directory without starting at the first unread reply", async () => {
     useSessionUIStore.getState().setCurrentSession(SESSION_ID)
     expect(useSessionUIStore.getState().currentSessionId).toBeNull()
 
     indexSessionIn(manager, WORKTREE)
     useSessionUIStore.getState().adoptAuthoritativeSessionDirectory()
     expect(useSessionUIStore.getState().currentSessionId).toBeNull()
-    resolveDetail({ ...record(WORKTREE), revert: { messageID: "msg_revert", snapshot: "gitsha", files: [] } })
+    resolveDetail(record(WORKTREE))
     await settle()
 
     expect(useSessionUIStore.getState().currentSessionDirectory).toBe(WORKTREE)
+    expect(readVisitBaseline(SESSION_ID)).toBeUndefined()
+  })
+
+  test("keeps a pin without its revert details when the session list is still loading", async () => {
+    useSessionUIStore.getState().setCurrentSession(SESSION_ID)
+    resolveDetail({
+      ...record(WORKTREE),
+      metadata: { openchamber: { pinned: { at: 1 } } },
+      revert: { messageID: "msg_revert", snapshot: "gitsha", files: [] },
+    })
+    await settle()
+
     expect(useGlobalSessionsStore.getState().entityById.get(SESSION_ID)?.revert).toEqual({ messageID: "msg_revert" })
   })
 
