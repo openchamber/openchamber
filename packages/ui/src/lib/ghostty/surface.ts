@@ -1321,7 +1321,7 @@ export class GhosttyTerminalSurface {
     if (this.restingInputValue.length > 0 && inputEvent.inputType === 'deleteContentBackward') {
       this.clearCompositionInputSuppression();
       this.resetInput();
-      this.sendBackspace();
+      this.sendKey('Backspace', 'Backspace');
       return;
     }
     const data = this.typedInput() || inputEvent.data || '';
@@ -1331,14 +1331,22 @@ export class GhosttyTerminalSurface {
       return;
     }
     this.clearCompositionInputSuppression();
+    const isLineBreak = inputEvent.inputType === 'insertLineBreak' || inputEvent.inputType === 'insertParagraph';
+    if (isLineBreak || (inputEvent.inputType !== 'insertFromPaste' && (data === '\n' || data === '\r\n'))) {
+      const prefix = data.replace(/\r?\n$/, '');
+      if (prefix.length > 0) this.options.onData(prefix.replace(/\r?\n/g, '\r'));
+      this.sendKey('Enter', 'Enter');
+      this.resetInput();
+      return;
+    }
     if (data.length > 0) this.options.onData(data);
     this.resetInput();
   };
 
-  private sendBackspace(): void {
-    const key = new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace' });
-    const data = this.core.encodeKey(key, navigator.platform)
-      + this.core.encodeKey(key, navigator.platform, 'release');
+  private sendKey(key: string, code: string): void {
+    const event = new KeyboardEvent('keydown', { key, code });
+    const data = this.core.encodeKey(event, navigator.platform)
+      + this.core.encodeKey(event, navigator.platform, 'release');
     if (data.length > 0) this.options.onData(data);
   }
 
