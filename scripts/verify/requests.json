@@ -118,7 +118,6 @@
     "GET /api/config/skills/catalog",
     "GET /api/environment",
     "GET /api/openchamber/update-check",
-    "GET /api/opencode/upgrade-status",
     "GET /api/terminal/shells",
     "PATCH /api/config/agents/:name",
     "POST /api/config/agents/:name"
@@ -260,6 +259,8 @@
     "POST /api/session/:sessionID"
   ],
   "chat.lead-digest": [
+    "GET /api/command",
+    "GET /api/config/command-configs",
     "PUT@step /api/config/settings"
   ],
   "chat.live": [
@@ -278,6 +279,7 @@
   "chat.load": [
     "GET /api/fs/find-by-name",
     "GET /api/fs/stat",
+    "GET /api/openchamber/update-check",
     "POST /api/session/:sessionID"
   ],
   "chat.long-prompt": [
@@ -444,7 +446,6 @@
   "chat.timeline-notices": [
     "GET /api/command",
     "GET /api/config/command-configs",
-    "GET /api/openchamber/update-check",
     "POST /api/session/:sessionID",
     "POST /api/session/:sessionID/compact"
   ],
@@ -474,7 +475,6 @@
     "GET /api/git/toplevel",
     "GET /api/git/worktrees/bootstrap-status",
     "GET /api/openchamber/update-check",
-    "GET /api/opencode/upgrade-status",
     "POST /api/git/integrate",
     "POST /api/session/:sessionID"
   ],
@@ -541,7 +541,6 @@
     "GET /api/config/plugins",
     "GET /api/config/skills/catalog",
     "GET /api/environment",
-    "GET /api/openchamber/update-check",
     "GET /api/terminal/shells",
     "PATCH /api/config/commands/:name"
   ],
@@ -577,8 +576,6 @@
     "POST /api/sessions/:id/message-sent"
   ],
   "composer.attach": [
-    "GET /api/command",
-    "GET /api/config/command-configs",
     "GET /api/info",
     "POST /api/session-knowledge/sync",
     "POST /api/session/:sessionID/prompt",
@@ -593,7 +590,6 @@
     "GET /api/config/command-configs",
     "GET /api/config/plugins",
     "GET /api/config/skills/catalog",
-    "GET /api/debug/location",
     "GET /api/fs",
     "GET /api/fs/list",
     "GET /api/fs/search",
@@ -611,6 +607,7 @@
     "GET /api/config/commands/:name/config",
     "GET /api/config/plugins",
     "GET /api/config/skills/catalog",
+    "GET /api/debug/location",
     "GET /api/event",
     "GET /api/fs/find-by-name",
     "GET /api/fs/stat",
@@ -647,7 +644,6 @@
     "GET /api/config/command-configs",
     "GET /api/config/plugins",
     "GET /api/config/skills/catalog",
-    "GET /api/debug/location",
     "GET /api/fs/find-by-name",
     "GET /api/fs/stat",
     "POST /api/session/:sessionID"
@@ -716,8 +712,6 @@
     "GET /api/config/plugins",
     "GET /api/config/skills/catalog",
     "GET /api/environment",
-    "GET /api/heavy-runs",
-    "GET /api/openchamber/update-check",
     "GET /api/terminal/shells",
     "POST /api/session",
     "POST /api/session-knowledge/sync",
@@ -741,7 +735,6 @@
     "GET /api/environment",
     "GET /api/fs/find-by-name",
     "GET /api/fs/stat",
-    "GET /api/openchamber/update-check",
     "GET /api/terminal/shells",
     "GET /api/tts/say/status",
     "GET /api/voice/keys",
@@ -945,7 +938,6 @@
     "GET /api/git/remotes",
     "GET /api/git/toplevel",
     "GET /api/git/worktrees/bootstrap-status",
-    "GET /api/openchamber/update-check",
     "POST /api/git/integrate",
     "POST /api/session/:sessionID"
   ],
@@ -970,7 +962,6 @@
   ],
   "files.manage": [
     "GET /api/fs/list",
-    "GET /api/fs/raw",
     "GET /api/fs/read",
     "GET /api/fs/stat",
     "GET /api/git/file-diff",
@@ -983,7 +974,6 @@
     "GET /api/fs/list",
     "GET /api/fs/search",
     "GET /api/openchamber/update-check",
-    "GET /api/opencode/upgrade-status",
     "POST /api/fs/rename"
   ],
   "files.open": [
@@ -1003,7 +993,6 @@
   "files.toolbar": [
     "GET /api/fs/list",
     "GET /api/fs/preview",
-    "GET /api/fs/raw",
     "GET /api/fs/read",
     "GET /api/fs/stat",
     "GET /api/git/file-diff",
@@ -1033,6 +1022,7 @@
     "GET /api/git/worktrees/bootstrap-status",
     "GET /api/openchamber/update-check",
     "GET /api/opencode/upgrade-status",
+    "GET /api/quota/:providerId",
     "GET /api/terminal/shells",
     "POST /api/fs/reverted-folders/remove",
     "POST /api/git/integrate",
@@ -1118,6 +1108,8 @@
     "POST /api/git/integrate"
   ],
   "git.phone-repositories": [
+    "GET /api/command",
+    "GET /api/config/command-configs",
     "GET /api/git/branch-base",
     "GET /api/git/branches",
     "GET /api/git/current-identity",
@@ -1340,7 +1332,6 @@
     "GET /api/config/plugins",
     "GET /api/config/skills/catalog",
     "GET /api/environment",
-    "GET /api/openchamber/update-check",
     "GET /api/terminal/shells",
     "PATCH /api/config/mcp/:name"
   ],
@@ -1352,7 +1343,6 @@
     "GET /api/config/plugins",
     "GET /api/config/skills/catalog",
     "GET /api/environment",
-    "GET /api/openchamber/update-check",
     "GET /api/terminal/shells"
   ],
   "mcp.runtime": [
@@ -1401,7 +1391,6 @@
     "POST /api/session-knowledge/sync",
     "POST /api/session/:sessionID",
     "POST /api/session/:sessionID/prompt",
-    "POST /api/session/:sessionId/agent",
     "POST /api/sessions/:id/message-sent",
     "PUT@step /api/config/settings"
   ],
@@ -1421,7 +1410,6 @@
     "GET /api/config/plugins",
     "GET /api/config/skills/catalog",
     "GET /api/environment",
-    "GET /api/heavy-runs",
     "GET /api/terminal/shells"
   ],
   "openchamber.shortcuts": [
@@ -1466,6 +1454,8 @@
     "POST /api/session/:sessionID"
   ],
   "operator.phone": [
+    "GET /api/command",
+    "GET /api/config/command-configs",
     "GET /api/openchamber/update-check",
     "PATCH /api/session/:sessionID",
     "POST /api/openchamber/sessions/:sessionId/metadata",
@@ -1473,7 +1463,6 @@
     "POST /api/session/:sessionID/interrupt"
   ],
   "operator.take-over": [
-    "GET /api/openchamber/update-check",
     "PATCH /api/session/:sessionID",
     "POST /api/openchamber/sessions/:sessionId/metadata",
     "POST /api/session/:sessionID"
@@ -1560,7 +1549,6 @@
     "GET /api/config/plugins",
     "GET /api/config/skills/catalog",
     "GET /api/environment",
-    "GET /api/openchamber/update-check",
     "GET /api/provider/:providerId/source",
     "GET /api/provider/disabled",
     "GET /api/terminal/shells"
@@ -1574,7 +1562,6 @@
     "GET /api/config/skills/catalog",
     "GET /api/environment",
     "GET /api/openchamber/update-check",
-    "GET /api/opencode/upgrade-status",
     "GET /api/provider/:providerId/source",
     "GET /api/provider/disabled",
     "GET /api/terminal/shells",
@@ -1614,7 +1601,7 @@
     "GET /api/config/plugins",
     "GET /api/config/skills/catalog",
     "GET /api/environment",
-    "GET /api/openchamber/update-check",
+    "GET /api/provider/:providerId/source",
     "GET /api/provider/disabled",
     "GET /api/terminal/shells"
   ],
@@ -1649,7 +1636,6 @@
     "GET /api/config/skills/catalog",
     "GET /api/environment",
     "GET /api/git/identities",
-    "GET /api/openchamber/update-check",
     "GET /api/terminal/shells",
     "POST /api/config/skills/scan"
   ],
@@ -1675,7 +1661,6 @@
     "GET /api/config/skills/:name",
     "GET /api/config/skills/catalog",
     "GET /api/environment",
-    "GET /api/openchamber/update-check",
     "GET /api/terminal/shells",
     "PATCH /api/config/skills/:name"
   ],
@@ -1691,7 +1676,6 @@
     "GET /api/config/skills/catalog",
     "GET /api/environment",
     "GET /api/openchamber/update-check",
-    "GET /api/opencode/upgrade-status",
     "GET /api/terminal/shells",
     "PUT /api/config/skills/:name/files/*filePath"
   ],
@@ -1706,7 +1690,6 @@
     "GET /api/config/skills/catalog",
     "GET /api/environment",
     "GET /api/openchamber/update-check",
-    "GET /api/opencode/upgrade-status",
     "GET /api/terminal/shells",
     "PATCH /api/config/skills/:name"
   ],
@@ -1735,10 +1718,16 @@
     "POST /api/sessions/:id/message-sent"
   ],
   "sync.live": [
+    "GET /api/command",
+    "GET /api/config/agents/:name",
+    "GET /api/config/command-configs",
+    "GET /api/config/plugins",
+    "GET /api/config/skills/catalog",
     "GET /api/event",
     "GET /api/fs/list",
     "GET /api/openchamber/update-check",
     "GET /api/opencode/upgrade-status",
+    "GET /api/quota/:providerId",
     "POST /api/session/:sessionID"
   ],
   "sync.manage": [
@@ -1749,7 +1738,6 @@
     "POST /api/openchamber/sessions/archive"
   ],
   "sync.notify": [
-    "GET /api/openchamber/update-check",
     "POST /api/session/:sessionID",
     "POST /api/session/:sessionID/permission"
   ],
@@ -1772,10 +1760,9 @@
   ],
   "sync.row-open": [
     "GET /api/command",
-    "GET /api/config/agents/:name",
-    "GET /api/config/command-configs",
     "GET /api/config/plugins",
     "GET /api/config/skills/catalog",
+    "GET /api/debug/location",
     "GET /api/fs/find-by-name",
     "GET /api/fs/stat",
     "POST /api/openchamber/sessions/:sessionId/metadata",
@@ -1853,7 +1840,6 @@
     "WS /api/terminal/ws"
   ],
   "terminal.input": [
-    "GET /api/openchamber/update-check",
     "POST /api/terminal/:sessionId/appearance",
     "POST /api/terminal/:sessionId/resize",
     "WS /api/terminal/ws"
@@ -1877,7 +1863,9 @@
     "GET /api/terminal/shells"
   ],
   "usage.claude": [
+    "GET /api/command",
     "GET /api/config/agents/:name",
+    "GET /api/config/command-configs",
     "GET /api/config/plugins",
     "GET /api/config/skills/catalog",
     "GET /api/environment",
@@ -1905,7 +1893,6 @@
     "GET /api/config/skills/catalog",
     "GET /api/environment",
     "GET /api/openchamber/update-check",
-    "GET /api/opencode/upgrade-status",
     "GET /api/terminal/shells"
   ],
   "usage.refresh": [
@@ -1928,15 +1915,12 @@
     "GET /api/environment",
     "GET /api/openchamber/update-check",
     "GET /api/openchamber/workflows",
-    "GET /api/opencode/upgrade-status",
     "GET /api/terminal/shells",
     "POST /api/openchamber/workflows/:runId/:action",
     "POST /api/session/:sessionID"
   ],
   "workflows.hidden-panel": [],
-  "workspace.favorites": [
-    "GET /api/openchamber/update-check"
-  ],
+  "workspace.favorites": [],
   "workspace.font-size": [
     "PUT@step /api/config/settings"
   ],
@@ -1952,8 +1936,7 @@
     "GET /api/fs/read",
     "GET /api/fs/stat",
     "GET /api/git/file-diff",
-    "GET /api/openchamber/update-check",
-    "GET /api/opencode/upgrade-status"
+    "GET /api/openchamber/update-check"
   ],
   "workspace.reasoning-toggle": [
     "GET /api/fs/find-by-name",
