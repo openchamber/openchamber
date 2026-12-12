@@ -892,6 +892,8 @@
    lands in the same frame as the pill swap, so the hint leaves with it. */
 :root.oc-composer-expanded .oc-recap-hint {
   opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
 }
 
 /* Draft starter chips leave when the full composer takes over — with the
