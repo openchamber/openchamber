@@ -1,6 +1,5 @@
 import type { Session } from '@/lib/opencode/model';
-import { opencodeClient } from '@/lib/opencode/client';
-import { nodeIdOfLocation, upstreamRootDirectory } from '@/lib/locations/location';
+import { nodeIdOfLocation, routesToUpstream, upstreamRootDirectory } from '@/lib/locations/location';
 import { movedToOf, readSessionMoveRedirect } from '@/lib/locations/machine-work-api';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { formatMessage, useI18nStore } from '@/lib/i18n';
@@ -10,6 +9,7 @@ import { ensureGlobalSessionsLoaded, resolveGlobalSessionDirectory, useGlobalSes
 import { useBtwStore } from '@/stores/useBtwStore';
 import { getAdmissionNavigationRevision, useSessionUIStore } from '@/sync/session-ui-store';
 import { setSessionOpener } from '@/sync/session-navigation';
+import { admitUnlistedSession } from '@/sync/unlisted-session';
 import { revealPanelQuestion } from '@/lib/workflows/panel';
 import { requestMessageFocus } from './messageFocus';
 import { toast } from 'sonner';
@@ -154,12 +154,12 @@ export async function openSessionOnMachine(sessionId: string, nodeId: string): P
   if (!root || nodeIdOfLocation(root) !== nodeId) return false;
   const isCurrent = captureRuntimeInstance();
   const navigation = getAdmissionNavigationRevision();
+  const stillSelected = () => isCurrent() && navigation === getAdmissionNavigationRevision();
   const known = useGlobalSessionsStore.getState().entityById.get(sessionId);
-  const session = known && nodeIdOfLocation(resolveGlobalSessionDirectory(known)) === nodeId
-    ? known : await opencodeClient.getSession(sessionId, root).catch(() => null);
-  const directory = session && resolveGlobalSessionDirectory(session);
-  if (!session || !directory || session.id !== sessionId || nodeIdOfLocation(directory) !== nodeId
-    || !isCurrent() || navigation !== getAdmissionNavigationRevision()) return false;
+  const cached = known?.id === sessionId ? resolveGlobalSessionDirectory(known) : null;
+  const directory = cached && routesToUpstream(cached, `node:${nodeId}`)
+    ? cached : await admitUnlistedSession(sessionId, { machineRoot: root }, stillSelected).catch(() => null);
+  if (!directory || !stillSelected()) return false;
   await useSessionUIStore.getState().setCurrentSession(sessionId, directory, { confirmedDirectory: true });
   const state = useSessionUIStore.getState();
   return isCurrent() && state.currentSessionId === sessionId && state.currentSessionDirectory === directory;

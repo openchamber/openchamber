@@ -1,12 +1,14 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 
 import { ChildStoreManager } from "./child-store"
+import { applySessionEventToGlobalSessions } from "./session-event-router"
 import { setSyncRefs } from "./sync-refs"
 import { useSessionUIStore } from "./session-ui-store"
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { useProjectsStore } from "@/stores/useProjectsStore"
 import { opencodeClient } from "@/lib/opencode/client"
 import type { Session } from "@/lib/opencode/model"
+import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from "@/lib/runtime-switch"
 
 /**
  * Unknown selections wait for session detail before publishing a directory.
@@ -31,7 +33,7 @@ const indexSessionIn = (
 }
 
 let manager: ChildStoreManager
-const originalGetSession = opencodeClient.getSession
+const originalGetSessionUnscoped = opencodeClient.getSessionUnscoped
 const originalProjects = useProjectsStore.getState().projects
 let resolveDetail: (session: Session) => void
 const record = (directory: string): Session => ({
@@ -48,13 +50,13 @@ beforeEach(() => {
   useSessionUIStore.getState().setCurrentSession(null)
   useProjectsStore.setState({ projects: [{ id: "repo", path: PARENT }, { id: "windows", path: "C:/repo" }] })
   const detail = new Promise<Session>((resolve) => { resolveDetail = resolve })
-  opencodeClient.getSession = () => detail
+  opencodeClient.getSessionUnscoped = () => detail
 })
 afterEach(async () => {
   useSessionUIStore.getState().setCurrentSession(null)
   resolveDetail(record(WORKTREE))
   await settle()
-  opencodeClient.getSession = originalGetSession
+  opencodeClient.getSessionUnscoped = originalGetSessionUnscoped
   useProjectsStore.setState({ projects: originalProjects })
 })
 
@@ -87,10 +89,11 @@ describe("adoptAuthoritativeSessionDirectory", () => {
     indexSessionIn(manager, WORKTREE)
     useSessionUIStore.getState().adoptAuthoritativeSessionDirectory()
     expect(useSessionUIStore.getState().currentSessionId).toBeNull()
-    resolveDetail(record(WORKTREE))
+    resolveDetail({ ...record(WORKTREE), revert: { messageID: "msg_revert", snapshot: "gitsha", files: [] } })
     await settle()
 
     expect(useSessionUIStore.getState().currentSessionDirectory).toBe(WORKTREE)
+    expect(useGlobalSessionsStore.getState().entityById.get(SESSION_ID)?.revert).toEqual({ messageID: "msg_revert" })
   })
 
   test("believes the session record over the store that merely holds it", () => {
@@ -125,6 +128,35 @@ describe("adoptAuthoritativeSessionDirectory", () => {
 
     expect(useSessionUIStore.getState().currentSessionDirectory).toBe(WORKTREE)
   })
+
+  test("a notification lookup cannot reopen a session after switching away and back", async () => {
+    const runtime = { apiBaseUrl: getRuntimeApiBaseUrl(), runtimeKey: getRuntimeKey() }
+    const fetch = spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status: 404 }))
+    try {
+      useSessionUIStore.getState().setCurrentSession(SESSION_ID)
+      switchRuntimeEndpoint({ apiBaseUrl: "https://other.test" })
+      switchRuntimeEndpoint(runtime)
+      resolveDetail(record(WORKTREE))
+      await settle()
+      expect(useSessionUIStore.getState().currentSessionId).toBeNull()
+      expect(useGlobalSessionsStore.getState().entityById.has(SESSION_ID)).toBe(false)
+    } finally {
+      fetch.mockRestore()
+    }
+  })
+
+  for (const change of ["deleted", "archived"]) {
+    test(`a late lookup cannot restore a session ${change} during the read`, async () => {
+      useSessionUIStore.getState().setCurrentSession(SESSION_ID)
+      applySessionEventToGlobalSessions(change === "deleted"
+        ? { type: "session.deleted", properties: { sessionID: SESSION_ID } }
+        : { type: "session.patched", properties: { sessionID: SESSION_ID, patch: { time: { archived: 2 } } } })
+      resolveDetail(record(WORKTREE))
+      await settle()
+      expect(useSessionUIStore.getState().currentSessionId).toBeNull()
+      expect(useGlobalSessionsStore.getState().entityById.has(SESSION_ID)).toBe(false)
+    })
+  }
 
   test("a late resolution is a no-op for a session that is no longer selected", async () => {
     useSessionUIStore.getState().setCurrentSession(SESSION_ID)

@@ -57,9 +57,11 @@ window focus, acknowledgement deadlines, and document-navigation fallback.
   same destination when Back reaches it.
 - A native dev-server preview guard belongs to the displayed page's ID. The
   page's navigations sit above it so Back exhausts them before leaving the preview.
-- Cold session opens may guess the directory before the global session list
-  loads. The loaded list corrects selection only while the initial target remains
-  selected. Only synchronous selection notifications during a redirect replace history.
+- A synced pin names its machine, so clicking it reads the session there.
+  A notification with only a session ID lets the hub find its owner. Both
+  keep the admitted record for the title and pin. The loaded list corrects
+  selection only while the initial target remains selected. Only synchronous
+  selection notifications during a redirect replace history.
 - Message-focus requests accept plain identifier characters because session and
   message IDs pass through URLs into DOM attribute selectors.
 - Extension opens request focus in the primary chat on the connected runtime.

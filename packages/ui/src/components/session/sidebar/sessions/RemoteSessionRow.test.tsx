@@ -10,6 +10,7 @@ import type { Session } from '@/lib/opencode/model';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { subscribeSessionAdmission } from '@/sync/session-admission';
+import { applySessionEventToGlobalSessions } from '@/sync/session-event-router';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { RemoteSessionRow } from './RemoteSessionRow';
 
@@ -61,8 +62,8 @@ afterEach(async () => {
   await window.close();
 });
 
-const renderRow = async (onOpened: () => void) => {
-  await act(async () => root.render(<I18nProvider><RemoteSessionRow row={{ key: remote.id, kind: 'remote-session', remote, depth: 0, mixed: false, estimateSize: 32 }} onOpened={onOpened} /></I18nProvider>));
+const renderRow = async (onOpened: () => void, renderSession?: () => string) => {
+  await act(async () => root.render(<I18nProvider><RemoteSessionRow row={{ key: remote.id, kind: 'remote-session', remote, depth: 0, mixed: false, estimateSize: 32 }} onOpened={onOpened} renderRow={renderSession} /></I18nProvider>));
   const row = host.querySelector<HTMLElement>('[role="button"]');
   if (!row) throw new Error('Missing remote session row');
   return row;
@@ -91,6 +92,36 @@ test('opens a remote row on its machine and closes only after navigation succeed
     expect(close).toHaveBeenCalledTimes(1);
   } finally {
     stopAdmission();
+    lookup.mockRestore();
+  }
+});
+
+test('an unlisted machine row keeps the session title fetched by its click', async () => {
+  const lookup = spyOn(opencodeClient, 'getSession').mockResolvedValue(session(remoteDirectory, 'Latest title'));
+  try {
+    const row = await renderRow(() => {});
+    await act(async () => row.click());
+    expect(row.textContent).toContain('Latest title');
+  } finally {
+    lookup.mockRestore();
+  }
+});
+
+test('an archive on the machine wins over both the pin preview and a pending click', async () => {
+  let finish!: (session: Session) => void;
+  const request = new Promise<Session>((resolve) => { finish = resolve; });
+  const lookup = spyOn(opencodeClient, 'getSession').mockImplementation(() => request);
+  const opened = mock(() => {});
+  try {
+    const row = await renderRow(opened, () => 'Active session');
+    await act(async () => row.click());
+    await act(async () => {
+      applySessionEventToGlobalSessions({ type: 'session.patched', properties: { sessionID: remote.id, patch: { time: { archived: 2 } } } });
+      finish(session(remoteDirectory, 'Before archive'));
+    });
+    expect(opened).not.toHaveBeenCalled();
+    expect(useGlobalSessionsStore.getState().activeSessions.some((entry) => entry.id === remote.id)).toBe(false);
+  } finally {
     lookup.mockRestore();
   }
 });

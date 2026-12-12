@@ -690,10 +690,24 @@ not reopen a session outside every project, because opening it would register
 its folder without the user choosing it.
 
 `setCurrentSession` gates unknown destinations before fetching messages,
-publishing selection or changing directories. Unknown links resolve session
-detail without starting an OpenCode location. A newer navigation or runtime
-switch invalidates the continuation. When the viewed session's folder stops
-being admitted (a move, a removed project), `subscribeSessionAdmission` clears
+publishing selection or changing directories. When a link or notification names
+an unlisted session without a directory, `getSessionUnscoped` lets the hub find
+the session by ID without starting an OpenCode location. Sending the current
+directory would route the lookup to the machine the user is leaving. The hub
+searches only the first ten pages per machine and cannot find a space by ID.
+Only on `SessionNotFoundError` does `admitUnlistedSession` try the
+active machine or space directly. Its answer must name the same session and
+stay on that machine or space. A newer navigation or runtime switch cancels
+the open.
+
+The sidebar can show a synced pin before the global list has its session.
+Opening it can unmount the row and cancel its detail read. After admission,
+the open adds the fetched list fields so the title and pin remain visible.
+Both reads keep a newer record. An archive or deletion marks the session's
+revision even when it is missing, so neither read can add it back as active.
+
+When the viewed session's folder stops being admitted (a move, a removed
+project), `subscribeSessionAdmission` clears
 the selection and keeps the session aside; it reopens the session only once
 the folder is admitted, never through a deliberate open that would register
 it. Sidebar projections, the switcher and tray never use pins or work state as

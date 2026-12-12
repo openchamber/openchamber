@@ -111,7 +111,7 @@ describe('SyncProvider selection boundary', () => {
       const directory = `/workspace/actual-${mode}`
       const previousProjects = useProjectsStore.getState().projects
       useProjectsStore.setState({ projects: [{ id: 'project', path: '/workspace' }] })
-      const detail = mode === 'adopted' ? spyOn(opencodeClient, 'getSession').mockResolvedValue({
+      const detail = mode === 'adopted' ? spyOn(opencodeClient, 'getSessionUnscoped').mockResolvedValue({
         id: sessionID, projectID: 'project', directory, title: sessionID, cost: 0,
         tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 1, updated: 1 },
       }) : null

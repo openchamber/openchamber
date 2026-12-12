@@ -177,6 +177,7 @@ export const applySessionEventsToGlobalSessions = (payloads: readonly SyncEvent[
       const { sessionID, patch } = payload.properties
       const currentSession = read(sessionID) ?? null
       if (!currentSession) {
+        if (patch.time?.archived) mutations.push({ type: "remove", sessionId: sessionID })
         if (patch.cost === undefined) continue
         const directorySession = readDirectorySession(sessionID, directorySlices ??= getSyncSessionSlices())
         if (!directorySession) continue
