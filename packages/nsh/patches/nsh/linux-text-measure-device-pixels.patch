@@ -1,0 +1,1096 @@
+diff --git a/crates/nsh-base/src/term/mod.rs b/crates/nsh-base/src/term/mod.rs
+--- a/crates/nsh-base/src/term/mod.rs
++++ b/crates/nsh-base/src/term/mod.rs
+@@ -933,7 +933,15 @@
+
+     let family = move || font_family(props.font_family.get());
+     let font = computed(move || font_css(&family(), props.font_size.get() * text_scale()));
+-    let cell_width = computed(move || measure_text(&font.get(), "0000000000") / 10.0);
++    let cell_width = computed(move || {
++        let width = measure_text(&font.get(), "0000000000");
++        // Keep the GTK grid's existing cell pitch and column count.
++        if nsh_core::element::platform_name() == "linux" {
++            width.ceil() / 10.0
++        } else {
++            width / 10.0
++        }
++    });
+     let lh = computed(move || crate::terminal::row_height(props.line_height.get() * text_scale()));
+
+     {
+diff --git a/crates/nsh-base/tests/base/terminal.rs b/crates/nsh-base/tests/base/terminal.rs
+--- a/crates/nsh-base/tests/base/terminal.rs
++++ b/crates/nsh-base/tests/base/terminal.rs
+@@ -449,6 +449,15 @@
+         ApproxTextEngine.layout(prepared, size)
+     }
+
++    fn layout_with_intrinsic_snap(
++        &self,
++        prepared: &Self::Prepared,
++        size: Size<Points>,
++        intrinsic_snap: bool,
++    ) -> TextLayout {
++        ApproxTextEngine.layout_with_intrinsic_snap(prepared, size, intrinsic_snap)
++    }
++
+     fn lines(&self, layout: &TextLayout) -> Vec<TextLine> {
+         ApproxTextEngine.lines(layout)
+     }
+diff --git a/crates/nsh-base/tests/base/text_view.rs b/crates/nsh-base/tests/base/text_view.rs
+--- a/crates/nsh-base/tests/base/text_view.rs
++++ b/crates/nsh-base/tests/base/text_view.rs
+@@ -1087,6 +1087,16 @@
+         fn layout(&self, prepared: &Self::Prepared, size: Size<Points>) -> TextLayout {
+             TYPESET.set(TYPESET.get() + prepared.chars());
+             ApproxTextEngine.layout(prepared, size)
++        }
++
++        fn layout_with_intrinsic_snap(
++            &self,
++            prepared: &Self::Prepared,
++            size: Size<Points>,
++            intrinsic_snap: bool,
++        ) -> TextLayout {
++            TYPESET.set(TYPESET.get() + prepared.chars());
++            ApproxTextEngine.layout_with_intrinsic_snap(prepared, size, intrinsic_snap)
+         }
+
+         fn lines(&self, layout: &TextLayout) -> Vec<TextLine> {
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -1536,6 +1536,7 @@
+ /// The final text can have fitted font sizes, so retain it with its layout.
+ struct LaidText {
+     content: Bounds<Points>,
++    intrinsic_snap: bool,
+     layout: TextLayout,
+     text: Arc<AttributedText>,
+ }
+@@ -1568,11 +1569,15 @@
+     fn remount_metadata(
+         &mut self,
+         content: Bounds<Points>,
++        intrinsic_snap: bool,
+     ) -> Option<(Arc<AttributedText>, TextLayout)> {
+         if !self.metadata_changed {
+             return None;
+         }
+-        let laid = self.laid_out.as_mut().filter(|l| l.content == content)?;
++        let laid = self
++            .laid_out
++            .as_mut()
++            .filter(|l| l.content == content && l.intrinsic_snap == intrinsic_snap)?;
+         let text =
+             if laid.text.spans == self.text.spans && laid.text.max_lines == self.text.max_lines {
+                 self.text.clone()
+@@ -13591,6 +13596,7 @@
+             let unrounded = (!hidden && self.layout.grid().is_none())
+                 .then(|| content_box(self.layout.unrounded_layout(layout)).size);
+             let measured_width = unrounded.map(|size| size.width);
++            let auto_width = self.layout.style(layout).size.width.is_auto();
+             let ratio = self.frame_ratio().width;
+             let engine = &self.text_engine;
+             let cache = &mut self.measure_cache;
+@@ -13608,7 +13614,7 @@
+                     // in its zero box would still show where a platform does
+                     // not clip text to its box (a browser), so it gets an
+                     // empty layout; the text itself stays what it is.
+-                    if let Some((text, layout)) = cx.remount_metadata(content) {
++                    if let Some((text, layout)) = cx.remount_metadata(content, false) {
+                         self.mount.push(MountItem::Text {
+                             id,
+                             text,
+@@ -13624,6 +13630,7 @@
+                         engine.layout(&engine.prepare(&AttributedText::default()), content.size);
+                     cx.laid_out = Some(LaidText {
+                         content,
++                        intrinsic_snap: false,
+                         layout: layout.clone(),
+                         text: cx.text.clone(),
+                     });
+@@ -13636,12 +13643,27 @@
+                     });
+                     break 'text;
+                 }
++                let mut intrinsic_snap = false;
+                 if cx.text.no_wrap {
+                     // One line at its natural width, past the box if need be.
+-                    content.size.width = content
+-                        .size
+-                        .width
+-                        .max(measure_text(engine, cache, cx, None).width);
++                    // Round the drawing width up: an engine can need a
++                    // fraction more room than its reported f32 advance.
++                    let natural = measure_text(engine, cache, cx, None).width;
++                    intrinsic_snap = auto_width
++                        && fit.is_none()
++                        && natural > content.size.width
++                        && measured_width.is_some_and(|width| {
++                            // Allow arithmetic noise from removing the padding
++                            // and border, but no width lost to flex or a cap.
++                            (width.0 - natural.0).abs()
++                                <= 4.0 * f32::EPSILON * natural.0.max(1.0)
++                        });
++                    let width = if unrounded.is_some() {
++                        ceil_to_pixel(natural, ratio)
++                    } else {
++                        natural
++                    };
++                    content.size.width = content.size.width.max(width);
+                 }
+                 if align_vertical > Percentage(0.0) {
+                     // Text shorter than its box: moved down within it.
+@@ -13674,7 +13696,7 @@
+                 // within a pixel of the box Taffy measured, `typeset_width` would
+                 // take that width back and put the last line's word back up.
+                 let typeset = |rounded: Points| if narrowed { rounded } else { typeset(rounded) };
+-                if let Some((text, layout)) = cx.remount_metadata(content) {
++                if let Some((text, layout)) = cx.remount_metadata(content, intrinsic_snap) {
+                     self.mount.push(MountItem::Text {
+                         id,
+                         text,
+@@ -13710,6 +13732,7 @@
+                         key,
+                         id,
+                         content,
++                        false,
+                         text,
+                         text_layout,
+                         report_lines,
+@@ -13749,6 +13772,7 @@
+                         key,
+                         id,
+                         content,
++                        false,
+                         text,
+                         text_layout,
+                         report_lines,
+@@ -13758,9 +13782,13 @@
+                 // Its lines are reported only when they were typeset again: a
+                 // layout kept from before was reported when it was made.
+                 let (text_layout, typeset_again) = match &cx.laid_out {
+-                    Some(l) if l.content == content => break 'text,
++                    Some(l) if l.content == content && l.intrinsic_snap == intrinsic_snap => {
++                        break 'text
++                    }
+                     // Only moved (padding, vertical alignment): the same layout.
+-                    Some(l) if l.content.size == size => (l.layout.clone(), false),
++                    Some(l) if l.content.size == size && l.intrinsic_snap == intrinsic_snap => {
++                        (l.layout.clone(), false)
++                    }
+                     // Another width with the same lines in the same places: what
+                     // a window's resize does to most text, typeset for nothing.
+                     Some(l) if keeps_lines(cx, l, size) => (l.layout.clone(), false),
+@@ -13768,8 +13796,11 @@
+                         let prepared = cx.prepared.get_or_insert_with(|| {
+                             engine.prepare_with(&cx.text, &cx.alignments, &cx.options)
+                         });
+-                        let layout =
+-                            engine.layout(prepared, Size::new(typeset(size.width), size.height));
++                        let layout = engine.layout_with_intrinsic_snap(
++                            prepared,
++                            Size::new(typeset(size.width), size.height),
++                            intrinsic_snap,
++                        );
+                         (layout, true)
+                     }
+                 };
+@@ -13785,6 +13816,7 @@
+                     key,
+                     id,
+                     content,
++                    intrinsic_snap,
+                     text,
+                     text_layout,
+                     report_lines && typeset_again,
+@@ -13991,6 +14023,7 @@
+             self.nodes[key as usize].emitted = Some((origin, ratio));
+             return;
+         }
++        let relaid = self.layout.stale(layout);
+         self.layout.emitted(layout);
+         // A scroll view's bar is not mirrored: it sits over the viewport,
+         // not in the content.
+@@ -14047,6 +14080,15 @@
+         self.sync_cell_style(key, layout, &unrounded);
+         self.sync_focus_ring(key);
+         let kind = self.nodes[key as usize].kind;
++        // A fixed or flex-shrunk width can replace an intrinsic width
++        // without moving either snapped edge.
++        if relaid
++            && kind == Kind::Text
++            && self.layout.grid().is_none()
++            && matches!(self.layout.get_node_context(layout), Some(LeafContext::Text(cx)) if cx.text.no_wrap)
++        {
++            self.queue_text(key);
++        }
+         if kind == Kind::Input {
+             let content = content_box(&l);
+             let node = &mut self.nodes[key as usize];
+@@ -15480,12 +15522,14 @@
+     key: Key,
+     id: NodeId,
+     content: Bounds<Points>,
++    intrinsic_snap: bool,
+     text: Arc<AttributedText>,
+     layout: TextLayout,
+     report: bool,
+ ) {
+     cx.laid_out = Some(LaidText {
+         content,
++        intrinsic_snap,
+         layout: layout.clone(),
+         text: text.clone(),
+     });
+@@ -16125,8 +16169,9 @@
+         cx.cache = Some((max_width, same.size));
+         return same.size;
+     }
+-    // A limit on lines cuts the last one to the width.
+-    let greedy = engine.breaks_lines_greedily() && cx.text.max_lines == 0;
++    // Only wrapping, unclamped text can reuse its line breaks across widths.
++    let greedy = engine.breaks_lines_greedily() && cx.text.max_lines == 0 && !cx.text.no_wrap;
++    let intrinsic_nowrap = cx.text.no_wrap && max_width.is_none();
+     let size = match cache.get(cx.layout_hash, typed) {
+         Some(size) => size,
+         None => {
+@@ -16144,17 +16189,18 @@
+             let prepared = cx
+                 .prepared
+                 .get_or_insert_with(|| engine.prepare_with(&cx.text, &cx.alignments, &cx.options));
+-            // Round the width up to a device pixel so the text is never
+-            // laid out narrower than it measured (and wraps).
+             let ratio = cache.pixel_ratio();
+-            let on_pixels = |size: Size<Points>| {
++            let layout_size = |size: Size<Points>| {
+                 cache.on_cells(size).unwrap_or_else(|| {
+-                    // Only the width: a wider text box keeps the last
+-                    // glyph on its line. The height stays exact, so a
+-                    // fractional line height stacks as a View of that
+-                    // height does, snapped once by layout rounding
+-                    // instead of a pixel up per label (#4717).
+-                    Size::new(ceil_to_pixel(size.width, ratio), size.height)
++                    if intrinsic_nowrap {
++                        // Flex adds the raw advances before the frame's edges
++                        // snap. No-wrap text can draw past that frame.
++                        size
++                    } else {
++                        // A wider text box keeps the last glyph on its line.
++                        // The height stays exact until the edges snap (#4717).
++                        Size::new(ceil_to_pixel(size.width, ratio), size.height)
++                    }
+                 })
+             };
+             // Growing: measured a little wider, the next widths are known
+@@ -16166,7 +16212,7 @@
+             let ahead = ahead.and_then(|width| {
+                 let wider = Points(width + SAME_LINES_AHEAD);
+                 measures += 1;
+-                let size = on_pixels(engine.measure(prepared, Some(wider)));
++                let size = layout_size(engine.measure(prepared, Some(wider)));
+                 cx.no_ahead = size.width.0 > width;
+                 (size.width.0 <= width).then_some((wider.0, size))
+             });
+@@ -16176,7 +16222,7 @@
+                     measures += 1;
+                     (
+                         max_width.unwrap_or(f32::INFINITY),
+-                        on_pixels(engine.measure(prepared, typed)),
++                        layout_size(engine.measure(prepared, typed)),
+                     )
+                 }
+             };
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -45110,6 +45110,105 @@
+     );
+ }
+
++#[test]
++fn nowrap_button_row_snaps_raw_advances_and_keeps_the_last_glyph() {
++    let engine = crate::ApproxTextEngine;
++    for (ratio, cancel_left) in [(1.0, 195.0), (2.0, 194.5)] {
++        let mut c = Core::new(engine, size_pt(320.0, 80.0));
++        at_ratio(&mut c, ratio);
++        let mut ops = vec![
++            Op::Create {
++                id: 2,
++                tag: Tag::View,
++            },
++            class_op(2, "flex-row justify-end whitespace-nowrap"),
++            style_op(
++                2,
++                &[
++                    ("gap", StyleValue::Number(8.0)),
++                    ("fontSize", StyleValue::Number(12.8)),
++                ],
++            ),
++            Op::Insert {
++                parent: ROOT_ID,
++                child: 2,
++                before: None,
++            },
++        ];
++        for (id, label) in [(3, "Cancel"), (6, "Merge")] {
++            ops.extend([
++                Op::Create { id, tag: Tag::View },
++                style_op(id, &[("paddingHorizontal", StyleValue::Number(10.0))]),
++                Op::Insert {
++                    parent: 2,
++                    child: id,
++                    before: None,
++                },
++                Op::Create {
++                    id: id + 1,
++                    tag: Tag::Text,
++                },
++                Op::Insert {
++                    parent: id,
++                    child: id + 1,
++                    before: None,
++                },
++                Op::CreateText {
++                    id: id + 2,
++                    text: label.into(),
++                },
++                Op::Insert {
++                    parent: id + 1,
++                    child: id + 2,
++                    before: None,
++                },
++            ]);
++        }
++        apply(&mut c, ops);
++        let batch = c.commit().unwrap();
++        // The 42.24pt and 35.2pt advances, with padding and gap, put
++        // the unsnapped button edges at 194.56..256.8 and 264.8..320.
++        for (id, left, right) in [(3, cancel_left, 257.0), (6, 265.0, 320.0)] {
++            let frame = frame_of(&batch, id).expect("button frame");
++            assert_eq!(frame.origin.x, Points(left), "at {ratio}x, button {id}");
++            assert_eq!(
++                frame.size.width,
++                Points(right - left),
++                "at {ratio}x, button {id}"
++            );
++        }
++        let merge = frame_of(&batch, 7).expect("Merge label frame");
++        let (layout, content) = batch
++            .items
++            .iter()
++            .find_map(|item| match item {
++                MountItem::Text {
++                    id: 7,
++                    layout,
++                    content,
++                    ..
++                } => Some((layout, content)),
++                _ => None,
++            })
++            .expect("Merge label layout");
++        let lines = engine.lines(layout);
++        assert_eq!(lines.len(), 1);
++        assert_eq!(lines[0].end, 5);
++        let mut glyph = Vec::new();
++        engine.range_rects(layout, 4..5, &mut glyph);
++        let glyph = glyph.first().expect("last glyph");
++        let end = content.origin.x + glyph.origin.x + glyph.size.width;
++        assert!(
++            end > merge.size.width,
++            "last glyph reaches past the snapped frame at {ratio}x"
++        );
++        assert!(
++            end <= content.origin.x + content.size.width,
++            "drawing box holds the last glyph at {ratio}x"
++        );
++    }
++}
++
+ /// One line `.0` points wide, as a platform engine measures a short label;
+ /// in a narrower width it takes two lines.
+ struct HairEngine(f32);
+@@ -45129,9 +45228,27 @@
+     fn layout(&self, _: &(), _: Size<Points>) -> TextLayout {
+         TextLayout(Arc::new(()))
+     }
++
++    fn layout_with_intrinsic_snap(
++        &self,
++        _: &(),
++        _: Size<Points>,
++        intrinsic_snap: bool,
++    ) -> TextLayout {
++        TextLayout(Arc::new(intrinsic_snap))
++    }
+ }
+
+ #[test]
++fn shared_text_engine_forwards_intrinsic_snap() {
++    let engine = std::rc::Rc::new(HairEngine(12.25));
++    for intrinsic_snap in [false, true] {
++        let layout = engine.layout_with_intrinsic_snap(&(), size_pt(12.5, 16.0), intrinsic_snap);
++        assert_eq!(layout.downcast::<bool>(), Some(&intrinsic_snap));
++    }
++}
++
++#[test]
+ fn text_a_hair_over_a_pixel_wide_keeps_its_line() {
+     // A label CoreText measures 78.00049 points wide, in a view as wide as
+     // its content. Rounded to 78 points, the text was measured again in 78
+@@ -59203,6 +59320,7 @@
+         measure_text(&engine, &mut cache, &mut cx, Some(100.0));
+         let laid = LaidText {
+             content: rect(0.0, 0.0, 100.0, 32.0),
++            intrinsic_snap: false,
+             layout: TextLayout(Arc::new(())),
+             text: cx.text.clone(),
+         };
+@@ -67485,6 +67603,15 @@
+         LinesEngine.layout(text, size)
+     }
+
++    fn layout_with_intrinsic_snap(
++        &self,
++        text: &String,
++        size: Size<Points>,
++        intrinsic_snap: bool,
++    ) -> TextLayout {
++        LinesEngine.layout_with_intrinsic_snap(text, size, intrinsic_snap)
++    }
++
+     fn lines(&self, layout: &TextLayout) -> Vec<crate::TextLine> {
+         LinesEngine.lines(layout)
+     }
+diff --git a/crates/nsh-core/src/text.rs b/crates/nsh-core/src/text.rs
+--- a/crates/nsh-core/src/text.rs
++++ b/crates/nsh-core/src/text.rs
+@@ -1579,6 +1579,19 @@
+
+     /// The final layout in a box of exactly `size`, for drawing.
+     fn layout(&self, prepared: &Self::Prepared, size: Size<Points>) -> TextLayout;
++
++    /// Lays out text whose intrinsic no-wrap box was narrowed only by
++    /// device-pixel snapping. Platforms that clip to the frame can preserve
++    /// the paint within the missing device pixel.
++    fn layout_with_intrinsic_snap(
++        &self,
++        prepared: &Self::Prepared,
++        size: Size<Points>,
++        intrinsic_snap: bool,
++    ) -> TextLayout {
++        let _ = intrinsic_snap;
++        self.layout(prepared, size)
++    }
+
+     /// The lines of a final layout (`onTextLayout`); `text` is left empty
+     /// (the core fills it in).
+@@ -1692,6 +1705,15 @@
+
+     fn layout(&self, prepared: &Self::Prepared, size: Size<Points>) -> TextLayout {
+         (**self).layout(prepared, size)
++    }
++
++    fn layout_with_intrinsic_snap(
++        &self,
++        prepared: &Self::Prepared,
++        size: Size<Points>,
++        intrinsic_snap: bool,
++    ) -> TextLayout {
++        (**self).layout_with_intrinsic_snap(prepared, size, intrinsic_snap)
+     }
+
+     fn lines(&self, layout: &TextLayout) -> Vec<TextLine> {
+diff --git a/crates/nsh-engine/src/lib.rs b/crates/nsh-engine/src/lib.rs
+--- a/crates/nsh-engine/src/lib.rs
++++ b/crates/nsh-engine/src/lib.rs
+@@ -6665,6 +6665,15 @@
+         fn layout(&self, prepared: &Self::Prepared, size: Size<Points>) -> TextLayout {
+             self.inner.layout(prepared, size)
+         }
++
++        fn layout_with_intrinsic_snap(
++            &self,
++            prepared: &Self::Prepared,
++            size: Size<Points>,
++            intrinsic_snap: bool,
++        ) -> TextLayout {
++            self.inner.layout_with_intrinsic_snap(prepared, size, intrinsic_snap)
++        }
+     }
+
+     struct BatchSink(Sender<MountBatch>);
+@@ -7311,6 +7320,16 @@
+             fn layout(&self, prepared: &Self::Prepared, size: Size<Points>) -> TextLayout {
+                 self.inner.layout(&prepared.1, size)
+             }
++
++            fn layout_with_intrinsic_snap(
++                &self,
++                prepared: &Self::Prepared,
++                size: Size<Points>,
++                intrinsic_snap: bool,
++            ) -> TextLayout {
++                self.inner
++                    .layout_with_intrinsic_snap(&prepared.1, size, intrinsic_snap)
++            }
+         }
+
+         struct NoopSink;
+diff --git a/crates/nsh-engine/tests/engine/rust_platform.rs b/crates/nsh-engine/tests/engine/rust_platform.rs
+--- a/crates/nsh-engine/tests/engine/rust_platform.rs
++++ b/crates/nsh-engine/tests/engine/rust_platform.rs
+@@ -144,6 +144,15 @@
+         self.0.layout(prepared, size)
+     }
+
++    fn layout_with_intrinsic_snap(
++        &self,
++        prepared: &Self::Prepared,
++        size: Size<Points>,
++        intrinsic_snap: bool,
++    ) -> TextLayout {
++        self.0.layout_with_intrinsic_snap(prepared, size, intrinsic_snap)
++    }
++
+     fn register_font(&self, data: &[u8]) -> Result<(), String> {
+         self.1.lock().unwrap().push(data.to_vec());
+         Ok(())
+diff --git a/crates/nsh-platform-linux/src/text.rs b/crates/nsh-platform-linux/src/text.rs
+--- a/crates/nsh-platform-linux/src/text.rs
++++ b/crates/nsh-platform-linux/src/text.rs
+@@ -377,6 +377,7 @@
+ pub(crate) struct LinuxLayout {
+     runs: Vec<Run>,
+     lines: Vec<Line>,
++    intrinsic_snap: bool,
+     attachments: Vec<Option<(f32, f32)>>,
+     /// Per attachment, in order: its UTF-16 index in the text and its
+     /// width (points), for hit testing (the glyph runs hold no glyph for
+@@ -1650,7 +1651,7 @@
+         {
+             width = r.lines.iter().map(|l| l.4).max().unwrap_or(0);
+             bottom = reflow.height * r.lines.len() as i32;
+-            let mut width = from_pango(width).ceil();
++            let mut width = from_pango(width);
+             if let Some(max) = max_width {
+                 width = width.min(max.max(0.0));
+             }
+@@ -1665,7 +1666,7 @@
+             width = width.max(logical.width());
+             bottom = iter.line_yrange().1;
+         }
+-        let mut width = from_pango(width).ceil();
++        let mut width = from_pango(width);
+         if let Some(max) = max_width
+             && !prepared.no_wrap
+         {
+@@ -1693,6 +1694,15 @@
+     }
+
+     fn layout(&self, prepared: &Prepared, size: Size<Points>) -> TextLayout {
++        self.layout_with_intrinsic_snap(prepared, size, false)
++    }
++
++    fn layout_with_intrinsic_snap(
++        &self,
++        prepared: &Prepared,
++        size: Size<Points>,
++        intrinsic_snap: bool,
++    ) -> TextLayout {
+         let shown = self.configure(prepared, Some(size.width.0));
+         let layout = &prepared.layout;
+         let utf16 = &prepared.utf16;
+@@ -1707,6 +1717,7 @@
+             (Points(-from_pango(prepared.slack) * prepared.flush)).0
+         };
+         let mut out = LinuxLayout {
++            intrinsic_snap,
+             attachments: vec![None; prepared.attachments.len()],
+             attachment_extents: prepared.attachment_extents.clone(),
+             ..LinuxLayout::default()
+@@ -2264,6 +2275,8 @@
+     pub(crate) text: Arc<AttributedText>,
+     /// Where the layout goes in the view.
+     pub(crate) content: Bounds<Points>,
++    /// The frame narrowed an intrinsic no-wrap label by snapping its edges.
++    pub(crate) intrinsic_snap: bool,
+     /// The engine's layout of it.
+     pub(crate) layout: TextLayout,
+     /// The render node, built on first draw.
+@@ -2300,9 +2313,13 @@
+         None if text.is_selectable() => selection = Some(Selection::install(view)),
+         None => {}
+     }
++    let intrinsic_snap = layout
++        .downcast::<LinuxLayout>()
++        .is_some_and(|layout| layout.intrinsic_snap);
+     view.state_mut().text = Some(DrawnText {
+         text: text.clone(),
+         content,
++        intrinsic_snap,
+         layout: layout.clone(),
+         node: OnceCell::new(),
+         selection_rects: RefCell::new(Vec::new()),
+@@ -3954,6 +3971,360 @@
+     }
+
+     #[test]
++    fn fractional_label_width_snaps_to_device_pixels_without_wrapping() {
++        use nsh_core::{Core, MountItem, Op, ROOT_ID, Style, StylePatch, StyleValue, Tag};
++
++        crate::gtk_test::run(|| {
++            let engine = || PangoTextEngine::new("sans-serif".into());
++            let pango = engine();
++            // Pick an advance in the first half of a point independently
++            // of which sans-serif font Fontconfig selects on this machine.
++            let (font_size, advance) = (48..=80)
++                .find_map(|quarter| {
++                    let font_size = quarter as f32 / 4.0;
++                    let style = ResolvedTextStyle {
++                        font_size: Points(font_size),
++                        ..Default::default()
++                    };
++                    let prepared = pango.prepare(&text(&[("Cancel", style)]));
++                    let (_, logical) = prepared.layout.iter().line_extents();
++                    let advance = from_pango(logical.width());
++                    (advance.fract() > 0.0 && advance.fract() <= 0.5)
++                        .then_some((font_size, advance))
++                })
++                .expect("a fractional advance that snaps differently at 1x and 2x");
++
++            for ratio in [1.0, 2.0] {
++                let mut core = Core::new(engine(), Size::new(Points(320.0), Points(80.0)));
++                core.set_environment(nsh_core::element::Environment {
++                    pixel_ratio: ratio,
++                    ..Default::default()
++                });
++                let mut style = Box::<Style>::default();
++                let mut patch = StylePatch::default();
++                patch
++                    .set(&mut style, "fontSize", StyleValue::Number(font_size))
++                    .unwrap();
++                patch
++                    .set(&mut style, "alignSelf", StyleValue::Str("flex-end"))
++                    .unwrap();
++                for op in [
++                    Op::Create {
++                        id: 2,
++                        tag: Tag::Text,
++                    },
++                    Op::CreateText {
++                        id: 3,
++                        text: "Cancel".into(),
++                    },
++                    Op::SetStyle { id: 2, style, patch },
++                    Op::Insert {
++                        parent: 2,
++                        child: 3,
++                        before: None,
++                    },
++                    Op::Insert {
++                        parent: ROOT_ID,
++                        child: 2,
++                        before: None,
++                    },
++                ] {
++                    core.apply(op).unwrap();
++                }
++                let batch = core.commit().unwrap();
++                let frame = batch
++                    .items
++                    .iter()
++                    .find_map(|item| match item {
++                        MountItem::Frame { id: 2, frame } => Some(frame),
++                        _ => None,
++                    })
++                    .expect("label frame");
++                let width = (advance * ratio).ceil() / ratio;
++                assert_eq!(frame.size.width, Points(width), "at {ratio}x");
++                assert_eq!(frame.origin.x, Points(320.0 - width), "at {ratio}x");
++                let layout = batch
++                    .items
++                    .iter()
++                    .find_map(|item| match item {
++                        MountItem::Text { id: 2, layout, .. } => layout.downcast::<LinuxLayout>(),
++                        _ => None,
++                    })
++                    .expect("label layout");
++                assert_eq!(layout.lines.len(), 1, "at {ratio}x");
++            }
++        });
++    }
++
++    fn label_pixels(
++        renderer: &gsk::CairoRenderer,
++        view: &NshView,
++        scale: f32,
++        clip: Option<f32>,
++    ) -> glib::Bytes {
++        let snapshot = gtk::Snapshot::new();
++        snapshot.scale(scale, scale);
++        if let Some(right) = clip {
++            snapshot.push_clip(&graphene::Rect::new(0.0, 0.0, right, 40.0));
++        }
++        view.draw(&snapshot);
++        if clip.is_some() {
++            snapshot.pop();
++        }
++        let bounds = graphene::Rect::new(0.0, 0.0, 120.0, 80.0);
++        let texture = renderer.render_texture(&snapshot.to_node().unwrap(), Some(&bounds));
++        let mut downloader = gtk::gdk::TextureDownloader::new(&texture);
++        downloader.set_format(gtk::gdk::MemoryFormat::R8g8b8a8Premultiplied);
++        downloader.download_bytes().0
++    }
++
++    fn test_label_style(font_size: f32, italic: bool, width: Option<f32>) -> nsh_core::Op {
++        use nsh_core::{Op, Style, StylePatch, StyleValue};
++        let mut style = Box::<Style>::default();
++        let mut patch = StylePatch::default();
++        for (key, value) in [
++            ("fontSize", StyleValue::Number(font_size)),
++            ("alignSelf", StyleValue::Str("flex-start")),
++            ("textAlign", StyleValue::Str("right")),
++            ("height", StyleValue::Number(40.0)),
++            (
++                "fontStyle",
++                StyleValue::Str(if italic { "italic" } else { "normal" }),
++            ),
++            ("width", width.map_or(StyleValue::Null, StyleValue::Number)),
++        ] {
++            patch.set(&mut style, key, value).unwrap();
++        }
++        Op::SetStyle { id: 2, style, patch }
++    }
++
++    fn test_label_core(
++        label: &str,
++        font_size: f32,
++        italic: bool,
++        scale: f32,
++    ) -> nsh_core::Core<PangoTextEngine> {
++        use nsh_core::{Core, Op, Prop, ROOT_ID, Tag};
++
++        let mut core = Core::new(
++            PangoTextEngine::new("sans-serif".into()),
++            Size::new(Points(80.0), Points(40.0)),
++        );
++        core.set_environment(nsh_core::element::Environment {
++            pixel_ratio: scale,
++            ..Default::default()
++        });
++        for op in [
++            Op::Create {
++                id: 2,
++                tag: Tag::Text,
++            },
++            Op::SetProp {
++                id: 2,
++                prop: Prop::Class("whitespace-nowrap".into()),
++            },
++            test_label_style(font_size, italic, None),
++            Op::CreateText {
++                id: 3,
++                text: label.into(),
++            },
++            Op::Insert {
++                parent: 2,
++                child: 3,
++                before: None,
++            },
++            Op::Insert {
++                parent: ROOT_ID,
++                child: 2,
++                before: None,
++            },
++        ] {
++            core.apply(op).unwrap();
++        }
++        core
++    }
++
++    fn mount_test_label(view: &NshView, batch: nsh_core::MountBatch) {
++        use nsh_core::MountItem;
++
++        for item in batch.items {
++            match item {
++                MountItem::Frame { id: 2, frame } => view.state_mut().frame = frame,
++                MountItem::Text {
++                    id: 2,
++                    text,
++                    layout,
++                    content,
++                } => {
++                    set(view, &text, &layout, content);
++                }
++                _ => {}
++            }
++        }
++    }
++
++    #[test]
++    fn nowrap_ink_survives_a_narrower_snapped_frame() {
++        use crate::gtk_test::{frame, run, wait_until};
++
++        run(|| {
++            let window = gtk::Window::new();
++            window.present();
++            assert!(wait_until(|| window.surface().is_some()));
++            let renderer = gsk::CairoRenderer::new();
++            renderer.realize(window.surface().as_ref()).unwrap();
++            let view = NshView::new(1, nsh_core::ViewKind::Text);
++            let engine = PangoTextEngine::new("sans-serif".into());
++            // Xvfb provides X11 and fonts. Scale the snapshot itself so both
++            // device ratios are tested even on X11's integer-scaled screen.
++            for scale in [1.5, 2.0] {
++                let render = |width, clips, limit| {
++                    {
++                        let mut state = view.state_mut();
++                        state.frame = frame(0.0, 0.0, width, 40.0);
++                        state.style.overflow_hidden = clips;
++                    }
++                    label_pixels(&renderer, &view, scale, limit)
++                };
++                // Find real ink in the part a frame would cut off. Font
++                // hinting and font fallback can move that ink by a pixel.
++                let mut exercised = false;
++                'samples: for (label, italic) in [("█", false), ("M█", false), ("ff", true)] {
++                    for eighth in 80..=160 {
++                        let style = ResolvedTextStyle {
++                            font_size: Points(eighth as f32 / 8.0),
++                            italic,
++                            ..Default::default()
++                        };
++                        let prepared = engine.prepare(&text(&[(label, style)]));
++                        let advance = engine.measure(&prepared, None).width.0;
++                        if (advance * scale).round() / scale >= advance {
++                            continue;
++                        }
++                        let mut core = test_label_core(label, style.font_size.0, italic, scale);
++                        mount_test_label(&view, core.commit().unwrap());
++                        let (snapped, natural) = {
++                            let state = view.state();
++                            let drawn = state.text.as_ref().unwrap();
++                            if state.frame.size.width.0 >= advance {
++                                continue;
++                            }
++                            assert!(drawn.intrinsic_snap);
++                            (state.frame.size.width.0, drawn.content.size.width.0)
++                        };
++                        let clipped = render(snapped, true, None);
++                        let full = render(natural, false, None);
++                        // Right alignment can put ink past the unrounded
++                        // advance, but it still fits the drawing box.
++                        let at_raw_width = render(natural, false, Some(advance));
++                        if full.as_ref() == clipped.as_ref()
++                            || full.as_ref() == at_raw_width.as_ref()
++                        {
++                            continue;
++                        }
++                        let visible = render(snapped, false, None);
++                        assert!(
++                            visible.as_ref() == full.as_ref(),
++                            "rightmost ink lost at {scale}x: {label:?}, frame {snapped}, advance {advance}"
++                        );
++                        exercised = true;
++                        break 'samples;
++                    }
++                }
++                assert!(exercised, "no ink fixture crosses the frame at {scale}x");
++            }
++            renderer.unrealize();
++            window.destroy();
++        });
++    }
++
++    #[test]
++    fn nowrap_ink_with_an_explicit_width_has_no_snap_slack() {
++        use crate::gtk_test::{run, wait_until};
++
++        run(|| {
++            let window = gtk::Window::new();
++            window.present();
++            assert!(wait_until(|| window.surface().is_some()));
++            let renderer = gsk::CairoRenderer::new();
++            renderer.realize(window.surface().as_ref()).unwrap();
++            let view = NshView::new(2, nsh_core::ViewKind::Text);
++            let scale = 1.5;
++            // Pick a fractional width that snaps narrower, then set that
++            // same width explicitly without moving either snapped edge.
++            let (mut core, font_size) = (80..=160)
++                .find_map(|eighth| {
++                    let font_size = eighth as f32 / 8.0;
++                    let mut core = test_label_core("A label", font_size, false, scale);
++                    mount_test_label(&view, core.commit().unwrap());
++                    let state = view.state();
++                    state
++                        .text
++                        .as_ref()
++                        .unwrap()
++                        .intrinsic_snap
++                        .then_some((core, font_size))
++                })
++                .expect("an intrinsic label that snaps narrower");
++            let before = view.state().frame;
++            core.apply(test_label_style(font_size, false, Some(before.size.width.0)))
++                .unwrap();
++            mount_test_label(&view, core.commit().unwrap());
++            assert_eq!(view.state().frame, before);
++            assert!(!view.state().text.as_ref().unwrap().intrinsic_snap);
++            let visible = label_pixels(&renderer, &view, scale, None);
++            view.state_mut().style.overflow_hidden = true;
++            let clipped = label_pixels(&renderer, &view, scale, None);
++            assert!(
++                visible.as_ref() == clipped.as_ref(),
++                "explicit width must clip at its frame"
++            );
++            renderer.unrealize();
++            window.destroy();
++        });
++    }
++
++    #[test]
++    fn nowrap_ink_stays_inside_a_fixed_narrow_frame() {
++        use crate::gtk_test::{frame, run, wait_until};
++
++        run(|| {
++            let window = gtk::Window::new();
++            window.present();
++            assert!(wait_until(|| window.surface().is_some()));
++            let renderer = gsk::CairoRenderer::new();
++            renderer.realize(window.surface().as_ref()).unwrap();
++            let view = NshView::new(1, nsh_core::ViewKind::Text);
++            let engine = PangoTextEngine::new("sans-serif".into());
++            let mut label = text(&[("A long project title", ResolvedTextStyle::default())]);
++            label.no_wrap = true;
++            let prepared = engine.prepare(&label);
++            let advance = engine.measure(&prepared, None).width.0;
++            let content = frame(0.0, 0.0, advance.ceil(), 40.0);
++            let layout = engine.layout(&prepared, content.size);
++            set(&view, &Arc::new(label), &layout, content);
++
++            view.state_mut().frame = frame(0.0, 0.0, 16.0, 40.0);
++            let visible = label_pixels(&renderer, &view, 2.0, None);
++            view.state_mut().style.overflow_hidden = true;
++            let clipped = label_pixels(&renderer, &view, 2.0, None);
++            view.state_mut().frame = content;
++            let full = label_pixels(&renderer, &view, 2.0, None);
++            assert!(
++                full.as_ref() != clipped.as_ref(),
++                "fixture has ink past the frame"
++            );
++            assert!(
++                visible.as_ref() == clipped.as_ref(),
++                "fixed width has no snap slack"
++            );
++
++            renderer.unrealize();
++            window.destroy();
++        });
++    }
++
++    #[test]
+     fn layout_matches_measure() {
+         let engine = PangoTextEngine::new("sans-serif".into());
+         let plain = ResolvedTextStyle {
+diff --git a/crates/nsh-platform-linux/src/view.rs b/crates/nsh-platform-linux/src/view.rs
+--- a/crates/nsh-platform-linux/src/view.rs
++++ b/crates/nsh-platform-linux/src/view.rs
+@@ -287,6 +287,19 @@
+                 self.frame.size.height.0 + 2.0 * m,
+             ),
+         );
++    }
++
++    /// Give back only the subpixel width snapping can take from a label.
++    fn nowrap_paint_right(&self, scale: f32) -> Option<f32> {
++        let text = self.text.as_ref()?;
++        let size = self.frame.size;
++        let right = (text.content.origin.x + text.content.size.width).0;
++        (text.intrinsic_snap
++            && !self.clips()
++            && size.width.0 > 0.0
++            && size.height.0 > 0.0
++            && right > size.width.0)
++            .then(|| right.min(size.width.0 + 1.0 / scale))
+     }
+
+     /// True if its children are clipped to its rounded bounds.
+@@ -747,22 +760,28 @@
+             // The view's own content stays inside it, as a UIKit view's
+             // drawing stays in its backing store: a cell the core has not
+             // placed yet (no frame) draws nothing.
++            let frame = state.frame.size;
++            let own_rect = graphene::Rect::new(0.0, 0.0, frame.width.0, frame.height.0);
+             if !clip {
+-                snapshot.push_clip(&graphene::Rect::new(
+-                    0.0,
+-                    0.0,
+-                    state.frame.size.width.0,
+-                    state.frame.size.height.0,
+-                ));
++                snapshot.push_clip(&own_rect);
+             }
+             crate::shader::draw(snapshot, &state);
+             crate::gpu::draw(snapshot, &state);
+-            crate::text::draw(snapshot, &state);
+-            // The surface's own scale, fractional ones included.
+-            let scale = surface_scale(&*obj) as f64;
+-            crate::image::draw(snapshot, &state, scale as f32);
++            // Only the text clip can reclaim the width lost to snapping.
++            let scale = surface_scale(&*obj);
++            let nowrap_right = state.nowrap_paint_right(scale);
++            if let Some(right) = nowrap_right {
++                snapshot.pop();
++                snapshot.push_clip(&graphene::Rect::new(0.0, 0.0, right, frame.height.0));
++            }
++            crate::text::draw(snapshot, &state);
++            if nowrap_right.is_some() {
++                snapshot.pop();
++                snapshot.push_clip(&own_rect);
++            }
++            crate::image::draw(snapshot, &state, scale);
+             if state.canvas.is_some() {
+-                crate::canvas::draw(snapshot, &obj, &state, scale);
++                crate::canvas::draw(snapshot, &obj, &state, f64::from(scale));
+             }
+             if !clip {
+                 snapshot.pop();
+diff --git a/crates/nsh-testing/src/headless/engine_panic.rs b/crates/nsh-testing/src/headless/engine_panic.rs
+--- a/crates/nsh-testing/src/headless/engine_panic.rs
++++ b/crates/nsh-testing/src/headless/engine_panic.rs
+@@ -145,6 +145,14 @@
+         }
+         fn layout(&self, prepared: &Self::Prepared, size: Size<Points>) -> TextLayout {
+             self.0.layout(prepared, size)
++        }
++        fn layout_with_intrinsic_snap(
++            &self,
++            prepared: &Self::Prepared,
++            size: Size<Points>,
++            intrinsic_snap: bool,
++        ) -> TextLayout {
++            self.0.layout_with_intrinsic_snap(prepared, size, intrinsic_snap)
+         }
+         fn lines(&self, layout: &TextLayout) -> Vec<TextLine> {
+             self.0.lines(layout)
+diff --git a/crates/nsh-testing/src/headless/mod.rs b/crates/nsh-testing/src/headless/mod.rs
+--- a/crates/nsh-testing/src/headless/mod.rs
++++ b/crates/nsh-testing/src/headless/mod.rs
+@@ -6686,6 +6686,15 @@
+         fn layout(&self, prepared: &Self::Prepared, size: Size<Points>) -> nsh_core::TextLayout {
+             ApproxTextEngine.layout(prepared, size)
+         }
++
++        fn layout_with_intrinsic_snap(
++            &self,
++            prepared: &Self::Prepared,
++            size: Size<Points>,
++            intrinsic_snap: bool,
++        ) -> nsh_core::TextLayout {
++            ApproxTextEngine.layout_with_intrinsic_snap(prepared, size, intrinsic_snap)
++        }
+     }
+
+     #[test]

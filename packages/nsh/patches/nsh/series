@@ -32,3 +32,4 @@ terminal-keys.patch
 terminal-resize-events.patch
 list-revealed-rows-keep-shown-rows.patch
 linux-select-typing.patch
+linux-text-measure-device-pixels.patch
