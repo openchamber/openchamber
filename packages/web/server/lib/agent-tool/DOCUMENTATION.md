@@ -416,6 +416,14 @@ default and when to set it. Field names and JSON types carry the rest.
   model sent it as a JSON string beside the action, where the schema gives it
   no type. No other field is revived, so prompts and titles that happen to look
   like JSON stay text.
+- Qwen-family models leak their native XML tool-call dialect into JSON string
+  values (#8477): `</parameter>` and `<parameter=name>` markers carry fields
+  that belong beside the value, and the server's strict check rejects the
+  collapsed string. The generated entry revives a marker only when its name is
+  one the calling tool declares, into a top-level key the call did not already
+  carry; a value whose markers name no declared parameter passes through whole.
+  Prose that quotes a marker naming a declared parameter is treated as a leak,
+  an accepted trade-off.
 - The description draws the line against OpenCode's own `subagent` tool:
   `subagent` when the agent delegates part of its own task and wants the
   answer for itself, `session.*` when the user asks for a separate session

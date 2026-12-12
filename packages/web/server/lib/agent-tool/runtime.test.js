@@ -777,6 +777,49 @@ describe('managed agent tool runtime', () => {
     expect(sent[17].input.withStatus).toBe('true');
   });
 
+  it('revives the XML tool-call markers a model leaks into argument values', async () => {
+    const { runtime, dataDir } = await createRuntime();
+    const prepared = await prepareManagedEnv(runtime, { includeControl: true });
+    const tools = await loadTools(dataDir, 'xml-markers');
+
+    const sent = [];
+    const originalFetch = globalThis.fetch;
+    const originalUrl = process.env.OPENCHAMBER_AGENT_TOOL_URL;
+    const originalToken = process.env.OPENCHAMBER_AGENT_TOOL_TOKEN;
+    process.env.OPENCHAMBER_AGENT_TOOL_URL = prepared.OPENCHAMBER_AGENT_TOOL_URL;
+    process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = prepared.OPENCHAMBER_AGENT_TOOL_TOKEN;
+    globalThis.fetch = async (_endpoint, init) => {
+      sent.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ schemaVersion: 1, ok: true, action: 'report.send', data: {} }));
+    };
+    const context = { sessionID: 'ses_1', agent: 'build', messageID: 'msg_1', id: 'call_1', signal: new AbortController().signal, progress: async () => {} };
+
+    try {
+      // Everything leaked into the one action value (#8477).
+      await tools.openchamber_report.execute({ action: 'report.send\n</parameter>\n<parameter=state>\ndone\n</parameter>\n<parameter=summary>\nBuilt the fix' }, context);
+      // The tail leaked into a field's own value, with no action beside it.
+      await tools.openchamber_report.execute({ parameters: { state: 'done\n</parameter>\n<parameter=summary>\nBuilt the fix' } }, context);
+      // A revived field never replaces one the call carried itself.
+      await tools.openchamber_report.execute({ action: 'report.send', parameters: { state: 'waiting\n</parameter>\n<parameter=summary>\nSoup', summary: 'Real' } }, context);
+      // Prose quoting a marker no parameter declares passes through untouched.
+      await tools.openchamber_report.execute({ action: 'report.send', parameters: { summary: 'The log shows <parameter=foo> in prose' } }, context);
+      // A multi-action tool keeps its list; the polluted action revives to its bare name.
+      await tools.openchamber.execute({ action: 'session.list\n</parameter>\n<parameter=query>\nleak', parameters: { limit: 5 } }, context);
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (originalUrl === undefined) delete process.env.OPENCHAMBER_AGENT_TOOL_URL;
+      else process.env.OPENCHAMBER_AGENT_TOOL_URL = originalUrl;
+      if (originalToken === undefined) delete process.env.OPENCHAMBER_AGENT_TOOL_TOKEN;
+      else process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = originalToken;
+    }
+
+    expect(sent[0].input).toEqual({ action: 'report.send', state: 'done', summary: 'Built the fix' });
+    expect(sent[1].input).toEqual({ action: 'report.send', state: 'done', summary: 'Built the fix' });
+    expect(sent[2].input).toEqual({ action: 'report.send', state: 'waiting', summary: 'Real' });
+    expect(sent[3].input).toEqual({ action: 'report.send', summary: 'The log shows <parameter=foo> in prose' });
+    expect(sent[4].input).toEqual({ action: 'session.list', query: 'leak', limit: 5 });
+  });
+
   it('omits a tool the user turned off', async () => {
     const { runtime, dataDir } = await createRuntime();
     await prepareManagedEnv(runtime, { includeControl: false, includeWeb: true, includeMemory: false });
