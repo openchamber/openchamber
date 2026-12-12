@@ -1,0 +1,123 @@
+--- a/crates/nsh-platform-macos/src/text.rs
++++ b/crates/nsh-platform-macos/src/text.rs
+@@ -2198,6 +2198,15 @@ fn paint(
+     use objc2_core_foundation::CGAffineTransform;
+     let c = Some(cx);
+     CGContext::save_g_state(c);
++    // Each glyph at its own fractional position, as Chromium draws text.
++    // CoreGraphics otherwise quantizes glyph origins, in its own bitmap
++    // contexts and in Core Animation's: a stem then lands on other pixels
++    // than the layout put it, and the run's edges show it. Kept with the
++    // state saved above, for whichever context is drawn into.
++    CGContext::set_allows_font_subpixel_positioning(c, true);
++    CGContext::set_should_subpixel_position_fonts(c, true);
++    CGContext::set_allows_font_subpixel_quantization(c, false);
++    CGContext::set_should_subpixel_quantize_fonts(c, false);
+     if attributed.has_backgrounds() {
+         draw_backgrounds(cx, attributed, text, content);
+     }
+@@ -4516,6 +4525,104 @@ mod tests {
+         assert!(draw(&mixed).0 > draw(&both).0);
+     }
+ 
++    /// A text draws its glyphs at their fractional positions whatever the
++    /// context would quantize them to: a context that quantizes and one
++    /// that does not get the same pixels from it, though the same glyphs
++    /// drawn straight into those contexts differ.
++    #[test]
++    fn a_text_draws_its_glyphs_unquantized_in_any_context() {
++        use objc2_core_foundation::{CGAffineTransform, CGFloat};
++        use objc2_core_graphics::{
++            CGBitmapContextCreate, CGBitmapContextGetBytesPerRow, CGBitmapContextGetData,
++            CGColorSpace, CGContext, CGImageAlphaInfo, CGImageByteOrderInfo, kCGColorSpaceSRGB,
++        };
++        let mut text = AttributedText::default();
++        text.push(
++            "Hamburgefonstiv illicit 0123456789",
++            ResolvedTextStyle {
++                font_size: Points(13.0),
++                font_smoothing: Some(nsh_core::FontSmoothing::Antialiased),
++                ..ResolvedTextStyle::default()
++            },
++        );
++        let engine = CoreTextEngine::default();
++        let prepared = engine.prepare(&text);
++        let size = engine.measure(&prepared, None);
++        let layout = engine.layout(&prepared, size);
++        let layout = layout
++            .downcast::<super::CoreTextLayout>()
++            .expect("CoreText");
++        let (w, h) = (
++            size.width.0.ceil() as usize + 4,
++            size.height.0.ceil() as usize + 4,
++        );
++        // What a context that quantizes glyph origins (or not) holds after
++        // `draw`, at scale 2 as on a Retina display.
++        let pixels = |quantize: bool, draw: &dyn Fn(&CGContext)| -> Vec<u8> {
++            let (pw, ph) = (w * 2, h * 2);
++            // SAFETY: a constant of CoreGraphics; CoreGraphics allocates the
++            // pixels (null data) and frees them with the context.
++            let cx = unsafe {
++                let space = CGColorSpace::with_name(Some(kCGColorSpaceSRGB)).expect("sRGB");
++                CGBitmapContextCreate(
++                    std::ptr::null_mut(),
++                    pw,
++                    ph,
++                    8,
++                    pw * 4,
++                    Some(&space),
++                    CGImageAlphaInfo::PremultipliedLast.0 | CGImageByteOrderInfo::Order32Big.0,
++                )
++            }
++            .expect("a bitmap context");
++            let c = Some(&*cx);
++            CGContext::set_allows_font_smoothing(c, true);
++            CGContext::set_should_smooth_fonts(c, true);
++            CGContext::set_allows_font_subpixel_positioning(c, true);
++            CGContext::set_should_subpixel_position_fonts(c, true);
++            CGContext::set_allows_font_subpixel_quantization(c, quantize);
++            CGContext::set_should_subpixel_quantize_fonts(c, quantize);
++            CGContext::translate_ctm(c, 0.0, ph as CGFloat);
++            CGContext::scale_ctm(c, 2.0, -2.0);
++            draw(&cx);
++            let stride = CGBitmapContextGetBytesPerRow(c);
++            // SAFETY: the context's `stride * ph` bytes, which it keeps.
++            unsafe {
++                std::slice::from_raw_parts(CGBitmapContextGetData(c).cast::<u8>(), stride * ph)
++            }
++            .to_vec()
++        };
++        // Off the pixel grid, where quantizing moves glyphs.
++        let content = nsh_core::Bounds::new(
++            nsh_core::Point::new(Points(1.37), Points(1.0)),
++            size,
++        );
++        let painted = |cx: &CGContext| super::paint(cx, &text, layout, content, None, None);
++        assert_eq!(pixels(true, &painted), pixels(false, &painted));
++        // The control: drawn without `paint`, the contexts' quantizing shows.
++        let straight = |cx: &CGContext| {
++            let c = Some(cx);
++            CGContext::set_text_matrix(
++                c,
++                CGAffineTransform {
++                    a: 1.0,
++                    b: 0.0,
++                    c: 0.0,
++                    d: 1.0,
++                    tx: 0.0,
++                    ty: 0.0,
++                },
++            );
++            CGContext::translate_ctm(c, 1.37, size.height.0 as CGFloat + 1.0);
++            CGContext::scale_ctm(c, 1.0, -1.0);
++            let mut stretches = super::Stretches::new(&text);
++            for line in &layout.lines {
++                super::draw_glyphs(cx, line, &mut stretches);
++            }
++        };
++        assert_ne!(pixels(true, &straight), pixels(false, &straight));
++    }
++
+     /// A layout typeset for one text draws another that differs only in
+     /// its colors, spans split elsewhere, in that text's colors: glyphs and
+     /// CoreText's underlines (`TextEngine::draws_colors_from_text`).

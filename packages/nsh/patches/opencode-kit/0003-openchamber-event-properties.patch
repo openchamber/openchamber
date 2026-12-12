@@ -1,0 +1,54 @@
+diff --git a/crates/opencode-kit/src/client/sse.rs b/crates/opencode-kit/src/client/sse.rs
+--- a/crates/opencode-kit/src/client/sse.rs
++++ b/crates/opencode-kit/src/client/sse.rs
+@@ -149,7 +149,9 @@
+     if ty.is_empty() || ty == "server.heartbeat" {
+         return Ok(None);
+     }
+-    let mut data = v["data"].take();
++    // OpenCode's events carry their payload in `data`; OpenChamber's own (`openchamber:node-stream`
++    // and the rest a hub adds to the stream) carry it in `properties`.
++    let mut data = if ty.starts_with("openchamber:") { v["properties"].take() } else { v["data"].take() };
+     // Compaction and notice events keep `eventID`; execution events use `executionEventID` for
+     // sound dedup and `Transcript::apply_idle`.
+     if let Some(id) = v["id"].as_str() {
+@@ -424,5 +426,39 @@
+             }
+         }
+         Err(down(WireKind::Dropped("the stream ended".into())))
++    }
++}
++
++#[cfg(test)]
++mod openchamber_envelope {
++    use super::*;
++
++    fn event(payload: &str) -> (String, Value) {
++        match parse_payload(payload).unwrap().unwrap() {
++            Incoming::Event { ty, data } => (ty, data),
++            _ => panic!("not an event"),
++        }
++    }
++
++    #[test]
++    fn an_opencode_event_keeps_its_data() {
++        let (ty, data) = event(r#"{"type":"session.updated","data":{"sessionID":"s"},"properties":{"other":1}}"#);
++        assert_eq!(ty, "session.updated");
++        assert_eq!(data["sessionID"], "s");
++        assert!(data.get("other").is_none());
+     }
++
++    #[test]
++    fn an_openchamber_event_takes_its_properties() {
++        let (ty, data) = event(r#"{"type":"openchamber:node-stream","properties":{"nodeId":"0123456789ab","state":"connected","wasReady":true}}"#);
++        assert_eq!(ty, "openchamber:node-stream");
++        assert_eq!(data["nodeId"], "0123456789ab");
++        assert_eq!(data["state"], "connected");
++    }
++
++    #[test]
++    fn heartbeats_and_untyped_payloads_stay_dropped() {
++        assert!(parse_payload(r#"{"type":"server.heartbeat","data":{}}"#).unwrap().is_none());
++        assert!(parse_payload(r#"{"properties":{}}"#).unwrap().is_none());
++    }
+ }

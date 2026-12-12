@@ -1,0 +1,241 @@
+--- a/crates/nsh-platform-macos/src/text_input.rs
++++ b/crates/nsh-platform-macos/src/text_input.rs
+@@ -64,8 +64,8 @@
+ 
+ use block2::RcBlock;
+ use nsh_core::{
+-    Bounds, Color, EventKind, EventPayload, InputConfig, PayloadValue, Points, SubmitBehavior,
+-    TextAlign, ViewKind,
++    Bounds, Color, EventKind, EventPayload, FontSmoothing, InputConfig, PayloadValue, Points,
++    SubmitBehavior, TextAlign, ViewKind,
+     geometry::{Point, Size, px},
+     tailwind::state,
+     text_edit::{char_len, clip_chars},
+@@ -89,7 +89,7 @@
+     NSValidatedUserInterfaceItem, NSView, NSWritingDirection,
+ };
+ use objc2_core_foundation::{CGAffineTransform, CGFloat, CGPoint, CGRect, CGSize};
+-use objc2_core_graphics::CGPath;
++use objc2_core_graphics::{CGContext, CGPath};
+ use objc2_foundation::{
+     NSAlignmentOptions, NSArray, NSAttributedString, NSAttributedStringKey, NSDictionary,
+     NSMutableDictionary, NSNotification, NSNotificationCenter, NSNumber, NSObject,
+@@ -1816,6 +1816,16 @@
+     unsafe impl NSObjectProtocol for TextArea {}
+ 
+     impl TextArea {
++        /// Its text drawn as a text of the input's style ([`draw_like_texts`]).
++        #[unsafe(method(drawRect:))]
++        fn draw_rect(&self, rect: NSRect) {
++            let antialiased = self.ivars().get().is_some_and(draws_antialiased);
++            draw_like_texts(antialiased, || {
++                // SAFETY: NSTextView's own method.
++                let _: () = unsafe { msg_send![super(self), drawRect: rect] };
++            });
++        }
++
+         /// The fills of the text's decorations, under its text.
+         #[unsafe(method(drawViewBackgroundInRect:))]
+         fn draw_background(&self, rect: NSRect) {
+@@ -2325,6 +2335,17 @@
+     unsafe impl NSObjectProtocol for FieldEditor {}
+ 
+     impl FieldEditor {
++        /// The text of the field it edits drawn as a text of that input's
++        /// style ([`draw_like_texts`]).
++        #[unsafe(method(drawRect:))]
++        fn draw_rect(&self, rect: NSRect) {
++            let antialiased = field_ctx(self).is_some_and(|cx| draws_antialiased(&cx));
++            draw_like_texts(antialiased, || {
++                // SAFETY: NSTextView's own method.
++                let _: () = unsafe { msg_send![super(self), drawRect: rect] };
++            });
++        }
++
+         /// A single line has nothing to scroll by the wheel: the surface
+         /// around the input does.
+         #[unsafe(method(scrollWheel:))]
+@@ -2457,8 +2478,67 @@
+     let delegate = editor.delegate()?;
+     let object: &AnyObject = ProtocolObject::as_ref(&*delegate);
+     field_ctx_of(object)
++}
++
++/// Whether the input of `cx` draws its text `antialiased` (`fontSmoothing`,
++/// inherited as a text's).
++fn draws_antialiased(cx: &Ctx) -> bool {
++    cx.input.upgrade().is_some_and(|input| {
++        input
++            .config
++            .try_borrow()
++            .is_ok_and(|config| config.style.font_smoothing == Some(FontSmoothing::Antialiased))
++    })
++}
++
++/// Runs `draw`, AppKit's drawing of an input's text, as [`crate::text`]
++/// draws a text: without the font smoothing that darkens stems when the
++/// input is `antialiased`, and each glyph at its exact fractional position
++/// rather than Core Graphics' quantized one. Only how glyphs are rasterized
++/// changes: layout, caret, selection and marked text stay AppKit's.
++fn draw_like_texts(antialiased: bool, draw: impl FnOnce()) {
++    let Some(cx) = objc2_app_kit::NSGraphicsContext::currentContext().map(|g| g.CGContext()) else {
++        return draw();
++    };
++    let c = Some(&*cx);
++    CGContext::save_g_state(c);
++    if antialiased {
++        CGContext::set_should_smooth_fonts(c, false);
++    }
++    CGContext::set_allows_font_subpixel_positioning(c, true);
++    CGContext::set_should_subpixel_position_fonts(c, true);
++    CGContext::set_allows_font_subpixel_quantization(c, false);
++    CGContext::set_should_subpixel_quantize_fonts(c, false);
++    draw();
++    CGContext::restore_g_state(c);
+ }
+ 
++define_class!(
++    /// A multiline input's placeholder, a label under its text view in its
++    /// [`InputPad`]: its text drawn as a text of the input's style
++    /// ([`draw_like_texts`]).
++    #[unsafe(super(NSTextField, NSControl, NSView, NSResponder, NSObject))]
++    #[thread_kind = MainThreadOnly]
++    #[name = "NshInputPlaceholder"]
++    struct Placeholder;
++
++    unsafe impl NSObjectProtocol for Placeholder {}
++
++    impl Placeholder {
++        #[unsafe(method(drawRect:))]
++        fn draw_rect(&self, rect: NSRect) {
++            let antialiased = crate::view::superview(self).is_some_and(|pad| {
++                pad.downcast_ref::<InputPad>()
++                    .is_some_and(|pad| draws_antialiased(&pad.ivars().cx))
++            });
++            draw_like_texts(antialiased, || {
++                // SAFETY: NSTextField's own method.
++                let _: () = unsafe { msg_send![super(self), drawRect: rect] };
++            });
++        }
++    }
++);
++
+ /// The input of the field that owns `cell`.
+ fn cell_ctx(cell: &NSCell) -> Option<Ctx> {
+     // SAFETY: `controlView` is an AppKit getter on the main thread.
+@@ -2525,6 +2605,17 @@
+             impl $name {
+                 $($extra)*
+ 
++                /// The idle field's text or placeholder drawn as a text of
++                /// the input's style ([`draw_like_texts`]).
++                #[unsafe(method(drawInteriorWithFrame:inView:))]
++                fn draw_interior(&self, frame: NSRect, view: &NSView) {
++                    let antialiased = cell_ctx(self).is_some_and(|cx| draws_antialiased(&cx));
++                    draw_like_texts(antialiased, || {
++                        // SAFETY: NSCell's own method.
++                        let _: () = unsafe { msg_send![super(self), drawInteriorWithFrame: frame, inView: view] };
++                    });
++                }
++
+                 /// The idle cell's line is as tall as the font's ascent and
+                 /// descent: the field is that tall. AppKit sets up the field
+                 /// editor to add the font's leading to its line, so for a
+@@ -3569,7 +3660,11 @@
+         let delegate = InputDelegate::alloc(mtm).set_ivars(cx.clone());
+         // SAFETY: NSObject's initializer.
+         let delegate: Retained<InputDelegate> = unsafe { msg_send![super(delegate), init] };
+-        let placeholder = NSTextField::labelWithString(&NSString::new(), mtm);
++        // SAFETY: `labelWithString:` makes a label of the class it is sent
++        // to, a subclass of NSTextField without state of its own.
++        let placeholder: Retained<Placeholder> =
++            unsafe { msg_send![Placeholder::class(), labelWithString: &*NSString::new()] };
++        let placeholder: Retained<NSTextField> = Retained::into_super(placeholder);
+         placeholder.setHidden(true);
+         placeholder.setSelectable(false);
+         if let Some(cell) = placeholder.cell() {
+@@ -5775,6 +5870,84 @@
+             assert_eq!(kern_at(&text, 0), expected, "{spacing:?}");
+             assert_eq!(kern_at(&text, 10), expected, "{spacing:?}");
+         }
++    }
++
++    /// An input's AppKit text drawing goes through `draw_like_texts`: an
++    /// `antialiased` input's glyphs are drawn without font smoothing and
++    /// unquantized whatever its context would do, as a text's; another's
++    /// keep the context's smoothing, unquantized too.
++    #[test]
++    fn an_input_draws_its_glyphs_as_texts_draw() {
++        use objc2_app_kit::NSGraphicsContext;
++        use objc2_core_graphics::{
++            CGBitmapContextCreate, CGColorSpace, CGImageAlphaInfo, CGImageByteOrderInfo,
++            kCGColorSpaceSRGB,
++        };
++        let font = crate::text::ns_font(&nsh_core::ResolvedTextStyle {
++            font_size: Points(13.0),
++            ..nsh_core::ResolvedTextStyle::default()
++        });
++        let text = attributed_text(
++            &NSString::from_str("Hamburgefonstiv illicit 0123456789"),
++            &font,
++            &NSColor::blackColor(),
++            None,
++            None,
++        );
++        let (w, h) = (640usize, 48usize);
++        // What a context that smooths and quantizes as given holds after
++        // the text is drawn at 1.37 points (off the pixel grid), at scale 2,
++        // through `draw_like_texts` (`Some(antialiased)`) or straight.
++        let pixels = |hook: Option<bool>, smooth: bool, quantize: bool| -> Vec<u8> {
++            // SAFETY: a constant of CoreGraphics; CoreGraphics allocates the
++            // pixels (null data) and frees them with the context.
++            let cx = unsafe {
++                let space = CGColorSpace::with_name(Some(kCGColorSpaceSRGB)).expect("sRGB");
++                CGBitmapContextCreate(
++                    std::ptr::null_mut(),
++                    w,
++                    h,
++                    8,
++                    w * 4,
++                    Some(&space),
++                    CGImageAlphaInfo::PremultipliedLast.0 | CGImageByteOrderInfo::Order32Big.0,
++                )
++            }
++            .expect("a bitmap context");
++            let c = Some(&*cx);
++            CGContext::set_allows_font_smoothing(c, true);
++            CGContext::set_should_smooth_fonts(c, smooth);
++            CGContext::set_allows_font_subpixel_positioning(c, true);
++            CGContext::set_should_subpixel_position_fonts(c, true);
++            CGContext::set_allows_font_subpixel_quantization(c, quantize);
++            CGContext::set_should_subpixel_quantize_fonts(c, quantize);
++            CGContext::scale_ctm(c, 2.0, 2.0);
++            let gc = NSGraphicsContext::graphicsContextWithCGContext_flipped(&cx, false);
++            NSGraphicsContext::setCurrentContext(Some(&gc));
++            // SAFETY: AppKit's string drawing into the current context.
++            let draw = || unsafe { msg_send![&*text, drawAtPoint: NSPoint::new(1.37, 6.0)] };
++            match hook {
++                Some(antialiased) => draw_like_texts(antialiased, draw),
++                None => draw(),
++            }
++            NSGraphicsContext::setCurrentContext(None);
++            let stride = objc2_core_graphics::CGBitmapContextGetBytesPerRow(c);
++            // SAFETY: the context's `stride * h` bytes, which it keeps.
++            unsafe {
++                std::slice::from_raw_parts(
++                    objc2_core_graphics::CGBitmapContextGetData(c).cast::<u8>(),
++                    stride * h,
++                )
++            }
++            .to_vec()
++        };
++        let as_texts_draw = pixels(None, false, false);
++        assert_eq!(pixels(Some(true), true, true), as_texts_draw);
++        assert_eq!(pixels(Some(false), true, true), pixels(None, true, false));
++        // The control: drawn straight, the context's smoothing and
++        // quantizing show.
++        assert_ne!(pixels(None, true, true), as_texts_draw);
++        assert_ne!(pixels(None, false, true), as_texts_draw);
+     }
+ 
+     #[test]

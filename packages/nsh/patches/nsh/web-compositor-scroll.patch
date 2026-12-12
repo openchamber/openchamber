@@ -1,0 +1,331 @@
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -187,6 +187,9 @@ const BAR_THICK = 4;
+ const BAR_MARGIN = 2;
+ const BAR_GRAB = 12;
+ const BAR_HOLD = 700;
++/** Whether the browser moves a vertical thumb by a scroll timeline
++ * (`.nsh-bar-tl`) instead of `showBar` placing it on every scroll event. */
++const SCROLL_TIMELINE = typeof CSS !== "undefined" && !!CSS.supports?.("animation-timeline: scroll()");
+ /** How long (ms) an animated scroll command of the core's takes here, the
+  * length its own animation runs for on the other platforms (`nsh-core`'s
+  * `scroll::ANIMATION`, eased out cubically): the browser's
+@@ -299,9 +302,13 @@ const KEYFRAMES = `
+   50% { transform: translateY(0); animation-timing-function: cubic-bezier(0,0,0.2,1); }
+ }
+ @keyframes nsh-spinner { to { transform: rotate(360deg); } }
++@keyframes nsh-bar-y { from { transform: translateY(var(--nsh-bar-from)); } to { transform: translateY(var(--nsh-bar-to)); } }
++@keyframes nsh-bar-x { from { transform: translateX(var(--nsh-bar-from)); } to { transform: translateX(var(--nsh-bar-to)); } }
+ /* Reduced motion: style transitions and keyframes do not run, as on the
+-   native backends; nor does the drawn scroll bar's fade (showBar). */
+-.nsh-reduce .nsh-v, .nsh-reduce .nsh-bar > div { transition: none !important; animation: none !important; }
++   native backends; nor does the drawn scroll bar's fade (showBar). A thumb
++   on a scroll timeline keeps its animation: that is its place. */
++.nsh-reduce .nsh-v, .nsh-reduce .nsh-bar > div:not(.nsh-bar-tl) { transition: none !important; animation: none !important; }
++.nsh-reduce .nsh-bar > .nsh-bar-tl { transition: none !important; }
+ /* Touches pan only scroll views (the page neither scrolls, zooms nor
+    refreshes under the app, and pans and presses get no pointercancel);
+    overflow is clipped, never hidden, so that the browser cannot scroll a
+@@ -352,13 +359,21 @@ const KEYFRAMES = `
+ .nsh-noindicator::-webkit-scrollbar { display: none; }
+ /* In the desktop idiom nsh draws the scroll bars (showBar) over the
+    content, as the desktop backends do: the browser's would take room from
+-   content laid out for the whole view. The bar is sticky at the scroll
+-   view's top left, so it stays in place as the content scrolls. */
++   content laid out for the whole view. The bar is sticky across the scroll
++   view's top, so it stays in place as the content scrolls, and its thumb is
++   placed from the view's left edge whichever way the view runs: a right to
++   left one would start a narrower box at its right edge. */
+ .nsh-desktop .nsh-scroll { scrollbar-width: none; }
+ .nsh-desktop .nsh-scroll::-webkit-scrollbar { display: none; }
+-.nsh-bar { position: sticky; left: 0; top: 0; width: 0; height: 0; z-index: 2147483000; pointer-events: none; }
++.nsh-bar { position: sticky; left: 0; right: 0; top: 0; width: 100%; height: 0; z-index: 2147483000; pointer-events: none; }
+ .nsh-bar > div { position: absolute; border-radius: 2px; background: rgba(0,0,0,.45); transition: opacity .3s; }
+ .nsh-dark .nsh-bar > div { background: rgba(255,255,255,.55); }
++/* The thumb where the browser has scroll timelines (placeBar): the scroll
++   offset moves it, in the compositor, along its track from --nsh-bar-from
++   to --nsh-bar-to. A right-to-left view's horizontal timeline runs from its
++   right edge, and so does that track. */
++.nsh-bar > .nsh-bar-tl { animation: nsh-bar-y linear both; animation-timeline: scroll(nearest y); }
++.nsh-bar > .nsh-bar-tl.nsh-bar-x { animation: nsh-bar-x linear both; animation-timeline: scroll(nearest x); }
+ /* Underlines unbroken, as the native backends draw them (skipping
+    descenders left a link's "gp" without one), and clear of the text: a
+    browser's auto position touches the baseline. A run's own
+@@ -3504,6 +3519,7 @@ class Player {
+     if (resized && el._kind === "scroll") {
+       this.scrollFits(el);
+       this.snapMarkers(el);
++      this.barSoon(el);
+     }
+     // No size: nothing of its own shows (`.nsh-empty`).
+     el.classList.toggle("nsh-empty", !(w > 0 && h > 0));
+@@ -5728,6 +5744,7 @@ class Player {
+     this.snapMarkers(el);
+     // The last sticky cell travels to the end of the content.
+     for (const cell of el._tracks?.values() ?? []) this.placeTrack(cell);
++    this.barSoon(el);
+   }
+ 
+   op_sb([, id, dx, dy]) {
+@@ -5786,6 +5803,7 @@ class Player {
+       el.style.setProperty("--nsh-bar-r", `${right}px`);
+       el.style.setProperty("--nsh-bar-b", `${bottom}px`);
+       el.style.setProperty("--nsh-bar-l", `${left}px`);
++      this.barSoon(el);
+     }
+     // A refresh in progress keeps the room of the indicator now showing.
+     if (refresh && el._refreshing && !el._pulling && el._pull > 0) this.animatePull(el, this.refreshSpace(el));
+@@ -6019,8 +6037,10 @@ class Player {
+     const track = room - 2 * BAR_MARGIN;
+     const len = Math.min(track, Math.max(32, (track * view) / total));
+     const max = total - view;
+-    const t = Math.min(Math.max((h ? el.scrollLeft : el.scrollTop) / max, 0), 1);
+-    return [before + BAR_MARGIN + t * (track - len), len, track - len, max];
++    // A right-to-left view scrolls from its right edge, to negative offsets.
++    const rtl = h && this.barRtl(el);
++    const t = Math.min(Math.max((rtl ? -el.scrollLeft : h ? el.scrollLeft : el.scrollTop) / max, 0), 1);
++    return [before + BAR_MARGIN + (rtl ? 1 - t : t) * (track - len), len, track - len, max];
+   }
+ 
+   /** `el`'s `scrollbarInset`: `[top, right, bottom, left]`. */
+@@ -6034,13 +6054,30 @@ class Player {
+     return el._horizontal ? el.clientHeight - bottom : el.clientWidth - right;
+   }
+ 
++  /** Whether `el` runs right to left (a horizontal thumb's track is reversed). */
++  barRtl(el) {
++    try {
++      return !!el.matches?.(":dir(rtl)");
++    } catch {
++      return getComputedStyle(el).direction === "rtl";
++    }
++  }
++
+   /** Shows `el`'s bar where its content is; it fades after `BAR_HOLD`
+    * unless the mouse holds it. */
+   showBar(el) {
++    if (!this.placeBar(el, true)) return;
++    clearTimeout(el._barTimer);
++    if (!el._barHeld) el._barTimer = setTimeout(() => el._bar && (el._bar.firstChild.style.opacity = "0"), BAR_HOLD);
++  }
++
++  /** Puts `el`'s thumb where its content, viewport and offset have it:
++   * shown (`show`), or as shown or faded as it was. Whether it has one. */
++  placeBar(el, show) {
+     const thumb = this.barShown(el) ? this.barThumb(el) : null;
+     if (!thumb) {
+       if (el._bar) el._bar.firstChild.style.opacity = "0";
+-      return;
++      return false;
+     }
+     const edge = this.barEdge(el) - BAR_THICK - BAR_MARGIN;
+     if (!el._bar) {
+@@ -6049,12 +6086,45 @@ class Player {
+       el._bar.append(document.createElement("div"));
+       el.insertBefore(el._bar, el.firstChild);
+     }
+-    const [start, len] = thumb;
+-    el._bar.firstChild.style.cssText = el._horizontal
+-      ? `left:${start}px;top:${edge}px;width:${len}px;height:${BAR_THICK}px`
+-      : `left:${edge}px;top:${start}px;width:${BAR_THICK}px;height:${len}px`;
+-    clearTimeout(el._barTimer);
+-    if (!el._barHeld) el._barTimer = setTimeout(() => el._bar && (el._bar.firstChild.style.opacity = "0"), BAR_HOLD);
++    const [start, len, travel] = thumb;
++    const h = !!el._horizontal;
++    const bar = el._bar.firstChild;
++    const faded = !show && bar.style.opacity === "0" ? ";opacity:0" : "";
++    if (SCROLL_TIMELINE) {
++      // The scroll offset moves it (`.nsh-bar-tl`): its style changes only
++      // with its track or length, so scrolling restyles nothing here.
++      const [top, , , left] = this.barInset(el);
++      const near = (h ? left : top) + BAR_MARGIN;
++      const [from, to] = h && this.barRtl(el) ? [near + travel, near] : [near, near + travel];
++      const css = h
++        ? `left:0;top:${edge}px;width:${len}px;height:${BAR_THICK}px;--nsh-bar-from:${from}px;--nsh-bar-to:${to}px`
++        : `left:${edge}px;top:0;width:${BAR_THICK}px;height:${len}px;--nsh-bar-from:${from}px;--nsh-bar-to:${to}px`;
++      if (bar._css !== css) {
++        bar._css = css;
++        bar.className = h ? "nsh-bar-tl nsh-bar-x" : "nsh-bar-tl";
++        bar.style.cssText = css + faded;
++      } else if (show && bar.style.opacity) bar.style.opacity = "";
++    } else {
++      bar.style.cssText = (h
++        ? `left:${start}px;top:${edge}px;width:${len}px;height:${BAR_THICK}px`
++        : `left:${edge}px;top:${start}px;width:${BAR_THICK}px;height:${len}px`) + faded;
++    }
++    return true;
++  }
++
++  /** Places `el`'s thumb again, once, after this batch of the engine's
++   * changes: its content or viewport changed size, which moves no offset
++   * and fires no scroll event. */
++  barSoon(el) {
++    if (!el._bar) return;
++    const due = (this.barsDue ??= new Set());
++    if (!due.size) {
++      queueMicrotask(() => {
++        for (const view of due) if (view.isConnected) this.placeBar(view, false);
++        due.clear();
++      });
++    }
++    due.add(el);
+   }
+ 
+   /** Whether the pointer reaches the draggable thumb, even while faded. */
+--- a/crates/nsh-platform-web/web/scroll-browser.test.mjs
++++ b/crates/nsh-platform-web/web/scroll-browser.test.mjs
+@@ -1,9 +1,10 @@
+ import assert from 'node:assert/strict';
+-import { execFileSync } from 'node:child_process';
++import { execFileSync, spawn } from 'node:child_process';
+ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { pathToFileURL } from 'node:url';
++import { setTimeout as sleep } from 'node:timers/promises';
+ import test from 'node:test';
+ 
+ let chromium;
+@@ -156,3 +157,142 @@ test('the drawn scroll bar\'s thumb has no fade transition under reduced motion'
+     assert.equal(html.match(/data-result="([^"]*)"/)?.[1], 'passed');
+   } finally { await rm(dir, { recursive: true, force: true }); }
+ });
++
++// Loads `html` in a headless Chromium that draws frames (`--dump-dom`
++// draws none, so neither animation frames nor scroll timelines run there)
++// and returns what its page puts in `document.body.dataset.result`.
++async function renderedResult(dir, html) {
++  await writeFile(join(dir, 'index.html'), html);
++  const profile = join(dir, 'profile');
++  const child = spawn(chromium, ['--headless', '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--no-first-run',
++    '--no-default-browser-check', '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });
++  try {
++    let port;
++    for (let i = 0; i < 200 && !port; i++) {
++      port = await readFile(join(profile, 'DevToolsActivePort'), 'utf8').then((text) => text.split('\n')[0], () => null);
++      if (!port) await sleep(100);
++    }
++    const page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((target) => target.type === 'page');
++    const socket = new WebSocket(page.webSocketDebuggerUrl);
++    await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail; });
++    let id = 0;
++    const replies = new Map();
++    socket.onmessage = (message) => { const reply = JSON.parse(message.data); replies.get(reply.id)?.(reply); };
++    const send = (method, params) => new Promise((done) => { replies.set(++id, done); socket.send(JSON.stringify({ id, method, params })); });
++    await send('Page.navigate', { url: pathToFileURL(join(dir, 'index.html')).href });
++    for (let i = 0; i < 150; i++) {
++      const reply = await send('Runtime.evaluate', { expression: 'document.body?.dataset.result ?? null', returnByValue: true });
++      const result = reply.result?.result?.value;
++      if (result) { socket.close(); return result; }
++      await sleep(100);
++    }
++    socket.close();
++    return 'timed out';
++  } finally {
++    // Its profile is removed after this: wait until it stops writing there.
++    if (child.exitCode === null && child.signalCode === null) {
++      const exited = new Promise((done) => child.once('exit', done));
++      child.kill();
++      await exited;
++    }
++  }
++}
++
++test('the drawn scroll bar\'s thumb shows where it is pressed, on either axis and either direction, under reduced motion too', { skip: !chromium }, async () => {
++  const dir = await mkdtemp(join(tmpdir(), 'nsh-bar-browser-'));
++  try {
++    const source = await readFile(new URL('./nsh.js', import.meta.url), 'utf8');
++    const module = 'data:text/javascript;base64,' + Buffer.from(source + '\nexport { Player, KEYFRAMES };').toString('base64');
++    const result = await renderedResult(dir, `<!doctype html><style>body { margin:0; }</style>
++    <script type="module">
++      import { Player, KEYFRAMES } from '${module}';
++      const frame=()=>new Promise(done=>requestAnimationFrame(()=>done()));
++      try {
++        const style=document.createElement('style'); style.textContent=KEYFRAMES; document.head.append(style);
++        // The thumb as drawn (on a scroll timeline where the browser has
++        // one) against the box barHit takes presses in: across, the
++        // thickness inside the edge band; along, barThumb's start and length.
++        for (const horizontal of [false,true]) for (const rtl of [false,true]) for (const reduce of [false,true]) {
++          const what=(horizontal?'horizontal':'vertical')+(rtl?' rtl':' ltr')+(reduce?' reduced':'');
++          const root=document.createElement('div'), list=document.createElement('div'), content=document.createElement('div');
++          root.className=reduce?'nsh-root nsh-desktop nsh-reduce':'nsh-root nsh-desktop';
++          root.dir=rtl?'rtl':'ltr'; root.style.cssText='width:300px;height:200px;';
++          list.className='nsh-v nsh-scroll'; list.style.cssText='left:0;top:0;width:300px;height:200px;';
++          content.style.cssText=horizontal?'position:absolute;top:0;inset-inline-start:0;width:3000px;height:1px;':'position:absolute;left:0;top:0;width:1px;height:2000px;';
++          list._id=1; list._kind='scroll'; list._indicator=true; list._horizontal=horizontal;
++          list.append(content); root.append(list); document.body.append(root);
++          const player=Object.create(Player.prototype); Object.defineProperty(player,'desktopUI',{value:true});
++          const max=horizontal?list.scrollWidth-list.clientWidth:list.scrollHeight-list.clientHeight;
++          for (const part of [0, 0.5, 1]) {
++            const offset=Math.round(max*part);
++            if (horizontal) list.scrollLeft=rtl?-offset:offset; else list.scrollTop=offset;
++            player.showBar(list);
++            await frame(); await frame();
++            const box=list.getBoundingClientRect(), r=list._bar.firstChild.getBoundingClientRect();
++            const [start, len]=player.barThumb(list), across=player.barEdge(list)-6;
++            const want=horizontal?[start, across, len, 4]:[across, start, 4, len];
++            const got=[r.left-box.left, r.top-box.top, r.width, r.height];
++            if (got.some((v,i)=>Math.abs(v-want[i])>0.5)) throw Error(what+' at '+part+': drawn '+got.map(Math.round)+', pressed at '+want.map(Math.round));
++            if (!player.barHit(list,{clientX:r.left+r.width/2, clientY:r.top+r.height/2})) throw Error(what+' at '+part+': a press on the drawn thumb misses it');
++          }
++          root.remove();
++        }
++        document.body.dataset.result='passed';
++      } catch(e) { document.body.dataset.result='failed: '+e.message; }
++    </script>`);
++    assert.equal(result, 'passed');
++  } finally { await rm(dir, { recursive: true, force: true }); }
++});
++
++test('the drawn scroll bar\'s thumb follows its content and viewport growing without a scroll', { skip: !chromium }, async () => {
++  const dir = await mkdtemp(join(tmpdir(), 'nsh-bar-browser-'));
++  try {
++    const source = await readFile(new URL('./nsh.js', import.meta.url), 'utf8');
++    const module = 'data:text/javascript;base64,' + Buffer.from(source + '\nexport { Player, KEYFRAMES };').toString('base64');
++    await writeFile(join(dir, 'index.html'), `<!doctype html><style>body { margin:0; }</style>
++    <script type="module">
++      import { Player, KEYFRAMES } from '${module}';
++      try {
++        const style=document.createElement('style'); style.textContent=KEYFRAMES; document.head.append(style);
++        const root=document.createElement('div'), list=document.createElement('div'), spacer=document.createElement('div');
++        root.className='nsh-root nsh-desktop'; root.style.cssText='width:300px;height:400px;';
++        list.className='nsh-v nsh-scroll'; spacer.className='nsh-spacer';
++        list._id=1; list._kind='scroll'; list._indicator=true; list._spacer=spacer;
++        list.append(spacer); root.append(list); document.body.append(root);
++        const player=Object.create(Player.prototype); Object.defineProperty(player,'desktopUI',{value:true});
++        player.views=new Map([[1,list]]);
++        player.op_f(['f',1,0,0,300,200]);
++        player.op_scs(['scs',1,300,400]);
++        list.scrollTop=100; player.showBar(list);
++        const thumb=list._bar.firstChild;
++        // Where the thumb shows: its own box when it is placed here, its
++        // track at the timeline's progress when the browser moves it.
++        const shown=()=>{
++          const len=thumb.getBoundingClientRect()[thumb.classList.contains('nsh-bar-x')?'width':'height'];
++          if (!thumb.classList.contains('nsh-bar-tl')) return [Math.round((thumb.getBoundingClientRect().top-list.getBoundingClientRect().top)*100)/100, len];
++          const from=parseFloat(thumb.style.getPropertyValue('--nsh-bar-from')), to=parseFloat(thumb.style.getPropertyValue('--nsh-bar-to'));
++          return [Math.round((from+list.scrollTop/(list.scrollHeight-list.clientHeight)*(to-from))*100)/100, len];
++        };
++        const check=async(what, faded)=>{
++          await Promise.resolve();
++          const [start, len]=player.barThumb(list), [at, height]=shown();
++          if (Math.abs(at-start)>0.01 || Math.abs(height-len)>0.01) throw Error(what+': thumb at '+at+' x '+height+', not '+start+' x '+len);
++          if ((thumb.style.opacity==='0')!==faded) throw Error(what+': opacity '+thumb.style.opacity);
++        };
++        player.op_scs(['scs',1,300,800]);
++        await check('content grew', false);
++        thumb.style.opacity='0';
++        player.op_scs(['scs',1,300,1600]);
++        await check('faded, content grew', true);
++        player.op_f(['f',1,0,0,300,300]);
++        await check('faded, viewport grew', true);
++        document.body.dataset.result='passed';
++      } catch(e) { document.body.dataset.result='failed: '+e.message; }
++    </script>`);
++    const html = execFileSync(chromium, ['--headless', '--no-sandbox', '--disable-dev-shm-usage',
++      '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--virtual-time-budget=1000',
++      '--user-data-dir=' + join(dir, 'profile'), '--dump-dom', pathToFileURL(join(dir, 'index.html')).href],
++      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20000, maxBuffer: 1024 * 1024 });
++    assert.equal(html.match(/data-result="([^"]*)"/)?.[1], 'passed');
++  } finally { await rm(dir, { recursive: true, force: true }); }
++});

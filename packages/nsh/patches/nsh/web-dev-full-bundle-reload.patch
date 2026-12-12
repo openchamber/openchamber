@@ -1,0 +1,58 @@
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 672e7e3..a7ac0a2 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -2422,6 +2422,15 @@ class Player {
+    */
+   runSource(code, { appId = "", capabilities = "", sourceMap = "", name = "" } = {}) {
+     if (!this.browserHost) return Promise.reject(new Error("this runtime has no browser JavaScript host"));
++    if (this.takesTests && !this.testing && this.app) {
++      // In-place patches use hotUpdate. A replacement bundle on the dev
++      // host has to start with a fresh Wasm instance too: Rust thread
++      // locals in linked extensions can still name the old engine's graph.
++      // Reconnecting gets the latest full bundle in a fresh player.
++      this.askBeforeLeaving(false);
++      location.reload();
++      return new Promise(() => {});
++    }
+     return this.browserHost.runSource(code, { appId, capabilities, sourceMap, name });
+   }
+ 
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+index d2a20c3..99786ed 100644
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -97,6 +97,33 @@ function fakePlayer(options = {}) {
+   return { player, sent };
+ }
+ 
++test("a full dev bundle gets a fresh page; patches and test bundles keep the player", async (t) => {
++  const { player } = fakePlayer();
++  player.wasm.nsh_test_answer = () => {};
++  const bundles = [];
++  player.browserHost = {
++    async runSource(code) { bundles.push(code); player.app = (player.app ?? 0) + 1; },
++    async hotUpdate() { return true; },
++  };
++  const events = [];
++  player.askBeforeLeaving = ask => events.push(ask);
++  const originalLocation = globalThis.location;
++  globalThis.location = { reload: () => events.push("reload") };
++  t.after(() => { if (originalLocation === undefined) delete globalThis.location; else globalThis.location = originalLocation; });
++
++  await player.runSource("first bundle");
++  assert.equal(await player.hotUpdate("patch"), true);
++  assert.deepEqual(events, []);
++  void player.runSource("replacement bundle");
++  assert.deepEqual(events, [false, "reload"]);
++  assert.deepEqual(bundles, ["first bundle"]);
++
++  player.testStart();
++  await player.runSource("test bundle");
++  assert.deepEqual(bundles, ["first bundle", "test bundle"]);
++  assert.deepEqual(events, [false, "reload"]);
++});
++
+ const started = () => -1;
+ const failing = () => {
+   throw new Error("unreachable");

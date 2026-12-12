@@ -1,0 +1,117 @@
+diff --git a/crates/nsh-platform-web/src/text/css.rs b/crates/nsh-platform-web/src/text/css.rs
+index 558ff24..408fc6e 100644
+--- a/crates/nsh-platform-web/src/text/css.rs
++++ b/crates/nsh-platform-web/src/text/css.rs
+@@ -1,19 +1,34 @@
+ //! The CSS that text is measured and drawn with. It depends on nothing of
+ //! the browser, so its tests run off WebAssembly too (`tests/text`).
+ 
+-use nsh_core::{FontVariant, ResolvedTextStyle};
++use nsh_core::{FamilyName, FontVariant, ResolvedTextStyle, font_families};
+ 
+ /// The system font stack (what `fontFamily` unset means).
+-const SYSTEM_FONT: &str = "-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \
++const SYSTEM_FONT: &str = "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, Roboto, \
+                                       \"Helvetica Neue\", Arial, \"PingFang SC\", \
+                                       \"Noto Sans SC\", \"Microsoft YaHei\", sans-serif";
++const MONOSPACE_FONT: &str =
++    "ui-monospace, \"SF Mono\", Menlo, \"Cascadia Mono\", Consolas, \"DejaVu Sans Mono\", monospace";
++const SERIF_FONT: &str = "ui-serif, \"New York\", \"Noto Serif\", \"Times New Roman\", serif";
+ 
+ /// The CSS `font` shorthand of a style.
+ pub(crate) fn css_font(style: &ResolvedTextStyle) -> String {
+-    let family = match style.font_family.map(|f| family_list(&f.name())) {
+-        Some(list) if !list.is_empty() => format!("{list}, {SYSTEM_FONT}"),
+-        _ => SYSTEM_FONT.to_owned(),
+-    };
++    let family = style.font_family.map_or_else(
++        || SYSTEM_FONT.to_owned(),
++        |family| {
++            let list = family_list(&family.name());
++            let mut families = font_families(&list);
++            match (families.next(), families.next()) {
++                (None | Some(FamilyName::System), None) => SYSTEM_FONT.to_owned(),
++                (Some(FamilyName::Serif), None) => format!("{SERIF_FONT}, {SYSTEM_FONT}"),
++                (Some(FamilyName::Monospace), None) => {
++                    format!("{MONOSPACE_FONT}, {SYSTEM_FONT}")
++                }
++                (Some(FamilyName::Rounded), None) => format!("ui-rounded, {SYSTEM_FONT}"),
++                _ => format!("{list}, {SYSTEM_FONT}"),
++            }
++        },
++    );
+     format!(
+         "{}{}{} {}px {family}",
+         if style.italic { "italic " } else { "" },
+diff --git a/crates/nsh-platform-web/tests/text/fonts.rs b/crates/nsh-platform-web/tests/text/fonts.rs
+index 2efe4c4..abe37cb 100644
+--- a/crates/nsh-platform-web/tests/text/fonts.rs
++++ b/crates/nsh-platform-web/tests/text/fonts.rs
+@@ -69,21 +69,47 @@ fn stacks_keep_each_family_as_written() {
+ }
+ 
+ #[test]
+-fn the_shorthand_puts_the_family_before_the_system_stack() {
+-    let mono = css_font(&style(Some("monospace")));
+-    assert!(
+-        mono.starts_with("400 14px monospace, -apple-system, "),
+-        "{mono}"
+-    );
+-    assert!(!mono.contains("\"monospace\""), "{mono}");
+-    let named = css_font(&style(Some("Fira Code")));
++fn generic_shorthand_uses_the_native_family() {
++    let system = css_font(&style(None));
++    let system_stack = system.strip_prefix("400 14px ").unwrap();
+     assert!(
+-        named.starts_with("400 14px \"Fira Code\", -apple-system, "),
+-        "{named}"
++        system_stack.starts_with("-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, "),
++        "{system}"
+     );
+-    let system = css_font(&style(None));
+-    assert!(system.starts_with("400 14px -apple-system, "), "{system}");
+     assert!(system.ends_with(", sans-serif"), "{system}");
++    for name in [
++        "system-ui",
++        "sans-serif",
++        "ui-sans-serif",
++        "-apple-system",
++        "BlinkMacSystemFont",
++    ] {
++        assert_eq!(css_font(&style(Some(name))), system, "{name}");
++    }
++    let serif = r#"ui-serif, "New York", "Noto Serif", "Times New Roman", serif"#;
++    let mono = r#"ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace"#;
++    for (name, stack) in [
++        ("serif", serif),
++        ("ui-serif", serif),
++        ("monospace", mono),
++        ("ui-monospace", mono),
++        ("ui-rounded", "ui-rounded"),
++        ("Fira Code", "\"Fira Code\""),
++        ("\"sans-serif\"", "\"sans-serif\""),
++        ("Fira Code, monospace", "\"Fira Code\", monospace"),
++    ] {
++        assert_eq!(
++            css_font(&style(Some(name))),
++            format!("400 14px {stack}, {system_stack}"),
++            "{name}",
++        );
++    }
++    assert_eq!(css_font(&style(Some(" "))), system);
++    assert_eq!(css_font(&style(Some(r"'\ '"))), system);
++}
++
++#[test]
++fn the_shorthand_keeps_weight_italic_and_small_caps() {
+     let italic = ResolvedTextStyle {
+         italic: true,
+         font_weight: 700,
+@@ -104,7 +130,6 @@ fn the_shorthand_puts_the_family_before_the_system_stack() {
+         };
+         assert!(css_font(&explicit).starts_with("italic 700 14px "));
+     }
+-    assert_eq!(css_font(&style(Some(" "))), system);
+ }
+ 
+ #[test]

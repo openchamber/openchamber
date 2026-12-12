@@ -1,0 +1,73 @@
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index 8d84679..c9deb75 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -16122,12 +16122,24 @@ fn measure_content<M: TextEngine>(
+                     (AvailableSpace::MaxContent, None) => None,
+                 })
+             };
+-            let width = known.width.or(field_width.and(max_width));
++            let mut width = known.width.or(field_width.and(max_width));
++            // A wrapping auto-width leaf takes its max-content width up to
++            // the available space. The line breaker's width is the longest
++            // rendered line, which can be shorter than that content box.
++            let unwrapped = match (width, max_width, available.width) {
++                (None, Some(limit), AvailableSpace::Definite(_)) => {
++                    let natural = measure_text(engine, cache, cx, None);
++                    width = Some(natural.width.0.min(limit));
++                    (natural.width.0 <= limit).then_some(natural)
++                }
++                _ => None,
++            };
+             // A single-line input uses the field sample's width. When its font
+             // determines the line height too, shaping the edited value would
+             // change neither dimension.
+-            let measured = match field {
+-                Some(sample)
++            let measured = match (field, unwrapped) {
++                (_, Some(natural)) => natural,
++                (Some(sample), _)
+                     if width.is_some()
+                         && cx.text.max_lines == 1
+                         && engine.uniform_input_line_height() =>
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index 64cc063..ccd481c 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -67760,6 +67760,36 @@ impl TextEngine for LinesEngine {
+     }
+ }
+ 
++#[test]
++fn wrapped_auto_width_text_fills_its_fit_content_constraint() {
++    let frame = |text: &str| {
++        let mut c = Core::new(LinesEngine, size_pt(320.0, 480.0));
++        apply(&mut c, add_root_node(2, Tag::View));
++        apply(
++            &mut c,
++            vec![
++                class_op(2, "self-start max-w-[226px] px-[13px]"),
++                Op::Create { id: 3, tag: Tag::Text },
++                Op::CreateText { id: 4, text: text.into() },
++                Op::Insert { parent: 3, child: 4, before: None },
++                Op::Insert { parent: 2, child: 3, before: None },
++            ],
++        );
++        let batch = c.commit().unwrap();
++        (frame_of(&batch, 2).unwrap().size, frame_of(&batch, 3).unwrap().size)
++    };
++    // Greedy wrapping at 200 leaves lines of 192 and 16 points. The box
++    // stays 200 points wide, plus the parent's 26 points of padding.
++    assert_eq!(
++        frame("aaaa bbbb cccc dddd eeee ff"),
++        (size_pt(226.0, 32.0), size_pt(200.0, 32.0)),
++    );
++    assert_eq!(
++        frame("aaaa bbbb"),
++        (size_pt(98.0, 16.0), size_pt(72.0, 16.0)),
++    );
++}
++
+ /// [`LinesEngine`] counting the texts it prepares.
+ #[derive(Default)]
+ struct CountedLines(std::cell::Cell<usize>);

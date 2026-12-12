@@ -1,0 +1,165 @@
+diff --git a/crates/nsh-platform-web/web/browser/runtime-source.test.mjs b/crates/nsh-platform-web/web/browser/runtime-source.test.mjs
+new file mode 100644
+index 0000000..03326f1
+--- /dev/null
++++ b/crates/nsh-platform-web/web/browser/runtime-source.test.mjs
+@@ -0,0 +1,23 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++
++import { moduleSource } from "./runtime.js";
++
++test("a module's source map is named by URL, never inlined", () => {
++  const source = moduleSource("export const a = 1;", "bundle-7.js", "http://127.0.0.1:8901/bundle.js.map");
++  assert.equal(source, "export const a = 1;\n//# sourceURL=bundle-7.js\n//# sourceMappingURL=http://127.0.0.1:8901/bundle.js.map");
++  assert.doesNotMatch(source, /data:application\/json/);
++});
++
++test("a relative source map URL is made absolute: the module's own URL is a blob", () => {
++  globalThis.location = { href: "http://127.0.0.1:8932/app/" };
++  try {
++    assert.match(moduleSource("x", "", "./bundle.js.map"), /\/\/# sourceMappingURL=http:\/\/127\.0\.0\.1:8932\/app\/bundle\.js\.map$/);
++  } finally {
++    delete globalThis.location;
++  }
++});
++
++test("without a source map URL the module names none", () => {
++  assert.equal(moduleSource("x", "hot-2.js", ""), "x\n//# sourceURL=hot-2.js");
++});
+diff --git a/crates/nsh-platform-web/web/browser/runtime.js b/crates/nsh-platform-web/web/browser/runtime.js
+index e864343..3e6e7eb 100644
+--- a/crates/nsh-platform-web/web/browser/runtime.js
++++ b/crates/nsh-platform-web/web/browser/runtime.js
+@@ -1,16 +1,20 @@
+ import { createWebPage } from "./page.js";
+ 
+-// A module given as source text, as a blob URL; its source map inline, so
+-// DevTools maps it.
+-function moduleURL(code, name, sourceMap) {
++// A module given as source text, as a blob URL. Its source map is named by
++// URL (`sourceMapURL`), which DevTools loads only when it is open; a map
++// inlined as a data URL would stay in the module's source for the page's
++// life (the script source holds it), and building it costs several copies
++// of the map while the module loads. DevTools cannot load a map from a
++// `blob:` URL, so the map is not given one either.
++export function moduleSource(code, name, sourceMapURL) {
+   let source = String(code);
+   if (name) source += `\n//# sourceURL=${name}`;
+-  if (sourceMap) {
+-    const bytes = new TextEncoder().encode(sourceMap);
+-    let binary = "";
+-    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+-    source += `\n//# sourceMappingURL=data:application/json;base64,${btoa(binary)}`;
+-  }
++  if (sourceMapURL) source += `\n//# sourceMappingURL=${new URL(sourceMapURL, globalThis.location?.href).href}`;
++  return source;
++}
++
++function moduleURL(code, name, sourceMapURL) {
++  const source = moduleSource(code, name, sourceMapURL);
+   return URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+ }
+ 
+@@ -406,19 +410,23 @@ export function createBrowserHost(player) {
+         throw error;
+       }
+     },
+-    /** Runs an ES module given as source text (`run`'s options, `name` and `sourceMap`). */
+-    runSource(code, { name = "", sourceMap = "", ...options } = {}) {
+-      const url = moduleURL(code, name, sourceMap);
++    /**
++     * Runs an ES module given as source text (`run`'s options, `name` and
++     * `sourceMapURL`). A source map given as text (`sourceMap`) is not
++     * inlined: it is dropped.
++     */
++    runSource(code, { name = "", sourceMap: _text = "", sourceMapURL = "", ...options } = {}) {
++      const url = moduleURL(code, name, sourceMapURL);
+       return this.run(url, options, [url]);
+     },
+     /**
+      * Applies a hot update script to the running development bundle;
+      * whether it was applied in place (false: run the new bundle).
+      */
+-    async hotUpdate(code, name, sourceMap) {
++    async hotUpdate(code, name, sourceMapURL = "") {
+       const app = current;
+       if (!app?.hot?.started || !app.importModule || app.stopping) return false;
+-      const url = moduleURL(code, name, sourceMap);
++      const url = moduleURL(code, name, sourceMapURL);
+       try {
+         const applied = await app.hot.apply(() => app.importModule(url));
+         return applied && current === app && !app.stopping;
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 00b9cce..ddb5396 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -2432,10 +2432,13 @@ class Player {
+    * Runs `code`, an ES module given as source text (a development bundle
+    * from the dev server, a compiled playground module), as `runModule`
+    * does; settles once it ran. Options: `appId` and `capabilities` (as in
+-   * `runModule`), `sourceMap` (JSON: inlined, so DevTools shows the
+-   * original sources) and `name` (what DevTools calls the module).
++   * `runModule`), `sourceMapURL` (where the module's source map is
++   * served: DevTools loads it from there to show the original sources)
++   * and `name` (what DevTools calls the module). A source map given as
++   * text (`sourceMap`) is not used: inlined, it would stay in the
++   * module's source for the page's life.
+    */
+-  runSource(code, { appId = "", capabilities = "", sourceMap = "", name = "" } = {}) {
++  runSource(code, { appId = "", capabilities = "", sourceMapURL = "", name = "" } = {}) {
+     if (!this.browserHost) return Promise.reject(new Error("this runtime has no browser JavaScript host"));
+     if (this.takesTests && !this.testing && this.app) {
+       // In-place patches use hotUpdate. A replacement bundle on the dev
+@@ -2446,7 +2449,7 @@ class Player {
+       location.reload();
+       return new Promise(() => {});
+     }
+-    return this.browserHost.runSource(code, { appId, capabilities, sourceMap, name });
++    return this.browserHost.runSource(code, { appId, capabilities, sourceMapURL, name });
+   }
+ 
+   /**
+@@ -2623,9 +2626,9 @@ class Player {
+    * whose code throws is shown as the app's errors are; the app keeps the
+    * modules that ran, and the next update can fix the rest.
+    */
+-  hotUpdate(code, name = "hot.js", sourceMap = "") {
++  hotUpdate(code, name = "hot.js", _sourceMap = "", sourceMapURL = "") {
+     if (!this.browserHost) return Promise.resolve(false);
+-    return this.browserHost.hotUpdate(code, name, sourceMap ?? "");
++    return this.browserHost.hotUpdate(code, name, sourceMapURL ?? "");
+   }
+ 
+   stop() {
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+index 99786ed..a068aa9 100644
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -1924,7 +1924,7 @@ test("compileAndRun hands the compiled module to runSource, or returns the compi
+   player.browserHost = { runSource: async (code, options) => { ran.push([code, options]); } };
+   assert.equal(await player.compileAndRun("bad"), "1 | bad");
+   assert.equal(await player.compileAndRun("good", "Demo.tsx", { appId: "demo" }), null);
+-  assert.deepEqual(ran, [["compiled good", { appId: "demo", capabilities: "", sourceMap: "", name: "Demo.tsx" }]]);
++  assert.deepEqual(ran, [["compiled good", { appId: "demo", capabilities: "", sourceMapURL: "", name: "Demo.tsx" }]]);
+ });
+ 
+ test("hotUpdate goes to the browser host, and is not applied without one", async () => {
+@@ -1933,7 +1933,16 @@ test("hotUpdate goes to the browser host, and is not applied without one", async
+   const updates = [];
+   player.browserHost = { hotUpdate: async (...args) => { updates.push(args); return true; } };
+   assert.equal(await player.hotUpdate("code", "hot-2.js", null), true);
+-  assert.deepEqual(updates, [["code", "hot-2.js", ""]]);
++  assert.equal(await player.hotUpdate("code", "hot-3.js", '{"version":3}', "/hot-3.js.map"), true);
++  assert.deepEqual(updates, [["code", "hot-2.js", ""], ["code", "hot-3.js", "/hot-3.js.map"]]);
++});
++
++test("runSource passes the source map's URL on and drops a map given as text", async () => {
++  const { player } = fakePlayer();
++  const ran = [];
++  player.browserHost = { runSource: async (code, options) => { ran.push(options); } };
++  await player.runSource("code", { sourceMap: '{"version":3}', sourceMapURL: "/bundle.js.map", name: "bundle.js" });
++  assert.deepEqual(ran, [{ appId: "", capabilities: "", sourceMapURL: "/bundle.js.map", name: "bundle.js" }]);
+ });
+ 
+ /** A view element as `updateFocusable` and `keyDown` see it. */

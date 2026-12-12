@@ -1,0 +1,639 @@
+diff --git a/crates/nsh-core/src/core/classes.rs b/crates/nsh-core/src/core/classes.rs
+index 37f94db..c04a098 100644
+--- a/crates/nsh-core/src/core/classes.rs
++++ b/crates/nsh-core/src/core/classes.rs
+@@ -3128,11 +3128,13 @@ impl<M: TextEngine> Core<M> {
+         let def = ClassProps::default();
+         let old = old.unwrap_or(&def);
+         let props = new.unwrap_or(&def);
++        let wrap = old.no_wrap != props.no_wrap
++            || old.pretty != props.pretty
++            || old.balance != props.balance;
+         let paragraph = old.number_of_lines != props.number_of_lines
+             || old.selectable != props.selectable
+             || old.ellipsize != props.ellipsize
+-            || old.no_wrap != props.no_wrap
+-            || old.pretty != props.pretty;
++            || wrap;
+         let pointer = old.pointer_events != props.pointer_events;
+         let none = Some(crate::props::PointerEvents::None);
+         match (old.pointer_events == none, props.pointer_events == none) {
+@@ -3149,11 +3151,7 @@ impl<M: TextEngine> Core<M> {
+         if paragraph && kind == Kind::Text {
+             self.mark_text_block(key);
+         }
+-        if old.no_wrap != props.no_wrap
+-            || old.selectable != props.selectable
+-            || selection
+-            || old.pretty != props.pretty
+-        {
++        if wrap || old.selectable != props.selectable || selection {
+             // The texts inside inherit them (a text's, those inside its
+             // attachments).
+             self.mark_inheriting_text(key);
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index c9deb75..a1e0d70 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -1414,13 +1414,21 @@ struct TextContext<P> {
+     laid_out: Option<LaidText>,
+     /// New test metadata must be mounted even when the glyphs are unchanged.
+     metadata_changed: bool,
+-    /// `text-pretty`: a short last line takes words from the lines above
+-    /// ([`pretty_width`]). Boxed: few texts say it.
+-    pretty: Option<Box<Pretty<P>>>,
++    /// An alternative to greedy wrapping. Boxed: few texts request it.
++    line_wrap: Option<Box<LineWrap<P>>>,
+ }
+ 
+-/// What `text-pretty` keeps of a text between layouts ([`pretty_width`]).
+-struct Pretty<P> {
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++enum WrapStyle {
++    #[default]
++    Greedy,
++    Pretty,
++    Balance,
++}
++
++/// What `text-pretty` and `text-balance` keep between layouts.
++struct LineWrap<P> {
++    style: WrapStyle,
+     /// The last width asked for (`NAN` for none) and the width it gave.
+     asked: f32,
+     gave: Points,
+@@ -1429,9 +1437,10 @@ struct Pretty<P> {
+     unclamped: Option<P>,
+ }
+ 
+-impl<P> Pretty<P> {
+-    fn new() -> Self {
++impl<P> LineWrap<P> {
++    fn new(style: WrapStyle) -> Self {
+         Self {
++            style,
+             asked: f32::NAN,
+             gave: Points::ZERO,
+             unclamped: None,
+@@ -1474,7 +1483,7 @@ struct Inherited {
+     /// The text style.
+     style: ResolvedTextStyle,
+     /// The wrapping (`whitespace-*`), the selection (`select-*`) and its
+-    /// highlight, and `text-pretty`, which goes with the wrapping
++    /// highlight, and the wrapping style
+     /// ([`Core::inherited_text_props`]).
+     wrap: Wrap,
+     /// The nearest alignment ([`Core::inherited_text_align`]).
+@@ -1495,27 +1504,35 @@ struct Inherited {
+ fn color_transition(style: &ViewStyle) -> Option<crate::effects::Transition> {
+     let t = style.transition?;
+     use crate::effects::{Transition, TransitionProps};
+-    t.properties.has(TransitionProps::COLORS).then_some(Transition {
+-        properties: TransitionProps(TransitionProps::COLORS),
+-        ..t
+-    })
++    t.properties
++        .has(TransitionProps::COLORS)
++        .then_some(Transition {
++            properties: TransitionProps(TransitionProps::COLORS),
++            ..t
++        })
+ }
+ 
+ /// Whether lines wrap, whether text is selectable, the selection's
+-/// highlight, and whether lines wrap `text-pretty`, where a view sets them.
+-type Wrap = (Option<bool>, Option<bool>, Option<Color>, Option<bool>);
++/// highlight, and how lines wrap, where a view sets them.
++type Wrap = (Option<bool>, Option<bool>, Option<Color>, Option<WrapStyle>);
+ 
+ /// `node`'s wrapping and selection ([`Wrap`]) over `inherited`: its classes
+ /// (and, but in a text or an input, its own selection color, over its
+ /// classes') where they say.
+ fn wrap_over(node: &Node, inherited: Wrap) -> Wrap {
+-    let (mut no_wrap, mut selectable, mut highlight, mut pretty) = (None, None, None, None);
++    let (mut no_wrap, mut selectable, mut highlight, mut style) = (None, None, None, None);
+     if !matches!(node.kind, Kind::Text | Kind::Input) {
+         highlight = node.rare().paragraph.selection_color;
+     }
+     if let Some(c) = node.class_props.as_deref() {
+         if c.no_wrap.is_some() {
+-            pretty = Some(c.pretty);
++            style = Some(if c.balance {
++                WrapStyle::Balance
++            } else if c.pretty {
++                WrapStyle::Pretty
++            } else {
++                WrapStyle::Greedy
++            });
+         }
+         no_wrap = c.no_wrap;
+         selectable = c.selectable;
+@@ -1525,11 +1542,7 @@ fn wrap_over(node: &Node, inherited: Wrap) -> Wrap {
+         no_wrap.or(inherited.0),
+         selectable.or(inherited.1),
+         highlight.or(inherited.2),
+-        if no_wrap.is_some() {
+-            pretty
+-        } else {
+-            inherited.3
+-        },
++        style.or(inherited.3),
+     )
+ }
+ 
+@@ -1562,7 +1575,7 @@ impl<P> TextContext<P> {
+             baseline: None,
+             laid_out: None,
+             metadata_changed: false,
+-            pretty: None,
++            line_wrap: None,
+         }
+     }
+     /// Remount metadata in the same box, keeping any fitted font sizes.
+@@ -3443,7 +3456,7 @@ impl<M: TextEngine> Core<M> {
+             cx.same_lines = None;
+             cx.no_ahead = false;
+             cx.laid_out = None;
+-            if let Some(p) = &mut cx.pretty {
++            if let Some(p) = &mut cx.line_wrap {
+                 p.reset();
+             }
+             if let Some(field) = &mut cx.field {
+@@ -12098,13 +12111,15 @@ impl<M: TextEngine> Core<M> {
+         (no_wrap, selectable, highlight)
+     }
+ 
+-    /// [`Core::inherited_text_props`] and whether its lines wrap
+-    /// `text-pretty`, which inherits with `white-space` (the same classes
+-    /// set both).
+-    fn inherited_text_wrap(&self, key: Key) -> (Option<bool>, Option<bool>, Option<Color>, bool) {
++    /// [`Core::inherited_text_props`] and the wrapping style, which
++    /// inherits with `white-space` (the same classes set both).
++    fn inherited_text_wrap(
++        &self,
++        key: Key,
++    ) -> (Option<bool>, Option<bool>, Option<Color>, WrapStyle) {
+         let node = &self.nodes[key as usize];
+-        let (no_wrap, selectable, highlight, pretty) = wrap_over(node, node.inherits.wrap);
+-        (no_wrap, selectable, highlight, pretty.unwrap_or(false))
++        let (no_wrap, selectable, highlight, style) = wrap_over(node, node.inherits.wrap);
++        (no_wrap, selectable, highlight, style.unwrap_or_default())
+     }
+ 
+     /// The nearest `textAlign` set on a view around `key`.
+@@ -12170,7 +12185,12 @@ impl<M: TextEngine> Core<M> {
+         let explicit_ellipsize = class.and_then(|c| c.ellipsize);
+         let ellipsize = explicit_ellipsize.unwrap_or_default();
+         let inherited = self.inherited_text_style(key);
+-        let (no_wrap, selectable, highlight, pretty) = self.inherited_text_wrap(key);
++        let (no_wrap, selectable, highlight, wrap) = self.inherited_text_wrap(key);
++        let wrap = if node.rare().paragraph.fit && wrap == WrapStyle::Balance {
++            WrapStyle::Greedy
++        } else {
++            wrap
++        };
+         // As in CSS, a nowrap line that clips and sets an ellipsis is cut
+         // at its box, as `truncate` does; `textOverflow` defaults to `clip`.
+         let clamps_nowrap = no_wrap == Some(true)
+@@ -12246,17 +12266,25 @@ impl<M: TextEngine> Core<M> {
+         let cx = self.text_cx(layout);
+         cx.deferred = deferred;
+         cx.spacers = spacers;
+-        let pretty_changed = cx.pretty.is_some() != pretty;
+-        if pretty_changed {
+-            cx.pretty = pretty.then(|| Box::new(Pretty::new()));
++        let old_wrap = cx.line_wrap.as_ref().map_or(WrapStyle::Greedy, |p| p.style);
++        let wrap_changed = old_wrap != wrap;
++        let balance_changed = (old_wrap == WrapStyle::Balance) != (wrap == WrapStyle::Balance);
++        if wrap_changed {
++            cx.line_wrap = (wrap != WrapStyle::Greedy).then(|| Box::new(LineWrap::new(wrap)));
+             cx.laid_out = None;
+         }
++        if balance_changed {
++            cx.baseline = None;
++            self.layout.mark_dirty(layout);
++            self.needs_layout = true;
++        }
++        let cx = self.text_cx(layout);
+         if *cx.text == text && cx.alignments == alignments && cx.options == options {
+             if inserted {
+                 // New attachment views: placed with the next final layout.
+                 cx.laid_out = None;
+             }
+-            return inserted || pretty_changed;
++            return inserted || wrap_changed;
+         }
+         if !cx.text.metadata_eq(&text)
+             && !inserted
+@@ -12301,7 +12329,7 @@ impl<M: TextEngine> Core<M> {
+         cx.prepared = None;
+         cx.min_content = None;
+         cx.laid_out = None;
+-        if let Some(p) = &mut cx.pretty {
++        if let Some(p) = &mut cx.line_wrap {
+             p.reset();
+         }
+         if !same_layout {
+@@ -13693,11 +13721,11 @@ impl<M: TextEngine> Core<M> {
+                     }
+                 }
+                 let mut narrowed = false;
+-                if cx.pretty.is_some() && fit.is_none() {
++                if cx.line_wrap.is_some() && fit.is_none() {
+                     // Lines broken narrower than the width they are typeset at
+                     // in the box, where they go in it as the text is aligned.
+                     let full = typeset(content.size.width);
+-                    let width = pretty_width(engine, cx, full);
++                    let width = wrap_width(engine, cx, full);
+                     if width < full {
+                         let spare = (content.size.width - width).max(Points::ZERO);
+                         content.origin.x += match cx.text.align {
+@@ -13809,7 +13837,9 @@ impl<M: TextEngine> Core<M> {
+                     }
+                     // Another width with the same lines in the same places: what
+                     // a window's resize does to most text, typeset for nothing.
+-                    Some(l) if keeps_lines(cx, l, size) => (l.layout.clone(), false),
++                    Some(l) if !is_balanced(cx) && keeps_lines(cx, l, size) => {
++                        (l.layout.clone(), false)
++                    }
+                     _ => {
+                         let prepared = cx.prepared.get_or_insert_with(|| {
+                             engine.prepare_with(&cx.text, &cx.alignments, &cx.options)
+@@ -15956,10 +15986,15 @@ fn text_baseline<M: TextEngine>(
+     {
+         return baseline;
+     }
++    let typeset = if is_balanced(cx) {
++        wrap_width(engine, cx, Points(width))
++    } else {
++        Points(width)
++    };
+     let prepared = cx
+         .prepared
+         .get_or_insert_with(|| engine.prepare_with(&cx.text, &cx.alignments, &cx.options));
+-    let baseline = engine.first_baseline(prepared, Points(width));
++    let baseline = engine.first_baseline(prepared, typeset);
+     cx.baseline = Some((width, baseline));
+     baseline
+ }
+@@ -16134,6 +16169,15 @@ fn measure_content<M: TextEngine>(
+                 }
+                 _ => None,
+             };
++            let typeset = if is_balanced(cx)
++                && !cx.deferred
++                && unwrapped.is_none()
++                && (known.width.is_some() || matches!(available.width, AvailableSpace::Definite(_)))
++            {
++                max_width.map(|limit| wrap_width(engine, cx, Points(width.unwrap_or(limit))).0)
++            } else {
++                max_width
++            };
+             // A single-line input uses the field sample's width. When its font
+             // determines the line height too, shaping the edited value would
+             // change neither dimension.
+@@ -16146,7 +16190,7 @@ fn measure_content<M: TextEngine>(
+                 {
+                     sample
+                 }
+-                _ => measure_text(engine, cache, cx, max_width),
++                _ => measure_text(engine, cache, cx, typeset),
+             };
+             taffy::Size {
+                 width: width.unwrap_or(measured.width.0),
+@@ -16273,33 +16317,32 @@ fn measure_text<M: TextEngine>(
+     size
+ }
+ 
+-/// Whether `laid`, the layout of `cx`'s text, stands for a box of `size`:
+-/// both widths break its lines the same ([`SameLines`]) and its lines start
+-/// at the box's left, wherever its right is.
+-/// The width `text-pretty` breaks a text's lines at in a box `width` wide:
+-/// narrower when its last line would hold less than a quarter of it (a
+-/// word or two left alone below a paragraph), as narrow as it takes for
+-/// that line to hold a quarter of the width without adding a line. The
+-/// platform's own line breaking decides where the lines break at it; a
+-/// text that cannot do better keeps the box's width.
+-fn pretty_width<M: TextEngine>(
++/// The width at which to break the lines inside the unchanged text box.
++fn wrap_width<M: TextEngine>(
+     engine: &M,
+     cx: &mut TextContext<M::Prepared>,
+     width: Points,
+ ) -> Points {
+-    if let Some(p) = cx.pretty.as_deref()
+-        && p.asked == width.0
+-    {
++    let Some(p) = cx.line_wrap.as_deref() else {
++        return width;
++    };
++    if p.asked == width.0 {
+         return p.gave;
+     }
+     let out = narrower_lines(engine, cx, width).unwrap_or(width);
+-    if let Some(p) = &mut cx.pretty {
++    if let Some(p) = &mut cx.line_wrap {
+         p.asked = width.0;
+         p.gave = out;
+     }
+     out
+ }
+ 
++fn is_balanced<P>(cx: &TextContext<P>) -> bool {
++    cx.line_wrap
++        .as_ref()
++        .is_some_and(|p| p.style == WrapStyle::Balance)
++}
++
+ /// How short a last line `text-pretty` leaves alone: a quarter of the box.
+ const PRETTY_LAST_LINE: f32 = 0.25;
+ 
+@@ -16313,9 +16356,10 @@ fn narrower_lines<M: TextEngine>(
+     width: Points,
+ ) -> Option<Points> {
+     let text = &cx.text;
+-    if text.no_wrap || width <= Points::ZERO || text.text.contains('\n') {
++    if text.no_wrap || width <= Points::ZERO || !width.0.is_finite() || text.text.contains('\n') {
+         return None;
+     }
++    let balance = is_balanced(cx);
+     // A clamped text is broken without its clamp, which its engine would
+     // cut a narrower width's lines to. That is prepared once, as its own
+     // preparation is, whatever the widths it is broken at.
+@@ -16325,17 +16369,16 @@ fn narrower_lines<M: TextEngine>(
+         free.max_lines = 0;
+         engine.prepare_with(&free, &cx.alignments, &cx.options)
+     };
+-    let local;
+-    let prepared = match cx.pretty.as_deref_mut() {
+-        _ if clamp == 0 => &*cx
++    let prepared = if clamp == 0 {
++        &*cx
+             .prepared
+-            .get_or_insert_with(|| engine.prepare_with(&cx.text, &cx.alignments, &cx.options)),
+-        Some(p) => &*p.unclamped.get_or_insert_with(unclamped),
+-        None => {
+-            local = unclamped();
+-            &local
+-        }
++            .get_or_insert_with(|| engine.prepare_with(&cx.text, &cx.alignments, &cx.options))
++    } else {
++        &*cx.line_wrap.as_mut()?.unclamped.get_or_insert_with(unclamped)
+     };
++    if balance {
++        return balanced_width(engine, prepared, width, clamp);
++    }
+     let height = engine.measure(prepared, Some(width)).height;
+     // How short the last line is at `w`, `None` past a line more.
+     let short = |w: Points| -> Option<bool> {
+@@ -16390,6 +16433,41 @@ fn narrower_lines<M: TextEngine>(
+     })
+ }
+ 
++/// Keep the greedy line count while bisecting the available width, as in
++/// Chromium's paragraph balancer. Its limit is six lines and its tolerance
++/// is one CSS pixel, independent of the device pixel ratio.
++fn balanced_width<M: TextEngine>(
++    engine: &M,
++    prepared: &M::Prepared,
++    width: Points,
++    clamp: usize,
++) -> Option<Points> {
++    const MAX_LINES: usize = 6;
++    let lines_at = |width| {
++        let height = engine.measure(prepared, Some(width)).height;
++        engine.lines(&engine.layout(prepared, Size { width, height }))
++    };
++    let count = lines_at(width).len();
++    if !(2..=MAX_LINES).contains(&count) || (clamp > 0 && count > clamp) {
++        return None;
++    }
++    let (mut lo, mut hi) = (Points::ZERO, width);
++    while hi - lo > Points(1.0) {
++        let mid = lo + (hi - lo) * 0.5;
++        if mid == lo || mid == hi {
++            break;
++        }
++        if lines_at(mid).len() == count {
++            hi = mid;
++        } else {
++            lo = mid;
++        }
++    }
++    Some(hi)
++}
++
++/// Whether both widths break the lines in the same places and keep them
++/// aligned at the box's left edge.
+ fn keeps_lines<P>(cx: &TextContext<P>, laid: &LaidText, size: Size<Points>) -> bool {
+     let Some(same) = cx.same_lines else {
+         return false;
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index ccd481c..36eb505 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -67832,16 +67832,16 @@ fn a_clamped_pretty_text_is_prepared_unclamped_once() {
+     let engine = CountedLines::default();
+     let text = "aaaa bbbb cccc dddd eeee ff";
+     let mut cx = words_context(text, 2);
+-    cx.pretty = Some(Box::new(Pretty::new()));
++    cx.line_wrap = Some(Box::new(LineWrap::new(WrapStyle::Pretty)));
+     for width in [200.0, 204.0, 196.0, 210.0, 200.0] {
+-        let narrowed = pretty_width(&engine, &mut cx, Points(width));
++        let narrowed = wrap_width(&engine, &mut cx, Points(width));
+         assert!(narrowed < Points(width), "at {width}: {narrowed:?}");
+     }
+     assert_eq!(engine.0.get(), 1, "prepared once");
+     // The text changed: prepared again, once.
+-    cx.pretty.as_mut().unwrap().reset();
+-    pretty_width(&engine, &mut cx, Points(200.0));
+-    pretty_width(&engine, &mut cx, Points(206.0));
++    cx.line_wrap.as_mut().unwrap().reset();
++    wrap_width(&engine, &mut cx, Points(200.0));
++    wrap_width(&engine, &mut cx, Points(206.0));
+     assert_eq!(engine.0.get(), 2, "prepared again after a reset");
+ }
+ 
+@@ -67853,8 +67853,8 @@ fn pretty_text_takes_words_down_to_a_short_last_line() {
+     // At 200: "aaaa bbbb cccc dddd eeee" (192) and "ff" (16).
+     let text = "aaaa bbbb cccc dddd eeee ff";
+     let mut cx = words_context(text, 0);
+-    cx.pretty = Some(Box::new(Pretty::new()));
+-    let width = pretty_width(&LinesEngine, &mut cx, Points(200.0));
++    cx.line_wrap = Some(Box::new(LineWrap::new(WrapStyle::Pretty)));
++    let width = wrap_width(&LinesEngine, &mut cx, Points(200.0));
+     assert!(width < Points(200.0), "{width:?}");
+     let lines = word_lines(text, width.0);
+     assert_eq!(lines.len(), 2);
+@@ -67867,26 +67867,29 @@ fn pretty_text_takes_words_down_to_a_short_last_line() {
+     let wider = word_lines(text, width.0 + PRETTY_MARGIN.0 * 0.9);
+     assert_eq!(wider, lines, "at {width:?}");
+     // Asked again: the same, from what it kept.
+-    assert_eq!(pretty_width(&LinesEngine, &mut cx, Points(200.0)), width);
++    assert_eq!(wrap_width(&LinesEngine, &mut cx, Points(200.0)), width);
+ 
+     let mut cx = words_context("aaaa bbbb cccc dddd eeee ffff gggg", 0);
++    cx.line_wrap = Some(Box::new(LineWrap::new(WrapStyle::Pretty)));
+     assert_eq!(
+-        pretty_width(&LinesEngine, &mut cx, Points(200.0)),
++        wrap_width(&LinesEngine, &mut cx, Points(200.0)),
+         Points(200.0)
+     );
+     let mut cx = words_context("aaaa bbbb", 0);
++    cx.line_wrap = Some(Box::new(LineWrap::new(WrapStyle::Pretty)));
+     assert_eq!(
+-        pretty_width(&LinesEngine, &mut cx, Points(200.0)),
++        wrap_width(&LinesEngine, &mut cx, Points(200.0)),
+         Points(200.0)
+     );
+     // Within its clamp, a clamped text narrows the same; cut at its clamp,
+     // it keeps its lines where they are.
+     let mut cx = words_context(text, 2);
+-    cx.pretty = Some(Box::new(Pretty::new()));
+-    assert_eq!(pretty_width(&LinesEngine, &mut cx, Points(200.0)), width);
++    cx.line_wrap = Some(Box::new(LineWrap::new(WrapStyle::Pretty)));
++    assert_eq!(wrap_width(&LinesEngine, &mut cx, Points(200.0)), width);
+     let mut cx = words_context(text, 1);
++    cx.line_wrap = Some(Box::new(LineWrap::new(WrapStyle::Pretty)));
+     assert_eq!(
+-        pretty_width(&LinesEngine, &mut cx, Points(200.0)),
++        wrap_width(&LinesEngine, &mut cx, Points(200.0)),
+         Points(200.0)
+     );
+ }
+@@ -67920,10 +67923,10 @@ fn text_pretty_wraps_and_inherits_with_white_space() {
+     );
+     c.commit();
+     let (no_wrap, _, _, pretty) = c.inherited_text_wrap(c.key(3).unwrap());
+-    assert_eq!((no_wrap, pretty), (Some(false), true));
++    assert_eq!((no_wrap, pretty), (Some(false), WrapStyle::Pretty));
+     c.apply(class_op(3, "whitespace-normal")).unwrap();
+     c.commit();
+-    assert!(!c.inherited_text_wrap(c.key(3).unwrap()).3);
++    assert_eq!(c.inherited_text_wrap(c.key(3).unwrap()).3, WrapStyle::Greedy);
+ }
+ 
+ /// Rust's `text_pretty` on a view reaches the texts in it, as the class
+@@ -67955,8 +67958,70 @@ fn rust_text_pretty_inherits_as_the_class() {
+         let (no_wrap, _, _, pretty) = c.inherited_text_wrap(c.key(id).unwrap());
+         (no_wrap, pretty)
+     };
+-    assert_eq!(wrap("pretty"), (Some(false), true));
+-    assert_eq!(wrap("one line"), (Some(true), false));
++    assert_eq!(wrap("pretty"), (Some(false), WrapStyle::Pretty));
++    assert_eq!(wrap("one line"), (Some(true), WrapStyle::Greedy));
++}
++
++#[test]
++fn text_balance_keeps_the_greedy_line_count_and_leaves_long_paragraphs_alone() {
++    let layout = |text: &str, class: &str| {
++        let mut c = Core::new(LinesEngine, size_pt(320.0, 480.0));
++        apply(&mut c, add_root_node(2, Tag::View));
++        apply(
++            &mut c,
++            vec![
++                class_op(2, "w-[200px] text-balance"),
++                Op::Create {
++                    id: 3,
++                    tag: Tag::Text,
++                },
++                class_op(3, class),
++                Op::CreateText {
++                    id: 4,
++                    text: text.into(),
++                },
++                Op::Insert {
++                    parent: 3,
++                    child: 4,
++                    before: None,
++                },
++                Op::Insert {
++                    parent: 2,
++                    child: 3,
++                    before: None,
++                },
++            ],
++        );
++        c.commit()
++            .unwrap()
++            .items
++            .iter()
++            .find_map(|item| match item {
++                MountItem::Text {
++                    id: 3,
++                    layout,
++                    content,
++                    ..
++                } => Some((
++                    content.size.width.0,
++                    (*layout.downcast::<Vec<f32>>().unwrap()).clone(),
++                )),
++                _ => None,
++            })
++            .unwrap()
++    };
++    let text = "aaaa bbbb cccc dddd eeee ff";
++    let (width, lines) = layout(text, "");
++    assert!((112.0..113.0).contains(&width), "{width}");
++    assert_eq!(lines, vec![112.0, 96.0]);
++    assert_eq!(layout(text, "text-wrap"), (200.0, vec![192.0, 16.0]));
++    assert_eq!(layout("aaaa", ""), (200.0, vec![32.0]));
++    let (width, lines) = layout(&format!("{}ff", "aaaa ".repeat(25)), "");
++    assert!(width < 200.0);
++    assert_eq!(lines.len(), 6);
++    let (width, lines) = layout(&format!("{}ff", "aaaa ".repeat(30)), "");
++    assert_eq!(width, 200.0);
++    assert_eq!(lines.len(), 7);
+ }
+ 
+ #[test]
+diff --git a/crates/nsh-core/src/tailwind/mod.rs b/crates/nsh-core/src/tailwind/mod.rs
+index c95545b..bf5efb4 100644
+--- a/crates/nsh-core/src/tailwind/mod.rs
++++ b/crates/nsh-core/src/tailwind/mod.rs
+@@ -619,6 +619,8 @@ pub struct ClassProps {
+     /// `text-pretty`: lines wrap, and a last line of a word or two takes
+     /// words from the lines above. Set with [`Self::no_wrap`].
+     pub pretty: bool,
++    /// `text-balance`: even out short paragraphs. Set with [`Self::no_wrap`].
++    pub balance: bool,
+     /// `pointerEvents` (`pointer-events-none` / `-auto`).
+     pub pointer_events: Option<PointerEvents>,
+     /// `userSelect` (`select-none` / `select-text`; `auto`: none). A
+diff --git a/crates/nsh-core/src/tailwind/utilities.rs b/crates/nsh-core/src/tailwind/utilities.rs
+index a08e2b3..8cd5f47 100644
+--- a/crates/nsh-core/src/tailwind/utilities.rs
++++ b/crates/nsh-core/src/tailwind/utilities.rs
+@@ -146,6 +146,7 @@ pub(crate) enum PropDecl {
+     NoWrap(bool),
+     /// `text-pretty`: wraps, without a lone last word.
+     Pretty,
++    Balance,
+     Caret(Color),
+     /// `space-x-*` (`false`) / `space-y-*` (`true`).
+     Space(bool, PropertyValue),
+@@ -266,10 +267,12 @@ impl Decl {
+                 PropDecl::NoWrap(b) => {
+                     props.no_wrap = Some(*b);
+                     props.pretty = false;
++                    props.balance = false;
+                 }
+-                PropDecl::Pretty => {
++                PropDecl::Pretty | PropDecl::Balance => {
+                     props.no_wrap = Some(false);
+-                    props.pretty = true;
++                    props.pretty = matches!(p, PropDecl::Pretty);
++                    props.balance = matches!(p, PropDecl::Balance);
+                 }
+                 PropDecl::Caret(c) => props.caret_color = Some(*c),
+                 PropDecl::Space(y, v) => {
+@@ -1986,7 +1989,8 @@ fn keyword(u: &str) -> Option<Vec<Decl>> {
+         }
+         "whitespace-nowrap" | "text-nowrap" => Decl::Prop(PropDecl::NoWrap(true)),
+         "text-pretty" => Decl::Prop(PropDecl::Pretty),
+-        "whitespace-normal" | "text-wrap" | "text-balance" => Decl::Prop(PropDecl::NoWrap(false)),
++        "text-balance" => Decl::Prop(PropDecl::Balance),
++        "whitespace-normal" | "text-wrap" => Decl::Prop(PropDecl::NoWrap(false)),
+         "line-clamp-none" => clamp(0),
+         // `font-variant-numeric: normal`: the number forms only.
+         "normal-nums" => Decl::Part(Part::FontVariant {

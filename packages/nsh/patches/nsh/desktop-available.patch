@@ -1,0 +1,301 @@
+diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
+index 94091b1..eea6ae9 100644
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -3410,6 +3410,7 @@
+ 			});
+ 		};
+ 		const exports = /* @__PURE__ */ new Map();
++		const configured = /* @__PURE__ */ new Map();
+ 		const apply = (metadata) => {
+ 			for (const set of metadata) for (const spec of set.classes) {
+ 				if (classes.has(spec.id)) continue;
+@@ -3454,12 +3455,18 @@
+ 			for (const set of metadata) {
+ 				const namespace = exports.get(set.specifier) ?? Object.create(null);
+ 				exports.set(set.specifier, namespace);
+-				for (const spec of set.components ?? []) namespace[spec.export] = makeComponent(spec, call);
+-				for (const spec of set.classes) if (!spec.interface) namespace[spec.name] = classes.get(spec.id);
++				const browserExports = configured.get(set.specifier);
++				const isNative = (name) => !browserExports?.has(name);
++				for (const spec of set.components ?? []) if (isNative(spec.export)) namespace[spec.export] = makeComponent(spec, call);
++				for (const spec of set.classes) if (!spec.interface && isNative(spec.name)) namespace[spec.name] = classes.get(spec.id);
+ 				for (const module of set.modules) {
++					if (!module.flat && !isNative(module.name)) continue;
+ 					const object = module.flat ? namespace : namespace[module.name] ??= {};
+-					Object.assign(object, module.constants);
++					if (module.flat && browserExports) {
++						for (const [name, value] of Object.entries(module.constants)) if (isNative(name)) object[name] = value;
++					} else Object.assign(object, module.constants);
+ 					for (const spec of module.functions) {
++						if (module.flat && !isNative(spec.name)) continue;
+ 						const fn = function(...args) {
+ 							return call(201, [spec.id], this, args, spec.promise);
+ 						};
+@@ -3475,13 +3482,20 @@
+ 							configurable: true
+ 						});
+ 					}
+-					if (module.default) namespace.default = object;
++					if (module.default && isNative("default")) namespace.default = object;
+ 				}
+ 			}
+ 		};
+ 		apply(invoke(200, []));
+ 		return {
+ 			exports,
++			/** Installs browser-owned exports that later native registrations cannot replace. */
++			configure(specifier, overrides) {
++				const namespace = exports.get(specifier) ?? Object.create(null);
++				Object.defineProperties(namespace, Object.getOwnPropertyDescriptors(overrides));
++				exports.set(specifier, namespace);
++				configured.set(specifier, new Set(Object.keys(overrides)));
++			},
+ 			/** Adds what gates registered since the last call to `exports`' namespaces (in place). */
+ 			refresh() {
+ 				if (live()) apply(invoke(200, []));
+@@ -3512,6 +3526,7 @@
+ 				values.classPeers.clear();
+ 				classes.clear();
+ 				exports.clear();
++				configured.clear();
+ 				for (const waiter of waiters) waiter.reject(/* @__PURE__ */ new Error("the app was disposed"));
+ 			}
+ 		};
+@@ -6583,7 +6598,6 @@
+ 			process.nextTick = nsh.nextTick;
+ 			if (process.default) process.default.nextTick = nsh.nextTick;
+ 		}
+-		const desktop = modules.exports.get("nsh/desktop");
+ 		const windowOpen = (props) => {
+ 			const open = props.open;
+ 			return open === void 0 || open === null ? props.defaultOpen !== false : Boolean(open);
+@@ -6596,7 +6610,7 @@
+ 			},
+ 			get: () => null
+ 		});
+-		if (desktop) Object.assign(desktop, {
++		modules.configure("nsh/desktop", {
+ 			isAvailable: false,
+ 			titleBar: env.titleBar,
+ 			Window,
+@@ -6678,4 +6692,4 @@
+ 	globalThis.__nsh_browser_bootstrap(scope_exports);
+ 
+ //#endregion
+-})();
+\ No newline at end of file
++})();
+diff --git a/crates/nsh-platform-web/web/browser/modules.js b/crates/nsh-platform-web/web/browser/modules.js
+index 666ad0a..24a1d57 100644
+--- a/crates/nsh-platform-web/web/browser/modules.js
++++ b/crates/nsh-platform-web/web/browser/modules.js
+@@ -67,6 +67,7 @@ export function createModules(invoke, values, live, wake, makeComponent) {
+     );
+   };
+   const exports = new Map();
++  const configured = new Map();
+   // Registers what `describe` (200) gives: everything at start, and after
+   // a gate ran while the app runs (`refresh`) only what it added.
+   const apply = metadata => {
+@@ -106,25 +107,38 @@ export function createModules(invoke, values, live, wake, makeComponent) {
+     for (const set of metadata) {
+       const namespace = exports.get(set.specifier) ?? Object.create(null);
+       exports.set(set.specifier, namespace);
+-      for (const spec of set.components ?? []) namespace[spec.export] = makeComponent(spec, call);
+-      for (const spec of set.classes) if (!spec.interface) namespace[spec.name] = classes.get(spec.id);
++      const browserExports = configured.get(set.specifier);
++      const isNative = name => !browserExports?.has(name);
++      for (const spec of set.components ?? []) if (isNative(spec.export)) namespace[spec.export] = makeComponent(spec, call);
++      for (const spec of set.classes) if (!spec.interface && isNative(spec.name)) namespace[spec.name] = classes.get(spec.id);
+       for (const module of set.modules) {
++        if (!module.flat && !isNative(module.name)) continue;
+         const object = module.flat ? namespace : (namespace[module.name] ??= {});
+-        Object.assign(object, module.constants);
++        if (module.flat && browserExports) {
++          for (const [name, value] of Object.entries(module.constants)) if (isNative(name)) object[name] = value;
++        } else Object.assign(object, module.constants);
+         for (const spec of module.functions) {
++          if (module.flat && !isNative(spec.name)) continue;
+           const fn = function (...args) { return call(201, [spec.id], this, args, spec.promise); };
+           Object.defineProperty(fn, "name", { value: spec.name });
+           Object.defineProperty(object, spec.name, spec.getter
+             ? { get: fn, enumerable: true, configurable: true }
+             : { value: fn, writable: true, enumerable: true, configurable: true });
+         }
+-        if (module.default) namespace.default = object;
++        if (module.default && isNative("default")) namespace.default = object;
+       }
+     }
+   };
+   apply(invoke(200, []));
+   return {
+     exports,
++    /** Installs browser-owned exports that later native registrations cannot replace. */
++    configure(specifier, overrides) {
++      const namespace = exports.get(specifier) ?? Object.create(null);
++      Object.defineProperties(namespace, Object.getOwnPropertyDescriptors(overrides));
++      exports.set(specifier, namespace);
++      configured.set(specifier, new Set(Object.keys(overrides)));
++    },
+     /** Adds what gates registered since the last call to `exports`' namespaces (in place). */
+     refresh() { if (live()) apply(invoke(200, [])); },
+     /** `ref.measure()`, or with `"scrollPosition"` a list's `ref.measureScrollPosition()`. */
+@@ -146,6 +160,7 @@ export function createModules(invoke, values, live, wake, makeComponent) {
+       values.classPeers.clear();
+       classes.clear();
+       exports.clear();
++      configured.clear();
+       for (const waiter of waiters) waiter.reject(new Error("the app was disposed"));
+     },
+   };
+diff --git a/crates/nsh-platform-web/web/browser/runtime-source.test.mjs b/crates/nsh-platform-web/web/browser/runtime-source.test.mjs
+index 03326f1..92c0eee 100644
+--- a/crates/nsh-platform-web/web/browser/runtime-source.test.mjs
++++ b/crates/nsh-platform-web/web/browser/runtime-source.test.mjs
+@@ -1,7 +1,10 @@
+ import assert from "node:assert/strict";
++import { readFile } from "node:fs/promises";
+ import test from "node:test";
++import { runInThisContext } from "node:vm";
++import { resolveObjectURL } from "node:buffer";
+ 
+-import { moduleSource } from "./runtime.js";
++import { createBrowserHost, moduleSource } from "./runtime.js";
+ 
+ test("a module's source map is named by URL, never inlined", () => {
+   const source = moduleSource("export const a = 1;", "bundle-7.js", "http://127.0.0.1:8901/bundle.js.map");
+@@ -21,3 +24,80 @@ test("a relative source map URL is made absolute: the module's own URL is a blob
+ test("without a source map URL the module names none", () => {
+   assert.equal(moduleSource("x", "hot-2.js", ""), "x\n//# sourceURL=hot-2.js");
+ });
++
++test("desktop browser exports keep their configured behavior after a native gate loads", async t => {
++  const bootstrap = await readFile(new URL("./bootstrap.js", import.meta.url), "utf8");
++  const baseURL = "https://example.test/";
++  let values, notify, imports;
++  const doc = {
++    baseURI: baseURL, title: "", documentElement: {},
++    createElement: tag => tag === "iframe" ? {
++      contentWindow: realm, setAttribute() {}, remove() {},
++    } : {},
++    body: { append() {} },
++    head: { append(script) {
++      if (script.type === "importmap") {
++        ({ imports } = JSON.parse(script.textContent));
++      } else if (script.type === "module") {
++        realm.__nsh_browser_realm.ready();
++      } else {
++        globalThis.__nsh_browser_bootstrap = scope => {
++          realm.__nsh_browser_bootstrap({
++            ...scope,
++            Values: class extends scope.Values {
++              constructor() { super(); values = this; }
++            },
++          });
++        };
++        runInThisContext(bootstrap);
++      }
++    } },
++  };
++  const realm = Object.assign(new EventTarget(), { document: doc, performance, fetch });
++  Object.assign(globalThis, { document: doc, window: { performance }, devicePixelRatio: 1 });
++  let late = false;
++  let signal = 0;
++  const player = {
++    baseURL, options: {}, reset: () => [800, 600], begin() {}, startedApp() {}, requestPump() {},
++    wasm: {
++      nsh_browser_initialize() {}, nsh_stop() {}, nsh_browser_dispose() {},
++      nsh_browser_call(op, args) {
++        if (op === 100) return values.put([++signal, 0]);
++        if (op === 400) [notify] = values.get(args);
++        if (op === 200) return values.put(late ? [{
++          specifier: "nsh/desktop", classes: [], modules: [{
++            name: "desktop", flat: true, functions: [],
++            constants: { isAvailable: true, nativeOnly: "loaded" },
++          }],
++        }] : []);
++        if (op === 430) return values.put([]);
++        if (op === 501) return values.put({ motions: {}, curves: [], types: [], properties: [] });
++        if (op === 600) return values.put({ path: [], context: [], properties: [] });
++        return 0;
++      },
++    },
++  };
++  const host = createBrowserHost(player);
++  t.after(() => {
++    host.stop();
++    for (const key of ["document", "window", "devicePixelRatio", "__nsh_browser_bootstrap", "__nsh_browser_realm"]) {
++      delete globalThis[key];
++    }
++  });
++  await host.run("./bundle.js", {
++    nativeExports: { "nsh/desktop": ["isAvailable", "currentWindow", "nativeOnly"] },
++  });
++  globalThis.__nsh_browser_realm = realm.__nsh_browser_realm;
++  // Node loads data module URLs; browsers load the same generated ES module from a blob.
++  const source = await resolveObjectURL(imports["nsh/desktop"]).text();
++  const app = await import(`data:text/javascript,${encodeURIComponent(source)}`);
++  assert.equal(app.isAvailable, false);
++  assert.throws(() => app.currentWindow(), { code: "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM" });
++  assert.equal(app.nativeOnly, undefined);
++
++  late = true;
++  notify("registry", []);
++  assert.equal(app.isAvailable, false);
++  assert.throws(() => app.currentWindow(), { code: "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM" });
++  assert.equal(app.nativeOnly, "loaded");
++});
+diff --git a/crates/nsh-platform-web/web/browser/scope.js b/crates/nsh-platform-web/web/browser/scope.js
+index 14f04a8..3d0b325 100644
+--- a/crates/nsh-platform-web/web/browser/scope.js
++++ b/crates/nsh-platform-web/web/browser/scope.js
+@@ -28,7 +28,6 @@ export function configureAPIs(nsh, modules, dom, active, env, page = {}) {
+   };
+   const process = modules.exports.get("process");
+   if (process) { process.nextTick = nsh.nextTick; if (process.default) process.default.nextTick = nsh.nextTick; }
+-  const desktop = modules.exports.get("nsh/desktop");
+   // The browser is the app's one surface: there are no windows. `<Window>`
+   // renders its content while open, the window readers report none
+   // (`currentWindow()` throws, as on mobile), and `Window.open` throws.
+@@ -47,7 +46,7 @@ export function configureAPIs(nsh, modules, dom, active, env, page = {}) {
+       get: () => null,
+     },
+   );
+-  if (desktop) Object.assign(desktop, {
++  modules.configure("nsh/desktop", {
+     isAvailable: false, titleBar: env.titleBar, Window,
+     currentWindow() {
+       const error = new Error("currentWindow(): there is no window here: on iOS, Android, the web and the terminal a <Window> renders its content in the app's one surface");
+diff --git a/crates/nsh-platform-web/web/browser/scope.test.mjs b/crates/nsh-platform-web/web/browser/scope.test.mjs
+index 1e5307a..18a8f32 100644
+--- a/crates/nsh-platform-web/web/browser/scope.test.mjs
++++ b/crates/nsh-platform-web/web/browser/scope.test.mjs
+@@ -1,11 +1,12 @@
+ import test from "node:test";
+ import assert from "node:assert/strict";
+ import { configureAPIs } from "./scope.js";
++import { createModules } from "./modules.js";
+ 
+ test("desktop tray and global shortcuts retain their off-platform behavior", async () => {
+-  const desktop = {};
+-  const modules = { exports: new Map([["nsh/desktop", desktop]]) };
++  const modules = createModules(() => [], {}, () => true, () => {});
+   configureAPIs({}, modules, {}, () => true, { titleBar: () => ({ height: 0 }) });
++  const desktop = modules.exports.get("nsh/desktop");
+   assert.equal(desktop.isAvailable, false);
+   desktop.Tray.set({ tooltip: "Gallery", menu: [] });
+   desktop.Tray.set(null);
+@@ -19,10 +20,10 @@ test("desktop tray and global shortcuts retain their off-platform behavior", asy
+ });
+ 
+ test("the window API: there are no windows, and <Window> renders its content", () => {
+-  const desktop = {};
+-  const modules = { exports: new Map([["nsh/desktop", desktop]]) };
++  const modules = createModules(() => [], {}, () => true, () => {});
+   const titleBar = () => ({ height: 0, left: 0, right: 0 });
+   configureAPIs({}, modules, {}, () => true, { titleBar });
++  const desktop = modules.exports.get("nsh/desktop");
+   assert.equal(desktop.isAvailable, false);
+   assert.deepEqual(desktop.titleBar(), { height: 0, left: 0, right: 0 });
+   assert.deepEqual(desktop.windows(), []);

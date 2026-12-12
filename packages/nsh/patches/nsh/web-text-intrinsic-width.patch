@@ -1,0 +1,136 @@
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index 48105e2..f1b165f 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -16171,7 +16171,7 @@ fn measure_text<M: TextEngine>(
+     }
+     // Only wrapping, unclamped text can reuse its line breaks across widths.
+     let greedy = engine.breaks_lines_greedily() && cx.text.max_lines == 0 && !cx.text.no_wrap;
+-    let intrinsic_nowrap = cx.text.no_wrap && max_width.is_none();
++    let intrinsic_single_line = max_width.is_none() && (cx.text.no_wrap || cx.text.max_lines == 1);
+     let size = match cache.get(cx.layout_hash, typed) {
+         Some(size) => size,
+         None => {
+@@ -16192,9 +16192,10 @@ fn measure_text<M: TextEngine>(
+             let ratio = cache.pixel_ratio();
+             let layout_size = |size: Size<Points>| {
+                 cache.on_cells(size).unwrap_or_else(|| {
+-                    if intrinsic_nowrap {
++                    if intrinsic_single_line {
+                         // Flex adds the raw advances before the frame's edges
+-                        // snap. No-wrap text can draw past that frame.
++                        // snap. Text that can ellipsize uses the unrounded
++                        // width for typesetting, so snapping cannot cut it.
+                         size
+                     } else {
+                         // A wider text box keeps the last glyph on its line.
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index 4d0ab40..b4b4005 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -45228,6 +45228,50 @@ fn nowrap_button_row_snaps_raw_advances_and_keeps_the_last_glyph() {
+     }
+ }
+
++#[test]
++fn truncate_label_snaps_its_frame_without_moving_the_next_icon() {
++    let insert = |parent, child| Op::Insert {
++        parent,
++        child,
++        before: None,
++    };
++    for ratio in [1.0, 2.0] {
++        let mut c = Core::new(HairEngine(48.125), size_pt(240.0, 80.0));
++        at_ratio(&mut c, ratio);
++        apply(
++            &mut c,
++            vec![
++                Op::Create {
++                    id: 2,
++                    tag: Tag::View,
++                },
++                class_op(2, "flex-row gap-1"),
++                insert(ROOT_ID, 2),
++                Op::Create {
++                    id: 3,
++                    tag: Tag::Text,
++                },
++                class_op(3, "min-w-0 truncate"),
++                insert(2, 3),
++                Op::CreateText {
++                    id: 4,
++                    text: "In work".into(),
++                },
++                insert(3, 4),
++                Op::Create {
++                    id: 5,
++                    tag: Tag::View,
++                },
++                class_op(5, "size-3.5 shrink-0"),
++                insert(2, 5),
++            ],
++        );
++        let batch = c.commit().unwrap();
++        assert_eq!(frame_of(&batch, 3).unwrap().size.width, Points(48.0));
++        assert_eq!(frame_of(&batch, 5).unwrap().origin.x, Points(52.0));
++    }
++}
++
+ /// One line `.0` points wide, as a platform engine measures a short label;
+ /// in a narrower width it takes two lines.
+ struct HairEngine(f32);
+diff --git a/crates/nsh-platform-web/src/text.rs b/crates/nsh-platform-web/src/text.rs
+index 6c956d0..1e6e454 100644
+--- a/crates/nsh-platform-web/src/text.rs
++++ b/crates/nsh-platform-web/src/text.rs
+@@ -1428,12 +1428,14 @@ impl TextEngine for WebTextEngine {
+             Some(max) => width.min(max),
+             None => width,
+         };
+-        // The width rounds up so a measured width never wraps the text when
+-        // laid out at it. The height stays exact, as on the other backends:
+-        // a fractional line height stacks like a View of that height, and
+-        // layout snaps the final edges to device pixels (rounding up per
+-        // label added up to a point per label).
+-        Size::new(Points(width.ceil()), Points(height))
++        let width = if max_width.is_none() && (prepared.no_wrap || prepared.max_lines == 1) {
++            // Flex uses the intrinsic advance; the core snaps the frame.
++            width
++        } else {
++            // A measured width must still fit the same wrapped lines.
++            width.ceil()
++        };
++        Size::new(Points(width), Points(height))
+     }
+
+     fn first_baseline(&self, prepared: &Prepared, width: Points) -> Option<Points> {
+diff --git a/crates/nsh-platform-web/tests/text_engine/line_box.rs b/crates/nsh-platform-web/tests/text_engine/line_box.rs
+index 6fec72f..10a81d3 100644
+--- a/crates/nsh-platform-web/tests/text_engine/line_box.rs
++++ b/crates/nsh-platform-web/tests/text_engine/line_box.rs
+@@ -49,3 +49,25 @@ fn a_fractional_line_height_is_measured_exactly() {
+     assert_eq!(engine.measure(&p, None).height, Points(22.75));
+     assert_eq!(engine.measure(&p, Some(Points(60.0))).height, Points(68.25));
+ }
++
++#[test]
++fn single_line_measurement_keeps_fractional_advances() {
++    let engine = WebTextEngine::default();
++    let style = ResolvedTextStyle {
++        letter_spacing: Points(0.0625),
++        ..ResolvedTextStyle::default()
++    };
++    for (no_wrap, max_lines) in [(true, 0), (false, 1)] {
++        let mut t = AttributedText {
++            no_wrap,
++            max_lines,
++            ..AttributedText::default()
++        };
++        t.push("In work", style);
++        let prepared = engine.prepare(&t);
++        let size = engine.measure(&prepared, None);
++        assert_eq!(size.width.0.fract(), 0.4375);
++        let layout = engine.layout(&prepared, size);
++        assert_eq!(engine.lines(&layout)[0].end, 7);
++    }
++}

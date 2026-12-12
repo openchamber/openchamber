@@ -1,0 +1,366 @@
+diff --git a/crates/nsh-base/src/scrollbar.rs b/crates/nsh-base/src/scrollbar.rs
+index fbe9ced..37c438a 100644
+--- a/crates/nsh-base/src/scrollbar.rs
++++ b/crates/nsh-base/src/scrollbar.rs
+@@ -111,9 +111,8 @@ pub enum ScrollbarEntrance {
+ /// How a [`Scrollbar`] shows and hides (`gpui-base`'s `ScrollbarMotion`):
+ /// its fades run natively. The durations are milliseconds; `enter` and
+ /// `exit` default to zero, so the bar snaps in and out: the timing is the
+-/// app's. An `always` bar, or one while the user asks for less motion,
+-/// never animates. A reversed fade keeps its speed: it runs for the share
+-/// of its duration still to cover. The thumb's width on hover is the
++/// app's. A bar snaps while the user asks for less motion. A reversed
++/// fade runs for the share of its duration still to cover. The thumb's width on hover is the
+ /// thumb's own style, and so is its motion (`transition-all`).
+ #[derive(Debug, Clone, Copy, PartialEq, JsObject)]
+ #[non_exhaustive]
+@@ -122,12 +121,12 @@ pub struct ScrollbarMotion {
+     /// (default `2000`).
+     #[prop(default = 2000.0)]
+     pub idle: f64,
+-    /// How long it takes to appear (default `0`): its opacity rises
+-    /// linearly, a slide eases out (cubic).
++    /// How long it takes to appear (default `0`). A fade uses CSS `ease`;
++    /// a slide eases out (cubic) while its opacity rises linearly.
+     #[prop(default)]
+     pub enter: f64,
+     /// How long it takes to fade away once `idle` is over (default `0`),
+-    /// easing in (cubic).
++    /// using CSS `ease` for a fade alone or cubic ease-in while sliding.
+     #[prop(default)]
+     pub exit: f64,
+     /// How it comes in (default `"fade"`).
+@@ -218,6 +217,7 @@ struct Fade {
+     opacity: f32,
+     position: f32,
+     target: f32,
++    position_target: f32,
+     entrance: ScrollbarEntrance,
+     start: Instant,
+     /// Milliseconds.
+@@ -230,6 +230,7 @@ impl Fade {
+             opacity: target,
+             position: target,
+             target,
++            position_target: target,
+             entrance: ScrollbarEntrance::Fade,
+             start: now(),
+             duration: 0.0,
+@@ -244,18 +245,25 @@ impl Fade {
+         } else {
+             1.0
+         };
+-        let entering = self.target > self.opacity || self.target > self.position;
+-        let ease_in = t * t * t;
+-        let (fade, slide) = if entering {
+-            (t, 1.0 - (1.0 - t).powi(3))
+-        } else {
+-            (ease_in, ease_in)
+-        };
++        let (fade, slide) = Self::easings(self.entrance, self.target == 1.0);
+         (
+-            self.opacity + (self.target - self.opacity) * fade,
+-            self.position + (self.target - self.position) * slide,
++            self.opacity + (self.target - self.opacity) * fade.sample(t),
++            self.position + (self.position_target - self.position) * slide.sample(t),
+         )
+     }
++
++    fn easings(entrance: ScrollbarEntrance, visible: bool) -> (Easing, Easing) {
++        let slide = Easing::Curve(
++            Curve::Cubic,
++            if visible { EaseMode::Out } else { EaseMode::In },
++        );
++        let fade = match entrance {
++            ScrollbarEntrance::Fade => Easing::EASE,
++            ScrollbarEntrance::SlideAndFade if visible => Easing::Linear,
++            ScrollbarEntrance::SlideAndFade => slide,
++        };
++        (fade, slide)
++    }
+ }
+
+ /// What the bar's parts and listeners share.
+@@ -403,8 +411,8 @@ impl Ctl {
+     /// dragged, while the pointer is on it in the `hover` mode (or in the
+     /// `scrolling` mode once it shows), or until `idle` after the last
+     /// activity.
+-    fn shown(self) -> bool {
+-        if !self.scrolls() {
++    fn shown(self, scrolls: bool) -> bool {
++        if !scrolls {
+             return false;
+         }
+         // The pointer reaches a hidden bar only where hover shows it
+@@ -416,7 +424,7 @@ impl Ctl {
+     }
+
+     /// Fades the bar toward `visible`, from where its fade is.
+-    fn fade_to(self, visible: bool, first: bool) {
++    fn fade_to(self, visible: bool, snap: bool) {
+         let target = if visible { 1.0 } else { 0.0 };
+         let motion = self.motion.get_untracked();
+         let mode = self.mode.get_untracked();
+@@ -425,7 +433,7 @@ impl Ctl {
+         } else {
+             motion.entrance
+         };
+-        let full = if first || mode == ScrollbarMode::Always || reduce_motion() {
++        let full = if snap || reduce_motion() {
+             0.0
+         } else if visible {
+             motion.enter
+@@ -443,28 +451,28 @@ impl Ctl {
+             return;
+         }
+         let (opacity, position) = fade.sample();
+-        let from = if visible && entrance == ScrollbarEntrance::Fade {
+-            1.0
++        let (from, position_target) = if entrance == ScrollbarEntrance::Fade {
++            (1.0, 1.0)
+         } else {
+-            position
++            (position, target)
+         };
+-        if from != position {
+-            self.position.set(from);
+-        }
+-        let distance = (target - opacity).abs().max((target - from).abs());
++        let distance = (target - opacity).abs().max((position_target - from).abs());
+         let duration = full * distance;
+-        let (fade_easing, slide_easing) = if visible {
+-            (Easing::Linear, Easing::Curve(Curve::Cubic, EaseMode::Out))
+-        } else {
+-            let ease_in = Easing::Curve(Curve::Cubic, EaseMode::In);
+-            (ease_in, ease_in)
+-        };
++        let (fade_easing, slide_easing) = Fade::easings(entrance, visible);
+         drop(self.opacity.timing(target, duration, fade_easing));
+-        drop(self.position.timing(target, duration, slide_easing));
++        if from != position_target {
++            drop(
++                self.position
++                    .timing(position_target, duration, slide_easing),
++            );
++        } else if from != position {
++            self.position.set(from);
++        }
+         self.fade.replace(Fade {
+             opacity,
+             position: from,
+             target,
++            position_target,
+             entrance,
+             start: now(),
+             duration,
+@@ -593,17 +601,20 @@ pub fn Scrollbar(props: ScrollbarProps, _cx: Scope<NoEvent>) -> impl IntoElement
+             ctl.touch();
+         }
+     });
+-    let shown = computed(move || ctl.shown());
++    let scrolls = computed(move || ctl.scrolls());
++    let shown = computed(move || ctl.shown(scrolls.get()));
+     let first = std::cell::Cell::new(true);
+     effect(move || {
+         let visible = shown.get();
+-        ctl.fade_to(visible, first.replace(false));
++        let first = first.replace(false);
++        // The thumb now fills the track when content fits. Hide it at once.
++        ctl.fade_to(visible, first || !scrolls.get());
+     });
+     // A hidden bar follows the pointer where it can show on hover (a
+     // mouse in the `hover` mode), as `gpui-base`'s does; elsewhere it lets
+     // the pointer through to what is under it.
+     let hover_reveals =
+-        move || ctl.mode.get() == ScrollbarMode::Hover && is_desktop() && ctl.scrolls();
++        move || ctl.mode.get() == ScrollbarMode::Hover && is_desktop() && scrolls.get();
+     // A hidden bar takes no touches anywhere in it: under the track's
+     // `none`, a view inside with `pointerEvents` of its own would take
+     // them again (CSS's inheritance), so the rail and the thumb's holder
+diff --git a/crates/nsh-base/tests/base/scrollbar.rs b/crates/nsh-base/tests/base/scrollbar.rs
+index 436a2a1..0f6c1ec 100644
+--- a/crates/nsh-base/tests/base/scrollbar.rs
++++ b/crates/nsh-base/tests/base/scrollbar.rs
+@@ -12,12 +12,12 @@ use std::{
+ };
+
+ use nsh_base::{
+-    ScrollbarEntrance, ScrollbarLook, ScrollbarMode, ScrollbarMotion, ScrollbarTheme, input,
+-    scrollbar, set_scrollbar_theme,
++    ScrollbarLook, ScrollbarMode, ScrollbarMotion, ScrollbarTheme, input, scrollbar,
++    set_scrollbar_theme,
+ };
+ use nsh_core::{
+     MountItem, NodeId, PointerEvents, Size, Transform,
+-    animation::{AnimationOp, AnimationProp, Driver},
++    animation::{AnimationOp, AnimationProp, Driver, Easing},
+     geometry::point,
+     platform::{Idiom, Os},
+     prelude::*,
+@@ -44,6 +44,7 @@ struct HarnessProps {
+ #[component]
+ fn Harness(props: HarnessProps) -> impl IntoElement {
+     let content = element_ref();
++    let mode = signal(props.mode);
+     let offset = signal(0.0_f32);
+     let height = signal(props.content);
+     let presses = signal(0);
+@@ -83,7 +84,7 @@ fn Harness(props: HarnessProps) -> impl IntoElement {
+                 .child(
+                     scrollbar()
+                         .scroll(content)
+-                        .mode(props.mode)
++                        .mode(move || mode.get())
+                         .motion(props.motion)
+                         // Under the thumb's 40 points over 1000 (the default is 48).
+                         .min_thumb_length(px(24.0))
+@@ -112,6 +113,21 @@ fn Harness(props: HarnessProps) -> impl IntoElement {
+                 .h(px(30.0))
+                 .on_press(move || height.set(150.0)),
+         )
++        .child(
++            view()
++                .test_id("toggle-always")
++                .w(px(80.0))
++                .h(px(30.0))
++                .on_press(move || {
++                    mode.update(|value| {
++                        *value = if *value == ScrollbarMode::Always {
++                            ScrollbarMode::Scrolling
++                        } else {
++                            ScrollbarMode::Always
++                        };
++                    });
++                }),
++        )
+ }
+
+ /// What the batches showed of the bar.
+@@ -123,8 +139,8 @@ struct Shown {
+     opacity: HashMap<NodeId, nsh_core::animation::NodeId>,
+     /// Where each animation node was set or last sent.
+     values: HashMap<nsh_core::animation::NodeId, f32>,
+-    /// The fades of the bar's opacity: their target and duration.
+-    fades: Vec<(f32, f32)>,
++    /// The fades of the bar's opacity: their target, duration and easing.
++    fades: Vec<(f32, f32, Easing)>,
+     /// Each batch that scrolled the target: whether it also moved a view
+     /// (the thumb).
+     scrolls: Vec<bool>,
+@@ -152,7 +168,7 @@ impl Seen {
+     }
+
+     /// The fades of the bar's opacity so far, taken.
+-    fn fades(&self) -> Vec<(f32, f32)> {
++    fn fades(&self) -> Vec<(f32, f32, Easing)> {
+         std::mem::take(&mut self.0.lock().unwrap().fades)
+     }
+ }
+@@ -257,13 +273,13 @@ fn start_full(
+                 }
+                 MountItem::Animation(AnimationOp::Start {
+                     node,
+-                    driver: Driver::Timing { to, duration_ms, .. },
++                    driver: Driver::Timing { to, duration_ms, easing, .. },
+                     ..
+                 }) => {
+                     seen.values.insert(*node, *to);
+                     let bar = seen.bar.and_then(|bar| seen.opacity.get(&bar).copied());
+                     if bar == Some(*node) {
+-                        seen.fades.push((*to, *duration_ms));
++                        seen.fades.push((*to, *duration_ms, *easing));
+                     }
+                 }
+                 _ => {}
+@@ -478,34 +494,44 @@ fn it_fades_in_and_out_by_its_motion() {
+     motion.enter = 300.0;
+     motion.exit = 500.0;
+     let (mut app, seen) = start_with(ScrollbarMode::Scrolling, motion, 1000.0);
++    app.pause_clock().unwrap();
+     assert!(seen.fades().is_empty(), "the first state snaps");
+     app.scroll("id:content", px(100.0)).unwrap();
+     app.wait_for("text:Offset 100").unwrap();
+-    assert_eq!(seen.fades(), vec![(1.0, 300.0)]);
++    assert_eq!(seen.fades(), vec![(1.0, 300.0, Easing::EASE)]);
+     app.fast_forward(Duration::from_millis(600)).unwrap();
+-    assert_eq!(seen.fades(), vec![(0.0, 500.0)]);
+-    // Brought back halfway through its exit (eased in: an eighth of the
+-    // way), it comes in over the share still to cover.
+-    app.fast_forward(Duration::from_millis(1000)).unwrap();
++    assert_eq!(seen.fades(), vec![(0.0, 500.0, Easing::EASE)]);
++    // Brought back partway through its exit, it comes in over the share
++    // still to cover.
++    app.fast_forward(Duration::from_millis(150)).unwrap();
+     app.scroll("id:content", px(100.0)).unwrap();
+     app.wait_for("text:Offset 200").unwrap();
+     let fades = seen.fades();
+     assert_eq!(fades.len(), 1);
+     assert_eq!(fades[0].0, 1.0);
+-    assert!(fades[0].1 > 0.0 && fades[0].1 <= 300.0, "{fades:?}");
++    assert!(fades[0].1 > 0.0 && fades[0].1 < 300.0, "{fades:?}");
++    assert_eq!(fades[0].2, Easing::EASE);
+ }
+
+ #[test]
+-fn an_always_bar_never_fades() {
++fn changing_mode_fades_the_bar_and_always_keeps_it_shown() {
+     let mut motion = ScrollbarMotion::default();
+-    motion.enter = 300.0;
+-    motion.exit = 500.0;
+-    motion.entrance = ScrollbarEntrance::SlideAndFade;
+-    let (mut app, seen) = start_with(ScrollbarMode::Always, motion, 1000.0);
++    motion.idle = 1000.0;
++    motion.enter = 200.0;
++    motion.exit = 200.0;
++    let (mut app, seen) = start_with(ScrollbarMode::Scrolling, motion, 1000.0);
++    assert!(!seen.shown());
++    app.press("id:toggle-always").unwrap();
++    assert!(seen.shown());
++    assert_eq!(seen.fades(), vec![(1.0, 200.0, Easing::EASE)]);
++
++    app.fast_forward(Duration::from_millis(1500)).unwrap();
+     assert!(seen.shown());
+-    app.scroll("id:content", px(100.0)).unwrap();
+-    app.wait_for("text:Offset 100").unwrap();
+     assert!(seen.fades().is_empty());
++
++    app.press("id:toggle-always").unwrap();
++    assert!(!seen.shown());
++    assert_eq!(seen.fades(), vec![(0.0, 200.0, Easing::EASE)]);
+ }
+
+ #[test]
+@@ -514,6 +540,17 @@ fn it_never_shows_while_the_content_fits() {
+     assert!(!seen.shown());
+ }
+
++#[test]
++fn a_bar_does_not_fade_out_as_a_full_height_thumb_when_content_fits() {
++    let mut motion = ScrollbarMotion::default();
++    motion.exit = 200.0;
++    let (mut app, seen) = start_with(ScrollbarMode::Always, motion, 1000.0);
++    assert!(seen.shown());
++    app.press("id:shrink").unwrap();
++    assert!(!seen.shown());
++    assert!(seen.fades().is_empty());
++}
++
+ #[derive(Clone, PartialEq, Props)]
+ struct BuiltInProps {
+     /// A list rather than a scroll view.
+diff --git a/crates/nsh-core/src/animation/ops.rs b/crates/nsh-core/src/animation/ops.rs
+index f4e69eb..55ab1c0 100644
+--- a/crates/nsh-core/src/animation/ops.rs
++++ b/crates/nsh-core/src/animation/ops.rs
+@@ -114,6 +114,11 @@ impl Easing {
+     /// CSS `ease`.
+     pub const EASE: Easing = Easing::Bezier(0.25, 0.1, 0.25, 1.0);
+
++    /// Evaluate the curve at normalized progress between `0` and `1`.
++    pub fn sample(self, progress: f32) -> f32 {
++        super::driver::ease(self, progress)
++    }
++
+     /// The curve played backwards (`1 - e(1 - t)`): what a keyframe segment
+     /// follows when its animation runs in reverse, as in CSS.
+     pub fn reversed(self) -> Easing {

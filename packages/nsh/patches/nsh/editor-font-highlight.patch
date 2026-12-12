@@ -1,0 +1,88 @@
+diff --git a/crates/nsh-base/src/editor/controller.rs b/crates/nsh-base/src/editor/controller.rs
+index b720615..f927701 100644
+--- a/crates/nsh-base/src/editor/controller.rs
++++ b/crates/nsh-base/src/editor/controller.rs
+@@ -306,6 +306,7 @@ impl Ed {
+                 st.relayout();
+                 drop(st);
+                 ed.bump_text();
++                ed.schedule_highlight();
+             }
+         });
+         let ed = self.clone();
+@@ -321,6 +322,9 @@ impl Ed {
+                 }
+                 drop(st);
+                 ed.bump_text();
++                if !folding {
++                    ed.schedule_highlight();
++                }
+                 ed.report_folds();
+             }
+         });
+@@ -370,6 +374,7 @@ impl Ed {
+                 st.relayout();
+                 drop(st);
+                 ed.bump_text();
++                ed.schedule_highlight();
+             }
+         });
+         let ed = self.clone();
+diff --git a/crates/nsh-base/tests/base/editor_languages.rs b/crates/nsh-base/tests/base/editor_languages.rs
+index 334dc2f..cfe1708 100644
+--- a/crates/nsh-base/tests/base/editor_languages.rs
++++ b/crates/nsh-base/tests/base/editor_languages.rs
+@@ -127,6 +127,7 @@ fn Harness(props: HarnessProps) -> impl IntoElement {
+         register_highlighter("rs", || Box::new(Notes::default()));
+     }
+     let value = signal(props.text.clone());
++    let font_size = signal(px(13.0));
+     let language = SharedString::from(props.language.clone());
+     let shown = match props.diff {
+         true => diff_view()
+@@ -138,6 +139,7 @@ fn Harness(props: HarnessProps) -> impl IntoElement {
+         false => editor()
+             .language(language)
+             .default_value(props.text.clone())
++            .font_size(move || font_size.get())
+             .on_change(move |text: &SharedString| value.set(text.to_string()))
+             .size_full()
+             .into_element(),
+@@ -151,6 +153,13 @@ fn Harness(props: HarnessProps) -> impl IntoElement {
+                 .child(shown),
+         )
+         .child(text(move || format!("Value {:?}", value.get())))
++        .child(
++            view()
++                .test_id("increase-font-size")
++                .w(px(20.0))
++                .h(px(20.0))
++                .on_press(move || font_size.set(px(18.0))),
++        )
+ }
+ 
+ /// The harness of `props` on a Linux desktop's headless surface, with
+@@ -217,6 +226,23 @@ fn the_apps_highlighter_colors_a_registered_language() {
+     assert!(!done.italic);
+ }
+ 
++#[test]
++fn changing_the_editor_font_size_keeps_syntax_highlighting() {
++    let mut app = start(props("notes", "a note"));
++    see_comment(&mut app, "note");
++    let selector = "id:editor >> text:note";
++    let original_size = app.screen().span_style(selector).unwrap().font_size;
++
++    app.press("id:increase-font-size").unwrap();
++    app.wait_until("editor font size increased", Duration::from_secs(5), |screen| {
++        screen
++            .span_style(selector)
++            .is_ok_and(|style| style.font_size > original_size)
++    })
++    .unwrap();
++    see_comment(&mut app, "note");
++}
++
+ #[test]
+ fn a_registered_language_is_found_by_extension_and_edits_by_its_rules() {
+     let mut app = start(props("drafts/today.nts", "a note"));

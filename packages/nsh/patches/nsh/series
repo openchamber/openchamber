@@ -3,7 +3,6 @@
 macos-oversized-text-rgba8.patch
 0003-scrollbar-thumb-test-id.patch
 0004-test-text-lines.patch
-web-transcript-native-scrollbar.patch
 0003-load-error-fails-file.patch
 ../nsh-js-locale-compare-hook.patch
 ../nsh-linux-dialog-before-window-opens.patch
@@ -33,3 +32,15 @@ terminal-resize-events.patch
 list-revealed-rows-keep-shown-rows.patch
 linux-select-typing.patch
 linux-text-measure-device-pixels.patch
+macos-text-unquantized-glyphs.patch
+macos-input-text-like-texts.patch
+web-dev-full-bundle-reload.patch
+web-text-intrinsic-width.patch
+scrollbar-mode-opacity-fade.patch
+web-generic-fonts.patch
+web-compositor-scroll.patch
+web-source-map-url.patch
+text-fit-content.patch
+text-balance.patch
+editor-font-highlight.patch
+desktop-available.patch
