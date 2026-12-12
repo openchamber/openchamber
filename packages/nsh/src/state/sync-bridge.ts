@@ -137,6 +137,7 @@ export function bridgeSync(source: SyncSource): SyncRuntime {
     const liveBusy = new Map(source.live().items.map((item) => [item.id, item.busy]));
     untracked(() => {
       for (const entry of entries) {
+        if (!entry.directory) continue;
         let known = mirrored.get(entry.directory);
         if (!known) {
           known = { rows: new Map(), status: new Map() };

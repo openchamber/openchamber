@@ -1,10 +1,26 @@
 import React, { useEffect, useCallback, useMemo } from "react"
 import type { StoreApi } from "zustand"
 import { useStore } from "zustand"
+import { normalizePath } from "@/lib/pathNormalization"
 import { type DirectoryBootstrapReason, type DirectoryBootstrapPriority, type DirectoryStore } from "./child-store"
-import type { State } from "./types"
+import { INITIAL_STATE, type State } from "./types"
 import { EMPTY_SESSION_MESSAGE_LOAD_STATE, SessionMessageLoader, type SessionMessageLoadState } from "./session-message-loader"
 import { useSyncRuntime, useSyncSystem } from "./sync-runtime-context"
+
+// Hooks can mount before a directory is selected. This snapshot has no
+// directory owner and must never register, bootstrap, or persist a child.
+const ignoreUnscopedWrite = () => undefined
+const unscopedState: DirectoryStore = {
+  ...INITIAL_STATE,
+  patch: ignoreUnscopedWrite,
+  replace: ignoreUnscopedWrite,
+}
+const unscopedStore: StoreApi<DirectoryStore> = {
+  getState: () => unscopedState,
+  getInitialState: () => unscopedState,
+  setState: ignoreUnscopedWrite,
+  subscribe: () => ignoreUnscopedWrite,
+}
 
 export function useDirectoryStore(
   directory?: string,
@@ -15,13 +31,14 @@ export function useDirectoryStore(
   },
 ): StoreApi<DirectoryStore> {
   const runtime = useSyncRuntime()
-  const dir = React.useSyncExternalStore(
+  const dir = normalizePath(React.useSyncExternalStore(
     runtime.currentDirectory.subscribe,
     () => directory ?? runtime.currentDirectory.get(),
-  )
-  const store = runtime.childStores.ensureChild(dir, options)
+  ))
+  const store = dir ? runtime.childStores.ensureChild(dir, options) : unscopedStore
 
   useEffect(() => {
+    if (!dir) return
     runtime.childStores.pin(dir)
     return () => runtime.childStores.unpin(dir)
   }, [dir, runtime.childStores])
