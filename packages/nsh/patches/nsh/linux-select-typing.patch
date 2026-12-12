@@ -55,7 +55,7 @@ index fda17c8..75e293d 100644
              arm_tab();
          }
 diff --git a/crates/nsh-platform-linux/src/selectable_view.rs b/crates/nsh-platform-linux/src/selectable_view.rs
-index 8d446de..a65a08f 100644
+index 8d446de..cd67d1a 100644
 --- a/crates/nsh-platform-linux/src/selectable_view.rs
 +++ b/crates/nsh-platform-linux/src/selectable_view.rs
 @@ -21,12 +21,11 @@
@@ -209,7 +209,7 @@ index 8d446de..a65a08f 100644
          area.set_focusable(true);
          area.grab_focus();
      }
-@@ -1023,6 +1091,130 @@ mod tests {
+@@ -1023,6 +1091,144 @@ mod tests {
      use super::*;
      use crate::gtk_test::{run, show, surface, wait_until};
  
@@ -271,9 +271,23 @@ index 8d446de..a65a08f 100644
 +                buffer.text(&buffer.start_iter(), &buffer.end_iter(), false)
 +            };
 +            Xtest::with(|x| {
-+                assert!(x.focus(&window));
++                let mut x_focus = Err("editor not mapped".to_owned());
++                assert!(
++                    wait_until(|| {
++                        if !editor.is_mapped() || editor.width() == 0 {
++                            return false;
++                        }
++                        x_focus = x.focus_for_test(&window);
++                        x_focus.is_ok() && window.is_active()
++                    }),
++                    "could not focus the Xvfb window: {x_focus:?}; GTK mapped={}, active={}, editor mapped={}, width={}",
++                    window.is_mapped(), window.is_active(), editor.is_mapped(), editor.width()
++                );
 +                crate::text_input::focus(&field);
-+                assert!(wait_until(|| window.is_active() && editor.has_focus()));
++                assert!(
++                    wait_until(|| editor.has_focus()),
++                    "the Xvfb window is active but the editor did not get focus"
++                );
 +                assert!(x.stroke(&[], char_keysym('d')));
 +                assert!(wait_until(|| value() == "d"));
 +                assert!(x.stroke(&[], key_keysym(Key::Home)));
@@ -391,3 +405,50 @@ index 0cc567e..969c9ce 100644
  /// `Input`.
  pub(crate) fn config(surface: &Rc<Surface>, view: &NshView, config: &InputConfig) {
      let Some(input) = view.state().input.clone() else {
+diff --git a/crates/nsh-platform-linux/src/xtest.rs b/crates/nsh-platform-linux/src/xtest.rs
+index c924160..5937910 100644
+--- a/crates/nsh-platform-linux/src/xtest.rs
++++ b/crates/nsh-platform-linux/src/xtest.rs
+@@ -220,6 +220,42 @@ impl Xtest {
+         }
+     }
+ 
++    /// Checks whether X actually gave the mapped window focus. A mapped GDK
++    /// surface may not be viewable on the server yet; report BadMatch so
++    /// the test can retry instead of letting the asynchronous error escape.
++    #[cfg(test)]
++    pub(crate) fn focus_for_test(&self, window: &gtk::Window) -> Result<(), String> {
++        let surface = window
++            .surface()
++            .filter(|surface| window.is_mapped() && surface.is_mapped())
++            .ok_or_else(|| "GTK window or GDK surface is not mapped".to_owned())?;
++        let display = surface.display();
++        // SAFETY: the display and surface belong to GDK's X11 backend on
++        // this thread; the symbols have GDK's published signatures.
++        unsafe {
++            let push: unsafe extern "C" fn(*mut c_void) =
++                sym(std::ptr::null_mut(), c"gdk_x11_display_error_trap_push")
++                    .expect("GDK's X11 error trap");
++            let pop: unsafe extern "C" fn(*mut c_void) -> c_int =
++                sym(std::ptr::null_mut(), c"gdk_x11_display_error_trap_pop")
++                    .expect("GDK's X11 error trap");
++            let display = display.as_ptr().cast();
++            push(display);
++            self.focus(window);
++            let error = pop(display);
++            let xid = (self.surface_xid)(surface.as_ptr().cast());
++            let (mut now, mut revert) = (0, 0);
++            (self.get_input_focus)(self.display, &mut now, &mut revert);
++            if error == 0 && now == xid {
++                Ok(())
++            } else {
++                Err(format!(
++                    "X error {error} (8 = BadMatch), window {xid:#x}, X focus {now:#x}, revert {revert}"
++                ))
++            }
++        }
++    }
++
+     /// The key typing `keysym`, if the layout has one, and whether Shift
+     /// has to be held for it (the symbol is the key's second level).
+     fn keycode(&self, keysym: KeySym) -> Option<(u8, bool)> {
