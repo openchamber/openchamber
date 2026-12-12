@@ -47,6 +47,8 @@ export const normalizeTree = (tree) => {
     if (node.testID) converted.testID = node.testID
     if (node.radius) converted.corners = [node.radius, node.radius, node.radius, node.radius]
     if (node.hidden) converted.hidden = true
+    // Laid out wholly outside a scroll view's visible area.
+    if (node.bounds?.clipped) converted.clipped = true
     if (node.effectiveOpacity !== undefined && node.effectiveOpacity < 1) converted.effectiveOpacity = node.effectiveOpacity
     const painted = style(node)
     if (Object.keys(painted).length) converted.style = painted
@@ -57,6 +59,13 @@ export const normalizeTree = (tree) => {
       // A dump that measures the glyphs (the GTK dump) gives their extent beside the text view's box.
       converted.text = { content: node.text.text, color: node.text.color, font: { size: node.text.fontSize, weight: node.text.fontWeight, lineHeight: node.text.lineHeight } }
       if (node.textBounds) converted.text.box = box(node.textBounds)
+      if (node.text.partial) converted.text.partial = true
+      if (node.text.runs) converted.text.runs = node.text.runs
+    }
+    // The GTK dump names a view's accessibility role, and a link drawn as a span of a text, as the reference tree does.
+    if (node.role && node.name) {
+      converted.role = node.role
+      converted.name = node.name
     }
     return converted
   }
@@ -248,6 +257,68 @@ const fontHints = (hints, fontA = {}, fontB = {}, prefix = "") => {
   if ((fontA.features ?? "") !== (fontB.features ?? "")) hints.push(`${prefix}font features ${fontB.features ?? "none"} instead of ${fontA.features ?? "none"}`)
 }
 
+/**
+ * A text's runs as they show: whitespace has no visible color or weight, so
+ * a run of only whitespace joins the runs beside it, and neighbours with the
+ * same style are one run. Two engines cut runs at different spaces
+ * (" return " against "return ").
+ */
+export const visibleRuns = (runs) => {
+  const style = (run) => `${run.color ?? ""}|${run.font?.weight ?? ""}|${run.font?.style ?? ""}|${run.font?.family ?? ""}|${run.font?.size ?? ""}`
+  const out = []
+  for (const run of runs) {
+    if (!run.content.trim()) continue
+    const last = out.at(-1)
+    if (last && style(last) === style(run)) last.content += run.content
+    else out.push({ ...run })
+  }
+  return out
+}
+
+const MONOSPACE = /mono|courier|consolas|menlo|monaco/i
+
+/**
+ * Whether two boxes of the same monospaced text differ only by whole spaces
+ * at its ends: one side measures an element's whole text (its indent, a
+ * token's trailing space), the other its glyphs. The glyphs then start and
+ * end the same number of advances (0.6 em) apart as the boxes' edges.
+ */
+const onlyEndSpaces = (reference, nsh) => {
+  const font = reference.node.text.font
+  if (!MONOSPACE.test(font?.family ?? "") || !font?.size) return false
+  const advance = font.size * 0.602
+  const [rx, , rw] = reference.bounds
+  const [nx, , nw] = nsh.bounds
+  const spaces = (delta) => {
+    const count = Math.round(delta / advance)
+    return Math.abs(delta - count * advance) <= 0.6 ? count : null
+  }
+  const start = spaces(nx - rx)
+  const end = spaces(nx + nw - (rx + rw))
+  if (start === null || end === null || (start === 0 && end === 0)) return false
+  // Both inside the other's box: the narrower one starts after and ends before.
+  if (!((start >= 0 && end <= 0) || (start <= 0 && end >= 0))) return false
+  // The narrower box is its glyphs (its text's advances), and the wider one
+  // is that many advances more: what it measures beyond them is spaces (a
+  // reader that trims an element's text keeps its box).
+  const length = (item) => [...(item.node.text.content ?? "").trim()].length
+  const glyphs = (item, extra) => Math.abs(item.bounds[2] - (length(item) + extra) * advance) <= 0.6 + 0.01 * length(item) * advance
+  const referenceWider = start > 0 || end < 0
+  const extra = Math.abs(start) + Math.abs(end)
+  if (!(referenceWider ? glyphs(nsh, 0) && glyphs(reference, extra) : glyphs(reference, 0) && glyphs(nsh, extra))) return false
+  // Where the wider side's own text keeps its end spaces, they are on the
+  // ends its box reaches past: an indent at the start, a trailing space at
+  // the end (a reader may collapse a run of them to one, so their side
+  // counts, not their number). A reader that trims them leaves only the box
+  // to go by.
+  const wider = referenceWider ? reference : nsh
+  const raw = wider.node.text.runs?.length ? wider.node.text.runs.map((run) => run.content).join("") : (wider.node.text.content ?? "")
+  const lead = /^\s/.test(raw)
+  const trail = /\s$/.test(raw)
+  if (!lead && !trail) return true
+  return (start === 0 || lead) && (end === 0 || trail)
+}
+
 const compareText = (reference, nsh) => {
   const hints = []
   const a = reference.node.text
@@ -257,17 +328,23 @@ const compareText = (reference, nsh) => {
   // Vertically a text is compared by its middle: one side may give the glyphs' extent and the
   // other the line box around them, which adds the same leading above and below.
   const middle = (item) => [item.bounds[0], item.bounds[1] + item.bounds[3] / 2, item.bounds[2], 0]
-  geometry(hints, { bounds: middle(reference) }, { bounds: middle(nsh) }, (axis, value) => (axis === "width" ? (partial ? Infinity : Math.max(TOLERANCE.textPx, value * TOLERANCE.textRatio)) : TOLERANCE.textPx))
-  const fontA = a.font ?? {}
-  const fontB = b.font ?? {}
+  const spaced = onlyEndSpaces(reference, nsh)
+  geometry(hints, { bounds: middle(reference) }, { bounds: middle(nsh) }, (axis, value) =>
+    spaced && (axis === "x" || axis === "width") ? Infinity : axis === "width" ? (partial ? Infinity : Math.max(TOLERANCE.textPx, value * TOLERANCE.textRatio)) : TOLERANCE.textPx)
+  const runsA = visibleRuns(a.runs ?? [])
+  const runsB = visibleRuns(b.runs ?? [])
+  // A text in several styles is compared run by run: its own color and
+  // weight are the element's on one side (the reference reads the element)
+  // and its runs' on the other (a dump reads glyph runs).
+  const styled = runsA.length > 1 && runsB.length > 1
+  const fontA = styled ? { ...a.font, weight: undefined } : (a.font ?? {})
+  const fontB = styled ? { ...b.font, weight: undefined } : (b.font ?? {})
   fontHints(hints, fontA, fontB)
   if (fontA.lineHeight && fontB.lineHeight && Math.abs(fontA.lineHeight - fontB.lineHeight) > TOLERANCE.lineHeightPx) hints.push(`line height ${fontB.lineHeight} instead of ${fontA.lineHeight}`)
   if (Math.abs((fontA.letterSpacing ?? 0) - (fontB.letterSpacing ?? 0)) > TOLERANCE.letterSpacingPx) hints.push(`letter spacing ${fontB.letterSpacing ?? 0} instead of ${fontA.letterSpacing ?? 0}`)
   if (a.lines && b.lines && a.lines !== b.lines) hints.push(`${b.lines} lines instead of ${a.lines}`)
-  const color = colorHint("color", a.color, a.colorTokens, b.color, b.colorTokens ?? b.colorToken)
+  const color = styled ? null : colorHint("color", a.color, a.colorTokens, b.color, b.colorTokens ?? b.colorToken)
   if (color) hints.push(color)
-  const runsA = a.runs ?? []
-  const runsB = b.runs ?? []
   if (runsA.length > 1 || runsB.length > 1) {
     if (runsA.length !== runsB.length) hints.push(`${runsB.length || 1} styled runs instead of ${runsA.length || 1}`)
     else {
@@ -289,21 +366,39 @@ const compareText = (reference, nsh) => {
  * reference does not have. Positions are relative to each tree's root (the
  * crop for a crop) unless `absolute`.
  */
-export const compareTrees = (referenceTree, nshTree, { absolute = false, widthPx = TOLERANCE.boxPx, skip } = {}) => {
+export const compareTrees = (referenceTree, nshTree, { absolute = false, widthPx = TOLERANCE.boxPx, skip, pseudo } = {}) => {
   const reference = normalizeTree(referenceTree)
   const nsh = normalizeTree(nshTree)
   const unreported = new Set([...(reference.unreported ?? []), ...(nsh.unreported ?? [])])
   const left = facets(reference, absolute, widthPx, skip)
   const right = facets(nsh, absolute, widthPx, skip)
   const controls = pair(left.controls, right.controls)
-  const texts = pair(left.texts, right.texts)
+  const texts = joinWrapped(pair(left.texts, right.texts))
   const hints = []
   const at = (item) => item.bounds
   // `reference` and `nsh` are the two boxes a hint compares (a text's extent for a text), for triage.mjs.
   for (const [a, b] of controls.pairs) for (const hint of compareControl(a, b, unreported)) hints.push({ kind: "control", at: at(a), label: a.label, hint, reference: a.bounds, nsh: b.bounds })
   for (const [a, b] of texts.pairs) for (const hint of compareText(a, b)) hints.push({ kind: "text", at: at(a), label: a.label, hint, reference: a.bounds, nsh: b.bounds })
   for (const item of [...controls.missing, ...texts.missing]) hints.push({ kind: "missing", at: at(item), label: item.label, hint: `missing in NSH (reference at ${at(item).slice(0, 2).join(",")}, ${at(item)[2]}×${at(item)[3]})`, reference: item.bounds, nsh: null })
-  for (const item of [...controls.extra, ...texts.extra]) hints.push({ kind: "extra", at: at(item), label: item.label, hint: `not in the reference (NSH at ${at(item).slice(0, 2).join(",")})`, reference: null, nsh: item.bounds })
+  // Texts the reference draws as generated content (a list's `::marker`, a
+  // code line's `::before` counter) are not in its tree: an NSH text that
+  // only matches `pseudo` is listed apart, never silently dropped.
+  const drawnByPseudo = []
+  // An NSH text laid out past a scroll view's visible area that the
+  // reference lacks: a virtualized list in the reference renders only the
+  // rows near its viewport. Listed apart, as generated content is.
+  const clipped = []
+  for (const item of [...controls.extra, ...texts.extra]) {
+    if (pseudo && item.node.text?.content && pseudo.test(item.node.text.content.trim())) {
+      drawnByPseudo.push({ label: item.label, at: at(item) })
+      continue
+    }
+    if (item.node.clipped) {
+      clipped.push({ label: item.label, at: at(item) })
+      continue
+    }
+    hints.push({ kind: "extra", at: at(item), label: item.label, hint: `not in the reference (NSH at ${at(item).slice(0, 2).join(",")})`, reference: null, nsh: item.bounds })
+  }
   hints.sort((a, b) => a.at[1] - b.at[1] || a.at[0] - b.at[0])
   return {
     matched: { controls: controls.pairs.length, texts: texts.pairs.length },
@@ -311,11 +406,59 @@ export const compareTrees = (referenceTree, nshTree, { absolute = false, widthPx
     nsh: { controls: right.controls.length, texts: right.texts.length },
     tolerance: { ...TOLERANCE, widthPx },
     hints,
+    pseudo: drawnByPseudo,
+    clipped,
   }
+}
+
+const words = (text) => text.replace(/\s+/g, " ").trim()
+
+/**
+ * A reference text that wraps (one element, its box around its lines) pairs
+ * with the NSH texts of those lines when they spell it in order: a dump
+ * that measures lines cuts it there. Its box is then theirs together.
+ */
+const joinWrapped = ({ pairs, missing, extra }) => {
+  const left = []
+  const taken = new Set()
+  for (const item of missing) {
+    const want = words(item.node.text?.content ?? "")
+    if ((item.node.text?.lines ?? 1) < 2 || !want) {
+      left.push(item)
+      continue
+    }
+    const order = extra.filter((other) => !taken.has(other)).sort((p, q) => p.bounds[1] - q.bounds[1] || p.bounds[0] - q.bounds[0])
+    let found = null
+    for (let start = 0; start < order.length && !found; start += 1) {
+      let spelled = ""
+      for (let end = start; end < order.length; end += 1) {
+        const piece = words(order[end].node.text?.content ?? "")
+        // A line break stands for the space it replaced, or for none where
+        // a word itself broke.
+        spelled += spelled && want[spelled.length] === " " ? ` ${piece}` : piece
+        if (!want.startsWith(spelled)) break
+        if (spelled === want && end > start) found = order.slice(start, end + 1)
+      }
+    }
+    if (!found) {
+      left.push(item)
+      continue
+    }
+    for (const part of found) taken.add(part)
+    const x = Math.min(...found.map((part) => part.bounds[0]))
+    const y = Math.min(...found.map((part) => part.bounds[1]))
+    const right = Math.max(...found.map((part) => part.bounds[0] + part.bounds[2]))
+    const bottom = Math.max(...found.map((part) => part.bounds[1] + part.bounds[3]))
+    const text = { ...found[0].node.text, content: item.node.text.content, lines: found.length, runs: found.flatMap((part) => part.node.text?.runs ?? []) }
+    pairs.push([item, { ...found[0], node: { ...found[0].node, text }, bounds: [x, y, right - x, bottom - y] }])
+  }
+  return { pairs, missing: left, extra: extra.filter((item) => !taken.has(item)) }
 }
 
 export const formatHints = (result) => {
   const lines = result.hints.map(({ label, hint }) => `${label}: ${hint}`)
+  if (result.clipped?.length) lines.push(`${result.clipped.length} NSH texts laid out past a scroll view's visible area that the reference does not render: ${result.clipped.map((item) => item.label).join(", ")}`)
+  if (result.pseudo?.length) lines.push(`${result.pseudo.length} NSH texts the reference draws as pseudo-elements (--pseudo): ${result.pseudo.map((item) => item.label).join(", ")}`)
   lines.push(`${result.hints.length} hints; matched ${result.matched.controls} of ${result.reference.controls} controls and ${result.matched.texts} of ${result.reference.texts} texts`)
   return lines.join("\n")
 }

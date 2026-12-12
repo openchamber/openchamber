@@ -46,7 +46,7 @@ const HELP = `Usage: node scripts/reference/ref.mjs <command> [options]
       owner=<component or file>, ax=<role>[<name>], text=<text>, testid=<id>.
 
   compare <reference tree.json> <nsh layout.json> [--json] [--absolute]
-      [--width-tolerance <px>] [--skip <test-id regex>]
+      [--width-tolerance <px>] [--skip <test-id regex>] [--pseudo <text regex>]
       Print what the NSH tree does differently, one hint per line; exit 1
       when there is any. Takes this tool's trees and packages/nsh's unit
       dumps (react.*.layout.json, tools/layout-dump) as they are.`
@@ -63,7 +63,7 @@ const parseArgs = (argv) => {
     else if (value === "--absolute") options.absolute = true
     else if (value.startsWith("--")) {
       const name = value.slice(2)
-      if (!["max", "idle", "chrome", "state", "theme", "lang", "width", "height", "steps", "crop", "index", "out", "width-tolerance", "skip"].includes(name)) throw new Error(`Unknown option: ${value}`)
+      if (!["max", "idle", "chrome", "state", "theme", "lang", "width", "height", "steps", "crop", "index", "out", "width-tolerance", "skip", "pseudo"].includes(name)) throw new Error(`Unknown option: ${value}`)
       const next = rest[++index]
       if (next === undefined) throw new Error(`${value} needs a value`)
       options[name] = numeric.has(name) ? Number(next) : next
@@ -174,7 +174,8 @@ const compare = (options) => {
   if (!referenceFile || !nshFile) throw new Error("compare needs a reference tree.json and an NSH layout JSON")
   const read = (file) => JSON.parse(readFileSync(resolve(file), "utf8"))
   const skip = options.skip === undefined ? undefined : new RegExp(options.skip)
-  const result = compareTrees(read(referenceFile), read(nshFile), { absolute: options.absolute, widthPx: options["width-tolerance"], skip })
+  const pseudo = options.pseudo === undefined ? undefined : new RegExp(options.pseudo)
+  const result = compareTrees(read(referenceFile), read(nshFile), { absolute: options.absolute, widthPx: options["width-tolerance"], skip, pseudo })
   if (options.json) console.log(JSON.stringify(result, null, 1))
   else console.log(formatHints(result))
   return result.hints.length ? 1 : 0

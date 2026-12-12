@@ -1,0 +1,1046 @@
+{
+  "source": "nsh-gtk",
+  "unit": "stash-dialog",
+  "scheme": "dark",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "nodes": [
+    {
+      "id": 2,
+      "kind": "Modal",
+      "parent": 1,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 4,
+      "kind": "View",
+      "parent": 2,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#120f0eff",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 6,
+      "kind": "View",
+      "parent": 4,
+      "testID": "fixture",
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#120f0eff",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 8,
+      "kind": "Modal",
+      "parent": 6,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 10,
+      "kind": "View",
+      "parent": 8,
+      "testID": "stash-dialog-backdrop",
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#0000005c",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 12,
+      "kind": "View",
+      "parent": 8,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 14,
+      "kind": "View",
+      "parent": 12,
+      "testID": "stash-dialog",
+      "radius": 20,
+      "bounds": {
+        "x": 416,
+        "y": 247,
+        "width": 448,
+        "height": 306,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 416,
+        "y": 247,
+        "width": 448,
+        "height": 306,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#120f0eff",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 16,
+      "kind": "View",
+      "parent": 14,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 436,
+        "y": 267,
+        "width": 408,
+        "height": 46,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 436,
+        "y": 267,
+        "width": 408,
+        "height": 46,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 18,
+      "kind": "View",
+      "parent": 16,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 436,
+        "y": 267,
+        "width": 408,
+        "height": 20,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 436,
+        "y": 267,
+        "width": 408,
+        "height": 20,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 20,
+      "kind": "Image",
+      "parent": 18,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 436,
+        "y": 267,
+        "width": 20,
+        "height": 20,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 436,
+        "y": 267,
+        "width": 20,
+        "height": 20,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 22,
+      "kind": "View",
+      "parent": 18,
+      "testID": "stash-dialog-title",
+      "radius": 0,
+      "bounds": {
+        "x": 464,
+        "y": 270,
+        "width": 161,
+        "height": 14,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 464,
+        "y": 270,
+        "width": 161,
+        "height": 14,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 24,
+      "kind": "Text",
+      "parent": 22,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 464,
+        "y": 270,
+        "width": 161,
+        "height": 14,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 464,
+        "y": 270,
+        "width": 161,
+        "height": 14,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "Uncommitted Changes",
+        "color": "#ebe7dcff",
+        "fontSize": 14,
+        "fontWeight": 600,
+        "lineHeight": 14
+      }
+    },
+    {
+      "id": 28,
+      "kind": "View",
+      "parent": 16,
+      "testID": "stash-dialog-description",
+      "radius": 0,
+      "bounds": {
+        "x": 436,
+        "y": 295,
+        "width": 408,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 436,
+        "y": 295,
+        "width": 408,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 30,
+      "kind": "Text",
+      "parent": 28,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 436,
+        "y": 295,
+        "width": 304,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 436,
+        "y": 295,
+        "width": 304,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "Stash your local changes before starting the merge.",
+        "color": "#9a978dff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      }
+    },
+    {
+      "id": 34,
+      "kind": "View",
+      "parent": 14,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 436,
+        "y": 329,
+        "width": 408,
+        "height": 108,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 436,
+        "y": 329,
+        "width": 408,
+        "height": 108,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 36,
+      "kind": "Text",
+      "parent": 34,
+      "testID": "stash-dialog-intro",
+      "radius": 0,
+      "bounds": {
+        "x": 436,
+        "y": 337,
+        "width": 408,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 436,
+        "y": 337,
+        "width": 408,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "This will:",
+        "color": "#9a978dff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      }
+    },
+    {
+      "id": 40,
+      "kind": "View",
+      "parent": 34,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 436,
+        "y": 367,
+        "width": 408,
+        "height": 62,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 436,
+        "y": 367,
+        "width": 408,
+        "height": 62,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 42,
+      "kind": "Text",
+      "parent": 40,
+      "testID": "stash-dialog-step-1",
+      "radius": 0,
+      "bounds": {
+        "x": 436,
+        "y": 367,
+        "width": 408,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 436,
+        "y": 367,
+        "width": 408,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "1. Stash your uncommitted changes",
+        "color": "#ebe7dcff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      }
+    },
+    {
+      "id": 48,
+      "kind": "Text",
+      "parent": 40,
+      "testID": "stash-dialog-step-2",
+      "radius": 0,
+      "bounds": {
+        "x": 436,
+        "y": 389,
+        "width": 408,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 436,
+        "y": 389,
+        "width": 408,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "2. Merge with main",
+        "color": "#ebe7dcff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      }
+    },
+    {
+      "id": 58,
+      "kind": "Text",
+      "parent": 40,
+      "testID": "stash-dialog-step-3",
+      "radius": 0,
+      "bounds": {
+        "x": 436,
+        "y": 411,
+        "width": 408,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 436,
+        "y": 411,
+        "width": 408,
+        "height": 18,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "3. Restore your stashed changes",
+        "color": "#ebe7dcff",
+        "fontSize": 12.5,
+        "fontWeight": 400,
+        "lineHeight": 18
+      }
+    },
+    {
+      "id": 64,
+      "kind": "View",
+      "parent": 14,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 436,
+        "y": 453,
+        "width": 408,
+        "height": 36,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 436,
+        "y": 453,
+        "width": 408,
+        "height": 36,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 70,
+      "kind": "View",
+      "parent": 64,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 436,
+        "y": 464,
+        "width": 14,
+        "height": 14,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 436,
+        "y": 464,
+        "width": 14,
+        "height": 14,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 72,
+      "kind": "View",
+      "parent": 70,
+      "testID": "stash-dialog-restore",
+      "radius": 4,
+      "bounds": {
+        "x": 436,
+        "y": 464,
+        "width": 14,
+        "height": 14,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 436,
+        "y": 464,
+        "width": 14,
+        "height": 14,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 66,
+      "kind": "Text",
+      "parent": 64,
+      "testID": "stash-dialog-restore-label",
+      "radius": 0,
+      "bounds": {
+        "x": 458,
+        "y": 461,
+        "width": 238,
+        "height": 20,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 458,
+        "y": 461,
+        "width": 238,
+        "height": 20,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "Restore stashed changes after merge",
+        "color": "#ebe7dcff",
+        "fontSize": 13.5,
+        "fontWeight": 400,
+        "lineHeight": 20
+      }
+    },
+    {
+      "id": 80,
+      "kind": "View",
+      "parent": 14,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 436,
+        "y": 505,
+        "width": 408,
+        "height": 28,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 436,
+        "y": 505,
+        "width": 408,
+        "height": 28,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 82,
+      "kind": "View",
+      "parent": 80,
+      "testID": "stash-dialog-cancel",
+      "radius": 7,
+      "bounds": {
+        "x": 709,
+        "y": 505,
+        "width": 63,
+        "height": 28,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 709,
+        "y": 505,
+        "width": 63,
+        "height": 28,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 88,
+      "kind": "View",
+      "parent": 80,
+      "testID": "stash-dialog-confirm",
+      "radius": 7,
+      "bounds": {
+        "x": 780,
+        "y": 505,
+        "width": 64,
+        "height": 28,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 780,
+        "y": 505,
+        "width": 64,
+        "height": 28,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": "#dd85512c",
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 90,
+      "kind": "Text",
+      "parent": 88,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 791,
+        "y": 509,
+        "width": 42,
+        "height": 20,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 791,
+        "y": 509,
+        "width": 42,
+        "height": 20,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "Merge",
+        "color": "#e2996fff",
+        "fontSize": 13.5,
+        "fontWeight": 500,
+        "lineHeight": 20
+      }
+    },
+    {
+      "id": 98,
+      "kind": "View",
+      "parent": 14,
+      "testID": null,
+      "radius": 20.5,
+      "bounds": {
+        "x": 416,
+        "y": 247,
+        "width": 449,
+        "height": 307,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 416,
+        "y": 247,
+        "width": 449,
+        "height": 307,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 94,
+      "kind": "View",
+      "parent": 14,
+      "testID": null,
+      "radius": 7,
+      "bounds": {
+        "x": 826,
+        "y": 257,
+        "width": 28,
+        "height": 28,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 826,
+        "y": 257,
+        "width": 28,
+        "height": 28,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 96,
+      "kind": "Image",
+      "parent": 94,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 832,
+        "y": 263,
+        "width": 16,
+        "height": 16,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 832,
+        "y": 263,
+        "width": 16,
+        "height": 16,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 5,
+      "kind": "View",
+      "parent": 72,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 438,
+        "y": 466,
+        "width": 10,
+        "height": 10,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 438,
+        "y": 466,
+        "width": 10,
+        "height": 10,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 74,
+      "kind": "View",
+      "parent": 5,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 438,
+        "y": 466,
+        "width": 10,
+        "height": 10,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 438,
+        "y": 466,
+        "width": 10,
+        "height": 10,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 76,
+      "kind": "View",
+      "parent": 74,
+      "testID": "stash-dialog-restore-mark",
+      "radius": 0,
+      "bounds": {
+        "x": 438,
+        "y": 466,
+        "width": 10,
+        "height": 10,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 438,
+        "y": 466,
+        "width": 10,
+        "height": 10,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 78,
+      "kind": "Image",
+      "parent": 76,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 438,
+        "y": 466,
+        "width": 10,
+        "height": 10,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 438,
+        "y": 466,
+        "width": 10,
+        "height": 10,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1
+    },
+    {
+      "id": 100,
+      "kind": "Text",
+      "parent": 82,
+      "testID": null,
+      "radius": 0,
+      "bounds": {
+        "x": 719,
+        "y": 509,
+        "width": 43,
+        "height": 20,
+        "hidden": false,
+        "clipped": false
+      },
+      "laidOut": {
+        "x": 719,
+        "y": 509,
+        "width": 43,
+        "height": 20,
+        "hidden": false,
+        "clipped": false
+      },
+      "hidden": false,
+      "background": null,
+      "opacity": 1,
+      "effectiveOpacity": 1,
+      "text": {
+        "text": "Cancel",
+        "color": "#ebe7dcff",
+        "fontSize": 13.5,
+        "fontWeight": 500,
+        "lineHeight": 20
+      }
+    }
+  ]
+}

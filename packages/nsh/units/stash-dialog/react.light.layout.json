@@ -1,0 +1,710 @@
+{
+  "source": "react",
+  "unit": "stash-dialog",
+  "scheme": "light",
+  "scale": 2,
+  "root": {
+    "width": 1280,
+    "height": 800,
+    "background": "#fdfcfaff",
+    "color": "#262521ff"
+  },
+  "nodes": [
+    {
+      "testID": "stash-dialog-backdrop",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 800
+      },
+      "background": "#36363613",
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#36363613",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#36363613",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "stash-dialog",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 416,
+        "y": 247,
+        "width": 448,
+        "height": 306
+      },
+      "background": "#fdfcfaff",
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 20,
+      "padding": {
+        "left": 20,
+        "right": 20
+      },
+      "text": "Close",
+      "textBounds": {
+        "x": 839.5,
+        "y": 271.5,
+        "width": 40.609375,
+        "height": 22
+      },
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "rgba(0, 0, 0, 0.14) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.055) 0px 2px 6px -1px, rgba(0, 0, 0, 0.106) 0px 12px 28px -6px, rgba(0, 0, 0, 0.16) 0px 32px 72px -12px",
+      "fonts": [],
+      "states": {
+        "hover": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#fdfcfaff",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "stash-dialog-title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 464,
+        "y": 270,
+        "width": 160.203125,
+        "height": 14
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Uncommitted Changes",
+      "textBounds": {
+        "x": 464,
+        "y": 267,
+        "width": 160.203125,
+        "height": 19
+      },
+      "font": {
+        "size": 14,
+        "weight": 600,
+        "lineHeight": 14,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Bold",
+          "glyphs": 19
+        }
+      ],
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "stash-dialog-description",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 436,
+        "y": 295,
+        "width": 408,
+        "height": 18
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Stash your local changes before starting the merge.",
+      "textBounds": {
+        "x": 436,
+        "y": 295,
+        "width": 303.4375,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 51
+        }
+      ],
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "stash-dialog-intro",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 436,
+        "y": 337,
+        "width": 408,
+        "height": 18
+      },
+      "background": null,
+      "color": "#696960ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "This will:",
+      "textBounds": {
+        "x": 436,
+        "y": 337,
+        "width": 50,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 10
+        }
+      ],
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#696960ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "stash-dialog-step-1",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 436,
+        "y": 367,
+        "width": 408,
+        "height": 18
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Stash your uncommitted changes",
+      "textBounds": {
+        "x": 449.765625,
+        "y": 367,
+        "width": 197.25,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 33
+        }
+      ],
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "stash-dialog-step-2",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 436,
+        "y": 389,
+        "width": 408,
+        "height": 18
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Merge with main",
+      "textBounds": {
+        "x": 449.765625,
+        "y": 389,
+        "width": 100.109375,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 14
+        },
+        {
+          "family": "DejaVu Sans Mono",
+          "postScriptName": "DejaVuSansMono",
+          "glyphs": 4
+        }
+      ],
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "stash-dialog-step-3",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 436,
+        "y": 411,
+        "width": 408,
+        "height": 18
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Restore your stashed changes",
+      "textBounds": {
+        "x": 449.765625,
+        "y": 411,
+        "width": 176.578125,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 31
+        }
+      ],
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "stash-dialog-restore",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 436,
+        "y": 464,
+        "width": 14,
+        "height": 14
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": {
+        "width": 1,
+        "color": "#666460e5"
+      },
+      "opacity": 1,
+      "radius": 4,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px",
+      "states": {
+        "hover": {
+          "background": "#0000000a",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#666460e5"
+          },
+          "opacity": 1
+        },
+        "active": {
+          "background": "#0000000a",
+          "color": "#262521ff",
+          "border": {
+            "width": 1,
+            "color": "#666460e5"
+          },
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "stash-dialog-restore-mark",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 438,
+        "y": 466,
+        "width": 10,
+        "height": 10
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "stash-dialog-restore-label",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 458,
+        "y": 461,
+        "width": 237.125,
+        "height": 20
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Restore stashed changes after merge",
+      "textBounds": {
+        "x": 458,
+        "y": 462,
+        "width": 237.125,
+        "height": 18
+      },
+      "font": {
+        "size": 13.5,
+        "weight": 400,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 35
+        }
+      ],
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "stash-dialog-cancel",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 710.75,
+        "y": 505,
+        "width": 62.03125,
+        "height": 28
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 10,
+        "right": 10
+      },
+      "text": "Cancel",
+      "textBounds": {
+        "x": 720.75,
+        "y": 510,
+        "width": 42.03125,
+        "height": 18
+      },
+      "font": {
+        "size": 13.5,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 6
+        }
+      ],
+      "states": {
+        "hover": {
+          "background": "#0000000a",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#0000000a",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "stash-dialog-confirm",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 780.78125,
+        "y": 505,
+        "width": 63.21875,
+        "height": 28
+      },
+      "background": "#f6ebe3ff",
+      "color": "#934113ff",
+      "border": {
+        "width": 1,
+        "color": "#b552191f"
+      },
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 10,
+        "right": 10
+      },
+      "text": "Merge",
+      "textBounds": {
+        "x": 791.78125,
+        "y": 510,
+        "width": 41.21875,
+        "height": 18
+      },
+      "font": {
+        "size": 13.5,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "rgba(255, 255, 255, 0.2) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.1) 0px 1px 1.5px 0px",
+      "fonts": [
+        {
+          "family": "Noto Sans",
+          "postScriptName": "NotoSans-Regular",
+          "glyphs": 5
+        }
+      ],
+      "states": {
+        "hover": {
+          "background": "#f1e0d6ff",
+          "color": "#934113ff",
+          "border": {
+            "width": 1,
+            "color": "#b552191f"
+          },
+          "opacity": 1
+        },
+        "active": {
+          "background": "#edd6c8ff",
+          "color": "#934113ff",
+          "border": {
+            "width": 1,
+            "color": "#b552191f"
+          },
+          "opacity": 1
+        }
+      }
+    }
+  ]
+}

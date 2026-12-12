@@ -1,0 +1,20 @@
+[
+  {
+    "match": "^text \"Close\": missing in NSH",
+    "class": "fixed, needs recapture",
+    "reason": "React's dialog close label is an sr-only span that the unit dump measured as visible text on the popup; the reference fixture now moves it to aria-label and hides the span (9248a87005). This capture predates the fix.",
+    "evidence": "reference/react/fixtures, commit 9248a87005"
+  },
+  {
+    "match": "^#conflict-dialog-ready-file-0: not in the reference",
+    "class": "held",
+    "reason": "unavailable. The host still holds a second files list (views 98 → 100 → 108) from the first render with the fixture's conflictFiles [\"src/initial.ts\"]; it has no layout (view 108 is in unavailable.json, \"layout returned null\") and the dump's id: selector returned the live row's box for it. Not measurable.",
+    "evidence": "b1-gtk/gtk/conflict-dialog/{light,dark}/unavailable.json; dump.log GTK warning \"Can't set new parent NshView\""
+  },
+  {
+    "match": "^text \"(src/app\\.ts|src/settings\\.ts|HEAD information:|97ac1ee Update repository settings Auth.)\": w \\+",
+    "class": "held",
+    "reason": "modal window not captured. The dialog is a separate Modal window: the GTK capture has no glyph extent (textBounds, textLines) for any text inside it and its gtk.png is an empty window (5.9 KB, light and dark), so the comparer measured this NSH text by its view box. Font metrics, box convention and rounding cannot be separated until the modal window is captured (recapture-request.json).",
+    "evidence": "gtk.{light,dark}.layout.json (no textBounds in the dialog); b1-gtk/gtk/conflict-dialog/*/gtk.png"
+  }
+]

@@ -2,6 +2,7 @@ import icon_add from "./add.svg";
 import icon_add_circle from "./add-circle.svg";
 import icon_ai_agent from "./ai-agent.svg";
 import icon_ai_generate_2 from "./ai-generate-2.svg";
+import icon_alert from "./alert.svg";
 import icon_apps_2_add from "./apps-2-add.svg";
 import icon_archive from "./archive.svg";
 import icon_arrow_down_s from "./arrow-down-s.svg";
@@ -19,6 +20,7 @@ import icon_brain from "./brain.svg";
 import icon_brain_ai_3 from "./brain-ai-3.svg";
 import icon_calendar from "./calendar.svg";
 import icon_calendar_schedule from "./calendar-schedule.svg";
+import icon_chat_1 from "./chat-1.svg";
 import icon_chat_3 from "./chat-3.svg";
 import icon_chat_4 from "./chat-4.svg";
 import icon_chat_ai_3 from "./chat-ai-3.svg";
@@ -110,6 +112,7 @@ export const icons = {
   "add-circle": icon_add_circle,
   "ai-agent": icon_ai_agent,
   "ai-generate-2": icon_ai_generate_2,
+  "alert": icon_alert,
   "apps-2-add": icon_apps_2_add,
   "archive": icon_archive,
   "arrow-down-s": icon_arrow_down_s,
@@ -127,6 +130,7 @@ export const icons = {
   "brain-ai-3": icon_brain_ai_3,
   "calendar": icon_calendar,
   "calendar-schedule": icon_calendar_schedule,
+  "chat-1": icon_chat_1,
   "chat-3": icon_chat_3,
   "chat-4": icon_chat_4,
   "chat-ai-3": icon_chat_ai_3,

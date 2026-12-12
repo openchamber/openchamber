@@ -71,6 +71,10 @@ import { ToolBlockLineFixture } from "./fixtures/tool-block-line";
 import { ToolScrollableSectionFixture } from "./fixtures/tool-scrollable-section";
 import { TooltipFixture } from "./fixtures/tooltip";
 import { UpdateDialogFixture } from "./fixtures/update-dialog";
+import { ConflictDialogFixture } from "./fixtures/conflict-dialog";
+import { conflictDialogStates } from "../src/ui/conflict-dialog.states";
+import { contributorDestinationDialogFixtures } from "./fixtures/contributor-destination-dialog";
+import { stashDialogFixtures } from "./fixtures/stash-dialog";
 
 const fixtures = new Map([
   ...fireworksFixtures,
@@ -169,6 +173,10 @@ const fixtures = new Map([
   ["tool-scrollable-section", ToolScrollableSectionFixture],
   ["tooltip", TooltipFixture],
   ["update-dialog", UpdateDialogFixture],
+  ["conflict-dialog", ConflictDialogFixture],
+  ...conflictDialogStates.map(({ id }) => [id, ConflictDialogFixture] as const),
+  ...contributorDestinationDialogFixtures,
+  ...stashDialogFixtures,
 ]);
 
 function Harness() {

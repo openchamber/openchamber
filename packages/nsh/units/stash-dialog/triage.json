@@ -1,0 +1,26 @@
+[
+  {
+    "match": "^text \"Close\": missing in NSH",
+    "class": "fixed, needs recapture",
+    "reason": "React's dialog close label is an sr-only span that the unit dump measured as visible text on the popup; the reference fixture now moves it to aria-label and hides the span (0830fb6cb8). This capture predates the fix.",
+    "evidence": "reference/react/fixtures, commit 0830fb6cb8"
+  },
+  {
+    "match": "^text \"This will:\": w \\+358 px$",
+    "class": "held",
+    "reason": "modal window not captured. The dialog is a separate Modal window: the GTK capture has no glyph extent (textBounds, textLines) for any text inside it and its gtk.png is an empty window (5.9 KB, light and dark), so the comparer measured this NSH text by its view box. Font metrics, box convention and rounding cannot be separated until the modal window is captured (recapture-request.json).",
+    "evidence": "gtk.{light,dark}.layout.json (no textBounds in the dialog); b1-gtk/gtk/stash-dialog/*/gtk.png"
+  },
+  {
+    "match": "^#stash-dialog-cancel: x -1\\.75 px$",
+    "class": "held",
+    "reason": "modal window not captured. The dialog is a separate Modal window: the GTK capture has no glyph extent (textBounds, textLines) for any text inside it and its gtk.png is an empty window (5.9 KB, light and dark), so the comparer measured this NSH text by its view box. Font metrics, box convention and rounding cannot be separated until the modal window is captured (recapture-request.json). The button moves with the footer's text widths (NSH views 43 and 42 pt for React's 42.03 and 41.22 pt of glyphs), which this capture cannot measure.",
+    "evidence": "gtk.{light,dark}.layout.json views 82, 88, 90, 100"
+  },
+  {
+    "match": "^text \"([1-3]\\. )?(Stash your uncommitted changes|Merge with main|Restore your stashed changes)\": (not in the reference|missing in NSH)",
+    "class": "held",
+    "reason": "React draws the step numbers as ::marker of list-decimal list-inside, which its DOM dump does not see, so its texts are the steps without numbers and start 13.77 pt in; NSH writes the number into the step's text as list-inside places it. The comparer's --pseudo covers only an NSH text that is wholly generated content, so these pairs cannot be compared; they wait for a reference that records markers or a comparer that pairs a marker-prefixed text.",
+    "evidence": "packages/ui StashDialog.tsx <ol className=\"list-decimal list-inside\">; react.*.layout.json stash-dialog-step-* textBounds x 449.77"
+  }
+]

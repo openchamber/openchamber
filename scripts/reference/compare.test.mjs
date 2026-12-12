@@ -122,3 +122,88 @@ test("a translucent color compares as the reference's canvas stores it", async (
   assert.deepEqual(compareTrees(tree("#f8f5f54d"), tree("#f7f6f44d")).hints, [])
   assert.equal(compareTrees(tree("#f8f5f54d"), tree("#f7f6f44e")).hints[0].hint, "background #f7f6f44e instead of #f8f5f54d")
 })
+
+test("runs compare as they show: whitespace joins its neighbours, same-styled neighbours are one run", async () => {
+  const { visibleRuns } = await import("./compare.mjs")
+  const font = { weight: 400 }
+  assert.deepEqual(visibleRuns([
+    { content: " return ", color: "#15764eff", font },
+    { content: "response", color: "#bb782aff", font },
+  ]).map((run) => run.content), [" return ", "response"])
+  assert.deepEqual(visibleRuns([
+    { content: "    ", color: "#262521ff", font },
+    { content: "return", color: "#15764eff", font },
+    { content: " ", color: "#262521ff", font },
+    { content: "response", color: "#bb782aff", font },
+  ]).map((run) => run.content), ["return", "response"])
+  assert.deepEqual(visibleRuns([
+    { content: "a", color: "#000000ff", font },
+    { content: "b", color: "#000000ff", font },
+    { content: "c", color: "#000000ff", font: { weight: 700 } },
+  ]).map((run) => run.content), ["ab", "c"])
+})
+
+test("texts the reference draws as pseudo-elements are listed apart, not as hints", async () => {
+  const { compareTrees, formatHints } = await import("./compare.mjs")
+  const reference = { format: "oc-layout/1", nodes: [
+    { id: 0, parent: null, kind: "Root", bounds: [0, 0, 100, 100] },
+    { id: 1, parent: 0, kind: "Text", bounds: [20, 0, 80, 20], text: { content: "Item", box: [20, 0, 30, 20], font: { size: 14 } } },
+  ] }
+  const nsh = { format: "oc-layout/1", nodes: [
+    { id: 0, parent: null, kind: "Root", bounds: [0, 0, 100, 100] },
+    { id: 1, parent: 0, kind: "Text", bounds: [0, 0, 20, 20], text: { content: "1.", box: [0, 0, 12, 20], font: { size: 14 } } },
+    { id: 2, parent: 0, kind: "Text", bounds: [20, 0, 80, 20], text: { content: "Item", box: [20, 0, 30, 20], font: { size: 14 } } },
+    { id: 3, parent: 0, kind: "Text", bounds: [0, 40, 20, 20], text: { content: "Extra", box: [0, 40, 30, 20], font: { size: 14 } } },
+  ] }
+  const plain = compareTrees(reference, nsh)
+  assert.equal(plain.hints.filter((h) => h.kind === "extra").length, 2)
+  const result = compareTrees(reference, nsh, { pseudo: /^(\d+\.|•)$/ })
+  assert.deepEqual(result.hints.map((h) => h.label), ['text "Extra"'])
+  assert.equal(result.pseudo.length, 1)
+  assert.match(formatHints(result), /1 NSH texts the reference draws as pseudo-elements/)
+})
+
+const codeLine = (id, content, box, extra = {}) => {
+  const node = {
+    id, parent: 0, kind: "Text", bounds: box,
+    text: { content, box, lines: extra.lines ?? 1, font: { family: "ui-monospace", size: 12, weight: 400, lineHeight: 20 }, color: "#262521ff", runs: extra.runs },
+  }
+  if (extra.clipped) node.clipped = true
+  return node
+}
+const tree = (...nodes) => ({ format: "oc-layout/1", nodes: [{ id: 0, parent: null, kind: "Root", bounds: [0, 0, 800, 600] }, ...nodes] })
+const advance = 12 * 0.602
+
+test("a monospaced line measured with and without its indent gives no hint, a real shift still does", () => {
+  const reference = tree(codeLine(1, "return x", [61, 91, 10 * advance, 14], { runs: [{ content: "  return x", color: "#262521ff", font: { weight: 400 } }] }))
+  const indented = tree(codeLine(2, "return x", [61 + 2 * advance, 91, 8 * advance, 14]))
+  assert.deepEqual(compareTrees(reference, indented).hints, [])
+  const shifted = tree(codeLine(2, "return x", [61 + 5, 91, 10 * advance, 14]))
+  assert.deepEqual(compareTrees(reference, shifted).hints.map(({ hint }) => hint), ["x +5 px"])
+  // Trailing spaces do not stand for an indent: the glyphs moved.
+  const trailing = tree(codeLine(1, "return x  ", [61, 91, 10 * advance, 14]))
+  assert.deepEqual(compareTrees(trailing, indented).hints.map(({ hint }) => hint), ["x +14.45 px", "w -14.45 px"])
+  // Glyphs narrower than their text's advances are not spaces.
+  const exact = tree(codeLine(1, "returnx", [61, 91, 7 * advance, 14]))
+  const squeezed = tree(codeLine(2, "returnx", [61 + advance, 91, 5 * advance, 14]))
+  assert.deepEqual(compareTrees(exact, squeezed).hints.map(({ hint }) => hint), ["x +7.22 px", "w -14.45 px"])
+})
+
+test("a line in several styles compares its runs, not the element's own color", () => {
+  const runs = (keyword) => [{ content: "const ", color: keyword, font: { weight: 400 } }, { content: "a = 1", color: "#262521ff", font: { weight: 400 } }]
+  const reference = tree(codeLine(1, "const a = 1", [61, 91, 11 * advance, 14], { runs: runs("#15764eff") }))
+  const same = tree({ ...codeLine(2, "const a = 1", [61, 91, 11 * advance, 14], { runs: runs("#15764eff") }), text: { ...codeLine(2, "const a = 1", [61, 91, 11 * advance, 14], { runs: runs("#15764eff") }).text, color: "#15764eff" } })
+  assert.deepEqual(compareTrees(reference, same).hints, [])
+  const wrong = tree(codeLine(2, "const a = 1", [61, 91, 11 * advance, 14], { runs: runs("#ff0000ff") }))
+  assert.deepEqual(compareTrees(reference, wrong).hints.map(({ hint }) => hint), ['run "const": color #ff0000ff instead of #15764eff'])
+})
+
+test("a wrapped reference text pairs with the lines that spell it; rows past a viewport are listed apart", () => {
+  const reference = tree(codeLine(1, "alpha beta gamma", [61, 151, 300, 34], { lines: 2 }))
+  const lines = tree(codeLine(2, "alpha beta", [61, 148, 300, 20]), codeLine(3, "gamma", [61, 168, 40, 20]), codeLine(4, "below", [61, 900, 40, 20], { clipped: true }))
+  const result = compareTrees(reference, lines)
+  assert.deepEqual(result.hints, [])
+  assert.deepEqual(result.clipped.map(({ label }) => label), ['text "below"'])
+  const joined = tree(codeLine(2, "alphabeta", [61, 148, 300, 20]), codeLine(3, "gamma", [61, 168, 40, 20]))
+  assert.equal(compareTrees(reference, joined).hints.some(({ hint }) => hint.startsWith("missing in NSH")), true)
+})

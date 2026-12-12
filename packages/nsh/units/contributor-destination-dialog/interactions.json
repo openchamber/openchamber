@@ -1,0 +1,40 @@
+[
+  {
+    "id": "contributor-destination-dialog-hover",
+    "from": "contributor-destination-dialog",
+    "steps": [{ "hover": "contributor-destination-dialog-remote-0" }]
+  },
+  {
+    "id": "contributor-destination-dialog-selected",
+    "from": "contributor-destination-dialog",
+    "steps": [{ "press": "contributor-destination-dialog-remote-0" }]
+  },
+  {
+    "id": "contributor-destination-dialog-cancelled",
+    "from": "contributor-destination-dialog",
+    "steps": [{ "press": "contributor-destination-dialog-cancel" }]
+  },
+  {
+    "id": "contributor-destination-dialog-escaped",
+    "from": "contributor-destination-dialog",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "contributor-destination-dialog-keyboard-selected",
+    "from": "contributor-destination-dialog",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "contributor-destination-dialog-keyboard-closed",
+    "from": "contributor-destination-dialog",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  }
+]

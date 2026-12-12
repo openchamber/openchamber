@@ -6,7 +6,7 @@
  * `triage.json` and stays "unclassified" until it has one.
  *
  *   node scripts/reference/triage.mjs --unit <unit> --react <react.{scheme}.layout.json> --nsh <gtk.{scheme}.layout.json>
- *       [--state closed] [--classes units/<unit>/triage.json]
+ *       [--state closed] [--classes units/<unit>/triage.json] [--skip <test-id regex>] [--pseudo <text regex>]
  *
  * `{scheme}` in a path is replaced by light and dark. Prints, per scheme, the
  * comparer's whole output and exit status, then the table; exits 1 while a
@@ -80,7 +80,10 @@ const triage = () => {
   for (const scheme of ["light", "dark"]) {
     const react = JSON.parse(readFileSync(args.react.replace("{scheme}", scheme), "utf8"))
     const nsh = JSON.parse(readFileSync(args.nsh.replace("{scheme}", scheme), "utf8"))
-    const result = compareTrees(react, nsh)
+    const result = compareTrees(react, nsh, {
+      skip: args.skip === undefined ? undefined : new RegExp(args.skip),
+      pseudo: args.pseudo === undefined ? undefined : new RegExp(args.pseudo),
+    })
     const where = `${args.state} ${scheme}`
     console.log(`## ${args.unit}: ${where}\n\nComparer output (exit ${result.hints.length ? 1 : 0}):\n\n\`\`\`\n${formatHints(result)}\n\`\`\`\n`)
     if (!result.hints.length) continue

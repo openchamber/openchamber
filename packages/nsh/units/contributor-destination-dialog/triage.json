@@ -1,0 +1,8 @@
+[
+  {
+    "match": "^text \"Close\": missing in NSH",
+    "class": "fixed, needs recapture",
+    "reason": "React's dialog close label is an sr-only span that the unit dump measured as visible text on the popup; the reference fixture now moves it to aria-label and hides the span (c01325ea40). This capture predates the fix.",
+    "evidence": "reference/react/fixtures, commit c01325ea40"
+  }
+]

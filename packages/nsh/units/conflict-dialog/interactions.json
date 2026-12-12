@@ -1,0 +1,80 @@
+[
+  {
+    "id": "conflict-dialog-opened",
+    "from": "conflict-dialog-closed",
+    "steps": [
+      { "press": "conflict-dialog-closed-trigger" },
+      { "waitFor": "conflict-dialog-closed-head" }
+    ]
+  },
+  {
+    "id": "conflict-dialog-hover-new",
+    "from": "conflict-dialog-ready",
+    "steps": [
+      { "waitFor": "conflict-dialog-ready-head" },
+      { "hover": "conflict-dialog-ready-new" }
+    ]
+  },
+  {
+    "id": "conflict-dialog-aborted",
+    "from": "conflict-dialog-ready",
+    "steps": [
+      { "press": "conflict-dialog-ready-abort" },
+      { "waitFor": "conflict-dialog-ready-trigger" }
+    ]
+  },
+  {
+    "id": "conflict-dialog-continued-later",
+    "from": "conflict-dialog-loading",
+    "steps": [
+      { "press": "conflict-dialog-loading-later" },
+      { "waitFor": "conflict-dialog-loading-trigger" }
+    ]
+  },
+  {
+    "id": "conflict-dialog-new-session",
+    "from": "conflict-dialog-ready",
+    "steps": [
+      { "waitFor": "conflict-dialog-ready-head" },
+      { "press": "conflict-dialog-ready-new" },
+      { "waitFor": "conflict-dialog-ready-trigger" }
+    ]
+  },
+  {
+    "id": "conflict-dialog-current-session",
+    "from": "conflict-dialog-ready",
+    "steps": [
+      { "waitFor": "conflict-dialog-ready-head" },
+      { "press": "conflict-dialog-ready-current" },
+      { "waitFor": "conflict-dialog-ready-trigger" }
+    ]
+  },
+  {
+    "id": "conflict-dialog-keyboard-session",
+    "from": "conflict-dialog-ready",
+    "steps": [
+      { "waitFor": "conflict-dialog-ready-head" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "conflict-dialog-ready-trigger" }
+    ]
+  },
+  {
+    "id": "conflict-dialog-escaped",
+    "from": "conflict-dialog-ready",
+    "steps": [
+      { "waitFor": "conflict-dialog-ready-head" },
+      { "key": "Escape" },
+      { "waitFor": "conflict-dialog-ready-trigger" }
+    ]
+  },
+  {
+    "id": "conflict-dialog-prompt-rejected",
+    "from": "conflict-dialog-prompt-error",
+    "steps": [
+      { "waitFor": "conflict-dialog-prompt-error-head" },
+      { "press": "conflict-dialog-prompt-error-new" },
+      { "waitFor": "conflict-dialog-prompt-error-toast" }
+    ]
+  }
+]

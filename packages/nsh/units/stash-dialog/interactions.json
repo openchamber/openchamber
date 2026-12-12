@@ -1,0 +1,79 @@
+[
+  {
+    "id": "stash-dialog-after-open",
+    "from": "stash-dialog-closed",
+    "steps": [{ "press": "stash-dialog-closed-open" }, { "waitFor": "stash-dialog-closed-step-3" }]
+  },
+  {
+    "id": "stash-dialog-after-checkbox",
+    "from": "stash-dialog",
+    "steps": [{ "press": "stash-dialog-restore" }]
+  },
+  {
+    "id": "stash-dialog-after-label",
+    "from": "stash-dialog",
+    "steps": [{ "press": "stash-dialog-restore-label" }]
+  },
+  {
+    "id": "stash-dialog-after-space",
+    "from": "stash-dialog",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "stash-dialog-after-cancel",
+    "from": "stash-dialog",
+    "steps": [{ "press": "stash-dialog-cancel" }, { "waitFor": "stash-dialog-open" }]
+  },
+  {
+    "id": "stash-dialog-after-escape",
+    "from": "stash-dialog",
+    "steps": [{ "key": "Escape" }, { "waitFor": "stash-dialog-open" }]
+  },
+  {
+    "id": "stash-dialog-after-confirm",
+    "from": "stash-dialog",
+    "steps": [{ "press": "stash-dialog-confirm" }, { "waitFor": "stash-dialog-open" }]
+  },
+  {
+    "id": "stash-dialog-after-keyboard-confirm",
+    "from": "stash-dialog",
+    "steps": [
+      { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" },
+      { "waitFor": "stash-dialog-open" }
+    ]
+  },
+  {
+    "id": "stash-dialog-after-confirm-unchecked",
+    "from": "stash-dialog",
+    "steps": [
+      { "press": "stash-dialog-restore-label" },
+      { "press": "stash-dialog-confirm" },
+      { "waitFor": "stash-dialog-open" }
+    ]
+  },
+  {
+    "id": "stash-dialog-processing-after-press",
+    "from": "stash-dialog-pending-ready",
+    "steps": [{ "press": "stash-dialog-pending-ready-confirm" }, { "key": "Escape" }]
+  },
+  {
+    "id": "stash-dialog-after-error",
+    "from": "stash-dialog-retry",
+    "steps": [{ "press": "stash-dialog-retry-confirm" }, { "waitFor": "stash-dialog-retry-error" }]
+  },
+  {
+    "id": "stash-dialog-after-retry",
+    "from": "stash-dialog-retry",
+    "steps": [
+      { "press": "stash-dialog-retry-confirm" },
+      { "waitFor": "stash-dialog-retry-error" },
+      { "press": "stash-dialog-retry-confirm" },
+      { "waitFor": "stash-dialog-retry-open" }
+    ]
+  },
+  {
+    "id": "stash-dialog-confirm-hover",
+    "from": "stash-dialog",
+    "steps": [{ "hover": "stash-dialog-confirm" }]
+  }
+]

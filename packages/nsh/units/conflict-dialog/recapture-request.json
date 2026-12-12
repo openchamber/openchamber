@@ -1,0 +1,43 @@
+{
+  "unit": "conflict-dialog",
+  "fixture": "packages/nsh/reference/react/fixtures/conflict-dialog.tsx",
+  "fixtureBlob": "e1333ff45c5780a2d93c865fdaa682e85d5f64ec",
+  "base": "dbfd0fa889",
+  "candidate": "86406e8f775f4661e8ca4e6f179ca7d6c145ed5e",
+  "gtkCandidate": "46602598de06d8589783d8c47dccc9ef0c9cec51",
+  "pairs": [
+    {
+      "state": "conflict-dialog-ready",
+      "scheme": "light",
+      "locale": "en",
+      "width": 1280,
+      "height": 800,
+      "why": "corrected fixture"
+    },
+    {
+      "state": "conflict-dialog-ready",
+      "scheme": "dark",
+      "locale": "en",
+      "width": 1280,
+      "height": 800,
+      "why": "corrected fixture"
+    },
+    {
+      "state": "conflict-dialog-ready",
+      "scheme": "light",
+      "locale": "en",
+      "width": 1280,
+      "height": 800,
+      "why": "modal window not captured"
+    },
+    {
+      "state": "conflict-dialog-ready",
+      "scheme": "dark",
+      "locale": "en",
+      "width": 1280,
+      "height": 800,
+      "why": "modal window not captured"
+    }
+  ],
+  "doNotRecapture": []
+}

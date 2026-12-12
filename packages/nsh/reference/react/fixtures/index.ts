@@ -65,6 +65,10 @@ import { ToolBlockLineFixture } from "./tool-block-line";
 import { ToolScrollableSectionFixture } from "./tool-scrollable-section";
 import { TooltipFixture } from "./tooltip";
 import { UpdateDialogFixture } from "./update-dialog";
+import { ConflictDialogFixture } from "./conflict-dialog";
+import { conflictDialogStates } from "../../../src/ui/conflict-dialog.states";
+import { contributorDestinationDialogFixtures } from "./contributor-destination-dialog";
+import { stashDialogFixtures } from "./stash-dialog";
 
 export const fixtures = new Map([
   ...fireworksFixtures,
@@ -144,4 +148,8 @@ export const fixtures = new Map([
   ["tool-scrollable-section", ToolScrollableSectionFixture],
   ["tooltip", TooltipFixture],
   ["update-dialog", UpdateDialogFixture],
+  ["conflict-dialog", ConflictDialogFixture],
+  ...conflictDialogStates.map(({ id }) => [id, ConflictDialogFixture] as const),
+  ...contributorDestinationDialogFixtures,
+  ...stashDialogFixtures,
 ]);

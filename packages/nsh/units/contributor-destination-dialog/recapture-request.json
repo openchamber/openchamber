@@ -1,0 +1,43 @@
+{
+  "unit": "contributor-destination-dialog",
+  "fixture": "packages/nsh/reference/react/fixtures/contributor-destination-dialog.tsx",
+  "fixtureBlob": "adce326e6cbbd3acc625869ef912eb653f3d72b0",
+  "base": "dbfd0fa889",
+  "candidate": "86406e8f775f4661e8ca4e6f179ca7d6c145ed5e",
+  "gtkCandidate": "46602598de06d8589783d8c47dccc9ef0c9cec51",
+  "pairs": [
+    {
+      "state": "contributor-destination-dialog",
+      "scheme": "light",
+      "locale": "en",
+      "width": 1280,
+      "height": 800,
+      "why": "corrected fixture"
+    },
+    {
+      "state": "contributor-destination-dialog",
+      "scheme": "dark",
+      "locale": "en",
+      "width": 1280,
+      "height": 800,
+      "why": "corrected fixture"
+    },
+    {
+      "state": "contributor-destination-dialog",
+      "scheme": "light",
+      "locale": "en",
+      "width": 1280,
+      "height": 800,
+      "why": "modal window not captured"
+    },
+    {
+      "state": "contributor-destination-dialog",
+      "scheme": "dark",
+      "locale": "en",
+      "width": 1280,
+      "height": 800,
+      "why": "modal window not captured"
+    }
+  ],
+  "doNotRecapture": []
+}

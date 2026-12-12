@@ -1,0 +1,43 @@
+{
+  "unit": "stash-dialog",
+  "fixture": "packages/nsh/reference/react/fixtures/stash-dialog.tsx",
+  "fixtureBlob": "b0bfe7020f51a070525581e2a180c5e8cfa6baa4",
+  "base": "dbfd0fa889",
+  "candidate": "86406e8f775f4661e8ca4e6f179ca7d6c145ed5e",
+  "gtkCandidate": "46602598de06d8589783d8c47dccc9ef0c9cec51",
+  "pairs": [
+    {
+      "state": "stash-dialog",
+      "scheme": "light",
+      "locale": "en",
+      "width": 1280,
+      "height": 800,
+      "why": "corrected fixture"
+    },
+    {
+      "state": "stash-dialog",
+      "scheme": "dark",
+      "locale": "en",
+      "width": 1280,
+      "height": 800,
+      "why": "corrected fixture"
+    },
+    {
+      "state": "stash-dialog",
+      "scheme": "light",
+      "locale": "en",
+      "width": 1280,
+      "height": 800,
+      "why": "modal window not captured"
+    },
+    {
+      "state": "stash-dialog",
+      "scheme": "dark",
+      "locale": "en",
+      "width": 1280,
+      "height": 800,
+      "why": "modal window not captured"
+    }
+  ],
+  "doNotRecapture": []
+}
