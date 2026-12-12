@@ -55,7 +55,7 @@ index fda17c8..75e293d 100644
              arm_tab();
          }
 diff --git a/crates/nsh-platform-linux/src/selectable_view.rs b/crates/nsh-platform-linux/src/selectable_view.rs
-index 8d446de..43bd583 100644
+index 8d446de..a65a08f 100644
 --- a/crates/nsh-platform-linux/src/selectable_view.rs
 +++ b/crates/nsh-platform-linux/src/selectable_view.rs
 @@ -21,12 +21,11 @@
@@ -261,7 +261,7 @@ index 8d446de..43bd583 100644
 +            };
 +            let field = || find(|v| v.kind() == nsh_core::ViewKind::Input);
 +            let line = || find(|v| v.state().text.as_ref()
-+                .is_some_and(|t| t.text.text.as_ref() == "Transcript text"));
++                .is_some_and(|t| t.text.text.as_str() == "Transcript text"));
 +            assert!(wait_until(|| field().is_some() && line().is_some()));
 +            let (field, line) = (field().unwrap(), line().unwrap());
 +            let area = area_of(&line).expect("a selectable transcript");
