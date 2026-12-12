@@ -7,8 +7,6 @@ import { INITIAL_STATE, type State } from "./types"
 import { EMPTY_SESSION_MESSAGE_LOAD_STATE, SessionMessageLoader, type SessionMessageLoadState } from "./session-message-loader"
 import { useSyncRuntime, useSyncSystem } from "./sync-runtime-context"
 
-// Hooks can mount before a directory is selected. This snapshot has no
-// directory owner and must never register, bootstrap, or persist a child.
 const ignoreUnscopedWrite = () => undefined
 const unscopedState: DirectoryStore = {
   ...INITIAL_STATE,
