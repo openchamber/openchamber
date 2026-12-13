@@ -985,6 +985,17 @@ describe('dispatch results runtime', () => {
       expect(sentTo('ses_parent')).toHaveLength(1);
     });
 
+    it('holds a waiting note while the parent runs, so landing in its run cannot start another turn', async () => {
+      const { end, sentTo, reaches, openCode } = await start();
+      openCode.state.active = { ses_parent: { type: 'busy' } };
+      end(waitingOnVerify, 'Started verify');
+      await settle();
+      expect(sentTo('ses_parent')).toEqual([]);
+      openCode.state.active = {};
+      await reaches('ses_parent', 1);
+      expect(sentTo('ses_parent')[0]).toMatchObject({ resume: false, metadata: { status: 'waiting' } });
+    });
+
     it('checks in with the child, and not the parent, when the wait runs past its estimate', async () => {
       const { end, sentTo, reaches, pass } = await start();
       end(waitingOnVerify, 'Started verify');

@@ -332,7 +332,12 @@ The follower then delivers by `state`:
 - `done`, `needs-decision`, `failed`: at once, `resume: true`, whatever the
   child still runs. The body is `Status: <state>`, the summary, `Question: …`
   for a decision, then the full answer of every turn delivered.
-- `waiting`: a short note with `resume: false`: `Status: waiting`, the summary,
+- `waiting`: a short note with `resume: false`, sent only while the parent is
+  idle (rechecked every few seconds while it runs): a steered item that lands
+  in a running parent, even in the last milliseconds of its turn, is drained by
+  that run and starts another turn, which `resume: false` does not prevent. A
+  busy lead answered such notes with a turn of "nothing new" dozens of times an
+  hour. The note carries `Status: waiting`, the summary,
   `Waiting for: <waitingFor> (about <minutes> min)` and a pointer to
   `session.messages` in place of the answer. The parent reads it with whatever
   wakes it next. When something the child runs waits on an answer or an
