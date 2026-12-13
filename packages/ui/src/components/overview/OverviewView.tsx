@@ -41,7 +41,7 @@ import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests'
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { settleRunningOperatorChildren } from '@/sync/operator-children-done';
 import { markOverviewSessionsDone, removeOverviewWorktree, type OverviewRemoveOutcome, type OverviewWorktreeTarget } from './overviewActions';
-<import { useOverviewData, useOverviewOwnPullRequests, useOverviewReviewRequests, type OverviewData, type OverviewWorktree } from './useOverviewData';
+import { useOverviewData, useOverviewOwnPullRequests, useOverviewReviewRequests, type OverviewData, type OverviewWorktree } from './useOverviewData';
 import { revealPanelQuestion } from '@/lib/workflows/panel';
 import { openQuestionOf, openTriggeredRun, useTriggeredRunsAskingYou } from '@/lib/workflows/triggered';
 
@@ -311,7 +311,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   const openReceivedPage = useOpenReceivedPage();
   const data = useOverviewData();
   const reviews = useOverviewReviewRequests();
-<  const askingRuns = useTriggeredRunsAskingYou();
+  const askingRuns = useTriggeredRunsAskingYou();
   const ownPulls = useOverviewOwnPullRequests();
   const blockingBySession = useGlobalBlockingRequestsStore((state) => state.bySession);
   const openTrackerItem = useOpenTrackerItem();

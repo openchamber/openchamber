@@ -86,7 +86,7 @@ const projectLabel = (project: ProjectEntry | null, directory: string): string =
   project ? project.label?.trim() || basename(project.path) : basename(directory)
 );
 
-<const hubDirectoryOf = (nodes: ReadonlyMap<string, NodeMark>, directory: string): string => {
+const hubDirectoryOf = (nodes: ReadonlyMap<string, NodeMark>, directory: string): string => {
   const nodeId = nodeIdOfLocation(directory);
   if (!nodeId) return directory;
   const normalized = normalizePath(directory) ?? directory;

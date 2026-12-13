@@ -47,7 +47,6 @@ test('the page sums up, lists what waits first, and asks before marking everythi
   const { useReceivedPagesStore } = await import('@/components/chat/sharePages/received/receivedPagesStore');
   const { useNodesStore, parseNodeMarks } = await import('@/lib/locations/nodes-store');
   const { OverviewPage } = await import('./OverviewView');
-  const { useUIStore } = await import('@/stores/useUIStore');
   useUIStore.setState({ sessionWorkEnabled: true });
 
   const ISLAND = 'a1b2c3d4e5f6';
