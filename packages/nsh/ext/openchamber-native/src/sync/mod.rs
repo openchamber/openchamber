@@ -28,12 +28,16 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::Receiver;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::mpsc::Sender;
 
 use nsh_core::prelude::*;
 // `std`'s clocks panic in a page; NSH's work there and are `std`'s elsewhere.
 use nsh_core::time::Instant;
-use opencode_kit::client::{Incoming, Request, Server};
+use opencode_kit::client::{Incoming, Server};
+#[cfg(not(target_arch = "wasm32"))]
+use opencode_kit::client::Request;
 use opencode_kit::model::{self, Message, SessionInfo, Transcript as KitTranscript};
 use serde_json::Value;
 use tokio::sync::Notify;
@@ -121,6 +125,9 @@ pub struct TranscriptState {
 struct Store {
     server: Server,
     project: String,
+    /// opencode-kit's request worker, which reads a session's latest
+    /// messages; in a page `request_history` reads them itself.
+    #[cfg(not(target_arch = "wasm32"))]
     requests: Sender<Request>,
     transcript: Option<KitTranscript>,
     /// Each known session's directory, for a file saved for it.
@@ -199,11 +206,13 @@ impl Data {
                 notify.notify_one();
             })
         };
+        #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
         let (requests, _writes, inbox) = opencode_kit::client::connect(client.clone(), wake);
         STORE.with(|store| {
             *store.borrow_mut() = Some(Store {
                 server: client,
                 project,
+                #[cfg(not(target_arch = "wasm32"))]
                 requests,
                 transcript: None,
                 directories: HashMap::new(),
@@ -317,13 +326,79 @@ fn open(id: String) {
     let sent = with_store(|store| {
         store.transcript = Some(KitTranscript { session: id.clone(), ..KitTranscript::default() });
         store.gapped = None;
-        store.requests.send(Request::Session(id.clone())).is_ok()
+        request_history(store, id.clone())
     });
     global::<TranscriptState>().set(TranscriptState { session: id, rows: Vec::new(), loaded: false });
     permissions::refresh(true);
     if sent == Some(false) {
         fail("the connection is closed");
     }
+}
+
+/// Asks for session `id`'s latest messages, which arrive as `Incoming::Messages`
+/// through the drain; false when the connection is closed.
+#[cfg(not(target_arch = "wasm32"))]
+fn request_history(store: &Store, id: String) -> bool {
+    store.requests.send(Request::Session(id)).is_ok()
+}
+
+/// In a page opencode-kit's request worker never runs (rune-core serves its queue
+/// only when pumped, and NSH does not pump), and its blocking client cannot read
+/// the streamed message page. The page's own fetch reads it instead and hands it
+/// to the same drain.
+#[cfg(target_arch = "wasm32")]
+fn request_history(store: &Store, id: String) -> bool {
+    thread_local! {
+        static ASKED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        static APPLIED: RefCell<HashMap<String, u64>> = RefCell::new(HashMap::new());
+    }
+    let server = store.server.clone();
+    let ticket = ASKED.with(|asked| {
+        asked.set(asked.get() + 1);
+        asked.get()
+    });
+    spawn(async move {
+        let path = format!("/api/session/{}/message?limit=80&order=desc", encode(&id));
+        let read = read_page(server, path).await;
+        // The worker reads one page at a time; these reads overlap, and a page
+        // older than one already merged would turn finished steps back.
+        let current = APPLIED.with(|applied| {
+            let mut applied = applied.borrow_mut();
+            let last = applied.entry(id.clone()).or_default();
+            if *last > ticket {
+                return false;
+            }
+            if read.is_ok() {
+                *last = ticket;
+            }
+            true
+        });
+        if !current {
+            return;
+        }
+        match read {
+            Ok(page) => {
+                let mut drained = Drain::default();
+                drained.take(Incoming::Messages { session: id, messages: page.messages });
+                drained.publish();
+            }
+            Err(error) => fail(error),
+        }
+    });
+    true
+}
+
+/// In a page the browser's own `fetch` (`page_fetch`): opencode-kit's blocking
+/// client refuses a message page outside task work, which NSH never runs.
+#[cfg(target_arch = "wasm32")]
+async fn read_page(server: Server, path: String) -> Result<model::WireMessagePage, String> {
+    let headers = [("X-OpenCode-Capabilities".to_owned(), opencode_kit::client::MEDIA_CAPABILITY.to_owned())];
+    let url = format!("{}{path}", server.base);
+    let answer = page_fetch::send(&server, "GET", &url, &headers, None, std::time::Duration::from_secs(30), 32 << 20).await?;
+    if !answer.ok() {
+        return Err(format!("Could not read the session's messages (HTTP {})", answer.status));
+    }
+    model::parse_wire_page(&answer.body).map_err(|error| error.to_string())
 }
 
 /// A read from the hub (`Server::get`); its answer's JSON.
@@ -685,7 +760,7 @@ fn apply_event(
 fn reread_open_session() {
     with_store(|store| {
         if let Some(t) = &store.transcript {
-            let _ = store.requests.send(Request::Session(t.session.clone()));
+            let _ = request_history(store, t.session.clone());
         }
     });
 }
