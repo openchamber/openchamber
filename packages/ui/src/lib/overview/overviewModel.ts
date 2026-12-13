@@ -139,6 +139,15 @@ export const overviewLeftOutOfDone = (sections: OverviewSessionSections) => (
   [...sections.working, ...sections.stalled].filter((row) => row.signal !== null)
 );
 
+/** PR URLs already shown as waiting rows, so the "my open PRs" list never repeats a row. */
+export function waitingPullRequestUrls(sections: OverviewSessionSections): ReadonlySet<string> {
+  const urls = new Set<string>();
+  for (const row of sections.waiting) {
+    if (row.pr?.url) urls.add(row.pr.url);
+  }
+  return urls;
+}
+
 export type OverviewWorktreeLosses = { uncommittedFiles: number; unpushed: boolean | null };
 
 export const isNothingLost = (losses: OverviewWorktreeLosses): boolean => losses.uncommittedFiles === 0 && losses.unpushed === false;

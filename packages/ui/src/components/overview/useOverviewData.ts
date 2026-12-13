@@ -138,13 +138,14 @@ function useWorktreeGit(targets: readonly OverviewWorktree[]) {
 type OverviewReviewRequest = { url: string; title: string; number: number; repo: string; directory: string };
 
 const REVIEW_REQUESTED: RepositoryReferenceFilter = { state: 'open', people: 'reviewRequested', labels: [] };
+const MY_OPEN_PULLS: RepositoryReferenceFilter = { state: 'open', people: 'created', labels: [] };
 
 type OverviewReviewRequests = { items: OverviewReviewRequest[]; hasMore: boolean };
 
-export function useOverviewReviewRequests(): OverviewReviewRequests {
+function useOverviewPullList(filter: RepositoryReferenceFilter): OverviewReviewRequests {
   const projects = useProjectsStore((state) => state.projects);
   const directories = React.useMemo(() => projects.map((project) => project.path), [projects]);
-  const list = useRepositoryAcrossReferenceList({ enabled: true, directories, kind: 'pull', filter: REVIEW_REQUESTED, query: '' });
+  const list = useRepositoryAcrossReferenceList({ enabled: true, directories, kind: 'pull', filter, query: '' });
   const items = React.useMemo(() => {
     const seen = new Set<string>();
     return list.items.flatMap((item) => {
@@ -154,6 +155,15 @@ export function useOverviewReviewRequests(): OverviewReviewRequests {
     });
   }, [list.items]);
   return { items, hasMore: list.hasMore };
+}
+
+export function useOverviewReviewRequests(): OverviewReviewRequests {
+  return useOverviewPullList(REVIEW_REQUESTED);
+}
+
+/** All my open PRs across registered projects, not only PRs of session branches. */
+export function useOverviewOwnPullRequests(): OverviewReviewRequests {
+  return useOverviewPullList(MY_OPEN_PULLS);
 }
 
 function useProjectWorktrees(projects: readonly ProjectEntry[]): ReadonlyMap<string, readonly WorktreeMetadata[]> {

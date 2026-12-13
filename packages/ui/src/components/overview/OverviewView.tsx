@@ -19,6 +19,7 @@ import { getCurrentIntlLocale, useI18n, type I18nKey } from '@/lib/i18n';
 import type { Session } from '@/lib/opencode/model';
 import {
   isNothingLost,
+  waitingPullRequestUrls,
   type OverviewActivity,
   type OverviewCleanupRow,
   type OverviewDoneSignal,
@@ -40,7 +41,7 @@ import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests'
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { settleRunningOperatorChildren } from '@/sync/operator-children-done';
 import { markOverviewSessionsDone, removeOverviewWorktree, type OverviewRemoveOutcome, type OverviewWorktreeTarget } from './overviewActions';
-import { useOverviewData, useOverviewReviewRequests, type OverviewData, type OverviewWorktree } from './useOverviewData';
+<import { useOverviewData, useOverviewOwnPullRequests, useOverviewReviewRequests, type OverviewData, type OverviewWorktree } from './useOverviewData';
 import { revealPanelQuestion } from '@/lib/workflows/panel';
 import { openQuestionOf, openTriggeredRun, useTriggeredRunsAskingYou } from '@/lib/workflows/triggered';
 
@@ -310,7 +311,8 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   const openReceivedPage = useOpenReceivedPage();
   const data = useOverviewData();
   const reviews = useOverviewReviewRequests();
-  const askingRuns = useTriggeredRunsAskingYou();
+<  const askingRuns = useTriggeredRunsAskingYou();
+  const ownPulls = useOverviewOwnPullRequests();
   const blockingBySession = useGlobalBlockingRequestsStore((state) => state.bySession);
   const openTrackerItem = useOpenTrackerItem();
   const setCurrentSession = useSessionUIStore((state) => state.setCurrentSession);
@@ -318,9 +320,12 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   const { ask, dialog: bulkDialog } = useBulkConfirm();
   const [pending, setPending] = React.useState<ReadonlySet<string>>(new Set());
   const [reviewsOpen, setReviewsOpen] = React.useState(false);
+  const [ownPullsOpen, setOwnPullsOpen] = React.useState(false);
   const [openProjects, setOpenProjects] = React.useState<ReadonlySet<string>>(new Set());
   const sectionRefs = React.useRef(new Map<SectionId, HTMLElement>());
   const { sections } = data;
+  const waitingPrUrls = waitingPullRequestUrls(sections);
+  const myPulls = ownPulls.items.filter((item) => !waitingPrUrls.has(item.url));
   const mobile = layout === 'mobile';
 
   const run = React.useCallback(async (keys: readonly string[], task: () => Promise<void>) => {
@@ -546,7 +551,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   const shown: React.ReactNode[] = [];
   const add = (render: (divider: boolean) => React.ReactNode) => shown.push(render(shown.length > 0));
 
-  if (waitingCount > 0 || reviews.items.length > 0) add((divider) => (
+  if (waitingCount > 0 || reviews.items.length > 0 || myPulls.length > 0) add((divider) => (
     <Section key="waiting" ref={sectionRef('waiting')} divider={divider} label={t('overview.section.waiting')} count={String(waitingCount)}>
       {sections.waiting.map((row) => {
         const asks = row.reason === 'permission' || row.reason === 'question';
@@ -608,6 +613,27 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
               title={request.title}
               end={`${request.repo} #${request.number}`}
               onOpen={(event) => openTrackerItem(request.url, request.directory, event)}
+            />
+          )) : null}
+        </>
+      ) : null}
+      {myPulls.length > 0 ? (
+        <>
+          <OverviewRow
+            layout={layout}
+            mark={<Icon name="git-pull-request" className="size-3 text-muted-foreground" />}
+            plain
+            title={t('overview.pulls.summary', { count: ownPulls.hasMore ? `${myPulls.length}+` : String(myPulls.length) })}
+            end={<Icon name="arrow-right-s" className={cn('size-4 transition-transform', ownPullsOpen && 'rotate-90 rtl:-rotate-90')} />}
+            onOpen={() => setOwnPullsOpen((value) => !value)}
+          />
+          {ownPullsOpen ? myPulls.map((pull) => (
+            <OverviewRow
+              key={pull.url}
+              layout={layout}
+              title={pull.title}
+              end={`${pull.repo} #${pull.number}`}
+              onOpen={(event) => openTrackerItem(pull.url, pull.directory, event)}
             />
           )) : null}
         </>

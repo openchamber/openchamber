@@ -8,6 +8,7 @@ import {
   classifyOverviewWorktree,
   isNothingLost,
   overviewLeftOutOfDone,
+  waitingPullRequestUrls,
   OVERVIEW_STALE_WORKTREE_AFTER_MS,
   OVERVIEW_STALLED_AFTER_MS,
   OVERVIEW_UNTRACKED_WINDOW_MS,
@@ -149,6 +150,17 @@ describe('buildOverviewSessionSections', () => {
     expect(sections.waiting.map((row) => row.session.id)).toEqual(['permission', 'finished']);
     expect(sections.working.map((row) => row.session.id)).toEqual(['vetoed', 'plain']);
     expect(overviewLeftOutOfDone(sections).map((row) => row.session.id)).toEqual(['vetoed']);
+  });
+
+  test('waiting PR urls collect only the PRs behind waiting rows', () => {
+    const blocked = { ...pr('open', 'blocked', null, 'failure'), url: 'https://github.com/o/r/pull/1' };
+    const alsoBlocked = { ...pr('open', 'blocked', 'dirty', null), url: 'https://github.com/o/r/pull/2' };
+    const sections = buildOverviewSessionSections([
+      facts(session('a', {}, { metadata: inWork() }), { prs: [blocked, alsoBlocked] }),
+      facts(session('b'), { blocking: 'permission' }),
+      facts(session('c', {}, { metadata: inWork() }), { prs: [pr('open', 'open')] }),
+    ], on);
+    expect([...waitingPullRequestUrls(sections)]).toEqual(['https://github.com/o/r/pull/1']);
   });
 });
 
