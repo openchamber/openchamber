@@ -56,7 +56,7 @@ const entrySchema = z.object({
   outgoing: z.object({
     text: z.string(),
     description: z.string(),
-    metadata: z.object({ source: z.literal(DISPATCH_RESULT_SOURCE), sessionID: z.string(), state: z.enum(['completed', 'error', 'cancelled']), status: z.enum(REPORT_STATES).optional(), title: z.string().optional() }),
+    metadata: z.object({ source: z.literal(DISPATCH_RESULT_SOURCE), sessionID: z.string(), state: z.enum(['completed', 'error', 'cancelled']), status: z.enum(REPORT_STATES).optional(), title: z.string().optional(), wakesLead: z.literal(true).optional() }),
   }).optional(),
   ...statusEntryFields,
 });

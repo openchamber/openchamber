@@ -22,15 +22,20 @@ export const isTimelineNoticeRole = (role: Message['role']): boolean => NOTICE_R
 
 export const isSkippedTimelineRole = (role: Message['role']): boolean => SKIPPED_ROLES.has(role);
 
+export const readShownSessionResult = (message: Message) => {
+    const result = readDispatchedSessionResult(message);
+    return result?.status === 'waiting' && !result.wakesLead ? undefined : result;
+};
+
 export const isBackgroundReportEntry = (message: Message): boolean =>
     readSubagentRun(message) !== undefined
-    || readDispatchedSessionResult(message) !== undefined
+    || readShownSessionResult(message) !== undefined
     || readWorkflowReport(message) !== undefined
     || readShareAnswer(message) !== undefined;
 
 export const isStepReport = (message: Message): boolean =>
     !isPendingInboxMessage(message)
-    && (readDispatchedSessionResult(message) !== undefined || readWorkflowReport(message) !== undefined);
+    && (readShownSessionResult(message) !== undefined || readWorkflowReport(message) !== undefined);
 
 export const isTurnOpeningNotice = (message: Message): boolean =>
     message.role === 'compaction' || isBackgroundReportEntry(message);

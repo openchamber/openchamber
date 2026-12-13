@@ -975,6 +975,7 @@ describe('dispatch results runtime', () => {
       end(waitingOnVerify, 'Started verify, a long answer');
       await reaches('ses_parent', 1);
       expect(sentTo('ses_parent')[0]).toMatchObject({ resume: false, metadata: { state: 'completed', status: 'waiting' } });
+      expect(sentTo('ses_parent')[0].metadata.wakesLead).toBeUndefined();
       expect(sentTo('ses_parent')[0].text).toContain('Status: waiting\nVerify is running\nWaiting for: bun run verify (about 20 min)');
       expect(sentTo('ses_parent')[0].text).toContain('session.messages for ses_child');
       expect(sentTo('ses_parent')[0].text).not.toContain('a long answer');
@@ -1102,6 +1103,7 @@ describe('dispatch results runtime', () => {
       await reaches('ses_parent', 4);
       expect(sentTo('ses_parent').map((message) => message.resume)).toEqual([false, false, false, true]);
       expect(sentTo('ses_parent')[3].text).toContain('Status: waiting\nVerify is running\nWaiting for: bun run verify (about 20 min)\n\nIt has been waiting for 0 minutes on: bun run verify. 2 check-ins with it did not end the wait');
+      expect(sentTo('ses_parent')[3].metadata.wakesLead).toBe(true);
       await settle();
       expect(sentTo('ses_child')).toHaveLength(2);
       expect(sentTo('ses_parent')).toHaveLength(4);
@@ -1209,7 +1211,7 @@ describe('dispatch results runtime', () => {
 
       sources.asking = 'ses_child';
       await reaches('ses_parent', 2);
-      expect(sentTo('ses_parent')[1]).toMatchObject({ resume: true, metadata: { status: 'waiting' } });
+      expect(sentTo('ses_parent')[1]).toMatchObject({ resume: true, metadata: { status: 'waiting', wakesLead: true } });
       expect(sentTo('ses_parent')[1].text).toContain('Status: waiting\nVerify is running\nWaiting for: bun run verify (about 20 min)\n\nSomething it runs waits on an answer or an approval right now.');
       await settle();
       expect(sentTo('ses_parent')).toHaveLength(2);

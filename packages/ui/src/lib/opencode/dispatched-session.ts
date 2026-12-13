@@ -14,6 +14,7 @@ export type DispatchedSessionResult = {
   title?: string
   machine?: { id?: string; name: string }
   chosenByAuto?: true
+  wakesLead?: true
   output: string
   reportedAt: number
 }
@@ -26,6 +27,7 @@ const metadataSchema = z.object({
   title: z.string().optional(),
   origin: z.object({ kind: z.literal("node"), id: z.string().min(1), name: z.string() }).optional().catch(undefined),
   chosenByAuto: z.literal(true).optional().catch(undefined),
+  wakesLead: z.literal(true).optional().catch(undefined),
 })
 
 const ENVELOPE = /^\s*<openchamber-session\b[^>]*>\n?([\s\S]*?)\n?<\/openchamber-session>\s*$/
@@ -45,7 +47,7 @@ export function readDispatchedSessionResult(message: Message): DispatchedSession
   const parsed = metadataSchema.safeParse(message.metadata ?? {})
   if (!parsed.success) return undefined
   const envelope = message.text.match(ENVELOPE)
-  return {
+  const result: DispatchedSessionResult = {
     sessionID: parsed.data.sessionID,
     state: parsed.data.state,
     status: parsed.data.status,
@@ -55,4 +57,6 @@ export function readDispatchedSessionResult(message: Message): DispatchedSession
     output: envelope ? envelope[1] : message.text,
     reportedAt: message.time.created,
   }
+  if (parsed.data.wakesLead) result.wakesLead = true
+  return result
 }
