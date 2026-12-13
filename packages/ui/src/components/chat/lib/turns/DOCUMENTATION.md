@@ -236,7 +236,8 @@ turns are one line (a report with no reply) or end in one (a report, then
 after some lines and not others: 8, 0, 8 down a run of rows that look alike.
 `turnRows` leaves the gap out when the turn's last row is a line (a notice
 head, a group header, a fold header, or the row of a final message that shows
-nothing) and the next entry opens with a notice.
+nothing) and the next entry opens with a notice, a prompt another session sent
+included, since it is drawn as the same "From session" line.
 The gap stays after an answer's text and before the user's own prompt, where it
 separates something.
 
