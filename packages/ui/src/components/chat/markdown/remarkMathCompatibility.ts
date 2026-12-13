@@ -195,6 +195,7 @@ const CURRENCY_PREFIX_CODES =
   + '|USD|HKD|AUD|CAD|NZD|SGD|TWD|MXN|ARS|CLP|COP|BRL|XCD|JMD|BZD|FJD|KYD|BMD|BBD|BSD|BND|GYD|LRD|NAD|SRD|WST|SBD|TTD';
 const AMOUNT_CURRENCY_SUFFIX_RE = new RegExp(`(?:^|[^A-Za-z0-9])\\d[\\d.,]*\\s+(?:${CURRENCY_PREFIX_CODES})$`);
 const SPACED_CURRENCY_SUFFIX_RE = new RegExp(`(?:^|[^A-Za-z0-9\\\\])(?:${CURRENCY_PREFIX_CODES}|R|A|C)$`);
+const UNFINISHED_AMOUNT_RE = /^[\d.,\s]*[.,]$/;
 
 const spaceThenDigit: Construct = {
   partial: true,
@@ -231,7 +232,7 @@ const tokenizeDollarMath: Tokenizer = function (effects, ok, nok) {
     if (code === 40 && value.endsWith(']')) return nok(code);
     if (!value && /\s/.test(String.fromCharCode(code))) return nok(code);
     if (code === 36) {
-      if (!value || /^\s|\s$/.test(value) || /^[\d.,\s]+$/.test(value)
+      if (!value || /^\s|\s$/.test(value) || UNFINISHED_AMOUNT_RE.test(value)
         || /^\d[\d.,]*(?:[;:]|\s+(?:and|to)\b)/.test(value)
         || AMOUNT_CURRENCY_SUFFIX_RE.test(value)) return nok(code);
       effects.consume(code);
@@ -310,7 +311,7 @@ function dollarMathIsFormula(node: InlineMath | MathNode, source: string): boole
   const raw = source.slice(start, end);
   if (!raw.startsWith('$') || raw.startsWith('$$')) return true;
   return !(start > 0 && /[A-Za-z0-9]/.test(source.slice(start - 1, start)))
-    && !/^[\d.,\s]+$/.test(node.value)
+    && !UNFINISHED_AMOUNT_RE.test(node.value)
     && !/^\s|\s$/.test(node.value)
     && !AMOUNT_CURRENCY_SUFFIX_RE.test(node.value)
     && !(node.value.length > 1 && SPACED_CURRENCY_SUFFIX_RE.test(node.value) && /^[ \t\u00a0]+\d/.test(source.slice(end)))

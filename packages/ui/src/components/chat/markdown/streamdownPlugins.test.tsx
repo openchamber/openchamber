@@ -108,7 +108,7 @@ describe('Streamdown processing policy', () => {
     for (const raw of [false, true]) {
       const result = render(source, raw);
       expect(result.querySelectorAll('details')).toHaveLength(1);
-      expect(result.querySelector('details')?.textContent).toContain('Body $100$');
+      expect(Array.from(result.querySelectorAll('details annotation')).map(node => node.textContent)).toEqual(['100', 'x']);
       expect(result.querySelector('details')?.textContent).not.toContain('After');
       expect(result.querySelector('details blockquote')).toBeNull();
       expect(result.textContent?.match(/After/g)).toHaveLength(1);
@@ -277,8 +277,7 @@ describe('Streamdown processing policy', () => {
   test('keeps raw document disclosure Markdown and nested unsafe HTML under the same policy', () => {
     const result = render('<details><summary>Review **ready**</summary>\n\n$100$ and $x$\n\n<img class="fixed" data-oc-media-source="file:///secret" src="safe.png">\n\n</details>', true);
     expect(result.querySelector('summary strong')?.textContent).toBe('ready');
-    expect(result.querySelectorAll('.katex')).toHaveLength(1);
-    expect(result.textContent).toContain('$100$');
+    expect(Array.from(result.querySelectorAll('.katex annotation')).map(node => node.textContent)).toEqual(['100', 'x']);
     expect(result.querySelector('img')?.hasAttribute('class')).toBe(false);
     expect(result.querySelector('img')?.getAttribute('data-oc-media-source')).toBe('safe.png');
   });
@@ -300,19 +299,32 @@ describe('Streamdown math and CJK compatibility', () => {
   });
   test('math plugin registers its own parser without processing options', () => {
     const html = renderToStaticMarkup(<Streamdown mode="static" plugins={{ math: markdownMath }}>
-      {'$x$ and \\(y\\) and $100$'}
+      {'$x$ and \\(y\\) and $5 and $10'}
     </Streamdown>);
     const body = dom.document.createElement('div');
     body.innerHTML = html;
     expect(body.querySelectorAll('.katex')).toHaveLength(2);
-    expect(body.textContent).toContain('$100$');
+    expect(body.textContent).toContain('$5 and $10');
   });
-  test('renders inline formulas and keeps currency literal', () => {
+  test('renders inline formulas, numbers between dollars included, and keeps currency literal (#6504)', () => {
     const result = render('$x$ and $2\\pi r$; $100$; $5 and $10; US$ 680; $50M to $72M');
-    expect(result.querySelectorAll('.katex')).toHaveLength(2);
-    expect(result.textContent).toContain('$100$');
+    expect(Array.from(result.querySelectorAll('.katex annotation')).map(node => node.textContent)).toEqual(['x', '2\\pi r', '100']);
     expect(result.textContent).toContain('$5 and $10');
     expect(result.textContent).toContain('$50M to $72M');
+
+    const numbers = render('$0$, $1$ and $1.5$; as $x$ approaches $0$; $1,000$');
+    expect(Array.from(numbers.querySelectorAll('.katex annotation')).map(node => node.textContent)).toEqual(['0', '1', '1.5', 'x', '0', '1,000']);
+
+    // Adjacent prices as they stream in, before the second price's digits arrive.
+    for (const prefix of ['$5,$', '$1.50,$']) {
+      for (const streaming of [false, true]) {
+        expect(render(prefix, false, false, false, streaming).querySelectorAll('.katex')).toHaveLength(0);
+      }
+    }
+
+    for (const source of ['$5-$10', '$1.50, $2.50, $3.50', '$5,$10', '$5/$10', '| Low | High |\n|---|---|\n| $5 | $10 |']) {
+      expect(render(source).querySelectorAll('.katex')).toHaveLength(0);
+    }
   });
 
   test('keeps currency-prefixed prices literal without breaking real formulas (#8357)', () => {
@@ -399,9 +411,8 @@ describe('Streamdown math and CJK compatibility', () => {
 
   test('keeps math source positions inside disclosures and leaves incomplete delimiters readable', () => {
     const result = render('<details><summary>Area $100$ and \\(x\\)</summary>\n\nBody $100$ and $$y$$\n\n<details><summary>Inner</summary>\n\n$z$\n\n</details>\n\n</details>');
-    expect(result.querySelectorAll('.katex')).toHaveLength(3);
+    expect(Array.from(result.querySelectorAll('.katex annotation')).map(node => node.textContent)).toEqual(['100', 'x', '100', 'y', 'z']);
     expect(result.querySelectorAll('.katex-display')).toHaveLength(1);
-    expect(result.textContent).toContain('$100$');
     expect(render('unfinished \\(x and $y').textContent).toBe('unfinished (x and $y');
   });
 
