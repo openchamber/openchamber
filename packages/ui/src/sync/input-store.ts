@@ -726,25 +726,26 @@ export const useInputStore = create<InputState>()((set, get) => ({
     set({ activeEditorFile: file })
   },
 
-  addRestoredAttachment: ({ url, mimeType, filename, draftAttachmentId }, target) => {
-    const id = `restored-${Date.now()}-${Math.random().toString(36).slice(2)}`
-    const basename = attachmentBasename(filename)
-    const dataUrl = withRestoredPathNoteMarker(url)
-    const attached: AttachedFile = {
-      id,
-      file: new File([], basename, { type: mimeType }),
-      dataUrl,
-      mimeType,
-      filename: basename,
-      agentPath: basename !== filename ? filename : undefined,
-      size: getDataUrlByteSize(url),
-      source: "local",
-      serverPath: url,
-      draftAttachmentId,
-    }
-    set((state) => appendAttachedFiles(state, [attached], target))
+  addRestoredAttachment: (file, target) => {
+    set((state) => appendAttachedFiles(state, [restoredAttachedFile(file)], target))
   },
 }))
+
+export function restoredAttachedFile({ url, mimeType, filename, draftAttachmentId }: RestoredAttachment): AttachedFile {
+  const basename = attachmentBasename(filename)
+  return {
+    id: `restored-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    file: new File([], basename, { type: mimeType }),
+    dataUrl: withRestoredPathNoteMarker(url),
+    mimeType,
+    filename: basename,
+    agentPath: basename !== filename ? filename : undefined,
+    size: getDataUrlByteSize(url),
+    source: "local",
+    serverPath: url,
+    draftAttachmentId,
+  }
+}
 
 const NO_ATTACHMENTS: AttachedFile[] = []
 const restoredWindowDrafts = new Set<string>()

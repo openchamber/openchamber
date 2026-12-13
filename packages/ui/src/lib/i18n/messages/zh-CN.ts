@@ -57,6 +57,7 @@ import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
 import { agentStatusI18n } from './agent-status.i18n';
 import { androidWidgetsI18n } from './android-widgets.i18n';
 import { selectionApprovalI18n } from './selection-approval.i18n';
+import { pendingSteerI18n } from './pending-steer.i18n';
 import { snippetsI18n } from './snippets.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { machinesInWindowI18n } from './machines-in-window.i18n';
@@ -175,6 +176,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.projectAction.active': '项目操作正在运行',
   ...settingsDict,
   ...selectionApprovalI18n['zh-CN'],
+  ...pendingSteerI18n['zh-CN'],
   'gitView.operation.title': 'Git 操作',
   'gitView.operation.recovery.storage': 'OpenChamber 无法在这里保存 Git 传输的状态。请允许站点存储并重新加载；在此之前 push 和 pull 已暂停。',
   'gitView.operation.recovery.capacity': '保存的未完成 Git 传输太多。开始新的传输前，请先检查下面这些。',

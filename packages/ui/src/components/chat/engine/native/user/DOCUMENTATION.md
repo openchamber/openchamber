@@ -28,6 +28,10 @@ origin. The transcript owns the row, its position and its lifetime.
   unchanged parts keep their DOM nodes so text selection and focus survive.
 - The native action strip renders last in the shell. A text prompt and its
   origin link mount no row islands when the menu or sheet is closed.
+- A steer waiting in the inbox (pending, echoed by the server) lists Edit,
+  Send after the current reply and Delete first in its More menu and sheet;
+  they call `sync/pending-steer-actions.ts` with the composer that takes text
+  back from this transcript (`composerTarget`). History actions stay locked.
 - The origin title follows the newest live source session across directories,
   with the title carried by the prompt as a fallback. The row subscribes only
   while it shows an origin and unsubscribes when that origin changes or leaves.
