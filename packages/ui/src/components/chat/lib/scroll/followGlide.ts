@@ -9,8 +9,10 @@ const FOREIGN_WRITE_PX = 1;
 const NATIVE_START_GRACE_MS = 50;
 const PACE_MIN_GAP_MS = 150;
 const PACE_MAX_GAP_MS = 700;
-const PACE_HORIZON_S = 0.3;
 const PACE_EASE_PER_S = 10;
+const PACE_CORRECT_S = 1.5;
+const PACE_RATE_WEIGHT = 0.5;
+const PACE_ARRIVE_S = 0.3;
 
 interface GlideScrollNode {
     scrollTop: number;
@@ -83,6 +85,8 @@ export const createFollowGlide = (options: FollowGlideOptions): FollowGlide => {
     let paced = false;
     let pacedAt: number | null = null;
     let pacedTarget = 0;
+    let paceRate = 0;
+    let paceGap = 0;
 
     const stop = () => {
         frame?.();
@@ -94,7 +98,14 @@ export const createFollowGlide = (options: FollowGlideOptions): FollowGlide => {
         const at = now();
         const gap = pacedAt === null ? null : at - pacedAt;
         if (gap !== null && gap < PACE_MIN_GAP_MS) return;
+        const wasPaced = paced;
         paced = gap !== null && gap <= PACE_MAX_GAP_MS && nextTarget > pacedTarget;
+        if (paced && gap !== null) {
+            const rate = (nextTarget - pacedTarget) / (gap / 1000);
+            const seconds = gap / 1000;
+            paceRate = wasPaced ? paceRate + (rate - paceRate) * PACE_RATE_WEIGHT : rate;
+            paceGap = wasPaced ? paceGap + (seconds - paceGap) * PACE_RATE_WEIGHT : seconds;
+        }
         pacedAt = at;
         pacedTarget = nextTarget;
     };
@@ -124,7 +135,9 @@ export const createFollowGlide = (options: FollowGlideOptions): FollowGlide => {
         lastTime = time;
         if (paced && now() - (pacedAt ?? 0) > PACE_MAX_GAP_MS) paced = false;
         if (paced && target > position) {
-            velocity += ((target - position) / PACE_HORIZON_S - velocity) * (1 - Math.exp(-PACE_EASE_PER_S * dt));
+            const lag = target - position;
+            const wanted = Math.min(lag / PACE_ARRIVE_S, Math.max(0, paceRate + (lag - paceRate * paceGap) / PACE_CORRECT_S));
+            velocity += (wanted - velocity) * (1 - Math.exp(-PACE_EASE_PER_S * dt));
             position = Math.min(target, position + velocity * dt);
             const arrived = position >= target - SETTLE_DISTANCE_PX;
             write(arrived ? target : position);

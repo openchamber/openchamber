@@ -94,7 +94,9 @@ describe('createFollowGlide', () => {
             stand.glide.aim(80 * (block + 1), 80 * (block + 1), false);
         }
         const paced = steps.slice(24 * 4);
-        expect(Math.min(...paced)).toBeGreaterThan(Math.max(...paced) * 0.35);
+        // Moving at the rate blocks arrive, not lunging at each one and braking: the old
+        // pace swung between half and full speed every block and read as dropped frames.
+        expect(Math.min(...paced)).toBeGreaterThan(Math.max(...paced) * 0.8);
     });
 
     test('finishes the landing once blocks stop arriving', () => {
