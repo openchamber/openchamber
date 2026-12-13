@@ -574,9 +574,9 @@ settings that chose them. A stored `chatRenderMode: 'sorted'` has one effect
 left: it stops a stored Expanded mode from turning `keepEarlierReplies` on
 (`parseKeepEarlierReplies` in `lib/settings/parsers.ts`).
 
-When the window of a closed, still growing group moves down a row,
-`useFoldMotion` replays the jump as a glide of its rows (`timeline/rowShift.ts`,
-skipped with reduced motion).
+When the window of a still growing group moves down a row, the row that
+leaves its top shrinks out while the new one grows in at its end
+(`engine/native/assistant/partMotion.ts`, skipped with reduced motion).
 
 A long turn is several list rows: a row per piece of a step, a step that ran
 dozens of calls cut every 24 parts, and a long answer cut between its blocks
@@ -599,16 +599,21 @@ within the session. Opening or closing the header changes the list's rows and
 leaves end pinning to the timeline; it never calls scroll-to-bottom. Folded
 work has no rows, so none of it is mounted.
 
-### Why the fold opens and closes without a height animation
+### Why the fold opens and closes by height
 
 A fold does not close a block inside one row: closing it removes rows from the
-list's data, and the list keeps the reader's place. A height transition across
-several rows would need its own choreography in the layout. The layout
-therefore changes at once, and the motion is drawn over it with transforms for
-220 ms (`timeline/foldMotion.ts`, skipped with reduced motion): for a group
-line or a reply line the reader toggles, for a closed group whose live rows
-leave by themselves, and for the turn's work when its final answer lands. A
-click on the turn's own header changes the rows with no motion.
+list's data, and the list keeps the reader's place. The list springs the
+height of the region below the fold's header instead (0.20 s, critically
+damped, `engine/rowMotion.ts`): opened rows are clipped by the growing box,
+closed rows stay mounted under the shrinking clip until it lands, and the
+bottom edge is feathered while it moves, so lines dissolve into the rows below.
+This plays for a group line or a reply line the reader toggles, for a running
+group whose live rows leave by themselves, and for the turn's work when its
+final answer lands. A click on the turn's own header changes the rows with no
+motion. The earlier approach changed the layout at once and drew 220 ms of
+transforms and inert copies over it; it was replaced because the maintainer
+wants the transcript to move like opencode-rune's (`engine/DOCUMENTATION.md`,
+"Why rows grow in and folds move by height").
 
 When a correction for prepended history would scroll past the end of the
 content, the list makes room with a spacer element appended to its content

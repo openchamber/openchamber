@@ -28,6 +28,7 @@ import { TranscriptSelectionMenu } from './engine/native/TranscriptSelectionMenu
 import { IslandHub } from './engine/native/islandHub';
 import { useNativeContext } from './engine/native/useNativeContext';
 import type { TimelineListHandle } from '@/hooks/useChatTimelineScroll';
+import type { RowsMotionIntent } from './engine/rowMotion';
 import type {
     ListMetrics,
     MessageListHandle,
@@ -110,6 +111,7 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
 
     const [liveTail] = React.useState(createLiveTailStore);
     const listRef = React.useRef<TimelineListHandle | null>(null);
+    const motionRef = React.useRef<((intent: RowsMotionIntent) => void) | null>(null);
     const { shouldAnimateUserMessage, onUserAnimationConsumed } = useUserSendAnimation(sessionKey, messages);
 
     const indexes = useTimelineRowIndexes(rows, allEntries);
@@ -125,7 +127,7 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
     });
 
     const toggleShownStep = useStableEvent((key: string, options?: { open?: boolean; deep?: boolean }) => toggleTurnActivity(key, toggleFromShown(rows, expandedTurns, key, options)));
-    const { toggle: toggleWithMotion, captureSelfClosing } = useFoldMotion(listRef, sessionKey, rows, expandedTurns, toggleShownStep);
+    const { toggle: toggleWithMotion, captureSelfClosing } = useFoldMotion(listRef, motionRef, toggleShownStep);
 
     const rowContext = React.useMemo(() => ({
         scrollToBottom: stableScrollToBottom,
@@ -168,6 +170,7 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
         onListMetricsChange,
         onTimelineDataChange,
         listRef,
+        motionRef,
         hub,
         rowContext,
         nativeContext,

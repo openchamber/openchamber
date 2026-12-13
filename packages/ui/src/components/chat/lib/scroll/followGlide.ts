@@ -1,4 +1,5 @@
 import { onNextFrame } from '@/lib/timing/onNextFrame';
+import { stepCriticalSpring } from '@/lib/motion/springLoop';
 
 const STIFFNESS = 250;
 const OMEGA = Math.sqrt(STIFFNESS);
@@ -148,13 +149,8 @@ export const createFollowGlide = (options: FollowGlideOptions): FollowGlide => {
             frame = nextFrame(step);
             return;
         }
-        const offset = position - target;
-        const c = velocity + OMEGA * offset;
-        const decay = Math.exp(-OMEGA * dt);
-        const nextOffset = (offset + c * dt) * decay;
-        velocity = (velocity - OMEGA * c * dt) * decay;
-        position = target + nextOffset;
-        if (Math.abs(nextOffset) < SETTLE_DISTANCE_PX && Math.abs(velocity) < SETTLE_VELOCITY_PX_S) {
+        ({ value: position, velocity } = stepCriticalSpring({ value: position, velocity }, target, OMEGA, dt));
+        if (Math.abs(position - target) < SETTLE_DISTANCE_PX && Math.abs(velocity) < SETTLE_VELOCITY_PX_S) {
             write(target);
             settle();
             return;
