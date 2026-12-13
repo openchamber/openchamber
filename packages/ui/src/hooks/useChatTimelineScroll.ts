@@ -324,7 +324,7 @@ export const useChatTimelineScroll = ({
             return;
         }
         liveFollowRef.current?.stop();
-        pinEndAtRest(node);
+        pinEndAtRest(node, listRef.current?.getState().departingSize);
     }, []);
 
     const scrollToBottomOnSend = React.useCallback(() => {
@@ -1025,7 +1025,7 @@ export const useChatTimelineScroll = ({
                 return;
             }
             if (listRef.current?.rows?.() !== reportedRowsRef.current) offerEndIfLeftBehind();
-            if (isAtEndRef.current) pinEndAtRest(scrollNode);
+            if (isAtEndRef.current) pinEndAtRest(scrollNode, listRef.current?.getState().departingSize);
         };
         const grew = () => {
             if (liveFollowRef.current) liveFollowRef.current.grew(pin);
@@ -1039,7 +1039,7 @@ export const useChatTimelineScroll = ({
         resizes?.observe(scrollNode);
         afterFollowLandedRef.current = () => {
             if (userOwnsScrollRef.current || !isAtEndRef.current || modeRef.current !== 'following-end') return;
-            const remaining = scrollNode.scrollHeight - scrollNode.clientHeight - scrollNode.scrollTop;
+            const remaining = scrollNode.scrollHeight - scrollNode.clientHeight - (listRef.current?.getState().departingSize ?? 0) - scrollNode.scrollTop;
             if (remaining <= 1) return;
             if (remaining <= FOLLOW_LANDING_SNAP_MAX_PX) scrollNode.scrollTop += remaining;
             else pin();
