@@ -37,3 +37,13 @@ holder and for its session history to show an idle event while its request
 is still queued. Only then stop the holder by PID. Without sending another
 prompt, check for the completed background-shell notification, the agent's
 claim, the running queue entry and the command's result.
+
+## Why only the desktop runtime hides the job's window
+
+The desktop app runs the wrapper with its own windowed executable, which has
+no console. Windows then opens a visible terminal window for every console job
+the wrapper starts. Hiding the spawned process gives the job a hidden console.
+Node has no option that hides only the console, so a GUI program started
+directly through the queue also opens with a hidden window and holds its slot
+unseen. Under plain Node the wrapper shares its caller's console and opens no
+window, so there the option stays off and GUI programs show as usual.

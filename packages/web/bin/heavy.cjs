@@ -49,7 +49,7 @@ async function main(args) {
         if (!executable) throw new Error(`Executable not found: ${file}`);
         process.execve(executable, command, env);
       }
-      const child = spawn(file, argv, { env, stdio: 'inherit' });
+      const child = spawn(file, argv, { env, stdio: 'inherit', windowsHide: Boolean(process.versions.electron) });
       if (child.pid) queue.transfer(ticket, child.pid);
       const stop = () => child.kill();
       process.once('SIGTERM', stop);
