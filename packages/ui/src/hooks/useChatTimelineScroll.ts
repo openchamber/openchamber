@@ -64,10 +64,8 @@ export interface TimelineListHandle {
     getState: () => TimelineListMeasurementState & {
         readonly scroll: number;
         readonly contentLength: number;
-        readonly listen?: (
-            listenerType: 'totalSize',
-            callback: (value: number) => void,
-        ) => () => void;
+        readonly departingSize?: number;
+        readonly listen?: (listenerType: 'totalSize', callback: (value: number) => void) => () => void;
     };
     getScrollableNode: () => HTMLElement | null;
     readonly rows?: () => readonly unknown[];
@@ -993,7 +991,7 @@ export const useChatTimelineScroll = ({
             shouldContinue: () => scrollRef.current === scrollNode && !followGlideHeld(),
             listEnd: () => {
                 const state = listRef.current?.getState();
-                return state ? { end: Math.max(0, state.contentLength - state.scrollLength), scroll: state.scroll } : null;
+                return state ? { end: Math.max(0, state.contentLength - state.scrollLength), scroll: state.scroll, departing: state.departingSize ?? 0 } : null;
             },
             footerSize: () => listFooterSizeRef.current,
             generation: () => userGenerationRef.current,

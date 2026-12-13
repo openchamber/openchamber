@@ -74,6 +74,10 @@ export class HeightMotion {
         return this.state.value;
     }
 
+    get closingHeight(): number {
+        return this.done || this.opening ? 0 : Math.max(0, this.state.value);
+    }
+
     show(): void {
         this.retarget(true);
     }

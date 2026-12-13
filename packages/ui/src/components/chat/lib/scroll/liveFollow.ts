@@ -13,7 +13,7 @@ interface LiveFollowOptions {
     readonly node: HTMLElement;
     readonly canFollow: () => boolean;
     readonly shouldContinue: () => boolean;
-    readonly listEnd: () => { readonly end: number; readonly scroll: number } | null;
+    readonly listEnd: () => { readonly end: number; readonly scroll: number; readonly departing: number } | null;
     readonly footerSize: () => number;
     readonly generation: () => number;
     readonly onStop: () => void;
@@ -88,7 +88,7 @@ export const createLiveFollow = (options: LiveFollowOptions): LiveFollow => {
         if (state && glide.isHeadingTo(state.end, state.scroll)) return;
         const viewportLength = node.clientHeight;
         const scroll = node.scrollTop;
-        const glideTarget = resolveFollowGlideTarget(end(), scroll);
+        const glideTarget = resolveFollowGlideTarget(end() - (state?.departing ?? 0), scroll);
         if (glideTarget === null) {
             glide.stop();
             return;

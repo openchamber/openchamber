@@ -93,6 +93,12 @@ export class RowMotions<S extends MotionSlot> {
         return this.regionOf.size > 0;
     }
 
+    departingHeight(): number {
+        let total = 0;
+        for (const region of new Set(this.regionOf.values())) total += region.motion?.closingHeight ?? 0;
+        return total;
+    }
+
     holds(slot: S): boolean {
         return this.regionOf.has(slot);
     }

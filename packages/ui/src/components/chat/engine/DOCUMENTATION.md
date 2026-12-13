@@ -130,7 +130,12 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   below it, does not grow: it takes its height at once and is revealed top to
   bottom by a mask animated with WAAPI on the same spring's sampled curve
   (`revealDown`), so its frames do no layout and the end follow glides to it.
-  Rows that leave the tail in the same change shrink out on that spring. A fold
+  Rows that leave the tail in the same change shrink out on that spring. The
+  list reports the height its leaving rows still have to lose
+  (`departingSize`), and the end follow aims that much short of the current
+  end: when a group preview takes a new row at the bottom and drops an old one
+  above it, the end grows at once and shrinks back over 0.32 s, and following
+  the momentary end moved the transcript up and back by about 9 px. A fold
   the reader toggles, and a fold that closes by itself, springs the height of
   the region below its header (0.20 s). Only the one box that moves gets a
   height: the row's carrier when one row moves, a `[data-row-motion]` wrapper

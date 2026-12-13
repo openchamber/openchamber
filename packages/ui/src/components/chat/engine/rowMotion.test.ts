@@ -78,6 +78,17 @@ describe('RowMotions', () => {
         expect(motions.holds(middle)).toBe(true);
     });
 
+    test('a row leaving as another arrives at the end reports the height still to go, so the follow can aim past it', () => {
+        const { motions } = planner();
+        const [head, old, kept, arrived] = [slot('head', 'turn-head'), slot('old'), slot('kept'), slot('arrived')];
+        expect(motions.departingHeight()).toBe(0);
+        motions.plan(change([head, old, kept], [head, kept, arrived]));
+        expect(moving(old)).toBe(true);
+        expect(motions.departingHeight()).toBe(30);
+        motions.finishAll();
+        expect(motions.departingHeight()).toBe(0);
+    });
+
     test('only the last row of the transcript ends it', () => {
         const list = document.createElement('div');
         list.className = 'oc-transcript-list';
