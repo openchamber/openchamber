@@ -22,7 +22,7 @@ import { leaveFinishedSessions } from '@/lib/sessionTabs';
 import { checkoutHoldsDirectory } from '@/lib/worktrees/worktreePaths';
 import { deleteWithoutTeardownToast, isWorktreeTeardownFailure } from '@/lib/worktrees/worktreeRemovalFlow';
 import { describeWorktreeKeepError, moveWorktreeSessionsThenRemove } from '@/lib/worktrees/sessionWorktreeMove';
-import { clearWorktreeRemoval, markWorktreeRemoving } from '@/lib/worktrees/worktreeRemovalState';
+import { markWorktreeRemoving } from '@/lib/worktrees/worktreeRemovalState';
 import { archiveWorktreeSessionsThenRemove, readSessionsInWorktree, subscribeSessionsInWorktree, withSessionsNowInWorktree } from '@/lib/worktrees/worktreeUse';
 import { useSyncRuntime } from '@/sync/sync-context';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -339,7 +339,7 @@ export const SessionDialogs: React.FC = () => {
         const normalizedWorktreePath = normalizeProjectDirectory(worktree.path);
         const normalizedProjectPath = normalizeProjectDirectory(projectRef.path);
         try {
-            await removeProjectWorktree(projectRef, worktree, {
+            const removedHere = await removeProjectWorktree(projectRef, worktree, {
                 deleteRemoteBranch: shouldRemoveRemote,
                 deleteLocalBranch,
                 remoteName: worktree.status?.upstream?.split('/')[0]?.trim(),
@@ -356,7 +356,7 @@ export const SessionDialogs: React.FC = () => {
             const newSessionDraft = useSessionUIStore.getState().newSessionDraft;
             const draftDirectory = normalizeProjectDirectory(newSessionDraft?.directoryOverride);
             if (
-                newSessionDraft?.open
+                removedHere && newSessionDraft?.open
                 && isInRemovedWorktree(draftDirectory)
                 && normalizedProjectPath
             ) {
@@ -367,7 +367,7 @@ export const SessionDialogs: React.FC = () => {
                 }, { force: true });
             }
 
-            if (isInRemovedWorktree(normalizeProjectDirectory(useDirectoryStore.getState().currentDirectory)) && normalizedProjectPath) {
+            if (removedHere && isInRemovedWorktree(normalizeProjectDirectory(useDirectoryStore.getState().currentDirectory)) && normalizedProjectPath) {
                 useDirectoryStore.getState().setDirectory(normalizedProjectPath, { showOverlay: false });
             }
 
@@ -392,7 +392,7 @@ export const SessionDialogs: React.FC = () => {
         const shouldRemoveRemote = deleteDialogShouldRemoveRemote && canRemoveRemoteBranches;
         const run = async (skipTeardown: boolean, attemptSessionIds: string[]): Promise<void> => {
             const toastId = toast.loading(t('sessions.sidebar.sessionDialogs.worktree.removingTitle', { name: getWorktreeDisplayName(worktree) }));
-            markWorktreeRemoving(worktree.path);
+            const removal = markWorktreeRemoving(worktree.path);
             try {
                 if (keepSessionsInProject) {
                     const readSessions = () => readSessionsInWorktree(childStores, worktree.path);
@@ -404,7 +404,7 @@ export const SessionDialogs: React.FC = () => {
                         removeWorktree: () => removeSelectedWorktree(worktree, deleteLocalBranch, toastId, skipTeardown, discardChanges),
                     });
                     if (!kept.removed) return;
-                    leaveFinishedSessions(keptIds, { projectId: getProjectRefForWorktree(worktree).id });
+                    if (removal.isCurrent()) leaveFinishedSessions(keptIds, { projectId: getProjectRefForWorktree(worktree).id });
                     toast.success(shouldRemoveRemote
                         ? t('sessions.sidebar.sessionDialogs.worktree.removedWithRemote')
                         : t('sessions.sidebar.sessionDialogs.worktree.removed'), {
@@ -428,7 +428,7 @@ export const SessionDialogs: React.FC = () => {
                     },
                 });
                 if (!result.removed) return;
-                leaveFinishedSessions(attemptSessionIds, { projectId: getProjectRefForWorktree(worktree).id });
+                if (removal.isCurrent()) leaveFinishedSessions(attemptSessionIds, { projectId: getProjectRefForWorktree(worktree).id });
 
                 toast.success(shouldRemoveRemote
                     ? t('sessions.sidebar.sessionDialogs.worktree.removedWithRemote')
@@ -454,11 +454,11 @@ export const SessionDialogs: React.FC = () => {
                     ...(error instanceof Error
                         ? deleteWithoutTeardownToast(error, t('sessions.sidebar.sessionDialogs.worktree.deleteWithoutTeardown'), () => {
                             void run(true, withSessionsNowInWorktree(attemptSessionIds, worktree.path));
-                        })
+                        }, removal.isCurrent)
                         : undefined),
                 });
             } finally {
-                clearWorktreeRemoval(worktree.path);
+                removal.clear();
             }
         };
         return run(false, sessionIds);

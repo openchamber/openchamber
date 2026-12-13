@@ -59,6 +59,7 @@ const DIFF_LAYOUT_OPTIONS: ChipOption<'dynamic' | 'inline' | 'side-by-side'>[] =
 const CHAT_WIDTH_OPTIONS: ChipOption<ChatWidth>[] = [
   { id: 'default', labelKey: 'settings.openchamber.visual.option.chatWidth.default.label' },
   { id: 'wider', labelKey: 'settings.openchamber.visual.option.chatWidth.wider.label' },
+  { id: 'full', labelKey: 'settings.openchamber.visual.option.chatWidth.full.label' },
 ];
 
 const FOLLOW_UP_BEHAVIOR_OPTIONS: ChipOption<FollowUpBehavior>[] = [
@@ -401,6 +402,8 @@ const ComposerTab: React.FC = () => {
   const setAllowPromptingSubagentSessions = useUIStore((state) => state.setAllowPromptingSubagentSessions);
   const savePastedImagesAsFiles = useUIStore((state) => state.savePastedImagesAsFiles);
   const setSavePastedImagesAsFiles = useUIStore((state) => state.setSavePastedImagesAsFiles);
+  const snippetPickerEnabled = useUIStore((state) => state.snippetPickerEnabled);
+  const setSnippetPickerEnabled = useUIStore((state) => state.setSnippetPickerEnabled);
   const keepModelOnAgentSwitch = useUIStore((state) => state.keepModelOnAgentSwitch);
   const setKeepModelOnAgentSwitch = useUIStore((state) => state.setKeepModelOnAgentSwitch);
   const inputSpellcheckEnabled = useUIStore((state) => state.inputSpellcheckEnabled);
@@ -540,6 +543,14 @@ const ComposerTab: React.FC = () => {
             ariaLabel={t('settings.openchamber.visual.field.savePastedImagesAsFiles')}
             info={t('settings.openchamber.visual.field.savePastedImagesAsFilesInfo')}
             settingsItem="chat.save-pasted-images"
+          />
+          <SettingsCheckboxRow
+            checked={snippetPickerEnabled}
+            onChange={setSnippetPickerEnabled}
+            label={t('settings.openchamber.visual.field.snippetPickerEnabled')}
+            ariaLabel={t('settings.openchamber.visual.field.snippetPickerEnabled')}
+            info={t('settings.openchamber.visual.field.snippetPickerEnabledInfo')}
+            settingsItem="chat.snippet-picker"
           />
         </div>
       </SettingsSection>

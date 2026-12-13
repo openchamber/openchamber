@@ -231,9 +231,10 @@ needs to match. While it
 waits, the router asks the machine to follow the turn again and collects the
 outbox every minute, including machines with only workflow placements. The hub
 leaves a declined entry in the outbox and retries it after recovering the
-admission receipt. On reattach, a machine that confirms the session is gone
-writes a failed turn under the same outbox ID. An already saved result wins;
-a disconnected machine stays pending.
+admission receipt. On reattach, a machine that confirms the session is gone,
+or whose owner turned off this hub's agents, writes a failed turn under the
+same outbox ID. An already saved result wins; a disconnected machine stays
+pending.
 
 Every machine agent starts with `requireSlot`. A machine with no free slot
 answers `no_free_slot`; the router then tries the next Auto candidate, and

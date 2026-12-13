@@ -1,6 +1,6 @@
 import { GUEST_BLOCK_RESERVED_NAMES } from '@openchamber/sdk';
 import { describe, expect, test } from 'bun:test';
-import { NO_EXTENSION_BLOCKS, collectExtensionBlocks, blockDecisions, blockFields, blockNode, cardDecision, decisionTitles, blockProps, noteSlot, parseUiBlock, type BlockValue, type UiBlockParse } from './catalog';
+import { NO_EXTENSION_BLOCKS, collectExtensionBlocks, blockDecisions, blockFields, blockNode, cardDecision, decisionTitles, blockProps, noteSlot, parseUiBlock, startingValues, type BlockValue, type UiBlockParse } from './catalog';
 import { STRAY_QUOTE_ERROR } from './strayQuote';
 import { DANGLING_CALL_ERROR } from './danglingCall';
 
@@ -230,6 +230,22 @@ describe('parseUiBlock', () => {
       { name: 'sessions', label: 'sessions', initial: '9' },
       { name: 'share', label: 'share', initial: '50' },
     ]);
+  });
+
+  test('a prefilled Choice starts on the options it names and an Input on its text; unknown labels drop out', () => {
+    const parsed = parseUiBlock([
+      'root = Stack([one, many, ghost, mixed, text, blank, old])',
+      'one = Choice("one", ["A", {label: "B", description: "the second"}], "", false, "B")',
+      'many = Choice("many", ["A", "B", "C"], "", true, ["C", "X", "A", "C"])',
+      'ghost = Choice("ghost", ["A"], "", false, "Z")',
+      'mixed = Choice("mixed", ["A", "B"], "", true, "B")',
+      'text = Input("text", "", "", false, "draft reply")',
+      'blank = Input("blank", "", "", false, "")',
+      'old = Input("old", "Old", "hint", true)',
+    ].join('\n'), true);
+    if (parsed.kind !== 'ready') throw new Error(`expected ready, got ${JSON.stringify(parsed)}`);
+    expect(startingValues(blockFields(parsed.root))).toEqual({ one: 'B', many: ['C', 'A'], mixed: ['B'], text: 'draft reply' });
+    expect(parseUiBlock('root = Stack([Choice("n", ["A"], "", false, 3)])', true).kind).toBe('invalid');
   });
 
   test('a node whose child slot is not a list is invalid, not a crash', () => {

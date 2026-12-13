@@ -47,6 +47,8 @@ import { assertValidBranchName, cleanBranchName, existingBranchLocalRefs, parseR
 import { createStashOperations } from './stash.js';
 import { decodeDetectedText } from '../fs/text-encoding.js';
 import { RESOLVED_WORKTREE_START_COMMIT } from './service-contracts.js';
+import { assertPathHasNoMergeConflict, readPathDiffShowingConflictAgainstHead } from './conflict-diff.js';
+import { readBranchAfterRebaseOrBisect, readBranchConfigRecords, readWorktreeOwnBranches } from './worktree-branch.js';
 import type { SimpleGit, BranchSummary, FileStatusResult, RemoteWithRefs } from 'simple-git';
 import type { ChildProcess } from 'node:child_process';
 import type { Readable } from 'node:stream';
@@ -3007,11 +3009,11 @@ async function readDiff({ repoRoot, git }: RepositoryGitContext, fileContext: Gi
       args.push('--cached');
     }
 
-    if (fileContext) {
-      args.push('--', ...[previousPath, fileContext.repoPath].filter(Boolean).map((value) => `:(literal)${value}`));
-    }
+    const pathspecs = fileContext
+      ? ['--', ...[previousPath, fileContext.repoPath].filter(Boolean).map((value) => `:(literal)${value}`)]
+      : [];
 
-    const diff = await git.raw(args);
+    const diff = await readPathDiffShowingConflictAgainstHead(git, args, pathspecs);
     if (diff && diff.trim().length > 0) {
       return diff;
     }
@@ -3752,6 +3754,7 @@ export async function applyHunk(directory: string, filePath: string, options: { 
     const { directoryPath, directoryGit, repoRoot, git } = await createRepositoryGitContext(directory);
     const fileContext = await resolveGitFileContext(directoryPath, directoryGit, filePath, repoRoot);
     validateRepositoryFilePaths(repoRoot, [fileContext.repoPath]);
+    await assertPathHasNoMergeConflict(git, fileContext.repoPath);
 
     const current = await getDiff(directory, { path: filePath, staged: action === 'unstage', contextLines: 3 });
     const starts = [...current.matchAll(/^@@\s/gm)].map((match) => match.index);
@@ -4391,11 +4394,13 @@ export async function getWorktrees(directory: string) {
     readBranchPins(listingDirectory),
     runGitCommandOrThrow(listingDirectory, ['rev-parse', '--git-common-dir'], 'Failed to read the repository'),
   ]);
-  const rows = entries
-    .filter((entry) => entry.bare !== true)
-    .map((entry) => {
-      const title = entry.branch ? titles.get(entry.branch) : undefined;
-      const pin = entry.branch ? pins.get(entry.branch) : undefined;
+  const listed = entries.filter((entry) => entry.bare !== true);
+  const ownBranches = await readWorktreeOwnBranches(listed, runGitCommand);
+  const rows = listed
+    .map((entry, index) => {
+      const ownBranch = ownBranches[index];
+      const title = ownBranch ? titles.get(ownBranch) : undefined;
+      const pin = ownBranch ? pins.get(ownBranch) : undefined;
       return {
         head: entry.head || '',
         name: path.basename(entry.worktree || ''),
@@ -4420,9 +4425,7 @@ export const toTaskTitle = (description: string | undefined) => {
 
 const readBranchTitles = async (repositoryDirectory: string) => {
   const titles = new Map<string, string>();
-  const result = await runGitCommand(repositoryDirectory, ['config', '-z', '--get-regexp', BRANCH_TITLE_KEY_PATTERN]);
-  if (!result.success) return titles;
-  for (const record of String(result.stdout || '').split('\0')) {
+  for (const record of await readBranchConfigRecords(repositoryDirectory, BRANCH_TITLE_KEY_PATTERN, runGitCommand)) {
     const newline = record.indexOf('\n');
     if (newline <= 0) continue;
     const branch = record.slice('branch.'.length, newline - '.description'.length);
@@ -4437,9 +4440,7 @@ const BRANCH_PIN_KEY_SUFFIX = '.openchamberpinned';
 
 const readBranchPins = async (repositoryDirectory: string) => {
   const pins = new Map<string, NonNullable<ReturnType<typeof parseBranchPin>>>();
-  const result = await runGitCommand(repositoryDirectory, ['config', '-z', '--get-regexp', BRANCH_PIN_KEY_PATTERN]);
-  if (!result.success) return pins;
-  for (const record of String(result.stdout || '').split('\0')) {
+  for (const record of await readBranchConfigRecords(repositoryDirectory, BRANCH_PIN_KEY_PATTERN, runGitCommand)) {
     const newline = record.indexOf('\n');
     if (newline <= 0) continue;
     const branch = record.slice('branch.'.length, newline - BRANCH_PIN_KEY_SUFFIX.length);
@@ -4469,14 +4470,13 @@ export async function setWorktreePinned(directory: string, pinned: boolean, list
     error.status = 404;
     throw error;
   }
-  const head = await runGitCommandOrThrow(directoryPath, ['symbolic-ref', '--quiet', '--short', 'HEAD'], 'The worktree is not on a branch')
-    .catch((cause) => {
-      const error: Error & { status?: number } = new Error('The worktree is not on a branch, so it cannot be pinned');
-      error.status = 409;
-      error.cause = cause;
-      throw error;
-    });
-  const branch = String(head.stdout || '').trim();
+  const head = await runGitCommand(directoryPath, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+  const branch = head.success ? String(head.stdout || '').trim() : await readBranchAfterRebaseOrBisect(directoryPath, runGitCommand);
+  if (!branch) {
+    const error: Error & { status?: number } = new Error('The worktree is not on a branch, so it cannot be pinned');
+    error.status = 409;
+    throw error;
+  }
   const key = `branch.${branch}.openchamberPinned`;
   const current = parseBranchPin(await readGitConfigValue(directoryPath, key));
   const next = pinned ? [String(current?.pinnedAt ?? now), ...(list ? [list] : [])].join(' ') : '';

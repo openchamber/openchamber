@@ -3,7 +3,9 @@ import type { FilePart, Part, TextPart } from '@/lib/opencode/model';
 import { readContextPart, type ContextPartPayload } from '@/lib/messages/contextParts';
 import { formatChangeRequestLabel } from '@/lib/source-control/providers/terminology';
 import type { SourceControlDescriptorOf } from '@/lib/source-control/providers/registry';
-import { repositoryIssueLinkMime, trackerItemLinkMime } from '@/lib/messages/attachmentPreview';
+import { decodeDataUrlText, repositoryIssueLinkMime, trackerItemLinkMime } from '@/lib/messages/attachmentPreview';
+import { attachmentBasename } from '@/lib/attachmentIdentity';
+import { savedFileNoteName } from '@/sync/attachment-files';
 
 const LEGACY_ISSUE_PROVIDER = 'github';
 
@@ -27,6 +29,24 @@ const repeatsCodeComment = (url: string, comments: readonly CodeComment[]): bool
             && comment.endLine === Number(range[2])
             && (path === commentPath || path.endsWith(`/${commentPath}`));
     });
+};
+
+const isNote = (part: Part): boolean => {
+    return part.type === 'file' && Boolean(part.filename) && (part.mime?.startsWith('text/plain') ?? false) && part.url.startsWith('data:')
+};
+
+const savedCopyNotes = (parts: Part[]): Set<Part> => {
+    const notes = parts.filter((part): part is FilePart => isNote(part));
+    if (notes.length === 0) return new Set();
+    const carried = new Set(parts.flatMap((part) => (
+        part.type === 'file' && part.filename && !isNote(part) ? [attachmentBasename(part.filename)] : []
+    )));
+    return new Set(notes.filter((note) => {
+        const name = attachmentBasename(note.filename ?? '');
+        if (!carried.has(name)) return false;
+        const text = decodeDataUrlText(note.url);
+        return text !== null && savedFileNoteName(text) === name;
+    }));
 };
 
 export type InlineLinkedItem = Extract<ContextPartPayload, { kind: 'repository-issue' | 'repository-discussion' | 'change-request' | 'tracker-item' }>;
@@ -104,7 +124,8 @@ const displayPartOf = (part: TextPart, payload: ContextPartPayload, descriptorOf
 
 export const normalizeUserDisplayParts = (parts: Part[], descriptorOf: SourceControlDescriptorOf): Part[] => {
     const comments = parts.map(readContextPart).filter((payload) => payload?.kind === 'code-comment');
+    const copyNotes = savedCopyNotes(parts);
     return parts
-        .filter((part) => !(part.type === 'file' && repeatsCodeComment(part.url, comments)))
+        .filter((part) => !copyNotes.has(part) && !(part.type === 'file' && repeatsCodeComment(part.url, comments)))
         .map((part) => (part.type === 'text' ? linkAttachmentPart(part, descriptorOf) ?? part : part));
 };

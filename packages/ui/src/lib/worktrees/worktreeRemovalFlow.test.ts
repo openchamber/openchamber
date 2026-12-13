@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { GitWorktreeRequestError } from '@/lib/api/types';
 import type { Session } from '@/lib/opencode/model';
+import { captureRuntimeInstance, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
 import { archiveSessionsThenRemoveWorktree, deleteWithoutTeardownToast, groupSessionTreesByFolder, moveSessionsThenRemoveWorktree, WorktreeKeepStoppedError } from './worktreeRemovalFlow';
 
@@ -12,7 +13,7 @@ describe('deleteWithoutTeardownToast', () => {
     const fromBridge = Object.assign(new Error('Worktree teardown command failed'), { code: 'WORKTREE_TEARDOWN_FAILED' });
 
     for (const error of [fromServer, fromBridge]) {
-      const options = deleteWithoutTeardownToast(error, 'Delete without teardown', () => retries.push('again'));
+      const options = deleteWithoutTeardownToast(error, 'Delete without teardown', () => retries.push('again'), captureRuntimeInstance());
       expect(options?.action.label).toBe('Delete without teardown');
       expect(options?.duration).toBe(Infinity);
       options?.action.onClick();
@@ -20,9 +21,20 @@ describe('deleteWithoutTeardownToast', () => {
     expect(retries).toEqual(['again', 'again']);
 
     for (const error of [new Error('folder in use'), new GitWorktreeRequestError('WORKTREE_ARCHIVE_PARTIAL', 'partial', 500)]) {
-      expect(deleteWithoutTeardownToast(error, 'Delete without teardown', () => retries.push('never'))).toBeUndefined();
+      expect(deleteWithoutTeardownToast(error, 'Delete without teardown', () => retries.push('never'), captureRuntimeInstance())).toBeUndefined();
     }
     expect(retries).toEqual(['again', 'again']);
+  });
+
+  test('a retry offered before a host switch does nothing after it', () => {
+    const retries: string[] = [];
+    const error = new GitWorktreeRequestError('WORKTREE_TEARDOWN_FAILED', 'Worktree teardown command failed', 500);
+    const options = deleteWithoutTeardownToast(error, 'Delete without teardown', () => retries.push('again'), captureRuntimeInstance());
+
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://retry-b.test', runtimeKey: 'retry-b' });
+    options?.action.onClick();
+
+    expect(retries).toEqual([]);
   });
 });
 

@@ -238,6 +238,8 @@ describe('sidebar project sections keep references across unrelated updates', ()
     const review = {
       ...session('review', a1.directory),
       metadata: { openchamber: { kind: 'review', originalSessionID: 'a1' } },
+      // Mixed children sort together by last activity, newest first.
+      time: { created: 1, updated: 2 },
     };
     const owners = ownersFor({ ...defaultScopes, review: a1.directory });
     const ranks = new Map([['review', 10], ['a1', 5]]);

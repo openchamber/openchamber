@@ -38,9 +38,29 @@ Os subagentes seguem a sessão que os iniciou, inclusive quando você muda o mod
 
 ## A rede de segurança
 
-Nesse modo, o OpenChamber pergunta ao [Jev](/pt-br/classification-providers/) sobre cada pedido em que as suas regras dizem "ask": é rotina ou a decisão é sua? As ações que as suas regras permitem rodam sem verificação, inclusive as que você permitiu com "Permitir sempre" em um cartão. O Jev vê o comando inteiro, do jeito que o agente escreveu. Ler, compilar, rodar testes, editar arquivos do projeto e fazer commits comuns passam. Reescrever o histórico do git, apagar dados, mudar o sistema, fazer deploy, publicar algo em outro lugar ou enviar arquivos para fora esperam por você, assim como tudo o que não estiver claro.
+Nesse modo, o OpenChamber pergunta ao [Jev](/pt-br/classification-providers/) sobre cada pedido em que as suas regras dizem "ask": é rotina ou a decisão é sua? As ações que as suas regras permitem rodam sem verificação, inclusive as que você permitiu com "Permitir sempre" em um cartão. O Jev vê o comando inteiro, do jeito que o agente escreveu.
 
-Um pedido retido mostra o cartão de permissão de sempre com uma linha a mais, **A rede de segurança reteve esta ação para você decidir**, e o tipo de ação. Se o Jev não responder em quatro segundos, a ação também espera por você. A rede de segurança nunca permite algo só porque a verificação falhou.
+O Jev procura o passo mais arriscado da ação e diz de que tipo ele é. O trabalho de rotina passa: ler, buscar, compilar, rodar testes, editar arquivos do projeto, fazer commits e pushes comuns do branch do próprio agente, abrir ou editar o pull request do próprio agente para o branch dele e trabalhar em pastas temporárias.
+
+Isto espera por você:
+
+- baixar um programa e executá-lo
+- parar processos por nome ou por padrão
+- descartar mudanças sem commit
+- reescrever o histórico do git ou apagar branches: um push forçado sem `--force-with-lease`, um rebase sobre a main, o merge da main em um branch
+- adicionar, remover ou mudar uma dependência do projeto
+- instalar ou reconfigurar software no seu computador
+- editar a configuração global de um agente
+- ler ou mudar arquivos de login, tokens e chaves
+- enviar para fora arquivos locais ou dados privados
+- mudar o sistema de outra máquina por ssh
+- apagar dados que você guarda fora do controle de versão
+- escrever no GitHub, GitLab ou Linear além do pull request do próprio agente: comentários, aprovações, merges, fechamentos, abrir issues, releases, reexecuções da CI, pull requests no repositório de outra pessoa
+- mudar algo em outro serviço externo: recursos na nuvem, deploys, bancos de dados remotos, mensagens, pagamentos
+
+Uma resposta que não nomeia nenhum desses tipos também espera por você.
+
+Um pedido retido mostra o cartão de permissão de sempre com uma linha a mais, **A rede de segurança reteve esta ação para você decidir**, e na maioria dos tipos o tipo de ação. Uma mudança de dependências ou uma ação com logins e segredos mostra só essa linha. Se o Jev não responder em quatro segundos, a ação também espera por você. A rede de segurança nunca permite algo só porque a verificação falhou.
 
 Fazer merge de um pull request ou merge request sempre espera por você quando as suas regras dizem "ask" para ele, não importa o que o Jev diria.
 

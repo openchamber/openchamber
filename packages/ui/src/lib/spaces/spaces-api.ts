@@ -104,7 +104,29 @@ const SPACE_CREATION_STEPS = ['checking_place', 'creating', 'downloading_image',
 
 export type SpaceCreationStep = (typeof SPACE_CREATION_STEPS)[number];
 
-export const spaceCreationStepSchema = z.enum(SPACE_CREATION_STEPS);
+const spaceCreationStepSchema = z.enum(SPACE_CREATION_STEPS);
+
+export const openchamberSpaceProgressSchema = z.object({
+  type: z.literal('openchamber:space-progress'),
+  properties: z.object({
+    spaceId: z.string().regex(/^[0-9a-f]{12}$/),
+    step: z.union([spaceCreationStepSchema, z.literal('failed'), z.literal('removed')]),
+    directory: z.string().min(1).optional(),
+    failure: z.object({ code: z.string(), message: z.string() }).nullable(),
+  }),
+});
+
+export type SpaceProgress = z.infer<typeof openchamberSpaceProgressSchema>['properties'];
+
+export const openchamberSpaceTaskTitleSchema = z.object({
+  type: z.literal('openchamber:space-task-title.updated'),
+  properties: z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/), taskTitle: spaceTaskTitleSchema.nullable() }),
+});
+
+export const openchamberSpaceSetupSchema = z.object({
+  type: z.literal('openchamber:space-setup'),
+  properties: z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/) }),
+});
 
 const setupSchema = z.discriminatedUnion('state', [
   z.object({ state: z.literal('queued'), total: z.number().int().min(1) }),

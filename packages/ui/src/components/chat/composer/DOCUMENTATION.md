@@ -58,7 +58,10 @@ place of Next on the last step; `when`-gated fields join or leave the steps
 as answers change, an `external` field is an information step, Enter in a
 text box moves to the next step and Cmd/Ctrl+Enter submits. Submit is
 enabled only once every question is answered; a submit with a required
-question still open jumps to it. It shows the
+question still open jumps to it. A second press on a single question's
+chosen option clears it, a default option too, so the user can change their
+mind or answer through "Other" alone; options are toggle buttons
+(`aria-pressed`), not radios, because a radio does not uncheck. It shows the
 oldest pending form and counts the rest in its header. While the reader is
 away from the transcript's end (the scroll-to-bottom pill shows,
 `FormDockModeContext` from `ChatContainer` reads `reading`), the dock shrinks to its
@@ -241,6 +244,18 @@ other. The parent finds the subagent through the directory store's session
 list, which is why trimming that list never drops a session with a pending
 request and never drops the newest session first (session ids descend with
 time; the reducer trims by creation time).
+
+The read-only banner also carries, as its top rows, every composer row that
+says what the session waits on or runs (`ReadOnlySessionRows`: trust pause,
+worktree setup, goal, auto-review, PR watch, extension waits, background
+commands, the queue), the same components in the same order, because a lead's
+worker is read-only and still waits, and its own chat is where the user sees
+what it waits on and stops it. Rows that feed the next message (suggestion,
+done and review hints, the agent for the next message, reverted messages) stay
+out, and queued messages there offer reorder and remove but no Edit or Send:
+nobody writes into a session another agent runs until they take it over. A
+folder the banner already names (outside the project, or gone) hides the trust
+pause row, as the composer's folder-missing row does.
 
 The composer's top rows render inside the box and inside the mobile pill, so
 the surface stays one shape. Top to bottom: the session's folder being gone
@@ -577,7 +592,10 @@ composer is back at rest. Only the composer itself at its natural height sets
 the resting height: what stands in for it in the slot (a subagent's read-only
 banner, the mobile comment composer) carries `data-composer-transient`, and a
 slot the pill morph pins carries an inline height; both are shorter than the
-resting composer and, kept as the floor, left it "grown" until a reload. The hint lies under the latest answer's footer as an
+resting composer and, kept as the floor, left it "grown" until a reload. Before
+any composer was measured in the column, a transient slot is weighed against
+the default composer height, so a banner tall with wait rows still clears the
+transcript's end. The hint lies under the latest answer's footer as an
 overlay over this gap (`MessageBody`), taking no room, so its arrival and
 leaving move nothing (maintainer, 2026-10-29); a composer grown into the gap
 would cover it.
@@ -743,6 +761,51 @@ and bumps `valueRevision` on `ComposerEditor`. The editor's `value` prop is
 current text; the revision makes the editor write a value equal to the one it
 last rendered with, which happens because typing no longer renders it (type
 after a render, then the app restores the text of that render).
+
+### Why a write during IME composition waits for its end and is not dropped
+
+Replacing the document while the browser composes interrupts the input method
+and moves the caret (#2527), so the editor never writes during a composition.
+It holds the write instead, as the change from the document it saw to the new
+value, maps that change through what the composition types, and applies it
+once the composition ends. A dropped write is gone for good: a failed send's
+text that comes back while the user types in Japanese would vanish with the
+next keystroke. Only a value that comes with a new `valueRevision` is held. A
+value without one is a render echoing text the editor has since moved past,
+and writing it after the composition would delete what was just typed. Editors
+that pass no revision drop a value set during a composition.
+
+The held write lands in CodeMirror's next measure, which first reads the DOM
+changes the composition left. A write before that read discards them, and
+Android Chrome reads them only a frame after `compositionend`, and an empty
+transaction reads them when a layout read ran the measure early. Until it
+lands, `composerText` follows the settled value, the document with the held
+write applied (`ComposerChange.settledValue`), and the send's snapshot reads
+the same value from the editor (`getSettledValue()`), and so does a command or
+skill preset. A Send, a queue write or a preset that comes while the editor
+still has a DOM change it has not read, such as the last character Android
+Chrome commits a frame before CodeMirror reads it, first waits for the next
+frame (`waitForPendingInput()`) and then starts again. CodeMirror holds such
+reads on purpose, for a pending Android key, Android Chrome's composition end
+and WebKit's replacement of a provisional word, and does them in a frame
+callback it adds when the change or its event arrives; the wait adds its own
+after them, and again after a `beforeinput`, `input` or `compositionend`
+event that comes while it waits; Chrome for Android announces Backspace only
+in `beforeinput`, before any DOM change. Forcing the read earlier, or counting on a measure, which a
+layout read can run early without the read, loses text. A preset whose draft is no longer on screen by then stops, and a
+Send whose editor goes away first stops and leaves the text in its draft. So a
+Send right after the composition carries the restored text, the draft store saves the draft
+with it when the user switches drafts or closes the composer, an app write
+made meanwhile builds on it, and after a switch what the input method types
+is not saved under the new draft.
+
+A draft switch is held as the whole new draft, not as a change mapped through
+the composition: what the input method types after the switch belongs to the
+draft that was left, and mapped, its last word would land in the new one. The
+switch replaces the document when it lands and empties the undo history, the
+same as a switch outside a composition, so the text composed after the switch
+is dropped. Every later write in that composition replaces the document the
+same way.
 
 ### Why a draft switch empties the undo history
 
@@ -949,7 +1012,7 @@ the row's head states the file and line it anchors to.
 |---|---|
 | `language/` | What the text *means*: `@` references, `/` and `#` tokens, markdown, and which picker a caret asks for |
 | `editor/` | The CodeMirror view that renders the language and owns the caret |
-| `state/` | Composer-local lifecycle state: ArrowUp/ArrowDown browsing, draft stash/restore, mobile shell, popup placement, draft targeting and the heading's request into the project picker |
+| `state/` | Composer-local lifecycle state: ArrowUp/ArrowDown browsing, draft stash/restore, mobile shell, popup placement, draft targeting |
 | `comment/` | Mobile comment mode: quoted-selection state, its scope ownership, and the shell that replaces the composer while a comment is written |
 | `submit/` | Turning what the user has into what gets sent. `guestCommands.ts` routes an extension's slash command (`contributes.commands`) before anything is sent: `/name args` never reaches the model, the extension resolves it into a chip |
 | `attachments/` | Files: paths, drop payloads |
@@ -1335,8 +1398,21 @@ snippets. A typed name no snippet answers to offers "Create #name" and, in the
 main composer, "Save draft as #name" with the draft minus the token being
 typed; once saved, that token leaves the draft. Every create row opens the
 quick dialog (`components/snippets/SnippetQuickCreateDialog.tsx`, mounted once
-per app shell) and never writes on its own, so Enter on `fix #42` cannot make
-a snippet. The same dialog backs "Save as snippet" on a user message.
+per app shell) and never writes on its own. The same dialog backs "Save as
+snippet" on a user message.
+
+Enter and Tab never reach a create row by default. With no snippet matching the
+typed name nothing is highlighted, and Enter or Tab closes the picker and does
+what it does without one: `give me #3` + Enter sends. The picker's
+`handleKeyDown` returns `false` for that case, and each host (the composer key
+handler, `useInlinePicker` for comment fields, the scheduled-task prompt) then
+runs its own Enter or Tab. A create row runs on a click, or on Enter or Tab
+after the arrow keys reached it; hovering it does not arm Enter.
+
+The picker can be turned off (Settings → Chat → Sending, `snippetPickerEnabled`,
+default on). Off, `#` opens no picker in the composer, comment fields or the
+scheduled-task prompt (`resolveAutocompleteTrigger` takes `snippetsEnabled`);
+typed snippet tokens still expand at send.
 
 Desktop comment fields in ordinary page DOM (chat quote comments, editing a
 pending comment above the composer) are `components/comments/CommentTextEditor`:
@@ -1377,6 +1453,13 @@ carry the patch over and rerun `editor/__tests__/iosNativeParagraph.test.ts`;
 remove it once a CodeMirror release fixes this. The upstream report is
 https://code.haverbeke.berlin/codemirror/dev/issues/1780; CodeMirror's GitHub
 repositories are an archived mirror.
+
+### Why Enter in the snippet picker skips create rows and not picks the first row
+
+Agents ask users to choose `#1`, `#2` or `#3`, and people who never use snippets
+type those as replies. When Enter picked the first row, that reply opened the
+"Save draft as #3" dialog instead of sending. A matching snippet still takes
+Enter, since typing its name is a likely intent.
 
 ### Why patch CodeMirror and not work around it in the composer
 
@@ -1805,39 +1888,13 @@ command can leave the queue untouched and delivery can take only part of it.
   draft target UI is mounted.
   Keyboard selection returns focus to the current form's composer, including
   when the selected value is unchanged.
-  The project's name inside a new-session heading is the same entry with a
-  larger touch target: it asks `state/draftProjectPickerRequest.ts` for the
-  picker, and the surface that owns the popup or the mobile sheet answers
-  through `hooks/useDraftProjectPickerOwner.ts`, which also reports the
-  picker's open state back for the name's `aria-expanded`. The heading and
-  the `open_draft_project_picker` shortcut share one open, which seeds the
+  The `open_draft_project_picker` shortcut opens the same popup and seeds the
   active row from the committed project the way the trigger does, so Enter
-  without typing repeats it. On desktop the heading toggles: a second click
-  closes the popup. The popover counts a press or a focus move onto the
-  heading as inside (`isDraftProjectPickerRequestEvent` cancels the
-  `outside-press` and `focus-out` dismissals); otherwise pressing the heading
-  closes the popup on pointer down and its click opens it again with the
-  search cleared. The compact draft welcome renders the same name, so a
-  phone reaches the sheet from the heading too, and there the whole heading
-  line is the target: the project name alone is too small for a touch
-  screen. That includes a heading that names no project (a chat draft),
-  since the sheet is where the user picks one. Desktop keeps the name as the
-  target and the words around it stay plain text. Both headings take the
-  template from `useDraftHeading` and put the name at its `{project}`
-  placeholder, never at the first match in the finished sentence: a project
-  called `lead` would otherwise make the earlier word in "What will this
-  lead take on in lead?" the target. The request travels through a module listener rather than a
-  callback because that welcome renders the heading in another component
-  from the composer, and the owner is called from inside the tap's click
-  handler so the picker's state lands in the same batch as the tap, before
-  the mobile shell decides whether to fold the composer as the keyboard
-  hides. On a phone the composer's draft-target hook owns the request and
-  the sheet's state, since the desktop selectors are not mounted there;
-  desktop answers through the selectors. VS Code shows no draft target
-  selectors, so there the heading stays plain text. While the draft fades
-  out the heading stops being a target: the fading wrapper's
-  `pointer-events-none` keeps the mouse out but not the keyboard, so the
-  button is not rendered at all.
+  without typing repeats it. The project name inside a new-session heading
+  is plain text: the picker row right under it is the one way to switch
+  projects. Both headings take the template from `useDraftHeading` and put
+  the name at its `{project}` placeholder, never at the first match in the
+  finished sentence.
 - The draft target row (machine, project, worktree) shows each picker's label
   whole or folds it to its icon; it never truncates them together.
   `useFittingLabels` (`hooks/useFittingLabels.ts`) folds the machine label
@@ -1965,9 +2022,19 @@ goes as its own context part (`sessionReferences.ts`, kinds `session` and
   read, so later edits survive. An id that was edited, now runs into the text
   around it, or names a session this server cannot read stays text, with no
   toast. Any other bare id, typed or inside longer text, is text.
+- Backspace right after a whole-session chip turns it into its bare id, caret
+  at the end (`unlinkSessionChipBeforeCaret` in `composerLanguage.ts`), so the
+  user sees the id and can edit it; the next Backspace deletes a character.
+  Delete, a selection and a message chip still remove the chip whole, and
+  Undo brings the chip back.
 - The text decides what is sent: each linked session or message once, in the
   order it appears; one deleted from the text is not sent. A link not read yet
   (typed by hand, or still loading) is read at send, so it never goes bare.
+  A bare `ses_…` id standing alone in prose (`findBareSessionIds` in
+  `lib/sessionLinks.ts`) is read at send the same way
+  (`sessionTargetsToRead`), without a toast: a session this server has goes as
+  its context part, any other id stays text. A failed read leaves the id as
+  text and the message still sends.
 - The model reads a session by name and id, with the note that the openchamber
   tool reads its messages: a whole session is too long to send. A message goes
   whole, with no cut, since the tool lists a session's latest messages but
@@ -1977,6 +2044,17 @@ goes as its own context part (`sessionReferences.ts`, kinds `session` and
   in Markdown mode through `MarkdownLink`), and open the session, or the
   session at that message, in the app. Mentions are not linked issues: sending
   one records nothing on the session.
+### Why Backspace unlinks a session chip instead of deleting it
+
+A chip hides its link, so one Backspace that took the whole reference left the
+user no way to see or fix the id short of retyping it. Unlinking first shows
+the id where the chip was. The bare id still reaches the model as the same
+context part: Backspace changes what the user sees, not what is sent. Since a
+draft is saved without the composer's read sessions, a bare id is read again at
+send, as a link is; otherwise a reload between Backspace and send would drop
+the reference. Message chips are left out because their bare form would drop
+the message.
+
 - VS Code keeps session links inert (its sessions live on its own OpenCode),
   so it offers neither the `@` sessions nor the chips.
 

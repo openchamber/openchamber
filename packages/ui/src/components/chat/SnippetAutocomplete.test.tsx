@@ -80,27 +80,53 @@ async function mountPicker(searchQuery: string, draftText?: string) {
   const handle = React.createRef<SnippetAutocompleteHandle>();
   const selected: string[] = [];
   const saved: string[] = [];
+  const closed: number[] = [];
   await act(async () => root.render(
     <I18nProvider>
       <SnippetAutocomplete
         ref={handle}
         searchQuery={searchQuery}
-        onClose={() => undefined}
+        onClose={() => closed.push(1)}
         onSnippetSelect={(_snippet, trigger) => selected.push(trigger)}
         draftText={draftText}
         onDraftSaved={(name) => saved.push(name)}
       />
     </I18nProvider>,
   ));
-  const press = (key: string) => act(async () => handle.current?.handleKeyDown(key));
-  return { press, selected, saved };
+  const press = async (key: string) => {
+    let handled: unknown;
+    await act(async () => { handled = handle.current?.handleKeyDown(key); });
+    return handled;
+  };
+  return { press, selected, saved, closed };
 }
 
-test('a new name in a draft offers to save the draft first, and Enter opens the dialog without writing', async () => {
+test('Enter and Tab on a name no snippet answers to close the picker and leave the key to the field', async () => {
+  for (const key of ['Enter', 'Tab']) {
+    const { press, closed } = await mountPicker('3', 'give me');
+    expect(rowLabels().slice(0, 2)).toEqual(['Save draft as #3', 'Create #3']);
+
+    expect(await press(key)).toBe(false);
+    expect(closed).toEqual([1]);
+    expect(useSnippetsStore.getState().quickCreate).toBeNull();
+  }
+});
+
+test('a bare # with no snippets lets Enter through instead of adding one', async () => {
+  useSnippetsStore.setState({ snippets: [] });
+  const { press } = await mountPicker('', 'give me');
+  expect(rowLabels()[0]).toBe('Add new snippet');
+
+  expect(await press('Enter')).toBe(false);
+  expect(useSnippetsStore.getState().quickCreate).toBeNull();
+});
+
+test('a new name in a draft offers to save the draft first, and arrowing to it then Enter opens the dialog without writing', async () => {
   const { press, saved } = await mountPicker('ship-it', 'Run the CI and push');
   expect(rowLabels().slice(0, 2)).toEqual(['Save draft as #ship-it', 'Create #ship-it']);
 
-  await press('Enter');
+  await press('ArrowDown');
+  expect(await press('Enter')).toBe(true);
   const request = useSnippetsStore.getState().quickCreate;
   expect(request?.name).toBe('ship-it');
   expect(request?.content).toBe('Run the CI and push');
@@ -115,7 +141,7 @@ test('a name a snippet answers to offers no create row, and Enter picks the matc
   expect(rowLabels()).not.toContain('Create #ship');
   expect(rowLabels()[0]).toBe('Add new snippet');
 
-  await press('Enter');
+  expect(await press('Enter')).toBe(true);
   expect(selected).toEqual(['ship']);
   expect(useSnippetsStore.getState().quickCreate).toBeNull();
 });

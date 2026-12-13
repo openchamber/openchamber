@@ -219,4 +219,34 @@ describe("VS Code panels sharing one storage", () => {
 
     expect(await storedContents()).toEqual(["queued here"])
   })
+
+  test("a save after another panel's failed save left no stored queue keeps every queue of this panel", async () => {
+    const { getSafeStorage } = await import("./utils/safeStorage")
+    const here = createMessageQueueTarget("session-1", "/repo", "local")!
+    const elsewhere = createMessageQueueTarget("session-2", "/repo", "local")!
+    const store = useMessageQueueStore.getState()
+    store.addToQueue(here, { content: "queued first" })
+    store.addToQueue(elsewhere, { content: "queued in another session" })
+    await storedContents()
+    getSafeStorage().removeItem(STORAGE_KEY)
+
+    store.addToQueue(here, { content: "queued later" })
+
+    expect(await storedContents()).toEqual(["queued first", "queued in another session", "queued later"])
+  })
+
+  test("a save to a queue another panel also changed keeps that panel's additions and removals", async () => {
+    const { getSafeStorage } = await import("./utils/safeStorage")
+    const here = createMessageQueueTarget("session-1", "/repo", "local")!
+    const store = useMessageQueueStore.getState()
+    store.addToQueue(here, { content: "sent by the other panel" })
+    await storedContents()
+
+    const theirs = JSON.parse(getSafeStorage().getItem(STORAGE_KEY)!)
+    theirs.state.queuedMessages[getMessageQueueKey(here)] = [{ id: "queued-other", content: "queued in the other panel", text: "queued in the other panel", createdAt: 2 }]
+    getSafeStorage().setItem(STORAGE_KEY, JSON.stringify(theirs))
+
+    store.addToQueue(here, { content: "queued here later" })
+    expect(await storedContents()).toEqual(["queued here later", "queued in the other panel"])
+  })
 })

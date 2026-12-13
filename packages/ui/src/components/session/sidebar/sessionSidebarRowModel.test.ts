@@ -462,6 +462,39 @@ describe('buildSessionSidebarRowModel', () => {
     ))).toEqual(['lone:undefined']);
   });
 
+  test('an expanded session reveals its children a batch at a time, before the rows after it', () => {
+    const children = Array.from({ length: 16 }, (_, index) => node(`child-${index}`));
+    const input = args([project([group([node('parent', children), node('next')])])]);
+    input.expandedParents = new Set(['project:active:parent']);
+    input.sessionOrderIndex = new Map([['parent', 0], ['next', 1]]);
+    const containerKey = 'children:project:active:parent';
+    const layout = () => buildSessionSidebarRowModel(input).rows.flatMap((row) => (
+      row.kind === 'session' ? [row.node.session.id]
+        : row.kind === 'show-control' && row.containerKey === containerKey ? [`show:${row.more ? 'more' : ''}${row.fewer ? 'fewer' : ''}:${row.depth}`]
+          : []
+    ));
+    const batch = (from: number, to: number) => children.slice(from, to).map((child) => child.session.id);
+
+    expect(layout()).toEqual(['parent', ...batch(0, 7), 'show:more:1', 'next']);
+    input.visibleCountByContainer = new Map([[containerKey, 14]]);
+    expect(layout()).toEqual(['parent', ...batch(0, 14), 'show:morefewer:1', 'next']);
+    input.visibleCountByContainer = new Map([[containerKey, 21]]);
+    expect(layout()).toEqual(['parent', ...batch(0, 16), 'show:fewer:1', 'next']);
+    const control = buildSessionSidebarRowModel({ ...input, visibleCountByContainer: new Map() }).rows.find((row) => row.kind === 'show-control' && row.containerKey === containerKey);
+    expect(control?.kind === 'show-control' ? control.hiddenNodes.map((hidden) => hidden.session.id) : null).toEqual(batch(7, 16));
+
+    // The open child past the limit stays listed after the batch, before Show more, and leaves the hidden ones.
+    input.visibleCountByContainer = new Map();
+    input.openNestedSessionId = 'child-11';
+    expect(layout()).toEqual(['parent', ...batch(0, 7), 'child-11', 'show:more:1', 'next']);
+    const kept = buildSessionSidebarRowModel(input).rows.find((row) => row.kind === 'show-control' && row.containerKey === containerKey);
+    expect(kept?.kind === 'show-control' ? [kept.currentCount, kept.hiddenNodes.some((hidden) => hidden.session.id === 'child-11')] : null).toEqual([7, false]);
+    // A child holding the open session deeper down stays listed the same way.
+    children[12]!.children = [node('grandchild')];
+    input.openNestedSessionId = 'grandchild';
+    expect(layout()).toEqual(['parent', ...batch(0, 7), 'child-12', 'show:more:1', 'next']);
+  });
+
   test('in work sits under Chats and above the projects', () => {
     const working = node('working');
     const input = args([project([group([working, node('other')])])]);

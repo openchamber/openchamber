@@ -3,12 +3,14 @@ import type { PendingInboxMessage } from "@/lib/opencode/client"
 import type { SyncEvent } from "@/lib/opencode/events"
 import type { Message, Part } from "@/lib/opencode/model"
 import { projectInboxMessage } from "@/lib/opencode/projection"
+import { noteSentMessage } from "@/lib/opencode/prompt-resend"
 import { getRuntimeKey } from "@/lib/runtime-switch"
 import { ChildStoreManager } from "./child-store"
 import { SessionMessageLoader, setImperativeSessionMessageLoader, type SessionMessagePageSource } from "./session-message-loader"
 import { createEventRoutingIndex, handleEvent } from "./sync-context"
 
 type Row = { info: Message; parts: Part[] }
+type Notice = "model-switched" | "agent-switched" | "system"
 
 const target = { directory: "/transcript-tail-test", sessionID: "ses_tail" }
 const sessionID = target.sessionID
@@ -30,6 +32,7 @@ async function openSession() {
   const inbox = new Map<string, PendingInboxMessage>()
   let clock = 0
   let inboxFails = false
+  let inboxGate: ((items: PendingInboxMessage[]) => Promise<PendingInboxMessage[]>) | null = null
   let beforePage = () => {}
   let afterPage = () => {}
   const childStores = new ChildStoreManager()
@@ -47,7 +50,7 @@ async function openSession() {
     },
     async getSessionInbox() {
       if (inboxFails) throw new Error("inbox unavailable")
-      return [...inbox.values()]
+      return inboxGate ? inboxGate([...inbox.values()]) : [...inbox.values()]
     },
   }
   const loader = new SessionMessageLoader(childStores, { sdk, runtimeKey: getRuntimeKey() })
@@ -65,7 +68,9 @@ async function openSession() {
       const created = clock += 1
       const item = projectInboxMessage({ type: role, payload: { text: "hello" } }, { sessionID, messageID: id, created })!
       inbox.set(id, item)
-      if (live) show({ info: item.info, parts: item.parts ?? [] })
+      const announce = () => show({ info: item.info, parts: item.parts ?? [] })
+      if (live) announce()
+      return announce
     },
     deliver(id: string, live = true) {
       const created = clock += 1
@@ -84,6 +89,15 @@ async function openSession() {
       history.push(row)
       if (live) show(row)
     },
+    /** A record OpenCode writes before it admits the next prompt. */
+    notice(id: string, kind: Notice) {
+      const time = { created: clock += 1 }
+      const info: Message = kind === "model-switched"
+        ? { id, sessionID, role: kind, time, model: { providerID: "p", id: "m2" } }
+        : kind === "agent-switched" ? { id, sessionID, role: kind, time, agent: "plan" } : { id, sessionID, role: kind, time, text: "rules" }
+      history.push({ info, parts: [] })
+      show({ info, parts: [] })
+    },
     /** Delivered prompts with long runs of records after each, all while this client is away. */
     runUnseen(turns: number, recordsPerTurn: number, prefix = "away") {
       for (let turn = 0; turn < turns; turn += 1) {
@@ -92,8 +106,11 @@ async function openSession() {
       }
     },
   }
-  const send = (id: string, admitted = true) => {
+  /** `context` is sent with a local placeholder, `instruction` without one, as the client sends a skill fallback. */
+  const send = (id: string, admitted = true, { context, instruction }: { context?: string; instruction?: string } = {}) => {
     const row = prompt(id, clock += 1)
+    if (context) loader.optimisticAdd({ ...target, message: { id: context, sessionID, role: "synthetic", time: row.info.time, text: "hello" }, parts: [] })
+    if (instruction) noteSentMessage(instruction)
     loader.optimisticAdd({ ...target, message: row.info, parts: row.parts })
     if (admitted) loader.optimisticAdmit({ ...target, messageID: id })
   }
@@ -110,6 +127,18 @@ async function openSession() {
     loader, store, server, send, turn, ids, serverIDs,
     newest: (count: number) => serverIDs().slice(-count),
     failInbox: () => { inboxFails = true },
+    /** The next inbox read takes its snapshot now and answers only on `release`. */
+    holdInboxRead: () => {
+      let release = () => {}
+      const captured = new Promise<void>((resolve) => {
+        inboxGate = (items) => {
+          inboxGate = null
+          resolve()
+          return new Promise((answer) => { release = () => answer(items) })
+        }
+      })
+      return { captured, release: () => release() }
+    },
     whilePageIsRead: (when: "before" | "after", run: () => void) => {
       let ran = false
       const once = () => { if (!ran) { ran = true; run() } }
@@ -290,6 +319,66 @@ test("a refresh keeps a delivered prompt whose echo was lost when its page does 
   for (let i = 0; i < 40; i += 1) session.server.reply(`m${i}`)
   await refresh(session)
   expect(session.ids()).toEqual(session.serverIDs())
+})
+
+const lateEchoCases: { name: string; context?: string; instruction?: string; notice?: Notice }[] = [
+  { name: "a prompt" },
+  { name: "a prompt sent with context", context: "context" },
+  { name: "a prompt sent with a skill fallback instruction", instruction: "instruction" },
+  { name: "a prompt sent after a model switch", notice: "model-switched" },
+  { name: "a prompt sent after an agent switch", notice: "agent-switched" },
+  { name: "a prompt sent after an instructions update", notice: "system" },
+]
+for (const { name, context, instruction, notice } of lateEchoCases) test(`${name} whose echo arrives after its reply stays above the reply at every update`, async () => {
+  const session = await openSession()
+  session.turn("first")
+  session.send("sent", true, { context, instruction })
+  if (notice) session.server.notice("notice", notice)
+  const sentWith = [context, instruction].filter((id) => id !== undefined)
+  for (const id of sentWith) session.server.enqueue(id, "synthetic")
+  const enqueued = session.server.enqueue("sent", "user", false)
+  for (const id of sentWith) session.server.deliver(id)
+  const delivered = session.server.deliver("sent", false)
+  session.server.reply("answer")
+  const sentAt = () => session.store.getState().message[sessionID]?.find((message) => message.id === "sent")?.time.created
+  const sentBefore = sentAt()
+  const orders = [session.ids()]
+  const stop = session.store.subscribe(() => orders.push(session.ids()))
+  enqueued()
+  delivered()
+  stop()
+  for (const ids of orders) expect(ids.indexOf("sent")).toBeLessThan(ids.indexOf("answer"))
+  expect(session.ids()).toEqual(session.serverIDs())
+  expect(sentAt()).not.toBe(sentBefore)
+})
+
+test("a prompt an inbox read caught pending stays above the reply that came before the read answered", async () => {
+  const session = await openSession()
+  session.turn("first")
+  session.send("sent", false)
+  session.server.enqueue("sent", "user", false)
+  const inboxRead = session.holdInboxRead()
+  const refreshing = refresh(session)
+  await inboxRead.captured
+  const delivered = session.server.deliver("sent", false)
+  const orders = [session.ids()]
+  const stop = session.store.subscribe(() => orders.push(session.ids()))
+  session.server.reply("answer")
+  inboxRead.release()
+  await refreshing
+  delivered()
+  stop()
+  for (const ids of orders.slice(1)) expect(ids.indexOf("sent")).toBeLessThan(ids.indexOf("answer"))
+  expect(session.ids()).toEqual(session.serverIDs())
+})
+
+test("a step the running turn starts before a sent prompt's echo stays above the prompt", async () => {
+  const session = await openSession()
+  session.turn("first")
+  session.store.setState({ session_status: { [sessionID]: { type: "busy" } } })
+  session.send("followup")
+  session.server.reply("step")
+  expect(session.ids()).toEqual([...session.serverIDs(), "followup"])
 })
 
 for (const trimmed of [true, false]) {

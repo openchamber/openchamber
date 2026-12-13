@@ -80,6 +80,7 @@ const renderOpenProjectMenu = async (options: ProjectMenuOptions = {}) => {
   const revealItem = () => menuItem(REVEAL_LABEL);
   const copyPathItem = () => menuItem(COPY_PATH_LABEL);
   const sourceBoardItem = () => menuItem(SOURCE_BOARD_LABEL);
+  const newSessionButton = () => container.querySelector('[aria-label="New draft session"]');
   const cleanup = async () => {
     await act(async () => root.unmount());
     fetchStub.mockRestore();
@@ -89,7 +90,7 @@ const renderOpenProjectMenu = async (options: ProjectMenuOptions = {}) => {
     }
     await win.happyDOM.close();
   };
-  return { container, revealItem, copyPathItem, sourceBoardItem, copied, cleanup };
+  return { container, revealItem, copyPathItem, sourceBoardItem, newSessionButton, copied, cleanup };
 };
 
 for (const sortDisabled of [true, false]) {
@@ -130,6 +131,15 @@ for (const [fileManager, label] of fileManagers) {
     }
   });
 }
+
+test('a project that cannot be dragged still offers its buttons', async () => {
+  const menu = await renderOpenProjectMenu({ isRepo: true, sortDisabled: true });
+  try {
+    expect(menu.newSessionButton()?.matches('[aria-disabled="true"] *')).toBe(false);
+  } finally {
+    await menu.cleanup();
+  }
+});
 
 test('the project menu has no reveal entry without a reveal action', async () => {
   const menu = await renderOpenProjectMenu();

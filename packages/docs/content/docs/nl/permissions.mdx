@@ -38,9 +38,29 @@ Subagents volgen de sessie die ze heeft gestart, ook als u de modus wijzigt terw
 
 ## Het vangnet
 
-In deze modus vraagt OpenChamber [Jev](/nl/classification-providers/) bij elk verzoek waarvoor uw regels `ask` voorschrijven of het om een routineactie gaat of om iets waarover u moet beslissen. Acties die uw regels toestaan, worden zonder controle uitgevoerd, ook acties die u met 'Altijd toestaan' op een kaart hebt toegestaan. Jev ziet de volledige opdracht zoals de agent die heeft geschreven. Lezen, bouwen, tests uitvoeren, projectbestanden bewerken en gewone commits gaan door. Git-geschiedenis herschrijven, gegevens verwijderen, het systeem wijzigen, uitrollen, iets publiceren of bestanden naar buiten versturen wacht op u. Dat geldt ook voor onduidelijke acties.
+In deze modus vraagt OpenChamber [Jev](/nl/classification-providers/) bij elk verzoek waarvoor uw regels `ask` voorschrijven of het om een routineactie gaat of om iets waarover u moet beslissen. Acties die uw regels toestaan, worden zonder controle uitgevoerd, ook acties die u met 'Altijd toestaan' op een kaart hebt toegestaan. Jev ziet de volledige opdracht zoals de agent die heeft geschreven.
 
-Een tegengehouden verzoek toont de gebruikelijke toestemmingskaart, met de extra regel **Het vangnet heeft deze actie tegengehouden zodat u kunt beslissen** en het soort actie. Als Jev niet binnen vier seconden kan antwoorden, wacht de actie ook op u. Een mislukte controle is nooit reden om een actie toe te staan.
+Jev zoekt de riskantste stap van de actie en benoemt het soort. Routinewerk gaat door: lezen, zoeken, bouwen, tests uitvoeren, projectbestanden bewerken, gewone commits en pushes van de eigen branch van de agent, de eigen pull request van de agent voor zijn branch openen of bewerken en werk in tijdelijke mappen.
+
+Dit wacht op u:
+
+- een programma downloaden en uitvoeren
+- processen stoppen op naam of patroon
+- niet-gecommitte wijzigingen weggooien
+- Git-geschiedenis herschrijven of branches verwijderen: een force-push zonder `--force-with-lease`, een rebase op main, main in een branch mergen
+- een projectafhankelijkheid toevoegen, verwijderen of wijzigen
+- software op uw computer installeren of anders instellen
+- de globale configuratie van een agent bewerken
+- aanmeldbestanden, tokens en sleutels lezen of wijzigen
+- lokale bestanden of privégegevens naar buiten versturen
+- het systeem van een andere machine wijzigen via ssh
+- gegevens verwijderen die u buiten versiebeheer bewaart
+- schrijven naar GitHub, GitLab of Linear buiten de eigen pull request van de agent: opmerkingen, goedkeuringen, merges, sluiten, issues openen, releases, CI opnieuw starten, pull requests in de repository van iemand anders
+- iets wijzigen in een andere externe dienst: cloudresources, deployments, externe databases, berichten, betalingen
+
+Een antwoord dat geen van deze soorten noemt, wacht ook op u.
+
+Een tegengehouden verzoek toont de gebruikelijke toestemmingskaart, met de extra regel **Het vangnet heeft deze actie tegengehouden zodat u kunt beslissen** en bij de meeste soorten het soort actie. Een wijziging van afhankelijkheden of een actie met inloggegevens en geheimen toont alleen die regel. Als Jev niet binnen vier seconden kan antwoorden, wacht de actie ook op u. Een mislukte controle is nooit reden om een actie toe te staan.
 
 Het mergen van een pull request of merge request waarvoor uw regels `ask` voorschrijven, wacht altijd op u, wat Jev er ook van zou vinden.
 

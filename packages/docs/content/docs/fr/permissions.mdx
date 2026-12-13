@@ -38,9 +38,29 @@ Les sous-agents suivent la session qui les a lancés, y compris un changement fa
 
 ## Le filet de sécurité
 
-Dans ce mode, OpenChamber interroge [Jev](/fr/classification-providers/) sur chaque demande pour laquelle vos règles disent « ask » : est-ce courant, ou est-ce à vous de décider ? Les actions que vos règles autorisent s’exécutent sans vérification, y compris celles que vous avez autorisées avec « Toujours autoriser » sur une carte. Jev voit la commande entière, telle que l’agent l’a écrite. Lire, compiler, lancer les tests, modifier les fichiers du projet et faire des commits ordinaires passent. Réécrire l’historique git, supprimer des données, modifier le système, déployer, publier quelque part ou envoyer des fichiers à l’extérieur attendent votre décision, comme tout ce qui n’est pas clair.
+Dans ce mode, OpenChamber interroge [Jev](/fr/classification-providers/) sur chaque demande pour laquelle vos règles disent « ask » : est-ce courant, ou est-ce à vous de décider ? Les actions que vos règles autorisent s’exécutent sans vérification, y compris celles que vous avez autorisées avec « Toujours autoriser » sur une carte. Jev voit la commande entière, telle que l’agent l’a écrite.
 
-Une demande retenue affiche la carte de permission habituelle avec une ligne en plus, **Le filet de sécurité a retenu cette action pour que vous décidiez**, et le type d’action. Si Jev ne répond pas en quatre secondes, l’action vous attend aussi. Le filet de sécurité n’autorise jamais rien parce que la vérification a échoué.
+Jev cherche l’étape la plus risquée de l’action et nomme son type. Le travail courant passe : lire, chercher, compiler, lancer les tests, modifier les fichiers du projet, faire des commits et des pushs ordinaires de la branche de l’agent, ouvrir ou modifier la pull request de l’agent pour sa branche et travailler dans des dossiers temporaires.
+
+Ceci attend votre décision :
+
+- télécharger un programme et l’exécuter
+- arrêter des processus par nom ou par motif
+- abandonner des modifications non commitées
+- réécrire l’historique git ou supprimer des branches : un push forcé sans `--force-with-lease`, un rebase sur main, la fusion de main dans une branche
+- ajouter, retirer ou modifier une dépendance du projet
+- installer ou reconfigurer un logiciel sur votre ordinateur
+- modifier la configuration globale d’un agent
+- lire ou modifier des fichiers de connexion, des jetons et des clés
+- envoyer des fichiers locaux ou des données privées à l’extérieur
+- modifier le système d’une autre machine par ssh
+- supprimer des données que vous gardez hors du contrôle de version
+- écrire sur GitHub, GitLab ou Linear au-delà de la pull request de l’agent : commentaires, approbations, merges, fermetures, ouverture d’issues, releases, relances de la CI, pull requests dans le dépôt de quelqu’un d’autre
+- modifier quoi que ce soit dans un autre service externe : ressources cloud, déploiements, bases de données distantes, messages, paiements
+
+Une réponse qui ne nomme aucun de ces types attend aussi votre décision.
+
+Une demande retenue affiche la carte de permission habituelle avec une ligne en plus, **Le filet de sécurité a retenu cette action pour que vous décidiez**, et pour la plupart des types le type d’action. Un changement de dépendances ou une action sur les identifiants et secrets n’affiche que cette ligne. Si Jev ne répond pas en quatre secondes, l’action vous attend aussi. Le filet de sécurité n’autorise jamais rien parce que la vérification a échoué.
 
 Fusionner une pull request ou une merge request vous attend toujours quand vos règles disent « ask » pour elle, quoi qu’en dise Jev.
 

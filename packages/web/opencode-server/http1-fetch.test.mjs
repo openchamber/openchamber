@@ -71,6 +71,12 @@ const nodeInstallsEnvProxy = () => {
   return execFileSync(process.execPath, ['-e', probe], { env: { ...cleanEnv(), ...PROXY_PLACEHOLDER }, encoding: 'utf8' }) === 'true';
 };
 
+// Node 26.15.0's http2 no longer leaves the aborted stream to throw on idle, even with the undici 8.12 OpenCode pins.
+const runtimeSurvivesAbortedHttp2 = () => {
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  return major > 26 || (major === 26 && minor >= 15);
+};
+
 const runFixture = (certDir, mode, client, { envProxy }) => new Promise((resolve) => {
   const env = envProxy ? { ...cleanEnv(), ...PROXY_PLACEHOLDER } : cleanEnv();
   const child = spawn(process.execPath, [fixture, certDir, mode, client], {
@@ -99,8 +105,13 @@ test('an aborted request on an HTTP/2 server no longer crashes the process when 
   ]);
 
   assert.match(before.stdout, /"loopback":"2\.0"/);
-  assert.match(before.stderr, /UND_ERR_INFO/);
-  assert.notEqual(before.code, 0);
+  if (runtimeSurvivesAbortedHttp2()) {
+    assert.equal(before.code, 0, before.stderr);
+    assert.match(before.stdout, /survived/);
+  } else {
+    assert.match(before.stderr, /UND_ERR_INFO/);
+    assert.notEqual(before.code, 0);
+  }
 
   assert.equal(direct.code, 0, direct.stderr);
   const directRequests = { loopback: '1.1', proxied: 'failed: ENOTFOUND', plainProxied: 'failed: ENOTFOUND', tunnels: 0, forwards: 0 };

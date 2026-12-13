@@ -18,6 +18,12 @@ interface PushSubscription {
   platform: string | undefined;
 }
 
+interface UiVisibility {
+  visible: boolean;
+  updatedAt: number;
+  platform: string | undefined;
+}
+
 interface PushDependencies {
   fsPromises: Pick<typeof import('node:fs/promises'), 'readFile' | 'mkdir' | 'writeFile'>;
   path: Pick<typeof import('node:path'), 'dirname'>;
@@ -38,6 +44,7 @@ interface PushDependencies {
 
 const PUSH_SUBSCRIPTIONS_VERSION = 1;
 const UI_VISIBILITY_TTL_MS = 30_000;
+const MAX_VISIBILITY_CLIENTS_PER_TOKEN = 32;
 
 const hasVapidKeys = (settings: PushSettings): settings is PushSettings & {
   vapidKeys: { publicKey: string; privateKey: string };
@@ -67,10 +74,15 @@ export const createPushRuntime = (deps: PushDependencies) => {
   let pushInitialized = false;
   let legacyKeysScrubQueued = false;
 
-  const uiVisibilityByToken = new Map<string, { visible: boolean; updatedAt: number; platform: string | undefined }>();
+  const uiVisibilityByToken = new Map<string, Map<string, UiVisibility>>();
   const pruneUiVisibility = (now = Date.now()) => {
-    for (const [token, state] of uiVisibilityByToken) {
-      if (!state || now - state.updatedAt > UI_VISIBILITY_TTL_MS) {
+    for (const [token, clients] of uiVisibilityByToken) {
+      for (const [clientId, state] of clients) {
+        if (now - state.updatedAt > UI_VISIBILITY_TTL_MS) {
+          clients.delete(clientId);
+        }
+      }
+      if (clients.size === 0) {
         uiVisibilityByToken.delete(token);
       }
     }
@@ -333,46 +345,59 @@ export const createPushRuntime = (deps: PushDependencies) => {
   const MOBILE_PLATFORMS = new Set(['ios', 'android']);
   const isMobilePlatform = (platform: string | undefined) => platform !== undefined && MOBILE_PLATFORMS.has(platform);
 
-  const updateUiVisibility = (token: string, visible: boolean, platform?: string) => {
+  const updateUiVisibility = (token: string, visible: boolean, platform?: string, clientId?: string) => {
     if (!token) return;
     const now = Date.now();
-    const nextVisible = Boolean(visible);
-    const existing = uiVisibilityByToken.get(token);
+    const clientKey = clientId ?? '';
+    let clients = uiVisibilityByToken.get(token);
+    if (!clients) {
+      clients = new Map();
+      uiVisibilityByToken.set(token, clients);
+    }
+    const existing = clients.get(clientKey);
     const nextPlatform = platform ? platform : existing?.platform;
-    uiVisibilityByToken.set(token, { visible: nextVisible, updatedAt: now, platform: nextPlatform });
+    clients.delete(clientKey);
+    clients.set(clientKey, { visible: Boolean(visible), updatedAt: now, platform: nextPlatform });
+    if (clients.size > MAX_VISIBILITY_CLIENTS_PER_TOKEN) {
+      const oldest = clients.keys().next().value;
+      if (oldest !== undefined) clients.delete(oldest);
+    }
   };
 
   const isAnyUiVisible = () => {
-    const now = Date.now();
-    pruneUiVisibility(now);
-    for (const state of uiVisibilityByToken.values()) {
-      if (state.visible === true && now - state.updatedAt <= UI_VISIBILITY_TTL_MS) {
-        return true;
+    pruneUiVisibility();
+    for (const clients of uiVisibilityByToken.values()) {
+      for (const state of clients.values()) {
+        if (state.visible === true) {
+          return true;
+        }
       }
     }
     return false;
   };
 
   const isAnyInteractiveClientVisible = () => {
-    const now = Date.now();
-    pruneUiVisibility(now);
-    for (const state of uiVisibilityByToken.values()) {
-      if (
-        state.visible === true &&
-        now - state.updatedAt <= UI_VISIBILITY_TTL_MS &&
-        !isMobilePlatform(state.platform)
-      ) {
-        return true;
+    pruneUiVisibility();
+    for (const clients of uiVisibilityByToken.values()) {
+      for (const state of clients.values()) {
+        if (state.visible === true && !isMobilePlatform(state.platform)) {
+          return true;
+        }
       }
     }
     return false;
   };
 
   const isUiVisible = (token: string) => {
-    const now = Date.now();
-    pruneUiVisibility(now);
-    const state = uiVisibilityByToken.get(token);
-    return state?.visible === true && now - state.updatedAt <= UI_VISIBILITY_TTL_MS;
+    pruneUiVisibility();
+    const clients = uiVisibilityByToken.get(token);
+    if (!clients) return false;
+    for (const state of clients.values()) {
+      if (state.visible === true) {
+        return true;
+      }
+    }
+    return false;
   };
 
   const resolveVapidSubject = async () => {

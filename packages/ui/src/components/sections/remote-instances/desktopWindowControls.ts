@@ -24,6 +24,7 @@ const sshReach = (phase: string | undefined): Machine['reach'] => {
 interface WindowState {
   t: (key: I18nKey, params?: Record<string, string | number>) => string;
   defaultHostId: string | null;
+  currentHostId: string;
   probes: Record<string, HostProbeResult>;
   sshInstances: readonly DesktopSshInstance[];
   sshStatuses: Record<string, DesktopSshInstanceStatus | undefined>;
@@ -44,6 +45,7 @@ interface WindowActions {
 export const desktopWindowControls = (state: WindowState, actions: WindowActions) => (host: DesktopHost): MachineWindowControls => {
   const ssh = state.sshInstances.find((instance) => instance.id === host.id) ?? null;
   const isDefault = state.defaultHostId === host.id;
+  const isCurrent = state.currentHostId === host.id;
   if (ssh) {
     const phase = state.sshStatuses[ssh.id]?.phase;
     const connected = phase === 'ready';
@@ -53,6 +55,7 @@ export const desktopWindowControls = (state: WindowState, actions: WindowActions
       address: ssh.sshParsed?.destination || ssh.sshCommand,
       status: { reach: sshReach(phase), text: state.sshStateText(phase) },
       isDefault,
+      isCurrent,
       connection: { connected, toggle: () => actions.toggleSsh(ssh.id, connected) },
       switchTo: () => whenReady(() => actions.switchTo(host, ssh)),
       openWindow: () => whenReady(() => actions.openWindow(host)),
@@ -68,6 +71,7 @@ export const desktopWindowControls = (state: WindowState, actions: WindowActions
     address: relayOnly ? state.t('mobile.connect.relay.badge') : redactSensitiveUrl(host.apiUrl || host.url),
     status: probe ? { reach: probeStatus[probe.status].reach, text: state.t(probeStatus[probe.status].key) } : null,
     isDefault,
+    isCurrent,
     switchTo: () => actions.run(actions.switchTo(host, null)),
     openWindow: () => actions.run(actions.openWindow(host)),
     setDefault: () => actions.setDefault(isDefault ? 'local' : host.id),

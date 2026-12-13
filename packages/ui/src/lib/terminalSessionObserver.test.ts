@@ -229,6 +229,26 @@ test('one global request serves 100 directories and an all-directory consumer', 
   expect(seen.get('all')).toEqual([running]);
 });
 
+test('a directory in a space or on another machine is listed on that server, not from this computer\'s listing', async () => {
+  const source = createTerminal();
+  const space = '/spaces/a1b2c3d4e5f6/repo';
+  const machine = '/nodes/f0f00f5875a1/home/me/repo';
+  const runOn = (cwd: string): TerminalServerSession => ({ ...running, sessionId: `run-${cwd}`, cwd });
+  source.terminal.listSessions = async directory => {
+    source.reads.push(directory);
+    return directory ? [runOn(directory)] : [running];
+  };
+  const seen = new Map<string, TerminalServerSession[]>();
+  for (const directory of ['/repo', space, machine]) {
+    cleanups.push(observeTerminalSessions(source.terminal, directory, () => new Map(), result => seen.set(directory, result.sessions)));
+  }
+  await tick();
+  expect([...source.reads].sort()).toEqual(['', machine, space]);
+  expect(seen.get('/repo')).toEqual([running]);
+  expect(seen.get(space)).toEqual([runOn(space)]);
+  expect(seen.get(machine)).toEqual([runOn(machine)]);
+});
+
 test('rejects a replaced runtime response and refreshes the new runtime', async () => {
   const source = createTerminal();
   let resolvePending: (sessions: TerminalServerSession[]) => void = () => {};

@@ -38,9 +38,29 @@ Subagenci idą za sesją, która ich uruchomiła, także gdy zmienisz tryb w tra
 
 ## Siatka bezpieczeństwa
 
-W tym trybie OpenChamber pyta [Jev](/pl/classification-providers/) o każdą prośbę, przy której Twoje reguły mówią „ask”: czy to rutyna, czy decyzja należy do Ciebie? Działania, na które Twoje reguły pozwalają, wykonują się bez sprawdzania, również te, na które zezwolono przyciskiem „Zezwalaj zawsze” na karcie. Jev widzi całe polecenie tak, jak napisał je agent. Czytanie, budowanie, uruchamianie testów, edycja plików projektu i zwykłe commity przechodzą. Przepisywanie historii git, usuwanie danych, zmiany w systemie, wdrożenia, publikowanie czegoś gdzieś albo wysyłanie plików na zewnątrz czekają na Ciebie, podobnie jak wszystko, co niejasne.
+W tym trybie OpenChamber pyta [Jev](/pl/classification-providers/) o każdą prośbę, przy której Twoje reguły mówią „ask”: czy to rutyna, czy decyzja należy do Ciebie? Działania, na które Twoje reguły pozwalają, wykonują się bez sprawdzania, również te, na które zezwolono przyciskiem „Zezwalaj zawsze” na karcie. Jev widzi całe polecenie tak, jak napisał je agent.
 
-Wstrzymana prośba pokazuje zwykłą kartę uprawnień z jedną dodatkową linią, **Siatka bezpieczeństwa wstrzymała to działanie, żebyś zdecydował**, i rodzajem działania. Jeśli Jev nie odpowie w ciągu czterech sekund, działanie też czeka na Ciebie. Siatka bezpieczeństwa nigdy nie pozwala na coś tylko dlatego, że sprawdzenie się nie udało.
+Jev szuka najbardziej ryzykownego kroku działania i nazywa jego rodzaj. Rutynowa praca przechodzi: czytanie, wyszukiwanie, budowanie, uruchamianie testów, edycja plików projektu, zwykłe commity i pushe własnej gałęzi agenta, otwarcie lub edycja własnego pull requesta agenta dla jego gałęzi oraz praca w folderach tymczasowych.
+
+To czeka na Ciebie:
+
+- pobranie programu i uruchomienie go
+- zatrzymywanie procesów po nazwie lub wzorcu
+- porzucenie niezatwierdzonych zmian
+- przepisywanie historii git lub usuwanie gałęzi: wymuszony push bez `--force-with-lease`, rebase na main, scalenie main do gałęzi
+- dodanie, usunięcie lub zmiana zależności projektu
+- instalowanie lub przekonfigurowanie oprogramowania na Twoim komputerze
+- edycja globalnej konfiguracji agenta
+- odczyt lub zmiana plików logowania, tokenów i kluczy
+- wysyłanie lokalnych plików lub prywatnych danych na zewnątrz
+- zmiana systemu innej maszyny przez ssh
+- usuwanie danych, które trzymasz poza kontrolą wersji
+- zapis w GitHub, GitLab lub Linear poza własnym pull requestem agenta: komentarze, zatwierdzenia, scalanie, zamykanie, otwieranie issue, wydania, ponowne uruchomienia CI, pull requesty w cudzym repozytorium
+- zmiana czegokolwiek w innej zewnętrznej usłudze: zasoby w chmurze, wdrożenia, zdalne bazy danych, wiadomości, płatności
+
+Odpowiedź, która nie nazywa żadnego z tych rodzajów, też czeka na Ciebie.
+
+Wstrzymana prośba pokazuje zwykłą kartę uprawnień z jedną dodatkową linią, **Siatka bezpieczeństwa wstrzymała to działanie, żebyś zdecydował**, i przy większości rodzajów rodzajem działania. Zmiana zależności albo działanie na danych logowania i sekretach pokazuje tylko tę linię. Jeśli Jev nie odpowie w ciągu czterech sekund, działanie też czeka na Ciebie. Siatka bezpieczeństwa nigdy nie pozwala na coś tylko dlatego, że sprawdzenie się nie udało.
 
 Scalenie pull requesta lub merge requesta, przy którym Twoje reguły mówią „ask”, zawsze czeka na Ciebie, niezależnie od tego, co powiedziałby Jev.
 

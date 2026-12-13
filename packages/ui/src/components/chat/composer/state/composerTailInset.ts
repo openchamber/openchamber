@@ -14,7 +14,7 @@ export const resolveComposerTailInset = (restingHeight: number, height: number):
 export const recordComposerSlotHeight = (column: HTMLElement, height: number, composer = true) => {
     const previous = restingHeights.get(column);
     if (!composer) {
-        if (previous === undefined) return { tailInset: FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX, grown: false };
+        if (previous === undefined) return { tailInset: resolveComposerTailInset(FLOATING_COMPOSER_DEFAULT_HEIGHT, height), grown: false };
         return { tailInset: resolveComposerTailInset(previous, height), grown: height > previous };
     }
     const resting = height > 0 ? Math.min(previous ?? height, height) : previous;

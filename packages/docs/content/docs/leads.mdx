@@ -65,7 +65,7 @@ A lead can wait for hours while its sessions work. When it wakes up, the model n
 
 So when a lead has been idle longer than its provider keeps the cache, and its conversation is long, OpenChamber shortens it before it wakes. The older part of the conversation is replaced with a short note: the lead's digest and the state of its sessions. No model is called to write the note, so this costs nothing. The brief and the latest messages stay as they are, and the lead can still read the full earlier conversation whenever it needs to.
 
-A session you keep warm is never shortened this way. Leads that are working, and short conversations, are left alone.
+A session you keep warm is never shortened this way. Leads that are working or archived, and short conversations, are left alone.
 
 To turn this off for every lead, switch off **Shorten sleeping leads** in **Settings → General → OpenChamber Tools**. That stops only this shortening while a lead sleeps; OpenCode still compacts a conversation that fills the context window.
 

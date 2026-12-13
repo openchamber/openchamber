@@ -4,6 +4,9 @@ import type {
   DirectoryListResult,
   FileContentSearchOutcome,
   FileContentSearchQuery,
+  FileDownloadResult,
+  FileDownloadTransfer,
+  FileReadOptions,
   FileSearchQuery,
   FileSearchResult,
   FilesAPI,
@@ -17,10 +20,12 @@ import {
 } from '@openchamber/ui/lib/api/files-errors';
 import { parseFileTextEncoding, type FileManager } from '@openchamber/ui/lib/api/files-api';
 import { runtimeFetch } from '@openchamber/ui/lib/runtime-fetch';
+import { getRuntimeUrlResolver, type RuntimeUrlResolver } from '@openchamber/ui/lib/runtime-url';
 import { directoryKeyOn, isSameUpstream, locationOf, remoteDirectoryHeaders } from '@openchamber/ui/lib/locations/location';
 import { spaceRootDirectory } from '@openchamber/ui/lib/spaces/space-route';
 import { localProjectRootOf } from '@openchamber/ui/lib/locations/localProjectRoots';
 import { shareFileFromNativeApp } from '@openchamber/ui/lib/nativeFileShare';
+import { downloadRuntimeFile } from './file-download';
 
 const normalizePath = (path: string): string => path.replace(/\\/g, '/');
 
@@ -29,7 +34,7 @@ const keyedOn = (reference: string | undefined, machinePath: string): string => 
 type SearchFiles = typeof opencodeClient.searchFiles;
 
 interface WebFilesAPIOptions {
-  urls?: unknown;
+  urls?: RuntimeUrlResolver;
   getDirectory?: () => string | undefined;
 
   searchFiles?: SearchFiles;
@@ -92,18 +97,22 @@ const upstreamRootOf = (path: string | undefined): string | null => {
   return null;
 };
 
-const createDirectoryHeaders = (getDirectory?: () => string | undefined) => {
+const createDirectoryContext = (getDirectory?: () => string | undefined) => {
   let lastLocalDirectory: string | undefined;
-  return (override?: string, path?: string): Record<string, string> | undefined => {
+  const resolveDirectory = (override?: string, path?: string): string | undefined => {
     const current = getDirectory?.();
     if (current && upstreamRootOf(current) === null) lastLocalDirectory = current;
     const crossing = Boolean(path) && !isSameUpstream(current, path);
     const pathRoot = upstreamRootOf(path);
-    const directory = override
+    return override
       || (crossing && path ? pathRoot ?? localProjectRootOf(path) ?? lastLocalDirectory : current);
+  };
+  const directoryHeaders = (override?: string, path?: string): Record<string, string> | undefined => {
+    const directory = resolveDirectory(override, path);
     if (!directory) return undefined;
     return (locationOf(directory).kind === 'node' ? remoteDirectoryHeaders(directory) : null) ?? { 'x-opencode-directory': directory };
   };
+  return { resolveDirectory, directoryHeaders };
 };
 
 const contentSearchResponseSchema = z.object({
@@ -128,8 +137,45 @@ const fileSearchResponseSchema = z.object({
   files: z.array(z.object({ path: z.string(), relativePath: z.string() })),
 });
 
-export const createWebFilesAPI = ({ getDirectory, searchFiles = defaultSearchFiles }: WebFilesAPIOptions): FilesAPI => {
-  const directoryHeaders = createDirectoryHeaders(getDirectory);
+export const createWebFilesAPI = ({ urls, getDirectory, searchFiles = defaultSearchFiles }: WebFilesAPIOptions): FilesAPI => {
+  const { resolveDirectory, directoryHeaders } = createDirectoryContext(getDirectory);
+  const resolver = (): RuntimeUrlResolver => urls ?? getRuntimeUrlResolver();
+
+  const statFileImpl: NonNullable<FilesAPI['statFile']> = async (path: string, options?: FileReadOptions) => {
+    const target = normalizePath(path);
+    const params = new URLSearchParams({ path: target });
+    if (options?.allowOutsideWorkspace) {
+      params.set('allowOutsideWorkspace', 'true');
+    }
+    if (options?.outsideFileGrant) {
+      params.set('outsideFileGrant', options.outsideFileGrant);
+    }
+    const response = await runtimeFetch('/api/fs/stat', {
+      query: params,
+      signal: AbortSignal.timeout(30_000),
+      headers: directoryHeaders(options?.directory, target),
+    });
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ error: response.statusText })) as {
+        error?: string;
+        reason?: unknown;
+      };
+      throw new FilesystemError(error.error || 'Failed to stat file', {
+        reason: parseFilesystemErrorReason(error.reason),
+        status: response.status,
+      });
+    }
+
+    const result = await response.json().catch(() => ({}));
+    return {
+      path: typeof (result as { path?: string }).path === 'string' ? keyedOn(target, (result as { path: string }).path) : target,
+      isFile: Boolean((result as { isFile?: boolean }).isFile),
+      size: typeof (result as { size?: number }).size === 'number' ? (result as { size: number }).size : 0,
+      mtimeMs: typeof (result as { mtimeMs?: number }).mtimeMs === 'number' ? (result as { mtimeMs: number }).mtimeMs : undefined,
+    };
+  };
+
   return {
     async listDirectory(path: string, options): Promise<DirectoryListResult> {
       const target = normalizePath(path);
@@ -280,34 +326,7 @@ export const createWebFilesAPI = ({ getDirectory, searchFiles = defaultSearchFil
       };
     },
 
-    async statFile(path: string, options): Promise<{ path: string; isFile: boolean; size: number; mtimeMs?: number }> {
-      const target = normalizePath(path);
-      const params = new URLSearchParams({ path: target });
-      if (options?.allowOutsideWorkspace) {
-        params.set('allowOutsideWorkspace', 'true');
-      }
-      if (options?.outsideFileGrant) {
-        params.set('outsideFileGrant', options.outsideFileGrant);
-      }
-      const response = await runtimeFetch('/api/fs/stat', {
-        query: params,
-        signal: AbortSignal.timeout(30_000),
-        headers: directoryHeaders(options?.directory, target),
-      });
-
-      if (!response.ok) {
-        const error = await response.json().catch(() => ({ error: response.statusText }));
-        throw new Error((error as { error?: string }).error || 'Failed to stat file');
-      }
-
-      const result = await response.json().catch(() => ({}));
-      return {
-        path: typeof (result as { path?: string }).path === 'string' ? keyedOn(target, (result as { path: string }).path) : target,
-        isFile: Boolean((result as { isFile?: boolean }).isFile),
-        size: typeof (result as { size?: number }).size === 'number' ? (result as { size: number }).size : 0,
-        mtimeMs: typeof (result as { mtimeMs?: number }).mtimeMs === 'number' ? (result as { mtimeMs: number }).mtimeMs : undefined,
-      };
-    },
+    statFile: statFileImpl,
 
     async readFile(path: string, options): Promise<TextFileReadResult> {
       const target = normalizePath(path);
@@ -480,41 +499,42 @@ export const createWebFilesAPI = ({ getDirectory, searchFiles = defaultSearchFil
       return { success: Boolean((result as { success?: boolean }).success) };
     },
 
-    async downloadFile(path: string, options): Promise<void> {
+    async downloadFile(
+      path: string,
+      options?: FileReadOptions,
+      transfer?: FileDownloadTransfer,
+    ): Promise<FileDownloadResult | void> {
       const target = normalizePath(path);
-      const params = new URLSearchParams({ path: target, download: 'true' });
-      if (options?.allowOutsideWorkspace) {
-        params.set('allowOutsideWorkspace', 'true');
-      }
-      if (options?.outsideFileGrant) {
-        params.set('outsideFileGrant', options.outsideFileGrant);
-      }
-      const response = await runtimeFetch('/api/fs/raw', {
-        query: params,
-        headers: directoryHeaders(options?.directory, target),
-      });
-      if (!response.ok) {
-        throw new Error(`Download failed (${response.status})`);
-      }
-
-      const blob = await response.blob();
-      const filename = target.split('/').pop() || 'file';
-      const capacitor = (window as typeof window & {
+      const capacitor = (globalThis.window as (Window & {
         Capacitor?: { isNativePlatform?: () => boolean };
-      }).Capacitor;
+      }) | undefined)?.Capacitor;
       if (capacitor?.isNativePlatform?.() === true) {
+        const params = new URLSearchParams({ path: target, download: 'true' });
+        if (options?.allowOutsideWorkspace) {
+          params.set('allowOutsideWorkspace', 'true');
+        }
+        if (options?.outsideFileGrant) {
+          params.set('outsideFileGrant', options.outsideFileGrant);
+        }
+        const response = await runtimeFetch('/api/fs/raw', {
+          query: params,
+          headers: directoryHeaders(options?.directory, target),
+        });
+        if (!response.ok) {
+          throw new Error(`Download failed (${response.status})`);
+        }
+        const blob = await response.blob();
+        const filename = target.split('/').pop() || 'file';
         await shareFileFromNativeApp(new File([blob], filename, { type: blob.type || 'application/octet-stream' }));
         return;
       }
 
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 100);
+      return downloadRuntimeFile(target, options, transfer, {
+        resolveDirectory,
+        directoryHeaders,
+        statFile: statFileImpl,
+        resolver,
+      });
     },
   };
 };

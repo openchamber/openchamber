@@ -11,8 +11,10 @@ import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
 import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
+import { fileDownloadsI18n } from './file-downloads.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { mcpAppsI18n } from './mcp-apps.i18n';
 import { browserAuthI18n } from './browser-auth.i18n';
 import { accountLoginI18n } from './account-login.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
@@ -245,8 +247,10 @@ export const dict = {
   ...surfacePanelI18n.de,
   ...fileArtifactsI18n.de,
   ...fileContentSearchI18n.de,
+  ...fileDownloadsI18n.de,
   ...fileEditorAidsI18n.de,
   ...htmlRenderI18n.de,
+  ...mcpAppsI18n.de,
   ...browserAuthI18n.de,
   ...accountLoginI18n.de,
   ...documentToolbarI18n.de,
@@ -2332,7 +2336,6 @@ export const dict = {
   'chat.draftStarters.sectionPinned': 'Deine Starter',
   'chat.draftStarters.moveToFront': 'An den Anfang verschieben',
   'chat.scrollToBottom.aria': 'Zum Ende scrollen',
-  'chat.scrollToReplyStart.aria': 'Zum Anfang der Antwort scrollen',
   'chat.promptNavigator.aria': 'Prompt-Navigation',
   'chat.promptNavigator.currentPrompt': 'Aktueller Prompt',
   'chat.promptNavigator.loadMore': 'Weitere Prompts laden',

@@ -73,6 +73,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'spacesPageProjectId'
   | 'isSettingsDialogOpen'
   | 'isNewWorktreeDialogOpen'
+  | 'newWorktreeDialogProject'
   | 'isModelSelectorOpen'
   | 'sidebarSection'
   | 'settingsPage'
@@ -244,6 +245,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'showSplitAssistantMessageActions'
   | 'allowPromptingSubagentSessions'
   | 'savePastedImagesAsFiles'
+  | 'snippetPickerEnabled'
   | 'keepModelOnAgentSwitch'
   | 'draftStartersVisible'
   | 'isExpandedInput'
@@ -315,6 +317,7 @@ export const createInitialUIState = (): Pick<UIStore,
   spacesPageProjectId: null,
   isSettingsDialogOpen: false,
   isNewWorktreeDialogOpen: false,
+  newWorktreeDialogProject: null,
   isModelSelectorOpen: false,
   sidebarSection: 'sessions',
   settingsPage: 'home',
@@ -493,6 +496,7 @@ export const createInitialUIState = (): Pick<UIStore,
   showSplitAssistantMessageActions: false,
   allowPromptingSubagentSessions: false,
   savePastedImagesAsFiles: false,
+  snippetPickerEnabled: true,
   keepModelOnAgentSwitch: false,
   draftStartersVisible: true,
   isExpandedInput: false,

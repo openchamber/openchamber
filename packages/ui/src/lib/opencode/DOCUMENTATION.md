@@ -97,7 +97,12 @@ generic rendering.
   is admitted or failed, so they cannot change what it runs with. The composer
   passes `resolveSelection`, so which writes a send skips is decided after
   that wait, against what the session runs on then. `sendCommand` takes the
-  same place in that order, without resends. Each request
+  same place in that order, without resends. Every synthetic record
+  `sendMessage` admits before its prompt gets an ID from this client,
+  recorded by `noteSentMessage` as the sync layer records each local row's
+  ID, so the reducer can tell the send's own context (Magic Prompt
+  instructions, the skill fallback instruction) from another client's
+  records when the prompt's echo comes late. Each request
   of a send, including every resend, first checks that runtime instance, so a
   switch away and back stops it; a send captured on a runtime the user left
   does not hold back sends to the new one, and other sessions never wait. The
@@ -244,6 +249,12 @@ generic rendering.
   provider filtering. Unsupported connection forms remain with OpenCode's
   connect flow. Unknown result or consent shapes fall back to generic rendering,
   and failed reads never become empty inventories.
+- MCP Apps (OpenCode's `mcp_apps` flag): `mcp-apps.ts` reads the view a tool
+  attached from the call's `metadata.mcpApp`, and from each completed row of a
+  Code Mode script's `metadata.toolCalls` whose own `metadata.mcpApp` carries
+  one (a row holds its inner call's metadata), keyed by the row's
+  index so a running script's updates keep each view. Only `ui://` views of
+  completed calls count. The host that draws them is `lib/mcpApps`.
 
 ## Decisions
 

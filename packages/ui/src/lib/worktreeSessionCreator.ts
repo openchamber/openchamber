@@ -249,8 +249,8 @@ const createInstantWorktreeDraft = async (options?: {
   }
 };
 
-export async function createWorktreeSession(): Promise<string | null> {
-  return createInstantWorktreeDraft();
+export async function createWorktreeSession(project: ProjectRef | null): Promise<string | null> {
+  return createInstantWorktreeDraft(project ? { project } : undefined);
 }
 
 export async function createWorktreeDraft(options?: { initialPrompt?: string; title?: string; project?: ProjectRef }): Promise<string | null> {

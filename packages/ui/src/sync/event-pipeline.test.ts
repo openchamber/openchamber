@@ -322,14 +322,14 @@ describe("createEventPipeline", () => {
     expect(delivered.map(describeEvent)).toEqual(["updated:a"])
   })
 
-  test("hands a creation step of a space to its owner, failure included, and delivers no event for it", async () => {
+  test("hands a creation step of a space to its owner, folder and failure included, and delivers no event for it", async () => {
     let resolveStreamFinished!: () => void
     const streamFinished = new Promise<void>((resolve) => { resolveStreamFinished = resolve })
     const delivered: SyncEvent[] = []
-    const steps: Array<{ spaceId: string; step: string; failure: { code: string; message: string } | null }> = []
+    const steps: Array<{ spaceId: string; step: string; directory?: string; failure: { code: string; message: string } | null }> = []
     const pipeline = createEventPipeline({
       sdk: createSdk([
-        { type: "openchamber:space-progress", properties: { spaceId: "a1b2c3d4e5f6", step: "creating", failure: null, timestamp: 1 } as never },
+        { type: "openchamber:space-progress", properties: { spaceId: "a1b2c3d4e5f6", step: "creating", directory: "/spaces/a1b2c3d4e5f6/mono/packages/app", failure: null, timestamp: 1 } as never },
         { type: "openchamber:space-progress", properties: { spaceId: "a1b2c3d4e5f6", step: "failed", failure: { code: "docker_daemon_unreachable", message: "down", details: null }, timestamp: 2 } as never },
         { type: "openchamber:space-progress", properties: { spaceId: "a1b2c3d4e5f6", step: "dancing", failure: null } as never },
         textEnded("a"),
@@ -346,7 +346,7 @@ describe("createEventPipeline", () => {
       pipeline.cleanup()
     }
     expect(steps).toEqual([
-      { spaceId: "a1b2c3d4e5f6", step: "creating", failure: null },
+      { spaceId: "a1b2c3d4e5f6", step: "creating", directory: "/spaces/a1b2c3d4e5f6/mono/packages/app", failure: null },
       { spaceId: "a1b2c3d4e5f6", step: "failed", failure: { code: "docker_daemon_unreachable", message: "down" } },
     ])
     expect(delivered.map(describeEvent)).toEqual(["updated:a"])

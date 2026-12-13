@@ -11,7 +11,8 @@ import { resolveGuestMention, type GuestMention } from '@/lib/guests/mentions';
 import type { CommandInfo } from '../../CommandAutocomplete';
 import { withoutSnippetToken } from '@/lib/snippetNames';
 import { toast } from '@/components/ui';
-import { sessionLinkText, sessionReference } from '../../composer/sessionReferences';
+import { sessionReference } from '../../composer/sessionReferences';
+import { buildSessionLink } from '@/lib/sessionLinks';
 import { type Session } from '@/lib/opencode/model';
 import { confirmMention } from '../../composer/language/mentions';
 import { lastPrefixSigilIndex } from '../../composer/language/prefixTokens';
@@ -92,7 +93,7 @@ export function useComposerCompletions({
         replaceTypedToken((text) => {
             const lastAtSymbol = text.lastIndexOf('@');
             return lastAtSymbol === -1 ? text.length : lastAtSymbol;
-        }, `${sessionLinkText(session.id)} `);
+        }, `${buildSessionLink(session.id)} `);
     });
 
     const handleExtensionMentionSelect = useStableHandler((mention: GuestMention) => {

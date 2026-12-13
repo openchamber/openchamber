@@ -380,14 +380,14 @@ describe('settings registry', () => {
       .toEqual({ chatRenderMode: 'sorted', activityRenderMode: 'text' });
   });
 
-  test('reads the old Wide chat layout switch and the retired Full width as Wider', () => {
+  test('reads the old Wide chat layout switch as the Full chat width until a width is picked', () => {
     expect(parseSettingsDocument({ wideChatLayoutEnabled: true }))
-      .toEqual({ wideChatLayoutEnabled: true, chatWidth: 'wider' });
+      .toEqual({ wideChatLayoutEnabled: true, chatWidth: 'full' });
     expect(parseSettingsDocument({ wideChatLayoutEnabled: false }))
       .toEqual({ wideChatLayoutEnabled: false, chatWidth: 'default' });
     expect(parseSettingsDocument({ wideChatLayoutEnabled: true, chatWidth: 'wider' }))
       .toEqual({ wideChatLayoutEnabled: true, chatWidth: 'wider' });
-    expect(parseSettingsDocument({ chatWidth: 'full' })).toEqual({ chatWidth: 'wider' });
+    expect(parseSettingsDocument({ chatWidth: 'full' })).toEqual({ chatWidth: 'full' });
     expect(parseSettingsDocument({ chatWidth: 'wide' })).toEqual({});
   });
 

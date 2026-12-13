@@ -2,10 +2,11 @@ import React from 'react';
 import { GUEST_SURFACE_DOCK_SIZE_MIN } from '@openchamber/sdk';
 
 import type { GuestSurfaceDocking } from '@/lib/guests/surfaces';
-import type { PluginContextPanelMode } from '@/lib/surfaces/modes';
+import { machinePluginOf, type PluginContextPanelMode } from '@/lib/surfaces/modes';
 import { cn } from '@/lib/utils';
 
 import { GuestSurfacePane } from './GuestSurfacePane';
+import { MachinePluginPane } from './MachinePluginPane';
 import { PluginPane } from './PluginPane';
 
 const DOCK_LAYOUT = {
@@ -42,6 +43,8 @@ type GuestPanelContentProps = {
 };
 
 export const GuestPanelContent: React.FC<GuestPanelContentProps> = ({ mode, sharedSurface, docking, surfaceMounted, panelOpen = true }) => {
+  const machine = machinePluginOf(mode);
+  if (machine) return <MachinePluginPane nodeId={machine.nodeId} guestId={machine.guestId} />;
   if (!sharedSurface) return <PluginPane mode={mode} panelOpen={panelOpen} />;
   if (!docking) return surfaceMounted ? <GuestSurfacePane mode={mode} /> : null;
   return (

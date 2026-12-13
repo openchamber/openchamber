@@ -592,9 +592,9 @@ export class SessionMessageLoader {
   optimisticAdd(input: SessionMessageTarget & { message: Message; parts: Part[] }): void {
     const target = this.normalizeTarget(input)
     if (!target) return
-    this.getEntry(target).optimistic.set(input.message.id, createOptimisticItem(input.message, filterIdentifiedParts(input.parts)))
     const store = this.childStores.ensureChild(target.directory, { bootstrap: false })
     const current = store.getState()
+    this.getEntry(target).optimistic.set(input.message.id, createOptimisticItem(input.message, filterIdentifiedParts(input.parts), current.session_status[target.sessionID]))
     const messages = current.message[target.sessionID] ? [...current.message[target.sessionID]] : []
     if (findMessageIndex(messages, input.message.id) < 0) {
       insertMessageInEventOrder(messages, input.message)

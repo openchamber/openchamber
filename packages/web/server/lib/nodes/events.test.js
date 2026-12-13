@@ -180,6 +180,15 @@ describe('createNodeEventSources', () => {
     expect(ui.seen.some((event) => event.type === 'openchamber:node-status')).toBe(false);
   });
 
+  it('tells the window which machine changed its extensions, and never says the hub changed its own', async () => {
+    const { events, streams, ui } = start();
+    await events.follow();
+    await ui.next((event) => event.type === 'openchamber:node-queue-stream');
+    send(streams.control, { type: 'openchamber:guests-changed' });
+    expect((await ui.next((event) => event.type === 'openchamber:node-guests-changed')).properties).toEqual({ nodeId: NODE });
+    expect(ui.seen.some((event) => event.type === 'openchamber:guests-changed')).toBe(false);
+  });
+
   it('takes a machine\'s turn end for a session it speaks for, and drops one for a hub session', async () => {
     const { events, streams, ui, turnEnds, sessions } = start();
     await events.follow();

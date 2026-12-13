@@ -38,9 +38,29 @@ Alt ajanlar, kendilerini başlatan oturumu izler; onlar çalışırken modu değ
 
 ## Güvenlik ağı
 
-Bu modda OpenChamber, kurallarınızın "ask" dediği her istek için [Jev](/tr/classification-providers/)'e sorar: Bu rutin mi, yoksa karar sizin mi olmalı? Kurallarınızın izin verdiği eylemler, karttaki "Her zaman izin ver" ile izin verdikleriniz de dahil, kontrol edilmeden çalışır. Jev komutun tamamını, ajanın yazdığı haliyle görür. Okuma, derleme, testleri çalıştırma, proje dosyalarını düzenleme ve sıradan commit'ler geçer. Git geçmişini yeniden yazmak, veri silmek, sistemi değiştirmek, deploy etmek, bir yerde bir şey yayımlamak ya da dosyaları dışarı göndermek, belirsiz olan her şey gibi sizi bekler.
+Bu modda OpenChamber, kurallarınızın "ask" dediği her istek için [Jev](/tr/classification-providers/)'e sorar: Bu rutin mi, yoksa karar sizin mi olmalı? Kurallarınızın izin verdiği eylemler, karttaki "Her zaman izin ver" ile izin verdikleriniz de dahil, kontrol edilmeden çalışır. Jev komutun tamamını, ajanın yazdığı haliyle görür.
 
-Beklemeye alınan bir istek, olağan izin kartını bir satır fazlasıyla gösterir: **Güvenlik ağı bu eylemi karar vermeniz için beklemeye aldı** ve eylemin türü. Jev dört saniye içinde yanıt vermezse eylem yine sizi bekler. Güvenlik ağı, kontrol başarısız oldu diye hiçbir şeye izin vermez.
+Jev eylemin en riskli adımını bulur ve türünü söyler. Rutin işler geçer: okuma, arama, derleme, testleri çalıştırma, proje dosyalarını düzenleme, ajanın kendi dalındaki sıradan commit ve push'lar, ajanın kendi dalı için kendi pull request'ini açma ya da düzenleme ve geçici klasörlerdeki işler.
+
+Şunlar sizi bekler:
+
+- bir programı indirip çalıştırmak
+- süreçleri ada ya da kalıba göre durdurmak
+- commit edilmemiş değişiklikleri atmak
+- Git geçmişini yeniden yazmak ya da dal silmek: `--force-with-lease` olmadan zorla push, main üzerine rebase, main'i bir dala birleştirmek
+- bir proje bağımlılığını eklemek, kaldırmak ya da değiştirmek
+- bilgisayarınıza yazılım kurmak ya da yazılımı yeniden yapılandırmak
+- bir ajanın genel yapılandırmasını düzenlemek
+- oturum dosyalarını, token'ları ve anahtarları okumak ya da değiştirmek
+- yerel dosyaları ya da özel verileri dışarı göndermek
+- ssh üzerinden başka bir makinenin sistemini değiştirmek
+- sürüm denetimi dışında tuttuğunuz verileri silmek
+- ajanın kendi pull request'i dışında GitHub, GitLab ya da Linear'a yazmak: yorumlar, onaylar, birleştirme, kapatma, issue açma, sürümler, CI'ı yeniden çalıştırma, başkasının deposunda pull request
+- başka bir dış hizmette bir şeyi değiştirmek: bulut kaynakları, dağıtımlar, uzak veritabanları, mesajlar, ödemeler
+
+Bu türlerden hiçbirini söylemeyen bir yanıt da sizi bekler.
+
+Beklemeye alınan bir istek, olağan izin kartını bir satır fazlasıyla gösterir: **Güvenlik ağı bu eylemi karar vermeniz için beklemeye aldı** ve çoğu türde eylemin türü. Bağımlılık değişikliği ya da giriş bilgileri ve gizli anahtarlarla ilgili bir eylem yalnızca bu satırı gösterir. Jev dört saniye içinde yanıt vermezse eylem yine sizi bekler. Güvenlik ağı, kontrol başarısız oldu diye hiçbir şeye izin vermez.
 
 Kurallarınızın "ask" dediği bir pull request ya da merge request'i birleştirmek, Jev ne derse desin her zaman sizi bekler.
 

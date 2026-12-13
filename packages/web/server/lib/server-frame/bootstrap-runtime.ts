@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { directoryGate } from '../directory-reachability/gate.js';
 import { registerNotificationEmitRoutes } from '../notifications/emit-route.js';
 import { registerFreePortRoute } from './free-port-route.js';
+import { registerAgentsOffRoute } from '../client-auth/agents-off-route.js';
 import { registerHubExchangeRoute } from '../client-auth/hub-exchange-route.js';
 import { registerHttpResponseDiagnostics } from './core-routes.js';
 import type {
@@ -201,7 +202,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
     };
     if (clientRevoker) authAndAccessOptions.clientRevoker = clientRevoker;
     if (verifyAccountGrant) authAndAccessOptions.verifyAccountGrant = verifyAccountGrant;
-    const { requireApiAuth } = registerAuthAndAccessRoutes(app, authAndAccessOptions);
+    const { requireApiAuth, runWithClientManagementAuth } = registerAuthAndAccessRoutes(app, authAndAccessOptions);
     if (accountLogin) {
       registerAccountLoginRoutes(app, {
         accountLogin,
@@ -225,6 +226,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
         }),
       });
     }
+    registerAgentsOffRoute(app, { express, runWithClientManagementAuth, remoteClientAuthRuntime });
     registerHubExchangeRoute(app, { express, uiAuthController, remoteClientAuthRuntime, refusesClientKind });
     app.use('/api', directoryGate);
 

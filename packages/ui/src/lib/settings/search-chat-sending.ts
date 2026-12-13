@@ -51,4 +51,11 @@ export const CHAT_SENDING_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['enter', 'return', 'send', 'newline', 'keyboard', 'enterkeyhint', 'voice', 'dictation', 'swipe up'],
     isAvailable: (ctx) => ctx.isMobile,
   },
+  {
+    id: 'chat.snippet-picker',
+    page: 'chat',
+    titleKey: 'settings.openchamber.visual.field.snippetPickerEnabled',
+    descriptionKey: 'settings.openchamber.visual.field.snippetPickerEnabledInfo',
+    keywords: ['snippet', 'snippets', 'hash', '#', 'autocomplete', 'popup', 'picker', 'suggestions'],
+  },
 ];

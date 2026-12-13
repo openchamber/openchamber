@@ -25,6 +25,22 @@ export const savedFileNoteText = (filename: string, path: string, detail: string
   return `${SAVED_NOTE_OPENING}[${filename}](${/[\s()]/.test(target) ? `<${target}>` : target})\n${detail}\n`
 }
 
+const SAVED_COPY_ID_SUFFIX = "-saved-copy"
+
+export const savedCopyNoteId = (attachmentId: string): string => `${attachmentId}${SAVED_COPY_ID_SUFFIX}`
+
+export const countShownAttachments = (files: ReadonlyArray<{ id: string }>): number => {
+  const ids = new Set(files.map((file) => file.id))
+  return files.filter((file) => !(file.id.endsWith(SAVED_COPY_ID_SUFFIX) && ids.has(file.id.slice(0, -SAVED_COPY_ID_SUFFIX.length)))).length
+}
+
+export const savedFileNoteName = (text: string): string | null => {
+  const opening = `${SAVED_NOTE_OPENING}[`
+  if (!text.startsWith(opening)) return null
+  const end = text.indexOf("](", opening.length)
+  return end === -1 ? null : text.slice(opening.length, end)
+}
+
 export const withRestoredPathNoteMarker = (url: string): string => {
   if (!url.startsWith(PLAIN_TEXT_BASE64)) return url
   const payload = url.slice(PLAIN_TEXT_BASE64.length)

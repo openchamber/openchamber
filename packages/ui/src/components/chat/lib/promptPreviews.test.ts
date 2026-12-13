@@ -105,6 +105,23 @@ describe('promptPreviews', () => {
         expect(buildPromptPreviewsByTurnId([entry(info, [attachment])]).has('msg_1')).toBe(true);
     });
 
+    test('lists only prompts the user wrote, not reports another session sent', () => {
+        const fromSession = (id: string, text: string): ChatMessageEntry => {
+            const message = userMessage(id, text);
+            // SAFETY: the user message keeps its shape; metadata is what the server adds to a session.send delivery and UserMessage does not declare it.
+            return { ...message, info: { ...message.info, metadata: { openchamber: { promptedBy: { sessionID: 'ses_other', title: 'Linux patch' } } } } as UserMessage };
+        };
+        const messages = [
+            fromSession('msg_0', 'Fix the modal engine'),
+            userMessage('msg_1', 'first own prompt'),
+            fromSession('msg_2', 'Landed: Linux modal engine-only patch on main'),
+            userMessage('msg_3', 'second own prompt'),
+        ];
+
+        expect([...buildPromptPreviewsByTurnId(messages, false).keys()]).toEqual(['msg_0', 'msg_1', 'msg_3']);
+        expect([...buildPromptPreviewsByTurnId(messages, true).keys()]).toEqual(['msg_0', 'msg_1', 'msg_2', 'msg_3']);
+    });
+
     test('folds the quote onto the entry the timeline reads', () => {
         const entries = foldPromptEntries([
             chatQuoteMessage('msg_0', 'the anchored scroll bit'),

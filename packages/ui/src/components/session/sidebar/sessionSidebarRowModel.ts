@@ -1,5 +1,6 @@
 import type { Session } from '@/lib/opencode/model';
-import { listedChildren, listedRoots } from './listedChildren';
+import { listedChildren, listedRoots, pageChildList } from './listedChildren';
+import { indexNodes, type IndexedSessionNodes } from './sessionNodeIndex';
 import type { SessionFolder, SessionFoldersMap } from '@/stores/useSessionFoldersStore';
 import { remoteMembersOf, remotePinnedOf, type RemoteSessionRef, type RemoteSessionsByScope } from '@/lib/sessionFolders/remoteSessions';
 import { nodeIdOfLocation } from '@/lib/locations/location';
@@ -179,6 +180,7 @@ export type SessionSidebarRowModelArgs = {
   projectsCaption?: boolean;
   projectsCaptionAtTop?: boolean;
   sessionBatchSize?: number;
+  openNestedSessionId?: string | null;
   runIndex?: MultiRunIndex;
   blocks?: readonly SessionSidebarBlock[];
 };
@@ -258,41 +260,6 @@ type FolderProjection = {
   remote: readonly RemoteSessionRef[];
 };
 
-type IndexedSessionNodes = {
-  byId: ReadonlyMap<string, SessionNode>;
-  sessionsById: ReadonlyMap<string, Session>;
-  preorderIds: readonly string[];
-  subtreeRangeByNode: WeakMap<SessionNode, readonly [start: number, end: number]>;
-};
-
-const indexNodes = (roots: readonly SessionNode[]): IndexedSessionNodes => {
-  const byId = new Map<string, SessionNode>();
-  const sessionsById = new Map<string, Session>();
-  const preorderIds: string[] = [];
-  const subtreeRangeByNode = new WeakMap<SessionNode, readonly [start: number, end: number]>();
-  const stack: Array<{ node: SessionNode; visited: boolean }> = roots.map((node) => ({ node, visited: false })).reverse();
-  while (stack.length > 0) {
-    const entry = stack.pop();
-    if (!entry) continue;
-    if (!entry.visited) {
-      byId.set(entry.node.session.id, entry.node);
-      sessionsById.set(entry.node.session.id, entry.node.session);
-      const start = preorderIds.length;
-      preorderIds.push(entry.node.session.id);
-      subtreeRangeByNode.set(entry.node, [start, start + 1]);
-      stack.push({ node: entry.node, visited: true });
-      for (let index = entry.node.children.length - 1; index >= 0; index -= 1) {
-        const child = entry.node.children[index];
-        if (child) stack.push({ node: child, visited: false });
-      }
-      continue;
-    }
-    const current = subtreeRangeByNode.get(entry.node);
-    if (current) subtreeRangeByNode.set(entry.node, Object.freeze([current[0], preorderIds.length]));
-  }
-  return { byId, sessionsById, preorderIds: Object.freeze(preorderIds), subtreeRangeByNode };
-};
-
 const expandedKey = (renderContext: SessionSidebarRenderContext, archived: boolean, id: string): string => (
   `${renderContext}:${archived ? 'archived' : 'active'}:${id}`
 );
@@ -331,6 +298,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
   const isMovedToZone = (sessionId: string): boolean => movedSessionIds.has(sessionId);
   const movedFolderMembers = new Set<string>();
   const runIndex = args.runIndex ?? EMPTY_MULTI_RUN_INDEX;
+  const listBatchSize = args.sessionBatchSize ?? (args.hideDirectoryControls ? 10 : SESSIONS_INITIAL_LIMIT);
   const folderOwnerKeyOf = (session: Session): string | null => resolveSessionFolderOwnerKey(
     session,
     args.sessionOwnerById.get(session.id),
@@ -467,10 +435,15 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     }
   };
   const appendTrees = (nodes: readonly SessionNode[], baseDepth: number, options: AppendOptions): void => {
-    const stack = [...nodes].reverse().map((node) => ({ node, depth: baseDepth, directory: options.groupDirectory }));
+    type TreeItem = { node: SessionNode; depth: number; directory: string | null } | { control: Extract<SessionSidebarRow, { kind: 'show-control' }> };
+    const stack: TreeItem[] = [...nodes].reverse().map((node) => ({ node, depth: baseDepth, directory: options.groupDirectory }));
     while (stack.length > 0) {
       const current = stack.pop();
       if (!current) continue;
+      if ('control' in current) {
+        push(current.control);
+        continue;
+      }
       const rowKey = keyFor(`${options.containerKey}:session:${current.node.session.id}`);
       const directory = current.node.session.directory ?? current.directory;
       sessionById.set(current.node.session.id, current.node.session);
@@ -525,8 +498,11 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
         descendantRange,
       }));
       if (!expanded) continue;
-      for (let index = children.length - 1; index >= 0; index -= 1) {
-        const child = children[index];
+      const childContainerKey = `children:${expandedKey(rowContext, options.archived, current.node.session.id)}`;
+      const page = pageChildList(children, listBatchSize, args.visibleCountByContainer.get(childContainerKey), args.openNestedSessionId ?? null);
+      if (page.control) stack.push({ control: { kind: 'show-control', key: `${rowKey}:children:show`, estimateSize: STATUS_ESTIMATE, containerKey: childContainerKey, depth: current.depth + 1, flat: false, detailed: false, ...page.control } });
+      for (let index = page.shown.length - 1; index >= 0; index -= 1) {
+        const child = page.shown[index];
         if (child) stack.push({ node: child, depth: current.depth + 1, directory });
       }
     }
@@ -851,9 +827,8 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     entry.kind === 'session' ? runIndex.runKeyBySessionId.get(entry.item.node.session.id) : undefined
   );
 
-  const zoneBatchSize = args.sessionBatchSize ?? (args.hideDirectoryControls ? 10 : SESSIONS_INITIAL_LIMIT);
   const limitZoneEntries = (entries: readonly SessionSidebarWorkEntry[], containerKey: string) => {
-    const requested = Math.max(zoneBatchSize, args.visibleCountByContainer.get(containerKey) ?? zoneBatchSize);
+    const requested = Math.max(listBatchSize, args.visibleCountByContainer.get(containerKey) ?? listBatchSize);
     let slots = 0;
     let lastRunKey: string | undefined;
     let cut = entries.length;
@@ -913,7 +888,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     flush();
     if (!limited || search) return;
     const more = hidden.length > 0;
-    const fewer = requested > zoneBatchSize && shownCount > zoneBatchSize;
+    const fewer = requested > listBatchSize && shownCount > listBatchSize;
     if (!more && !fewer) return;
     const hiddenNodes = hidden.flatMap((entry) => (
       entry.kind === 'session' ? [entry.item.node]
@@ -926,7 +901,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       selectionDescendantIds.push(...indexed.preorderIds);
       appendFoldedSelection(hiddenNodes, indexed, selectionPoolOffset, zoneScopeKey, false);
     }
-    push({ kind: 'show-control', key: `${containerKey}:show`, estimateSize: STATUS_ESTIMATE, more, fewer, hiddenNodes, containerKey, currentCount: shownCount, requestedCount: requested, increment: zoneBatchSize, depth: 0, flat: false, detailed: args.detailedZoneRows === true });
+    push({ kind: 'show-control', key: `${containerKey}:show`, estimateSize: STATUS_ESTIMATE, more, fewer, hiddenNodes, containerKey, currentCount: shownCount, requestedCount: requested, increment: listBatchSize, depth: 0, flat: false, detailed: args.detailedZoneRows === true });
   };
 
   let pageRowCount = 0;

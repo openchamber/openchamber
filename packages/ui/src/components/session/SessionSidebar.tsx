@@ -70,6 +70,7 @@ import { resolveProjectRef } from '@/lib/worktreeSessionCreator';
 import type { SearchScope } from '@/lib/search/omniQuery';
 import { effectiveSearchScope, useSearchScopes } from '@/components/search/searchScopes';
 import type { ContentSearchStatus } from '@/hooks/useConversationSearch';
+import { useMachineProjects, useOwnWorktreesByProject } from './sidebar/list/useMachineProjects';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
 
@@ -120,6 +121,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   const [projectRepoStatus, setProjectRepoStatus] = React.useState<Map<string, boolean | null>>(new Map());
   const newWorktreeDialogOpen = useUIStore((state) => state.isNewWorktreeDialogOpen);
   const setNewWorktreeDialogOpen = useUIStore((state) => state.setNewWorktreeDialogOpen);
+  const newWorktreeProject = useUIStore((state) => state.newWorktreeDialogProject);
   const [updateDialogOpen, setUpdateDialogOpen] = React.useState(false);
   const initialActiveSessionByProject = React.useMemo<Map<string, string>>(() => {
     try {
@@ -174,7 +176,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
 
   const isVSCode = React.useMemo(() => isVSCodeRuntime(), []);
   const worktreeMetadata = useSessionUIStore((state) => state.worktreeMetadata);
-  const availableWorktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
+  const availableWorktreesByProject = useOwnWorktreesByProject();
   const openNewSessionDraft = useSessionUIStore((state) => state.openNewSessionDraft);
   const vscodeApi = React.useContext(RuntimeAPIContext)?.vscode;
   const knownSessionDirectories = React.useMemo(
@@ -385,8 +387,8 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
     });
   }, [editingProjectDialogId, updateProjectMeta]);
 
-  const openNewWorktreeDialog = React.useCallback(() => {
-    setNewWorktreeDialogOpen(true);
+  const openNewWorktreeDialog = React.useCallback((project: { id: string; path: string }) => {
+    setNewWorktreeDialogOpen(true, project);
   }, [setNewWorktreeDialogOpen]);
 
   const handleOpenUpdateDialog = React.useCallback(() => {
@@ -442,15 +444,17 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
     });
   }, [projects]);
 
+  const machineProjects = useMachineProjects(normalizedProjects);
+  const sidebarProjects = React.useMemo(() => [...normalizedProjects, ...machineProjects], [machineProjects, normalizedProjects]);
   const normalizedProjectPaths = React.useMemo(
-    () => normalizedProjects.map((project) => project.normalizedPath),
-    [normalizedProjects],
+    () => sidebarProjects.map((project) => project.normalizedPath),
+    [sidebarProjects],
   );
 
   const gitRepoStatus = useGitRepoStatusMap(normalizedProjectPaths, isVisible);
   useProjectRepoStatus({
     enabled: isVisible,
-    normalizedProjects,
+    normalizedProjects: sidebarProjects,
     gitRepoStatus,
     setProjectRepoStatus,
     setProjectRootBranches,
@@ -512,8 +516,8 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   previousSidebarRenderSourcesRef.current = sidebarRenderSources;
 
   const sortedProjects = React.useMemo(
-    () => sortProjectsByOrder(normalizedProjects, projectSortOrder, manualProjectOrder),
-    [normalizedProjects, projectSortOrder, manualProjectOrder],
+    () => [...sortProjectsByOrder(normalizedProjects, projectSortOrder, manualProjectOrder), ...machineProjects],
+    [machineProjects, normalizedProjects, projectSortOrder, manualProjectOrder],
   );
   const projectView = useSessionProjectViewState({ isVSCode, projects: sortedProjects });
 
@@ -768,12 +772,13 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
       <NewWorktreeDialog
         open={newWorktreeDialogOpen}
         onOpenChange={setNewWorktreeDialogOpen}
+        project={newWorktreeProject ?? undefined}
         onWorktreeCreated={(worktreePath) => {
           useUIStore.getState().closeMainSurfaces();
           if (mobileVariant) {
             setSessionSwitcherOpen(false);
           }
-          openNewSessionDraft({ directoryOverride: worktreePath, preserveDirectoryOverride: true });
+          openNewSessionDraft({ selectedProjectId: newWorktreeProject?.id, directoryOverride: worktreePath, preserveDirectoryOverride: true });
         }}
       />
 

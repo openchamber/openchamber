@@ -29,6 +29,7 @@ import {
 } from './catalog';
 import {
   answerFieldNotes,
+  answerFieldValues,
   describeUiBlockAnswer,
   pageAnswerNamesButton,
   describeUiBlockReplyAnswer,
@@ -1225,12 +1226,12 @@ class BlockErrorBoundary extends React.Component<
   }
 }
 
-export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, draft }: {
+export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, draft, outlineNoteAnswer = false }: {
   source: string;
   complete: boolean;
   host?: UiBlockHost;
-  draft?: ReplyDraftStorage;
-  actions?: React.ReactNode;
+  draft?: ReplyDraftStorage; outlineNoteAnswer?: boolean;
+  actions?: (hasNote: boolean) => React.ReactNode;
   onNotDrawn?: (errors: string[]) => void;
 }) {
   const { t } = useI18n();
@@ -1283,10 +1284,8 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
   const fields = React.useMemo(() => (root && complete ? blockFields(root) : []), [root, complete]);
   const decisions = React.useMemo(() => (root ? blockDecisions(root) : []), [root]);
   const titles = React.useMemo(() => (root ? decisionTitles(root) : new Set<string>()), [root]);
-  const answerValues = React.useMemo<Record<string, UiBlockFieldValue>>(() => ({
-    ...Object.fromEntries(fields.flatMap((field) => (field.initial === undefined ? [] : [[field.name, field.initial]]))),
-    ...values,
-  }), [fields, values]);
+  const showsAnswer = host.answered !== null;
+  const answerValues = React.useMemo(() => (showsAnswer ? values : answerFieldValues(fields, values)), [showsAnswer, fields, values]);
   const answerNotes = React.useMemo(() => answerFieldNotes(fields, fieldNotes), [fields, fieldNotes]);
   const disabled = !host.submit || !complete || sending || sent;
   const pageData = React.useCallback((button: string | undefined, value: string | undefined): UiBlockAnswerData => {
@@ -1415,7 +1414,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
     setNoteOpened(true);
   }} /> : null;
   const noteOnly = host.kind === 'page' && decisions.length > 0 && !frameName && noteOpen && !disabled
-    ? <NoteOnlyButton note={note} disabled={offline} onAnswer={() => sendPage(undefined, undefined)} />
+    ? <NoteOnlyButton outline={outlineNoteAnswer} note={note} disabled={offline} onAnswer={() => sendPage(undefined, undefined)} />
     : null;
   const slot = slotPlace && noteElement ? { ...slotPlace, element: noteElement, trailing: noteOnly } : null;
   const canSendChosen = host.kind === 'reply' && !sent && chosen.size > 0;
@@ -1457,7 +1456,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
               <Button props={sendBelow} />
             </FormContext.Provider>
           ) : null}
-          {actions ? <fieldset disabled={disabled || offline} className="contents">{actions}</fieldset> : null}
+          {actions ? <fieldset disabled={disabled || offline} className="contents">{actions(trimmedNote !== '' || answerNotes !== undefined)}</fieldset> : null}
         </div>
       ) : null}
       {replyForm && !sent ? <div className="mt-2">

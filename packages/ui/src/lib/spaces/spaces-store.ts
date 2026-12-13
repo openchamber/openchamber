@@ -119,7 +119,7 @@ export const useSpaceDirectoryStopped = (directory: string | null | undefined): 
 const mergeSidebarSpaces = (marks: ReadonlyMap<string, SpaceMark>, journey: ReadonlyMap<string, SpaceEntry> | null): SpaceMark[] => {
   const merged = Array.from(marks.values(), (mark) => {
     const entry = journey?.get(mark.id);
-    return entry ? { ...mark, taskTitle: entry.taskTitle ?? null } : mark;
+    return entry ? { ...mark, taskTitle: entry.taskTitle ?? null, directory: entry.directory ?? mark.directory } : mark;
   });
   for (const entry of journey?.values() ?? []) {
     if (marks.has(entry.id) || entry.projectDirectory === null || entry.directory === null) continue;

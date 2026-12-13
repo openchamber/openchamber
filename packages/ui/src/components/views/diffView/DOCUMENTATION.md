@@ -30,6 +30,10 @@ remain in their existing neighbouring modules.
   read is in flight. Hunk actions still wait for the patch of the current
   revision. A pathless refresh hint gives every file a new revision, so without
   this every edit an agent made anywhere rebuilt every open diff.
+- A conflicted file (status `U`, `AA` or `DD`) shows its working copy, conflict
+  markers included, against `HEAD` on both its staged and working rows; the
+  server owns that read (`packages/web/server/lib/git`, `getDiff`). It offers no
+  hunk actions, since that patch is not relative to the index.
 - In a stacked list the first file the reader sees keeps its distance from the
   top while files above it change height or move (`hooks/useReadingAnchor`).
   A list at its very top stays at the top, as the browser's anchoring does, so

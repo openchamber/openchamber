@@ -274,6 +274,28 @@ describe('useSessionProjectViewState', () => {
     }
   });
 
+  test("keeps a machine's project folded after a reload, which no project list saves", async () => {
+    const path = '/nodes/a1b2c3d4e5f6/srv/notes';
+    getDeferredSafeStorage().setItem('oc.sessions.projectCollapse', JSON.stringify(['local-a', 'machine-notes']));
+    const dom = installMinimalDom();
+    const root = createRoot(dom.container);
+    const capture: HookCapture = { renderCount: 0 };
+    const projects = [{ id: 'local-a', path: '/a', sidebarCollapsed: false }, { id: 'machine-notes', path }];
+    const Harness = () => {
+      capture.state = useSessionProjectViewState({ isVSCode: false, projects, writeSettings }).state;
+      return null;
+    };
+
+    try {
+      await act(async () => root.render(React.createElement(Harness)));
+      await act(async () => useProjectsStore.setState({ hasServerSnapshot: true }));
+      expect(capture.state?.collapsedProjects).toEqual(new Set(['machine-notes']));
+    } finally {
+      await act(async () => root.unmount());
+      dom.restore();
+    }
+  });
+
   test('keeps a fold made before the project list arrives', async () => {
     const dom = installMinimalDom();
     const root = createRoot(dom.container);

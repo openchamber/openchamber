@@ -1,4 +1,5 @@
 import type { Message, Part } from "@/lib/opencode/model"
+import { readPromptOrigin } from "@/lib/opencode/prompt-origin"
 import type { State } from './types';
 import { messagesBefore } from './message-ordering';
 
@@ -65,6 +66,7 @@ const buildPromptHistory = (records: readonly UserMessageHistoryRecord[]): Trans
   if (records.length === 0) return EMPTY_HISTORY;
   const history: TranscriptPrompt[] = [];
   for (const record of records) {
+    if (readPromptOrigin(record.message)) continue;
     const text = getFirstTextFromParts(record.parts);
     if (text.length > 0) {
       history.push({ text, createdAt: record.message.time.created });

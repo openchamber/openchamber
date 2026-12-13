@@ -32,6 +32,7 @@ test('a computer gets a copyable link and a phone gets a QR code in the same dia
     listClients: async () => [],
     createClient: async () => { throw new Error('Unexpected createClient'); },
     revokeClient: async () => ({ revoked: false }),
+    setAgentsOff: async () => undefined,
     listPendingPairings: async () => [],
     cancelPairing: async () => ({ cancelled: false }),
     getPairingTransports: async () => ({ local: null, lan: null, relayAvailable: false }),

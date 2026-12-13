@@ -188,6 +188,7 @@ export const createSessionArchive = ({ store, openCode, announce = () => {} }: S
     },
     archivedAt,
     deleteIfArchivedBefore,
+    runForSession,
     isArchived: async (sessionID: string) => isArchiveTimestamp(await archivedAt(sessionID)),
     archiveState,
     migrateLegacy,

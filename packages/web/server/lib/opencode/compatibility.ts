@@ -25,6 +25,7 @@ export interface OpenCodeCliLaunch {
 export interface OpenCodeCliOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  signal?: AbortSignal;
 }
 
 const MINIMUM_OPENCODE_VERSION = '2.2.4';

@@ -14,6 +14,12 @@ vi.mock('@openchamber/ui/lib/runtime-fetch', () => ({
   runtimeFetch: runtimeFetchMock,
 }));
 
+const deferred = () => {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+};
+
 const toUrl = (path: string, query?: RuntimeUrlQuery): string => {
   const params = query instanceof URLSearchParams ? query : new URLSearchParams();
   const queryString = params.toString();
@@ -370,6 +376,480 @@ describe('createWebFilesAPI', () => {
 
     expect(registerPlugin).toHaveBeenCalledWith('FileShare');
     expect(share).toHaveBeenCalledWith({ fileName: 'hello.txt', mimeType: 'text/plain', data: btoa('hello') });
+  });
+
+  it('streams chunks directly to the desktop file download sink before EOF and reports progress', async () => {
+    const { createWebFilesAPI } = await import('./files');
+    const api = createWebFilesAPI({ urls, getDirectory: () => '/workspace' });
+    const writtenChunks: Uint8Array[] = [];
+    const progress: Array<{ receivedBytes: number; totalBytes: number | null }> = [];
+    const open = vi.fn(async () => ({ status: 'opened' as const, id: 'dl-1', savePath: '/tmp/out/big.bin' }));
+    const firstWriteDone = deferred();
+    const fetchStarted = deferred();
+    const write = vi.fn(async (_id: string, chunk: Uint8Array) => {
+      writtenChunks.push(new Uint8Array(chunk));
+      if (writtenChunks.length === 1) firstWriteDone.resolve();
+      return { status: 'ok' as const, bytesWritten: writtenChunks.reduce((n, c) => n + c.byteLength, 0) };
+    });
+    const finish = vi.fn(async () => ({ status: 'ok' as const, savePath: '/tmp/out/big.bin', bytesWritten: 1024 * 1024 }));
+    const abort = vi.fn(async () => true);
+
+    vi.stubGlobal('window', {
+      __OPENCHAMBER_DESKTOP__: { fileDownload: { open, write, finish, abort } },
+    });
+
+    let streamController!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamController = controller;
+      },
+    });
+    const total = 1024 * 1024;
+    runtimeFetchMock.mockImplementationOnce(async () => {
+      fetchStarted.resolve();
+      return new Response(body, {
+        status: 200,
+        headers: { 'Content-Length': String(total) },
+      });
+    });
+
+    const pending = api.downloadFile?.('/workspace/big.bin', undefined, {
+      onProgress: (p) => progress.push({ ...p }),
+    });
+
+    await fetchStarted.promise;
+    expect(open).toHaveBeenCalledWith('big.bin');
+
+    streamController.enqueue(new Uint8Array(512 * 1024).fill(7));
+    await firstWriteDone.promise;
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(finish).not.toHaveBeenCalled();
+    expect(progress.some((p) => p.receivedBytes === 512 * 1024 && p.totalBytes === total)).toBe(true);
+
+    streamController.enqueue(new Uint8Array(512 * 1024).fill(9));
+    streamController.close();
+
+    const result = await pending;
+    expect(result).toEqual({ status: 'saved', path: '/tmp/out/big.bin', bytes: total });
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(finish).toHaveBeenCalledWith('dl-1');
+    expect(abort).not.toHaveBeenCalled();
+  });
+
+  it('aborts the desktop sink and removes temp data when canceled mid-stream', async () => {
+    const { createWebFilesAPI } = await import('./files');
+    const api = createWebFilesAPI({ urls, getDirectory: () => '/workspace' });
+    const open = vi.fn(async () => ({ status: 'opened' as const, id: 'dl-cancel', savePath: '/tmp/cancel.bin' }));
+    const write = vi.fn(async () => ({ status: 'ok' as const, bytesWritten: 4 }));
+    const finish = vi.fn(async () => ({ status: 'ok' as const, savePath: '/tmp/cancel.bin', bytesWritten: 4 }));
+    const abort = vi.fn(async () => true);
+
+    vi.stubGlobal('window', {
+      __OPENCHAMBER_DESKTOP__: { fileDownload: { open, write, finish, abort } },
+    });
+
+    const controller = new AbortController();
+    const firstChunkRead = deferred();
+    let streamController!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        streamController = c;
+      },
+    });
+    runtimeFetchMock.mockResolvedValueOnce(new Response(body, {
+      status: 200,
+      headers: { 'Content-Length': '1000' },
+    }));
+
+    const pending = api.downloadFile?.('/workspace/cancel.bin', undefined, {
+      signal: controller.signal,
+      onProgress: () => firstChunkRead.resolve(),
+    });
+    streamController.enqueue(new Uint8Array([1, 2, 3, 4]));
+    await firstChunkRead.promise;
+    controller.abort(new DOMException('Canceled', 'AbortError'));
+
+    await expect(pending).resolves.toEqual({ status: 'canceled' });
+    expect(finish).not.toHaveBeenCalled();
+    expect(abort).toHaveBeenCalledWith('dl-cancel');
+  });
+
+  it('aborts the desktop sink and reports interrupted when the stream truncates before Content-Length', async () => {
+    const { createWebFilesAPI } = await import('./files');
+    const api = createWebFilesAPI({ urls, getDirectory: () => '/workspace' });
+    const open = vi.fn(async () => ({ status: 'opened' as const, id: 'dl-trunc', savePath: '/tmp/trunc.bin' }));
+    const write = vi.fn(async () => ({ status: 'ok' as const, bytesWritten: 4 }));
+    const finish = vi.fn(async () => ({ status: 'ok' as const, savePath: '/tmp/trunc.bin', bytesWritten: 4 }));
+    const abort = vi.fn(async () => true);
+
+    vi.stubGlobal('window', {
+      __OPENCHAMBER_DESKTOP__: { fileDownload: { open, write, finish, abort } },
+    });
+
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new Uint8Array([1, 2, 3, 4]));
+        c.close();
+      },
+    });
+    runtimeFetchMock.mockResolvedValueOnce(new Response(body, {
+      status: 200,
+      headers: { 'Content-Length': '100' },
+    }));
+
+    await expect(api.downloadFile?.('/workspace/trunc.bin')).rejects.toMatchObject({
+      reason: 'interrupted',
+      receivedBytes: 4,
+      totalBytes: 100,
+    });
+    expect(finish).not.toHaveBeenCalled();
+    expect(abort).toHaveBeenCalledWith('dl-trunc');
+  });
+
+  it('keeps a desktop save that a cancel reaches while finish is committing', async () => {
+    const { createWebFilesAPI } = await import('./files');
+    const api = createWebFilesAPI({ urls, getDirectory: () => '/workspace' });
+    const finishStarted = deferred();
+    const finishGate = deferred();
+    const open = vi.fn(async () => ({ status: 'opened' as const, id: 'dl-late', savePath: '/tmp/late.bin' }));
+    const write = vi.fn(async () => ({ status: 'ok' as const, bytesWritten: 4 }));
+    const finish = vi.fn(async () => {
+      finishStarted.resolve();
+      await finishGate.promise;
+      return { status: 'ok' as const, savePath: '/tmp/late.bin', bytesWritten: 4 };
+    });
+    const abort = vi.fn(async () => true);
+    vi.stubGlobal('window', {
+      __OPENCHAMBER_DESKTOP__: { fileDownload: { open, write, finish, abort } },
+    });
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new Uint8Array([1, 2, 3, 4]));
+        c.close();
+      },
+    });
+    runtimeFetchMock.mockResolvedValueOnce(new Response(body, { status: 200, headers: { 'Content-Length': '4' } }));
+
+    const controller = new AbortController();
+    const onCommitStart = vi.fn();
+    const pending = api.downloadFile?.('/workspace/late.bin', undefined, { signal: controller.signal, onCommitStart });
+    await finishStarted.promise;
+    expect(onCommitStart).toHaveBeenCalledTimes(1);
+    controller.abort(new DOMException('Canceled', 'AbortError'));
+    finishGate.resolve();
+
+    await expect(pending).resolves.toEqual({ status: 'saved', path: '/tmp/late.bin', bytes: 4 });
+    expect(abort).not.toHaveBeenCalled();
+  });
+
+  it('reports canceled when the desktop sink cancels the save before committing it', async () => {
+    const { createWebFilesAPI } = await import('./files');
+    const api = createWebFilesAPI({ urls, getDirectory: () => '/workspace' });
+    const open = vi.fn(async () => ({ status: 'opened' as const, id: 'dl-sink-cancel', savePath: '/tmp/x.bin' }));
+    const write = vi.fn(async () => ({ status: 'ok' as const, bytesWritten: 2 }));
+    const finish = vi.fn(async () => ({ status: 'canceled' as const }));
+    const abort = vi.fn(async () => true);
+    vi.stubGlobal('window', {
+      __OPENCHAMBER_DESKTOP__: { fileDownload: { open, write, finish, abort } },
+    });
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new Uint8Array([1, 2]));
+        c.close();
+      },
+    });
+    runtimeFetchMock.mockResolvedValueOnce(new Response(body, { status: 200, headers: { 'Content-Length': '2' } }));
+
+    await expect(api.downloadFile?.('/workspace/x.bin')).resolves.toEqual({ status: 'canceled' });
+    expect(abort).not.toHaveBeenCalled();
+  });
+
+  it('returns canceled without fetching when the desktop save dialog is canceled', async () => {
+    const { createWebFilesAPI } = await import('./files');
+    const api = createWebFilesAPI({ urls, getDirectory: () => '/workspace' });
+    const open = vi.fn(async () => ({ status: 'canceled' as const }));
+    vi.stubGlobal('window', {
+      __OPENCHAMBER_DESKTOP__: { fileDownload: { open, write: vi.fn(), finish: vi.fn(), abort: vi.fn() } },
+    });
+
+    await expect(api.downloadFile?.('/workspace/skip.bin')).resolves.toEqual({ status: 'canceled' });
+    expect(runtimeFetchMock).not.toHaveBeenCalled();
+  });
+
+  it('delegates direct web browser downloads to an authenticated raw URL with workspace directory', async () => {
+    const { createWebFilesAPI } = await import('./files');
+    const api = createWebFilesAPI({ urls, getDirectory: () => '/workspace' });
+    const clicked: Array<{ href: string; download: string }> = [];
+    const fakeAnchor = {
+      href: '',
+      download: '',
+      rel: '',
+      click() { clicked.push({ href: this.href, download: this.download }); },
+    };
+    vi.stubGlobal('window', { location: { origin: 'http://localhost:5180', href: 'http://localhost:5180/' } });
+    vi.stubGlobal('document', {
+      createElement: () => fakeAnchor,
+      body: { appendChild: () => {}, removeChild: () => {} },
+    });
+
+    runtimeFetchMock.mockResolvedValueOnce(Response.json({ path: '/workspace/archive.tar.gz', isFile: true, size: 1024 }));
+
+    const result = await api.downloadFile?.('/workspace/archive.tar.gz');
+    expect(result).toEqual({ status: 'delegated' });
+    expect(runtimeFetchMock).toHaveBeenCalledTimes(1);
+    expect(runtimeFetchMock).toHaveBeenLastCalledWith('/api/fs/stat', expect.objectContaining({
+      query: new URLSearchParams({ path: '/workspace/archive.tar.gz' }),
+      headers: { 'x-opencode-directory': '/workspace' },
+    }));
+    expect(clicked).toEqual([{
+      href: '/api/fs/raw?path=%2Fworkspace%2Farchive.tar.gz&download=true&directory=%2Fworkspace',
+      download: 'archive.tar.gz',
+    }]);
+  });
+
+  it('streams directly to showSaveFilePicker when web cannot delegate to a browser URL', async () => {
+    const { createWebFilesAPI } = await import('./files');
+    const { setRuntimeExtraHeaders } = await import('@openchamber/ui/lib/runtime-auth');
+    const api = createWebFilesAPI({ urls, getDirectory: () => '/workspace' });
+    const written: Uint8Array[] = [];
+    const close = vi.fn(async () => {});
+    const abort = vi.fn(async () => {});
+    const showSaveFilePicker = vi.fn(async () => ({
+      createWritable: async () => ({
+        write: async (chunk: Uint8Array) => { written.push(new Uint8Array(chunk)); },
+        close,
+        abort,
+      }),
+    }));
+    vi.stubGlobal('window', {
+      location: { origin: 'https://app.example', href: 'https://app.example/' },
+      showSaveFilePicker,
+    });
+    vi.stubGlobal('document', {
+      createElement: vi.fn(),
+      body: { appendChild: vi.fn(), removeChild: vi.fn() },
+    });
+
+    setRuntimeExtraHeaders({ 'CF-Access-Client-Id': 'id' });
+    try {
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new Uint8Array([10, 20, 30]));
+          c.close();
+        },
+      });
+      runtimeFetchMock.mockResolvedValueOnce(new Response(body, { status: 200, headers: { 'Content-Length': '3' } }));
+
+      const result = await api.downloadFile?.('/workspace/secret.bin');
+      expect(result).toEqual({ status: 'saved', bytes: 3 });
+      expect(showSaveFilePicker).toHaveBeenCalledWith({ suggestedName: 'secret.bin' });
+      expect(written).toEqual([new Uint8Array([10, 20, 30])]);
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(abort).not.toHaveBeenCalled();
+    } finally {
+      setRuntimeExtraHeaders(null);
+    }
+  });
+
+  it('keeps a save-picker save that a cancel reaches while the file is being closed', async () => {
+    const { createWebFilesAPI } = await import('./files');
+    const { setRuntimeExtraHeaders } = await import('@openchamber/ui/lib/runtime-auth');
+    const api = createWebFilesAPI({ urls, getDirectory: () => '/workspace' });
+    const closeStarted = deferred();
+    const closeGate = deferred();
+    const close = vi.fn(async () => {
+      closeStarted.resolve();
+      await closeGate.promise;
+    });
+    const abort = vi.fn(async () => {});
+    vi.stubGlobal('window', {
+      location: { origin: 'https://app.example', href: 'https://app.example/' },
+      showSaveFilePicker: vi.fn(async () => ({
+        createWritable: async () => ({ write: async () => {}, close, abort }),
+      })),
+    });
+    vi.stubGlobal('document', {
+      createElement: vi.fn(),
+      body: { appendChild: vi.fn(), removeChild: vi.fn() },
+    });
+
+    setRuntimeExtraHeaders({ 'CF-Access-Client-Id': 'id' });
+    try {
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new Uint8Array([1, 2, 3]));
+          c.close();
+        },
+      });
+      runtimeFetchMock.mockResolvedValueOnce(new Response(body, { status: 200, headers: { 'Content-Length': '3' } }));
+      const controller = new AbortController();
+      const pending = api.downloadFile?.('/workspace/slow-close.bin', undefined, { signal: controller.signal });
+      await closeStarted.promise;
+      controller.abort(new DOMException('Canceled', 'AbortError'));
+      closeGate.resolve();
+
+      await expect(pending).resolves.toEqual({ status: 'saved', bytes: 3 });
+      expect(abort).not.toHaveBeenCalled();
+    } finally {
+      setRuntimeExtraHeaders(null);
+    }
+  });
+
+  it('completes transparently decompressed cross-origin downloads when Content-Encoding is hidden by CORS', async () => {
+    const { createWebFilesAPI } = await import('./files');
+    const api = createWebFilesAPI({ urls, getDirectory: () => '/workspace' });
+    const written: Uint8Array[] = [];
+    const progressEvents: Array<{ receivedBytes: number; totalBytes: number | null }> = [];
+    vi.stubGlobal('window', {
+      __OPENCHAMBER_DESKTOP__: {
+        fileDownload: {
+          open: async () => ({ status: 'opened', id: 'dl-gzip', savePath: '/Users/me/Downloads/log.txt' }),
+          write: async (_id: string, chunk: Uint8Array) => {
+            written.push(new Uint8Array(chunk));
+            return { status: 'ok', bytesWritten: written.reduce((sum, c) => sum + c.byteLength, 0) };
+          },
+          finish: async () => ({ status: 'ok', savePath: '/Users/me/Downloads/log.txt', bytesWritten: 100 }),
+          abort: async () => true,
+        },
+      },
+    });
+
+    const decompressed = new Uint8Array(100).fill(65);
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(decompressed);
+        c.close();
+      },
+    });
+    // Simulate a reverse proxy whose gzip Content-Length (20) is visible while Content-Encoding was hidden by CORS.
+    runtimeFetchMock.mockResolvedValueOnce(new Response(body, { status: 200, headers: { 'Content-Length': '20' } }));
+
+    const result = await api.downloadFile?.('/workspace/log.txt', undefined, {
+      onProgress: (p) => progressEvents.push(p),
+    });
+    expect(result).toEqual({ status: 'saved', path: '/Users/me/Downloads/log.txt', bytes: 100 });
+    expect(progressEvents.every((p) => p.totalBytes === null || p.receivedBytes <= p.totalBytes)).toBe(true);
+  });
+
+  it('slices oversized chunks below the desktop IPC write cap and preserves the directory captured before dialog/queue wait', async () => {
+    const { createWebFilesAPI } = await import('./files');
+    let currentDir = '/project-a';
+    const api = createWebFilesAPI({ urls, getDirectory: () => currentDir });
+    const chunkSizes: number[] = [];
+    let releaseDialog!: () => void;
+    const dialogGate = new Promise<void>((resolve) => { releaseDialog = resolve; });
+
+    vi.stubGlobal('window', {
+      __OPENCHAMBER_DESKTOP__: {
+        fileDownload: {
+          open: async () => {
+            await dialogGate;
+            return { status: 'opened', id: 'dl-big', savePath: '/tmp/big.bin' };
+          },
+          write: async (_id: string, chunk: Uint8Array) => {
+            chunkSizes.push(chunk.byteLength);
+            return { status: 'ok', bytesWritten: chunkSizes.reduce((s, n) => s + n, 0) };
+          },
+          finish: async () => ({ status: 'ok', savePath: '/tmp/big.bin', bytesWritten: 5 * 1024 * 1024 }),
+          abort: async () => true,
+        },
+      },
+    });
+
+    const oversized = new Uint8Array(5 * 1024 * 1024);
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(oversized);
+        c.close();
+      },
+    });
+    runtimeFetchMock.mockResolvedValueOnce(new Response(body, { status: 200, headers: { 'Content-Length': String(oversized.byteLength) } }));
+
+    const downloadPromise = api.downloadFile?.('/project-a/big.bin');
+    // Switch active project while the save dialog is still open.
+    currentDir = '/project-b';
+    releaseDialog();
+
+    const result = await downloadPromise;
+    expect(result).toEqual({ status: 'saved', path: '/tmp/big.bin', bytes: oversized.byteLength });
+    expect(chunkSizes.length).toBe(3);
+    expect(chunkSizes.every((size) => size <= 2 * 1024 * 1024)).toBe(true);
+    expect(runtimeFetchMock).toHaveBeenCalledWith('/api/fs/raw', expect.objectContaining({
+      headers: { 'x-opencode-directory': '/project-a' },
+    }));
+  });
+
+  it('cancels and aborts desktop sink without fetching if the runtime endpoint switches before transfer starts', async () => {
+    const { createWebFilesAPI } = await import('./files');
+    const { switchRuntimeEndpoint } = await import('@openchamber/ui/lib/runtime-switch');
+    const api = createWebFilesAPI({ urls, getDirectory: () => '/workspace' });
+    const abort = vi.fn(async () => true);
+    let releaseDialog!: () => void;
+    const dialogGate = new Promise<void>((resolve) => { releaseDialog = resolve; });
+
+    vi.stubGlobal('window', {
+      dispatchEvent: () => true,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      __OPENCHAMBER_DESKTOP__: {
+        fileDownload: {
+          open: async () => {
+            await dialogGate;
+            return { status: 'opened', id: 'dl-switch', savePath: '/tmp/host-a.bin' };
+          },
+          write: vi.fn(),
+          finish: vi.fn(),
+          abort,
+        },
+      },
+    });
+
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://host-a.test:3000', runtimeKey: 'host:a' });
+    const run = api.downloadFile?.('/workspace/host-a.bin');
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://host-b.test:3000', runtimeKey: 'host:b' });
+    releaseDialog();
+
+    const result = await run;
+    expect(result).toEqual({ status: 'canceled' });
+    expect(abort).toHaveBeenCalledWith('dl-switch');
+    expect(runtimeFetchMock).not.toHaveBeenCalled();
+  });
+
+  it('skips bare cross-origin anchor delegation for upstream space/node files so the filename is preserved', async () => {
+    const { createWebFilesAPI } = await import('./files');
+    const crossUrls: RuntimeUrlResolver = {
+      ...urls,
+      api: (path, query) => `https://remote.example:3000${toUrl(path, query)}`,
+      authenticatedAsset: (path, query) => `https://remote.example:3000${toUrl(path, query)}`,
+    };
+    const api = createWebFilesAPI({ urls: crossUrls, getDirectory: () => '/spaces/a1b2c3d4e5f6/repo' });
+    const showSaveFilePicker = vi.fn(async () => ({
+      createWritable: async () => ({
+        write: async () => {},
+        close: async () => {},
+        abort: async () => {},
+      }),
+    }));
+    vi.stubGlobal('window', {
+      location: { origin: 'https://app.example', href: 'https://app.example/' },
+      showSaveFilePicker,
+    });
+    vi.stubGlobal('document', {
+      createElement: vi.fn(),
+      body: { appendChild: vi.fn(), removeChild: vi.fn() },
+    });
+
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new Uint8Array([1, 2, 3, 4]));
+        c.close();
+      },
+    });
+    runtimeFetchMock.mockResolvedValueOnce(new Response(body, { status: 200, headers: { 'Content-Length': '4' } }));
+
+    const result = await api.downloadFile?.('/spaces/a1b2c3d4e5f6/repo/report.csv');
+    expect(result).toEqual({ status: 'saved', bytes: 4 });
+    expect(showSaveFilePicker).toHaveBeenCalledWith({ suggestedName: 'report.csv' });
   });
 
   it('delegates file search to file.find and maps hits', async () => {

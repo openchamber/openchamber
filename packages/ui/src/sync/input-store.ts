@@ -1,8 +1,8 @@
 
 import { create } from "zustand"
 import type { AttachIssueRequest } from '@openchamber/sdk'
-import type { ContextPartMetadata } from '@/lib/messages/contextParts'
 import type { AttachedFile } from "@/stores/types/sessionTypes"
+import type { SyntheticContextPart } from "./synthetic-context-part"
 import type { InlineCommentDraftTarget } from "@/stores/useInlineCommentDraftStore"
 import {
   fileReferenceNoteText,
@@ -252,12 +252,7 @@ const isSameVSCodeActiveEditorFile = (a: VSCodeActiveEditorFile | null, b: VSCod
     && a.selection?.text === b.selection?.text
 }
 
-export type SyntheticContextPart = {
-  text: string
-  attachments?: AttachedFile[]
-  synthetic?: boolean
-  metadata?: ContextPartMetadata
-}
+export type { SyntheticContextPart }
 
 type PendingBtwComposerRequest = {
   parentSessionId: string
@@ -338,7 +333,7 @@ export type InputState = {
   requestBtwComposer: (request: PendingBtwComposerRequest) => void
   consumePendingBtwComposerRequest: (parentSessionId: string | null) => PendingBtwComposerRequest | null
   setPendingSyntheticParts: (parts: SyntheticContextPart[] | null, target?: string | null) => void
-  consumePendingSyntheticParts: (target?: string | null) => SyntheticContextPart[] | null
+  consumePendingSyntheticParts: (target?: string | null, only?: readonly SyntheticContextPart[]) => SyntheticContextPart[] | null
   getPendingSyntheticParts: (target?: string | null) => SyntheticContextPart[] | null
   addAttachedFile: (
     file: File,
@@ -538,10 +533,11 @@ export const useInputStore = create<InputState>()((set, get) => ({
     set({ pinnedSyntheticParts: pinned })
   },
 
-  consumePendingSyntheticParts: (target = null) => {
+  consumePendingSyntheticParts: (target = null, only) => {
     const parts = get().getPendingSyntheticParts(target)
-    if (parts !== null) get().setPendingSyntheticParts(null, target)
-    return parts
+    const left = only ? parts?.filter((part) => !only.includes(part)) ?? [] : []
+    if (parts !== null) get().setPendingSyntheticParts(left.length > 0 ? left : null, target)
+    return only ? parts?.filter((part) => only.includes(part)) ?? null : parts
   },
 
   getPendingSyntheticParts: (target = null) => (
@@ -597,9 +593,9 @@ export const useInputStore = create<InputState>()((set, get) => ({
       }
       if (isStale()) return false
       if (!attachedFiles) {
-        if (referencePath) return attachReference(referencePath)
+        if (referencePath && !/^(audio|video)\//i.test(file.type)) return attachReference(referencePath)
         if (INTAKE_REDACTED_FILENAME.test(file.name) || isDocumentAttachmentFilename(file.name)) return false
-        attachedFiles = [await prepareBinaryAttachment(file)]
+        attachedFiles = [referencePath ? { ...await prepareBinaryAttachment(file), agentPath: referencePath } : await prepareBinaryAttachment(file)]
         if (isStale()) return false
       }
 

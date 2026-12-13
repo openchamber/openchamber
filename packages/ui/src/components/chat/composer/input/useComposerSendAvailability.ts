@@ -46,7 +46,7 @@ export function useComposerSendAvailability({
     const isPageWaiting = useIsPageWaiting(currentSessionId);
 
     const getCurrentInputSnapshot = React.useCallback(() => {
-        const currentMessage = composerRef.current?.getValue() ?? composerText.get();
+        const currentMessage = composerRef.current?.getSettledValue() ?? composerText.get();
         return {
             message: currentMessage,
             hasContent: currentMessage.trim().length > 0 || attachedFiles.length > 0 || hasDrafts,

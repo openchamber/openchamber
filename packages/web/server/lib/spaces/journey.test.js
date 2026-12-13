@@ -6,8 +6,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 
+import { createLocalPlace, createTestHost, makeBait, removeTestHosts } from './code-in-bait.js';
 import { SpaceError } from './errors.js';
 import { createSpaceJourney } from './journey.js';
 import { createLoginKeeper } from './login-keeper.js';
@@ -33,9 +34,10 @@ const until = async (check, timeoutMs = 3_000) => {
 afterEach(() => {
   for (const folder of folders.splice(0)) fs.rmSync(folder, { recursive: true, force: true });
 });
+afterAll(removeTestHosts);
 
 /** A journey on fresh stand-ins. `failAt` names a stand-in step that rejects. */
-const journeyWith = ({ readHostLogin = null, hostProviders = undefined, hostCatalog = undefined, failAt = null, place = createMemoryPlace(), morePlaces = [], projects = [PROJECT], historyStatus = 'sent', holdCodeIn = false, holdCodeOut = false, holdIdleSave = false, holdReady = false, holdLoginRow = false, hostEnvironment = {}, hostLogin = null, dataDir = null, archiveChats = null, logger = quiet, resolveDirectory = undefined } = {}) => {
+const journeyWith = ({ readHostLogin = null, hostProviders = undefined, hostCatalog = undefined, failAt = null, place = createMemoryPlace(), morePlaces = [], projects = [PROJECT], historyStatus = 'sent', holdCodeIn = false, holdCodeOut = false, holdIdleSave = false, holdReady = false, holdLoginRow = false, hostEnvironment = {}, hostLogin = null, dataDir = null, archiveChats = null, logger = quiet, resolveDirectory = undefined, realCodeIn = null } = {}) => {
   // With `holdCodeIn`, code in waits until the test lets it go, so a creation stays under way;
   // `holdCodeOut` does the same for the fetch of an apply.
   let releaseCodeIn = () => {};
@@ -88,7 +90,7 @@ const journeyWith = ({ readHostLogin = null, hostProviders = undefined, hostCata
     writeLogin: async (spaceId, provider, login) => { calls.push(['writeLogin', spaceId, provider, login]); if (holdLoginRow) await loginRowHeld; fail('writeLogin'); },
     removeLogin: async (spaceId, provider) => { calls.push(['removeLogin', spaceId, provider]); if (holdLoginRow) await loginRowHeld; fail('removeLogin'); },
   };
-  const codeIn = {
+  const codeIn = realCodeIn ?? {
     bringCodeIn: async (request) => {
       calls.push(['bringCodeIn', request]);
       if (holdCodeIn) await codeInHeld;
@@ -266,6 +268,30 @@ describe('the journey: create', () => {
     const { journey } = journeyWith({ projects: [registered], resolveDirectory: path.win32.resolve });
     expect((await journey.createSpace({ ...REQUEST, projectDirectory: 'C:/Users/me/project' })).projectDirectory).toBe(registered);
     expect((await journey.createSpace({ ...REQUEST, projectDirectory: 'c:/Users/me/project' })).projectDirectory).toBe(registered);
+  });
+
+  it.skipIf(process.platform === 'win32')('names the folder code in made for a project in a subfolder of its repository', async () => {
+    const host = createTestHost();
+    const { repo } = makeBait(host, { name: 'mono' });
+    const project = path.join(repo, 'packages', 'app');
+    fs.mkdirSync(project, { recursive: true });
+    fs.writeFileSync(path.join(project, 'index.js'), 'app\n');
+    // Code in runs for real, into a folder of this machine that stands in for the space.
+    let local = null;
+    const transferPlace = {
+      execArgv: async (spaceId) => { local ??= createLocalPlace(host, 'receive', spaceId); return local.place.execArgv(spaceId); },
+      exec: (...args) => local.place.exec(...args),
+    };
+    const { journey, events, records } = journeyWith({ projects: [project], realCodeIn: host.codeIn(transferPlace) });
+    const { id } = await journey.createSpace({ ...REQUEST, projectDirectory: project });
+    expect(await until(() => steps(events, id).includes('ready'), 30_000)).toBe(true);
+    expect(await until(() => records.read(id).record?.history !== 'pending', 30_000)).toBe(true);
+
+    const inside = `/spaces/${id}/mono/packages/app`;
+    expect((await journey.listSpaces())[0]).toMatchObject({ id, projectDirectory: project, directory: inside });
+    // The waiting first message goes where the ready event says.
+    expect(events.find((event) => event.spaceId === id && event.step === 'ready')).toMatchObject({ directory: inside });
+    expect(fs.readFileSync(local.local(`${inside}/index.js`), 'utf8')).toBe('app\n');
   });
 
   it('refuses a bad request before anything runs', async () => {

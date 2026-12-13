@@ -6,10 +6,13 @@ import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/
 import { useBackgroundShellsStore } from '@/sync/background-shells';
 import type { ChildStoreManager } from '@/sync/child-store';
 import { aggregateLiveSessions } from '@/sync/live-aggregate';
+import { hasBackgroundWork, useGlobalSessionStatusStore } from '@/sync/global-session-status';
+import { isLeadSession } from '@/lib/sessionLead';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { holdChildrenInDirectory } from '@/sync/session-children-window';
 import { areChildSessionsWindowed } from '@/stores/childSessionsWindow';
-import { archiveSessionsThenRemoveWorktree } from '@/lib/worktrees/worktreeRemovalFlow';
+import { archiveSessionsThenRemoveWorktree, WorktreeKeepStoppedError } from '@/lib/worktrees/worktreeRemovalFlow';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 
 const isInside = (directory: string | null | undefined, root: string): boolean => {
   const normalized = normalizePath(directory ?? null);
@@ -48,10 +51,20 @@ const sessionIdsStillInWorktree = (sessionIds: readonly string[], path: string):
 export const archiveWorktreeSessionsThenRemove = (
   path: string,
   options: Parameters<typeof archiveSessionsThenRemoveWorktree>[0],
-): ReturnType<typeof archiveSessionsThenRemoveWorktree> => withWorktreeSessionsHeld(path, () => archiveSessionsThenRemoveWorktree({
-  ...options,
-  sessionIds: areChildSessionsWindowed() ? sessionIdsStillInWorktree(options.sessionIds, path) : options.sessionIds,
-}));
+): ReturnType<typeof archiveSessionsThenRemoveWorktree> => {
+  const isCurrentRuntime = captureRuntimeInstance();
+  const onStartRuntime = <T>(run: (sessionIds: string[]) => Promise<T>) => async (sessionIds: string[]): Promise<T> => {
+    if (!isCurrentRuntime()) throw new WorktreeKeepStoppedError('switched');
+    return run(sessionIds);
+  };
+  return withWorktreeSessionsHeld(path, () => archiveSessionsThenRemoveWorktree({
+    ...options,
+    sessionIds: areChildSessionsWindowed() ? sessionIdsStillInWorktree(options.sessionIds, path) : options.sessionIds,
+    archiveSessions: onStartRuntime(options.archiveSessions),
+    removeWorktree: onStartRuntime(options.removeWorktree),
+    restoreSessions: onStartRuntime(options.restoreSessions),
+  }));
+};
 
 export const activeSessionsInWorktreeNow = (path: string, liveSessions: readonly Session[]): Session[] => {
   const root = normalizePath(path);
@@ -87,6 +100,13 @@ export const subscribeSessionsInWorktree = (childStores: ChildStoreManager, noti
     stopLive();
     stopGlobal();
   };
+};
+
+export const worktreeHasWorkInProgress = (sessions: readonly Session[]): boolean => {
+  const { activeSessionIds } = useGlobalSessionStatusStore.getState();
+  return sessions.some((session) => (
+    isLeadSession(session) || activeSessionIds.has(session.id) || hasBackgroundWork(session.id, activeSessionIds)
+  ));
 };
 
 export type WorktreeUse = 'free' | 'busy' | 'inUse' | 'unknown';

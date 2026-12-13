@@ -30,7 +30,7 @@ import {
   toProjectActionRunKey,
 } from '@/lib/projectActions';
 import { detectDevServerCommand, readPackageJsonScripts } from '@/lib/detectDevServer';
-import { hasOpenUrlTemplate, resolveOpenUrl } from '@/lib/projectActionOpenUrl';
+import { hasOpenUrlTemplate, normalizeManualOpenUrl, resolveOpenUrl } from '@/lib/projectActionOpenUrl';
 import {
   createProjectActionTerminalSession,
   normalizeProjectActionCommand,
@@ -89,25 +89,6 @@ export interface ProjectActionsRunner {
 
 const AUTO_DISCOVER_PREVIEW_WAIT_TIMEOUT_MS = 15_000;
 const AUTO_DISCOVER_SETTLE_MS = 3_000;
-
-
-const normalizeManualOpenUrl = (value: string | undefined): string | null => {
-  const raw = (value || '').trim();
-  if (!raw) {
-    return null;
-  }
-
-  const candidate = /^https?:\/\//i.test(raw) ? raw : `http://${raw}`;
-  try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return null;
-    }
-    return parsed.toString();
-  } catch {
-    return null;
-  }
-};
 
 
 export const useProjectActionsRunner = ({
@@ -812,7 +793,7 @@ export const useProjectActionsRunner = ({
           purpose: { type: 'project-action', actionId: discovered.id, executionId: requestedExecutionId },
         });
         if (!matchesActionExecution(executionDirectory, tabId, requestedExecutionId)) {
-          if (created.sessionId === requestedExecutionId) await terminal.close(created.sessionId).catch(() => undefined);
+          if (created.sessionId === requestedExecutionId) await terminal.close(created.sessionId, executionDirectory).catch(() => undefined);
           return;
         }
         adoptedExecutionId = created.purpose?.type === 'project-action' ? created.purpose.executionId : requestedExecutionId;
@@ -1003,6 +984,7 @@ export const useProjectActionsRunner = ({
     await stopProjectActionTerminalSession({
       terminal,
       sessionId: activeRun.sessionId,
+      directory: activeRun.directory,
       isExecutionStillCurrent: () => matchesActionExecution(activeRun.directory, activeRun.tabId, activeRun.executionId),
       markStopping: () => {
         setTabLifecycle(activeRun.directory, activeRun.tabId, 'stopping', { expectedExecutionId: activeRun.executionId });

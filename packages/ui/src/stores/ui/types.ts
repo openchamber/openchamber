@@ -40,7 +40,7 @@ export type LargeTextPasteBehavior = 'ask' | 'attach' | 'inline' | 'inline-doubl
 
 export type DocumentAttachBehavior = 'ask' | 'save' | 'convert';
 
-export type ChatWidth = 'default' | 'wider';
+export type ChatWidth = 'default' | 'wider' | 'full';
 
 export type SessionGoalChecker = 'classifier' | 'small-model';
 
@@ -174,6 +174,7 @@ export interface UIStore {
   spacesPageProjectId: string | null;
   isSettingsDialogOpen: boolean;
   isNewWorktreeDialogOpen: boolean;
+  newWorktreeDialogProject: { id: string; path: string } | null;
   isModelSelectorOpen: boolean;
   sidebarSection: SidebarSection;
 
@@ -360,6 +361,7 @@ export interface UIStore {
   showSplitAssistantMessageActions: boolean;
   allowPromptingSubagentSessions: boolean;
   savePastedImagesAsFiles: boolean;
+  snippetPickerEnabled: boolean;
   keepModelOnAgentSwitch: boolean;
   isExpandedInput: boolean;
   reportUsage: boolean;
@@ -457,7 +459,7 @@ export interface UIStore {
   setSpacesPageProjectId: (projectId: string | null) => void;
   closeMainSurfaces: () => void;
   setSettingsDialogOpen: (open: boolean) => void;
-  setNewWorktreeDialogOpen: (open: boolean) => void;
+  setNewWorktreeDialogOpen: (open: boolean, project?: UIStore['newWorktreeDialogProject']) => void;
   setModelSelectorOpen: (open: boolean) => void;
   applyTheme: () => void;
   setSidebarSection: (section: SidebarSection) => void;
@@ -648,6 +650,7 @@ export interface UIStore {
   setShowSplitAssistantMessageActions: (value: boolean) => void;
   setAllowPromptingSubagentSessions: (value: boolean) => void;
   setSavePastedImagesAsFiles: (value: boolean) => void;
+  setSnippetPickerEnabled: (value: boolean) => void;
   setKeepModelOnAgentSwitch: (value: boolean) => void;
   viewPagerPage: 'left' | 'center' | 'right';
   setViewPagerPage: (page: 'left' | 'center' | 'right') => void;

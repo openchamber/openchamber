@@ -11,6 +11,7 @@ import { useUpdateStore } from '@/stores/useUpdateStore';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { createWorktreeSession } from '@/lib/worktreeSessionCreator';
+import { machineProjectInView } from '@/lib/worktrees/machineProjectInView';
 import { showOpenCodeStatus } from '@/lib/openCodeStatus';
 import { useI18n } from '@/lib/i18n';
 import { addSelectionToChat } from '@/lib/addSelectionToChat';
@@ -201,7 +202,7 @@ export const useMenuActions = (
 
         case 'new-worktree-session':
                 setSessionSwitcherOpen(false);
-          createWorktreeSession();
+          createWorktreeSession(machineProjectInView());
           break;
 
         case 'change-workspace':

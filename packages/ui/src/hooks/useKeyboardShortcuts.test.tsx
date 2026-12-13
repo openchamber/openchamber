@@ -5,9 +5,14 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { ThemeSystemProvider } from '@/contexts/ThemeSystemContext';
+import { setGuestScopePaths } from '@/lib/guests/folders';
+import { useGuestsStore } from '@/lib/guests/store';
+import type { InstalledGuest } from '@/lib/guests/types';
 import { opencodeClient } from '@/lib/opencode/client';
 import { shortcutRegistry } from '@/lib/shortcuts';
 import { useConfigStore } from '@/stores/useConfigStore';
+import { useDirectoryStore } from '@/stores/useDirectoryStore';
+import { useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import { useInputStore } from '@/sync/input-store';
 import { useSelectionStore } from '@/sync/selection-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -429,5 +434,47 @@ test('the favorite-model shortcut replaces the model a session returns to', asyn
     useUIStore.setState(previousUI, true);
     useConfigStore.setState(previousConfig, true);
     useSessionUIStore.setState({ currentSessionId: previousSessionId });
+  }
+});
+
+test('the panel number skips an extension limited to another folder and a Tracker for another machine', async () => {
+  const previousUI = useUIStore.getState();
+  const previousGuests = useGuestsStore.getState();
+  const previousDirectory = useDirectoryStore.getState();
+  const guest = (id: string, folders?: string[]): InstalledGuest => ({
+    id, name: id, icon: 'apps', entry: 'panel/index.html', capabilities: { requested: [], granted: [] }, folders,
+  });
+  const account = { provider: 'github', instance: 'github.com' };
+  try {
+    useDirectoryStore.setState({ currentDirectory: directory });
+    useGuestsStore.setState({ guests: [guest('elsewhere', ['/workspace/other']), guest('here')] });
+    setGuestScopePaths([directory]);
+    await useSourceControlAuthStore.getState().refreshStatus({
+      authStatus: async () => ({ ...account, status: 'connected', connected: true, user: { ...account, id: '1', username: 'user' }, accounts: [] }),
+    }, { ...account, directory: '/nodes/a1b2c3d4e5f6/repo' });
+    useUIStore.setState({
+      isMobile: false, shortcutOverrides: {}, contextPanelByDirectory: {},
+      contextRailHiddenSurfaces: [], contextRailOrder: ['pr', 'git', 'walkthrough', 'plugin:elsewhere', 'plugin:here'],
+    });
+    await withShortcutsMounted(async () => {
+      const opened = async (digit: string) => {
+        await act(async () => {
+          document.body.dispatchEvent(new KeyboardEvent('keydown', {
+            key: digit, code: `Digit${digit}`, ctrlKey: true, altKey: true, bubbles: true, cancelable: true,
+          }));
+        });
+        const panel = useUIStore.getState().contextPanelByDirectory[directory];
+        return panel?.tabs.find((tab) => tab.id === panel.activeTabId)?.mode;
+      };
+      expect(await opened('1')).toBe('git');
+      expect(await opened('2')).toBe('walkthrough');
+      expect(await opened('3')).toBe('plugin:here');
+    });
+  } finally {
+    useUIStore.setState(previousUI, true);
+    useGuestsStore.setState(previousGuests, true);
+    useDirectoryStore.setState(previousDirectory, true);
+    setGuestScopePaths([]);
+    useSourceControlAuthStore.getState().resetForRuntimeSwitch();
   }
 });

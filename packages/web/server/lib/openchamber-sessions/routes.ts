@@ -51,6 +51,7 @@ import { createStartDirectoryResolver, type StartDirectoryResult } from './workt
 import { assertExistingBranchAvailable, resolvePullRequestInput, resolveWorktreeInputIn, worktreeFields } from './worktree-input.js';
 import { hasMessage } from './contracts.js';
 import { readPromptOrigin, readSessionTitle } from './session-title.js';
+import { isCommandNotFoundError } from '@opencode/client';
 import type { AgentInfo, ModelInfo, SessionPromptInput, SessionForkInput, SessionSwitchModelInput } from '@opencode/client';
 import type { SessionClient } from './opencode-client-contract.js';
 import type { Application, Request, Response } from '../shared/http-contracts.js';
@@ -886,18 +887,6 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
       agent = routed.agent || agent;
     }
     const parsedCommand = parseScheduledCommandPrompt(prompt);
-    let resolvedCommand = null;
-    if (parsedCommand) {
-      try {
-        const response = await client.command.list();
-        const commands = asList(response?.data);
-        if (commands.some((candidate) => candidate?.name === parsedCommand.command)) {
-          resolvedCommand = parsedCommand;
-        }
-      } catch {
-        void 0;
-      }
-    }
     if (goalInput.enabled) {
       await (createSessionGoalOverride || createSessionGoal)({
         baseUrl,
@@ -939,17 +928,20 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
       }
     }
 
-    if (resolvedCommand) {
+    let dispatchedAsCommand = false;
+    if (parsedCommand) {
       try {
         await client.session.command({
           sessionID,
-          name: resolvedCommand.command,
-          text: resolvedCommand.arguments || '',
+          name: parsedCommand.command,
+          text: parsedCommand.arguments || '',
         });
+        dispatchedAsCommand = true;
       } catch (error) {
-        throw markGoalPartial(error);
+        if (!isCommandNotFoundError(error)) throw markGoalPartial(error);
       }
-    } else {
+    }
+    if (!dispatchedAsCommand) {
       let landedMessageID = null;
       try {
         const promptInput: PromptInput = { sessionID, text: expandedPrompt };
@@ -984,7 +976,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
       }
     }
 
-    return { model, agent, variant, promptDispatched: true, dispatchedAsCommand: Boolean(resolvedCommand) };
+    return { model, agent, variant, promptDispatched: true, dispatchedAsCommand };
   };
 
   const broadcastMetadata = (sessionID: string, metadata: SessionMetadata | undefined) => {

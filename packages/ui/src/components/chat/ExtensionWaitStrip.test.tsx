@@ -1,0 +1,84 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { Window } from 'happy-dom';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+
+// The app loads sync-context before the wait sync it reaches through host-session-status-seed.
+import '@/sync/sync-context';
+import { I18nProvider } from '@/lib/i18n';
+import { applyExtensionWaits, resetExtensionWaitsForRuntimeSwitch, type ExtensionWait } from '@/sync/extension-waits';
+import { ExtensionWaitStrip } from './ExtensionWaitStrip';
+
+const wait = (waitId: string, title: string, extra: Partial<ExtensionWait> = {}): ExtensionWait => ({
+  waitId, sessionID: 'ses_a', directory: '/repo', source: 'wait-kit/reply', extension: 'Wait Kit',
+  title, label: null, startedAt: 1, status: 'waiting', ...extra,
+});
+
+describe('ExtensionWaitStrip', () => {
+  let windowInstance: Window;
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(async () => {
+    windowInstance = new Window();
+    Object.assign(globalThis, {
+      window: windowInstance,
+      document: windowInstance.document,
+      HTMLElement: windowInstance.HTMLElement,
+      Element: windowInstance.Element,
+      Node: windowInstance.Node,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+    resetExtensionWaitsForRuntimeSwitch();
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => {
+      root.render(<I18nProvider><ExtensionWaitStrip sessionId="ses_a" /></I18nProvider>);
+    });
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    await windowInstance.happyDOM.close();
+    resetExtensionWaitsForRuntimeSwitch();
+  });
+
+  test('one wait is a plain row with nothing to open', async () => {
+    await act(async () => applyExtensionWaits(1, 'ses_a', [wait('w1', 'Deploy')]));
+    expect(host.textContent).toContain('Waiting on Deploy · Wait Kit');
+    expect(host.querySelector('button[aria-expanded]')).toBeNull();
+  });
+
+  test('several waits name one and open the others above that row', async () => {
+    await act(async () => applyExtensionWaits(1, 'ses_a', [wait('w1', 'Deploy'), wait('w2', 'Review', { status: 'waking' }), wait('w3', 'Reply')]));
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-expanded]');
+    expect(toggle?.textContent).toBe('Waiting on Review · Wait Kit · waking the agent · +2');
+    expect(host.textContent).not.toContain('Deploy');
+
+    await act(async () => toggle?.click());
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+    const list = document.getElementById(toggle?.getAttribute('aria-controls') ?? '');
+    expect(list?.textContent).toBe('Waiting on Deploy · Wait KitWaiting on Reply · Wait Kit');
+    expect(list && toggle ? list.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING : 0).toBeTruthy();
+  });
+
+  test('an open list never reopens by itself in another session or after the others ended', async () => {
+    const three = (sessionID: string) => [wait('w1', 'Deploy', { sessionID }), wait('w2', 'Review', { sessionID }), wait('w3', 'Reply', { sessionID })];
+    const toggle = () => host.querySelector<HTMLButtonElement>('button[aria-expanded]');
+    await act(async () => {
+      applyExtensionWaits(1, 'ses_a', three('ses_a'));
+      applyExtensionWaits(1, 'ses_b', three('ses_b'));
+    });
+    await act(async () => toggle()?.click());
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('true');
+
+    await act(async () => root.render(<I18nProvider><ExtensionWaitStrip sessionId="ses_b" /></I18nProvider>));
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+
+    await act(async () => toggle()?.click());
+    await act(async () => applyExtensionWaits(2, 'ses_b', [wait('w1', 'Deploy', { sessionID: 'ses_b' })]));
+    await act(async () => applyExtensionWaits(3, 'ses_b', three('ses_b')));
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+  });
+});

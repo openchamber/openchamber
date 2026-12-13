@@ -4,7 +4,6 @@ import { SessionRetentionSettings } from './SessionRetentionSettings';
 import { SessionCostSettings } from './SessionCostSettings';
 import { FinishedWorktreesSettings } from './FinishedWorktreesSettings';
 import { SessionWorkSettings } from './SessionWorkSettings';
-import { HeavyRunsSettings } from './HeavyRunsSettings';
 import { PasskeySettings } from './PasskeySettings';
 import { AppLinkSecuritySettings } from './AppLinkSecuritySettings';
 import { DefaultsSettings, SessionContextSettings } from './DefaultsSettings';
@@ -159,7 +158,6 @@ const SessionsSectionContent: React.FC<{ runtimeEndpointEpoch: number }> = ({ ru
         <>
             <DefaultsSettings key={`defaults-${runtimeEndpointEpoch}`} />
             <SessionWorkSettings />
-            {!isVSCodeRuntime() && <HeavyRunsSettings key={`heavy-${runtimeEndpointEpoch}`} />}
             <SessionCostSettings />
             <SessionRetentionSettings />
             {!isVSCodeRuntime() && <FinishedWorktreesSettings />}

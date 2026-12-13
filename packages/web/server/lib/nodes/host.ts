@@ -47,12 +47,14 @@ const statusSchema = z.object({
   slots: slotsSchema,
   models: z.array(z.string()).optional().catch(undefined),
   satellite: z.array(satelliteStatusSchema).optional().catch(undefined),
+  agentsOff: z.array(z.string()).optional().catch(undefined),
 });
 const projectSchema = z.object({
   projectId: z.string().optional(),
   directory: z.string(),
   name: z.string(),
   identity: z.string().nullable(),
+  identityUnread: z.boolean().optional(),
   defaultBranch: z.string().nullable(),
   worktrees: z.array(z.object({ directory: z.string(), branch: z.string().nullable(), title: z.string().optional(), pinnedAt: z.number().optional(), pinList: z.string().optional() })),
 });

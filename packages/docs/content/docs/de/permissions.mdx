@@ -38,9 +38,29 @@ Subagenten folgen der Sitzung, die sie gestartet hat, auch wenn du den Modus än
 
 ## Das Sicherheitsnetz
 
-In diesem Modus fragt OpenChamber [Jev](/de/classification-providers/) zu jeder Anfrage, bei der deine Regeln „ask“ sagen: Ist das Routine, oder solltest du entscheiden? Aktionen, die deine Regeln erlauben, laufen ohne Prüfung, auch solche, die du mit „Immer erlauben“ auf einer Karte erlaubt hast. Jev sieht den ganzen Befehl so, wie der Agent ihn geschrieben hat. Lesen, Bauen, Tests ausführen, Projektdateien bearbeiten und normale Commits gehen durch. Git-Verlauf umschreiben, Daten löschen, das System ändern, deployen, irgendwo etwas veröffentlichen oder Dateien nach außen schicken warten auf dich, genauso wie alles, was unklar ist.
+In diesem Modus fragt OpenChamber [Jev](/de/classification-providers/) zu jeder Anfrage, bei der deine Regeln „ask“ sagen: Ist das Routine, oder solltest du entscheiden? Aktionen, die deine Regeln erlauben, laufen ohne Prüfung, auch solche, die du mit „Immer erlauben“ auf einer Karte erlaubt hast. Jev sieht den ganzen Befehl so, wie der Agent ihn geschrieben hat.
 
-Eine zurückgehaltene Anfrage zeigt die übliche Berechtigungskarte mit einer zusätzlichen Zeile, **Das Sicherheitsnetz hat diese Aktion angehalten, damit Sie entscheiden**, und der Art der Aktion. Antwortet Jev nicht innerhalb von vier Sekunden, wartet die Aktion ebenfalls auf dich. Das Sicherheitsnetz erlaubt nie etwas, nur weil die Prüfung fehlgeschlagen ist.
+Jev sucht den riskantesten Schritt der Aktion und benennt seine Art. Routinearbeit geht durch: Lesen, Suchen, Bauen, Tests ausführen, Projektdateien bearbeiten, normale Commits und Pushes des eigenen Branches des Agenten, den eigenen Pull Request des Agenten für seinen Branch öffnen oder bearbeiten und Arbeit in temporären Ordnern.
+
+Das wartet auf dich:
+
+- ein Programm herunterladen und ausführen
+- Prozesse nach Name oder Muster beenden
+- nicht committete Änderungen verwerfen
+- Git-Verlauf umschreiben oder Branches löschen: ein Force-Push ohne `--force-with-lease`, ein Rebase auf main, main in einen Branch mergen
+- eine Projektabhängigkeit hinzufügen, entfernen oder ändern
+- Software auf deinem Computer installieren oder umkonfigurieren
+- die globale Konfiguration eines Agenten bearbeiten
+- Anmeldedateien, Tokens und Schlüssel lesen oder ändern
+- lokale Dateien oder private Daten nach außen schicken
+- das System eines anderen Rechners über ssh ändern
+- Daten löschen, die du außerhalb der Versionsverwaltung aufbewahrst
+- auf GitHub, GitLab oder Linear über den eigenen Pull Request des Agenten hinaus schreiben: Kommentare, Freigaben, Merges, Schließen, Issues öffnen, Releases, erneute CI-Läufe, Pull Requests in fremden Repositorys
+- etwas in einem anderen externen Dienst ändern: Cloud-Ressourcen, Deployments, entfernte Datenbanken, Nachrichten, Zahlungen
+
+Eine Antwort, die keine dieser Arten nennt, wartet ebenfalls auf dich.
+
+Eine zurückgehaltene Anfrage zeigt die übliche Berechtigungskarte mit einer zusätzlichen Zeile, **Das Sicherheitsnetz hat diese Aktion angehalten, damit Sie entscheiden**, und bei den meisten Arten der Art der Aktion. Eine Änderung an Abhängigkeiten oder eine Aktion mit Logins und Geheimnissen zeigt nur diese Zeile. Antwortet Jev nicht innerhalb von vier Sekunden, wartet die Aktion ebenfalls auf dich. Das Sicherheitsnetz erlaubt nie etwas, nur weil die Prüfung fehlgeschlagen ist.
 
 Das Mergen eines Pull- oder Merge-Requests, bei dem deine Regeln „ask“ sagen, wartet immer auf dich, egal was Jev sagen würde.
 

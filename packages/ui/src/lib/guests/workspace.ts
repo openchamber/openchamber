@@ -68,7 +68,7 @@ const toolTarget = (path: string, directory: string): string => {
 
 const combinedState = (states: GuestLoadState[]): GuestLoadState => states.includes('error') ? 'error' : states.includes('loading') ? 'loading' : 'ready';
 
-const projectSession = (session: Session, projectId: string, guestId: string, worktrees: ReadonlyMap<string, GuestWorktree>): GuestSessionRecord => {
+export const projectSession = (session: Session, projectId: string, guestId: string, worktrees: ReadonlyMap<string, GuestWorktree>): GuestSessionRecord => {
   const directory = session.directory;
   const child = getDirectoryState(directory);
   const live = useGlobalSessionStatusStore.getState();

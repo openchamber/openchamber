@@ -1,12 +1,14 @@
 
 import { createSpace, type CreateSpaceRequest, type GrantRequest, type SpaceEntry, type SpaceFailure } from './spaces-api';
-import { refreshSpacesJourney, useSpacesStore } from './spaces-store';
+import { refreshSpacesJourney, spacesRuntimeGeneration, useSpacesStore } from './spaces-store';
 import {
   createPendingDraftWorktreeRequest,
   rejectPendingDraftWorktreeRequest,
   resolvePendingDraftWorktreeRequest,
   waitForPendingDraftWorktreeRequest,
 } from '@/lib/worktrees/pendingDraftWorktree';
+import { delay } from '@/lib/timing/delay';
+import { withDeadline } from '@/lib/timing/withDeadline';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { noteSpaceModelAccess } from './space-model-offer';
 import type { SpaceSetupPlan } from './space-setup';
@@ -14,28 +16,46 @@ import { forgetSpaceCreationRequest, noteSpaceCreationRequest } from './space-cr
 
 export type SpaceModelAccess = Extract<GrantRequest, { kind: 'model' | 'login' | 'custom' }>;
 
-type CreationOutcome = { kind: 'ready'; directory: string } | { kind: 'failed'; failure: SpaceFailure };
+type CreationOutcome = { kind: 'ready'; directory: string } | { kind: 'unconfirmed' } | { kind: 'failed'; failure: SpaceFailure };
+
+const LIST_ATTEMPTS = 3;
+const LIST_RETRY_MS = 1_000;
+const LIST_READ_DEADLINE_MS = 10_000;
+const CONFIRMATION_FAILED: CreationOutcome = { kind: 'failed', failure: { code: 'space_directory_unconfirmed', message: '' } };
+
+const outcomeOf = (entry: SpaceEntry | undefined): CreationOutcome | null => {
+  if (!entry) return { kind: 'failed', failure: { code: 'space_missing', message: '' } };
+  if (entry.state === 'failed' || entry.state === 'missing') return { kind: 'failed', failure: entry.failure ?? { code: 'space_creation_failed', message: '' } };
+  if (entry.state === 'preparing') return null;
+  return entry.directory === null ? { kind: 'unconfirmed' } : { kind: 'ready', directory: entry.directory };
+};
 
 const waitForOutcome = (spaceId: string): Promise<CreationOutcome> => new Promise((resolve) => {
-  const gone: SpaceFailure = { code: 'space_missing', message: '' };
   const settle = (entry: SpaceEntry | undefined): boolean => {
-    if (!entry) {
-      resolve({ kind: 'failed', failure: gone });
-      return true;
-    }
-    if (entry.state === 'failed' || entry.state === 'missing') {
-      resolve({ kind: 'failed', failure: entry.failure ?? { code: 'space_creation_failed', message: '' } });
-      return true;
-    }
-    if (entry.state === 'preparing' || entry.directory === null) return false;
-    resolve({ kind: 'ready', directory: entry.directory });
-    return true;
+    const outcome = outcomeOf(entry);
+    if (outcome) resolve(outcome);
+    return outcome !== null;
   };
   if (settle(useSpacesStore.getState().journey?.get(spaceId))) return;
   const unsubscribe = useSpacesStore.subscribe((state) => {
     if (settle(state.journey?.get(spaceId))) unsubscribe();
   });
 });
+
+const confirmDirectory = async (spaceId: string): Promise<CreationOutcome> => {
+  const generation = spacesRuntimeGeneration();
+  for (let attempt = 1; attempt <= LIST_ATTEMPTS; attempt += 1) {
+    if (spacesRuntimeGeneration() !== generation) return CONFIRMATION_FAILED;
+    const read = await withDeadline(LIST_READ_DEADLINE_MS, refreshSpacesJourney(), 'The space list').then(() => true, () => false);
+    if (spacesRuntimeGeneration() !== generation) return CONFIRMATION_FAILED;
+    const outcome = outcomeOf(useSpacesStore.getState().journey?.get(spaceId));
+    if (outcome === null) return waitForOutcome(spaceId);
+    if (outcome.kind !== 'unconfirmed') return outcome;
+    if (read) break;
+    if (attempt < LIST_ATTEMPTS) await delay(LIST_RETRY_MS);
+  }
+  return CONFIRMATION_FAILED;
+};
 
 const waitForSetup = (spaceId: string): Promise<void> => new Promise((resolve) => {
   const settled = (entry: SpaceEntry | undefined): boolean => (
@@ -78,7 +98,8 @@ export const startSpaceCreation = async ({ projectId, request, setup, access, re
 };
 
 const finishCreation = async (spaceId: string, requestId: string, carriedAccess: boolean, waitForSetupCommands: boolean, refusalMessage: string): Promise<void> => {
-  const outcome = await waitForOutcome(spaceId);
+  let outcome = await waitForOutcome(spaceId);
+  while (outcome.kind === 'unconfirmed') outcome = await confirmDirectory(spaceId);
   if (outcome.kind === 'ready' && carriedAccess) await refreshSpacesJourney().catch(() => undefined);
   const failures = useSpacesStore.getState().journey?.get(spaceId)?.accessFailures ?? [];
   if (outcome.kind === 'ready' && failures.length === 0) {

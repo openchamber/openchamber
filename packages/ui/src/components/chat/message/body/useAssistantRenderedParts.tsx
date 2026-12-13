@@ -12,6 +12,8 @@ import { readSessionNoticePart, readSessionReportPart } from '@/lib/opencode/ses
 import { StaticToolRow } from '../parts/ProgressiveGroup';
 import { isExpandableTool } from '../parts/toolRenderUtils';
 import { ShownToolCard } from '../parts/ShownToolCard';
+import { McpAppViews } from '../parts/McpAppViews';
+import { hasMcpAppViews } from '@/lib/opencode/mcp-apps';
 import { isShownInPlace } from '@/lib/opencode/tools';
 import { isToolRowShown } from '../../lib/turns/activityRows';
 import { MessageSliceContext } from '../messageSliceContext';
@@ -193,6 +195,7 @@ export const useAssistantRenderedParts = ({
                             />
                         </FadeInOnReveal>
                     );
+                    if (hasMcpAppViews(toolPart)) rendered.push(<McpAppViews key={`mcp-app-${toolPart.id}`} part={toolPart} />);
                     i++;
                     continue;
                 }
@@ -215,6 +218,7 @@ export const useAssistantRenderedParts = ({
                         />
                     </FadeInOnReveal>
                 );
+                if (hasMcpAppViews(toolPart)) rendered.push(<McpAppViews key={`mcp-app-${toolPart.id}`} part={toolPart} />);
                 i++;
                 continue;
             }

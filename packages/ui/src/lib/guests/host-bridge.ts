@@ -244,7 +244,7 @@ export const toGuestSessionSnapshot = (
   return snapshot;
 };
 
-const okResult = (id: string, payload?: HostResultPayload): HostMessage => {
+export const okResult = (id: string, payload?: HostResultPayload): HostMessage => {
   if (payload) {
     return {
       channel: OPENCHAMBER_SDK_CHANNEL,
@@ -264,7 +264,7 @@ const okResult = (id: string, payload?: HostResultPayload): HostMessage => {
   };
 };
 
-const errorResult = (id: string, error: string, code: HostRequestErrorCode = 'HOST_REJECTED'): HostMessage => ({
+export const errorResult = (id: string, error: string, code: HostRequestErrorCode = 'HOST_REJECTED'): HostMessage => ({
   channel: OPENCHAMBER_SDK_CHANNEL,
   v: OPENCHAMBER_SDK_API_VERSION,
   type: 'result',

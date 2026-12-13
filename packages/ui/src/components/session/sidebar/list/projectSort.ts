@@ -1,3 +1,5 @@
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { projectPathFromId } from '@/lib/projectId';
 import type { ProjectSortOrder } from '@/stores/useSessionDisplayStore';
 
 type SortableProject = {
@@ -49,6 +51,7 @@ export const rankByLatestActivity = <T>(
 ): readonly T[] => {
   if (order !== 'recent') return items;
   const latest = (item: T): number => {
+    if (nodeIdOfLocation(projectPathFromId(projectIdOf(item)))) return -1;
     let newest = 0;
     for (const session of sessionsByProject.get(projectIdOf(item)) ?? []) {
       if (session.time.updated > newest) newest = session.time.updated;

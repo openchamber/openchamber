@@ -1,3 +1,4 @@
+import type { OpenCodeManager } from './opencode';
 import { readEnterprisePolicy } from '../../web/server/lib/enterprise-mode.js';
 import { resolveNpmRegistryRequest } from '../../web/server/lib/npm/npm-registry-config.js';
 
@@ -10,7 +11,7 @@ type UpgradeCapability = {
 export type OpenCodeUpgradeManager = {
   getApiUrl(): string | null;
   getOpenCodeAuthHeaders(): Record<string, string>;
-  getDebugInfo(): { mode: 'managed' | 'external'; cliPath: string | null };
+  getDebugInfo(): Pick<ReturnType<OpenCodeManager['getDebugInfo']>, 'mode' | 'cliPath'>;
   upgradeCli(): Promise<void>;
 };
 

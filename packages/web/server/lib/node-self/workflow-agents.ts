@@ -4,6 +4,7 @@ import express from 'express';
 import { z } from 'zod';
 
 import { capAnswerText } from '../dispatch-results/result-text.js';
+import { AGENTS_OFF } from '../nodes/agent-actions.js';
 import { NO_TRANSIT } from '../nodes/no-transit.js';
 import { isSpaceKey, isUnderNodesRoot } from '../nodes/paths.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
@@ -14,7 +15,7 @@ import type { AnswerSlot, PromptAdmission, WorkflowAgentSessions, WorkflowSchema
 import { MACHINE_AGENT_PATH, agentTurnKey, machineAgentRequestSchema } from '../workflows/machine-agents.js';
 import type { TurnFields } from '../workflows/machine-agents.js';
 import type { DispatchOutboxStore, OutboxEntry } from './outbox.js';
-import type { HubCaller } from './routes.js';
+import type { HubCaller, ReadAgentsOff } from './routes.js';
 import type { SlotReservation } from './slots.js';
 import { openMachineWorkflowTurn } from './workflow-turn-store.js';
 
@@ -237,16 +238,16 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
     return ready;
   };
 
-  const attach = async (input: AttachInput, caller: HubCaller) => {
-    const gone = await sessions.sessionGone({ directory: input.directory, sessionId: input.sessionId, signal: lifetime.signal });
+  const attach = async (input: AttachInput, caller: HubCaller, agentsOff: boolean) => {
+    const gone = !agentsOff && await sessions.sessionGone({ directory: input.directory, sessionId: input.sessionId, signal: lifetime.signal });
     const file = input.requestId ? await openMachineWorkflowTurn(dataDir, storageKey(caller.hub, input.requestId)) : null;
     const turn: Turn = { hub: caller.hub, runId: input.runId, agentKey: input.agentKey, directory: input.directory, title: '', schema: input.schema, requestId: input.requestId };
     if (lifetime.signal.aborted) throw new WorkflowAgentStopped();
-    if (gone) {
+    if (gone || agentsOff) {
       const key = agentTurnKey(input.sessionId, input.afterIdleId);
       const answer = file?.saved?.answer;
-      const outcome = failure(new Error(`Session ${input.sessionId} no longer exists on the machine`));
-      if (answer) outcome.answer = answer;
+      const outcome = failure(new Error(gone ? `Session ${input.sessionId} no longer exists on the machine` : AGENTS_OFF.error));
+      if (gone && answer) outcome.answer = answer;
       await report(turn, input.sessionId, key, outcome);
       armed.get(watchKey(caller.hub, input.sessionId, input.afterIdleId))?.abort(WORKFLOW_PARKED);
       return { armed: false };
@@ -276,7 +277,7 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
     return { gone, read };
   };
 
-  const execute = async (request: AgentRequest, caller: HubCaller): Promise<object> => {
+  const execute = async (request: AgentRequest, caller: HubCaller, agentsOff = false): Promise<object> => {
     if (lifetime.signal.aborted) throw new WorkflowAgentStopped();
     const directory = request.input.directory.trim();
     if (isUnderNodesRoot(directory) || isSpaceKey(directory)) {
@@ -288,7 +289,7 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
         const { afterIdleId } = await admit(request, caller);
         return { afterIdleId };
       }
-      case 'workflow-agent.attach': return attach(request.input, caller);
+      case 'workflow-agent.attach': return attach(request.input, caller, agentsOff);
       case 'workflow-agent.interrupt': return interrupt(request.input);
       case 'workflow-agent.cancel-admission': return cancelAdmission(request.input, caller);
       case 'workflow-agent.usage': return usage(request.input);
@@ -306,7 +307,7 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
   return { execute, close };
 }
 
-export function registerNodeWorkflowAgents(app: Application, { hubOf, ...options }: NodeWorkflowAgentsOptions & { hubOf: (req: Request) => Promise<HubCaller | null> }) {
+export function registerNodeWorkflowAgents(app: Application, { hubOf, agentsOff, ...options }: NodeWorkflowAgentsOptions & { hubOf: (req: Request) => Promise<HubCaller | null>; agentsOff: ReadAgentsOff }) {
   const agents = createNodeWorkflowAgents(options);
   app.post(MACHINE_AGENT_PATH, express.json({ limit: '1mb' }), (req, res) => {
     void (async () => {
@@ -321,7 +322,12 @@ export function registerNodeWorkflowAgents(app: Application, { hubOf, ...options
         res.status(400).json({ error: 'The workflow agent request is not valid', code: 'invalid_request' });
         return;
       }
-      res.json(await agents.execute(request.data, caller));
+      const off = await agentsOff(req) !== false;
+      if (off && request.data.action !== 'workflow-agent.attach') {
+        res.status(403).json(AGENTS_OFF);
+        return;
+      }
+      res.json(await agents.execute(request.data, caller, off));
     })().catch((error: Error) => {
       const fields = failureFieldsSchema.safeParse(error).data ?? {};
       const body: FailureBody = { error: error.message || 'The workflow agent request failed' };

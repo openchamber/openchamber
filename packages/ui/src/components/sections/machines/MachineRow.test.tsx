@@ -40,7 +40,7 @@ test('shows one row per project, the offline and revoked states with their actio
   let pairedAgain = 0;
   let setup = 0;
   const savedWindow = () => ({
-    label: 'Workshop', address: 'relay://server-test', isDefault: false, status: { reach: 'online' as const, text: 'Connected' },
+    label: 'Workshop', address: 'relay://server-test', isDefault: false, isCurrent: false, status: { reach: 'online' as const, text: 'Connected' },
     switchTo: () => undefined, openWindow: () => undefined, setDefault: () => undefined, edit: () => undefined, remove: async () => undefined,
   });
   const render = (value: Machine, account?: { siteUrl: string; hasKeys: boolean } | null) => act(async () => root.render(

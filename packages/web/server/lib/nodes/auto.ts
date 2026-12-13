@@ -29,13 +29,17 @@ export interface AutoSources {
   askStatus: (nodeId: string, timeoutMs: number) => Promise<NodeLiveStatus | null>;
   local: () => Promise<{ included: boolean; free: number; total: number; models: string[] | null }>;
   satelliteStateOf?: (nodeId: string, identity: string) => string | null;
+  agentsOf?: () => Promise<string | null>;
   now?: () => number;
 }
+
+export const refusesAgentsOf = (status: NodeLiveStatus | null, hub: string | null | undefined) => Boolean(hub && status?.agentsOff?.includes(hub));
 
 const hasModel = (models: readonly string[] | null | undefined, model: string | null) => model === null || models == null || models.includes(model);
 
 export async function autoCandidates(sources: AutoSources, { identity, model, localName }: { identity: string | null; model: string | null; localName: string }) {
   const now = sources.now ?? Date.now;
+  const hub = await sources.agentsOf?.();
   const candidates: AutoCandidate[] = [];
   const passed: PassedOver[] = [];
 
@@ -50,6 +54,7 @@ export async function autoCandidates(sources: AutoSources, { identity, model, lo
     const fresh = live.projects && live.status && live.checkedAt !== null && now() - live.checkedAt < AUTO_STATUS_MAX_AGE_MS ? live.status : null;
     const status = fresh ?? await sources.askStatus(node.id, AUTO_STATUS_ASK_MS).catch(() => null);
     if (!status) return { name: node.name, reason: `did not answer within ${AUTO_STATUS_ASK_MS / 1000} seconds` };
+    if (refusesAgentsOf(status, hub)) return { name: node.name, reason: 'its owner turned off agents from this computer' };
     const current = sources.liveOf(node.id);
     if (current.reach !== 'online' || current.route === null) return { name: node.name, reason: 'not reachable now' };
     const folders = (current.projects ?? []).filter((project) => project.identity === identity);

@@ -6,14 +6,16 @@ export const usePromptRail = ({
     renderedMessages,
     turnIds,
     activeTurnId,
+    sessionPromptsAreOwn,
 }: {
     renderedMessages: Array<{ info: Message; parts: Part[] }>;
     turnIds: string[];
     activeTurnId: string | null;
+    sessionPromptsAreOwn: boolean;
 }) => {
     const promptPreviewsByTurnIdRef = React.useRef<Map<string, Part[]>>(new Map());
     const promptPreviewsByTurnId = React.useMemo(() => {
-        const next = buildPromptPreviewsByTurnId(renderedMessages);
+        const next = buildPromptPreviewsByTurnId(renderedMessages, sessionPromptsAreOwn);
         const prev = promptPreviewsByTurnIdRef.current;
         if (prev.size === next.size) {
             let unchanged = true;
@@ -29,7 +31,7 @@ export const usePromptRail = ({
         }
         promptPreviewsByTurnIdRef.current = next;
         return next;
-    }, [renderedMessages]);
+    }, [renderedMessages, sessionPromptsAreOwn]);
     const promptTurnIds = React.useMemo(
         () => turnIds.filter((id) => promptPreviewsByTurnId.has(id)),
         [promptPreviewsByTurnId, turnIds],

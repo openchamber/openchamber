@@ -115,7 +115,7 @@ type BooleanSettingsKey =
   | 'confirmFileTreeMove' | 'layoutAnimations' | 'sidebarEdgePeekEnabled' | 'openLinksInBrowserPanel' | 'agentBrowserSharesLogins'
   | 'openTrackerLinksOnBoard' | 'diffWrapLines' | 'diffHideWhitespace' | 'allowPromptingSubagentSessions' | 'referencePreviewNewestFirst'
   | 'referencePreviewCollapseDescription'
-  | 'savePastedImagesAsFiles' | 'keepModelOnAgentSwitch' | 'showOpenCodeRestartConfirm' | 'sessionTabsEnabled' | 'sessionTabsPerWorkspace'
+  | 'savePastedImagesAsFiles' | 'snippetPickerEnabled' | 'keepModelOnAgentSwitch' | 'showOpenCodeRestartConfirm' | 'sessionTabsEnabled' | 'sessionTabsPerWorkspace'
   | 'terminalCloseOnExit' | 'terminalOpenOnProjectAction' | 'sessionRecapEnabled' | 'sessionSuggestionEnabled'
   | 'sessionWorkEnabled' | 'sessionWorkIncludesPinned' | 'sessionDoneHintEnabled' | 'sessionReviewOfferEnabled' | 'sessionGoalEnabled' | 'sessionGoalDefaultBudgetEnabled' | 'sessionCostAlertsEnabled'
   | 'collapsibleThinkingBlocks' | 'showTextJustificationActivity' | 'showDeletionDialog' | 'nativeNotificationsEnabled'
@@ -213,7 +213,7 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
     activityRenderMode?: 'collapsed' | 'grouped' | 'summary';
     mermaidRenderingMode?: 'svg' | 'ascii';
     userMessageRenderingMode?: 'markdown' | 'plain';
-    chatWidth?: 'default' | 'wider';
+    chatWidth?: 'default' | 'wider' | 'full';
     shortcutOverrides?: Record<string, string>;
     favoriteModels?: NonNullable<ReturnType<Normalization['sanitizeModelRefs']>>;
     recentModels?: NonNullable<ReturnType<Normalization['sanitizeModelRefs']>>;
@@ -952,7 +952,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (candidate.mobileReturnKeySends === true || candidate.mobileReturnKeySends === false) {
       result.mobileReturnKeySends = candidate.mobileReturnKeySends;
     }
-    for (const key of ['showOpenCodeUpdateNotifications', 'keepModelOnAgentSwitch', 'useGlobalOpenCodeService', 'agentWebToolEnabled', 'autoIncludesLocal', 'diffWrapLines', 'diffHideWhitespace', 'referencePreviewNewestFirst', 'referencePreviewCollapseDescription',
+    for (const key of ['showOpenCodeUpdateNotifications', 'keepModelOnAgentSwitch', 'snippetPickerEnabled', 'useGlobalOpenCodeService', 'agentWebToolEnabled', 'autoIncludesLocal', 'diffWrapLines', 'diffHideWhitespace', 'referencePreviewNewestFirst', 'referencePreviewCollapseDescription',
       'showToolFileIcons', 'showTurnChangedFiles', 'keepStepNotes', 'expandAllSteps'] as const) {
       if (isBoolean(candidate[key])) result[key] = candidate[key];
     }
@@ -1027,10 +1027,8 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (isBoolean(candidate.promptNavigatorEnabled)) {
       result.promptNavigatorEnabled = candidate.promptNavigatorEnabled;
     }
-    if (candidate.chatWidth === 'default' || candidate.chatWidth === 'wider') {
+    if (candidate.chatWidth === 'default' || candidate.chatWidth === 'wider' || candidate.chatWidth === 'full') {
       result.chatWidth = candidate.chatWidth;
-    } else if (candidate.chatWidth === 'full') {
-      result.chatWidth = 'wider';
     }
     if (isBoolean(candidate.wideChatLayoutEnabled)) {
       result.wideChatLayoutEnabled = candidate.wideChatLayoutEnabled;

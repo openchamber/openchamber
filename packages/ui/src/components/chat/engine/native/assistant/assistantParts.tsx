@@ -9,6 +9,8 @@ import { isToolRowShown } from '../../../lib/turns/activityRows';
 import type { MessageSlice } from '../../../lib/turns/timelineRows';
 import type { ChatMessageEntry, TurnGroupingContext } from '../../../lib/turns/types';
 import { ShownToolCard } from '../../../message/parts/ShownToolCard';
+import { McpAppViews } from '../../../message/parts/McpAppViews';
+import { hasMcpAppViews } from '@/lib/opencode/mcp-apps';
 import { isExpandableTool } from '../../../message/parts/toolRenderUtils';
 import type { StreamPhase, ToolPopupContent } from '../../../message/types';
 import { el, islandHost, patchChildren, syncAttribute } from '../dom';
@@ -244,6 +246,7 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                         view.context = context;
                     }
                 }
+                if (hasMcpAppViews(part)) island(`mcp-app:${part.id}`, part, () => <McpAppViews part={part} />);
             }
 
             for (const [id, view] of parts) {

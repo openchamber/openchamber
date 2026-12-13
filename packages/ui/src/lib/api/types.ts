@@ -9,7 +9,7 @@ export type { GitWorktreeInfo } from './git-worktree-info';
 export type { GitWorktreeValidationResult };
 import type { PushAPI } from './push';
 import type { FilesAPI } from './files-api';
-import type { RemoteClientRecord } from './remote-client-record';
+import type { HubAgentsAPI, RemoteClientRecord } from './remote-client-record';
 export type { RemoteClientRecord } from './remote-client-record';
 import type { RepositoryReferenceReviewer } from './repositoryReferenceTypes';
 import type { RepositoryReferenceDetail } from './repository-reference-detail';
@@ -17,7 +17,7 @@ import type { SetAssigneesInput, SetIssueStateInput } from '../source-control/mu
 import type { SourceControlBranchWrites } from './source-control-branch-writes';
 export { SourceControlInstanceAliasError, SourceControlInstanceOtherProviderError } from './source-control-errors';
 export type { RepositoryReferenceReviewer } from './repositoryReferenceTypes';
-export type { FilesAPI, FileTextEncoding, TextFileReadResult } from './files-api';
+export type { FileDownloadProgress, FileDownloadResult, FileDownloadTransfer, FileReadOptions, FilesAPI, FileTextEncoding, TextFileReadResult } from './files-api';
 import type {
   ChangeRequest,
   ChangeRequestContext,
@@ -1659,7 +1659,7 @@ export interface PairingSessionCreateResult {
   server: { label: string; serverId?: string; candidates: Array<Record<string, unknown>> };
 }
 
-export interface ClientAuthAPI {
+export interface ClientAuthAPI extends HubAgentsAPI {
   listClients(): Promise<RemoteClientRecord[]>;
   createClient(input?: { label?: string }): Promise<RemoteClientCreateResult>;
   createPairingSession(input?: {

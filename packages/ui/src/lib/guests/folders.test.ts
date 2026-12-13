@@ -24,6 +24,12 @@ describe('isGuestInFolders', () => {
     expect(isGuestInFolders(flow, [])).toBe(false);
   });
 
+  test('an extension of this computer is nowhere on another machine, folders or not', () => {
+    const there = ['/nodes/a1b2c3d4e5f6/Users/me/projects/flow', '/Users/me/projects/flow'];
+    expect(isGuestInFolders(guest('a'), there)).toBe(false);
+    expect(isGuestInFolders(guest('flow', ['/Users/me/projects/flow']), there)).toBe(false);
+  });
+
   test('Windows paths compare without case, POSIX paths with it', () => {
     const flow = guest('flow', ['c:\\users\\alex\\projects\\flow']);
     expect(isGuestInFolders(flow, ['C:/Users/Alex/Projects/Flow'])).toBe(true);

@@ -26,13 +26,13 @@ const rowsOf = (steps: number, options: { blankFirst?: boolean; expansion?: Arra
 
 const GROUP = 'group:m0-think';
 
-/** What the reader sees of the running group: its header, the show-more row, and the first part each drawn step row starts at. */
+/** What the reader sees of the running group: its header with its show-more control, and the first part each drawn step row starts at. */
 const groupView = (rows: TimelineRow[]) => {
     const header = rows.find((row) => row.kind === 'turn-group');
-    const more = rows.find((row) => row.kind === 'group-more');
+    const more = header?.kind === 'turn-group' ? header.more : null;
     return {
         open: header?.kind === 'turn-group' ? header.open : undefined,
-        more: more?.kind === 'group-more' ? (more.open ? 'Show less' : `Show ${more.hidden} earlier`) : null,
+        more: more ? (more.open ? 'Show less' : `Show ${more.hidden} earlier`) : null,
         steps: rows.flatMap((row) => (row.kind === 'turn-message' && row.depth > 0 ? [row.slice?.from?.partId ?? row.key] : [])),
     };
 };

@@ -35,12 +35,13 @@ const setup = (options: {
   archiveFails?: boolean;
   removing?: boolean;
   restored?: boolean;
+  workInProgress?: () => boolean;
 }) => {
   let restored = options.restored ?? false;
   const handled = new Set<string>(options.handled ? [WORKTREE] : []);
   const archived: string[][] = [];
   const reports: MergedWorktreeOutcome[] = [];
-  const calls = { archived, reports, failed: 0 };
+  const calls = { archived, reports, failed: 0, released: 0 };
   const deps = {
     listCandidates: () => [candidate],
     isHandled: (entry: MergedWorktreeCandidate) => handled.has(entry.worktree.path),
@@ -48,7 +49,8 @@ const setup = (options: {
     // Stands for the delay: a failed worktree waits until the test lets it retry.
     markFailed: (entry: MergedWorktreeCandidate) => { handled.add(entry.worktree.path); calls.failed += 1; },
     getWorktreeSessions: () => options.sessions ?? [session('a')],
-    holdWorktreeSessions: async () => () => {},
+    hasWorkInProgress: () => options.workInProgress?.() ?? false,
+    holdWorktreeSessions: async () => () => { calls.released += 1; },
     readWorktreeUse: async () => options.use ?? 'free',
     isCurrentRuntime: () => !options.switchedRuntime,
     isWorktreeRemoving: () => options.removing ?? false,
@@ -100,6 +102,19 @@ describe('runMergedWorktreeCleanup', () => {
       expect(calls.archived).toEqual([]);
       expect(handled.size).toBe(0);
     }
+  });
+
+  test('an idle lead or a session whose children or waits still run keeps the worktree until a pass finds the work over', async () => {
+    let working = true;
+    const { deps, calls, handled } = setup({ workInProgress: () => working });
+    await runMergedWorktreeCleanup(deps);
+    expect(calls.archived).toEqual([]);
+    expect(handled.size).toBe(0);
+    expect(calls.released).toBe(1);
+
+    working = false;
+    await runMergedWorktreeCleanup(deps);
+    expect(calls.archived).toEqual([['a']]);
   });
 
   test('a server switch while the host answers stops the pass', async () => {

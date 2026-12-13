@@ -1,0 +1,95 @@
+import React from 'react';
+import { EMPTY_GUEST_CONNECTION, type HostReadyContext } from '@openchamber/sdk';
+
+import { useChatSessionSelection } from '@/components/chat/chatColumnSession';
+import { Button } from '@/components/ui/button';
+import { useThemeSystem } from '@/contexts/useThemeSystem';
+import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
+import { useMachineGuestFrame } from '@/hooks/useMachineGuestFrame';
+import { useMachinePage } from '@/hooks/useMachinePage';
+import { usePreviewFramesIsolated } from '@/hooks/usePreviewFramesIsolated';
+import { guestSessionModelId, toGuestSessionSnapshot } from '@/lib/guests/host-bridge';
+import { useHostDevice } from '@/lib/guests/useHostDevice';
+import { useHostTheme } from '@/lib/guests/useHostTheme';
+import { useI18n } from '@/lib/i18n';
+import { machinePathOf, nodeIdOfLocation } from '@/lib/locations/location';
+import { isNodeUnreachable, useNodeMark } from '@/lib/locations/nodes-store';
+import { cn } from '@/lib/utils';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useSessionStatus } from '@/sync/sync-context';
+
+export const MachinePluginPane: React.FC<{ nodeId: string; guestId: string }> = ({ nodeId, guestId }) => {
+  const { t, locale } = useI18n();
+  const { currentTheme } = useThemeSystem();
+  const mark = useNodeMark(nodeId);
+  const offline = isNodeUnreachable(mark);
+  const isolated = usePreviewFramesIsolated();
+  const { guest, key, html, failed, retry, drop } = useMachinePage(nodeId, guestId, offline, isolated);
+  const theme = useHostTheme();
+  const device = useHostDevice();
+  const folder = useEffectiveDirectory() ?? null;
+  const here = nodeIdOfLocation(folder) === nodeId;
+  const { sessionId } = useChatSessionSelection();
+  const session = useGlobalSessionsStore((state) => (sessionId ? state.entityById.get(sessionId) : undefined));
+  const status = useSessionStatus(sessionId ?? '', session?.directory);
+  const busy = status?.type === 'busy' || status?.type === 'retry';
+  const ready = React.useMemo<HostReadyContext | null>(() => (here && folder ? {
+    theme,
+    locale,
+    device,
+    directory: machinePathOf(folder),
+    session: session && nodeIdOfLocation(session.directory) === nodeId
+      ? toGuestSessionSnapshot({ id: session.id, title: session.title, busy, model: guestSessionModelId(session.model), agent: session.agent })
+      : null,
+    surface: 'panel',
+    connection: EMPTY_GUEST_CONNECTION,
+    settings: {},
+    item: null,
+    features: {},
+  } : null), [busy, device, folder, here, locale, nodeId, session, theme]);
+
+  const { iframeRef, pushState } = useMachineGuestFrame({ nodeId, guestId, page: html, isolated, ready });
+  const loadedRef = React.useRef<string | null>(null);
+  const onLoad = () => {
+    if (loadedRef.current === key) drop();
+    else {
+      loadedRef.current = key;
+      pushState();
+    }
+  };
+
+  return (
+    <div className="relative h-full w-full">
+      {guest && isolated && html !== null ? (
+        <iframe
+          ref={iframeRef}
+          key={key}
+          title={guest.name}
+          srcDoc={html}
+          sandbox="allow-scripts"
+          referrerPolicy="no-referrer"
+          style={{ colorScheme: currentTheme.metadata.variant === 'dark' ? 'dark' : 'light' }}
+          className="h-full w-full min-h-0 min-w-0 overflow-hidden border-0 bg-[var(--surface-background)]"
+          onLoad={onLoad}
+        />
+      ) : (
+        <div className="flex h-full items-center justify-center gap-3 px-6 text-sm text-muted-foreground">
+          {isolated === false ? t('contextPanel.browser.unsafeWebView') : failed ? t('contextPanel.plugin.loadFailed') : t('common.loading')}
+          {failed ? <Button type="button" variant="outline" size="sm" onClick={retry}>{t('terminalView.actions.tryAgain')}</Button> : null}
+        </div>
+      )}
+      <div
+        role="status"
+        aria-hidden={!offline}
+        className={cn(
+          'pointer-events-none absolute inset-0 flex items-end justify-center p-4 transition-opacity duration-200 motion-reduce:transition-none',
+          offline ? 'bg-[var(--surface-background)]/70 opacity-100' : 'opacity-0',
+        )}
+      >
+        <span className="rounded-md border border-border bg-[var(--surface-elevated)] px-3 py-1.5 text-sm text-foreground">
+          {t('chat.chatInput.machines.unavailableShort', { machine: mark?.name ?? '' })}
+        </span>
+      </div>
+    </div>
+  );
+};

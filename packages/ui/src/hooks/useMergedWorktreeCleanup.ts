@@ -17,7 +17,7 @@ import {
 import { getWorktreeDisplayName } from '@/lib/worktrees/worktreeManager';
 import { archiveWorktreeWork, takeRestoredWorktree } from '@/lib/worktrees/worktreeArchive';
 import { isWorktreeRemoving } from '@/lib/worktrees/worktreeRemovalState';
-import { readWorktreeUse, sessionsInWorktree } from '@/lib/worktrees/worktreeUse';
+import { readWorktreeUse, sessionsInWorktree, worktreeHasWorkInProgress } from '@/lib/worktrees/worktreeUse';
 import { useTrackedItems } from '@/lib/trackedItems/interest';
 import { getSafeStorage } from '@/stores/utils/safeStorage';
 import type { WorktreeMetadata } from '@/types/worktree';
@@ -147,6 +147,7 @@ const createDeps = (): MergedWorktreeCleanupDeps => {
       failures.set(key, { attempts, retryAt: Date.now() + delay });
     },
     getWorktreeSessions: (path) => sessionsInWorktree(useGlobalSessionsStore.getState().activeSessions, path),
+    hasWorkInProgress: worktreeHasWorkInProgress,
     holdWorktreeSessions: holdChildrenInDirectory,
     readWorktreeUse,
     isCurrentRuntime,

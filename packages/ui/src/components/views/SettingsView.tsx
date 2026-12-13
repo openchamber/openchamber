@@ -18,6 +18,7 @@ import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useAgentsStore } from '@/stores/useAgentsStore';
 import { useCommandsStore } from '@/stores/useCommandsStore';
 import { useMcpConfigStore } from '@/stores/useMcpConfigStore';
+import { openMcpSearchResult } from './settingsMcpSearchResult';
 import { getSettingsSnippetsStore } from '@/stores/useSnippetsStore';
 import { projectSettingsTabForSearchTarget, useProjectSettingsTabStore } from '@/components/sections/projects/projectSettingsTabs';
 import { chatSettingsTabForSearchTarget, useChatSettingsTabStore } from '@/components/sections/openchamber/chatSettingsTabs';
@@ -348,34 +349,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
       return result.id === 'commands.create' ? 'commands.name' : result.id;
     }
 
-    if (result.id.startsWith('mcp.')) {
-      const store = useMcpConfigStore.getState();
-      const name = nextUniqueName('new-mcp-server', store.mcpServers.map((server) => server.name));
-      store.setMcpDraft({
-        name,
-        scope: 'user',
-        type: 'local',
-        command: [],
-        url: '',
-        environment: [],
-        headers: [],
-        oauthEnabled: true,
-        oauthClientId: '',
-        oauthClientSecret: '',
-        oauthScope: '',
-        oauthRedirectUri: '',
-        oauthCallbackPort: '',
-        oauthAuthServerMetadataUrl: '',
-        protocol: 'auto',
-        timeoutStartup: '',
-        timeoutCatalog: '',
-        timeoutExecution: '',
-        codemode: 'default',
-        disabled: false,
-      });
-      store.setSelectedMcp(name);
-      return result.id === 'mcp.create' ? 'mcp.server' : result.id;
-    }
+    if (result.id.startsWith('mcp.')) return openMcpSearchResult(result.id, nextUniqueName);
 
     if (result.id.startsWith('snippets.')) {
       const store = getSettingsSnippetsStore().getState();

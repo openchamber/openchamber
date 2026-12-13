@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { useInputStore, type SyntheticContextPart } from '@/sync/input-store';
 import { useSessionGoalArmStore } from '@/stores/useSessionGoalArmStore';
+import { getChatDraftIdentityKey, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 
 type HeldQueuedSend = {
     goal: { objective: string | null } | null;
@@ -42,4 +43,22 @@ export const applyHeldQueuedSend = (send: HeldQueuedSend, mailboxTarget: string 
     if (send.synthetic.length === 0) return;
     const input = useInputStore.getState();
     input.setPendingSyntheticParts([...(input.getPendingSyntheticParts(mailboxTarget) ?? []), ...send.synthetic], mailboxTarget);
+};
+
+export const holdForDraft = (draft: ChatDraftIdentity | null, send: HeldQueuedSend): void => {
+    if (draft) useHeldQueuedSendStore.getState().hold(getChatDraftIdentityKey(draft), send);
+};
+
+export const takeOwnPendingParts = (
+    snapshot: readonly SyntheticContextPart[],
+    fromSlot: readonly SyntheticContextPart[] | null,
+    draftKey: string | null,
+): SyntheticContextPart[] => {
+    const store = useHeldQueuedSendStore.getState();
+    const held = draftKey ? store.held[draftKey] : undefined;
+    if (draftKey && held?.synthetic.some((part) => snapshot.includes(part))) {
+        store.take(draftKey);
+        store.hold(draftKey, { goal: held.goal, synthetic: held.synthetic.filter((part) => !snapshot.includes(part)) });
+    }
+    return snapshot.filter((part) => fromSlot?.includes(part) || held?.synthetic.includes(part));
 };

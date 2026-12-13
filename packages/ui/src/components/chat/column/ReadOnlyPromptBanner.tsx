@@ -11,13 +11,16 @@ export const ReadOnlyPromptBanner: React.FC<{
     stopLabel?: string;
     leading?: React.ReactNode;
     action?: React.ReactNode;
-}> = ({ text, onStop, stopLabel, leading, action }) => {
+    topRows?: React.ReactNode;
+}> = ({ text, onStop, stopLabel, leading, action, topRows }) => {
     const offline = useChatActionUnavailable();
     const { t } = useI18n();
     return (
     <div className="w-full py-3" data-composer-transient="">
         <div className="chat-input-column">
-            <div className="flex items-center gap-2 rounded-2xl border border-edge bg-[var(--surface-background)] px-4 py-3 typography-ui-label text-muted-foreground">
+            <div className="overflow-hidden rounded-2xl border border-edge bg-[var(--surface-background)]">
+            {topRows}
+            <div className="flex items-center gap-2 px-4 py-3 typography-ui-label text-muted-foreground">
                 {leading ? <span className="flex min-w-0 shrink-0 items-center gap-1.5">{leading}</span> : null}
                 <span className="min-w-0 flex-1 text-center">{text}</span>
                 {action}
@@ -41,6 +44,7 @@ export const ReadOnlyPromptBanner: React.FC<{
                     </Tooltip>
                     </>
                 ) : null}
+            </div>
             </div>
         </div>
     </div>

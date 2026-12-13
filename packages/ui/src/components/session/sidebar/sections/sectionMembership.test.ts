@@ -6,7 +6,7 @@ import { isChatListedInPinSections, resolveSidebarSectionMembership, resolveVisi
 const ref = (id: string, projectId = 'p1'): SidebarWorkRef => ({ kind: 'session', key: `session:${id}`, projectId, rootSessionId: id });
 
 const facts = (overrides: Partial<SidebarWorkFacts> = {}): SidebarWorkFacts => ({
-  kind: 'session', projectId: 'p1', folderId: null, pin: null, inWork: false, done: false, running: false, needsAnswer: false,
+  kind: 'session', projectId: 'p1', folderId: null, pins: [], inWork: false, done: false, running: false, needsAnswer: false,
   unread: false, failed: false, looksDone: false, hasPr: false, hasIssue: false, hasTrackerItem: false, hasPlan: false, hasGoal: false, lastActivityAt: 0, texts: [], lead: false, scheduled: false, ...overrides,
 });
 
@@ -158,7 +158,7 @@ describe('resolveVisibleSidebarSections', () => {
 describe('isChatListedInPinSections', () => {
   const pinSection = (pins: string[], overrides: Partial<CustomSidebarSection> = {}) => custom(section(pins.join(','), { filter: { ...EMPTY_SIDEBAR_SECTION_FILTER, pins }, ...overrides }));
   const listed = (sections: VisibleSidebarSection[], pin: string | null, extra: Partial<SidebarWorkFacts> = {}) => (
-    isChatListedInPinSections(sections, pin, () => facts({ projectId: null, pin, ...extra }), 1_000)
+    isChatListedInPinSections(sections, pin, () => facts({ projectId: null, pins: pin ? [pin] : [], ...extra }), 1_000)
   );
 
   test('Pinned lists a Chat on the default list only', () => {

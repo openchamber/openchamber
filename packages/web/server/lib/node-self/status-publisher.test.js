@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { STATUS_PUBLISH_INTERVAL_MS, createNodeStatusPublisher } from './status-publisher.js';
 
-const statusWith = (busy) => ({ v: 1, serverId: 's', name: 'n', version: '1', platform: 'linux', capabilities: [], slots: { total: 2, busy, free: 2 - busy }, models: ['p/m'], satellite: [] });
+const statusWith = (busy) => ({ v: 1, serverId: 's', name: 'n', version: '1', platform: 'linux', capabilities: [], slots: { total: 2, busy, free: 2 - busy }, models: ['p/m'], satellite: [], agentsOff: [] });
 
 const settle = () => new Promise((resolve) => { setImmediate(resolve); });
 

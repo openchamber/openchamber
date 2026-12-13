@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 
 import { startSpaceCreation, type SpaceModelAccess } from './space-creation';
 import { draftSpaceTarget, isSpaceCreationRequest } from './space-creation-requests';
@@ -36,15 +36,20 @@ const entry: SpaceEntry = {
 const openai: SpaceModelAccess = { kind: 'model', provider: 'openai', upstream: 'https://api.openai.com/v1', secret: { kind: 'env', name: 'OPENAI_API_KEY' } };
 
 // The host: the creation answers the entry and carries the access; the list answers the space
-// running with the access given, or, when `grantAnswer` is a refusal, with that refusal listed.
-const host = (grantAnswer: { status: number; body: { grant?: unknown; code?: string; message?: string } }, listedSetup: SpaceEntry['setup'] = null, createdSetup: SpaceEntry['setup'] = null) => {
+// running in `listedDirectory` with the access given, or, when `grantAnswer` is a refusal, with that refusal listed.
+// The first `failedLists` reads of the list answer 503.
+const host = (grantAnswer: { status: number; body: { grant?: unknown; code?: string; message?: string } }, listedSetup: SpaceEntry['setup'] = null, createdSetup: SpaceEntry['setup'] = null, listedDirectory = DIRECTORY, failedLists = 0, listedState: SpaceEntry['state'] = 'running') => {
   const created: unknown[] = [];
   let carried = false;
+  let listReads = 0;
   globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
     if ((init?.method ?? 'GET') === 'GET') {
+      if (new URL(String(input), 'http://host').pathname === '/api/openchamber/spaces' && (listReads += 1) <= failedLists) {
+        return new Response(JSON.stringify({ code: 'space_journey_failed', message: 'down' }), { status: 503 });
+      }
       const given = carried && grantAnswer.status === 200 && grantAnswer.body.grant ? [grantAnswer.body.grant] : [];
       const accessFailures = carried && grantAnswer.status !== 200 ? [{ provider: 'openai', code: grantAnswer.body.code ?? '', message: grantAnswer.body.message ?? '' }] : [];
-      const listed = { ...entry, state: 'running', step: null, grants: given, access: given.length > 0 ? 'granted' : null, accessFailures, setup: listedSetup };
+      const listed = { ...entry, directory: listedDirectory, state: listedState, step: null, grants: given, access: given.length > 0 ? 'granted' : null, accessFailures, setup: listedSetup };
       return new Response(JSON.stringify({ spaces: [listed] }), { status: 200 });
     }
     const body = String(init?.body);
@@ -52,7 +57,7 @@ const host = (grantAnswer: { status: number; body: { grant?: unknown; code?: str
     carried = !body.includes('"grants":[]');
     return new Response(JSON.stringify({ ...entry, setup: createdSetup }), { status: 202 });
   }, originalFetch);
-  return { created };
+  return { created, listReads: () => listReads };
 };
 
 const start = (access: readonly SpaceModelAccess[] = [], setup = { commands: [] as string[], waitBeforeSending: false }) => startSpaceCreation({
@@ -95,6 +100,75 @@ describe('startSpaceCreation', () => {
     // The access went with the creation; the host gave it, and nothing is listed as missing.
     expect(created).toMatchObject([{ grants: [openai] }]);
     expect(useSpacesStore.getState().journey?.get(ID)?.accessFailures).toEqual([]);
+  });
+
+  test('the waiting message goes to the folder the ready space names, for a project in a subfolder of its repository', async () => {
+    host({ status: 200, body: {} });
+    await start();
+    const { outcome } = waitingMessage();
+    useSpacesStore.getState().noteProgress({ spaceId: ID, step: 'ready', failure: null, directory: `/spaces/${ID}/mono/packages/app` });
+    expect(await outcome).toEqual({ directory: `/spaces/${ID}/mono/packages/app` });
+  });
+
+  test('the waiting message goes to a copied folder whose name holds a literal percent sequence', async () => {
+    host({ status: 200, body: {} });
+    await start();
+    const { outcome } = waitingMessage();
+    useSpacesStore.getState().noteProgress({ spaceId: ID, step: 'ready', failure: null, directory: `/spaces/${ID}/mono/packages/app%20demo` });
+    expect(await outcome).toEqual({ directory: `/spaces/${ID}/mono/packages/app%20demo` });
+  });
+
+  test('a ready step whose folder lies outside the space holds the waiting message until the host\'s list names the folder, through a failed read', async () => {
+    host({ status: 200, body: {} }, null, null, `/spaces/${ID}/mono/packages/app`, 1);
+    await start();
+    const { requestId, outcome } = waitingMessage();
+    useSpacesStore.getState().noteProgress({ spaceId: ID, step: 'ready', failure: null, directory: `/spaces/${ID}/app\\..\\..\\..\\home\\me` });
+    expect(draftSpaceTarget(requestId, useSpacesStore.getState().journey)).toEqual({ kind: 'preparing' });
+    expect(await outcome).toEqual({ directory: `/spaces/${ID}/mono/packages/app` });
+  });
+
+  test('a ready step whose folder lies outside the space never sends the waiting message to the creation\'s own folder while the host still lists the space as being made', async () => {
+    host({ status: 200, body: {} }, null, null, DIRECTORY, 0, 'preparing');
+    await start();
+    const { outcome } = waitingMessage();
+    useSpacesStore.getState().noteProgress({ spaceId: ID, step: 'ready', failure: null, directory: `/spaces/${ID}/app\\..\\..\\..\\home\\me` });
+    await new Promise<void>((resolve) => {
+      const stop = useSpacesStore.subscribe((state) => {
+        if (state.journey?.get(ID)?.state !== 'preparing') return;
+        stop();
+        resolve();
+      });
+    });
+    useSpacesStore.getState().noteProgress({ spaceId: ID, step: 'failed', failure: { code: 'docker_daemon_unreachable', message: 'down' } });
+    expect(await outcome).toEqual({ error: 'refused' });
+  });
+
+  test('a runtime switch between two reads of the list returns the waiting message and reads nothing from the next runtime', async () => {
+    const listed = host({ status: 200, body: {} }, null, null, `/spaces/${ID}/mono/packages/app`, 1);
+    await start();
+    const { outcome } = waitingMessage();
+    jest.useFakeTimers();
+    try {
+      useSpacesStore.getState().noteProgress({ spaceId: ID, step: 'ready', failure: null, directory: `/spaces/${ID}/app\\..\\..\\..\\home\\me` });
+      // The first read fails, and the creation waits on the paused clock before the next one.
+      for (let turn = 0; turn < 100; turn += 1) await Promise.resolve();
+      expect(listed.listReads()).toBe(1);
+      useSpacesStore.getState().resetForRuntimeSwitch();
+      jest.advanceTimersByTime(1_000);
+      expect(await outcome).toEqual({ error: 'refused' });
+      expect(listed.listReads()).toBe(1);
+      expect(useSpacesStore.getState().journey).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('a ready step whose folder lies outside the space returns the waiting message when the host\'s list cannot be read', async () => {
+    host({ status: 200, body: {} }, null, null, `/spaces/${ID}/mono/packages/app`, 3);
+    await start();
+    const { outcome } = waitingMessage();
+    useSpacesStore.getState().noteProgress({ spaceId: ID, step: 'ready', failure: null, directory: `/spaces/${ID}/app\\..\\..\\..\\home\\me` });
+    expect(await outcome).toEqual({ error: 'refused' });
   });
 
   test('a draft that had not sent yet stays where the user types, and finds the space when it sends', async () => {

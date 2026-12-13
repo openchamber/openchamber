@@ -15,6 +15,7 @@ import { useCurrentSessionActivity } from '@/hooks/useSessionActivity';
 import { useKeybinds } from '@/hooks/useKeybind';
 import { handleSettingsShortcut } from './useSettingsKeyboardShortcuts';
 import { createWorktreeSession } from '@/lib/worktreeSessionCreator';
+import { machineProjectInView } from '@/lib/worktrees/machineProjectInView';
 import { activeSpaceTarget, providersOfSpaceOffer, spaceModelOffer } from '@/lib/spaces/space-model-offer';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { cycleThinkingVariant } from '@/lib/cycleThinkingVariant';
@@ -32,13 +33,15 @@ import {
   type ShortcutActionId,
 } from '@/lib/shortcuts';
 import { ShortcutRegistry } from '@/lib/shortcuts/registry';
+import { guestsInScope, useGuestScopeStore } from '@/lib/guests/folders';
+import { machineGuestSurfacesInScope } from '@/lib/guests/machine-store';
 import { enabledGuestSurfaces } from '@/lib/guests/surfaces';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { useGuestsStore } from '@/lib/guests/store';
 import { getVisibleContextRailSurfaces } from '@/lib/surfaces/registry';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
-import { useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
+import { hasConnectedSourceControlAccount, useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import { isSubagentsSurfaceShown } from '@/components/chat/subagents/panel';
 import { isWorkflowsSurfaceShown } from '@/lib/workflows/panel';
 import { useSyncRuntime } from '@/sync/sync-context';
@@ -215,7 +218,7 @@ export const useKeyboardShortcuts = () => {
     new_chat_worktree: () => {
       useUIStore.getState().setSessionSwitcherOpen(false);
       if (!isVSCodeRuntime()) {
-        createWorktreeSession();
+        createWorktreeSession(machineProjectInView());
         return;
       }
       openNewSessionDraft();
@@ -479,11 +482,17 @@ export const useKeyboardShortcuts = () => {
             isVSCode: isVSCodeRuntime(),
             screenWidth: window.innerWidth,
             tabs: panel?.tabs ?? [],
-            sourceControlConnected: Object.values(useSourceControlAuthStore.getState().entries).some((entry) => entry.status?.status === 'connected'),
+            sourceControlConnected: hasConnectedSourceControlAccount(useSourceControlAuthStore.getState().entries, directory),
             workflowsShown: isWorkflowsSurfaceShown(effectiveDirectory),
             receivedPagesShown: isSharedPagesSurfaceShown(),
             subagentsShown: isSubagentsSurfaceShown(childStores),
-            extras: enabledGuestSurfaces(useGuestsStore.getState().guests, getRuntimeUrlResolver().authenticatedAsset),
+            extras: [
+              ...enabledGuestSurfaces(
+                guestsInScope(useGuestsStore.getState().guests, useGuestScopeStore.getState().paths),
+                getRuntimeUrlResolver().authenticatedAsset,
+              ),
+              ...machineGuestSurfacesInScope(),
+            ],
           });
           const target = visibleSurfaces[switchSurfaceDigit - 1];
           if (target) {

@@ -6,5 +6,5 @@ export const useRefreshStaleWindows = (machines: readonly Machine[] | null, host
   const stale = machines !== null && hosts.some((host) => host.nodeId && !machines.some((machine) => machine.id === host.nodeId));
   React.useEffect(() => {
     if (stale) refresh?.();
-  }, [refresh, stale]);
+  }, [machines, refresh, stale]);
 };

@@ -1370,6 +1370,46 @@ test('the Branch, Commit and pull request modes ask about the active repository 
   expect(await askedBy(web)).toEqual({ base: ['/web'], branch: ['/web'], commit: ['/web'], pullRequests: ['/web'] });
 }, 120_000);
 
+test('Branch keeps the base picker open when Git cannot detect a base', async () => {
+  const root = '/project-manual-base';
+  const branch = 'review/from-commit';
+  const comparison = comparisonRoutes(() => branch);
+  const view = await mountGitView({
+    root, complete: true, statuses: [[root, status(branch)]],
+    routes: (request) => request.url.pathname === '/api/git/branch-base'
+      ? Response.json({ base: null })
+      : comparison(request),
+  });
+  await view.until(() => view.container.textContent?.includes('Working tree clean') === true);
+
+  await view.scope('branch');
+  await view.until(() => view.container.textContent?.includes('Select a base branch') === true);
+  await view.click(view.button('Base branch'));
+  await view.click(document.querySelector<HTMLElement>('[data-value="refs/heads/main"]'));
+  await view.until(() => view.container.textContent?.includes('index.ts') === true);
+  expect(view.button('Select change mode')?.textContent).toBe('Branch: 1');
+}, 60_000);
+
+test('Branch falls back to Changed when the checkout has a detached HEAD', async () => {
+  const root = '/project-detached-base';
+  const comparison = comparisonRoutes(() => 'main');
+  const view = await mountGitView({
+    root, complete: true, statuses: [[root, status('HEAD')]],
+    routes: (request) => {
+      if (request.url.pathname === '/api/git/branch-base') return Response.json({ base: null });
+      if (request.url.pathname === '/api/git/branches') {
+        return Response.json({ all: ['main'], current: 'abc1234', branches: { main: { commit: 'abc1234' } } });
+      }
+      return comparison(request);
+    },
+  });
+  await view.until(() => view.container.textContent?.includes('Working tree clean') === true);
+
+  await view.scope('branch');
+  await view.until(() => view.requests.some((request) => request.startsWith('/api/git/branch-base ')));
+  await view.until(() => view.container.textContent?.includes('Working tree clean') === true);
+}, 60_000);
+
 test('a file marked reviewed is marked in its own repository only, and the mark moves on to the next unreviewed file, into the next repository', async () => {
   const root = '/project-reviewed';
   const web = `${root}/web`;

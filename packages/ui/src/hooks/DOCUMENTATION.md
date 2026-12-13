@@ -4,7 +4,7 @@
 
 `packages/ui/src/hooks` holds React hooks that connect shared surfaces to app state: session activity and status, the chat timeline's scroll ownership, TTS and dictation playback, URL routing, keyboard shortcuts, directory and project resolution, worktree resolution, background synchronization, and the desktop tray bridge.
 
-A hook here owns the lifetime of what it subscribes to. Mechanics that another module already documents stay there: chat scroll detail in `components/chat/lib/scroll/DOCUMENTATION.md`, read-aloud playback in `lib/voice/DOCUMENTATION.md`, URL semantics in `lib/router/DOCUMENTATION.md`, worktree reads in `lib/worktrees/DOCUMENTATION.md`, provider registries in `lib/source-control/DOCUMENTATION.md`, and the new-session heading's way into the project picker (`useDraftProjectPickerOwner`) in `components/chat/composer/DOCUMENTATION.md`.
+A hook here owns the lifetime of what it subscribes to. Mechanics that another module already documents stay there: chat scroll detail in `components/chat/lib/scroll/DOCUMENTATION.md`, read-aloud playback in `lib/voice/DOCUMENTATION.md`, URL semantics in `lib/router/DOCUMENTATION.md`, worktree reads in `lib/worktrees/DOCUMENTATION.md`, and provider registries in `lib/source-control/DOCUMENTATION.md`.
 
 ## Invariants
 
@@ -16,7 +16,7 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 - The queue re-reads its state at dispatch time instead of trusting the render-time snapshot, and keys in-flight sends by session rather than directory, so a session that moves mid-send cannot start a second send from its new directory.
 - A queued message is delivered as captured: mentions resolved, attachments kept, and the send configuration recorded at queue time. Legacy items without captured configuration retry until configuration hydration finishes instead of being stranded.
 - `useQueueActionScope` cancels Send and Edit still waiting for a queue receipt when its key changes or the composer unmounts.
-- `useHeldQueuedSendRestore` gives a failed queued send's goal arm and hidden notes to the composer that shows their draft again, once; the rule itself is in `components/chat/composer/input/DOCUMENTATION.md`.
+- `useHeldQueuedSendRestore` gives a failed send's held goal arm and hidden notes to the composer that shows their draft again, once, and holds the hidden notes a send or a queued message already took for their draft when the composer leaves it; the rule itself is in `components/chat/composer/input/DOCUMENTATION.md`.
 - OpenCode v2 writes the provider and model on the assistant message, and a send switches the session record before the prompt goes out. The session record therefore names the next turn's model before any answer exists, and the composer's model only counts before the first answer.
 - A running compaction names no model until it ends, and its compactor (`agents.compaction.model`, or the session model) can differ from the thread's. While the newest compaction runs, the status row names no model rather than the thread's; an older record still marked running does not count once a newer compaction exists.
 - A provider's rate-limit reset comes from the 429 body, top level or under `error`, as an ISO date or epoch seconds or milliseconds. OpenCode caps a retry at 15 minutes, so a limit that lifts later otherwise shows a retry bound to fail again. Reset headers stay inside OpenCode and never reach the client.
@@ -32,6 +32,10 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 ### Terminal keepalive
 
 - Terminals are touched once per directory. A terminal inside an isolated space is touched in that space, so its own runtime sees the activity and does not idle-reap a session whose tab is still open.
+
+### Project actions on another server
+
+- `useOwnServerActionDiscovery` lists each directory in an isolated space or on another machine that still has a running project action, on that directory's own server, for the sidebar. This computer's listing never includes such a run, so the sidebar learns that it ended only from that server. It lists only while such an action runs, and stops once the listing marks it exited. It reads the directories from the terminal `sessions` map only when that map changes: terminal output leaves the map as it is, so a burst of output walks no directories and keeps the observers it has.
 
 ### Catalog reads
 
@@ -54,10 +58,6 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 
 - `useScrollHoverPause` marks the transcript scroller `data-scroll-paused` when the transcript itself scrolls within 100 ms of a `wheel` event (a mouse wheel or trackpad, momentum included; a wheel that starts inside a nested scroller such as a reasoning trace, a code block or a long sticky prompt, or a mostly sideways one, never counts, even when it chains on to the transcript) and clears it 150 ms after the last such scroll; `index.css` then takes pointer events off the content. Only `wheel` arms it, and never with a button held: a scroll the app makes itself (following a stream), a scrollbar drag, keys, touch and a drag selection past the edge never pause. Any pointer movement or press ends a pause at once. A press with the pointer perfectly still within that window still lands on the scroller rather than the content.
 - The reason is Tailwind's `group-hover`, which compiles to `.x:is(:where(.group):hover *)`. The trailing `*` gives Chromium an invalidation set that marks every descendant of an element whose `:hover` changed, so as rows moved under a still pointer each entered or left row (a whole message) was restyled: frames of 30 to 60 ms in the M5 scroll traces. The set is built from every `group-hover` class in the app, so the pause, not a change of those classes, is what stops it.
-
-### Reply-start target
-
-- `useReplyJumpTarget` measures, at most once a frame, the reply the "start of reply" arrow would jump to: after a scroll, a resize of the scroller, the sticky-header setting changing, or `scheduleRemeasure` (the list's metrics or rows changed). A column that is not shown measures nothing. The id is only for drawing the arrow; the click asks the list again (`lib/scroll/DOCUMENTATION.md`, *Reply-start navigation*).
 
 ### List scroll memory
 
@@ -171,7 +171,16 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 - iOS grants `navigator.wakeLock` only inside a tap, so the native app uses its own idle-timer plugin. Android drops the wake lock when the app leaves the screen, so it is requested again on visibility.
 - In-flight archive retries stay quiet and never open a trust prompt from a background pass.
 
+### Image object URLs
+
+- `useBlobImageUrl` owns the object URL of the Blob it shows. One layout effect keyed on that Blob creates and revokes it, so a StrictMode double run or an unmount leaves no URL behind.
+- A new Blob with the same bytes keeps the URL already painted, so the `<img>` keeps its element, its `src` and its decoded picture. A Blob of the same size and type keeps that URL while its bytes are compared; any other Blob gets a URL of its own.
+
 ## Decisions
+
+### Why an image Blob with the same bytes keeps its object URL
+
+Every echo of a sent message decodes its inline image into a new Blob: the optimistic part, the inbox echo and the history page each project the base64 again. A new object URL per Blob changed the `src` and the `StatusImage` key, so the bubble's image was remounted hidden behind the loading placeholder for a few frames after every echo. Carrying the previous Blob over in each sync write path was rejected, because a message's parts are written from many paths (event reducer, inbox merge, history page, send confirmation), and any path that missed it would bring the blink back. Comparing bytes in the one hook that turns a Blob into a URL covers them all. While the component stays mounted, the first Blob stays alive behind the kept URL as well as the store's copy.
 
 ### Why the chat timeline uses gesture generations and not timer windows
 

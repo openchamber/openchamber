@@ -18,8 +18,8 @@ import { shouldSkipStaleSessionEvent } from "./session-event-freshness"
 import { acknowledgeOptimisticEcho, isPendingInboxMessage, isUnechoedOptimistic } from "./optimistic"
 import {
   findMessageIndex,
-  insertMessageAboveWaiting,
   insertMessageInEventOrder,
+  replaceMessageInEventOrder,
   findSettledCompactionTwin,
 } from "./message-ordering"
 
@@ -491,15 +491,7 @@ export function applyDirectoryEvent(
           return sessionChanged
         }
         const next = [...messages]
-        if (existing.time.created !== info.time.created) {
-          next.splice(messageIndex, 1)
-          insertMessageInEventOrder(next, info)
-        } else if (isPendingInboxMessage(existing) && !isPendingInboxMessage(info)) {
-          next.splice(messageIndex, 1)
-          insertMessageAboveWaiting(next, info)
-        } else {
-          next[messageIndex] = info
-        }
+        replaceMessageInEventOrder(next, messageIndex, info)
         draft.message[info.sessionID] = next
       } else {
         const next = [...messages]
@@ -532,15 +524,7 @@ export function applyDirectoryEvent(
       const updated = applyMessagePatch(existing, patch)
       if (updated === existing || areJsonEquivalent(existing, updated)) return false
       const next = [...messages]
-      if (existing.time.created !== updated.time.created) {
-        next.splice(messageIndex, 1)
-        insertMessageInEventOrder(next, updated)
-      } else if (isPendingInboxMessage(existing) && !isPendingInboxMessage(updated)) {
-        next.splice(messageIndex, 1)
-        insertMessageAboveWaiting(next, updated)
-      } else {
-        next[messageIndex] = updated
-      }
+      replaceMessageInEventOrder(next, messageIndex, updated)
       draft.message[sessionID] = next
       return true
     }
@@ -777,10 +761,12 @@ export function applyDirectoryEvent(
 
 function trimSessions(draft: State) {
   if (draft.session.length <= draft.limit) return
-  const isBlocking = (sessionID: string) =>
-    (draft.permission[sessionID]?.length ?? 0) > 0 || (draft.form[sessionID]?.length ?? 0) > 0
+  const isInUse = (sessionID: string) =>
+    draft.message[sessionID] !== undefined
+    || (draft.permission[sessionID]?.length ?? 0) > 0
+    || (draft.form[sessionID]?.length ?? 0) > 0
   const trimmable = draft.session
-    .filter((session) => !isBlocking(session.id))
+    .filter((session) => !isInUse(session.id))
     .sort((a, b) => a.time.created - b.time.created)
   const excess = trimmable.length - draft.limit
   if (excess <= 0) return

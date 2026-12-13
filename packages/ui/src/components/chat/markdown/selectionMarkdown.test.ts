@@ -54,6 +54,7 @@ test('whole blocks serialize to their markdown form', () => {
   const root = render([
     '<h2>Plan</h2>',
     '<p>Run <code>bun test</code> and read <a href="https://example.com/docs">the docs</a>, <strong>not</strong> <em>guess</em>.</p>',
+    '<p>See <a href="https://models.dev/x">models.dev/x</a> on <a href="http://localhost:3000">localhost:3000</a>, <a href="http://example.com">example.com</a> and <a href="https://docs.astro.build">docs.astro.build</a>.</p>',
     '<ul><li>first</li><li>second<ul><li>nested</li></ul></li></ul>',
     '<ol start="3"><li>three</li><li>four</li></ol>',
     '<blockquote><p>quoted</p></blockquote>',
@@ -63,6 +64,7 @@ test('whole blocks serialize to their markdown form', () => {
   expect(serializeRenderedMarkdown(root)).toBe([
     '## Plan',
     'Run `bun test` and read [the docs](https://example.com/docs), **not** *guess*.',
+    'See models.dev/x on localhost:3000, [example.com](http://example.com) and [docs.astro.build](https://docs.astro.build).',
     '- first\n- second\n  - nested',
     '3. three\n4. four',
     '> quoted',

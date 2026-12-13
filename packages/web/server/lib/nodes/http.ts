@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import type { Application, ExpressFactory, Request, Response } from '../shared/http-contracts.js';
 import { NodeError, failureMessage } from './errors.js';
+import { registerNodeGuestRoutes } from './guests.js';
 import type { NodesHost } from './host.js';
 import { parseNodeKey } from './paths.js';
 import { PREVIEW_HOSTNAME } from './preview-listeners.js';
@@ -87,6 +88,8 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
     res.setHeader('Cache-Control', 'no-store');
     void work(host).catch((error) => fail(res, error instanceof Error ? error : new Error(String(error))));
   };
+
+  registerNodeGuestRoutes(app, { express, getHost, blockedMessage, isHubCaller, fail });
 
   const nodeIdOf = (value: string | undefined) => (value && NODE_ID.test(value) ? value : null);
 

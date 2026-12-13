@@ -16,6 +16,7 @@ import type { useComposerAutocompleteState } from './useComposerAutocompleteStat
 import { useUIStore } from '@/stores/useUIStore';
 import { shouldSubmitEnter } from '../../composer/keyboardPolicy';
 import { getDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
+import type { InlinePickerHandle } from '@/components/inline-picker/useInlinePicker';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { eventMatchesShortcut, getEffectiveShortcutCombo, normalizeCombo } from '@/lib/shortcuts';
 import { getMarkdownAutoPairEdit, getOrderedListContinuationEdit } from '../../composer/text';
@@ -106,18 +107,21 @@ export function createComposerKeyHandler({
             return;
         }
 
-        const autocomplete = openAutocomplete === 'command' ? commandRef.current
+        const autocomplete: InlinePickerHandle | null = openAutocomplete === 'command' ? commandRef.current
             : openAutocomplete === 'skill' ? skillRef.current
                 : openAutocomplete === 'snippet' ? snippetRef.current
                     : openAutocomplete === 'mention' ? mentionRef.current
                         : openAutocomplete === 'emoji' && emojiRef.current?.hasResults?.() ? emojiRef.current
                             : null;
         const autocompleteKey = getDropdownNavigationKey(e) ?? e.key;
+        let activeAutocomplete = openAutocomplete;
         if (autocomplete && (autocompleteKey === 'Enter' || autocompleteKey === 'ArrowUp' || autocompleteKey === 'ArrowDown' || autocompleteKey === 'Escape' || autocompleteKey === 'Tab')) {
-            e.preventDefault();
-            e.stopPropagation();
-            autocomplete.handleKeyDown(autocompleteKey);
-            return;
+            if (autocomplete.handleKeyDown(autocompleteKey) !== false) {
+                e.preventDefault();
+                e.stopPropagation();
+                return;
+            }
+            activeAutocomplete = null;
         }
 
         if (e.key === 'Enter' && e.altKey && !e.ctrlKey && !e.metaKey) {
@@ -148,14 +152,14 @@ export function createComposerKeyHandler({
                 ? 1
                 : 0;
 
-        if (!isBtwActive && cycleAgentDirection !== 0 && openAutocomplete === null) {
+        if (!isBtwActive && cycleAgentDirection !== 0 && activeAutocomplete === null) {
             e.preventDefault();
             e.stopPropagation();
             handleCycleAgent(cycleAgentDirection);
             return;
         }
 
-        const isAnyAutocompleteOpen = openAutocomplete !== null;
+        const isAnyAutocompleteOpen = activeAutocomplete !== null;
         const cursorAtStart = composerRef.current?.getSelection().start === 0 && composerRef.current?.getSelection().end === 0;
         const cursorAtEnd = composerRef.current?.getSelection().start === message.length && composerRef.current?.getSelection().end === message.length;
         const canNavigateHistoryUp = !isAnyAutocompleteOpen && (message.length === 0 || cursorAtStart);

@@ -63,6 +63,7 @@ import { openMobileSession, renameMobileSession, runMobileSubtreeAction, selectM
 import type { MobileTreeGeometry } from './mobileSidebarGeometry';
 import { useMobileRowSwipe, useMobileSidebarActions, useMobileSidebarRowsStore } from './mobileSidebarState';
 import { MobileRowMenu } from './MobileRowMenu';
+import { copySessionLink } from '@/lib/sessionClipboard';
 import { MOBILE_ACTIVE_ROW_CLASS, MobileRowChevron, MobileSlotChevron, MobileTwoLineLayout } from './mobileRowParts';
 import { rowPlaceIcon } from '@/components/session/sidebar/sessions/rowPlace';
 
@@ -366,6 +367,10 @@ export const MobileSessionRow: React.FC<{
           {t('sessions.sidebar.session.menu.takeOver')}
         </ContextMenuItem>
       ) : null}
+      <ContextMenuItem onClick={() => { void copySessionLink(session.id, t); }}>
+        <Icon name="link" className="me-1 size-4" />
+        {t('sessions.sidebar.session.menu.copySessionLink')}
+      </ContextMenuItem>
       <ContextMenuItem onClick={() => { void runMobileSubtreeAction('archive', session, t); }}>
         <Icon name="archive" className="me-1 size-4" />
         {t('sessions.sidebar.bulkActions.archive')}

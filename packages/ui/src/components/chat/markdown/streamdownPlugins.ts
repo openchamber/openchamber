@@ -5,11 +5,13 @@ import type { Plugin, Processor } from 'unified';
 import type { Root, RootContent } from 'mdast';
 import rehypeSanitize from 'rehype-sanitize';
 import { remarkAlerts, MARKDOWN_ALERT_KINDS } from './remarkAlerts';
+import { remarkBareLinks } from './remarkBareLinks';
 import { remarkDisclosures } from './remarkDisclosures';
 import { remarkMathCompatibility } from './remarkMathCompatibility';
 import { rehypeMarkdownPolicy, rehypeRestoreMarkdownLinks } from './rehypeMarkdownPolicy';
 import { rehypeTextDirection } from './rehypeTextDirection';
 import { isInvisibleText } from '@/lib/invisibleText';
+import { buildSessionLink, findBareSessionIds } from '@/lib/sessionLinks';
 import { remarkPluginsWithoutSingleTilde, strictTildes } from './streamdownGfm';
 
 // external: https://github.com/micromark/micromark#syntax-extensions GFM and CJK registrations merge, so both must disable single tildes.
@@ -39,7 +41,7 @@ const schema: NonNullable<Parameters<typeof rehypeSanitize>[0]> = {
   strip: ['script', 'style', 'iframe', 'object', 'embed', 'svg', 'math', 'form'],
   attributes: {
     '*': ['align', 'alt', 'checked', 'colSpan', 'height', 'media', 'open', 'rowSpan', 'start', 'title', 'width'],
-    a: ['href', 'id', 'ariaDescribedBy', 'ariaLabel', 'dataFootnoteRef', 'dataFootnoteBackref', 'dataOcLinkSource', 'dataOcReference', 'dataOcGuestLink'],
+    a: ['href', 'id', 'ariaDescribedBy', 'ariaLabel', 'dataFootnoteRef', 'dataFootnoteBackref', 'dataOcLinkSource', 'dataOcReference', 'dataOcGuestLink', 'dataOcBareLink'],
     // external: https://docs.gitlab.com/user/project/merge_requests/reviews/suggestions/ Suggestion fence languages can include colon-delimited line ranges.
     code: [['className', /^language-[\w#+.:-]+$/, 'math-inline', 'math-display'], 'metastring'],
     img: ['src', 'srcSet', 'alt', 'dataOcMediaSource'],
@@ -66,14 +68,18 @@ function remarkSessionLinks() {
       for (let i = 0; i < children.length; i++) {
         const child = children[i];
         if (child.type !== 'text') { walk(child); continue; }
-        const matches = Array.from(child.value.matchAll(/\bopenchamber:\/\/session\/[A-Za-z0-9_-]{1,128}(?:\?message=[A-Za-z0-9_-]{1,128})?/g));
+        const matches = [
+          ...Array.from(child.value.matchAll(/\bopenchamber:\/\/session\/[A-Za-z0-9_-]{1,128}(?:\?message=[A-Za-z0-9_-]{1,128})?/g), (match) => ({ start: match.index, text: match[0], url: match[0] })),
+          ...findBareSessionIds(child.value).map(({ start, sessionId }) => ({ start, text: sessionId, url: buildSessionLink(sessionId) })),
+        ].sort((a, b) => a.start - b.start);
         if (matches.length === 0) continue;
         const replacement: RootContent[] = [];
         let offset = 0;
         for (const match of matches) {
-          if (match.index > offset) replacement.push({ type: 'text', value: child.value.slice(offset, match.index) });
-          replacement.push({ type: 'link', url: match[0], children: [{ type: 'text', value: match[0] }] });
-          offset = match.index + match[0].length;
+          if (match.start < offset) continue;
+          if (match.start > offset) replacement.push({ type: 'text', value: child.value.slice(offset, match.start) });
+          replacement.push({ type: 'link', url: match.url, children: [{ type: 'text', value: match.text }] });
+          offset = match.start + match.text.length;
         }
         if (offset < child.value.length) replacement.push({ type: 'text', value: child.value.slice(offset) });
         children.splice(i, 1, ...replacement);
@@ -103,7 +109,7 @@ function remarkVisibleBlocks() {
 
 function createOptions(allowRawHtml: boolean, isVSCode: boolean, singleTilde: boolean): Pick<StreamdownProps, 'remarkPlugins' | 'rehypePlugins'> {
   return {
-    remarkPlugins: [...(singleTilde ? Object.values(defaultRemarkPlugins) : remarkPluginsWithoutSingleTilde), remarkDisclosures, remarkAlerts, remarkVisibleBlocks, remarkSessionLinks],
+    remarkPlugins: [...(singleTilde ? Object.values(defaultRemarkPlugins) : remarkPluginsWithoutSingleTilde), remarkDisclosures, remarkAlerts, remarkVisibleBlocks, remarkSessionLinks, remarkBareLinks],
     rehypePlugins: [
       ...(allowRawHtml ? [defaultRehypePlugins.raw] : []),
       [rehypeMarkdownPolicy, { isVSCode }],

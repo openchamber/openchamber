@@ -12,8 +12,10 @@ import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
 import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
+import { fileDownloadsI18n } from './file-downloads.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { mcpAppsI18n } from './mcp-apps.i18n';
 import { browserAuthI18n } from './browser-auth.i18n';
 import { accountLoginI18n } from './account-login.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
@@ -246,8 +248,10 @@ export const dict: LocaleDictionary = {
   ...surfacePanelI18n.fr,
   ...fileArtifactsI18n.fr,
   ...fileContentSearchI18n.fr,
+  ...fileDownloadsI18n.fr,
   ...fileEditorAidsI18n.fr,
   ...htmlRenderI18n.fr,
+  ...mcpAppsI18n.fr,
   ...browserAuthI18n.fr,
   ...accountLoginI18n.fr,
   ...documentToolbarI18n.fr,
@@ -2326,7 +2330,6 @@ export const dict: LocaleDictionary = {
   'chat.emptyState.draftTitle': 'Sur quoi travaillons-nous ?',
   'chat.emptyState.draftTitleWithProject': 'Sur quoi travaillons-nous dans {project} ?',
   'chat.scrollToBottom.aria': 'Faire défiler vers le bas',
-  'chat.scrollToReplyStart.aria': 'Faire défiler au début de la réponse',
   'chat.promptNavigator.aria': 'Navigation des prompts',
   'chat.promptNavigator.currentPrompt': 'Prompt actuel',
   'chat.promptNavigator.loadMore': 'Charger plus de prompts',

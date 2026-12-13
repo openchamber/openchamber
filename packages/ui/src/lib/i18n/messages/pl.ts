@@ -12,8 +12,10 @@ import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
 import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
+import { fileDownloadsI18n } from './file-downloads.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { mcpAppsI18n } from './mcp-apps.i18n';
 import { browserAuthI18n } from './browser-auth.i18n';
 import { accountLoginI18n } from './account-login.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
@@ -246,8 +248,10 @@ export const dict: Record<I18nKey, string> = {
   ...surfacePanelI18n.pl,
   ...fileArtifactsI18n.pl,
   ...fileContentSearchI18n.pl,
+  ...fileDownloadsI18n.pl,
   ...fileEditorAidsI18n.pl,
   ...htmlRenderI18n.pl,
+  ...mcpAppsI18n.pl,
   ...browserAuthI18n.pl,
   ...accountLoginI18n.pl,
   ...documentToolbarI18n.pl,
@@ -1126,7 +1130,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.draftStarters.sectionPinned': 'Twoje startery',
   'chat.draftStarters.moveToFront': 'Przenieś na początek',
   'chat.scrollToBottom.aria': 'Przewiń na dół',
-  'chat.scrollToReplyStart.aria': 'Przewiń do początku odpowiedzi',
   'chat.promptNavigator.aria': 'Nawigacja promptów',
   'chat.promptNavigator.currentPrompt': 'Bieżący prompt',
   'chat.promptNavigator.loadMore': 'Wczytaj więcej promptów',

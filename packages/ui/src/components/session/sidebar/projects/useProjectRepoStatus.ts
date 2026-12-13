@@ -6,7 +6,7 @@ import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import type { RuntimeAPIs } from '@/lib/api/types';
 
-type Project = { id: string; path: string; normalizedPath: string };
+type Project = { id: string; path: string; normalizedPath: string; online?: boolean };
 const ROOT_BRANCH_TTL_MS = 5 * 60_000;
 
 type Args = {
@@ -19,12 +19,12 @@ type Args = {
 
 export const useProjectRepoStatus = (args: Args): void => {
   const {
-    normalizedProjects,
     enabled = true,
     gitRepoStatus,
     setProjectRepoStatus,
     setProjectRootBranches,
   } = args;
+  const normalizedProjects = React.useMemo(() => args.normalizedProjects.filter((project) => project.online !== false), [args.normalizedProjects]);
 
   const { git } = useRuntimeAPIs();
   const ensureStatus = useGitStore((state) => state.ensureStatus);

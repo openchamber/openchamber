@@ -16,6 +16,7 @@ export interface AutocompleteTrigger {
 export interface TriggerContext {
     inputMode: 'normal' | 'shell';
     mentionsEnabled?: boolean;
+    snippetsEnabled?: boolean;
     inputSource?: FileMentionAutocompleteInputSource;
     insertedText?: string;
     mentionContinuesPastSpace?: (query: string) => boolean;
@@ -68,7 +69,7 @@ export function resolveAutocompleteTrigger(
 
     return matchCommandPalette(value, cursorPosition)
         ?? matchInlineToken(value, cursorPosition, '$', 'skill')
-        ?? matchInlineToken(value, cursorPosition, '#', 'snippet')
+        ?? (context.snippetsEnabled === false ? null : matchInlineToken(value, cursorPosition, '#', 'snippet'))
         ?? matchMention(value, cursorPosition, context)
         ?? matchEmoji(value, cursorPosition, context);
 }

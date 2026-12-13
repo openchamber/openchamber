@@ -2,7 +2,7 @@ import { SpaceError, spaceErrorProperty } from './errors.js';
 import { transferValue } from './code-transfer.js';
 import type { createHostCatalog } from './host-catalog.js';
 import type { SpaceGrant, SecretSource } from './space-records.js';
-import type { GrantRequest } from './journey.js';
+import type { GrantRequest } from './journey-requests.js';
 
 const HEADER_BY_PROVIDER = new Map<string, string>([
   ['anthropic', 'x-api-key'],

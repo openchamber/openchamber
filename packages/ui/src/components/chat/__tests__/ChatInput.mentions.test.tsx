@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { Window } from 'happy-dom';
 import type { RuntimeAPIs } from '@/lib/api/types';
 import type { Session } from '@/lib/opencode/model';
+import type { ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 
 const browser = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, {
@@ -107,6 +108,7 @@ plugin({
 const { act } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { EditorView } = await import('@codemirror/view');
+const { deleteCharBackward, undo } = await import('@codemirror/commands');
 const { I18nProvider } = await import('@/lib/i18n');
 const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
 const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
@@ -131,6 +133,8 @@ const { rememberEffort } = await import('@/lib/modelEfforts');
 const { useSelectionStore } = await import('@/sync/selection-store');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useMessageQueueStore, getMessageQueueKey } = await import('@/stores/messageQueueStore');
+const { isQueuedDelivered } = await import('@/stores/messageQueuePanels');
+const { registerRuntimeAPIs } = await import('@/contexts/runtimeAPIRegistry');
 const { useSessionGoalArmStore } = await import('@/stores/useSessionGoalArmStore');
 const { createContextPart } = await import('@/lib/messages/contextParts');
 const { readLinkedReferences } = await import('../composer/linkedReferenceDrafts');
@@ -349,6 +353,63 @@ test('the queued row Send preserves the newer remembered effort', async () => {
   }
 });
 
+test('in VS Code, a queued row Send marks the row delivered once OpenCode confirms it as a prompt; a failed Send, an Edit or a shell run marks nothing, and a failed mark leaves the send alone', async () => {
+  registerRuntimeAPIs({ ...runtimeAPIs, runtime: { ...runtimeAPIs.runtime, isVSCode: true } });
+  const locks = Object.getOwnPropertyDescriptor(browser.navigator, 'locks');
+  let lockFails = false;
+  Object.defineProperty(browser.navigator, 'locks', { configurable: true, value: {
+    query: async () => ({ held: [], pending: [] }),
+    request: async <T,>(_name: string, run: () => T) => {
+      if (lockFails) throw new Error('lock refused');
+      return run();
+    },
+  } });
+  const row = (id: string) => ({ id, content: id, text: id, createdAt: 1, sendConfig: { providerID: 'provider', modelID: 'model' } });
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
+  const take = spyOn(useMessageQueueStore.getState(), 'takeForSend');
+  const shell = spyOn(opencodeClient, 'shellSession').mockResolvedValue('msg_shell');
+  try {
+    await withComposer(async ({ sessionId, container, view, key: pressKey }) => {
+      const key = getMessageQueueKey({ runtimeKey: getRuntimeKey(), directory: DIRECTORY, sessionId });
+      const press = async (queued: ReturnType<typeof row>, action: 'send' | 'edit') => {
+        take.mockResolvedValueOnce([queued]);
+        await act(async () => useMessageQueueStore.setState({ queuedMessages: { [key]: [queued] } }));
+        const group = container.querySelector('[role="group"][aria-label="Queued messages"]');
+        const button = Array.from(group?.querySelectorAll('button') ?? []).find((candidate) => candidate.textContent?.trim() === action);
+        await act(async () => button?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+        await settle();
+      };
+      await press(row('queued-confirmed'), 'send');
+      send.mockRejectedValueOnce(new Error('session.prompt failed: unexpected status'));
+      await press(row('queued-rejected'), 'send');
+      await press(row('queued-edited'), 'edit');
+      expect(['queued-confirmed', 'queued-rejected', 'queued-edited'].map(isQueuedDelivered)).toEqual([true, false, false]);
+
+      await act(async () => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '' } }));
+      await pressKey('!');
+      await press(row('queued-shell'), 'send');
+      await pressKey('Escape');
+      expect([shell.mock.calls.length, isQueuedDelivered('queued-shell')]).toEqual([1, false]);
+
+      await act(async () => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '' } }));
+      lockFails = true;
+      await press(row('queued-unmarked'), 'send');
+
+      expect(send.mock.calls.length).toBe(3);
+      expect([isQueuedDelivered('queued-unmarked'), view.state.doc.toString()]).toEqual([false, '']);
+    });
+  } finally {
+    useMessageQueueStore.setState({ queuedMessages: {} });
+    localStorage.removeItem('openchamber.queuedDeliveries.v1');
+    if (locks) Object.defineProperty(browser.navigator, 'locks', locks);
+    else Reflect.deleteProperty(browser.navigator, 'locks');
+    registerRuntimeAPIs(null);
+    shell.mockRestore();
+    take.mockRestore();
+    send.mockRestore();
+  }
+});
+
 test('the queued row Send that fails puts the message back in the composer with its file, issue and goal', async () => {
   const send = spyOn(opencodeClient, 'sendMessage').mockRejectedValue(new Error('session.prompt failed: unexpected status'));
   const notes = {
@@ -467,6 +528,849 @@ test('a queued row Send that fails after a session switch restores the text to i
     useSessionGoalArmStore.getState().setArmed(false);
     take.mockRestore();
     send.mockRestore();
+  }
+});
+
+// The input method writes into the first line's DOM, as a browser does, so CodeMirror reads it as composed text.
+// CodeMirror reads some DOM changes a frame late on purpose, such as Android Chrome's composition end: its DOMObserver
+// holds the read while delayedFlush keeps a frame id and reads in that frame. This file's frame ids are negative, so the
+// test holds the read the same way itself.
+const holdDomReadForAFrame = (view: InstanceType<typeof EditorView>) => {
+  const observer = 'observer' in view ? view.observer : null;
+  if (!(observer instanceof Object) || !('delayedFlush' in observer) || !('flush' in observer) || !(observer.flush instanceof Function)) {
+    throw new Error('CodeMirror no longer holds a DOM read in delayedFlush');
+  }
+  const flush = observer.flush;
+  observer.delayedFlush = 1;
+  requestAnimationFrame(() => {
+    observer.delayedFlush = -1;
+    flush.call(observer);
+  });
+};
+
+const compose = (content: HTMLElement) => ({
+  start: () => act(async () => content.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))),
+  write: (line: string) => act(async () => { content.querySelector('.cm-line')!.textContent = line; await yieldToEventLoop(); }),
+  end: () => act(async () => content.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))),
+});
+
+test('the first Send after a composition sends the failed message the composition held back', async () => {
+  let fail!: (error: Error) => void;
+  const send = spyOn(opencodeClient, 'sendMessage')
+    .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }))
+    .mockImplementation(sendResolvingSelection);
+  try {
+    await withComposer(async ({ container, view, type, key }) => {
+      const content = container.querySelector<HTMLElement>('.cm-content')!;
+      const ime = compose(content);
+      await type('first message');
+      await key('Enter');
+      await ime.start();
+      await ime.write('にほ');
+      await act(async () => fail(new Error('session.prompt failed: unexpected status')));
+      await settle();
+      expect(view.state.doc.toString()).toBe('にほ');
+      await act(async () => content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: true, bubbles: true, cancelable: true })));
+      await settle();
+      expect(send.mock.calls.length).toBe(1);
+      await ime.write('日本');
+      await act(async () => {
+        content.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+        content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      });
+      await settle();
+      expect(send.mock.calls.length).toBe(2);
+      expect(send.mock.calls[1]?.[0].text).toBe('日本\n\nfirst message');
+    });
+  } finally {
+    send.mockRestore();
+  }
+});
+
+test('a Send click while the composition never reported its end sends the failed message the composition held back', async () => {
+  let fail!: (error: Error) => void;
+  const send = spyOn(opencodeClient, 'sendMessage')
+    .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }))
+    .mockImplementation(sendResolvingSelection);
+  try {
+    await withComposer(async ({ container, view, type, key }) => {
+      const ime = compose(container.querySelector<HTMLElement>('.cm-content')!);
+      await type('first message');
+      await key('Enter');
+      await ime.start();
+      await ime.write('にほ');
+      await act(async () => fail(new Error('session.prompt failed: unexpected status')));
+      await settle();
+      expect(view.compositionStarted).toBe(true);
+      await act(async () => container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+      await settle();
+      expect(send.mock.calls.length).toBe(2);
+      expect(send.mock.calls[1]?.[0].text).toBe('にほ\n\nfirst message');
+    });
+  } finally {
+    send.mockRestore();
+  }
+});
+
+// Chrome for Android announces Backspace only in beforeinput; CodeMirror defers it to the next frame, before any
+// DOM change, and applies it there. This file's frame ids are negative, so the test defers it the same way itself.
+const deferBackspace = (content: HTMLElement, view: InstanceType<typeof EditorView>) => {
+  content.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'deleteContentBackward' }));
+  requestAnimationFrame(() => { deleteCharBackward(view); });
+};
+
+for (const [via, submit] of [
+  ['Send', (container: HTMLElement) => container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))],
+  ['a skill preset', () => attachmentInput.useInputStore.getState().requestPresetSubmit('Review this', 'skill')],
+] as const) {
+  test(`${via} right after a deferred Backspace sends the text after it with the failed message`, async () => {
+    let fail!: (error: Error) => void;
+    const send = spyOn(opencodeClient, 'sendMessage')
+      .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }))
+      .mockImplementation(sendResolvingSelection);
+    try {
+      await withComposer(async ({ container, view, type, key }) => {
+        const content = container.querySelector<HTMLElement>('.cm-content')!;
+        const ime = compose(content);
+        await type('first message');
+        await key('Enter');
+        await ime.start();
+        await ime.write('にほ');
+        await act(async () => fail(new Error('session.prompt failed: unexpected status')));
+        await ime.end();
+        await settle();
+        expect(view.state.doc.toString()).toBe('にほ\n\nfirst message');
+        await act(async () => {
+          view.dispatch({ selection: { anchor: 2 } });
+          deferBackspace(content, view);
+          submit(container);
+        });
+        await settle();
+        expect(send.mock.calls.length).toBe(2);
+        expect(send.mock.calls[1]?.[0].text).toBe(`${via === 'Send' ? '' : 'Review this\n'}に\n\nfirst message`);
+      });
+    } finally {
+      send.mockRestore();
+    }
+  });
+}
+
+test('a Send click before the editor read the last committed character sends it with the failed message', async () => {
+  let fail!: (error: Error) => void;
+  const send = spyOn(opencodeClient, 'sendMessage')
+    .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }))
+    .mockImplementation(sendResolvingSelection);
+  try {
+    await withComposer(async ({ container, view, type, key }) => {
+      const content = container.querySelector<HTMLElement>('.cm-content')!;
+      const ime = compose(content);
+      await type('first message');
+      await key('Enter');
+      await ime.start();
+      await ime.write('にほ');
+      await act(async () => fail(new Error('session.prompt failed: unexpected status')));
+      await settle();
+      await act(async () => {
+        holdDomReadForAFrame(view);
+        content.querySelector('.cm-line')!.textContent = '日本';
+        content.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: '日本' }));
+        content.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '日本' }));
+        container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      await settle();
+      expect(send.mock.calls.length).toBe(2);
+      expect(send.mock.calls[1]?.[0].text).toBe('日本\n\nfirst message');
+      expect(view.state.doc.toString()).toBe('');
+    });
+  } finally {
+    send.mockRestore();
+  }
+});
+
+test('a skill preset submitted during a composition sends the failed message the composition held back', async () => {
+  let fail!: (error: Error) => void;
+  const send = spyOn(opencodeClient, 'sendMessage')
+    .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }))
+    .mockImplementation(sendResolvingSelection);
+  try {
+    await withComposer(async ({ container, type, key }) => {
+      const ime = compose(container.querySelector<HTMLElement>('.cm-content')!);
+      await type('first message');
+      await key('Enter');
+      await ime.start();
+      await ime.write('にほ');
+      await act(async () => fail(new Error('session.prompt failed: unexpected status')));
+      await settle();
+      await act(async () => attachmentInput.useInputStore.getState().requestPresetSubmit('Review this', 'skill'));
+      await settle();
+      expect(send.mock.calls.length).toBe(2);
+      expect(send.mock.calls[1]?.[0].text).toBe('Review this\nにほ\n\nfirst message');
+    });
+  } finally {
+    send.mockRestore();
+  }
+});
+
+test('a skill preset waiting for the editor to read its input stops when the user opens another session', async () => {
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
+  try {
+    await withComposer(async ({ sessionId, container, view, type }) => {
+      const other = `${sessionId}_other`;
+      const otherDraft = { runtimeKey: getRuntimeKey(), directory: DIRECTORY, sessionId: other };
+      writeChatDraft(otherDraft, 'B draft', []);
+      const content = container.querySelector<HTMLElement>('.cm-content')!;
+      await type('note for A');
+      await act(async () => {
+        holdDomReadForAFrame(view);
+        content.querySelector('.cm-line')!.textContent = 'note for A!';
+        content.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: '!' }));
+        attachmentInput.useInputStore.getState().requestPresetSubmit('Review this', 'skill');
+      });
+      await act(async () => useSessionUIStore.setState({ currentSessionId: other }));
+      await settle();
+      expect(send.mock.calls.length).toBe(0);
+      expect(readChatDraft(otherDraft).text).toBe('B draft');
+    });
+  } finally {
+    send.mockRestore();
+  }
+});
+
+test('a session switch during a composition keeps the held failed message with its own session', async () => {
+  let fail!: (error: Error) => void;
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+  try {
+    await withComposer(async ({ sessionId, container, view, type, key }) => {
+      const other = `${sessionId}_other`;
+      const otherDraft = { runtimeKey: getRuntimeKey(), directory: DIRECTORY, sessionId: other };
+      writeChatDraft(otherDraft, 'B draft', []);
+      const content = container.querySelector<HTMLElement>('.cm-content')!;
+      const ime = compose(content);
+      await type('first message');
+      await key('Enter');
+      await ime.start();
+      await ime.write('にほ');
+      await act(async () => fail(new Error('session.prompt failed: unexpected status')));
+      await settle();
+      await ime.write('にほん');
+      await act(async () => useSessionUIStore.setState({ currentSessionId: other }));
+      await settle();
+      await ime.write('にほんご');
+      await settle();
+      await settle();
+      expect(readChatDraft(otherDraft).text).toBe('B draft');
+      await ime.end();
+      await settle();
+      expect(view.state.doc.toString()).toBe('B draft');
+      await act(async () => { undo(view); });
+      expect(view.state.doc.toString()).toBe('B draft');
+      await act(async () => useSessionUIStore.setState({ currentSessionId: sessionId }));
+      await settle();
+      expect(view.state.doc.toString()).toBe('にほん\n\nfirst message');
+    });
+  } finally {
+    send.mockRestore();
+  }
+});
+
+test('a composer closed during a composition saves the held failed message with its draft', async () => {
+  let fail!: (error: Error) => void;
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+  let draft: ChatDraftIdentity | null = null;
+  try {
+    await withComposer(async ({ sessionId, container, type, key }) => {
+      draft = { runtimeKey: getRuntimeKey(), directory: DIRECTORY, sessionId };
+      const ime = compose(container.querySelector<HTMLElement>('.cm-content')!);
+      await type('first message');
+      await key('Enter');
+      await ime.start();
+      await ime.write('にほ');
+      await act(async () => fail(new Error('session.prompt failed: unexpected status')));
+      await settle();
+      await ime.write('にほん');
+    });
+    expect(readChatDraft(draft).text).toBe('にほん\n\nfirst message');
+  } finally {
+    send.mockRestore();
+  }
+});
+
+test('a failed send with a queued follow-up gives both back during a composition', async () => {
+  let fail!: (error: Error) => void;
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+  const queued = { id: 'queued-follow', content: 'queued follow up', text: 'queued follow up', createdAt: 1, sendConfig: { providerID: 'provider', modelID: 'model' } };
+  const take = spyOn(useMessageQueueStore.getState(), 'takeForSend').mockResolvedValue([queued]);
+  try {
+    await withComposer(async ({ sessionId, container, view, type, key }) => {
+      const identity = { runtimeKey: getRuntimeKey(), directory: DIRECTORY, sessionId };
+      await act(async () => useMessageQueueStore.setState({ queuedMessages: { [getMessageQueueKey(identity)]: [queued] } }));
+      const ime = compose(container.querySelector<HTMLElement>('.cm-content')!);
+      await type('first message');
+      await key('Enter');
+      await ime.start();
+      await ime.write('にほ');
+      await act(async () => fail(new Error('session.prompt failed: unexpected status')));
+      await settle();
+      await ime.end();
+      await settle();
+      expect(view.state.doc.toString()).toBe('にほ\n\nqueued follow up\n\nfirst message');
+    });
+  } finally {
+    useMessageQueueStore.setState({ queuedMessages: {} });
+    take.mockRestore();
+    send.mockRestore();
+  }
+});
+
+const hiddenContext = () => attachmentInput.useInputStore.getState().getPendingSyntheticParts(null)?.map(({ text }) => text) ?? null;
+
+test('a send that fails after a session switch gives its hidden context back to its own draft only', async () => {
+  let fail!: (error: Error) => void;
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(() => new Promise((_, reject) => { fail = reject; }));
+  try {
+    await withComposer(async ({ sessionId, view, type, key }) => {
+      await act(async () => attachmentInput.useInputStore.getState().setPendingSyntheticParts([{ text: 'conflict details', synthetic: true }]));
+      await type('Resolve the conflicts');
+      await key('Enter');
+      expect(send.mock.calls.length).toBe(1);
+      expect(hiddenContext()).toBeNull();
+      await act(async () => useSessionUIStore.setState({ currentSessionId: `${sessionId}_other` }));
+      await settle();
+      await act(async () => fail(new Error('session.prompt failed: unexpected status')));
+      await settle();
+      expect(hiddenContext()).toBeNull();
+      await act(async () => useSessionUIStore.setState({ currentSessionId: sessionId }));
+      await settle();
+      expect(view.state.doc.toString()).toBe('Resolve the conflicts');
+      expect(hiddenContext()).toEqual(['conflict details']);
+    });
+  } finally {
+    attachmentInput.useInputStore.getState().setPendingSyntheticParts(null);
+    send.mockRestore();
+  }
+});
+
+const conflictParts = () => [{ text: 'conflict details', synthetic: true }, { text: 'conflict payload', synthetic: true }];
+
+test('a failed send keeps its hidden context with its draft: another session sends none of it, the retry sends it once', async () => {
+  const send = spyOn(opencodeClient, 'sendMessage')
+    .mockImplementationOnce(async () => { throw new Error('session.prompt failed: unexpected status'); })
+    .mockImplementation(sendResolvingSelection);
+  const sentContext = (call: number) => send.mock.calls[call]?.[0].context?.map(({ text }) => text) ?? [];
+  try {
+    await withComposer(async ({ sessionId, view, type, key }) => {
+      await act(async () => attachmentInput.useInputStore.getState().setPendingSyntheticParts(conflictParts()));
+      await type('Resolve the conflicts');
+      await key('Enter');
+      expect(view.state.doc.toString()).toBe('Resolve the conflicts');
+      await act(async () => useSessionUIStore.setState({ currentSessionId: `${sessionId}_other` }));
+      await settle();
+      await type('Another question');
+      await key('Enter');
+      expect(sentContext(1)).toEqual([]);
+      await act(async () => useSessionUIStore.setState({ currentSessionId: sessionId }));
+      await settle();
+      expect(view.state.doc.toString()).toBe('Resolve the conflicts');
+      await key('Enter');
+      expect(send.mock.calls.length).toBe(3);
+      expect(sentContext(2)).toEqual(['conflict details', 'conflict payload']);
+    });
+  } finally {
+    attachmentInput.useInputStore.getState().setPendingSyntheticParts(null);
+    send.mockRestore();
+  }
+});
+
+test('a queued row Send leaves the composer its recovered hidden context for the composer\'s own retry', async () => {
+  const send = spyOn(opencodeClient, 'sendMessage')
+    .mockImplementationOnce(async () => { throw new Error('session.prompt failed: unexpected status'); })
+    .mockImplementation(sendResolvingSelection);
+  const queued = { id: 'queued-other', content: 'other follow up', text: 'other follow up', createdAt: 1, sendConfig: { providerID: 'provider', modelID: 'model' } };
+  const take = spyOn(useMessageQueueStore.getState(), 'takeForSend').mockResolvedValue([queued]);
+  try {
+    await withComposer(async ({ sessionId, container, type, key }) => {
+      await act(async () => attachmentInput.useInputStore.getState().setPendingSyntheticParts(conflictParts()));
+      await type('Resolve the conflicts');
+      await key('Enter');
+      const identity = { runtimeKey: getRuntimeKey(), directory: DIRECTORY, sessionId };
+      await act(async () => useMessageQueueStore.setState({ queuedMessages: { [getMessageQueueKey(identity)]: [queued] } }));
+      await clickQueuedSend(container);
+      expect(send.mock.calls.length).toBe(2);
+      expect(send.mock.calls[1]?.[0].context ?? []).toEqual([]);
+      expect(hiddenContext()).toEqual(['conflict details', 'conflict payload']);
+    });
+  } finally {
+    useMessageQueueStore.setState({ queuedMessages: {} });
+    attachmentInput.useInputStore.getState().setPendingSyntheticParts(null);
+    take.mockRestore();
+    send.mockRestore();
+  }
+});
+
+test('a send that waits for a file while the user opens another session sends its own hidden context and leaves that session\'s', async () => {
+  const originalFetch = globalThis.fetch;
+  const send = spyOn(opencodeClient, 'sendMessage')
+    .mockImplementationOnce(async () => { throw new Error('session.prompt failed: unexpected status'); })
+    .mockImplementation(sendResolvingSelection);
+  // FileReader is browser-owned; the mention read and composer submit stay real.
+  const prepare = spyOn(attachmentInput, 'prepareLocalAttachments').mockImplementation(async (file) => [{
+    id: 'shot', file, filename: file.name, mimeType: 'image/png', size: file.size,
+    dataUrl: 'data:image/png;base64,c2hvdA==', source: 'local',
+  }]);
+  let release!: (response: Response) => void;
+  let started!: () => void;
+  const reading = new Promise<void>((resolve) => { started = resolve; });
+  globalThis.fetch = async (input, init) => {
+    if (String(input).includes('/api/fs/raw')) {
+      started();
+      return new Promise<Response>((resolve) => { release = resolve; });
+    }
+    return originalFetch(input, init);
+  };
+  try {
+    await withComposer(async ({ sessionId, container, type, key, choose }) => {
+      const other = `${sessionId}_other`;
+      await act(async () => useSessionUIStore.setState({ currentSessionId: other }));
+      await settle();
+      await act(async () => attachmentInput.useInputStore.getState().setPendingSyntheticParts(conflictParts()));
+      await type('Resolve the conflicts');
+      await key('Enter');
+      await act(async () => useSessionUIStore.setState({ currentSessionId: sessionId }));
+      await settle();
+      await act(async () => attachmentInput.useInputStore.getState().setPendingSyntheticParts([{ text: 'notes for A', synthetic: true }, { text: 'recovered for A', synthetic: true, id: 'msg_0000000000aaRecovered1' }]));
+      useFileSearchStore.setState({ searchFiles: async () => [{ name: 'shot.png', path: `${DIRECTORY}/shot.png`, relativePath: 'shot.png' }] });
+      await type('@shot');
+      await choose('shot.png');
+      await act(async () => {
+        container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await reading;
+      });
+      await act(async () => useSessionUIStore.setState({ currentSessionId: other }));
+      await settle();
+      await act(async () => release(new Response('image bytes')));
+      await settle();
+      expect(send.mock.calls.length).toBe(2);
+      expect(send.mock.calls[1]?.[0].context?.map(({ text }) => text)).toEqual(['notes for A', 'recovered for A']);
+      expect(send.mock.calls[1]?.[0].context?.[1]?.id).toBe('msg_0000000000aaRecovered1');
+      expect(hiddenContext()).toEqual(['conflict details', 'conflict payload']);
+      await act(async () => useSessionUIStore.setState({ currentSessionId: sessionId }));
+      await settle();
+      expect(hiddenContext()).toBeNull();
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+    attachmentInput.useInputStore.getState().setPendingSyntheticParts(null);
+    prepare.mockRestore();
+    send.mockRestore();
+  }
+});
+
+// Holds the read of a mentioned image until the test releases it. FileReader is browser-owned; the mention read and
+// composer submit stay real.
+const holdImageRead = () => {
+  const originalFetch = globalThis.fetch;
+  const prepare = spyOn(attachmentInput, 'prepareLocalAttachments').mockImplementation(async (file) => [{
+    id: 'shot', file, filename: file.name, mimeType: 'image/png', size: file.size,
+    dataUrl: 'data:image/png;base64,c2hvdA==', source: 'local',
+  }]);
+  let release!: (response: Response) => void;
+  let started!: () => void;
+  const reading = new Promise<void>((resolve) => { started = resolve; });
+  globalThis.fetch = async (input, init) => {
+    if (String(input).includes('/api/fs/raw')) {
+      started();
+      return new Promise<Response>((resolve) => { release = resolve; });
+    }
+    return originalFetch(input, init);
+  };
+  return {
+    reading,
+    release: () => act(async () => release(new Response('image bytes'))),
+    restore: () => { globalThis.fetch = originalFetch; prepare.mockRestore(); },
+  };
+};
+
+const sendWithImage = async ({ container, type, choose }: Composer, reading: Promise<void>) => {
+  useFileSearchStore.setState({ searchFiles: async () => [{ name: 'shot.png', path: `${DIRECTORY}/shot.png`, relativePath: 'shot.png' }] });
+  await type('@shot');
+  await choose('shot.png');
+  await act(async () => {
+    container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await reading;
+  });
+};
+
+test('a send that waits for a file while the user opens another session leaves that session\'s text and draft as they are', async () => {
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
+  const image = holdImageRead();
+  try {
+    await withComposer(async (composer) => {
+      const { sessionId, view } = composer;
+      const draftA = { runtimeKey: getRuntimeKey(), directory: DIRECTORY, sessionId };
+      const draftB = { runtimeKey: getRuntimeKey(), directory: DIRECTORY, sessionId: `${sessionId}_other` };
+      writeChatDraft(draftB, 'B draft @coder', ['coder']);
+      await sendWithImage(composer, image.reading);
+      await act(async () => useSessionUIStore.setState({ currentSessionId: draftB.sessionId }));
+      await settle();
+      expect(view.state.doc.toString()).toBe('B draft @coder');
+      await image.release();
+      await settle();
+      await settle();
+      expect(send.mock.calls.length).toBe(1);
+      expect(view.state.doc.toString()).toBe('B draft @coder');
+      expect(readChatDraft(draftB)).toEqual({ text: 'B draft @coder', confirmedMentions: new Set(['coder']) });
+      expect(readChatDraft(draftA).text).toBe('');
+      await act(async () => useSessionUIStore.setState({ currentSessionId: sessionId }));
+      await settle();
+      expect(view.state.doc.toString()).toBe('');
+    });
+  } finally {
+    image.restore();
+    send.mockRestore();
+  }
+});
+
+test('a send that waits for a file keeps what the user typed in its draft before opening another session', async () => {
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
+  const image = holdImageRead();
+  try {
+    await withComposer(async (composer) => {
+      const { sessionId, view, type } = composer;
+      await sendWithImage(composer, image.reading);
+      await type('and more');
+      const typed = view.state.doc.toString();
+      await act(async () => useSessionUIStore.setState({ currentSessionId: `${sessionId}_other` }));
+      await settle();
+      await image.release();
+      await settle();
+      await act(async () => useSessionUIStore.setState({ currentSessionId: sessionId }));
+      await settle();
+      expect(send.mock.calls.length).toBe(1);
+      expect(view.state.doc.toString()).toBe(typed);
+    });
+  } finally {
+    image.restore();
+    send.mockRestore();
+  }
+});
+
+test('a send that waits for a file sends what it took and keeps what the user types meanwhile in the open draft', async () => {
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
+  const image = holdImageRead();
+  try {
+    await withComposer(async (composer) => {
+      const { sessionId, view, type } = composer;
+      await sendWithImage(composer, image.reading);
+      const taken = view.state.doc.toString();
+      await type('@coder ');
+      const typed = view.state.doc.toString();
+      await image.release();
+      await settle();
+      await settle();
+      expect(send.mock.calls.length).toBe(1);
+      expect(send.mock.calls[0]?.[0].text).toBe(taken);
+      expect(view.state.doc.toString()).toBe(typed);
+      expect(readChatDraft({ runtimeKey: getRuntimeKey(), directory: DIRECTORY, sessionId }).confirmedMentions).toEqual(new Set(['shot.png']));
+    });
+  } finally {
+    image.restore();
+    send.mockRestore();
+  }
+});
+
+test('a queue write that waits for a file queues what it took and keeps what the user types meanwhile in the open draft', async () => {
+  const image = holdImageRead();
+  const queued: string[] = [];
+  const add = spyOn(useMessageQueueStore.getState(), 'addToQueue').mockImplementation(async (_target, message) => { queued.push(message.content); });
+  const { followUpBehavior } = useMessageQueueStore.getState();
+  try {
+    await withComposer(async ({ sessionId, view, type, choose }) => {
+      await act(async () => {
+        useMessageQueueStore.setState({ followUpBehavior: 'queue' });
+        getSyncChildStores().ensureChild(DIRECTORY, { bootstrap: false }).setState({ session_status: { [sessionId]: { type: 'busy' } } });
+      });
+      useFileSearchStore.setState({ searchFiles: async () => [{ name: 'shot.png', path: `${DIRECTORY}/shot.png`, relativePath: 'shot.png' }] });
+      await type('@shot');
+      await choose('shot.png');
+      const taken = view.state.doc.toString();
+      await act(async () => {
+        view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        await image.reading;
+      });
+      await type('@coder ');
+      const typed = view.state.doc.toString();
+      await image.release();
+      await settle();
+      await settle();
+      expect(queued).toEqual([taken]);
+      expect(view.state.doc.toString()).toBe(typed);
+      expect(readChatDraft({ runtimeKey: getRuntimeKey(), directory: DIRECTORY, sessionId }).confirmedMentions).toEqual(new Set(['shot.png']));
+    });
+  } finally {
+    await act(async () => useMessageQueueStore.setState({ followUpBehavior }));
+    image.restore();
+    add.mockRestore();
+  }
+});
+
+test('a rejected queue write that waited for a file gives its text back after what the user typed, also after a leading blank line', async () => {
+  const image = holdImageRead();
+  const queued: string[] = [];
+  const add = spyOn(useMessageQueueStore.getState(), 'addToQueue').mockImplementation(async (_target, message) => { queued.push(message.content); throw new Error('queue write failed'); });
+  const { followUpBehavior } = useMessageQueueStore.getState();
+  try {
+    await withComposer(async ({ sessionId, view, type, choose }) => {
+      await act(async () => {
+        useMessageQueueStore.setState({ followUpBehavior: 'queue' });
+        getSyncChildStores().ensureChild(DIRECTORY, { bootstrap: false }).setState({ session_status: { [sessionId]: { type: 'busy' } } });
+      });
+      useFileSearchStore.setState({ searchFiles: async () => [{ name: 'shot.png', path: `${DIRECTORY}/shot.png`, relativePath: 'shot.png' }] });
+      await type('@shot');
+      await choose('shot.png');
+      // The queue drops the leading blank line from the text it queues and gives back.
+      await act(async () => view.dispatch({ changes: { from: 0, insert: '\n' } }));
+      const taken = view.state.doc.toString().replace(/^\n+/, '');
+      await act(async () => {
+        view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        await image.reading;
+      });
+      await type('@coder ');
+      const typed = view.state.doc.toString();
+      await image.release();
+      await settle();
+      await settle();
+      expect(queued).toEqual([taken]);
+      expect(view.state.doc.toString()).toBe(`${typed}\n\n${taken}`);
+    });
+  } finally {
+    await act(async () => useMessageQueueStore.setState({ followUpBehavior }));
+    image.restore();
+    add.mockRestore();
+  }
+});
+
+test('a send that waits for a file and then fails gives its text back after what the user typed before and after it', async () => {
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(async () => { throw new Error('session.prompt failed: unexpected status'); });
+  const image = holdImageRead();
+  try {
+    await withComposer(async (composer) => {
+      const { view, type } = composer;
+      await sendWithImage(composer, image.reading);
+      const taken = view.state.doc.toString();
+      await type('and more');
+      await act(async () => view.dispatch({ changes: { from: 0, insert: 'First this. ' } }));
+      const typed = view.state.doc.toString();
+      await image.release();
+      await settle();
+      expect(send.mock.calls.length).toBe(1);
+      expect(view.state.doc.toString()).toBe(`${typed}\n\n${taken}`);
+    });
+  } finally {
+    image.restore();
+    send.mockRestore();
+  }
+});
+
+test('a send that fails after the user replaced the open draft gives its text back next to the new draft', async () => {
+  let replace: () => Promise<void> = async () => {};
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(async () => {
+    await replace();
+    throw new Error('session.prompt failed: unexpected status');
+  });
+  const image = holdImageRead();
+  try {
+    await withComposer(async (composer) => {
+      const { view, type } = composer;
+      await sendWithImage(composer, image.reading);
+      const taken = view.state.doc.toString();
+      await type('and more');
+      replace = async () => { view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'a new question' } }); };
+      await image.release();
+      await settle();
+      expect(send.mock.calls.length).toBe(1);
+      expect(view.state.doc.toString()).toBe(`a new question\n\n${taken}`);
+    });
+  } finally {
+    image.restore();
+    send.mockRestore();
+  }
+});
+
+test('a send that fails after the user replaced the waiting draft with text that contains it gives its text back', async () => {
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(async () => { throw new Error('session.prompt failed: unexpected status'); });
+  const image = holdImageRead();
+  try {
+    await withComposer(async (composer) => {
+      const { view } = composer;
+      await sendWithImage(composer, image.reading);
+      const taken = view.state.doc.toString();
+      const replacement = `Should I keep ${taken}or drop it?`;
+      await act(async () => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: replacement } }));
+      await image.release();
+      await settle();
+      expect(send.mock.calls.length).toBe(1);
+      expect(view.state.doc.toString()).toBe(`${replacement}\n\n${taken}`);
+    });
+  } finally {
+    image.restore();
+    send.mockRestore();
+  }
+});
+
+test('a send that fails after the composer cleared gives its text back next to a new draft that mentions it', async () => {
+  let typeNew: () => Promise<void> = async () => {};
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(async () => {
+    await typeNew();
+    throw new Error('session.prompt failed: unexpected status');
+  });
+  try {
+    await withComposer(async ({ view, type, key }) => {
+      await type('Continue');
+      typeNew = async () => { view.dispatch({ changes: { from: 0, insert: 'Should I rename the Continue button?' } }); };
+      await key('Enter');
+      await settle();
+      expect(send.mock.calls.length).toBe(1);
+      expect(view.state.doc.toString()).toBe('Should I rename the Continue button?\n\nContinue');
+    });
+  } finally {
+    send.mockRestore();
+  }
+});
+
+test('a preset that restarts after a file attaches sends its first text once and keeps the draft edited meanwhile', async () => {
+  const originalFetch = globalThis.fetch;
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
+  let attach!: () => void;
+  const prepare = spyOn(attachmentInput, 'prepareLocalAttachments').mockImplementation(async (file) => {
+    if (file.name === 'photo.png') await new Promise<void>((resolve) => { attach = resolve; });
+    return [{ id: file.name, file, filename: file.name, mimeType: 'image/png', size: file.size, dataUrl: 'data:image/png;base64,c2hvdA==', source: 'local' }];
+  });
+  globalThis.fetch = async (input, init) => (String(input).includes('/api/fs/raw') ? new Response('notes') : originalFetch(input, init));
+  try {
+    await withComposer(async ({ sessionId, container, view, type, choose }) => {
+      useFileSearchStore.setState({ searchFiles: async () => [{ name: 'notes.png', path: `${DIRECTORY}/notes.png`, relativePath: 'notes.png' }] });
+      await type('@notes');
+      await choose('notes.png');
+      const picker = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+      Object.defineProperty(picker, 'files', { value: [new File(['photo'], 'photo.png', { type: 'image/png' })], configurable: true });
+      await act(async () => picker.dispatchEvent(new Event('change', { bubbles: true })));
+      const draft = view.state.doc.toString();
+      await act(async () => attachmentInput.useInputStore.getState().requestPresetSubmit('Review this', 'skill'));
+      await type('and more');
+      const typed = view.state.doc.toString();
+      await act(async () => attach());
+      await settle();
+      await settle();
+      expect(send.mock.calls.map(([message]) => message.text)).toEqual([`Review this\n${draft.trim()}`]);
+      expect(view.state.doc.toString()).toBe(typed);
+      expect(readChatDraft({ runtimeKey: getRuntimeKey(), directory: DIRECTORY, sessionId }).confirmedMentions).toEqual(new Set(['notes.png']));
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+    prepare.mockRestore();
+    send.mockRestore();
+  }
+});
+
+test('a send that waits for a file while its session moves to another folder leaves the composer empty', async () => {
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
+  const image = holdImageRead();
+  try {
+    await withComposer(async (composer) => {
+      const { view } = composer;
+      await sendWithImage(composer, image.reading);
+      await act(async () => useSessionUIStore.setState({ currentSessionDirectory: `${DIRECTORY}/worktree` }));
+      await settle();
+      await image.release();
+      await settle();
+      expect(send.mock.calls.length).toBe(1);
+      expect(view.state.doc.toString()).toBe('');
+    });
+  } finally {
+    image.restore();
+    send.mockRestore();
+  }
+});
+
+test('a retry after the second context request failed leaves one copy of each part in the session', async () => {
+  const originalFetch = globalThis.fetch;
+  // OpenCode keeps one record per synthetic id in a session and answers a repeated id with that record.
+  const records = new Map<string, string>();
+  let contextRequests = 0;
+  globalThis.fetch = async (input, init) => {
+    const request = input instanceof Request ? input : new Request(new URL(String(input), 'http://localhost/'), init);
+    const path = new URL(request.url).pathname;
+    if (/^\/api\/session\/[^/]+\/synthetic$/.test(path)) {
+      const body = await request.clone().json();
+      contextRequests += 1;
+      if (contextRequests === 2) return new Response('boom', { status: 500 });
+      if (!records.has(body.id)) records.set(body.id, body.text);
+      return Response.json({ data: { id: body.id } });
+    }
+    if (/^\/api\/session\/[^/]+\/prompt$/.test(path)) return Response.json({ data: { id: 'msg' } });
+    return originalFetch(input, init);
+  };
+  try {
+    await withComposer(async ({ view, type, key }) => {
+      await act(async () => attachmentInput.useInputStore.getState().setPendingSyntheticParts(conflictParts()));
+      await type('Resolve the conflicts');
+      await key('Enter');
+      expect(records.size).toBe(1);
+      expect(view.state.doc.toString()).toBe('Resolve the conflicts');
+      await key('Enter');
+      expect(view.state.doc.toString()).toBe('');
+      expect([...records.values()]).toEqual(['conflict details', 'conflict payload']);
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+    attachmentInput.useInputStore.getState().setPendingSyntheticParts(null);
+  }
+});
+
+test('a queued row Send that fails gives its context back with the ids it went out under, and the retry leaves one copy of each part', async () => {
+  const originalFetch = globalThis.fetch;
+  // OpenCode keeps one record per synthetic id in a session; the first part went in before the draft was queued.
+  const records = new Map<string, string>([['msg_0000000000aaRecovered1', 'conflict details']]);
+  let contextRequests = 0;
+  globalThis.fetch = async (input, init) => {
+    const request = input instanceof Request ? input : new Request(new URL(String(input), 'http://localhost/'), init);
+    const path = new URL(request.url).pathname;
+    if (/^\/api\/session\/[^/]+\/synthetic$/.test(path)) {
+      const body = await request.clone().json();
+      contextRequests += 1;
+      if (contextRequests === 3) return new Response('boom', { status: 500 });
+      if (!records.has(body.id)) records.set(body.id, body.text);
+      return Response.json({ data: { id: body.id } });
+    }
+    if (/^\/api\/session\/[^/]+\/prompt$/.test(path)) return Response.json({ data: { id: 'msg' } });
+    if (/^\/api\/session\/[^/]+\/model$/.test(path)) return new Response(null, { status: 204 });
+    return originalFetch(input, init);
+  };
+  const queued = {
+    id: 'queued-recovered', content: 'Resolve the conflicts', text: 'Resolve the conflicts', createdAt: 1, sendConfig: { providerID: 'provider', modelID: 'model' },
+    context: [
+      { kind: 'synthetic' as const, text: 'conflict details', id: 'msg_0000000000aaRecovered1' },
+      { kind: 'synthetic' as const, text: 'conflict payload' },
+      { kind: 'synthetic' as const, text: 'conflict files' },
+    ],
+  };
+  const take = spyOn(useMessageQueueStore.getState(), 'takeForSend').mockResolvedValue([queued]);
+  try {
+    await withComposer(async ({ sessionId, container, view, key }) => {
+      const identity = { runtimeKey: getRuntimeKey(), directory: DIRECTORY, sessionId };
+      await act(async () => useMessageQueueStore.setState({ queuedMessages: { [getMessageQueueKey(identity)]: [queued] } }));
+      await clickQueuedSend(container);
+      await act(async () => useMessageQueueStore.setState({ queuedMessages: {} }));
+      expect(view.state.doc.toString()).toBe('Resolve the conflicts');
+      await key('Enter');
+      expect(view.state.doc.toString()).toBe('');
+      expect([...records.values()]).toEqual(['conflict details', 'conflict payload', 'conflict files']);
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+    useMessageQueueStore.setState({ queuedMessages: {} });
+    attachmentInput.useInputStore.getState().setPendingSyntheticParts(null);
+    take.mockRestore();
   }
 });
 

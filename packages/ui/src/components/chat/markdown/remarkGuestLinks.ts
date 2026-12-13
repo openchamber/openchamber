@@ -1,17 +1,7 @@
-import type { Link, PhrasingContent, Root, RootContent } from 'mdast';
+import type { Link, PhrasingContent, Root } from 'mdast';
 
 import { claimGuestIdentifier, guestIdentifierPattern, type GuestLinkRule } from '@/lib/guests/links';
-
-const rawTagDepth = (html: string): number => {
-  let depth = 0;
-  for (const tag of html.matchAll(/<(\/?)(a|code)\b[^>]*?(\/?)>/gi)) {
-    if (tag[3]) continue;
-    depth += tag[1] ? -1 : 1;
-  }
-  return depth;
-};
-
-const SKIPPED: ReadonlySet<string> = new Set(['link', 'linkReference', 'inlineCode', 'code', 'html', 'definition', 'math', 'inlineMath']);
+import { replaceProseText } from './proseText';
 
 export function remarkGuestLinks(rules: readonly GuestLinkRule[]) {
   const pattern = guestIdentifierPattern(rules);
@@ -32,22 +22,6 @@ export function remarkGuestLinks(rules: readonly GuestLinkRule[]) {
     return parts;
   };
   return (tree: Root) => {
-    if (!pattern) return;
-    const walk = (node: Root | RootContent): void => {
-      if (SKIPPED.has(node.type) || !('children' in node)) return;
-      const children: RootContent[] = node.children;
-      let rawDepth = 0;
-      for (let i = 0; i < children.length; i++) {
-        const child = children[i];
-        if (child.type === 'html') { rawDepth = Math.max(0, rawDepth + rawTagDepth(child.value)); continue; }
-        if (rawDepth > 0) continue;
-        if (child.type !== 'text') { walk(child); continue; }
-        const parts = split(child.value);
-        if (!parts) continue;
-        children.splice(i, 1, ...parts);
-        i += parts.length - 1;
-      }
-    };
-    walk(tree);
+    if (pattern) replaceProseText(tree, split);
   };
 }

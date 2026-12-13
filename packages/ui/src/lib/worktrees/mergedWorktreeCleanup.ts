@@ -36,6 +36,7 @@ export type MergedWorktreeCleanupDeps = {
   markHandled: (candidate: MergedWorktreeCandidate) => void;
   markFailed: (candidate: MergedWorktreeCandidate) => void;
   getWorktreeSessions: (path: string) => readonly Session[];
+  hasWorkInProgress: (sessions: readonly Session[]) => boolean;
   holdWorktreeSessions: (path: string) => Promise<(() => void) | null>;
   readWorktreeUse: (path: string) => Promise<'free' | 'busy' | 'inUse' | 'unknown'>;
   isWorktreeRemoving: (path: string) => boolean;
@@ -67,6 +68,10 @@ export async function runMergedWorktreeCleanup(deps: MergedWorktreeCleanupDeps):
       continue;
     }
     const sessions = deps.getWorktreeSessions(candidate.worktree.path);
+    if (deps.hasWorkInProgress(sessions)) {
+      release();
+      continue;
+    }
 
     try {
       await deps.archiveWorktree(candidate, sessions);

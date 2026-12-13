@@ -1,5 +1,6 @@
 import React from 'react';
 import type { DesktopSettings } from '@/lib/desktop';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { updateDesktopSettings } from '@/lib/persistence';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { ATTENTION_FOCUS_SECTION_ID } from '@/lib/sidebarSections';
@@ -36,7 +37,7 @@ export const isWorkExpanded = (expansion: WorkExpansion, key: string): boolean =
   expansion.expandedByDefault !== expansion.toggled.has(key)
 );
 
-type Project = { id: string; sidebarCollapsed?: boolean };
+type Project = { id: string; path?: string; sidebarCollapsed?: boolean };
 
 type SessionProjectViewStateArgs = {
   isVSCode: boolean;
@@ -72,10 +73,11 @@ const readPendingChoices = (raw: string | null): ProjectCollapseChoices => {
   return emptyProjectCollapseChoices();
 };
 
-const applyProjectCollapseChoices = (projects: readonly Project[], choices: ProjectCollapseChoices): Set<string> => {
+const applyProjectCollapseChoices = (projects: readonly Project[], choices: ProjectCollapseChoices, stored: ReadonlySet<string>): Set<string> => {
   const collapsed = new Set<string>();
   for (const project of projects) {
-    const choice = choices.byProject.get(project.id) ?? choices.bulk ?? project.sidebarCollapsed === true;
+    const saved = nodeIdOfLocation(project.path) ? stored.has(project.id) : project.sidebarCollapsed === true;
+    const choice = choices.byProject.get(project.id) ?? choices.bulk ?? saved;
     if (choice) collapsed.add(project.id);
   }
   return collapsed;
@@ -158,7 +160,7 @@ export const useSessionProjectViewState = ({
     const choices = choicesWhileAwaiting.current;
     choicesWhileAwaiting.current = emptyProjectCollapseChoices();
     safeStorage.removeItem(pendingChoicesKey());
-    const adopted = applyProjectCollapseChoices(projects, choices);
+    const adopted = applyProjectCollapseChoices(projects, choices, latestCollapsedProjects.current);
     latestCollapsedProjects.current = adopted;
     setCollapsedProjects(adopted);
     if (choices.bulk !== null || choices.byProject.size > 0) saveCollapsedProjects(adopted);

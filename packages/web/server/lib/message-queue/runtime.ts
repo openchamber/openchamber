@@ -14,7 +14,8 @@ import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { attachmentHint } from '../routing/runtime.js';
 import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
 import { parseAttachment, toPublicAttachment, type PublicQueuedAttachment, type QueuedAttachment } from './attachments.js';
-import { awaitCatalog, catalogScope, createQueuedSkills, parseQueuedSkills, parseSkillInstructions, type SkillInstruction } from './skills.js';
+import { createQueuedSkills, parseQueuedSkills, parseSkillInstructions, type SkillInstruction } from './skills.js';
+import { resolveQueuedSlashCommand } from './slash-command.js';
 import { parseSendConfig, switchesQueuedModel, type QueueSendConfig } from './send-config.js';
 import { createEnqueueCancels, isClientKey, parseClientKey } from './enqueue-cancels.js';
 import { createSendFailures, failureMessage } from './send-failures.js';
@@ -42,7 +43,7 @@ export interface QueuedGoal {
 
 export type QueuedContextPart =
   | { kind: 'context'; text: string; metadata: QueueRecord; instructions?: string }
-  | { kind: 'instruction' | 'synthetic'; text: string; metadata?: never };
+  | { kind: 'instruction' | 'synthetic'; text: string; id?: string; metadata?: never };
 
 export interface QueuedItemInput {
   content: string;
@@ -161,7 +162,7 @@ const contextPartSchema = z.unknown().transform((value): QueuedContextPart | nul
   const raw = asRecord(value);
   if (!raw || !isContextKind(raw.kind)) return null;
   const text = asText(raw.text);
-  if (raw.kind !== 'context') return { kind: raw.kind, text };
+  if (raw.kind !== 'context') return raw.kind === 'synthetic' && MESSAGE_ID_PATTERN.test(asText(raw.id)) ? { kind: raw.kind, text, id: asText(raw.id) } : { kind: raw.kind, text };
   const metadata = asRecord(raw.metadata);
   if (!metadata) return null;
   const part: QueuedContextPart = { kind: 'context', text, metadata };
@@ -494,20 +495,8 @@ export function createMessageQueueRuntime({
     return true;
   };
 
-  const resolveSlashCommand = async (text: string, directory: string | undefined) => {
-    if (!text.startsWith('/')) return null;
-    const [head = '', ...tail] = text.split(' ');
-    const name = head.slice(1);
-    if (!name) return null;
-    await awaitCatalog(openCodeFetch, directory);
-    const commands = asList(await openCodeFetch('/api/command', catalogScope(directory))) ?? [];
-    const match = commands.map((command) => asRecord(command)).find((command) => command?.name === name);
-    if (!match) return null;
-    return {
-      name,
-      arguments: tail.join(' '),
-    };
-  };
+  const resolveSlashCommand = (text: string, directory: string | undefined) =>
+    resolveQueuedSlashCommand(text, directory, openCodeFetch);
 
   const queuedSkills = createQueuedSkills({ openCodeFetch, persist, now });
 
@@ -519,7 +508,7 @@ export function createMessageQueueRuntime({
 
   const toContextMessages = (part: QueuedContextPart) => {
     const body = { text: part.text, resume: false };
-    if (part.kind !== 'context') return [body];
+    if (part.kind !== 'context') return [part.id ? { ...body, id: part.id } : body];
     const withMetadata = part.metadata ? { ...body, metadata: part.metadata } : body;
     return part.instructions
       ? [{ text: part.instructions, resume: false }, withMetadata]

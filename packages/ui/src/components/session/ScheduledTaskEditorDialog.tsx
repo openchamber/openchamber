@@ -350,7 +350,7 @@ export function ScheduledTaskEditorDialog(props: {
 
     const textBeforeCursor = value.substring(0, cursorPosition);
     const lastHashSymbol = textBeforeCursor.lastIndexOf('#');
-    if (lastHashSymbol !== -1) {
+    if (lastHashSymbol !== -1 && useUIStore.getState().snippetPickerEnabled) {
       const charBefore = lastHashSymbol > 0 ? textBeforeCursor[lastHashSymbol - 1] : null;
       const textAfterHash = textBeforeCursor.substring(lastHashSymbol + 1);
       const isWordBoundary = !charBefore || /\s/.test(charBefore);
@@ -506,8 +506,7 @@ export function ScheduledTaskEditorDialog(props: {
 
     if (showSnippetAutocomplete && snippetRef.current) {
       if (event.key === 'Enter' || event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'Escape' || event.key === 'Tab') {
-        event.preventDefault();
-        snippetRef.current.handleKeyDown(event.key);
+        if (snippetRef.current.handleKeyDown(event.key) !== false) event.preventDefault();
       }
     }
   }, [showCommandAutocomplete, showFileMention, showSnippetAutocomplete]);

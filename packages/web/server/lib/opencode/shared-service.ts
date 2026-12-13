@@ -95,16 +95,21 @@ export const resolveServiceCliBinary = (
   return findCliOnPath(env, platform);
 };
 
-const buildServiceLaunchSpec = (launch: ServiceCliLaunch, env: NodeJS.ProcessEnv | undefined, platform: NodeJS.Platform) => {
-  const cli = [launch.binary, ...launch.args];
+export const sharedOpenCodeServiceEnvironment = (env: NodeJS.ProcessEnv | undefined, platform: NodeJS.Platform = process.platform) => {
   const clean: Record<string, string> = {};
   if (env) {
     for (const [key, value] of Object.entries(env)) {
       if (value === undefined) continue;
-      if (PROTECTED_SERVICE_ENV_SET.has(key)) continue;
+      if (PROTECTED_SERVICE_ENV_SET.has(platform === 'win32' ? key.toUpperCase() : key)) continue;
       clean[key] = value;
     }
   }
+  return clean;
+};
+
+const buildServiceLaunchSpec = (launch: ServiceCliLaunch, env: NodeJS.ProcessEnv | undefined, platform: NodeJS.Platform) => {
+  const cli = [launch.binary, ...launch.args];
+  const clean = sharedOpenCodeServiceEnvironment(env, platform);
   if (platform === 'win32') {
     for (const key of PROTECTED_SERVICE_ENV_KEYS) clean[key] = '';
     return { command: [...cli, 'serve', '--service'], env: clean };

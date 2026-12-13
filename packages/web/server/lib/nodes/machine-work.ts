@@ -7,7 +7,7 @@ import type { ControlInput } from '../openchamber-control/contracts.js';
 import type { MachineAnswer } from '../openchamber-control/remote-children.js';
 import type { JsonObject } from '../event-stream/contracts.js';
 import type { SlotReservation } from '../node-self/slots.js';
-import { autoCandidates, passedOverText } from './auto.js';
+import { autoCandidates, passedOverText, refusesAgentsOf } from './auto.js';
 import type { AutoLive, AutoSources } from './auto.js';
 import { MachineCallError, RESULT_NOT_SCHEDULED, RESULT_PENDING_NOTE, parseWorkTarget } from './delegation.js';
 import type { Delegation, ResolvedTarget } from './delegation.js';
@@ -109,7 +109,7 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
     refuseWhenBlocked();
     const identity = await delegation.callerIdentity(contextDirectory);
     const local = await dependencies.autoSources.local();
-    const nodes = await host.known();
+    const [nodes, hub] = await Promise.all([host.known(), dependencies.autoSources.agentsOf?.()]);
     return {
       thisComputer: { name: dependencies.localName(), slots: { total: local.total, free: local.free }, auto: local.included },
       machines: nodes.map((node) => {
@@ -120,6 +120,7 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
           name: node.name,
           reach: live.reach === 'checking' ? 'unreachable' : live.reach,
           route: live.route,
+          ...(refusesAgentsOf(live.status, hub) && { refusesAgents: "Its owner turned off agents from this computer, so nothing you send there is accepted" }),
           slots: live.status?.slots ?? null,
           capabilities: sanitizedCapabilities(live.status?.capabilities ?? lastReportedStatus(node)?.capabilities),
           auto: node.auto,
@@ -278,11 +279,12 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
       const rawDirectory = session?.directory ?? live?.directory;
       const keyedDirectory = rawDirectory ? nodeKeyOf(record.nodeId, rawDirectory) : undefined;
       const title = session?.title ?? record.title ?? null;
-      const status = live?.sessionStatus ?? { type: failedStatus };
-      if (input.busy === true && status.type !== 'busy' && status.type !== 'waiting') return [];
+      const refusal = answer instanceof MachineCallError && answer.statusCode === 403 ? { type: 'refused', reason: answer.message } : null;
+      const status = live?.sessionStatus ?? refusal ?? { type: failedStatus };
+      if (input.busy === true && !refusal && status.type !== 'busy' && status.type !== 'waiting') return [];
       if (input.all !== true && session?.archived) return [];
-      if (input.leads === true && session?.lead !== true) return [];
-      if (input.inWork === true && session?.inWork !== true) return [];
+      if (input.leads === true && !refusal && session?.lead !== true) return [];
+      if (input.inWork === true && !refusal && session?.inWork !== true) return [];
       if (directory && directory !== keyedDirectory) return [];
       if (!terms.every((term) => title?.toLowerCase().includes(term))) return [];
       return [{ ...session, id: record.sessionId, title, directory: keyedDirectory, machine: owner ? { id: owner.id, name: owner.name } : null, status }];

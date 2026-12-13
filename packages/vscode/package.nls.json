@@ -20,6 +20,7 @@
   "command.attachExplorerToChat.title": "Attach to OpenChamber Chat",
   "command.generateCommitMessage.title": "Generate Commit Message",
   "configuration.apiUrl.description": "URL of an external OpenCode API server. Leave empty to auto-start a local instance.",
+  "configuration.useSharedOpenCodeService.description": "Use the OpenCode background service on this extension host when `openchamber.apiUrl` is empty. The service stays running after VS Code closes. Reload the window to apply.\n\nTo enable OpenChamber tools, add the OpenChamber plugin folder to the `plugins` list in the service host's global `opencode.json`. Use [Add to OpenCode config or Copy path in OpenChamber Desktop](https://docs.openchamber.dev/opencode-server/#enable-openchamber-tools-on-an-external-local-server) on that host. The tools are available while Desktop's OpenChamber server is running.",
   "configuration.openSessionsInEditorTabs.description": "Show the session list in the sidebar and open chats as editor tabs. Reload the window to apply.",
   "configuration.opencodeBinary.description": "Optional absolute path to the opencode CLI binary. Useful if PATH lookup fails. Requires window reload or API restart to apply.",
   "configuration.lineCommentPlacement.description": "Where a comment on code lines is written: the editor's native comment thread, or the chat composer.",

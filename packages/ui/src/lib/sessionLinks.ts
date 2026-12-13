@@ -6,16 +6,18 @@ export interface SessionLinkTarget {
     readonly messageId: string | null;
 }
 
-export type MessageLinkForm =
+export type SessionLinkForm =
     | { readonly kind: 'deep-link' }
     | { readonly kind: 'web'; readonly origin: string; readonly pathname: string };
 
 const DEEP_LINK_PREFIX = 'openchamber://session/';
 
-export const buildMessageLink = (sessionId: string, messageId: string, form: MessageLinkForm): string | null => {
-    if (!isLinkIdentifier(sessionId) || !isLinkIdentifier(messageId)) return null;
+export const buildSessionLink = (sessionId: string): string => `${DEEP_LINK_PREFIX}${sessionId}`;
+
+export const buildSessionTargetLink = (sessionId: string, messageId: string | null, form: SessionLinkForm): string | null => {
+    if (!isLinkIdentifier(sessionId) || (messageId !== null && !isLinkIdentifier(messageId))) return null;
     if (form.kind === 'deep-link') {
-        return `${DEEP_LINK_PREFIX}${sessionId}?message=${messageId}`;
+        return messageId === null ? buildSessionLink(sessionId) : `${DEEP_LINK_PREFIX}${sessionId}?message=${messageId}`;
     }
     let url: URL;
     try {
@@ -24,7 +26,7 @@ export const buildMessageLink = (sessionId: string, messageId: string, form: Mes
         return null;
     }
     url.searchParams.set('session', sessionId);
-    url.searchParams.set('message', messageId);
+    if (messageId !== null) url.searchParams.set('message', messageId);
     return url.toString();
 };
 
@@ -91,4 +93,11 @@ export const findSessionLinks = (text: string, ownOrigins: readonly string[]): S
         if (target) found.push({ start: match.index, end: match.index + link.length, link, target });
     }
     return found;
+};
+
+const PROSE_SESSION_ID = /(?<![\w./=:#?&-])ses_[A-Za-z0-9]{20,124}(?![\w-]|\.\w)/g;
+
+export const findBareSessionIds = (text: string): Array<{ readonly start: number; readonly end: number; readonly sessionId: string }> => {
+    if (!text.includes('ses_')) return [];
+    return Array.from(text.matchAll(PROSE_SESSION_ID), (match) => ({ start: match.index, end: match.index + match[0].length, sessionId: match[0] }));
 };

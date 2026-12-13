@@ -7,7 +7,6 @@ const PROJECT_PLACEHOLDER = '{project}';
 export const renderDraftTitle = (
     template: string,
     projectLabel: string | null,
-    onOpenProjectPicker?: () => void,
 ): React.ReactNode => {
     if (!projectLabel) return template;
     const projectIndex = template.indexOf(PROJECT_PLACEHOLDER);
@@ -16,7 +15,7 @@ export const renderDraftTitle = (
     return (
         <>
             {template.slice(0, projectIndex)}
-            <DraftProjectName label={isolateInsertedText(projectLabel, hasRightToLeftText(template))} onOpenPicker={onOpenProjectPicker} />
+            <DraftProjectName label={isolateInsertedText(projectLabel, hasRightToLeftText(template))} />
             {template.slice(projectIndex + PROJECT_PLACEHOLDER.length)}
         </>
     );

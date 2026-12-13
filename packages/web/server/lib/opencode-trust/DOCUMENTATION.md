@@ -23,7 +23,10 @@ asks again when that configuration changes.
 - `index.ts` decides per request (`refusalFor`) and serves
   `GET`/`POST /api/opencode/trust` (`handleRoute`) for every runtime.
 - `fetch-guard.ts` puts the same decision in front of every request the
-  server process sends OpenCode itself.
+  server process sends OpenCode itself. A caller that registers
+  its init with `noticeWhenSent` is told when the guard hands that request
+  on, so it can tell a request refused or still waiting on folder trust from
+  one sent.
 - `session-directory.ts` names the folder of a session whose route runs in
   the session's own location.
 

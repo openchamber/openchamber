@@ -50,6 +50,7 @@ export function rehypeMarkdownPolicy({ isVSCode }: { isVSCode: boolean }) {
             || (key === 'dataOcAlert' && node.tagName === 'blockquote')
             || (key === 'dataOcReference' && node.tagName === 'a')
             || (key === 'dataOcGuestLink' && node.tagName === 'a')
+            || (key === 'dataOcBareLink' && node.tagName === 'a')
           );
           if (!allowedAttributes.has(key) && !generated) delete node.properties[key];
         }

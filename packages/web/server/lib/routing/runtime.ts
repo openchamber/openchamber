@@ -458,13 +458,13 @@ export function createRoutingRuntime({
   });
 
   const classifyHookAction = async (action: SafetyAction): Promise<HookPermissionVerdict> => {
-    const [config, access] = await Promise.all([store.readConfig(), resolveAccess()]);
-    if (!access.endpoint) return { effect: 'ask', reason: 'unavailable', kind: null };
-    const { answers } = await jev.ask(buildPermissionRequest(action), access.endpoint);
-    const verdict = decidePermission(answers, { threshold: config.safetyNet.threshold });
+    const { endpoint } = await resolveAccess();
+    if (!endpoint) return { effect: 'ask', reason: 'unavailable', kind: null };
+    const { answers } = await jev.ask(buildPermissionRequest(action), endpoint);
+    const verdict = decidePermission(answers);
     return verdict.hold
-      ? { effect: 'ask', reason: 'classifier', kind: verdict.kind, score: verdict.score, message: holdMessage(verdict.kind) }
-      : { effect: 'allow', reason: 'classifier', kind: verdict.kind, score: verdict.score };
+      ? { effect: 'ask', reason: 'classifier', kind: verdict.kind, category: verdict.category, message: holdMessage(verdict.kind) }
+      : { effect: 'allow', reason: 'classifier', kind: null, category: verdict.category };
   };
 
   const evaluateHookPermission = async (event: HookPermissionEvent): Promise<HookPermissionVerdict> => {

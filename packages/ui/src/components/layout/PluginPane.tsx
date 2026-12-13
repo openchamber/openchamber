@@ -24,7 +24,6 @@ import {
 import { guestMessageSchema } from '@openchamber/sdk/schemas';
 
 import { useThemeSystem } from '@/contexts/useThemeSystem';
-import { getReadableThemeColors } from '@/lib/theme/readableColors';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { Button } from '@/components/ui/button';
@@ -47,7 +46,7 @@ import { createGuestFrameSubscriptions } from '@/lib/guests/frame-subscriptions'
 import { guestFileOperation } from '@/lib/guests/files';
 import { guestWorkspaceEffects } from '@/lib/guests/workspace-effects';
 import { useHostDevice } from '@/lib/guests/useHostDevice';
-import { useHostTypography } from '@/lib/guests/useHostTypography';
+import { useHostTheme } from '@/lib/guests/useHostTheme';
 import { guestGenerate } from '@/lib/guests/generate';
 import { guestGenerateResults, lateGenerateResult, type GenerateOwner } from '@/lib/guests/generate-results';
 import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
@@ -101,7 +100,7 @@ import { useSessionMessagesSelector, useSessionSelector, useSessionStatus } from
 import { frameContext, frameContextLimit, frameSessionFields, sameFrameContextReading, sameFrameSessionFields, selectFrameContextReading } from '@/lib/guests/session-usage';
 import { GuestPopover } from './GuestPopover';
 import { GuestPopoverSheet } from './GuestPopoverSheet';
-import { DockedPanelSurfaceContext, usePageColors } from '@/hooks/usePageColors';
+import { DockedPanelSurfaceContext } from '@/hooks/usePageColors';
 
 type PluginPaneProps = {
   mode: PluginContextPanelMode;
@@ -129,8 +128,6 @@ type PluginPaneProps = {
 // external: https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage Opaque-origin frames require a wildcard target and receive-side contentWindow identity checks.
 const OPAQUE_FRAME_TARGET_ORIGIN = '*';
 
-const HOST_RADIUS_FALLBACK = '0.5625rem';
-
 const popoverOpensAsSheet = (): boolean => isMobileSurfaceRuntime();
 
 const withOwnProviderId = (message: GuestMessage, guestId: string): GuestMessage => {
@@ -140,11 +137,6 @@ const withOwnProviderId = (message: GuestMessage, guestId: string): GuestMessage
       : { ...message, payload: { ...message.payload, providerId: guestId } };
   }
   return message;
-};
-
-const readCssVar = (name: string, fallback: string): string => {
-  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return value || fallback;
 };
 
 export const PluginPane: React.FC<PluginPaneProps> = ({
@@ -224,9 +216,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     [baseSessionSnapshot, context, sessionTokens],
   );
 
-  const readableColors = React.useMemo(() => getReadableThemeColors(currentTheme), [currentTheme]);
-  const pageColors = usePageColors();
-  const typography = useHostTypography();
+  const theme = useHostTheme();
   const device = useHostDevice();
   const ready = React.useMemo<HostReadyContext>(() => {
     const features: NonNullable<HostReadyContext['features']> = { openSessionAnchor: true, serviceBytes: true, urlSchemes: true };
@@ -238,47 +228,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     if (!headless && canCaptureGuestMicrophone()) features.microphone = true;
     if (!isVSCodeRuntime()) { features.sessionLinks = true; if (!popoverHost && !popover && !headless) features.modelPicker = true; }
     return {
-    theme: {
-      mode: currentTheme.metadata.variant === 'dark' ? 'dark' : 'light',
-      tokens: {
-        background: pageColors.background,
-        elevated: currentTheme.colors.surface.elevated,
-        foreground: currentTheme.colors.surface.foreground,
-        muted: currentTheme.colors.surface.mutedForeground,
-        subtle: currentTheme.colors.surface.subtle,
-        border: currentTheme.colors.interactive.border,
-        hover: currentTheme.colors.interactive.hover,
-        selection: currentTheme.colors.interactive.selection,
-        focus: currentTheme.colors.interactive.focusRing,
-        primary: currentTheme.colors.primary.base,
-        mutedSurface: pageColors.mutedSurface,
-        elevatedForeground: currentTheme.colors.surface.elevatedForeground,
-        active: currentTheme.colors.interactive.active,
-        selectionForeground: readableColors.selectionForeground,
-        primaryForeground: currentTheme.colors.primary.foreground ?? '#ffffff',
-        primaryText: readableColors.tinted.primary,
-        successText: readableColors.tinted.success,
-        warningText: readableColors.tinted.warning,
-        errorText: readableColors.tinted.error,
-        infoText: readableColors.tinted.info,
-        success: currentTheme.colors.status.success,
-        warning: currentTheme.colors.status.warning,
-        error: currentTheme.colors.status.error,
-        info: currentTheme.colors.status.info,
-        font: typography.font,
-        fontSize: typography.fontSize,
-        mono: typography.mono,
-        radius: readCssVar('--radius', HOST_RADIUS_FALLBACK),
-        syntaxKeyword: currentTheme.colors.syntax.base.keyword,
-        syntaxString: currentTheme.colors.syntax.base.string,
-        syntaxNumber: currentTheme.colors.syntax.base.number,
-        syntaxFunction: currentTheme.colors.syntax.base.function,
-        syntaxType: currentTheme.colors.syntax.base.type,
-        syntaxComment: currentTheme.colors.syntax.base.comment,
-        syntaxVariable: currentTheme.colors.syntax.base.variable,
-        syntaxOperator: currentTheme.colors.syntax.base.operator,
-      },
-    },
+    theme,
     locale,
     directory: directory || null,
     session: baseSessionSnapshot,
@@ -291,7 +241,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     features,
     device,
     };
-  }, [block, connection, currentTheme, device, pageColors, readableColors, typography, directory, guest?.backgroundEntry, guest?.storageId, headless, item, locale, oauthStatus, onStatusControls, popover, popoverHost, baseSessionSnapshot, surface]);
+  }, [block, connection, device, theme, directory, guest?.backgroundEntry, guest?.storageId, headless, item, locale, oauthStatus, onStatusControls, popover, popoverHost, baseSessionSnapshot, surface]);
   const hostState = React.useMemo<HostReadyContext>(() => ({ ...ready, session: sessionSnapshot }), [ready, sessionSnapshot]);
 
   const fileEditorEntry = surface === 'file' && fileEditor

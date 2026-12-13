@@ -56,6 +56,21 @@ describe('buildUserMessageHistorySnapshot', () => {
     ]);
   });
 
+  test('leaves prompts another session sent out of the recall history', () => {
+    const typed = message('user_1', 'user', 10);
+    // SAFETY: a user message with the metadata OpenChamber's server adds to a session.send delivery; Message's SDK type does not declare metadata.
+    const delivered = { ...message('user_2', 'user', 20), metadata: { openchamber: { promptedBy: { sessionID: 'ses_lead', title: 'Lead' } } } } as Message;
+    const snapshot = buildUserMessageHistorySnapshot(
+      state({
+        message: { ses_1: [typed, delivered] },
+        part: { user_1: [textPart('p1', 'typed by me')], user_2: [textPart('p2', 'Landed: patch on main')] },
+      }),
+      'ses_1',
+    );
+
+    expect(snapshot.history).toEqual([{ text: 'typed by me', createdAt: 10 }]);
+  });
+
   test('keeps history stable when assistant parts change', () => {
     const user = message('user_1', 'user');
     const assistant = message('assistant_1', 'assistant');

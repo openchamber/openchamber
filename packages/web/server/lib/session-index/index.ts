@@ -74,13 +74,16 @@ const listedFieldsDiffer = (left: IndexedSession, right: IndexedSession) => left
 export const activityTime = (entry: Pick<IndexedSession, 'idle' | 'updated' | 'created'>): number =>
   entry.idle || entry.updated || entry.created;
 
+export const archivedWithOverlay = (sessionID: string, recordArchived: number | null, overlay: ArchiveOverlay) => {
+  const overlaid = overlay && Object.hasOwn(overlay, sessionID) ? overlay[sessionID] : undefined;
+  return overlaid === undefined ? recordArchived : overlaid;
+};
+
 export const toIndexedSession = (value: JsonValue, overlay: ArchiveOverlay): IndexedSession | null => {
   const parsed = recordSchema.safeParse(value);
   if (!parsed.success) return null;
   const record = parsed.data;
-  const recordArchived = record.time?.archived || null;
-  const overlaid = overlay && Object.hasOwn(overlay, record.id) ? overlay[record.id] : undefined;
-  const archived = overlaid === undefined ? recordArchived : overlaid;
+  const archived = archivedWithOverlay(record.id, record.time?.archived || null, overlay);
   const parentID = sessionParentId(record);
   const hidden = record.metadata?.hidden === true;
   const leadDirectory = !parentID && !archived && !hidden && record.metadata?.openchamber?.lead

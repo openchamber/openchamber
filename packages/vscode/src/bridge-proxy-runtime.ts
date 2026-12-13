@@ -229,7 +229,7 @@ const createSessionDirectoryResolver = (ctx: BridgeContext | undefined) => (
     const apiUrl = await waitForApiUrl(ctx?.manager);
     if (!apiUrl) throw new Error('OpenCode is not available');
     const response = await fetch(new URL(`api/session/${encodeURIComponent(sessionID)}`, `${apiUrl.replace(/\/+$/, '')}/`), {
-      headers: { Accept: 'application/json', ...ctx?.manager?.getOpenCodeAuthHeaders() },
+      headers: { Accept: 'application/json', ...ctx?.manager?.getOpenCodeAuthHeaders(apiUrl) },
       signal: AbortSignal.timeout(15_000),
     });
     if (response.status === 404) return null;
@@ -373,7 +373,7 @@ export async function handleProxyBridgeMessage(
       const targetUrl = target.toString();
       const requestHeaders: Record<string, string> = {
         ...deps.sanitizeForwardHeaders(headers),
-        ...ctx?.manager?.getOpenCodeAuthHeaders(),
+        ...ctx?.manager?.getOpenCodeAuthHeaders(apiUrl),
       };
 
       const requestBody =
@@ -462,7 +462,7 @@ export async function handleProxyBridgeMessage(
       const targetUrl = new URL(normalizedPath.replace(/^\/+/, ''), base).toString();
       const requestHeaders: Record<string, string> = {
         ...deps.sanitizeForwardHeaders(headers),
-        ...ctx?.manager?.getOpenCodeAuthHeaders(),
+        ...ctx?.manager?.getOpenCodeAuthHeaders(apiUrl),
       };
       const timeoutSignal = AbortSignal.timeout(45000);
       const abortController = new AbortController();

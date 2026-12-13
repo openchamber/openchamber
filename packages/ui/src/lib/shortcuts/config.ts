@@ -551,6 +551,12 @@ const SHORTCUT_GROUPS = {
       settingsLabelKey: 'settings.openchamber.keyboardShortcuts.action.toggle_work_current_session.label',
     },
     {
+      id: 'toggle_session_goal',
+      defaultBinding: UNASSIGNED_SHORTCUT,
+      customizable: true,
+      settingsLabelKey: 'settings.openchamber.keyboardShortcuts.action.toggle_session_goal.label',
+    },
+    {
       id: 'open_multi_run',
       defaultBinding: UNASSIGNED_SHORTCUT,
       customizable: true,

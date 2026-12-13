@@ -3,7 +3,8 @@ import { withSessionMetadata } from "@/lib/opencode/projection"
 import { getRuntimeKey } from "@/lib/runtime-switch"
 import { getSessionMetadata } from "@/lib/sessionReviewMetadata"
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
-import { findLiveSession, mirrorSessionIntoLiveStores } from "./session-actions"
+import { findLiveSession } from "./session-actions"
+import { mirrorSessionIntoLiveStores } from "./live-session-writes"
 import { requestExtensionSessionLinksUpdate, type ExtensionLinksOperation } from "./session-archive-batch"
 
 export async function updateExtensionSessionLinks(sessionId: string, directory: string, operation: ExtensionLinksOperation) {

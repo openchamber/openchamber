@@ -12,8 +12,10 @@ import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
 import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
+import { fileDownloadsI18n } from './file-downloads.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { mcpAppsI18n } from './mcp-apps.i18n';
 import { browserAuthI18n } from './browser-auth.i18n';
 import { accountLoginI18n } from './account-login.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
@@ -246,8 +248,10 @@ export const dict: LocaleDictionary = {
   ...surfacePanelI18n.nl,
   ...fileArtifactsI18n.nl,
   ...fileContentSearchI18n.nl,
+  ...fileDownloadsI18n.nl,
   ...fileEditorAidsI18n.nl,
   ...htmlRenderI18n.nl,
+  ...mcpAppsI18n.nl,
   ...browserAuthI18n.nl,
   ...accountLoginI18n.nl,
   ...documentToolbarI18n.nl,
@@ -2602,7 +2606,6 @@ export const dict: LocaleDictionary = {
   'chat.draftStarters.sectionPinned': 'Jouw starters',
   'chat.draftStarters.moveToFront': 'Naar het begin verplaatsen',
   'chat.scrollToBottom.aria': 'Naar beneden scrollen',
-  'chat.scrollToReplyStart.aria': 'Naar het begin van het antwoord scrollen',
   'chat.promptNavigator.aria': 'Promptnavigatie',
   'chat.promptNavigator.currentPrompt': 'Huidige prompt',
   'chat.promptNavigator.loadMore': 'Meer prompts laden',

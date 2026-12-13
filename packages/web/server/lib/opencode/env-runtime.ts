@@ -8,7 +8,7 @@ import { mergePathValues } from './path-utils.js';
 import { WINDOWS_REGISTRY_PATH_KEYS, expandWindowsEnvReferences, parseWindowsRegistryPath, windowsRegistryPathQuery } from './windows-registry-path.js';
 import { bundledOpenCodeServerLaunch, canRunBundledOpenCodeServer, defaultBundledOpenCodeServerDirectories, isBundledOpenCodeServer, isRetiredBundledCliSetting, resolveBundledOpenCodeServer } from './bundled-opencode-server.js';
 import type { SpawnSyncOptionsWithStringEncoding } from 'node:child_process';
-import type { ManagedOpenCodeLaunchSpec } from './lifecycle.js';
+import type { ManagedOpenCodeLaunchSpec } from './launch-contract.js';
 
 export interface OpenCodeEnvState {
   cachedLoginShellEnvSnapshot?: NodeJS.ProcessEnv | null | undefined;
@@ -794,12 +794,12 @@ export const createOpenCodeEnvRuntime = (deps: OpenCodeEnvDependencies) => {
     return null;
   };
 
-  const resolveManagedOpenCodeLaunchSpec = (opencodePath: string | null | undefined): ManagedOpenCodeLaunchSpec => {
+  const resolveManagedOpenCodeLaunchSpec = (opencodePath: string | null | undefined, { allowBundled = true } = {}): ManagedOpenCodeLaunchSpec => {
     const fallbackBinary = opencodePath != null && opencodePath.trim().length > 0
       ? opencodePath.trim()
       : 'opencode';
 
-    if (isBundledOpenCodePath(fallbackBinary)) return bundledOpenCodeServerLaunch(fallbackBinary, resolveNodeCliPath);
+    if (allowBundled && isBundledOpenCodePath(fallbackBinary)) return bundledOpenCodeServerLaunch(fallbackBinary, resolveNodeCliPath);
 
     if (process.platform !== 'win32') {
       return { binary: fallbackBinary, args: [], wrapperType: null };

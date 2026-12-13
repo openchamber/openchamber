@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { isAbsoluteFilePath, isFilePathWithinDirectory } from '@/lib/path-utils';
 import { normalizePath } from '@/lib/pathNormalization';
 
@@ -9,7 +10,12 @@ const isInside = (path: string, folder: string): boolean => (
   isFilePathWithinDirectory(path, folder) || (folder.endsWith('/') && path.toLowerCase().startsWith(folder.toLowerCase()))
 );
 
+export const machineOfScope = (paths: readonly string[]): string | null => (
+  paths.map(nodeIdOfLocation).find((nodeId) => nodeId !== null) ?? null
+);
+
 export const isGuestInFolders = (guest: InstalledGuest, paths: readonly string[]): boolean => {
+  if (machineOfScope(paths) !== null) return false;
   if (!guest.folders?.length) return true;
   return guest.folders.some((raw) => {
     const folder = normalizePath(raw);

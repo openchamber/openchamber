@@ -70,14 +70,14 @@ describe('splitConnectableProviders', () => {
   test('puts popular providers first in their fixed order, recommended ones leading', () => {
     const { popular, others } = splitConnectableProviders([
       { id: '302ai', name: '302.AI' },
-      { id: 'google', name: 'Google' },
+      { id: 'google-ai-plan', name: 'Google AI Ultra plan' },
       { id: 'openrouter', name: 'OpenRouter' },
       { id: 'openai', name: 'OpenAI' },
     ]);
     expect(popular.map((provider) => [provider.id, provider.recommended])).toEqual([
       ['openai', true],
       ['openrouter', true],
-      ['google', false],
+      ['google-ai-plan', false],
     ]);
     expect(others.map((provider) => provider.id)).toEqual(['302ai']);
   });

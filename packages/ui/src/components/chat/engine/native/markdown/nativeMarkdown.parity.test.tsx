@@ -140,6 +140,7 @@ const corpus = {
   raw: 'Raw <b>text</b> and [<i>link</i>](./page).\n\n<div>Another bit.</div>\n\n\u200B\n\n\u2060',
   long: `A long message ${'with a repeated phrase '.repeat(1800)}ends here.\n\n\u200B`,
   invisible: '\u200B\n\n\u2060',
+  bareLinks: 'Read en.wikipedia.org/wiki/Україна?lang=uk#Історія, models.dev and [named](https://example.com/path).',
 };
 
 async function fixture(messageId: string, source: string, streaming: boolean) {
@@ -219,6 +220,20 @@ async function fixture(messageId: string, source: string, streaming: boolean) {
       } finally {
         open.mockRestore();
         await act(() => useSessionUIStore.getState().setCurrentSession(null));
+      }
+    }
+    if (messageId.startsWith('bareLinks')) {
+      const oracle = reactHost.querySelector('[data-markdown-content]');
+      for (const root of [view.element, oracle]) {
+        const links = Array.from(root?.querySelectorAll('a') ?? [], (a) => [a.textContent, a.getAttribute('href')]);
+        expect(links).toEqual([
+          ['en.wikipedia.org/wiki/Україна?lang=uk#Історія', `https://en.wikipedia.org/wiki/${encodeURIComponent('Україна')}?lang=uk#${encodeURIComponent('Історія')}`],
+          ['models.dev', 'https://models.dev'],
+          ['named', 'https://example.com/path'],
+        ]);
+        const favicons = Array.from(root?.querySelectorAll('img') ?? [], (img) => img.getAttribute('src'));
+        expect(favicons).toHaveLength(1);
+        expect(favicons[0]).toContain('example.com');
       }
     }
     if (messageId.startsWith('widgets')) {

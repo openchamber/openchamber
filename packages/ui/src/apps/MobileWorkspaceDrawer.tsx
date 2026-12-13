@@ -26,6 +26,7 @@ import { useWorkflowsSurfaceShown } from '@/lib/workflows/panel';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { usePhoneGuestPanelModes } from '@/hooks/useGuestSurfaces';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
+import { guestPanelLabel, machineGuestOfMode } from '@/lib/guests/machine-store';
 import { guestPackageIconSrc, resolveGuestIconName } from '@/lib/guests/icon';
 import { useGuestsStore } from '@/lib/guests/store';
 import { guestHasSharedSurface, guestSurfaceDocking } from '@/lib/guests/surfaces';
@@ -197,8 +198,9 @@ export const MobileWorkspaceDrawer: React.FC<{
   } satisfies Record<Exclude<MobileWorkspaceTab, PluginContextPanelMode>, SortableTabsStripItem>;
   const extensionTabItem = (mode: PluginContextPanelMode): SortableTabsStripItem => {
     const guestId = pluginIdFromMode(mode);
-    const guest = guests.find((entry) => entry.id === guestId);
-    const label = guest?.name ?? guestId;
+    const machineGuest = machineGuestOfMode(mode);
+    const guest = machineGuest ?? guests.find((entry) => entry.id === guestId);
+    const label = guestPanelLabel(mode) ?? guestId;
     const count = guestBadges[guestId] ?? 0;
     return {
       id: mode,
@@ -210,7 +212,7 @@ export const MobileWorkspaceDrawer: React.FC<{
         <span className="relative flex">
           <GuestIcon
             icon={resolveGuestIconName(guest?.icon ?? '')}
-            iconSrc={guest ? guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset) : undefined}
+            iconSrc={machineGuest ? machineGuest.iconSrc : guest ? guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset) : undefined}
             className="h-3.5 w-3.5"
           />
           {count > 0 ? (
@@ -372,7 +374,7 @@ export const MobileWorkspaceDrawer: React.FC<{
         ) : null}
         {extensionTabs.map((mode) => {
           if (!visitedTabs.has(mode)) return null;
-          const guest = guests.find((entry) => entry.id === pluginIdFromMode(mode));
+          const guest = machineGuestOfMode(mode) ?? guests.find((entry) => entry.id === pluginIdFromMode(mode));
           if (!guest) return null;
           return (
             <div key={mode} className={cn('h-full', tab !== mode && 'hidden')}>

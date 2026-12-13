@@ -929,7 +929,7 @@ export const TableArtifact: React.FC<{
   const rowLabels = React.useMemo(() => rows.map((_, index) => index + 2), [rows]);
   const inputOf = (row: number, column: number) => (row < 0 ? header[column] : rows[row]?.[column]) ?? '';
   const editing: TableEditing | undefined = onContentChange ? {
-    canEdit: () => true,
+    canEdit: (row) => row < rows.length || !table.truncated,
     inputOf,
     commit: (cells) => {
       const edits = cells.map((cell) => ({ record: cell.row + 1, column: cell.column, expected: inputOf(cell.row, cell.column), value: cell.input }));

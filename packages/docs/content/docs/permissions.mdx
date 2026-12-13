@@ -38,9 +38,29 @@ Subagents follow the session that started them, including a change you make whil
 
 ## The safety net
 
-In this mode OpenChamber asks [Jev](/classification-providers/) about each request your rules ask about: is this routine, or should you decide? Actions your rules allow run without a check, including ones you allowed with "Always allow" on a card. Jev sees the whole command as the agent wrote it. Reading, building, running tests, editing project files and ordinary commits go through. Rewriting git history, deleting data, changing the system, deploying, posting somewhere or sending files outside wait for you, and so does anything unclear.
+In this mode OpenChamber asks [Jev](/classification-providers/) about each request your rules ask about: is this routine, or should you decide? Actions your rules allow run without a check, including ones you allowed with "Always allow" on a card. Jev sees the whole command as the agent wrote it.
 
-A held request shows the usual permission card with one extra line, **The safety net held this action for you to decide**, and what kind of action it is. If Jev can't answer within four seconds, the action waits for you too. The safety net never allows something because the check failed.
+Jev finds the riskiest step of the action and names its kind. Routine work goes through: reading, searching, building, running tests, editing project files, ordinary commits and pushes of the agent's own branch, opening or editing the agent's own pull request for its branch, and scratch work in temp folders.
+
+These wait for you:
+
+- downloading a program and running it
+- stopping processes by name or pattern
+- throwing away uncommitted changes
+- rewriting git history or deleting branches: a force push without `--force-with-lease`, a rebase onto main, merging main into a branch
+- adding, removing or changing a project dependency
+- installing or reconfiguring software on your computer
+- editing an agent's global configuration
+- reading or changing login files, tokens and keys
+- sending local files or private data outside
+- changing the system of another machine over ssh
+- deleting data you keep outside version control
+- writing to GitHub, GitLab or Linear beyond the agent's own pull request: comments, approvals, merges, closing, opening issues, releases, reruns, pull requests in someone else's repository
+- changing anything in another outside service: cloud resources, deployments, remote databases, messages, payments
+
+An answer that names none of these kinds waits for you too.
+
+A held request shows the usual permission card with one extra line, **The safety net held this action for you to decide**, and for most kinds what kind of action it is. A dependency change or an action on logins and secrets shows the line alone. If Jev can't answer within four seconds, the action waits for you too. The safety net never allows something because the check failed.
 
 Merging a pull or merge request always waits for you when your rules ask about it, whatever Jev would say.
 

@@ -5,6 +5,22 @@ import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 
 const HEARTBEAT_MS = 20000;
 
+const createClientId = () => {
+  const randomUUID = globalThis.crypto?.randomUUID;
+  if (randomUUID) {
+    return randomUUID.call(globalThis.crypto);
+  }
+  return `window-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+};
+
+let visibilityClientId: string | null = null;
+const getClientId = () => {
+  if (visibilityClientId === null) {
+    visibilityClientId = createClientId();
+  }
+  return visibilityClientId;
+};
+
 const resolveVisibilityState = (): 'visible' | 'hidden' => {
   if (typeof document === 'undefined') return 'visible';
   return document.visibilityState === 'visible' && document.hasFocus() ? 'visible' : 'hidden';
@@ -20,7 +36,7 @@ const sendVisibility = (visible: boolean) => {
     return;
   }
 
-  void apis.push.setVisibility({ visible, platform: getClientPlatform() });
+  void apis.push.setVisibility({ visible, platform: getClientPlatform(), clientId: getClientId() });
 };
 
 export const usePushVisibilityBeacon = (options?: { enabled?: boolean }) => {

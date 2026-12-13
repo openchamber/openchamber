@@ -3,9 +3,10 @@ import {
   JEV_LINGER_MS,
   JEV_TIMEOUT_MS,
   ROUTING_INSTRUCTIONS,
-  SAFETY_CRITERIA,
-  SAFETY_INSTRUCTIONS,
-  SAFETY_KINDS,
+  SAFETY_CATEGORY_INSTRUCTIONS,
+  SAFETY_CATEGORY_KINDS,
+  SAFETY_RISKY_CATEGORIES,
+  SAFETY_ROUTINE_CATEGORIES,
 } from './defaults.js';
 import type { ClassifierEndpoint } from './classifier.js';
 import type { HistoryEntry } from './history.js';
@@ -47,8 +48,7 @@ export interface PermissionState {
 export const buildPermissionRequest = (permission: PermissionState): JevRequest => ({
   state: { permission },
   questions: {
-    ask: { type: 'noul', instructions: SAFETY_INSTRUCTIONS, criteria: SAFETY_CRITERIA },
-    kind: { type: 'choice', instructions: 'What is the most significant effect of this action?', criteria: SAFETY_KINDS },
+    kind: { type: 'choice', instructions: SAFETY_CATEGORY_INSTRUCTIONS, criteria: { ...SAFETY_RISKY_CATEGORIES, ...SAFETY_ROUTINE_CATEGORIES } },
   },
 });
 
@@ -111,11 +111,8 @@ export const toOpenAIDecisionsRequest = ({ state, questions }: JevRequest) => ({
 const choiceAnswerSchema = z.object({ choice: z.string(), confidence: z.number() });
 
 export const isProbeAnswer = (answer: unknown): answer is z.infer<typeof choiceAnswerSchema> => choiceAnswerSchema.safeParse(answer).success;
-const noulAnswerSchema = z.object({ noul: z.number() });
-const permissionAnswersSchema = z.object({
-  ask: noulAnswerSchema,
-  kind: z.object({ choice: z.string() }).partial().optional(),
-});
+const permissionAnswersSchema = z.object({ kind: z.object({ choice: z.string() }) });
+const isRiskyCategory = (category: string): category is keyof typeof SAFETY_RISKY_CATEGORIES => Object.hasOwn(SAFETY_RISKY_CATEGORIES, category);
 
 export const decideRouting = (answer: JevAnswers[string], { categories, minConfidence }: { categories: RoutingCategory[]; minConfidence: number }) => {
   const parsed = choiceAnswerSchema.safeParse(answer);
@@ -126,11 +123,11 @@ export const decideRouting = (answer: JevAnswers[string], { categories, minConfi
   return { category, reason: 'routed', confidence: parsed.data.confidence };
 };
 
-export const decidePermission = (answers: JevAnswers, { threshold }: { threshold: number }) => {
-  const parsed = permissionAnswersSchema.safeParse(answers);
-  if (!parsed.success) throw new Error('Jev answer is missing the ask score');
-  const score = parsed.data.ask.noul;
-  return { hold: score >= threshold, score, kind: parsed.data.kind?.choice ?? null };
+export const decidePermission = (answers: JevAnswers) => {
+  const category = permissionAnswersSchema.safeParse(answers).data?.kind.choice;
+  if (category !== undefined && Object.hasOwn(SAFETY_ROUTINE_CATEGORIES, category)) return { hold: false, category, kind: null };
+  if (category !== undefined && isRiskyCategory(category)) return { hold: true, category, kind: SAFETY_CATEGORY_KINDS[category] };
+  throw new Error('Jev gave no usable answer');
 };
 
 const responseSchema = z.object({ answers: z.record(z.string(), z.unknown()) });

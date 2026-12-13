@@ -629,11 +629,13 @@ import { agentUnavailableFrom, isFormRequestNotFoundError } from "./form-request
 import { INITIAL_STATE } from "./types"
 import type { State } from "./types"
 import type { DirectoryStore } from "./child-store"
-import type { AssistantMessage, Message, Metadata, Part, Session, SessionStatus, ToolPart, UserMessage } from "@/lib/opencode/model"
+import type { AssistantMessage, Message, Metadata, Part, Session, SessionStatus, SyntheticMessage, ToolPart, UserMessage } from "@/lib/opencode/model"
 import type { LinkedGuestIssue, LinkedIssue } from "@/lib/linkedIssues"
 import { DEFERRED_ANSWER_LEAD_IN, DEFERRED_QUESTION_NOTE, noteQuestionFormSnapshot, resetRecoverableQuestions, useRecoverableQuestionsStore, type RecoveredQuestion } from "./recoverable-questions"
 import { buildFormAnswer, type FormValues } from "../components/chat/formCardState"
 import { serializeFormAnswerAsMarkdown } from "../components/chat/formSerializers"
+import { createOptimisticItem } from "./optimistic"
+import { applyDirectoryEvent } from "./event-reducer"
 
 type OptimisticAddCall = { sessionID: string; directory?: string | null; message: Message; parts: Part[] }
 type OptimisticRemoveCall = { sessionID: string; directory?: string | null; messageID: string }
@@ -683,6 +685,38 @@ function createChildStores(entries: Array<[string, TestStoreApi<DirectoryStore>]
     getChild: (dir: string) => new Map(entries).get(dir),
   } as unknown as import("./child-store").ChildStoreManager
 }
+
+describe("live session writes and an in-flight directory list", () => {
+  test("keeps an inserted fork and a mirrored link over a list read that started before them", async () => {
+    const directory = "/test/project"
+    const parent = sessionFixture("session-a")
+    const sessionStore = createStore({}, { session: [parent] })
+    const childStores = createChildStores([[directory, sessionStore]])
+    const { setActionRefs } = await import("./session-actions")
+    const { insertLiveSession, mirrorSessionIntoLiveStores } = await import("./live-session-writes")
+    const { mergeBootstrapSessions } = await import("./reconnect-recovery")
+    setActionRefs(childStores, () => directory)
+
+    // The list read captures its baseline, then the /btw flow writes the fork and the link.
+    const baselineRevision = sessionStore.getState().sessionRevision ?? 0
+    const fork = sessionFixture("session-b")
+    insertLiveSession(fork, directory)
+    const linked = { ...parent, metadata: { openchamber: { btwSessionID: fork.id } } }
+    mirrorSessionIntoLiveStores(linked, directory)
+
+    // The list the read fetched holds neither write.
+    const fetchedBeforeTheWrites = [parent]
+    const written = sessionStore.getState()
+    const { sessions } = mergeBootstrapSessions(fetchedBeforeTheWrites, fetchedBeforeTheWrites, written.session, {
+      baselineRevision,
+      eventRevision: written.sessionEventRevision,
+      deletedRevision: written.sessionDeletedRevision,
+    })
+
+    expect(sessions.map((session) => session.id)).toEqual(["session-a", "session-b"])
+    expect(sessions[0].metadata?.openchamber).toEqual({ btwSessionID: fork.id })
+  })
+})
 
 describe("moveSessionToDirectory", () => {
   beforeEach(() => {
@@ -2051,6 +2085,97 @@ describe("optimisticSend target directory", () => {
     })).rejects.toThrow("rejected")
     expect(hasPromptInFlight("session-cold")).toBe(false)
     expect(targetStore.getState().session_status["session-cold"]?.type).toBe("idle")
+  })
+
+  test("a failed retry keeps the context record the transcript already holds", async () => {
+    const confirmed: SyntheticMessage = { id: "msg_000000000001Confirmed", role: "synthetic", sessionID: "session-retry", time: { created: 1 }, text: "conflict details" }
+    const targetStore = createStore({}, { message: { "session-retry": [confirmed] } })
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      (input) => {
+        createOptimisticItem(input.message, [])
+        targetStore.setState((state) => ({ message: { ...state.message, [input.sessionID]: [...(state.message[input.sessionID] ?? []), input.message] } }))
+      },
+      (input) => targetStore.setState((state) => ({ message: { ...state.message, [input.sessionID]: (state.message[input.sessionID] ?? []).filter((message) => message.id !== input.messageID) } })),
+    )
+
+    await expect(optimisticSend({
+      sessionId: "session-retry",
+      directory: "/target/project",
+      content: "Resolve the conflicts",
+      context: [{ id: confirmed.id, text: "conflict details" }, { text: "conflict payload" }],
+      send: async () => { throw new Error("rejected") },
+    })).rejects.toThrow("rejected")
+
+    expect(targetStore.getState().message["session-retry"]?.map((message) => message.id)).toEqual([confirmed.id])
+  })
+
+  test("a failed retry keeps a context record OpenCode confirmed while the prompt was on its way", async () => {
+    const arrives = "msg_000000000001Arrives"
+    const targetStore = createStore({}, { message: { "session-retry": [] } })
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const confirmed: string[] = []
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      (input) => {
+        createOptimisticItem(input.message, [])
+        targetStore.setState((state) => ({ message: { ...state.message, [input.sessionID]: [...(state.message[input.sessionID] ?? []), input.message] } }))
+      },
+      (input) => targetStore.setState((state) => ({ message: { ...state.message, [input.sessionID]: (state.message[input.sessionID] ?? []).filter((message) => message.id !== input.messageID) } })),
+      (input) => confirmed.push(input.messageID),
+    )
+
+    await expect(optimisticSend({
+      sessionId: "session-retry",
+      directory: "/target/project",
+      content: "Resolve the conflicts",
+      context: [{ id: arrives, text: "conflict details" }, { text: "conflict payload" }],
+      send: async () => {
+        // OpenCode's record replaces the shadow, as the event reducer does when the echo arrives.
+        targetStore.setState((state) => ({ message: { ...state.message, "session-retry": (state.message["session-retry"] ?? []).map((message) => message.id === arrives ? { ...message, time: { created: 5 } } : message) } }))
+        throw new Error("rejected")
+      },
+    })).rejects.toThrow("rejected")
+
+    expect(targetStore.getState().message["session-retry"]?.map((message) => message.id)).toEqual([arrives])
+    expect(confirmed).toEqual([arrives])
+  })
+
+  test("a failed retry keeps a context record whose equivalent echo OpenCode confirmed in place", async () => {
+    const arrives = "msg_000000000001Arrives"
+    const targetStore = createStore({}, { message: { "session-retry": [] } })
+    const childStores = createChildStores([["/target/project", targetStore]])
+    const confirmed: string[] = []
+    const { optimisticSend, setActionRefs, setOptimisticRefs } = await import("./session-actions")
+    setActionRefs(childStores, () => "/target/project")
+    setOptimisticRefs(
+      (input) => {
+        createOptimisticItem(input.message, [])
+        targetStore.setState((state) => ({ message: { ...state.message, [input.sessionID]: [...(state.message[input.sessionID] ?? []), input.message] } }))
+      },
+      (input) => targetStore.setState((state) => ({ message: { ...state.message, [input.sessionID]: (state.message[input.sessionID] ?? []).filter((message) => message.id !== input.messageID) } })),
+      (input) => confirmed.push(input.messageID),
+    )
+
+    await expect(optimisticSend({
+      sessionId: "session-retry",
+      directory: "/target/project",
+      content: "Resolve the conflicts",
+      context: [{ id: arrives, text: "conflict details" }, { text: "conflict payload" }],
+      send: async () => {
+        // OpenCode echoes the record unchanged, so the reducer acknowledges the shadow in place.
+        const shadow = targetStore.getState().message["session-retry"]?.find((message) => message.id === arrives)
+        if (!shadow) throw new Error("the shadow was not added")
+        applyDirectoryEvent(targetStore.getState(), { type: "message.updated", properties: { info: { ...shadow } } })
+        throw new Error("rejected")
+      },
+    })).rejects.toThrow("rejected")
+
+    expect(targetStore.getState().message["session-retry"]?.map((message) => message.id)).toEqual([arrives])
+    expect(confirmed).toEqual([arrives])
   })
 
   test("commits the new branch locally and discards its optimistic shadow when sending after a revert", async () => {
@@ -5923,6 +6048,42 @@ describe("dismissOpenFormsForSession", () => {
     expect(store.getState().form["session-a"]).toEqual([question])
     expect(store.getState().form["session-child"]).toBe(undefined)
   })
+
+  test("leaves ownWork worker, worker grandchild, and workflow-agent forms open on parent send", async () => {
+    const workerForm = buildForm("q-worker", "session-worker")
+    const grandchildForm = buildForm("q-grandchild", "session-worker-sub")
+    const workflowForm = buildForm("q-workflow", "session-workflow")
+    const store = createStore({}, {
+      session: [
+        sessionFixture("session-a"),
+        {
+          ...sessionFixture("session-worker"),
+          parentID: "session-a",
+          metadata: { openchamber: { kind: "operator-child", parentID: "session-a" } },
+        },
+        { ...sessionFixture("session-worker-sub"), parentID: "session-worker" },
+        {
+          ...sessionFixture("session-workflow"),
+          parentID: "session-a",
+          metadata: { openchamber: { kind: "workflow-agent", parentID: "session-a" } },
+        },
+      ],
+      form: {
+        "session-worker": [workerForm],
+        "session-worker-sub": [grandchildForm],
+        "session-workflow": [workflowForm],
+      },
+    })
+    for (const session of store.getState().session) sessionRecords.set(session.id, session)
+    const { setActionRefs, dismissOpenFormsForSession } = await import("./session-actions")
+    setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
+
+    expect(await dismissOpenFormsForSession("session-a")).toEqual({ dismissed: false, deferred: [] })
+    expect(replyCalls.filter((call) => call.method === "form.cancel")).toHaveLength(0)
+    expect(store.getState().form["session-worker"]).toEqual([workerForm])
+    expect(store.getState().form["session-worker-sub"]).toEqual([grandchildForm])
+    expect(store.getState().form["session-workflow"]).toEqual([workflowForm])
+  })
 })
 
 describe("deferQuestionsAfterSend", () => {
@@ -6210,6 +6371,93 @@ describe("dismissOpenPermissionsForSession", () => {
     expect(store.getState().permission["session-child"]).toBe(undefined)
     expect(worktreeStore.getState().permission["session-child"]).toEqual([childPermission])
     expect(worktreeStore.getState().permission["session-a"]).toBe(undefined)
+  })
+
+  test("leaves ownWork worker, worker grandchild, worktree worker, and workflow-agent permissions open (#8474)", async () => {
+    const workerPerm = buildPermission("perm-worker", "session-worker")
+    const grandchildPerm = buildPermission("perm-grandchild", "session-worker-sub")
+    const worktreeWorkerPerm = buildPermission("perm-wt-worker", "session-wt-worker")
+    const workflowPerm = buildPermission("perm-workflow", "session-workflow")
+    const store = createStore({
+      "session-worker": [workerPerm],
+      "session-worker-sub": [grandchildPerm],
+      "session-workflow": [workflowPerm],
+    }, {
+      session: [
+        sessionFixture("session-a"),
+        {
+          ...sessionFixture("session-worker"),
+          parentID: "session-a",
+          metadata: { openchamber: { kind: "operator-child", parentID: "session-a" } },
+        },
+        { ...sessionFixture("session-worker-sub"), parentID: "session-worker" },
+        {
+          ...sessionFixture("session-workflow"),
+          parentID: "session-a",
+          metadata: { openchamber: { kind: "workflow-agent", parentID: "session-a" } },
+        },
+      ],
+    })
+    const worktreeStore = createStore({
+      "session-wt-worker": [worktreeWorkerPerm],
+    }, {
+      session: [
+        {
+          ...sessionFixture("session-wt-worker"),
+          directory: "/test/project/wt",
+          parentID: "session-a",
+          metadata: { openchamber: { kind: "operator-child", parentID: "session-a" } },
+        },
+      ],
+    })
+    for (const session of [...store.getState().session, ...worktreeStore.getState().session]) sessionRecords.set(session.id, session)
+    const { setActionRefs, dismissOpenPermissionsForSession } = await import("./session-actions")
+    setActionRefs(createChildStores([["/test/project", store], ["/test/project/wt", worktreeStore]]), () => "/test/project")
+
+    const dismissed = await dismissOpenPermissionsForSession("session-a")
+
+    expect(dismissed).toBe(false)
+    expect(replyCalls.filter((call) => call.method === "permission.reply")).toHaveLength(0)
+    expect(store.getState().permission["session-worker"]).toEqual([workerPerm])
+    expect(store.getState().permission["session-worker-sub"]).toEqual([grandchildPerm])
+    expect(store.getState().permission["session-workflow"]).toEqual([workflowPerm])
+    expect(worktreeStore.getState().permission["session-wt-worker"]).toEqual([worktreeWorkerPerm])
+  })
+
+  test("rejects parent and native subagent permissions while keeping an ownWork worker permission open", async () => {
+    const rootPerm = buildPermission("perm-root", "session-a")
+    const subagentPerm = buildPermission("perm-subagent", "session-subagent")
+    const workerPerm = buildPermission("perm-worker", "session-worker")
+    const store = createStore({
+      "session-a": [rootPerm],
+      "session-subagent": [subagentPerm],
+      "session-worker": [workerPerm],
+    }, {
+      session: [
+        sessionFixture("session-a"),
+        { ...sessionFixture("session-subagent"), parentID: "session-a" },
+        {
+          ...sessionFixture("session-worker"),
+          parentID: "session-a",
+          metadata: { openchamber: { kind: "operator-child", parentID: "session-a" } },
+        },
+      ],
+    })
+    for (const session of store.getState().session) sessionRecords.set(session.id, session)
+    const { setActionRefs, dismissOpenPermissionsForSession } = await import("./session-actions")
+    setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
+
+    const dismissed = await dismissOpenPermissionsForSession("session-a")
+
+    expect(dismissed).toBe(true)
+    const rejectedIds = replyCalls
+      .filter((call) => call.method === "permission.reply")
+      .map((call) => call.params.requestID)
+      .sort()
+    expect(rejectedIds).toEqual(["perm-root", "perm-subagent"])
+    expect(store.getState().permission["session-a"]).toBe(undefined)
+    expect(store.getState().permission["session-subagent"]).toBe(undefined)
+    expect(store.getState().permission["session-worker"]).toEqual([workerPerm])
   })
 })
 

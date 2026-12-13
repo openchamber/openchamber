@@ -90,7 +90,7 @@ const buildLogoCandidates = (providerId: string | null | undefined, withBrands =
 
     const compact = normalized.replace(/[^a-z0-9_\-./:]/g, '');
     const primary = compact.split(/[/:]/)[0] || compact;
-    const prefixAlias = compact.startsWith('exe-') ? 'exe-dev' : undefined;
+    const prefixAlias = compact.startsWith('exe-') ? 'exe-dev' : compact.startsWith('gocode-') ? 'gocode' : undefined;
     const candidates = [prefixAlias, aliasOf(compact, withBrands), aliasOf(primary, withBrands), compact, primary]
         .filter((value): value is string => Boolean(value && value.length > 0));
 

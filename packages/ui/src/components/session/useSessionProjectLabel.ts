@@ -1,25 +1,21 @@
 import React from 'react';
 
 import { machinePathOf, nodeIdOfLocation } from '@/lib/locations/location';
-import { machineProjectOfSession, useNodeMark } from '@/lib/locations/nodes-store';
-import { useMachineSessionEvidence } from '@/lib/locations/useMachineSessionEvidence';
+import { useNodeMark } from '@/lib/locations/nodes-store';
+import { machineProjectOfPlace } from '@/lib/locations/useMachineSessionEvidence';
 import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { useSpaceProjectDirectory } from '@/lib/spaces/spaces-store';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
+const NO_WORKTREES: ReturnType<typeof useSessionUIStore.getState>['availableWorktreesByProject'] = new Map();
+
 export const useSessionProjectLabel = (sessionId: string | null, directory: string | null): string | null => {
-  const availableWorktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
+  const availableWorktreesByProject = useSessionUIStore((state) => (directory ? state.availableWorktreesByProject : NO_WORKTREES));
   const spaceProjectDirectory = useSpaceProjectDirectory(directory);
   const machineMark = useNodeMark(nodeIdOfLocation(directory));
-  const machineEvidence = useMachineSessionEvidence(machineMark !== null);
-  const sessionProjectId = useGlobalSessionsStore((state) => (machineMark && sessionId ? state.entityById.get(sessionId)?.projectID ?? null : null));
-  const machineProject = React.useMemo(() => machineProjectOfSession(
-    machineMark,
-    { directory, projectID: sessionProjectId },
-    machineEvidence,
-  ), [directory, machineEvidence, machineMark, sessionProjectId]);
+  const machineProject = useGlobalSessionsStore((state) => machineProjectOfPlace(machineMark, sessionId, directory, state));
   const anchorProjectDirectory = spaceProjectDirectory ?? machineProject?.hubProjectDirectory ?? null;
   return useProjectsStore(
     React.useCallback((state) => {

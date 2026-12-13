@@ -13,12 +13,13 @@ function leadReturnContextPart(sessionId: string, directory: string | null | und
   return found ? createContextPart({ kind: "lead-return", ...found }) : null
 }
 
-type PromptPart = { text: string; attachments?: AttachedFile[]; synthetic?: boolean; metadata?: ContextPartMetadata }
+type PromptPart = { id?: string; text: string; attachments?: AttachedFile[]; synthetic?: boolean; metadata?: ContextPartMetadata }
 
-export function promptParts(parts: readonly PromptPart[] | undefined, sessionId: string | null | undefined, directory: string | null | undefined, now: number) {
+export function promptParts(parts: readonly PromptPart[] | undefined, sessionId: string | null | undefined, directory: string | null | undefined, now: number, noteId?: string) {
   const leadReturn = sessionId ? leadReturnContextPart(sessionId, directory, now) : null
-  const all: readonly PromptPart[] | undefined = leadReturn ? [{ ...leadReturn, synthetic: true }, ...(parts ?? [])] : parts
+  const all: readonly PromptPart[] | undefined = leadReturn ? [{ ...leadReturn, id: noteId, synthetic: true }, ...(parts ?? [])] : parts
   return all?.map((part) => ({
+    id: part.id,
     text: part.text,
     synthetic: part.synthetic,
     metadata: part.metadata,

@@ -12,8 +12,10 @@ import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
 import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
+import { fileDownloadsI18n } from './file-downloads.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { mcpAppsI18n } from './mcp-apps.i18n';
 import { browserAuthI18n } from './browser-auth.i18n';
 import { accountLoginI18n } from './account-login.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
@@ -256,8 +258,10 @@ export const dict: Record<I18nKey, string> = {
   ...surfacePanelI18n.uk,
   ...fileArtifactsI18n.uk,
   ...fileContentSearchI18n.uk,
+  ...fileDownloadsI18n.uk,
   ...fileEditorAidsI18n.uk,
   ...htmlRenderI18n.uk,
+  ...mcpAppsI18n.uk,
   ...browserAuthI18n.uk,
   ...accountLoginI18n.uk,
   ...documentToolbarI18n.uk,
@@ -2569,7 +2573,6 @@ export const dict: Record<I18nKey, string> = {
   "chat.draftStarters.sectionPinned": "Ваші стартери",
   "chat.draftStarters.moveToFront": "Перемістити на початок",
   "chat.scrollToBottom.aria": "Прокрутити вниз",
-  "chat.scrollToReplyStart.aria": "Прокрутити до початку відповіді",
   "chat.promptNavigator.aria": "Навігація за промптами",
   "chat.promptNavigator.currentPrompt": "Поточний промпт",
   "chat.promptNavigator.loadMore": "Завантажити більше промптів",

@@ -12,8 +12,10 @@ import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
 import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
+import { fileDownloadsI18n } from './file-downloads.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { mcpAppsI18n } from './mcp-apps.i18n';
 import { browserAuthI18n } from './browser-auth.i18n';
 import { accountLoginI18n } from './account-login.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
@@ -246,8 +248,10 @@ export const dict: Record<I18nKey, string> = {
   ...surfacePanelI18n.ko,
   ...fileArtifactsI18n.ko,
   ...fileContentSearchI18n.ko,
+  ...fileDownloadsI18n.ko,
   ...fileEditorAidsI18n.ko,
   ...htmlRenderI18n.ko,
+  ...mcpAppsI18n.ko,
   ...browserAuthI18n.ko,
   ...accountLoginI18n.ko,
   ...documentToolbarI18n.ko,
@@ -2601,7 +2605,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.draftStarters.sectionPinned': '내 스타터',
   'chat.draftStarters.moveToFront': '맨 앞으로 이동',
   'chat.scrollToBottom.aria': '맨 아래로 스크롤',
-  'chat.scrollToReplyStart.aria': '답변 시작 부분으로 스크롤',
   'chat.promptNavigator.aria': '프롬프트 탐색',
   'chat.promptNavigator.currentPrompt': '현재 프롬프트',
   'chat.promptNavigator.loadMore': '더 많은 프롬프트 불러오기',

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { directoryKeyOn, isSameUpstream, locationOf, machinePathOf, remoteDirectoryHeaders, upstreamKeyOf } from './location';
+import { createProjectIdFromPath } from '@/lib/projectId';
+import { directoryKeyOn, isSameUpstream, locationOf, machinePathOf, machineProjectOf, remoteDirectoryHeaders, upstreamKeyOf } from './location';
 
 const ID = 'a1b2c3d4e5f6';
 const node = locationOf(`/nodes/${ID}`);
@@ -17,6 +18,16 @@ describe('machine directory keys', () => {
     expect(key).toBe(`/nodes/${ID}/C:/Users/x`);
     expect(machinePathOf(key)).toBe('C:/Users/x');
     expect(machinePathOf(`/nodes/${ID}/D:`)).toBe('D:');
+  });
+
+  test("a machine's project is found from any folder of that machine, and from no other computer", () => {
+    const path = `/nodes/${ID}/home/me/app`;
+    const id = createProjectIdFromPath(path);
+    expect(machineProjectOf(id, path)).toEqual({ id, path });
+    expect(machineProjectOf(id, `/nodes/${ID}/home/me/.wt/app-fix`)).toEqual({ id, path });
+    expect(machineProjectOf(id, '/nodes/0f0f0f0f0f0f/home/me/app')).toBeNull();
+    expect(machineProjectOf(id, '/home/me/app')).toBeNull();
+    expect(machineProjectOf(createProjectIdFromPath('/home/me/app'), path)).toBeNull();
   });
 
   test('a percent sign in a file name passes through unchanged and is encoded once in the routing header', () => {

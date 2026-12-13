@@ -37,6 +37,33 @@ describe('hub clients', () => {
     expect((await clients.listClients()).filter((client) => client.clientKind === 'hub')).toHaveLength(1);
   });
 
+  it('keeps a hub\'s agents off on every way that hub has in, across a new pairing, and never on another device', async () => {
+    const { clients, pairing } = await makeServer();
+    const pairHub = async () => redeem(pairing, await pairing.createPairingSession({ allowedClientKinds: ['hub'] }), { clientKind: 'hub', hubServerId: HUB });
+    const account = await clients.createClient({ label: 'Laptop', clientKind: 'hub', dedupeKey: `hub:${HUB}`, authMethod: 'account-grant', accountId: 'account', proofDeviceId: 'device' });
+    const link = await pairHub();
+    const phone = await clients.createClient({ label: 'Phone', clientKind: 'mobile' });
+    const agentsOff = async (token) => (await clients.authenticateBearerToken(token))?.client.agentsOff;
+    let changes = 0;
+    const unsubscribe = clients.subscribeAgentsOff(() => { changes += 1; });
+
+    expect([await agentsOff(account.token), await agentsOff(link.token), await agentsOff(phone.token)]).toEqual([false, false, undefined]);
+    expect(await clients.setAgentsOff(phone.client.id, true)).toBeNull();
+    expect(await clients.hubsWithAgentsOff()).toEqual([]);
+
+    expect(await clients.setAgentsOff(link.client.id, true)).toMatchObject({ id: link.client.id, agentsOff: true });
+    expect([await agentsOff(account.token), await agentsOff(link.token), await agentsOff(phone.token)]).toEqual([true, true, undefined]);
+    expect(await clients.hubsWithAgentsOff()).toEqual([HUB]);
+    const again = await pairHub();
+    expect(await agentsOff(again.token)).toBe(true);
+
+    await clients.setAgentsOff(again.client.id, false);
+    expect([await agentsOff(account.token), await agentsOff(again.token)]).toEqual([false, false]);
+    expect(await clients.hubsWithAgentsOff()).toEqual([]);
+    expect(changes).toBe(2);
+    unsubscribe();
+  });
+
   it('keeps the same computer’s account access when its pairing link is revoked', async () => {
     const { clients, pairing } = await makeServer();
     const account = await clients.createClient({ label: 'Laptop', clientKind: 'hub', dedupeKey: `hub:${HUB}`, authMethod: 'account-grant', accountId: 'account', proofDeviceId: 'device' });

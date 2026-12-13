@@ -52,7 +52,9 @@ const openTable = async (initial: string) => {
     root.render(<I18nProvider><Host /></I18nProvider>);
   });
   const grid = () => container!.querySelector('[role="grid"]')!;
-  const cell = (row: number, column: number) => container!.querySelectorAll('tbody tr')[row]?.querySelectorAll('td')[column + 1];
+  // Rows are found by their label, row + 2, because a scrolled list starts with a spacer row.
+  const cell = (row: number, column: number) => Array.from(container!.querySelectorAll('tbody tr'))
+    .find((line) => line.querySelector('td')?.textContent === String(row + 2))?.querySelectorAll('td')[column + 1];
   const key = async (target: Element, init: KeyboardEventInit) => {
     await act(async () => {
       target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
@@ -68,6 +70,13 @@ const openTable = async (initial: string) => {
   return {
     text: () => text,
     writeOnDisk: async (next: string) => act(async () => setText(next)),
+    scrollToEnd: async () => {
+      const scroller = grid().querySelector('.overlay-scrollbar-target')!;
+      await act(async () => {
+        scroller.scrollTop = Number.MAX_SAFE_INTEGER;
+        scroller.dispatchEvent(new Event('scroll'));
+      });
+    },
     type: async (row: number, column: number, value: string) => {
       await press(row, column);
       for (const char of value) {
@@ -187,4 +196,15 @@ describe('TableArtifact bulk edits', () => {
     const long = Math.min(await pasteTime(1000), await pasteTime(1000));
     expect(long / short).toBeLessThan(5);
   }, 60_000);
+});
+
+describe('TableArtifact capped files', () => {
+  test('a paste on the last shown row of a file past the 100,000-row cap leaves the rows it does not show', async () => {
+    const lines = Array.from({ length: 100_003 }, (_, index) => `${index + 1},row${index + 1}`);
+    const file = ['id,name', ...lines, ''].join('\n');
+    const table = await openTable(file);
+    await table.scrollToEnd();
+    await table.paste(99_999, 1, 'pasted-a\npasted-b');
+    expect(table.text()).toBe(file.replace('\n100000,row100000\n', '\n100000,pasted-a\n'));
+  });
 });

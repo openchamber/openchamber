@@ -1,5 +1,11 @@
 export type SkillAttachmentRef = { id: string; name: string }
 
+export type SkillMentions = {
+  names: readonly string[]
+  instructionFor: (names: readonly string[]) => string | null
+  instructionId?: (names: readonly string[]) => string
+}
+
 export const matchSkillMentions = (names: readonly string[], known: readonly SkillAttachmentRef[]) => {
   const attached: SkillAttachmentRef[] = []
   const unresolved: string[] = []

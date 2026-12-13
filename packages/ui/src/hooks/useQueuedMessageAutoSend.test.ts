@@ -1,12 +1,30 @@
-import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, mock, setSystemTime, spyOn, test } from 'bun:test';
+import { Window } from 'happy-dom';
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import { z } from 'zod';
+import { OpenCode } from '@opencode/client';
 import type { Agent, Message, Session } from '@/lib/opencode/model';
-import type { QueuedMessage } from '../stores/messageQueueStore';
+import type { SlashRoute } from '@/sync/send-message-options';
+import { createMessageQueueTarget, getMessageQueueKey, useMessageQueueStore, type QueuedMessage } from '../stores/messageQueueStore';
+import { claimQueuedDelivery, markQueuedSentByHand } from '../stores/messageQueuePanels';
+import { flushDeferredStorage, getSafeStorage } from '../stores/utils/safeStorage';
+import { useDirectoryStore } from '@/stores/useDirectoryStore';
+import { useSkillsStore } from '@/stores/useSkillsStore';
+import { useCommandsStore } from '@/stores/useCommandsStore';
+import { normalizeOpencodeError, opencodeClient } from '@/lib/opencode/client';
 import { ChildStoreManager } from '@/sync/child-store';
+import { SessionMessageLoader } from '@/sync/session-message-loader';
+import { SyncRuntimeContext, type SyncRuntime } from '@/sync/sync-runtime-context';
 import { setSyncRefs } from '@/sync/sync-refs';
 
 let visibleAgents: Agent[] = [];
 const sendMessageCalls: unknown[][] = [];
+// `leave` runs the send's requestLeaving, as the real send does right before its request goes out.
+type SendResult = (leave: () => Promise<void>) => Promise<void>;
+const leaveThenResolve: SendResult = (leave) => leave();
+let sendMessageResult: SendResult = leaveThenResolve;
+const sendProgressSchema = z.object({ progress: z.object({ requestLeaving: z.custom<() => Promise<void>>((value) => value instanceof Function) }).optional() });
 const sendSkillsSchema = z.object({
   skills: z.object({
     names: z.array(z.string()),
@@ -29,7 +47,8 @@ mock.module('@/sync/session-ui-store', () => ({
     getState: () => ({
       sendMessage: (...args: unknown[]) => {
         sendMessageCalls.push(args);
-        return Promise.resolve();
+        const progress = sendProgressSchema.safeParse(args[9]).data?.progress;
+        return sendMessageResult(async () => { await progress?.requestLeaving(); });
       },
       sessionAbortFlags: new Map(),
     }),
@@ -44,6 +63,7 @@ import {
   resolveQueuedSessionStatusType,
   sendQueuedAutoSendPayload,
   shouldDispatchQueuedAutoSend,
+  useQueuedMessageAutoSend,
 } from './useQueuedMessageAutoSend';
 
 describe('queued auto-send retry scheduler', () => {
@@ -430,5 +450,683 @@ describe('buildQueuedAutoSendPayload', () => {
     }, payload!, { providerID: 'provider-1', modelID: 'model-1' });
 
     expect(sendMessageCalls[0]?.[9]).toMatchObject({ queuedGoal: goal });
+  });
+});
+
+describe('auto-send in VS Code editor panels, which share one stored queue', () => {
+  const DIRECTORY = '/repo';
+  const SESSION = 'ses_queued';
+  const sendConfig = { providerID: 'provider-1', modelID: 'model-1' };
+  const storedQueueSchema = z.object({
+    state: z.looseObject({ queuedMessages: z.record(z.string(), z.array(z.looseObject({ id: z.string() }))) }),
+    version: z.number(),
+  });
+  const sentIdsSchema = z.object({
+    messageIds: z.object({ message: z.string(), context: z.custom<(index: number) => string>((value) => value instanceof Function) }),
+    slashRoute: z.object({ kind: z.string() }),
+  });
+  const skill = (name: string) => ({ id: name, name, scope: 'project' as const, source: 'agents' as const, path: `${DIRECTORY}/skills/${name}/SKILL.md` });
+  const knownSkills = (...names: string[]) => useSkillsStore.setState({ skillsByDirectory: { [DIRECTORY]: names.map(skill) } });
+  const knownCommands = (...names: string[]) => useCommandsStore.setState({ commandsByDirectory: { [DIRECTORY]: names.map((name) => ({ name, template: `run ${name}` })) } });
+  const failFirstSend = () => {
+    let call = 0;
+    sendMessageResult = (leave) => (call++ === 0 ? Promise.reject(new Error('offline')) : leave());
+  };
+  // The request left and its acknowledgement never came back.
+  const lostAcknowledgement: SendResult = (leave) => leave().then(() => Promise.reject(new TypeError('Failed to fetch')));
+  // The request left and OpenCode answered 200 with a body the SDK cannot read.
+  const malformedAcknowledgement: SendResult = (leave) => leave().then(async () => {
+    const sdk = OpenCode.make({ baseUrl: 'https://local.test', fetch: async () => new Response('{', { status: 200, headers: { 'content-type': 'application/json' } }) });
+    try {
+      await sdk.session.get({ sessionID: SESSION });
+    } catch (failure) {
+      throw normalizeOpencodeError('session.prompt', failure);
+    }
+    throw new Error('expected a malformed response');
+  });
+  const refused: SendResult = (leave) => leave().then(() => Promise.reject(Object.assign(new Error('Bad Request'), { status: 400 })));
+  const retryAfterBackoff = async () => {
+    await act(async () => { jest.advanceTimersByTime(2_000); });
+    await settle();
+  };
+  const readStoredQueue = () => {
+    flushDeferredStorage();
+    return storedQueueSchema.parse(JSON.parse(getSafeStorage().getItem('message-queue-store') ?? 'null'));
+  };
+  const sent = () => sendMessageCalls.map((call) => {
+    const { messageIds, slashRoute } = sentIdsSchema.parse(call[9]);
+    return { text: call[0], message: messageIds.message, firstContext: messageIds.context(0), route: slashRoute.kind };
+  });
+  const deferred = () => {
+    let resolve: () => void = () => {};
+    const promise = new Promise<void>((done) => { resolve = done; });
+    return { promise, resolve: () => resolve() };
+  };
+
+  let globals: Map<string, PropertyDescriptor | undefined>;
+  let runtime: SyncRuntime;
+  let root: Root;
+  const { loadSkills } = useSkillsStore.getState();
+
+  const AutoSend = () => {
+    useQueuedMessageAutoSend(true);
+    return null;
+  };
+  const settle = () => act(async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); });
+  const mountAutoSend = async (panels = 1) => {
+    const element = React.createElement(SyncRuntimeContext.Provider, { value: runtime }, ...Array.from({ length: panels }, (_, index) => React.createElement(AutoSend, { key: index })));
+    await act(async () => root.render(element));
+    await settle();
+  };
+  const finishTurn = async () => {
+    const store = runtime.childStores.ensureChild(DIRECTORY, { bootstrap: false });
+    await act(async () => store.setState({ session_status: { [SESSION]: { type: 'busy' } } }));
+    await act(async () => store.setState({ session_status: { [SESSION]: { type: 'idle' } } }));
+    await settle();
+  };
+  const claimOptions = { resolveRoute: async (): Promise<SlashRoute> => ({ kind: 'prompt' }), isIdle: () => true };
+  const deliverElsewhere = async (id: string) => {
+    const claim = await claimQueuedDelivery(id, claimOptions);
+    if (claim.kind === 'send') await claim.settle('delivered');
+    else await markQueuedSentByHand([id]);
+  };
+  const queue = (content: string) => {
+    const target = createMessageQueueTarget(SESSION, DIRECTORY)!;
+    void useMessageQueueStore.getState().addToQueue(target, { content, sendConfig, context: [{ kind: 'instruction', text: `context for ${content}` }] });
+    return target;
+  };
+
+  beforeEach(() => {
+    const dom = new Window({ url: 'https://local.test/' });
+    Object.assign(dom, { __VSCODE_CONFIG__: { workspaceFolder: DIRECTORY, workspaceFolders: [DIRECTORY] } });
+    const tails = new Map<string, Promise<unknown>>();
+    const requested = new Map<string, number>();
+    type LockRun<T> = (lock: { name: string } | null) => T | PromiseLike<T>;
+    // Web Locks as browsers grant them: one holder per name at a time, in request order, and `ifAvailable` gets null
+    // while the name is held or requested.
+    Object.defineProperty(dom.navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: <T,>(name: string, ...args: [LockRun<T>] | [{ ifAvailable?: boolean }, LockRun<T>]): Promise<T> => {
+          const run = args.length === 1 ? args[0] : args[1];
+          const ifAvailable = args.length === 2 && args[0].ifAvailable === true;
+          if (ifAvailable && (requested.get(name) ?? 0) > 0) return Promise.resolve().then(() => run(null));
+          requested.set(name, (requested.get(name) ?? 0) + 1);
+          const granted = (tails.get(name) ?? Promise.resolve()).then(() => run({ name })).finally(() => {
+            requested.set(name, (requested.get(name) ?? 1) - 1);
+          });
+          tails.set(name, granted.catch(() => undefined));
+          return granted;
+        },
+      },
+    });
+    globals = new Map();
+    for (const [name, value] of Object.entries({ window: dom, document: dom.document, navigator: dom.navigator, IS_REACT_ACT_ENVIRONMENT: true })) {
+      globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+      Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+    }
+    sendMessageCalls.length = 0;
+    sendMessageResult = leaveThenResolve;
+    useMessageQueueStore.setState({ queuedMessages: {}, sendingIds: {} });
+    useSkillsStore.setState({ skillsByDirectory: {}, loadSkills });
+    useCommandsStore.setState({ commandsByDirectory: {} });
+    const childStores = new ChildStoreManager();
+    childStores.ensureChild(DIRECTORY, { bootstrap: false }).setState({ status: 'complete', session_status: {}, message: {} });
+    // SAFETY: auto-send reads only directory state through the sync refs and never calls the SDK.
+    setSyncRefs({} as never, childStores, DIRECTORY);
+    const runtimeKey = 'queued-auto-send-test';
+    runtime = {
+      childStores,
+      runtimeKey,
+      sdk: OpenCode.make({ baseUrl: 'https://local.test', fetch: async () => { throw new Error('not used'); } }),
+      messageLoader: new SessionMessageLoader(childStores, {
+        sdk: { getSessionMessages: async () => { throw new Error('not used'); } },
+        runtimeKey,
+      }),
+      currentDirectory: { get: () => DIRECTORY, subscribe: () => () => {} },
+    };
+    useDirectoryStore.setState({ currentDirectory: DIRECTORY });
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    setSystemTime();
+    await act(async () => root.unmount());
+    runtime.messageLoader.dispose();
+    runtime.childStores.disposeAll();
+    for (const [name, descriptor] of globals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  });
+
+  test('sends a message this panel just queued once and takes it out of the stored queue', async () => {
+    const target = queue('follow-up');
+
+    await mountAutoSend();
+
+    expect(sent().map(({ text }) => text)).toEqual(['follow-up']);
+    expect(readStoredQueue().state.queuedMessages[getMessageQueueKey(target)]).toBeUndefined();
+  });
+
+  test('does not send a message another panel already delivered, and stops listing it', async () => {
+    const target = queue('follow-up');
+    const [queued] = useMessageQueueStore.getState().getQueueForTarget(target);
+    await deliverElsewhere(queued!.id);
+
+    await mountAutoSend();
+
+    expect(sendMessageCalls).toEqual([]);
+    expect(useMessageQueueStore.getState().getQueueForTarget(target)).toEqual([]);
+  });
+
+  test('a panel whose catalog lookup fails still drops a slash message another panel delivered', async () => {
+    const listCommands = spyOn(opencodeClient, 'listCommands').mockRejectedValue(new Error('offline'));
+    try {
+      const target = queue('/deploy now');
+      const [queued] = useMessageQueueStore.getState().getQueueForTarget(target);
+      await deliverElsewhere(queued!.id);
+
+      await mountAutoSend();
+
+      expect(sendMessageCalls).toEqual([]);
+      expect(useMessageQueueStore.getState().getQueueForTarget(target)).toEqual([]);
+    } finally {
+      listCommands.mockRestore();
+    }
+  });
+
+  test('sends the next message after dropping one another panel took out', async () => {
+    jest.useFakeTimers();
+    try {
+      const target = queue('removed in the other panel');
+      queue('next follow-up');
+      const [first] = useMessageQueueStore.getState().getQueueForTarget(target);
+      await deliverElsewhere(first!.id);
+
+      await mountAutoSend();
+      await act(async () => { jest.advanceTimersByTime(0); });
+      await settle();
+
+      expect(sent().map(({ text }) => text)).toEqual(['next follow-up']);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('two panels that start before either send settles send a message once, and the next follows under a new id', async () => {
+    for (const panelFirst of [true, false]) {
+      await act(async () => root.render(null));
+      sendMessageCalls.length = 0;
+      useMessageQueueStore.setState({ queuedMessages: {}, sendingIds: {} });
+      const pending = deferred();
+      let call = 0;
+      sendMessageResult = (leave) => leave().then(() => (panelFirst && call++ === 0 ? pending.promise : undefined));
+      const target = queue('follow-up');
+      queue('next follow-up');
+      const [row] = useMessageQueueStore.getState().getQueueForTarget(target);
+
+      // The other panel holds its own copy of the queue, so it is modelled by its claim.
+      const claimElsewhere = () => claimQueuedDelivery(row!.id, claimOptions);
+      const [other] = panelFirst
+        ? await (async () => { await mountAutoSend(); return [await claimElsewhere()]; })()
+        : await Promise.all([claimElsewhere(), mountAutoSend()]);
+      // The turn takes time, so the next message mints its ids at a later millisecond.
+      setSystemTime(Date.now() + 5);
+
+      if (panelFirst) {
+        expect(other.kind).toBe('attempting');
+        expect(sent().map(({ text }) => text)).toEqual(['follow-up']);
+        expect(sent()[0]!.firstContext < sent()[0]!.message).toBe(true);
+        pending.resolve();
+        await settle();
+      } else {
+        if (other.kind !== 'send') throw new Error('expected the other panel to claim it');
+        expect(sendMessageCalls).toEqual([]);
+        await other.dispatched();
+        await other.settle('delivered');
+      }
+      const first = panelFirst ? sent()[0]!.message : (other.kind === 'send' ? other.ids.message : '');
+      await finishTurn();
+      await settle();
+      setSystemTime();
+
+      const next = sent().slice(panelFirst ? 1 : 0);
+      expect(next.map(({ text }) => text)).toEqual(['next follow-up']);
+      expect(next[0]!.message > first).toBe(true);
+      expect(useMessageQueueStore.getState().getQueueForTarget(target).map(({ content }) => content)).toEqual([]);
+    }
+  });
+
+  test('a send that hangs in another panel after its request left is not sent again, and after a minute the next row goes', async () => {
+    jest.useFakeTimers();
+    try {
+      const target = queue('follow-up');
+      queue('next follow-up');
+      const [row] = useMessageQueueStore.getState().getQueueForTarget(target);
+      const hanging = await claimQueuedDelivery(row!.id, claimOptions);
+      if (hanging.kind !== 'send') throw new Error('expected a claim');
+      await hanging.dispatched();
+
+      await mountAutoSend();
+      expect(sendMessageCalls).toEqual([]);
+
+      await act(async () => { jest.advanceTimersByTime(61_000); });
+      await settle();
+
+      expect(sent().map(({ text }) => text)).toEqual(['next follow-up']);
+      expect(useMessageQueueStore.getState().getQueueForTarget(target).map(({ content }) => content)).toEqual(['follow-up']);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('a failed send is retried under the same ids, a skill invocation too', async () => {
+    knownSkills('deploy');
+    for (const content of ['follow-up', '/deploy to staging']) {
+      sendMessageCalls.length = 0;
+      jest.useFakeTimers();
+      try {
+        failFirstSend();
+        const target = queue(content);
+
+        await mountAutoSend();
+        await retryAfterBackoff();
+
+        const [failed, retried] = sent();
+        expect(retried).toEqual(failed);
+        expect(useMessageQueueStore.getState().getQueueForTarget(target)).toEqual([]);
+      } finally {
+        await act(async () => root.render(null));
+        jest.useRealTimers();
+      }
+    }
+  });
+
+  test('a message removed while its claim waits for the lock is not sent, and the next one is', async () => {
+    jest.useFakeTimers();
+    try {
+      let release = () => {};
+      const held = navigator.locks.request('openchamber.queuedDeliveries.v1', () => new Promise<void>((done) => { release = done; }));
+      const target = queue('removed while waiting');
+      queue('next follow-up');
+      const [removed] = useMessageQueueStore.getState().getQueueForTarget(target);
+
+      await mountAutoSend();
+      await act(async () => useMessageQueueStore.getState().removeFromQueue(target, removed!.id));
+      release();
+      await held;
+      await settle();
+      await act(async () => { jest.advanceTimersByTime(0); });
+      await settle();
+
+      expect(sent().map(({ text }) => text)).toEqual(['next follow-up']);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('a message whose request never left, or that OpenCode refused, is retried on its own; a command too', async () => {
+    knownCommands('review');
+    for (const content of ['follow-up', '/review the diff']) {
+      for (const firstAttempt of [(): Promise<void> => Promise.reject(new TypeError('Failed to fetch')), refused]) {
+        await act(async () => root.render(null));
+        sendMessageCalls.length = 0;
+        useMessageQueueStore.setState({ queuedMessages: {}, sendingIds: {} });
+        jest.useFakeTimers();
+        try {
+          let call = 0;
+          sendMessageResult = (leave) => (call++ === 0 ? firstAttempt(leave) : leave());
+          const target = queue(content);
+
+          await mountAutoSend(2);
+          await retryAfterBackoff();
+
+          const [failed, retried] = sent();
+          expect(retried).toEqual(failed);
+          expect(sent()).toHaveLength(2);
+          expect(useMessageQueueStore.getState().getQueueForTarget(target)).toEqual([]);
+        } finally {
+          jest.useRealTimers();
+        }
+      }
+    }
+  });
+
+  test('a message whose acknowledgement was lost or unreadable is not sent again on its own by any panel, and the rows after it go', async () => {
+    knownCommands('review');
+    for (const [content, firstAttempt] of [['follow-up', lostAcknowledgement], ['/review the diff', lostAcknowledgement], ['follow-up', malformedAcknowledgement]] as const) {
+      await act(async () => root.render(null));
+      sendMessageCalls.length = 0;
+      useMessageQueueStore.setState({ queuedMessages: {}, sendingIds: {} });
+      jest.useFakeTimers();
+      try {
+        let call = 0;
+        sendMessageResult = (leave) => (call++ === 0 ? firstAttempt(leave) : leave());
+        const target = queue(content);
+        queue('next follow-up');
+
+        await mountAutoSend(2);
+        await retryAfterBackoff();
+        await act(async () => { jest.advanceTimersByTime(120_000); });
+        await settle();
+
+        expect(sent().map(({ text }) => text)).toEqual([content, 'next follow-up']);
+        expect(useMessageQueueStore.getState().getQueueForTarget(target).map(({ content: queued }) => queued)).toEqual([content]);
+      } finally {
+        jest.useRealTimers();
+      }
+    }
+  });
+
+  test('a message whose panel closed after its request left is held, and one whose panel closed before it left is sent', async () => {
+    for (const state of ['dispatched', 'claimed']) {
+      await act(async () => root.render(null));
+      sendMessageCalls.length = 0;
+      useMessageQueueStore.setState({ queuedMessages: {}, sendingIds: {} });
+      const target = queue('follow-up');
+      queue('next follow-up');
+      const [row] = useMessageQueueStore.getState().getQueueForTarget(target);
+      // What a panel that closed mid-attempt leaves behind: its claim, and no attempt lock.
+      window.localStorage.setItem('openchamber.queuedDeliveries.v1', JSON.stringify({
+        floor: 0,
+        live: { [row!.id]: { state, since: Date.now(), at: Date.now(), key: 'closedpanelkey1', route: { kind: 'prompt' } } },
+        settled: [],
+      }));
+
+      await mountAutoSend(2);
+      await finishTurn();
+
+      expect(sent().map(({ text }) => text)).toEqual(state === 'dispatched' ? ['next follow-up'] : ['follow-up', 'next follow-up']);
+    }
+  });
+
+  test('a claim that cannot be saved starts no send and keeps the message queued', async () => {
+    const target = queue('follow-up');
+    const setItem = spyOn(Object.getPrototypeOf(window.localStorage), 'setItem').mockImplementation(() => { throw new Error('quota exceeded'); });
+    try {
+      await mountAutoSend();
+    } finally {
+      setItem.mockRestore();
+    }
+
+    expect(sendMessageCalls).toEqual([]);
+    expect(useMessageQueueStore.getState().getQueueForTarget(target).map(({ content }) => content)).toEqual(['follow-up']);
+  });
+
+  test('a cold /skill is resolved from the live catalog and retried under the same ids', async () => {
+    const listCommands = spyOn(opencodeClient, 'listCommands').mockResolvedValue([]);
+    useSkillsStore.setState({ loadSkills: async () => { knownSkills('deploy'); return true; } });
+    jest.useFakeTimers();
+    try {
+      failFirstSend();
+      queue('/deploy to staging');
+
+      await mountAutoSend();
+      await retryAfterBackoff();
+
+      const [failed, retried] = sent();
+      expect(failed?.route).toBe('skill');
+      expect(retried).toEqual(failed);
+    } finally {
+      jest.useRealTimers();
+      listCommands.mockRestore();
+    }
+  });
+
+  test('a catalog that changes after the claim never reruns a command, turns a message into one, or drops its skill', async () => {
+    jest.useFakeTimers();
+    try {
+      knownCommands('deploy');
+      failFirstSend();
+      queue('/deploy to staging');
+      await mountAutoSend();
+      knownCommands();
+      knownSkills('deploy');
+      await retryAfterBackoff();
+      expect(sent().map(({ route }) => route)).toEqual(['command', 'command']);
+
+      await act(async () => root.render(null));
+      sendMessageCalls.length = 0;
+      useMessageQueueStore.setState({ queuedMessages: {}, sendingIds: {} });
+      failFirstSend();
+      queue('/deploy to production');
+      await mountAutoSend();
+      knownCommands('deploy');
+      await retryAfterBackoff();
+      const [failed, retried] = sent();
+      expect(retried).toEqual(failed);
+      expect(retried?.route).toBe('skill');
+
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('a prompt that picks up a skill on its second attempt keeps it on the third', async () => {
+    const listCommands = spyOn(opencodeClient, 'listCommands').mockResolvedValue([]);
+    useSkillsStore.setState({ loadSkills: async () => true });
+    jest.useFakeTimers();
+    try {
+      let call = 0;
+      sendMessageResult = () => (call++ < 2 ? Promise.reject(new Error('offline')) : Promise.resolve());
+      queue('/deploy to review');
+      await mountAutoSend();
+      knownSkills('deploy');
+      await retryAfterBackoff();
+      knownSkills();
+      await act(async () => { jest.advanceTimersByTime(4_000); });
+      await settle();
+
+      expect(sent().map(({ route }) => route)).toEqual(['prompt', 'skill', 'skill']);
+      expect(new Set(sent().map(({ message }) => message)).size).toBe(1);
+    } finally {
+      jest.useRealTimers();
+      listCommands.mockRestore();
+    }
+  });
+
+  test('a catalog lookup that settles after another panel delivered or the session went busy sends nothing', async () => {
+    let finishLookup = () => {};
+    const listCommands = spyOn(opencodeClient, 'listCommands').mockResolvedValue([]);
+    useSkillsStore.setState({ loadSkills: async () => true });
+    jest.useFakeTimers();
+    try {
+      for (const settleElsewhere of [
+        (id: string) => deliverElsewhere(id),
+        async () => act(async () => runtime.childStores.ensureChild(DIRECTORY, { bootstrap: false }).setState({ session_status: { [SESSION]: { type: 'busy' } } })),
+      ]) {
+        await act(async () => root.render(null));
+        sendMessageCalls.length = 0;
+        useMessageQueueStore.setState({ queuedMessages: {}, sendingIds: {} });
+        runtime.childStores.ensureChild(DIRECTORY, { bootstrap: false }).setState({ session_status: {} });
+        failFirstSend();
+        const target = queue('/deploy now');
+        const [queued] = useMessageQueueStore.getState().getQueueForTarget(target);
+        await mountAutoSend();
+        listCommands.mockImplementation(() => new Promise((done) => { finishLookup = () => done([]); }));
+        await retryAfterBackoff();
+        await settleElsewhere(queued!.id);
+        finishLookup();
+        await settle();
+        listCommands.mockResolvedValue([]);
+
+        expect(sendMessageCalls).toHaveLength(1);
+      }
+    } finally {
+      jest.useRealTimers();
+      listCommands.mockRestore();
+    }
+  });
+
+  // Rows other panels queued after this one and delivered, enough to push this row's own record out of the kept ones.
+  let batch = 0;
+  const deliverThousandElsewhere = async () => {
+    const after = Date.now() + 1;
+    batch += 1;
+    for (let index = 0; index <= 1000; index += 1) await deliverElsewhere(`queued-${after + index}-elsewhere${batch}`);
+  };
+  const storedDeliveries = () => z.object({ floor: z.number(), live: z.record(z.string(), z.unknown()), settled: z.array(z.string()) })
+    .parse(JSON.parse(window.localStorage.getItem('openchamber.queuedDeliveries.v1') ?? 'null'));
+  const busySession = () => act(async () => runtime.childStores.ensureChild(DIRECTORY, { bootstrap: false }).setState({ session_status: { [SESSION]: { type: 'busy' } } }));
+
+  test('a row never attempted is still sent after a thousand later deliveries, also when the stored queue lost it', async () => {
+    for (const storedQueueLost of [false, true]) {
+      await act(async () => root.render(null));
+      sendMessageCalls.length = 0;
+      useMessageQueueStore.setState({ queuedMessages: {}, sendingIds: {} });
+      await busySession();
+      const target = queue('waited a long time');
+      await mountAutoSend(2);
+      await settle();
+      await deliverThousandElsewhere();
+      if (storedQueueLost) getSafeStorage().removeItem('message-queue-store');
+
+      await finishTurn();
+
+      expect(sent().map(({ text }) => text)).toEqual(['waited a long time']);
+      expect(useMessageQueueStore.getState().getQueueForTarget(target)).toEqual([]);
+    }
+  });
+
+  test('a panel holding a copy of a delivered or removed row does not send it, also after a thousand later deliveries', async () => {
+    for (const settleRow of [
+      (id: string) => deliverElsewhere(id),
+      async (id: string, target: ReturnType<typeof queue>) => {
+        const held = useMessageQueueStore.getState().queuedMessages;
+        await act(async () => useMessageQueueStore.getState().removeFromQueue(target, id));
+        await navigator.locks.request('openchamber.queuedDeliveries.v1', () => undefined);
+        useMessageQueueStore.setState({ queuedMessages: held });
+      },
+    ]) {
+      for (const later of [false, true]) {
+        await act(async () => root.render(null));
+        sendMessageCalls.length = 0;
+        useMessageQueueStore.setState({ queuedMessages: {}, sendingIds: {} });
+        await busySession();
+        const target = queue('settled elsewhere');
+        queue('next follow-up');
+        const [row] = useMessageQueueStore.getState().getQueueForTarget(target);
+        await mountAutoSend(2);
+        await settleRow(row!.id, target);
+        if (later) await deliverThousandElsewhere();
+        if (later) expect(storedDeliveries().settled.includes(row!.id)).toBe(false);
+
+        await finishTurn();
+
+        expect(sent().map(({ text }) => text)).toEqual(['next follow-up']);
+      }
+    }
+  });
+
+  test('a row that is claimed, fails and is removed leaves no claim behind, however many times it happens', async () => {
+    sendMessageResult = () => Promise.reject(new Error('offline'));
+    await mountAutoSend(2);
+    for (let index = 0; index < 1100; index += 1) {
+      const target = queue(`attempt ${index}`);
+      await settle();
+      const [row] = useMessageQueueStore.getState().getQueueForTarget(target);
+      await act(async () => useMessageQueueStore.getState().removeFromQueue(target, row!.id));
+      await settle();
+    }
+    await navigator.locks.request('openchamber.queuedDeliveries.v1', () => undefined);
+
+    const stored = storedDeliveries();
+    expect(sendMessageCalls.length).toBeGreaterThan(0);
+    expect(Object.keys(stored.live)).toEqual([]);
+    expect(stored.settled.length).toBeLessThanOrEqual(1000);
+  });
+
+  test('a command whose acknowledgement was lost stays held through a thousand later deliveries', async () => {
+    knownCommands('review');
+    const target = queue('/review the diff');
+    const [command] = useMessageQueueStore.getState().getQueueForTarget(target);
+    const claim = await claimQueuedDelivery(command!.id, { ...claimOptions, resolveRoute: async () => ({ kind: 'command', name: 'review' }) });
+    if (claim.kind !== 'send') throw new Error('expected a claim');
+    await claim.dispatched();
+    await claim.settle('uncertain');
+    await deliverThousandElsewhere();
+    expect(Object.keys(storedDeliveries().live)).toEqual([command!.id]);
+
+    await mountAutoSend();
+
+    expect(sendMessageCalls).toEqual([]);
+    expect(useMessageQueueStore.getState().getQueueForTarget(target).map(({ content }) => content)).toEqual(['/review the diff']);
+  });
+
+  test('a message delivered after a thousand later deliveries keeps its delivered mark', async () => {
+    const target = queue('delivered late');
+    const [row] = useMessageQueueStore.getState().getQueueForTarget(target);
+    const claim = await claimQueuedDelivery(row!.id, claimOptions);
+    if (claim.kind !== 'send') throw new Error('expected a claim');
+    await deliverThousandElsewhere();
+    await claim.settle('delivered');
+
+    await mountAutoSend();
+
+    expect(sendMessageCalls).toEqual([]);
+    expect(useMessageQueueStore.getState().getQueueForTarget(target)).toEqual([]);
+  });
+
+  test('a row another panel took by Send or Edit and closed before sending is still sent once by a panel that holds it', async () => {
+    const takes = [
+      (target: ReturnType<typeof queue>, id: string) => useMessageQueueStore.getState().takeForSend(target, id),
+      (target: ReturnType<typeof queue>, id: string) => useMessageQueueStore.getState().popToInput(target, id),
+    ];
+    for (const take of takes) {
+      await act(async () => root.render(null));
+      sendMessageCalls.length = 0;
+      useMessageQueueStore.setState({ queuedMessages: {}, sendingIds: {} });
+      const target = queue('taken elsewhere');
+      const [row] = useMessageQueueStore.getState().getQueueForTarget(target);
+      const held = useMessageQueueStore.getState().queuedMessages;
+      await take(target, row!.id);
+      expect(useMessageQueueStore.getState().getQueueForTarget(target)).toEqual([]);
+      useMessageQueueStore.setState({ queuedMessages: held });
+
+      await mountAutoSend();
+
+      expect(sent().map(({ text }) => text)).toEqual(['taken elsewhere']);
+    }
+  });
+
+  test('a panel drops a row another panel sent by hand once OpenCode confirmed that send', async () => {
+    const target = queue('sent by hand elsewhere');
+    queue('next');
+    const [row] = useMessageQueueStore.getState().getQueueForTarget(target);
+    const held = useMessageQueueStore.getState().queuedMessages;
+    await useMessageQueueStore.getState().takeForSend(target, row!.id);
+    await markQueuedSentByHand([row!.id]);
+    useMessageQueueStore.setState({ queuedMessages: held });
+
+    await mountAutoSend();
+
+    expect(sent().map(({ text }) => text)).toEqual(['next']);
+  });
+
+  test('a manual send leaves out a row another panel delivered', async () => {
+    const target = queue('delivered elsewhere');
+    queue('still queued');
+    const [delivered] = useMessageQueueStore.getState().getQueueForTarget(target);
+    await deliverElsewhere(delivered!.id);
+
+    const taken = await useMessageQueueStore.getState().takeForSend(target);
+
+    expect(taken.map(({ content }) => content)).toEqual(['still queued']);
+  });
+
+  test('a skill instruction keeps one id per set of missing names across attempts', async () => {
+    const [queued] = useMessageQueueStore.getState().getQueueForTarget(queue('follow-up'));
+    const first = await claimQueuedDelivery(queued!.id, claimOptions);
+    if (first.kind !== 'send') throw new Error('expected the first attempt to send');
+    await first.settle('failed');
+    const again = await claimQueuedDelivery(queued!.id, claimOptions);
+    if (again.kind !== 'send') throw new Error('expected the retry to send');
+
+    expect(again.ids.skillInstruction(['ghost'])).toBe(first.ids.skillInstruction(['ghost']));
+    expect(again.ids.skillInstruction(['other', 'ghost'])).toBe(first.ids.skillInstruction(['ghost', 'other']));
+    expect(first.ids.skillInstruction(['ghost', 'other'])).not.toBe(first.ids.skillInstruction(['ghost']));
   });
 });

@@ -2,13 +2,6 @@ import type { SettingsSearchItem } from './search';
 
 export const SIDEBAR_SESSION_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   {
-    id: 'sessions.heavy-runs',
-    page: 'sessions',
-    titleKey: 'overview.heavyRuns',
-    keywords: ['build', 'queue', 'capacity', 'test', 'slots', 'stand'],
-    isAvailable: (ctx) => !ctx.isVSCode,
-  },
-  {
     id: 'sessions.show-chats',
     page: 'sessions',
     titleKey: 'settings.openchamber.defaults.field.showChats',

@@ -1,9 +1,12 @@
 import express from 'express';
 import { z } from 'zod';
 
-import type { Application, Request, Response } from '../shared/http-contracts.js';
+import type { Application, NextFunction, Request, Response } from '../shared/http-contracts.js';
+import { buildDispatchResultMessage } from '../dispatch-results/message.js';
+import { AGENTS_OFF, NODE_AGENT_ROUTE } from '../nodes/agent-actions.js';
 import { getBearerTokenFromRequest } from '../ui-auth/ui-auth.js';
-import type { DispatchOutboxStore } from './outbox.js';
+import { turnFieldsSchema } from '../workflows/machine-agents.js';
+import type { DispatchOutboxStore, OutboxEntry } from './outbox.js';
 import type { NodeStatus } from './status.js';
 import type { NodeProject } from './projects.js';
 
@@ -17,11 +20,43 @@ export interface HubCaller {
 const ackSchema = z.object({ ids: z.array(z.string().min(1).max(200)).max(1_000) });
 const slotsSchema = z.object({ total: z.number().int().min(1).max(64) });
 
-export function registerNodeSelfRoutes(app: Application, { readStatus, readProjects, isActiveClientToken, hubOf, outbox, writeSlotSetting }: {
+const HUB_AGENT_ROUTES = [NODE_AGENT_ROUTE, '/api/openchamber/control'];
+
+export type ReadAgentsOff = (req: Request) => Promise<boolean | undefined>;
+
+export function registerHubAgentGate(app: Application, agentsOff: ReadAgentsOff) {
+  app.use(HUB_AGENT_ROUTES, (req: Request, res: Response, next: NextFunction) => {
+    agentsOff(req).then((off) => (off ? res.status(403).json(AGENTS_OFF) : next()), next);
+  });
+}
+
+const REFUSED_SESSION_NOTICE = `${AGENTS_OFF.error} The session keeps running on that machine, but its answers no longer come back to you.`;
+
+const refusedResult = (entry: OutboxEntry): OutboxEntry[] => {
+  if (entry.recipient.kind === 'session') {
+    const { sessionID, title, chosenByAuto } = entry.metadata;
+    const notice = buildDispatchResultMessage({
+      sessionId: sessionID,
+      title: title ?? '',
+      outcome: { state: 'error', text: '', errorMessage: AGENTS_OFF.error },
+      body: REFUSED_SESSION_NOTICE,
+      status: 'failed',
+      chosenByAuto,
+    });
+    return [{ ...entry, text: notice.text, description: notice.description, metadata: notice.metadata, final: true }];
+  }
+  const fields = turnFieldsSchema.safeParse(entry.metadata.outcome).data;
+  if (!fields) return [];
+  const outcome = { turn: fields.turn, requestId: fields.requestId, errorMessage: AGENTS_OFF.error, usage: null };
+  return [{ ...entry, text: '', metadata: { ...entry.metadata, state: 'error', outcome } }];
+};
+
+export function registerNodeSelfRoutes(app: Application, { readStatus, readProjects, isActiveClientToken, hubOf, agentsOff, outbox, writeSlotSetting }: {
   readStatus: () => Promise<NodeStatus>;
   readProjects: () => Promise<NodeProject[]>;
   isActiveClientToken: (token: string, req: Request) => Promise<boolean>;
   hubOf: (req: Request) => Promise<HubCaller | null>;
+  agentsOff: ReadAgentsOff;
   outbox: DispatchOutboxStore;
   writeSlotSetting: (total: number) => Promise<void>;
 }) {
@@ -71,7 +106,8 @@ export function registerNodeSelfRoutes(app: Application, { readStatus, readProje
       res.status(400).json({ error: 'The outbox cursor is invalid', code: 'invalid_request' });
       return;
     }
-    res.json(await outbox.page(hub, after.data ?? null));
+    const { entries, next } = await outbox.page(hub, after.data ?? null);
+    res.json({ entries: await agentsOff(req) === false ? entries : entries.flatMap(refusedResult), next });
   }));
 
   app.post(`${NODE_SELF_ROUTE}/outbox/ack`, express.json({ limit: '128kb' }), (req, res) => asHub(req, res, async ({ hub }) => {

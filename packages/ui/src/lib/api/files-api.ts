@@ -4,13 +4,30 @@ interface ListDirectoryOptions {
   respectGitignore?: boolean;
 }
 
-interface FileReadOptions {
+export interface FileReadOptions {
   allowOutsideWorkspace?: boolean;
   outsideFileGrant?: string;
   optional?: boolean;
   directory?: string;
   fresh?: boolean;
 }
+
+export interface FileDownloadProgress {
+  receivedBytes: number;
+  totalBytes: number | null;
+}
+
+export interface FileDownloadTransfer {
+  signal?: AbortSignal;
+  onProgress?: (progress: FileDownloadProgress) => void;
+  beforeTransfer?: () => Promise<void>;
+  onCommitStart?: () => void;
+}
+
+export type FileDownloadResult =
+  | { status: 'saved'; path?: string; bytes: number }
+  | { status: 'delegated' }
+  | { status: 'canceled' };
 
 export type FileTextEncoding = 'utf-8' | 'windows-1252' | 'unknown';
 
@@ -43,5 +60,5 @@ export interface FilesAPI {
   rename?(oldPath: string, newPath: string): Promise<{ success: boolean; path: string }>;
   revealPath?(path: string): Promise<{ success: boolean }>;
   getFileManager?(signal: AbortSignal): Promise<FileManager | null>;
-  downloadFile?(path: string, options?: FileReadOptions): Promise<void>;
+  downloadFile?(path: string, options?: FileReadOptions, transfer?: FileDownloadTransfer): Promise<FileDownloadResult | void>;
 }

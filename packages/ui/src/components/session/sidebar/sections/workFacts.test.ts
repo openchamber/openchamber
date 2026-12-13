@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
+import type { SessionNode } from '../types';
 import { buildSidebarWorkFacts, EMPTY_SIDEBAR_LIVE_FACTS } from './workFacts';
 
 const session = (metadata: Session['metadata']): Session => ({
@@ -32,6 +33,33 @@ describe('buildSidebarWorkFacts', () => {
     const hinted = session({ openchamber: { work: { state: 'open', suggestDoneAt: 5 } } });
     expect(factsFor(hinted).looksDone).toBe(true);
     expect(factsFor(hinted, false).looksDone).toBe(false);
+  });
+
+  test('a worktree is filed in its own pin list and in each list one of its top-level sessions is pinned to', () => {
+    const pinnedTo = (id: string, list: string | null, parentID?: string): SessionNode => ({
+      session: { ...session(list ? { openchamber: { pinned: list === 'pinned' ? { at: 1 } : { at: 1, list } } } : {}), id, parentID },
+      children: [],
+      worktree: null,
+    });
+    const factsOfWorktree = (sessions: SessionNode[], pin: { pinnedAt?: number; pinList?: string } = {}) => buildSidebarWorkFacts(
+      {
+        kind: 'group', key: 'p:wt', projectId: 'p',
+        group: {
+          id: 'wt', label: 'wt', branch: 'feature', description: null, isMain: false, directory: '/wt',
+          worktree: { path: '/wt', projectDirectory: '/p', branch: 'feature', label: 'wt', ...pin }, sessions,
+        },
+      },
+      { sessionById: new Map(), childrenMap: new Map(), runKeyBySessionId: new Map(), live: EMPTY_SIDEBAR_LIVE_FACTS, planSessionIds: new Set(), folderByMember: new Map(), doneHintEnabled: true },
+    );
+
+    expect(factsOfWorktree([pinnedTo('a', null)]).pins).toEqual([]);
+    // Pinned from the session's own menu, the worktree joins the list even though the worktree itself is not pinned.
+    expect(factsOfWorktree([pinnedTo('a', 'release'), pinnedTo('b', null)]).pins).toEqual(['release']);
+    expect(factsOfWorktree([pinnedTo('a', 'pinned')]).pins).toEqual(['pinned']);
+    expect([...factsOfWorktree([pinnedTo('a', 'release')], { pinnedAt: 5, pinList: 'later' }).pins].sort()).toEqual(['later', 'release']);
+    expect(factsOfWorktree([], { pinnedAt: 5 }).pins).toEqual(['pinned']);
+    // A subagent's pin does not file the worktree.
+    expect(factsOfWorktree([pinnedTo('child', 'release', 'a')]).pins).toEqual([]);
   });
 
   test('a session updated into a new record is read again', () => {

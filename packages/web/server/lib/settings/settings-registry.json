@@ -689,6 +689,9 @@
     "savePastedImagesAsFiles": {
       "scope": "profile"
     },
+    "snippetPickerEnabled": {
+      "scope": "profile"
+    },
     "keepModelOnAgentSwitch": {
       "scope": "profile"
     },

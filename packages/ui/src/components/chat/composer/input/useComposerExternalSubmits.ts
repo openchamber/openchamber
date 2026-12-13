@@ -54,7 +54,7 @@ export function useComposerExternalSubmits({
     React.useEffect(() => {
         if (pendingPresetSubmit == null || columnPinned) return;
         const text = useInputStore.getState().consumePendingPresetSubmit();
-        if (text) submitPresetPrompt(text.text, text.type);
+        if (text) void submitPresetPrompt(text.text, text.type);
     }, [columnPinned, pendingPresetSubmit, submitPresetPrompt]);
 
     const draftSubmitDraftId = newSessionDraftOpen ? newSessionDraft.draftId : null;

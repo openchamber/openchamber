@@ -491,5 +491,16 @@ describe('desktopHostsPatch', () => {
       { hosts: [{ id: 'ssh-1' }], defaultHostId: 'ssh-1' },
     ]);
   });
+
+  test('answers with the list as saved, so a connection just added carries the machine the save gave it', async () => {
+    const connection = { id: 'new', label: 'New', url: 'https://new.example/' };
+    let stored: object[] = [];
+    const added = await withDesktopBridge(async (cmd) => {
+      if (cmd === 'desktop_hosts_get') return { hosts: stored, defaultHostId: 'local' };
+      if (cmd === 'desktop_hosts_set') stored = [{ ...connection, nodeId: 'node-new' }];
+      return null;
+    }, () => desktopHostsPatch({ upsert: [connection] }));
+    expect(added.hosts).toMatchObject([{ id: 'new', nodeId: 'node-new' }]);
+  });
 });
 

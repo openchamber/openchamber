@@ -22,6 +22,10 @@ export function projectFolderName(projectDirectory: string | null | undefined) {
 
 export const spaceProjectPath = (spaceId: string, projectDirectory: string) => `${spaceWorkPath(spaceId)}/${projectFolderName(projectDirectory)}`;
 
+export const listedSpaceDirectory = (spaceId: string, projectDirectory: string | null, record: { spacePath: string | null; projectPath: string | null } | null | undefined) => (
+  projectDirectory === null ? null : record?.projectPath ?? record?.spacePath ?? spaceProjectPath(spaceId, projectDirectory)
+);
+
 export function requireSpaceProjectPath(spaceId: string, value: string | null | undefined) {
   const text = String(value ?? '');
   const prefix = `${spaceWorkPath(spaceId)}/`;

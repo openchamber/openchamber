@@ -2,10 +2,10 @@ import { noteOwnChanges, markSeen, traceChanges } from './cellTraces';
 import { isSqliteFile, openSqlite, queryCapped, readParquetRows, sqliteTables, type SqliteDatabase } from './dataFiles';
 import { DEFAULT_TABLE_ROW_CAP, parseDelimitedText } from './delimitedText';
 import { resolveDelimiter } from './tableDelimiter';
-import type { BookChange, CellNote, CellPatch, DocumentCalls, SheetLayout } from './documentProtocol';
-import { cellKey, type BookCell, type CellChange, type WorkbookDocument } from './workbook/model';
+import type { BookChange, CellNote, CellPatch, DocumentCalls, SheetLayout, SheetRows } from './documentProtocol';
+import { cellKey, type BookCell, type BookSheet, type CellChange, type WorkbookDocument } from './workbook/model';
 import { diffWorkbooks } from './workbook/workbookDiff';
-import { cellInput, openWorkbookDocument, sheetGrid, WorkbookSession, type EditOutcome, type LoadEngineModel } from './workbook/workbookSession';
+import { cellInput, lastShownRow, openWorkbookDocument, sheetGrid, WorkbookSession, type EditOutcome, type LoadEngineModel } from './workbook/workbookSession';
 
 const CHUNK_ROWS = 5_000;
 const MAX_PATCHES = 20_000;
@@ -37,6 +37,8 @@ const shownCells = (document: WorkbookDocument): Map<string, string> => new Map(
 
 const cellCount = (document: WorkbookDocument): number => document.sheets.reduce((sum, sheet) => sum + sheet.cells.size, 0);
 
+const rowsOf = (sheet: BookSheet): SheetRows => ({ rowCount: sheet.rowCount, lastShownRow: lastShownRow(sheet, DEFAULT_TABLE_ROW_CAP) });
+
 const noteOf = (cell: BookCell): CellNote | null => {
   const input = cellInput(cell);
   if (!cell.formula && !cell.href && input === cell.display) return null;
@@ -65,12 +67,12 @@ const edited = (book: OpenBook, outcome: EditOutcome): DocumentCalls['workbook.e
     const key = cellKey(row, column);
     return next ? traceEntry(sheet, key, next) : [`${sheet}:${key}`, null];
   }));
-  return { status: 'changed', previous: outcome.previous, bytes: outcome.bytes, patches: patchesOf(outcome.changes), unsupported: book.session.unsupportedFormulas };
+  return { status: 'changed', previous: outcome.previous, bytes: outcome.bytes, patches: patchesOf(outcome.changes), unsupported: book.session.unsupportedFormulas, rows: book.session.document.sheets.map(rowsOf) };
 };
 
 const moved = (book: OpenBook, bytes: Uint8Array<ArrayBuffer>): BookChange => {
   if (book.traced) noteOwnChanges(book.path, Array.from(shownCells(book.session.document)), true);
-  return { bytes, patches: null, unsupported: book.session.unsupportedFormulas };
+  return { bytes, patches: null, unsupported: book.session.unsupportedFormulas, rows: book.session.document.sheets.map(rowsOf) };
 };
 
 const streamRows = <Row>(rows: Row[], emit: (rows: Row[]) => void) => {
@@ -203,7 +205,7 @@ export const adoptWorkbook = async (
   books.set(book, { session, path, traced });
   await session.fillMissingResults().catch(() => false);
   return {
-    sheets: session.document.sheets.map((sheet) => ({ name: sheet.name, protected: sheet.protected })),
+    sheets: session.document.sheets.map((sheet) => ({ name: sheet.name, protected: sheet.protected, ...rowsOf(sheet) })),
     unseen: traced ? Array.from(traceChanges(path, shownCells(session.document))) : [],
     unsupported: session.unsupportedFormulas,
   };

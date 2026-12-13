@@ -253,7 +253,7 @@ test('shows a saved window and its hub half as one row and removes both without 
       refresh,
       connectAccountMachine: async () => 'unreachable' as const,
       controlsFor: (host: DesktopHost) => ({
-        label: host.label, address: host.url, status: { reach: 'online' as const, text: 'Connected' }, isDefault: false,
+        label: host.label, address: host.url, status: { reach: 'online' as const, text: 'Connected' }, isDefault: false, isCurrent: false,
         switchTo: () => switched.push(host.id), openWindow: () => undefined, setDefault: () => undefined, edit: () => undefined, remove: refresh,
       }),
     };
@@ -344,6 +344,7 @@ test('opens an account machine in this window and reconnects its saved window fr
     siteUrl: 'https://openchamber.example', signedInAt: 1, checkedAt: 1, owner: true,
   };
   const grants: unknown[] = [];
+  const linkedHere: string[] = [];
   const globals = {
     window: browser, document: browser.document, navigator: browser.navigator, HTMLElement: browser.HTMLElement, Element: browser.Element,
     Node: browser.Node, Event: browser.Event, CustomEvent: browser.CustomEvent, localStorage: browser.localStorage,
@@ -356,6 +357,7 @@ test('opens an account machine in this window and reconnects its saved window fr
       if (path === '/api/openchamber/nodes/account-machines') {
         return Response.json({ machines: [{ deviceId: 'dev-b', instanceId: 'instance-dev-b', serverId: 'srv-b', name: 'Lab', surface: 'desktop', online: true, nodeId: null, state: 'offline', error: null }] });
       }
+      if (path === '/api/openchamber/nodes/account-machines/srv-b/connect') linkedHere.push('srv-b');
       if (path === '/api/openchamber-account/accounts/acc-1/machines') {
         return Response.json({ machines: [accountMachine('dev-a', 'srv-a', 'Studio'), accountMachine('dev-b', 'srv-b', 'Lab')] });
       }
@@ -388,7 +390,7 @@ test('opens an account machine in this window and reconnects its saved window fr
       return machine.id === 'dev-a' ? 'connected' as const : 'machine_not_enrolled' as const;
     },
     controlsFor: (host: DesktopHost) => ({
-      label: host.label, address: host.url, status: { reach: 'refused' as const, text: 'Authentication failed' }, isDefault: false,
+      label: host.label, address: host.url, status: { reach: 'refused' as const, text: 'Authentication failed' }, isDefault: false, isCurrent: false,
       switchTo: () => switched.push(host.id), openWindow: () => undefined, setDefault: () => undefined, edit: () => undefined, remove: async () => undefined,
     }),
   });
@@ -438,6 +440,13 @@ test('opens an account machine in this window and reconnects its saved window fr
     expect(connected).toEqual(['dev-a', 'dev-b', 'dev-a']);
     expect(redeemedGrants).toEqual(['oc_grant_test_1', 'oc_grant_test_2', 'oc_grant_test_3']);
     expect(switched).toEqual(['host-studio']);
+
+    // Saved in this app while its window is on another computer's server: one row, and that server can still connect to it.
+    await render([{ id: 'host-lab', label: 'Lab', url: 'https://lab.example/', nodeId: 'node-elsewhere', serverId: 'srv-b' }]);
+    expect(rowTitles()).toEqual(['Studio', 'Lab']);
+    const connect = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Connect');
+    await act(async () => connect?.click());
+    expect(linkedHere).toEqual(['srv-b']);
 
     await render(null);
     const webItems = (await menuItems('Studio')).map((entry) => entry.textContent);

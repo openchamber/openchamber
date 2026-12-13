@@ -69,7 +69,7 @@ export interface HookPermissionVerdict {
   effect: 'allow' | 'ask';
   reason: 'merge' | 'classifier' | 'unavailable' | 'error';
   kind: string | null;
-  score?: number;
+  category?: string;
   message?: string;
   error?: string;
 }

@@ -6,7 +6,7 @@ import { fixedPopupStyle, placeCaretPopup, samePlacement, viewportLimits, type C
 
 export interface InlinePickerHandle {
   hasResults?: () => boolean;
-  handleKeyDown: (key: string) => void;
+  handleKeyDown: (key: string) => void | boolean;
 }
 
 export type InlinePickerMatch = { from: number; query: string };
@@ -117,9 +117,9 @@ export function useInlinePicker(host: InlinePickerHost) {
     if (!open || !list || list.hasResults?.() === false) return false;
     const key = getDropdownNavigationKey(event) ?? (PICKER_KEYS.has(event.key) && !event.shiftKey ? event.key : null);
     if (!key) return false;
+    if (list.handleKeyDown(key) === false) return false;
     event.preventDefault();
     event.stopPropagation();
-    list.handleKeyDown(key);
     return true;
   }, [open]);
 

@@ -502,12 +502,47 @@ by `GET /api/info` (OpenCode 2.0.8 removed `/api/health`). A 200 is the whole
 readiness answer; the payload carries `{ version, pid, urls, paths }` and no
 `healthy` field.
 
+### Why VS Code launches the shared service without `ensure`
+
+`opencodeCliSettings.ts` owns the extension host's CLI setting and policy
+lookup for both private and shared launches.
+`sharedOpenCodeService.ts` uses OpenCode's registration path and authentication.
+It checks the registered URL is loopback before making any request with the
+service password, and checks the responding PID matches the registration.
+The URL parser writes IPv4-mapped IPv6 addresses in hexadecimal, so the
+loopback check accepts that spelling too.
+Concurrent detached `serve --service` processes contend for OpenCode's service
+port. The client package's `ensure()` can terminate an unresponsive registered
+service, so VS Code never kills a registrant. It waits on one that answers with
+its registered PID but is not ready yet. A registration whose URL answers with
+another PID is stale: the registered PID was reused by an unrelated process, so
+VS Code launches at once. A live PID with nothing on its URL proving it is that
+process gets 5 seconds, the same delay `ensure()` gives Desktop before it starts
+a contender, and then counts as stale.
+If a contender exits cleanly and the winning process disappears before
+readiness, the extension can launch one more contender.
+Before starting a daemon, it reads the CLI's configured hostname and passes it
+explicitly after checking it is loopback. That keeps native port arbitration
+and prevents a saved LAN address from opening a listener.
+On Windows the extension unwraps a batch file itself only when it forwards
+arguments directly to the adjacent `opencode.exe`.
+Enterprise mode permits discovery only. A startup failure keeps shared mode
+selected so a private worker cannot compete for the same data.
+
+The manager publishes the endpoint and credentials together, clears both on
+stop, and rediscovers the service after a failed probe. Shared connections use the external
+compatibility and upgrade rules and have no per-instance plugin switches.
+
 ## Machine-specific settings
 
 `openchamber.apiUrl` and `openchamber.opencodeBinary` describe one machine. In a
 remote window a value set only in the local User settings never applies: both
 settings are read through `readMachineSetting` (`machine-settings.ts`), and a value
 for the server comes from the Remote or Workspace settings.
+
+`openchamber.useSharedOpenCodeService` is a machine setting read at activation.
+In a remote window it follows the remote User setting. A workspace cannot
+enable it. An explicit API URL takes precedence.
 
 ### Why `machine-overridable` and not `machine` or `window`
 

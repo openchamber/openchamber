@@ -6,7 +6,9 @@ export type TableChunk = { rows: string[][] };
 
 export type DataTableEnd = { columns: string[]; totalRows: number; columnCount?: number; dataColumnCount?: number };
 
-export type SheetInfo = { name: string; protected: boolean };
+export type SheetRows = { rowCount: number; lastShownRow: number };
+
+export type SheetInfo = SheetRows & { name: string; protected: boolean };
 
 export type CellNote = { input?: string; formula?: string; href?: string };
 
@@ -25,7 +27,7 @@ export type SheetLayout = {
 
 export type CellPatch = { sheet: number; row: number; column: number; display: string; note: CellNote | null };
 
-export type BookChange = { bytes: Uint8Array<ArrayBuffer>; patches: CellPatch[] | null; unsupported: number };
+export type BookChange = { bytes: Uint8Array<ArrayBuffer>; patches: CellPatch[] | null; unsupported: number; rows: SheetRows[] };
 
 export type BookEdit =
   | { status: 'saved-nothing' }

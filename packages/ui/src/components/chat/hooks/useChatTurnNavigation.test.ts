@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
-import { useChatTurnNavigation } from './useChatTurnNavigation';
+import { resolveTurnOffsetTarget, useChatTurnNavigation } from './useChatTurnNavigation';
 
 const withDom = async (url: string, run: (dom: Window) => Promise<void>) => {
     const dom = new Window({ url });
@@ -39,6 +39,7 @@ const mountNavigation = async (initialTurnIds: string[]) => {
             sessionId,
             turnIds,
             activeTurnId: null,
+            promptTurnIds: turnIds,
             // Like the timeline controller: a turn that has not loaded yet cannot be reached.
             scrollToTurn: async (turnId) => {
                 scrolledTo.push(turnId);
@@ -110,3 +111,19 @@ test('a changed hash jumps even to a turn reached before', () => withDom('http:/
     expect(harness.scrolledTo).toEqual(['turn_a', 'turn_b', 'turn_a']);
     await harness.unmount();
 }));
+
+test('arrow steps land only on prompts the user wrote, measured from where the reader is', () => {
+    const turnIds = ['report_0', 'p1', 'report_1', 'p2', 'report_2'];
+    const prompts = ['p1', 'p2'];
+    const step = (active: string | null, offset: number) => resolveTurnOffsetTarget(prompts, turnIds, active, offset);
+
+    expect(step('p2', -1)).toEqual({ kind: 'turn', turnId: 'p1' });
+    expect(step('report_1', -1)).toEqual({ kind: 'turn', turnId: 'p1' });
+    expect(step('report_1', 1)).toEqual({ kind: 'turn', turnId: 'p2' });
+    expect(step('report_0', 1)).toEqual({ kind: 'turn', turnId: 'p1' });
+    expect(step('report_0', -1)).toEqual({ kind: 'turn', turnId: 'p1' });
+    expect(step('p2', 1)).toEqual({ kind: 'resume', belowLastPrompt: false });
+    expect(step('report_2', 1)).toEqual({ kind: 'resume', belowLastPrompt: true });
+    expect(step('report_2', -1)).toEqual({ kind: 'turn', turnId: 'p2' });
+    expect(step(null, -1)).toEqual({ kind: 'turn', turnId: 'p1' });
+});

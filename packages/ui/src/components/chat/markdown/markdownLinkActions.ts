@@ -19,7 +19,7 @@ import { activateMarkdownFile, resolveMarkdownFile, type useOpenMarkdownFile, ty
 import { guestPanelHiddenHere, isBuiltInLink, runGuestLink } from './guestLinkClick';
 import { parseFileDownloadLink } from './fileDownloadLink';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
-import { toast } from '@/components/ui';
+import { startFileDownload } from '@/lib/fileDownloadManager';
 import { traitsOf } from '@/lib/locations/traits';
 
 export const SHORT_INLINE_CODE_CHARS = 32;
@@ -102,11 +102,7 @@ export function activateMarkdownHref(
     event.stopPropagation();
     const { path: filePath, ...options } = desktopFileDownload;
     const download = getRegisteredRuntimeAPIs()?.files.downloadFile;
-    const saved = download ? download(filePath, { ...options, directory }) : Promise.reject(new Error('File downloads are unavailable'));
-    void saved.catch((error) => {
-      console.error('Download failed:', error);
-      toast.error(t('sidebarFilesTree.toast.operationFailed'));
-    });
+    void startFileDownload(download, filePath, { ...options, directory }, t);
     return;
   }
   if (session && (!external || !modified(event))) {
