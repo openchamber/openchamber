@@ -339,6 +339,21 @@ its muted text only. Every fold shows its kind at rest (a stacked sheet with
 what the calls did for a group, the bubble for a reply) and its chevron on hover or when open: chevrons at
 rest on every row filled the transcript.
 
+### Why a wake reply takes the footer and does not join the turn
+
+A lead woken many times wrote a column of short replies, each closing with the
+same model, agent and duration line. A turn whose answer is followed by a wake
+turn (opened by a background event or a prompt another session sent, not the
+user's own prompt, a compaction or the user's reply; in a session that takes its
+prompts from its lead, as `planExchanges` reads it, a prompt from there is the user's) that the same agent, model and variant answer hands its footer on
+(`footerMovesOn` on the entry, `buildHistoryEntries`), so the line shows once at
+the end of the chain. It hands it on only once the wake reply draws a footer of
+its own (a final answer with text, or an error), so a running reply or one that
+ends without text never leaves the chain with none. A different replier keeps both footers: the change is the
+news. The turns themselves stay split: joining them would rewrite the fold,
+the pinned answer, unread landing and the wake lines, all of which assume one
+answer per turn.
+
 ### Why one answer stays whole and not the direct answer too
 
 The reader sees the direct answer until something newer arrives. Keeping it as a

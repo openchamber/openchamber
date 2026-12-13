@@ -9,8 +9,8 @@ const user = (id: string): ChatMessageEntry => {
     return { info, parts: [{ id: `${id}_text`, sessionID: 's', messageID: id, type: 'text', text: id }] };
 };
 
-const assistant = (id: string): ChatMessageEntry => {
-    const info: AssistantMessage = { id, sessionID: 's', role: 'assistant', time: { created: 1 }, agent: 'build', providerID: 'p', modelID: 'm' };
+const assistant = (id: string, extra: Partial<AssistantMessage> = {}): ChatMessageEntry => {
+    const info: AssistantMessage = { id, sessionID: 's', role: 'assistant', time: { created: 1 }, agent: 'build', providerID: 'p', modelID: 'm', ...extra };
     return { info, parts: [] };
 };
 
@@ -116,6 +116,42 @@ describe('buildHistoryEntries', () => {
         const [noticeRow, turnRow] = entries;
         expect(noticeRow?.kind === 'ungrouped' && noticeRow.nextMessage).toBe(messages[1]);
         expect(turnRow?.kind === 'turn' && turnRow.nextEntryFirstMessage).toBe(messages[3]);
+    });
+
+    test('a turn hands its footer to the wake reply after it only when the same agent and model answer', () => {
+        const answer = (id: string, modelID = 'm', text = 'done'): ChatMessageEntry => ({
+            ...assistant(id, { modelID, finish: 'stop' }),
+            parts: text ? [{ id: `${id}_text`, sessionID: 's', messageID: id, type: 'text', text }] : [],
+        });
+        const messages = [
+            user('u0'), answer('a0'), notice('w1'), answer('a1'), notice('w2'), answer('a2', 'other'),
+            user('u3'), answer('a3'), notice('w4'), answer('a4', 'm', ''), user('u5'), answer('a5'),
+        ];
+        const footerMoves = Object.fromEntries(build(messages, []).map((entry) => [entry.key, entry.kind === 'turn' && entry.footerMovesOn === true]));
+
+        // A wake reply with no text draws no footer, so the answer before it keeps its own.
+        expect(footerMoves).toEqual({ 'turn:u0': true, 'turn:w1': false, 'turn:w2': false, 'turn:u3': false, 'turn:w4': false });
+    });
+
+    test('a prompt from another session counts as a wake, unless this session takes its prompts from there', () => {
+        const answer = (id: string): ChatMessageEntry => ({
+            ...assistant(id, { finish: 'stop' }),
+            parts: [{ id: `${id}_text`, sessionID: 's', messageID: id, type: 'text', text: 'done' }],
+        });
+        const fromLead = user('p1');
+        fromLead.info.metadata = { openchamber: { promptedBy: { sessionID: 'ses_lead' } } };
+        const messages = [user('u0'), answer('a0'), fromLead, answer('a1'), user('u2'), answer('a2')];
+        const footerMovesOn = (sessionPromptsAreOwn: boolean) => {
+            const projection = projectTurnRecords(messages);
+            const [first] = buildHistoryEntries({
+                staticTurns: projection.turns.slice(0, -1), lastTurnId: projection.lastTurnId, turnsWithLaterAssistant: new Set(), messages,
+                ungroupedMessageIds: projection.ungroupedMessageIds, hasStreamingTurn: true, trailingEntryFirstMessage: messages[4], sessionPromptsAreOwn,
+            }, []);
+            return first?.kind === 'turn' && first.footerMovesOn === true;
+        };
+
+        expect(footerMovesOn(false)).toBe(true);
+        expect(footerMovesOn(true)).toBe(false);
     });
 
     test('marks only the first drawn row as the first row', () => {

@@ -20,7 +20,7 @@ export interface ExchangePlan {
     turnIds: readonly string[];
 }
 
-const isUserReply = (turn: TurnRecord): boolean => {
+export const isUserReply = (turn: TurnRecord): boolean => {
     const notice = readSessionNotice(turn.userMessage.info);
     return notice?.kind === 'lead-answer' || (notice?.kind === 'page-answer' && notice.outcome !== 'ui-not-drawn');
 };

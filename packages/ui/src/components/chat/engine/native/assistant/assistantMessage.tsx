@@ -155,7 +155,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         errorText = error;
         const surface = context.assistant?.surface ?? 'default';
         const hasText = Boolean(error?.trim()) || ((completed || stop) && assistantTextSegments(visibleParts).length > 0);
-        const hasFooter = Boolean(turn?.isLastAssistantInTurn && hasText && (stop || error) && surface !== 'peek');
+        const hasFooter = Boolean(turn?.isLastAssistantInTurn && !turn.footerMovesOn && hasText && (stop || error) && surface !== 'peek');
         const showFooter = hasFooter && isSliceEnd;
         const showActions = Boolean(context.settings?.showSplitAssistantMessageActions && hasText && completed && surface !== 'peek' && !hasFooter);
         if (!showActions) actions.remove();
