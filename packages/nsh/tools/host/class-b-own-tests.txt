@@ -46,7 +46,6 @@ packages/ui/src/components/chat/lib/turns/liveRowParts.test.ts
 packages/ui/src/components/chat/lib/turns/projectTurnRecords.lazy.test.ts
 packages/ui/src/components/chat/lib/turns/projectTurnRecords.test.ts
 packages/ui/src/components/chat/lib/turns/projectTurnSummary.test.ts
-packages/ui/src/components/chat/lib/turns/replyStarts.test.ts
 packages/ui/src/components/chat/lib/turns/rowSizeEstimate.test.ts
 packages/ui/src/components/chat/lib/turns/stepExpansion.test.ts
 packages/ui/src/components/chat/lib/turns/streamingTailEntry.test.ts

@@ -23,6 +23,7 @@ const mount = (turnIds, activeTurnId = null) => {
     sessionId: "session_1",
     turnIds,
     activeTurnId,
+    promptTurnIds: turnIds,
     scrollToTurn: async (turnId, options) => { calls.push(["turn", turnId, options?.behavior ?? null]); return turnIds.includes(turnId); },
     scrollToMessage: async (messageId, options) => { calls.push(["message", messageId, options?.behavior ?? null]); return messageId === "msg_known"; },
     resumeToBottom: () => { calls.push(["resume"]); },

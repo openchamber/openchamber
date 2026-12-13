@@ -454,12 +454,6 @@
       ],
       "cases": 7
     },
-    "components/chat/lib/scroll/scrollGaps.ts": {
-      "tests": [
-        "../../nsh/tools/shared-ts/cases/components/chat/lib/scroll/scrollGaps.cases.js"
-      ],
-      "cases": 1
-    },
     "components/chat/lib/scroll/timelineScrollAnchoring.ts": {
       "tests": [
         "components/chat/lib/scroll/timelineScrollAnchoring.test.ts"

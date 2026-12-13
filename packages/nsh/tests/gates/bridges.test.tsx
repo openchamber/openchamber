@@ -33,6 +33,12 @@ describe("packages/ui hooks behind the i18n, sync, projects and runtime API gate
     expect(read(app).requests.some((path) => path.startsWith("/api/git/status"))).toBe(true);
   });
 
+  test("the files API leaves out downloads, which NSH has no place to save, and keeps the rest", async () => {
+    const app = await openApp();
+    expect(text(app, "files-download")).toBe("absent");
+    expect(text(app, "files-read")).toBe("offered");
+  });
+
   test("every host renders from the bridged contexts and stores", async () => {
     const app = await openApp();
     expect(text(app, "title")).toBe("English");

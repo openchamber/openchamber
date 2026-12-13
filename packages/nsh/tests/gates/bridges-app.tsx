@@ -109,7 +109,7 @@ async function probeAbort() {
 }
 
 bridgeI18n();
-bridgeRuntimeAPIs();
+const runtimeAPIs = bridgeRuntimeAPIs();
 const themeSystem = bridgeThemes();
 const runtime = bridgeSync({ sessions, live, directory, load: async (target) => void loads.update((list) => [...list, target]) });
 bridgeSettings(settingsRevision);
@@ -199,6 +199,8 @@ mount(() => (
     <Button id="load-s1" onPress={() => void runtime.messageLoader.loadComplete({ directory: DIRECTORY, sessionID: "s1" }).then(() => reads.set("complete"), (error: Error) => reads.set(`failed: ${error.message}`))} />
     <Text testID="message-read">{() => reads()}</Text>
     <Text testID="location-origin">{() => location.origin}</Text>
+    <Text testID="files-download">{runtimeAPIs.files.downloadFile ? "offered" : "absent"}</Text>
+    <Text testID="files-read">{runtimeAPIs.files.readFile ? "offered" : "absent"}</Text>
     <Text testID="route-probe">{routeProbe()}</Text>
     <Button id="probe-route" onPress={() => void probeRoute().catch((error: Error) => routeProbe.set(error.message))} />
     <Button id="probe-abort" onPress={() => void probeAbort()} />

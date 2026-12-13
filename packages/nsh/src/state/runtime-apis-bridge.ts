@@ -45,6 +45,7 @@ export function bridgeRuntimeAPIs(): RuntimeAPIs {
   const web = createWebAPIs();
   const apis: RuntimeAPIs = {
     ...web,
+    files: { ...web.files, downloadFile: undefined },
     clipboard: undefined,
     themeFiles,
     runtime: { platform: "web", isDesktop: false, isVSCode: false, label: phone ? "nsh-mobile" : "nsh-desktop" },
