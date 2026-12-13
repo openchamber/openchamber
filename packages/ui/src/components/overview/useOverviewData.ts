@@ -52,7 +52,7 @@ import { useBackgroundImagesStore } from '@/sync/background-images';
 import { usePrWatchStore } from '@/sync/pr-watch';
 import { useExtensionWaitsStore } from '@/sync/extension-waits';
 import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
-import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
+import { useGlobalSessionStatusStore, type SessionLastActivity } from '@/sync/global-session-status';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
 const MAX_SUBAGENT_DEPTH = 8;
@@ -69,6 +69,7 @@ export type OverviewData = {
   worktreeOf: (session: Session) => OverviewWorktree | null;
   gitOf: (path: string) => OverviewWorktreeGit | null;
   sessionsIn: (path: string) => Session[];
+  activityOf: (session: Session) => SessionLastActivity | null;
   isWorktreeInUse: (path: string) => boolean;
   projectOf: (session: Session) => { label: string; color: string | null };
   machineOf: (session: Session) => string | null;
@@ -235,6 +236,7 @@ export function useOverviewData(): OverviewData {
   const sessionsStatus = useGlobalSessionsStore((state) => state.status);
   const hasLoaded = useGlobalSessionsStore((state) => state.hasLoaded);
   const activeSessionIds = useGlobalSessionStatusStore((state) => state.activeSessionIds);
+  const lastActivityById = useGlobalSessionStatusStore((state) => state.lastActivityById);
   const shellSessionIds = useBackgroundShellsStore((state) => state.sessionIds);
   const imageSessionIds = useBackgroundImagesStore((state) => state.sessionIds);
   const prWatches = usePrWatchStore((state) => state.bySession);
@@ -317,6 +319,20 @@ export function useOverviewData(): OverviewData {
     }
     return map;
   }, [activeSessionIds, entityById, extensionWaits, imageSessionIds, prWatches, shellSessionIds]);
+
+  // A root shows its own current tool; a subagent's fills in only when the root has none.
+  const lastActivityByRoot = React.useMemo(() => {
+    const map = new Map<string, SessionLastActivity>();
+    for (const [id, activity] of lastActivityById) {
+      const root = rootOf(id, entityById);
+      if (root === id || !map.has(root)) map.set(root, activity);
+    }
+    return map;
+  }, [entityById, lastActivityById]);
+
+  const activityOf = React.useCallback((session: Session): SessionLastActivity | null => (
+    lastActivityByRoot.get(rootOf(session.id, entityById)) ?? null
+  ), [entityById, lastActivityByRoot]);
 
   const blockingByRoot = React.useMemo(() => {
     const map = new Map<string, OverviewBlocking>();
@@ -448,6 +464,7 @@ export function useOverviewData(): OverviewData {
     worktreeOf,
     gitOf,
     sessionsIn,
+    activityOf,
     isWorktreeInUse,
     projectOf,
     machineOf,

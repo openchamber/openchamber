@@ -506,3 +506,40 @@ describe("a child session's background work keeps its ancestor's turn open", () 
     expect(timing().settledMs.has("parent")).toBe(true)
   })
 })
+
+describe("global session last activity", () => {
+  const lastActivity = () => useGlobalSessionStatusStore.getState().lastActivityById
+  const toolEvent = (tool: string, status: string, input: Record<string, string>): SyncEvent => ({
+    type: "message.part.updated",
+    properties: {
+      sessionID: "s1",
+      part: {
+        id: "p1", sessionID: "s1", messageID: "m1", type: "tool", callID: "c1", tool,
+        state: { status, input, time: { start: 1 } },
+      },
+    },
+  } as unknown as SyncEvent)
+  const busy: SyncEvent = { type: "session.status", properties: { sessionID: "s1", status: { type: "busy" } } }
+  const idle: SyncEvent = { type: "session.idle", properties: { sessionID: "s1" } }
+
+  test("a running tool part names the tool and the file's basename", () => {
+    applyGlobalSessionStatusEvents("/repo", [busy, toolEvent("edit", "running", { filePath: "/repo/src/x.ts" })])
+    expect(lastActivity().get("s1")).toEqual({ tool: "edit", target: "x.ts" })
+  })
+
+  test("the same part again does not republish, and a finished part does not overwrite", () => {
+    applyGlobalSessionStatusEvents("/repo", [busy, toolEvent("edit", "running", { filePath: "/repo/src/x.ts" })])
+    const before = lastActivity()
+    applyGlobalSessionStatusEvents("/repo", [toolEvent("edit", "running", { filePath: "/repo/src/x.ts" })])
+    expect(lastActivity()).toBe(before)
+    applyGlobalSessionStatusEvents("/repo", [toolEvent("write", "completed", { filePath: "/repo/src/y.ts" })])
+    expect(lastActivity().get("s1")).toEqual({ tool: "edit", target: "x.ts" })
+  })
+
+  test("a shell command's target is its first line, and idle clears the activity", () => {
+    applyGlobalSessionStatusEvents("/repo", [busy, toolEvent("bash", "running", { command: "npm test\n--watch" })])
+    expect(lastActivity().get("s1")).toEqual({ tool: "bash", target: "npm test" })
+    applyGlobalSessionStatusEvents("/repo", [idle])
+    expect(lastActivity().has("s1")).toBe(false)
+  })
+})

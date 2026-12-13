@@ -643,18 +643,24 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
 
   if (sections.running.length > 0) add((divider) => (
     <Section key="running" ref={sectionRef('running')} divider={divider} label={t('overview.section.running')} count={String(sections.running.length)}>
-      {sections.running.map((row) => (
-        <OverviewRow
-          key={row.session.id}
-          layout={layout}
-          mark={<SessionActivityIndicator state={row.activity} tooltip />}
-          title={titleOf(row.session)}
-          note={t(ACTIVITY_KEY[row.activity])}
-          end={endOf(row.session, <SessionActivityDuration sessionId={row.session.id} running />)}
-          actions={openButton(row.session)}
-          onOpen={() => openSession(row.session)}
-        />
-      ))}
+      {sections.running.map((row) => {
+        const activity = data.activityOf(row.session);
+        return (
+          <OverviewRow
+            key={row.session.id}
+            layout={layout}
+            mark={<SessionActivityIndicator state={row.activity} tooltip />}
+            title={titleOf(row.session)}
+            note={t(ACTIVITY_KEY[row.activity])}
+            sub={activity ? (activity.target
+              ? t('overview.activityNowWithTarget', { tool: activity.tool, target: activity.target })
+              : t('overview.activityNow', { tool: activity.tool })) : null}
+            end={endOf(row.session, <SessionActivityDuration sessionId={row.session.id} running />)}
+            actions={openButton(row.session)}
+            onOpen={() => openSession(row.session)}
+          />
+        );
+      })}
     </Section>
   ));
 

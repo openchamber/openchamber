@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { create } from 'zustand';
 import type { SyncEvent } from '@/lib/opencode/events';
-import type { Session, SessionStatus } from '@/lib/opencode/model';
+import type { Part, Session, SessionStatus } from '@/lib/opencode/model';
 import { normalizeProjectPath } from '@/lib/projectResolution';
 import {
   applySessionOrderingMutations,
@@ -25,18 +25,24 @@ type ActiveStatusType = 'busy' | 'retry';
 
 type GlobalSessionStatusEntry = { status: SessionStatus; directory: string };
 
+/** What a running session is doing right now: the current tool and its main target, when it has one. */
+export type SessionLastActivity = { tool: string; target: string | null };
+
 type GlobalSessionStatusState = {
   observedById: ReadonlyMap<string, { directory: string; outcome: 'completed' | 'failed' | null }>;
   statusById: Map<string, GlobalSessionStatusEntry>;
   activeSessionIds: ReadonlySet<string>;
+  lastActivityById: ReadonlyMap<string, SessionLastActivity>;
 };
 
 const EMPTY_ACTIVE_SESSION_IDS: ReadonlySet<string> = new Set();
+const EMPTY_LAST_ACTIVITY: ReadonlyMap<string, SessionLastActivity> = new Map();
 
 const initialState: GlobalSessionStatusState = {
   observedById: new Map(),
   statusById: new Map(),
   activeSessionIds: EMPTY_ACTIVE_SESSION_IDS,
+  lastActivityById: EMPTY_LAST_ACTIVITY,
 };
 
 export const useGlobalSessionStatusStore = create<GlobalSessionStatusState>(() => initialState);
@@ -60,10 +66,16 @@ export const replaceGlobalSessionStatusById = (statusById: Map<string, GlobalSes
   }
   const sameMembership = nextActiveSessionIds.size === current.activeSessionIds.size
     && [...nextActiveSessionIds].every((sessionId) => current.activeSessionIds.has(sessionId));
+  let lastActivityById = current.lastActivityById;
+  if (lastActivityById.size > 0) {
+    const pruned = new Map([...lastActivityById].filter(([sessionId]) => statusById.has(sessionId)));
+    if (pruned.size !== lastActivityById.size) lastActivityById = pruned;
+  }
   useGlobalSessionStatusStore.setState({
     observedById: new Map(),
     statusById,
     activeSessionIds: sameMembership ? current.activeSessionIds : nextActiveSessionIds,
+    lastActivityById,
   });
 };
 
@@ -388,6 +400,38 @@ export const buildActiveListReconcileEvents = (
   return eventsByDirectory;
 };
 
+const ACTIVITY_FILE_KEYS = ['filePath', 'file_path', 'path'] as const;
+const ACTIVITY_TEXT_KEYS = ['pattern', 'description'] as const;
+
+const basenameOfPath = (path: string): string => {
+  const segments = path.split(/[\\/]+/).filter(Boolean);
+  return segments[segments.length - 1] ?? path;
+};
+
+const activityTargetOf = (input: Readonly<Record<string, unknown>>): string | null => {
+  for (const key of ACTIVITY_FILE_KEYS) {
+    const value = input[key];
+    if (typeof value === 'string' && value.trim()) return basenameOfPath(value.trim());
+  }
+  const command = input.command;
+  if (typeof command === 'string' && command.trim()) {
+    const firstLine = command.split(/\r?\n/).find((line) => line.trim())?.trim() ?? '';
+    return firstLine.length > 56 ? `${firstLine.slice(0, 56)}…` : firstLine;
+  }
+  for (const key of ACTIVITY_TEXT_KEYS) {
+    const value = input[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return null;
+};
+
+/** The activity a tool part proves right now; finished parts prove nothing new. */
+const lastActivityOfPart = (part: Part): SessionLastActivity | null => {
+  if (part.type !== 'tool') return null;
+  if (part.state.status !== 'pending' && part.state.status !== 'running') return null;
+  return { tool: part.tool, target: activityTargetOf(part.state.input) };
+};
+
 export const applyGlobalSessionStatusEvents = (directory: string, payloads: readonly SyncEvent[]): void => {
   if (payloads.length === 0) return;
   if (statusWriteWatchers.size > 0) {
@@ -402,6 +446,7 @@ export const applyGlobalSessionStatusEvents = (directory: string, payloads: read
   let statusById: Map<string, GlobalSessionStatusEntry> | null = null;
   let activeSessionIds: Set<string> | null = null;
   let observedById: Map<string, { directory: string; outcome: 'completed' | 'failed' | null }> | null = null;
+  let lastActivityById: Map<string, SessionLastActivity> | null = null;
   const observe = (id: string, outcome: 'completed' | 'failed' | null) => {
     const previous = (observedById ?? state.observedById).get(id);
     const nextOutcome = outcome === 'completed' && previous?.outcome === 'failed' ? 'failed' : outcome;
@@ -418,6 +463,8 @@ export const applyGlobalSessionStatusEvents = (directory: string, payloads: read
   const timingMutations: SessionActivityTimingMutation[] = [];
   const currentStatuses = (): ReadonlyMap<string, GlobalSessionStatusEntry> => statusById ?? state.statusById;
   const draftStatuses = (): Map<string, GlobalSessionStatusEntry> => (statusById ??= new Map(state.statusById));
+  const currentActivity = (): ReadonlyMap<string, SessionLastActivity> => lastActivityById ?? state.lastActivityById;
+  const draftActivity = (): Map<string, SessionLastActivity> => (lastActivityById ??= new Map(state.lastActivityById));
   const draftActiveIds = (): Set<string> => (activeSessionIds ??= new Set(state.activeSessionIds));
   const currentActiveIds = (): ReadonlySet<string> => activeSessionIds ?? state.activeSessionIds;
   const notifyTransition = (sessionId: string): void => {
@@ -429,6 +476,7 @@ export const applyGlobalSessionStatusEvents = (directory: string, payloads: read
       draftStatuses().delete(sessionId);
       draftActiveIds().delete(sessionId);
     }
+    if (currentActivity().has(sessionId)) draftActivity().delete(sessionId);
     notifyTransition(sessionId);
     orderingMutations.push({ type: 'observe', sessionId, phase: 'settled' });
     settledIds.push(sessionId);
@@ -474,6 +522,18 @@ export const applyGlobalSessionStatusEvents = (directory: string, payloads: read
       continue;
     }
 
+    if (payload.type === 'message.part.updated') {
+      const { sessionID, part } = payload.properties;
+      const activity = sessionID ? lastActivityOfPart(part) : null;
+      if (sessionID && activity) {
+        const previous = currentActivity().get(sessionID);
+        if (!previous || previous.tool !== activity.tool || previous.target !== activity.target) {
+          draftActivity().set(sessionID, activity);
+        }
+      }
+      continue;
+    }
+
     if (payload.type === 'session.deleted') {
       const { sessionID } = payload.properties;
       if (!sessionID) continue;
@@ -485,6 +545,7 @@ export const applyGlobalSessionStatusEvents = (directory: string, payloads: read
         draftStatuses().delete(sessionID);
         draftActiveIds().delete(sessionID);
       }
+      if (currentActivity().has(sessionID)) draftActivity().delete(sessionID);
       orderingMutations.push({ type: 'remove', sessionId: sessionID });
       timingMutations.push({ type: 'remove', sessionId: sessionID });
     }
@@ -498,11 +559,12 @@ export const applyGlobalSessionStatusEvents = (directory: string, payloads: read
     });
   }
 
-  if (statusById || observedById) {
+  if (statusById || observedById || lastActivityById) {
     useGlobalSessionStatusStore.setState({
       statusById: statusById ?? state.statusById,
       observedById: observedById ?? state.observedById,
       activeSessionIds: activeSessionIds ?? state.activeSessionIds,
+      lastActivityById: lastActivityById ?? state.lastActivityById,
     });
   }
   applySessionOrderingMutations(orderingMutations);
@@ -545,6 +607,12 @@ export const applyGlobalSessionStatusSnapshot = (
   useGlobalSessionStatusStore.setState((state) => {
     let changed = false;
     let observedById: Map<string, { directory: string; outcome: 'completed' | 'failed' | null }> | null = null;
+    let nextActivity: Map<string, SessionLastActivity> | null = null;
+    const dropActivity = (sessionId: string): void => {
+      if (!(nextActivity ?? state.lastActivityById).has(sessionId)) return;
+      nextActivity ??= new Map(state.lastActivityById);
+      nextActivity.delete(sessionId);
+    };
     const next = new Map(state.statusById);
     let nextActiveSessionIds: Set<string> | null = null;
     const hasActiveSession = (sessionId: string): boolean => (
@@ -565,6 +633,7 @@ export const applyGlobalSessionStatusSnapshot = (
       if ((entry.directory === directory || known.has(sessionId)) && !(sessionId in raw)) {
         next.delete(sessionId);
         removeActiveSession(sessionId);
+        dropActivity(sessionId);
         changed = true;
       }
     }
@@ -581,6 +650,7 @@ export const applyGlobalSessionStatusSnapshot = (
         if (current && (current.directory === directory || known.has(sessionId))) {
           next.delete(sessionId);
           removeActiveSession(sessionId);
+          dropActivity(sessionId);
           changed = true;
         }
         continue;
@@ -592,10 +662,11 @@ export const applyGlobalSessionStatusSnapshot = (
       }
     }
 
-    return changed || observedById ? {
+    return changed || observedById || nextActivity ? {
       observedById: observedById ?? state.observedById,
       statusById: next,
       activeSessionIds: nextActiveSessionIds ?? state.activeSessionIds,
+      lastActivityById: nextActivity ?? state.lastActivityById,
     } : state;
   });
 };
