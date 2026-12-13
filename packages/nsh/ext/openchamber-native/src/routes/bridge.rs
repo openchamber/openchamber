@@ -87,8 +87,7 @@ impl Routes {
         if expected_base.as_deref().is_some_and(|base| base != server.base) {
             return Err("The native connection changed before the request was sent".into());
         }
-        let headers = forwarded_headers(headers);
-        crate::sync::off_thread(move || forward(&server, method, &path, &headers, body.as_deref())).await?
+        send_route(server, method, path, forwarded_headers(headers), body).await
     }
 
     /// Opens a streamed GET of `path` on the connected OpenChamber server (an
@@ -149,6 +148,22 @@ fn close_route_stream(id: u32) {
 #[cfg(target_arch = "wasm32")]
 fn close_route_stream(_id: u32) {}
 
+#[cfg(not(target_arch = "wasm32"))]
+async fn send_route(server: Server, method: &'static str, path: String, headers: Vec<(String, String)>, body: Option<Vec<u8>>) -> Result<RouteAnswer, String> {
+    crate::sync::off_thread(move || forward(&server, method, &path, &headers, body.as_deref())).await?
+}
+
+/// In a page the browser's own `fetch`: opencode-kit's blocking client there
+/// holds the page while the request is out and refuses message pages and
+/// file reads.
+#[cfg(target_arch = "wasm32")]
+async fn send_route(server: Server, method: &'static str, path: String, headers: Vec<(String, String)>, body: Option<Vec<u8>>) -> Result<RouteAnswer, String> {
+    let url = format!("{}{path}", server.base);
+    let answer = crate::sync::page_fetch::send(&server, method, &url, &headers, body.as_deref(), TIMEOUT, BODY_LIMIT).await?;
+    Ok(answer_of(ForwardedAnswer { status: answer.status, headers: answer.headers, body: answer.body }))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn forward(server: &Server, method: &str, path: &str, headers: &[(String, String)], body: Option<&[u8]>) -> Result<RouteAnswer, String> {
     let headers: Vec<(&str, &str)> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
     let answer = server.forward(method, path, &headers, body, TIMEOUT, BODY_LIMIT).map_err(|error| error.to_string())?;

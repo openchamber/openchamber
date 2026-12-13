@@ -86,8 +86,7 @@ pub(super) async fn respond(session: String, id: String, reply: String) -> Resul
     let request = encode(&id);
     let owner = encode(&session);
     let route = format!("/api/session/{owner}/permission/{request}/reply?location%5Bdirectory%5D={}", encode(&directory));
-    let result = off_thread(move || server.write("POST", &route, Some(serde_json::json!({ "decision": reply })))
-        .map(|_| ()).map_err(|e| e.to_string())).await.and_then(|r| r);
+    let result = super::hub_write(server, "POST", route, Some(serde_json::json!({ "decision": reply }))).await.map(|_| ());
     if with_store(|s| s.transcript.as_ref().is_some_and(|t| t.session == session)) == Some(true) {
         if result.is_ok() {
             advance();

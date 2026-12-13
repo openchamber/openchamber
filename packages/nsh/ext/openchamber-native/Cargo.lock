@@ -2782,6 +2782,7 @@ dependencies = [
  "core-foundation-sys",
  "flate2",
  "ghostty-term",
+ "js-sys",
  "libloading",
  "net-trust 0.0.1 (git+https://github.com/anomalyco/opencode-rune?rev=e3c954cece700cbe72b341675aa8db4b9071e4f1)",
  "nsh-base",

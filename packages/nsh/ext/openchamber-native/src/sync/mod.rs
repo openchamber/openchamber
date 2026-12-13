@@ -21,6 +21,8 @@ mod timing;
 mod workspace;
 #[cfg(not(target_arch = "wasm32"))]
 mod control_sync;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod page_fetch;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -260,23 +262,15 @@ impl Data {
         .ok_or("not connected")?;
         let directory = directory.unwrap_or(project);
         let files = attachments::files(&server, &directory, attachments).await?;
-        off_thread(move || {
-            let prompt = opencode_kit::prompt::Prompt { text, files, ..Default::default() };
-            server.send(&session, &prompt).map(|_| ()).map_err(|error| error.to_string())
-        })
-        .await?
+        let prompt = opencode_kit::prompt::Prompt { text, files, ..Default::default() };
+        send_prompt(server, session, prompt).await
     }
 
     /// Starts a session in the project with `text` as its first prompt and
     /// opens it; resolves with its id.
     pub async fn start(text: String) -> Result<String, String> {
         let (server, project) = with_store(|store| (store.server.clone(), store.project.clone())).ok_or("not connected")?;
-        let made = off_thread(move || -> Result<SessionInfo, String> {
-            let info = server.create_session(&project).map_err(|e| e.to_string())?;
-            server.send_prompt(&info.id, &text).map_err(|e| e.to_string())?;
-            Ok(info)
-        })
-        .await??;
+        let made = start_session(server, project, text).await?;
         let id = made.id.to_string();
         open(id.clone());
         list_sessions();
@@ -330,6 +324,67 @@ fn open(id: String) {
     if sent == Some(false) {
         fail("the connection is closed");
     }
+}
+
+/// A write to the hub (`Server::write`); its answer's JSON.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn hub_write(server: Server, method: &'static str, path: String, body: Option<Value>) -> Result<Value, String> {
+    off_thread(move || server.write(method, &path, body).map_err(|error| error.to_string())).await?
+}
+
+/// In a page through the browser's own `fetch` (`page_fetch`), so the page
+/// is not held while the hub answers.
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn hub_write(server: Server, method: &'static str, path: String, body: Option<Value>) -> Result<Value, String> {
+    page_fetch::json(&server, method, &path, body.map(|body| body.to_string().into_bytes()), std::time::Duration::from_secs(15)).await
+}
+
+/// Sends `prompt` to `session` and waits for the server to admit it
+/// (`Server::send`).
+#[cfg(not(target_arch = "wasm32"))]
+async fn send_prompt(server: Server, session: String, prompt: opencode_kit::prompt::Prompt) -> Result<(), String> {
+    off_thread(move || server.send(&session, &prompt).map(|_| ()).map_err(|error| error.to_string())).await?
+}
+
+/// `Server::send`'s prompt through the browser's own `fetch`, taken only on
+/// an answer naming a message.
+#[cfg(target_arch = "wasm32")]
+async fn send_prompt(server: Server, session: String, prompt: opencode_kit::prompt::Prompt) -> Result<(), String> {
+    let body = prompt.body_bytes();
+    let path = format!("/api/session/{session}/prompt");
+    // opencode-kit's admission cap: 15 s plus a second per 256 KiB of body.
+    let timeout = std::time::Duration::from_secs(15 + body.len() as u64 / (256 << 10));
+    let answer = page_fetch::json(&server, "POST", &path, Some(body), timeout).await?;
+    match (answer["data"]["id"].as_str(), prompt.id.as_deref()) {
+        (Some(got), Some(want)) if got != want => Err(format!("POST {path}: the server named message {got}, not {want}")),
+        (Some(_), _) => Ok(()),
+        (None, _) => Err(format!("POST {path}: the server's answer names no message")),
+    }
+}
+
+/// Creates a session in `directory` and sends `text` as its first prompt.
+#[cfg(not(target_arch = "wasm32"))]
+async fn start_session(server: Server, directory: String, text: String) -> Result<SessionInfo, String> {
+    off_thread(move || -> Result<SessionInfo, String> {
+        let info = server.create_session(&directory).map_err(|e| e.to_string())?;
+        server.send_prompt(&info.id, &text).map_err(|e| e.to_string())?;
+        Ok(info)
+    })
+    .await?
+}
+
+/// `Server::create_session` and `Server::send_prompt` through the browser's
+/// own `fetch`.
+#[cfg(target_arch = "wasm32")]
+async fn start_session(server: Server, directory: String, text: String) -> Result<SessionInfo, String> {
+    let body = serde_json::json!({ "location": { "directory": directory } });
+    let reply = hub_write(server.clone(), "POST", "/api/session".into(), Some(body)).await?;
+    let info = model::parse_session(reply.get("data").unwrap_or(&reply));
+    if info.id.is_empty() {
+        return Err("the server created no session".into());
+    }
+    hub_write(server, "POST", format!("/api/session/{}/prompt", info.id), Some(serde_json::json!({ "text": text }))).await?;
+    Ok(info)
 }
 
 fn fail(error: impl Into<String>) {

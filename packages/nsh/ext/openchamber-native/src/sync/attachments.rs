@@ -170,6 +170,8 @@ fn upload_native(server: &Server, scope: &str, name: &str, bytes: &[u8], timeout
     receipt_path(receipt)
 }
 
+/// In a page the browser's own `fetch` (`page_fetch`): the hub's routes are the
+/// connection's, outside the app's network grants.
 #[cfg(target_arch = "wasm32")]
 async fn upload(
     server: Server,
@@ -178,36 +180,24 @@ async fn upload(
     bytes: Vec<u8>,
     timeout: Duration,
 ) -> Result<String, String> {
-    use std::future::{Future, poll_fn};
-    use std::task::Poll;
-    let exchange = async {
-        let request = |mut req: HttpRequest| {
-            req.follow_redirects = false;
-            if let Some(auth) = server.auth_header() {
-                req = req.header("Authorization", auth);
-            }
-            async move {
-                let response = fetch(req).await.map_err(|error| format!("Attachment upload failed: {error}"))?;
-                if !response.ok() || response.head.redirected {
-                    return Err(format!("Upload refused (HTTP {})", response.status()));
-                }
-                serde_json::from_slice(&response.body).map_err(|e| e.to_string())
-            }
-        };
-        let info = request(HttpRequest::get(format!("{}/api/info?{scope}", server.base))).await?;
-        let url = write_url(&server, &info, &scope, &name)?;
-        receipt_path(request(HttpRequest::post(url, bytes).header("Content-Type", "application/octet-stream")).await?)
-    };
-    let mut exchange = std::pin::pin!(exchange);
-    let mut deadline = std::pin::pin!(timer(timeout));
-    poll_fn(|cx| {
-        if deadline.as_mut().poll(cx).is_ready() {
-            Poll::Ready(Err("Upload timed out".into()))
-        } else {
-            exchange.as_mut().poll(cx)
+    use super::page_fetch::send;
+    let started = nsh_core::time::Instant::now();
+    let remaining = || timeout.checked_sub(started.elapsed()).filter(|t| !t.is_zero()).ok_or_else(|| "Upload timed out".to_owned());
+    let receipt = |answer: super::page_fetch::PageAnswer| -> Result<serde_json::Value, String> {
+        if !answer.ok() {
+            return Err(format!("Upload refused (HTTP {})", answer.status));
         }
-    })
-    .await
+        serde_json::from_slice(&answer.body).map_err(|e| e.to_string())
+    };
+    let info = send(&server, "GET", &format!("{}/api/info?{scope}", server.base), &[], None, remaining()?, 64 * 1024)
+        .await
+        .map_err(|error| format!("Attachment upload failed: {error}"))?;
+    let url = write_url(&server, &receipt(info)?, &scope, &name)?;
+    let headers = [("Content-Type".to_owned(), "application/octet-stream".to_owned())];
+    let written = send(&server, "POST", &url, &headers, Some(&bytes), remaining()?, 64 * 1024)
+        .await
+        .map_err(|error| format!("Attachment upload failed: {error}"))?;
+    receipt_path(receipt(written)?)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
