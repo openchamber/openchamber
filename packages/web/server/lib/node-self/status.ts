@@ -59,6 +59,8 @@ export interface NodeStatusDependencies {
 
 export function createNodeStatusReader(dependencies: NodeStatusDependencies) {
   const parents = new Map<string, string | null>();
+  let machineSpec: { cores: number; totalMemoryBytes: number } | null = null;
+  const machineOf = () => (machineSpec ??= dependencies.machine());
 
   const parentOf = async (sessionId: string) => {
     if (parents.has(sessionId)) return parents.get(sessionId) ?? null;
@@ -78,7 +80,7 @@ export function createNodeStatusReader(dependencies: NodeStatusDependencies) {
       .map(([sessionId]) => sessionId);
 
   const readSlots = async (): Promise<NodeSlots> => {
-    const total = (await dependencies.readSlotSetting()) ?? defaultSlotCount(dependencies.machine());
+    const total = (await dependencies.readSlotSetting()) ?? defaultSlotCount(machineOf());
     const resolved = new Map<string, string | null>();
     let busySessions = busyIds();
     for (;;) {
