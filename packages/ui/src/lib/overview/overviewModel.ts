@@ -139,7 +139,6 @@ export const overviewLeftOutOfDone = (sections: OverviewSessionSections) => (
   [...sections.working, ...sections.stalled].filter((row) => row.signal !== null)
 );
 
-/** PR URLs already shown as waiting rows, so the "my open PRs" list never repeats a row. */
 export function waitingPullRequestUrls(sections: OverviewSessionSections): ReadonlySet<string> {
   const urls = new Set<string>();
   for (const row of sections.waiting) {

@@ -509,16 +509,19 @@ describe("a child session's background work keeps its ancestor's turn open", () 
 
 describe("global session last activity", () => {
   const lastActivity = () => useGlobalSessionStatusStore.getState().lastActivityById
-  const toolEvent = (tool: string, status: string, input: Record<string, string>): SyncEvent => ({
-    type: "message.part.updated",
-    properties: {
-      sessionID: "s1",
-      part: {
-        id: "p1", sessionID: "s1", messageID: "m1", type: "tool", callID: "c1", tool,
-        state: { status, input, time: { start: 1 } },
+  const toolEvent = (tool: string, status: string, input: Record<string, string>): SyncEvent => {
+    // SAFETY: matches the SDK tool-part event shape the reducer reads (sessionID, part tool/state).
+    return {
+      type: "message.part.updated",
+      properties: {
+        sessionID: "s1",
+        part: {
+          id: "p1", sessionID: "s1", messageID: "m1", type: "tool", callID: "c1", tool,
+          state: { status, input, time: { start: 1 } },
+        },
       },
-    },
-  } as unknown as SyncEvent)
+    } as SyncEvent;
+  }
   const busy: SyncEvent = { type: "session.status", properties: { sessionID: "s1", status: { type: "busy" } } }
   const idle: SyncEvent = { type: "session.idle", properties: { sessionID: "s1" } }
 

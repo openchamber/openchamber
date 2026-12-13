@@ -97,7 +97,6 @@ const hubDirectoryOf = (nodes: ReadonlyMap<string, NodeMark>, directory: string)
   return checkout?.hubProjectDirectory ?? directory;
 };
 
-// A shell tool part may carry no command while it runs; the tracked shell knows it.
 const shellCommandTarget = (command: string | undefined): string | null => {
   if (!command) return null;
   const first = command.split(/\r?\n/).find((line) => line.trim())?.trim() ?? '';
@@ -171,7 +170,6 @@ export function useOverviewReviewRequests(): OverviewReviewRequests {
   return useOverviewPullList(REVIEW_REQUESTED);
 }
 
-/** All my open PRs across registered projects, not only PRs of session branches. */
 export function useOverviewOwnPullRequests(): OverviewReviewRequests {
   return useOverviewPullList(MY_OPEN_PULLS);
 }
@@ -330,7 +328,6 @@ export function useOverviewData(): OverviewData {
     return map;
   }, [activeSessionIds, entityById, extensionWaits, imageSessionIds, prWatches, shellSessionIds]);
 
-  // A root shows its own current tool; a subagent's fills in only when the root has none.
   const lastActivityByRoot = React.useMemo(() => {
     const shellCommandBySession = new Map<string, string>();
     for (const shell of shellsById.values()) shellCommandBySession.set(shell.sessionID, shell.command);

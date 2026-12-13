@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { create } from 'zustand';
+import { z } from 'zod';
 import type { SyncEvent } from '@/lib/opencode/events';
 import type { Part, Session, SessionStatus } from '@/lib/opencode/model';
 import { normalizeProjectPath } from '@/lib/projectResolution';
@@ -25,7 +26,6 @@ type ActiveStatusType = 'busy' | 'retry';
 
 type GlobalSessionStatusEntry = { status: SessionStatus; directory: string };
 
-/** What a running session is doing right now: the current tool and its main target, when it has one. */
 export type SessionLastActivity = { tool: string; target: string | null };
 
 type GlobalSessionStatusState = {
@@ -400,36 +400,42 @@ export const buildActiveListReconcileEvents = (
   return eventsByDirectory;
 };
 
-const ACTIVITY_FILE_KEYS = ['filePath', 'file_path', 'path'] as const;
-const ACTIVITY_TEXT_KEYS = ['pattern', 'description'] as const;
+const activityInputSchema = z.object({
+  filePath: z.string().optional(),
+  file_path: z.string().optional(),
+  path: z.string().optional(),
+  command: z.string().optional(),
+  pattern: z.string().optional(),
+  description: z.string().optional(),
+});
 
 const basenameOfPath = (path: string): string => {
   const segments = path.split(/[\\/]+/).filter(Boolean);
   return segments[segments.length - 1] ?? path;
 };
 
-const activityTargetOf = (input: Readonly<Record<string, unknown>>): string | null => {
-  for (const key of ACTIVITY_FILE_KEYS) {
-    const value = input[key];
-    if (typeof value === 'string' && value.trim()) return basenameOfPath(value.trim());
+type ActivityInput = z.infer<typeof activityInputSchema>;
+
+const activityTargetOf = (input: ActivityInput): string | null => {
+  const { filePath, file_path, path, command, pattern, description } = input;
+  for (const value of [filePath, file_path, path]) {
+    if (value?.trim()) return basenameOfPath(value.trim());
   }
-  const command = input.command;
-  if (typeof command === 'string' && command.trim()) {
+  if (command?.trim()) {
     const firstLine = command.split(/\r?\n/).find((line) => line.trim())?.trim() ?? '';
     return firstLine.length > 56 ? `${firstLine.slice(0, 56)}…` : firstLine;
   }
-  for (const key of ACTIVITY_TEXT_KEYS) {
-    const value = input[key];
-    if (typeof value === 'string' && value.trim()) return value.trim();
+  for (const value of [pattern, description]) {
+    if (value?.trim()) return value.trim();
   }
   return null;
 };
 
-/** The activity a tool part proves right now; finished parts prove nothing new. */
 const lastActivityOfPart = (part: Part): SessionLastActivity | null => {
   if (part.type !== 'tool') return null;
   if (part.state.status !== 'pending' && part.state.status !== 'running') return null;
-  return { tool: part.tool, target: activityTargetOf(part.state.input) };
+  const parsed = activityInputSchema.safeParse(part.state.input);
+  return { tool: part.tool, target: parsed.success ? activityTargetOf(parsed.data) : null };
 };
 
 export const applyGlobalSessionStatusEvents = (directory: string, payloads: readonly SyncEvent[]): void => {
