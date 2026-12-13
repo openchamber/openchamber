@@ -26,8 +26,9 @@ export function openHeavyRuns({ dir = join(homedir(), '.openchamber', 'heavy-run
           if (Number(row.expires) < Date.now()) remove.run(Number(row.id));
         } else {
           try { process.kill(Number(row.pid), 0); } catch (error) {
-            if (error instanceof Error && 'code' in error && error.code === 'ESRCH') remove.run(Number(row.id));
-            else throw error;
+            const code = error instanceof Error && 'code' in error ? error.code : undefined;
+            if (code === 'ESRCH') remove.run(Number(row.id));
+            else if (code !== 'EPERM') throw error;
           }
         }
       }
@@ -49,7 +50,7 @@ export function openHeavyRuns({ dir = join(homedir(), '.openchamber', 'heavy-run
     holds: (token: string) => transaction(() => Boolean(db.prepare("SELECT 1 FROM runs WHERE token=? AND state='running'").get(token))),
     close: () => db.close(),
     transfer: (token: string, pid: number) => db.prepare("UPDATE runs SET pid=? WHERE token=? AND state='running' AND pid=?").run(pid, token, process.pid),
-    release: (token: string) => db.prepare('DELETE FROM runs WHERE token = ? AND pid = ?').run(token, process.pid),
+    release: (token: string) => db.prepare('DELETE FROM runs WHERE token = ?').run(token),
     claim(token: string) {
       return transaction(() => db.prepare("UPDATE runs SET state='running', pid=?, expires=0 WHERE token=? AND session=? AND state='reserved'")
         .run(process.pid, token, session).changes === 1);

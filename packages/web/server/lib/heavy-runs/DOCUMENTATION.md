@@ -11,13 +11,17 @@ A job keeps its shell permissions, current directory and environment. There
 is no command-execution server. SQLite serializes admission across processes,
 including separate OpenChamber installations for the same user. Tickets are
 ordered by insertion. A dead waiting or running process gives up its place
-the next time anyone reads the queue.
+the next time anyone reads the queue. A process the system refuses to let
+the reader check counts as alive, so one such row cannot fail every read.
 
 A background `wait` exits on admission, so OpenCode's ordinary shell result
 wakes the session. The reservation lasts two minutes and its ticket can be
 claimed only once by the same session. `run` combines waiting and execution
 when there is no agent to wake. POSIX execution keeps the admitted PID; on
-Windows the slot transfers to the spawned process. A stand holds its slot for
+Windows the slot transfers to the spawned process, and the wrapper gives it
+back by ticket when that process exits. Waiting for the next reader to see
+the PID dead would leave the slot taken once Windows hands the PID to
+another process. A stand holds its slot for
 the lifetime of its foreground command. A command that daemonizes must use
 its foreground option.
 

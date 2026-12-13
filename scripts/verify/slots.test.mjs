@@ -30,3 +30,28 @@ test("queued stands keep their order across callers and a reservation can be cla
   second.release(await next)
   assert.deepEqual(first.list(), [])
 })
+
+const queueIn = (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "oc-heavy-runs-"))
+  const queue = openHeavyRuns({ dir, pressure: () => null })
+  t.after(() => { queue.close(); rmSync(dir, { recursive: true }) })
+  return queue
+}
+
+test("a run handed to its command's process gives its slot back when it ends", async (t) => {
+  const queue = queueIn(t)
+  const ticket = await queue.acquire("Build", false, assert.fail)
+  // A live process, so only the release can remove the row.
+  queue.transfer(ticket, process.ppid)
+  queue.release(ticket)
+  assert.deepEqual(queue.list(), [])
+})
+
+test("a run whose process the system will not let us check keeps its slot", async (t) => {
+  const queue = queueIn(t)
+  const ticket = await queue.acquire("Build", false, assert.fail)
+  // A system process: checking it answers EPERM unless the test runs as root.
+  queue.transfer(ticket, process.platform === "win32" ? 4 : 1)
+  assert.deepEqual(queue.list().map(row => [row.label, row.state]), [["Build", "running"]])
+  queue.release(ticket)
+})
