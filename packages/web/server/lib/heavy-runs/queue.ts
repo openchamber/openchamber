@@ -66,7 +66,7 @@ export function openHeavyRuns({ dir = join(homedir(), '.openchamber', 'heavy-run
           const first = rows.find(row => row.state === 'waiting');
           if (first?.id !== id) return `behind ${first?.label} (#${first?.id})`;
           if (holders.length >= capacity()) return `for ${holders.map(row => `${row.label} (#${row.id})`).join(', ')}`;
-          const reason = pressure();
+          const reason = pressure(holders.length);
           if (reason) return `for ${reason} to ease`;
           db.prepare('UPDATE runs SET state=?, expires=? WHERE token=?')
             .run(reserve ? 'reserved' : 'running', reserve ? Date.now() + claimWindowMs : 0, token);

@@ -9,24 +9,35 @@ export function heavyRunCapacity() {
   return Math.max(1, Math.min(4, Math.floor(memoryLimit() / (8 * GiB)), Math.floor(availableParallelism() / 3)));
 }
 
-export function pressureReason(): string | null {
-  if ((loadavg()[0] ?? 0) > availableParallelism() * 1.2) return 'high CPU load';
+const readMacPressure = () =>
+  execFileSync('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { encoding: 'utf8', timeout: 2000 });
+
+export function pressureReason(
+  holders?: number,
+  {
+    platform = process.platform,
+    load = loadavg,
+    parallelism = availableParallelism,
+    macPressure = readMacPressure,
+  } = {},
+): string | null {
+  if ((load()[0] ?? 0) > parallelism() * 1.2) return 'high CPU load';
   let available = freemem();
   let swapping = false;
-  if (process.platform === 'linux') {
+  if (platform === 'linux') {
     const info = readFileSync('/proc/meminfo', 'utf8');
     const kb = (key: string) => Number(info.match(new RegExp(`^${key}:\\s+(\\d+)`, 'm'))?.[1]) * 1024;
     available = kb('MemAvailable');
     swapping = kb('SwapTotal') - kb('SwapFree') > GiB;
-  } else if (process.platform === 'darwin') {
-    const pressure = execFileSync('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { encoding: 'utf8', timeout: 2000 });
-    if (Number(pressure.trim()) > 1) return 'macOS memory pressure';
+  } else if (platform === 'darwin') {
+    const level = Number(macPressure().trim());
+    if (level > 2 || (level === 2 && holders !== 0)) return 'macOS memory pressure';
     return null;
   }
   if (process.constrainedMemory?.()) available = Math.min(available, process.availableMemory());
   const reserve = Math.min(2 * GiB, memoryLimit() / 5);
   if (available < reserve) return 'low available memory';
-  if (process.platform === 'win32' && available < reserve * 2) {
+  if (platform === 'win32' && available < reserve * 2) {
     const pageFile = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
       '(Get-CimInstance Win32_PageFileUsage | Measure-Object CurrentUsage -Sum).Sum'], { encoding: 'utf8', timeout: 5000, windowsHide: true });
     swapping = Number(pageFile.trim()) > 1024;

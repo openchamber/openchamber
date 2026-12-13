@@ -24,8 +24,9 @@ its foreground option.
 The default takes one slot per 8 GiB and per three available CPU cores,
 bounded to one through four slots. `openchamber-heavy limit N` sets one shared
 limit on this computer; `limit auto` restores the hardware default. Lowering
-the limit allows current work to finish. Memory pressure can delay even the
-first queued job. Shell commands started outside the wrapper do not reserve
+the limit allows current work to finish. At macOS warning level, memory pressure
+admits the first queued job only while nothing else holds a slot; higher pressure
+can delay even that job. Shell commands started outside the wrapper do not reserve
 capacity.
 
 ## Checking that admission wakes an agent
