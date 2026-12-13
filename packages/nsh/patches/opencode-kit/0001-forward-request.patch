@@ -92,8 +92,8 @@ index ef9c44c..e5a4c7d 100644
 @@ -30,6 +30,7 @@ pub mod mcp;
  mod media;
  mod mentions;
- #[cfg(not(target_arch = "wasm32"))]
 +pub use http::ForwardedAnswer;
+ #[cfg(not(target_arch = "wasm32"))]
  pub use media::TempMediaFile;
  mod output_head;
  mod plugins;
