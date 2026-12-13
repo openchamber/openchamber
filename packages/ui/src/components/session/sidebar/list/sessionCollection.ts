@@ -20,7 +20,7 @@ import { isVSCodeWithoutWorkspace } from '@/lib/vscodeBootstrap';
 import { upstreamKeyOf } from '@/lib/locations/location';
 import { useCheckedFolders, useFolderPresenceStore } from '@/lib/locations/folderPresence';
 import { useNodesStore } from '@/lib/locations/nodes-store';
-import { useGoneFolderArchivedIds, useGoneFolderProbe } from './goneFolderArchive';
+import { useGoneFolderArchivedIds, useGoneFolderProbe, useSameFolderList } from './goneFolderArchive';
 import { isBtwSession } from '@/lib/sessionBtwMetadata';
 import { isSessionlessWorkflowAgent } from '@/lib/sessionWorkflowMetadata';
 import { isSubagentSession, resolveSessionNestingParentId } from '@/lib/sessionWorkLineage';
@@ -69,17 +69,26 @@ export const partitionSidebarSessions = (
 };
 
 
-const isKnownActiveSessionDirectory = (
-  session: Session,
-  knownDirectories: Set<string>,
+const knownActiveSessionDirectory = (
+  knownDirectories: ReadonlySet<string>,
   isVSCode: boolean,
-): boolean => {
-  const normalized = normalizePath(resolveGlobalSessionDirectory(session));
-  const directory = isVSCode ? normalized?.toLowerCase() : normalized;
-  if (!directory) return false;
-  if (!isVSCode && upstreamKeyOf(directory) !== 'host') return true;
-  if (knownDirectories.size === 0) return false;
-  return knownDirectories.has(directory) || (!isVSCode && [...knownDirectories].some((root) => directory.startsWith(root.endsWith('/') ? root : `${root}/`)));
+): ((session: Session) => boolean) => {
+  const rootPrefixes = isVSCode ? [] : [...knownDirectories].map((root) => (root.endsWith('/') ? root : `${root}/`));
+  const verdicts = new Map<string, boolean>();
+  return (session) => {
+    const raw = resolveGlobalSessionDirectory(session);
+    if (!raw) return false;
+    const cached = verdicts.get(raw);
+    if (cached !== undefined) return cached;
+    const normalized = normalizePath(raw);
+    const directory = isVSCode ? normalized?.toLowerCase() : normalized;
+    const known = !directory ? false
+      : !isVSCode && upstreamKeyOf(directory) !== 'host' ? true
+        : knownDirectories.size === 0 ? false
+          : knownDirectories.has(directory) || rootPrefixes.some((prefix) => directory.startsWith(prefix));
+    verdicts.set(raw, known);
+    return known;
+  };
 };
 
 const hasExactActiveAssociation = (
@@ -120,7 +129,7 @@ export const projectSidebarActiveSessions = ({
 }: ProjectSidebarActiveSessionsArgs): Session[] => {
   const sessions = [...globalActiveSessions];
   const knownIds = new Set(globalActiveSessions.map((session) => session.id));
-  const knownDirectoryKeys = new Set([...knownDirectories].map((directory) => isVSCode ? directory.toLowerCase() : directory));
+  const isKnownDirectory = knownActiveSessionDirectory(new Set([...knownDirectories].map((directory) => isVSCode ? directory.toLowerCase() : directory)), isVSCode);
 
   for (const session of liveSessions) {
     if (knownIds.has(session.id)) continue;
@@ -130,7 +139,7 @@ export const projectSidebarActiveSessions = ({
   const partition = partitionSidebarSessions(sessions, isVSCode);
   return keepKnownSessionsWithDescendants(
     partition.projectSessions,
-    (session) => isKnownActiveSessionDirectory(session, knownDirectoryKeys, isVSCode)
+    (session) => isKnownDirectory(session)
       || (!isVSCode && hasExactActiveAssociation(session, nestedSessionOwners)),
     partition.chatSessions,
   );
@@ -217,10 +226,10 @@ const buildSidebarSessionStructure = ({
   const indexedGlobalSessions = globalActiveSessions ?? [];
   const visibleSessions = mergeSidebarSessionSources(indexedGlobalSessions, liveSessions);
   const partition = partitionSidebarSessions(visibleSessions, isVSCode);
-  const knownDirectoryKeys = new Set([...knownDirectories].map((directory) => isVSCode ? directory.toLowerCase() : directory));
+  const isKnownDirectory = knownActiveSessionDirectory(new Set([...knownDirectories].map((directory) => isVSCode ? directory.toLowerCase() : directory)), isVSCode);
   const projectSessions = keepKnownSessionsWithDescendants(
     partition.projectSessions,
-    (session) => isKnownActiveSessionDirectory(session, knownDirectoryKeys, isVSCode)
+    (session) => isKnownDirectory(session)
       || (!isVSCode && hasExactActiveAssociation(session, nestedSessionOwners)),
     partition.chatSessions,
   );
@@ -351,20 +360,22 @@ const underAny = (directory: string, roots: readonly string[]): boolean => roots
 const useKnownOrGoneDirectories = (knownDirectories: Set<string>, active: readonly Session[], archived: readonly Session[], isVSCode: boolean): Set<string> => {
   const reportedCheckouts = useNodesStore((state) => state.reportedCheckouts);
   const machineRoots = React.useMemo(() => [...reportedCheckouts.values()].flat().flatMap((path) => normalizePath(path) ?? []), [reportedCheckouts]);
-  const candidates = React.useMemo(() => {
+  const candidates = useSameFolderList(React.useMemo(() => {
     if (isVSCode || knownDirectories.size === 0) return [];
-    const known = new Set(knownDirectories);
+    const isKnownDirectory = knownActiveSessionDirectory(knownDirectories, false);
     const unknown = new Set<string>();
+    const checked = new Set<string>();
     for (const session of [...active, ...archived]) {
       if (session.parentID || isChatDirectoryPath(session.directory)) continue;
       const directory = normalizePath(resolveGlobalSessionDirectory(session));
-      if (!directory) continue;
+      if (!directory || checked.has(directory)) continue;
+      checked.add(directory);
       const upstream = upstreamKeyOf(directory);
-      if (upstream === 'host' ? !isKnownActiveSessionDirectory(session, known, false) : upstream.startsWith('node:') && !underAny(directory, machineRoots)) unknown.add(directory);
+      if (upstream === 'host' ? !isKnownDirectory(session) : upstream.startsWith('node:') && !underAny(directory, machineRoots)) unknown.add(directory);
     }
     return [...unknown].sort();
-  }, [active, archived, isVSCode, knownDirectories, machineRoots]);
-  useCheckedFolders(candidates);
+  }, [active, archived, isVSCode, knownDirectories, machineRoots]));
+  useCheckedFolders(candidates, active);
   const gone = useFolderPresenceStore((state) => state.missing);
   return React.useMemo(() => {
     const goneCandidates = candidates.filter((directory) => gone.has(directory));
@@ -390,9 +401,9 @@ export const useSessionProjectCollection = ({
   const goneArchivedIds = useGoneFolderArchivedIds(globalActiveSessions, useGoneFolderProbe(globalActiveSessions));
   const goneDirectories = useFolderPresenceStore((state) => state.missing);
   const archivedSessions = React.useMemo(() => {
-    const known = new Set([...knownDirectories].map((directory) => isVSCode ? directory.toLowerCase() : directory));
+    const isKnownDirectory = knownActiveSessionDirectory(new Set([...knownDirectories].map((directory) => isVSCode ? directory.toLowerCase() : directory)), isVSCode);
     return rawArchivedSessions.filter((session) => (
-      isChatDirectoryPath(session.directory) ? !isVSCode : isKnownActiveSessionDirectory(session, known, isVSCode)
+      isChatDirectoryPath(session.directory) ? !isVSCode : isKnownDirectory(session)
     ));
   }, [isVSCode, knownDirectories, rawArchivedSessions]);
   const hasAuthoritativeGlobalSessions = useGlobalSessionsStore((state) => state.status === 'ready');
