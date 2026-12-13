@@ -4,6 +4,7 @@ import { mapWithConcurrency } from '@/lib/concurrency';
 import { getLinkedSidebarChanges, getLinkedSidebarIssues } from '@/lib/linkedIssues';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import type { Session } from '@/lib/opencode/model';
+import { isShellTool } from '@/lib/opencode/tools';
 import {
   buildOverviewSessionSections,
   classifyOverviewWorktree,
@@ -85,7 +86,7 @@ const projectLabel = (project: ProjectEntry | null, directory: string): string =
   project ? project.label?.trim() || basename(project.path) : basename(directory)
 );
 
-const hubDirectoryOf = (nodes: ReadonlyMap<string, NodeMark>, directory: string): string => {
+<const hubDirectoryOf = (nodes: ReadonlyMap<string, NodeMark>, directory: string): string => {
   const nodeId = nodeIdOfLocation(directory);
   if (!nodeId) return directory;
   const normalized = normalizePath(directory) ?? directory;
@@ -94,6 +95,14 @@ const hubDirectoryOf = (nodes: ReadonlyMap<string, NodeMark>, directory: string)
     return root !== null && (normalized === root || normalized.startsWith(`${root}/`));
   });
   return checkout?.hubProjectDirectory ?? directory;
+};
+
+// A shell tool part may carry no command while it runs; the tracked shell knows it.
+const shellCommandTarget = (command: string | undefined): string | null => {
+  if (!command) return null;
+  const first = command.split(/\r?\n/).find((line) => line.trim())?.trim() ?? '';
+  if (!first) return null;
+  return first.length > 56 ? `${first.slice(0, 56)}…` : first;
 };
 
 function useWorktreeGit(targets: readonly OverviewWorktree[]) {
@@ -238,6 +247,7 @@ export function useOverviewData(): OverviewData {
   const activeSessionIds = useGlobalSessionStatusStore((state) => state.activeSessionIds);
   const lastActivityById = useGlobalSessionStatusStore((state) => state.lastActivityById);
   const shellSessionIds = useBackgroundShellsStore((state) => state.sessionIds);
+  const shellsById = useBackgroundShellsStore((state) => state.byId);
   const imageSessionIds = useBackgroundImagesStore((state) => state.sessionIds);
   const prWatches = usePrWatchStore((state) => state.bySession);
   const extensionWaits = useExtensionWaitsStore((state) => state.bySession);
@@ -322,13 +332,19 @@ export function useOverviewData(): OverviewData {
 
   // A root shows its own current tool; a subagent's fills in only when the root has none.
   const lastActivityByRoot = React.useMemo(() => {
+    const shellCommandBySession = new Map<string, string>();
+    for (const shell of shellsById.values()) shellCommandBySession.set(shell.sessionID, shell.command);
     const map = new Map<string, SessionLastActivity>();
     for (const [id, activity] of lastActivityById) {
       const root = rootOf(id, entityById);
-      if (root === id || !map.has(root)) map.set(root, activity);
+      if (root !== id && map.has(root)) continue;
+      const target = activity.target ?? (isShellTool(activity.tool)
+        ? shellCommandTarget(shellCommandBySession.get(id) ?? shellCommandBySession.get(root))
+        : null);
+      map.set(root, target === activity.target ? activity : { ...activity, target });
     }
     return map;
-  }, [entityById, lastActivityById]);
+  }, [entityById, lastActivityById, shellsById]);
 
   const activityOf = React.useCallback((session: Session): SessionLastActivity | null => (
     lastActivityByRoot.get(rootOf(session.id, entityById)) ?? null
