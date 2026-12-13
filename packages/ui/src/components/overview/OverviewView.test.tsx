@@ -47,6 +47,8 @@ test('the page sums up, lists what waits first, and asks before marking everythi
   const { useReceivedPagesStore } = await import('@/components/chat/sharePages/received/receivedPagesStore');
   const { useNodesStore, parseNodeMarks } = await import('@/lib/locations/nodes-store');
   const { OverviewPage } = await import('./OverviewView');
+  const { useUIStore } = await import('@/stores/useUIStore');
+  useUIStore.setState({ sessionWorkEnabled: true });
 
   const ISLAND = 'a1b2c3d4e5f6';
   const machineRepo = `/nodes/${ISLAND}/home/me/repo`;
@@ -103,6 +105,9 @@ test('the page sums up, lists what waits first, and asks before marking everythi
   const text = container.textContent ?? '';
   expect(text).toContain('3 need you');
   expect(text).toContain('2 look done');
+  // The selection rule is spelled out under the counts.
+  expect(text).toContain('marked in work');
+  expect(text).toContain('Plain chats appear only while running');
   // The question a session waits on is named under its title.
   expect(text).toContain('Which branch?');
   expect([...container.querySelectorAll('button')].filter((button) => button.textContent === 'Answer').length).toBe(1);

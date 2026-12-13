@@ -316,6 +316,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   const blockingBySession = useGlobalBlockingRequestsStore((state) => state.bySession);
   const openTrackerItem = useOpenTrackerItem();
   const setCurrentSession = useSessionUIStore((state) => state.setCurrentSession);
+  const workEnabled = useUIStore((state) => state.sessionWorkEnabled);
   const { confirm, dialog: confirmDialog } = useConfirmDialog();
   const { ask, dialog: bulkDialog } = useBulkConfirm();
   const [pending, setPending] = React.useState<ReadonlySet<string>>(new Set());
@@ -788,6 +789,9 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
             </button>
           ))}
         </div>
+        <p className="px-2 typography-micro text-muted-foreground">
+          {t(workEnabled ? 'overview.scope.inWork' : 'overview.scope.recent')}
+        </p>
         {shown}
       </div>
       {confirmDialog}
