@@ -60,9 +60,8 @@ How to generate it: the server's routes are Express handlers with no schema, but
 
 Tried with `cargo check --target wasm32-unknown-unknown` in a target of its own (`~/.openchamber-nsh/target-wasm-gate`):
 
-- **opencode-kit**: builds. In a page its requests are the page's (`ureq-web`, XHR) and the event stream a streamed `fetch`; no sockets, no TLS, no threads. It has no SQLite: that is `opencode-storage`, which we do not use.
-- **openchamber-native with opencode-kit**: built after two changes. rustls (pinned to ring) is now a native-only dependency, since ring's `getrandom 0.2` does not build for `wasm32-unknown-unknown`. NSH's `blocking` does not exist on wasm, so opencode-kit's blocking reads run in place there (`off_thread`).
-- **Not verified**: that a blocking `Server::get` in place does not hold the engine thread in a page (ureq-web's XHR), the `/api/event` stream in a page against the OpenChamber server (CORS, authentication), and the size the crates add to the web runtime. Those need the browser gate's build.
+- **opencode-kit** supplies models and the streamed `fetch` event transport on the web. Its blocking `ureq-web` transport issues synchronous XHR, which holds the renderer while the hub answers.
+- **openchamber-native** uses asynchronous `page_fetch` for hub requests on wasm32. `off_thread` is a native blocking pool adapter; in a browser it rejects without calling the closure. Git status and worktrees load concurrently through `page_fetch`; a directory's snapshot updates once both responses succeed.
 - Not usable on the web: `opencode-runtime` depends on `rune`, Rune's whole UI framework (renderer, wgpu), which we do not want in the app on any target. The gate needed neither it nor `opencode-servers`.
 
 ## packages/ui modules in QuickJS

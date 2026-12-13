@@ -326,6 +326,20 @@ fn open(id: String) {
     }
 }
 
+/// A read from the hub (`Server::get`); its answer's JSON.
+#[cfg(not(target_arch = "wasm32"))]
+async fn hub_get(server: &Server, path: &str) -> Result<Value, String> {
+    let (server, path) = (server.clone(), path.to_owned());
+    off_thread(move || server.get(&path).map_err(|error| error.to_string())).await?
+}
+
+/// In a page through the browser's own `fetch` (`page_fetch`), so the page
+/// is not held while the hub answers.
+#[cfg(target_arch = "wasm32")]
+async fn hub_get(server: &Server, path: &str) -> Result<Value, String> {
+    page_fetch::json(server, "GET", path, None, std::time::Duration::from_secs(30)).await
+}
+
 /// A write to the hub (`Server::write`); its answer's JSON.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn hub_write(server: Server, method: &'static str, path: String, body: Option<Value>) -> Result<Value, String> {
@@ -410,14 +424,14 @@ fn list_sessions() {
             path.push_str("&directory=");
             path.push_str(&encode(&project));
         }
-        let read = off_thread(move || server.get(&path).map(|v| model::parse_sessions(&v))).await;
+        let read = hub_get(&server, &path).await.map(|v| model::parse_sessions(&v));
         let again = with_store(|store| {
             store.listing = false;
             std::mem::take(&mut store.relist)
         })
         .unwrap_or(false);
         match read {
-            Ok(Ok(list)) => {
+            Ok(list) => {
                 with_store(|store| {
                     store.titles = list.iter().map(|info| (info.id.to_string(), info.title.to_string())).collect();
                     for info in &list {
@@ -426,7 +440,6 @@ fn list_sessions() {
                 });
                 global::<Sessions>().set(Sessions { items: list.iter().map(session_row).collect(), loaded: true });
             }
-            Ok(Err(e)) => fail(e.to_string()),
             Err(e) => fail(e),
         }
         if again {
@@ -464,12 +477,10 @@ pub(crate) async fn off_thread<R: Send + 'static>(f: impl FnOnce() -> R + Send +
     blocking(f).await.map_err(|e| e.to_string())
 }
 
-/// In a page there are no threads: opencode-kit's reads there are the
-/// page's own requests (ureq-web), so `f` runs in place. Whether that holds
-/// the engine thread while a request is out is not verified yet (DATA.md).
+/// Native-only operations must not fall back to running on the page thread.
 #[cfg(target_arch = "wasm32")]
-pub(crate) async fn off_thread<R: 'static>(f: impl FnOnce() -> R + 'static) -> Result<R, String> {
-    Ok(f())
+pub(crate) async fn off_thread<R>(_work: impl FnOnce() -> R) -> Result<R, String> {
+    Err("native blocking work is unavailable in a browser".into())
 }
 
 /// `encodeURIComponent`.

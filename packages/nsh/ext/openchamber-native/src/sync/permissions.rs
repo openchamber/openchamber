@@ -3,7 +3,7 @@ use std::cell::Cell;
 use nsh_core::prelude::*;
 use serde_json::Value;
 
-use super::{Status, encode, off_thread, with_store};
+use super::{Status, encode, hub_get, with_store};
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject, serde::Deserialize)]
 pub struct PermissionAsk {
@@ -43,13 +43,12 @@ pub(super) fn refresh(reset: bool) {
     }).flatten() else { return };
     spawn(async move {
         let route = format!("/api/session/{}/permission?location%5Bdirectory%5D={}", encode(&session), encode(&directory));
-        let result = off_thread(move || -> Result<Vec<PermissionAsk>, String> {
-            let answer = server.get(&route).map_err(|e| e.to_string())?;
+        let result = hub_get(&server, &route).await.and_then(|answer| {
             let data = answer.get("data").unwrap_or(&answer);
-            serde_json::from_value(data.clone()).map_err(|e| e.to_string())
-        }).await;
+            serde_json::from_value::<Vec<PermissionAsk>>(data.clone()).map_err(|e| e.to_string())
+        });
         if REVISION.with(Cell::get) != revision { return; }
-        if let Ok(Ok(mut items)) = result {
+        if let Ok(mut items) = result {
             items.retain(|ask| ask.session == session);
             global::<PermissionAsks>().update(|old| {
                 for ask in &mut items {

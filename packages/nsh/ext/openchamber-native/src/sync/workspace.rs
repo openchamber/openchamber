@@ -2,12 +2,17 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use nsh_core::prelude::*;
+use opencode_kit::client::Server;
 use opencode_kit::model;
 use serde_json::Value;
 
-use crate::routes::{Client, Query};
+use crate::routes::Query;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::routes::Client;
 
-use super::{SessionRow, off_thread, session_row, with_store};
+#[cfg(not(target_arch = "wasm32"))]
+use super::off_thread;
+use super::{SessionRow, hub_get, session_row, with_store};
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct Projects {
@@ -189,9 +194,8 @@ impl Workspace {
         let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
         let path = format!("/api/projects/{}/icon?v={}&theme={}&iconColor={}",
             super::encode(&id), image.updated_at, super::encode(&theme), super::encode(&color));
-        off_thread(move || server.get_bytes(&path)
-            .map(|bytes| opencode_kit::client::data_url(&image.mime, &bytes))
-            .map_err(|error| error.to_string())).await?
+        let bytes = read_project_image(server, path).await?;
+        Ok(opencode_kit::client::data_url(&image.mime, &bytes))
     }
     /// Invalidation, never terminal output or a persisted activity estimate.
     pub fn terminal_revision(_cx: &mut ModuleCx) -> Signal<TerminalRevision> { global() }
@@ -199,12 +203,10 @@ impl Workspace {
     /// The terminal authority for this hub; parsed by the shared terminal list reader.
     pub async fn terminal_sessions() -> Result<String, String> {
         let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
-        off_thread(move || {
-            let mut query = Query::default();
-            query.push("cwd", "");
-            Client::from_hub(server).get_terminal_sessions(&query)
-                .map(|response| response.to_string()).map_err(|error| error.to_string())
-        }).await?
+        let mut query = Query::default();
+        query.push("cwd", "");
+        let path = crate::routes::route_path("/api/terminal/sessions", &[], &query).map_err(|error| error.to_string())?;
+        Ok(hub_get(&server, &path).await?.to_string())
     }
     /// Projects registered in the hub's OpenChamber settings.
     pub fn projects(_cx: &mut ModuleCx) -> Signal<Projects> {
@@ -230,10 +232,8 @@ impl Workspace {
     pub async fn load_settings() -> Result<(), String> {
         let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
         let id = begin(Resource::Settings, "");
-        let answer = off_thread(move || -> Result<SettingsDocument, String> {
-            let response = server.get("/api/config/settings").map_err(|err| err.to_string())?;
-            serde_json::from_value(response).map_err(|err| err.to_string())
-        }).await.and_then(|result| result);
+        let answer: Result<SettingsDocument, String> = hub_get(&server, "/api/config/settings").await
+            .and_then(|response| serde_json::from_value(response).map_err(|err| err.to_string()));
         if finish(Resource::Settings, String::new(), id) {
             let settings = answer?;
             batch(|| {
@@ -253,8 +253,7 @@ impl Workspace {
         let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
         let id = begin(Resource::Sessions, &directory);
         let path = format!("/api/session?parentID=null&order=desc&limit=100&directory={}", super::encode(&directory));
-        let answer = off_thread(move || -> Result<(Vec<SessionRow>, Option<String>), String> {
-            let response = server.get(&path).map_err(|err| err.to_string())?;
+        let answer = hub_get(&server, &path).await.and_then(|response| -> Result<(Vec<SessionRow>, Option<String>), String> {
             let data = response.get("data").unwrap_or(&response);
             if !data.is_array() {
                 return Err("session page has no data array".into());
@@ -262,7 +261,7 @@ impl Workspace {
             let rows = model::parse_sessions(&response).iter().map(session_row).collect();
             let cursor = response["cursor"]["next"].as_str().map(str::to_owned);
             Ok((rows, cursor))
-        }).await.and_then(|result| result);
+        });
         if finish(Resource::Sessions, directory.clone(), id) {
             let (items, cursor) = answer?;
             let mut state = global::<SessionsByDirectory>().get_untracked();
@@ -281,26 +280,77 @@ impl Workspace {
         }
         let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
         let id = begin(Resource::Git, &directory);
-        let mut query = Query::default();
-        query.push("directory", directory.as_str());
-        let scope = directory.clone();
-        let answer = off_thread(move || -> Result<_, String> {
-            let client = Client::from_hub(server);
-            let status = client.get_git_status(&query).map_err(|err| err.to_string())?;
-            let mut worktrees = client.read_worktrees(&query).map_err(|err| err.to_string())?;
-            scope_worktrees(&scope, &mut worktrees).map_err(|err| err.to_string())?;
-            Ok((status.current, status.is_clean, worktrees))
-        }).await.and_then(|result| result);
+        let answer = fetch_workspace_git(server, &directory).await;
         if finish(Resource::Git, directory.clone(), id) {
-            let (branch, clean, worktrees) = answer?;
+            let (status, mut worktrees) = answer?;
+            scope_worktrees(&directory, &mut worktrees).map_err(|err| err.to_string())?;
             let mut state = global::<GitByDirectory>().get_untracked();
             upsert(&mut state.entries, |item| item.directory == directory, DirectoryGit {
-                directory: directory.clone(), branch, clean, worktrees,
+                directory: directory.clone(), branch: status.current, clean: status.is_clean, worktrees,
             });
             publish(state);
         }
         Ok(())
     }
+}
+
+type WorkspaceGit = (crate::routes::GetGitStatusResponse, Vec<WorktreeRow>);
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn read_project_image(server: Server, path: String) -> Result<Vec<u8>, String> {
+    off_thread(move || server.get_bytes(&path).map_err(|error| error.to_string())).await?
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn read_project_image(server: Server, path: String) -> Result<Vec<u8>, String> {
+    let url = format!("{}{path}", server.base.trim_end_matches('/'));
+    let answer = super::page_fetch::send(&server, "GET", &url, &[], None, std::time::Duration::from_secs(60), 64 << 20).await?;
+    if !answer.ok() {
+        return Err(format!("GET {path}: HTTP {}", answer.status));
+    }
+    Ok(answer.body)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn fetch_workspace_git(server: Server, directory: &str) -> Result<WorkspaceGit, String> {
+    let mut query = Query::default();
+    query.push("directory", directory);
+    off_thread(move || -> Result<_, crate::routes::Error> {
+        let client = Client::from_hub(server);
+        Ok((client.get_git_status(&query)?, client.read_worktrees(&query)?))
+    }).await?.map_err(|err| err.to_string())
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn fetch_workspace_git(server: Server, directory: &str) -> Result<WorkspaceGit, String> {
+    use std::future::{Future, poll_fn};
+    use std::task::Poll;
+    let mut query = Query::default();
+    query.push("directory", directory);
+    let route = |path| crate::routes::route_path(path, &[], &query).map_err(|err| err.to_string());
+    let status_path = route("/api/git/status")?;
+    let worktrees_path = route("/api/git/worktrees")?;
+    let mut status_read = std::pin::pin!(hub_get(&server, &status_path));
+    let mut worktrees_read = std::pin::pin!(hub_get(&server, &worktrees_path));
+    let (mut status, mut worktrees) = (None, None);
+    let (status, worktrees) = poll_fn(|cx| {
+        if status.is_none() && let Poll::Ready(answer) = status_read.as_mut().poll(cx) {
+            status = Some(answer);
+        }
+        if worktrees.is_none() && let Poll::Ready(answer) = worktrees_read.as_mut().poll(cx) {
+            worktrees = Some(answer);
+        }
+        match (status.take(), worktrees.take()) {
+            (Some(status), Some(worktrees)) => Poll::Ready((status, worktrees)),
+            (next_status, next_worktrees) => {
+                status = next_status;
+                worktrees = next_worktrees;
+                Poll::Pending
+            }
+        }
+    }).await;
+    Ok((serde_json::from_value(status?).map_err(|err| err.to_string())?,
+        serde_json::from_value(worktrees?).map_err(|err| err.to_string())?))
 }
 
 fn scope_worktrees(directory: &str, worktrees: &mut [WorktreeRow]) -> Result<(), crate::routes::Error> {
@@ -315,6 +365,7 @@ fn scope_worktrees(directory: &str, worktrees: &mut [WorktreeRow]) -> Result<(),
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Client {
     fn read_worktrees(&self, query: &Query) -> Result<Vec<WorktreeRow>, crate::routes::Error> {
         let path = crate::routes::route_path("/api/git/worktrees", &[], query)?;
@@ -327,10 +378,11 @@ pub(super) fn loaded_directories() -> (Vec<String>, Vec<String>) {
     let sessions = global::<SessionsByDirectory>().with_untracked(|state| {
         state.entries.iter().map(|entry| entry.directory.clone()).collect()
     });
-    let git = global::<GitByDirectory>().with_untracked(|state| {
-        state.entries.iter().map(|entry| entry.directory.clone()).collect()
+    let mut git: std::collections::BTreeSet<String> = READS.with_borrow(|reads| {
+        reads.pending.keys().filter(|(resource, _)| *resource == Resource::Git).map(|(_, dir)| dir.clone()).collect()
     });
-    (sessions, git)
+    global::<GitByDirectory>().with_untracked(|state| git.extend(state.entries.iter().map(|entry| entry.directory.clone())));
+    (sessions, git.into_iter().collect())
 }
 
 #[cfg(test)]
