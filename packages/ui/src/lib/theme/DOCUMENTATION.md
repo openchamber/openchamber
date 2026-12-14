@@ -94,14 +94,25 @@ themes, the chrome fill in dark ones) and the Send/Stop disc follows it through
 `--oc-composer-background`; the peeked sidebar restores an opaque sidebar fill.
 Both overlay the scrolling transcript. Window and parent opacity would also
 fade text and icons, so this path never changes either.
+The `transparent` keyword has no authored tint. Its opaque surface fallback is
+the system `Canvas` color, which follows the active theme's color scheme. The
+composer pairs that fallback with `CanvasText` so a light theme cannot inherit
+an opaque black fill with dark text. Numeric alpha colors keep their authored tint.
 
 Tailwind alpha text utilities mix toward `--oc-text-backdrop`, the opaque theme
 canvas color, through the root PostCSS pipeline. Only a transparent window sets
 that variable; its fallback preserves existing CSS on every other runtime.
 The provider makes foreground colors opaque in a rendering-only palette while
-native transparency is active. Parsing, saved themes, optional-role defaults and
-authored overrides stay unchanged. Deliberate element opacity styles remain
-unchanged.
+native transparency is active. It resolves the omitted Markdown italic color
+as an opaque 90% foreground tint against the opaque canvas before CSS generation.
+Parsing, saved themes and defaults outside this rendering path stay unchanged.
+Deliberate element opacity styles remain unchanged.
+
+### Why untinted surfaces use system colors
+
+Making `transparent` opaque produces black, which is unreadable with a light
+theme's dark foreground. `Canvas` and `CanvasText` provide a readable pair for
+the active color scheme without changing authored numeric colors.
 
 `scripts/port-opencode-theme.ts` is the maintainer's OpenCode App converter,
 promoted from the personal converter that produced the `OpenCode App / …`

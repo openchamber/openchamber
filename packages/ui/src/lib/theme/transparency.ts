@@ -1,5 +1,5 @@
 import type { Theme } from '@/types/theme';
-import { colorAlpha, opaqueColor } from './color';
+import { colorAlpha, mixColor, opaqueColor } from './color';
 
 const BACKGROUNDS = new Set([
   'surface.background', 'surface.muted', 'surface.elevated', 'surface.overlay', 'surface.subtle',
@@ -9,6 +9,9 @@ const BACKGROUNDS = new Set([
 
 const isBackground = (path: string): boolean =>
   BACKGROUNDS.has(path) || path.endsWith('.background') || path.endsWith('Background');
+
+const opaqueSurface = (value: string): string =>
+  value.trim().toLowerCase() === 'transparent' ? 'Canvas' : opaqueColor(value);
 
 export function opaqueWindowTheme(theme: Theme): Theme {
   const opaqueRoles = <T extends { [K in keyof T]: string | undefined }>(roles: T, group: string): T => {
@@ -38,6 +41,9 @@ export function opaqueWindowTheme(theme: Theme): Theme {
     markdown: {
       ...opaqueRoles(c.markdown ?? {}, 'markdown'),
       linkHover: opaqueColor(c.markdown?.linkHover ?? c.primary.hover ?? c.primary.base),
+      italic: c.markdown?.italic !== undefined
+        ? opaqueColor(c.markdown.italic)
+        : mixColor(opaqueColor(c.surface.foreground), opaqueSurface(c.surface.background), 0.9),
     },
     tools: c.tools && { ...opaqueRoles(tools, 'tools'), edit: edit && opaqueRoles(edit, 'tools.edit') },
   } };
@@ -53,9 +59,9 @@ export function hasWindowSurfaceAlpha(theme: Theme): boolean {
 
 export function translucentWindowCSS(theme: Theme): string {
   const { surface } = theme.colors;
-  const canvas = opaqueColor(surface.background);
+  const canvas = opaqueSurface(surface.background);
   const composer = theme.metadata.variant === 'dark'
-    ? `color-mix(in oklab, ${opaqueColor(surface.elevated)} 40%, ${canvas})`
+    ? `color-mix(in oklab, ${opaqueSurface(surface.elevated)} 40%, ${canvas})`
     : canvas;
   return `
 
@@ -89,7 +95,7 @@ export function translucentWindowCSS(theme: Theme): string {
 }
 
 #root [data-sidebar-peek] {
-  --sidebar: ${opaqueColor(surface.muted)};
+  --sidebar: ${opaqueSurface(surface.muted)};
 }
 
 #root .oc-panel-edge:not([data-edge-floating]) {
@@ -99,6 +105,9 @@ export function translucentWindowCSS(theme: Theme): string {
 
 #root .oc-composer-surface {
   --oc-composer-background: ${composer};
-  background-color: ${composer};
+  background-color: ${composer};${surface.background.trim().toLowerCase() === 'transparent' ? `
+  --oc-composer-foreground: CanvasText;
+  --foreground: CanvasText;
+  color: CanvasText;` : ''}
 }`;
 }
