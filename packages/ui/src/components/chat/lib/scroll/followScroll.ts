@@ -30,7 +30,7 @@ export const pinEndAtRest = (node: HTMLElement): void => {
 };
 
 let reducedMotionQuery: MediaQueryList | null | undefined;
-export const prefersReducedMotion = (): boolean => {
+const prefersReducedMotion = (): boolean => {
     if (reducedMotionQuery === undefined) {
         const browserWindow = globalThis.window;
         reducedMotionQuery = browserWindow?.matchMedia

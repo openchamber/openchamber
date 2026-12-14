@@ -7,7 +7,7 @@ export type RowsMotionIntent =
     | { readonly kind: 'still' }
     | { readonly kind: 'fold'; readonly headerKey: string; readonly play: boolean };
 
-export interface MotionSlot {
+interface MotionSlot {
     readonly key: string;
     readonly row: TimelineRow;
     readonly carrier: HTMLDivElement;

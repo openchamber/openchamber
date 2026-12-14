@@ -27,7 +27,7 @@ export type ClauseChange =
 
 export type ClauseExit = { readonly id: string; readonly after: string | null; readonly before: string | null };
 
-export type FoldLabelChange =
+type FoldLabelChange =
     | { readonly kind: 'none' }
     | { readonly kind: 'whole' }
     | { readonly kind: 'clauses'; readonly clauses: readonly ClauseChange[]; readonly exits: readonly ClauseExit[] };
