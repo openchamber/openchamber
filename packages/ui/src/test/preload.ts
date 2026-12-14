@@ -2,7 +2,16 @@
 // close animations through MutationObserver and animation frames, which most
 // suites do not install. Nothing animates in happy-dom; this flag is Base UI's
 // switch for test environments and takes the same path happy-dom 18 took.
+import { afterEach } from 'bun:test';
+import { resetMiniChatWindowForTests } from '@/lib/miniChatWindow';
+
 Object.assign(globalThis, { BASE_UI_ANIMATIONS_DISABLED: true });
+
+// A test that marks the window as Mini Chat would otherwise decide how every
+// later file reads it, because Bun keeps one module instance for the whole run.
+afterEach(() => {
+  resetMiniChatWindowForTests();
+});
 
 // happy-dom reads `disabled` from the element's own attribute only, so a field
 // inside a disabled <fieldset> still validates and still lands in FormData.
