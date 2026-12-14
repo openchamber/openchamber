@@ -124,6 +124,7 @@ export const dict: Record<I18nKey, string> = {
   'quota.window.monthlyByok': 'BYOK mensual',
   'mobile.connect.headers.hint': 'Solo se aplica a esta dirección. Authorization está reservado para el token del cliente.',
   'mobile.connect.headers.error': 'No se pudieron leer o guardar las cabeceras de conexión. Inténtalo de nuevo.',
+  'mobile.connect.token.error': 'No se pudo guardar el token de acceso en este dispositivo. Inténtalo de nuevo.',
   "opencodeCompatibility.bundled": "OpenCode viene incluido en OpenChamber. Actualiza OpenChamber para obtener OpenCode v2.",
   "opencodeCompatibility.title": "Se requiere OpenCode v2",
   "opencodeCompatibility.outdatedTitle": "Actualiza OpenCode",

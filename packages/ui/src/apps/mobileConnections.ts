@@ -499,6 +499,10 @@ class MobileHeaderStorageError extends Error {
   constructor() { super('Mobile header storage unavailable'); }
 }
 
+class MobileTokenStorageError extends Error {
+  constructor() { super('Mobile token storage unavailable'); }
+}
+
 export const readConnectionHeaders = async (connection?: MobileSavedConnection): Promise<MobileRequestHeaders | undefined> => {
   if (!connection) return undefined;
   if (!isCapacitorApp()) return connection.requestHeaders;
@@ -626,12 +630,13 @@ const persistMobileConnection = async (
 export const upsertMobileConnection = async (
   connection: Parameters<typeof persistMobileConnection>[0],
 ): Promise<MobileSavedConnection[]> => {
-  const next = await persistMobileConnection(connection);
   if (isCapacitorApp() && connection.clientToken) {
-    await writeSecureToken(secureTokenKeyOf(next[0]), connection.clientToken);
-    notifyConnectionsChanged();
+    // The token is stored before the record that claims it, so a failed write
+    // never leaves a saved connection whose token cannot be read back.
+    const [planned] = upsertConnectionInList(readConnections(), connection);
+    if (!await writeSecureToken(secureTokenKeyOf(planned), connection.clientToken)) throw new MobileTokenStorageError();
   }
-  return next;
+  return persistMobileConnection(connection);
 };
 
 const deleteMobileConnection = async (id: string): Promise<MobileSavedConnection[]> => {
@@ -1425,8 +1430,9 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
         return;
       }
 
-      if (token && tokenIsNew && isCapacitorApp()) {
-        await writeSecureToken(tokenKey, token);
+      if (token && tokenIsNew && isCapacitorApp() && !await writeSecureToken(tokenKey, token)) {
+        setError(t('mobile.connect.token.error'));
+        return;
       }
       await persistMetadata({ id: saved?.id, label, candidates, clientToken: token, pushServerId: directServerIdOf(result.transport), requestHeaders: headerUpdate });
       switchToTransport(result.transport, token ?? null, { runtimeKey: tokenKey, grant, requestHeaders });
@@ -1561,8 +1567,12 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
 
       if (isCapacitorApp()) {
         if (!isCurrentOperation()) return;
-        await writeSecureToken(tokenKey, issuedToken);
+        const stored = await writeSecureToken(tokenKey, issuedToken);
         if (!isCurrentOperation()) return;
+        if (!stored) {
+          setError(t('mobile.connect.token.error'));
+          return;
+        }
       }
       if (!isCurrentOperation()) return;
       await persistMetadata({ id, label, candidates, clientToken: issuedToken, pushServerId: chosen.kind === 'direct' ? chosen.serverId : undefined });
@@ -1617,12 +1627,18 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
     if (isCapacitorApp()) {
       const nextKey = secureTokenKeyOf({ candidates, serverId: existing?.serverId });
       if (clientToken) {
-        await writeSecureToken(nextKey, clientToken);
+        if (!await writeSecureToken(nextKey, clientToken)) {
+          setError(t('mobile.connect.token.error'));
+          return null;
+        }
       } else if (existing?.hasToken) {
         const previousKey = secureTokenKeyOf(existing);
         if (previousKey && nextKey && previousKey !== nextKey) {
           const storedToken = await readSecureToken(previousKey);
-          if (storedToken) await writeSecureToken(nextKey, storedToken);
+          if (storedToken && !await writeSecureToken(nextKey, storedToken)) {
+            setError(t('mobile.connect.token.error'));
+            return null;
+          }
         }
       }
     }

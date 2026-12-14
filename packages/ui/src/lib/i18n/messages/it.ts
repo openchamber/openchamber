@@ -123,6 +123,7 @@ export const dict = {
   'quota.window.monthlyByok': "BYOK mensile",
   'mobile.connect.headers.hint': "Si applica solo a questo indirizzo. L’autorizzazione è riservata al token client.",
   'mobile.connect.headers.error': "Impossibile leggere o salvare le intestazioni di connessione. Riprova.",
+  'mobile.connect.token.error': 'Impossibile salvare il token di accesso su questo dispositivo. Riprova.',
   'opencodeCompatibility.bundled': "OpenCode è incluso in OpenChamber. Aggiorna OpenChamber per ottenere OpenCode v2.",
   'opencodeCompatibility.title': "OpenCode v2 richiesto",
   'opencodeCompatibility.outdatedTitle': "Aggiorna OpenCode",

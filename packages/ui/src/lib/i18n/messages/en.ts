@@ -123,6 +123,7 @@ export const dict = {
   'quota.window.monthlyByok': 'Monthly BYOK',
   'mobile.connect.headers.hint': 'Applies only to this address. Authorization is reserved for the client token.',
   'mobile.connect.headers.error': 'Could not read or save the connection headers. Try again.',
+  'mobile.connect.token.error': 'Could not save the access token on this device. Try again.',
   "opencodeCompatibility.bundled": "OpenCode is bundled with OpenChamber. Update OpenChamber to get OpenCode v2.",
   "opencodeCompatibility.title": "OpenCode v2 required",
   "opencodeCompatibility.outdatedTitle": "Update OpenCode",

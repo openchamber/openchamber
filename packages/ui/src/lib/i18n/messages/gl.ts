@@ -124,6 +124,7 @@ export const dict: LocaleDictionary = {
   "quota.window.monthlyByok": "BYOK mensual",
   "mobile.connect.headers.hint": "Só se aplica a este enderezo. Authorization está reservado para o token do cliente.",
   "mobile.connect.headers.error": "Non se puideron ler nin gardar as cabeceiras da conexión. Téntao de novo.",
+  "mobile.connect.token.error": "Non se puido gardar o token de acceso neste dispositivo. Téntao de novo.",
   "opencodeCompatibility.bundled": "OpenCode vén incluído en OpenChamber. Actualiza OpenChamber para obter OpenCode v2.",
   "opencodeCompatibility.title": "Requírese OpenCode v2",
   "opencodeCompatibility.outdatedTitle": "Actualiza OpenCode",

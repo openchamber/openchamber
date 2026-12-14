@@ -123,6 +123,7 @@ export const dict = {
   'quota.window.monthlyByok': 'Aylık BYOK',
   'mobile.connect.headers.hint': 'Yalnızca bu adres için geçerlidir. Authorization, istemci belirteci için ayrılmıştır.',
   'mobile.connect.headers.error': 'Bağlantı başlıkları okunamadı veya kaydedilemedi. Tekrar deneyin.',
+  'mobile.connect.token.error': 'Erişim belirteci bu cihaza kaydedilemedi. Tekrar deneyin.',
   "opencodeCompatibility.bundled": "OpenCode, OpenChamber ile birlikte gelir. OpenCode v2 için OpenChamber’ı güncelleyin.",
   "opencodeCompatibility.title": "OpenCode v2 gerekli",
   "opencodeCompatibility.outdatedTitle": "OpenCode’u güncelleyin",

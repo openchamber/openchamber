@@ -1442,6 +1442,10 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       projectContextPins: options?.projectContextPins,
       lead: options?.lead === true ? true : undefined,
     }
+    const previousDirectory = get().newSessionDraft.preparedChatDirectory
+    if (previousDirectory) {
+      void deleteChatDirectory(previousDirectory).catch(() => undefined)
+    }
     setActiveSession("", "")
     set({
       newSessionDraft: nextDraft,
@@ -1471,21 +1475,19 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     if (draft.preparedChatDirectory) return draft.preparedChatDirectory
 
     const runtimeKey = getRuntimeKey()
+    const sameRuntime = captureRuntimeInstance()
     const key = `${runtimeKey}:${draft.draftId}`
     const existing = pendingChatDirectoryByDraft.get(key)
     if (existing) return existing
 
+    const ownsDraft = (current: NewSessionDraftState) =>
+      sameRuntime() && current.open && current.target === "chat" && current.draftId === draft.draftId
     const pending = (async () => {
       const cleanup = await captureChatDirectoryCleanup("chat", runtimeKey)
-      if (getRuntimeKey() !== runtimeKey) return null
+      if (!ownsDraft(get().newSessionDraft)) return null
       const directory = await createChatDirectory()
       const current = get().newSessionDraft
-      if (
-        getRuntimeKey() !== runtimeKey
-        || !current.open
-        || current.target !== "chat"
-        || current.draftId !== draft.draftId
-      ) {
+      if (!ownsDraft(current)) {
         await deletePreparedChatDirectory(directory, cleanup)
         return null
       }

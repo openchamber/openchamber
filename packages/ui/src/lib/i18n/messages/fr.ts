@@ -124,6 +124,7 @@ export const dict: LocaleDictionary = {
   'quota.window.monthlyByok': 'BYOK mensuel',
   'mobile.connect.headers.hint': 'Valable uniquement pour cette adresse. Authorization est réservé au jeton client.',
   'mobile.connect.headers.error': "Impossible de lire ou d'enregistrer les en-têtes de connexion. Réessayez.",
+  'mobile.connect.token.error': "Impossible d'enregistrer le jeton d'accès sur cet appareil. Réessayez.",
   "opencodeCompatibility.bundled": "OpenCode est inclus dans OpenChamber. Mettez OpenChamber à jour pour obtenir OpenCode v2.",
   "opencodeCompatibility.title": "OpenCode v2 requis",
   "opencodeCompatibility.outdatedTitle": "Mettre à jour OpenCode",

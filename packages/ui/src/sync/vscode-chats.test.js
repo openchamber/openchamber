@@ -57,16 +57,24 @@ afterAll(() => {
 describe('VS Code without a workspace', () => {
   test('opens a Chat despite the previous directory and prepares separate directories for separate drafts', async () => {
     const mkdir = spyOn(opencodeClient, 'createDirectory').mockResolvedValue({ success: true });
-    spies.push(mkdir);
+    const deleted = [];
+    const remove = spyOn(runtimeTransport, 'runtimeFetch').mockImplementation(async (route, options) => {
+      if (route === '/api/fs/delete') deleted.push(JSON.parse(options.body).path);
+      return new Response(null, { status: 204 });
+    });
+    spies.push(mkdir, remove);
     useSessionUIStore.getState().openNewSessionDraft();
     expect(useSessionUIStore.getState().newSessionDraft).toMatchObject({ target: 'chat', selectedProjectId: null, directoryOverride: null });
-    const first = await useSessionUIStore.getState().prepareChatDraftDirectory();
+    const prepare = useSessionUIStore.getState().prepareChatDraftDirectory;
+    const [first, concurrent] = await Promise.all([prepare(), prepare()]);
     expect(first.startsWith(`${chatsRoot}/`)).toBe(true);
-    expect(await useSessionUIStore.getState().prepareChatDraftDirectory()).toBe(first);
+    expect(concurrent).toBe(first);
+    expect(await prepare()).toBe(first);
     useSessionUIStore.getState().openNewSessionDraft();
-    const second = await useSessionUIStore.getState().prepareChatDraftDirectory();
+    const second = await prepare();
     expect(second).not.toBe(first);
     expect(mkdir.mock.calls.map(([path]) => path)).toEqual([first, second]);
+    expect(deleted).toEqual([first]);
   });
 
   test('keeps a failed directory preparation retryable', async () => {

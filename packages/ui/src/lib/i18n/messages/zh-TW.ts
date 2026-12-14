@@ -124,6 +124,7 @@ export const dict: Record<I18nKey, string> = {
   'quota.window.monthlyByok': '每月 BYOK',
   'mobile.connect.headers.hint': '僅適用於此位址。Authorization 保留給用戶端權杖使用。',
   'mobile.connect.headers.error': '無法讀取或儲存連線標頭。請重試。',
+  'mobile.connect.token.error': '無法在此裝置上儲存存取權杖。請重試。',
   "opencodeCompatibility.bundled": "OpenCode 隨 OpenChamber 一起提供。請更新 OpenChamber 以取得 OpenCode v2。",
   "opencodeCompatibility.title": "需要 OpenCode v2",
   "opencodeCompatibility.outdatedTitle": "請更新 OpenCode",
