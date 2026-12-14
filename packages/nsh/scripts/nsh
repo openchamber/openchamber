@@ -45,6 +45,12 @@ if command -v bun >/dev/null 2>&1; then
   esac
 fi
 
+# The guest WebView's injected script is generated from the tested page-side
+# function (src/host/guest-frame-shim-page.js); every command stops on a stale
+# copy, so a run or a package never injects another script than the tests prove.
+if command -v bun >/dev/null 2>&1; then shim_runner=bun; else shim_runner=node; fi
+(cd "$package" && "$shim_runner" tools/guest-shim/generate.mjs --check) || exit 1
+
 # TypeScript checks the packages/ui modules the app shares against their
 # declarations (packages/ui/.tsbuild), which packages/ui's own build writes
 # with the DOM types; incremental, about half a second when nothing changed.

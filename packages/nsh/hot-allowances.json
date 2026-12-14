@@ -1,6 +1,19 @@
 {
   "allowances": [
     {
+      "from": "src/lib/session-markdown.ts",
+      "hot": "sync/optimistic.ts",
+      "chain": [
+        "lib/messages/contextParts.ts",
+        "lib/leadReturn.ts",
+        "components/chat/lib/runningStep.ts",
+        "components/chat/lib/timelineRoles.ts",
+        "sync/optimistic.ts"
+      ],
+      "reason": "reads context parts only when someone exports a session, after the complete history has loaded",
+      "proof": "tools/hot-idle/proofs/live.prove.ts"
+    },
+    {
       "from": "src/state/sync-bridge.ts",
       "hot": "sync/eviction.ts",
       "chain": [

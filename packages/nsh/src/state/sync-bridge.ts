@@ -1,12 +1,13 @@
 import { computed, effect, untracked, type Accessor } from "nsh";
 import type { DirectorySessions, SessionRow, Sessions, SessionsByDirectory } from "openchamber-native";
+import { useContext } from "react";
 
 import type { Session, SessionStatus } from "@/lib/opencode/model";
 import { opencodeClient } from "@/lib/opencode/client";
 import { ChildStoreManager, type DirectoryStore } from "@/sync/child-store";
 import { SessionMessageLoader } from "@/sync/session-message-loader";
 import { SyncContext, SyncRuntimeContext, type SyncRuntime, type SyncSystem } from "@/sync/sync-runtime-context";
-import { provide, provideToEveryHook } from "./hooks/use-hook";
+import { provide, provideToEveryHook, useHook } from "./hooks/use-hook";
 import { getRuntimeKey } from "./runtime-switch";
 
 export type SyncSource = {
@@ -15,6 +16,10 @@ export type SyncSource = {
   load: (directory: string) => Promise<void>;
   directory: Accessor<string>;
 };
+
+export function useBridgedSyncRuntime(): Accessor<SyncRuntime | null> {
+  return useHook(() => useContext(SyncRuntimeContext));
+}
 
 const IDLE: SessionStatus = { type: "idle" };
 const BUSY: SessionStatus = { type: "busy" };

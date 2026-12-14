@@ -31,6 +31,11 @@ const hostWindow = (): HostWindow | undefined => {
 
 const injectedApiBaseUrl = (): string => hostWindow()?.__OPENCHAMBER_API_BASE_URL__?.trim() ?? "";
 
+const shareWithOpaqueFrame = (apiBaseUrl: string): void => {
+  const host = hostWindow();
+  if (apiBaseUrl && host?.location?.origin === "null") host.__OPENCHAMBER_API_BASE_URL__ = apiBaseUrl;
+};
+
 export const MOBILE_DISCONNECTED_RUNTIME_KEY = "mobile-disconnected";
 export const IN_APP_ORIGIN = "http://nsh.invalid";
 const UNINITIALIZED_RUNTIME_KEY = "url:default";
@@ -113,6 +118,7 @@ export const switchRuntimeEndpoint = (options: {
   if (runtimeChanged) instanceGeneration += 1;
   activeSshForwarded = sshForwarded;
   endpoint.set({ apiBaseUrl, runtimeKey: key });
+  shareWithOpaqueFrame(apiBaseUrl);
   announce(CHANGED_EVENT, changed, detail);
 };
 
