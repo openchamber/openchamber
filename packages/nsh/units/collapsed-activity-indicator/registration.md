@@ -44,19 +44,19 @@ import icon_shield from "./shield.svg";
 ## packages/nsh/DOCUMENTATION.md
 
 ```md
-| CollapsedActivityIndicator, CollapsedSessionActivityIndicator | `components/session/sidebar/sessions/collapsedActivityIndicator.tsx` | `src/ui/collapsed-activity-indicator.tsx` | The resolved collapsed state of a session group (`useCollapsedSessionActivityState`, which reads the global session statuses and messages) is the lifted `state` prop of `CollapsedSessionActivityIndicator`; `nodes` and `blockingSessionIds` are kept for the owner that resolves it. The permission and question marks are `role="image"` views with React's labels. |
+| CollapsedActivityIndicator, CollapsedSessionActivityIndicator | `components/session/sidebar/sessions/collapsedActivityIndicator.tsx` | `src/ui/collapsed-activity-indicator.tsx` | The resolved collapsed state of a session group (`useCollapsedSessionActivityState`, which reads the global session statuses and messages) is the optional `state` prop of `CollapsedSessionActivityIndicator`; without it the unit resolves the state itself from `nodes` and `blockingSessionIds`. The permission and question marks are `role="image"` views with React's labels. |
 ```
 
 ## Lifted props
 
 | Prop | Stands for |
 |---|---|
-| `CollapsedSessionActivityIndicator.state` | `useCollapsedSessionActivityState({ nodes, blockingSessionIds })` of `components/session/sidebar/sessions/collapsedActivityState` (not shared); absent: nothing drawn |
+| `CollapsedSessionActivityIndicator.state` | `useCollapsedSessionActivityState({ nodes, blockingSessionIds })` of `components/session/sidebar/sessions/collapsedActivityState`, a shared module (`shared-modules.json`); absent: the unit derives it from `nodes` and `blockingSessionIds` with that hook |
 
 ## Needs from other units
 
-- `row-mark-tooltip` (not written yet): `RowMarkTooltip` with `label` and children (React's takes children here, though the codemod reads its type as childless).
-- `session-activity-indicator` (not written yet): `SessionActivityIndicator` with `state`, `className`, `tooltip`.
+- `row-mark-tooltip`: `RowMarkTooltip` with `label` and children (React's takes children here, though the codemod reads its type as childless).
+- `session-activity-indicator`: `SessionActivityIndicator` with `state`, `className`, `tooltip`.
 
 ## Fixture notes
 
