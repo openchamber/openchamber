@@ -1,0 +1,103 @@
+import { signal, Text, View } from "nsh";
+
+import { normalizePath } from "@/lib/pathNormalization";
+import type { Session } from "@/lib/opencode/model";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+
+import { t } from "../lib/i18n";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./dialog/dialog";
+import { DirectoryExplorerDialog } from "./directory-explorer-dialog";
+import { Icon } from "./icon";
+import { ScrollableOverlay } from "./scrollable-overlay";
+
+type MoveProject = {
+  id: string;
+  path: string;
+  displayName: string;
+  displayPath: string;
+};
+
+export type MoveSessionDialogProps = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  sessionId: string;
+  sourceDirectory: string;
+  projectsInSidebarOrder?: readonly MoveProject[];
+  isVSCode?: boolean;
+  defaultChoosingFolder?: boolean;
+  requestSessionTreeMove?: (move: { root: Session; sourceDirectory: string; projectDirectory: string }) => void;
+  testID?: string;
+};
+
+const ROW_CLASS = "min-w-0 flex-row items-center gap-2 rounded-md px-2 py-1.5 hover:bg-interactive-hover focus-visible:bg-interactive-hover disabled:pointer-events-none";
+const LABEL_CLASS = "min-w-0 flex-1 truncate text-[13.5px] leading-[20px] text-foreground";
+
+export function MoveSessionDialog(props: MoveSessionDialogProps) {
+  const choosingFolder = signal(props.defaultChoosingFolder ?? false);
+  const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
+  const moveTo = (directory: string) => {
+    props.onOpenChange(false);
+    const { entityById } = useGlobalSessionsStore.getState();
+    let root = entityById.get(props.sessionId);
+    if (!root) return;
+    const visited = new Set([root.id]);
+    for (
+      let parent = entityById.get(root.parentID ?? "");
+      parent && parent.directory === root.directory && !visited.has(parent.id);
+      parent = entityById.get(root.parentID ?? "")
+    ) {
+      visited.add(parent.id);
+      root = parent;
+    }
+    props.requestSessionTreeMove?.({ root, sourceDirectory: props.sourceDirectory, projectDirectory: directory });
+  };
+
+  return (
+    <>
+      <Dialog open={props.open && !choosingFolder()} onOpenChange={props.onOpenChange}>
+        <DialogContent testID={props.testID} class="max-w-md">
+          <DialogHeader>
+            <DialogTitle testID={id("title")}>{t("sessions.moveSession.title")}</DialogTitle>
+            <DialogDescription testID={id("description")}>{t("sessions.moveSession.description")}</DialogDescription>
+          </DialogHeader>
+          <ScrollableOverlay frameTestID={id("projects")} outerClass="max-h-[50vh]" contentClass="gap-0.5" fillContainer={false} disableHorizontal>
+            {(props.projectsInSidebarOrder ?? []).map((project) => {
+              const current = normalizePath(project.path) === normalizePath(props.sourceDirectory);
+              return (
+                <View
+                  testID={id(`project-${project.id}`)}
+                  role="button"
+                  class={ROW_CLASS}
+                  accessibilityLabel={`${project.displayName} ${project.displayPath}`}
+                  disabled={current}
+                  onPress={() => { if (!current) moveTo(project.path); }}
+                >
+                  <Icon name="folder" class="size-4 text-muted-foreground" />
+                  <Text class={LABEL_CLASS}>{project.displayName}</Text>
+                  <Text class="min-w-0 max-w-[45%] truncate text-[12px] leading-[17px] text-muted-foreground">{project.displayPath}</Text>
+                  {current ? <Icon name="check" testID={id("current")} class="size-3.5 text-primary" /> : null}
+                </View>
+              );
+            })}
+            {!props.isVSCode ? (
+              <View testID={id("choose")} role="button" class={ROW_CLASS} onPress={() => choosingFolder.set(true)}>
+                <Icon name="folder-add" class="size-4 text-muted-foreground" />
+                <Text class={LABEL_CLASS}>{t("sessions.moveSession.chooseFolder")}</Text>
+              </View>
+            ) : null}
+          </ScrollableOverlay>
+        </DialogContent>
+      </Dialog>
+      {choosingFolder() ? (
+        <DirectoryExplorerDialog
+          open
+          onOpenChange={choosingFolder.set}
+          onProjectAdded={(project: { path: string }) => {
+            choosingFolder.set(false);
+            moveTo(project.path);
+          }}
+        />
+      ) : null}
+    </>
+  );
+}

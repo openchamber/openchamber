@@ -4,12 +4,14 @@ import { Dialog } from "nsh/base";
 
 import { formatCanaryBuild, parseCanaryVersion } from "@/lib/updateChannel";
 import { Button } from "../button";
-import { FloatingEdges, FLOATING_SHADOW } from "../elevation";
+import { DIALOG_BACKDROP, dialogRoot, NESTED_DIALOG_BACKDROP } from "../dialog/dialog";
+import { FLOATING_CAST_SHADOW, SurfaceEdges } from "../elevation";
 import { Icon } from "../icon";
 import { Spinner } from "../spinner";
 import { updateProgressPercent } from "../update-progress";
 import type { UpdateProgress } from "../update-progress";
 import { UpdateNotes } from "./notes";
+import { WINDOW_CORNERS, WINDOW_RADIUS } from "../window-corners";
 
 export type UpdateMessage = (key: string, values?: Record<string, string | number>) => string;
 export type UpdateDialogProps = {
@@ -134,7 +136,7 @@ export function UpdateDialog(props: UpdateDialogProps) {
       dismissible={!updating()}
       onOpenChange={props.onOpenChange}
     >
-      <FloatingEdges radius={20} />
+      <SurfaceEdges radius={WINDOW_RADIUS} />
       <View class="flex-row flex-wrap items-center gap-2.5 pe-8">
         <Icon name="cloud" class="size-5 text-primary-base" />
         <Text role="header" class="text-lg font-semibold">{title()}</Text>
@@ -236,6 +238,7 @@ function UpdatePanel(props: {
   onOpenChange: (open: boolean) => void;
   children?: JSX.Element;
 }) {
+  const root = dialogRoot(() => props.open, (open) => props.onOpenChange(open));
   return (
     <Dialog
       testID="update-modal"
@@ -245,14 +248,14 @@ function UpdatePanel(props: {
       closeOnEscape={props.dismissible}
       closeOnSwipe={props.dismissible}
       onOpenChange={({ open }) => props.onOpenChange(open)}
-      backdropClass="bg-settings-backdrop"
+      backdropClass={root.nested ? NESTED_DIALOG_BACKDROP : DIALOG_BACKDROP}
       backdropTestID="update-backdrop"
       class="h-full w-full items-center justify-center p-4"
       style={{ pointerEvents: "box-none" }}
     >
       <View
         testID="update-dialog"
-        class={`relative max-h-full w-full max-w-[896px] rounded-[20px] bg-background text-foreground gap-4 p-5 antialiased ${FLOATING_SHADOW}`}
+        class={`relative max-h-full w-full max-w-[896px] ${WINDOW_CORNERS} bg-background text-foreground gap-4 p-5 antialiased ${FLOATING_CAST_SHADOW}`}
       >
         {props.children}
       </View>
