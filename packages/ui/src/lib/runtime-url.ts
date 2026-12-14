@@ -53,7 +53,8 @@ const currentHref = (config: RuntimeUrlConfig): string => {
   const configured = config.currentHref?.();
   if (configured) return configured;
   if (typeof window !== 'undefined') {
-    return window.location.href || window.location.origin;
+    const location: Location | undefined = window.location;
+    return location?.href || location?.origin || '';
   }
   return '';
 };
