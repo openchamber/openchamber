@@ -73,6 +73,8 @@ import { TooltipFixture } from "./fixtures/tooltip";
 import { UpdateDialogFixture } from "./fixtures/update-dialog";
 import { ConflictDialogFixture } from "./fixtures/conflict-dialog";
 import { ArrowsMergeFixture } from "./fixtures/arrows-merge";
+import { SessionSidebarActivityHeaderFixture } from "./fixtures/session-sidebar-header-presentation";
+import { SidebarSearchEmptyStateFixture } from "./fixtures/sidebar-search-empty-state";
 import { conflictDialogStates } from "../src/ui/conflict-dialog.states";
 import { contributorDestinationDialogFixtures } from "./fixtures/contributor-destination-dialog";
 import { stashDialogFixtures } from "./fixtures/stash-dialog";
@@ -176,6 +178,8 @@ const fixtures = new Map([
   ["update-dialog", UpdateDialogFixture],
   ["conflict-dialog", ConflictDialogFixture],
   ["arrows-merge", ArrowsMergeFixture],
+  ["session-sidebar-header-presentation", SessionSidebarActivityHeaderFixture],
+  ["sidebar-search-empty-state", SidebarSearchEmptyStateFixture],
   ...conflictDialogStates.map(({ id }) => [id, ConflictDialogFixture] as const),
   ...contributorDestinationDialogFixtures,
   ...stashDialogFixtures,

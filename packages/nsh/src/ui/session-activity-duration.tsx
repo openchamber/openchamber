@@ -1,0 +1,55 @@
+import { computed, effect, signal, Text } from "nsh";
+
+import { formatSessionActivityDuration } from "@/components/session/sessionActivityDurationFormat";
+
+import { t, translate } from "../lib/i18n";
+import { cx } from "./class-names";
+import { ClockPaused, clockStep } from "./clock";
+import { TooltipContent } from "./tooltip";
+
+export type SessionActivityDurationProps = {
+  sessionId: string;
+  running: boolean;
+  className?: string;
+  startedAt?: number;
+  settledMs?: number;
+  testID?: string;
+};
+
+export function SessionActivityDuration(props: SessionActivityDurationProps) {
+  const active = () => props.running && props.startedAt !== undefined;
+  const paused = ClockPaused();
+  const second = clockStep(active, "second");
+  const now = signal(Date.now());
+  effect(() => {
+    if (!active() || paused) return;
+    second();
+    now.set(Date.now());
+  });
+
+  const durationMs = computed(() => {
+    if (!props.running) return props.settledMs;
+    const startedAt = props.startedAt;
+    return startedAt === undefined ? undefined : Math.max(0, now() - startedAt);
+  });
+  const visible = computed(() => durationMs() !== undefined);
+  const label = computed(() => {
+    const duration = durationMs();
+    return duration === undefined ? undefined : formatSessionActivityDuration(duration, translate);
+  });
+  const description = () => t(
+    props.running ? "sessions.sidebar.session.status.activeFor" : "sessions.sidebar.session.status.lastTurnDuration",
+    { duration: label() },
+  );
+  return () => visible() ? (
+    <Text
+      testID={props.testID}
+      class={cx("shrink-0 tabular-nums", props.running ? "text-status-info" : "text-status-success", props.className)}
+      role="text"
+      accessibilityLabel={description()}
+      tooltip={<TooltipContent><Text>{description()}</Text></TooltipContent>}
+    >
+      {label()}
+    </Text>
+  ) : null;
+}

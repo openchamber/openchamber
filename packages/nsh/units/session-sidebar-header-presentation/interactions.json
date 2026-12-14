@@ -1,0 +1,99 @@
+[
+  {
+    "id": "session-sidebar-header-presentation-chats-hover",
+    "from": "session-sidebar-header-presentation-chats",
+    "steps": [{ "hover": "session-sidebar-header-presentation-chats-toggle" }]
+  },
+  {
+    "id": "session-sidebar-header-presentation-chats-focus",
+    "from": "session-sidebar-header-presentation-chats",
+    "steps": [{ "focus": "session-sidebar-header-presentation-chats-toggle" }]
+  },
+  {
+    "id": "session-sidebar-header-presentation-new-chat-press",
+    "from": "session-sidebar-header-presentation-chats",
+    "steps": [
+      { "hover": "session-sidebar-header-presentation-chats-toggle" },
+      { "press": "session-sidebar-header-presentation-chats-action" }
+    ]
+  },
+  {
+    "id": "session-sidebar-header-presentation-new-chat-keyboard",
+    "from": "session-sidebar-header-presentation-chats",
+    "steps": [
+      { "focus": "session-sidebar-header-presentation-chats-toggle" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "session-sidebar-header-presentation-pages-expand-tooltip",
+    "from": "session-sidebar-header-presentation-pages-collapsed",
+    "steps": [
+      { "hover": "session-sidebar-header-presentation-pages-collapsed-toggle" },
+      { "waitFor": "session-sidebar-header-presentation-pages-collapsed-tooltip" }
+    ]
+  },
+  {
+    "id": "session-sidebar-header-presentation-pages-collapse-tooltip",
+    "from": "session-sidebar-header-presentation-pages-expanded",
+    "steps": [
+      { "focus": "session-sidebar-header-presentation-pages-expanded-toggle" },
+      { "waitFor": "session-sidebar-header-presentation-pages-expanded-tooltip" }
+    ]
+  },
+  {
+    "id": "session-sidebar-header-presentation-pages-escape",
+    "from": "session-sidebar-header-presentation-pages-collapsed",
+    "steps": [
+      { "focus": "session-sidebar-header-presentation-pages-collapsed-toggle" },
+      { "waitFor": "session-sidebar-header-presentation-pages-collapsed-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "session-sidebar-header-presentation-pages-keyboard",
+    "from": "session-sidebar-header-presentation-pages-collapsed",
+    "steps": [
+      { "focus": "session-sidebar-header-presentation-pages-collapsed-toggle" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "session-sidebar-header-presentation-project-tooltip",
+    "from": "session-sidebar-header-presentation-projects",
+    "steps": [
+      { "hover": "session-sidebar-header-presentation-projects-action" },
+      { "waitFor": "session-sidebar-header-presentation-projects-action-tooltip" }
+    ]
+  },
+  {
+    "id": "session-sidebar-header-presentation-project-press",
+    "from": "session-sidebar-header-presentation-projects",
+    "steps": [{ "press": "session-sidebar-header-presentation-projects-action" }]
+  },
+  {
+    "id": "session-sidebar-header-presentation-caption-project-keyboard",
+    "from": "session-sidebar-header-presentation-caption-add",
+    "steps": [
+      { "focus": "session-sidebar-header-presentation-caption-add-toggle" },
+      { "key": "Tab" },
+      { "waitFor": "session-sidebar-header-presentation-caption-add-action-tooltip" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "session-sidebar-header-presentation-caption-press",
+    "from": "session-sidebar-header-presentation-caption",
+    "steps": [{ "press": "session-sidebar-header-presentation-caption-toggle" }]
+  },
+  {
+    "id": "session-sidebar-header-presentation-caption-rtl-focus",
+    "from": "session-sidebar-header-presentation-rtl",
+    "steps": [
+      { "focus": "session-sidebar-header-presentation-rtl-toggle" },
+      { "key": "Tab" },
+      { "waitFor": "session-sidebar-header-presentation-rtl-action-tooltip" }
+    ]
+  }
+]
