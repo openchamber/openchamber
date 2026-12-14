@@ -3,6 +3,7 @@ export const themePackageI18n = {
   en: {
     'settings.themePackage.error.changed': 'The theme file changed while it was being installed. Install it again.',
     'settings.themePackage.success': 'Installed {name}.',
+    'settings.themePackage.nshLookLimit': 'NSH skips theme corners, transitions, part and state styles, and bundled fonts.',
     'settings.themePackage.error.invalid': 'This file is not an OpenChamber theme. A theme file is a .octheme package with one theme JSON and the picture and fonts it names.',
     'settings.themePackage.error.size': 'Theme files must be no larger than 48 MB.',
     'settings.themePackage.error.source': 'Theme links install only from openchamber.dev.',
@@ -22,6 +23,7 @@ export const themePackageI18n = {
   uk: {
     'settings.themePackage.error.changed': 'Файл теми змінився під час встановлення. Встановіть його ще раз.',
     'settings.themePackage.success': 'Встановлено {name}.',
+    'settings.themePackage.nshLookLimit': 'NSH пропускає радіуси кутів, переходи, стилі елементів і станів та шрифти з пакета.',
     'settings.themePackage.error.invalid': 'Це не тема OpenChamber. Файл теми — це пакет .octheme з одним JSON теми та картинкою і шрифтами, які він називає.',
     'settings.themePackage.error.size': 'Файл теми має бути не більшим за 48 МБ.',
     'settings.themePackage.error.source': 'Теми за посиланням встановлюються лише з openchamber.dev.',
@@ -41,6 +43,7 @@ export const themePackageI18n = {
   de: {
     'settings.themePackage.error.changed': 'Die Theme-Datei hat sich während der Installation geändert. Installiere sie erneut.',
     'settings.themePackage.success': '{name} installiert.',
+    'settings.themePackage.nshLookLimit': 'NSH übernimmt keine Eckenradien, Übergänge, Element- und Zustandsstile oder mitgelieferten Schriften.',
     'settings.themePackage.error.invalid': 'Diese Datei ist kein OpenChamber-Theme. Eine Theme-Datei ist ein .octheme-Paket mit einer Theme-JSON und dem Bild und den Schriften, die sie nennt.',
     'settings.themePackage.error.size': 'Theme-Dateien dürfen höchstens 48 MB groß sein.',
     'settings.themePackage.error.source': 'Theme-Links werden nur von openchamber.dev installiert.',
@@ -60,6 +63,7 @@ export const themePackageI18n = {
   fr: {
     'settings.themePackage.error.changed': "Le fichier du thème a changé pendant l'installation. Installez-le à nouveau.",
     'settings.themePackage.success': '{name} installé.',
+    'settings.themePackage.nshLookLimit': 'NSH ignore les arrondis, les transitions, les styles des éléments et des états et les polices incluses.',
     'settings.themePackage.error.invalid': "Ce fichier n'est pas un thème OpenChamber. Un fichier de thème est un paquet .octheme contenant un JSON de thème, ainsi que l'image et les polices qu'il nomme.",
     'settings.themePackage.error.size': 'Les fichiers de thème ne doivent pas dépasser 48 Mo.',
     'settings.themePackage.error.source': "Les liens de thème ne s'installent que depuis openchamber.dev.",
@@ -79,6 +83,7 @@ export const themePackageI18n = {
   nl: {
     'settings.themePackage.error.changed': 'Het themabestand is tijdens de installatie gewijzigd. Installeer het opnieuw.',
     'settings.themePackage.success': '{name} geïnstalleerd.',
+    'settings.themePackage.nshLookLimit': 'NSH slaat hoekafronding, overgangen, onderdeel- en statusstijlen en meegeleverde lettertypen over.',
     'settings.themePackage.error.invalid': 'Dit bestand is geen OpenChamber-thema. Een themabestand is een .octheme-pakket met één thema-JSON en de afbeelding en lettertypen die het noemt.',
     'settings.themePackage.error.size': 'Themabestanden mogen niet groter zijn dan 48 MB.',
     'settings.themePackage.error.source': 'Themalinks worden alleen vanaf openchamber.dev geïnstalleerd.',
@@ -98,6 +103,7 @@ export const themePackageI18n = {
   'zh-CN': {
     'settings.themePackage.error.changed': '主题文件在安装过程中发生了变化。请重新安装。',
     'settings.themePackage.success': '已安装 {name}。',
+    'settings.themePackage.nshLookLimit': 'NSH 会跳过主题圆角、过渡效果、组件与状态样式以及附带字体。',
     'settings.themePackage.error.invalid': '此文件不是 OpenChamber 主题。主题文件是一个 .octheme 包，内含一个主题 JSON 以及它引用的图片和字体。',
     'settings.themePackage.error.size': '主题文件不能超过 48 MB。',
     'settings.themePackage.error.source': '主题链接只能从 openchamber.dev 安装。',
@@ -117,6 +123,7 @@ export const themePackageI18n = {
   'zh-TW': {
     'settings.themePackage.error.changed': '主題檔案在安裝期間有所變更。請重新安裝。',
     'settings.themePackage.success': '已安裝 {name}。',
+    'settings.themePackage.nshLookLimit': 'NSH 會略過主題圓角、轉場效果、元件與狀態樣式及隨附字型。',
     'settings.themePackage.error.invalid': '此檔案不是 OpenChamber 主題。主題檔案是一個 .octheme 套件，內含一個主題 JSON 以及它所引用的圖片和字型。',
     'settings.themePackage.error.size': '主題檔案不得超過 48 MB。',
     'settings.themePackage.error.source': '主題連結只能從 openchamber.dev 安裝。',
@@ -136,6 +143,7 @@ export const themePackageI18n = {
   es: {
     'settings.themePackage.error.changed': 'El archivo del tema cambió durante la instalación. Vuelve a instalarlo.',
     'settings.themePackage.success': '{name} instalado.',
+    'settings.themePackage.nshLookLimit': 'NSH omite los radios de esquina, las transiciones, los estilos de elementos y estados y las fuentes incluidas.',
     'settings.themePackage.error.invalid': 'Este archivo no es un tema de OpenChamber. Un archivo de tema es un paquete .octheme con un JSON de tema y la imagen y las fuentes que nombra.',
     'settings.themePackage.error.size': 'Los archivos de tema no pueden superar los 48 MB.',
     'settings.themePackage.error.source': 'Los enlaces de temas solo se instalan desde openchamber.dev.',
@@ -155,6 +163,7 @@ export const themePackageI18n = {
   'pt-BR': {
     'settings.themePackage.error.changed': 'O arquivo do tema mudou durante a instalação. Instale-o novamente.',
     'settings.themePackage.success': '{name} instalado.',
+    'settings.themePackage.nshLookLimit': 'O NSH ignora cantos arredondados, transições, estilos de elementos e estados e fontes incluídas.',
     'settings.themePackage.error.invalid': 'Este arquivo não é um tema do OpenChamber. Um arquivo de tema é um pacote .octheme com um JSON de tema e a imagem e as fontes que ele indica.',
     'settings.themePackage.error.size': 'Arquivos de tema devem ter no máximo 48 MB.',
     'settings.themePackage.error.source': 'Links de tema só são instalados a partir de openchamber.dev.',
@@ -174,6 +183,7 @@ export const themePackageI18n = {
   ko: {
     'settings.themePackage.error.changed': '설치하는 동안 테마 파일이 바뀌었습니다. 다시 설치하세요.',
     'settings.themePackage.success': '{name}을(를) 설치했습니다.',
+    'settings.themePackage.nshLookLimit': 'NSH는 테마의 모서리, 전환 효과, 요소 및 상태 스타일, 포함된 글꼴을 적용하지 않습니다.',
     'settings.themePackage.error.invalid': '이 파일은 OpenChamber 테마가 아닙니다. 테마 파일은 테마 JSON 하나와 그 JSON이 가리키는 그림과 글꼴을 담은 .octheme 패키지입니다.',
     'settings.themePackage.error.size': '테마 파일은 48 MB를 넘을 수 없습니다.',
     'settings.themePackage.error.source': '테마 링크는 openchamber.dev에서만 설치할 수 있습니다.',
@@ -193,6 +203,7 @@ export const themePackageI18n = {
   pl: {
     'settings.themePackage.error.changed': 'Plik motywu zmienił się podczas instalacji. Zainstaluj go ponownie.',
     'settings.themePackage.success': 'Zainstalowano {name}.',
+    'settings.themePackage.nshLookLimit': 'NSH pomija zaokrąglenia, przejścia, style elementów i stanów oraz dołączone czcionki.',
     'settings.themePackage.error.invalid': 'Ten plik nie jest motywem OpenChamber. Plik motywu to pakiet .octheme z jednym plikiem JSON motywu oraz obrazem i czcionkami, które wskazuje.',
     'settings.themePackage.error.size': 'Pliki motywów mogą mieć najwyżej 48 MB.',
     'settings.themePackage.error.source': 'Motywy z linków instalują się tylko z openchamber.dev.',
@@ -212,6 +223,7 @@ export const themePackageI18n = {
   ja: {
     'settings.themePackage.error.changed': 'インストール中にテーマファイルが変更されました。もう一度インストールしてください。',
     'settings.themePackage.success': '{name} をインストールしました。',
+    'settings.themePackage.nshLookLimit': 'NSH は角の丸み、トランジション、要素や状態のスタイル、同梱フォントを適用しません。',
     'settings.themePackage.error.invalid': 'このファイルは OpenChamber のテーマではありません。テーマファイルは、テーマ JSON 1 つと、その JSON が指定する画像とフォントを含む .octheme パッケージです。',
     'settings.themePackage.error.size': 'テーマファイルは 48 MB 以下にしてください。',
     'settings.themePackage.error.source': 'テーマのリンクは openchamber.dev からのみインストールできます。',
@@ -231,6 +243,7 @@ export const themePackageI18n = {
   tr: {
     'settings.themePackage.error.changed': 'Tema dosyası yükleme sırasında değişti. Yeniden yükleyin.',
     'settings.themePackage.success': '{name} yüklendi.',
+    'settings.themePackage.nshLookLimit': 'NSH; köşe yuvarlaklığı, geçişler, öğe ve durum stilleri ile paketteki yazı tiplerini uygulamaz.',
     'settings.themePackage.error.invalid': 'Bu dosya bir OpenChamber teması değil. Tema dosyası; bir tema JSON dosyası ile onun adını verdiği resim ve yazı tiplerini içeren bir .octheme paketidir.',
     'settings.themePackage.error.size': 'Tema dosyaları en fazla 48 MB olabilir.',
     'settings.themePackage.error.source': 'Tema bağlantıları yalnızca openchamber.dev üzerinden yüklenir.',
@@ -250,6 +263,7 @@ export const themePackageI18n = {
   ar: {
     'settings.themePackage.error.changed': 'تغيّر ملف السمة أثناء التثبيت. ثبّته مرة أخرى.',
     'settings.themePackage.success': 'تم تثبيت {name}.',
+    'settings.themePackage.nshLookLimit': 'يتخطى NSH استدارة الزوايا والانتقالات وأنماط العناصر والحالات والخطوط المضمّنة.',
     'settings.themePackage.error.invalid': 'هذا الملف ليس سمة OpenChamber. ملف السمة هو حزمة ‎.octheme تحتوي على ملف JSON واحد للسمة والصورة والخطوط التي يذكرها.',
     'settings.themePackage.error.size': 'يجب ألا يتجاوز حجم ملفات السمات 48 ميغابايت.',
     'settings.themePackage.error.source': 'تُثبَّت روابط السمات من openchamber.dev فقط.',
@@ -269,6 +283,7 @@ export const themePackageI18n = {
   he: {
     'settings.themePackage.error.changed': 'קובץ ערכת הנושא השתנה במהלך ההתקנה. התקן אותו שוב.',
     'settings.themePackage.success': '{name} הותקנה.',
+    'settings.themePackage.nshLookLimit': 'NSH מדלג על עיגול פינות, מעברים, סגנונות רכיבים ומצבים וגופנים הכלולים בחבילה.',
     'settings.themePackage.error.invalid': 'הקובץ הזה אינו ערכת נושא של OpenChamber. קובץ ערכת נושא הוא חבילת ‎.octheme עם קובץ JSON אחד של ערכת הנושא והתמונה והגופנים שהוא מציין.',
     'settings.themePackage.error.size': 'קובצי ערכות נושא יכולים להיות בגודל של עד 48 MB.',
     'settings.themePackage.error.source': 'קישורי ערכות נושא מותקנים רק מ-openchamber.dev.',
@@ -288,6 +303,7 @@ export const themePackageI18n = {
   it: {
     'settings.themePackage.error.changed': "Il file del tema è cambiato durante l'installazione. Installalo di nuovo.",
     'settings.themePackage.success': "{name} installato.",
+    'settings.themePackage.nshLookLimit': 'NSH ignora gli arrotondamenti, le transizioni, gli stili di elementi e stati e i caratteri inclusi.',
     'settings.themePackage.error.invalid': "Questo file non è un tema OpenChamber. Un file di tema è un pacchetto .octheme con un JSON del tema e l'immagine e i font che indica.",
     'settings.themePackage.error.size': "I file di tema non devono superare i 48 MB.",
     'settings.themePackage.error.source': "I link ai temi si installano solo da openchamber.dev.",
@@ -307,6 +323,7 @@ export const themePackageI18n = {
   gl: {
     "settings.themePackage.error.changed": "O ficheiro do tema cambiou durante a instalación. Volve instalalo.",
     "settings.themePackage.success": "{name} instalado.",
+    'settings.themePackage.nshLookLimit': 'NSH omite os arredondamentos, as transicións, os estilos de elementos e estados e as fontes incluídas.',
     "settings.themePackage.error.invalid": "Este ficheiro non é un tema de OpenChamber. Un ficheiro de tema é un paquete .octheme cun JSON de tema e a imaxe e as fontes que nomea.",
     "settings.themePackage.error.size": "Os ficheiros de tema non poden superar os 48 MB.",
     "settings.themePackage.error.source": "As ligazóns de temas só se instalan dende openchamber.dev.",

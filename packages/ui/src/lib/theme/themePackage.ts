@@ -4,7 +4,7 @@ import { runtimeFetch } from '@/lib/runtime-fetch';
 import { ThemeImportError } from './importErrors';
 
 const THEME_PACKAGE_EXTENSION = '.octheme';
-const MAX_THEME_PACKAGE_BYTES = 48 * 1024 * 1024;
+export const MAX_THEME_PACKAGE_BYTES = 48 * 1024 * 1024;
 
 type PackageInput = Blob | { url: string };
 
@@ -31,7 +31,7 @@ export const isThemePackageFile = (name: string): boolean => name.toLowerCase().
 
 const credentials = (): RequestCredentials => (isDesktopLocalOriginActive() ? 'omit' : 'include');
 
-function postPackage(source: PackageInput, fields: Record<string, string>): Promise<Response> {
+function postPackage(source: PackageInput, fields: Record<string, string>, signal?: AbortSignal): Promise<Response> {
   if (source instanceof Blob) {
     if (source.size > MAX_THEME_PACKAGE_BYTES) throw new ThemeImportError('size');
     return runtimeFetch(`/api/config/themes/package?${new URLSearchParams(fields).toString()}`, {
@@ -39,6 +39,7 @@ function postPackage(source: PackageInput, fields: Record<string, string>): Prom
       credentials: credentials(),
       headers: { 'Content-Type': 'application/octet-stream', Accept: 'application/json' },
       body: source,
+      signal,
     });
   }
   return runtimeFetch('/api/config/themes/package/from-url', {
@@ -46,19 +47,20 @@ function postPackage(source: PackageInput, fields: Record<string, string>): Prom
     credentials: credentials(),
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ url: source.url, ...fields }),
+    signal,
   });
 }
 
-export function sendThemePackage(request: ThemePackageSource): Promise<Response> {
+export function sendThemePackage(request: ThemePackageSource, signal?: AbortSignal): Promise<Response> {
   return postPackage(request.package, request.replace
     ? { digest: request.digest, replace: request.replace.id, revision: request.replace.revision }
-    : { digest: request.digest });
+    : { digest: request.digest }, signal);
 }
 
-export async function inspectThemePackage(source: PackageInput) {
+export async function inspectThemePackage(source: PackageInput, signal?: AbortSignal) {
   let response: Response;
   try {
-    response = await postPackage(source, { mode: 'inspect' });
+    response = await postPackage(source, { mode: 'inspect' }, signal);
   } catch (error) {
     if (error instanceof ThemeImportError) throw error;
     throw new ThemeImportError('save');

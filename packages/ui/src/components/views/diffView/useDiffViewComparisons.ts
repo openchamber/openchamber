@@ -22,7 +22,7 @@ import { diffCommentOriginFromSource } from '@/lib/diffCommentOrigin';
 import type { FileEntry, DiffData, DiffScope, ComparisonDiffResult, DiffViewProps } from './types';
 import { EMPTY_COMPARISON_DIFF, isNewStatusFile, isStagedStatusFile, isWorkingStatusFile, createComparisonDiffFromPatch, createComparisonDiffFromVersions, createTextDiffDataFromPatch } from './diffData';
 import { FULL_CONTEXT_DIFF_LINES, DEFAULT_CONTEXT_DIFF_LINES } from './diffContextLines';
-import { STACKED_DIFF_WINDOW_THRESHOLD } from './StackedDiffWindow';
+import { STACKED_DIFF_WINDOW_THRESHOLD } from './stackedDiffWindowThreshold';
 import type { GitAPI, GitStatus } from '@/lib/api/types';
 import type { useRepositoryBinding } from '@/lib/source-control/repository-binding';
 import type { useI18n } from '@/lib/i18n';

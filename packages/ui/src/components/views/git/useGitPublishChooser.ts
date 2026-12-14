@@ -10,28 +10,10 @@ import {
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import type { ContributorDestinationCandidate } from './contributorDestination';
 import { effectiveRepositoryBinding } from '@/lib/source-control/types';
+import { obviousPublishTargets, trackedRemote } from './gitPublishTargets';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 
-export const obviousPublishTargets = (context: GitPublishContext): GitPublishTargets | null => {
-  const remotes = effectiveRepositoryBinding(context.bindingRead).remotes
-    .filter((remote) => remote.readiness === 'ready' && remote.mode !== 'anonymous');
-  const branch = context.status.current;
-  const tracking = context.status.tracking ?? '';
-  const tracked = remotes.find((remote) => tracking.startsWith(`${remote.name}/`));
-  if (tracked) {
-    const ref = `refs/heads/${tracking.slice(tracked.name.length + 1)}`;
-    return context.action === 'sync'
-      ? { push: { remoteName: tracked.name, ref }, fetch: { remoteName: tracked.name, ref } }
-      : { push: { remoteName: tracked.name, ref } };
-  }
-  if (context.action !== 'push' || tracking) return null;
-  const binding = effectiveRepositoryBinding(context.bindingRead);
-  const own = remotes.filter((remote) => !remote.inherited);
-  const home = remotes.find((remote) => remote.name === binding.providers[0]?.primaryRemote)
-    ?? (own.length === 1 ? own[0] : null)
-    ?? (remotes.length === 1 ? remotes[0] : null);
-  return home ? { push: { remoteName: home.name, ref: `refs/heads/${branch}` } } : null;
-};
+export { obviousPublishTargets };
 
 export function useGitPublishChooser({ directory, branch, chooseContributor }: {
   directory: string | null | undefined;
@@ -112,7 +94,7 @@ export function useGitPublishChooser({ directory, branch, chooseContributor }: {
         if (action === 'sync') {
           const binding = await sourceControl.repositoryBinding(directory);
           assertCurrent();
-          const remote = effectiveRepositoryBinding(binding).remotes.find((entry) => current.tracking?.startsWith(`${entry.name}/`));
+          const remote = trackedRemote(effectiveRepositoryBinding(binding).remotes, current.tracking ?? '');
           return runContributorAwareSync({
             directory, remoteName: remote?.name ?? '', status: current, git, sourceControl,
             choose: chooseContributor, onOperation: options.onOperation,

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 
 import type { ProjectSetup } from './openchamberConfig';
-import { switchRuntimeEndpoint } from './runtime-switch';
+import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
 const project = { id: 'p', path: '/repo' };
 

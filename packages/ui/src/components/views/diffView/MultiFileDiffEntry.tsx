@@ -28,7 +28,8 @@ import { extractHunkPatch, haveMatchingPatchVersions, getPatchHunkAnchors } from
 import { type DiffCommentOrigin } from '@/lib/diffCommentOrigin';
 import { useWholeFileComment, WholeFileCommentButton } from '@/components/comments';
 import type { FileEntry, DiffContextMode, DiffData, DiffLoadFailure, ComparisonDiffResult, DiffFindReveal } from './types';
-import { toAbsolutePath, createTextDiffDataFromPatch, comparisonResultDiffData, formatDiffTotals, keepSameDiff } from './diffData';
+import { toAbsolutePath, createTextDiffDataFromPatch, comparisonResultDiffData, keepSameDiff } from './diffData';
+import { formatDiffTotals } from './diffTotals';
 import { InlineDiffViewer } from './InlineDiffViewer';
 import { isDesktopShell } from '@/lib/desktop';
 import { ZoneClosingContext } from '@/components/layout/zoneInteractiveContext';
@@ -58,6 +59,7 @@ interface MultiFileDiffEntryProps {
     onExpandedChange: (path: string, expanded: boolean) => void;
     retentionRef?: React.Ref<boolean>;
     headerRef?: React.Ref<HTMLDivElement>;
+    headerTestId?: string;
     registerSectionRef: (path: string, node: HTMLDivElement | null) => void;
     showOpenInEditorAction?: boolean;
     isOpeningInEditor?: boolean;
@@ -100,6 +102,7 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
     onExpandedChange,
     retentionRef,
     headerRef,
+    headerTestId,
     registerSectionRef,
     showOpenInEditorAction = false,
     isOpeningInEditor = false,
@@ -529,6 +532,7 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
             )}>
                 <div
                     ref={headerRef}
+                    data-testid={headerTestId}
                     role="button"
                     tabIndex={0}
                     aria-expanded={isExpanded}

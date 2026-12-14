@@ -1,10 +1,8 @@
 import React from 'react';
 import { useSession } from '@/sync/sync-context';
-import { getSessionGoal, type SessionGoalPayload } from '@/lib/sessionGoalMetadata';
+import { getSessionGoal, selectGoalCheckAvailable, type SessionGoalPayload } from '@/lib/sessionGoalMetadata';
 import { fetchGoalObjectiveContent } from '@/lib/goalObjectiveFiles';
 import { useUIStore } from '@/stores/useUIStore';
-import type { SmallModelAvailability } from '@/stores/useSmallModelStore';
-import type { SessionGoalChecker } from '@/stores/ui/types';
 import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
 import { useSmallModelAvailability } from '@/hooks/useSmallModelAvailability';
 
@@ -20,14 +18,6 @@ export function useSessionGoal(sessionId: string, directory?: string): SessionGo
     goal: getSessionGoal(session),
     enabled,
   };
-}
-
-export function selectGoalCheckAvailable(
-  jevAvailable: boolean,
-  checker: SessionGoalChecker,
-  smallModel: SmallModelAvailability,
-): boolean {
-  return (jevAvailable && checker === 'classifier') || smallModel !== 'unavailable';
 }
 
 export function useGoalCheckAvailable(directory: string | undefined, active: boolean): boolean {

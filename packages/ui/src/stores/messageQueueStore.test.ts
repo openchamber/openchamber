@@ -221,7 +221,7 @@ describe("VS Code panels sharing one storage", () => {
   })
 
   test("a save after another panel's failed save left no stored queue keeps every queue of this panel", async () => {
-    const { getSafeStorage } = await import("./utils/safeStorage")
+    const { getSafeStorage } = await import("@/stores/utils/safeStorage")
     const here = createMessageQueueTarget("session-1", "/repo", "local")!
     const elsewhere = createMessageQueueTarget("session-2", "/repo", "local")!
     const store = useMessageQueueStore.getState()
@@ -236,7 +236,7 @@ describe("VS Code panels sharing one storage", () => {
   })
 
   test("a save to a queue another panel also changed keeps that panel's additions and removals", async () => {
-    const { getSafeStorage } = await import("./utils/safeStorage")
+    const { getSafeStorage } = await import("@/stores/utils/safeStorage")
     const here = createMessageQueueTarget("session-1", "/repo", "local")!
     const store = useMessageQueueStore.getState()
     store.addToQueue(here, { content: "sent by the other panel" })

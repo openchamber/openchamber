@@ -8,7 +8,7 @@ import type { Agent, Message, Session } from '@/lib/opencode/model';
 import type { SlashRoute } from '@/sync/send-message-options';
 import { createMessageQueueTarget, getMessageQueueKey, useMessageQueueStore, type QueuedMessage } from '../stores/messageQueueStore';
 import { claimQueuedDelivery, markQueuedSentByHand } from '../stores/messageQueuePanels';
-import { flushDeferredStorage, getSafeStorage } from '../stores/utils/safeStorage';
+import { flushDeferredStorage, getSafeStorage } from '@/stores/utils/safeStorage';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useSkillsStore } from '@/stores/useSkillsStore';
 import { useCommandsStore } from '@/stores/useCommandsStore';

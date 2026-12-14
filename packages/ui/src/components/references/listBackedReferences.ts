@@ -1,10 +1,8 @@
 
 import type {
-    ChangeRequest,
     ChangeRequestContext,
     ChangeRequestVerdict,
     RepositoryIssueReference,
-    RepositoryChangeRequestReference,
     RepositoryReference,
     RepositoryReferenceComment,
     RepositoryReferenceDetail,
@@ -12,31 +10,23 @@ import type {
     RepositoryReferenceFilter,
     Issue,
     IssueComment,
-    Project,
     SourceControlAPI,
     SourceControlReadContext,
-    SourceControlUser,
 } from '@/lib/api/types';
 import type { SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
 import type { RepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 
+import {
+    pullReferenceFromChangeRequest,
+    referenceAuthor as author,
+    referenceBody as body,
+    referenceSourceRepo as sourceRepo,
+} from './pullReference';
 import type { ListPage } from './referenceCache';
 
 type ListBackedReads = Pick<SourceControlAPI, 'issuesList' | 'changeRequestsList' | 'issueComments' | 'changeRequestContext' | 'issueGet'>;
 
-const BODY_LIMIT = 20_000;
 const NO_LISTED_DISCUSSIONS = 'Discussions are read through the provider\'s own search';
-
-const author = (user: SourceControlUser | null | undefined) => (
-    user ? { login: user.username, avatarUrl: user.avatarUrl } : null
-);
-
-const sourceRepo = (project: Project) => ({ owner: project.owner, repo: project.name, source: 'origin' });
-
-const body = (text: string | undefined) => {
-    const value = text ?? '';
-    return { body: value.slice(0, BODY_LIMIT), bodyTruncated: value.length > BODY_LIMIT };
-};
 
 const toIssueReference = (issue: Issue): RepositoryIssueReference => ({
     kind: 'issue',
@@ -55,36 +45,7 @@ const toIssueReference = (issue: Issue): RepositoryIssueReference => ({
     state: issue.state === 'open' ? 'open' : 'completed',
 });
 
-export const pullReferenceFromChangeRequest = (changeRequest: ChangeRequest): RepositoryChangeRequestReference => {
-    const reference: RepositoryChangeRequestReference = {
-        kind: 'pull',
-        provider: changeRequest.provider,
-        number: changeRequest.number,
-        title: changeRequest.title,
-        url: changeRequest.url,
-        ...body(changeRequest.body),
-        createdAt: changeRequest.createdAt ?? null,
-        updatedAt: changeRequest.updatedAt ?? null,
-        author: author(changeRequest.author),
-        labels: (changeRequest.labels ?? []).map((label) => ({ name: label.name, color: label.color })),
-        commentCount: 0,
-        sourceRepo: sourceRepo(changeRequest.project),
-        state: changeRequest.state,
-        draft: changeRequest.draft,
-        head: changeRequest.head,
-        base: changeRequest.base,
-        headSha: changeRequest.headSha ?? '',
-        headRepo: changeRequest.headProject
-            ? { owner: changeRequest.headProject.owner, repo: changeRequest.headProject.name, url: changeRequest.headProject.url }
-            : null,
-        projectId: changeRequest.project.id,
-    };
-    if (changeRequest.workInProgress !== undefined) reference.workInProgress = changeRequest.workInProgress;
-    if (changeRequest.private !== undefined) reference.private = changeRequest.private;
-    if (changeRequest.topic) reference.topic = changeRequest.topic;
-    if (changeRequest.revisionNumber !== undefined) reference.revisionNumber = changeRequest.revisionNumber;
-    return reference;
-};
+export { pullReferenceFromChangeRequest };
 
 export type ListBackedProvider = {
     descriptor: SourceControlProviderDescriptor;

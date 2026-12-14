@@ -548,6 +548,13 @@ export class TerminalTransport {
 }
 
 const transports = new Map<UpstreamKey, TerminalTransport>();
+let openTerminalSocket = openRuntimeWebSocket;
+
+/** Native hosts can supply a socket that sets the Origin header on the terminal upgrade. */
+export function setTerminalSocketOpener(open: (url: string) => RelayTunnelWebSocket): void {
+  disposeTerminalInputTransport();
+  openTerminalSocket = open;
+}
 
 const terminalSocketPath = (root: string | null): string => (
   root === null ? '/api/terminal/ws' : `/api/terminal/ws?directory=${encodeURIComponent(root)}`
@@ -583,9 +590,9 @@ function hostTransportDependencies(directory: string | null | undefined): Termin
           || resolver.auth('/auth/session') !== cookieSession.statusUrl
           || resolver.sameOriginCookieWebSocket?.(path) !== cookieSession.url
         ) throw new Error('Terminal runtime changed');
-        return openRuntimeWebSocket(cookieSession.url);
+        return openTerminalSocket(cookieSession.url);
       }
-      return openRuntimeWebSocket(resolver.websocket(path));
+      return openTerminalSocket(resolver.websocket(path));
     },
     clearUrlAuthToken: clearRuntimeUrlAuthToken,
   };

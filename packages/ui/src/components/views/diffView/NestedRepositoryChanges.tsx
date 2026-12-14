@@ -15,9 +15,10 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import type { FileEntry, DiffData, ComparisonDiffResult, DiffFindReveal } from './types';
 import {
-    isStagedStatusFile, isWorkingStatusFile, createTextDiffDataFromPatch, formatDiffTotals,
+    isStagedStatusFile, isWorkingStatusFile, createTextDiffDataFromPatch,
     toNestedFileEntries,
 } from './diffData';
+import { formatDiffTotals } from './diffTotals';
 import { InlineDiffViewer } from './InlineDiffViewer';
 import { LARGE_DIFF_CHANGED_LINES, DEFAULT_CONTEXT_DIFF_LINES } from './diffContextLines';
 

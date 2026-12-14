@@ -18,6 +18,10 @@ export const workingEntryKey = ({ repository, section, path }: WorkingEntry): st
   sectionEntryKey(workingSectionId(repository, section), path)
 );
 
+export const workingFileHeaderTestId = (path: string, staged: boolean): string => (
+  `git-file-header-${staged ? 'staged' : 'unstaged'}-${path}`
+);
+
 export const parseWorkingEntryKey = (key: string): WorkingEntry | null => {
   const section = SECTIONS.find((candidate) => key.startsWith(`${candidate}:`));
   if (!section) return null;

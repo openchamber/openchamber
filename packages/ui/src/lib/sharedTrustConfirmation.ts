@@ -1,6 +1,6 @@
 
 import { fetchProjectSetup, getProjectSetup, updateProjectSetup, type ProjectRef, type ProjectSetup } from './openchamberConfig';
-import { captureRuntimeInstance } from './runtime-switch';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { WorktreeKeepStoppedError } from './worktrees/worktreeRemovalFlow';
 
 export type SharedTrustChoice = 'trust' | 'skip' | 'cancel';

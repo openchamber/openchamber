@@ -1,4 +1,14 @@
 import type { Session } from '@/lib/opencode/model';
+import type { SmallModelAvailability } from '@/stores/useSmallModelStore';
+import type { SessionGoalChecker } from '@/stores/ui/types';
+
+export function selectGoalCheckAvailable(
+  jevAvailable: boolean,
+  checker: SessionGoalChecker,
+  smallModel: SmallModelAvailability,
+): boolean {
+  return (jevAvailable && checker === 'classifier') || smallModel !== 'unavailable';
+}
 
 export type SessionGoalStatus = 'active' | 'paused' | 'blocked' | 'budgetLimited' | 'complete';
 

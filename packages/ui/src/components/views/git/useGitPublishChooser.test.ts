@@ -3,7 +3,7 @@ import type { GitPublishContext } from '@/lib/boundGitNetworkOperation';
 import { obviousPublishTargets } from './useGitPublishChooser';
 
 const ENDPOINT = { displayUrl: 'https://example.com/team/repo.git', fingerprint: 'f'.repeat(64) };
-const contextOf = (tracking: string | null): GitPublishContext => ({
+const contextOf = (tracking: string | null, remoteNames: readonly string[] = ['origin']): GitPublishContext => ({
   action: 'push',
   directory: '/repo',
   runtime: 'runtime-one',
@@ -17,7 +17,7 @@ const contextOf = (tracking: string | null): GitPublishContext => ({
       repositoryId: 'repository-one',
       configRevision: 'config-one',
       bare: false,
-      remotes: [{ name: 'origin', fetch: ENDPOINT, push: ENDPOINT }],
+      remotes: remoteNames.map((name) => ({ name, fetch: ENDPOINT, push: ENDPOINT })),
     },
   },
 });
@@ -31,6 +31,11 @@ describe('obviousPublishTargets', () => {
   test('publishes a new branch on the only remote', () => {
     expect(obviousPublishTargets(contextOf(null)))
       .toEqual({ push: { remoteName: 'origin', ref: 'refs/heads/feature' } });
+  });
+
+  test('picks the longest remote name that prefixes the upstream', () => {
+    expect(obviousPublishTargets(contextOf('team/fork/main', ['team', 'team/fork'])))
+      .toEqual({ push: { remoteName: 'team/fork', ref: 'refs/heads/main' } });
   });
 
   test('asks when the upstream is on a remote the list leaves out', () => {

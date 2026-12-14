@@ -645,7 +645,7 @@ function ComposerContextRowsView({ draftTarget, isMobile, onOpenAttachment, surf
     });
 
     return (
-        <div ref={listRef} className="pt-1.5">
+        <div ref={listRef} className="pt-1.5" data-testid="composer-context-rows">
             <ScrollableOverlay outerStyle={{ maxHeight: '40vh' }} className="flex flex-col gap-0.5" disableHorizontal>
                 {rows}
             </ScrollableOverlay>

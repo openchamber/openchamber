@@ -88,11 +88,13 @@ const useActivityText = (activity: SubagentActivity | null): ActivityText => {
   const { t, locale } = useI18n();
   const ticking = activity !== null && (activity.kind === 'tool' || activity.kind === 'waiting' || activity.kind === 'retry');
   const now = useDurationTickerNow(ticking);
+  const retryTarget = React.useMemo(() => (
+    activity?.kind === 'retry' && activity.at !== null && activity.at > 0 ? toRetryTargetTimestamp(activity.at) : null
+  ), [activity]);
   if (!activity) return null;
   switch (activity.kind) {
     case 'retry': {
-      const at = activity.at !== null && activity.at > 0 ? toRetryTargetTimestamp(activity.at, now) : null;
-      const seconds = at !== null ? Math.ceil(Math.max(0, at - now) / 1000) : 0;
+      const seconds = retryTarget !== null ? Math.ceil(Math.max(0, retryTarget - now) / 1000) : 0;
       const time = seconds > 0 ? formatRetryCountdown(seconds, locale) : null;
       const attempt = activity.attempt !== null && activity.attempt > 1 ? activity.attempt : null;
       const retrying = time && attempt ? t('chat.agentStatus.retry.inAttempt', { time, attempt })

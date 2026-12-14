@@ -13,7 +13,7 @@ import { FileReviewedButton } from '../FileReviewedButton';
 import { useI18n } from '@/lib/i18n';
 import { buildDiffTreeRows } from '../diffFileTree';
 import type { DiffData, FileEntry } from './types';
-import { formatDiffTotals } from './diffData';
+import { formatDiffTotals } from './diffTotals';
 
 interface FileListProps {
     changedFiles: FileEntry[];

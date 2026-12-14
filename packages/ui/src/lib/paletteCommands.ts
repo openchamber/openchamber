@@ -8,7 +8,7 @@ import { restartOpenCodeWithFeedback } from '@/lib/restartOpenCode';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { isSessionPinned } from '@/lib/sessionPins';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
-import { getSessionGoal } from '@/lib/sessionGoalMetadata';
+import { getSessionGoal, selectGoalCheckAvailable } from '@/lib/sessionGoalMetadata';
 import { setSessionWorkState } from '@/sync/session-actions';
 import { settleRunningOperatorChildren } from '@/sync/operator-children-done';
 import { toggleSessionPin } from '@/sync/session-pins';
@@ -20,7 +20,6 @@ import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useSessionGoalArmStore } from '@/stores/useSessionGoalArmStore';
 import { selectSmallModelAvailability, useSmallModelStore } from '@/stores/useSmallModelStore';
 import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
-import { selectGoalCheckAvailable } from '@/hooks/useSessionGoal';
 import { machineProjectInView } from '@/lib/worktrees/machineProjectInView';
 import { useUIStore } from '@/stores/useUIStore';
 

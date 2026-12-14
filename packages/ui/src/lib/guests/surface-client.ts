@@ -7,6 +7,7 @@ import { openRuntimeWebSocket } from '@/lib/relay/runtime-socket';
 import type { RelayTunnelWebSocket } from '@/lib/relay/tunnel-client';
 import { clearRuntimeUrlAuthToken, refreshRuntimeUrlAuthToken } from '@/lib/runtime-auth';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
+import { afterDelay } from '@/lib/timing/afterDelay';
 
 export type SurfaceFrame = {
   seq: number;
@@ -66,18 +67,21 @@ const defaultDependencies: SurfaceClientDependencies = {
 export class SurfaceClient {
   private socket: RelayTunnelWebSocket | null = null;
   private pendingFrame: Omit<SurfaceFrame, 'bytes'> | null = null;
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private stopReconnectTimer: (() => void) | null = null;
   private wakeCleanup: (() => void) | null = null;
   private failures = 0;
   private generation = 0;
   private disposed = false;
   private ended = false;
+  private readonly dependencies: SurfaceClientDependencies;
 
   constructor(
     private readonly guestId: string,
     private readonly handlers: SurfaceClientHandlers,
-    private readonly dependencies: SurfaceClientDependencies = defaultDependencies,
-  ) {}
+    dependencies: Partial<SurfaceClientDependencies> = {},
+  ) {
+    this.dependencies = { ...defaultDependencies, ...dependencies };
+  }
 
   start(): void {
     this.handlers.onConnection({ status: 'connecting' });
@@ -94,7 +98,7 @@ export class SurfaceClient {
       try {
         socket.close();
       } catch {
-        // already closing
+        return;
       }
     }
   }
@@ -163,9 +167,6 @@ export class SurfaceClient {
     socket.onmessage = (event) => {
       if (this.socket !== socket) return;
       this.handleMessage(event.data);
-    };
-    socket.onerror = () => {
-      // `onclose` follows and decides what to do.
     };
     socket.onclose = () => {
       if (this.socket !== socket) return;
@@ -236,7 +237,7 @@ export class SurfaceClient {
   }
 
   private scheduleReconnect(): void {
-    if (this.reconnectTimer || this.disposed || this.ended) return;
+    if (this.stopReconnectTimer || this.disposed || this.ended) return;
     this.failures += 1;
     const delay = this.dependencies.isPaused() ? SLOW_BACKOFF_MS : Math.min(500 * 2 ** Math.min(this.failures - 1, 10), MAX_BACKOFF_MS);
     this.handlers.onConnection({ status: 'reconnecting', attempt: this.failures });
@@ -246,14 +247,12 @@ export class SurfaceClient {
       void this.connect();
     };
     this.wakeCleanup = this.dependencies.onWake(wake);
-    this.reconnectTimer = setTimeout(wake, delay);
+    this.stopReconnectTimer = afterDelay(delay, wake);
   }
 
   private cancelReconnect(): void {
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
+    this.stopReconnectTimer?.();
+    this.stopReconnectTimer = null;
     this.wakeCleanup?.();
     this.wakeCleanup = null;
   }

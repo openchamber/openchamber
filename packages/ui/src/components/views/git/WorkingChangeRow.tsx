@@ -9,6 +9,7 @@ import type { DiffData, FileEntry } from '../diffView/types';
 import type { HunkDiffAction } from './HunkActions';
 import type { WorkingEntryFindProps } from './useWorkingDiffNavigation';
 import { STAGED_ORIGIN, WORKING_ORIGIN } from './workingCommentOrigins';
+import { workingFileHeaderTestId } from './workingEntry';
 
 export const StageActionButton: React.FC<{
   symbol: '+' | '-';
@@ -74,6 +75,7 @@ export const WorkingChangeRow = React.memo<WorkingChangeRowProps>(({
 }) => {
   const { t } = useI18n();
   const path = file.path;
+  const headerTestId = workingFileHeaderTestId(commentLabel ?? path, staged);
   const [near, setNear] = React.useState(initiallyNear);
   const [focused, setFocused] = React.useState(false);
   const [keepEntry, setKeepEntry] = React.useState(false);
@@ -132,6 +134,7 @@ export const WorkingChangeRow = React.memo<WorkingChangeRowProps>(({
           onExpandedChange={onExpandedChange}
           retentionRef={retentionRef}
           headerRef={headerRef}
+          headerTestId={headerTestId}
           registerSectionRef={noopRegisterSection}
           showOpenInEditorAction
           isOpeningInEditor={isOpeningInEditor}
@@ -180,6 +183,7 @@ export const WorkingChangeRow = React.memo<WorkingChangeRowProps>(({
         />
       ) : (
         <div
+          data-testid={headerTestId}
           role="button"
           tabIndex={0}
           aria-expanded={false}
