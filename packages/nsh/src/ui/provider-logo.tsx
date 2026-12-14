@@ -26,7 +26,12 @@ type Source = "local" | "remote" | "none";
 
 export function ProviderLogo(props: ProviderLogoProps) {
   const sources = () => providerLogoSources(props.providerId, bundledProviderLogos);
-  const source = signal<Source>(sources().localLogoSrc ? "local" : "remote");
+  const failed = signal<{ providerId: string; source: Source } | null>(null);
+  const source = (): Source => {
+    const fallen = failed();
+    if (fallen && fallen.providerId === props.providerId) return fallen.source;
+    return sources().localLogoSrc ? "local" : "remote";
+  };
   const undrawable = signal<ReadonlySet<string>>(new Set());
   const standsIn = (image: ProviderImage | undefined) =>
     image !== undefined && !image.failed && !(image.url && undrawable().has(image.url));
@@ -40,7 +45,7 @@ export function ProviderLogo(props: ProviderLogoProps) {
     return null;
   };
   const failLogo = () => {
-    source.set(source() === "local" && sources().localLogoSrc ? "remote" : "none");
+    failed.set({ providerId: props.providerId, source: source() === "local" && sources().localLogoSrc ? "remote" : "none" });
     props.onError?.();
   };
 

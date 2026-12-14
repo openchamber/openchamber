@@ -11,6 +11,7 @@ export type SwitchProps = {
   disabled?: boolean;
   loading?: boolean;
   size?: SwitchSize;
+  tone?: "primary" | "info";
   class?: string;
   testID?: string;
 };
@@ -30,7 +31,7 @@ export function Switch(props: SwitchProps) {
       accessibilityState={{ checked: props.checked, disabled: props.disabled === true, busy: props.loading === true }}
       disabled={props.disabled}
       onPress={() => props.onChange?.(!props.checked)}
-      class={`group shrink-0 flex-row items-center rounded-full p-0.5 bg-interactive-border checked:bg-primary transition-colors ${FOCUS_FILL} ${size().track} ${props.class ?? ""}`}
+      class={`group shrink-0 flex-row items-center rounded-full p-0.5 bg-interactive-border transition-colors ${props.tone === "info" ? "checked:bg-status-info" : "checked:bg-primary"} ${FOCUS_FILL} ${size().track} ${props.class ?? ""}`}
     >
       <View
         testID={props.testID ? `${props.testID}-thumb` : undefined}

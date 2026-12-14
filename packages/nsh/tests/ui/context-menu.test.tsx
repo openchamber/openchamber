@@ -26,6 +26,15 @@ describe("ContextMenu", () => {
     expect(app.shows("id:item-rename")).toBe(true);
   });
 
+  test("the second Down after a right click selects the second enabled item", async () => {
+    const app = await openUnit("context-menu", {}, { nearBottom: "true" });
+    await app.rightClick("id:trigger");
+    await app.keyboard.press("down");
+    await app.keyboard.press("down");
+    await app.keyboard.press("enter");
+    expect(probeCount(app, "select:archive")).toBe(1);
+  });
+
   test("Escape closes it without running an item", async () => {
     const app = await openUnit("context-menu");
     await app.rightClick("id:trigger");

@@ -19,7 +19,7 @@ export type ConfirmDialog = {
   dialog: JSX.Element;
 };
 
-export function useConfirmDialog(strings: ConfirmDialogStrings = { cancel: "Cancel" }, testID?: string): ConfirmDialog {
+export function useConfirmRequest(strings: ConfirmDialogStrings = { cancel: "Cancel" }, testID?: string): Pick<ConfirmDialog, "confirm"> & { renderDialog: () => JSX.Element } {
   const request = signal<ConfirmRequest | null>(null);
   let pending: ((choice: boolean) => void) | null = null;
 
@@ -45,14 +45,14 @@ export function useConfirmDialog(strings: ConfirmDialogStrings = { cancel: "Canc
   };
 
   const id = (part: string) => (testID ? `${testID}-${part}` : undefined);
-  const dialog = (
+  const renderDialog = () => (
     <Dialog
       open={request() !== null}
       onOpenChange={(open) => {
         if (!open) settle(false);
       }}
     >
-      <DialogContent testID={id("popup")} class="max-w-md" autoFocus>
+      <DialogContent testID={id("popup")} backdropTestID={id("backdrop")} class="max-w-md">
         <DialogHeader testID={id("header")}>
           <DialogTitle testID={id("title")}>{request()?.title ?? ""}</DialogTitle>
           <DialogDescription testID={id("message")}>{request()?.message ?? ""}</DialogDescription>
@@ -61,6 +61,7 @@ export function useConfirmDialog(strings: ConfirmDialogStrings = { cancel: "Canc
           <Button
             testID={id("decline")}
             size="sm"
+            autoFocus
             variant="outline"
             label={request()?.decline ?? strings.cancel}
             onPress={() => settle(false)}
@@ -77,5 +78,10 @@ export function useConfirmDialog(strings: ConfirmDialogStrings = { cancel: "Canc
     </Dialog>
   );
 
-  return { confirm, dialog };
+  return { confirm, renderDialog };
+}
+
+export function useConfirmDialog(strings?: ConfirmDialogStrings, testID?: string): ConfirmDialog {
+  const { confirm, renderDialog } = useConfirmRequest(strings, testID);
+  return { confirm, dialog: renderDialog() };
 }

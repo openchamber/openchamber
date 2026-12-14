@@ -2,7 +2,8 @@ import { signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Select as BaseSelect } from "nsh/base";
 
-import { FLOATING_SHADOW, FloatingEdges } from "./elevation";
+import { MenuTooltipScope, useMenuTooltipScope } from "./dropdown-menu/menu-window-dismiss";
+import { FLOATING_SHADOW } from "./elevation";
 import { Icon } from "./icon";
 import { SelectTrigger } from "./select-trigger";
 import type { SelectOption } from "./select.states";
@@ -32,10 +33,10 @@ export type SelectProps = {
   testID?: string;
 };
 
-const BLUR = { maskImage: "linear-gradient(#000, #000)" };
-
 export function Select(props: SelectProps) {
   const own = signal<string | null>(props.defaultValue ?? null);
+  const ownOpen = signal(props.defaultOpen ?? false);
+  const tooltipScope = useMenuTooltipScope(() => props.open ?? ownOpen());
   const value = () => (props.value !== undefined ? props.value : own());
   const triggerWidth = signal(0);
   const chosen = () => props.options.find((option) => option.value === value());
@@ -65,9 +66,12 @@ export function Select(props: SelectProps) {
         own.set(next);
         props.onValueChange?.(next);
       }}
-      onOpenChange={({ open }) => props.onOpenChange?.(open)}
+      onOpenChange={({ open }) => {
+        ownOpen.set(open);
+        props.onOpenChange?.(open);
+      }}
       popupClass={`relative rounded-xl bg-oc-glass-popover pr-1.5 text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] transition duration-[251ms] ease-out ${FLOATING_SHADOW} ${props.popupClass ?? ""}`}
-      popupStyle={props.fitContent ? BLUR : { ...BLUR, minWidth: triggerWidth() + 6 }}
+      popupStyle={props.fitContent ? undefined : { minWidth: triggerWidth() + 6 }}
       popupStartingClass="opacity-0 scale-95"
       popupEndingClass="opacity-0 scale-95 duration-[110ms] ease-in"
       listClass={`p-1 ${props.fitContent ? "" : "w-full"}`}
@@ -88,7 +92,9 @@ export function Select(props: SelectProps) {
         const option = optionOf(entry.value);
         return (
           <View testID={props.testID ? `${props.testID}-item-${entry.value}` : undefined} class="relative flex-1 flex-row items-center gap-2 rounded-[9px] py-1.5 pe-8 ps-2 group-hover:bg-interactive-hover group-focus:bg-interactive-hover group-disabled:opacity-50">
-            {option && props.renderOption ? props.renderOption(option) : <Text class="shrink">{entry.title}</Text>}
+            <MenuTooltipScope.Provider value={tooltipScope}>
+              {option && props.renderOption ? props.renderOption(option) : <Text class="shrink">{entry.title}</Text>}
+            </MenuTooltipScope.Provider>
             <View class="absolute end-2 size-3.5 items-center justify-center opacity-0 group-selected:opacity-100">
               <Icon name="check" class="text-foreground" />
             </View>

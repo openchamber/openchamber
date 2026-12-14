@@ -16,6 +16,6 @@ export function Edge(props: EdgeProps) {
   );
 }
 
-export function TopLight(props: { radius: number; class: string }) {
-  return <View class={`pointer-events-none absolute top-0 h-px ${props.class}`} style={{ left: props.radius, right: props.radius }} />;
+export function TopLight(props: { radius: number; class: string; testID?: string }) {
+  return <View testID={props.testID} class={`pointer-events-none absolute top-0 h-px ${props.class}`} style={{ left: props.radius, right: props.radius }} />;
 }

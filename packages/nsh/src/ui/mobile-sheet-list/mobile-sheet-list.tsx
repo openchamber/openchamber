@@ -6,7 +6,7 @@ import type { IconName } from "../icon";
 import { Input } from "../input/input";
 
 export const PICKER_SECTION_HEADER_CLASS =
-  "flex-row items-center gap-2 px-2 py-1.5 text-[12px] leading-[17px] font-semibold uppercase tracking-wider text-muted-foreground";
+  "flex-row items-center gap-2 px-2 py-1.5 text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-semibold uppercase tracking-wider text-muted-foreground";
 
 export type MobileSheetSectionProps = {
   title: string;
@@ -36,7 +36,10 @@ export type MobileSheetRowProps = {
   destructive?: boolean;
   disabled?: boolean;
   onPress?: () => void;
-  label: string;
+  label?: JSX.Element;
+  content?: JSX.Element;
+  labelDirection?: "auto";
+  accessibilityLabel?: string;
   testID?: string;
   rowTestID?: string;
 };
@@ -57,14 +60,14 @@ export function MobileSheetRow(props: MobileSheetRowProps) {
       <View
         testID={props.testID}
         role="button"
-        accessibilityLabel={props.label}
+        accessibilityLabel={props.accessibilityLabel}
         accessibilityState={{ disabled: props.disabled === true, current: props.selected ? true : undefined }}
         disabled={props.disabled}
         onPress={props.onPress}
-        class="min-w-0 flex-1 flex-row items-center gap-2.5 self-stretch rounded-[7px] px-2 text-[12.5px] leading-[18px] font-medium active:bg-interactive-hover disabled:opacity-50"
+        class="min-w-0 flex-1 flex-row items-center gap-2.5 self-stretch rounded-[7px] px-2 text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-medium active:bg-interactive-hover disabled:opacity-50"
       >
         {props.icon ? <Icon name={props.icon} class={`size-4 ${iconTone()}`} /> : props.leading}
-        <Text class="min-w-0 flex-1 truncate text-start">{props.label}</Text>
+        {props.content ? <View class="min-w-0 flex-1 flex-row items-center">{props.content}</View> : <Text class="min-w-0 flex-1 truncate text-start" style={props.labelDirection ? { writingDirection: props.labelDirection } : undefined}>{props.label}</Text>}
         {props.meta ? <Text class="shrink-0 font-normal text-muted-foreground">{props.meta}</Text> : null}
         {props.selected ? <Icon name="check" class="size-4" /> : null}
       </View>
@@ -79,6 +82,7 @@ export type MobileSheetSearchProps = {
   placeholder: string;
   actions?: JSX.Element;
   testID?: string;
+  inputTestID?: string;
 };
 
 export function MobileSheetSearch(props: MobileSheetSearchProps) {
@@ -87,14 +91,15 @@ export function MobileSheetSearch(props: MobileSheetSearchProps) {
       <View class="relative min-w-0 flex-1 flex-row items-center">
         <Icon name="search" class="absolute start-2.5 size-3.5 text-muted-foreground" />
         <Input
+          testID={props.inputTestID}
           bare
           size="compact"
           value={props.value}
           onChange={props.onChange}
           label={props.placeholder}
           placeholder={props.placeholder}
-          class="rounded-none ps-8 pe-0"
-          inputClass="text-[12.5px]"
+          class="rounded-none ps-8 pe-0 pointer-coarse:min-h-9"
+          inputClass="text-[12.5px] pointer-coarse:text-[16px]"
         />
       </View>
       {props.actions}

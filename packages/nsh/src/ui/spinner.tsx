@@ -1,5 +1,6 @@
 import { Image, View } from "nsh";
 
+import { useButtonIcon } from "./button-icon-slot";
 import { spinnerPhase } from "./clock";
 import bar from "./spinner-bar.svg";
 import { SPINNER_BARS } from "./spinner.states";
@@ -14,6 +15,7 @@ export type SpinnerProps = {
 };
 
 export function Spinner(props: SpinnerProps) {
+  useButtonIcon();
   const lit = spinnerPhase(() => true, SPINNER_BARS);
   return (
     <View

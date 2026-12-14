@@ -1,6 +1,7 @@
 import { computed, effect, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 
+import { dialogTextField } from "../dialog/focus-scope";
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
 
@@ -85,6 +86,7 @@ function Step(props: {
 }
 
 export function NumberInput(props: NumberInputProps) {
+  const registerField = dialogTextField();
   const min = () => props.min ?? -Infinity;
   const max = () => props.max ?? Infinity;
   const step = () => props.step ?? 1;
@@ -192,6 +194,7 @@ export function NumberInput(props: NumberInputProps) {
         </View>
       ) : (
         <Input
+          ref={(node) => registerField({ focus: () => node.focus(), available: () => props.disabled !== true })}
           testID={partID("field")}
           value={draft()}
           placeholder={props.placeholder}

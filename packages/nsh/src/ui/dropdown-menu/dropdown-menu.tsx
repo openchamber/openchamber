@@ -1,14 +1,15 @@
 import { cleanup, context, effect, keymap, signal, Text, untracked, View } from "nsh";
-import type { JSX, ViewRef } from "nsh";
-import { Menu, MenuItem, MenuSeparator, Submenu } from "nsh/base";
-import type { Align, OpenChangeReason, Placement } from "nsh/base";
+import type { Bounds, JSX, ViewRef } from "nsh";
+import { Menu, MenuItem, MenuSeparator, Popover, Submenu } from "nsh/base";
+import type { Align, MenuProps, OpenChangeReason, Placement } from "nsh/base";
 
+import { FLOATING_SHADOW } from "../elevation";
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
 import { DROPDOWN_NAVIGATION_KEYS, nextNavigableItem } from "./dropdown-navigation";
 import type { DropdownNavigationKey } from "./dropdown-navigation";
 import { useMenuDisabledReason } from "./menu-availability";
-import { useMenuWindowDismiss } from "./menu-window-dismiss";
+import { MenuTooltipScope, useMenuTooltipScope, useMenuWindowDismiss } from "./menu-window-dismiss";
 
 export type DropdownOpenChangeReason = OpenChangeReason | "windowBlur";
 
@@ -69,6 +70,10 @@ function createRegistry() {
 type Registry = ReturnType<typeof createRegistry>;
 
 const MenuRegistry = context<Registry | null>(null);
+
+export const MainCollisionBoundary = context<(() => ViewRef | null) | null>(null);
+
+const BASE_UI_COLLISION_PADDING = 5;
 const MenuLevel = context<number>(0);
 
 function useEntry(disabled: () => boolean) {
@@ -92,12 +97,14 @@ function useEntry(disabled: () => boolean) {
 }
 
 export const DROPDOWN_MENU_POPUP_CLASS =
-  "min-w-[8rem] rounded-xl p-[3.5px] border-[0.5px] border-oc-elevation-ring bg-dropdown-popup-bg text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.08),0_4px_10px_-2px_rgba(0,0,0,0.11),0_14px_28px_-6px_rgba(0,0,0,0.12)] dark:shadow-[0_0_0_0.5px_rgba(0,0,0,0.55),0_8px_16px_0_rgba(0,0,0,0.25),0_4px_8px_0_rgba(0,0,0,0.25)] transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity";
+  `min-w-[8rem] rounded-xl p-[3.5px] bg-dropdown-popup-bg text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] ${FLOATING_SHADOW} transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity`;
+
+export const DROPDOWN_MENU_SUB_POPUP_CLASS = `${DROPDOWN_MENU_POPUP_CLASS} origin-top-left rtl:origin-top-right`;
+
+export const DROPDOWN_MENU_SUB_ALIGN_OFFSET = 4;
 
 export const DROPDOWN_MENU_POPUP_STARTING_CLASS = "opacity-0 scale-95";
 export const DROPDOWN_MENU_POPUP_ENDING_CLASS = "opacity-0 scale-95 duration-[110ms] ease-in";
-
-const POPUP_STYLE = { maskImage: "linear-gradient(#000, #000)" };
 
 const ORIGIN = {
   bottom: { start: "origin-top-left rtl:origin-top-right", center: "origin-top", end: "origin-top-right rtl:origin-top-left" },
@@ -106,9 +113,9 @@ const ORIGIN = {
   left: { start: "origin-top-right", center: "origin-right", end: "origin-bottom-right" },
 } satisfies Record<Placement, Record<Align, string>>;
 
-const ROW = "relative flex-row gap-2 rounded-[9px] text-[13.5px] leading-[20px] hover:bg-interactive-hover focus:bg-interactive-hover";
+const ROW = "relative flex-row gap-2 rounded-[9px] text-[13.5px] leading-[20px] hover:bg-interactive-hover focus-visible:bg-interactive-hover";
 
-export const DROPDOWN_MENU_ITEM_CLASS = `group ${ROW} items-center px-2 py-1 disabled:bg-transparent disabled:opacity-50 data-destructive:text-destructive data-destructive:hover:bg-dropdown-item-destructive-hover data-destructive:focus:bg-dropdown-item-destructive-hover`;
+export const DROPDOWN_MENU_ITEM_CLASS = `group ${ROW} items-center px-2 py-1 disabled:bg-transparent disabled:opacity-50 data-destructive:text-destructive data-destructive:hover:bg-dropdown-item-destructive-hover data-destructive:focus-visible:bg-dropdown-item-destructive-hover`;
 
 const CHECKABLE_ITEM_CLASS = `group ${ROW} items-start py-1 ps-2 pe-8 disabled:bg-transparent disabled:opacity-50`;
 
@@ -122,6 +129,13 @@ export type DropdownMenuProps = {
   side?: Placement;
   align?: Align;
   sideOffset?: number;
+  alignOffset?: number;
+  margin?: number;
+  collisionPadding?: number;
+  collisionSide?: MenuProps["collisionSide"];
+  constrainToMain?: boolean;
+  /** The popup was placed: its side, its frame in the root view (its whole box) and the room on that side. */
+  onPosition?: (event: { placement: Placement; bounds: Bounds; available: { width: number; height: number } }) => void;
   contentClass?: string;
   testID?: string;
   children?: JSX.Element;
@@ -135,7 +149,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
     if (props.open === undefined) own.set(open);
   };
   const registry = createRegistry();
-  useMenuWindowDismiss(isOpen, () => change(false, "windowBlur"));
+  const tooltipScope = useMenuWindowDismiss(isOpen, () => change(false, "windowBlur"));
   effect(() => {
     if (!isOpen()) return;
     const bindings = Object.fromEntries(
@@ -145,6 +159,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
   });
   const side = () => props.side ?? "bottom";
   const align = () => props.align ?? "start";
+  const main = MainCollisionBoundary();
   return (
     <Menu
       testID={props.testID}
@@ -154,16 +169,32 @@ export function DropdownMenu(props: DropdownMenuProps) {
       placement={side()}
       align={align()}
       offset={props.sideOffset ?? 4}
+      alignOffset={props.alignOffset ?? 0}
+      margin={props.margin}
+      collisionPadding={props.collisionPadding ?? (props.margin === undefined ? BASE_UI_COLLISION_PADDING : undefined)}
+      collisionBoundary={props.constrainToMain ? main?.() ?? undefined : undefined}
+      collisionSide={props.collisionSide}
+      onPosition={props.onPosition ? ({ placement, bounds, available }) => props.onPosition?.({ placement, bounds, available }) : undefined}
       popupClass={[DROPDOWN_MENU_POPUP_CLASS, ORIGIN[side()][align()], props.contentClass].filter(Boolean).join(" ")}
-      popupStyle={POPUP_STYLE}
       popupStartingClass={DROPDOWN_MENU_POPUP_STARTING_CLASS}
       popupEndingClass={DROPDOWN_MENU_POPUP_ENDING_CLASS}
       trigger={props.trigger}
     >
-      <MenuRegistry.Provider value={registry}>
-        <MenuLevel.Provider value={0}>{props.children}</MenuLevel.Provider>
-      </MenuRegistry.Provider>
+      <MenuTooltipScope.Provider value={tooltipScope}>
+        <MenuRegistry.Provider value={registry}>
+          <MenuLevel.Provider value={0}>{props.children}</MenuLevel.Provider>
+        </MenuRegistry.Provider>
+      </MenuTooltipScope.Provider>
     </Menu>
+  );
+}
+
+export function MenuPopover(props: Parameters<typeof Popover>[0] & { open: boolean }) {
+  const tooltipScope = useMenuTooltipScope(() => props.open);
+  return (
+    <Popover {...props}>
+      <MenuTooltipScope.Provider value={tooltipScope}>{props.children}</MenuTooltipScope.Provider>
+    </Popover>
   );
 }
 
@@ -218,7 +249,7 @@ export function DropdownMenuItem(props: DropdownMenuItemProps) {
         destructive={props.variant === "destructive"}
         closeOnSelect={props.closeOnSelect}
         onSelect={props.onSelect}
-        accessibilityLabel={props.accessibilityLabel}
+        accessibilityLabel={props.accessibilityLabel ?? props.label}
         class={[DROPDOWN_MENU_ITEM_CLASS, props.inset ? "ps-8" : "", props.class].filter(Boolean).join(" ")}
       >
         {props.icon ? <Icon name={props.icon} class="size-3.5 text-muted-foreground group-data-destructive:text-destructive" /> : null}
@@ -238,6 +269,7 @@ function CheckMark() {
 
 type CheckableProps = {
   label: string;
+  description?: string;
   disabled?: boolean;
   closeOnSelect?: boolean;
   testID?: string;
@@ -260,7 +292,12 @@ function CheckableItem(props: CheckableProps & { role: "menuitemcheckbox" | "men
         onSelect={props.onSelect}
         class={[CHECKABLE_ITEM_CLASS, props.class].filter(Boolean).join(" ")}
       >
-        <Text>{props.label}</Text>
+        {props.description === undefined ? <Text>{props.label}</Text> : (
+          <View>
+            <Text>{props.label}</Text>
+            <Text class="max-w-48 text-[12.5px] leading-[18px] text-muted-foreground">{props.description}</Text>
+          </View>
+        )}
         <CheckMark />
       </MenuItem>
     </View>
@@ -308,6 +345,9 @@ export function DropdownMenuSeparator(props: { testID?: string }) {
 
 export type DropdownMenuSubProps = {
   label: string;
+  contentClass?: string;
+  icon?: IconName;
+  detail?: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   disabled?: boolean;
@@ -339,6 +379,8 @@ export function DropdownMenuSub(props: DropdownMenuSubProps) {
       <Submenu
         open={props.open}
         offset={-4}
+        alignOffset={DROPDOWN_MENU_SUB_ALIGN_OFFSET}
+        popupClass={[DROPDOWN_MENU_SUB_POPUP_CLASS, props.contentClass].filter(Boolean).join(" ")}
         disabled={disabled()}
         onOpenChange={({ open }) => props.onOpenChange?.(open)}
         trigger={
@@ -350,7 +392,9 @@ export function DropdownMenuSub(props: DropdownMenuSubProps) {
             onBlur={tracked.onFocusOut}
             class={DROPDOWN_MENU_SUB_TRIGGER_CLASS}
           >
-            <Text>{props.label}</Text>
+            {props.icon ? <Icon name={props.icon} class="size-3.5 text-muted-foreground" /> : null}
+            <Text class={props.icon || props.detail ? "flex-1" : undefined}>{props.label}</Text>
+            {props.detail ? <Text class="ms-4 text-muted-foreground">{props.detail}</Text> : null}
             <Icon name="arrow-right-s" class="ms-auto size-3.5 text-muted-foreground rtl:-scale-x-100" />
           </View>
         }

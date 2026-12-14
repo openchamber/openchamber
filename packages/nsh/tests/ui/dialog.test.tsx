@@ -163,4 +163,55 @@ describe("Dialog", () => {
       });
     }
   }
+
+  describe("focus as it opens and closes, as React's dialog", () => {
+    const openFocus = () => openUnit("dialog", {}, { focus: "true" });
+
+    test("a dialog over a focused field takes the focus, so Escape closes it", async () => {
+      const app = await openFocus();
+      await app.type("id:focus-outside", "draft");
+      await app.press("id:focus-open-confirm");
+      await app.waitFor("id:focus-confirm");
+      await app.waitUntil(() => probeCount(app, "focus:outside-blur") === 1);
+      await app.keyboard.press("escape");
+      await app.waitFor("id:focus-confirm", { state: "gone" });
+      expect(app.value("id:focus-outside >> role:textbox")).toBe("draft");
+    });
+
+    test("a dialog with a text field focuses the field, not the button before it", async () => {
+      const app = await openFocus();
+      await app.press("id:focus-open-form");
+      await app.waitFor("id:focus-form");
+      await app.wait(50);
+      await app.keyboard.press("x");
+      expect(app.value("id:focus-form-name >> role:textbox")).toBe("x");
+      expect(probeCount(app, "focus:help")).toBe(0);
+    });
+
+    test("a confirmation dialog focuses its box, no button: Space and Return press nothing", async () => {
+      const app = await openFocus();
+      await app.type("id:focus-outside", "draft");
+      await app.press("id:focus-open-confirm");
+      await app.waitFor("id:focus-confirm");
+      // The focus left the field for the dialog, and no button has it.
+      await app.waitUntil(() => probeCount(app, "focus:outside-blur") === 1);
+      await app.keyboard.press("space");
+      await app.keyboard.press("enter");
+      expect(probeCount(app, "focus:cancel")).toBe(0);
+      expect(probeCount(app, "focus:delete")).toBe(0);
+      expect(shows(app, "focus-confirm")).toBe(true);
+    });
+
+    test("closing gives the focus back to the trigger that opened it", async () => {
+      const app = await openFocus();
+      await app.press("id:focus-trigger");
+      await app.waitFor("id:focus-triggered");
+      await app.keyboard.press("escape");
+      await app.waitFor("id:focus-triggered", { state: "gone" });
+      await app.wait(50);
+      // The trigger has the focus: Space presses it and the dialog opens again.
+      await app.keyboard.press("space");
+      await app.waitUntil(() => probeCount(app, "focus:trigger-open") === 2);
+    });
+  });
 });

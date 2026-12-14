@@ -1,8 +1,10 @@
 import { context, effect, keymap, signal, split, View } from "nsh";
+import type { InputRef } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 import type { InputProps as BaseInputProps } from "nsh/base";
 
 import { reportFocus } from "../../host/focus";
+import { dialogTextField } from "../dialog/focus-scope";
 import { Edge, TopLight } from "../edge";
 
 export type InputSize = "default" | "compact";
@@ -15,6 +17,7 @@ export type InputProps = {
   disabled?: boolean;
   invalid?: boolean;
   bare?: boolean;
+  masked?: boolean;
   label?: string;
   autoFocus?: boolean;
   onChange?: (value: string) => void;
@@ -25,6 +28,8 @@ export type InputProps = {
   testID?: string;
   class?: string;
   inputClass?: string;
+  inputRef?: (node: InputRef) => void;
+  onKeyPress?: (event: { key: string }) => void;
 };
 
 const SIZE = {
@@ -51,18 +56,24 @@ export function FieldEdges(props: { radius: number; invalid?: boolean }) {
 }
 
 export function NativeInput(props: BaseInputProps & { onEscape?: () => void }) {
-  const [keys, native] = split(props, ["onEscape", "onFocus", "onBlur", "onCompositionChange"]);
+  const [keys, native] = split(props, ["onEscape", "onFocus", "onBlur", "onCompositionChange", "ref"]);
   const escapeAction = InputEscapeAction();
+  const registerField = dialogTextField();
   const focused = signal(false);
   const composing = signal(false);
   effect(() => {
     if (!focused() || composing()) return;
     const action = keys.onEscape ?? escapeAction;
-    if (action) return keymap.bind("escape", action, { when: "always", forFocus: true });
+    if (action) return keymap.bind("escape", action, { when: "always", forFocus: true, overFocused: true });
   });
   return (
     <BaseInput
       {...native}
+      ref={(node: InputRef) => {
+        registerField({ focus: () => node.focus(), available: () => native.disabled !== true });
+        const ref = keys.ref;
+        if (typeof ref === "function") ref(node);
+      }}
       onFocus={() => {
         focused.set(true);
         keys.onFocus?.();
@@ -90,9 +101,13 @@ export function Input(props: InputProps) {
     <View testID={props.testID} class={classes()}>
       {props.bare ? null : <FieldEdges radius={7} invalid={props.invalid} />}
       <NativeInput
-        ref={report.ref}
+        ref={(node) => {
+          report.ref(node);
+          props.inputRef?.(node);
+        }}
         value={props.value ?? ""}
         placeholder={props.placeholder}
+        masked={props.masked}
         readonly={props.disabled}
         disabled={props.disabled}
         autoFocus={props.autoFocus}
@@ -103,6 +118,7 @@ export function Input(props: InputProps) {
         accessibilityState={{ disabled: props.disabled === true, invalid: props.invalid === true }}
         onChange={({ value }) => props.onChange?.(value)}
         onSubmit={({ text }) => props.onSubmit?.(text)}
+        onKeyPress={(event) => props.onKeyPress?.(event)}
         onFocus={() => {
           report.onFocus();
           props.onFocus?.();

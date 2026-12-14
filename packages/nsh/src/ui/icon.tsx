@@ -1,5 +1,6 @@
 import { Image } from "nsh";
 
+import { useButtonIcon } from "./button-icon-slot";
 import { icons } from "./icons";
 import type { IconName } from "./icons";
 
@@ -9,8 +10,10 @@ export type IconProps = {
   name: IconName;
   class?: string;
   testID?: string;
+  accessibilityElementsHidden?: boolean;
 };
 
 export function Icon(props: IconProps) {
-  return <Image testID={props.testID} src={icons[props.name]} class={`shrink-0 size-4 tint-current ${props.class ?? ""}`} />;
+  useButtonIcon();
+  return <Image testID={props.testID} accessibilityElementsHidden={props.accessibilityElementsHidden} src={icons[props.name]} class={`shrink-0 size-4 tint-current ${props.class ?? ""}`} />;
 }

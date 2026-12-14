@@ -1,8 +1,9 @@
-import { platform, signal, Text, View } from "nsh";
+import { cleanup, effect, inputModality, keymap, platform, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Tooltip as BaseTooltip } from "nsh/base";
 
-import { FLOATING_SHADOW, FloatingEdges } from "./elevation";
+import { menuOpen, MenuTooltipScope, tooltipBlockedByMenu } from "./dropdown-menu/menu-window-dismiss";
+import { FLOATING_SHADOW } from "./elevation";
 import type { TooltipSide } from "./tooltip.states";
 
 export const TOOLTIP_DELAY = 300;
@@ -29,8 +30,6 @@ const SURFACE = {
   card: `bg-oc-glass-popover ${FLOATING_SHADOW}`,
 };
 
-const BLUR = { maskImage: "linear-gradient(#000, #000)" };
-
 function Arrow(props: { side: TooltipSide }) {
   const place = {
     top: "bottom-[-6px] rotate-180",
@@ -47,28 +46,31 @@ function Arrow(props: { side: TooltipSide }) {
 }
 
 export function TooltipContent(props: TooltipContentProps) {
+  const scope = MenuTooltipScope();
+  const blocked = () => tooltipBlockedByMenu(scope);
   const surface = () => props.surface ?? "label";
   const content = () => {
     const child = props.children;
     return Object(child) instanceof String ? <Text>{child}</Text> : child;
   };
-  return (
+  // The menu's open state is read here, in the tooltip's own render, and not while its element is
+  // built: a component is called where its element is written, so reading it there made every
+  // scope holding a tooltip re-render whenever a menu opened, which rebuilt and closed the menu.
+  return () => (
     <BaseTooltip
       testID={props.testID}
-      open={props.open}
-      disabled={props.disabled}
+      open={blocked() ? false : props.open}
+      disabled={blocked() || props.disabled}
       placement={props.side ?? "top"}
       align={props.align ?? "center"}
       offset={props.sideOffset ?? 0}
       delay={props.delay ?? TOOLTIP_DELAY}
       onOpenChange={({ open }) => props.onOpenChange?.(open)}
-      class={`relative rounded-xl px-3 py-1.5 text-[12.5px] leading-[18px] text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] transition duration-[251ms] ease-out ${SURFACE[surface()]} ${props.showArrow ? "overflow-visible" : "overflow-hidden"} ${props.class ?? ""}`}
-      style={BLUR}
+      class={`relative rounded-xl px-3 py-1.5 text-[12.5px] leading-[18px] text-balance text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity ${SURFACE[surface()]} ${props.showArrow ? "overflow-visible" : "overflow-hidden"} ${props.class ?? ""}`}
       startingClass="opacity-0 scale-95"
       endingClass="opacity-0 scale-95 duration-[110ms] ease-in"
     >
       {content()}
-      {surface() === "card" ? <FloatingEdges radius={12} /> : null}
       {props.showArrow ? <Arrow side={props.side ?? "top"} /> : null}
     </BaseTooltip>
   );
@@ -82,29 +84,72 @@ export type TooltipProps = TooltipContentProps & {
 
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
 
-export function Tooltip(props: TooltipProps) {
+// Keep the web header hint on the interactive view that receives pointer and focus events.
+export function useWebHeaderTooltip() {
+  const open = signal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const close = () => {
+    clearTimeout(timer);
+    open.set(false);
+  };
+  cleanup(() => clearTimeout(timer));
+  effect(() => {
+    if (menuOpen()) {
+      close();
+      return;
+    }
+    if (open()) return keymap.bind("escape", close, { when: "always", overFocused: true });
+  });
+  return {
+    open: () => platform.os === "web" ? open() : undefined,
+    close,
+    events: platform.os === "web" ? {
+      onMouseEnter: () => {
+        clearTimeout(timer);
+        if (!menuOpen()) timer = setTimeout(() => open.set(true), TOOLTIP_DELAY);
+      },
+      onMouseLeave: close,
+      onFocus: () => {
+        if (!menuOpen() && inputModality() === "keyboard") open.set(true);
+      },
+      onBlur: close,
+    } : {},
+  };
+}
+
+// The trigger's side of a tooltip, for a view that must carry it itself rather than sit inside
+// `Tooltip`'s own view: a submenu trigger, whose root `Submenu` makes the menu item.
+export function useTooltipTrigger(props: TooltipProps) {
   const longPressOpen = signal(false);
   let closeTimer: number | undefined;
   const open = () => (props.open !== undefined ? props.open : longPressOpen() ? true : undefined);
+  return {
+    delayLongPress: LONG_PRESS_DELAY,
+    onLongPress: () =>
+      touch && props.open === undefined
+        ? () => {
+            longPressOpen.set(true);
+            if (closeTimer !== undefined) clearTimeout(closeTimer);
+            closeTimer = setTimeout(() => longPressOpen.set(false), LONG_PRESS_CLOSE_DELAY);
+          }
+        : undefined,
+    tooltip: () => (
+      <TooltipContent {...props} open={open()}>
+        {props.content}
+      </TooltipContent>
+    ),
+  };
+}
+
+export function Tooltip(props: TooltipProps) {
+  const trigger = useTooltipTrigger(props);
   return (
     <View
       testID={props.triggerTestID}
       class={props.triggerClass}
-      delayLongPress={LONG_PRESS_DELAY}
-      onLongPress={
-        touch && props.open === undefined
-          ? () => {
-              longPressOpen.set(true);
-              if (closeTimer !== undefined) clearTimeout(closeTimer);
-              closeTimer = setTimeout(() => longPressOpen.set(false), LONG_PRESS_CLOSE_DELAY);
-            }
-          : undefined
-      }
-      tooltip={
-        <TooltipContent {...props} open={open()}>
-          {props.content}
-        </TooltipContent>
-      }
+      delayLongPress={trigger.delayLongPress}
+      onLongPress={trigger.onLongPress()}
+      tooltip={trigger.tooltip()}
     >
       {props.children}
     </View>

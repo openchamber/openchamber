@@ -1,5 +1,5 @@
-import { computed, effect, PanResponder, platform, Scroll, signal, Text, View } from "nsh";
-import type { JSX, Point, ScrollRef, ViewRef, WheelEvent } from "nsh";
+import { colorScheme, computed, effect, PanResponder, platform, Scroll, signal, Text, token, View } from "nsh";
+import type { JSX, Point, ScrollRef, ViewStyle, ViewRef, WheelEvent } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 
 import { Icon } from "./icon";
@@ -40,6 +40,12 @@ export type SortableTabsStripProps = {
   iconOnly?: boolean;
   animateActivePill?: boolean;
   intrinsicWidth?: boolean;
+  tabHeight?: number;
+  /** The phone drawer's pill strip: the track fills its 36px header row
+      instead of growing from the tabs, and below the web strip's 23rem
+      container width a tab insets by 8px and an icon-only tab keeps a 36px
+      body, as `pill-tabs__track`/`pill-tabs__button` do in React. */
+  compactPill?: boolean;
   direction?: "ltr" | "rtl";
   class?: string;
   testID?: string;
@@ -49,6 +55,26 @@ type TabBox = { x: number; width: number };
 type Drag = { id: string; offset: number };
 const DRAG_OUT_SLACK = 16;
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
+
+const withAlpha = (color: string, alpha: number): string => {
+  const hex = /^#([0-9a-f]{6})(?:[0-9a-f]{2})?$/i.exec(color.trim());
+  if (!hex) return color;
+  const value = Math.round(Math.min(1, Math.max(0, alpha)) * 255).toString(16).padStart(2, "0");
+  return `#${hex[1]}${value}`;
+};
+
+// React's `.dark .oc-raised` lights the pill's top edge (0.5px at 8% of the
+// foreground) and lays a 1% sheen over its top half. The native indicator takes
+// no children, and drawing a second view would drop that light out of the
+// indicator's own travel; a background gradient rides the same view instead, so
+// the geometry, the native motion and every other variant stay untouched.
+function pillLighting(): ViewStyle | undefined {
+  if (colorScheme() !== "dark") return undefined;
+  const foreground = String(token("foreground"));
+  const edge = withAlpha(foreground, 0.08);
+  const sheen = withAlpha(foreground, 0.01);
+  return { backgroundImage: `linear-gradient(180deg, ${edge} 0px, ${edge} 0.5px, ${sheen} 0.5px, transparent 50%)` };
+}
 
 export function verticalWheelDelta(event: Pick<WheelEvent, "delta" | "deltaMode" | "modifiers">): number {
   const { delta, deltaMode, modifiers } = event;
@@ -61,13 +87,22 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
   const scrollable = () => props.layoutMode !== "fit";
   const rtl = () => props.direction === "rtl";
   const fade = () => pill() ? 32 : 24;
-  const height = () => !pill() ? 30 : props.variant === "animated" || props.pillSize === "form" ? 28 : touch ? 38 : 24;
+  const height = () => !pill() ? props.tabHeight ?? 30 : props.variant === "animated" || props.pillSize === "form" ? 28 : touch ? 38 : 24;
+  const compact = () => Boolean(props.compactPill) && pill();
+  const trackHeight = () => compact() ? 36 : undefined;
+  const closeSize = () => Math.min(20, Math.max(16, height() * 0.65));
+  const underlineReach = () => {
+    const active = props.items.find((item) => item.id === props.activeId);
+    return active && !pill() && !active.icon && active.closable !== false && props.onClose ? closeSize() + 4 : 0;
+  };
   const boxes = signal(new Map<string, TabBox>());
   const viewport = signal(0);
   const content = signal(0);
   const offset = signal(0);
   const drag = signal<Drag | null>(null);
   const maxOffset = () => Math.max(0, content() - viewport());
+  const narrowTrack = () => viewport() <= 368;
+  const iconTabWidth = () => compact() && narrowTrack() ? 36 : undefined;
   const activeBox = computed(() => props.activeId === null ? undefined : boxes().get(props.activeId));
   let strip: ViewRef | undefined;
   let scroll: ScrollRef | undefined;
@@ -141,6 +176,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
     const id = () => item().id;
     const selected = () => id() === props.activeId;
     const iconOnly = () => pill() && Boolean(item().icon) && (props.iconOnly || (props.inactiveTabsIconOnly && !selected()));
+    const tabPadding = () => (compact() ? narrowTrack() : iconOnly() && !scrollable()) ? "px-2" : "px-3";
     const label = () => item().labelFolder ? `${item().labelFolder}/${item().label}` : item().label;
     const closable = () => item().closable !== false && !!props.onClose;
     const closeLabel = () => item().closeLabel ?? props.closeLabel(item().label);
@@ -229,13 +265,13 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
                 lastClick = { at, point: pagePosition };
               }
             } : undefined}
-            class={`group min-w-0 flex-row items-center gap-1.5 focus-visible:ring-2 focus-visible:ring-interactive-focus-ring ${scrollable() && !pill() ? "justify-start" : "justify-center"} ${iconOnly() && !scrollable() ? "px-2" : "px-3"} ${!item().labelFolder && scrollable() && props.variant !== "active-pill" ? "max-w-56" : ""} ${pill() ? `rounded-md ${props.activePillButtonClass ?? ""}` : ""}`}
-            style={{ height: height() }}
+            class={`group min-w-0 flex-row items-center gap-1.5 focus-visible:ring-2 focus-visible:ring-interactive-focus-ring ${scrollable() && !pill() ? "justify-start" : "justify-center"} ${tabPadding()} ${!item().labelFolder && scrollable() && props.variant !== "active-pill" ? "max-w-56" : ""} ${pill() ? `rounded-md ${props.activePillButtonClass ?? ""}` : ""}`}
+            style={{ height: height(), minWidth: iconOnly() ? iconTabWidth() : undefined }}
           >
             {selected() && props.animateActivePill === false ? (
               <View accessibilityElementsHidden class={`pointer-events-none absolute inset-x-0 ${pill()
                 ? "inset-y-0 rounded-md bg-surface-background dark:bg-surface-elevated"
-                : "bottom-0 h-[2px] rounded-t-[2px] bg-foreground"}`} />
+                : "-bottom-px h-[3px] rounded-t-[2px] bg-foreground"}`} />
             ) : null}
             {item().icon ? (
               <View accessibilityElementsHidden class="size-4 shrink-0 items-center justify-center"
@@ -265,8 +301,8 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
               ? "absolute start-3 size-4 rounded-sm"
               : pill() ? "-ms-2.5 me-1 h-[88%] w-5 rounded-md" : "me-1 rounded-sm"}`}
             style={{ opacity: hovered() || (item().icon ? touch : selected()) ? 1 : 0,
-              width: !item().icon && !pill() ? height() * 0.65 : undefined,
-              height: !item().icon && !pill() ? height() * 0.65 : undefined,
+              width: !item().icon && !pill() ? closeSize() : undefined,
+              height: !item().icon && !pill() ? closeSize() : undefined,
               pointerEvents: item().icon && !touch && !hovered() ? "none" : "auto" }}
           ><Icon name="close" class="size-3" /></View>
         ) : null}
@@ -280,11 +316,12 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
       accessibilityLabel={props.label}
       orientation="horizontal"
       indicatorClass={props.animateActivePill === false ? undefined : pill()
-        ? "inset-y-0.5 rounded-md bg-surface-background dark:bg-surface-elevated"
-        : "bottom-0 h-[2px] rounded-t-[2px] bg-foreground"}
+        ? "inset-y-0.5 rounded-md bg-surface-background dark:bg-surface-elevated inset-ring-[0.5px] inset-ring-foreground/16 shadow-[0_1px_1.5px_rgba(0,0,0,0.08)] dark:inset-ring-foreground/14 dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]"
+        : `-bottom-px h-[3px] rounded-t-[2px] bg-foreground${underlineReach() > 0 ? ` -me-[${underlineReach()}px]` : ""}`}
+      indicatorStyle={props.animateActivePill === false || !pill() ? undefined : pillLighting()}
       onLayout={({ bounds }) => content.set(bounds.size.width)}
-      class={`relative flex-row items-center ${scrollable() ? "shrink-0" : "w-full"} ${pill() ? `rounded-lg bg-foreground/[0.04] p-0.5 gap-0.5 ${props.activePillInsetClass ?? ""}` : ""}`}
-      style={{ direction: props.direction, minWidth: props.intrinsicWidth ? undefined : viewport() }}
+      class={`relative flex-row items-center ${scrollable() ? "shrink-0" : "w-full"} ${pill() ? `rounded-lg bg-foreground/[0.04] p-0.5 gap-0.5 shadow-[inset_0_1px_2px_0_rgba(0,0,0,0.05)] dark:shadow-[inset_0_1px_2px_0_rgba(0,0,0,0.4)] ${props.activePillInsetClass ?? ""}` : ""}`}
+      style={{ direction: props.direction, minWidth: props.intrinsicWidth ? undefined : viewport(), height: trackHeight() }}
     >
       <Each of={props.items} key={(item) => item.id}>{(item) => <Item item={item()} />}</Each>
     </Tabs>

@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { host, signal, Text, View } from "nsh";
 
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator, ContextMenuSub } from "../../src/ui/context-menu";
 import {
@@ -10,12 +10,18 @@ import {
 import { probe } from "../probe";
 
 export function ContextMenuFixture() {
+  const nearBottom = host.params.nearBottom === "true";
+  const open = signal(false);
   return (
-    <View testID="fixture" class="w-[480px] h-[300px] items-start p-4 bg-background text-foreground antialiased">
+    <View testID="fixture" class={`${nearBottom ? "absolute bottom-0 start-0 justify-end" : ""} w-[480px] h-[300px] items-start p-4 bg-background text-foreground antialiased`}>
       <ContextMenu
+        open={nearBottom ? open() : undefined}
         triggerTestID="trigger"
         triggerClass="h-20 w-60 items-center justify-center rounded-[9px] border border-dashed border-border"
-        onOpenChange={(open) => probe(open ? "open" : "close")()}
+        onOpenChange={(next) => {
+          open.set(next);
+          probe(next ? "open" : "close")();
+        }}
         trigger={<Text class="text-[13.5px] leading-[20px] text-muted-foreground">{contextMenuTrigger}</Text>}
       >
         {contextMenuItems.map((item) => (

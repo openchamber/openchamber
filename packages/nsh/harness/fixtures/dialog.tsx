@@ -67,7 +67,58 @@ function DialogFrame(props: { state: DialogState; sheet?: boolean; rtl?: boolean
   );
 }
 
+// Where a dialog puts the focus as it opens and closes: a field outside it, an opener
+// that sets it open (no trigger), a confirmation dialog (buttons only), a dialog with a
+// field (none marked autoFocus) and one opened by its trigger.
+function FocusCase() {
+  const confirm = signal(false);
+  const form = signal(false);
+  const draft = signal("");
+  const named = signal("");
+  return (
+    <View testID="fixture" class="self-start gap-2 bg-background p-4 text-foreground" style={{ width: DIALOG_FRAME.width, height: DIALOG_FRAME.height }}>
+      <View testID="focus-outside" class="w-[200px]">
+        <Input label="Outside" value={draft()} onChange={(next) => draft.set(next)} onBlur={probe("focus:outside-blur")} />
+      </View>
+      <Button testID="focus-open-confirm" variant="outline" label="Delete" onPress={() => confirm.set(true)} />
+      <Button testID="focus-open-form" variant="outline" label="Rename" onPress={() => form.set(true)} />
+      <Dialog open={confirm()} onOpenChange={(next) => confirm.set(next)}>
+        <DialogContent testID="focus-confirm" showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>Delete session?</DialogTitle>
+            <DialogDescription>It goes to the archive.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button testID="focus-confirm-cancel" variant="outline" label="Cancel" onPress={() => { probe("focus:cancel")(); confirm.set(false); }} />
+            <Button testID="focus-confirm-delete" label="Delete" onPress={() => { probe("focus:delete")(); confirm.set(false); }} />
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={form()} onOpenChange={(next) => form.set(next)}>
+        <DialogContent testID="focus-form" showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>Rename session</DialogTitle>
+          </DialogHeader>
+          <Button testID="focus-form-help" variant="ghost" label="Help" onPress={probe("focus:help")} />
+          <View testID="focus-form-name">
+            <Input label="Name" value={named()} onChange={(next) => named.set(next)} />
+          </View>
+        </DialogContent>
+      </Dialog>
+      <Dialog onOpenChange={(next) => probe(`focus:trigger-${next ? "open" : "close"}`)()}>
+        <DialogTrigger testID="focus-trigger" variant="outline" label="Settings" />
+        <DialogContent testID="focus-triggered" showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>Settings</DialogTitle>
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>
+    </View>
+  );
+}
+
 export function DialogFixture() {
+  if (host.params.focus === "true") return <FocusCase />;
   return <DialogFrame state={dialogStates.dialog} />;
 }
 

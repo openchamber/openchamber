@@ -1,4 +1,4 @@
-import { signal, View } from "nsh";
+import { cleanup, signal, View } from "nsh";
 import type { JSX, ScrollEvent, ScrollRef, ViewRef } from "nsh";
 import { Scrollbar } from "nsh/base";
 
@@ -34,11 +34,26 @@ export type ScrollableOverlayProps = {
 
 export function ScrollableOverlay(props: ScrollableOverlayProps) {
   const scroller = signal<ViewRef | undefined>(undefined);
+  const hovered = signal(false);
+  let leaveTimer: number | undefined;
+  const clearLeave = () => {
+    if (leaveTimer !== undefined) clearTimeout(leaveTimer);
+    leaveTimer = undefined;
+  };
+  cleanup(clearLeave);
   const remembered = () => (props.memoryKey && props.memoryReady !== false ? memory.get(props.memoryKey) : undefined);
   return (
     <View
       testID={props.frameTestID}
       class={`relative min-h-0 w-full flex-col overflow-hidden pr-[6px] ${props.outerClass ?? ""}`}
+      onMouseEnter={() => {
+        clearLeave();
+        hovered.set(true);
+      }}
+      onMouseLeave={() => {
+        clearLeave();
+        leaveTimer = setTimeout(() => hovered.set(false), props.hideDelayMs ?? 1000);
+      }}
     >
       <ScrollShadow
         testID={props.testID}
@@ -65,8 +80,8 @@ export function ScrollableOverlay(props: ScrollableOverlayProps) {
       </ScrollShadow>
       <Scrollbar
         scroll={scroller()}
-        mode="scrolling"
-        motion={{ idle: props.hideDelayMs ?? 1000, exit: 200 }}
+        mode={hovered() ? "always" : "scrolling"}
+        motion={{ idle: props.hideDelayMs ?? 1000, enter: 200, exit: 200 }}
         minThumbLength={props.minThumbSize ?? 32}
         class="absolute end-0 w-2.5 px-[3px] hover:px-[2px]"
         style={{ top: props.verticalTrackStart ?? 8, bottom: 8 }}

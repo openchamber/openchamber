@@ -1,14 +1,19 @@
 import { Image, PanResponder, signal, View } from "nsh";
-import type { JSX } from "nsh";
+import type { InputRef, JSX } from "nsh";
 import { Input } from "nsh/base";
 
 import { reportFocus } from "../host/focus";
+import { dialogTextField } from "./dialog/focus-scope";
 
 import { Edge, TopLight } from "./edge";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import resizeGlyph from "./textarea-resize.svg";
 
 const TEXTAREA_MIN_HEIGHT = 82;
+const ROWS_FIELD_LINE_HEIGHT = 26;
+const ROWS_FIELD_TOP_PADDING = 10;
+const ROWS_FIELD_MIN_HEIGHT = 40;
+const ROWS_CARD_CHROME = 30;
 
 export type TextareaProps = {
   value?: string;
@@ -19,6 +24,8 @@ export type TextareaProps = {
   disabled?: boolean;
   hasError?: boolean;
   simple?: boolean;
+  autoFocus?: boolean;
+  rows?: number;
   resizedHeight?: number | null;
   onResizeHeightChange?: (height: number) => void;
   resizeLabel?: string;
@@ -32,6 +39,11 @@ export function Textarea(props: TextareaProps) {
   const own = signal(props.defaultValue ?? "");
   const value = () => props.value ?? own();
   const report = reportFocus("textarea", { value });
+  const registerField = dialogTextField();
+  const fieldRef = (node: InputRef) => {
+    registerField({ focus: () => node.focus(), available: () => props.disabled !== true });
+    report.ref(node);
+  };
   const change = (next: string) => {
     own.set(next);
     props.onChange?.(next);
@@ -39,10 +51,19 @@ export function Textarea(props: TextareaProps) {
   const ownHeight = signal<number | null>(null);
   const stored = () => (props.resizedHeight !== undefined ? props.resizedHeight : ownHeight());
   const frame = signal({ wrapper: 0, field: 0 });
+  const rows = () => props.rows === undefined ? undefined : Math.max(1, Math.trunc(props.rows));
+  const rowsHeight = (padding: number) => {
+    const count = rows();
+    return count === undefined ? undefined : count * 21 + padding;
+  };
+  const rowsCardHeight = () => {
+    const count = rows();
+    return count === undefined ? undefined : Math.max(count * ROWS_FIELD_LINE_HEIGHT + ROWS_FIELD_TOP_PADDING, ROWS_FIELD_MIN_HEIGHT) + ROWS_CARD_CHROME;
+  };
   const minHeight = () => TEXTAREA_MIN_HEIGHT + Math.max(0, frame().wrapper - frame().field);
   const height = () => {
     const h = stored();
-    return h === null ? undefined : Math.max(h, minHeight());
+    return h === null ? rowsCardHeight() : Math.max(h, minHeight());
   };
   let start = 0;
 
@@ -52,9 +73,10 @@ export function Textarea(props: TextareaProps) {
         <Input
           testID={props.testID ? `${props.testID}-field` : undefined}
           multiline
+          autoFocus={props.autoFocus}
           value={value()}
           onChange={({ value: next }) => change(next)}
-          ref={report.ref}
+          ref={fieldRef}
           onFocus={report.onFocus}
           onBlur={report.onBlur}
           placeholder={props.placeholder}
@@ -62,6 +84,7 @@ export function Textarea(props: TextareaProps) {
           readonly={props.disabled}
           autoCorrect={false}
           autoCapitalize="none"
+          style={{ height: rowsHeight(16) }}
           class={`w-full bg-transparent px-3 py-2 text-[14px] leading-[21px] text-foreground placeholder:text-muted-foreground ${props.disabled ? "opacity-50" : ""} ${props.class ?? ""}`}
         />
       </ScrollableOverlay>
@@ -86,16 +109,17 @@ export function Textarea(props: TextareaProps) {
       onLayout={({ bounds }) => frame.set({ ...frame(), wrapper: bounds.size.height })}
       disabled={props.disabled}
       accessibilityElementsHidden={false}
-      class={`group relative w-full flex-col rounded-xl bg-field-bg pb-2.5 hover:bg-field-bg-hover focus-within:bg-field-bg dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] disabled:opacity-50 ${props.outerClass ?? ""}`}
+      class={`group relative w-full flex-col rounded-xl dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] disabled:opacity-50 ${rows() === undefined ? "bg-field-bg pb-2.5 hover:bg-field-bg-hover focus-within:bg-field-bg" : "bg-surface-elevated pb-2.5 hover:bg-field-bg-hover focus-within:hover:bg-surface-elevated"} ${props.outerClass ?? ""}`}
       style={height() === undefined ? undefined : { height: height() }}
     >
       <View class="min-h-0 flex-1 flex-col gap-2">
         <Input
           testID={props.testID ? `${props.testID}-field` : undefined}
           multiline
+          autoFocus={props.autoFocus}
           value={value()}
           onChange={({ value: next }) => change(next)}
-          ref={report.ref}
+          ref={fieldRef}
           onFocus={report.onFocus}
           onBlur={report.onBlur}
           placeholder={props.placeholder}
@@ -104,7 +128,7 @@ export function Textarea(props: TextareaProps) {
           autoCorrect={false}
           autoCapitalize="none"
           onLayout={({ bounds }) => frame.set({ ...frame(), field: bounds.size.height })}
-          class={`min-h-[82px] w-full flex-1 bg-transparent ps-3 pe-2.5 pt-2.5 text-[14px] leading-[21px] ${
+          class={`w-full flex-1 bg-transparent ps-3 pt-2.5 text-[14px] ${rows() === undefined ? "leading-[21px] min-h-[82px] pe-2.5" : "leading-[26px] min-h-0 pe-2.5"} ${
             props.disabled
               ? "text-field-text-disabled placeholder:text-field-text-disabled"
               : "text-foreground placeholder:text-muted-foreground group-hover:placeholder:text-foreground/80 focus:placeholder:text-foreground/80"
@@ -129,7 +153,7 @@ export function Textarea(props: TextareaProps) {
         class={
           props.hasError
             ? "border-[1px] border-status-error"
-            : "border-foreground/16 dark:border-foreground/14 group-focus-within:border-[1px] group-focus-within:border-foreground/26"
+            : `${rows() === undefined ? "" : "border-[1px]"} border-foreground/16 dark:border-foreground/14 group-focus-within:border-[1px] group-focus-within:border-foreground/26`
         }
       />
     </View>

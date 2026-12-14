@@ -4,6 +4,8 @@ import { Command as BaseCommand } from "nsh/base";
 import type { CommandRef } from "nsh/base";
 
 import { filterAndSort } from "./command-score";
+import { dialogTextField } from "./dialog/focus-scope";
+import { DROPDOWN_NAVIGATION_KEYS } from "./dropdown-menu/dropdown-navigation";
 import { Icon } from "./icon";
 
 export type CommandListItem = {
@@ -32,9 +34,16 @@ export type CommandProps = {
   leading?: JSX.Element;
   trailing?: JSX.Element;
   renderItem?: (item: CommandListItem) => JSX.Element;
+  itemClass?: (item: CommandListItem) => string | undefined;
   accessibilityLabel?: string;
   class?: string;
   listClass?: string;
+  separatorClass?: string;
+  groupClass?: string;
+  groupHeadingClass?: string;
+  separator?: boolean;
+  renderGroup?: (heading: string) => JSX.Element;
+  searchAtBottom?: boolean;
   testID?: string;
   ref?: (ref: CommandRef) => void;
 };
@@ -48,6 +57,8 @@ export function Command(props: CommandProps) {
   const byId = () => new Map(props.items.map((item) => [item.id, item]));
   const shown = () => (props.shouldFilter === false ? props.items : filterAndSort(props.items, query()));
   let host: CommandRef | undefined;
+  // Its search field is a text field of the dialog it is in (React's CommandInput).
+  const registerField = dialogTextField();
   let highlighted: string | null = null;
   let bindings: (() => void)[] = [];
   const release = () => { bindings.splice(0).forEach(remove => remove()); };
@@ -69,13 +80,16 @@ export function Command(props: CommandProps) {
     for (const key of ["up", "down", "home", "end"] as const) {
       bindings.push(keymap.bind(key, () => navigate(key), options));
     }
+    for (const [key, direction] of Object.entries(DROPDOWN_NAVIGATION_KEYS)) {
+      bindings.push(keymap.bind(key, () => navigate(direction), options));
+    }
     bindings.push(keymap.bind("escape", () => props.onCancel?.(), options));
   };
   const rowID = (id: string) => (props.testID ? `${props.testID}-${id}` : undefined);
   return (
     <View class="w-full h-full min-h-0 flex-1" onFocusIn={bind} onFocusOut={release}>
     <BaseCommand
-      ref={node => { host = node; props.ref?.(node); }}
+      ref={node => { host = node; registerField(node); props.ref?.(node); }}
       testID={props.testID ? `${props.testID}-root` : undefined}
       items={shown().map((item) => ({
         id: item.id,
@@ -99,22 +113,23 @@ export function Command(props: CommandProps) {
         props.onHighlightChange?.(highlighted);
       }}
       onCancel={() => props.onCancel?.()}
-      class={`h-full w-full flex-1 flex-col overflow-hidden rounded-[12px] text-surface-elevated-foreground ${props.class ?? ""}`}
-      searchBarClass="h-8 flex-row items-center gap-2 border-b border-border px-3"
+      class={`h-full w-full flex-1 ${props.searchAtBottom ? "flex-col-reverse" : "flex-col"} overflow-hidden rounded-[12px] text-surface-elevated-foreground ${props.class ?? ""}`}
+      searchBarClass={`h-8 flex-row items-center gap-2 ${props.searchAtBottom ? "border-t" : "border-b"} border-border px-3`}
       searchPrefix={props.leading ?? <Icon name="search" class="size-4 opacity-50" />}
       searchSuffix={props.trailing}
       searchClass="h-8 min-w-0 flex-1 rounded-[9px] bg-transparent py-2 text-[12.5px] leading-[18px] placeholder:text-muted-foreground disabled:opacity-50"
-      listClass={`${shown().length > 0 ? "flex-1 pl-1 pr-2.5 pb-1" : "h-0"} min-h-0 ${props.listClass ?? ""}`}
-      groupClass="mt-1"
-      renderGroup={(group) => (
+      listClass={`${shown().length === 0 ? "h-0" : shown().some((item) => item.group) ? "flex-1 pl-1 pr-2.5 pb-1" : "flex-1 pr-1.5"} min-h-0 ${props.listClass ?? ""}`}
+      groupClass={props.groupClass ?? "mt-1"}
+      separator={props.separator}
+      renderGroup={(group) => props.renderGroup ? props.renderGroup(group.heading) : (
         <View
           testID={props.testID ? `${props.testID}-group-${group.heading}` : undefined}
-          class="px-2 py-1.5 text-[16px] leading-[24px] font-medium text-muted-foreground"
+          class={props.groupHeadingClass ?? "px-2 py-1.5 text-[16px] leading-[24px] font-medium text-muted-foreground"}
         >
           <Text>{group.heading}</Text>
         </View>
       )}
-      separatorClass="mt-1 -ml-2 -mr-2 h-px bg-border"
+      separatorClass={props.separatorClass ?? "mt-1 -ml-2 -mr-2 h-px bg-border"}
       itemClass="group flex-row text-foreground disabled:opacity-50"
       empty={
         <Text
@@ -126,8 +141,9 @@ export function Command(props: CommandProps) {
       }
       renderItem={(entry) => {
         const item = byId().get(entry.id);
+        const itemExtra = item && props.itemClass ? props.itemClass(item) : undefined;
         return (
-          <View testID={rowID(entry.id)} class={ITEM_CONTENT}>
+          <View testID={rowID(entry.id)} class={itemExtra ? `${ITEM_CONTENT} ${itemExtra}` : ITEM_CONTENT}>
             {item && props.renderItem ? (
               props.renderItem(item)
             ) : (

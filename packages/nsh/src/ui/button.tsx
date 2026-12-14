@@ -1,7 +1,9 @@
 import { Text, View } from "nsh";
-import type { JSX } from "nsh";
+import type { JSX, ViewRef } from "nsh";
 
 import type { ButtonSize, ButtonVariant } from "./button.states";
+import { ButtonIconSlotProvider, createButtonIconSlot } from "./button-icon-slot";
+import { dialogPreferredFocus } from "./dialog/focus-scope";
 
 export type ButtonProps = {
   variant?: ButtonVariant;
@@ -12,11 +14,14 @@ export type ButtonProps = {
   label?: string;
   children?: JSX.Element;
   accessibilityLabel?: string;
+  /** In a dialog, it takes the focus as the dialog opens (React's autoFocus). */
+  autoFocus?: boolean;
+  ref?: (node: ViewRef) => void;
   testID?: string;
   class?: string;
 };
 
-const BASE = "relative flex-row items-center justify-center gap-2 shrink-0 whitespace-nowrap font-medium disabled:opacity-50";
+const BASE = "relative flex-row items-center justify-center gap-2 shrink-0 whitespace-nowrap font-medium disabled:opacity-50 pointer-coarse:min-h-9 pointer-coarse:min-w-9";
 
 const RAISED_BUTTON = "border shadow-[0_1px_1.5px_rgba(0,0,0,0.1)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.28)]";
 const RAISED = "inset-ring-[0.5px] inset-ring-foreground/16 shadow-[0_1px_1.5px_rgba(0,0,0,0.08)] dark:inset-ring-foreground/14 dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]";
@@ -34,18 +39,33 @@ const VARIANT = {
 } satisfies Record<ButtonVariant, string>;
 
 const SIZE = {
-  default: "h-8 px-3 rounded-[7px] text-[13.5px] leading-[20px]",
-  sm: "h-7 gap-1.5 px-2.5 rounded-[7px] text-[13.5px] leading-[20px]",
-  xs: "h-6 gap-1 px-2 rounded-[5px] text-[12px] leading-[17px]",
-  lg: "h-9 px-4 rounded-[9px] text-[13.5px] leading-[20px]",
-  icon: "size-8 rounded-[7px] text-[13.5px] leading-[20px]",
+  default: "h-8 px-3 rounded-[7px] text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]",
+  sm: "h-7 gap-1.5 px-2.5 rounded-[7px] text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]",
+  xs: "h-6 gap-1 px-2 rounded-[5px] text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]",
+  lg: "h-9 px-4 rounded-[9px] text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]",
+  icon: "size-8 rounded-[7px] text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]",
+} satisfies Record<ButtonSize, string>;
+
+const ICON_PADDING = {
+  default: "px-2.5",
+  sm: "px-2",
+  xs: "px-1.5",
+  lg: "px-3.5",
+  icon: "",
 } satisfies Record<ButtonSize, string>;
 
 export function Button(props: ButtonProps) {
+  const preferFocus = dialogPreferredFocus();
+  const icon = createButtonIconSlot();
+  const size = () => props.size ?? "default";
   const classes = () =>
-    [BASE, VARIANT[props.variant ?? "default"], SIZE[props.size ?? "default"], props.class].filter(Boolean).join(" ");
+    [BASE, VARIANT[props.variant ?? "default"], SIZE[size()], props.class, icon.hasIcon() ? ICON_PADDING[size()] : ""].filter(Boolean).join(" ");
   return (
     <View
+      ref={(node) => {
+        preferFocus(props.autoFocus ? { focus: () => node.focus(), available: () => props.disabled !== true } : null);
+        props.ref?.(node);
+      }}
       testID={props.testID}
       role="button"
       accessibilityLabel={props.accessibilityLabel ?? props.label}
@@ -54,7 +74,9 @@ export function Button(props: ButtonProps) {
       onPress={props.onPress}
       class={classes()}
     >
-      {props.label === undefined ? props.children : <Text>{props.label}</Text>}
+      <ButtonIconSlotProvider value={icon.slot}>
+        {props.label === undefined ? props.children : <Text>{props.label}</Text>}
+      </ButtonIconSlotProvider>
     </View>
   );
 }

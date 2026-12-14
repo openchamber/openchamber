@@ -1,9 +1,14 @@
-import { context, effect, signal, Text, View } from "nsh";
-import type { JSX, ViewProps } from "nsh";
+import { context, effect, signal, Text, untracked, View } from "nsh";
+import type { JSX, ViewProps, ViewRef } from "nsh";
 import { Dialog as BaseDialog } from "nsh/base";
+import { DialogFocusScopeContext, initialFocusTarget } from "./focus-scope";
+import type { DialogFocusTarget } from "./focus-scope";
+import { holdDialogOpen } from "./open-dialogs";
+import { WINDOW_CORNERS, WINDOW_CORNERS_TOP, WINDOW_RADIUS } from "../window-corners";
 
 import { Button } from "../button";
 import type { ButtonProps } from "../button";
+import { t } from "../../lib/i18n";
 import { Edge } from "../edge";
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
@@ -12,6 +17,11 @@ import { InputEscapeAction } from "../input/input";
 type DialogRoot = {
   open: () => boolean;
   setOpen: (open: boolean) => void;
+  nested: boolean;
+  nestedOpen: () => boolean;
+  holdNested: () => () => void;
+  /** The trigger that opened it (DialogTrigger), which takes the focus back on close. */
+  opener: ViewRef | null;
 };
 
 type DialogSurface = {
@@ -20,10 +30,28 @@ type DialogSurface = {
   setDescription: (description: string) => void;
 };
 
-const RootContext = context<DialogRoot | null>(null);
+export const DialogRootContext = context<DialogRoot | null>(null);
 const SurfaceContext = context<DialogSurface>({ sheet: false, setTitle: () => {}, setDescription: () => {} });
 
-export const DIALOG_CLOSE_LABEL = "Close";
+export function dialogRoot(open: () => boolean, setOpen: (open: boolean) => void): DialogRoot {
+  const parent = DialogRootContext();
+  const openNested = signal(0);
+  effect(() => {
+    if (!parent || !open()) return;
+    return parent.holdNested();
+  });
+  return {
+    open,
+    setOpen,
+    nested: parent !== null,
+    nestedOpen: () => openNested() > 0,
+    opener: null,
+    holdNested: () => {
+      openNested.update((count) => count + 1);
+      return () => openNested.update((count) => count - 1);
+    },
+  };
+}
 
 export type DialogProps = {
   open?: boolean;
@@ -34,21 +62,22 @@ export type DialogProps = {
 
 export function Dialog(props: DialogProps) {
   const own = signal(props.defaultOpen ?? false);
-  const root: DialogRoot = {
-    open: () => props.open ?? own(),
-    setOpen: (next) => {
-      own.set(next);
-      props.onOpenChange?.(next);
-    },
-  };
-  return <RootContext.Provider value={root}>{props.children}</RootContext.Provider>;
+  const root = dialogRoot(() => props.open ?? own(), (next) => {
+    own.set(next);
+    props.onOpenChange?.(next);
+  });
+  return <DialogRootContext.Provider value={root}>{props.children}</DialogRootContext.Provider>;
 }
 
 export type DialogTriggerProps = Omit<ButtonProps, "onPress">;
 
 export function DialogTrigger(props: DialogTriggerProps) {
-  const root = RootContext();
-  return <Button {...props} onPress={() => root?.setOpen(true)} />;
+  const root = DialogRootContext();
+  let node: ViewRef | null = null;
+  return <Button {...props} ref={(ref) => { node = ref; }} onPress={() => {
+    if (root) root.opener = node;
+    root?.setOpen(true);
+  }} />;
 }
 
 export type DialogContentProps = {
@@ -58,21 +87,42 @@ export type DialogContentProps = {
   sheet?: boolean;
   heldToTop?: boolean;
   role?: "dialog" | "alertdialog";
+  /** Unset, the dialog focuses as React's does as it opens: `initialFocus`, else a
+   * control marked `autoFocus` (a Button), else its first text field, else its box (no
+   * ring). `true` gives the focus to its first control, `false` to nothing. */
+  autoFocus?: boolean;
+  /** What takes the focus as it opens, over the default choice. */
+  initialFocus?: () => DialogFocusTarget | null | undefined;
   accessibilityLabel?: string;
   accessibilityDescription?: string;
-  autoFocus?: boolean;
   closeOnEscape?: boolean;
   closeOnBackdropPress?: boolean;
   onCancel?: () => void;
   testID?: string;
   backdropTestID?: string;
+  closeTestID?: string;
+  /** Laid over the dialog's box (not its backdrop) while it is open: a region that
+   * tracks the box, such as WorkStatusPopupRegion. */
+  boxOverlay?: JSX.Element;
+  rim?: "shadow";
   class?: string;
   layerClass?: string;
   layerStyle?: ViewProps["style"];
   backdropClass?: string;
+  forceBackdrop?: boolean;
 };
 
-const BACKDROP_STYLE = { maskImage: "linear-gradient(#000, #000)" };
+export const DIALOG_BACKDROP = "bg-settings-backdrop backdrop-blur-[4px]";
+export const NESTED_DIALOG_BACKDROP = "bg-transparent";
+
+export function NestedDialogShade(props: { root: DialogRoot | null; corners: string; testID?: string }) {
+  return (
+    <View
+      testID={props.testID}
+      class={`absolute inset-0 z-50 pointer-events-none bg-black/45 dark:bg-black/60 transition-opacity duration-150 ease-out ${props.corners} ${props.root?.nestedOpen() ? "opacity-100" : "opacity-0"}`}
+    />
+  );
+}
 
 const LAYER = "flex-1 items-center justify-center p-4 pointer-events-none";
 const LAYER_TOP = "justify-start";
@@ -80,21 +130,20 @@ const LAYER_SHEET = "justify-end pt-3 px-0 pb-0";
 
 const POPUP =
   "relative pointer-events-auto w-full max-w-lg max-h-full gap-4 p-5 bg-background text-foreground antialiased shadow-[0_2px_6px_-1px_rgba(0,0,0,0.053),0_12px_28px_-6px_rgba(0,0,0,0.107),0_32px_72px_-12px_rgba(0,0,0,0.16)] dark:shadow-[0_2px_6px_-1px_rgba(0,0,0,0.3),0_12px_28px_-6px_rgba(0,0,0,0.45),0_32px_72px_-12px_rgba(0,0,0,0.6)]";
-const POPUP_CORNERS = "rounded-[20px] corner-squircle";
-const POPUP_SHEET = "p-4 pb-4 rounded-t-[20px] rounded-b-none corner-squircle";
+const POPUP_SHEET = `p-4 pb-4 ${WINDOW_CORNERS_TOP}`;
 
 const CLOSE =
   "absolute top-2.5 end-2.5 z-10 size-7 items-center justify-center rounded-[7px] text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
 
-function radiusOf(props: DialogContentProps) {
-  return props.fullWindow ? 0 : 20;
-}
-
 export function DialogContent(props: DialogContentProps) {
-  const root = RootContext();
+  const root = DialogRootContext();
   const title = signal("");
   const description = signal("");
   const sheet = () => props.sheet === true && props.heldToTop !== true;
+  effect(() => {
+    if (!(root?.open() ?? true)) return;
+    return holdDialogOpen();
+  });
   const surface: DialogSurface = {
     get sheet() {
       return sheet();
@@ -104,8 +153,63 @@ export function DialogContent(props: DialogContentProps) {
   };
   const layerClass = () =>
     [LAYER, props.heldToTop ? LAYER_TOP : "", sheet() ? LAYER_SHEET : "", props.layerClass].filter(Boolean).join(" ");
+  const corners = () => (sheet() ? WINDOW_CORNERS_TOP : props.fullWindow ? "" : WINDOW_CORNERS);
+  const shadowRim = () => !sheet() && !props.fullWindow && props.rim === "shadow";
   const popupClass = () =>
-    [POPUP, sheet() ? POPUP_SHEET : props.fullWindow ? "" : POPUP_CORNERS, props.class].filter(Boolean).join(" ");
+    [POPUP, sheet() ? POPUP_SHEET : corners(), shadowRim() && "ring-[0.5px] ring-oc-elevation-ring", props.class].filter(Boolean).join(" ");
+  // The focus as it opens, as React's DialogContent (Base UI's initial focus): a field
+  // left focused under the dialog would otherwise keep the keys (macOS gives a focused
+  // field Escape before the dialog hears it).
+  const preferred: DialogFocusTarget[] = [];
+  const fields: DialogFocusTarget[] = [];
+  const add = (list: DialogFocusTarget[]) => (target: DialogFocusTarget) => {
+    list.push(target);
+    return () => {
+      const at = list.indexOf(target);
+      if (at >= 0) list.splice(at, 1);
+    };
+  };
+  const focusScope = { preferred: add(preferred), field: add(fields) };
+  let box: ViewRef | null = null;
+  let focusedInside = false;
+  // The box is a focus stop only while it holds the focus, as React's popup (tabindex -1)
+  // takes it without joining the Tab order.
+  const boxFocusable = signal(false);
+  const boxTarget: DialogFocusTarget = {
+    focus: () => {
+      if (!box) return;
+      boxFocusable.set(true);
+      box.focus();
+    },
+  };
+  const open = () => root?.open() ?? true;
+  effect(() => {
+    if (!open() || props.autoFocus !== undefined) return;
+    // A view removed with the focus inside it hears no focus-out: start each opening afresh.
+    focusedInside = false;
+    boxFocusable.set(false);
+    let cancelled = false;
+    const frame = requestAnimationFrame(() => {
+      if (cancelled || focusedInside) return;
+      untracked(() => initialFocusTarget({ named: props.initialFocus?.(), preferred, fields, box: boxTarget }))?.focus();
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+    };
+  });
+  // Closing gives the focus back to the trigger that opened it, as React's does; without
+  // one the platform gives it back to what had it before.
+  let wasOpen = untracked(open);
+  effect(() => {
+    const now = open();
+    if (wasOpen && !now && root?.opener) {
+      const opener = root.opener;
+      root.opener = null;
+      requestAnimationFrame(() => opener.focus());
+    }
+    wasOpen = now;
+  });
   const escape = () => {
     if (!root?.open()) return;
     props.onCancel?.();
@@ -116,29 +220,40 @@ export function DialogContent(props: DialogContentProps) {
       open={root?.open() ?? true}
       animation="fade"
       role={props.role}
-      autoFocus={props.autoFocus ?? false}
+      autoFocus={props.autoFocus === true}
       closeOnEscape={props.closeOnEscape}
       closeOnBackdropPress={props.closeOnBackdropPress}
       accessibilityLabel={props.accessibilityLabel ?? (title() || undefined)}
       accessibilityDescription={props.accessibilityDescription ?? (description() || undefined)}
       onCancel={props.onCancel}
       onOpenChange={({ open }) => root?.setOpen(open)}
-      backdropClass={`bg-settings-backdrop backdrop-blur-[4px] ${props.backdropClass ?? ""}`}
-      backdropStyle={BACKDROP_STYLE}
+      backdropClass={root?.nested && !props.forceBackdrop ? NESTED_DIALOG_BACKDROP : `${DIALOG_BACKDROP} ${props.backdropClass ?? ""}`}
       backdropTestID={props.backdropTestID}
       class={layerClass()}
       style={props.layerStyle}
     >
-      <View testID={props.testID} class={popupClass()}>
+      <View
+        ref={(node) => { box = node; }}
+        testID={props.testID}
+        class={popupClass()}
+        focusable={boxFocusable()}
+        onFocusIn={() => { focusedInside = true; }}
+        onFocusOut={() => { focusedInside = false; }}
+        onBlur={() => boxFocusable.set(false)}
+      >
+        {props.boxOverlay && (root?.open() ?? true) ? props.boxOverlay : null}
         <InputEscapeAction.Provider value={root ? escape : null}>
-          <SurfaceContext.Provider value={surface}>{props.children}</SurfaceContext.Provider>
+          <DialogFocusScopeContext.Provider value={focusScope}>
+            <SurfaceContext.Provider value={surface}>{props.children}</SurfaceContext.Provider>
+          </DialogFocusScopeContext.Provider>
         </InputEscapeAction.Provider>
         {props.showCloseButton === false ? null : (
-          <View role="button" accessibilityLabel={DIALOG_CLOSE_LABEL} onPress={() => root?.setOpen(false)} class={CLOSE}>
+          <View testID={props.closeTestID} role="button" accessibilityLabel={t("dialog.common.actions.close")} onPress={() => root?.setOpen(false)} class={CLOSE}>
             <Icon name="close" />
           </View>
         )}
-        {sheet() || props.fullWindow ? null : <Edge radius={radiusOf(props)} outside class="border-oc-elevation-ring corner-squircle" />}
+        {sheet() || props.fullWindow || shadowRim() ? null : <Edge radius={WINDOW_RADIUS} outside class="border-oc-elevation-ring corner-squircle" />}
+        <NestedDialogShade root={root} corners={corners()} testID={props.testID ? `${props.testID}-shade` : undefined} />
       </View>
     </BaseDialog>
   );

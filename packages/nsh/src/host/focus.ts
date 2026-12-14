@@ -17,9 +17,23 @@ type FieldReads = {
 };
 
 const focused = signal<FocusedField | null>(null);
+const shortcutCapture = signal<symbol | null>(null);
 
 export function focusedField(): FocusedField | null {
   return focused();
+}
+
+export function shortcutCaptureFocused(): boolean {
+  return shortcutCapture() !== null;
+}
+
+export function reportShortcutCapture() {
+  const owner = Symbol();
+  const release = () => {
+    if (untracked(shortcutCapture) === owner) shortcutCapture.set(null);
+  };
+  cleanup(release);
+  return { onFocus: () => shortcutCapture.set(owner), onBlur: release };
 }
 
 export function setFocused(field: FocusedField) {

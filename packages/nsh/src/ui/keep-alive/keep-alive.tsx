@@ -29,6 +29,7 @@ export function KeepAlive(props: KeepAliveProps) {
   if (!Number.isInteger(props.capacity) || props.capacity < 1) {
     throw new Error("KeepAlive capacity must be a positive integer");
   }
+  const outerVisible = KeepAliveVisible();
   const entries = signal<string[]>([]);
   const shown = signal<string | null>(null);
   let previous: string | null = null;
@@ -49,10 +50,11 @@ export function KeepAlive(props: KeepAliveProps) {
   return (
     <Each of={ordered()}>
       {(key: () => string) => {
-        const visible = () => shown() === key();
+        const visible = () => outerVisible() && shown() === key();
+        const selected = () => shown() === key();
         const content = () => (
           <KeepAliveVisible.Provider value={visible}>
-            <View class={`${props.class ?? "flex-1"} ${visible() ? "" : "hidden"}`}>{props.children(key())}</View>
+            <View class={`${props.class ?? "flex-1"} ${selected() ? "" : "hidden"}`}>{props.children(key())}</View>
           </KeepAliveVisible.Provider>
         );
         return props.retention ? props.retention({ entryKey: key(), visible, evict, children: content }) : content();

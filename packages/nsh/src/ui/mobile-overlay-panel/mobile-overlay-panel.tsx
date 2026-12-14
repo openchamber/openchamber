@@ -1,9 +1,10 @@
-import { createMotion, Text, View, windowSize } from "nsh";
+import { computed, createMotion, keyboardFrame, safeAreaInsets, Text, untracked, View, windowSize } from "nsh";
 import type { JSX } from "nsh";
 import { Dialog } from "nsh/base";
 
 import { Icon } from "../icon";
 import { InputEscapeAction } from "../input/input";
+import { KeepAliveVisible } from "../keep-alive/keep-alive";
 import { OverlayScroll } from "../overlay-scrollbar/overlay-scrollbar";
 
 export const ENTER_DELAY_MS = 16;
@@ -32,11 +33,21 @@ function CloseButton(props: { label: string; onPress: () => void }) {
       role="button"
       accessibilityLabel={props.label}
       onPress={props.onPress}
-      class="size-8 items-center justify-center rounded-[10px] text-muted-foreground hover:bg-interactive-hover"
+      class="size-9 items-center justify-center rounded-[9px] text-muted-foreground hover:bg-interactive-hover"
     >
       <Icon name="close" class="size-4" />
     </View>
   );
+}
+
+/**
+ * The tallest a panel's content gets: React's `max-h-[min(70vh,520px)]` (or the panel's own cap),
+ * and never past what the window leaves above the keyboard and under the status bar (mobile.css:
+ * 100dvh minus the keyboard inset minus max(0.75rem, the top inset)) less the 48 of the header.
+ */
+export function overlayContentMaxHeight(requested?: number) {
+  const sheetMax = windowSize().height - keyboardFrame().height - Math.max(12, safeAreaInsets()().top);
+  return Math.min(requested ?? Math.min(windowSize().height * 0.7, 520), sheetMax - 48);
 }
 
 function Sheet(props: MobileOverlayPanelProps) {
@@ -49,22 +60,27 @@ function Sheet(props: MobileOverlayPanelProps) {
     void backdrop.play({ delay: ENTER_DELAY_MS, duration: ENTER_DURATION_MS, easing: "easeOut", keyframes: { opacity: [0, 1] } });
     void sheet.play({ delay: ENTER_DELAY_MS, duration: ENTER_DURATION_MS, easing: SHEET_EASING, keyframes: { translateY: [height, 0] } });
   };
-  const contentMaxHeight = () => props.contentMaxHeight ?? Math.min(windowSize().height * 0.7, 520);
+  const insets = safeAreaInsets();
+  const keyboard = () => keyboardFrame().height;
+  // React keeps the sheet above the keyboard and under the status bar (mobile.css: 100dvh minus the
+  // keyboard inset minus max(0.75rem, the top inset)); its footer clears the home indicator.
+  const sheetMaxHeight = () => windowSize().height - keyboard() - Math.max(12, insets().top);
+  const contentMaxHeight = () => overlayContentMaxHeight(props.contentMaxHeight);
   const closeButton = <CloseButton label={props.closeLabel ?? "Close"} onPress={props.onClose} />;
   return (
-    <View class="absolute inset-0 items-center justify-end">
+    <View class="absolute inset-0 items-center justify-end" style={{ paddingBottom: keyboard() }}>
       <View testID="panel-overlay" class="absolute inset-0 bg-surface-overlay" style={backdrop.style} onPress={props.onClose} focusable={false} />
       <View
         testID="panel-sheet"
         class={`min-h-0 w-full max-w-lg rounded-t-xl border-x border-t border-oc-edge bg-surface-elevated text-surface-elevated-foreground ${props.class ?? ""}`}
-        style={{ maxHeight: windowSize().height - 12, transform: sheet.transform }}
+        style={{ maxHeight: sheetMaxHeight(), paddingBottom: keyboard() > 0 || props.footer ? 0 : insets().bottom, transform: sheet.transform }}
         onLayout={(event) => enter(event.bounds.size.height)}
       >
         {props.renderHeader ? (
           props.renderHeader(closeButton)
         ) : (
           <View testID="panel-header" class="flex-row items-center justify-between border-b border-oc-edge-muted py-2 ps-4 pe-3">
-            <Text testID="panel-title" role="header" class="text-[13.5px] leading-[20px] font-semibold text-foreground">{props.title}</Text>
+            <Text testID="panel-title" role="header" class="text-[16px] leading-[23px] font-semibold text-foreground">{props.title}</Text>
             {closeButton}
           </View>
         )}
@@ -75,30 +91,33 @@ function Sheet(props: MobileOverlayPanelProps) {
           </View>
         ) : (
           <View testID="panel-content" class="min-h-0 shrink" style={{ maxHeight: contentMaxHeight() }}>
-            <OverlayScroll fitContent class="min-h-0 shrink" scrollClass="w-full" contentClass={`pl-2 pr-[14px] pt-2 ${props.footer ? "pb-2" : "pb-4"}`}>
+            <OverlayScroll fitContent class="min-h-0 shrink" scrollClass="w-full" contentClass={`px-2 pt-2 ${props.footer ? "pb-2" : "pb-4"}`}>
               {props.children}
             </OverlayScroll>
           </View>
         )}
-        {props.footer ? <View testID="panel-footer" class="shrink-0 border-t border-oc-edge-muted px-3 py-2">{props.footer}</View> : null}
+        {props.footer ? <View testID="panel-footer" class="shrink-0 border-t border-oc-edge-muted px-3 pt-2" style={{ paddingBottom: keyboard() > 0 ? 8 : Math.max(8, insets().bottom) }}>{props.footer}</View> : null}
       </View>
     </View>
   );
 }
 
 export function MobileOverlayPanel(props: MobileOverlayPanelProps) {
+  const visible = KeepAliveVisible();
+  const open = () => visible() && props.open;
+  const shown = computed(open);
   return (
     <Dialog
       testID={props.testID}
-      open={props.open}
+      open={open()}
       animation="none"
       accessibilityLabel={props.title}
       onOpenChange={(event) => {
-        if (!event.open) props.onClose();
+        if (visible() && !event.open) props.onClose();
       }}
       class="absolute inset-0"
     >
-      {props.open ? <InputEscapeAction.Provider value={() => props.onClose()}><Sheet {...props} /></InputEscapeAction.Provider> : null}
+      {() => (shown() ? untracked(() => <InputEscapeAction.Provider value={() => props.onClose()}><Sheet {...props} /></InputEscapeAction.Provider>) : null)}
     </Dialog>
   );
 }

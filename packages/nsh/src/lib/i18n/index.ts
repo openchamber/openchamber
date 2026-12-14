@@ -137,6 +137,10 @@ export function applyPlural(text: string, count: number, target: Locale = curren
 
 export function t<K extends I18nKey>(key: K, ...args: TranslateArgs<K>): string;
 export function t(key: I18nKey, params?: I18nParams): string {
+  return translate(key, params);
+}
+
+export function translate(key: I18nKey, params?: I18nParams): string {
   let text = translateRaw(key);
   const count = Number(params?.count);
   if (params && Object.is(count, params.count) && text.includes("{count, plural,")) {

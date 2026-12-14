@@ -11,9 +11,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuSub,
 } from "./dropdown-menu/dropdown-menu";
-import { useMenuWindowDismiss } from "./dropdown-menu/menu-window-dismiss";
-
-const POPUP_STYLE = { maskImage: "linear-gradient(#000, #000)" };
+import { MenuTooltipScope, useMenuWindowDismiss } from "./dropdown-menu/menu-window-dismiss";
 
 export type ContextMenuOpenChangeReason = "pointer" | "keyboard" | "select" | "dismiss" | "windowBlur";
 
@@ -36,7 +34,7 @@ export function ContextMenu(props: ContextMenuProps) {
     if (props.open === undefined) own.set(next);
     props.onOpenChange?.(next);
   };
-  useMenuWindowDismiss(open, () => setOpen(false));
+  const tooltipScope = useMenuWindowDismiss(open, () => setOpen(false));
   let unbind: (() => void) | undefined;
   cleanup(() => unbind?.());
   return (
@@ -44,10 +42,13 @@ export function ContextMenu(props: ContextMenuProps) {
       testID={props.testID}
       open={open()}
       disabled={props.disabled}
+      presentation="popover"
       offset={-5}
+      alignOffset={2}
+      margin={5}
+      collisionSide="shift"
       onOpenChange={({ open: next }) => setOpen(next)}
-      popupClass={`${DROPDOWN_MENU_POPUP_CLASS} origin-top-left rtl:origin-top-right translate-x-[2px] rtl:-translate-x-[2px] ${props.popupClass ?? ""}`}
-      popupStyle={POPUP_STYLE}
+      popupClass={`${DROPDOWN_MENU_POPUP_CLASS} origin-top-left rtl:origin-top-right ${props.popupClass ?? ""}`}
       popupStartingClass={DROPDOWN_MENU_POPUP_STARTING_CLASS}
       popupEndingClass={DROPDOWN_MENU_POPUP_ENDING_CLASS}
       trigger={
@@ -74,7 +75,9 @@ export function ContextMenu(props: ContextMenuProps) {
         </View>
       }
     >
-      <DropdownMenuNavigation open={open}>{props.children}</DropdownMenuNavigation>
+      <MenuTooltipScope.Provider value={tooltipScope}>
+        <DropdownMenuNavigation open={open}>{props.children}</DropdownMenuNavigation>
+      </MenuTooltipScope.Provider>
     </BaseContextMenu>
   );
 }
