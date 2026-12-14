@@ -1,0 +1,153 @@
+[
+  {
+    "id": "chats-row-press",
+    "from": "session-work-settings-base",
+    "steps": [{ "press": "session-work-settings-base-show-chats" }]
+  },
+  {
+    "id": "chats-row-and-checkbox-keys",
+    "from": "session-work-settings-base",
+    "steps": [
+      { "key": "Tab" }, { "key": "Enter" }, { "key": "Tab" }, { "key": "Enter" }, { "key": "Space" }
+    ]
+  },
+  {
+    "id": "subagents-checkbox",
+    "from": "session-work-settings-base",
+    "steps": [{ "press": "session-work-settings-base-show-subagents-checkbox" }]
+  },
+  {
+    "id": "enable-hint",
+    "from": "session-work-settings-ready",
+    "steps": [{ "focus": "session-work-settings-ready-done-hint-checkbox" }, { "key": "Space" }]
+  },
+  {
+    "id": "disable-saved-hint-with-work-off",
+    "from": "session-work-settings-saved-work-off",
+    "steps": [{ "press": "session-work-settings-saved-work-off-done-hint-checkbox" }]
+  },
+  {
+    "id": "disable-saved-hint-without-jev",
+    "from": "session-work-settings-saved-jev-missing",
+    "steps": [{ "press": "session-work-settings-saved-jev-missing-done-hint-checkbox" }]
+  },
+  {
+    "id": "disabled-hint-skipped-by-tab",
+    "from": "session-work-settings-work-off",
+    "steps": [
+      { "focus": "session-work-settings-work-off-work-enabled-info" },
+      { "key": "Tab" },
+      { "waitFor": "session-work-settings-work-off-done-hint-info-content" }
+    ]
+  },
+  {
+    "id": "jev-setup",
+    "from": "session-work-settings-saved-jev-missing",
+    "steps": [{ "press": "session-work-settings-saved-jev-missing-access-action" }]
+  },
+  {
+    "id": "jev-setup-keyboard",
+    "from": "session-work-settings-saved-jev-missing",
+    "steps": [
+      { "focus": "session-work-settings-saved-jev-missing-done-hint-info" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "subagents-info",
+    "from": "session-work-settings-ready",
+    "steps": [
+      { "hover": "session-work-settings-ready-show-subagents-info" },
+      { "waitFor": "session-work-settings-ready-show-subagents-info-content" }
+    ]
+  },
+  {
+    "id": "work-info",
+    "from": "session-work-settings-ready",
+    "steps": [
+      { "hover": "session-work-settings-ready-work-enabled-info" },
+      { "waitFor": "session-work-settings-ready-work-enabled-info-content" }
+    ]
+  },
+  {
+    "id": "hint-info",
+    "from": "session-work-settings-ready",
+    "steps": [
+      { "hover": "session-work-settings-ready-done-hint-info" },
+      { "waitFor": "session-work-settings-ready-done-hint-info-content" }
+    ]
+  },
+  {
+    "id": "auto-done-info",
+    "from": "session-work-settings-ready",
+    "steps": [
+      { "press": "session-work-settings-ready-auto-done-row-info" },
+      { "waitFor": "session-work-settings-ready-auto-done-row-info-content" }
+    ]
+  },
+  {
+    "id": "dismiss-info",
+    "from": "session-work-settings-ready",
+    "steps": [
+      { "hover": "session-work-settings-ready-work-enabled-info" },
+      { "waitFor": "session-work-settings-ready-work-enabled-info-content" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "auto-done-options",
+    "from": "session-work-settings-base",
+    "steps": [
+      { "press": "session-work-settings-base-auto-done" },
+      { "waitFor": "session-work-settings-base-auto-done-item-10" }
+    ]
+  },
+  {
+    "id": "auto-done-positive-and-off",
+    "from": "session-work-settings-base",
+    "steps": [
+      { "press": "session-work-settings-base-auto-done" },
+      { "waitFor": "session-work-settings-base-auto-done-item-14" },
+      { "press": "session-work-settings-base-auto-done-item-14" },
+      { "press": "session-work-settings-base-auto-done" },
+      { "waitFor": "session-work-settings-base-auto-done-item-0" },
+      { "press": "session-work-settings-base-auto-done-item-0" }
+    ]
+  },
+  {
+    "id": "disable-work-with-auto-done-set",
+    "from": "session-work-settings-ready",
+    "steps": [
+      { "press": "session-work-settings-ready-auto-done" },
+      { "waitFor": "session-work-settings-ready-auto-done-item-7" },
+      { "press": "session-work-settings-ready-auto-done-item-7" },
+      { "press": "session-work-settings-ready-done-hint-checkbox" },
+      { "press": "session-work-settings-ready-work-enabled-checkbox" }
+    ]
+  },
+  {
+    "id": "auto-done-keyboard",
+    "from": "session-work-settings-ready",
+    "steps": [
+      { "focus": "session-work-settings-ready-auto-done" },
+      { "key": "ArrowDown" },
+      { "waitFor": "session-work-settings-ready-auto-done-item-30" },
+      { "key": "End" },
+      { "key": "ArrowUp" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "auto-done-keyboard-dismiss-and-reopen",
+    "from": "session-work-settings-base",
+    "steps": [
+      { "focus": "session-work-settings-base-auto-done" },
+      { "key": "Space" },
+      { "waitFor": "session-work-settings-base-auto-done-item-10" },
+      { "key": "Escape" },
+      { "key": "ArrowDown" },
+      { "waitFor": "session-work-settings-base-auto-done-item-10" }
+    ]
+  }
+]

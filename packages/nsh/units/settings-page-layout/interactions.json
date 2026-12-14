@@ -1,0 +1,29 @@
+[
+  {
+    "id": "settings-page-layout-saving",
+    "from": "settings-page-layout-save-status",
+    "steps": [
+      { "press": "settings-page-layout-report-saving" },
+      { "waitFor": "settings-page-layout-save-status-save-status-saving-label" }
+    ]
+  },
+  {
+    "id": "settings-page-layout-saved",
+    "from": "settings-page-layout-save-status",
+    "steps": [
+      { "press": "settings-page-layout-report-saving" },
+      { "waitFor": "settings-page-layout-save-status-save-status-saving-label" },
+      { "press": "settings-page-layout-report-saved" }
+    ]
+  },
+  {
+    "id": "settings-page-layout-error-after-saving",
+    "from": "settings-page-layout-save-status",
+    "steps": [
+      { "press": "settings-page-layout-report-saving" },
+      { "waitFor": "settings-page-layout-save-status-save-status-saving-label" },
+      { "press": "settings-page-layout-report-error" },
+      { "waitFor": "settings-page-layout-save-status-save-status-error-label" }
+    ]
+  }
+]

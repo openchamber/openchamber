@@ -1,0 +1,47 @@
+[
+  {
+    "id": "pull-request-list-panel-list-search-focused",
+    "from": "pull-request-list-panel-list",
+    "steps": [
+      {
+        "focus": "pull-request-list-panel-list-search"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-list-panel-list-refresh-tooltip",
+    "from": "pull-request-list-panel-list",
+    "steps": [
+      {
+        "hover": "pull-request-list-panel-list-refresh"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-list-panel-list-row-hover",
+    "from": "pull-request-list-panel-list",
+    "steps": [
+      {
+        "hover": "pull-request-list-panel-list-pr-acme/app#13"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-list-panel-list-row-focus",
+    "from": "pull-request-list-panel-list",
+    "steps": [
+      {
+        "focus": "pull-request-list-panel-list-pr-acme/app#13"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-list-panel-projects-filter-open",
+    "from": "pull-request-list-panel-projects",
+    "steps": [
+      {
+        "press": "pull-request-list-panel-projects-filter"
+      }
+    ]
+  }
+]

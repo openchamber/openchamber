@@ -1,0 +1,121 @@
+[
+  {
+    "id": "file-tree-search-field-input-focused",
+    "from": "file-tree-search-field-names-only",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "file-tree-search-field-typed",
+    "from": "file-tree-search-field-names",
+    "steps": [
+      { "type": "file-tree-search-field-names-input", "text": "x" },
+      { "waitFor": "file-tree-search-field-names-clear" }
+    ]
+  },
+  {
+    "id": "file-tree-search-field-menu-names",
+    "from": "file-tree-search-field-names",
+    "steps": [
+      { "press": "file-tree-search-field-names-mode" },
+      { "waitFor": "file-tree-search-field-names-names" }
+    ]
+  },
+  {
+    "id": "file-tree-search-field-menu-contents",
+    "from": "file-tree-search-field-contents",
+    "steps": [
+      { "press": "file-tree-search-field-contents-mode" },
+      { "waitFor": "file-tree-search-field-contents-contents" }
+    ]
+  },
+  {
+    "id": "file-tree-search-field-menu-chosen",
+    "from": "file-tree-search-field-names-query",
+    "steps": [
+      { "press": "file-tree-search-field-names-query-mode" },
+      { "waitFor": "file-tree-search-field-names-query-contents" },
+      { "press": "file-tree-search-field-names-query-contents" },
+      { "waitFor": "file-tree-search-field-names-query-regex" }
+    ]
+  },
+  {
+    "id": "file-tree-search-field-menu-highlighted",
+    "from": "file-tree-search-field-names",
+    "steps": [
+      { "press": "file-tree-search-field-names-mode" },
+      { "waitFor": "file-tree-search-field-names-names" },
+      { "key": "ArrowDown" }
+    ]
+  },
+  {
+    "id": "file-tree-search-field-menu-dismissed",
+    "from": "file-tree-search-field-names",
+    "steps": [
+      { "press": "file-tree-search-field-names-mode" },
+      { "waitFor": "file-tree-search-field-names-names" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "file-tree-search-field-menu-chosen-by-key",
+    "from": "file-tree-search-field-names",
+    "steps": [
+      { "press": "file-tree-search-field-names-mode" },
+      { "waitFor": "file-tree-search-field-names-contents" },
+      { "key": "End" },
+      { "key": "Enter" },
+      { "waitFor": "file-tree-search-field-names-regex" }
+    ]
+  },
+  {
+    "id": "file-tree-search-field-regex-toggled",
+    "from": "file-tree-search-field-contents-query",
+    "steps": [{ "press": "file-tree-search-field-contents-query-regex" }]
+  },
+  {
+    "id": "file-tree-search-field-cleared",
+    "from": "file-tree-search-field-contents-query",
+    "steps": [{ "press": "file-tree-search-field-contents-query-clear" }]
+  },
+  {
+    "id": "file-tree-search-field-mode-hover",
+    "from": "file-tree-search-field-names",
+    "steps": [
+      { "hover": "file-tree-search-field-names-mode" },
+      { "waitFor": "file-tree-search-field-names-mode-hint" }
+    ]
+  },
+  {
+    "id": "file-tree-search-field-clear-hover",
+    "from": "file-tree-search-field-names-query",
+    "steps": [
+      { "hover": "file-tree-search-field-names-query-clear" },
+      { "waitFor": "file-tree-search-field-names-query-clear-hint" }
+    ]
+  },
+  {
+    "id": "file-tree-search-field-regex-off-hover",
+    "from": "file-tree-search-field-contents",
+    "steps": [
+      { "hover": "file-tree-search-field-contents-regex" },
+      { "waitFor": "file-tree-search-field-contents-regex-hint" }
+    ]
+  },
+  {
+    "id": "file-tree-search-field-regex-on-hover",
+    "from": "file-tree-search-field-regex",
+    "steps": [
+      { "hover": "file-tree-search-field-regex-regex" },
+      { "waitFor": "file-tree-search-field-regex-regex-hint" }
+    ]
+  },
+  {
+    "id": "file-tree-search-field-regex-focus",
+    "from": "file-tree-search-field-contents-query",
+    "steps": [
+      { "focus": "file-tree-search-field-contents-query-input" },
+      { "key": "Tab" },
+      { "waitFor": "file-tree-search-field-contents-query-regex-hint" }
+    ]
+  }
+]

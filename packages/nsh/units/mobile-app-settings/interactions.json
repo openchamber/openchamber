@@ -1,0 +1,77 @@
+[
+  {
+    "id": "mobile-app-settings-press-working",
+    "from": "mobile-app-settings",
+    "steps": [{ "press": "mobile-app-settings-working" }]
+  },
+  {
+    "id": "mobile-app-settings-press-always",
+    "from": "mobile-app-settings",
+    "steps": [{ "press": "mobile-app-settings-always" }]
+  },
+  {
+    "id": "mobile-app-settings-press-off",
+    "from": "mobile-app-settings",
+    "steps": [{ "press": "mobile-app-settings-off" }]
+  },
+  {
+    "id": "mobile-app-settings-hover-chip",
+    "from": "mobile-app-settings",
+    "steps": [{ "hover": "mobile-app-settings-working" }]
+  },
+  {
+    "id": "mobile-app-settings-enter",
+    "from": "mobile-app-settings",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "mobile-app-settings-space",
+    "from": "mobile-app-settings",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "mobile-app-settings-arrow",
+    "from": "mobile-app-settings",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "ArrowRight" }]
+  },
+  {
+    "id": "mobile-app-settings-hint-press",
+    "from": "mobile-app-settings",
+    "steps": [{ "press": "mobile-app-settings-info" }, { "waitFor": "mobile-app-settings-hint" }]
+  },
+  {
+    "id": "mobile-app-settings-hint-toggle",
+    "from": "mobile-app-settings",
+    "steps": [{ "press": "mobile-app-settings-info" }, { "waitFor": "mobile-app-settings-hint" }, { "press": "mobile-app-settings-info" }]
+  },
+  {
+    "id": "mobile-app-settings-hint-hover",
+    "from": "mobile-app-settings",
+    "steps": [{ "hover": "mobile-app-settings-info" }, { "waitFor": "mobile-app-settings-hint" }]
+  },
+  {
+    "id": "mobile-app-settings-hint-leave",
+    "from": "mobile-app-settings",
+    "steps": [{ "hover": "mobile-app-settings-info" }, { "waitFor": "mobile-app-settings-hint" }, { "hover": "mobile-app-settings-working" }]
+  },
+  {
+    "id": "mobile-app-settings-hint-focus",
+    "from": "mobile-app-settings",
+    "steps": [{ "key": "Tab" }, { "waitFor": "mobile-app-settings-hint" }]
+  },
+  {
+    "id": "mobile-app-settings-hint-escape",
+    "from": "mobile-app-settings",
+    "steps": [{ "key": "Tab" }, { "waitFor": "mobile-app-settings-hint" }, { "key": "Escape" }, { "key": "Enter" }, { "waitFor": "mobile-app-settings-hint" }, { "key": "Escape" }]
+  },
+  {
+    "id": "mobile-app-settings-hint-outside",
+    "from": "mobile-app-settings",
+    "steps": [{ "press": "mobile-app-settings-info" }, { "waitFor": "mobile-app-settings-hint" }, { "press": "mobile-app-settings-always" }]
+  },
+  {
+    "id": "mobile-app-settings-rtl",
+    "from": "mobile-app-settings-rtl-closed",
+    "steps": [{ "press": "mobile-app-settings-rtl-info" }, { "waitFor": "mobile-app-settings-rtl-hint" }]
+  }
+]

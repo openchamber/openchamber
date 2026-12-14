@@ -1,0 +1,52 @@
+[
+  {
+    "id": "magic-prompts-sidebar-hover-unselected",
+    "from": "magic-prompts-sidebar-base",
+    "steps": [{ "hover": "magic-prompts-sidebar-base-git.pr.generate" }]
+  },
+  {
+    "id": "magic-prompts-sidebar-hover-selected",
+    "from": "magic-prompts-sidebar-base",
+    "steps": [{ "hover": "magic-prompts-sidebar-base-git.commit.generate" }]
+  },
+  {
+    "id": "magic-prompts-sidebar-press",
+    "from": "magic-prompts-sidebar-base",
+    "steps": [{ "press": "magic-prompts-sidebar-base-git.pr.generate" }]
+  },
+  {
+    "id": "magic-prompts-sidebar-press-selected",
+    "from": "magic-prompts-sidebar-base",
+    "steps": [{ "press": "magic-prompts-sidebar-base-git.commit.generate" }]
+  },
+  {
+    "id": "magic-prompts-sidebar-tab-focus",
+    "from": "magic-prompts-sidebar-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }]
+  },
+  {
+    "id": "magic-prompts-sidebar-keyboard-enter",
+    "from": "magic-prompts-sidebar-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "magic-prompts-sidebar-keyboard-space",
+    "from": "magic-prompts-sidebar-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "magic-prompts-sidebar-keyboard-shift-tab",
+    "from": "magic-prompts-sidebar-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Shift+Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "magic-prompts-sidebar-narrow-press",
+    "from": "magic-prompts-sidebar-narrow",
+    "steps": [{ "press": "magic-prompts-sidebar-narrow-git.conflict.resolve" }]
+  },
+  {
+    "id": "magic-prompts-sidebar-rtl-press",
+    "from": "magic-prompts-sidebar-rtl",
+    "steps": [{ "press": "magic-prompts-sidebar-rtl-git.pr.generate" }]
+  }
+]

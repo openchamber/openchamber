@@ -1,0 +1,4 @@
+[
+  { "id": "retry-pressed", "from": "git-view-worktree-error", "steps": [{ "press": "git-view-worktree-error-retry" }] },
+  { "id": "retry-keyboard", "from": "git-view-worktree-error", "steps": [{ "focus": "git-view-worktree-error-retry" }, { "key": "Enter" }] }
+]

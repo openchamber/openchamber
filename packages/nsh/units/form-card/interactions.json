@@ -1,0 +1,8 @@
+[
+  { "id": "card-required-error", "from": "card-side-sheet", "steps": [{ "press": "card-side-sheet-submit" }] },
+  { "id": "card-selected", "from": "card-in-chat", "steps": [{ "press": "card-in-chat-color-option-0" }] },
+  { "id": "card-answered", "from": "card-in-chat", "steps": [{ "press": "card-in-chat-color-option-0" }, { "type": "card-in-chat-note-text", "text": "My note" }] },
+  { "id": "card-keyboard-option", "from": "card-in-chat", "steps": [{ "focus": "card-in-chat-color-option-1" }, { "key": "Space" }] },
+  { "id": "card-copy-markdown-tip", "from": "card-in-chat", "steps": [{ "hover": "card-in-chat-copy-markdown" }] },
+  { "id": "card-copy-json-tip", "from": "card-in-chat", "steps": [{ "hover": "card-in-chat-copy-json" }] }
+]

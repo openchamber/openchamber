@@ -1,0 +1,103 @@
+diff --git a/crates/nsh-base/src/editor/mod.rs b/crates/nsh-base/src/editor/mod.rs
+--- a/crates/nsh-base/src/editor/mod.rs
++++ b/crates/nsh-base/src/editor/mod.rs
+@@ -188,6 +188,10 @@
+     /// before the line numbers, shows while a decoration has a mark there.
+     #[prop(default = Points(3.0))]
+     pub gutter_decorations_width: Prop<Points>,
++    /// Reserve a six-point change lane after the line numbers, even
++    /// when no Git changes are present.
++    #[prop(default)]
++    pub file_change_gutter: Prop<bool>,
+     /// Classes of the editor's parts, after their own styles.
+     #[prop(default)]
+     pub classes: Prop<EditorClasses>,
+diff --git a/crates/nsh-base/src/editor/view.rs b/crates/nsh-base/src/editor/view.rs
+--- a/crates/nsh-base/src/editor/view.rs
++++ b/crates/nsh-base/src/editor/view.rs
+@@ -162,9 +162,12 @@
+ fn gutter(ed: Ed, pointer: GutterPointer) -> impl IntoElement {
+     let props = ed.props;
+-    // The strip of decorations' marks, before the line numbers.
++    // The strip of decorations' marks.
+     let strip_width = {
+         let ed = ed.clone();
+         let width = computed(move || {
++            if props.file_change_gutter.get() {
++                return px(6.0);
++            }
+             ed.marks_rev.get();
+             if ed.st.borrow().has_gutter_marks() {
+                 props.gutter_decorations_width.get()
+@@ -231,7 +234,8 @@
+         let desktop = is_desktop();
+         let number_mouse = signal(false);
+         let in_number_lane = move |at: Point<Points>| {
+-            let x = at.x - strip_width();
++            let start = if props.file_change_gutter.get() { px(0.0) } else { strip_width() };
++            let x = at.x - start;
+             props.line_numbers.get_untracked() && x >= px(0.0) && x < number_width()
+         };
+         // What shows, over the markers that take the pointer.
+@@ -369,7 +373,9 @@
+ fn gutter_marks(
+     ed: Ed,
+     slot: ReadSignal<(usize, usize)>,
++    mark_left: impl Fn() -> Points + Clone + 'static,
+     strip_width: impl Fn() -> Points + Clone + 'static,
+ ) -> impl IntoElement {
++    let props = ed.props;
+     let marks = {
+         let ed = ed.clone();
+@@ -385,10 +391,15 @@
+         move |m, _| {
+             let mark = m.get_untracked();
+             let strip_width = strip_width.clone();
++            let mark_left = mark_left.clone();
+             let el = view()
+                 .absolute()
+-                .left_0()
+-                .w(move || Length::from(strip_width()))
++                .left(move || Length::from(mark_left()))
++                .w(move || Length::from(if props.file_change_gutter.get() {
++                    props.gutter_decorations_width.get()
++                } else {
++                    strip_width()
++                }))
+                 .bg(move || theme().foreground)
+                 .pointer_events(PointerEvents::None);
+             // A boundary is a line across the strip, astride the rows'
+@@ -646,7 +657,9 @@
+     let press_ed = ed.clone();
+     let fold_ed = ed.clone();
+     let marks_ed = ed.clone();
+     let pad = strip_width.clone();
++    let mark_left = number_width.clone();
++    let change_lane = strip_width.clone();
+     view()
+         .absolute()
+         .left_0()
+@@ -656,6 +669,10 @@
+         .flex_row()
+         .items_center()
+-        .pl(move || Length::from(pad()))
+-        .child(gutter_marks(marks_ed, slot, strip_width))
++        .pl(move || Length::from(if props.file_change_gutter.get() { px(0.0) } else { pad() }))
++        .child(gutter_marks(
++            marks_ed, slot,
++            move || if props.file_change_gutter.get() { mark_left() + px(1.0) } else { px(0.0) },
++            strip_width,
++        ))
+         .child(when(
+             move || props.line_numbers.get(),
+@@ -699,6 +716,10 @@
+                 })
+             },
+         ))
++        .child(when(
++            move || props.file_change_gutter.get(),
++            move || view().flex_none().w(Length::from(change_lane())),
++        ))
+         .child(when(
+             move || props.folding.get(),
+             move || {

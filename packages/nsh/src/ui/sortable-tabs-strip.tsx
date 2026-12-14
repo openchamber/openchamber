@@ -270,18 +270,18 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
           >
             {selected() && props.animateActivePill === false ? (
               <View accessibilityElementsHidden class={`pointer-events-none absolute inset-x-0 ${pill()
-                ? "inset-y-0 rounded-md bg-surface-background dark:bg-surface-elevated"
+                ? "inset-y-0 rounded-md bg-surface-background dark:bg-surface-elevated inset-ring-[0.5px] inset-ring-foreground/16 shadow-[0_1px_1.5px_rgba(0,0,0,0.08)] dark:inset-ring-foreground/14 dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]"
                 : "-bottom-px h-[3px] rounded-t-[2px] bg-foreground"}`} />
             ) : null}
             {item().icon ? (
-              <View accessibilityElementsHidden class="size-4 shrink-0 items-center justify-center"
+              <View accessibilityElementsHidden class={`size-4 shrink-0 items-center justify-center${compact() && !selected() ? " text-muted-foreground" : ""}`}
                 style={{ opacity: closable() && (touch || hovered()) ? 0 : 1 }}
               >{item().icon}</View>
             ) : null}
             {!iconOnly() ? (
               <>
                 <Text
-                  class={`min-w-0 shrink ${pill() ? "text-sm font-medium" : "text-[12px] leading-[17px]"} ${selected() || hovered() ? "text-foreground" : "text-muted-foreground"} ${item().preview ? "italic" : ""}`}
+                  class={`min-w-0 shrink ${pill() ? "text-sm font-medium" : "text-[12.5px] leading-[18px]"} ${selected() || hovered() ? "text-foreground" : "text-muted-foreground"} ${item().preview ? "italic" : ""}`}
                   style={{ numberOfLines: 1, writingDirection: item().labelFolder ? "ltr" : undefined }}
                 >{label()}</Text>
                 {item().accessory}
@@ -304,7 +304,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
               width: !item().icon && !pill() ? closeSize() : undefined,
               height: !item().icon && !pill() ? closeSize() : undefined,
               pointerEvents: item().icon && !touch && !hovered() ? "none" : "auto" }}
-          ><Icon name="close" class="size-3" /></View>
+          ><Icon name="close" class="size-3.5" /></View>
         ) : null}
       </View>
     );

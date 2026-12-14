@@ -1,0 +1,4 @@
+[
+  { "id": "session-mention-chip-session-hover", "from": "session-mention-chip-session", "steps": [{ "hover": "session-mention-chip-session" }] },
+  { "id": "session-mention-chip-message-focus", "from": "session-mention-chip-message", "steps": [{ "focus": "session-mention-chip-message" }] }
+]

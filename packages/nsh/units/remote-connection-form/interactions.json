@@ -1,0 +1,221 @@
+[
+  {
+    "id": "remote-connection-form-address-keyboard-test",
+    "from": "remote-connection-form-empty",
+    "steps": [
+      {
+        "type": "remote-connection-form-empty-url",
+        "text": "https://chamber.example.test"
+      },
+      {
+        "key": "Tab"
+      },
+      {
+        "key": "Tab"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "remote-connection-form-empty-status"
+      }
+    ]
+  },
+  {
+    "id": "remote-connection-form-hover-test",
+    "from": "remote-connection-form-ready",
+    "steps": [
+      {
+        "hover": "remote-connection-form-ready-test"
+      }
+    ]
+  },
+  {
+    "id": "remote-connection-form-connect-save",
+    "from": "remote-connection-form-ready",
+    "steps": [
+      {
+        "press": "remote-connection-form-ready-connect"
+      },
+      {
+        "waitFor": "remote-connection-form-ready-status"
+      }
+    ]
+  },
+  {
+    "id": "remote-connection-form-edit-after-failure",
+    "from": "remote-connection-form-wrong-service",
+    "steps": [
+      {
+        "type": "remote-connection-form-wrong-service-url",
+        "text": "/openchamber"
+      }
+    ]
+  },
+  {
+    "id": "remote-connection-form-picker-add-back",
+    "from": "remote-connection-form-picker",
+    "steps": [
+      {
+        "press": "remote-connection-form-picker-open-add"
+      },
+      {
+        "waitFor": "remote-connection-form-picker-url"
+      },
+      {
+        "press": "remote-connection-form-picker-back"
+      },
+      {
+        "waitFor": "remote-connection-form-picker-host-office"
+      }
+    ]
+  },
+  {
+    "id": "remote-connection-form-picker-select",
+    "from": "remote-connection-form-picker",
+    "steps": [
+      {
+        "press": "remote-connection-form-picker-host-office"
+      }
+    ]
+  },
+  {
+    "id": "remote-connection-form-picker-invalid-import",
+    "from": "remote-connection-form-picker-empty",
+    "steps": [
+      {
+        "press": "remote-connection-form-picker-empty-open-import"
+      },
+      {
+        "waitFor": "remote-connection-form-picker-empty-link"
+      },
+      {
+        "type": "remote-connection-form-picker-empty-link",
+        "text": "not-a-connect-link"
+      },
+      {
+        "press": "remote-connection-form-picker-empty-import"
+      },
+      {
+        "waitFor": "remote-connection-form-picker-empty-error"
+      },
+      {
+        "press": "remote-connection-form-picker-empty-back"
+      },
+      {
+        "waitFor": "remote-connection-form-picker-empty-empty"
+      }
+    ]
+  },
+  {
+    "id": "remote-connection-form-import-submit",
+    "from": "remote-connection-form-import-ready",
+    "steps": [
+      {
+        "press": "remote-connection-form-import-ready-import"
+      }
+    ]
+  },
+  {
+    "id": "remote-connection-form-header-confirmation",
+    "from": "remote-connection-form-import-headers",
+    "steps": [
+      {
+        "press": "remote-connection-form-import-headers-import"
+      },
+      {
+        "waitFor": "remote-connection-form-import-headers-confirm-popup"
+      }
+    ]
+  },
+  {
+    "id": "remote-connection-form-header-confirmation-escape",
+    "from": "remote-connection-form-import-headers",
+    "steps": [
+      {
+        "press": "remote-connection-form-import-headers-import"
+      },
+      {
+        "waitFor": "remote-connection-form-import-headers-confirm-popup"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "remote-connection-form-header-confirmation-cancel",
+    "from": "remote-connection-form-import-headers",
+    "steps": [
+      {
+        "press": "remote-connection-form-import-headers-import"
+      },
+      {
+        "waitFor": "remote-connection-form-import-headers-confirm-popup"
+      },
+      {
+        "press": "remote-connection-form-import-headers-confirm-decline"
+      }
+    ]
+  },
+  {
+    "id": "remote-connection-form-header-confirmation-accept",
+    "from": "remote-connection-form-import-headers",
+    "steps": [
+      {
+        "press": "remote-connection-form-import-headers-import"
+      },
+      {
+        "waitFor": "remote-connection-form-import-headers-confirm-popup"
+      },
+      {
+        "press": "remote-connection-form-import-headers-confirm-action"
+      }
+    ]
+  },
+  {
+    "id": "remote-connection-form-recover-different-server",
+    "from": "remote-connection-form-wrong-service",
+    "steps": [
+      {
+        "key": "Tab"
+      },
+      {
+        "key": "Tab"
+      },
+      {
+        "key": "Tab"
+      },
+      {
+        "key": "Tab"
+      },
+      {
+        "key": "Tab"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "remote-connection-form-recover-local",
+    "from": "remote-connection-form-wrong-service",
+    "steps": [
+      {
+        "press": "remote-connection-form-wrong-service-local"
+      }
+    ]
+  },
+  {
+    "id": "remote-connection-form-persistence-unavailable",
+    "from": "remote-connection-form-without-writer",
+    "steps": [
+      {
+        "press": "remote-connection-form-without-writer-connect"
+      },
+      {
+        "waitFor": "remote-connection-form-without-writer-error"
+      }
+    ]
+  }
+]

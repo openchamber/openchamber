@@ -1,0 +1,82 @@
+[
+  {
+    "id": "json-summary-view-expanded",
+    "from": "json-summary-view-nested",
+    "steps": [
+      { "press": "json-summary-view-nested-field-outer-field-result-summary" },
+      { "waitFor": "json-summary-view-nested-field-outer-field-result-field-model-row" }
+    ]
+  },
+  {
+    "id": "json-summary-view-line-collapsed",
+    "from": "json-summary-view-nested",
+    "steps": [
+      { "press": "json-summary-view-nested-field-outer-line" }
+    ]
+  },
+  {
+    "id": "json-summary-view-child-retained",
+    "from": "json-summary-view-nested",
+    "steps": [
+      { "press": "json-summary-view-nested-field-outer-field-result-summary" },
+      { "waitFor": "json-summary-view-nested-field-outer-field-result-field-model-row" },
+      { "press": "json-summary-view-nested-field-outer-line" },
+      { "press": "json-summary-view-nested-field-outer-summary" },
+      { "waitFor": "json-summary-view-nested-field-outer-field-result-field-model-row" }
+    ]
+  },
+  {
+    "id": "json-summary-view-keyboard-focus",
+    "from": "json-summary-view-nested",
+    "steps": [
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "json-summary-view-keyboard-closed",
+    "from": "json-summary-view-nested",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "json-summary-view-keyboard-reopened",
+    "from": "json-summary-view-nested",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "key": "Space" },
+      { "waitFor": "json-summary-view-nested-field-outer-field-result-summary" }
+    ]
+  },
+  {
+    "id": "json-summary-view-summary-hover",
+    "from": "json-summary-view-nested",
+    "steps": [
+      { "hover": "json-summary-view-nested-field-outer-summary" }
+    ]
+  },
+  {
+    "id": "json-summary-view-link-hover",
+    "from": "json-summary-view-identity",
+    "steps": [
+      { "hover": "json-summary-view-identity-field-url-link" }
+    ]
+  },
+  {
+    "id": "json-summary-view-link-pressed",
+    "from": "json-summary-view-identity",
+    "steps": [
+      { "press": "json-summary-view-identity-field-url-link" }
+    ]
+  },
+  {
+    "id": "json-summary-view-link-keyboard",
+    "from": "json-summary-view-identity",
+    "steps": [
+      { "focus": "json-summary-view-identity-field-url-link" },
+      { "key": "Enter" }
+    ]
+  }
+]

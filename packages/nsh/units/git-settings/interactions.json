@@ -1,0 +1,107 @@
+[
+  {
+    "id": "git-settings-press-tree-row",
+    "from": "git-settings-base",
+    "steps": [{ "waitFor": "git-settings-base-tree" }, { "press": "git-settings-base-tree" }]
+  },
+  {
+    "id": "git-settings-press-tree-radio",
+    "from": "git-settings-base",
+    "steps": [{ "waitFor": "git-settings-base-tree-control" }, { "press": "git-settings-base-tree-control" }]
+  },
+  {
+    "id": "git-settings-press-flat-radio",
+    "from": "git-settings-tree",
+    "steps": [{ "waitFor": "git-settings-tree-flat-control" }, { "press": "git-settings-tree-flat-control" }]
+  },
+  {
+    "id": "git-settings-press-selected-radio",
+    "from": "git-settings-base",
+    "steps": [{ "waitFor": "git-settings-base-flat-control" }, { "press": "git-settings-base-flat-control" }, { "press": "git-settings-base-flat" }]
+  },
+  {
+    "id": "git-settings-press-gitmoji-row",
+    "from": "git-settings-base",
+    "steps": [{ "waitFor": "git-settings-base-gitmoji" }, { "press": "git-settings-base-gitmoji" }]
+  },
+  {
+    "id": "git-settings-press-gitmoji-checkbox",
+    "from": "git-settings-base",
+    "steps": [{ "waitFor": "git-settings-base-gitmoji-control" }, { "press": "git-settings-base-gitmoji-control" }]
+  },
+  {
+    "id": "git-settings-press-gitignored-row",
+    "from": "git-settings-base",
+    "steps": [{ "waitFor": "git-settings-base-gitignored" }, { "press": "git-settings-base-gitignored" }]
+  },
+  {
+    "id": "git-settings-press-gitignored-checkbox",
+    "from": "git-settings-gitignored-on",
+    "steps": [{ "waitFor": "git-settings-gitignored-on-gitignored-control" }, { "press": "git-settings-gitignored-on-gitignored-control" }]
+  },
+  {
+    "id": "git-settings-key-tree-row",
+    "from": "git-settings-base",
+    "steps": [{ "waitFor": "git-settings-base-tree" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "git-settings-key-tree-radio",
+    "from": "git-settings-base",
+    "steps": [{ "waitFor": "git-settings-base-tree-control" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "git-settings-key-gitmoji-row",
+    "from": "git-settings-base",
+    "steps": [{ "waitFor": "git-settings-base-gitmoji" }, { "focus": "git-settings-base-gitmoji" }, { "key": "Space" }]
+  },
+  {
+    "id": "git-settings-key-gitmoji-checkbox",
+    "from": "git-settings-base",
+    "steps": [{ "waitFor": "git-settings-base-gitmoji-control" }, { "focus": "git-settings-base-gitmoji-control" }, { "key": "Enter" }, { "key": "Space" }]
+  },
+  {
+    "id": "git-settings-key-gitignored-row",
+    "from": "git-settings-base",
+    "steps": [{ "waitFor": "git-settings-base-gitignored" }, { "focus": "git-settings-base-gitignored" }, { "key": "Enter" }]
+  },
+  {
+    "id": "git-settings-key-gitignored-checkbox",
+    "from": "git-settings-base",
+    "steps": [{ "waitFor": "git-settings-base-gitignored-control" }, { "focus": "git-settings-base-gitignored-control" }, { "key": "Space" }]
+  },
+  {
+    "id": "git-settings-key-radio-arrow",
+    "from": "git-settings-base",
+    "steps": [{ "waitFor": "git-settings-base-flat-control" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "ArrowDown" }, { "key": "Space" }]
+  },
+  {
+    "id": "git-settings-focus-flat-row",
+    "from": "git-settings-base",
+    "steps": [{ "waitFor": "git-settings-base-flat" }, { "key": "Tab" }]
+  },
+  {
+    "id": "git-settings-focus-flat-radio",
+    "from": "git-settings-base",
+    "steps": [{ "waitFor": "git-settings-base-flat-control" }, { "key": "Tab" }, { "key": "Tab" }]
+  },
+  {
+    "id": "git-settings-hover-tree",
+    "from": "git-settings-base",
+    "steps": [{ "waitFor": "git-settings-base-tree-control" }, { "hover": "git-settings-base-tree-control" }]
+  },
+  {
+    "id": "git-settings-hover-gitmoji",
+    "from": "git-settings-base",
+    "steps": [{ "waitFor": "git-settings-base-gitmoji-control" }, { "hover": "git-settings-base-gitmoji-control" }]
+  },
+  {
+    "id": "git-settings-hover-gitignored",
+    "from": "git-settings-base",
+    "steps": [{ "waitFor": "git-settings-base-gitignored-control" }, { "hover": "git-settings-base-gitignored-control" }]
+  },
+  {
+    "id": "git-settings-press-when-save-fails",
+    "from": "git-settings-save-failed",
+    "steps": [{ "waitFor": "git-settings-save-failed-gitmoji-control" }, { "press": "git-settings-save-failed-gitmoji-control" }]
+  }
+]

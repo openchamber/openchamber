@@ -1,0 +1,36 @@
+diff --git a/crates/nsh-platform-linux/src/text.rs b/crates/nsh-platform-linux/src/text.rs
+index d92df6b..a0bf754 100644
+--- a/crates/nsh-platform-linux/src/text.rs
++++ b/crates/nsh-platform-linux/src/text.rs
+@@ -1490,6 +1490,31 @@ impl TextEngine for PangoTextEngine {
+             };
+             let desc = font_description(style, &self.ui_family);
+             insert(pango::AttrFontDesc::new(&desc).into());
++            // A space between characters the first family lacks (Arabic,
++            // Hebrew) takes the first family's space, as a browser's
++            // per-character fallback does; Pango keeps it in the fallback
++            // font of the characters around it, whose space is wider.
++            let span_text = &s[start as usize..end as usize];
++            if !span_text.is_ascii()
++                && let Some(first) = desc.family().and_then(|f| f.split(',').next().map(str::to_owned))
++            {
++                let mut spaces = desc.clone();
++                spaces.set_family(&first);
++                let mut from = None;
++                for (i, c) in span_text.char_indices().chain(std::iter::once((span_text.len(), 'x'))) {
++                    match (c == ' ', from) {
++                        (true, None) => from = Some(i),
++                        (false, Some(f)) => {
++                            let mut attr: pango::Attribute = pango::AttrFontDesc::new(&spaces).into();
++                            attr.set_start_index(start + f as u32);
++                            attr.set_end_index(start + i as u32);
++                            attrs.insert(attr);
++                            from = None;
++                        }
++                        _ => {}
++                    }
++                }
++            }
+             if style.letter_spacing.0 != 0.0 {
+                 insert(pango::AttrInt::new_letter_spacing(to_pango(style.letter_spacing.0)).into());
+             }

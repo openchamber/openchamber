@@ -1,0 +1,143 @@
+[
+  {
+    "id": "diff-view-toolbar-menu-unselected",
+    "from": "diff-view-toolbar-base",
+    "steps": [
+      { "press": "diff-view-toolbar-base-trigger" },
+      { "waitFor": "diff-view-toolbar-base-wrap" }
+    ]
+  },
+  {
+    "id": "diff-view-toolbar-menu-selected",
+    "from": "diff-view-toolbar-selected",
+    "steps": [
+      { "press": "diff-view-toolbar-selected-trigger" },
+      { "waitFor": "diff-view-toolbar-selected-layout-check" }
+    ]
+  },
+  {
+    "id": "diff-view-toolbar-menu-mobile",
+    "from": "diff-view-toolbar-mobile",
+    "steps": [
+      { "press": "diff-view-toolbar-mobile-trigger" },
+      { "waitFor": "diff-view-toolbar-mobile-whitespace" }
+    ]
+  },
+  {
+    "id": "diff-view-toolbar-menu-rtl",
+    "from": "diff-view-toolbar-rtl",
+    "steps": [
+      { "press": "diff-view-toolbar-rtl-trigger" },
+      { "waitFor": "diff-view-toolbar-rtl-layout" }
+    ]
+  },
+  {
+    "id": "diff-view-toolbar-menu-overflow",
+    "from": "diff-view-toolbar-narrow",
+    "steps": [
+      { "press": "diff-view-toolbar-narrow-trigger" },
+      { "waitFor": "diff-view-toolbar-narrow-walkthrough" }
+    ]
+  },
+  {
+    "id": "diff-view-toolbar-options-tooltip",
+    "from": "diff-view-toolbar-base",
+    "steps": [
+      { "hover": "diff-view-toolbar-base-trigger" },
+      { "waitFor": "diff-view-toolbar-base-tooltip" }
+    ]
+  },
+  {
+    "id": "diff-view-toolbar-menu-overflow-no-walkthrough",
+    "from": "diff-view-toolbar-narrow-no-walkthrough",
+    "steps": [
+      { "press": "diff-view-toolbar-narrow-no-walkthrough-trigger" },
+      { "waitFor": "diff-view-toolbar-narrow-no-walkthrough-wrap" }
+    ]
+  },
+  {
+    "id": "diff-view-toolbar-wrap-chosen",
+    "from": "diff-view-toolbar-base",
+    "steps": [
+      { "press": "diff-view-toolbar-base-trigger" },
+      { "waitFor": "diff-view-toolbar-base-wrap" },
+      { "press": "diff-view-toolbar-base-wrap" }
+    ]
+  },
+  {
+    "id": "diff-view-toolbar-layout-chosen",
+    "from": "diff-view-toolbar-selected",
+    "steps": [
+      { "press": "diff-view-toolbar-selected-trigger" },
+      { "waitFor": "diff-view-toolbar-selected-layout" },
+      { "press": "diff-view-toolbar-selected-layout" }
+    ]
+  },
+  {
+    "id": "diff-view-toolbar-walkthrough-chosen",
+    "from": "diff-view-toolbar-narrow",
+    "steps": [
+      { "press": "diff-view-toolbar-narrow-trigger" },
+      { "waitFor": "diff-view-toolbar-narrow-walkthrough" },
+      { "press": "diff-view-toolbar-narrow-walkthrough" }
+    ]
+  },
+  {
+    "id": "diff-view-toolbar-trigger-focused",
+    "from": "diff-view-toolbar-selected",
+    "steps": [
+      { "focus": "diff-view-toolbar-selected-trigger" }
+    ]
+  },
+  {
+    "id": "diff-view-toolbar-keyboard-highlight",
+    "from": "diff-view-toolbar-selected",
+    "steps": [
+      { "focus": "diff-view-toolbar-selected-trigger" },
+      { "key": "ArrowDown" },
+      { "waitFor": "diff-view-toolbar-selected-wrap" },
+      { "key": "ArrowDown" }
+    ]
+  },
+  {
+    "id": "diff-view-toolbar-keyboard-control-highlight",
+    "from": "diff-view-toolbar-selected",
+    "steps": [
+      { "press": "diff-view-toolbar-selected-trigger" },
+      { "waitFor": "diff-view-toolbar-selected-wrap" },
+      { "key": "ArrowDown" },
+      { "key": "Control+n" },
+      { "key": "Control+p" }
+    ]
+  },
+  {
+    "id": "diff-view-toolbar-keyboard-space-open",
+    "from": "diff-view-toolbar-selected",
+    "steps": [
+      { "focus": "diff-view-toolbar-selected-trigger" },
+      { "key": " " },
+      { "waitFor": "diff-view-toolbar-selected-wrap" }
+    ]
+  },
+  {
+    "id": "diff-view-toolbar-keyboard-chosen",
+    "from": "diff-view-toolbar-selected",
+    "steps": [
+      { "focus": "diff-view-toolbar-selected-trigger" },
+      { "key": "ArrowDown" },
+      { "waitFor": "diff-view-toolbar-selected-wrap" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "diff-view-toolbar-keyboard-cancelled",
+    "from": "diff-view-toolbar-selected",
+    "steps": [
+      { "focus": "diff-view-toolbar-selected-trigger" },
+      { "key": "Enter" },
+      { "waitFor": "diff-view-toolbar-selected-wrap" },
+      { "key": "Escape" }
+    ]
+  }
+]

@@ -1,0 +1,67 @@
+[
+  {
+    "id": "mobile-project-edit-surface-name-edited",
+    "from": "mobile-project-edit-surface-default",
+    "steps": [{ "focus": "mobile-project-edit-surface-default-name" }, { "type": "mobile-project-edit-surface-default-name", "text": " edited" }]
+  },
+  {
+    "id": "mobile-project-edit-surface-color-picked",
+    "from": "mobile-project-edit-surface-default",
+    "steps": [{ "focus": "mobile-project-edit-surface-default-color-0" }, { "key": "Space" }]
+  },
+  {
+    "id": "mobile-project-edit-surface-color-cleared",
+    "from": "mobile-project-edit-surface-color-icon",
+    "steps": [{ "press": "mobile-project-edit-surface-color-icon-color-none" }]
+  },
+  {
+    "id": "mobile-project-edit-surface-icon-picked",
+    "from": "mobile-project-edit-surface-default",
+    "steps": [{ "focus": "mobile-project-edit-surface-default-icon-rocket" }, { "key": "Enter" }]
+  },
+  {
+    "id": "mobile-project-edit-surface-icon-cleared",
+    "from": "mobile-project-edit-surface-color-icon",
+    "steps": [{ "press": "mobile-project-edit-surface-color-icon-icon-none" }]
+  },
+  {
+    "id": "mobile-project-edit-surface-saved",
+    "from": "mobile-project-edit-surface-default",
+    "steps": [{ "type": "mobile-project-edit-surface-default-name", "text": " updated" }, { "focus": "mobile-project-edit-surface-default-save" }, { "key": "Enter" }]
+  },
+  {
+    "id": "mobile-project-edit-surface-dismissed",
+    "from": "mobile-project-edit-surface-default",
+    "steps": [{ "focus": "mobile-project-edit-surface-default-name" }, { "key": "Escape" }]
+  },
+  {
+    "id": "mobile-project-edit-surface-discovering",
+    "from": "mobile-project-edit-surface-discovery-pending",
+    "steps": [{ "focus": "mobile-project-edit-surface-discovery-pending-discover" }, { "key": "Enter" }]
+  },
+  {
+    "id": "mobile-project-edit-surface-discovered",
+    "from": "mobile-project-edit-surface-default",
+    "steps": [{ "press": "mobile-project-edit-surface-default-discover" }, { "waitFor": "mobile-project-edit-surface-default-image" }]
+  },
+  {
+    "id": "mobile-project-edit-surface-discovery-rejected",
+    "from": "mobile-project-edit-surface-discovery-failure",
+    "steps": [{ "press": "mobile-project-edit-surface-discovery-failure-discover" }]
+  },
+  {
+    "id": "mobile-project-edit-surface-custom-icon-kept",
+    "from": "mobile-project-edit-surface-discovery-skipped",
+    "steps": [{ "press": "mobile-project-edit-surface-discovery-skipped-discover" }, { "waitFor": "mobile-project-edit-surface-discovery-skipped-image" }]
+  },
+  {
+    "id": "mobile-project-edit-surface-image-removed",
+    "from": "mobile-project-edit-surface-image",
+    "steps": [{ "focus": "mobile-project-edit-surface-image-remove-image" }, { "key": "Space" }]
+  },
+  {
+    "id": "mobile-project-edit-surface-delete-confirmation",
+    "from": "mobile-project-edit-surface-worktrees",
+    "steps": [{ "focus": "mobile-project-edit-surface-worktrees-worktree-0-delete" }, { "key": "Enter" }]
+  }
+]

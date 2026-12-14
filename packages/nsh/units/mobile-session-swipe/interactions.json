@@ -1,0 +1,67 @@
+[
+  {
+    "id": "mobile-session-swipe-archive-pressed",
+    "from": "mobile-session-swipe-revealed",
+    "steps": [{ "press": "mobile-session-swipe-revealed-archive" }]
+  },
+  {
+    "id": "mobile-session-swipe-rename-pressed",
+    "from": "mobile-session-swipe-revealed",
+    "steps": [{ "press": "mobile-session-swipe-revealed-rename" }]
+  },
+  {
+    "id": "mobile-session-swipe-delete-armed",
+    "from": "mobile-session-swipe-revealed",
+    "steps": [
+      { "press": "mobile-session-swipe-revealed-delete" },
+      { "waitFor": "mobile-session-swipe-revealed-confirm-delete" }
+    ]
+  },
+  {
+    "id": "mobile-session-swipe-delete-confirmed",
+    "from": "mobile-session-swipe-revealed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "mobile-session-swipe-revealed-confirm-delete" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "mobile-session-swipe-pin-pressed",
+    "from": "mobile-session-swipe-track-and-pin",
+    "steps": [{ "press": "mobile-session-swipe-track-and-pin-pin" }]
+  },
+  {
+    "id": "mobile-session-swipe-unpin-pressed",
+    "from": "mobile-session-swipe-pinned",
+    "steps": [{ "press": "mobile-session-swipe-pinned-pin" }]
+  },
+  {
+    "id": "mobile-session-swipe-track-pressed",
+    "from": "mobile-session-swipe-track-and-pin",
+    "steps": [{ "press": "mobile-session-swipe-track-and-pin-work" }]
+  },
+  {
+    "id": "mobile-session-swipe-mark-done-pressed",
+    "from": "mobile-session-swipe-in-work",
+    "steps": [{ "press": "mobile-session-swipe-in-work-work" }]
+  },
+  {
+    "id": "mobile-session-swipe-copy-succeeded",
+    "from": "mobile-session-swipe-revealed",
+    "steps": [
+      { "press": "mobile-session-swipe-revealed-copy" },
+      { "waitFor": "mobile-session-swipe-copy-feedback" }
+    ]
+  },
+  {
+    "id": "mobile-session-swipe-copy-denied",
+    "from": "mobile-session-swipe-copy-failed",
+    "steps": [
+      { "press": "mobile-session-swipe-copy-failed-copy" },
+      { "waitFor": "mobile-session-swipe-copy-feedback" }
+    ]
+  }
+]

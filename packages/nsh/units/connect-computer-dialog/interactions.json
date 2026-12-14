@@ -1,0 +1,57 @@
+[
+  {
+    "id": "connect-computer-dialog-computer-created",
+    "from": "connect-computer-dialog-computer",
+    "steps": [
+      {
+        "type": "connect-computer-dialog-computer-name",
+        "text": "Studio Mac"
+      },
+      {
+        "press": "connect-computer-dialog-create"
+      },
+      {
+        "waitFor": "connect-computer-dialog-link"
+      }
+    ]
+  },
+  {
+    "id": "connect-computer-dialog-phone-created",
+    "from": "connect-computer-dialog-phone",
+    "steps": [
+      {
+        "press": "connect-computer-dialog-create"
+      },
+      {
+        "waitFor": "connect-computer-dialog-qr"
+      }
+    ]
+  },
+  {
+    "id": "connect-computer-dialog-no-address-error",
+    "from": "connect-computer-dialog-computer-no-address",
+    "steps": [
+      {
+        "press": "connect-computer-dialog-create"
+      }
+    ]
+  },
+  {
+    "id": "connect-computer-dialog-create-focused",
+    "from": "connect-computer-dialog-computer",
+    "steps": [
+      {
+        "focus": "connect-computer-dialog-create"
+      }
+    ]
+  },
+  {
+    "id": "connect-computer-dialog-escaped",
+    "from": "connect-computer-dialog-computer",
+    "steps": [
+      {
+        "key": "Escape"
+      }
+    ]
+  }
+]

@@ -1,0 +1,274 @@
+diff --git a/crates/nsh-base/src/editor/mod.rs b/crates/nsh-base/src/editor/mod.rs
+index be5d8f3..c859862 100644
+--- a/crates/nsh-base/src/editor/mod.rs
++++ b/crates/nsh-base/src/editor/mod.rs
+@@ -95,6 +95,11 @@ pub struct EditorProps {
+     /// The gutter's line numbers (default true).
+     #[prop(default = true)]
+     pub line_numbers: Prop<bool>,
++    /// The line number column's minimum width, including 8 points of
++    /// padding on each side of the number. The column grows when the
++    /// digits need more room. Without a minimum it fits at least two
++    /// digits and adds no padding inside the column.
++    pub line_number_min_width: Prop<Option<Points>>,
+     /// Long lines wrap at the editor's width, rather than scrolling
+     /// sideways.
+     #[prop(default)]
+@@ -108,6 +113,9 @@ pub struct EditorProps {
+     /// (default true).
+     #[prop(default = true)]
+     pub folding: Prop<bool>,
++    /// The fold column's width, including its pointer target. Defaults to
++    /// the line height and applies only while folding is enabled.
++    pub fold_gutter_width: Prop<Option<Points>>,
+     /// Brackets and quotes close as they are typed (default true).
+     #[prop(default = true)]
+     pub auto_close: Prop<bool>,
+diff --git a/crates/nsh-base/src/editor/view.rs b/crates/nsh-base/src/editor/view.rs
+index e319a9b..90fa44f 100644
+--- a/crates/nsh-base/src/editor/view.rs
++++ b/crates/nsh-base/src/editor/view.rs
+@@ -36,6 +36,7 @@ use crate::{
+ pub(crate) const CARET_WIDTH: f32 = 2.0;
+ /// The thickness of a diagnostic's underline, as GPUI Kit draws it.
+ const MARK_HEIGHT: f32 = 1.0;
++const LINE_NUMBER_PADDING: Points = px(8.0);
+ 
+ /// Search matches' background (amber), and the current match's.
+ const MATCH: AdaptiveColor = AdaptiveColor::rgb(0xfbbf24, 0xd97706);
+@@ -187,21 +188,27 @@ fn gutter(ed: Ed, pointer: GutterPointer) -> impl IntoElement {
+             // Whole points: the text engines of AppKit, UIKit and Win32 round
+             // a measured width up, so a number laid out in the exact width
+             // of its digits is a fraction too wide and shows as "…".
+-            (zero * digits.max(2) as f32).ceil()
++            let natural = (zero * digits.max(2) as f32).ceil();
++            match props.line_number_min_width.get() {
++                Some(min) => (natural + LINE_NUMBER_PADDING * 2.0).max(min),
++                None => natural,
++            }
+         });
+         move || width.get()
+     };
+-    let fold_width = {
++    let fold_size = {
+         let ed = ed.clone();
+-        let width = computed(move || {
++        let size = computed(move || {
+             if !props.folding.get() {
+-                return px(0.0);
++                return Size::new(px(0.0), px(0.0));
+             }
+             ed.text_rev.get();
+-            ed.st.borrow().line_height()
++            let height = ed.st.borrow().line_height();
++            Size::new(props.fold_gutter_width.get().unwrap_or(height), height)
+         });
+-        move || width.get()
++        move || size.get()
+     };
++    let fold_width = move || fold_size().width;
+     let height = {
+         let ed = ed.clone();
+         move || rows_height(&ed)
+@@ -227,7 +234,7 @@ fn gutter(ed: Ed, pointer: GutterPointer) -> impl IntoElement {
+                         slot,
+                         strip_width,
+                         number_width,
+-                        fold_width,
++                        fold_size,
+                         pointer,
+                     )
+                 },
+@@ -541,7 +548,7 @@ fn gutter_row(
+     slot: ReadSignal<(usize, usize)>,
+     strip_width: impl Fn() -> Points + Clone + 'static,
+     number_width: impl Fn() -> Points + Clone + 'static,
+-    fold_width: impl Fn() -> Points + Clone + 'static,
++    fold_size: impl Fn() -> Size<Points> + Clone + 'static,
+     pointer: GutterPointer,
+ ) -> impl IntoElement {
+     let props = ed.props;
+@@ -587,8 +594,14 @@ fn gutter_row(
+                 let active = computed(move || info.get().active);
+                 dynamic(move || {
+                     let active = active.get();
++                    let padding = if props.line_number_min_width.get().is_some() {
++                        LINE_NUMBER_PADDING
++                    } else {
++                        px(0.0)
++                    };
+                     let el = text(number)
+                         .w(Length::from(number_width()))
++                        .px(padding)
+                         .text_right()
+                         .text_color(move || {
+                             if active {
+@@ -618,15 +631,15 @@ fn gutter_row(
+             move || props.folding.get(),
+             move || {
+                 let ed = fold_ed.clone();
+-                let width = fold_width.clone();
++                let fold_size = fold_size.clone();
+                 let fold = computed(move || info.get().fold);
+                 dynamic(move || {
+                     let fold = fold.get();
+                     let ed = ed.clone();
+-                    let size = width();
++                    let size = fold_size();
+                     let el = view()
+-                        .w(Length::from(size))
+-                        .h(Length::from(size))
++                        .w(Length::from(size.width))
++                        .h(Length::from(size.height))
+                         .items_center()
+                         .justify_center()
+                         .when_some(fold, |v, folded| {
+@@ -634,7 +647,7 @@ fn gutter_row(
+                             let pressed = theme().foreground.opacity(0.14);
+                             // A ghost button smaller than the line, so
+                             // markers on lines next to each other stay apart.
+-                            let button = (size * 0.7).round();
++                            let button = (size.height * 0.7).round();
+                             v.child(
+                                 view()
+                                     .w(Length::from(button))
+@@ -657,7 +670,7 @@ fn gutter_row(
+                                         ed.fold(line, None);
+                                     })
+                                     .focusable(false)
+-                                    .child(chevron(size, folded)),
++                                    .child(chevron(size.height, folded)),
+                             )
+                         });
+                     part(el, props, EditorPart::FoldMarker)
+diff --git a/crates/nsh-base/tests/base/editor.rs b/crates/nsh-base/tests/base/editor.rs
+index 8c497b4..b689a0a 100644
+--- a/crates/nsh-base/tests/base/editor.rs
++++ b/crates/nsh-base/tests/base/editor.rs
+@@ -455,6 +455,43 @@ fn a_default_value_shows_its_rows_and_line_numbers() {
+     assert_eq!(count_numbers(&app), 3);
+ }
+ 
++#[test]
++fn line_number_columns_respect_the_minimum_and_grow_with_the_document() {
++    #[component]
++    fn NumberColumns() -> impl IntoElement {
++        let long = "row\n".repeat(999) + "last row";
++        let sample = |id: &str, value: String, minimum: Option<Points>| {
++            view().test_id(id).w(px(600.0)).h(px(100.0)).child(
++                editor()
++                    .default_value(value)
++                    .font_size(px(20.0))
++                    .folding(false)
++                    .line_number_min_width(minimum)
++                    .size_full(),
++            )
++        };
++        view()
++            .child(sample("natural", "short".into(), None))
++            .child(sample("minimum", "short".into(), Some(px(42.0))))
++            .child(sample("natural-long", long.clone(), None))
++            .child(sample("minimum-long", long, Some(px(42.0))))
++    }
++
++    let app = start_component::<NumberColumns>("short");
++    let width = |id| {
++        let selector = format!("id:{id} >> text:1");
++        let layout = app.screen().layout(&selector).unwrap();
++        layout.expect(&selector).bounds.size.width
++    };
++    let short = width("natural");
++    let long = width("natural-long");
++    assert!(short > px(0.0) && short < px(42.0));
++    assert!(long == short * 2.0 || long == short * 2.0 - px(1.0));
++    assert_eq!(width("minimum"), px(42.0));
++    assert!(width("minimum-long") > px(42.0));
++    assert_eq!(width("minimum-long"), long + px(16.0));
++}
++
+ #[test]
+ fn testing_value_reads_the_document_instead_of_the_keyboard_sink() {
+     let mut p = props("Hallo\nworld");
+@@ -1032,6 +1069,82 @@ fn folding_through_the_ref_hides_the_rows_under_a_line() {
+     see(&mut app, "2");
+ }
+ 
++#[test]
++fn a_fold_lane_reserves_its_width_beside_the_numbers() {
++    use nsh_base::{editor::EditorStyles, text_view::PartStyle};
++    use nsh_core::element::StyleRefinement;
++
++    #[component]
++    fn FoldLanes() -> impl IntoElement {
++        let mut styles = EditorStyles::default();
++        styles.gutter = Some(PartStyle(
++            StyleRefinement::default()
++                .pl(px(0.0))
++                .pr(px(8.0))
++                .border_r(px(1.0))
++                .into(),
++        ));
++        styles.content = Some(PartStyle(StyleRefinement::default().pl(px(6.0)).into()));
++        styles.fold_marker = Some(PartStyle(StyleRefinement::default().w(px(10.0)).into()));
++        let sample =
++            |id: &str, folding: bool, width: Option<Points>, wrap, styles: EditorStyles| {
++                view().test_id(id).w(px(600.0)).h(px(100.0)).child(
++                    editor()
++                        .default_value("header\n    body\nnext")
++                        .line_height(px(24.0))
++                        .line_number_min_width(px(42.0))
++                        .folding(folding)
++                        .fold_gutter_width(width)
++                        .soft_wrap(wrap)
++                        .styles(styles)
++                        .size_full(),
++                )
++            };
++        view()
++            .child(sample(
++                "off",
++                false,
++                Some(px(14.0)),
++                false,
++                EditorStyles::default(),
++            ))
++            .child(sample(
++                "default",
++                true,
++                None,
++                false,
++                EditorStyles::default(),
++            ))
++            .child(sample(
++                "narrow",
++                true,
++                Some(px(14.0)),
++                false,
++                EditorStyles::default(),
++            ))
++            .child(sample(
++                "styled",
++                true,
++                Some(px(14.0)),
++                false,
++                styles.clone(),
++            ))
++            .child(sample("wrapped", true, Some(px(14.0)), true, styles))
++    }
++
++    let app = start_component::<FoldLanes>("header");
++    let start = |id| {
++        let selector = format!("id:{id} >> text:header");
++        let layout = app.screen().layout(&selector).unwrap();
++        layout.expect(&selector).bounds.origin.x
++    };
++    assert_eq!(start("default") - start("off"), px(24.0));
++    assert_eq!(start("narrow") - start("off"), px(14.0));
++    assert_eq!(start("off"), px(12.0 + 42.0 + 4.0 + 4.0));
++    assert_eq!(start("styled"), px(42.0 + 14.0 + 8.0 + 1.0 + 6.0));
++    assert_eq!(start("wrapped"), start("styled"));
++}
++
+ #[test]
+ fn a_read_only_editor_moves_but_does_not_edit() {
+     let mut app = start(HarnessProps {

@@ -1,0 +1,41 @@
+[
+  {
+    "id": "diff-view-toggle-click-to-unified",
+    "from": "diff-view-toggle-base",
+    "steps": [{ "press": "diff-view-toggle-base" }]
+  },
+  {
+    "id": "diff-view-toggle-click-to-side-by-side",
+    "from": "diff-view-toggle-unified",
+    "steps": [{ "press": "diff-view-toggle-unified" }]
+  },
+  {
+    "id": "diff-view-toggle-keyboard-focus",
+    "from": "diff-view-toggle-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "diff-view-toggle-keyboard-enter",
+    "from": "diff-view-toggle-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "diff-view-toggle-keyboard-space",
+    "from": "diff-view-toggle-base",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "diff-view-toggle-translated-tooltip",
+    "from": "diff-view-toggle-narrow",
+    "steps": [{ "hover": "diff-view-toggle-narrow" }, { "waitFor": "diff-view-toggle-narrow-tooltip" }]
+  },
+  {
+    "id": "diff-view-toggle-click-dismisses-tooltip",
+    "from": "diff-view-toggle-narrow",
+    "steps": [
+      { "hover": "diff-view-toggle-narrow" },
+      { "waitFor": "diff-view-toggle-narrow-tooltip" },
+      { "press": "diff-view-toggle-narrow" }
+    ]
+  }
+]

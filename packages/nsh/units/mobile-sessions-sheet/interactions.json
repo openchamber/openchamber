@@ -1,0 +1,9 @@
+[
+  {"id":"search-sidebar","from":"sidebar","steps":[{"focus":"mobile-sessions-toggle-search"},{"key":"Enter"},{"waitFor":"mobile-sessions-search-input"},{"type":"mobile-sessions-search-input","text":"alpha"}]},
+  {"id":"display-menu","from":"sidebar","steps":[{"focus":"mobile-sessions-display"},{"key":"Enter"},{"waitFor":"mobile-sessions-mark-read"}]},
+  {"id":"reorder-keyboard","from":"sidebar","steps":[{"press":"mobile-sessions-display"},{"press":"mobile-sessions-reorder"},{"focus":"mobile-sessions-drag-fixture-a"},{"key":"Space"},{"key":"ArrowDown"},{"key":"Space"}]},
+  {"id":"close-drawer","from":"sidebar","steps":[{"press":"sheet-state-drawer"},{"waitFor":"mobile-sessions-drawer"},{"key":"Escape"}]},
+  {"id":"new-chat","from":"sidebar","steps":[{"focus":"mobile-sessions-new-chat"},{"key":"Enter"}]},
+  {"id":"settings","from":"sidebar","steps":[{"press":"sheet-state-footer"},{"focus":"mobile-sessions-settings"},{"key":"Enter"}]},
+  {"id":"narrow-rtl","from":"sidebar","steps":[{"press":"sheet-state-rtl"},{"waitFor":"mobile-sessions-drawer"}]}
+]

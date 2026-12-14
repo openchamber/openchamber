@@ -1,0 +1,3 @@
+[
+  { "id": "sync-kinds-toggled", "from": "sync-kinds", "steps": [{ "press": "sync-kinds-themes" }] }
+]

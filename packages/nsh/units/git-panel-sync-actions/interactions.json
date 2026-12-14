@@ -1,0 +1,179 @@
+[
+  {
+    "id": "git-panel-sync-actions-menu-open",
+    "from": "git-panel-sync-actions-base",
+    "steps": [
+      { "press": "git-panel-sync-actions-base-trigger" },
+      { "waitFor": "git-panel-sync-actions-base-menu" }
+    ]
+  },
+  {
+    "id": "git-panel-sync-actions-menu-dirty",
+    "from": "git-panel-sync-actions-dirty",
+    "steps": [
+      { "press": "git-panel-sync-actions-dirty-trigger" },
+      { "waitFor": "git-panel-sync-actions-dirty-menu" }
+    ]
+  },
+  {
+    "id": "git-panel-sync-actions-menu-behind",
+    "from": "git-panel-sync-actions-behind",
+    "steps": [
+      { "press": "git-panel-sync-actions-behind-trigger" },
+      { "waitFor": "git-panel-sync-actions-behind-menu" }
+    ]
+  },
+  {
+    "id": "git-panel-sync-actions-menu-publish",
+    "from": "git-panel-sync-actions-publish",
+    "steps": [
+      { "press": "git-panel-sync-actions-publish-trigger" },
+      { "waitFor": "git-panel-sync-actions-publish-menu" }
+    ]
+  },
+  {
+    "id": "git-panel-sync-actions-menu-push-to",
+    "from": "git-panel-sync-actions-push-to",
+    "steps": [
+      { "press": "git-panel-sync-actions-push-to-trigger" },
+      { "waitFor": "git-panel-sync-actions-push-to-menu" }
+    ]
+  },
+  {
+    "id": "git-panel-sync-actions-menu-detached",
+    "from": "git-panel-sync-actions-detached",
+    "steps": [
+      { "press": "git-panel-sync-actions-detached-trigger" },
+      { "waitFor": "git-panel-sync-actions-detached-menu" }
+    ]
+  },
+  {
+    "id": "git-panel-sync-actions-menu-rtl-long",
+    "from": "git-panel-sync-actions-rtl",
+    "steps": [
+      { "press": "git-panel-sync-actions-rtl-trigger" },
+      { "waitFor": "git-panel-sync-actions-rtl-fetch-upstream" }
+    ]
+  },
+  {
+    "id": "git-panel-sync-actions-click-sync",
+    "from": "git-panel-sync-actions-base",
+    "steps": [{ "press": "git-panel-sync-actions-base-primary" }]
+  },
+  {
+    "id": "git-panel-sync-actions-click-publish",
+    "from": "git-panel-sync-actions-publish",
+    "steps": [{ "press": "git-panel-sync-actions-publish-primary" }]
+  },
+  {
+    "id": "git-panel-sync-actions-click-choose",
+    "from": "git-panel-sync-actions-missing-tracking-remote",
+    "steps": [{ "press": "git-panel-sync-actions-missing-tracking-remote-primary" }]
+  },
+  {
+    "id": "git-panel-sync-actions-click-push",
+    "from": "git-panel-sync-actions-base",
+    "steps": [
+      { "press": "git-panel-sync-actions-base-trigger" },
+      { "press": "git-panel-sync-actions-base-push" }
+    ]
+  },
+  {
+    "id": "git-panel-sync-actions-click-pull",
+    "from": "git-panel-sync-actions-base",
+    "steps": [
+      { "press": "git-panel-sync-actions-base-trigger" },
+      { "press": "git-panel-sync-actions-base-pull" }
+    ]
+  },
+  {
+    "id": "git-panel-sync-actions-click-fetch",
+    "from": "git-panel-sync-actions-base",
+    "steps": [
+      { "press": "git-panel-sync-actions-base-trigger" },
+      { "press": "git-panel-sync-actions-base-fetch-upstream" }
+    ]
+  },
+  {
+    "id": "git-panel-sync-actions-click-remove",
+    "from": "git-panel-sync-actions-base",
+    "steps": [
+      { "press": "git-panel-sync-actions-base-trigger" },
+      { "press": "git-panel-sync-actions-base-remove-upstream" }
+    ]
+  },
+  {
+    "id": "git-panel-sync-actions-keyboard-sync",
+    "from": "git-panel-sync-actions-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "git-panel-sync-actions-keyboard-space",
+    "from": "git-panel-sync-actions-base",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "git-panel-sync-actions-keyboard-focus",
+    "from": "git-panel-sync-actions-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "git-panel-sync-actions-base-primary-tooltip" }
+    ]
+  },
+  {
+    "id": "git-panel-sync-actions-keyboard-pull",
+    "from": "git-panel-sync-actions-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "git-panel-sync-actions-base-menu" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "git-panel-sync-actions-keyboard-escape",
+    "from": "git-panel-sync-actions-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "git-panel-sync-actions-base-menu" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "git-panel-sync-actions-hover-primary",
+    "from": "git-panel-sync-actions-base",
+    "steps": [
+      { "hover": "git-panel-sync-actions-base-primary" },
+      { "waitFor": "git-panel-sync-actions-base-primary-tooltip" }
+    ]
+  },
+  {
+    "id": "git-panel-sync-actions-hover-trigger",
+    "from": "git-panel-sync-actions-base",
+    "steps": [
+      { "hover": "git-panel-sync-actions-base-trigger" },
+      { "waitFor": "git-panel-sync-actions-base-trigger-tooltip" }
+    ]
+  },
+  {
+    "id": "git-panel-sync-actions-hover-dirty",
+    "from": "git-panel-sync-actions-dirty",
+    "steps": [
+      { "hover": "git-panel-sync-actions-dirty-primary-tooltip-trigger" },
+      { "waitFor": "git-panel-sync-actions-dirty-primary-tooltip" }
+    ]
+  },
+  {
+    "id": "git-panel-sync-actions-hover-remove",
+    "from": "git-panel-sync-actions-base",
+    "steps": [
+      { "press": "git-panel-sync-actions-base-trigger" },
+      { "hover": "git-panel-sync-actions-base-remove-upstream" },
+      { "waitFor": "git-panel-sync-actions-base-remove-upstream-tooltip" }
+    ]
+  }
+]

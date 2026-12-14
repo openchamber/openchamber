@@ -1,0 +1,67 @@
+[
+  {
+    "id": "fireworks-context-press-active",
+    "from": "fireworks-context-base",
+    "steps": [
+      { "press": "fireworks-context-base-trigger" },
+      { "waitFor": "fireworks-context-base-overlay" }
+    ]
+  },
+  {
+    "id": "fireworks-context-press-dismissed",
+    "from": "fireworks-context-base",
+    "steps": [
+      { "press": "fireworks-context-base-trigger" },
+      { "waitFor": "fireworks-context-base-overlay" },
+      { "press": "fireworks-context-base-dismiss" }
+    ]
+  },
+  {
+    "id": "fireworks-context-keyboard-active",
+    "from": "fireworks-context-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "fireworks-context-base-overlay" }
+    ]
+  },
+  {
+    "id": "fireworks-context-keyboard-dismissed",
+    "from": "fireworks-context-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "fireworks-context-base-overlay" },
+      { "key": "Escape" },
+      { "waitFor": "fireworks-context-base-overlay" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "fireworks-context-retriggered",
+    "from": "fireworks-context-base",
+    "steps": [
+      { "press": "fireworks-context-base-trigger" },
+      { "waitFor": "fireworks-context-base-overlay" },
+      { "press": "fireworks-context-base-trigger" },
+      { "waitFor": "fireworks-context-base-overlay" }
+    ]
+  },
+  {
+    "id": "fireworks-context-hover",
+    "from": "fireworks-context-base",
+    "steps": [
+      { "hover": "fireworks-context-base-trigger" },
+      { "hover": "fireworks-context-base-dismiss" }
+    ]
+  },
+  {
+    "id": "fireworks-context-outside-pressed",
+    "from": "fireworks-context-outside",
+    "steps": [
+      { "press": "fireworks-context-outside-trigger" },
+      { "press": "fireworks-context-outside-dismiss" }
+    ]
+  }
+]

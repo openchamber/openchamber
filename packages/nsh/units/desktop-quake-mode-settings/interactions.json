@@ -1,0 +1,33 @@
+[
+  {
+    "id": "desktop-quake-mode-settings-recording",
+    "from": "desktop-quake-mode-settings-on",
+    "steps": [
+      { "press": "desktop-quake-mode-settings-on-edit" }
+    ]
+  },
+  {
+    "id": "desktop-quake-mode-settings-height-open",
+    "from": "desktop-quake-mode-settings-on",
+    "steps": [
+      { "press": "desktop-quake-mode-settings-on-height-select" }
+    ]
+  },
+  {
+    "id": "desktop-quake-mode-settings-height-keyboard",
+    "from": "desktop-quake-mode-settings-on",
+    "steps": [
+      { "press": "desktop-quake-mode-settings-on-height-select" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "desktop-quake-mode-settings-height-escape",
+    "from": "desktop-quake-mode-settings-on",
+    "steps": [
+      { "press": "desktop-quake-mode-settings-on-height-select" },
+      { "key": "Escape" }
+    ]
+  }
+]

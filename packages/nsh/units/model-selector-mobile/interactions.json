@@ -1,0 +1,4 @@
+[
+  { "id": "model-selector-mobile-open", "from": "model-selector-mobile", "steps": [{ "press": "model-selector-mobile-trigger" }, { "waitFor": "model-selector-mobile-panel" }] },
+  { "id": "model-selector-mobile-disabled-press", "from": "model-selector-mobile-disabled", "steps": [{ "press": "model-selector-mobile-disabled-trigger" }] }
+]

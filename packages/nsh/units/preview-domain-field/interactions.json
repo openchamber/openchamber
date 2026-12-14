@@ -1,0 +1,57 @@
+[
+  {
+    "id": "preview-domain-field-hovered",
+    "from": "preview-domain-field-empty",
+    "steps": [{ "hover": "preview-domain-field-empty" }]
+  },
+  {
+    "id": "preview-domain-field-keyboard-focused",
+    "from": "preview-domain-field-empty",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "preview-domain-field-enter-saved",
+    "from": "preview-domain-field-empty",
+    "steps": [
+      { "type": "preview-domain-field-empty", "text": "https://new.example.net" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "preview-domain-field-enter-invalid",
+    "from": "preview-domain-field-empty",
+    "steps": [
+      { "type": "preview-domain-field-empty", "text": "https://preview.example.net/path" },
+      { "key": "Enter" },
+      { "waitFor": "preview-domain-field-empty-invalid" }
+    ]
+  },
+  {
+    "id": "preview-domain-field-enter-insecure",
+    "from": "preview-domain-field-empty",
+    "steps": [
+      { "type": "preview-domain-field-empty", "text": "http://preview.example.net" },
+      { "key": "Enter" },
+      { "waitFor": "preview-domain-field-empty-invalid" }
+    ]
+  },
+  {
+    "id": "preview-domain-field-blur-failed",
+    "from": "preview-domain-field-empty",
+    "steps": [
+      { "type": "preview-domain-field-empty", "text": "https://unwritable.example.net" },
+      { "key": "Tab" },
+      { "waitFor": "preview-domain-field-empty-failed" }
+    ]
+  },
+  {
+    "id": "preview-domain-field-correcting-invalid",
+    "from": "preview-domain-field-invalid",
+    "steps": [{ "type": "preview-domain-field-invalid", "text": "s" }]
+  },
+  {
+    "id": "preview-domain-field-hovered-disabled",
+    "from": "preview-domain-field-saving",
+    "steps": [{ "hover": "preview-domain-field-saving" }]
+  }
+]

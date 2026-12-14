@@ -1,0 +1,11 @@
+[
+  { "id": "git-header-base-identity-open", "from": "git-header-base", "steps": [{ "press": "git-header-base-identity" }, { "waitFor": "git-header-base-identity-identity-1" }] },
+  { "id": "git-header-menus-open", "from": "git-header-menus", "steps": [{ "press": "git-header-menus-repository-views" }, { "waitFor": "git-header-menus-stashes" }] },
+  { "id": "git-header-pr-hovered", "from": "git-header-pr", "steps": [{ "hover": "git-header-pr-pull-request" }] },
+  { "id": "git-header-inapplicable-identity-open", "from": "git-header-inapplicable", "steps": [{ "press": "git-header-inapplicable-identity" }, { "waitFor": "git-header-inapplicable-identity-identity-1" }] },
+  { "id": "git-header-repository-link-open", "from": "git-header-repository-link", "steps": [{ "press": "git-header-repository-link-repository-views" }, { "waitFor": "git-header-repository-link-open-repository" }] },
+  { "id": "git-header-menus-repository-link-open", "from": "git-header-menus-repository-link", "steps": [{ "press": "git-header-menus-repository-link-repository-views" }, { "waitFor": "git-header-menus-repository-link-open-repository" }] },
+  { "id": "git-header-review-submitting-open", "from": "git-header-review-submitting", "steps": [{ "press": "git-header-review-submitting-repository-views" }, { "waitFor": "git-header-review-submitting-review-item" }] },
+  { "id": "git-header-menus-escape", "from": "git-header-menus", "steps": [{ "press": "git-header-menus-repository-views" }, { "waitFor": "git-header-menus-stashes" }, { "key": "Escape" }] },
+  { "id": "git-header-identity-focus", "from": "git-header-base", "steps": [{ "focus": "git-header-base-identity" }] }
+]

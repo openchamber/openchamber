@@ -1,0 +1,32 @@
+[
+  {
+    "id": "publish-dialog-push-remote-open",
+    "from": "publish-dialog",
+    "steps": [
+      { "press": "publish-dialog-push-remote" },
+      { "waitFor": "publish-dialog-push-remote-item-fork" }
+    ]
+  },
+  {
+    "id": "publish-dialog-branch-cleared",
+    "from": "publish-dialog-single-remote",
+    "steps": [
+      { "type": "publish-dialog-single-remote-push-branch", "text": " " }
+    ]
+  },
+  {
+    "id": "publish-dialog-submit-hover",
+    "from": "publish-dialog",
+    "steps": [
+      { "hover": "publish-dialog-submit" }
+    ]
+  },
+  {
+    "id": "publish-dialog-sync-fetch-remote-open",
+    "from": "publish-dialog-sync-untracked",
+    "steps": [
+      { "press": "publish-dialog-sync-untracked-fetch-remote" },
+      { "waitFor": "publish-dialog-sync-untracked-fetch-remote-item-origin" }
+    ]
+  }
+]

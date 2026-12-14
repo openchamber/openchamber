@@ -1,0 +1,90 @@
+[
+  {
+    "id": "space-setup-output-after-close",
+    "from": "space-setup-output",
+    "steps": [
+      { "press": "space-setup-output-close" },
+      { "waitFor": "space-setup-output-trigger" }
+    ]
+  },
+  {
+    "id": "space-setup-output-after-retry",
+    "from": "space-setup-output",
+    "steps": [
+      { "press": "space-setup-output-retry" },
+      { "waitFor": "space-setup-output-trigger" }
+    ]
+  },
+  {
+    "id": "space-setup-output-after-escape",
+    "from": "space-setup-output",
+    "steps": [
+      { "key": "Escape" },
+      { "waitFor": "space-setup-output-trigger" }
+    ]
+  },
+  {
+    "id": "space-setup-output-after-keyboard-retry",
+    "from": "space-setup-output-empty",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "space-setup-output-empty-trigger" }
+    ]
+  },
+  {
+    "id": "space-setup-output-after-keyboard-close",
+    "from": "space-setup-output-missing-entry",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "space-setup-output-missing-entry-trigger" }
+    ]
+  },
+  {
+    "id": "space-setup-output-after-allow",
+    "from": "space-setup-output",
+    "steps": [
+      { "press": "space-setup-output-blocked-registry.example.com-allow" },
+      { "waitFor": "space-setup-output-blocked-registry.example.com-allowed" }
+    ]
+  },
+  {
+    "id": "space-setup-output-after-keyboard-allow",
+    "from": "space-setup-output",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "space-setup-output-blocked-registry.example.com-allowed" }
+    ]
+  },
+  {
+    "id": "space-setup-output-after-allow-error",
+    "from": "space-setup-output",
+    "steps": [
+      { "press": "space-setup-output-blocked-packages.example.org-allow" },
+      { "waitFor": "space-setup-output-blocked-packages.example.org-error" }
+    ]
+  },
+  {
+    "id": "space-setup-output-hover-allow",
+    "from": "space-setup-output",
+    "steps": [{ "hover": "space-setup-output-blocked-registry.example.com-allow" }]
+  },
+  {
+    "id": "space-setup-output-after-mobile-close",
+    "from": "space-setup-output-narrow",
+    "steps": [
+      { "press": "panel-close" },
+      { "waitFor": "space-setup-output-narrow-trigger" }
+    ]
+  },
+  {
+    "id": "space-setup-output-after-reopen",
+    "from": "space-setup-output-closed",
+    "steps": [
+      { "press": "space-setup-output-closed-trigger" },
+      { "waitFor": "space-setup-output-closed-blocked-registry.example.com-allow" }
+    ]
+  }
+]

@@ -5,7 +5,7 @@ import { Input } from "nsh/base";
 import { reportFocus } from "../host/focus";
 import { dialogTextField } from "./dialog/focus-scope";
 
-import { Edge, TopLight } from "./edge";
+import { TopLight } from "./edge";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import resizeGlyph from "./textarea-resize.svg";
 
@@ -26,6 +26,7 @@ export type TextareaProps = {
   simple?: boolean;
   autoFocus?: boolean;
   rows?: number;
+  fieldMinHeight?: number;
   resizedHeight?: number | null;
   onResizeHeightChange?: (height: number) => void;
   resizeLabel?: string;
@@ -60,7 +61,8 @@ export function Textarea(props: TextareaProps) {
     const count = rows();
     return count === undefined ? undefined : Math.max(count * ROWS_FIELD_LINE_HEIGHT + ROWS_FIELD_TOP_PADDING, ROWS_FIELD_MIN_HEIGHT) + ROWS_CARD_CHROME;
   };
-  const minHeight = () => TEXTAREA_MIN_HEIGHT + Math.max(0, frame().wrapper - frame().field);
+  const fieldMinHeight = () => props.fieldMinHeight ?? TEXTAREA_MIN_HEIGHT;
+  const minHeight = () => fieldMinHeight() + Math.max(0, frame().wrapper - frame().field);
   const height = () => {
     const h = stored();
     return h === null ? rowsCardHeight() : Math.max(h, minHeight());
@@ -109,7 +111,7 @@ export function Textarea(props: TextareaProps) {
       onLayout={({ bounds }) => frame.set({ ...frame(), wrapper: bounds.size.height })}
       disabled={props.disabled}
       accessibilityElementsHidden={false}
-      class={`group relative w-full flex-col rounded-xl dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] disabled:opacity-50 ${rows() === undefined ? "bg-field-bg pb-2.5 hover:bg-field-bg-hover focus-within:bg-field-bg" : "bg-surface-elevated pb-2.5 hover:bg-field-bg-hover focus-within:hover:bg-surface-elevated"} ${props.outerClass ?? ""}`}
+      class={`group relative w-full flex-col rounded-xl dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] disabled:opacity-50 ${props.hasError || rows() !== undefined ? "inset-ring-[1px]" : "inset-ring-[0.5px]"} ${props.hasError ? "inset-ring-status-error" : "inset-ring-foreground/16 dark:inset-ring-foreground/14 group-focus-within:inset-ring-[1px] group-focus-within:inset-ring-foreground/26"} ${rows() === undefined ? "bg-field-bg pb-2.5 hover:bg-field-bg-hover focus-within:bg-field-bg" : "bg-surface-elevated pb-2.5 hover:bg-field-bg-hover focus-within:hover:bg-surface-elevated"} ${props.outerClass ?? ""}`}
       style={height() === undefined ? undefined : { height: height() }}
     >
       <View class="min-h-0 flex-1 flex-col gap-2">
@@ -128,6 +130,7 @@ export function Textarea(props: TextareaProps) {
           autoCorrect={false}
           autoCapitalize="none"
           onLayout={({ bounds }) => frame.set({ ...frame(), field: bounds.size.height })}
+          style={props.fieldMinHeight === undefined ? undefined : { minHeight: fieldMinHeight() }}
           class={`w-full flex-1 bg-transparent ps-3 pt-2.5 text-[14px] ${rows() === undefined ? "leading-[21px] min-h-[82px] pe-2.5" : "leading-[26px] min-h-0 pe-2.5"} ${
             props.disabled
               ? "text-field-text-disabled placeholder:text-field-text-disabled"
@@ -148,14 +151,6 @@ export function Textarea(props: TextareaProps) {
         </View>
       </View>
       <TopLight radius={12} class="hidden dark:flex h-[0.5px] bg-foreground/8" />
-      <Edge
-        radius={12}
-        class={
-          props.hasError
-            ? "border-[1px] border-status-error"
-            : `${rows() === undefined ? "" : "border-[1px]"} border-foreground/16 dark:border-foreground/14 group-focus-within:border-[1px] group-focus-within:border-foreground/26`
-        }
-      />
     </View>
   );
 }

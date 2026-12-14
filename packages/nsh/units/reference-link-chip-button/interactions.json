@@ -1,0 +1,38 @@
+[
+  {
+    "id": "reference-link-chip-button-press-open",
+    "from": "reference-link-chip-button-base",
+    "steps": [
+      { "press": "reference-link-chip-button-base" },
+      { "waitFor": "reference-link-chip-button-opened" }
+    ]
+  },
+  {
+    "id": "reference-link-chip-button-hover-title",
+    "from": "reference-link-chip-button-narrow",
+    "steps": [{ "hover": "reference-link-chip-button-narrow" }]
+  },
+  {
+    "id": "reference-link-chip-button-keyboard-focus",
+    "from": "reference-link-chip-button-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "reference-link-chip-button-enter-open",
+    "from": "reference-link-chip-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "reference-link-chip-button-opened" }
+    ]
+  },
+  {
+    "id": "reference-link-chip-button-space-open",
+    "from": "reference-link-chip-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "reference-link-chip-button-opened" }
+    ]
+  }
+]

@@ -1,0 +1,18 @@
+[
+  {
+    "id": "row-place-slot-machine-hovered",
+    "from": "row-place-slot-machine",
+    "steps": [
+      { "hover": "row-place-slot-machine" },
+      { "waitFor": "row-place-slot-machine-tooltip" }
+    ]
+  },
+  {
+    "id": "timeline-project-icon-folder-hovered",
+    "from": "timeline-project-icon-folder",
+    "steps": [
+      { "hover": "timeline-project-icon-folder" },
+      { "waitFor": "timeline-project-icon-folder-tooltip" }
+    ]
+  }
+]

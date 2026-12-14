@@ -1,0 +1,78 @@
+[
+  {
+    "id": "mobile-session-rename-form-typed-save",
+    "from": "mobile-session-rename-form-empty",
+    "steps": [
+      { "type": "mobile-session-rename-form-empty-input", "text": "  A new title  " },
+      { "press": "mobile-session-rename-form-empty-save" },
+      { "waitFor": "mobile-session-rename-form-empty-result" }
+    ]
+  },
+  {
+    "id": "mobile-session-rename-form-enter-save",
+    "from": "mobile-session-rename-form-empty",
+    "steps": [
+      { "type": "mobile-session-rename-form-empty-input", "text": "  Renamed by keyboard  " },
+      { "key": "Enter" },
+      { "waitFor": "mobile-session-rename-form-empty-result" }
+    ]
+  },
+  {
+    "id": "mobile-session-rename-form-escape-cancel",
+    "from": "mobile-session-rename-form-empty",
+    "steps": [
+      { "type": "mobile-session-rename-form-empty-input", "text": "Discard this draft" },
+      { "key": "Escape" },
+      { "waitFor": "mobile-session-rename-form-empty-result" }
+    ]
+  },
+  {
+    "id": "mobile-session-rename-form-tab-save",
+    "from": "mobile-session-rename-form-empty",
+    "steps": [
+      { "type": "mobile-session-rename-form-empty-input", "text": "Save from the focused button" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "mobile-session-rename-form-empty-result" }
+    ]
+  },
+  {
+    "id": "mobile-session-rename-form-focus-save",
+    "from": "mobile-session-rename-form-empty",
+    "steps": [
+      { "type": "mobile-session-rename-form-empty-input", "text": "Draft title" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "mobile-session-rename-form-click-cancel",
+    "from": "mobile-session-rename-form-base",
+    "steps": [
+      { "press": "mobile-session-rename-form-base-cancel" },
+      { "waitFor": "mobile-session-rename-form-base-result" }
+    ]
+  },
+  {
+    "id": "mobile-session-rename-form-click-ai",
+    "from": "mobile-session-rename-form-ai-ready",
+    "steps": [
+      { "press": "mobile-session-rename-form-ai-ready-ai" },
+      { "waitFor": "mobile-session-rename-form-ai-ready-result" }
+    ]
+  },
+  {
+    "id": "mobile-session-rename-form-translated-actions",
+    "from": "mobile-session-rename-form-translated",
+    "steps": [
+      { "waitFor": "mobile-session-rename-form-translated-input" },
+      { "hover": "mobile-session-rename-form-translated-ai" }
+    ]
+  },
+  {
+    "id": "mobile-session-rename-form-hover-save",
+    "from": "mobile-session-rename-form-base",
+    "steps": [
+      { "hover": "mobile-session-rename-form-base-save" }
+    ]
+  }
+]

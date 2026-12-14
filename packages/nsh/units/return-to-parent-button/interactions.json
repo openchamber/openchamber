@@ -1,0 +1,62 @@
+[
+  {
+    "id": "return-to-parent-button-named-tooltip",
+    "from": "return-to-parent-button-base",
+    "steps": [{ "hover": "return-to-parent-button-base" }, { "waitFor": "return-to-parent-button-base-tooltip" }]
+  },
+  {
+    "id": "return-to-parent-button-unnamed-tooltip",
+    "from": "return-to-parent-button-unnamed",
+    "steps": [{ "hover": "return-to-parent-button-unnamed" }, { "waitFor": "return-to-parent-button-unnamed-tooltip" }]
+  },
+  {
+    "id": "return-to-parent-button-long-tooltip",
+    "from": "return-to-parent-button-narrow",
+    "steps": [{ "hover": "return-to-parent-button-narrow" }, { "waitFor": "return-to-parent-button-narrow-tooltip" }]
+  },
+  {
+    "id": "return-to-parent-button-rtl-tooltip",
+    "from": "return-to-parent-button-rtl",
+    "steps": [{ "hover": "return-to-parent-button-rtl" }, { "waitFor": "return-to-parent-button-rtl-tooltip" }]
+  },
+  {
+    "id": "return-to-parent-button-focused",
+    "from": "return-to-parent-button-base",
+    "steps": [{ "key": "Tab" }, { "waitFor": "return-to-parent-button-base-tooltip" }]
+  },
+  {
+    "id": "return-to-parent-button-dismissed",
+    "from": "return-to-parent-button-base",
+    "steps": [{ "key": "Tab" }, { "waitFor": "return-to-parent-button-base-tooltip" }, { "key": "Escape" }]
+  },
+  {
+    "id": "return-to-parent-button-clicked",
+    "from": "return-to-parent-button-base",
+    "steps": [{ "hover": "return-to-parent-button-base" }, { "waitFor": "return-to-parent-button-base-tooltip" }, { "press": "return-to-parent-button-base" }]
+  },
+  {
+    "id": "return-to-parent-button-enter",
+    "from": "return-to-parent-button-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "return-to-parent-button-space",
+    "from": "return-to-parent-button-base",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "return-to-parent-button-host-key",
+    "from": "return-to-parent-button-base",
+    "steps": [{ "key": "Tab" }, { "key": "F2" }]
+  },
+  {
+    "id": "return-to-parent-button-host-lifecycle",
+    "from": "return-to-parent-button-lifecycle",
+    "steps": [
+      { "press": "return-to-parent-button-base-toggle" },
+      { "press": "return-to-parent-button-base-back" },
+      { "press": "return-to-parent-button-base-toggle" },
+      { "press": "return-to-parent-button-base-back" }
+    ]
+  }
+]

@@ -1,0 +1,5 @@
+[
+  { "id": "session-sidebar-desktop-add-project", "from": "session-sidebar-desktop", "steps": [{ "focus": "session-sidebar-desktop-add-project" }, { "key": "Enter" }] },
+  { "id": "session-sidebar-mobile-open-settings", "from": "session-sidebar-mobile", "steps": [{ "press": "session-sidebar-mobile-footer-settings" }] },
+  { "id": "session-sidebar-open-update", "from": "session-sidebar-update", "steps": [{ "press": "session-sidebar-update-footer-update" }] }
+]

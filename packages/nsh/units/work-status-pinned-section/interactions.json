@@ -1,0 +1,7 @@
+[
+  {"id": "work-status-pinned-section-unpin-tooltip", "from": "work-status-pinned-section-base", "steps": [{"hover": "work-status-pinned-section-base-unpin-0"}]},
+  {"id": "work-status-pinned-section-row-hovered", "from": "work-status-pinned-section-base", "steps": [{"hover": "work-status-pinned-section-base"}]},
+  {"id": "work-status-pinned-section-unpin-focused", "from": "work-status-pinned-section-base", "steps": [{"focus": "work-status-pinned-section-base-unpin-0"}]},
+  {"id": "work-status-pinned-section-unpin-by-key", "from": "work-status-pinned-section-base", "steps": [{"focus": "work-status-pinned-section-base-unpin-0"}, {"key": "Enter"}]},
+  {"id": "work-status-pinned-section-unpin-pressed", "from": "work-status-pinned-section-base", "steps": [{"press": "work-status-pinned-section-base-unpin-0"}]}
+]

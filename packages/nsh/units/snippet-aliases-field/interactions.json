@@ -1,0 +1,80 @@
+[
+  {
+    "id": "snippet-aliases-field-enter",
+    "from": "snippet-aliases-field-empty",
+    "steps": [
+      { "type": "snippet-aliases-field-empty-input", "text": "review" },
+      { "key": "Enter" },
+      { "waitFor": "snippet-aliases-field-empty-chip-review" }
+    ]
+  },
+  {
+    "id": "snippet-aliases-field-separators",
+    "from": "snippet-aliases-field-empty",
+    "steps": [
+      { "type": "snippet-aliases-field-empty-input", "text": "lint," },
+      { "waitFor": "snippet-aliases-field-empty-chip-lint" },
+      { "type": "snippet-aliases-field-empty-input", "text": "test release" },
+      { "waitFor": "snippet-aliases-field-empty-chip-test" }
+    ]
+  },
+  {
+    "id": "snippet-aliases-field-blur",
+    "from": "snippet-aliases-field-empty",
+    "steps": [
+      { "type": "snippet-aliases-field-empty-input", "text": "publish" },
+      { "key": "Tab" },
+      { "waitFor": "snippet-aliases-field-empty-chip-publish" }
+    ]
+  },
+  {
+    "id": "snippet-aliases-field-backspace",
+    "from": "snippet-aliases-field-base",
+    "steps": [
+      { "type": "snippet-aliases-field-base-input", "text": "x" },
+      { "key": "Backspace" },
+      { "key": "Backspace" }
+    ]
+  },
+  {
+    "id": "snippet-aliases-field-remove",
+    "from": "snippet-aliases-field-base",
+    "steps": [
+      { "press": "snippet-aliases-field-base-remove-review" }
+    ]
+  },
+  {
+    "id": "snippet-aliases-field-clear",
+    "from": "snippet-aliases-field-single",
+    "steps": [
+      { "press": "snippet-aliases-field-single-remove-review" }
+    ]
+  },
+  {
+    "id": "snippet-aliases-field-keyboard-remove",
+    "from": "snippet-aliases-field-empty",
+    "steps": [
+      { "type": "snippet-aliases-field-empty-input", "text": "x" },
+      { "key": "Backspace" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "snippet-aliases-field-hover-remove",
+    "from": "snippet-aliases-field-base",
+    "steps": [
+      { "hover": "snippet-aliases-field-base-remove-build" }
+    ]
+  },
+  {
+    "id": "snippet-aliases-field-focus-background",
+    "from": "snippet-aliases-field-narrow",
+    "steps": [
+      { "press": "snippet-aliases-field-narrow" },
+      { "key": "x" },
+      { "key": "Enter" },
+      { "waitFor": "snippet-aliases-field-narrow-chip-x" }
+    ]
+  }
+]

@@ -1,0 +1,7 @@
+[
+  { "id": "setup-pressed", "from": "account-storage-section-setup", "steps": [{ "press": "account-storage-section-setup-setup" }] },
+  { "id": "setup-keyboard", "from": "account-storage-section-setup", "steps": [{ "focus": "account-storage-section-setup-setup" }, { "key": "Enter" }] },
+  { "id": "setup-busy", "from": "account-storage-section-setup-waits", "steps": [{ "press": "account-storage-section-setup-waits-setup" }] },
+  { "id": "rejoin-pressed", "from": "account-storage-section-reset", "steps": [{ "press": "account-storage-section-reset-rejoin" }] },
+  { "id": "sign-out-pressed", "from": "account-storage-section-unreadable", "steps": [{ "press": "account-storage-section-unreadable-sign-out" }] }
+]

@@ -1,0 +1,278 @@
+[
+  {
+    "id": "snippets-sidebar-mixed",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "press": "snippets-sidebar-state-mixed"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-empty",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "press": "snippets-sidebar-state-empty"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-project-only",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "press": "snippets-sidebar-state-project-only"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-global-only",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "press": "snippets-sidebar-state-global-only"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-unsaved",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "press": "snippets-sidebar-state-unsaved"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-touch",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "press": "snippets-sidebar-state-touch"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-delete-fails",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "press": "snippets-sidebar-state-delete-fails"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-narrow-rtl",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "press": "snippets-sidebar-state-narrow-rtl"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-row-hover",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "hover": "snippets-sidebar-project-cleanup"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-row-focus",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "focus": "snippets-sidebar-project-cleanup"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-row-selected",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "focus": "snippets-sidebar-project-cleanup"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-create-focus",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "focus": "snippets-sidebar-create"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-discard-selected",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "press": "snippets-sidebar-state-unsaved"
+      },
+      {
+        "press": "snippets-sidebar-project-release"
+      },
+      {
+        "waitFor": "snippets-sidebar-discard-dialog"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-discard-create",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "press": "snippets-sidebar-state-unsaved"
+      },
+      {
+        "press": "snippets-sidebar-create"
+      },
+      {
+        "waitFor": "snippets-sidebar-discard-dialog"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-discard-cancelled",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "press": "snippets-sidebar-state-unsaved"
+      },
+      {
+        "press": "snippets-sidebar-project-release"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-discard-confirmed",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "press": "snippets-sidebar-state-unsaved"
+      },
+      {
+        "press": "snippets-sidebar-project-release"
+      },
+      {
+        "focus": "snippets-sidebar-discard-confirm"
+      },
+      {
+        "key": "Space"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-more-open",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "press": "snippets-sidebar-state-touch"
+      },
+      {
+        "focus": "snippets-sidebar-global-audit-more"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-delete-open",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "press": "snippets-sidebar-state-touch"
+      },
+      {
+        "press": "snippets-sidebar-global-audit-more"
+      },
+      {
+        "press": "snippets-sidebar-global-audit-more-delete"
+      },
+      {
+        "waitFor": "snippets-sidebar-delete-dialog"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-delete-cancelled",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "press": "snippets-sidebar-state-touch"
+      },
+      {
+        "press": "snippets-sidebar-global-audit-more"
+      },
+      {
+        "press": "snippets-sidebar-global-audit-more-delete"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-delete-confirmed",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "press": "snippets-sidebar-state-touch"
+      },
+      {
+        "press": "snippets-sidebar-global-audit-more"
+      },
+      {
+        "press": "snippets-sidebar-global-audit-more-delete"
+      },
+      {
+        "focus": "snippets-sidebar-delete-confirm"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-delete-error",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "press": "snippets-sidebar-state-delete-fails"
+      },
+      {
+        "press": "snippets-sidebar-global-audit-more"
+      },
+      {
+        "press": "snippets-sidebar-global-audit-more-delete"
+      },
+      {
+        "press": "snippets-sidebar-delete-confirm"
+      }
+    ]
+  },
+  {
+    "id": "snippets-sidebar-translated",
+    "from": "snippets-sidebar",
+    "steps": [
+      {
+        "press": "snippets-sidebar-state-narrow-rtl"
+      },
+      {
+        "press": "snippets-sidebar-arabic"
+      }
+    ]
+  }
+]

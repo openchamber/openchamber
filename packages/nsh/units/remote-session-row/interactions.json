@@ -1,0 +1,84 @@
+[
+  {
+    "id": "remote-session-row-hover",
+    "from": "remote-session-row-online",
+    "steps": [{ "hover": "remote-session-row-online" }]
+  },
+  {
+    "id": "remote-session-row-offline-hover",
+    "from": "remote-session-row-offline",
+    "steps": [{ "hover": "remote-session-row-offline" }]
+  },
+  {
+    "id": "remote-session-row-mark-tooltip",
+    "from": "remote-session-row-online",
+    "steps": [
+      { "hover": "remote-session-row-online-mark" },
+      { "waitFor": "remote-session-row-online-tooltip" }
+    ]
+  },
+  {
+    "id": "remote-session-row-offline-mark-tooltip",
+    "from": "remote-session-row-offline",
+    "steps": [
+      { "hover": "remote-session-row-offline-mark" },
+      { "waitFor": "remote-session-row-offline-tooltip" }
+    ]
+  },
+  {
+    "id": "remote-session-row-keyboard-focus",
+    "from": "remote-session-row-online",
+    "steps": [{ "focus": "remote-session-row-online" }]
+  },
+  {
+    "id": "remote-session-row-enter",
+    "from": "remote-session-row-online",
+    "steps": [{ "focus": "remote-session-row-online" }, { "key": "Enter" }]
+  },
+  {
+    "id": "remote-session-row-space",
+    "from": "remote-session-row-online",
+    "steps": [{ "focus": "remote-session-row-online" }, { "key": "Space" }]
+  },
+  {
+    "id": "remote-session-row-offline-activation",
+    "from": "remote-session-row-offline",
+    "steps": [{ "focus": "remote-session-row-offline" }, { "key": "Enter" }, { "key": "Space" }]
+  },
+  {
+    "id": "remote-session-row-open-and-disconnect",
+    "from": "remote-session-row-cached",
+    "steps": [{ "press": "remote-session-row-cached" }, { "waitFor": "remote-session-row-cached-status" }]
+  },
+  {
+    "id": "remote-session-row-context-menu",
+    "from": "remote-session-row-online",
+    "steps": [
+      { "focus": "remote-session-row-online" },
+      { "key": "Shift+F10" },
+      { "waitFor": "remote-session-row-online-menu-status" }
+    ]
+  },
+  {
+    "id": "remote-session-row-offline-context-menu",
+    "from": "remote-session-row-offline",
+    "steps": [
+      { "focus": "remote-session-row-offline" },
+      { "key": "Shift+F10" },
+      { "waitFor": "remote-session-row-offline-menu-rename" }
+    ]
+  },
+  {
+    "id": "remote-session-row-context-menu-dismissed",
+    "from": "remote-session-row-offline",
+    "steps": [
+      { "focus": "remote-session-row-offline" },
+      { "key": "Shift+F10" },
+      { "waitFor": "remote-session-row-offline-menu-rename" },
+      { "key": "ArrowDown" },
+      { "key": "Control+n" },
+      { "key": "Enter" },
+      { "key": "Escape" }
+    ]
+  }
+]

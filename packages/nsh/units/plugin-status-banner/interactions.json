@@ -1,0 +1,50 @@
+[
+  {
+    "id": "plugin-status-banner-retried",
+    "from": "plugin-status-banner-unknown",
+    "steps": [
+      { "press": "plugin-status-banner-unknown-retry" },
+      { "waitFor": "plugin-status-banner-unknown-load" }
+    ]
+  },
+  {
+    "id": "plugin-status-banner-retry-focused",
+    "from": "plugin-status-banner-unknown",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "plugin-status-banner-retried-with-keyboard",
+    "from": "plugin-status-banner-unknown",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "plugin-status-banner-unknown-load" }
+    ]
+  },
+  {
+    "id": "plugin-status-banner-install-hovered",
+    "from": "plugin-status-banner-available",
+    "steps": [{ "hover": "plugin-status-banner-available-install" }]
+  },
+  {
+    "id": "plugin-status-banner-install-succeeded",
+    "from": "plugin-status-banner-available",
+    "steps": [{ "press": "plugin-status-banner-available-install" }]
+  },
+  {
+    "id": "plugin-status-banner-install-failed",
+    "from": "plugin-status-banner-available-load-failed",
+    "steps": [
+      { "press": "plugin-status-banner-available-load-failed-install" },
+      { "waitFor": "plugin-status-banner-available-load-failed-update-error" }
+    ]
+  },
+  {
+    "id": "plugin-status-banner-install-started",
+    "from": "plugin-status-banner-available-pending",
+    "steps": [
+      { "press": "plugin-status-banner-available-pending-install" },
+      { "waitFor": "plugin-status-banner-available-pending-spinner" }
+    ]
+  }
+]

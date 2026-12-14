@@ -1,0 +1,66 @@
+import { describe, expect, test } from "nsh/test";
+
+import { t } from "../../src/lib/i18n";
+import reactDark from "../../units/notification-settings/react.dark.layout.json";
+import reactLight from "../../units/notification-settings/react.light.layout.json";
+import { openUnit, probeCount } from "../helpers/open-unit";
+
+const P = "notification-settings";
+const BASE = `${P}-base`;
+
+describe("NotificationSettings", () => {
+  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+    test(`every part is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
+      const app = await openUnit(P, { colorScheme: scheme });
+      for (const node of react.nodes) {
+        if (!node.testID || !node.testID.startsWith(`${P}-`)) continue;
+        expect({ id: node.testID, height: app.layout(`id:${node.testID}`)?.height, fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null }).toEqual({
+          id: node.testID, height: node.bounds.height, fill: node.background,
+        });
+      }
+    });
+  }
+
+  test("shows React's texts", async () => {
+    const app = await openUnit(P);
+    const texts = app.texts();
+    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+  });
+
+  test("with notifications on and allowed, the events, push and templates sections show", async () => {
+    const app = await openUnit(P);
+    for (const section of ["delivery", "events", "push", "templates"]) expect(app.shows(`id:${BASE}-${section}`)).toBe(true);
+    expect(app.texts()).toContain(t("settings.notifications.page.events.title"));
+    expect(app.texts()).toContain("{last_message}");
+  });
+
+  test("a browser lists every event and six templates", async () => {
+    const app = await openUnit(P);
+    for (const row of ["completion", "work-done", "waiting-on-you", "pull-requests", "subtasks", "errors", "questions"]) {
+      expect(app.count(`id:${BASE}-${row}`)).toBe(1);
+    }
+    for (const event of ["completion", "workDone", "waitingOnYou", "subtask", "error", "question"]) {
+      expect(app.count(`id:${BASE}-template-${event}`)).toBe(1);
+    }
+  });
+
+  test("turning notifications off hides the events and templates", async () => {
+    const app = await openUnit(P);
+    await app.press(`id:${BASE}-enable`);
+    await app.waitFor(`id:${BASE}-events`, { state: "gone" });
+    expect(app.count(`id:${BASE}-templates`)).toBe(0);
+    expect(app.texts()).toContain(t("settings.notifications.page.delivery.permissionGrantedButDisabled"));
+  });
+
+  test("the push switch subscribes once", async () => {
+    const app = await openUnit(P);
+    await app.press(`id:${BASE}-push-enable`);
+    await app.waitUntil(() => probeCount(app, `${BASE}:pushEnable`) === 1);
+    expect(probeCount(app, `${BASE}:pushDisable`)).toBe(0);
+  });
+
+  test("a template's placeholder is React's default text", async () => {
+    const app = await openUnit(P);
+    expect(app.accessibility(`id:${BASE}-template-error-title`)?.name).toBe(t("settings.notifications.page.template.field.title"));
+  });
+});

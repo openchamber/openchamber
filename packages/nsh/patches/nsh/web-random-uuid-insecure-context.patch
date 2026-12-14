@@ -1,0 +1,48 @@
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -1999,10 +1999,14 @@
+ 			const hex = Array.from(value, (byte) => byte.toString(16).padStart(2, "0")).join("");
+ 			return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+ 		};
++		// Bind the browser randomUUID once, while this shim is made: realm.js installs this shim as
++		// crypto.randomUUID where the browser has none (plain HTTP off localhost is not a secure
++		// context), and a lookup at call time would then find the shim and call itself forever.
++		const nativeRandomUUID = typeof nativeCrypto.randomUUID === "function" ? nativeCrypto.randomUUID.bind(nativeCrypto) : null;
+ 		const crypto = {
+ 			createHash: (name) => hash(name),
+ 			createHmac: (name, key) => hash(name, bytes(key)),
+-			randomUUID: () => nativeCrypto.randomUUID ? nativeCrypto.randomUUID() : randomUUID(),
++			randomUUID: () => nativeRandomUUID ? nativeRandomUUID() : randomUUID(),
+ 			getRandomValues: (target) => nativeCrypto.getRandomValues(target),
+ 			randomBytes(n, cb) {
+ 				const result = () => randomFillSync(Buffer$1.alloc(size(n)));
+--- a/crates/nsh-platform-web/web/browser/realm.js
++++ b/crates/nsh-platform-web/web/browser/realm.js
+@@ -10,7 +10,9 @@
+ Object.defineProperty(globalThis, "Buffer", { value: host.modules.get("buffer").Buffer, writable: true, configurable: true });
+ // Keep browser WebCrypto and extend only this app realm with NSH utilities.
+ for (const name of ["createHash", "createHmac", "randomBytes", "randomInt", "randomFill", "randomFillSync"]) globalThis.crypto[name] = host.modules.get("crypto")[name];
+-// Browsers omit randomUUID outside secure contexts, such as plain HTTP on a phone.
++// Browsers omit randomUUID outside secure contexts, such as plain HTTP on a phone or a LAN
++// address. The shim installed here keeps the browser function it saw when it was made, so it
++// generates a v4 UUID from getRandomValues instead of calling itself.
+ if (!globalThis.crypto.randomUUID) globalThis.crypto.randomUUID = host.modules.get("crypto").randomUUID;
+ try {
+   await import(host.entry);
+--- a/crates/nsh-platform-web/web/browser/standard.js
++++ b/crates/nsh-platform-web/web/browser/standard.js
+@@ -37,9 +37,13 @@
+     const hex = Array.from(value, byte => byte.toString(16).padStart(2, "0")).join("");
+     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+   };
++  // Bind the browser randomUUID once, while this shim is made: realm.js installs this shim as
++  // crypto.randomUUID where the browser has none (plain HTTP off localhost is not a secure
++  // context), and a lookup at call time would then find the shim and call itself forever.
++  const nativeRandomUUID = typeof nativeCrypto.randomUUID === "function" ? nativeCrypto.randomUUID.bind(nativeCrypto) : null;
+   const crypto = {
+     createHash: name => hash(name), createHmac: (name, key) => hash(name, bytes(key)),
+-    randomUUID: () => nativeCrypto.randomUUID ? nativeCrypto.randomUUID() : randomUUID(),
++    randomUUID: () => nativeRandomUUID ? nativeRandomUUID() : randomUUID(),
+     getRandomValues: target => nativeCrypto.getRandomValues(target),
+     randomBytes(n, cb) { const result = () => randomFillSync(Buffer.alloc(size(n))); if (cb !== undefined) return callback(result, cb); return result(); },
+     randomFillSync,

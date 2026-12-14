@@ -1,0 +1,7 @@
+[
+  { "id": "image-artifact-base-zoomed-in", "from": "image-artifact-base", "steps": [{ "waitFor": "image-artifact-base-image" }, { "press": "image-artifact-base-zoom-in" }] },
+  { "id": "image-artifact-base-zoomed-out", "from": "image-artifact-base", "steps": [{ "waitFor": "image-artifact-base-image" }, { "press": "image-artifact-base-zoom-out" }] },
+  { "id": "image-artifact-small-actual", "from": "image-artifact-small", "steps": [{ "waitFor": "image-artifact-small-image" }, { "press": "image-artifact-small-actual" }] },
+  { "id": "image-artifact-small-fit-again", "from": "image-artifact-small", "steps": [{ "waitFor": "image-artifact-small-image" }, { "press": "image-artifact-small-actual" }, { "press": "image-artifact-small-fit" }] },
+  { "id": "image-artifact-base-zoom-tooltip", "from": "image-artifact-base", "steps": [{ "hover": "image-artifact-base-zoom-in" }] }
+]

@@ -70,7 +70,7 @@ const rtlSegments: readonly MatchSegment[] = [
 
 const contextItems: readonly ConversationResultRowMetaItem[] = [
   { key: "project", text: "openchamber", dir: "auto", priority: "keep" },
-  { key: "branch", text: "qa/dev", dir: "ltr" },
+  { key: "branch", text: "bohdan/dev", dir: "ltr" },
   { key: "machine", text: "build-box", dir: "auto", priority: "yield" },
 ];
 

@@ -1,0 +1,10 @@
+[
+  {"id":"secret-request-card-visible","from":"secret-request-card-request","steps":[{"type":"secret-request-card-request-input","text":"fixture-input"},{"focus":"secret-request-card-request-reveal"},{"key":"Enter"}]},
+  {"id":"secret-request-card-hidden-again","from":"secret-request-card-request","steps":[{"type":"secret-request-card-request-input","text":"fixture-input"},{"press":"secret-request-card-request-reveal"},{"press":"secret-request-card-request-reveal"}]},
+  {"id":"secret-request-card-sending","from":"secret-request-card-request-pending","steps":[{"type":"secret-request-card-request-pending-input","text":"fixture-input"},{"key":"Enter"}]},
+  {"id":"secret-request-card-declined","from":"secret-request-card-request","steps":[{"focus":"secret-request-card-request-decline"},{"key":"Enter"}]},
+  {"id":"secret-request-card-keep-options","from":"secret-request-card-run-all-options","steps":[{"waitFor":"secret-request-card-run-all-options-BUILD_ACCESS-keep"},{"focus":"secret-request-card-run-all-options-BUILD_ACCESS-keep"},{"key":"ArrowDown"}]},
+  {"id":"secret-request-card-saved-field-removed","from":"secret-request-card-run-saved","steps":[{"waitFor":"secret-request-card-run-saved-REPORT_ACCESS-forget"},{"focus":"secret-request-card-run-saved-REPORT_ACCESS-forget"},{"key":"Enter"},{"waitFor":"secret-request-card-run-saved-REPORT_ACCESS-input"}]},
+  {"id":"secret-request-card-forget-confirmed","from":"secret-request-card-forget","steps":[{"waitFor":"secret-request-card-forget-submit"},{"focus":"secret-request-card-forget-submit"},{"key":"Enter"}]},
+  {"id":"secret-request-card-forget-declined","from":"secret-request-card-forget","steps":[{"waitFor":"secret-request-card-forget-decline"},{"focus":"secret-request-card-forget-decline"},{"key":"Enter"}]}
+]

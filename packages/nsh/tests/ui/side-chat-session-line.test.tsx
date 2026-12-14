@@ -1,0 +1,49 @@
+import { describe, expect, test } from "nsh/test";
+
+import { sideChatSessionLineStates } from "../../src/ui/side-chat-session-line.states";
+import reactDark from "../../units/side-chat-session-line/react.dark.layout.json";
+import reactLight from "../../units/side-chat-session-line/react.light.layout.json";
+import { openUnit } from "../helpers/open-unit";
+
+const ids = sideChatSessionLineStates.flatMap(({ id }) => [id, `${id}-project`, `${id}-tail`]);
+
+describe("SideChatSessionLine", () => {
+  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+    test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
+      const app = await openUnit("side-chat-session-line", { colorScheme: scheme });
+      for (const id of ids) {
+        const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
+        if (!expected) {
+          expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
+          continue;
+        }
+        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+          id, height: expected.bounds.height, fill: expected.background,
+        });
+      }
+    });
+  }
+
+  test("shows React's texts", async () => {
+    const app = await openUnit("side-chat-session-line");
+    const texts = app.texts();
+    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+  });
+
+  test("the line names the project, then the agent and model after a separator", async () => {
+    const app = await openUnit("side-chat-session-line");
+    const texts = app.texts();
+    expect(texts).toContain("/work/openchamber");
+    expect(texts.some((text) => text.startsWith("· build · "))).toBe(true);
+    expect(app.count("id:side-chat-session-line-project-only-tail")).toBe(0);
+    expect(app.count("id:side-chat-session-line-project-only-project")).toBe(1);
+  });
+
+  test("a model with levels shows its effort after it, lowercased; a model without levels shows none", async () => {
+    const app = await openUnit("side-chat-session-line");
+    const texts = app.texts();
+    expect(texts.some((text) => text.includes("Claude Sonnet 4.5") && text.endsWith(" / high"))).toBe(true);
+    expect(texts.some((text) => text.includes("Claude Sonnet 4.5") && text.endsWith(" / default"))).toBe(true);
+    expect(texts.some((text) => text.includes("Claude Haiku 4.5") && text.includes(" / "))).toBe(false);
+  });
+});

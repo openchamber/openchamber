@@ -1,0 +1,167 @@
+diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+--- a/crates/nsh-base/src/lib.rs
++++ b/crates/nsh-base/src/lib.rs
+@@ -258,7 +258,7 @@ pub use crate::{
+         TextViewElement, TextViewEvent, TextViewImageContext, TextViewImageLink,
+         TextViewLinkPressEvent, TextViewLinks, TextViewMath, TextViewMenuItem, TextViewPart,
+         TextViewParts, TextViewProps, TextViewSelectionEvent, TextViewStyles,
+-        TextViewTaskPressEvent, text_view,
++        TextViewImageNearEvent, TextViewTaskPressEvent, text_view,
+     },
+     theme::{DEFAULT_THEME, Theme, ThemeError, theme, theme_overrides, tokens_of},
+     time_field::{
+diff --git a/crates/nsh-base/src/text_view/mod.rs b/crates/nsh-base/src/text_view/mod.rs
+--- a/crates/nsh-base/src/text_view/mod.rs
++++ b/crates/nsh-base/src/text_view/mod.rs
+@@ -38,6 +38,7 @@ pub use self::{
+         CodeHighlighter, TextView, TextViewApi, TextViewCodeAction, TextViewCodeActionEvent,
+         TextViewContextMenuSelectEvent, TextViewElement, TextViewEvent, TextViewImageContext,
+         TextViewImageLink, TextViewLinkPressEvent, TextViewLinks, TextViewMath, TextViewMenuItem,
+-        TextViewProps, TextViewSelectionEvent, TextViewTaskPressEvent, text_view,
++        TextViewImageNearEvent, TextViewProps, TextViewSelectionEvent, TextViewTaskPressEvent,
++        text_view,
+     },
+ };
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -142,6 +142,9 @@ pub struct TextViewImageContext {
+     /// The link the image is in (`[![alt](src)](url)`): the one a press on
+     /// the image reports (`onLinkPress`). None for an image outside links.
+     pub link: Option<TextViewImageLink>,
++    /// Which image of the document it is: the `key` its `onImageNear`
++    /// reports, as long as the image stays at its place.
++    pub key: SharedString,
+ }
+ 
+ /// The link around an image of a [`TextView`] ([`TextViewImageContext`]).
+@@ -154,6 +157,17 @@ pub struct TextViewImageLink {
+     pub title: Option<SharedString>,
+ }
+ 
++/// An image of a [`TextView`] came near the screen (`onImageNear`).
++#[derive(Debug, Clone, Default, PartialEq, JsObject)]
++#[non_exhaustive]
++pub struct TextViewImageNearEvent {
++    /// Which image of the document it is (its `renderImage`'s
++    /// `context.key`).
++    pub key: SharedString,
++    /// The image's source, as the document gives it.
++    pub src: SharedString,
++}
++
+ /// A formula of a [`TextView`]'s document, for its `renderMath`.
+ #[derive(Debug, Clone, Default, PartialEq, JsObject)]
+ pub struct TextViewMath {
+@@ -249,6 +263,13 @@ pub enum TextViewEvent {
+     /// viewer of its own).
+     #[args(image)]
+     ImagePress(Image),
++    /// An image the app shows (`renderImage`) came near the screen: its
++    /// view was made, which a scroll view around it does within a
++    /// viewport of what it shows, and other views at once. Again each
++    /// time it is made after a far scroll gave it up. For the app to load
++    /// what it shows only then; `key` is its `context.key`.
++    #[args(event)]
++    ImageNear(TextViewImageNearEvent),
+     /// The box of a task item was pressed: which task of
+     /// the document, and the state the press asks for. The document does
+     /// not change: the app gives the view its edited source.
+@@ -2521,10 +2542,12 @@ impl Cx {
+         let scope = self.scope;
+         let pressed = image.clone();
+         let is_link = link.is_some();
++        let image_key = SharedString::from(key.to_owned());
+         let context = TextViewImageContext {
+             link: link
+                 .clone()
+                 .map(|(url, title)| TextViewImageLink { url, title }),
++            key: image_key.clone(),
+         };
+         // Where the link goes, on the image that takes its press (below
+         // it: the image's own title, a tooltip, shows above), as on a link
+@@ -2549,11 +2572,21 @@ impl Cx {
+         };
+         if let Some(render) = &self.render_image {
+             let el = render.render(format!("image:{key}"), InContext(image.clone(), context));
++            let src = SharedString::from(image.src.clone());
++            // Its view is made near the screen (content culling): the
++            // app's image loads then.
++            let near = move |_: &EventPayload| {
++                scope.emit(TextViewEvent::ImageNear(TextViewImageNearEvent {
++                    key: image_key.clone(),
++                    src: src.clone(),
++                }))
++            };
+             return match press {
+                 Some(press) => view()
+                     .role(role)
+                     .label(SharedString::from(image.alt.clone()))
+                     .on_press(press)
++                    .on(EventKind::Made, near)
+                     // On its own, as wide as the text: the app's image
+                     // sizes against this view, so a `w_full()` of its own
+                     // fills the column and a `max_w(relative(1.0))` holds
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -3704,6 +3704,15 @@ impl<M: TextEngine> Core<M> {
+                 if event == EventKind::Layout && enabled && !before.contains(event) {
+                     self.report_frame(key);
+                 }
++                // A listener added once the view is made hears that it is.
++                if event == EventKind::Made
++                    && enabled
++                    && !before.contains(event)
++                    && self.nodes[key as usize].created
++                {
++                    self.events
++                        .push(crate::element::JsEvent::Event(id, event, EventPayload::None));
++                }
+                 let node = &self.nodes[key as usize];
+                 let key_events = matches!(event, EventKind::KeyDown | EventKind::KeyUp);
+                 if node.events != before {
+@@ -10947,10 +10956,19 @@ impl<M: TextEngine> Core<M> {
+             node.reclaim_nodes as i32,
+         );
+         node.created = true;
++        // What it shows can load now: it is near the screen.
++        let made = node.events.contains(EventKind::Made).then_some(node.id);
+         self.pace.made += 1;
+         if !self.cull_walking {
+             self.cull_epoch += 1;
+         }
++        if let Some(id) = made {
++            self.events.push(crate::element::JsEvent::Event(
++                id,
++                EventKind::Made,
++                EventPayload::None,
++            ));
++        }
+         if was_opaque_overlay {
+             if parent != NO_KEY {
+                 self.adjust_reclaim_ancestors(parent, u, n);
+diff --git a/crates/nsh-core/src/js/host.rs b/crates/nsh-core/src/js/host.rs
+--- a/crates/nsh-core/src/js/host.rs
++++ b/crates/nsh-core/src/js/host.rs
+@@ -1203,6 +1203,9 @@ pub const INTERNAL_EVENTS: &[EventKind] = &[
+     // The keyboard's trackpad over a Rust component's input (`RichEditor`
+     // moves its caret).
+     EventKind::FloatingCursor,
++    // A Rust component's view was made, near the screen (`TextView`'s
++    // images load then).
++    EventKind::Made,
+     // `NavPage`'s `onDismiss` / `onBackPress` and `Dialog`'s `onClose` /
+     // `onCancel` / `onOpenChange` / `onOpen`: the navigation's handlers
+     // (`nsh-js` `navigation.rs`), declared with its components.
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -284,6 +284,7 @@ events! {
+     BackProgress = "onBackProgress" as "": "A step of the system's back gesture that no modal takes, while the app listens (root only; Android 14 and later; payload: [`BackProgressEvent::payload`], `phase`, `progress` and `edge`).",
+     FloatingCursor = "onFloatingCursor" as "": "The keyboard's trackpad (UIKit's floating cursor: the space bar held, two fingers on an iPad's keyboard) started, moved or ended on an input that listens, and leaves the input's own caret where it is: a Rust component that draws the caret itself, such as `RichEditor`, moves it (iOS 17 and later; payload: `phase`, `\"start\"`, `\"move\"` or `\"end\"`; `position`, but at the end, the trackpad's point in the input, which moves as the finger does).",
+     Ready = "onReady": "A shader fill or effect drew its first frame for the current source (no payload; reported by the backend, once per source).",
++    Made = "onMade" as "": "The view's native view was made (no payload; raised by the core, as `onFocusIn`: platforms do nothing for it): at once where nothing culls it, else once it comes within a viewport of the scroll view around it (content culling, `core/cull.rs`), again each time it is made after a far scroll gave it up. A Rust component's, such as `TextView`'s images, to load what it shows only near the screen.",
+ }
+ 
+ /// What an input holds, for the system's autofill and suggestions

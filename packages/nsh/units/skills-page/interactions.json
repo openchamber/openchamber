@@ -1,0 +1,97 @@
+[
+  {
+    "id": "skills-page-instructions-preview",
+    "from": "skills-page-installed",
+    "steps": [{ "focus": "skills-page-installed-preview" }, { "key": "Enter" }]
+  },
+  {
+    "id": "skills-page-instructions-editor",
+    "from": "skills-page-installed",
+    "steps": [{ "press": "skills-page-installed-preview" }, { "press": "skills-page-installed-preview" }, { "waitFor": "skills-page-installed-editor" }]
+  },
+  {
+    "id": "skills-page-description-edited",
+    "from": "skills-page-installed",
+    "steps": [{ "type": "skills-page-installed-description", "text": " updated" }, { "key": "Tab" }]
+  },
+  {
+    "id": "skills-page-draft-location-open",
+    "from": "skills-page-draft",
+    "steps": [{ "focus": "skills-page-draft-location" }, { "key": "ArrowDown" }]
+  },
+  {
+    "id": "skills-page-draft-location-without-checkout",
+    "from": "skills-page-draft-no-checkout",
+    "steps": [{ "press": "skills-page-draft-no-checkout-location" }]
+  },
+  {
+    "id": "skills-page-new-skill-created",
+    "from": "skills-page-draft",
+    "steps": [{ "focus": "skills-page-draft-create" }, { "key": "Enter" }]
+  },
+  {
+    "id": "skills-page-new-skill-saving",
+    "from": "skills-page-draft-creating",
+    "steps": [{ "press": "skills-page-draft-creating-create" }]
+  },
+  {
+    "id": "skills-page-new-skill-rejected",
+    "from": "skills-page-draft-create-failure",
+    "steps": [{ "press": "skills-page-draft-create-failure-create" }]
+  },
+  {
+    "id": "skills-page-file-add-dialog",
+    "from": "skills-page-draft",
+    "steps": [{ "focus": "skills-page-draft-add-file" }, { "key": "Enter" }, { "waitFor": "skills-page-draft-file-dialog" }]
+  },
+  {
+    "id": "skills-page-file-added-to-draft",
+    "from": "skills-page-draft",
+    "steps": [{ "press": "skills-page-draft-add-file" }, { "type": "skills-page-draft-file-path", "text": "reference.txt" }, { "press": "skills-page-draft-file-create" }, { "waitFor": "skills-page-draft-file-0" }]
+  },
+  {
+    "id": "skills-page-file-add-cancelled",
+    "from": "skills-page-installed",
+    "steps": [{ "press": "skills-page-installed-add-file" }, { "focus": "skills-page-installed-file-cancel" }, { "key": "Enter" }]
+  },
+  {
+    "id": "skills-page-file-loaded",
+    "from": "skills-page-installed",
+    "steps": [{ "press": "skills-page-installed-file-0" }, { "waitFor": "skills-page-installed-file-editor" }]
+  },
+  {
+    "id": "skills-page-file-read-refused",
+    "from": "skills-page-file-failure",
+    "steps": [{ "press": "skills-page-file-failure-file-0" }]
+  },
+  {
+    "id": "skills-page-file-reading",
+    "from": "skills-page-file-pending",
+    "steps": [{ "press": "skills-page-file-pending-file-0" }, { "waitFor": "skills-page-file-pending-file-dialog" }]
+  },
+  {
+    "id": "skills-page-reading-dismissed",
+    "from": "skills-page-file-pending",
+    "steps": [{ "press": "skills-page-file-pending-file-0" }, { "waitFor": "skills-page-file-pending-file-dialog" }, { "key": "Escape" }]
+  },
+  {
+    "id": "skills-page-file-delete-confirmation",
+    "from": "skills-page-installed",
+    "steps": [{ "hover": "skills-page-installed-file-0" }, { "press": "skills-page-installed-delete-file-0" }, { "waitFor": "skills-page-installed-delete-dialog" }]
+  },
+  {
+    "id": "skills-page-file-delete-cancelled",
+    "from": "skills-page-installed",
+    "steps": [{ "hover": "skills-page-installed-file-0" }, { "press": "skills-page-installed-delete-file-0" }, { "focus": "skills-page-installed-delete-cancel" }, { "key": "Enter" }]
+  },
+  {
+    "id": "skills-page-file-deleting",
+    "from": "skills-page-delete-pending",
+    "steps": [{ "hover": "skills-page-delete-pending-file-0" }, { "press": "skills-page-delete-pending-delete-file-0" }, { "press": "skills-page-delete-pending-delete-confirm" }]
+  },
+  {
+    "id": "skills-page-file-delete-rejected",
+    "from": "skills-page-delete-failure",
+    "steps": [{ "hover": "skills-page-delete-failure-file-0" }, { "press": "skills-page-delete-failure-delete-file-0" }, { "press": "skills-page-delete-failure-delete-confirm" }]
+  }
+]

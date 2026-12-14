@@ -1,0 +1,105 @@
+[
+  {
+    "id": "pin-prompt-incomplete-enter",
+    "from": "pin-prompt-base",
+    "steps": [
+      { "type": "pin-prompt-base-field-digit-1", "text": "1" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "pin-prompt-backspace",
+    "from": "pin-prompt-base",
+    "steps": [
+      { "type": "pin-prompt-base-field-digit-1", "text": "1" },
+      { "type": "pin-prompt-base-field-digit-2", "text": "2" },
+      { "key": "Backspace" }
+    ]
+  },
+  {
+    "id": "pin-prompt-opened",
+    "from": "pin-prompt-base",
+    "steps": [
+      { "type": "pin-prompt-base-field-digit-1", "text": "1" },
+      { "type": "pin-prompt-base-field-digit-2", "text": "2" },
+      { "type": "pin-prompt-base-field-digit-3", "text": "3" },
+      { "type": "pin-prompt-base-field-digit-4", "text": "4" },
+      { "type": "pin-prompt-base-field-digit-5", "text": "5" },
+      { "type": "pin-prompt-base-field-digit-6", "text": "6" }
+    ]
+  },
+  {
+    "id": "pin-prompt-wrong",
+    "from": "pin-prompt-centered",
+    "steps": [
+      { "type": "pin-prompt-centered-field-digit-1", "text": "1" },
+      { "type": "pin-prompt-centered-field-digit-2", "text": "2" },
+      { "type": "pin-prompt-centered-field-digit-3", "text": "3" },
+      { "type": "pin-prompt-centered-field-digit-4", "text": "4" },
+      { "type": "pin-prompt-centered-field-digit-5", "text": "5" },
+      { "type": "pin-prompt-centered-field-digit-6", "text": "6" }
+    ]
+  },
+  {
+    "id": "pin-prompt-wrong-without-count",
+    "from": "pin-prompt-narrow",
+    "steps": [
+      { "type": "pin-prompt-narrow-field-digit-1", "text": "1" },
+      { "type": "pin-prompt-narrow-field-digit-2", "text": "2" },
+      { "type": "pin-prompt-narrow-field-digit-3", "text": "3" },
+      { "type": "pin-prompt-narrow-field-digit-4", "text": "4" },
+      { "type": "pin-prompt-narrow-field-digit-5", "text": "5" },
+      { "type": "pin-prompt-narrow-field-digit-6", "text": "6" }
+    ]
+  },
+  {
+    "id": "pin-prompt-request-error",
+    "from": "pin-prompt-rtl",
+    "steps": [
+      { "type": "pin-prompt-rtl-field-digit-1", "text": "1" },
+      { "type": "pin-prompt-rtl-field-digit-2", "text": "2" },
+      { "type": "pin-prompt-rtl-field-digit-3", "text": "3" },
+      { "type": "pin-prompt-rtl-field-digit-4", "text": "4" },
+      { "type": "pin-prompt-rtl-field-digit-5", "text": "5" },
+      { "type": "pin-prompt-rtl-field-digit-6", "text": "6" }
+    ]
+  },
+  {
+    "id": "pin-prompt-busy",
+    "from": "pin-prompt-pending",
+    "steps": [
+      { "type": "pin-prompt-pending-field-digit-1", "text": "1" },
+      { "type": "pin-prompt-pending-field-digit-2", "text": "2" },
+      { "type": "pin-prompt-pending-field-digit-3", "text": "3" },
+      { "type": "pin-prompt-pending-field-digit-4", "text": "4" },
+      { "type": "pin-prompt-pending-field-digit-5", "text": "5" },
+      { "type": "pin-prompt-pending-field-digit-6", "text": "6" },
+      { "waitFor": "pin-prompt-pending-spinner" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "pin-prompt-attempts-exhausted",
+    "from": "pin-prompt-locked",
+    "steps": [
+      { "type": "pin-prompt-locked-field-digit-1", "text": "1" },
+      { "type": "pin-prompt-locked-field-digit-2", "text": "2" },
+      { "type": "pin-prompt-locked-field-digit-3", "text": "3" },
+      { "type": "pin-prompt-locked-field-digit-4", "text": "4" },
+      { "type": "pin-prompt-locked-field-digit-5", "text": "5" },
+      { "type": "pin-prompt-locked-field-digit-6", "text": "6" }
+    ]
+  },
+  {
+    "id": "pin-prompt-sharing-off",
+    "from": "pin-prompt-policy",
+    "steps": [
+      { "type": "pin-prompt-policy-field-digit-1", "text": "1" },
+      { "type": "pin-prompt-policy-field-digit-2", "text": "2" },
+      { "type": "pin-prompt-policy-field-digit-3", "text": "3" },
+      { "type": "pin-prompt-policy-field-digit-4", "text": "4" },
+      { "type": "pin-prompt-policy-field-digit-5", "text": "5" },
+      { "type": "pin-prompt-policy-field-digit-6", "text": "6" }
+    ]
+  }
+]

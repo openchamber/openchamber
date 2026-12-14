@@ -1,0 +1,65 @@
+[
+  {
+    "id": "phone-device-requests-approve-error",
+    "from": "phone-device-requests-base",
+    "steps": [
+      { "type": "phone-device-requests-base-laptop-code", "text": "ABCD-EFGH-JKLM" },
+      { "key": "Enter" },
+      { "waitFor": "phone-device-requests-base-laptop-error" }
+    ]
+  },
+  {
+    "id": "phone-device-requests-approve-click",
+    "from": "phone-device-requests-base",
+    "steps": [
+      { "type": "phone-device-requests-base-laptop-code", "text": "ABCD-EFGH-JKLM" },
+      { "press": "phone-device-requests-base-laptop-approve" },
+      { "waitFor": "phone-device-requests-base-laptop-error" }
+    ]
+  },
+  {
+    "id": "phone-device-requests-scan-keyboard",
+    "from": "phone-device-requests-base",
+    "steps": [
+      { "type": "phone-device-requests-base-laptop-code", "text": "A" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "phone-device-requests-match-hover",
+    "from": "phone-device-requests-base",
+    "steps": [
+      { "hover": "phone-device-requests-base-laptop-match" }
+    ]
+  },
+  {
+    "id": "phone-device-requests-started-match",
+    "from": "phone-device-requests-base",
+    "steps": [
+      { "press": "phone-device-requests-base-laptop-match" },
+      { "waitFor": "phone-device-requests-base-laptop-waiting" }
+    ]
+  },
+  {
+    "id": "phone-device-requests-denied-first",
+    "from": "phone-device-requests-multiple",
+    "steps": [
+      { "press": "phone-device-requests-multiple-unnamed-deny" }
+    ]
+  },
+  {
+    "id": "phone-device-requests-picked-choice",
+    "from": "phone-device-requests-rtl",
+    "steps": [
+      { "press": "phone-device-requests-rtl-choices-choice-123456" }
+    ]
+  },
+  {
+    "id": "phone-device-requests-denied-choice",
+    "from": "phone-device-requests-rtl",
+    "steps": [
+      { "press": "phone-device-requests-rtl-choices-match-none" }
+    ]
+  }
+]

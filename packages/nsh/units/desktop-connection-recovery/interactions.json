@@ -1,0 +1,41 @@
+[
+  {
+    "id": "desktop-connection-recovery-start-update",
+    "from": "desktop-connection-recovery-compatible-update",
+    "steps": [
+      { "press": "desktop-connection-recovery-compatible-update-update" },
+      { "waitFor": "desktop-connection-recovery-compatible-update-updating-hint" }
+    ]
+  },
+  {
+    "id": "desktop-connection-recovery-keyboard-retry",
+    "from": "desktop-connection-recovery-local",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "desktop-connection-recovery-keyboard-local",
+    "from": "desktop-connection-recovery-local",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "desktop-connection-recovery-focus-update",
+    "from": "desktop-connection-recovery-compatible-update",
+    "steps": [
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "desktop-connection-recovery-hover-remote",
+    "from": "desktop-connection-recovery-compatible-update",
+    "steps": [
+      { "hover": "desktop-connection-recovery-compatible-update-remote" }
+    ]
+  }
+]

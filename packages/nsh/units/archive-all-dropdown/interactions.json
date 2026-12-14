@@ -1,0 +1,132 @@
+[
+  {
+    "id": "archive-all-dropdown-pointer-open",
+    "from": "archive-all-dropdown-base",
+    "steps": [
+      { "press": "archive-all-dropdown-narrow-cancel" },
+      { "press": "archive-all-dropdown-base" },
+      { "waitFor": "archive-all-dropdown-base-confirm" }
+    ]
+  },
+  {
+    "id": "archive-all-dropdown-pointer-confirm",
+    "from": "archive-all-dropdown-base",
+    "steps": [
+      { "press": "archive-all-dropdown-narrow-cancel" },
+      { "press": "archive-all-dropdown-base" },
+      { "press": "archive-all-dropdown-base-confirm" }
+    ]
+  },
+  {
+    "id": "archive-all-dropdown-pointer-cancel",
+    "from": "archive-all-dropdown-base",
+    "steps": [
+      { "press": "archive-all-dropdown-narrow-cancel" },
+      { "press": "archive-all-dropdown-base" },
+      { "hover": "archive-all-dropdown-base-cancel" },
+      { "press": "archive-all-dropdown-base-cancel" }
+    ]
+  },
+  {
+    "id": "archive-all-dropdown-no-callback",
+    "from": "archive-all-dropdown-narrow",
+    "steps": [
+      { "press": "archive-all-dropdown-narrow-confirm" }
+    ]
+  },
+  {
+    "id": "archive-all-dropdown-hover",
+    "from": "archive-all-dropdown-base",
+    "steps": [
+      { "press": "archive-all-dropdown-narrow-cancel" },
+      { "hover": "archive-all-dropdown-base" },
+      { "waitFor": "archive-all-dropdown-base-tooltip" }
+    ]
+  },
+  {
+    "id": "archive-all-dropdown-hover-then-press",
+    "from": "archive-all-dropdown-base",
+    "steps": [
+      { "press": "archive-all-dropdown-narrow-cancel" },
+      { "hover": "archive-all-dropdown-base" },
+      { "waitFor": "archive-all-dropdown-base-tooltip" },
+      { "press": "archive-all-dropdown-base" },
+      { "waitFor": "archive-all-dropdown-base-confirm" }
+    ]
+  },
+  {
+    "id": "archive-all-dropdown-keyboard-focus",
+    "from": "archive-all-dropdown-base",
+    "steps": [
+      { "key": "Escape" },
+      { "key": "Shift+Tab" },
+      { "waitFor": "archive-all-dropdown-base-tooltip" }
+    ]
+  },
+  {
+    "id": "archive-all-dropdown-keyboard-highlight",
+    "from": "archive-all-dropdown-base",
+    "steps": [
+      { "key": "Escape" },
+      { "key": "Shift+Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "archive-all-dropdown-base-confirm" },
+      { "key": "ArrowDown" }
+    ]
+  },
+  {
+    "id": "archive-all-dropdown-keyboard-confirm",
+    "from": "archive-all-dropdown-base",
+    "steps": [
+      { "key": "Escape" },
+      { "key": "Shift+Tab" },
+      { "key": "Enter" },
+      { "waitFor": "archive-all-dropdown-base-confirm" },
+      { "key": "Control+n" },
+      { "key": "Control+p" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "archive-all-dropdown-keyboard-cancel",
+    "from": "archive-all-dropdown-base",
+    "steps": [
+      { "key": "Escape" },
+      { "key": "Shift+Tab" },
+      { "key": "ArrowUp" },
+      { "waitFor": "archive-all-dropdown-base-cancel" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "archive-all-dropdown-escape-returns-focus",
+    "from": "archive-all-dropdown-base",
+    "steps": [
+      { "key": "Escape" },
+      { "key": "Shift+Tab" },
+      { "key": "Space" },
+      { "waitFor": "archive-all-dropdown-base-confirm" },
+      { "key": "Escape" },
+      { "key": "Enter" },
+      { "waitFor": "archive-all-dropdown-base-confirm" }
+    ]
+  },
+  {
+    "id": "archive-all-dropdown-outside-dismiss",
+    "from": "archive-all-dropdown-base",
+    "steps": [
+      { "press": "archive-all-dropdown-narrow-cancel" },
+      { "press": "archive-all-dropdown-base" },
+      { "press": "archive-all-dropdown-outside" }
+    ]
+  },
+  {
+    "id": "archive-all-dropdown-rtl-open",
+    "from": "archive-all-dropdown-rtl",
+    "steps": [
+      { "press": "archive-all-dropdown-narrow-cancel" },
+      { "press": "archive-all-dropdown-rtl" },
+      { "waitFor": "archive-all-dropdown-rtl-confirm" }
+    ]
+  }
+]

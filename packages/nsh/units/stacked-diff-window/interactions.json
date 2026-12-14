@@ -1,0 +1,44 @@
+[
+  {
+    "id": "stacked-diff-windowed-row-2-focused",
+    "from": "stacked-diff-windowed",
+    "steps": [
+      { "focus": "stacked-diff-windowed-row-2-placeholder" },
+      { "waitFor": "stacked-diff-windowed-entry-2" }
+    ]
+  },
+  {
+    "id": "stacked-diff-windowed-row-0-opened",
+    "from": "stacked-diff-windowed",
+    "steps": [
+      { "press": "stacked-diff-windowed-row-0-placeholder" },
+      { "waitFor": "stacked-diff-windowed-entry-0" }
+    ]
+  },
+  {
+    "id": "stacked-diff-windowed-row-0-reopened-after-blur",
+    "from": "stacked-diff-windowed",
+    "steps": [
+      { "press": "stacked-diff-windowed-row-0-placeholder" },
+      { "focus": "stacked-diff-windowed-row-1-placeholder" },
+      { "waitFor": "stacked-diff-windowed-row-0-spacer" }
+    ]
+  },
+  {
+    "id": "stacked-diff-expanded-pinned-row-0-closed",
+    "from": "stacked-diff-expanded-pinned",
+    "steps": [
+      { "press": "stacked-diff-expanded-pinned-row-0-placeholder" },
+      { "waitFor": "stacked-diff-expanded-pinned-entry-0" }
+    ]
+  },
+  {
+    "id": "stacked-diff-windowed-row-2-return",
+    "from": "stacked-diff-windowed",
+    "steps": [
+      { "focus": "stacked-diff-windowed-row-2-placeholder" },
+      { "key": "Enter" },
+      { "waitFor": "stacked-diff-windowed-entry-2" }
+    ]
+  }
+]

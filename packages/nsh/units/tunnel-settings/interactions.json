@@ -1,0 +1,269 @@
+[
+  {
+    "id": "tunnel-settings-provider-keyboard",
+    "from": "tunnel-settings-quick",
+    "steps": [
+      {
+        "focus": "tunnel-settings-quick-provider"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "key": "ArrowDown"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "tunnel-settings-mode-focus",
+    "from": "tunnel-settings-quick",
+    "steps": [
+      {
+        "focus": "tunnel-settings-quick-modes-managed-local"
+      }
+    ]
+  },
+  {
+    "id": "tunnel-settings-mode-hover",
+    "from": "tunnel-settings-quick",
+    "steps": [
+      {
+        "hover": "tunnel-settings-quick-modes-managed-local"
+      }
+    ]
+  },
+  {
+    "id": "tunnel-settings-mode-managed-local",
+    "from": "tunnel-settings-quick",
+    "steps": [
+      {
+        "focus": "tunnel-settings-quick-modes-managed-local"
+      },
+      {
+        "key": "Space"
+      }
+    ]
+  },
+  {
+    "id": "tunnel-settings-remote-create",
+    "from": "tunnel-settings-remote-empty",
+    "steps": [
+      {
+        "focus": "tunnel-settings-remote-empty-create"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "tunnel-settings-remote-empty-preset-name"
+      }
+    ]
+  },
+  {
+    "id": "tunnel-settings-remote-expanded",
+    "from": "tunnel-settings-remote-many",
+    "steps": [
+      {
+        "focus": "tunnel-settings-remote-many-preset-preset-1"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "tunnel-settings-config-clear",
+    "from": "tunnel-settings-local-custom",
+    "steps": [
+      {
+        "focus": "tunnel-settings-local-custom-clear"
+      },
+      {
+        "key": "Space"
+      }
+    ]
+  },
+  {
+    "id": "tunnel-settings-config-invalid-focus",
+    "from": "tunnel-settings-local-invalid",
+    "steps": [
+      {
+        "focus": "tunnel-settings-local-invalid-config-path"
+      }
+    ]
+  },
+  {
+    "id": "tunnel-settings-start-pending",
+    "from": "tunnel-settings-quick-starting",
+    "steps": [
+      {
+        "press": "tunnel-settings-quick-starting-start"
+      }
+    ]
+  },
+  {
+    "id": "tunnel-settings-start-with-qr",
+    "from": "tunnel-settings-quick",
+    "steps": [
+      {
+        "focus": "tunnel-settings-quick-start"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "tunnel-settings-quick-qr"
+      }
+    ]
+  },
+  {
+    "id": "tunnel-settings-link-copied",
+    "from": "tunnel-settings-quick",
+    "steps": [
+      {
+        "press": "tunnel-settings-quick-start"
+      },
+      {
+        "waitFor": "tunnel-settings-quick-qr"
+      },
+      {
+        "press": "tunnel-settings-quick-copy"
+      }
+    ]
+  },
+  {
+    "id": "tunnel-settings-expired-link",
+    "from": "tunnel-settings-quick-expired-link",
+    "steps": [
+      {
+        "press": "tunnel-settings-quick-expired-link-start"
+      },
+      {
+        "waitFor": "tunnel-settings-quick-expired-link-stop"
+      }
+    ]
+  },
+  {
+    "id": "tunnel-settings-stopped",
+    "from": "tunnel-settings-quick-active",
+    "steps": [
+      {
+        "focus": "tunnel-settings-quick-active-stop"
+      },
+      {
+        "key": "Space"
+      },
+      {
+        "waitFor": "tunnel-settings-quick-active-start"
+      }
+    ]
+  },
+  {
+    "id": "tunnel-settings-renewed",
+    "from": "tunnel-settings-quick-active",
+    "steps": [
+      {
+        "focus": "tunnel-settings-quick-active-new-link"
+      },
+      {
+        "key": "Space"
+      }
+    ]
+  },
+  {
+    "id": "tunnel-settings-approval-required",
+    "from": "tunnel-settings-funnel",
+    "steps": [
+      {
+        "press": "tunnel-settings-funnel-start"
+      },
+      {
+        "waitFor": "tunnel-settings-funnel-retry"
+      }
+    ]
+  },
+  {
+    "id": "tunnel-settings-retries-error",
+    "from": "tunnel-settings-funnel",
+    "steps": [
+      {
+        "press": "tunnel-settings-funnel-start"
+      },
+      {
+        "waitFor": "tunnel-settings-funnel-retry"
+      },
+      {
+        "focus": "tunnel-settings-funnel-retry"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "tunnel-settings-port-keyboard",
+    "from": "tunnel-settings-serve",
+    "steps": [
+      {
+        "focus": "tunnel-settings-serve-https-port"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "key": "ArrowDown"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "tunnel-settings-bootstrap-ttl-keyboard",
+    "from": "tunnel-settings-quick",
+    "steps": [
+      {
+        "focus": "tunnel-settings-quick-bootstrap-ttl"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "key": "ArrowDown"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "tunnel-settings-session-ttl-keyboard",
+    "from": "tunnel-settings-quick",
+    "steps": [
+      {
+        "focus": "tunnel-settings-quick-session-ttl"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "key": "ArrowDown"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "tunnel-settings-arabic",
+    "from": "tunnel-settings-remote-many",
+    "steps": [
+      {
+        "press": "tunnel-settings-use-arabic"
+      }
+    ]
+  }
+]

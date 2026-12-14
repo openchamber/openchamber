@@ -1,0 +1,104 @@
+[
+  {
+    "id": "browser-empty-state-opened",
+    "from": "browser-empty-state-grouped",
+    "contract": "An enabled server button opens its exact URL and clears announcements. The picker unmounts after navigation.",
+    "steps": [
+      { "waitFor": "browser-empty-state-grouped-port-4300" },
+      { "press": "browser-empty-state-grouped-port-4300" },
+      { "waitFor": "browser-empty-state-grouped-opened" }
+    ]
+  },
+  {
+    "id": "browser-empty-state-keyboard-space-opened",
+    "from": "browser-empty-state-grouped",
+    "contract": "Space on the focused server button opens the same URL as Enter or a press.",
+    "steps": [
+      { "waitFor": "browser-empty-state-grouped-port-4300" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "browser-empty-state-grouped-opened" }
+    ]
+  },
+  {
+    "id": "browser-empty-state-keyboard-opened",
+    "from": "browser-empty-state-grouped",
+    "steps": [
+      { "waitFor": "browser-empty-state-grouped-port-4300" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "browser-empty-state-grouped-opened" }
+    ]
+  },
+  {
+    "id": "browser-empty-state-hide-hovered",
+    "from": "browser-empty-state-grouped",
+    "steps": [
+      { "waitFor": "browser-empty-state-grouped-port-4300" },
+      { "hover": "browser-empty-state-grouped-port-4300" },
+      { "hover": "browser-empty-state-grouped-hide-4300" },
+      { "waitFor": "browser-empty-state-grouped-hide-4300-tooltip" }
+    ]
+  },
+  {
+    "id": "browser-empty-state-hide-focused",
+    "from": "browser-empty-state-grouped",
+    "contract": "Hide port is an enabled button after its server in tab order. It has a port-specific name and shows the tooltip on keyboard-visible focus. Escape dismisses the tooltip without moving focus.",
+    "steps": [
+      { "waitFor": "browser-empty-state-grouped-port-4300" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "browser-empty-state-grouped-hide-4300-tooltip" }
+    ]
+  },
+  {
+    "id": "browser-empty-state-port-hidden",
+    "from": "browser-empty-state-grouped",
+    "steps": [
+      { "waitFor": "browser-empty-state-grouped-port-4300" },
+      { "hover": "browser-empty-state-grouped-port-4300" },
+      { "press": "browser-empty-state-grouped-hide-4300" }
+    ]
+  },
+  {
+    "id": "browser-empty-state-keyboard-hidden",
+    "from": "browser-empty-state-grouped",
+    "steps": [
+      { "waitFor": "browser-empty-state-grouped-port-4300" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "browser-empty-state-grouped-hide-4300-tooltip" },
+      { "key": "Escape" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "browser-empty-state-single-revealed",
+    "from": "browser-empty-state-grouped",
+    "contract": "Show 1 hidden port is an enabled button. Press, Enter or Space clears the hidden-port filter and removes the button when there are no candidates left to reveal.",
+    "steps": [
+      { "waitFor": "browser-empty-state-grouped-show-hidden" },
+      { "press": "browser-empty-state-grouped-show-hidden" },
+      { "waitFor": "browser-empty-state-grouped-port-4301" }
+    ]
+  },
+  {
+    "id": "browser-empty-state-all-revealed",
+    "from": "browser-empty-state-all-hidden",
+    "steps": [
+      { "waitFor": "browser-empty-state-all-hidden-show-hidden" },
+      { "press": "browser-empty-state-all-hidden-show-hidden" },
+      { "waitFor": "browser-empty-state-all-hidden-port-4600" }
+    ]
+  },
+  {
+    "id": "browser-empty-state-announcement-opened",
+    "from": "browser-empty-state-announced",
+    "contract": "An announced server remains an enabled open button and has no Hide port action.",
+    "steps": [
+      { "waitFor": "browser-empty-state-announced-port-4200" },
+      { "press": "browser-empty-state-announced-port-4200" },
+      { "waitFor": "browser-empty-state-announced-opened" }
+    ]
+  }
+]

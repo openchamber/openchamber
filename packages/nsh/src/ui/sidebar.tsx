@@ -1,0 +1,261 @@
+import { cleanup, createMotion, effect, PanResponder, reduceMotion, signal, untracked, View } from "nsh";
+import type { JSX, ViewRef } from "nsh";
+
+import { useUIStore } from "@/stores/useUIStore";
+
+import { direction, t } from "../lib/i18n";
+import type { LayoutDirection } from "../lib/i18n";
+import { select } from "../state/bind";
+import { cx } from "./class-names";
+import { ErrorBoundary } from "./error-boundary/error-boundary";
+import { ScrollableOverlay } from "./scrollable-overlay";
+
+const CONTENT_WIDTH = 280;
+const MIN_WIDTH = 264;
+const MAX_WIDTH = 500;
+const ANIMATION_MS = 180;
+const EASING: [number, number, number, number] = [0.4, 0, 0.2, 1];
+
+type PeekState = false | "in" | "out";
+
+export type SidebarPeek = {
+  state: PeekState;
+  animationMs: number;
+  overlayRef: { current: ViewRef | null };
+  overlayHandlers: {
+    onPointerEnter: () => void;
+    onPointerLeave: () => void;
+    onAnimationEnd: () => void;
+  };
+};
+
+type LayoutAnimation = {
+  begin: (durationMs: number) => void;
+  hold: () => () => void;
+  whenSettled: (callback: () => void) => () => void;
+};
+
+export type SidebarProps = {
+  isOpen: boolean;
+  isMobile: boolean;
+  children: JSX.Element;
+  className?: string;
+  class?: string;
+  topBar?: JSX.Element;
+  peek?: SidebarPeek;
+  direction?: LayoutDirection;
+  layoutAnimationMs?: number;
+  layoutAnimation?: LayoutAnimation;
+  onPublishedWidthChange?: (width: number, resizing: boolean) => void;
+  testID?: string;
+};
+
+const clamp = (width: number) => Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width));
+
+export function Sidebar(props: SidebarProps) {
+  const sidebarWidth = select(useUIStore, (state) => state.sidebarWidth);
+  const layoutAnimations = select(useUIStore, (state) => state.layoutAnimations);
+  const open = () => props.isOpen && !props.isMobile;
+  const peekState = () => props.isOpen || props.isMobile ? false : props.peek?.state ?? false;
+  const visible = () => open() || peekState() !== false;
+  const rtl = () => (props.direction ?? direction()) === "rtl";
+  const duration = () => reduceMotion() ? 0 : props.layoutAnimationMs ??
+    (layoutAnimations() ? ANIMATION_MS : 0);
+  const storedWidth = () => clamp(sidebarWidth() || CONTENT_WIDTH);
+  const liveWidth = signal<number | null>(null);
+  const resizing = () => open() && liveWidth() !== null;
+  const publishedWidth = () => open() ? liveWidth() ?? storedWidth() : storedWidth();
+  const panelWidth = () => open() ? publishedWidth() : 0;
+  const skipContent = signal(!props.isOpen);
+  const motion = createMotion();
+  let previousOpen = props.isOpen;
+  let previousWidth = panelWidth();
+  let panel: ViewRef | undefined;
+  let overlay: ViewRef | null = null;
+  let startWidth = 0;
+  let releaseHold: (() => void) | undefined;
+  let leavingWithMotion = false;
+
+  const clearDrag = () => {
+    liveWidth.set(null);
+    const release = releaseHold;
+    releaseHold = undefined;
+    release?.();
+  };
+  const finishDrag = () => {
+    const width = liveWidth();
+    if (width !== null && open()) useUIStore.getState().setSidebarWidth(clamp(width));
+    clearDrag();
+  };
+  const pan = PanResponder.create({
+    onStartShouldSetPanResponder: open,
+    onPanResponderGrant: () => {
+      if (!open()) return;
+      startWidth = storedWidth();
+      liveWidth.set(startWidth);
+      releaseHold?.();
+      releaseHold = props.layoutAnimation?.hold();
+    },
+    onPanResponderMove: (_event, gesture) => {
+      if (resizing()) liveWidth.set(clamp(startWidth + gesture.dx * (rtl() ? -1 : 1)));
+    },
+    onPanResponderRelease: finishDrag,
+    onPanResponderTerminate: finishDrag,
+    onPanResponderTerminationRequest: () => false,
+  });
+
+  effect(() => {
+    if (!open()) untracked(clearDrag);
+  });
+
+  effect(() => {
+    const width = publishedWidth();
+    const dragging = resizing();
+    untracked(() => props.onPublishedWidthChange?.(width, dragging));
+  });
+
+  effect(() => {
+    const next = props.isOpen;
+    if (next === previousOpen) return;
+    previousOpen = next;
+    const ms = untracked(duration);
+    const coordinator = untracked(() => props.layoutAnimation);
+    coordinator?.begin(ms);
+    if (next) {
+      skipContent.set(false);
+      return;
+    }
+    const skip = () => {
+      if (!props.isOpen) skipContent.set(true);
+    };
+    if (coordinator) return coordinator.whenSettled(skip);
+    if (ms === 0) {
+      skip();
+      return;
+    }
+    const timer = setTimeout(skip, ms);
+    return () => clearTimeout(timer);
+  });
+
+  effect(() => {
+    const width = panelWidth();
+    const dragging = resizing();
+    const ms = untracked(duration);
+    if (!dragging && ms > 0 && width !== previousWidth) {
+      panel?.animateLayout({ duration: ms, type: "bezier", bezier: EASING });
+    }
+    previousWidth = width;
+  });
+
+  effect(() => {
+    const state = peekState();
+    const ms = props.peek?.animationMs ?? 0;
+    const reduced = reduceMotion();
+    const finishWithoutMotion = state === "out" && (leavingWithMotion || ms > 0);
+    leavingWithMotion = state === "out" && ms > 0 && !reduced;
+    motion.reset();
+    if (state === false || ms <= 0 || reduced) {
+      if (finishWithoutMotion) untracked(() => props.peek?.overlayHandlers.onAnimationEnd());
+      return;
+    }
+    const offset = publishedWidth() * (rtl() ? 1 : -1);
+    const entering = state === "in";
+    let active = true;
+    const from = entering ? { opacity: 0, translateX: offset } : { opacity: 1, translateX: 0 };
+    const to = entering ? { opacity: 1, translateX: 0 } : { opacity: 0, translateX: offset };
+    motion.opacity.set(from.opacity);
+    motion.translateX.set(from.translateX);
+    void motion.play({
+      duration: ms,
+      easing: EASING,
+      keyframes: { opacity: [from.opacity, to.opacity], translateX: [from.translateX, to.translateX] },
+    }).then(({ finished }) => {
+      if (!active || !finished || peekState() !== state) return;
+      leavingWithMotion = false;
+      props.peek?.overlayHandlers.onAnimationEnd();
+    });
+    return () => {
+      active = false;
+      motion.stop();
+    };
+  });
+
+  effect(() => {
+    const ref = props.peek?.overlayRef;
+    if (!ref || props.isMobile) return;
+    const node = overlay;
+    ref.current = node;
+    return () => { ref.current = null; };
+  });
+
+  cleanup(clearDrag);
+  const part = (suffix: string) => props.testID ? `${props.testID}-${suffix}` : undefined;
+  const enterPeek = () => { if (peekState()) props.peek?.overlayHandlers.onPointerEnter(); };
+  const leavePeek = () => { if (peekState()) props.peek?.overlayHandlers.onPointerLeave(); };
+
+  return (
+    <If when={!props.isMobile}>
+      <View
+        ref={(node) => { panel = node; }}
+        testID={props.testID}
+        class={cx("relative h-full shrink-0 flex-row bg-sidebar", peekState() ? "overflow-visible" : "overflow-hidden", props.class, props.className)}
+        style={{ width: panelWidth(), minWidth: panelWidth(), maxWidth: panelWidth(), direction: props.direction }}
+      >
+        <If when={open()}>
+          <View
+            class="pointer-events-none absolute inset-0 z-30 border-oc-edge-strong"
+            style={{ borderEndWidth: 0.5, borderStyle: "solid" }}
+            accessibilityElementsHidden
+          />
+          <View
+            {...pan.panHandlers}
+            testID={part("resize")}
+            role="adjustable"
+            focusable={false}
+            accessibilityLabel={t("sidebar.resize.leftPanelAria")}
+            class={cx(
+              "absolute end-0 top-0 z-20 h-full w-[3px] hover:bg-interactive-border/80 transition-colors",
+              resizing() && "bg-interactive-border",
+            )}
+            style={{ cursor: "col-resize" }}
+          />
+        </If>
+        <View
+          ref={(node) => {
+            overlay = node;
+            const ref = props.peek?.overlayRef;
+            if (ref) ref.current = node;
+          }}
+          testID={part("pane")}
+          role="region"
+          disabled={!visible()}
+          accessibilityElementsHidden={!visible()}
+          class={cx(
+            "h-full shrink-0 flex-col",
+            peekState() ? "absolute start-0 top-0 z-[25] bg-sidebar shadow-xl" :
+              "relative z-10 transition-opacity ease-out motion-reduce:transition-none",
+          )}
+          style={{
+            width: publishedWidth(),
+            pointerEvents: !visible() || resizing() ? "none" : "auto",
+            opacity: peekState() ? motion.opacity : Number(visible()),
+            transform: peekState() ? [{ translateX: motion.translateX }] : undefined,
+            transitionDuration: duration(),
+          }}
+          onMouseEnter={enterPeek}
+          onMouseLeave={leavePeek}
+          onTouchStart={(event) => { if (event.pointerType === "touch") enterPeek(); }}
+          onTouchEnd={(event) => { if (event.pointerType === "touch") leavePeek(); }}
+          onTouchCancel={(event) => { if (event.pointerType === "touch") leavePeek(); }}
+        >
+          <View class={cx("min-h-0 flex-1 flex-col overflow-hidden", skipContent() && !visible() && "hidden")}>
+            {props.topBar}
+            <ScrollableOverlay outerClass="flex-1 min-h-0 pr-0" contentClass="grow" disableHorizontal>
+              <ErrorBoundary>{props.children}</ErrorBoundary>
+            </ScrollableOverlay>
+          </View>
+        </View>
+      </View>
+    </If>
+  );
+}

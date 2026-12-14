@@ -1,0 +1,81 @@
+[
+  {
+    "id": "mobile-fullscreen-surface-opened-by-press",
+    "from": "mobile-fullscreen-surface-closed",
+    "steps": [
+      { "press": "mobile-fullscreen-surface-closed-open" },
+      { "waitFor": "mobile-fullscreen-surface-closed-body" }
+    ]
+  },
+  {
+    "id": "mobile-fullscreen-surface-closed-by-button",
+    "from": "mobile-fullscreen-surface-fullscreen",
+    "steps": [
+      { "waitFor": "mobile-fullscreen-surface-fullscreen-body" },
+      { "press": "mobile-fullscreen-surface-fullscreen-close" }
+    ]
+  },
+  {
+    "id": "mobile-fullscreen-surface-closed-by-escape",
+    "from": "mobile-fullscreen-surface-fullscreen",
+    "steps": [
+      { "waitFor": "mobile-fullscreen-surface-fullscreen-body" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "mobile-fullscreen-surface-closed-by-backdrop",
+    "from": "mobile-fullscreen-surface-chat",
+    "steps": [
+      { "waitFor": "mobile-fullscreen-surface-chat-body" },
+      { "press": "mobile-fullscreen-surface-chat-backdrop" }
+    ]
+  },
+  {
+    "id": "mobile-fullscreen-surface-escape-ignored",
+    "from": "mobile-fullscreen-surface-escape-disabled",
+    "steps": [
+      { "waitFor": "mobile-fullscreen-surface-escape-disabled-body" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "mobile-fullscreen-surface-escape-consumed",
+    "from": "mobile-fullscreen-surface-escape-handled",
+    "steps": [
+      { "waitFor": "mobile-fullscreen-surface-escape-handled-body" },
+      { "key": "Tab" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "mobile-fullscreen-surface-tab-wraps",
+    "from": "mobile-fullscreen-surface-fullscreen",
+    "steps": [
+      { "waitFor": "mobile-fullscreen-surface-fullscreen-body" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "mobile-fullscreen-surface-reverse-tab-wraps",
+    "from": "mobile-fullscreen-surface-fullscreen",
+    "steps": [
+      { "waitFor": "mobile-fullscreen-surface-fullscreen-body" },
+      { "key": "Shift+Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "mobile-fullscreen-surface-initial-focus-closes-by-enter",
+    "from": "mobile-fullscreen-surface-fullscreen",
+    "steps": [{ "waitFor": "mobile-fullscreen-surface-fullscreen-body" }, { "key": "Enter" }]
+  },
+  {
+    "id": "mobile-fullscreen-surface-empty-modal-keeps-keyboard",
+    "from": "mobile-fullscreen-surface-headerless-empty",
+    "steps": [{ "key": "Tab" }, { "key": "Shift+Tab" }, { "key": "Escape" }]
+  }
+]

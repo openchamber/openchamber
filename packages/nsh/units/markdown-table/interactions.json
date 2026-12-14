@@ -1,0 +1,119 @@
+[
+  {
+    "id": "markdown-table-wrap-off",
+    "from": "markdown-table-base",
+    "steps": [{ "press": "markdown-table-base-wrap" }]
+  },
+  {
+    "id": "markdown-table-wrap-keyboard",
+    "from": "markdown-table-base",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "markdown-table-wrap-tooltip",
+    "from": "markdown-table-base",
+    "steps": [{ "hover": "markdown-table-base-wrap" }, { "waitFor": "markdown-table-base-wrap-tooltip" }]
+  },
+  {
+    "id": "markdown-table-wrap-keyboard-tooltip",
+    "from": "markdown-table-base",
+    "steps": [{ "key": "Tab" }, { "waitFor": "markdown-table-base-wrap-tooltip" }]
+  },
+  {
+    "id": "markdown-table-copy-tooltip",
+    "from": "markdown-table-base",
+    "steps": [{ "hover": "markdown-table-base-copy" }, { "waitFor": "markdown-table-base-copy-tooltip" }]
+  },
+  {
+    "id": "markdown-table-download-tooltip",
+    "from": "markdown-table-base",
+    "steps": [{ "hover": "markdown-table-base-download" }, { "waitFor": "markdown-table-base-download-tooltip" }]
+  },
+  {
+    "id": "markdown-table-chat-tooltip",
+    "from": "markdown-table-chat",
+    "steps": [{ "hover": "markdown-table-chat-expand" }, { "waitFor": "markdown-table-chat-expand-tooltip" }]
+  },
+  {
+    "id": "markdown-table-chat-expanded",
+    "from": "markdown-table-chat",
+    "steps": [{ "press": "markdown-table-chat-expand" }]
+  },
+  {
+    "id": "markdown-table-chat-fit",
+    "from": "markdown-table-chat",
+    "steps": [{ "press": "markdown-table-chat-expand" }, { "press": "markdown-table-chat-expand" }]
+  },
+  {
+    "id": "markdown-table-copy-open",
+    "from": "markdown-table-export-actions",
+    "steps": [{ "press": "markdown-table-export-actions-copy" }, { "waitFor": "markdown-table-export-actions-copy-md" }]
+  },
+  {
+    "id": "markdown-table-download-open",
+    "from": "markdown-table-export-actions",
+    "steps": [{ "press": "markdown-table-export-actions-download" }, { "waitFor": "markdown-table-export-actions-download-md" }]
+  },
+  {
+    "id": "markdown-table-copy-keyboard-dismiss",
+    "from": "markdown-table-base",
+    "steps": [
+      { "key": "Tab" }, { "key": "Tab" }, { "key": "ArrowDown" },
+      { "waitFor": "markdown-table-base-copy-csv" }, { "key": "ArrowDown" }, { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "markdown-table-copy-csv",
+    "from": "markdown-table-export-actions",
+    "steps": [
+      { "press": "markdown-table-export-actions-copy" },
+      { "waitFor": "markdown-table-export-actions-copy-csv" },
+      { "press": "markdown-table-export-actions-copy-csv" }
+    ]
+  },
+  {
+    "id": "markdown-table-copy-tsv",
+    "from": "markdown-table-export-actions",
+    "steps": [
+      { "press": "markdown-table-export-actions-copy" },
+      { "waitFor": "markdown-table-export-actions-copy-tsv" },
+      { "press": "markdown-table-export-actions-copy-tsv" }
+    ]
+  },
+  {
+    "id": "markdown-table-copy-markdown",
+    "from": "markdown-table-export-actions",
+    "steps": [
+      { "press": "markdown-table-export-actions-copy" },
+      { "waitFor": "markdown-table-export-actions-copy-md" },
+      { "press": "markdown-table-export-actions-copy-md" }
+    ]
+  },
+  {
+    "id": "markdown-table-copy-refused",
+    "from": "markdown-table-copy-failure",
+    "steps": [
+      { "press": "markdown-table-copy-failure-copy" },
+      { "waitFor": "markdown-table-copy-failure-copy-csv" },
+      { "press": "markdown-table-copy-failure-copy-csv" }
+    ]
+  },
+  {
+    "id": "markdown-table-download-csv",
+    "from": "markdown-table-export-actions",
+    "steps": [
+      { "press": "markdown-table-export-actions-download" },
+      { "waitFor": "markdown-table-export-actions-download-csv" },
+      { "press": "markdown-table-export-actions-download-csv" }
+    ]
+  },
+  {
+    "id": "markdown-table-download-markdown",
+    "from": "markdown-table-export-actions",
+    "steps": [
+      { "press": "markdown-table-export-actions-download" },
+      { "waitFor": "markdown-table-export-actions-download-md" },
+      { "press": "markdown-table-export-actions-download-md" }
+    ]
+  }
+]

@@ -1,0 +1,30 @@
+[
+  {
+    "id": "git-operation-status-refresh-tooltip-open",
+    "from": "git-operation-status-running",
+    "steps": [
+      { "hover": "git-operation-status-running-refresh-trigger" },
+      { "waitFor": "git-operation-status-running-refresh-tooltip" }
+    ]
+  },
+  {
+    "id": "git-operation-status-refresh-pressed",
+    "from": "git-operation-status-base",
+    "steps": [{ "press": "git-operation-status-base-refresh" }]
+  },
+  {
+    "id": "git-operation-status-cancel-pressed",
+    "from": "git-operation-status-base",
+    "steps": [{ "press": "git-operation-status-base-cancel" }]
+  },
+  {
+    "id": "git-operation-status-refresh-enter",
+    "from": "git-operation-status-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "git-operation-status-cancel-space",
+    "from": "git-operation-status-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+  }
+]

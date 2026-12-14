@@ -1,0 +1,62 @@
+[
+  {
+    "id": "pending-cancel",
+    "from": "pending",
+    "contract": "Cancel this BTW question is an enabled button; Enter, Space or a press dismisses the panel and removes the focused button.",
+    "steps": [{ "focus": "btw-cancel" }, { "key": "Enter" }]
+  },
+  {
+    "id": "pending-escape",
+    "from": "pending",
+    "contract": "Escape exits the expanded pending question unless already handled or composing text.",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "expand-fork",
+    "from": "collapsed-idle",
+    "contract": "Expand the btw panel is an enabled button. Press, Enter and Space replace the strip with the expanded dialog. The trigger is replaced by Collapse the btw panel.",
+    "steps": [{ "focus": "btw-toggle" }, { "key": "Space" }]
+  },
+  {
+    "id": "collapse-fork",
+    "from": "expanded-empty",
+    "contract": "Collapse the btw panel is an enabled button. Press, Enter and Space replace the expanded dialog with the strip. Escape no longer exits.",
+    "steps": [{ "press": "btw-toggle" }]
+  },
+  {
+    "id": "promote-fork",
+    "from": "collapsed-idle",
+    "contract": "Keep as a separate session is an enabled button. Keyboard activation uses the current parent, fork and directory; the owner controls navigation and focus after promotion.",
+    "steps": [{ "focus": "btw-promote" }, { "key": "Enter" }]
+  },
+  {
+    "id": "destroy-fork",
+    "from": "collapsed-idle",
+    "contract": "Destroy this btw session is an enabled button. On success the owner removes the fork and its focused control.",
+    "steps": [{ "focus": "btw-destroy" }, { "key": "Enter" }]
+  },
+  {
+    "id": "retain-first-fork-form-draft",
+    "from": "form",
+    "contract": "Typing in the Note textbox keeps that value for the first fork. Switching to the other parent shows an empty textbox for its independent form.",
+    "steps": [
+      { "type": "btw-form-note", "text": "typed in the first fork" },
+      { "press": "other-parent" },
+      { "press": "first-parent" },
+      { "waitFor": "btw-form-note" }
+    ]
+  },
+  {
+    "id": "discard-settled-fork-form-draft",
+    "from": "form",
+    "contract": "Settling and reopening a form while a different parent is active clears the old value. Returning to the first fork shows the replacement textbox empty.",
+    "steps": [
+      { "type": "btw-form-note", "text": "previous answer" },
+      { "press": "other-parent" },
+      { "press": "settle-first" },
+      { "press": "reopen-first" },
+      { "press": "first-parent" },
+      { "waitFor": "btw-form-note" }
+    ]
+  }
+]

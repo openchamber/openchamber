@@ -1,0 +1,55 @@
+[
+  {
+    "id": "context-zone-window-buttons-detach-hover",
+    "from": "context-zone-window-buttons-narrow",
+    "steps": [
+      { "hover": "context-zone-window-buttons-narrow-detach" },
+      { "waitFor": "context-zone-window-buttons-narrow-detach-tooltip" }
+    ]
+  },
+  {
+    "id": "context-zone-window-buttons-collapse-hover-rtl",
+    "from": "context-zone-window-buttons-rtl",
+    "steps": [
+      { "press": "context-zone-window-buttons-rtl-expand" },
+      { "hover": "context-zone-window-buttons-rtl" },
+      { "hover": "context-zone-window-buttons-rtl-expand" },
+      { "waitFor": "context-zone-window-buttons-rtl-expand-tooltip" }
+    ]
+  },
+  {
+    "id": "context-zone-window-buttons-focus-expand",
+    "from": "context-zone-window-buttons-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "context-zone-window-buttons-base-expand-tooltip" }
+    ]
+  },
+  {
+    "id": "context-zone-window-buttons-dismiss-hint",
+    "from": "context-zone-window-buttons-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "context-zone-window-buttons-base-detach-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "context-zone-window-buttons-keyboard-toggle",
+    "from": "context-zone-window-buttons-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "context-zone-window-buttons-detach-press",
+    "from": "context-zone-window-buttons-base",
+    "steps": [
+      { "press": "context-zone-window-buttons-base-detach" }
+    ]
+  }
+]

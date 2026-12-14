@@ -1,0 +1,77 @@
+[
+  {
+    "id": "inline-comment-card-after-edit",
+    "from": "inline-comment-card-long-lines",
+    "steps": [{ "press": "inline-comment-card-long-lines-edit" }]
+  },
+  {
+    "id": "inline-comment-card-after-delete",
+    "from": "inline-comment-card-long-lines",
+    "steps": [{ "press": "inline-comment-card-long-lines-delete" }]
+  },
+  {
+    "id": "inline-comment-card-after-expand",
+    "from": "inline-comment-card-long-lines",
+    "steps": [{ "press": "inline-comment-card-long-lines-toggle" }]
+  },
+  {
+    "id": "inline-comment-card-after-collapse",
+    "from": "inline-comment-card-expanded",
+    "steps": [{ "press": "inline-comment-card-expanded-toggle" }]
+  },
+  {
+    "id": "inline-comment-card-keyboard-expand",
+    "from": "inline-comment-card-long-lines",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "inline-comment-card-keyboard-actions",
+    "from": "inline-comment-card-long-lines",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "inline-comment-card-edit-hover",
+    "from": "inline-comment-card-long-lines",
+    "steps": [
+      { "hover": "inline-comment-card-long-lines-edit" },
+      { "waitFor": "inline-comment-card-long-lines-edit-tooltip" }
+    ]
+  },
+  {
+    "id": "inline-comment-card-delete-hover",
+    "from": "inline-comment-card-long-lines",
+    "steps": [
+      { "hover": "inline-comment-card-long-lines-delete" },
+      { "waitFor": "inline-comment-card-long-lines-delete-tooltip" }
+    ]
+  },
+  {
+    "id": "inline-comment-card-focus-edit",
+    "from": "inline-comment-card-long-lines",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "inline-comment-card-long-lines-edit-tooltip" }
+    ]
+  },
+  {
+    "id": "inline-comment-card-tooltip-dismissed",
+    "from": "inline-comment-card-long-lines",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "inline-comment-card-long-lines-edit-tooltip" },
+      { "key": "Escape" }
+    ]
+  }
+]

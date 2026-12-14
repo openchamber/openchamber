@@ -1,0 +1,57 @@
+[
+  {
+    "id": "selection-comment-popup-base-hover",
+    "from": "selection-comment-popup-base",
+    "steps": [{ "hover": "selection-comment-popup-base-button" }]
+  },
+  {
+    "id": "selection-comment-popup-base-focus",
+    "from": "selection-comment-popup-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "selection-comment-popup-base-press",
+    "from": "selection-comment-popup-base",
+    "steps": [{ "press": "selection-comment-popup-base-button" }, { "waitFor": "selection-comment-popup-base-input" }]
+  },
+  {
+    "id": "selection-comment-popup-base-enter",
+    "from": "selection-comment-popup-base",
+    "steps": [{ "key": "Tab" }, { "key": "Escape" }, { "key": "Enter" }, { "waitFor": "selection-comment-popup-base-input" }]
+  },
+  {
+    "id": "selection-comment-popup-base-space",
+    "from": "selection-comment-popup-base",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }, { "waitFor": "selection-comment-popup-base-input" }]
+  },
+  {
+    "id": "selection-comment-popup-highlight-press",
+    "from": "selection-comment-popup-highlight",
+    "steps": [{ "press": "selection-comment-popup-highlight-button" }, { "waitFor": "selection-comment-popup-highlight-input" }]
+  },
+  {
+    "id": "selection-comment-popup-mobile-hover",
+    "from": "selection-comment-popup-mobile",
+    "steps": [{ "hover": "selection-comment-popup-mobile-button" }]
+  },
+  {
+    "id": "selection-comment-popup-mobile-focus",
+    "from": "selection-comment-popup-mobile",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "selection-comment-popup-mobile-press",
+    "from": "selection-comment-popup-mobile",
+    "steps": [{ "press": "selection-comment-popup-mobile-button" }, { "waitFor": "selection-comment-popup-mobile-input" }]
+  },
+  {
+    "id": "selection-comment-popup-mobile-enter",
+    "from": "selection-comment-popup-mobile",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "selection-comment-popup-mobile-input" }]
+  },
+  {
+    "id": "selection-comment-popup-mobile-space",
+    "from": "selection-comment-popup-mobile",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }, { "waitFor": "selection-comment-popup-mobile-input" }]
+  }
+]

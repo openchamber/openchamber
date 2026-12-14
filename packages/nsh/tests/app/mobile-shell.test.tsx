@@ -1,0 +1,62 @@
+import { expect, open, test } from "nsh/test";
+
+const line = (texts: string[], prefix: string) => texts.find((text) => text.startsWith(prefix)) ?? "";
+
+test("the shell marks the app as mobile, shows the chat and titles the header with the current session from the global sessions store", async () => {
+  const app = await open("./mobile-shell-app.tsx");
+  await app.waitFor("id:center");
+  await app.waitFor("text:Alpha root");
+  expect(line(app.texts(), "settings:")).toContain("mobile:true");
+});
+
+test("the sessions sheet lists the projects store's projects and the native lists' sessions", async () => {
+  const app = await open("./mobile-shell-app.tsx");
+  await app.press("id:seed-sessions");
+  await app.press("id:ms-header-sessions");
+  await app.waitFor("id:ms-sessions-drawer");
+  await app.waitFor("text:Alpha");
+  await app.waitFor("text:Beta first");
+});
+
+test("pressing a session in the sheet selects it in the session store and tells the host", async () => {
+  const app = await open("./mobile-shell-app.tsx");
+  await app.press("id:seed-sessions");
+  await app.press("id:ms-header-sessions");
+  await app.waitFor("text:Beta first");
+  await app.press("text:Beta first");
+  expect(line(app.texts(), "log:")).toContain("store:select:b1");
+  expect(line(app.texts(), "log:")).toContain("host:select:b1");
+});
+
+test("New chat in the sheet opens the store's new-session draft and tells the host", async () => {
+  const app = await open("./mobile-shell-app.tsx");
+  await app.press("id:ms-header-sessions");
+  await app.waitFor("id:ms-sessions-new-chat");
+  await app.press("id:ms-sessions-new-chat");
+  expect(line(app.texts(), "log:")).toContain("store:draft:-");
+  expect(line(app.texts(), "log:")).toContain("host:new:-");
+});
+
+test("the sheet's Settings button opens Settings full screen, as React's mobile shell", async () => {
+  const app = await open("./mobile-shell-app.tsx");
+  await app.press("id:ms-header-sessions");
+  await app.waitFor("id:ms-sessions-settings");
+  await app.press("id:ms-sessions-settings");
+  await app.waitFor("id:ms-surface-settings");
+  expect(line(app.texts(), "settings:")).toContain("settings:closed");
+});
+
+test("a settings request through the UI store opens Settings full screen", async () => {
+  const app = await open("./mobile-shell-app.tsx");
+  await app.waitFor("id:center");
+  await app.press("id:open-settings");
+  await app.waitFor("id:ms-surface-settings");
+  expect(line(app.texts(), "settings:")).toContain("settings:closed");
+});
+
+test("the header's workspace button opens the workspace drawer", async () => {
+  const app = await open("./mobile-shell-app.tsx");
+  await app.press("id:ms-header-workspace");
+  await app.waitFor("id:ms-workspace-dialog");
+  await app.waitFor("id:ms-workspace-close");
+});

@@ -1,0 +1,7 @@
+[
+  {
+    "id": "composer-dictation-trigger-hover",
+    "from": "composer-dictation-trigger",
+    "steps": [{ "hover": "composer-dictation-trigger-start" }, { "waitFor": "composer-dictation-trigger-tooltip" }]
+  }
+]

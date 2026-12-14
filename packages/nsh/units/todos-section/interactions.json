@@ -1,0 +1,14 @@
+[
+  { "id": "todos-section-added", "from": "todos-section-base", "steps": [{ "type": "todos-section-base-composer-field", "text": "File the changes" }, { "press": "todos-section-base-composer-add" }] },
+  { "id": "todos-section-completed", "from": "todos-section-base", "steps": [{ "press": "todos-section-base-todo-release-check" }] },
+  { "id": "todos-section-complete-with-key", "from": "todos-section-base", "steps": [{ "focus": "todos-section-base-todo-release-check" }, { "key": "Space" }] },
+  { "id": "todos-section-editing", "from": "todos-section-base", "steps": [{ "press": "todos-section-base-todo-tests-text" }, { "waitFor": "todos-section-base-todo-tests-editor" }] },
+  { "id": "todos-section-edit-commit", "from": "todos-section-base", "steps": [{ "press": "todos-section-base-todo-tests-text" }, { "type": "todos-section-base-todo-tests-editor", "text": " on desktop" }, { "key": "Enter" }] },
+  { "id": "todos-section-edit-cancel", "from": "todos-section-base", "steps": [{ "press": "todos-section-base-todo-tests-text" }, { "type": "todos-section-base-todo-tests-editor", "text": " on desktop" }, { "key": "Escape" }] },
+  { "id": "todos-section-plan-press", "from": "todos-section-base", "steps": [{ "press": "todos-section-base-todo-tests-plan" }] },
+  { "id": "todos-section-send-options", "from": "todos-section-base", "steps": [{ "press": "todos-section-base-todo-tests-send" }, { "waitFor": "todos-section-base-todo-tests-send-current" }] },
+  { "id": "todos-section-send-escape", "from": "todos-section-base", "steps": [{ "focus": "todos-section-base-todo-tests-send" }, { "key": "Enter" }, { "waitFor": "todos-section-base-todo-tests-send-current" }, { "key": "Escape" }] },
+  { "id": "todos-section-no-worktree-item", "from": "todos-section-no-worktree", "steps": [{ "press": "todos-section-no-worktree-todo-tests-send" }, { "waitFor": "todos-section-no-worktree-todo-tests-send-worktree" }] },
+  { "id": "todos-section-clear-completed", "from": "todos-section-base", "steps": [{ "press": "todos-section-base-todo-done-more" }, { "waitFor": "todos-section-base-todo-done-more-item-clear-completed" }, { "press": "todos-section-base-todo-done-more-item-clear-completed" }] },
+  { "id": "todos-section-delete", "from": "todos-section-base", "steps": [{ "press": "todos-section-base-todo-tests-more" }, { "waitFor": "todos-section-base-todo-tests-more-item-delete" }, { "press": "todos-section-base-todo-tests-more-item-delete" }] }
+]

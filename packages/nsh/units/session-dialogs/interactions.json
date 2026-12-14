@@ -1,0 +1,26 @@
+[
+  {
+    "id": "keep-and-delete-branches",
+    "from": "worktree-many",
+    "contract": "Keep sessions, Delete local branch, and Delete remote branch are enabled toggle buttons. Tab moves in that order, keyboard focus adds a ring, and Space or Enter toggles without moving focus.",
+    "steps": [{ "focus": "worktree-many-keep" }, { "key": "Space" }, { "key": "Tab" }, { "key": "Enter" }, { "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "cancel-worktree",
+    "from": "worktree-many",
+    "contract": "Cancel closes the dialog without deletion and restores the previous focus. Escape and the backdrop also dismiss while no deletion is running.",
+    "steps": [{ "focus": "worktree-many-cancel" }, { "key": "Enter" }]
+  },
+  {
+    "id": "never-ask",
+    "from": "session-one",
+    "contract": "Never ask is a toggle button. Pressing Space, Enter, or tapping it updates the preference and retains focus.",
+    "steps": [{ "focus": "session-one-never-ask" }, { "key": "Space" }]
+  },
+  {
+    "id": "checking-is-cancellable",
+    "from": "worktree-checking",
+    "contract": "Delete worktree is a disabled button and does not receive Tab focus while status is pending. Cancel remains enabled.",
+    "steps": [{ "focus": "worktree-checking-cancel" }, { "key": "Escape" }]
+  }
+]

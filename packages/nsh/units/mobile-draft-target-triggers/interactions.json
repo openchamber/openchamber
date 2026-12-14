@@ -1,0 +1,10 @@
+[
+  {"id":"draft-machine-focused","from":"mobile-draft-target-triggers-remote","steps":[{"focus":"mobile-draft-target-triggers-remote-machine"}]},
+  {"id":"draft-machine-opened","from":"mobile-draft-target-triggers-remote","steps":[{"focus":"mobile-draft-target-triggers-remote-machine"},{"key":"Enter"}]},
+  {"id":"draft-unavailable-machine-opened","from":"mobile-draft-target-triggers-remote-unavailable","steps":[{"press":"mobile-draft-target-triggers-remote-unavailable-machine"}]},
+  {"id":"draft-project-opened","from":"mobile-draft-target-triggers-chat","steps":[{"hover":"mobile-draft-target-triggers-chat-project"},{"focus":"mobile-draft-target-triggers-chat-project"},{"key":"Enter"}]},
+  {"id":"draft-branch-opened","from":"mobile-draft-target-triggers-dirty","steps":[{"focus":"mobile-draft-target-triggers-dirty-branch"},{"key":"Enter"}]},
+  {"id":"draft-kind-lead","from":"mobile-draft-target-triggers-main","steps":[{"focus":"mobile-draft-target-triggers-main-kind-lead"},{"key":"Enter"}]},
+  {"id":"draft-kind-session","from":"mobile-draft-target-triggers-two-drafts-lead","steps":[{"focus":"mobile-draft-target-triggers-two-drafts-lead-kind-session"},{"key":"Enter"}]},
+  {"id":"drafts-here-opened","from":"mobile-draft-target-triggers-one-draft","steps":[{"focus":"mobile-draft-target-triggers-one-draft-drafts"},{"key":"Enter"}]}
+]

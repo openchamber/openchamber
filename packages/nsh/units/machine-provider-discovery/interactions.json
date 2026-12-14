@@ -1,0 +1,114 @@
+[
+  {
+    "id": "hover-submit",
+    "from": "machine-provider-discovery-ready",
+    "steps": [
+      { "hover": "machine-provider-discovery-ready-submit" }
+    ]
+  },
+  {
+    "id": "hover-url",
+    "from": "machine-provider-discovery-base",
+    "steps": [
+      { "hover": "machine-provider-discovery-base-url" }
+    ]
+  },
+  {
+    "id": "submit-with-pointer",
+    "from": "machine-provider-discovery-ready",
+    "steps": [
+      { "hover": "machine-provider-discovery-ready-submit" },
+      { "press": "machine-provider-discovery-ready-submit" },
+      { "waitFor": "machine-provider-discovery-ready-model-1" }
+    ]
+  },
+  {
+    "id": "submit-from-url",
+    "from": "machine-provider-discovery-base",
+    "steps": [
+      { "hover": "machine-provider-discovery-base-url" },
+      { "type": "machine-provider-discovery-base-url", "text": "https://gateway.example/v1" },
+      { "key": "Enter" },
+      { "waitFor": "machine-provider-discovery-base-model-1" }
+    ]
+  },
+  {
+    "id": "submit-from-key",
+    "from": "machine-provider-discovery-ready",
+    "steps": [
+      { "type": "machine-provider-discovery-ready-key", "text": " fixture-key " },
+      { "key": "Enter" },
+      { "waitFor": "machine-provider-discovery-ready-model-1" }
+    ]
+  },
+  {
+    "id": "tab-to-submit",
+    "from": "machine-provider-discovery-base",
+    "steps": [
+      { "type": "machine-provider-discovery-base-url", "text": "https://gateway.example/v1" },
+      { "key": "Tab" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "submit-with-space",
+    "from": "machine-provider-discovery-base",
+    "steps": [
+      { "type": "machine-provider-discovery-base-url", "text": "https://gateway.example/v1" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "machine-provider-discovery-base-model-1" }
+    ]
+  },
+  {
+    "id": "submit-with-enter",
+    "from": "machine-provider-discovery-base",
+    "steps": [
+      { "type": "machine-provider-discovery-base-url", "text": "https://gateway.example/v1" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "machine-provider-discovery-base-model-1" }
+    ]
+  },
+  {
+    "id": "submit-invalid-url",
+    "from": "machine-provider-discovery-invalid",
+    "steps": [
+      { "type": "machine-provider-discovery-invalid-key", "text": "fixture-key" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "pending-discovery",
+    "from": "machine-provider-discovery-base",
+    "steps": [
+      { "type": "machine-provider-discovery-base-url", "text": "https://gateway.example/pending" },
+      { "press": "machine-provider-discovery-base-submit" }
+    ]
+  },
+  {
+    "id": "error-keeps-key",
+    "from": "machine-provider-discovery-narrow-error",
+    "steps": [
+      { "type": "machine-provider-discovery-narrow-error-key", "text": "fixture-key" },
+      { "key": "Enter" },
+      { "waitFor": "machine-provider-discovery-narrow-error-error" }
+    ]
+  },
+  {
+    "id": "url-edit-clears-error",
+    "from": "machine-provider-discovery-narrow-error",
+    "steps": [
+      { "type": "machine-provider-discovery-narrow-error-url", "text": "2" }
+    ]
+  },
+  {
+    "id": "url-edit-clears-models",
+    "from": "machine-provider-discovery-results",
+    "steps": [
+      { "type": "machine-provider-discovery-results-url", "text": "2" }
+    ]
+  }
+]

@@ -1,4 +1,4 @@
-import { platform, Text, View } from "nsh";
+import { computed, platform, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { resolveSessionRowActionLayout } from "@/components/session/sidebar/sessions/sessionRowLayout";
@@ -55,39 +55,41 @@ export function SessionRowActions(props: SessionRowActionsProps) {
   const id = props.testID;
   const noop = () => undefined;
 
-  return () => {
-    const { layout } = props;
-    const reveal = sessionRowClasses(layout.revealOnHoverClass);
-    const workActionLabel = props.isInWork ? t("sessions.sidebar.session.work.markDone") : t("sessions.sidebar.session.work.track");
-    const placement = props.isTimelineRow && !props.isOneLineTimelineRow ? "top-1.5 h-5" : "inset-y-0";
-    const visibility = props.isSessionMenuOpen
+  const layout = () => props.layout;
+  const showWork = computed(() => layout().showWorkAction);
+  const showArchive = computed(() => layout().showQuickArchiveAction);
+  const showEditor = computed(() => layout().showOpenInEditorAction);
+  const reveal = () => sessionRowClasses(layout().revealOnHoverClass);
+  const workActionLabel = () => props.isInWork ? t("sessions.sidebar.session.work.markDone") : t("sessions.sidebar.session.work.track");
+  const placement = () => props.isTimelineRow && !props.isOneLineTimelineRow ? "top-1.5 h-5" : "inset-y-0";
+  const visibility = () => props.isSessionMenuOpen
       ? "opacity-100"
       : props.alwaysShowActions && !props.isVSCode
         ? "opacity-100"
-        : cx("opacity-0", reveal);
+        : cx("opacity-0", reveal());
 
     return (
-      <View testID={id} class={cx("absolute z-10 flex-row items-center gap-0.5", INSET[layout.actionsInsetClass], placement, visibility)}>
-        {layout.showWorkAction ? (
-          <Tooltip content={<Text>{workActionLabel}</Text>} side="top" sideOffset={6} delay={TOOLTIP_DELAY}>
+      <View testID={id} class={cx("absolute z-10 flex-row items-center gap-0.5", INSET[layout().actionsInsetClass], placement(), visibility())}>
+        {showWork() ? (
+          <Tooltip content={<Text>{workActionLabel()}</Text>} side="top" sideOffset={6} delay={TOOLTIP_DELAY}>
             <View
               testID={part(id, "work")}
               role="button"
-              accessibilityLabel={workActionLabel}
+              accessibilityLabel={workActionLabel()}
               onPress={() => props.toggleWork()}
-              class={cx(BUTTON, layout.actionButtonSizeClass, props.isInWork ? "text-status-success" : "text-muted-foreground hover:text-foreground")}
+              class={cx(BUTTON, layout().actionButtonSizeClass, props.isInWork ? "text-status-success" : "text-muted-foreground hover:text-foreground")}
             >
-              <Icon name={props.isInWork ? "check" : "eye"} class={props.isInWork ? layout.checkIconSizeClass : layout.actionIconSizeClass} />
+              <Icon name={props.isInWork ? "check" : "eye"} class={props.isInWork ? layout().checkIconSizeClass : layout().actionIconSizeClass} />
             </View>
           </Tooltip>
         ) : null}
-        {layout.showQuickArchiveAction ? (
+        {showArchive() ? (
           <QuickSessionAction
             archiveLabel={t("sessions.sidebar.bulkActions.archive")}
             shortcut={props.isCurrentSession ? props.archiveShortcut : undefined}
             deleteLabel={t("sessions.sidebar.bulkActions.delete")}
-            buttonSizeClass={layout.actionButtonSizeClass}
-            iconSizeClass={layout.actionIconSizeClass}
+            buttonSizeClass={layout().actionButtonSizeClass}
+            iconSizeClass={layout().actionIconSizeClass}
             onPointerDown={noop}
             onMouseDown={noop}
             onArchive={() => {
@@ -100,16 +102,16 @@ export function SessionRowActions(props: SessionRowActionsProps) {
             }}
           />
         ) : null}
-        {layout.showOpenInEditorAction ? (
+        {showEditor() ? (
           <Tooltip content={<Text>{t("sessions.sidebar.session.actions.openInEditor")}</Text>} side="top" sideOffset={6} delay={TOOLTIP_DELAY}>
             <View
               testID={part(id, "open-in-editor")}
               role="button"
               accessibilityLabel={t("sessions.sidebar.session.actions.openInEditor")}
               onPress={() => props.openSessionInEditor?.(props.session.id, props.sessionTitle)}
-              class={cx(BUTTON, "text-muted-foreground hover:text-foreground", layout.actionButtonSizeClass)}
+              class={cx(BUTTON, "text-muted-foreground hover:text-foreground", layout().actionButtonSizeClass)}
             >
-              <Icon name="external-link" class={layout.actionIconSizeClass} />
+              <Icon name="external-link" class={layout().actionIconSizeClass} />
             </View>
           </Tooltip>
         ) : null}
@@ -134,11 +136,11 @@ export function SessionRowActions(props: SessionRowActionsProps) {
                 !props.alwaysShowActions
                   ? props.isSessionMenuOpen
                     ? "h-4 w-4 opacity-100"
-                    : cx("h-4 w-4 opacity-0", reveal)
+                    : cx("h-4 w-4 opacity-0", reveal())
                   : "h-6 w-6 opacity-100",
               )}
             >
-              <Icon name="more-2" class={layout.actionIconSizeClass} />
+              <Icon name="more-2" class={layout().actionIconSizeClass} />
             </View>
           }
         >
@@ -146,5 +148,4 @@ export function SessionRowActions(props: SessionRowActionsProps) {
         </DropdownMenu>
       </View>
     );
-  };
 }

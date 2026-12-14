@@ -1,0 +1,213 @@
+diff --git a/crates/nsh-base/src/diff/controller.rs b/crates/nsh-base/src/diff/controller.rs
+index 27ee3a5..76f6e52 100644
+--- a/crates/nsh-base/src/diff/controller.rs
++++ b/crates/nsh-base/src/diff/controller.rs
+@@ -196,6 +196,8 @@ pub(crate) struct State {
+     /// Each change's last row takes a row below it for the app's hunk
+     /// actions (a terminal's: placed over the rows, they would cover code).
+     pub(crate) action_rows: bool,
++    /// A separator's row height (`separatorHeight`), when not a line's.
++    pub(crate) separator_height: Option<f32>,
+ }
+ 
+ impl State {
+@@ -226,6 +228,7 @@ impl State {
+             files: Files::default(),
+             ignore_whitespace: false,
+             action_rows: false,
++            separator_height: None,
+         }
+     }
+ 
+@@ -415,6 +418,14 @@ impl State {
+                 }
+             }
+         }
++        if let Some(height) = self.separator_height {
++            let more = (px(height) - self.font.line_height).max(Points::ZERO);
++            for (row, below) in extra.iter_mut().enumerate().take(self.rows.len()) {
++                if matches!(self.rows.get(row), Some(Row::Separator { .. })) {
++                    *below += more;
++                }
++            }
++        }
+         self.geometry = Geometry::new(&self.row_lines, &extra, self.font.line_height);
+         for (row, top) in self.placed.iter_mut().flatten() {
+             *top += self.geometry.top(*row) + self.geometry.text_height(*row);
+@@ -541,6 +552,14 @@ impl State {
+         let last = self.old.last_number().max(self.new.last_number());
+         number_column(self.column, last)
+     }
++
++    /// The width the widest number's digits take, without the column's
++    /// rounding: where a number ends when a gutter has padding of the app's.
++    pub(crate) fn number_digits_width(&self) -> Points {
++        let last = self.old.last_number().max(self.new.last_number());
++        let digits = (last.max(1).ilog10() as usize + 1).max(2);
++        self.column * digits as f32
++    }
+ }
+ 
+ /// The font as the platform draws the view's texts: the app's size and row
+@@ -858,6 +877,19 @@ impl Dv {
+             dv.bump();
+         });
+         let dv = self.clone();
++        effect(move || {
++            let height = dv.props.separator_height.get();
++            {
++                let mut st = dv.st.borrow_mut();
++                if st.separator_height == height {
++                    return;
++                }
++                st.separator_height = height;
++                st.place();
++            }
++            dv.bump();
++        });
++        let dv = self.clone();
+         effect(move || {
+             let rows =
+                 crate::terminal::is_terminal() && dv.props.render_hunk_actions.get().is_some();
+diff --git a/crates/nsh-base/src/diff/mod.rs b/crates/nsh-base/src/diff/mod.rs
+index bdc0cab..317950d 100644
+--- a/crates/nsh-base/src/diff/mod.rs
++++ b/crates/nsh-base/src/diff/mod.rs
+@@ -306,6 +306,20 @@ pub struct DiffViewProps {
+     /// Changed lines are tinted (default true).
+     #[prop(default = true)]
+     pub background: Prop<bool>,
++    /// The room before the line numbers, in points: the space from the
++    /// gutter's start to where its widest number starts (default 8). Given
++    /// it or `numberPaddingEnd`, a gutter of one number column is the
++    /// numbers' own width and these two, with no room for a bar indicator
++    /// unless `indicators` is `"bars"`.
++    pub number_padding_start: Prop<Option<f32>>,
++    /// The room after the line numbers to the gutter's end, in points
++    /// (default 8).
++    pub number_padding_end: Prop<Option<f32>>,
++    /// The room before a line's text, in points (default 8).
++    pub text_padding: Prop<Option<f32>>,
++    /// The height of a separator's row, in points (default the line
++    /// height).
++    pub separator_height: Prop<Option<f32>>,
+     /// The font family (default the theme's `font-mono`, else the
+     /// system's monospaced font).
+     pub font_family: Prop<Option<SharedString>>,
+diff --git a/crates/nsh-base/src/diff/parts.rs b/crates/nsh-base/src/diff/parts.rs
+index d5910d4..adcfa2b 100644
+--- a/crates/nsh-base/src/diff/parts.rs
++++ b/crates/nsh-base/src/diff/parts.rs
+@@ -54,6 +54,10 @@ parts! {
+     side => Side,
+     /// The gutter of a side: its line numbers and change indicators.
+     gutter => Gutter,
++    /// The gutter's cell of an added line (behind its number).
++    gutter_added => GutterAdded,
++    /// The gutter's cell of a deleted line.
++    gutter_deleted => GutterDeleted,
+     /// Every line number (muted, right-aligned).
+     line_number => LineNumber,
+     /// The numbers of added lines, after `lineNumber`.
+diff --git a/crates/nsh-base/src/diff/view.rs b/crates/nsh-base/src/diff/view.rs
+index 349c2a2..f7b88b6 100644
+--- a/crates/nsh-base/src/diff/view.rs
++++ b/crates/nsh-base/src/diff/view.rs
+@@ -243,12 +243,33 @@ fn sign_width(dv: &Dv) -> impl Fn() -> Points + Clone + 'static {
+     }
+ }
+ 
++/// The app's padding around a gutter's one number column
++/// (`numberPaddingStart`, `numberPaddingEnd`), when it gives either.
++fn number_padding(props: DiffViewProps, column: Column) -> Option<(Points, Points)> {
++    let one = column != Column::Both || props.unified_numbers.get() == DiffUnifiedNumbers::One;
++    let (start, end) = (props.number_padding_start.get(), props.number_padding_end.get());
++    (one && (start.is_some() || end.is_some()))
++        .then(|| (px(start.unwrap_or(PAD)), px(end.unwrap_or(PAD))))
++}
++
++/// Where a line's text starts after its gutter (`textPadding`).
++fn text_padding(props: DiffViewProps) -> Points {
++    px(props.text_padding.get().unwrap_or(PAD))
++}
++
+ /// The width of the gutter of `column`.
+ fn gutter_width(dv: &Dv, column: Column) -> impl Fn() -> Points + Clone + 'static {
+     let props = dv.props;
+     let nw = number_width(dv);
+     let sw = sign_width(dv);
++    let st = dv.clone();
+     move || {
++        if let (true, Some((start, end))) = (props.line_numbers.get(), number_padding(props, column)) {
++            st.rev.get();
++            let digits = st.st.borrow().number_digits_width();
++            let bar = if props.indicators.get() == DiffIndicators::Bars { px(BAR) } else { px(0.0) };
++            return start + digits + end + sw() + bar;
++        }
+         let numbers = if props.line_numbers.get() {
+             let n = if column == Column::Both && props.unified_numbers.get() == DiffUnifiedNumbers::Both { 2.0 } else { 1.0 };
+             nw() * n + px(PAD * (n + 1.0))
+@@ -404,6 +425,11 @@ fn gutter_row(
+                 .absolute()
+                 .inset_0()
+                 .bg(move || line_tint(props, tint).unwrap_or(AdaptiveColor::TRANSPARENT));
++            el = match tint {
++                Tint::Added => part(el, props, DiffViewPart::GutterAdded),
++                Tint::Deleted => part(el, props, DiffViewPart::GutterDeleted),
++                _ => el,
++            };
+             // A name per line for tests (`diff-line:new:2`): a line number's
+             // text is ambiguous when an old and a new line share it.
+             let named = match (column, tint) {
+@@ -454,10 +480,23 @@ fn gutter_row(
+                         Tint::Deleted => list.push(DiffViewPart::LineNumberDeleted),
+                         _ => {}
+                     }
++                    // With the app's padding the widest number starts
++                    // `start` in and ends at its digits' width, the column's
++                    // rounding spilling into the padding before it.
++                    let inset = {
++                        let dv = press_dv.clone();
++                        let number_width = number_width.clone();
++                        move || match number_padding(props, column) {
++                            Some((start, _)) => {
++                                Length::from(start + dv.st.borrow().number_digits_width() - number_width())
++                            }
++                            None => Length::from(px(PAD)),
++                        }
++                    };
+                     first = first.child(parts(
+                         text(label)
+                             .w(Length::from(number_width()))
+-                            .ml(px(PAD))
++                            .ml(inset)
+                             .text_right()
+                             .text_color(move || theme().muted_foreground)
+                             // The gutter takes the mouse's presses and drags
+@@ -548,7 +587,7 @@ fn content(dv: Dv, column: Column, rows: Memo<Vec<usize>>) -> impl IntoElement {
+             let text = st
+                 .text_width(DiffSide::Old)
+                 .max(st.text_width(DiffSide::New));
+-            Length::from(text + px(PAD * 2.0))
++            Length::from(text + text_padding(props) + px(PAD))
+         }
+     };
+     let height = {
+@@ -664,7 +703,7 @@ fn line_row(
+                     .when(index > 0, |t| t.continues_text(true))
+                     .absolute()
+                     .top(move || Length::from(lh() * index as f32))
+-                    .left(px(PAD))
++                    .left(move || Length::from(text_padding(props)))
+                     .children(spans);
+                 // In a terminal every line, changed or not, ends in `…`
+                 // where the side cuts it, as a terminal's diff shows a
+@@ -757,7 +796,7 @@ fn separator(
+             .left_0()
+             .right_0()
+             .top(move || Length::from(top.row_top(row)))
+-            .h(move || Length::from(lh()))
++            .h(move || Length::from(px(props.separator_height.get().unwrap_or(0.0)).max(lh())))
+     };
+     if let Some(render) = props.render_separator.get_untracked() {
+         return place(view())

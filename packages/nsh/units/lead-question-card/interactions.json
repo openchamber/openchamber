@@ -1,0 +1,222 @@
+[
+  {
+    "id": "lead-question-card-title-hover",
+    "from": "rest",
+    "steps": [
+      {
+        "hover": "lead-question-card:full:title-toggle"
+      }
+    ]
+  },
+  {
+    "id": "lead-question-card-details-open",
+    "from": "rest",
+    "steps": [
+      {
+        "press": "lead-question-card:full:title-toggle"
+      }
+    ]
+  },
+  {
+    "id": "lead-question-card-details-keyboard",
+    "from": "rest",
+    "steps": [
+      {
+        "focus": "lead-question-card:full:title-toggle"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "lead-question-card-details-closed-again",
+    "from": "rest",
+    "steps": [
+      {
+        "press": "lead-question-card:full:title-toggle"
+      },
+      {
+        "press": "lead-question-card:full:title-toggle"
+      }
+    ]
+  },
+  {
+    "id": "lead-question-card-option-hover-tooltip",
+    "from": "rest",
+    "steps": [
+      {
+        "hover": "lead-question-card:full:option:drop"
+      }
+    ]
+  },
+  {
+    "id": "lead-question-card-recommended-focus-tooltip",
+    "from": "rest",
+    "steps": [
+      {
+        "focus": "lead-question-card:full:option:keep"
+      }
+    ]
+  },
+  {
+    "id": "lead-question-card-plain-option-hover",
+    "from": "rest",
+    "steps": [
+      {
+        "hover": "lead-question-card:full:option:ask"
+      }
+    ]
+  },
+  {
+    "id": "lead-question-card-note-toggle-hover",
+    "from": "rest",
+    "steps": [
+      {
+        "hover": "lead-question-card:full:note-toggle"
+      }
+    ]
+  },
+  {
+    "id": "lead-question-card-note-open",
+    "from": "rest",
+    "steps": [
+      {
+        "press": "lead-question-card:full:note-toggle"
+      }
+    ]
+  },
+  {
+    "id": "lead-question-card-note-open-keyboard",
+    "from": "rest",
+    "steps": [
+      {
+        "focus": "lead-question-card:full:note-toggle"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "lead-question-card-note-typed",
+    "from": "rest",
+    "steps": [
+      {
+        "press": "lead-question-card:full:note-toggle"
+      },
+      {
+        "type": "lead-question-card:full:note",
+        "text": "Only while 1.x phones still sync"
+      }
+    ]
+  },
+  {
+    "id": "lead-question-card-note-only-staged",
+    "from": "rest",
+    "steps": [
+      {
+        "press": "lead-question-card:full:note-toggle"
+      },
+      {
+        "type": "lead-question-card:full:note",
+        "text": "Only while 1.x phones still sync"
+      },
+      {
+        "press": "lead-question-card:full:note-only"
+      }
+    ]
+  },
+  {
+    "id": "lead-question-card-picked",
+    "from": "rest",
+    "steps": [
+      {
+        "press": "lead-question-card:full:option:drop"
+      }
+    ]
+  },
+  {
+    "id": "lead-question-card-picked-with-note",
+    "from": "rest",
+    "steps": [
+      {
+        "press": "lead-question-card:full:note-toggle"
+      },
+      {
+        "type": "lead-question-card:full:note",
+        "text": "Only while 1.x phones still sync"
+      },
+      {
+        "press": "lead-question-card:full:option:keep"
+      }
+    ]
+  },
+  {
+    "id": "lead-question-card-picked-change",
+    "from": "rest",
+    "steps": [
+      {
+        "press": "lead-question-card:full:option:drop"
+      },
+      {
+        "press": "lead-question-card:full:change"
+      }
+    ]
+  },
+  {
+    "id": "lead-question-card-picked-with-note-change",
+    "from": "rest",
+    "steps": [
+      {
+        "press": "lead-question-card:full:note-toggle"
+      },
+      {
+        "type": "lead-question-card:full:note",
+        "text": "Only while 1.x phones still sync"
+      },
+      {
+        "press": "lead-question-card:full:option:keep"
+      },
+      {
+        "press": "lead-question-card:full:change"
+      }
+    ]
+  },
+  {
+    "id": "lead-question-card-staged-change-hover",
+    "from": "rest",
+    "steps": [
+      {
+        "hover": "lead-question-card:staged:change"
+      }
+    ]
+  },
+  {
+    "id": "lead-question-card-staged-change",
+    "from": "rest",
+    "steps": [
+      {
+        "press": "lead-question-card:staged:change"
+      }
+    ]
+  },
+  {
+    "id": "lead-question-card-disabled-details-open",
+    "from": "rest",
+    "steps": [
+      {
+        "press": "lead-question-card:disabled:title-toggle"
+      }
+    ]
+  },
+  {
+    "id": "lead-question-card-disabled-option-click",
+    "from": "rest",
+    "steps": [
+      {
+        "press": "lead-question-card:disabled:option:json"
+      }
+    ]
+  }
+]

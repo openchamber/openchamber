@@ -1,0 +1,184 @@
+import { expect, open, test } from "nsh/test";
+
+const line = (texts: string[], prefix: string) => texts.find((text) => text.startsWith(prefix)) ?? "";
+
+test("the sidebar reads the projects store: no projects asks to add one, projects replace that with their headers", async () => {
+  const app = await open("./sidebar-app.tsx");
+  await app.waitFor("id:sb-empty-projects");
+  await app.press("id:sb-add-project");
+  expect(line(app.texts(), "log:")).toContain("host:add-project");
+  await app.press("id:seed");
+  await app.waitFor("text:Alpha");
+  await app.waitFor("text:Beta");
+});
+
+test("each project loads its sessions, Git, archived sessions once, and the OpenCode project list loads once", async () => {
+  const app = await open("./sidebar-app.tsx");
+  await app.press("id:seed");
+  await app.waitFor("text:Alpha");
+  const log = line(app.texts(), "log:");
+  for (const kind of ["sessions", "git", "archived"]) {
+    expect(log.split(`load:${kind}:/work/alpha|`).length).toBe(2);
+    expect(log).toContain(`load:${kind}:/work/beta`);
+  }
+  expect(log.split("load:opencode-projects").length).toBe(2);
+});
+
+test("seeded native lists show each project's root sessions; btw sessions stay out, a folder outside every project is checked", async () => {
+  const app = await open("./sidebar-app.tsx");
+  await app.press("id:seed");
+  await app.press("id:seed-sessions");
+  await app.waitFor("text:Alpha root");
+  await app.waitFor("text:Beta first");
+  expect(app.texts()).not.toContain("Alpha aside");
+  expect(app.texts()).not.toContain("Alpha child");
+  expect(app.texts()).not.toContain("Alpha review");
+  expect(line(app.texts(), "log:")).toContain("check:/elsewhere/gone");
+});
+
+test("a parent's subagent and review sessions nest under it and load as children when it expands", async () => {
+  const app = await open("./sidebar-app.tsx");
+  await app.press("id:seed");
+  await app.press("id:seed-sessions");
+  await app.waitFor("text:Alpha root");
+  await app.press("label:Expand subsessions");
+  await app.waitFor("text:Alpha child");
+  await app.waitFor("text:Alpha review");
+  expect(line(app.texts(), "log:")).toContain("load:children:a1");
+});
+
+test("a root the server marks as a parent shows its chevron before its children load, and expanding loads them", async () => {
+  const app = await open("./sidebar-app.tsx");
+  await app.press("id:seed");
+  await app.press("id:seed-lazy");
+  await app.waitFor("text:Beta first");
+  expect(app.texts()).not.toContain("Beta child");
+  await app.press("label:Expand subsessions");
+  await app.waitFor("text:Beta child");
+  expect(line(app.texts(), "log:")).toContain("load:children:b1");
+});
+
+test("a worktree group starts folded, as React's work groups do, and opens on its header", async () => {
+  const app = await open("./sidebar-app.tsx");
+  await app.press("id:seed");
+  await app.press("id:seed-git");
+  await app.press("id:seed-sessions");
+  await app.waitFor("text:Alpha root");
+  expect(app.texts()).not.toContain("Worktree task");
+  await app.press("text:feature");
+  await app.waitFor("text:Worktree task");
+});
+
+test("a discovered sibling checkout loads its own sessions and puts its tracked task in In work", async () => {
+  const app = await open("./sidebar-app.tsx", { host: { params: { worktreeInWork: true } } });
+  await app.press("id:seed");
+  expect(line(app.texts(), "log:")).not.toContain("load:sessions:/work/alpha-wt");
+  await app.press("id:seed-git");
+  await app.waitFor("text:In work");
+  await app.waitFor("label:Open parity-checkout");
+  const task = app.layout("label:Open parity-checkout");
+  const work = app.layout("text:In work");
+  const projects = app.layout("text:Projects");
+  if (!task || !work || !projects) throw new Error("Missing worktree row or sidebar heading");
+  expect(task.y).toBeGreaterThan(work.y);
+  expect(task.y).toBeLessThan(projects.y);
+  const log = line(app.texts(), "log:");
+  expect(log.split("load:sessions:/work/alpha-wt").length).toBe(2);
+  expect(log.split("load:archived:/work/alpha-wt").length).toBe(2);
+  expect(log).not.toContain("load:git:/work/alpha-wt");
+  await app.waitFor("text:archives:Archived worktree task");
+});
+
+test("Customize sections opens a full panel beside the sidebar header with a reachable New section button", async () => {
+  const app = await open("./sidebar-app.tsx", { platform: "macos", width: 1000, height: 850, host: { params: { tallSections: true } } });
+  await app.press("id:seed");
+  await app.press("id:sb-header-customize");
+  const dialog = "role:dialog[Sidebar sections]";
+  await app.waitFor(dialog);
+  const panel = app.layout(dialog);
+  const header = app.layout("id:sb-header");
+  if (!panel || !header) throw new Error("Missing sections panel or sidebar header");
+  expect(panel.x).toBeGreaterThanOrEqual(header.x + header.width);
+  expect(panel.width).toBe(416);
+  expect(panel.height).toBe(640);
+  await app.setViewport(435, 600);
+  await app.waitUntil(() => app.layout(dialog)?.width === 435 - 32);
+  expect(app.layout(dialog)?.height).toBe(600 - 64);
+  await app.setViewport(1000, 850);
+  await app.waitUntil(() => app.layout(dialog)?.width === 416);
+  await app.press("role:button[New section]");
+  await app.press("role:menuitem[Waiting on me]");
+  await app.waitFor("role:button[Create]");
+});
+
+test("pressing a session row selects it in the session store and tells the host", async () => {
+  const app = await open("./sidebar-app.tsx");
+  await app.press("id:seed");
+  await app.press("id:seed-sessions");
+  await app.waitFor("text:Beta first");
+  await app.press("text:Beta first");
+  expect(line(app.texts(), "log:")).toContain("store:select:b1|host:select:b1");
+});
+
+test("a project's new session opens a draft for that project and its folder, as React's header does", async () => {
+  const app = await open("./sidebar-app.tsx");
+  await app.press("id:seed");
+  await app.waitFor("text:Alpha");
+  await app.press("label:New session");
+  expect(line(app.texts(), "log:")).toContain("store:draft:p1:false|host:new:p1:/work/alpha");
+});
+
+test("Settings in the footer opens the settings dialog through the UI store", async () => {
+  const app = await open("./sidebar-app.tsx");
+  expect(app.texts()).toContain("settings:closed");
+  await app.press("id:sb-footer-settings");
+  await app.waitFor("text:settings:open");
+});
+
+test("the actions call the stores React's sidebar calls, then tell the host", async () => {
+  const app = await open("./sidebar-app.tsx");
+  await app.press("id:seed");
+  await app.press("id:draft");
+  expect(line(app.texts(), "log:")).toContain("store:close-surfaces|store:draft:p2:false|host:new:p2:-");
+  await app.press("id:switch");
+  expect(line(app.texts(), "log:")).toContain("store:active:p2|host:project:p2:/work/beta");
+  await app.press("id:save");
+  expect(line(app.texts(), "log:")).toContain("store:meta:p1:Renamed:null");
+  await app.press("id:worktree");
+  expect(line(app.texts(), "log:")).toContain("store:draft:/work/alpha-wt:true|host:new:-:/work/alpha-wt");
+  await app.press("id:worktrees-page");
+  expect(line(app.texts(), "log:")).toContain("store:worktrees:p1");
+  await app.press("id:remove");
+  expect(line(app.texts(), "log:")).toContain("store:remove:p2");
+});
+
+test("the last session per project is read and written under React's storage key", async () => {
+  const app = await open("./sidebar-app.tsx");
+  expect(app.texts()).toContain("restored:p1=s1");
+  await app.press("id:persist");
+  await app.waitFor('text:stored:{"p2":"s9"}');
+});
+
+test("a live project whose sessions load only once the server is open still lists its row and sessions", async () => {
+  const app = await open("./sidebar-app.tsx");
+  await app.press("id:disconnect");
+  await app.press("id:seed-relay");
+  await app.waitFor("text:relay-desk");
+  expect(line(app.texts(), "log:")).not.toContain("load:sessions:");
+  await app.press("id:connect");
+  await app.waitFor("text:Keyboard shortcut for the switcher");
+  await app.waitFor("text:Retry fires after the token refresh");
+  expect(line(app.texts(), "log:").split("load:sessions:/work/ui-shots/project").length).toBe(2);
+});
+
+test("a project lists as many sessions as the Settings batch size asks before Show more, as React's does", async () => {
+  const app = await open("./sidebar-app.tsx");
+  await app.press("id:seed");
+  await app.press("id:seed-many");
+  await app.waitFor("text:Beta fourth");
+  expect(app.texts()).not.toContain("Show more");
+  await app.press("id:batch-3");
+  await app.waitFor("text:Show more");
+  expect(app.texts()).toContain("Beta third");
+  expect(app.texts()).not.toContain("Beta fourth");
+});

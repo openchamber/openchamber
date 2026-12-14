@@ -1,0 +1,20 @@
+[
+  { "id": "board-project-hovered", "from": "board-project", "steps": [{ "hover": "board-project" }] },
+  { "id": "board-project-open", "from": "board-project", "steps": [{ "focus": "board-project" }, { "key": "Enter" }, { "waitFor": "board-project-api" }] },
+  { "id": "board-project-filtered", "from": "board-project", "steps": [{ "press": "board-project" }, { "type": "board-project-root", "text": "Team API" }, { "waitFor": "board-project-api" }] },
+  { "id": "board-project-empty", "from": "board-project", "steps": [{ "press": "board-project" }, { "type": "board-project-root", "text": "no matching project" }, { "waitFor": "board-project-empty" }] },
+  { "id": "board-project-selected", "from": "board-project", "steps": [{ "focus": "board-project" }, { "key": "Enter" }, { "waitFor": "board-project-api" }, { "key": "ArrowDown" }, { "key": "Enter" }] },
+  { "id": "board-project-dismissed", "from": "board-project", "steps": [{ "press": "board-project" }, { "waitFor": "board-project-api" }, { "key": "Escape" }] },
+  { "id": "board-project-sheet-open", "from": "board-project-sheet", "steps": [{ "press": "board-project-sheet" }, { "waitFor": "board-project-sheet-api" }] },
+  { "id": "board-repo-open", "from": "board-repo", "steps": [{ "press": "board-repo" }, { "waitFor": "board-repo-all" }] },
+  { "id": "board-repo-filtered", "from": "board-repo", "steps": [{ "press": "board-repo" }, { "type": "board-repo-root", "text": "app" }, { "waitFor": "board-repo-repository:/work/app" }] },
+  { "id": "board-repo-empty", "from": "board-repo", "steps": [{ "press": "board-repo" }, { "type": "board-repo-root", "text": "no matching repository" }, { "waitFor": "board-repo-empty" }] },
+  { "id": "board-repo-selected", "from": "board-repo", "steps": [{ "press": "board-repo" }, { "type": "board-repo-root", "text": "app" }, { "key": "Enter" }] },
+  { "id": "board-repo-sheet-selected", "from": "board-repo-sheet", "steps": [{ "press": "board-repo-sheet" }, { "waitFor": "board-repo-sheet-all" }, { "press": "board-repo-sheet-all" }] },
+  { "id": "board-repo-sheet-no-results", "from": "board-repo-sheet-empty", "steps": [{ "press": "board-repo-sheet-empty" }, { "waitFor": "board-repo-sheet-empty-empty" }] },
+  { "id": "board-container-open", "from": "board-container-selected", "steps": [{ "focus": "board-container-selected" }, { "key": "Enter" }, { "waitFor": "board-container-selected-s-1" }] },
+  { "id": "board-container-all", "from": "board-container-selected", "steps": [{ "press": "board-container-selected" }, { "waitFor": "board-container-selected-all" }, { "press": "board-container-selected-all" }] },
+  { "id": "board-account-switched", "from": "board-account-success", "steps": [{ "press": "board-account-success" }, { "waitFor": "board-account-success-account-b" }, { "press": "board-account-success-account-b" }] },
+  { "id": "board-account-failed", "from": "board-account-error", "steps": [{ "press": "board-account-error" }, { "waitFor": "board-account-error-account-b" }, { "press": "board-account-error-account-b" }] },
+  { "id": "board-account-disabled", "from": "board-account-pending", "steps": [{ "press": "board-account-pending" }, { "waitFor": "board-account-pending-account-b" }, { "press": "board-account-pending-account-b" }] }
+]

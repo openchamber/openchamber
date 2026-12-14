@@ -1,0 +1,38 @@
+[
+  {
+    "id": "worktrees-view-pointer-open",
+    "from": "worktrees-view-base",
+    "steps": [
+      { "press": "worktrees-view-base-new" },
+      { "waitFor": "worktrees-view-base-dialog-requested" }
+    ]
+  },
+  {
+    "id": "worktrees-view-hover",
+    "from": "worktrees-view-base",
+    "steps": [{ "hover": "worktrees-view-base-new" }]
+  },
+  {
+    "id": "worktrees-view-keyboard-focus",
+    "from": "worktrees-view-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "worktrees-view-enter-open",
+    "from": "worktrees-view-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "worktrees-view-base-dialog-requested" }
+    ]
+  },
+  {
+    "id": "worktrees-view-space-open",
+    "from": "worktrees-view-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "worktrees-view-base-dialog-requested" }
+    ]
+  }
+]

@@ -1,0 +1,27 @@
+[
+  {
+    "id": "zone-move-menu-items-hover-left",
+    "from": "zone-move-menu-items",
+    "steps": [{ "hover": "zone-move-menu-items-left" }]
+  },
+  {
+    "id": "zone-move-menu-items-press-left",
+    "from": "zone-move-menu-items",
+    "steps": [{ "press": "zone-move-menu-items-left" }]
+  },
+  {
+    "id": "zone-move-menu-items-keyboard-bottom",
+    "from": "zone-move-menu-items",
+    "steps": [{ "key": "End" }, { "key": "Enter" }]
+  },
+  {
+    "id": "zone-move-menu-items-escape",
+    "from": "zone-move-menu-items",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "zone-move-menu-items-open",
+    "from": "zone-move-menu-items-closed",
+    "steps": [{ "key": "Tab" }, { "key": "Shift+F10" }, { "waitFor": "zone-move-menu-items-closed-left" }]
+  }
+]

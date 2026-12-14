@@ -1,0 +1,112 @@
+import { describe, expect, test } from "nsh/test";
+
+import { childDirectory, rowDirectory, rowID, sessionNodeItemStates } from "../../src/ui/session-node-item.states";
+import { TOOLTIP_DELAY } from "../../src/ui/tooltip";
+import reactDark from "../../units/session-node-item/react.dark.layout.json";
+import reactLight from "../../units/session-node-item/react.light.layout.json";
+import { openUnit, probeCount } from "../helpers/open-unit";
+
+const states = [...sessionNodeItemStates];
+
+describe("SessionNodeItem", () => {
+  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+    test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
+      const app = await openUnit("session-node-item", { colorScheme: scheme });
+      for (const state of states) {
+        const id = rowID(state);
+        const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
+        expect(expected).toBeDefined();
+        expect(app.count(`id:${id}`)).toBe(1);
+        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+          id, height: expected?.bounds.height, fill: expected?.background,
+        });
+      }
+    });
+  }
+
+  test("shows React's texts", async () => {
+    const app = await openUnit("session-node-item");
+    const texts = app.texts();
+    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+  });
+
+  test("hover and keyboard focus fade the row's facts where its actions show, so they never overlap", async () => {
+    const row = "session-node-item-plain";
+    const hovered = await openUnit("session-node-item");
+    expect(hovered.viewStyle(`id:${row}-body-meta`)?.effectiveOpacity).toBe(1);
+    await hovered.hover(`id:${row}-main`);
+    await hovered.waitUntil(() => hovered.viewStyle(`id:${row}-actions`)?.effectiveOpacity === 1);
+    expect(hovered.viewStyle(`id:${row}-body-meta`)?.effectiveOpacity).toBe(0);
+    const focused = await openUnit("session-node-item");
+    for (let step = 0; step < 10 && focused.viewStyle(`id:${row}-actions`)?.effectiveOpacity !== 1; step++) await focused.keyboard.press("tab");
+    expect(focused.viewStyle(`id:${row}-actions`)?.effectiveOpacity).toBe(1);
+    expect(focused.viewStyle(`id:${row}-body-meta`)?.effectiveOpacity).toBe(0);
+  });
+
+  test("the hover preview displays the session's compact activity age", async () => {
+    const app = await openUnit("session-node-item", { width: 900 }, { recent: "true" });
+    await app.hover("id:session-node-item-plain-main");
+    await app.waitFor("text:14m");
+  });
+
+  test("jumping from a session row to the panel clears its preview and pending hover", async () => {
+    const app = await openUnit("session-node-item", { width: 900 }, { recent: "true" });
+    const row = "id:session-node-item-plain-main";
+    const panel = "id:row-preview-panel";
+
+    await app.hover(row);
+    await app.waitFor("text:14m");
+    await app.hover(panel);
+    await app.waitFor("text:14m", { state: "gone" });
+
+    // Wait out the native tooltip grace period before testing a pending open.
+    await app.wait(TOOLTIP_DELAY);
+    await app.hover(row);
+    expect(app.shows("text:14m")).toBe(false);
+    await app.hover(panel);
+    await app.wait(TOOLTIP_DELAY);
+    expect(app.shows("text:14m")).toBe(false);
+
+    await app.hover(row);
+    await app.waitFor("text:14m");
+  });
+
+  test("opening Settings dismisses an already visible preview without moving the pointer", async () => {
+    const app = await openUnit("session-node-item", { width: 900 }, { recent: "true" });
+    await app.hover("id:session-node-item-plain-main");
+    await app.waitFor("text:14m");
+    await app.keyboard.press("mod+,");
+    await app.waitFor("id:row-settings-dialog");
+    await app.waitUntil(() => !app.shows("text:14m"));
+  });
+  test("only parents expose expanders; expanding uses the row's exact context key", async () => {
+    const app = await openUnit("session-node-item");
+    expect(app.count("id:session-node-item-plain-expand")).toBe(0);
+    expect(app.accessibility("id:session-node-item-parent-expand")?.expanded).toBe(false);
+    expect(app.accessibility("id:session-node-item-detailed-expand")?.expanded).toBe(true);
+    await app.press("id:session-node-item-parent-expand");
+    expect(probeCount(app, "expand:project:active:parent")).toBe(1);
+    expect(app.count("id:session-node-item-parent-child")).toBe(1);
+    await app.press("id:session-node-item-parent-expand");
+    expect(app.count("id:session-node-item-parent-child")).toBe(0);
+    expect(probeCount(app, `select:parent:${rowDirectory}`)).toBe(0);
+  });
+
+  test("the row opens itself, but the pending badge opens the child in its worktree", async () => {
+    const app = await openUnit("session-node-item");
+    expect(app.accessibility("id:session-node-item-plain-main")).toMatchObject({ name: "Ship the release", role: "button" });
+    await app.press("id:session-node-item-plain-main");
+    expect(probeCount(app, `select:plain:${rowDirectory}`)).toBe(1);
+    await app.press("role:button[Permission required. Opens the session that asks]");
+    expect(probeCount(app, `select:waiting-child:${childDirectory}`)).toBe(1);
+    expect(probeCount(app, `select:waiting:${rowDirectory}`)).toBe(0);
+  });
+
+  test("the machine parent keeps both its expander and its named machine mark", async () => {
+    const app = await openUnit("session-node-item");
+    expect(app.count("id:session-node-item-machine-expand")).toBe(1);
+    expect(app.texts()).toContain("runner-branch");
+    expect(app.texts()).toContain("Fixture");
+    expect(app.count("role:image[Machine: Fixture runner]")).toBeGreaterThan(0);
+  });
+});

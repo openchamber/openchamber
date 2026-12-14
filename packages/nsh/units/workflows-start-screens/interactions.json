@@ -1,0 +1,14 @@
+[
+  { "id": "workflows-start-screens-new-press", "from": "workflows-start-screens-empty", "steps": [{ "press": "workflows-start-screens-empty-new" }] },
+  { "id": "workflows-start-screens-review-press", "from": "workflows-start-screens-empty", "steps": [{ "press": "workflows-start-screens-empty-review" }] },
+  { "id": "workflows-start-screens-triage-press", "from": "workflows-start-screens-empty", "steps": [{ "press": "workflows-start-screens-empty-triage" }] },
+  { "id": "workflows-start-screens-pr-press", "from": "workflows-start-screens-empty", "steps": [{ "press": "workflows-start-screens-empty-pr" }] },
+  { "id": "workflows-start-screens-review-hover", "from": "workflows-start-screens-empty", "steps": [{ "hover": "workflows-start-screens-empty-review" }] },
+  { "id": "workflows-start-screens-new-focus", "from": "workflows-start-screens-empty", "steps": [{ "key": "Tab" }] },
+  { "id": "workflows-start-screens-new-enter", "from": "workflows-start-screens-empty", "steps": [{ "key": "Tab" }, { "key": "Enter" }] },
+  { "id": "workflows-start-screens-review-space", "from": "workflows-start-screens-empty", "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }] },
+  { "id": "workflows-start-screens-enable-press", "from": "workflows-start-screens-enable", "steps": [{ "press": "workflows-start-screens-enable-enable" }, { "waitFor": "workflows-start-screens-enable-saved" }] },
+  { "id": "workflows-start-screens-enable-keyboard", "from": "workflows-start-screens-enable", "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }, { "waitFor": "workflows-start-screens-enable-saved" }] },
+  { "id": "workflows-start-screens-saving", "from": "workflows-start-screens-pending", "steps": [{ "press": "workflows-start-screens-pending-enable" }] },
+  { "id": "workflows-start-screens-save-failed", "from": "workflows-start-screens-failure", "steps": [{ "press": "workflows-start-screens-failure-enable" }, { "waitFor": "workflows-start-screens-save-error" }] }
+]

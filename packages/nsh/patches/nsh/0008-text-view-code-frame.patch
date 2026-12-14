@@ -1,0 +1,252 @@
+diff --git a/crates/nsh-base/src/text_view/parts.rs b/crates/nsh-base/src/text_view/parts.rs
+index 80dfb19..012c767 100644
+--- a/crates/nsh-base/src/text_view/parts.rs
++++ b/crates/nsh-base/src/text_view/parts.rs
+@@ -125,8 +125,18 @@ parts! {
+     /// Code blocks (the code, the actions floating over it).
+     code_block => CodeBlock,
+     /// The row of a code block's actions (`codeBlockActions`), floating
+-    /// over its top right corner (only with actions).
++    /// over its top right corner (only with actions); with
++    /// `codeBlockHeader`, a row across the block's top with its language.
+     code_block_header => CodeBlockHeader,
++    /// The language named in a code block's header (`codeBlockHeader`).
++    code_block_language => CodeBlockLanguage,
++    /// The column of a code block's line numbers (`codeBlockLineNumbers`),
++    /// before its code.
++    code_block_line_numbers => CodeBlockLineNumbers,
++    /// Each line number, across its column, right-aligned at the top of
++    /// its line's first row in the code's text box (a margin moves it by
++    /// the code's padding).
++    code_block_line_number => CodeBlockLineNumber,
+     /// The horizontal scroll view of unwrapped code (`wrap: false`).
+     code_block_scroll => CodeBlockScroll,
+     /// The code of a code block (monospace, as written).
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index 3925402..4d215c2 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -90,6 +90,20 @@ pub struct TextViewProps {
+     /// by its language either way.
+     #[prop(default = true)]
+     pub code_block_language_label: Prop<bool>,
++    /// Code blocks have a header row across their top: the language at its
++    /// start, the actions (`codeBlockActions`) at its end, always shown
++    /// (default: the actions float over the top right corner while a
++    /// pointer hovers the block).
++    #[prop(default)]
++    pub code_block_header: Prop<bool>,
++    /// Code blocks number their lines in a column before the code, each
++    /// number beside the first row of its line when lines wrap.
++    #[prop(default)]
++    pub code_block_line_numbers: Prop<bool>,
++    /// Every code block wraps its long lines, as one whose document says
++    /// so (`wrap`).
++    #[prop(default)]
++    pub code_block_wrap: Prop<bool>,
+     /// Whether tables show the scroll indicator of their horizontal scroll
+     /// view (default true).
+     #[prop(default = true)]
+@@ -720,6 +734,9 @@ struct Cx {
+     code_scroll_indicator: bool,
+     /// Whether a terminal's code block names its language above it.
+     code_language_label: bool,
++    code_header: bool,
++    code_line_numbers: bool,
++    code_wrap: bool,
+     table_scrollbar: bool,
+     caret: Option<Slot>,
+     render_custom: Option<Renderer<CustomNode>>,
+@@ -769,6 +786,9 @@ impl Cx {
+             selectable: props.selectable.get(),
+             code_scroll_indicator: props.code_block_scrollbar.get(),
+             code_language_label: props.code_block_language_label.get(),
++            code_header: props.code_block_header.get(),
++            code_line_numbers: props.code_block_line_numbers.get(),
++            code_wrap: props.code_block_wrap.get(),
+             table_scrollbar: props.table_scrollbar.get(),
+             caret: props.streaming_caret.get(),
+             render_custom: props.render_custom.get(),
+@@ -1666,35 +1686,81 @@ impl Cx {
+         tail: bool,
+         code: impl Fn() -> CodeBlock + Clone + 'static,
+     ) -> AnyElement {
++        let wrap = wrap || self.code_wrap;
+         // The app's actions float over the top right corner, so the code
+         // keeps its first line (no row is kept for them). Where a pointer
+         // hovers (desktops, desktop browsers) they show while it is over the
+         // block; touch screens have no hover, so there they always show.
+-        let hover = is_desktop();
+-        let header = (!self.code_block_actions.is_empty()).then(|| {
+-            let header = self
++        // With a header row (`codeBlockHeader`) they sit at its end, always
++        // shown, the language at its start.
++        let hover = is_desktop() && !self.code_header;
++        let actions = || {
++            self.code_block_actions
++                .iter()
++                .enumerate()
++                .map(|(i, action)| self.code_action(action, code.clone(), &format!("{key}.{i}")))
++                .collect::<Vec<_>>()
++        };
++        let header = if self.code_header {
++            let language = code().language.map(|l| l.trim().to_owned()).filter(|l| !l.is_empty());
++            let row = self
+                 .chrome(view())
+-                .absolute()
+-                .top(px(6.0))
+-                .right(px(6.0))
+                 .flex_row()
+                 .items_center()
+                 .gap(px(2.0))
+-                .when(hover, |h| {
+-                    h.opacity(0.0)
+-                        .group_hover(|s| s.opacity(1.0))
+-                        .transition_opacity()
+-                        .duration(150.0)
+-                });
+-            self.part(header, Part::CodeBlockHeader).children(
+-                self.code_block_actions
+-                    .iter()
+-                    .enumerate()
+-                    .map(|(i, action)| {
+-                        self.code_action(action, code.clone(), &format!("{key}.{i}"))
+-                    }),
+-            )
+-        });
++                .child(language.map(|l| self.part(text(l), Part::CodeBlockLanguage)))
++                .child(view().flex_1())
++                .children(actions());
++            Some(self.part(row, Part::CodeBlockHeader))
++        } else {
++            (!self.code_block_actions.is_empty()).then(|| {
++                let header = self
++                    .chrome(view())
++                    .absolute()
++                    .top(px(6.0))
++                    .right(px(6.0))
++                    .flex_row()
++                    .items_center()
++                    .gap(px(2.0))
++                    .when(hover, |h| {
++                        h.opacity(0.0)
++                            .group_hover(|s| s.opacity(1.0))
++                            .transition_opacity()
++                            .duration(150.0)
++                    });
++                self.part(header, Part::CodeBlockHeader).children(actions())
++            })
++        };
++        // Where each line starts, from the code's own layout: a number sits
++        // beside the first row of its line, wrapped or not.
++        let starts: Signal<Vec<(usize, f32, f32)>> = signal(Vec::new());
++        let body = if self.code_line_numbers {
++            let code = code.clone();
++            body.on_text_layout(move |geometry: &nsh_core::TextGeometry| {
++                // The UTF-16 offsets lines start at in the code as it is now
++                // (a streamed block grows).
++                let text = code().code;
++                let mut line_starts = vec![0u32];
++                let mut at = 0u32;
++                for c in text.chars() {
++                    at += c.len_utf16() as u32;
++                    if c == '\n' {
++                        line_starts.push(at);
++                    }
++                }
++                let mut out = Vec::new();
++                for line in geometry.lines() {
++                    if line_starts.binary_search(&line.start).is_ok() && out.len() < line_starts.len() {
++                        out.push((out.len() + 1, line.y.0, line.height.0));
++                    }
++                }
++                if starts.with_untracked(|s| *s != out) {
++                    starts.set(out);
++                }
++            })
++        } else {
++            body
++        };
+         // The padding is the code's, inside the scroll view: the code
+         // scrolls to the edges, and the scroll bar sits in the bottom
+         // padding rather than over the last line.
+@@ -1715,6 +1781,38 @@ impl Cx {
+             .text_size(px(CODE_SIZE))
+             .line_height(px(CODE_SIZE * CODE_LINE));
+         let body = self.part(body, Part::CodeBlockCode);
++        // The numbers' column: as tall as the code, each number at its
++        // line's top (the code's top padding is the column's, by its part).
++        let numbers = self.code_line_numbers.then(|| {
++            let cx = self.clone();
++            self.part(
++                view()
++                    .relative()
++                    .flex_none()
++                    .font_family(mono_font)
++                    .text_color(move || theme().muted_foreground)
++                    // Keyed by number: a streamed line adds its number, and
++                    // the numbers already shown only move when a row above
++                    // them wraps anew.
++                    .child(view().absolute().inset_0().child(each(
++                        starts,
++                        |(n, _, _): &(usize, f32, f32)| *n,
++                        move |item, _| {
++                            cx.part(
++                                text(item.with_untracked(|(n, _, _)| n.to_string()))
++                                    .absolute()
++                                    .left_0()
++                                    .right_0()
++                                    .top(move || Length::from(px(item.with(|(_, y, _)| *y))))
++                                    .h(move || Length::from(px(item.with(|(_, _, h)| *h))))
++                                    .text_right(),
++                                Part::CodeBlockLineNumber,
++                            )
++                        },
++                    ))),
++                Part::CodeBlockLineNumbers,
++            )
++        });
+         let content = if wrap {
+             body.w_full().min_w_0().into_element()
+         } else {
+@@ -1725,10 +1823,16 @@ impl Cx {
+             .child(body)
+             .into_element()
+         };
+-        // The actions last, so they are drawn over the code.
++        let content = match numbers {
++            Some(numbers) => view().flex_row().child(numbers).child(view().flex_1().min_w_0().child(content)).into_element(),
++            None => content,
++        };
++        // A header row first; floating actions last, drawn over the code.
++        let (top, floating) = if self.code_header { (header, None) } else { (None, header) };
+         self.part(block, Part::CodeBlock)
++            .child(top)
+             .child(content)
+-            .child(header)
++            .child(floating)
+             .into_element()
+     }
+ 
+@@ -2015,8 +2119,11 @@ impl Cx {
+             placed.extend((col..columns).map(|c| (c, 1, &[][..])));
+             grid.extend(placed.into_iter().map(|(c, span, content)| {
+                 let end = tail && r == last_row && c + span == columns;
++                let mut name = String::new();
++                super::document::inline_text(content, &mut name);
+                 let content = self.grid_content(content, &format!("{key}.{r}.{c}"), end, align(c));
+                 self.grid_cell(r, line, c, span)
++                    .label(name)
+                     .child(content)
+                     .into_element()
+             }));
+@@ -2165,6 +2272,9 @@ impl Cx {
+             .border_r_1()
+             .border_b_1()
+             .border_color(move || theme().border)
++            // A table's cells are a table's to assistive technologies too:
++            // a header row's are column headers.
++            .role(if head { AccessibilityRole::ColumnHeader } else { AccessibilityRole::Cell })
+             .when(head, |v| {
+                 v.text_size(px(CODE_SIZE))
+                     .text_color(move || theme().muted_foreground)

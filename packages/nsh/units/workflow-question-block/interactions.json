@@ -1,0 +1,83 @@
+[
+  {
+    "id": "workflow-question-block-hovered",
+    "from": "workflow-question-block-choices",
+    "steps": [
+      { "hover": "workflow-question-block-choices-release-choice-0" }
+    ]
+  },
+  {
+    "id": "workflow-question-block-selected",
+    "from": "workflow-question-block-choices",
+    "steps": [
+      { "press": "workflow-question-block-choices-release-choice-0" }
+    ]
+  },
+  {
+    "id": "workflow-question-block-cleared",
+    "from": "workflow-question-block-choices",
+    "steps": [
+      { "press": "workflow-question-block-choices-release-choice-0" },
+      { "press": "workflow-question-block-choices-release-radio-0" },
+      { "press": "workflow-question-block-choices-release-choice-0" }
+    ]
+  },
+  {
+    "id": "workflow-question-block-focused",
+    "from": "workflow-question-block-choices",
+    "steps": [
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "workflow-question-block-keyboard-selection",
+    "from": "workflow-question-block-choices",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "workflow-question-block-sending",
+    "from": "workflow-question-block-choices",
+    "steps": [
+      { "press": "workflow-question-block-choices-release-choice-0" },
+      { "press": "workflow-question-block-choices-release-send" }
+    ]
+  },
+  {
+    "id": "workflow-question-block-typed",
+    "from": "workflow-question-block-text",
+    "steps": [
+      { "type": "workflow-question-block-text-note-input", "text": "  Updated translations.  " }
+    ]
+  },
+  {
+    "id": "workflow-question-block-keyboard-submit",
+    "from": "workflow-question-block-text",
+    "steps": [
+      { "type": "workflow-question-block-text-note-input", "text": "  Updated translations.  " },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "workflow-question-block-answer-removed",
+    "from": "workflow-question-block-multiple",
+    "steps": [
+      { "type": "workflow-question-block-multiple-second-input", "text": "Staging" },
+      { "press": "workflow-question-block-multiple-first-radio-0" },
+      { "press": "workflow-question-block-multiple-first-send" },
+      { "waitFor": "workflow-question-block-multiple-answered" }
+    ]
+  },
+  {
+    "id": "workflow-question-block-rejected",
+    "from": "workflow-question-block-failure",
+    "steps": [
+      { "press": "workflow-question-block-failure-retry-radio-0" },
+      { "type": "workflow-question-block-failure-retry-input", "text": "Fix a regression" },
+      { "press": "workflow-question-block-failure-retry-send" },
+      { "waitFor": "workflow-question-block-error-toast" }
+    ]
+  }
+]

@@ -1,0 +1,37 @@
+[
+  {
+    "id": "prompt-origin-link-hover",
+    "from": "prompt-origin-link-base",
+    "steps": [{ "hover": "prompt-origin-link-base" }]
+  },
+  {
+    "id": "prompt-origin-link-unknown-hover",
+    "from": "prompt-origin-link-unknown",
+    "steps": [{ "hover": "prompt-origin-link-unknown" }]
+  },
+  {
+    "id": "prompt-origin-link-keyboard-focus",
+    "from": "prompt-origin-link-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "prompt-origin-link-press",
+    "from": "prompt-origin-link-base",
+    "steps": [{ "press": "prompt-origin-link-base" }, { "waitFor": "prompt-origin-link-opened-saved" }]
+  },
+  {
+    "id": "prompt-origin-link-unknown-press",
+    "from": "prompt-origin-link-unknown",
+    "steps": [{ "press": "prompt-origin-link-unknown" }, { "waitFor": "prompt-origin-link-opened-unknown" }]
+  },
+  {
+    "id": "prompt-origin-link-enter",
+    "from": "prompt-origin-link-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "prompt-origin-link-opened-saved" }]
+  },
+  {
+    "id": "prompt-origin-link-space",
+    "from": "prompt-origin-link-unknown",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }, { "waitFor": "prompt-origin-link-opened-unknown" }]
+  }
+]

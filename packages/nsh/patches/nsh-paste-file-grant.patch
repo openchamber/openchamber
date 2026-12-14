@@ -1,0 +1,307 @@
+diff --git a/crates/nsh-core/src/lib.rs b/crates/nsh-core/src/lib.rs
+--- a/crates/nsh-core/src/lib.rs
++++ b/crates/nsh-core/src/lib.rs
+@@ -50,6 +50,7 @@ pub mod notifications;
+ pub mod open_url;
+ mod ops;
+ pub mod overlay;
++pub mod paste_grant;
+ pub mod picker;
+ pub mod platform;
+ pub mod prelude;
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -1048,6 +1048,10 @@ pub struct PasteEvent {
+     /// Absolute `file:` URLs of local files copied in a file manager, in the
+     /// platform's order (as [`EventPayload::FileDrop`]'s).
+     pub uris: Vec<String>,
++    /// The app performed this paste (`Menu.perform("paste")`,
++    /// `perform_menu_role`), not the user: it grants native code none of its
++    /// files ([`crate::paste_grant`]). Not given to JS.
++    pub app_performed: bool,
+ }
+ 
+ /// Text dropped on a view ([`EventKind::TextDrop`]).
+diff --git a/crates/nsh-core/src/paste_grant.rs b/crates/nsh-core/src/paste_grant.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/nsh-core/src/paste_grant.rs
+@@ -0,0 +1,129 @@
++//! The local files of the last paste the user made, for an app's native
++//! code that reads files copied in a file manager. An input's paste event
++//! gives them to JS as `file:` URLs only; native code that reads them on
++//! the app's behalf must not read a URL JS made up, one JS kept from an
++//! older paste, or one of a paste JS caused itself. Only the engine records
++//! a grant, from the platform's own paste event
++//! ([`EventKind::Paste`](crate::EventKind)), and only for a paste the user
++//! made: a paste the app performed ([`PasteEvent::app_performed`], set by
++//! the platforms inside [`perform_as_app`]) records none. A grant is
++//! consumed by one take and lasts [`PASTE_GRANT_TTL`].
++
++use std::cell::Cell;
++use std::sync::Mutex;
++use std::time::Duration;
++
++use crate::PasteEvent;
++use crate::time::{Instant, now};
++
++/// How long after a paste its files may be taken.
++pub const PASTE_GRANT_TTL: Duration = Duration::from_secs(5);
++
++struct Grant {
++    uris: Vec<String>,
++    at: Instant,
++}
++
++static LAST: Mutex<Option<Grant>> = Mutex::new(None);
++
++thread_local! {
++    static APP_PERFORMING: Cell<bool> = const { Cell::new(false) };
++}
++
++/// Restores the thread's flag when [`perform_as_app`]'s call ends, panic
++/// or not.
++struct Restore(bool);
++
++impl Drop for Restore {
++    fn drop(&mut self) {
++        APP_PERFORMING.with(|flag| flag.set(self.0));
++    }
++}
++
++/// Runs `f`, and when `app` a paste it causes on this thread is the app's,
++/// not the user's: a platform calls it around `DesktopCommand::PerformMenuRole`
++/// (TS `Menu.perform`, Rust `perform_menu_role`), and around work that
++/// command defers, with `app` as it was when the command came. Nested calls
++/// keep an outer `true`.
++#[doc(hidden)]
++pub fn perform_as_app<R>(app: bool, f: impl FnOnce() -> R) -> R {
++    let outer = APP_PERFORMING.with(|flag| flag.replace(flag.get() || app));
++    let _restore = Restore(outer);
++    f()
++}
++
++/// Whether this thread is inside [`perform_as_app`] for the app: a
++/// platform sets [`PasteEvent::app_performed`] from it as it reads a paste.
++#[doc(hidden)]
++pub fn app_performing() -> bool {
++    APP_PERFORMING.with(Cell::get)
++}
++
++/// Records the `file:` URLs of a paste the platform delivered, replacing
++/// the previous grant. A paste without files, or one the app performed,
++/// clears it. Called by the engine as it dispatches a paste; not for app
++/// code.
++#[doc(hidden)]
++pub fn record_paste(paste: &PasteEvent) {
++    let grant = (!paste.app_performed && !paste.uris.is_empty()).then(|| Grant { uris: paste.uris.clone(), at: now() });
++    *LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = grant;
++}
++
++/// Takes the last paste's grant: of `requested`, the URLs that paste
++/// carried, each once, in `requested`'s order. The grant is consumed
++/// whatever the answer, so a second take gets nothing; a grant older than
++/// [`PASTE_GRANT_TTL`] gives nothing.
++pub fn take_pasted_files(requested: &[String]) -> Vec<String> {
++    let grant = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
++    let Some(grant) = grant else { return Vec::new() };
++    if now().saturating_duration_since(grant.at) > PASTE_GRANT_TTL {
++        return Vec::new();
++    }
++    let mut granted: Vec<String> = Vec::new();
++    for uri in requested {
++        if grant.uris.contains(uri) && !granted.contains(uri) {
++            granted.push(uri.clone());
++        }
++    }
++    granted
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn uris(list: &[&str]) -> Vec<String> {
++        list.iter().map(|uri| (*uri).to_owned()).collect()
++    }
++
++    fn paste(list: &[&str], app_performed: bool) -> PasteEvent {
++        let mut paste = PasteEvent::default();
++        paste.uris = uris(list);
++        paste.app_performed = app_performed;
++        paste
++    }
++
++    // One test: the grant is one per process.
++    #[test]
++    fn only_a_users_paste_grants_its_urls_once() {
++        record_paste(&paste(&["file:///a.txt", "file:///b.txt"], false));
++        let taken = take_pasted_files(&uris(&["file:///b.txt", "file:///etc/passwd", "file:///b.txt", "file:///a.txt"]));
++        assert_eq!(taken, uris(&["file:///b.txt", "file:///a.txt"]));
++        assert!(take_pasted_files(&uris(&["file:///a.txt"])).is_empty(), "consumed by one take");
++
++        record_paste(&paste(&["file:///a.txt"], false));
++        record_paste(&paste(&[], false));
++        assert!(take_pasted_files(&uris(&["file:///a.txt"])).is_empty(), "a newer paste without files clears it");
++
++        record_paste(&paste(&["file:///a.txt"], false));
++        record_paste(&paste(&["file:///a.txt"], true));
++        assert!(take_pasted_files(&uris(&["file:///a.txt"])).is_empty(), "the app's paste grants nothing and clears the last");
++
++        assert!(!app_performing());
++        let inside = perform_as_app(true, || perform_as_app(false, app_performing));
++        assert!(inside, "an inner call keeps the outer app's flag");
++        assert!(!app_performing(), "restored after the call");
++        let _ = std::panic::catch_unwind(|| perform_as_app(true, || panic!("unwinds")));
++        assert!(!app_performing(), "restored after a panic");
++    }
++}
+diff --git a/crates/nsh-engine/src/lib.rs b/crates/nsh-engine/src/lib.rs
+--- a/crates/nsh-engine/src/lib.rs
++++ b/crates/nsh-engine/src/lib.rs
+@@ -5241,6 +5241,12 @@ fn handle<M: TextEngine>(script: Option<&Script>, state: &mut State<M>, message:
+             if event == EventKind::Paste {
+                 payload = payload.into_paste();
+                 state.core.limit_paste(id, &mut payload);
++                // The files a paste the user made carried, for native code
++                // that reads them on the app's behalf
++                // (`nsh_core::paste_grant`).
++                if let EventPayload::Paste(paste) = &payload {
++                    nsh_core::paste_grant::record_paste(paste);
++                }
+             }
+             // A secondary click goes down as a press does: the overlays it
+             // is outside of hear `onPressOutside`. When one of them closes
+diff --git a/crates/nsh-js/src/host.rs b/crates/nsh-js/src/host.rs
+--- a/crates/nsh-js/src/host.rs
++++ b/crates/nsh-js/src/host.rs
+@@ -1375,10 +1375,11 @@ fn video_load<'js>(
+ 
+ /// Lets the app read the files the user pasted or dropped, as its handler
+ /// gets them (`fs/promises` at their exact paths): not a drag that only
+-/// entered.
++/// entered, nor a paste the app performed itself (`Menu.perform`), which
++/// the user did not make.
+ fn grant_user_files(raw: *mut qjs::JSContext, event: EventKind, payload: &EventPayload) {
+     let uris = match (event, payload) {
+-        (EventKind::Paste, EventPayload::Paste(paste)) => &paste.uris,
++        (EventKind::Paste, EventPayload::Paste(paste)) if !paste.app_performed => &paste.uris,
+         (
+             EventKind::FileDrop,
+             EventPayload::FileDrop(uris) | EventPayload::FileDropAt { uris, .. },
+diff --git a/crates/nsh-platform-linux/src/chrome.rs b/crates/nsh-platform-linux/src/chrome.rs
+--- a/crates/nsh-platform-linux/src/chrome.rs
++++ b/crates/nsh-platform-linux/src/chrome.rs
+@@ -220,7 +220,12 @@ pub(crate) fn command(surface: &Rc<Surface>, command: &DesktopCommand) {
+         DesktopCommand::CancelQuitRequest => {
+             crate::quit_request::answer(surface);
+         }
+-        DesktopCommand::PerformMenuRole(role) => choose(surface, 0, Some(*role)),
++        // A paste it causes is the app's, not the user's: it grants native
++        // code no files (`nsh_core::paste_grant`); `choose` carries that
++        // into the work it defers.
++        DesktopCommand::PerformMenuRole(role) => {
++            nsh_core::paste_grant::perform_as_app(true, || choose(surface, 0, Some(*role)));
++        }
+         // Quits as above, then the runner starts the app again.
+         DesktopCommand::Restart => crate::app::restart(),
+         // Addressed to a dialog root ([`crate::window`]).
+@@ -994,16 +999,20 @@ pub(crate) fn choose(surface: &Rc<Surface>, id: u32, role: Option<MenuRole>) {
+             // as when the key is pressed (a focused table copies its
+             // cells); else the focused widget's own action.
+             let weak = Rc::downgrade(surface);
++            let app = nsh_core::paste_grant::app_performing();
+             glib::idle_add_local_once(move || {
+                 let Some(surface) = weak.upgrade() else {
+                     return;
+                 };
+-                if crate::keymap::menu_command(&surface, role) {
+-                    return;
+-                }
+-                if let Some(focus) = window(&surface).and_then(|w| GtkWindowExt::focus(&w)) {
+-                    let _ = focus.activate_action(name, None);
+-                }
++                // The paste signal comes synchronously from the action.
++                nsh_core::paste_grant::perform_as_app(app, || {
++                    if crate::keymap::menu_command(&surface, role) {
++                        return;
++                    }
++                    if let Some(focus) = window(&surface).and_then(|w| GtkWindowExt::focus(&w)) {
++                        let _ = focus.activate_action(name, None);
++                    }
++                });
+             });
+         }
+         _ => {}
+diff --git a/crates/nsh-platform-linux/src/text_input.rs b/crates/nsh-platform-linux/src/text_input.rs
+--- a/crates/nsh-platform-linux/src/text_input.rs
++++ b/crates/nsh-platform-linux/src/text_input.rs
+@@ -399,7 +399,10 @@ impl Ctx {
+         if view.state().events.contains(EventKind::Paste) {
+             let id = view.id();
+             let surface = Rc::downgrade(&surface);
+-            crate::system::read_pasted(widget.clipboard(), move |paste| {
++            // Taken now: the clipboard is read after this call returns.
++            let app_performed = nsh_core::paste_grant::app_performing();
++            crate::system::read_pasted(widget.clipboard(), move |mut paste| {
++                paste.app_performed = app_performed;
+                 if let Some(surface) = surface.upgrade() {
+                     surface.event(id, EventKind::Paste, EventPayload::Paste(Box::new(paste)));
+                 }
+diff --git a/crates/nsh-platform-macos/src/chrome.rs b/crates/nsh-platform-macos/src/chrome.rs
+--- a/crates/nsh-platform-macos/src/chrome.rs
++++ b/crates/nsh-platform-macos/src/chrome.rs
+@@ -1005,7 +1005,11 @@ pub(crate) fn command(surface: &Rc<Surface>, command: &DesktopCommand) {
+         DesktopCommand::Restart => crate::app::restart_app(),
+         DesktopCommand::SetMenu(items) => set_menu(surface, items.clone()),
+         DesktopCommand::SetMenuLabels(labels) => relabel(surface, labels),
+-        DesktopCommand::PerformMenuRole(role) => perform(*role),
++        // A paste it causes is the app's, not the user's: it grants
++        // native code no files (`nsh_core::paste_grant`).
++        DesktopCommand::PerformMenuRole(role) => {
++            nsh_core::paste_grant::perform_as_app(true, || perform(*role));
++        }
+         // The menu bar is the system's.
+         DesktopCommand::SetMenuBar(_) => {}
+         DesktopCommand::PopupMenu { items, at } => {
+diff --git a/crates/nsh-platform-macos/src/text_input.rs b/crates/nsh-platform-macos/src/text_input.rs
+--- a/crates/nsh-platform-macos/src/text_input.rs
++++ b/crates/nsh-platform-macos/src/text_input.rs
+@@ -774,7 +774,9 @@ impl Ctx {
+             (s.id, s.events.contains(EventKind::Paste))
+         };
+         if listens {
+-            let paste = crate::system::pasted(pasteboard);
++            let mut paste = crate::system::pasted(pasteboard);
++            // `paste:` comes synchronously from the role's `sendAction`.
++            paste.app_performed = nsh_core::paste_grant::app_performing();
+             surface.event(id, EventKind::Paste, EventPayload::Paste(Box::new(paste)));
+         }
+         input.config.borrow().paste_behavior == nsh_core::PasteBehavior::Insert
+diff --git a/crates/nsh-platform-windows/src/chrome.rs b/crates/nsh-platform-windows/src/chrome.rs
+--- a/crates/nsh-platform-windows/src/chrome.rs
++++ b/crates/nsh-platform-windows/src/chrome.rs
+@@ -497,7 +497,10 @@ pub(crate) fn command(surface: &Rc<Surface>, command: &DesktopCommand) {
+             } else {
+                 active
+             };
+-            choose(surface, hwnd, 0, Some(*role), None);
++            // A paste it causes (the synthetic Ctrl+V below, handled
++            // synchronously) is the app's, not the user's: it grants native
++            // code no files (`nsh_core::paste_grant`).
++            nsh_core::paste_grant::perform_as_app(true, || choose(surface, hwnd, 0, Some(*role), None));
+         }
+         // Quits as above, then the runner starts the app again; an
+         // embedding app's window is its own.
+diff --git a/crates/nsh-platform-windows/src/text_input.rs b/crates/nsh-platform-windows/src/text_input.rs
+--- a/crates/nsh-platform-windows/src/text_input.rs
++++ b/crates/nsh-platform-windows/src/text_input.rs
+@@ -3203,6 +3203,7 @@ pub(crate) fn key(surface: &Rc<Surface>, event: &KeyEvent) -> bool {
+ fn paste(surface: &Surface, view: &NshView, input: &InputState) {
+     let text = crate::system::clipboard_text();
+     let mut paste = nsh_core::PasteEvent::new(text.unwrap_or_default());
++    paste.app_performed = nsh_core::paste_grant::app_performing();
+     if view.state().events.contains(EventKind::Paste) {
+         paste.html = crate::system::clipboard_html().unwrap_or_default();
+         if let Some(image) = crate::system::clipboard_image() {

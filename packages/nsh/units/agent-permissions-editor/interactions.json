@@ -1,0 +1,206 @@
+[
+  {
+    "id": "agent-permissions-editor-base-shell-open",
+    "from": "agent-permissions-editor-base",
+    "steps": [
+      {
+        "press": "agent-permissions-editor-base-row-shell-toggle"
+      },
+      {
+        "waitFor": "agent-permissions-editor-base-row-shell-pattern-1-input"
+      }
+    ]
+  },
+  {
+    "id": "agent-permissions-editor-base-shell-pattern-removed",
+    "from": "agent-permissions-editor-base",
+    "steps": [
+      {
+        "press": "agent-permissions-editor-base-row-shell-toggle"
+      },
+      {
+        "waitFor": "agent-permissions-editor-base-row-shell-pattern-0-remove"
+      },
+      {
+        "press": "agent-permissions-editor-base-row-shell-pattern-0-remove"
+      }
+    ]
+  },
+  {
+    "id": "agent-permissions-editor-base-read-rule-added",
+    "from": "agent-permissions-editor-base",
+    "steps": [
+      {
+        "press": "agent-permissions-editor-base-row-read-toggle"
+      },
+      {
+        "waitFor": "agent-permissions-editor-base-row-read-add-rule"
+      },
+      {
+        "press": "agent-permissions-editor-base-row-read-add-rule"
+      },
+      {
+        "waitFor": "agent-permissions-editor-base-row-read-pattern-0-input"
+      }
+    ]
+  },
+  {
+    "id": "agent-permissions-editor-long-edit-open",
+    "from": "agent-permissions-editor-long",
+    "steps": [
+      {
+        "press": "agent-permissions-editor-long-row-edit-toggle"
+      },
+      {
+        "waitFor": "agent-permissions-editor-long-row-edit-pattern-0-input"
+      }
+    ]
+  },
+  {
+    "id": "agent-permissions-editor-rtl-shell-open",
+    "from": "agent-permissions-editor-rtl",
+    "steps": [
+      {
+        "press": "agent-permissions-editor-rtl-row-shell-toggle"
+      },
+      {
+        "waitFor": "agent-permissions-editor-rtl-row-shell-pattern-1-input"
+      }
+    ]
+  },
+  {
+    "id": "agent-permissions-editor-base-custom-key-added",
+    "from": "agent-permissions-editor-base",
+    "steps": [
+      {
+        "type": "agent-permissions-editor-base-custom-input",
+        "text": "my_tool"
+      },
+      {
+        "press": "agent-permissions-editor-base-add-key"
+      },
+      {
+        "waitFor": "agent-permissions-editor-base-row-my_tool"
+      }
+    ]
+  },
+  {
+    "id": "agent-permissions-editor-base-custom-key-return",
+    "from": "agent-permissions-editor-base",
+    "steps": [
+      {
+        "type": "agent-permissions-editor-base-custom-input",
+        "text": "my_tool"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "agent-permissions-editor-base-row-my_tool"
+      }
+    ]
+  },
+  {
+    "id": "agent-permissions-editor-load-failed-retried",
+    "from": "agent-permissions-editor-load-failed",
+    "steps": [
+      {
+        "press": "agent-permissions-editor-load-failed-retry"
+      },
+      {
+        "waitFor": "agent-permissions-editor-load-failed-retry"
+      }
+    ]
+  },
+  {
+    "id": "agent-permissions-editor-base-shell-closed-again",
+    "from": "agent-permissions-editor-base",
+    "steps": [
+      {
+        "press": "agent-permissions-editor-base-row-shell-toggle"
+      },
+      {
+        "waitFor": "agent-permissions-editor-base-row-shell-patterns"
+      },
+      {
+        "press": "agent-permissions-editor-base-row-shell-toggle"
+      }
+    ]
+  },
+  {
+    "id": "agent-permissions-editor-base-shell-keyboard-open",
+    "from": "agent-permissions-editor-base",
+    "steps": [
+      {
+        "focus": "agent-permissions-editor-base-row-shell-toggle"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "agent-permissions-editor-base-row-shell-patterns"
+      }
+    ]
+  },
+  {
+    "id": "agent-permissions-editor-base-shell-pattern-typed",
+    "from": "agent-permissions-editor-base",
+    "steps": [
+      {
+        "press": "agent-permissions-editor-base-row-shell-toggle"
+      },
+      {
+        "waitFor": "agent-permissions-editor-base-row-shell-pattern-0-input"
+      },
+      {
+        "type": "agent-permissions-editor-base-row-shell-pattern-0-input",
+        "text": " --dry-run"
+      }
+    ]
+  },
+  {
+    "id": "agent-permissions-editor-patterns-only-custom-open",
+    "from": "agent-permissions-editor-patterns-only",
+    "steps": [
+      {
+        "press": "agent-permissions-editor-patterns-only-row-playwright_click-toggle"
+      },
+      {
+        "waitFor": "agent-permissions-editor-patterns-only-row-playwright_click-pattern-0-input"
+      }
+    ]
+  },
+  {
+    "id": "agent-permissions-editor-patterns-only-last-pattern-removed",
+    "from": "agent-permissions-editor-patterns-only",
+    "steps": [
+      {
+        "press": "agent-permissions-editor-patterns-only-row-webfetch-toggle"
+      },
+      {
+        "waitFor": "agent-permissions-editor-patterns-only-row-webfetch-pattern-0-remove"
+      },
+      {
+        "press": "agent-permissions-editor-patterns-only-row-webfetch-pattern-0-remove"
+      }
+    ]
+  },
+  {
+    "id": "agent-permissions-editor-load-failed-retry-hover",
+    "from": "agent-permissions-editor-load-failed",
+    "steps": [
+      {
+        "hover": "agent-permissions-editor-load-failed-retry"
+      }
+    ]
+  },
+  {
+    "id": "agent-permissions-editor-base-custom-input-focus",
+    "from": "agent-permissions-editor-base",
+    "steps": [
+      {
+        "focus": "agent-permissions-editor-base-custom-input"
+      }
+    ]
+  }
+]

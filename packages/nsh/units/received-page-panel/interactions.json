@@ -1,0 +1,4 @@
+[
+  { "id": "received-page-panel-more-open", "from": "received-page-panel-narrow", "steps": [{ "press": "received-page-panel-narrow-more" }] },
+  { "id": "received-page-panel-add-hovered", "from": "received-page-panel-base", "steps": [{ "hover": "received-page-panel-base-add" }] }
+]

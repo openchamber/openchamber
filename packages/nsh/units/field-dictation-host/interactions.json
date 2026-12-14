@@ -1,0 +1,35 @@
+[
+  {
+    "id": "field-dictation-host-discarded",
+    "from": "field-dictation-host-discard",
+    "steps": [
+      { "press": "field-dictation-host-discard-1-recover" },
+      { "waitFor": "field-dictation-host-discard-resolved" }
+    ]
+  },
+  {
+    "id": "field-dictation-host-partial-inserted",
+    "from": "field-dictation-host-narrow",
+    "steps": [
+      { "press": "field-dictation-host-narrow-1-recover" },
+      { "waitFor": "field-dictation-host-narrow-resolved" }
+    ]
+  },
+  {
+    "id": "field-dictation-host-retried",
+    "from": "field-dictation-host-rtl",
+    "steps": [
+      { "press": "field-dictation-host-rtl-1-retry" },
+      { "waitFor": "field-dictation-host-rtl-resolved" }
+    ]
+  },
+  {
+    "id": "field-dictation-host-keyboard-discarded",
+    "from": "field-dictation-host-discard",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "field-dictation-host-discard-resolved" }
+    ]
+  }
+]

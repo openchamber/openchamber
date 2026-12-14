@@ -42,10 +42,10 @@ index 42f35ca..2e1e437 100644
          // The target window's content.
          let target = self.target.load(Ordering::Relaxed);
 diff --git a/crates/nsh-platform-linux/src/text.rs b/crates/nsh-platform-linux/src/text.rs
-index 81efead..3902bbd 100644
+index 81efead..67bd3b8 100644
 --- a/crates/nsh-platform-linux/src/text.rs
 +++ b/crates/nsh-platform-linux/src/text.rs
-@@ -2611,6 +2611,46 @@ pub(crate) fn range_rect(state: &ViewState, start: u32, end: u32) -> Option<(f32
+@@ -2611,6 +2611,70 @@ pub(crate) fn range_rect(state: &ViewState, start: u32, end: u32) -> Option<(f32
      })
  }
  
@@ -73,15 +73,39 @@ index 81efead..3902bbd 100644
 +                    .get(line.runs.clone())
 +                    .unwrap_or_default()
 +                    .iter()
-+                    .map(|run| nsh_testing::agent::NativeTextRun {
-+                        x: cx + run.x,
-+                        end: cx + run.end,
-+                        baseline: cy + run.baseline,
-+                        font: run.font.desc.to_string(),
-+                        ascent: run.font.extents.0,
-+                        descent: run.font.extents.1,
-+                        rtl: run.rtl,
-+                        ellipsis: run.ellipsis,
++                    .flat_map(|run| {
++                        let start = run.glyphs.iter().map(|g| g.index).min().unwrap_or(line.info.start);
++                        let end = run.glyphs.iter().map(|g| g.index + 1).max().unwrap_or(start).max(start);
++                        // A glyph run is cut where the font changes, not the
++                        // color: a link in a sentence shares its run. Each
++                        // span the run crosses is a piece of its own.
++                        let mut cuts: Vec<(u32, u32, Option<&nsh_core::ResolvedTextStyle>)> = drawn
++                            .text
++                            .spans
++                            .iter()
++                            .filter(|span| span.start < end && start < span.end)
++                            .map(|span| (span.start.max(start), span.end.min(end), Some(&span.style)))
++                            .collect();
++                        if cuts.is_empty() {
++                            cuts.push((start, end, None));
++                        }
++                        cuts.into_iter()
++                            .map(|(from, to, style)| nsh_testing::agent::NativeTextRun {
++                                x: cx + run.x,
++                                end: cx + run.end,
++                                baseline: cy + run.baseline,
++                                font: run.font.desc.to_string(),
++                                ascent: run.font.extents.0,
++                                descent: run.font.extents.1,
++                                rtl: run.rtl,
++                                ellipsis: run.ellipsis,
++                                text_start: from,
++                                text_end: to,
++                                color: style.map_or(0, |s| s.color.0),
++                                weight: style.map_or(400, |s| s.font_weight),
++                                italic: style.is_some_and(|s| s.italic),
++                            })
++                            .collect::<Vec<_>>()
 +                    })
 +                    .collect(),
 +            })
@@ -93,7 +117,7 @@ index 81efead..3902bbd 100644
  /// presses on nested text links.
  pub(crate) fn char_at(state: &ViewState, x: f32, y: f32) -> Option<u32> {
 diff --git a/crates/nsh-testing/src/agent.rs b/crates/nsh-testing/src/agent.rs
-index ed27db4..0f431af 100644
+index ed27db4..57547f2 100644
 --- a/crates/nsh-testing/src/agent.rs
 +++ b/crates/nsh-testing/src/agent.rs
 @@ -1235,6 +1235,7 @@ pub fn answer(model: &Model, step: &TestStep) -> Option<Result<serde_json::Value
@@ -104,7 +128,7 @@ index ed27db4..0f431af 100644
              | SceneQuery::Viewport
              | SceneQuery::InputText { .. }
              | SceneQuery::Animating
-@@ -1244,6 +1245,49 @@ pub fn answer(model: &Model, step: &TestStep) -> Option<Result<serde_json::Value
+@@ -1244,6 +1245,59 @@ pub fn answer(model: &Model, step: &TestStep) -> Option<Result<serde_json::Value
      })
  }
  
@@ -149,12 +173,22 @@ index ed27db4..0f431af 100644
 +    pub rtl: bool,
 +    /// An ellipsis standing for cut-off text.
 +    pub ellipsis: bool,
++    /// Its first character (UTF-16 units), from its glyphs' clusters.
++    pub text_start: u32,
++    /// After its last character.
++    pub text_end: u32,
++    /// The style its characters are drawn with: `0xRRGGBBAA`.
++    pub color: u32,
++    /// Its font weight.
++    pub weight: u16,
++    /// Italic.
++    pub italic: bool,
 +}
 +
  /// A host's model asked about through the host ([`SceneQuery`]): the web's
  /// agent, which runs in `nsh`, sees the page's app so.
  pub struct RemoteScene {
-@@ -1545,6 +1589,14 @@ pub trait Native: Send + Sync {
+@@ -1545,6 +1599,14 @@ pub trait Native: Send + Sync {
          let _ = (text, start, end);
          None
      }
@@ -169,7 +203,7 @@ index ed27db4..0f431af 100644
      /// The size of the window's content, in points.
      fn viewport(&self) -> Size<Points>;
      /// A press (a click, a tap) at `at`.
-@@ -2390,6 +2442,7 @@ impl Agent {
+@@ -2390,6 +2452,7 @@ impl Agent {
                      [b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0]
                  })))
              }

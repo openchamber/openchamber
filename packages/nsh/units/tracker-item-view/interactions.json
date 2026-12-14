@@ -1,0 +1,11 @@
+[
+  { "id": "tracker-item-view-external-focus", "from": "tracker-item-view", "steps": [{ "waitFor": "tracker-item-view-action" }, { "focus": "tracker-item-view-action" }] },
+  { "id": "tracker-item-view-external-open", "from": "tracker-item-view", "steps": [{ "waitFor": "tracker-item-view-action" }, { "focus": "tracker-item-view-action" }, { "key": "Enter" }] },
+  { "id": "tracker-item-view-disconnected-open", "from": "tracker-item-view-tracker-disconnected", "steps": [{ "waitFor": "tracker-item-view-tracker-disconnected-action" }, { "press": "tracker-item-view-tracker-disconnected-action" }] },
+  { "id": "tracker-item-view-tracker-retried", "from": "tracker-item-view-tracker-failed", "steps": [{ "waitFor": "tracker-item-view-tracker-failed-action" }, { "press": "tracker-item-view-tracker-failed-action" }] },
+  { "id": "tracker-item-view-repository-retried", "from": "tracker-item-view-repository-error", "steps": [{ "waitFor": "tracker-item-view-repository-error-action" }, { "press": "tracker-item-view-repository-error-action" }] },
+  { "id": "tracker-item-view-discovery-retried", "from": "tracker-item-view-discovery-failed", "steps": [{ "waitFor": "tracker-item-view-discovery-failed-action" }, { "press": "tracker-item-view-discovery-failed-action" }] },
+  { "id": "tracker-item-view-tracker-refreshed", "from": "tracker-item-view-tracker-ready", "steps": [{ "waitFor": "tracker-item-view-tracker-ready-preview-refresh" }, { "press": "tracker-item-view-tracker-ready-preview-refresh" }] },
+  { "id": "tracker-item-view-repository-refreshed", "from": "tracker-item-view-repository", "steps": [{ "waitFor": "tracker-item-view-repository-preview-refresh" }, { "press": "tracker-item-view-repository-preview-refresh" }] },
+  { "id": "tracker-item-view-linked-refreshed", "from": "tracker-item-view-repository-linked", "steps": [{ "waitFor": "tracker-item-view-repository-linked-preview-refresh" }, { "press": "tracker-item-view-repository-linked-preview-refresh" }] }
+]

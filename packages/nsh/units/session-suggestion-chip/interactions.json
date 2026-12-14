@@ -1,0 +1,75 @@
+[
+  {
+    "id": "session-suggestion-chip-apply-hover",
+    "from": "session-suggestion-chip-base",
+    "steps": [
+      { "hover": "session-suggestion-chip-base-apply" },
+      { "waitFor": "session-suggestion-chip-base-apply-tooltip" }
+    ]
+  },
+  {
+    "id": "session-suggestion-chip-dismiss-hover",
+    "from": "session-suggestion-chip-base",
+    "steps": [
+      { "hover": "session-suggestion-chip-base-dismiss" },
+      { "waitFor": "session-suggestion-chip-base-dismiss-tooltip" }
+    ]
+  },
+  {
+    "id": "session-suggestion-chip-apply-focused",
+    "from": "session-suggestion-chip-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "session-suggestion-chip-base-apply-tooltip" }
+    ]
+  },
+  {
+    "id": "session-suggestion-chip-tooltip-escaped",
+    "from": "session-suggestion-chip-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "session-suggestion-chip-base-apply-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "session-suggestion-chip-hover-tooltip-escaped",
+    "from": "session-suggestion-chip-base",
+    "steps": [
+      { "hover": "session-suggestion-chip-base-apply" },
+      { "waitFor": "session-suggestion-chip-base-apply-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "session-suggestion-chip-applied",
+    "from": "session-suggestion-chip-narrow",
+    "steps": [
+      { "press": "session-suggestion-chip-narrow-apply" }
+    ]
+  },
+  {
+    "id": "session-suggestion-chip-dismissed",
+    "from": "session-suggestion-chip-base",
+    "steps": [
+      { "press": "session-suggestion-chip-base-dismiss" }
+    ]
+  },
+  {
+    "id": "session-suggestion-chip-keyboard-applied",
+    "from": "session-suggestion-chip-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "session-suggestion-chip-keyboard-dismissed",
+    "from": "session-suggestion-chip-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  }
+]

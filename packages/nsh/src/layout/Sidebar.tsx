@@ -22,7 +22,7 @@ export function Sidebar(props: { store: SessionListStore; project: string; now: 
         each={store.sessions()}
         keyExtractor={(entry: SessionEntry) => entry.id}
         estimatedItemSize={32}
-        class="flex-1"
+        class="flex-1 bg-sidebar"
         contentStyle={{ paddingLeft: 8, paddingRight: 8, paddingBottom: 12 }}
       >
         {(entry: () => SessionEntry) => (

@@ -1,0 +1,55 @@
+[
+  {
+    "id": "account-browser-step-new-code-pressed",
+    "from": "account-browser-step-denied",
+    "steps": [
+      { "press": "account-browser-step-denied-retry" },
+      { "waitFor": "account-browser-step-denied-working" }
+    ]
+  },
+  {
+    "id": "account-browser-step-retry-pressed",
+    "from": "account-browser-step-refused",
+    "steps": [
+      { "press": "account-browser-step-refused-retry" },
+      { "waitFor": "account-browser-step-refused-working" }
+    ]
+  },
+  {
+    "id": "account-browser-step-cancel-pressed",
+    "from": "account-browser-step-qr",
+    "steps": [
+      { "press": "account-browser-step-qr-cancel" },
+      { "waitFor": "account-browser-step-qr-problem-cancelled" }
+    ]
+  },
+  {
+    "id": "account-browser-step-new-code-focused",
+    "from": "account-browser-step-denied",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "account-browser-step-new-code-enter",
+    "from": "account-browser-step-denied",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "account-browser-step-denied-working" }
+    ]
+  },
+  {
+    "id": "account-browser-step-cancel-space",
+    "from": "account-browser-step-denied",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "account-browser-step-denied-problem-cancelled" }
+    ]
+  },
+  {
+    "id": "account-browser-step-cancel-hovered",
+    "from": "account-browser-step-denied",
+    "steps": [{ "hover": "account-browser-step-denied-cancel" }]
+  }
+]

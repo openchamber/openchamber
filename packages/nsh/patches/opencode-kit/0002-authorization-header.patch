@@ -2,7 +2,10 @@ diff --git a/crates/opencode-kit/src/client.rs b/crates/opencode-kit/src/client.
 index e5a4c7d..c7dede2 100644
 --- a/crates/opencode-kit/src/client.rs
 +++ b/crates/opencode-kit/src/client.rs
-@@ -226,3 +226,14 @@ impl Server {
+@@ -223,6 +223,17 @@ impl Server {
+         Server { agent: std::sync::Arc::new(std::sync::OnceLock::new()), base: clean, auth: None, media_refs: false, remote_files: false }
+     }
+ 
 +    /// Sends `value` as the `Authorization` header of every request (an OpenChamber client's
 +    /// `Bearer oc_client_...` token, say), in place of the password `new` found.
 +    pub fn with_authorization(mut self, value: &str) -> Server {

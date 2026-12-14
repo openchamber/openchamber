@@ -1,0 +1,10 @@
+[
+  {
+    "id": "draft-attachment-notes-after-hover",
+    "from": "draft-attachment-notes-base",
+    "steps": [
+      { "hover": "draft-attachment-notes-base-large-named-label" },
+      { "hover": "draft-attachment-notes-base-large-named-size" }
+    ]
+  }
+]

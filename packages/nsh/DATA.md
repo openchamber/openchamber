@@ -9,14 +9,20 @@ QuickJS has no JIT here: the same `markdownToPlainText` over a 4000-character re
 | Rust (`ext/openchamber-native`) | TSX (`App.tsx`, `src/`) |
 |---|---|
 | opencode-kit's threads: HTTP reads and writes, the `/api/event` stream, JSON parsing, reconnects | Screens, layout, what a press does |
-| `src/sync`: one engine task applies events to opencode-kit's `Transcript` and writes signals, once per wake | Reads coarse signals: the connection, a project's sessions, the open session's rows |
+| `src/sync`: one engine task applies events to opencode-kit's `Transcript` and writes signals, once per wake | Reads coarse signals: the connection, a project's sessions, which session is open and whether its history has been read |
+
+`Workspace` holds the sidebar's active and archived pages per directory. The refresh slot covers both reads, with at most two directories reading at once. A failed read keeps its previous page; a successful read in the other list can still publish. A root creation event dirties an in-flight directory refresh even before its first page exists. The workspace discards that pair of pages and reads again; metadata events still reconcile by revision onto each returned row.
+
+`Data.sessions()` is the separate list for the connection's selected project. Its single in-flight read captures the selection revision. Switching projects clears this list and queues the latest selection; an older response cannot publish rows or an error, even after switching back to the same project.
 | `MessageText`: a message's Markdown in a `TextView`, bound to a signal only Rust reads | Places `<MessageText id={row.id} />` per row and never sees the text |
 
 The path of one token:
 
 1. opencode-kit's event thread reads the SSE frame, parses it, sends `Incoming::Event` into its inbox and calls our waker, which notes the time and wakes a `tokio::sync::Notify`.
-2. The engine task (`pump`, `src/sync/mod.rs`) wakes, drains the whole inbox (every event that arrived meanwhile), applies them to the transcript, and in one `batch` writes the text signal of each message that changed. The rows signal TSX reads is written only when a row differs: a new message, a tool call, a step that ended.
+2. The engine task (`pump`, `src/sync/mod.rs`) wakes, drains the whole inbox (every event that arrived meanwhile), applies them to the transcript, and in one `batch` writes the text signal of each message that changed. The rows signal is written only when a row differs: a new message, a tool call, a step that ended. TSX's `Data.transcript()` is `OpenTranscript` (the session id and history loading state), a signal of its own written only when that summary changes, so a structural change converts nothing for TSX; the rows reach TSX only through `Data.transcriptRows()`, which the data diagnostics screen alone asks for.
 3. The `TextView` inside `MessageText` re-reads its Markdown in the same commit. Its Markdown parser is incremental: a text that grew at its end re-reads only the last block.
+
+A second session can be followed beside the open one: the composer's /btw panel shows its fork live. `Data.followSide(id)` reads the fork's page and applies the events whose `sessionID` is the fork's to a transcript of its own, and each drain mirrors it into a second transcript store (`Transcript.openSide`, `subscribeSide`, `sideMessages`), so the open session's transcript, revert state and rows never see the fork. Part views name only a part id, so `PartText` and the tool views look the part up in the open session's store first and the side store after it. Its permission requests have a signal of their own (`Data.sidePermissions`), read on follow, on its `permission.*` events and on reconnect, and `Data.respondPermission` answers either session's; its forms are read by TSX from the server's list whenever `Data.sideForms` bumps (its `form.*` events, follow, reconnect). `Data.closeSide()` drops all of it, and the side store's signal owner is disposed once the closing update rendered. Only one side session is followed at a time: the panel belongs to the open session, and switching sessions closes it.
 
 No JS runs on that path: no JSON crosses to QuickJS, no TSX component renders. `Diagnostics` in the session screen counts `MessageRow` renders, and the proof run below shows the count staying at the number of new messages while hundreds of deltas stream.
 
@@ -33,7 +39,34 @@ Rules that follow:
 
 - A signal TSX reads is written only when its value changes: compare first (`with_untracked`), since `global::<T>()` notifies on every write.
 - Per-token data lives in a Rust component, keyed by an id TSX passes.
-- The rows list goes Rust-side (a Rust `list` with Rust rows, TSX only for row chrome) before transcripts of thousands of messages, so a new message does not convert the whole list. Not needed at the gate's sizes.
+- A screen that stays up while a session streams never reads a whole-session list signal: `Data.transcriptRows()` converts every row of the session on each structural change (a 1000-message session with tool calls is thousands of JS objects per change, each change of an agent's step). Give TSX a signal holding only what it reads, as `Data.transcript()` does.
+
+## Machines
+
+packages/ui's nodes store (`lib/locations/nodes-store.ts`) learns a hub's machines from three answers of the server, and in NSH `ext/openchamber-native/src/sync/machines.rs` reads them and `src/state/machines-bridge.ts` hands them to the store:
+
+| Server answer | When NSH reads it | Store call |
+|---|---|---|
+| `nodes` of the first page of `GET /api/session?parentID=null&order=desc&limit=500`, no directory | the event stream opened or came back | `applyNodeMarks` |
+| the same field with `x-openchamber-machine-head: <id>` and `limit=100` | `openchamber:node-stream` `list`; `connected` and `gap` unless `wasReady` is false; a machine the global page marked `clipped` | `applyMachineHeadMark` |
+| `openchamber:node-stream` `connected` or `disconnected` | as it arrives | `noteStream` |
+
+These are the reads and rules of packages/ui's `followNodeStream` and `readGlobalHead`. Machines uses the authenticated route bridge: on native hosts it reads off the engine thread, and in a browser it awaits the page's `fetch`, which leaves the page responsive during the request. A read retries three times 500 ms apart and, when it fails or the answer has no `nodes` (a policy that turned machines off), changes nothing; `nodes: []` empties the store, as in React. Nothing native writes a mark of its own: restored marks stay `checking` until the server says otherwise.
+
+`Machines.feed()` holds the last 64 updates with a sequence number that grows for the process, so updates that arrive between two reads of the signal are not lost. Each read and note takes a tick when it starts: a read that finishes after a newer read of the same reach is dropped, and when a global answer older than an applied head or note arrives, the same feed write repeats those after it, so the bridge applies them in one `batch` and the store never shows that machine online from the older answer.
+
+The bridge applies the feed only while the window's runtime (`getRuntimeApiBaseUrl()`, base path included) is the native connection's base. A hole in the sequence, a reader that joins after the feed rolled over, and a change of runtime key or base call `Machines.refresh()`. The module operation starts a global read on the engine and resolves to its tick. The bridge waits for the `global` update with that tick or a later one and applies from there. A global read that fails publishes `failed` with its tick; the bridge asks again at the next update. The feed retains the highest completed full-read tick outside the ring, so the bridge can ask again if the answer was evicted before it could be applied.
+
+The browser proof loads the packaged player and its WASM with a separate test entry, so it can drive the same `Data.connect`, `Machines.feed` and `Machines.refresh` exports without adding a test hook to the app. From `packages/nsh`:
+
+```sh
+./scripts/nsh test tests/gates/machines-bridge.test.tsx
+./scripts/nsh package --target web --out /path/to/output
+./scripts/nsh build tests/gates/machines-native-app.tsx --release --out /path/to/probe
+node scripts/test-build/web-machines.test.mjs '/path/to/output/OpenChamber NSH Test' /path/to/probe/bundle.js
+```
+
+OpenChamber's events carry their payload in `properties`, opencode-kit read only `data`; `patches/opencode-kit/0003-openchamber-event-properties` takes `properties` for `openchamber:*` events.
 
 ## Routes opencode-kit does not cover
 
@@ -46,6 +79,8 @@ The route foundation's generator, contract inventory and replay commands are doc
 | OpenCode routes opencode-kit calls with a typed method | 25 | opencode-kit |
 | OpenCode routes opencode-kit has no method for: `GET /api/agent`, `/api/model`, `/api/provider`, `/api/provider/disabled`, `/api/debug/location`, `/api/session/:id/message/:messageID`, `/api/shell` | 7 | opencode-kit's transport (`Server::get`) plus our parsing; opencode-rune parses these in its app crates, not in opencode-kit |
 | OpenChamber's own routes (`/api/git/*` 36, `/api/config/*` 35, `/api/fs/*` 19, `/api/openchamber/*` 16, quota, terminal, drafts, folders, queue, ...) | 181 | ours |
+
+The terminal upgrade uses the native socket with the connected hub's HTTP origin as its `Origin` header. It keeps the web terminal transport's short-lived URL credential, minted over the authenticated route bridge. Like HTTP and the event stream, it can reach the hub selected by `Data.connect`, including a custom port. The native bridge checks the destination, then gives that call an exact grant for the hub and `/api/terminal/ws`. The VM's grants and the host's network limits do not change.
 
 So 188 routes need code of ours, 181 of them a whole client. opencode-kit's transport carries them all (authentication, timeouts, the window's wake), so ours is typed methods and models on top of `Server::get` / `Server::write`, not a second HTTP stack.
 A prompt attachment the model cannot read goes the other way: `GET /api/info` and `POST /api/experimental/fs/write` both carry the session directory and the same hub authorization. The selected machine supplies its temporary directory and receives the bytes. The requests share a 30-second deadline per file; an expired upload never admits the prompt. Only a successful write receipt supplies the path in the `text/plain` note. `Data.prompt` never sends a `file:` path for bytes the app read, and a drop's path is read once by the native `FileDropZone`.
@@ -61,9 +96,9 @@ How to generate it: the server's routes are Express handlers with no schema, but
 Tried with `cargo check --target wasm32-unknown-unknown` in a target of its own (`~/.openchamber-nsh/target-wasm-gate`):
 
 - **opencode-kit** supplies models and the streamed `fetch` event transport on the web. Its blocking `ureq-web` transport issues synchronous XHR, which holds the renderer while the hub answers.
-- **openchamber-native** uses asynchronous `page_fetch` for hub requests on wasm32. `off_thread` is a native blocking pool adapter; in a browser it rejects without calling the closure. Git status and worktrees load concurrently through `page_fetch`; a directory's snapshot updates once both responses succeed.
-- **History in a page**: a session's message page never goes through opencode-kit's request worker there. rune-core serves that queue only when pumped, and without JSPI fibers its work cannot wait, so ureq-web refuses `/api/session/<id>/message` as needing a streamed read. `request_history` (`src/sync/mod.rs`) reads it with the browser's own `fetch` (`src/sync/page_fetch.rs`), decodes it with `model::parse_wire_page` and hands it to the same drain as `Incoming::Messages`. Natively the worker reads it as before.
-- **Which server**: a page has no environment, so `App.tsx` passes `Data.connect` the server and the project from the page's address (`?server=<origin>&project=<dir>`); empty values count as absent, and the server defaults to the origin that served the page.
+- **openchamber-native** uses asynchronous `page_fetch` for hub requests on wasm32. `off_thread` is a native blocking pool adapter; in a browser it rejects without calling the closure. Git status and worktrees load concurrently through `page_fetch`; a directory's snapshot updates once both responses succeed. The sidebar requests those snapshots independently of rendering the shell and chat.
+- **History in a page**: a session's message page never goes through opencode-kit's request worker there. rune-core serves that queue only when pumped, and without JSPI fibers its work cannot wait, so ureq-web refuses `/api/session/<id>/message` as needing a streamed read. `read_page` (`src/sync/mod.rs`) reads it with the browser's own `fetch` (`src/sync/page_fetch.rs`), as opencode-kit's event stream does: the hub's routes are the connection's, outside the app's network grants. `Routes.request` sends packages/ui's bridged requests the same way in a page, so none holds the page as a synchronous XHR or is refused for its path. It decodes the page with `model::parse_wire_page`. Natively `read_page` calls Kit's decoder off the engine thread. The native side session still uses Kit's request worker.
+- **Paging the open transcript**: the first tail read supplies the oldest cursor, which `Data.loadOlder` sends back unchanged for one page of 100 records. A short page ends history even if OpenCode sent a cursor. Tail refreshes keep older coverage, and older pages preserve the loaded copies of overlapping messages. A failed older read leaves its cursor available for retry; switching sessions invalidates in-flight results.
 - Not usable on the web: `opencode-runtime` depends on `rune`, Rune's whole UI framework (renderer, wgpu), which we do not want in the app on any target. The gate needed neither it nor `opencode-servers`.
 
 ## packages/ui modules in QuickJS
@@ -73,6 +108,8 @@ Tried with `cargo check --target wasm32-unknown-unknown` in a target of its own 
 Speed is the limit, not compatibility: 16 times slower than Bun for string-heavy code, so such modules run on user actions and loads, never per token.
 
 ## What embedding opencode-kit costs
+
+The Worked summary's Shell duration uses server epoch milliseconds. In history, `tool.time.ran` and `tool.time.completed` become the start and end; live, the `session.tool.called` and `session.tool.success` or `session.tool.failed` envelopes carry those timestamps as `created`. The kit keeps these separately from its `ran()` display hint. The row needs both timestamps before formatting a duration.
 
 - **Build**: opencode-kit brings rune-core and rune-text (text shaping: parley, skrifa, ICU segmenters) for one helper, `rune_text::compare_names`, plus tungstenite and ureq. After adding it, the first `nsh test` rebuilt our crate and the headless runner in 3 min 46 s and the first `--target macos` the development host in 3 min 23 s (shared target, other heavy runs queued behind); after that a worktree relinks in seconds again. A release build of the crate for `wasm32-unknown-unknown` took 127 s in a target of its own. `serde_json`'s `preserve_order` and `raw_value`, which opencode-kit turns on, now apply to NSH's crates too (feature unification), so their objects keep insertion order.
 - **Patches**: Rune's `parley_engine` (a feature crates.io's lacks) is pinned in `patches/nsh/cargo-config.toml`. The wrapper copies it into `.cargo/config.toml` with the local NSH overrides, because the generated workspaces do not inherit a crate's `[patch]`. Moving the opencode-kit pin means moving that rev to the Rune rev opencode-rune pins.

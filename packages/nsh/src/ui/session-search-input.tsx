@@ -3,9 +3,8 @@ import type { InputRef, JSX } from "nsh";
 
 import { Button } from "./button";
 import { cx } from "./class-names";
-import { Edge, TopLight } from "./edge";
 import { Icon } from "./icon";
-import { fieldEdgeClass, Input } from "./input/input";
+import { FieldEdges, Input } from "./input/input";
 
 export type SessionSearchInputProps = {
   value: string;
@@ -113,10 +112,7 @@ export function SessionSearchInput(props: SessionSearchInputProps) {
       )}
     >
       {!mobile() && !atRest() ? (
-        <>
-          <Edge radius={7} class={cx(fieldEdgeClass(false), quiet() && "dark:group-focus-within:border-foreground/26")} />
-          <TopLight radius={7} class="hidden dark:flex h-[0.5px] bg-foreground/8" />
-        </>
+        <FieldEdges radius={7} class={quiet() ? "dark:group-focus-within:inset-ring-foreground/26" : undefined} />
       ) : null}
       <Icon
         name="search"

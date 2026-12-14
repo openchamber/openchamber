@@ -1,0 +1,93 @@
+import { computed, effect, Text, untracked, View } from "nsh";
+
+import { areAllWorkStatusSectionsHidden, isWorkStatusSectionVisible, resolveWorkStatusSectionOrder } from "@/components/chat/work-status/sections";
+import type { WorkStatusSectionId } from "@/components/chat/work-status/sections";
+import type { WorkStatusSectionLayout } from "@/components/chat/work-status/useWorkStatusSectionLayout";
+import { useUIStore } from "@/stores/useUIStore";
+
+import { t } from "../lib/i18n";
+import { select } from "../state/bind";
+import { Button } from "./button";
+import { ScrollableOverlay } from "./scrollable-overlay";
+import { WorkStatusSectionList } from "./work-status-section-list";
+import { WorkStatusSectionsDialog } from "./work-status-sections-dialog";
+
+type ListProps = Parameters<typeof WorkStatusSectionList>[0];
+const NO_EXTENSIONS: WorkStatusSectionLayout["extensionSections"] = { ids: [], byId: new Map() };
+const UNAVAILABLE_ON_MOBILE: readonly WorkStatusSectionId[] = ["usage"];
+
+export type MobileStatusPaneProps = {
+  visible: boolean;
+  onLeave: () => void;
+  sectionsDialogOpen: boolean;
+  onSectionsDialogOpenChange: (open: boolean) => void;
+  sessionId?: string | null;
+  directory?: string | null;
+  repositoryEnabled?: boolean;
+  layout?: WorkStatusSectionLayout;
+  unavailableSections?: readonly WorkStatusSectionId[];
+  renderedSections?: number;
+  workStatusBackground?: string;
+  onTodoDemand?: (sessionId: string, directory: string) => void | (() => void);
+  sections?: ListProps["sections"];
+  observeSessionRecord?: ListProps["observeSessionRecord"];
+  testID?: string;
+};
+
+export function MobileStatusPane(props: MobileStatusPaneProps) {
+  const hidden = select(useUIStore, (state) => state.mobileWorkStatusHiddenSections);
+  const order = select(useUIStore, (state) => state.workStatusSectionOrder);
+  const unavailable = () => props.unavailableSections ?? UNAVAILABLE_ON_MOBILE;
+  const layout = computed((): WorkStatusSectionLayout => props.layout ?? {
+    extensionSections: NO_EXTENSIONS,
+    sectionOrder: resolveWorkStatusSectionOrder(order(), NO_EXTENSIONS.ids, unavailable()),
+    hiddenSections: hidden(),
+    allSectionsHidden: areAllWorkStatusSectionsHidden(hidden(), NO_EXTENSIONS.ids, unavailable()),
+  });
+  const showSections = () => props.visible && !layout().allSectionsHidden;
+  const part = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;
+  const todosShown = computed(() => props.sectionsDialogOpen || (props.visible && isWorkStatusSectionVisible(layout().hiddenSections, "tasks")));
+  effect(() => {
+    const { sessionId, directory, onTodoDemand } = props;
+    if (todosShown() && sessionId && directory) return untracked(() => onTodoDemand?.(sessionId, directory));
+  });
+
+  return (
+    <View testID={props.testID} class="relative h-full min-h-0 flex-col" style={{ backgroundColor: props.workStatusBackground }}>
+      {showSections() ? (
+        <ScrollableOverlay useScrollShadow scrollShadowSize={24} outerClass="min-h-0 flex-1" contentClass="px-3 pb-4 pt-2" disableHorizontal testID={part("scroll")}>
+          <WorkStatusSectionList
+            sessionId={props.sessionId ?? null}
+            directory={props.directory ?? null}
+            repositoryEnabled={props.repositoryEnabled !== false}
+            layout={layout()}
+            sections={{
+              ...props.sections,
+              primary: { ...props.sections?.primary, leaveWorkStatus: () => props.onLeave() },
+              pinned: { ...props.sections?.pinned, leaveWorkStatus: () => props.onLeave() },
+            }}
+            observeSessionRecord={props.observeSessionRecord}
+            testID={part("sections")}
+          />
+        </ScrollableOverlay>
+      ) : null}
+      {layout().allSectionsHidden || props.renderedSections === 0 ? (
+        <View testID={part("empty")} class="absolute inset-x-0 top-16 items-center px-6">
+          <Text class="text-center text-[13.5px] leading-5 text-muted-foreground">
+            {t(layout().allSectionsHidden ? "chat.workStatus.sections.allHidden" : "chat.workStatus.mobileEmpty")}
+          </Text>
+          {layout().allSectionsHidden ? (
+            <Button
+              variant="link" size="sm" testID={part("choose")} class="mt-2 normal-case text-muted-foreground hover:text-foreground"
+              label={t("chat.workStatus.sections.open")} onPress={() => props.onSectionsDialogOpenChange(true)}
+            />
+          ) : null}
+        </View>
+      ) : null}
+      <WorkStatusSectionsDialog
+        open={props.sectionsDialogOpen} onOpenChange={props.onSectionsDialogOpenChange}
+        extensionSections={layout().extensionSections} unavailableSections={unavailable()} testID={part("dialog")}
+      />
+    </View>
+  );
+}

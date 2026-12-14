@@ -1,0 +1,22 @@
+[
+  {
+    "id": "track-blocked-by-pin-item-hover-hint",
+    "from": "track-blocked-by-pin-item-base",
+    "steps": [{ "hover": "track-blocked-by-pin-item-base-hint-trigger" }]
+  },
+  {
+    "id": "track-blocked-by-pin-item-touch-hover",
+    "from": "track-blocked-by-pin-item-touch",
+    "steps": [{ "hover": "track-blocked-by-pin-item-touch-frame" }]
+  },
+  {
+    "id": "track-blocked-by-pin-item-touch-press",
+    "from": "track-blocked-by-pin-item-touch",
+    "steps": [{ "press": "track-blocked-by-pin-item-touch-frame" }]
+  },
+  {
+    "id": "track-blocked-by-pin-item-keyboard",
+    "from": "track-blocked-by-pin-item-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "key": "Space" }]
+  }
+]

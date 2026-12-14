@@ -1,0 +1,10 @@
+[
+  { "id": "model-picker-section-rail-hover-provider", "from": "model-picker-section-rail-base", "steps": [{ "hover": "model-picker-section-rail-base-provider:google" }] },
+  { "id": "model-picker-section-rail-hover-pinned", "from": "model-picker-section-rail-base", "steps": [{ "hover": "model-picker-section-rail-base-recent" }] },
+  { "id": "model-picker-section-rail-focus-pinned", "from": "model-picker-section-rail-base", "steps": [{ "focus": "model-picker-section-rail-base-favorites" }] },
+  { "id": "model-picker-section-rail-press-pinned", "from": "model-picker-section-rail-base", "steps": [{ "press": "model-picker-section-rail-base-favorites" }] },
+  { "id": "model-picker-section-rail-press-provider", "from": "model-picker-section-rail-base", "steps": [{ "press": "model-picker-section-rail-base-provider:anthropic" }] },
+  { "id": "model-picker-section-rail-enter-provider", "from": "model-picker-section-rail-base", "steps": [{ "focus": "model-picker-section-rail-base-provider:google" }, { "key": "Enter" }] },
+  { "id": "model-picker-section-rail-space-pinned", "from": "model-picker-section-rail-base", "steps": [{ "focus": "model-picker-section-rail-base-recent" }, { "key": "Space" }] },
+  { "id": "model-picker-section-rail-tab-order", "from": "model-picker-section-rail-base", "steps": [{ "focus": "model-picker-section-rail-base-favorites" }, { "key": "Tab" }] }
+]

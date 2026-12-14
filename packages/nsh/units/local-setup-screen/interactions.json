@@ -1,0 +1,71 @@
+[
+  {
+    "id": "local-setup-screen-back-keyboard",
+    "from": "local-setup-screen-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "local-setup-screen-copy-command",
+    "from": "local-setup-screen-base",
+    "steps": [{ "press": "local-setup-screen-base-copy" }, { "waitFor": "local-setup-screen-base-copied" }]
+  },
+  {
+    "id": "local-setup-screen-copy-windows-command",
+    "from": "local-setup-screen-windows",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }, { "waitFor": "local-setup-screen-windows-copied" }]
+  },
+  {
+    "id": "local-setup-screen-guide-link",
+    "from": "local-setup-screen-base",
+    "steps": [{ "hover": "local-setup-screen-base-docs" }, { "press": "local-setup-screen-base-docs" }]
+  },
+  {
+    "id": "local-setup-screen-check-failed",
+    "from": "local-setup-screen-base",
+    "steps": [{ "press": "local-setup-screen-base-check" }, { "waitFor": "local-setup-screen-base-error" }]
+  },
+  {
+    "id": "local-setup-screen-check-ready",
+    "from": "local-setup-screen-recovery",
+    "steps": [{ "press": "local-setup-screen-recovery-check" }]
+  },
+  {
+    "id": "local-setup-screen-check-started",
+    "from": "local-setup-screen-check-pending",
+    "steps": [{ "press": "local-setup-screen-check-pending-check" }]
+  },
+  {
+    "id": "local-setup-screen-connect-remote",
+    "from": "local-setup-screen-recovery",
+    "steps": [{ "press": "local-setup-screen-recovery-remote" }]
+  },
+  {
+    "id": "local-setup-screen-browse-picked",
+    "from": "local-setup-screen-windows",
+    "steps": [{ "press": "local-setup-screen-windows-browse" }]
+  },
+  {
+    "id": "local-setup-screen-manual-path",
+    "from": "local-setup-screen-base",
+    "steps": [{ "type": "local-setup-screen-base-path", "text": "  /usr/local/bin/opencode  " }, { "key": "Enter" }, { "press": "local-setup-screen-base-apply" }]
+  },
+  {
+    "id": "local-setup-screen-desktop-apply",
+    "from": "local-setup-screen-windows",
+    "steps": [{ "press": "local-setup-screen-windows-apply" }]
+  },
+  {
+    "id": "local-setup-screen-cancel-rtl-picker",
+    "from": "local-setup-screen-rtl",
+    "steps": [{ "waitFor": "local-setup-screen-rtl-browse" }, { "press": "local-setup-screen-rtl-browse" }]
+  },
+  {
+    "id": "local-setup-screen-check-recovered",
+    "from": "local-setup-screen-check-retry",
+    "steps": [
+      { "press": "local-setup-screen-check-retry-check" },
+      { "waitFor": "local-setup-screen-check-retry-error" },
+      { "press": "local-setup-screen-check-retry-check" }
+    ]
+  }
+]

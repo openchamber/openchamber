@@ -4,6 +4,7 @@ import { addTranslations, setLocale as setNshLocale, t as nshT, type Translation
 import { CATALOG_URLS, type I18nParameters, type I18nValue } from "./catalog.generated";
 import { applyPluralTemplate, formatTemplate, templateParts, type I18nParams } from "./format";
 import { hasRightToLeftText, isolateInsertedText } from "@/lib/i18n/textDirection";
+import { dict as englishDictionary } from "@/lib/i18n/messages/en";
 import { NumberFormat, PluralRules, setDefaultIntlTag } from "./intl";
 import {
   DEFAULT_LOCALE,
@@ -42,6 +43,25 @@ const systemIntlLocale = () => getIntlLocale(normalizeLocale(localeSettings().la
 
 setDefaultIntlTag(systemIntlLocale);
 
+function registerDictionary(target: Locale, dictionary: Readonly<Record<string, string>>): void {
+  const normalized = Object.fromEntries(Object.entries(dictionary).map(([key, text]) => {
+    // Raw app catalogs use {name}; the engine uses %{name}. Leave ICU bodies and
+    // already encoded placeholders intact so app-side plural formatting still works.
+    let depth = 0;
+    const template = text.replace(/%?\{([A-Za-z_]\w*)\}|[{}]/g, (token, name?: string) => {
+      if (name !== undefined) return depth === 0 ? `%{${name}}` : token;
+      depth += token === "{" ? 1 : depth > 0 ? -1 : 0;
+      return token;
+    });
+    return [key, template];
+  }));
+  addTranslations({ [target]: normalized });
+}
+
+// The host's built-in English catalogue holds only nsh's own strings: without the app's English
+// dictionary, every app key the host does not know renders as "en.<key>" (row actions, menu items).
+registerDictionary(DEFAULT_LOCALE, englishDictionary);
+
 export const loadingLocale = signal<Locale | null>(null);
 
 const loaded = new Set<Locale>([DEFAULT_LOCALE]);
@@ -56,7 +76,7 @@ export function loadLocale(target: Locale): Promise<void> {
       if (!response.ok) throw new Error(`the ${target} catalog did not load (${response.status})`);
       // SAFETY: CATALOG_URLS name the catalogs tools/i18n/codegen.mjs writes, each a flat object of key to text.
       const dictionary = (await response.json()) as Record<string, string>;
-      addTranslations({ [target]: dictionary });
+      registerDictionary(target, dictionary);
       loaded.add(target);
     })().finally(() => loads.delete(target));
     loads.set(target, pending);

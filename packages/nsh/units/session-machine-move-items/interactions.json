@@ -1,0 +1,94 @@
+[
+  {
+    "id": "move-to-this-computer",
+    "from": "session-machine-move-items-remote",
+    "steps": [
+      { "press": "session-machine-move-items-remote-local" },
+      { "waitFor": "session-machine-move-items-move-session" }
+    ]
+  },
+  {
+    "id": "move-between-machines",
+    "from": "session-machine-move-items-remote",
+    "steps": [
+      { "press": "session-machine-move-items-remote-000000000002" },
+      { "waitFor": "session-machine-move-items-move-session" }
+    ]
+  },
+  {
+    "id": "move-to-existing-checkout",
+    "from": "session-machine-move-items-local",
+    "steps": [
+      { "press": "session-machine-move-items-local-000000000001" },
+      { "waitFor": "session-machine-move-items-move-session" }
+    ]
+  },
+  {
+    "id": "checkout-before-moving",
+    "from": "session-machine-move-items-local",
+    "steps": [
+      { "press": "session-machine-move-items-local-000000000002" },
+      { "waitFor": "session-machine-move-items-use-project" }
+    ]
+  },
+  {
+    "id": "hover-an-available-machine",
+    "from": "session-machine-move-items-local",
+    "steps": [{ "hover": "session-machine-move-items-local-000000000002" }]
+  },
+  {
+    "id": "hover-an-offline-machine",
+    "from": "session-machine-move-items-local",
+    "steps": [{ "hover": "session-machine-move-items-local-000000000003" }]
+  },
+  {
+    "id": "keyboard-highlight",
+    "from": "session-machine-move-items-local",
+    "steps": [
+      { "key": "ArrowDown" },
+      { "key": "Control+n" },
+      { "key": "Control+p" },
+      { "key": "ArrowDown" }
+    ]
+  },
+  {
+    "id": "keyboard-checkout-before-moving",
+    "from": "session-machine-move-items-local",
+    "steps": [
+      { "key": "ArrowDown" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" },
+      { "waitFor": "session-machine-move-items-use-project" }
+    ]
+  },
+  {
+    "id": "keyboard-dismiss",
+    "from": "session-machine-move-items-local",
+    "steps": [
+      { "key": "ArrowDown" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "empty-and-remote-only",
+    "from": "session-machine-move-items-local",
+    "steps": [
+      { "key": "Escape" },
+      { "press": "session-machine-move-items-clear-machines" },
+      { "press": "session-machine-move-items-trigger" },
+      { "waitFor": "session-machine-move-items-empty-heading" },
+      { "waitFor": "session-machine-move-items-remote-only-local" }
+    ]
+  },
+  {
+    "id": "translated-rtl",
+    "from": "session-machine-move-items-rtl",
+    "steps": [
+      { "key": "Escape" },
+      { "press": "session-machine-move-items-translate" },
+      { "waitFor": "session-machine-move-items-translated" },
+      { "press": "session-machine-move-items-trigger" },
+      { "waitFor": "session-machine-move-items-rtl-heading" }
+    ]
+  }
+]

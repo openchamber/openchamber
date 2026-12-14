@@ -1,0 +1,113 @@
+[
+  {
+    "id": "mcp-skills-checkbox-row-press",
+    "from": "mcp-skills-checkbox-off",
+    "steps": [{ "press": "mcp-skills-checkbox-off" }]
+  },
+  {
+    "id": "mcp-skills-checkbox-box-press",
+    "from": "mcp-skills-checkbox-on",
+    "steps": [{ "press": "mcp-skills-checkbox-on-checkbox" }]
+  },
+  {
+    "id": "mcp-skills-checkbox-row-enter",
+    "from": "mcp-skills-checkbox-off",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "mcp-skills-checkbox-row-space",
+    "from": "mcp-skills-checkbox-off",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "mcp-skills-checkbox-box-enter",
+    "from": "mcp-skills-checkbox-off",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "mcp-skills-checkbox-box-space",
+    "from": "mcp-skills-checkbox-off",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "mcp-skills-checkbox-write-rollback",
+    "from": "mcp-skills-checkbox-write-error",
+    "steps": [{ "press": "mcp-skills-checkbox-write-error-checkbox" }]
+  },
+  {
+    "id": "mcp-skills-checkbox-narrow-help-hover",
+    "from": "mcp-skills-checkbox-narrow",
+    "steps": [
+      { "hover": "mcp-skills-checkbox-narrow-info" },
+      { "waitFor": "mcp-skills-checkbox-narrow-info-tooltip" }
+    ]
+  },
+  {
+    "id": "mcp-skills-checkbox-rtl-help-press",
+    "from": "mcp-skills-checkbox-rtl",
+    "steps": [
+      { "press": "mcp-skills-checkbox-rtl-info" },
+      { "waitFor": "mcp-skills-checkbox-rtl-info-tooltip" }
+    ]
+  },
+  {
+    "id": "mcp-skills-checkbox-disabled-help",
+    "from": "mcp-skills-checkbox-loading",
+    "steps": [
+      { "press": "mcp-skills-checkbox-loading-info" },
+      { "waitFor": "mcp-skills-checkbox-loading-info-tooltip" }
+    ]
+  },
+  {
+    "id": "mcp-skills-checkbox-help-focus",
+    "from": "mcp-skills-checkbox-off",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "mcp-skills-checkbox-off-info-tooltip" }
+    ]
+  },
+  {
+    "id": "mcp-skills-checkbox-help-escape",
+    "from": "mcp-skills-checkbox-off",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "mcp-skills-checkbox-off-info-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "mcp-skills-checkbox-help-enter",
+    "from": "mcp-skills-checkbox-off",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "mcp-skills-checkbox-off-info-tooltip" },
+      { "key": "Escape" },
+      { "key": "Enter" },
+      { "waitFor": "mcp-skills-checkbox-off-info-tooltip" }
+    ]
+  },
+  {
+    "id": "mcp-skills-checkbox-help-dismiss-press",
+    "from": "mcp-skills-checkbox-rtl",
+    "steps": [
+      { "press": "mcp-skills-checkbox-rtl-info" },
+      { "waitFor": "mcp-skills-checkbox-rtl-info-tooltip" },
+      { "press": "mcp-skills-checkbox-rtl-info" }
+    ]
+  },
+  {
+    "id": "mcp-skills-checkbox-help-dismiss-outside",
+    "from": "mcp-skills-checkbox-rtl",
+    "steps": [
+      { "press": "mcp-skills-checkbox-rtl-info" },
+      { "waitFor": "mcp-skills-checkbox-rtl-info-tooltip" },
+      { "press": "mcp-skills-checkbox-off" }
+    ]
+  }
+]

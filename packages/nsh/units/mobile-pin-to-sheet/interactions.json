@@ -1,0 +1,95 @@
+[
+  {
+    "id": "mobile-pin-to-sheet-opened",
+    "from": "mobile-pin-to-sheet-closed",
+    "steps": [
+      { "press": "mobile-pin-to-sheet-closed-open" },
+      { "waitFor": "mobile-pin-to-sheet-closed-pinned" }
+    ]
+  },
+  {
+    "id": "mobile-pin-to-sheet-keyboard",
+    "from": "mobile-pin-to-sheet-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "mobile-pin-to-sheet-closed-pinned" },
+      { "key": "Escape" },
+      { "waitFor": "mobile-pin-to-sheet-closed-open" }
+    ]
+  },
+  {
+    "id": "mobile-pin-to-sheet-space-opened",
+    "from": "mobile-pin-to-sheet-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "mobile-pin-to-sheet-closed-pinned" }
+    ]
+  },
+  {
+    "id": "mobile-pin-to-sheet-close-hover",
+    "from": "mobile-pin-to-sheet-base",
+    "steps": [{ "hover": "panel-close" }]
+  },
+  {
+    "id": "mobile-pin-to-sheet-dismissed",
+    "from": "mobile-pin-to-sheet-base",
+    "steps": [{ "press": "panel-close" }, { "waitFor": "mobile-pin-to-sheet-base-open" }]
+  },
+  {
+    "id": "mobile-pin-to-sheet-backdrop",
+    "from": "mobile-pin-to-sheet-base",
+    "steps": [{ "press": "panel-overlay" }, { "waitFor": "mobile-pin-to-sheet-base-open" }]
+  },
+  {
+    "id": "mobile-pin-to-sheet-pin-default",
+    "from": "mobile-pin-to-sheet-named",
+    "steps": [{ "press": "mobile-pin-to-sheet-named-pinned" }, { "waitFor": "mobile-pin-to-sheet-named-open" }]
+  },
+  {
+    "id": "mobile-pin-to-sheet-pin-named",
+    "from": "mobile-pin-to-sheet-default",
+    "steps": [{ "press": "mobile-pin-to-sheet-default-list-release" }, { "waitFor": "mobile-pin-to-sheet-default-open" }]
+  },
+  {
+    "id": "mobile-pin-to-sheet-reopen-selected",
+    "from": "mobile-pin-to-sheet-base",
+    "steps": [
+      { "press": "mobile-pin-to-sheet-base-pinned" },
+      { "waitFor": "mobile-pin-to-sheet-base-open" },
+      { "press": "mobile-pin-to-sheet-base-open" },
+      { "waitFor": "mobile-pin-to-sheet-base-pinned" }
+    ]
+  },
+  {
+    "id": "mobile-pin-to-sheet-reselect-default",
+    "from": "mobile-pin-to-sheet-default",
+    "steps": [{ "press": "mobile-pin-to-sheet-default-pinned" }, { "waitFor": "mobile-pin-to-sheet-default-open" }]
+  },
+  {
+    "id": "mobile-pin-to-sheet-reselect-named",
+    "from": "mobile-pin-to-sheet-named",
+    "steps": [{ "press": "mobile-pin-to-sheet-named-list-release" }, { "waitFor": "mobile-pin-to-sheet-named-open" }]
+  },
+  {
+    "id": "mobile-pin-to-sheet-unpinned",
+    "from": "mobile-pin-to-sheet-named",
+    "steps": [{ "press": "mobile-pin-to-sheet-named-unpin" }, { "waitFor": "mobile-pin-to-sheet-named-open" }]
+  },
+  {
+    "id": "mobile-pin-to-sheet-new-list-request",
+    "from": "mobile-pin-to-sheet-base",
+    "steps": [{ "press": "mobile-pin-to-sheet-base-new-list" }, { "waitFor": "mobile-pin-to-sheet-base-create" }]
+  },
+  {
+    "id": "mobile-pin-to-sheet-created-list",
+    "from": "mobile-pin-to-sheet-base",
+    "steps": [
+      { "press": "mobile-pin-to-sheet-base-new-list" },
+      { "waitFor": "mobile-pin-to-sheet-base-create" },
+      { "press": "mobile-pin-to-sheet-base-create" },
+      { "waitFor": "mobile-pin-to-sheet-base-open" }
+    ]
+  }
+]

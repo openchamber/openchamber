@@ -1,0 +1,7 @@
+[
+  {
+    "id": "claude-code-sign-in-external-keyboard-focus",
+    "from": "claude-code-sign-in-external",
+    "steps": [{ "key": "Tab" }]
+  }
+]

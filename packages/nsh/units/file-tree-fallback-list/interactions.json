@@ -1,0 +1,9 @@
+[
+  {
+    "id": "file-tree-fallback-list-result-hovered",
+    "from": "file-tree-fallback-list-results",
+    "steps": [
+      { "hover": "file-tree-fallback-list-results-result-0" }
+    ]
+  }
+]

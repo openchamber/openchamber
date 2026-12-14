@@ -1,6 +1,9 @@
+use std::sync::Arc;
 use std::time::Duration;
 
+use nsh_core::access::{Access, Capabilities, WebOrigin, parse_url};
 use nsh_core::prelude::*;
+use nsh_core::runtime::{WebSocketConnection, open_paired_socket};
 use opencode_kit::client::{ForwardedAnswer, Server};
 
 /// One header of a bridged request or of the server's answer.
@@ -33,6 +36,8 @@ pub struct RouteStreamEvent {
     pub status: Option<u16>,
     /// The answer's content type (`open`).
     pub content_type: Option<String>,
+    /// The answer's declared byte length (`open`).
+    pub content_length: Option<String>,
     /// A piece of the body (`bytes`).
     pub bytes: Option<Vec<u8>>,
     /// Why the stream stopped (`error`).
@@ -41,11 +46,16 @@ pub struct RouteStreamEvent {
 
 impl RouteStreamEvent {
     pub(super) fn new(kind: &str) -> Self {
-        Self { kind: kind.to_owned(), status: None, content_type: None, bytes: None, message: None }
+        Self { kind: kind.to_owned(), status: None, content_type: None, content_length: None, bytes: None, message: None }
     }
 
-    pub(super) fn open(status: u16, content_type: String) -> Self {
-        Self { status: Some(status), content_type: Some(content_type), ..Self::new("open") }
+    pub(super) fn open(status: u16, content_type: String, content_length: Option<u64>) -> Self {
+        Self {
+            status: Some(status),
+            content_type: Some(content_type),
+            content_length: content_length.map(|length| length.to_string()),
+            ..Self::new("open")
+        }
     }
 
     pub(super) fn bytes(bytes: &[u8]) -> Self {
@@ -72,6 +82,50 @@ impl Routes {
         crate::sync::hub().map(|server| server.base)
     }
 
+    /// Opens the terminal upgrade on the connected hub with its HTTP origin.
+    /// The resolver's URL may carry a short-lived credential, so handshake
+    /// tracing and raw connector errors must not expose it.
+    pub async fn terminal_socket(url: String, mut sys: System) -> Result<Instance<WebSocketConnection>, String> {
+        let base = Self::connected_base().ok_or("not connected")?;
+        let origin = WebOrigin::parse(&base).map_err(|_| "Invalid native hub origin")?.to_string();
+        let ws_origin = format!("ws{}", &origin["http".len()..]);
+        let route = url.strip_prefix(&ws_origin).ok_or("Terminal socket has a different origin")?;
+        if route_path(route)?.split('?').next() != Some("/api/terminal/ws") {
+            return Err("Invalid terminal socket route".into());
+        }
+        // Data.connect already authorizes native requests to this hub. Give
+        // only this upgrade that same reach, without changing the VM's access.
+        // Preserve the embedding host's grant, refusal hook and quota.
+        sys.access = Arc::new(Access {
+            declared: socket_capabilities(&origin, "/api/terminal/ws")?,
+            granted: sys.access.granted.clone(),
+        });
+        let socket = open_paired_socket(url, origin, sys)
+            .await
+            .map_err(|_| "Terminal socket connection refused")?;
+        if Self::connected_base().as_deref() != Some(base.as_str()) {
+            return Err("The native connection changed before the terminal opened".into());
+        }
+        Ok(Instance::new(socket))
+    }
+
+    pub async fn guest_surface_socket(url: String, mut sys: System) -> Result<Instance<WebSocketConnection>, String> {
+        let base = Self::connected_base().ok_or("not connected")?;
+        let origin = WebOrigin::parse(&base).map_err(|_| "Invalid native hub origin")?.to_string();
+        let path = guest_surface_socket_path(&base, &origin, &url)?;
+        sys.access = Arc::new(Access {
+            declared: socket_capabilities(&origin, path)?,
+            granted: sys.access.granted.clone(),
+        });
+        let socket = open_paired_socket(url, origin, sys)
+            .await
+            .map_err(|_| "Guest surface socket connection refused")?;
+        if Self::connected_base().as_deref() != Some(base.as_str()) {
+            return Err("The native connection changed before the guest surface opened".into());
+        }
+        Ok(Instance::new(socket))
+    }
+
     /// Sends one request to the connected OpenChamber server. `path` is the
     /// route with its query (`/api/config?directory=…`), never a URL; the
     /// connection's credential goes with it, and of `headers` only the
@@ -96,8 +150,8 @@ impl Routes {
     /// same go as for `request`, with the connection's credential. The stream
     /// has no overall deadline; 75 seconds without a byte, longer than any
     /// heartbeat the server sends, ends it as `error`. Rejects before
-    /// `Data.connect`, for a path that is not one, and on the web, where the
-    /// browser streams.
+    /// `Data.connect` and for an invalid path. The web supports file downloads
+    /// here; live event feeds have their own browser reader.
     pub fn open_stream(path: String, headers: Vec<RouteHeader>, expected_base: Option<String>) -> Result<u32, String> {
         let path = route_path(&path)?.to_owned();
         let server = crate::sync::hub().ok_or("not connected")?;
@@ -120,14 +174,45 @@ impl Routes {
     }
 }
 
+fn guest_surface_socket_path<'a>(base: &str, origin: &str, url: &'a str) -> Result<&'a str, String> {
+    let ws_origin = format!("ws{}", &origin["http".len()..]);
+    let route = url.strip_prefix(&ws_origin).ok_or("Guest surface socket has a different origin")?;
+    let path = route_path(route)?.split('?').next().unwrap_or_default();
+    let prefix = parse_url(base).ok_or("Invalid native hub base")?.path.trim_end_matches('/');
+    let guest_id = path.strip_prefix(prefix)
+        .and_then(|path| path.strip_prefix("/api/guests/"))
+        .and_then(|path| path.strip_suffix("/surface/ws"))
+        .ok_or("Invalid guest surface socket route")?;
+    let mut id = guest_id.bytes();
+    if !id.next().is_some_and(|byte| byte.is_ascii_lowercase())
+        || !id.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-') {
+        return Err("Invalid guest surface socket route".into());
+    }
+    Ok(path)
+}
+
+fn socket_capabilities(origin: &str, path: &str) -> Result<Capabilities, String> {
+    let parts = parse_url(origin).ok_or("Invalid native hub origin")?;
+    let (scheme, default_port) = if parts.scheme == "https" { ("wss", 443) } else { ("ws", 80) };
+    Capabilities::from_json(&serde_json::json!({
+        "network": { "http": [{
+            "host": parts.host,
+            "port": parts.port.unwrap_or(default_port),
+            "schemes": [scheme],
+            "methods": ["GET"],
+            "paths": [path]
+        }] }
+    })).map_err(|_| "Invalid native socket grant".to_owned())
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn open_route_stream(server: Server, path: String, headers: Vec<(String, String)>) -> Result<u32, String> {
     super::stream::open(server, path, headers)
 }
 
 #[cfg(target_arch = "wasm32")]
-fn open_route_stream(_server: Server, _path: String, _headers: Vec<(String, String)>) -> Result<u32, String> {
-    Err("On the web the browser streams OpenChamber routes itself".into())
+fn open_route_stream(server: Server, path: String, headers: Vec<(String, String)>) -> Result<u32, String> {
+    super::web_file_stream::open(server, path, headers)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -136,8 +221,8 @@ async fn read_route_stream(id: u32) -> Vec<RouteStreamEvent> {
 }
 
 #[cfg(target_arch = "wasm32")]
-async fn read_route_stream(_id: u32) -> Vec<RouteStreamEvent> {
-    Vec::new()
+async fn read_route_stream(id: u32) -> Vec<RouteStreamEvent> {
+    super::web_file_stream::read(id).await
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -146,10 +231,12 @@ fn close_route_stream(id: u32) {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn close_route_stream(_id: u32) {}
+fn close_route_stream(id: u32) {
+    super::web_file_stream::close(id);
+}
 
 #[cfg(not(target_arch = "wasm32"))]
-async fn send_route(server: Server, method: &'static str, path: String, headers: Vec<(String, String)>, body: Option<Vec<u8>>) -> Result<RouteAnswer, String> {
+pub(crate) async fn send_route(server: Server, method: &'static str, path: String, headers: Vec<(String, String)>, body: Option<Vec<u8>>) -> Result<RouteAnswer, String> {
     crate::sync::off_thread(move || forward(&server, method, &path, &headers, body.as_deref())).await?
 }
 
@@ -157,14 +244,14 @@ async fn send_route(server: Server, method: &'static str, path: String, headers:
 /// holds the page while the request is out and refuses message pages and
 /// file reads.
 #[cfg(target_arch = "wasm32")]
-async fn send_route(server: Server, method: &'static str, path: String, headers: Vec<(String, String)>, body: Option<Vec<u8>>) -> Result<RouteAnswer, String> {
+pub(crate) async fn send_route(server: Server, method: &'static str, path: String, headers: Vec<(String, String)>, body: Option<Vec<u8>>) -> Result<RouteAnswer, String> {
     let url = format!("{}{path}", server.base);
     let answer = crate::sync::page_fetch::send(&server, method, &url, &headers, body.as_deref(), TIMEOUT, BODY_LIMIT).await?;
     Ok(answer_of(ForwardedAnswer { status: answer.status, headers: answer.headers, body: answer.body }))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn forward(server: &Server, method: &str, path: &str, headers: &[(String, String)], body: Option<&[u8]>) -> Result<RouteAnswer, String> {
+fn forward(server: &Server, method: &str, path: &str, headers: &[(String, String)], body: Option<&[u8]>) -> Result<RouteAnswer, String> {
     let headers: Vec<(&str, &str)> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
     let answer = server.forward(method, path, &headers, body, TIMEOUT, BODY_LIMIT).map_err(|error| error.to_string())?;
     Ok(answer_of(answer))
@@ -298,3 +385,44 @@ mod tests {
         assert_eq!(route_method("patch"), Ok("PATCH"));
     }
 }
+    #[test]
+    fn terminal_grant_only_covers_the_selected_hub_upgrade() {
+        let access = Access {
+            declared: socket_capabilities("http://127.0.0.1:60712", "/api/terminal/ws").unwrap(),
+            granted: None,
+        };
+        assert!(access.allows_websocket("ws://127.0.0.1:60712/api/terminal/ws?directory=%2Fwork"));
+        for url in [
+            "ws://127.0.0.1:57123/api/terminal/ws",
+            "ws://localhost:60712/api/terminal/ws",
+            "ws://127.0.0.1:60712/api/global/event/ws",
+            "ws://127.0.0.1:60712/api/terminal/ws/extra",
+            "wss://127.0.0.1:60712/api/terminal/ws",
+        ] {
+            assert!(!access.allows_websocket(url), "{url}");
+        }
+        assert!(!access.allows_http("GET", "http://127.0.0.1:60712/api/terminal/ws"));
+    }
+
+    #[test]
+    fn guest_surface_grant_only_covers_one_surface_on_the_connected_base() {
+        let origin = "https://hub.example";
+        let base = "https://hub.example/app/";
+        let url = "wss://hub.example/app/api/guests/guest-1/surface/ws?oc_url_token=fixture";
+        let path = guest_surface_socket_path(base, origin, url).unwrap();
+        let access = Access {
+            declared: socket_capabilities(origin, path).unwrap(),
+            granted: None,
+        };
+        assert!(access.allows_websocket(url));
+        assert!(!access.allows_websocket("wss://hub.example/app/api/guests/guest-2/surface/ws"));
+        for denied in [
+            "wss://other.example/app/api/guests/guest-1/surface/ws",
+            "wss://hub.example/api/guests/guest-1/surface/ws",
+            "wss://hub.example/app/api/guests/a%2fb/surface/ws",
+            "wss://hub.example/app/api/guests/guest-1/surface/ws/other",
+            "wss://hub.example/app/api/terminal/ws",
+        ] {
+            assert!(guest_surface_socket_path(base, origin, denied).is_err(), "{denied}");
+        }
+    }

@@ -1,0 +1,6 @@
+[
+  { "id": "lead-track-row-hover", "from": "lead-track-row-done", "steps": [{ "hover": "lead-track-row-done-open" }] },
+  { "id": "lead-track-row-focus", "from": "lead-track-row-failed", "steps": [{ "focus": "lead-track-row-failed-open" }] },
+  { "id": "lead-track-row-waiting-hover", "from": "lead-track-row-waiting", "steps": [{ "hover": "lead-track-row-waiting-open" }] },
+  { "id": "lead-track-row-plain-hover", "from": "lead-track-row-plain", "steps": [{ "hover": "lead-track-row-plain" }] }
+]

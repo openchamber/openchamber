@@ -1,0 +1,38 @@
+[
+  {
+    "id": "crossfade-zone-headers-pointer-activation",
+    "from": "crossfade-zone-headers-virtual",
+    "steps": [
+      { "press": "crossfade-zone-headers-virtual-header-0-button" }
+    ]
+  },
+  {
+    "id": "crossfade-zone-headers-keyboard-activation",
+    "from": "crossfade-zone-headers-virtual",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "crossfade-zone-headers-focused-handoff",
+    "from": "crossfade-zone-headers-virtual",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "crossfade-zone-headers-virtual-header-1-button" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "crossfade-zone-headers-disabled-button",
+    "from": "crossfade-zone-headers-virtual",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "crossfade-zone-headers-virtual-header-1-button" },
+      { "key": "Tab" }
+    ]
+  }
+]

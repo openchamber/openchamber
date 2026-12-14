@@ -1,0 +1,93 @@
+[
+  {
+    "id": "context-rail-surfaces-dialog-reopened",
+    "from": "context-rail-surfaces-dialog-closed",
+    "steps": [
+      { "press": "context-rail-surfaces-dialog-closed-trigger" },
+      { "waitFor": "context-rail-surfaces-dialog-closed-title" }
+    ]
+  },
+  {
+    "id": "context-rail-surfaces-dialog-toggle",
+    "from": "context-rail-surfaces-dialog",
+    "steps": [
+      { "press": "layout.context-rail.surface.context" },
+      { "waitFor": "context-rail-surfaces-dialog-show-all" }
+    ]
+  },
+  {
+    "id": "context-rail-surfaces-dialog-restored",
+    "from": "context-rail-surfaces-dialog-all-hidden",
+    "steps": [
+      { "press": "context-rail-surfaces-dialog-all-hidden-show-all" }
+    ]
+  },
+  {
+    "id": "context-rail-surfaces-dialog-keyboard-picked-up",
+    "from": "context-rail-surfaces-dialog",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "context-rail-surfaces-dialog-keyboard-reordered",
+    "from": "context-rail-surfaces-dialog-partly-hidden",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "key": "ArrowDown" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "context-rail-surfaces-dialog-extension-reordered",
+    "from": "context-rail-surfaces-dialog-extension",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "key": "ArrowDown" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "context-rail-surfaces-dialog-drag-cancelled",
+    "from": "context-rail-surfaces-dialog",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "key": "ArrowDown" },
+      { "key": "Escape" },
+      { "waitFor": "context-rail-surfaces-dialog-title" }
+    ]
+  },
+  {
+    "id": "context-rail-surfaces-dialog-escape-dismissed",
+    "from": "context-rail-surfaces-dialog",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "key": "ArrowDown" },
+      { "key": "Escape" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "context-rail-surfaces-dialog-keyboard-toggle",
+    "from": "context-rail-surfaces-dialog",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "context-rail-surfaces-dialog-show-all" }
+    ]
+  },
+  {
+    "id": "context-rail-surfaces-dialog-handle-tooltip",
+    "from": "context-rail-surfaces-dialog",
+    "steps": [
+      { "hover": "layout.context-rail.surface.context-reorder" },
+      { "waitFor": "layout.context-rail.surface.context-reorder-tooltip" }
+    ]
+  }
+]

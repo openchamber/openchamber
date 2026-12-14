@@ -1,0 +1,20 @@
+[
+  {
+    "id": "select-another-project",
+    "from": "move",
+    "contract": "The current folder row source ~/projects/source is disabled and skipped by Tab. The Destination ~/projects/destination button shows the hover fill on keyboard focus and closes on Space, Enter, or a press.",
+    "steps": [{ "focus": "move-project-destination" }, { "key": "Enter" }]
+  },
+  {
+    "id": "choose-another-folder",
+    "from": "move",
+    "contract": "Pressing the enabled Choose folder… button opens the directory dialog and focus follows to it. Escape dismisses the chooser and restores the move dialog.",
+    "steps": [{ "focus": "move-choose" }, { "key": "Space" }, { "key": "Escape" }, { "waitFor": "move-project-destination" }]
+  },
+  {
+    "id": "dismiss-move",
+    "from": "move",
+    "contract": "Escape, a backdrop press or the enabled Close button dismisses the modal and restores the previous focus without moving the session.",
+    "steps": [{ "focus": "move-project-destination" }, { "key": "Escape" }]
+  }
+]

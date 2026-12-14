@@ -1,0 +1,42 @@
+[
+  {
+    "id": "integrate-conflict-card-hover",
+    "from": "integrate-conflict-card-base",
+    "steps": [
+      { "hover": "integrate-conflict-card-base-current" },
+      { "waitFor": "integrate-conflict-card-base-current-tooltip" }
+    ]
+  },
+  {
+    "id": "integrate-conflict-card-tooltip-dismissed",
+    "from": "integrate-conflict-card-base",
+    "steps": [
+      { "hover": "integrate-conflict-card-base-current" },
+      { "waitFor": "integrate-conflict-card-base-current-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "integrate-conflict-card-keyboard-focus",
+    "from": "integrate-conflict-card-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "integrate-conflict-card-base-abort-tooltip" }
+    ]
+  },
+  {
+    "id": "integrate-conflict-card-abort-by-keyboard",
+    "from": "integrate-conflict-card-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "integrate-conflict-card-no-active-session",
+    "from": "integrate-conflict-card-base",
+    "steps": [
+      { "press": "integrate-conflict-card-base-new" }
+    ]
+  }
+]

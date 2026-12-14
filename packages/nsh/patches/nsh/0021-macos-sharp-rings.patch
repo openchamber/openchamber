@@ -1,0 +1,90 @@
+diff --git a/crates/nsh-platform-macos/src/visual.rs b/crates/nsh-platform-macos/src/visual.rs
+index 4dddba9..9252a00 100644
+--- a/crates/nsh-platform-macos/src/visual.rs
++++ b/crates/nsh-platform-macos/src/visual.rs
+@@ -999,6 +999,13 @@ impl Visual {
+         for (l, s) in casters.iter().zip(shadows.iter().rev()) {
+             let shape = grow(local, s.spread.0 as CGFloat);
+             l.setFrame(local);
++            if s.blur.0 <= 0.0 {
++                // The box itself is hidden by the mask, or by the opaque
++                // fill above when covered.
++                let moved = offset(shape, s.offset_x.0, s.offset_y.0);
++                solid(l, &rounded(moved, grown(radii, s.spread)), s);
++                continue;
++            }
+             let path = rounded(shape, grown(radii, s.spread));
+             cast(l, &path, &content, s, s.offset_x.0, s.offset_y.0);
+             if covered {
+@@ -1079,6 +1086,11 @@ impl Visual {
+             }
+             add_reversed(&path, hole, grown(inner_radii, -s.spread));
+             l.setFrame(local);
++            if s.blur.0 <= 0.0 {
++                // The frame around the hole, clipped to the padding box.
++                solid(l, &path, s);
++                continue;
++            }
+             cast(l, &path, &content, s, 0.0, 0.0);
+         }
+     }
+@@ -1607,6 +1619,19 @@ fn cast(
+     l.setShadowRadius(s.blur.0 as CGFloat / 2.0);
+ }
+ 
++/// A shadow without blur (a ring, `0 0 0 0.5px`) is its shape filled in its
++/// color. Core Animation softens a shadow of radius 0 too, over about three
++/// device pixels on a 2x screen, so a half-point ring showed as a faint
++/// band at a third of its color where CSS paints one sharp pixel.
++fn solid(l: &CAShapeLayer, path: &CGMutablePath, s: &BoxShadow) {
++    l.setPath(Some(path));
++    // SAFETY: an immutable Core Animation constant.
++    l.setFillRule(unsafe { kCAFillRuleEvenOdd });
++    l.setFillColor(cg_color(s.color).as_deref());
++    l.setShadowPath(None);
++    l.setShadowOpacity(0.0);
++}
++
+ /// Keeps `layers` at `n`, adding new ones from `make` to `parent`.
+ fn resize<L: AsRef<CALayer>>(
+     layers: &mut Vec<Retained<L>>,
+@@ -2241,6 +2266,39 @@ mod tests {
+         );
+     }
+ 
++    /// A ring (a shadow without blur) is a filled shape in its color, not a
++    /// shadow Core Animation softens: inside the padding box for an inset
++    /// one, the grown box for an outer one.
++    #[test]
++    fn a_ring_without_blur_is_a_sharp_shape() {
++        use objc2_core_graphics::CGPath;
++
++        let local = CGRect::new(CGPoint::ZERO, CGSize::new(120.0, 64.0));
++        let radii = CornerRadii::all(px(12.0));
++        let ring = |inset| BoxShadow {
++            offset_x: px(0.0),
++            offset_y: px(0.0),
++            blur: px(0.0),
++            spread: px(0.5),
++            color: Color(0x0000_0024),
++            inset,
++        };
++        let mut visual = Visual::default();
++        let layer = CALayer::new();
++        visual.set_insets(&layer, &[&ring(true)], local, radii, 0.0);
++        let (_, casters) = visual.insets.as_ref().expect("an inset holder");
++        assert_eq!(casters[0].shadowOpacity(), 0.0);
++        assert!(casters[0].shadowPath().is_none());
++        assert!(casters[0].fillColor().is_some());
++
++        let layer = CALayer::new();
++        visual.set_shadows(&layer, &[&ring(false)], local, radii, false);
++        let (_, casters) = visual.shadows.as_ref().expect("a shadow holder");
++        assert_eq!(casters[0].shadowOpacity(), 0.0);
++        let shape = casters[0].path().expect("the ring's shape");
++        assert_eq!(CGPath::bounding_box(Some(&*shape)), grow(local, 0.5));
++    }
++
+     /// `macos={{ backdrop }}` wins over glass and the blur; glass wins over
+     /// the blur; without either, the blur is a radius-exact [`PlainBlur`],
+     /// with a mask or without. Glass before macOS 26 leaves

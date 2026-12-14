@@ -1,4 +1,6 @@
-import { localStorage, sessionStorage } from "./storage";
+import { localStorage, sessionStorage, storageReady } from "./storage";
+
+await storageReady;
 
 Object.assign(globalThis, { __OPENCHAMBER_HOST_STORAGE__: { localStorage, sessionStorage } });
 

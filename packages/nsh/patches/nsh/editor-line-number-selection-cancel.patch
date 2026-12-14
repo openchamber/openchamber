@@ -1,0 +1,174 @@
+diff --git a/crates/nsh-base/src/editor/controller.rs b/crates/nsh-base/src/editor/controller.rs
+index 70be335..b980cb7 100644
+--- a/crates/nsh-base/src/editor/controller.rs
++++ b/crates/nsh-base/src/editor/controller.rs
+@@ -271,6 +271,19 @@ impl Ed {
+     /// Effects carrying the props into the state, each read on its own so a
+     /// prop's change does only its own work.
+     fn follow_props(&self) {
++        let ed = self.clone();
++        effect(move || {
++            let selection = ed.props.line_number_selection.get();
++            let shown = ed.props.line_numbers.get();
++            if ed.line_number_drag.get().is_some_and(|drag| {
++                !shown || selection != EditorLineNumberSelection::Range(Some(drag.range))
++            }) {
++                // Keep the responder through release to cancel the click,
++                // but stop reporting the range the app replaced.
++                ed.line_number_drag.set(None);
++                ed.autoscroll.borrow_mut().stop();
++            }
++        });
+         let ed = self.clone();
+         effect(move || {
+             let value = ed.props.value.get();
+@@ -1371,13 +1384,6 @@ impl Ed {
+         let Some(mut drag) = self.line_number_drag.get() else {
+             return;
+         };
+-        if !self.props.line_numbers.get_untracked()
+-            || self.props.line_number_selection.get_untracked()
+-                == EditorLineNumberSelection::Disabled
+-        {
+-            self.finish_line_number_drag();
+-            return;
+-        }
+         let y = page.y - drag.viewport_top;
+         let height = self.viewport.get_untracked().height;
+         let at = y.max(px(0.0)).min((height - px(1.0)).max(px(0.0)))
+diff --git a/crates/nsh-base/tests/base/editor.rs b/crates/nsh-base/tests/base/editor.rs
+index 49af7dc..1f3acd9 100644
+--- a/crates/nsh-base/tests/base/editor.rs
++++ b/crates/nsh-base/tests/base/editor.rs
+@@ -457,7 +457,7 @@ fn a_default_value_shows_its_rows_and_line_numbers() {
+ 
+ #[component]
+ fn LineNumberSelectionHarness() -> impl IntoElement {
+-    use nsh_base::editor::EditorLineNumberSelection as Mode;
++    use nsh_base::editor::{EditorLineNumberRange, EditorLineNumberSelection as Mode};
+     let mode = signal(Mode::Range(None));
+     let events = signal(String::new());
+     let legacy = signal(0);
+@@ -465,10 +465,26 @@ fn LineNumberSelectionHarness() -> impl IntoElement {
+     view()
+         .child(
+             view()
+-                .w(px(20.0))
++                .flex_row()
+                 .h(px(20.0))
+-                .test_id("disable")
+-                .on_press(move || mode.set(Mode::Disabled)),
++                .child(
++                    view()
++                        .w(px(20.0))
++                        .test_id("disable")
++                        .on_press(move || mode.set(Mode::Disabled)),
++                )
++                .child(
++                    view()
++                        .w(px(20.0))
++                        .test_id("reset")
++                        .on_press(move || mode.set(Mode::Range(None))),
++                )
++                .child(view().w(px(20.0)).test_id("replace").on_press(move || {
++                    mode.set(Mode::Range(Some(EditorLineNumberRange {
++                        start: 1,
++                        end: 2,
++                    })))
++                })),
+         )
+         .child(
+             view().w(px(600.0)).h(px(120.0)).child(
+@@ -511,26 +527,16 @@ fn number_gutter(app: &Headless) -> NodeId {
+     parent(parent(parent(number)))
+ }
+ 
+-#[test]
+-fn line_number_mouse_gestures_keep_the_text_selection_and_consume_release() {
+-    let mut app = start_component::<LineNumberSelectionHarness>("header");
+-    app.press("text:header").unwrap();
+-    app.press_key("shift+right").unwrap();
+-    let caret = app
+-        .screen()
+-        .texts()
+-        .into_iter()
+-        .find(|s| s.starts_with("Caret "))
+-        .unwrap()
+-        .to_owned();
+-    assert!(caret.contains('-'));
++fn gutter_mouse(
++    app: &Headless,
++) -> impl Fn(&mut Headless, nsh_core::TouchPhase, f32, f32, bool) + use<> {
+     use nsh_core::{
+         EventKind, EventPayload, PointerType, ROOT_ID, TouchEvent, TouchPhase, TouchPoint,
+     };
+-    let id = number_gutter(&app);
++    let id = number_gutter(app);
+     let gutter = format!("view:{id}");
+     let origin = app.screen().layout(&gutter).unwrap().unwrap().bounds.origin;
+-    let mouse = |app: &mut Headless, phase, x, y, shift| {
++    move |app: &mut Headless, phase, x, y, shift| {
+         let location = point(px(x), px(y));
+         app.engine().control().dispatch_event(
+             ROOT_ID,
+@@ -565,7 +571,25 @@ fn line_number_mouse_gestures_keep_the_text_selection_and_consume_release() {
+             })),
+         );
+         app.wait(Duration::from_millis(1)).unwrap();
+-    };
++    }
++}
++
++#[test]
++fn line_number_mouse_gestures_keep_the_text_selection_and_consume_release() {
++    use nsh_core::TouchPhase;
++    let mut app = start_component::<LineNumberSelectionHarness>("header");
++    app.press("text:header").unwrap();
++    app.press_key("shift+right").unwrap();
++    let caret = app
++        .screen()
++        .texts()
++        .into_iter()
++        .find(|s| s.starts_with("Caret "))
++        .unwrap()
++        .to_owned();
++    assert!(caret.contains('-'));
++    let gutter = format!("view:{}", number_gutter(&app));
++    let mouse = gutter_mouse(&app);
+     let drag = |app: &mut Headless, rows: &[f32], shift| {
+         mouse(app, TouchPhase::Start, 10.0, 70.0, shift);
+         for &y in rows {
+@@ -618,6 +642,33 @@ fn line_number_mouse_gestures_keep_the_text_selection_and_consume_release() {
+     see(&mut app, "Legacy 1");
+ }
+ 
++#[test]
++fn line_number_controlled_updates_cancel_the_drag_without_reporting_the_old_range() {
++    use nsh_core::{EventKind, EventPayload, TouchPhase, element::PressEvent};
++    for change in ["id:reset", "id:disable", "id:replace"] {
++        let mut app = start_component::<LineNumberSelectionHarness>("header");
++        let mouse = gutter_mouse(&app);
++        let id = number_gutter(&app);
++        mouse(&mut app, TouchPhase::Start, 10.0, 70.0, false);
++        mouse(&mut app, TouchPhase::Move, 90.0, 90.0, false);
++        see(&mut app, "Events Start:4-4 Drag:4-5");
++        app.press(change).unwrap();
++        mouse(&mut app, TouchPhase::End, 10.0, 90.0, false);
++        assert!(app.shows("Events Start:4-4 Drag:4-5"), "{change}");
++        app.engine().control().dispatch_event(
++            id,
++            EventKind::Press,
++            EventPayload::Press(PressEvent {
++                position: point(px(10.0), px(90.0)),
++                ..Default::default()
++            }),
++        );
++        app.wait(Duration::from_millis(1)).unwrap();
++        assert!(app.shows("Events Start:4-4 Drag:4-5"), "{change}");
++        assert!(app.shows("Legacy 0"), "{change}");
++    }
++}
++
+ #[test]
+ fn line_number_touch_taps_extend_and_clear_but_the_fold_lane_still_folds() {
+     let mut config = EngineConfig {

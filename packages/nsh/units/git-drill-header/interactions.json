@@ -1,0 +1,60 @@
+[
+  {
+    "id": "git-drill-header-hovered",
+    "from": "git-drill-header-base",
+    "steps": [
+      { "key": "Escape" },
+      { "hover": "git-drill-header-base-back" },
+      { "waitFor": "git-drill-header-base-back-tooltip" }
+    ]
+  },
+  {
+    "id": "git-drill-header-dismissed",
+    "from": "git-drill-header-base",
+    "steps": [
+      { "key": "Escape" },
+      { "hover": "git-drill-header-base-back" },
+      { "waitFor": "git-drill-header-base-back-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "git-drill-header-back-pressed",
+    "from": "git-drill-header-base",
+    "steps": [
+      { "press": "git-drill-header-base-back" }
+    ]
+  },
+  {
+    "id": "git-drill-header-back-enter",
+    "from": "git-drill-header-focus",
+    "steps": [
+      { "waitFor": "git-drill-header-focus-back-tooltip" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "git-drill-header-tabbed",
+    "from": "git-drill-header-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "git-drill-header-base-back-tooltip" }
+    ]
+  },
+  {
+    "id": "git-drill-header-back-space",
+    "from": "git-drill-header-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "git-drill-header-base-back-tooltip" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "git-drill-header-action-pressed",
+    "from": "git-drill-header-action",
+    "steps": [
+      { "press": "git-drill-header-action-action" }
+    ]
+  }
+]

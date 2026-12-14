@@ -1,0 +1,82 @@
+[
+  {
+    "id": "session-ai-rename-menu-item-choose",
+    "from": "session-ai-rename-menu-item-ready",
+    "steps": [{ "press": "session-ai-rename-menu-item-ready" }]
+  },
+  {
+    "id": "session-ai-rename-menu-item-retry",
+    "from": "session-ai-rename-menu-item-error",
+    "steps": [{ "press": "session-ai-rename-menu-item-error" }]
+  },
+  {
+    "id": "session-ai-rename-menu-item-choose-narrow",
+    "from": "session-ai-rename-menu-item-narrow",
+    "steps": [{ "press": "session-ai-rename-menu-item-narrow" }]
+  },
+  {
+    "id": "session-ai-rename-menu-item-choose-rtl",
+    "from": "session-ai-rename-menu-item-rtl",
+    "steps": [{ "press": "session-ai-rename-menu-item-rtl" }]
+  },
+  {
+    "id": "session-ai-rename-menu-item-keyboard-highlight",
+    "from": "session-ai-rename-menu-item-error",
+    "steps": [{ "key": "End" }]
+  },
+  {
+    "id": "session-ai-rename-menu-item-keyboard-retry",
+    "from": "session-ai-rename-menu-item-error",
+    "steps": [{ "key": "End" }, { "key": "ArrowUp" }, { "key": "ArrowDown" }, { "key": "Enter" }]
+  },
+  {
+    "id": "session-ai-rename-menu-item-keyboard-choose",
+    "from": "session-ai-rename-menu-item-ready",
+    "steps": [{ "key": "End" }, { "key": "ArrowUp" }, { "key": " " }]
+  },
+  {
+    "id": "session-ai-rename-menu-item-keyboard-cancel",
+    "from": "session-ai-rename-menu-item-error",
+    "steps": [{ "key": "End" }, { "key": "Escape" }]
+  },
+  {
+    "id": "session-ai-rename-menu-item-checking-hint",
+    "from": "session-ai-rename-menu-item-checking",
+    "steps": [{ "hover": "session-ai-rename-menu-item-checking-hint-trigger" }]
+  },
+  {
+    "id": "session-ai-rename-menu-item-ready-hint",
+    "from": "session-ai-rename-menu-item-ready",
+    "steps": [{ "hover": "session-ai-rename-menu-item-ready-hint-trigger" }]
+  },
+  {
+    "id": "session-ai-rename-menu-item-empty-hint",
+    "from": "session-ai-rename-menu-item-empty",
+    "steps": [{ "hover": "session-ai-rename-menu-item-empty-hint-trigger" }]
+  },
+  {
+    "id": "session-ai-rename-menu-item-error-hint",
+    "from": "session-ai-rename-menu-item-error",
+    "steps": [{ "hover": "session-ai-rename-menu-item-error-hint-trigger" }]
+  },
+  {
+    "id": "session-ai-rename-menu-item-pending-hint",
+    "from": "session-ai-rename-menu-item-pending",
+    "steps": [{ "hover": "session-ai-rename-menu-item-pending-hint-trigger" }]
+  },
+  {
+    "id": "session-ai-rename-menu-item-unsupported-hint",
+    "from": "session-ai-rename-menu-item-unsupported",
+    "steps": [{ "hover": "session-ai-rename-menu-item-unsupported-hint-trigger" }]
+  },
+  {
+    "id": "session-ai-rename-menu-item-missing-directory-hint",
+    "from": "session-ai-rename-menu-item-missing-directory",
+    "steps": [{ "hover": "session-ai-rename-menu-item-missing-directory-hint-trigger" }]
+  },
+  {
+    "id": "session-ai-rename-menu-item-no-small-model-hint",
+    "from": "session-ai-rename-menu-item-no-small-model",
+    "steps": [{ "hover": "session-ai-rename-menu-item-no-small-model-hint-trigger" }]
+  }
+]

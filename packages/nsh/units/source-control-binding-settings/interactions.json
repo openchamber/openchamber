@@ -1,0 +1,82 @@
+[
+  {
+    "id": "source-control-binding-settings-trigger",
+    "from": "source-control-binding-settings-closed",
+    "steps": [
+      { "press": "source-control-binding-settings-closed-trigger" },
+      { "waitFor": "source-control-binding-settings-closed" }
+    ]
+  },
+  {
+    "id": "source-control-binding-settings-press-settings",
+    "from": "source-control-binding-settings-open",
+    "steps": [{ "press": "source-control-binding-settings-open-settings" }]
+  },
+  {
+    "id": "source-control-binding-settings-press-close",
+    "from": "source-control-binding-settings-open",
+    "steps": [{ "press": "source-control-binding-settings-open-close" }]
+  },
+  {
+    "id": "source-control-binding-settings-press-close-icon",
+    "from": "source-control-binding-settings-open",
+    "steps": [{ "press": "source-control-binding-settings-open-close-icon" }]
+  },
+  {
+    "id": "source-control-binding-settings-press-backdrop",
+    "from": "source-control-binding-settings-sheet",
+    "steps": [{ "press": "source-control-binding-settings-sheet-backdrop" }]
+  },
+  {
+    "id": "source-control-binding-settings-escape",
+    "from": "source-control-binding-settings-open",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "source-control-binding-settings-keyboard-settings",
+    "from": "source-control-binding-settings-open",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "source-control-binding-settings-keyboard-close",
+    "from": "source-control-binding-settings-open",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "source-control-binding-settings-keyboard-close-icon",
+    "from": "source-control-binding-settings-open",
+    "steps": [{ "key": "Shift+Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "source-control-binding-settings-restore-focus",
+    "from": "source-control-binding-settings-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "source-control-binding-settings-closed" },
+      { "key": "Escape" },
+      { "key": "Enter" },
+      { "waitFor": "source-control-binding-settings-closed" }
+    ]
+  },
+  {
+    "id": "source-control-binding-settings-focus-settings",
+    "from": "source-control-binding-settings-open",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }]
+  },
+  {
+    "id": "source-control-binding-settings-hover-settings",
+    "from": "source-control-binding-settings-open",
+    "steps": [{ "hover": "source-control-binding-settings-open-settings" }]
+  },
+  {
+    "id": "source-control-binding-settings-hover-close",
+    "from": "source-control-binding-settings-open",
+    "steps": [{ "hover": "source-control-binding-settings-open-close" }]
+  },
+  {
+    "id": "source-control-binding-settings-hover-close-icon",
+    "from": "source-control-binding-settings-open",
+    "steps": [{ "hover": "source-control-binding-settings-open-close-icon" }]
+  }
+]

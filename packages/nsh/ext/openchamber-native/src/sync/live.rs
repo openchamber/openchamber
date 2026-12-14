@@ -8,18 +8,21 @@ use opencode_kit::model::{self, Message as KitMessage, Part as KitPart, ToolStat
 
 use crate::transcript::model::{FileData, Message, Part, PartKind, Role, ToolCall, ToolStatus};
 use crate::transcript::source::{SessionInfo, Snapshot};
+use crate::transcript::store::{LiveUpdate, Slot, apply_live, message_count, mirrors_live_session};
 
 use super::with_store;
 
 /// The open session's history in the transcript store's model.
 pub(crate) fn snapshot() -> Result<Snapshot, String> {
-    let (id, title, directory, messages) = with_store(|store| {
+    let (id, title, directory, messages, revert, revert_cut) = with_store(|store| {
         let transcript = store.transcript.as_ref()?;
         Some((
             transcript.session.clone(),
             store.titles.get(&transcript.session).cloned().unwrap_or_default(),
             store.directories.get(&transcript.session).cloned().unwrap_or_else(|| store.project.clone()),
             transcript.messages.iter().map(message).collect(),
+            store.revert.clone(),
+            store.revert_cut.clone(),
         ))
     })
     .flatten()
@@ -27,22 +30,57 @@ pub(crate) fn snapshot() -> Result<Snapshot, String> {
     if id.is_empty() {
         return Err("no session is open".into());
     }
-    Ok(Snapshot { session: SessionInfo { id, title, directory }, messages })
+    Ok(Snapshot { session: SessionInfo { id, title, directory }, messages, revert, revert_cut })
+}
+
+/// The side session's history (`Data.followSide`) in the transcript
+/// store's model.
+pub(crate) fn side_snapshot() -> Result<Snapshot, String> {
+    let (id, title, directory, messages) = with_store(|store| {
+        let side = store.side.as_ref()?;
+        let id = side.transcript.session.clone();
+        Some((
+            id.clone(),
+            store.titles.get(&id).cloned().unwrap_or_default(),
+            store.directories.get(&id).cloned().unwrap_or_else(|| store.project.clone()),
+            side.transcript.messages.iter().map(message).collect(),
+        ))
+    })
+    .flatten()
+    .ok_or("no side session is followed")?;
+    Ok(Snapshot { session: SessionInfo { id, title, directory }, messages, revert: None, revert_cut: None })
 }
 
 /// Mirrors the messages from `from` into the transcript store, and its busy
 /// state, after the engine applied a drain.
-pub(super) fn mirror(from: usize) {
+pub(super) fn mirror(from: usize, prepended: bool) {
     let mirrored = with_store(|store| {
         let transcript = store.transcript.as_ref()?;
-        if !crate::transcript::store::mirrors_live_session(&transcript.session) { return None; }
-        let from = from.min(transcript.messages.len());
-        Some((transcript.messages[from..].iter().map(message).collect::<Vec<_>>(), transcript.busy()))
+        if !mirrors_live_session(Slot::Main, &transcript.session) { return None; }
+        let from = if store.revert.is_some() { 0 } else { from.min(transcript.messages.len()) };
+        Some((from, transcript.messages[from..].iter().map(message).collect::<Vec<_>>(), transcript.busy(), store.revert.clone(), store.revert_cut.clone()))
     })
     .flatten();
-    if let Some((messages, busy)) = mirrored {
-        let replace = from == 0 || crate::transcript::store::message_count() > messages.len() + from;
-        crate::transcript::store::apply_live(messages, busy, replace);
+    if let Some((from, messages, busy, revert, revert_cut)) = mirrored {
+        let update = if prepended { LiveUpdate::Prepend }
+            else if from == 0 || message_count(Slot::Main) > messages.len() + from { LiveUpdate::Replace }
+            else { LiveUpdate::Suffix };
+        apply_live(Slot::Main, messages, busy, update, revert, revert_cut);
+    }
+}
+
+/// [`mirror`] for the side session, into the side store.
+pub(super) fn mirror_side(from: usize) {
+    let mirrored = with_store(|store| {
+        let transcript = &store.side.as_ref()?.transcript;
+        if !mirrors_live_session(Slot::Side, &transcript.session) { return None; }
+        let from = from.min(transcript.messages.len());
+        Some((from, transcript.messages[from..].iter().map(message).collect::<Vec<_>>(), transcript.busy()))
+    })
+    .flatten();
+    if let Some((from, messages, busy)) = mirrored {
+        let update = if from == 0 || message_count(Slot::Side) > messages.len() + from { LiveUpdate::Replace } else { LiveUpdate::Suffix };
+        apply_live(Slot::Side, messages, busy, update, None, None);
     }
 }
 
@@ -62,6 +100,7 @@ fn message(message: &KitMessage) -> (Message, Vec<Part>) {
                     completed: None,
                     provider_id: None,
                     model_id: None,
+                    variant: None,
                     agent: None,
                     finish: None,
                     error: None,
@@ -73,7 +112,8 @@ fn message(message: &KitMessage) -> (Message, Vec<Part>) {
         KitMessage::Assistant(step) => {
             let live = step.completed.is_none() && !step.has_error();
             let completed = step.completed.get().map(|at| at as f64);
-            let finish = completed.map(|_| if step.has_error() { "error" } else { "stop" }.to_owned());
+            let called_tools = step.parts.iter().any(|part| matches!(part, KitPart::Tool(_)));
+            let finish = step_finish(completed.is_some(), step.has_error(), called_tools).map(str::to_owned);
             let model = step.model.as_deref();
             let parts = step
                 .parts
@@ -89,9 +129,18 @@ fn message(message: &KitMessage) -> (Message, Vec<Part>) {
                     completed,
                     provider_id: model.map(|model| model.provider.clone()),
                     model_id: model.map(|model| model.id.clone()),
+                    variant: model.map(|model| model.variant.clone()).filter(|variant| !variant.is_empty()),
                     agent: step.agent.as_ref().map(|agent| agent.as_ref().to_owned()),
                     finish,
-                    error: step.error().map(str::to_owned),
+                    error: step.error().map(|message| {
+                        let failure = step.failure();
+                        serde_json::json!({
+                            "type": failure.map_or("", |error| error.kind.as_str()),
+                            "message": message,
+                            "response": failure.and_then(|error| error.body.as_deref())
+                                .map(|body| serde_json::json!({ "body": body })),
+                        }).to_string()
+                    }),
                     parts: parts.iter().map(|part| part.id.clone()).collect(),
                 },
                 parts,
@@ -115,6 +164,7 @@ fn other_message(id: String) -> Message {
         completed: None,
         provider_id: None,
         model_id: None,
+        variant: None,
         agent: None,
         finish: None,
         error: None,
@@ -173,8 +223,9 @@ fn assistant_part(message_id: &str, index: usize, part: &KitPart, live: bool) ->
         },
         KitPart::Tool(tool) => {
             let status = tool_status(&tool.status);
+            let summary = tool.payload.summary();
             let text = match status {
-                ToolStatus::Error => tool.payload.summary().error().unwrap_or_default().to_owned(),
+                ToolStatus::Error => summary.error().unwrap_or_default().to_owned(),
                 _ => tool.payload.output(&tool.status).unwrap_or_default().to_owned(),
             };
             Part {
@@ -183,9 +234,10 @@ fn assistant_part(message_id: &str, index: usize, part: &KitPart, live: bool) ->
                 kind: PartKind::Tool,
                 text,
                 live: matches!(tool.status, KitStatus::Pending | KitStatus::Running),
-                started: tool.payload.summary().ran().map(|at| at as f64),
-                ended: None,
+                started: summary.started_at().map(|at| at as f64),
+                ended: summary.ended_at().map(|at| at as f64),
                 tool: Some(ToolCall {
+                    call_id: tool.id.to_string(),
                     name: tool.name.to_string(),
                     status,
                     input: tool.payload.input(),
@@ -198,11 +250,105 @@ fn assistant_part(message_id: &str, index: usize, part: &KitPart, live: bool) ->
     }
 }
 
+/// A completed step's `finish` as OpenCode's message records give it:
+/// `tool-calls` for a step that called tools (the turn goes on with
+/// another step), `stop` for one that ended the turn. opencode-kit keeps
+/// no finish reason, so the step's parts decide. The rows read it: an
+/// answer and its footer only follow a step that stopped, and a turn a
+/// prompt cut into between steps keeps its work in view
+/// (`carryingTurn` in `src/chat/rows.ts`).
+fn step_finish(completed: bool, failed: bool, called_tools: bool) -> Option<&'static str> {
+    match (completed, failed, called_tools) {
+        (false, _, _) => None,
+        (true, true, _) => Some("error"),
+        (true, false, true) => Some("tool-calls"),
+        (true, false, false) => Some("stop"),
+    }
+}
+
 fn tool_status(status: &KitStatus) -> ToolStatus {
     match status {
         KitStatus::Pending => ToolStatus::Pending,
         KitStatus::Running => ToolStatus::Running,
         KitStatus::Completed => ToolStatus::Completed,
         KitStatus::Error => ToolStatus::Error,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{assistant_part, message, model, step_finish};
+    use opencode_kit::model::{Message, Transcript, parse_wire_page, preview};
+    use serde_json::{Value, json};
+
+    #[test]
+    fn a_failed_step_keeps_its_provider_response_in_the_transcript() {
+        let step = model::parse_message(&json!({
+            "id": "msg_failed", "type": "assistant", "time": { "created": 1, "completed": 2 },
+            "error": { "type": "APIError", "message": "Fixture credentials were rejected.",
+                "response": { "body": "{\"error\":\"fixture\"}" } },
+        })).unwrap();
+        let (shell, parts) = message(&step);
+        assert!(parts.is_empty());
+        assert_eq!(shell.finish.as_deref(), Some("error"));
+        let error: Value = serde_json::from_str(&shell.error.unwrap()).unwrap();
+        assert_eq!(error["type"], "APIError");
+        assert_eq!(error["response"]["body"], "{\"error\":\"fixture\"}");
+    }
+
+    fn tool_times(message: &Message) -> (Option<f64>, Option<f64>) {
+        let Message::Assistant(step) = message else { panic!("expected an assistant step") };
+        let tool = assistant_part(&step.id, 0, step.parts.iter().next().unwrap(), false);
+        (tool.started, tool.ended)
+    }
+
+    #[test]
+    fn shell_tool_timing_agrees_between_live_and_history() {
+        let start = 1_800_000_000_123i64;
+        let end = start + 1_238;
+        for (terminal, status, expected_start, expected_end) in [
+            ("session.tool.success", "completed", Some(start), Some(end)),
+            ("session.tool.failed", "error", Some(start), Some(end)),
+            ("session.tool.failed", "error", None, Some(end)),
+            ("session.tool.success", "completed", Some(start), None),
+        ] {
+            let mut transcript = Transcript { session: "s".into(), ..Transcript::default() };
+            let event = |time| json!({
+                "sessionID": "s", "assistantMessageID": "a", "id": "shell-call", "name": "shell",
+                "eventCreated": time, "content": [{"type": "text", "text": "done"}],
+            });
+            transcript.apply_from("session.step.started", &event(None), 17);
+            transcript.apply_from("session.tool.input.started", &event(None), 18);
+            transcript.apply_from("session.tool.called", &event(expected_start), 19);
+            transcript.apply_from("session.tool.progress", &json!({
+                "sessionID": "s", "assistantMessageID": "a", "id": "shell-call", "metadata": {"output": "running"}
+            }), 20);
+            assert_eq!(tool_times(&transcript.messages[0]), (expected_start.map(|at| at as f64), None));
+            transcript.apply_from(terminal, &event(expected_end), 21);
+
+            let mut time = json!({"created": start - 200});
+            if let Some(at) = expected_start { time["ran"] = json!(at); }
+            if let Some(at) = expected_end { time["completed"] = json!(at); }
+            let raw = json!({"data": [{
+                "id": "a", "type": "assistant", "time": {"created": start - 300},
+                "content": [{"id": "shell-call", "type": "tool", "name": "shell", "time": time,
+                    "state": {"status": status, "input": {}, "content": [{"type": "text", "text": "done"}]}}]
+            }]}).to_string();
+            let history = parse_wire_page(raw.as_bytes()).unwrap().messages;
+            let cached = preview::decode(&preview::encode(&history)).unwrap();
+            let expected = (expected_start.map(|at| at as f64), expected_end.map(|at| at as f64));
+            assert_eq!(tool_times(&transcript.messages[0]), expected);
+            assert_eq!(tool_times(&history[0]), expected);
+            assert_eq!(tool_times(&cached[0]), expected);
+        }
+    }
+
+    #[test]
+    fn a_step_that_called_tools_ends_between_steps() {
+        assert_eq!(step_finish(true, false, true), Some("tool-calls"));
+        assert_eq!(step_finish(true, false, false), Some("stop"));
+        assert_eq!(step_finish(true, true, true), Some("error"));
+        assert_eq!(step_finish(false, false, true), None);
+        assert_eq!(step_finish(false, true, false), None);
     }
 }

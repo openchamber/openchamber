@@ -1,0 +1,10 @@
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -2902,4 +2902,6 @@
+         // and left ones: no line is drawn twice.
+         let cell = view()
++            .flex_col()
++            .justify_center()
+             .row_start(line)
+             // Start and end lines: a span would replace the start.

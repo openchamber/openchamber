@@ -1,0 +1,25 @@
+diff --git a/crates/nsh-base/src/syntax.rs b/crates/nsh-base/src/syntax.rs
+index 51c1050..49193ae 100644
+--- a/crates/nsh-base/src/syntax.rs
++++ b/crates/nsh-base/src/syntax.rs
+@@ -81,5 +81,7 @@ impl Token {
+             Self::Operator | Self::Storage => s,
+             Self::App(kind) => code_syntax().map_or(s, |syntax| syntax.style(kind)),
+-            Self::AppMarkdownLink(kind) => kind.map_or(s, |kind| Self::App(kind).style()).underline(),
++            Self::AppMarkdownLink(kind) => code_syntax()
++                .map_or(s, |syntax| syntax.markdown_editor_link_style(kind))
++                .underline(),
+         }
+     }
+@@ -149,6 +151,11 @@ pub trait CodeSyntax: Send + Sync + 'static {
+     /// made, in the reactive graph, so a `theme()` read here follows the
+     /// theme.
+     fn style(&self, kind: u8) -> StyleRefinement;
++
++    /// The style of a span in a Markdown source link, including plain delimiters.
++    fn markdown_editor_link_style(&self, kind: Option<u8>) -> StyleRefinement {
++        kind.map(|kind| self.style(kind)).unwrap_or_default()
++    }
+ }
+ 
+ /// What names the language of code an app highlights ([`CodeSyntax`]).

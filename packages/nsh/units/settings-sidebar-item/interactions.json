@@ -1,0 +1,62 @@
+[
+  {
+    "id": "settings-sidebar-item-hovered",
+    "from": "settings-sidebar-item-base",
+    "steps": [{ "hover": "settings-sidebar-item-base-select" }]
+  },
+  {
+    "id": "settings-sidebar-item-focused",
+    "from": "settings-sidebar-item-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "settings-sidebar-item-pressed",
+    "from": "settings-sidebar-item-base",
+    "steps": [{ "press": "settings-sidebar-item-base-select" }]
+  },
+  {
+    "id": "settings-sidebar-item-key-selected",
+    "from": "settings-sidebar-item-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "settings-sidebar-item-context-open",
+    "from": "settings-sidebar-item-desktop",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Shift+F10" },
+      { "waitFor": "settings-sidebar-item-desktop-context-action-0" }
+    ]
+  },
+  {
+    "id": "settings-sidebar-item-context-dismissed",
+    "from": "settings-sidebar-item-desktop",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Shift+F10" },
+      { "waitFor": "settings-sidebar-item-desktop-context-action-0" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "settings-sidebar-item-touch-menu-opened",
+    "from": "settings-sidebar-item-touch",
+    "steps": [
+      { "hover": "settings-sidebar-item-touch-select" },
+      { "press": "settings-sidebar-item-touch-more" },
+      { "waitFor": "settings-sidebar-item-touch-dropdown-action-0" }
+    ]
+  },
+  {
+    "id": "settings-sidebar-item-touch-action",
+    "from": "settings-sidebar-item-touch",
+    "steps": [
+      { "hover": "settings-sidebar-item-touch-select" },
+      { "press": "settings-sidebar-item-touch-more" },
+      { "waitFor": "settings-sidebar-item-touch-dropdown-action-1" },
+      { "press": "settings-sidebar-item-touch-dropdown-action-1" }
+    ]
+  }
+]

@@ -1,0 +1,27 @@
+[
+  {
+    "id": "header-open-archive",
+    "from": "header-base",
+    "steps": [{ "press": "header-mode-archive" }, { "waitFor": "header-base-back" }]
+  },
+  {
+    "id": "header-back-to-chat",
+    "from": "header-base",
+    "steps": [{ "press": "header-mode-archive" }, { "focus": "header-base-back" }, { "key": "Enter" }]
+  },
+  {
+    "id": "header-toggle-work-overlay",
+    "from": "header-base",
+    "steps": [{ "press": "header-mode-work-overlay" }, { "focus": "header-base-work-status" }, { "key": "Space" }]
+  },
+  {
+    "id": "header-show-draft",
+    "from": "header-base",
+    "steps": [{ "press": "header-mode-draft" }]
+  },
+  {
+    "id": "header-show-tabs",
+    "from": "header-base",
+    "steps": [{ "press": "header-mode-tabs" }]
+  }
+]

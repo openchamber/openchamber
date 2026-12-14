@@ -1,0 +1,113 @@
+[
+  {
+    "id": "sidebar-footer-settings-hover",
+    "from": "sidebar-footer-base",
+    "steps": [
+      { "hover": "sidebar-footer-base-settings" },
+      { "waitFor": "sidebar-footer-base-settings-tooltip" }
+    ]
+  },
+  {
+    "id": "sidebar-footer-update-hover",
+    "from": "sidebar-footer-base",
+    "steps": [
+      { "hover": "sidebar-footer-base-update" },
+      { "waitFor": "sidebar-footer-base-update-tooltip" }
+    ]
+  },
+  {
+    "id": "sidebar-footer-settings-press",
+    "from": "sidebar-footer-base",
+    "steps": [
+      { "hover": "sidebar-footer-base-settings" },
+      { "waitFor": "sidebar-footer-base-settings-tooltip" },
+      { "press": "sidebar-footer-base-settings" }
+    ]
+  },
+  {
+    "id": "sidebar-footer-update-press",
+    "from": "sidebar-footer-base",
+    "steps": [
+      { "hover": "sidebar-footer-base-update" },
+      { "waitFor": "sidebar-footer-base-update-tooltip" },
+      { "press": "sidebar-footer-base-update" }
+    ]
+  },
+  {
+    "id": "sidebar-footer-settings-focus",
+    "from": "sidebar-footer-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "sidebar-footer-base-settings-tooltip" }
+    ]
+  },
+  {
+    "id": "sidebar-footer-focus-dismiss",
+    "from": "sidebar-footer-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "sidebar-footer-base-settings-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "sidebar-footer-keyboard-activation",
+    "from": "sidebar-footer-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "sidebar-footer-base-settings-tooltip" },
+      { "key": "Enter" },
+      { "key": "Tab" },
+      { "waitFor": "sidebar-footer-base-update-tooltip" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "sidebar-footer-focus-update",
+    "from": "sidebar-footer-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "sidebar-footer-base-settings-tooltip" },
+      { "key": "Tab" },
+      { "waitFor": "sidebar-footer-base-update-tooltip" }
+    ]
+  },
+  {
+    "id": "sidebar-footer-desktop-rest",
+    "from": "sidebar-footer-base",
+    "steps": [
+      { "press": "sidebar-footer-select-desktop" },
+      { "waitFor": "sidebar-footer-desktop-instance" }
+    ]
+  },
+  {
+    "id": "sidebar-footer-remote-hover",
+    "from": "sidebar-footer-base",
+    "steps": [
+      { "press": "sidebar-footer-select-remote" },
+      { "waitFor": "sidebar-footer-remote-update" },
+      { "hover": "sidebar-footer-remote-update" },
+      { "waitFor": "sidebar-footer-remote-update-tooltip" }
+    ]
+  },
+  {
+    "id": "sidebar-footer-translated-hover",
+    "from": "sidebar-footer-base",
+    "steps": [
+      { "press": "sidebar-footer-select-translated" },
+      { "waitFor": "sidebar-footer-translated-settings" },
+      { "hover": "sidebar-footer-translated-settings" },
+      { "waitFor": "sidebar-footer-translated-settings-tooltip" }
+    ]
+  },
+  {
+    "id": "sidebar-footer-unassigned-hover",
+    "from": "sidebar-footer-base",
+    "steps": [
+      { "press": "sidebar-footer-select-unassigned" },
+      { "waitFor": "sidebar-footer-unassigned-settings" },
+      { "hover": "sidebar-footer-unassigned-settings" },
+      { "waitFor": "sidebar-footer-unassigned-settings-tooltip" }
+    ]
+  }
+]

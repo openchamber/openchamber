@@ -1,0 +1,97 @@
+[
+  {
+    "id": "notes-section-after-open",
+    "from": "notes-section",
+    "steps": [
+      {
+        "press": "notes-section-release"
+      }
+    ]
+  },
+  {
+    "id": "notes-section-after-open-keyboard",
+    "from": "notes-section",
+    "steps": [
+      {
+        "focus": "notes-section-release"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "notes-section-after-back",
+    "from": "notes-section-detail",
+    "steps": [
+      {
+        "waitFor": "notes-section-detail-body-editor"
+      },
+      {
+        "press": "notes-section-detail-back"
+      }
+    ]
+  },
+  {
+    "id": "notes-section-after-escape",
+    "from": "notes-section-detail",
+    "steps": [
+      {
+        "focus": "notes-section-detail-body-editor"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "notes-section-after-detach",
+    "from": "notes-section-detail",
+    "steps": [
+      {
+        "press": "notes-section-detail-pin"
+      }
+    ]
+  },
+  {
+    "id": "notes-section-after-delete",
+    "from": "notes-section-detail",
+    "steps": [
+      {
+        "press": "notes-section-detail-menu"
+      },
+      {
+        "waitFor": "notes-section-detail-menu-item-delete"
+      },
+      {
+        "press": "notes-section-detail-menu-item-delete"
+      }
+    ]
+  },
+  {
+    "id": "notes-section-after-add",
+    "from": "notes-section",
+    "steps": [
+      {
+        "type": "notes-section-composer-field",
+        "text": "Write release announcement"
+      },
+      {
+        "press": "notes-section-composer-add"
+      }
+    ]
+  },
+  {
+    "id": "notes-section-after-add-error",
+    "from": "notes-section-add-failure",
+    "steps": [
+      {
+        "type": "notes-section-composer-field",
+        "text": "Retry this draft"
+      },
+      {
+        "press": "notes-section-composer-add"
+      }
+    ]
+  }
+]

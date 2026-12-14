@@ -1,0 +1,62 @@
+[
+  {
+    "id": "mobile-comparison-file-list-row-focus",
+    "from": "mobile-comparison-file-list",
+    "steps": [
+      {
+        "focus": "mobile-comparison-file-list-row-docs/copied.md"
+      }
+    ]
+  },
+  {
+    "id": "mobile-comparison-file-list-row-pressed",
+    "from": "mobile-comparison-file-list",
+    "steps": [
+      {
+        "press": "mobile-comparison-file-list-row-docs/copied.md"
+      }
+    ]
+  },
+  {
+    "id": "mobile-comparison-file-list-row-hover",
+    "from": "mobile-comparison-file-list",
+    "steps": [
+      {
+        "hover": "mobile-comparison-file-list-row-packages/ui/src/old/RemovedFile.tsx"
+      }
+    ]
+  },
+  {
+    "id": "mobile-comparison-file-list-row-enter",
+    "from": "mobile-comparison-file-list",
+    "steps": [
+      {
+        "focus": "mobile-comparison-file-list-row-docs/copied.md"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "mobile-comparison-file-list-row-tab",
+    "from": "mobile-comparison-file-list",
+    "steps": [
+      {
+        "focus": "mobile-comparison-file-list-row-packages/ui/src/apps/Renamed.tsx"
+      },
+      {
+        "key": "Tab"
+      }
+    ]
+  },
+  {
+    "id": "mobile-comparison-file-list-rtl-row-focus",
+    "from": "mobile-comparison-file-list-rtl",
+    "steps": [
+      {
+        "focus": "mobile-comparison-file-list-rtl-row-docs/copied.md"
+      }
+    ]
+  }
+]

@@ -1,0 +1,81 @@
+[
+  {
+    "id": "projects-folder-field-input-hover",
+    "from": "projects-folder-field-base",
+    "steps": [{ "hover": "projects-folder-field-base-input" }]
+  },
+  {
+    "id": "projects-folder-field-keyboard-focus",
+    "from": "projects-folder-field-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }]
+  },
+  {
+    "id": "projects-folder-field-enter-save",
+    "from": "projects-folder-field-empty",
+    "steps": [
+      { "type": "projects-folder-field-empty-input", "text": "  ~/new  " },
+      { "key": "Escape" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "projects-folder-field-tab-save",
+    "from": "projects-folder-field-empty",
+    "steps": [
+      { "type": "projects-folder-field-empty-input", "text": "~/other" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "projects-folder-field-hint-hover",
+    "from": "projects-folder-field-base",
+    "steps": [
+      { "hover": "projects-folder-field-base-info" },
+      { "waitFor": "projects-folder-field-base-info-popup" }
+    ]
+  },
+  {
+    "id": "projects-folder-field-hint-press",
+    "from": "projects-folder-field-base",
+    "steps": [
+      { "press": "projects-folder-field-base-info" },
+      { "waitFor": "projects-folder-field-base-info-popup" }
+    ]
+  },
+  {
+    "id": "projects-folder-field-hint-escape",
+    "from": "projects-folder-field-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "projects-folder-field-base-info-popup" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "projects-folder-field-hint-outside-press",
+    "from": "projects-folder-field-base",
+    "steps": [
+      { "press": "projects-folder-field-base-info" },
+      { "waitFor": "projects-folder-field-base-info-popup" },
+      { "press": "projects-folder-field-empty-info" }
+    ]
+  },
+  {
+    "id": "projects-folder-field-disabled-hover",
+    "from": "projects-folder-field-loading",
+    "steps": [{ "hover": "projects-folder-field-loading-input" }]
+  },
+  {
+    "id": "projects-folder-field-disabled-tab",
+    "from": "projects-folder-field-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "projects-folder-field-narrow-info-popup" }
+    ]
+  }
+]

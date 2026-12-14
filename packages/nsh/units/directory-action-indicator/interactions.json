@@ -1,0 +1,5 @@
+[
+  { "id": "hover-open", "from": "running", "steps": [{ "hover": "directory-action-project-mark" }, { "waitFor": "directory-action-project-tooltip" }] },
+  { "id": "escape", "from": "running", "steps": [{ "hover": "directory-action-project-mark" }, { "waitFor": "directory-action-project-tooltip" }, { "key": "Escape" }] },
+  { "id": "tab-skip", "from": "running", "steps": [{ "key": "Tab" }] }
+]

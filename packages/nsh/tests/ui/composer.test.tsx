@@ -11,9 +11,10 @@ const INPUT = "id:composer-input";
 
 const sent = (app: App): Sent[] => JSON.parse(app.storage()[SENT_KEY] ?? "[]");
 
-/** A pasted image's name: the file's headless, `image.png` on macOS, which
- * names image data on the clipboard by its type. */
-const imageName = (app: App) => (headless(app) ? "shot.png" : "image.png");
+/** A pasted image's name: the file's headless. macOS names clipboard image data
+ * `image.png`, which the composer, as React's does, turns into `image-1.png`. */
+const imageName = (app: App, nth = 1) =>
+  headless(app) ? (nth === 1 ? "shot.png" : `shot-${nth}.png`) : `image-${nth}.png`;
 
 type RefNode = { role?: string; name?: string; bounds: number[]; testID?: string; parent?: number | null };
 
@@ -28,6 +29,18 @@ function reactBox(match: (node: RefNode) => boolean): number[] {
 }
 
 describe("Composer", () => {
+  test("the default placeholder fits the composer width", async () => {
+    const narrow = await openUnit("composer", { width: 320 });
+    await narrow.waitFor("label:Plan, build, or ask");
+    const wide = await openUnit("composer", { width: 806 });
+    expect(wide.accessibility(INPUT)?.name).toBe("Plan, build, or ask. @ to mention, $ for skills, / for commands");
+  });
+
+  test("the editor inside the shared composer form reserves the desktop minimum height", async () => {
+    const app = await openUnit("composer", { width: 806 }, { bare: "true" });
+    expect(app.layout("id:chat-input")?.height).toBe(52);
+  });
+
   test("the box, the editor and the footer controls sit where React has them", async () => {
     const app = await openUnit("composer", { width: 806, height: 112 });
     const form = app.layout("id:fixture")!;
@@ -51,6 +64,40 @@ describe("Composer", () => {
     await app.keyboard.press("enter");
     expect(sent(app).map((m) => m.text)).toEqual(["Fix the retry loop"]);
     expect(app.value(INPUT)).toBe("");
+  });
+
+  test("a send the host refuses leaves the editor intact", async () => {
+    const app = await openUnit("composer", {}, { rejectSend: "1" });
+    await app.type(INPUT, "Keep this draft");
+    await app.keyboard.press("enter");
+    expect(sent(app)).toEqual([]);
+    expect(app.value(INPUT)).toBe("Keep this draft");
+  });
+
+  test("a size warning from the previous draft does not appear after Send", async () => {
+    const oldFile = { status: "tooLarge", name: "old-draft.bin", type: "application/octet-stream", size: 21 * 1024 * 1024, file: null };
+    let finishOldPick: (() => void) | undefined;
+    const app = await openUnit("composer", {
+      modules: { nsh: { "Picker.pickFiles": () => {
+        if (finishOldPick) return [{ ...oldFile, name: "current-draft.bin" }];
+        return new Promise((resolve) => {
+          finishOldPick = () => resolve([oldFile]);
+        });
+      } } },
+    });
+    await app.type(INPUT, "Send the original draft");
+    await app.press("id:attach");
+    await app.waitUntil(() => finishOldPick !== undefined);
+    await app.press("id:send");
+    await app.waitUntil(() => sent(app).length === 1);
+    finishOldPick?.();
+    await app.wait(0);
+    expect(app.shows("id:composer-notice")).toBe(false);
+    await app.press("id:attach");
+    await app.waitUntil(() => app.texts().includes("current-draft.bin is too large to attach"));
+    expect(sent(app).map((message) => message.text)).toEqual(["Send the original draft"]);
+    expect(app.value(INPUT)).toBe("");
+    expect(app.texts()).not.toContain("old-draft.bin is too large to attach");
   });
 
   test("Shift+Enter and Option+Enter add a line, Cmd+Enter sends", async () => {
@@ -170,8 +217,7 @@ describe("Composer", () => {
     const app = await openUnit("composer");
     await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
     await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
-    const name = imageName(app);
-    expect(app.value(INPUT)).toBe(`[${name}] [${name.replace(".png", "-2.png")}] `);
+    expect(app.value(INPUT)).toBe(`[${imageName(app)}] [${imageName(app, 2)}] `);
   });
 
   test("removing an attachment takes its citation out of the text", async () => {
@@ -215,10 +261,10 @@ describe("Composer", () => {
     expect(app.shows("id:paste-offer")).toBe(true);
     if (headless(app)) return;
     await app.press("id:paste-attach");
-    expect(app.value(INPUT)).toBe("see [pasted-text.txt]");
+    expect(app.value(INPUT)).toBe("see [pasted-context-1.txt]");
     await app.keyboard.press("enter");
     expect(sent(app)[0].attachments.map((a) => [a.filename, a.source, a.size])).toEqual([
-      ["pasted-text.txt", "large-paste", long.length],
+      ["pasted-context-1.txt", "large-paste", long.length],
     ]);
   });
 
@@ -231,7 +277,7 @@ describe("Composer", () => {
     await app.paste(INPUT, { text: long });
     expect(app.value(INPUT)).toBe(`${long}prefix suffix`);
     await app.press("id:paste-attach");
-    expect(app.value(INPUT)).toBe("[pasted-text.txt]prefix suffix");
+    expect(app.value(INPUT)).toBe("[pasted-context-1.txt]prefix suffix");
   });
 
   test("typing after a long paste drops the offer", async () => {

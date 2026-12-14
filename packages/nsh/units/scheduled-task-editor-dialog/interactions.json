@@ -1,0 +1,4 @@
+[
+  { "id": "sched-daily-goal-on", "from": "sched-daily", "steps": [{ "press": "sched-daily-goal" }] },
+  { "id": "sched-daily-name-typed", "from": "sched-daily", "steps": [{ "type": "sched-daily-name", "text": "!" }] }
+]

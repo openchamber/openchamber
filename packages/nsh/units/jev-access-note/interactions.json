@@ -1,0 +1,52 @@
+[
+  {
+    "id": "jev-access-note-inline-enter",
+    "from": "jev-access-note-inline",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "jev-access-note-inline-activated" }
+    ]
+  },
+  {
+    "id": "jev-access-note-setup-space",
+    "from": "jev-access-note-missing",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "jev-access-note-missing-activated" }
+    ]
+  },
+  {
+    "id": "jev-access-note-setup-press",
+    "from": "jev-access-note-missing",
+    "steps": [
+      { "press": "jev-access-note-missing-link" },
+      { "waitFor": "jev-access-note-missing-activated" }
+    ]
+  },
+  {
+    "id": "jev-access-note-manage-press",
+    "from": "jev-access-note-configured",
+    "steps": [
+      { "press": "jev-access-note-configured-link" },
+      { "waitFor": "jev-access-note-configured-activated" }
+    ]
+  },
+  {
+    "id": "jev-access-note-setup-focus-visible",
+    "from": "jev-access-note-missing",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "jev-access-note-manage-hover",
+    "from": "jev-access-note-configured",
+    "steps": [
+      { "hover": "jev-access-note-configured-link" }
+    ]
+  }
+]

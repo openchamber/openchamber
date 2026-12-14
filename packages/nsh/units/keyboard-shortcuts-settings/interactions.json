@@ -1,0 +1,116 @@
+[
+  {
+    "id": "keyboard-shortcuts-settings-searched",
+    "from": "keyboard-shortcuts-settings",
+    "steps": [
+      {
+        "type": "keyboard-shortcuts-settings-search",
+        "text": "terminal"
+      },
+      {
+        "waitFor": "keyboard-shortcuts-settings-clear-search"
+      }
+    ]
+  },
+  {
+    "id": "keyboard-shortcuts-settings-no-matches",
+    "from": "keyboard-shortcuts-settings",
+    "steps": [
+      {
+        "type": "keyboard-shortcuts-settings-search",
+        "text": "zzzz"
+      },
+      {
+        "waitFor": "keyboard-shortcuts-settings-no-matches"
+      }
+    ]
+  },
+  {
+    "id": "keyboard-shortcuts-settings-unassigned",
+    "from": "keyboard-shortcuts-settings",
+    "steps": [
+      {
+        "press": "keyboard-shortcuts-settings-filter"
+      }
+    ]
+  },
+  {
+    "id": "keyboard-shortcuts-settings-find-by-key",
+    "from": "keyboard-shortcuts-settings",
+    "steps": [
+      {
+        "press": "keyboard-shortcuts-settings-find-by-key"
+      }
+    ]
+  },
+  {
+    "id": "keyboard-shortcuts-settings-reset-all-asked",
+    "from": "keyboard-shortcuts-settings",
+    "steps": [
+      {
+        "press": "keyboard-shortcuts-settings-reset-all"
+      }
+    ]
+  },
+  {
+    "id": "keyboard-shortcuts-settings-cleared",
+    "from": "keyboard-shortcuts-settings",
+    "steps": [
+      {
+        "press": "keyboard-shortcuts-settings-clear-focus_input"
+      },
+      {
+        "waitFor": "keyboard-shortcuts-settings-reset-focus_input"
+      }
+    ]
+  },
+  {
+    "id": "keyboard-shortcuts-settings-key-filtered",
+    "from": "keyboard-shortcuts-settings",
+    "steps": [
+      {
+        "press": "keyboard-shortcuts-settings-find-by-key"
+      },
+      {
+        "waitFor": "keyboard-shortcuts-settings-recording"
+      },
+      {
+        "key": "Control+Shift+K"
+      },
+      {
+        "waitFor": "keyboard-shortcuts-settings-key-filter"
+      }
+    ]
+  },
+  {
+    "id": "keyboard-shortcuts-settings-search-escaped",
+    "from": "keyboard-shortcuts-settings",
+    "steps": [
+      {
+        "type": "keyboard-shortcuts-settings-search",
+        "text": "terminal"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "keyboard-shortcuts-settings-editing",
+    "from": "keyboard-shortcuts-settings",
+    "steps": [
+      {
+        "press": "keyboard-shortcuts-settings-edit-new_chat"
+      }
+    ]
+  },
+  {
+    "id": "keyboard-shortcuts-settings-find-by-key-focused",
+    "from": "keyboard-shortcuts-settings",
+    "steps": [
+      {
+        "focus": "keyboard-shortcuts-settings-find-by-key"
+      }
+    ]
+  }
+]

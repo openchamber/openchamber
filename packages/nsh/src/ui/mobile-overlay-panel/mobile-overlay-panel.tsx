@@ -1,4 +1,4 @@
-import { computed, createMotion, keyboardFrame, safeAreaInsets, Text, untracked, View, windowSize } from "nsh";
+import { computed, createMotion, keyboardFrame, platform, safeAreaInsets, Text, untracked, View, windowSize } from "nsh";
 import type { JSX } from "nsh";
 import { Dialog } from "nsh/base";
 
@@ -21,6 +21,7 @@ export type MobileOverlayPanelProps = {
   renderHeader?: (closeButton: JSX.Element) => JSX.Element;
   scrollContent?: boolean;
   contentMaxHeight?: number;
+  pointerOnlyBackdrop?: boolean;
   closeLabel?: string;
   class?: string;
   testID?: string;
@@ -67,12 +68,18 @@ function Sheet(props: MobileOverlayPanelProps) {
   const sheetMaxHeight = () => windowSize().height - keyboard() - Math.max(12, insets().top);
   const contentMaxHeight = () => overlayContentMaxHeight(props.contentMaxHeight);
   const closeButton = <CloseButton label={props.closeLabel ?? "Close"} onPress={props.onClose} />;
+  const sheetLayer = props.pointerOnlyBackdrop && platform.os === "web" ? "relative z-10 " : "";
   return (
     <View class="absolute inset-0 items-center justify-end" style={{ paddingBottom: keyboard() }}>
-      <View testID="panel-overlay" class="absolute inset-0 bg-surface-overlay" style={backdrop.style} onPress={props.onClose} focusable={false} />
+      <View testID="panel-overlay" class="absolute inset-0 bg-surface-overlay" style={backdrop.style} focusable={false}
+        onPress={({ clickCount }) => {
+          // The opening tap can send a compatibility click to the newly mounted backdrop.
+          if (props.pointerOnlyBackdrop && platform.os === "web" && clickCount === 0) return;
+          props.onClose();
+        }} />
       <View
         testID="panel-sheet"
-        class={`min-h-0 w-full max-w-lg rounded-t-xl border-x border-t border-oc-edge bg-surface-elevated text-surface-elevated-foreground ${props.class ?? ""}`}
+        class={`${sheetLayer}min-h-0 w-full max-w-lg rounded-t-xl border-x border-t border-oc-edge bg-surface-elevated text-surface-elevated-foreground ${props.class ?? ""}`}
         style={{ maxHeight: sheetMaxHeight(), paddingBottom: keyboard() > 0 || props.footer ? 0 : insets().bottom, transform: sheet.transform }}
         onLayout={(event) => enter(event.bounds.size.height)}
       >
@@ -91,7 +98,7 @@ function Sheet(props: MobileOverlayPanelProps) {
           </View>
         ) : (
           <View testID="panel-content" class="min-h-0 shrink" style={{ maxHeight: contentMaxHeight() }}>
-            <OverlayScroll fitContent class="min-h-0 shrink" scrollClass="w-full" contentClass={`px-2 pt-2 ${props.footer ? "pb-2" : "pb-4"}`}>
+            <OverlayScroll fitContent class="min-h-0 shrink pe-[6px]" scrollClass="w-full" contentClass={`px-2 pt-2 ${props.footer ? "pb-2" : "pb-4"}`}>
               {props.children}
             </OverlayScroll>
           </View>

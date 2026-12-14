@@ -23,6 +23,8 @@ pub struct PromptAttachment {
     pub size: f64,
     /// Its owned bytes.
     pub bytes: Vec<u8>,
+    /// The original OpenCode file URI when restoring a prompt from history.
+    pub restored_url: Option<String>,
 }
 
 /// What a media type reads as, the five names OpenCode's catalog uses.
@@ -85,6 +87,18 @@ pub(crate) async fn files(
     let mut files = Vec::with_capacity(attachments.len());
     for attachment in attachments {
         let name = safe_name(&attachment.filename);
+        if let Some(uri) = attachment.restored_url {
+            if !(uri.starts_with("data:") || uri.starts_with("file:") || uri.starts_with("media:")) {
+                return Err(format!("{name}: unsupported attachment URI"));
+            }
+            files.push(FileInput {
+                uri,
+                name: attachment.filename,
+                mime: Some(attachment.mime),
+                ..FileInput::default()
+            });
+            continue;
+        }
         let bytes = attachment.bytes;
         if needs_path(&attachment.mime) {
             let scope = upload_scope(directory)?;
@@ -157,8 +171,12 @@ fn upload_native(server: &Server, scope: &str, name: &str, bytes: &[u8], timeout
         .filter(|t| !t.is_zero())
         .ok_or("Upload timed out")?;
     let agent = net_trust::build_agent(config.timeout_global(Some(remaining)).build());
-    let mut request = agent.post(url).header("Content-Type", "application/octet-stream");
-    if let Some(auth) = server.auth_header() {
+    let mut request = agent.post(&url).header("Content-Type", "application/octet-stream");
+    #[cfg(feature = "desktop-sidecar-bearer")]
+    let auth = server.auth_header_for_url(&url)?;
+    #[cfg(not(feature = "desktop-sidecar-bearer"))]
+    let auth = server.auth_header();
+    if let Some(auth) = auth {
         request = request.header("Authorization", auth);
     }
     let mut response = request.send(bytes).map_err(|error| format!("Upload failed: {error}"))?;

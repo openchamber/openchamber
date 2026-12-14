@@ -1,10 +1,11 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use nsh_core::prelude::*;
 use opencode_kit::client::Server;
 use opencode_kit::model;
 use serde_json::Value;
+use tokio::sync::Semaphore;
 
 use crate::routes::Query;
 #[cfg(not(target_arch = "wasm32"))]
@@ -12,7 +13,7 @@ use crate::routes::Client;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::off_thread;
-use super::{SessionRow, hub_get, session_row, with_store};
+use super::{SessionRow, hub_get, hub_write, session_row, with_store};
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct Projects {
@@ -69,7 +70,7 @@ pub struct WorkspaceSettings {
 pub struct DirectorySessions {
     /// The directory this page belongs to.
     pub directory: String,
-    /// Sessions on the first page, newest first.
+    /// Loaded sessions, newest first.
     pub items: Vec<SessionRow>,
     /// Cursor if more sessions are available.
     pub cursor: Option<String>,
@@ -79,6 +80,77 @@ pub struct DirectorySessions {
 pub struct SessionsByDirectory {
     /// One entry for each directory with a successful load.
     pub entries: Vec<DirectorySessions>,
+}
+
+/// One session's latest metadata change the server announced.
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct SessionMetadataChange {
+    /// The session's id.
+    pub session_id: String,
+    /// Its whole metadata as compact JSON.
+    pub metadata: String,
+    /// The change's place in the order of announced changes.
+    pub revision: f64,
+}
+
+/// The metadata changes the server announced (`openchamber:session-metadata`),
+/// the latest one of each session.
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct SessionMetadataChanges {
+    /// The latest change of each session.
+    pub items: Vec<SessionMetadataChange>,
+    /// The newest change's revision; 0 before any.
+    pub revision: f64,
+}
+
+impl SessionMetadataChanges {
+    fn record(&mut self, updates: &HashMap<String, String>) {
+        for (session_id, metadata) in updates {
+            self.revision += 1.0;
+            let change = SessionMetadataChange { session_id: session_id.clone(), metadata: metadata.clone(), revision: self.revision };
+            upsert(&mut self.items, |item| item.session_id == *session_id, change);
+        }
+    }
+
+    /// A load that started at revision `started` read the server before every
+    /// later change: those rows take the change's metadata instead.
+    fn reconcile(&self, rows: &mut [SessionRow], started: f64) {
+        for row in rows {
+            if let Some(change) = self.items.iter().find(|item| item.session_id == row.id && item.revision > started) {
+                row.metadata = Some(change.metadata.clone());
+            }
+        }
+    }
+}
+
+fn metadata_revision() -> f64 {
+    global::<SessionMetadataChanges>().with_untracked(|changes| changes.revision)
+}
+
+fn reconcile_metadata(rows: &mut [SessionRow], started: f64) {
+    global::<SessionMetadataChanges>().with_untracked(|changes| changes.reconcile(rows, started));
+}
+
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct ArchivedSessions {
+    /// One entry for each directory whose archived sessions were loaded.
+    pub entries: Vec<DirectorySessions>,
+}
+
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct OpencodeProject {
+    /// OpenCode's project id.
+    pub id: String,
+    /// Its worktree (the repository root OpenCode keys it by).
+    pub worktree: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct OpencodeProjects {
+    /// Whether the list was read.
+    pub loaded: bool,
+    /// OpenCode's projects.
+    pub items: Vec<OpencodeProject>,
 }
 
 #[derive(Clone, Debug, PartialEq, JsObject, serde::Deserialize)]
@@ -123,6 +195,8 @@ struct SettingsDocument {
 struct Reads {
     next: u64,
     pending: HashMap<(Resource, String), u64>,
+    dirty_sessions: HashSet<(Resource, String)>,
+    active_waiters: HashMap<String, Vec<tokio::sync::oneshot::Sender<()>>>,
 }
 
 #[derive(Copy, Clone, Hash, PartialEq, Eq)]
@@ -132,8 +206,61 @@ enum Resource {
     Git,
 }
 
+static STARTUP_ACTIVE_SLOTS: Semaphore = Semaphore::const_new(6);
+
+#[derive(PartialEq, Debug)]
+enum SessionReadResult {
+    Publish,
+    Retry,
+    Superseded,
+}
+
+impl Reads {
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn invalidate_pending_session_reads(&mut self) {
+        self.dirty_sessions.extend(self.pending.keys().filter(|(resource, _)| {
+            *resource == Resource::Sessions
+        }).cloned());
+    }
+
+    fn invalidate_session_read(&mut self, directory: &str) -> bool {
+        let key = (Resource::Sessions, directory.to_owned());
+        if !self.pending.contains_key(&key) {
+            return false;
+        }
+        self.dirty_sessions.insert(key);
+        true
+    }
+
+    fn take_dirty_session_read(&mut self, key: &(Resource, String), id: u64) -> bool {
+        self.pending.get(key) == Some(&id) && self.dirty_sessions.remove(key)
+    }
+
+    fn complete_session_read(&mut self, key: &(Resource, String), id: u64) -> SessionReadResult {
+        if self.pending.get(key) != Some(&id) {
+            return SessionReadResult::Superseded;
+        }
+        if self.dirty_sessions.remove(key) {
+            return SessionReadResult::Retry;
+        }
+        self.remove(key);
+        SessionReadResult::Publish
+    }
+
+    fn remove(&mut self, key: &(Resource, String)) {
+        self.pending.remove(key);
+        self.dirty_sessions.remove(key);
+        if key.0 == Resource::Sessions {
+            for waiter in self.active_waiters.remove(&key.1).unwrap_or_default() {
+                let _ = waiter.send(());
+            }
+        }
+    }
+}
+
 thread_local! {
     static READS: RefCell<Reads> = RefCell::default();
+    static FIRST_ROOT_PAGE: RefCell<Option<RootPreview>> = const { RefCell::new(None) };
 }
 
 fn begin(resource: Resource, key: &str) -> u64 {
@@ -150,7 +277,7 @@ fn finish(resource: Resource, key: String, id: u64) -> bool {
         if reads.pending.get(&key) != Some(&id) {
             return false;
         }
-        reads.pending.remove(&key);
+        reads.remove(&key);
         true
     })
 }
@@ -178,6 +305,15 @@ pub(super) fn invalidate_terminals() {
     global::<TerminalRevision>().update(|state| state.revision += 1);
 }
 
+pub(super) fn invalidate_themes() {
+    global::<ThemeRevision>().update(|state| state.revision += 1);
+}
+
+#[derive(Clone, Default, PartialEq, JsObject)]
+pub struct ThemeRevision {
+    pub revision: u32,
+}
+
 #[derive(Clone, Default, PartialEq, JsObject)]
 pub struct TerminalRevision {
     /// Advances on a control-stream ready or terminal lifecycle notification.
@@ -199,6 +335,9 @@ impl Workspace {
     }
     /// Invalidation, never terminal output or a persisted activity estimate.
     pub fn terminal_revision(_cx: &mut ModuleCx) -> Signal<TerminalRevision> { global() }
+
+    /// Advances on a control-stream ready or a theme library change.
+    pub fn theme_revision(_cx: &mut ModuleCx) -> Signal<ThemeRevision> { global() }
 
     /// The terminal authority for this hub; parsed by the shared terminal list reader.
     pub async fn terminal_sessions() -> Result<String, String> {
@@ -223,6 +362,11 @@ impl Workspace {
         global()
     }
 
+    /// The latest metadata the server announced for each session.
+    pub fn session_metadata(_cx: &mut ModuleCx) -> Signal<SessionMetadataChanges> {
+        global()
+    }
+
     /// Git status and worktrees loaded for each directory.
     pub fn git(_cx: &mut ModuleCx) -> Signal<GitByDirectory> {
         global()
@@ -244,32 +388,142 @@ impl Workspace {
         Ok(())
     }
 
-    /// Reads the newest root sessions in a directory. For a machine, supply
-    /// the hub's `/nodes/<id>/...` directory key.
+    /// Loads active sessions for directory bootstrap without waiting on sidebar enrichment.
     pub async fn load_sessions(directory: String) -> Result<(), String> {
-        if directory.is_empty() {
-            return Err("a project directory is required".into());
+        let mut joined = false;
+        while let Some(active) = READS.with_borrow_mut(|reads| {
+            if !reads.pending.contains_key(&(Resource::Sessions, directory.clone())) {
+                return None;
+            }
+            let (send, receive) = tokio::sync::oneshot::channel();
+            reads.active_waiters.entry(directory.clone()).or_default().push(send);
+            Some(receive)
+        }) {
+            joined = active.await.is_ok();
+        }
+        if joined && global::<SessionsByDirectory>().with_untracked(|state| state.entries.iter().any(|entry| entry.directory == directory)) {
+            return Ok(());
+        }
+        let failed = load_sidebar_session_pages(vec![directory], false).await?;
+        failed.into_iter().next().map_or(Ok(()), |directory| Err(format!("Could not load sessions for {directory}")))
+    }
+
+    /// Loads the sidebar's ordered active scopes before starting background reads.
+    pub async fn load_sidebar_sessions(directories: Vec<String>) -> Result<Vec<String>, String> {
+        load_sidebar_session_pages(directories, true).await
+    }
+
+    /// Makes the selected project's first active rows visible while topology loads.
+    pub async fn load_sidebar_preview(directory: String) -> Result<(), String> {
+        read_sidebar_preview(directory).await
+    }
+
+    /// Refreshes both sidebar lists, reporting an error if either read failed.
+    /// For a machine, supply the hub's `/nodes/<id>/...` directory key.
+    pub async fn refresh_sessions(directory: String) -> Result<(), String> {
+        let failed = load_sidebar_session_pages(vec![directory], true).await?;
+        failed.into_iter().next().map_or(Ok(()), |directory| Err(format!("Could not refresh sessions for {directory}")))
+    }
+
+    /// Archived root sessions loaded per directory.
+    pub fn archived_sessions(_cx: &mut ModuleCx) -> Signal<ArchivedSessions> {
+        global()
+    }
+
+    /// Reads the child sessions of each parent and adds them to
+    /// `sessions()` under their own directory, beside the roots.
+    pub async fn load_children(parent_ids: Vec<String>) -> Result<(), String> {
+        let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
+        let started = metadata_revision();
+        let mut children = Vec::new();
+        let cached = global::<CachedChildLinks>().get_untracked();
+        let links = if cached.server == server.base {
+            cached.links
+        } else {
+            read_child_index(&server).await.map(|index| index.links).unwrap_or_default()
+        };
+        for parent in parent_ids {
+            let base = format!("/api/session?parentID={}&order=desc&limit=100", super::encode(&parent));
+            let mut path = base.clone();
+            let mut cursors = HashSet::new();
+            let mut loaded = HashSet::new();
+            loop {
+                let page = session_page("", hub_get(&server, &path).await?)?;
+                children.extend(page.items.into_iter().filter(|child| loaded.insert(child.id.clone())));
+                let Some(cursor) = page.cursor else { break };
+                if !cursors.insert(cursor.clone()) {
+                    return Err("Child session cursor repeated".into());
+                }
+                path = format!("{base}&cursor={}", super::encode(&cursor));
+            }
+            for (id, owner) in &links {
+                if owner == &parent && !loaded.contains(id) {
+                    let path = format!("/api/session/{}", super::encode(id));
+                    if let Ok(response) = hub_get(&server, &path).await {
+                        let info = model::parse_session(response.get("data").unwrap_or(&response));
+                        let row = session_row(&info);
+                        if row.id == *id {
+                            children.push(row);
+                        }
+                    }
+                }
+            }
+        }
+        reconcile_metadata(&mut children, started);
+        if !with_store(|store| store.server.base == server.base).unwrap_or(false) {
+            return Err("Session runtime changed".into());
+        }
+        let mut state = global::<SessionsByDirectory>().get_untracked();
+        for child in children {
+            let directory = child.directory.clone();
+            match state.entries.iter_mut().find(|entry| entry.directory == directory) {
+                Some(entry) => match entry.items.iter_mut().find(|item| item.id == child.id) {
+                    Some(item) => *item = child,
+                    None => entry.items.push(child),
+                },
+                None => state.entries.push(DirectorySessions { directory, items: vec![child], cursor: None }),
+            }
+        }
+        publish(state);
+        Ok(())
+    }
+
+    /// The directories among `directories` the hub reports gone (missing or
+    /// no longer a directory); one it cannot answer for counts as present.
+    pub async fn check_folders(directories: Vec<String>) -> Result<Vec<String>, String> {
+        if directories.is_empty() {
+            return Ok(Vec::new());
         }
         let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
-        let id = begin(Resource::Sessions, &directory);
-        let path = format!("/api/session?parentID=null&order=desc&limit=100&directory={}", super::encode(&directory));
-        let answer = hub_get(&server, &path).await.and_then(|response| -> Result<(Vec<SessionRow>, Option<String>), String> {
-            let data = response.get("data").unwrap_or(&response);
-            if !data.is_array() {
-                return Err("session page has no data array".into());
+        let answer = hub_write(server, "POST", "/api/fs/directory-stats".into(),
+            Some(serde_json::json!({ "paths": directories }))).await?;
+        let results = answer.get("results").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        Ok(directories.into_iter().zip(results).filter_map(|(directory, entry)| {
+            if entry.get("isDirectory").and_then(Value::as_bool) == Some(true) {
+                return None;
             }
-            let rows = model::parse_sessions(&response).iter().map(session_row).collect();
-            let cursor = response["cursor"]["next"].as_str().map(str::to_owned);
-            Ok((rows, cursor))
-        });
-        if finish(Resource::Sessions, directory.clone(), id) {
-            let (items, cursor) = answer?;
-            let mut state = global::<SessionsByDirectory>().get_untracked();
-            upsert(&mut state.entries, |item| item.directory == directory, DirectorySessions {
-                directory: directory.clone(), items, cursor,
-            });
-            publish(state);
-        }
+            matches!(entry.get("reason").and_then(Value::as_str), Some("not-found" | "not-directory")).then_some(directory)
+        }).collect())
+    }
+
+    /// OpenCode's own projects (id and worktree), once `load_opencode_projects` read them.
+    pub fn opencode_projects(_cx: &mut ModuleCx) -> Signal<OpencodeProjects> {
+        global()
+    }
+
+    /// Reads OpenCode's project list through the hub.
+    pub async fn load_opencode_projects() -> Result<(), String> {
+        let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
+        let response = hub_get(&server, "/api/project").await?;
+        let list = response.get("data").unwrap_or(&response).as_array()
+            .ok_or("project list has no data array")?;
+        let items = list.iter().filter_map(|item| {
+            Some(OpencodeProject {
+                id: item.get("id")?.as_str()?.to_owned(),
+                worktree: item.get("worktree").and_then(Value::as_str).unwrap_or_default().to_owned(),
+            })
+        }).collect();
+        publish(OpencodeProjects { loaded: true, items });
         Ok(())
     }
 
@@ -373,12 +627,368 @@ impl Client {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) fn loaded_directories() -> (Vec<String>, Vec<String>) {
-    let sessions = global::<SessionsByDirectory>().with_untracked(|state| {
-        state.entries.iter().map(|entry| entry.directory.clone()).collect()
+type SessionPage = Result<DirectorySessions, String>;
+
+struct RootPreview {
+    server: String,
+    page: DirectorySessions,
+    roots_only: bool,
+    started: f64,
+}
+
+fn host_scope(directory: &str) -> bool {
+    !directory.starts_with("/spaces/") && !directory.starts_with("/nodes/")
+}
+
+async fn read_sidebar_preview(directory: String) -> Result<(), String> {
+    let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
+    if directory.is_empty() {
+        return Err("a project directory is required".into());
+    }
+    let key = (Resource::Sessions, directory.clone());
+    if global::<SessionsByDirectory>().with_untracked(|state| state.entries.iter().any(|page| page.directory == directory))
+        || READS.with_borrow(|reads| reads.pending.contains_key(&key))
+    {
+        return Ok(());
+    }
+    let id = begin(key.0, &directory);
+    let started = metadata_revision();
+    let roots_only = host_scope(&directory);
+    let path = root_page_path(&directory, roots_only, None);
+    let response = fetch_root_page(&server, &path, roots_only).await;
+    let current = with_store(|store| store.server.base == server.base).unwrap_or(false);
+    let publishable = READS.with_borrow_mut(|reads| {
+        if reads.pending.get(&key) != Some(&id) {
+            return false;
+        }
+        let valid = current && !reads.dirty_sessions.contains(&key);
+        reads.remove(&key);
+        valid
     });
-    let mut git: std::collections::BTreeSet<String> = READS.with_borrow(|reads| {
+    if !publishable {
+        return Ok(());
+    }
+    let page = session_page(&directory, response?)?;
+    let (mut active, _) = split_directory_sessions(&directory, page.items.clone(), None);
+    reconcile_metadata(&mut active.items, started);
+    FIRST_ROOT_PAGE.with_borrow_mut(|preview| *preview = Some(RootPreview { server: server.base, page, roots_only, started }));
+    let mut state = global::<SessionsByDirectory>().get_untracked();
+    upsert(&mut state.entries, |entry| entry.directory == directory, active);
+    publish(state);
+    Ok(())
+}
+
+async fn load_sidebar_session_pages(directories: Vec<String>, include_archive: bool) -> Result<Vec<String>, String> {
+    use tokio::sync::oneshot;
+
+    if directories.iter().any(String::is_empty) {
+        return Err("a project directory is required".into());
+    }
+    if directories.is_empty() {
+        return Ok(Vec::new());
+    }
+    let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
+    let mut seen = HashSet::new();
+    let requests: Vec<_> = directories.into_iter().filter(|directory| seen.insert(directory.clone())).map(|directory| {
+        let id = begin(Resource::Sessions, &directory);
+        ((Resource::Sessions, directory), id)
+    }).collect();
+    let mut index = read_child_index(&server).await.map(std::rc::Rc::new);
+    let mut reads = Vec::new();
+    for (key, id) in requests {
+        let server = server.clone();
+        let index = index.clone();
+        let preview = include_archive.then(|| FIRST_ROOT_PAGE.with_borrow_mut(|pending| {
+            if pending.as_ref().is_some_and(|preview| preview.server == server.base && preview.page.directory == key.1) {
+                pending.take()
+            } else {
+                None
+            }
+        })).flatten();
+        let (send, receive) = oneshot::channel();
+        let directory = key.1.clone();
+        spawn(async move {
+            if let Some(result) = read_pending_root_pages(&server, &(Resource::Sessions, directory), id, index.as_deref(), preview).await {
+                let _ = send.send(result);
+            }
+        });
+        reads.push((key, id, receive));
+    }
+
+    let mut ready = Vec::new();
+    for (key, id, result) in reads {
+        let (started, page) = result.await.unwrap_or_else(|_| (0.0, Err("Session read cancelled".into())));
+        ready.push((key, id, started, page));
+    }
+    // Reads overtaken by a mutation retry before publication, without sending
+    // the other directories to the browser once per retry.
+    while with_store(|store| store.server.base == server.base).unwrap_or(false) {
+        let dirty: Vec<_> = READS.with_borrow_mut(|reads| {
+            ready.iter().enumerate().filter_map(|(position, (key, id, _, _))| {
+                reads.take_dirty_session_read(key, *id).then_some(position)
+            }).collect()
+        });
+        if dirty.is_empty() {
+            break;
+        }
+        index = read_child_index(&server).await.map(std::rc::Rc::new);
+        for position in dirty {
+            let (key, id, started, page) = &mut ready[position];
+            if let Some((revision, answer)) = read_pending_root_pages(&server, key, *id, index.as_deref(), None).await {
+                *started = revision;
+                *page = answer;
+            }
+        }
+    }
+    let mut failed = Vec::new();
+    let mut state = global::<SessionsByDirectory>().get_untracked();
+    let mut archive = global::<ArchivedSessions>().get_untracked();
+    let same_server = with_store(|store| store.server.base == server.base).unwrap_or(false);
+    for (key, id, started, page) in ready {
+        if !same_server {
+            finish(key.0, key.1, id);
+            continue;
+        }
+        match READS.with_borrow_mut(|reads| reads.complete_session_read(&key, id)) {
+            SessionReadResult::Superseded => continue,
+            SessionReadResult::Retry => {
+                finish(key.0, key.1.clone(), id);
+                failed.push(key.1);
+            }
+            SessionReadResult::Publish => {
+                match page {
+                    Ok((mut active_page, mut archive_page)) => {
+                        reconcile_metadata(&mut active_page.items, started);
+                        if let Some(index) = index.as_deref()
+                            && let Some(previous) = state.entries.iter().find(|entry| entry.directory == key.1)
+                        {
+                            let current_ids: HashSet<_> = active_page.items.iter().map(|row| row.id.clone()).collect();
+                            active_page.items.extend(previous.items.iter().filter(|row| index.active_children.contains(&row.id) && !current_ids.contains(&row.id)).cloned());
+                        }
+                        upsert(&mut state.entries, |entry| entry.directory == key.1, active_page);
+                        if include_archive {
+                            reconcile_metadata(&mut archive_page.items, started);
+                            upsert(&mut archive.entries, |entry| entry.directory == key.1, archive_page);
+                        }
+                    }
+                    Err(_) => failed.push(key.1),
+                }
+            }
+        }
+    }
+    if !same_server {
+        return Err("Session runtime changed".into());
+    }
+    batch(|| {
+        if let Some(index) = &index {
+            publish(CachedChildLinks { server: server.base.clone(), links: index.links.clone() });
+        }
+        publish(state);
+        if include_archive {
+            publish(archive);
+        }
+    });
+    Ok(failed)
+}
+
+async fn read_pending_root_pages(
+    server: &Server,
+    key: &(Resource, String),
+    id: u64,
+    index: Option<&ChildIndex>,
+    preview: Option<RootPreview>,
+) -> Option<(f64, Result<(DirectorySessions, DirectorySessions), String>)> {
+    let _slot = STARTUP_ACTIVE_SLOTS.acquire().await.expect("session semaphore is never closed");
+    if !with_store(|store| store.server.base == server.base).unwrap_or(false)
+        || !READS.with_borrow(|reads| reads.pending.get(key) == Some(&id))
+    {
+        return None;
+    }
+    let preview = preview.filter(|preview| preview.roots_only == (index.is_some() && host_scope(&key.1)));
+    let started = preview.as_ref().map(|preview| preview.started).unwrap_or_else(metadata_revision);
+    Some((started, fetch_root_pages(server, &key.1, index, preview.map(|preview| preview.page)).await))
+}
+
+struct ChildIndex {
+    parents: HashSet<String>,
+    active_children: HashSet<String>,
+    links: HashMap<String, String>,
+}
+
+#[derive(Clone, Default, PartialEq)]
+struct CachedChildLinks {
+    server: String,
+    links: HashMap<String, String>,
+}
+
+async fn read_child_index(server: &Server) -> Option<ChildIndex> {
+    let response = hub_get(server, "/api/openchamber/session-index/children").await.ok()?;
+    let children = response.get("children")?.as_object()?;
+    let mut parents = HashSet::new();
+    let mut active_children = HashSet::new();
+    let mut links = HashMap::new();
+    for (id, child) in children {
+        let parent = child.get("parentID")?.as_str()?.to_owned();
+        if !child.get("archived")?.as_bool()? {
+            parents.insert(parent.clone());
+            active_children.insert(id.clone());
+        }
+        links.insert(id.clone(), parent);
+    }
+    Some(ChildIndex { parents, active_children, links })
+}
+
+fn root_page_path(directory: &str, roots_only: bool, cursor: Option<&str>) -> String {
+    let mut path = format!("/api/session?limit=500&directory={}", super::encode(directory));
+    if roots_only {
+        path.push_str("&parentID=null");
+    }
+    if let Some(cursor) = cursor {
+        path.push_str("&cursor=");
+        path.push_str(&super::encode(cursor));
+    }
+    path
+}
+
+async fn fetch_root_pages(
+    server: &Server,
+    directory: &str,
+    index: Option<&ChildIndex>,
+    first: Option<DirectorySessions>,
+) -> Result<(DirectorySessions, DirectorySessions), String> {
+    let mut items = Vec::new();
+    let mut seen_cursors = HashSet::new();
+    let mut seen_ids = HashSet::new();
+    let mut cursor: Option<String> = None;
+    let roots = index.filter(|_| host_scope(directory));
+    let mut first = first;
+    loop {
+        let page = if let Some(page) = first.take() {
+            page
+        } else {
+            let path = root_page_path(directory, roots.is_some(), cursor.as_deref());
+            let response = fetch_root_page(server, &path, roots.is_some()).await?;
+            session_page(directory, response)?
+        };
+        items.extend(page.items.into_iter().filter(|row| {
+            !roots.is_some_and(|index| index.links.contains_key(&row.id)) && seen_ids.insert(row.id.clone())
+        }));
+        let Some(next) = page.cursor else { break };
+        if !seen_cursors.insert(next.clone()) {
+            return Err("Session list cursor repeated".into());
+        }
+        cursor = Some(next);
+    }
+    Ok(split_directory_sessions(directory, items, roots.map(|index| &index.parents)))
+}
+
+async fn fetch_root_page(server: &Server, path: &str, roots_only: bool) -> Result<Value, String> {
+    #[cfg(target_arch = "wasm32")]
+    if roots_only {
+        return super::page_fetch::json_with_headers(server, "GET", path, None, std::time::Duration::from_secs(30),
+            &[("x-openchamber-roots-only".into(), "1".into())]).await;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = roots_only;
+    hub_get(server, path).await
+}
+
+fn split_directory_sessions(
+    directory: &str,
+    mut items: Vec<SessionRow>,
+    parents: Option<&HashSet<String>>,
+) -> (DirectorySessions, DirectorySessions) {
+    let listed_parents = items.iter().filter(|row| row.archived.is_none()).filter_map(|row| row.parent_id.clone()).collect::<HashSet<_>>();
+    for row in &mut items {
+        row.has_children = listed_parents.contains(&row.id) || parents.is_some_and(|ids| ids.contains(&row.id));
+    }
+    let (active, archived) = items.into_iter().partition(|row| row.archived.is_none());
+    (
+        DirectorySessions { directory: directory.to_owned(), items: active, cursor: None },
+        DirectorySessions { directory: directory.to_owned(), items: archived, cursor: None },
+    )
+}
+
+fn session_page(directory: &str, response: Value) -> SessionPage {
+    if !response.get("data").unwrap_or(&response).is_array() {
+        return Err("session page has no data array".into());
+    }
+    let items = model::parse_sessions(&response).iter().map(session_row).collect();
+    let cursor = response["cursor"]["next"].as_str().map(str::to_owned);
+    Ok(DirectorySessions { directory: directory.to_owned(), items, cursor })
+}
+
+pub(super) fn invalidate_session_read(directory: &str) -> bool {
+    FIRST_ROOT_PAGE.with_borrow_mut(|preview| {
+        if preview.as_ref().is_some_and(|preview| preview.page.directory == directory) {
+            preview.take();
+        }
+    });
+    READS.with_borrow_mut(|reads| reads.invalidate_session_read(directory))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn invalidate_pending_session_reads() {
+    FIRST_ROOT_PAGE.with_borrow_mut(|preview| { preview.take(); });
+    READS.with_borrow_mut(Reads::invalidate_pending_session_reads);
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn loaded_session_directory(session: &str) -> Option<String> {
+    let find = |entries: &[DirectorySessions]| {
+        entries.iter().find(|entry| entry.items.iter().any(|row| row.id == session)).map(|entry| entry.directory.clone())
+    };
+    global::<SessionsByDirectory>().with_untracked(|state| find(&state.entries))
+        .or_else(|| global::<ArchivedSessions>().with_untracked(|state| find(&state.entries)))
+}
+
+pub(super) fn session_directory_changed(directory: String) {
+    if invalidate_session_read(&directory) {
+        return;
+    }
+    let loaded = global::<SessionsByDirectory>().with_untracked(|state| state.entries.iter().any(|entry| entry.directory == directory))
+        || global::<ArchivedSessions>().with_untracked(|state| state.entries.iter().any(|entry| entry.directory == directory));
+    if loaded {
+        spawn(async move { let _ = Workspace::refresh_sessions(directory).await; });
+    }
+}
+
+/// Records the server's announced metadata (`openchamber:session-metadata`,
+/// sent after every stored write) and writes it into every loaded row of
+/// those sessions. Each value is the session's whole metadata as compact JSON.
+pub(super) fn apply_session_metadata(updates: &HashMap<String, String>) {
+    if updates.is_empty() {
+        return;
+    }
+    let mut changes = global::<SessionMetadataChanges>().get_untracked();
+    changes.record(updates);
+    let patch = |entries: &mut Vec<DirectorySessions>| {
+        for entry in entries {
+            for row in &mut entry.items {
+                if let Some(metadata) = updates.get(&row.id) {
+                    row.metadata = Some(metadata.clone());
+                }
+            }
+        }
+    };
+    let mut sessions = global::<SessionsByDirectory>().get_untracked();
+    patch(&mut sessions.entries);
+    let mut archived = global::<ArchivedSessions>().get_untracked();
+    patch(&mut archived.entries);
+    batch(|| {
+        publish(changes);
+        publish(sessions);
+        publish(archived);
+    });
+}
+
+pub(super) fn loaded_directories() -> (BTreeSet<String>, Vec<String>) {
+    let mut sessions: BTreeSet<String> = READS.with_borrow(|reads| {
+        reads.pending.keys().filter(|(resource, _)| *resource == Resource::Sessions).map(|(_, dir)| dir.clone()).collect()
+    });
+    global::<SessionsByDirectory>().with_untracked(|state| sessions.extend(state.entries.iter().map(|entry| entry.directory.clone())));
+    global::<ArchivedSessions>().with_untracked(|state| sessions.extend(state.entries.iter().map(|entry| entry.directory.clone())));
+    let mut git: BTreeSet<String> = READS.with_borrow(|reads| {
         reads.pending.keys().filter(|(resource, _)| *resource == Resource::Git).map(|(_, dir)| dir.clone()).collect()
     });
     global::<GitByDirectory>().with_untracked(|state| git.extend(state.entries.iter().map(|entry| entry.directory.clone())));
@@ -390,6 +1000,64 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_archive_event_before_the_first_page_is_published_retries_the_read() {
+        let key = (Resource::Sessions, "/project".into());
+        let mut reads = Reads::default();
+        reads.pending.insert(key.clone(), 1);
+        reads.invalidate_pending_session_reads();
+        assert_eq!(reads.complete_session_read(&key, 1), SessionReadResult::Retry);
+        assert_eq!(reads.complete_session_read(&key, 1), SessionReadResult::Publish);
+    }
+
+    #[test]
+    fn a_mixed_root_page_keeps_order_and_marks_indexed_children() {
+        let rows = vec![
+            SessionRow { id: "new".into(), ..SessionRow::default() },
+            SessionRow { id: "archived".into(), archived: Some(42.0), ..SessionRow::default() },
+            SessionRow { id: "old".into(), ..SessionRow::default() },
+        ];
+        let (active, archived) = split_directory_sessions("/root", rows, Some(&HashSet::from(["old".to_owned()])));
+        assert_eq!(active.items.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["new", "old"]);
+        assert!(active.items[1].has_children);
+        assert_eq!(archived.items[0].id, "archived");
+        assert_eq!(root_page_path("/work/linked checkout", true, Some("a+b/=")), "/api/session?limit=500&directory=%2Fwork%2Flinked%20checkout&parentID=null&cursor=a%2Bb%2F%3D");
+    }
+
+    #[test]
+    fn creation_during_the_first_read_retries_instead_of_publishing_the_old_page() {
+        let mut reads = Reads::default();
+        let key = (Resource::Sessions, "/work/linked".to_owned());
+        reads.pending.insert(key.clone(), 1);
+        assert!(reads.invalidate_session_read(&key.1));
+        assert!(!reads.invalidate_session_read("/work/other"));
+        assert!(reads.take_dirty_session_read(&key, 1));
+        assert!(!reads.take_dirty_session_read(&key, 1));
+        assert_eq!(reads.complete_session_read(&key, 1), SessionReadResult::Publish);
+        assert!(!reads.invalidate_session_read(&key.1));
+    }
+
+    #[test]
+    fn queued_reads_refresh_the_index_after_an_invalidation() {
+        let mut reads = Reads::default();
+        let key = (Resource::Sessions, "/work/linked".to_owned());
+        reads.pending.insert(key.clone(), 1);
+        reads.pending.insert(key.clone(), 2);
+        assert!(reads.invalidate_session_read(&key.1));
+        assert_eq!(reads.complete_session_read(&key, 1), SessionReadResult::Superseded);
+        assert!(!reads.take_dirty_session_read(&key, 1));
+        assert!(reads.take_dirty_session_read(&key, 2));
+        assert_eq!(reads.complete_session_read(&key, 2), SessionReadResult::Publish);
+    }
+
+    #[test]
+    fn no_seventh_directory_can_enter_a_refresh_until_a_slot_is_released() {
+        let mut slots: Vec<_> = (0..6).map(|_| STARTUP_ACTIVE_SLOTS.try_acquire().unwrap()).collect();
+        assert!(STARTUP_ACTIVE_SLOTS.try_acquire().is_err());
+        slots.pop();
+        assert!(STARTUP_ACTIVE_SLOTS.try_acquire().is_ok());
+    }
+
+    #[test]
     fn remote_worktrees_keep_the_hub_machine_scope() {
         let mut trees = [WorktreeRow {
             path: "D:\\work\\next".into(),
@@ -399,5 +1067,28 @@ mod tests {
         }];
         scope_worktrees("/nodes/0123456789ab/D:/work/main", &mut trees).unwrap();
         assert_eq!(trees[0].path, "/nodes/0123456789ab/D:/work/next");
+    }
+
+    #[test]
+    fn a_load_that_started_before_a_metadata_change_keeps_the_change() {
+        let mut changes = SessionMetadataChanges::default();
+        let before = changes.revision;
+        changes.record(&HashMap::from([("ses_a".to_owned(), r#"{"work":"open"}"#.to_owned())]));
+        changes.record(&HashMap::from([("ses_a".to_owned(), r#"{"work":"done"}"#.to_owned())]));
+        let after = changes.revision;
+        assert_eq!(changes.items.len(), 1);
+        let loaded = || vec![
+            SessionRow { id: "ses_a".into(), metadata: Some(r#"{"work":"open"}"#.into()), ..SessionRow::default() },
+            SessionRow { id: "ses_b".into(), metadata: Some(r#"{"pinned":true}"#.into()), ..SessionRow::default() },
+        ];
+
+        let mut stale = loaded();
+        changes.reconcile(&mut stale, before);
+        assert_eq!(stale[0].metadata.as_deref(), Some(r#"{"work":"done"}"#));
+        assert_eq!(stale[1].metadata.as_deref(), Some(r#"{"pinned":true}"#));
+
+        let mut fresh = loaded();
+        changes.reconcile(&mut fresh, after);
+        assert_eq!(fresh[0].metadata.as_deref(), Some(r#"{"work":"open"}"#));
     }
 }

@@ -1,0 +1,76 @@
+--- a/crates/nsh-platform-ios/src/visual.rs
++++ b/crates/nsh-platform-ios/src/visual.rs
+@@ -109,7 +109,7 @@
+     /// The glass tint: `Some` (even transparent) where one was asked for,
+     /// `None` for the system's own.
+     tint: Option<Color>,
+-    /// The view is masked: a [`PlainBlur`].
++    /// The blur is a [`PlainBlur`] ([`plain_blur`]).
+     plain: bool,
+ }
+ 
+@@ -220,7 +220,7 @@
+ }
+ 
+ define_class!(
+-    /// A masked `backdropFilter`: what a progressive blur stacks. UIKit's
++    /// A `backdropFilter` blur, and what a progressive blur stacks. UIKit's
+     /// materials tint, and layers of them held at a fraction add those tints
+     /// up; this view's backdrop layer blurs by the view's radius and draws
+     /// nothing else, as CSS.
+@@ -336,6 +336,17 @@
+     // The material blurs by about 30 points at full strength.
+     animator.setFractionComplete((spec.radius / 30.0).clamp(0.05, 1.0) as CGFloat);
+     animator
++}
++
++/// Whether `style`'s blur is a [`PlainBlur`] of its radius: always under a
++/// mask, and without one unless the view picked a `backdropMaterial` of its
++/// own (the default, `ultraThin`, cannot be told from none).
++fn plain_blur(style: &ViewStyle) -> bool {
++    style.backdrop_material == BackdropMaterial::default()
++        || style
++            .effects
++            .as_ref()
++            .is_some_and(|e| !e.mask_images.is_empty())
+ }
+ 
+ /// Whether `style` draws a backdrop: a blur, or glass where UIKit has it.
+@@ -464,7 +475,7 @@
+             dark,
+             glass: style.glass_effect,
+             tint: style.glass_tint_color,
+-            plain: effects.is_some_and(|e| !e.mask_images.is_empty()),
++            plain: plain_blur(style),
+         };
+         self.set_backdrop(view, spec, local, radii, mtm);
+         // Last: the masks cover everything above, the backdrop's view
+@@ -773,9 +784,9 @@
+         }
+     }
+ 
+-    /// `backdrop-filter: blur()`: a system blur behind the content, its
+-    /// material from `backdropMaterial` and its strength set by holding a
+-    /// property animator at a fraction; or, for `glassEffect`, a glass
++    /// `backdrop-filter: blur()`: a [`PlainBlur`] behind the content, or,
++    /// with a `backdropMaterial`, a system blur of that material, its
++    /// strength set by holding a property animator at a fraction; or, for `glassEffect`, a glass
+     /// material in the blur's place.
+     fn set_backdrop(
+         &mut self,
+@@ -1117,6 +1128,15 @@
+         assert!(plain.same_effect(&tinted));
+     }
+ 
++    /// A blur is plain without a mask; a material the view picked is kept.
++    #[test]
++    fn a_blur_is_plain_unless_the_view_picks_a_material() {
++        let mut style = ViewStyle::default();
++        assert!(plain_blur(&style));
++        style.backdrop_material = BackdropMaterial::Regular;
++        assert!(!plain_blur(&style));
++    }
++
+     /// A change the effect view cannot take in place still rebuilds it.
+     #[test]
+     fn a_different_effect_rebuilds_the_view() {

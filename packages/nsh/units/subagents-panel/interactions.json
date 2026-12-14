@@ -1,0 +1,20 @@
+[
+  {
+    "id": "show-report-and-task",
+    "from": "mixed",
+    "contract": "The child status row is an enabled button named by the child and its status. It retains keyboard focus and changes its expanded state on Enter, Space or a tap. Task is a separate enabled disclosure button and retains its focus.",
+    "steps": [{ "focus": "mixed-review" }, { "key": "Enter" }, { "focus": "mixed-review-task-toggle" }, { "key": "Space" }, { "waitFor": "mixed-review-task" }]
+  },
+  {
+    "id": "open-the-child",
+    "from": "mixed",
+    "contract": "Open session is an enabled button only when a directory is available. A tap or key activation opens the child session without toggling its report.",
+    "steps": [{ "press": "mixed-review" }, { "press": "mixed-review-open" }]
+  },
+  {
+    "id": "collapse-a-blocking-row",
+    "from": "both-requests",
+    "contract": "A child with a pending form or permission starts expanded. The row can be collapsed; its task and request controls then leave the tab order.",
+    "steps": [{ "focus": "both-requests-review" }, { "key": "Space" }]
+  }
+]

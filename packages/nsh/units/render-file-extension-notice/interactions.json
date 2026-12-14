@@ -1,0 +1,52 @@
+[
+  {
+    "id": "render-file-extension-notice-hover",
+    "from": "render-file-extension-notice-install",
+    "steps": [
+      { "hover": "render-file-extension-notice-install-action" },
+      { "waitFor": "render-file-extension-notice-install-action-tooltip" }
+    ]
+  },
+  {
+    "id": "render-file-extension-notice-press",
+    "from": "render-file-extension-notice-install",
+    "steps": [
+      { "hover": "render-file-extension-notice-install-action" },
+      { "waitFor": "render-file-extension-notice-install-action-tooltip" },
+      { "press": "render-file-extension-notice-install-action" }
+    ]
+  },
+  {
+    "id": "render-file-extension-notice-keyboard-focus",
+    "from": "render-file-extension-notice-install",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "render-file-extension-notice-install-action-tooltip" }
+    ]
+  },
+  {
+    "id": "render-file-extension-notice-keyboard-dismiss",
+    "from": "render-file-extension-notice-install",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "render-file-extension-notice-install-action-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "render-file-extension-notice-keyboard-enter",
+    "from": "render-file-extension-notice-install",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "render-file-extension-notice-keyboard-space",
+    "from": "render-file-extension-notice-install",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  }
+]

@@ -1,0 +1,50 @@
+[
+  {
+    "id": "select-parent-with-keyboard",
+    "from": "hidden-permission",
+    "contract": "The row is an enabled button named Fix login. Keyboard focus shows the inset ring; Enter and Space select the parent and close the drawer.",
+    "steps": [{ "focus": "hidden-permission-content" }, { "key": "Enter" }]
+  },
+  {
+    "id": "open-hidden-permission",
+    "from": "hidden-permission",
+    "contract": "The enabled Permission required. Opens the session that asks button is the next stop after the row. Enter, Space or tap opens the requester and closes the drawer.",
+    "steps": [{ "focus": "hidden-permission-content" }, { "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "reveal-waiting-page",
+    "from": "waiting-page",
+    "contract": "The enabled Pending question. Opens the session that asks button is on the second line, outside the row button. Tap or keyboard activation reveals the waiting page.",
+    "steps": [{ "press": "waiting-page-request-form" }]
+  },
+  {
+    "id": "expand-parent-with-keyboard",
+    "from": "collapsed",
+    "contract": "The enabled Expand subsessions button retains focus as its name changes to Collapse subsessions. Enter, Space or tap changes expansion without opening the session.",
+    "steps": [{ "focus": "collapsed-chevron" }, { "key": "Enter" }]
+  },
+  {
+    "id": "dismiss-revealed-actions",
+    "from": "revealed",
+    "contract": "An inward swipe reveals the enabled Archive, Pin, Track, Delete, Rename and Copy session ID buttons. They are out of tab order when hidden. A tap or keyboard activation of the row dismisses the revealed actions first.",
+    "steps": [{ "press": "revealed-content" }]
+  },
+  {
+    "id": "confirm-delete",
+    "from": "revealed",
+    "contract": "An enabled Delete Fix login button arms confirmation and retains focus with the name Confirm deleting Fix login. Only the second Enter, Space or tap deletes and closes the actions.",
+    "steps": [{ "press": "revealed-action-delete" }, { "press": "revealed-action-delete" }]
+  },
+  {
+    "id": "save-rename",
+    "from": "renaming",
+    "contract": "The Save session name text field gets focus with its title selected. Enter or the enabled Save session name button commits the trimmed value. The Rename with AI button is disabled while availability is checked and is skipped by Tab.",
+    "steps": [{ "focus": "renaming-rename-input" }, { "type": "renaming-rename-input", "text": "New name" }, { "key": "Enter" }, { "waitFor": "renaming-content" }]
+  },
+  {
+    "id": "cancel-detailed-rename",
+    "from": "renaming-detailed",
+    "contract": "Escape from the text field or activation of the enabled Cancel renaming session button cancels. The form leaves the tab order and the row button is restored.",
+    "steps": [{ "focus": "renaming-detailed-rename-input" }, { "key": "Escape" }, { "waitFor": "renaming-detailed-content-select" }]
+  }
+]

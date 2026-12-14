@@ -1,0 +1,59 @@
+[
+  {
+    "id": "command-palette-appearance-press-cycle-theme",
+    "from": "command-palette-appearance-base",
+    "steps": [
+      { "waitFor": "command-palette-appearance-base-cycle-theme" },
+      { "press": "command-palette-appearance-base-cycle-theme" }
+    ]
+  },
+  {
+    "id": "command-palette-appearance-press-toggle-reasoning-traces",
+    "from": "command-palette-appearance-base",
+    "steps": [
+      { "waitFor": "command-palette-appearance-base-toggle-reasoning-traces" },
+      { "press": "command-palette-appearance-base-toggle-reasoning-traces" }
+    ]
+  },
+  {
+    "id": "command-palette-appearance-hover-reasoning-traces",
+    "from": "command-palette-appearance-base",
+    "steps": [
+      { "waitFor": "command-palette-appearance-base-toggle-reasoning-traces" },
+      { "hover": "command-palette-appearance-base-toggle-reasoning-traces" }
+    ]
+  },
+  {
+    "id": "command-palette-appearance-keyboard-first",
+    "from": "command-palette-appearance-base",
+    "steps": [
+      { "waitFor": "command-palette-appearance-base-cycle-theme" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "command-palette-appearance-keyboard-highlight",
+    "from": "command-palette-appearance-base",
+    "steps": [
+      { "waitFor": "command-palette-appearance-base-toggle-reasoning-traces" },
+      { "key": "ArrowDown" }
+    ]
+  },
+  {
+    "id": "command-palette-appearance-keyboard-choose",
+    "from": "command-palette-appearance-base",
+    "steps": [
+      { "waitFor": "command-palette-appearance-base-toggle-reasoning-traces" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "command-palette-appearance-keyboard-dismiss",
+    "from": "command-palette-appearance-base",
+    "steps": [
+      { "waitFor": "command-palette-appearance-base-cycle-theme" },
+      { "key": "Escape" }
+    ]
+  }
+]

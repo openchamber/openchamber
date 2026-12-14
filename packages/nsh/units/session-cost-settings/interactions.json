@@ -1,0 +1,125 @@
+[
+  {
+    "id": "session-cost-settings-enabled-by-row",
+    "from": "session-cost-settings-base",
+    "steps": [{ "press": "session-cost-settings-base-enabled" }]
+  },
+  {
+    "id": "session-cost-settings-enabled-by-checkbox",
+    "from": "session-cost-settings-base",
+    "steps": [{ "press": "session-cost-settings-base-enabled-checkbox" }]
+  },
+  {
+    "id": "session-cost-settings-keyboard-toggle",
+    "from": "session-cost-settings-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "session-cost-settings-invalid",
+    "from": "session-cost-settings-enabled",
+    "steps": [
+      { "press": "session-cost-settings-enabled-warn-increase" },
+      { "waitFor": "session-cost-settings-enabled-error" }
+    ]
+  },
+  {
+    "id": "session-cost-settings-invalid-hidden",
+    "from": "session-cost-settings-enabled",
+    "steps": [
+      { "press": "session-cost-settings-enabled-warn-increase" },
+      { "press": "session-cost-settings-enabled-enabled-checkbox" }
+    ]
+  },
+  {
+    "id": "session-cost-settings-invalid-restored",
+    "from": "session-cost-settings-enabled",
+    "steps": [
+      { "press": "session-cost-settings-enabled-warn-increase" },
+      { "press": "session-cost-settings-enabled-enabled-checkbox" },
+      { "press": "session-cost-settings-enabled-enabled-checkbox" },
+      { "waitFor": "session-cost-settings-enabled-error" }
+    ]
+  },
+  {
+    "id": "session-cost-settings-repaired",
+    "from": "session-cost-settings-enabled",
+    "steps": [
+      { "press": "session-cost-settings-enabled-warn-increase" },
+      { "press": "session-cost-settings-enabled-critical-increase" },
+      { "press": "session-cost-settings-enabled-critical-decrease" },
+      { "press": "session-cost-settings-enabled-warn-decrease" }
+    ]
+  },
+  {
+    "id": "session-cost-settings-keyboard-step",
+    "from": "session-cost-settings-enabled",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "session-cost-settings-typing",
+    "from": "session-cost-settings-enabled",
+    "steps": [{ "type": "session-cost-settings-enabled-critical-field", "text": ".5" }]
+  },
+  {
+    "id": "session-cost-settings-enter-commit",
+    "from": "session-cost-settings-enabled",
+    "steps": [{ "type": "session-cost-settings-enabled-critical-field", "text": ".5" }, { "key": "Enter" }]
+  },
+  {
+    "id": "session-cost-settings-blur-commit",
+    "from": "session-cost-settings-enabled",
+    "steps": [{ "type": "session-cost-settings-enabled-critical-field", "text": ".5" }, { "key": "Tab" }]
+  },
+  {
+    "id": "session-cost-settings-hover-step",
+    "from": "session-cost-settings-enabled",
+    "steps": [{ "hover": "session-cost-settings-enabled-warn-decrease" }]
+  },
+  {
+    "id": "session-cost-settings-translated-hint",
+    "from": "session-cost-settings-rtl",
+    "steps": [
+      { "hover": "session-cost-settings-rtl-enabled-info" },
+      { "waitFor": "session-cost-settings-rtl-enabled-info-popup" }
+    ]
+  },
+  {
+    "id": "session-cost-settings-focused-hint",
+    "from": "session-cost-settings-base",
+    "steps": [
+      { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" },
+      { "waitFor": "session-cost-settings-base-enabled-info-popup" }
+    ]
+  },
+  {
+    "id": "session-cost-settings-dismissed-hint",
+    "from": "session-cost-settings-base",
+    "steps": [
+      { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" },
+      { "waitFor": "session-cost-settings-base-enabled-info-popup" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "session-cost-settings-tapped-hint",
+    "from": "session-cost-settings-mobile",
+    "steps": [
+      { "press": "session-cost-settings-mobile-enabled-info" },
+      { "waitFor": "session-cost-settings-mobile-enabled-info-popup" }
+    ]
+  },
+  {
+    "id": "session-cost-settings-outside-hint",
+    "from": "session-cost-settings-mobile",
+    "steps": [
+      { "press": "session-cost-settings-mobile-enabled-info" },
+      { "waitFor": "session-cost-settings-mobile-enabled-info-popup" },
+      { "press": "session-cost-settings-mobile-critical-increase" }
+    ]
+  },
+  {
+    "id": "session-cost-settings-mobile-step",
+    "from": "session-cost-settings-mobile",
+    "steps": [{ "press": "session-cost-settings-mobile-warn-decrease" }]
+  }
+]

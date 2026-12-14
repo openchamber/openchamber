@@ -1,0 +1,62 @@
+[
+  {
+    "id": "sign-ins-here-too-default-github",
+    "from": "sign-ins-here-too-ready",
+    "steps": [{ "focus": "sign-ins-here-too-ready-row-0-action" }, { "key": "Enter" }, { "waitFor": "sign-ins-here-too-ready-dialog" }]
+  },
+  {
+    "id": "sign-ins-here-too-custom-forge",
+    "from": "sign-ins-here-too-ready",
+    "steps": [{ "press": "sign-ins-here-too-ready-row-1-action" }, { "waitFor": "sign-ins-here-too-ready-dialog" }]
+  },
+  {
+    "id": "sign-ins-here-too-forge-loading",
+    "from": "sign-ins-here-too-source-loading",
+    "steps": [{ "press": "sign-ins-here-too-source-loading-row-2-action" }, { "waitFor": "sign-ins-here-too-source-loading-loading" }]
+  },
+  {
+    "id": "sign-ins-here-too-forge-unavailable",
+    "from": "sign-ins-here-too-ready",
+    "steps": [{ "press": "sign-ins-here-too-ready-row-2-action" }, { "waitFor": "sign-ins-here-too-ready-unavailable" }]
+  },
+  {
+    "id": "sign-ins-here-too-open-settings",
+    "from": "sign-ins-here-too-no-runtime",
+    "steps": [{ "press": "sign-ins-here-too-no-runtime-row-0-action" }, { "focus": "sign-ins-here-too-no-runtime-settings" }, { "key": "Enter" }]
+  },
+  {
+    "id": "sign-ins-here-too-linear-awaiting",
+    "from": "sign-ins-here-too-ready",
+    "steps": [{ "press": "sign-ins-here-too-ready-row-3-action" }, { "waitFor": "sign-ins-here-too-ready-cancel" }]
+  },
+  {
+    "id": "sign-ins-here-too-linear-escape",
+    "from": "sign-ins-here-too-ready",
+    "steps": [{ "press": "sign-ins-here-too-ready-row-3-action" }, { "waitFor": "sign-ins-here-too-ready-cancel" }, { "key": "Escape" }]
+  },
+  {
+    "id": "sign-ins-here-too-linear-cancelled",
+    "from": "sign-ins-here-too-ready",
+    "steps": [{ "press": "sign-ins-here-too-ready-row-3-action" }, { "focus": "sign-ins-here-too-ready-cancel" }, { "key": "Enter" }]
+  },
+  {
+    "id": "sign-ins-here-too-linear-unavailable",
+    "from": "sign-ins-here-too-no-runtime",
+    "steps": [{ "press": "sign-ins-here-too-no-runtime-row-3-action" }, { "waitFor": "sign-ins-here-too-no-runtime-unavailable" }]
+  },
+  {
+    "id": "sign-ins-here-too-claude-dialog",
+    "from": "sign-ins-here-too-ready",
+    "steps": [{ "press": "sign-ins-here-too-ready-row-4-action" }, { "waitFor": "sign-ins-here-too-ready-dialog" }]
+  },
+  {
+    "id": "sign-ins-here-too-opencode-busy",
+    "from": "sign-ins-here-too-oauth-preparing",
+    "steps": [{ "press": "sign-ins-here-too-oauth-preparing-row-5-action" }]
+  },
+  {
+    "id": "sign-ins-here-too-opencode-unavailable",
+    "from": "sign-ins-here-too-ready",
+    "steps": [{ "press": "sign-ins-here-too-ready-row-5-action" }, { "waitFor": "sign-ins-here-too-ready-unavailable" }]
+  }
+]

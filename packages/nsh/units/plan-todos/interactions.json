@@ -1,0 +1,52 @@
+[
+  {
+    "id": "plan-todos-click-collapse",
+    "from": "plan-todos-open",
+    "steps": [{ "press": "plan-todos-open-trigger" }]
+  },
+  {
+    "id": "plan-todos-click-expand",
+    "from": "plan-todos-collapsed",
+    "steps": [{ "press": "plan-todos-collapsed-trigger" }, { "waitFor": "plan-todos-collapsed-list" }]
+  },
+  {
+    "id": "plan-todos-keyboard-disclosure",
+    "from": "plan-todos-open",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "key": "Space" }, { "waitFor": "plan-todos-open-list" }]
+  },
+  {
+    "id": "plan-todos-keyboard-checkbox",
+    "from": "plan-todos-open",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }, { "key": "Space" }, { "waitFor": "plan-todos-open-row-review-check-mark" }]
+  },
+  {
+    "id": "plan-todos-complete",
+    "from": "plan-todos-open",
+    "steps": [{ "press": "plan-todos-open-row-review-check" }, { "waitFor": "plan-todos-open-row-review-check-mark" }]
+  },
+  {
+    "id": "plan-todos-reopen",
+    "from": "plan-todos-open",
+    "steps": [{ "press": "plan-todos-open-row-draft-check" }, { "waitFor": "plan-todos-open-row-publish-lock" }]
+  },
+  {
+    "id": "plan-todos-rollback",
+    "from": "plan-todos-save-fails",
+    "steps": [{ "press": "plan-todos-save-fails-row-test-check" }, { "waitFor": "plan-todos-save-error" }]
+  },
+  {
+    "id": "plan-todos-hover-trigger",
+    "from": "plan-todos-open",
+    "steps": [{ "hover": "plan-todos-open-trigger" }]
+  },
+  {
+    "id": "plan-todos-hover-checkbox",
+    "from": "plan-todos-open",
+    "steps": [{ "hover": "plan-todos-open-row-review-check" }]
+  },
+  {
+    "id": "plan-todos-hover-dependency",
+    "from": "plan-todos-open",
+    "steps": [{ "hover": "plan-todos-open-row-review-lock" }]
+  }
+]

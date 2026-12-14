@@ -1,0 +1,52 @@
+[
+  {
+    "id": "mobile-comment-composer-close-focus",
+    "from": "mobile-comment-composer-new",
+    "steps": [
+      {
+        "focus": "mobile-comment-composer-new-close"
+      }
+    ]
+  },
+  {
+    "id": "mobile-comment-composer-primary-hover",
+    "from": "mobile-comment-composer-new",
+    "steps": [
+      {
+        "hover": "mobile-comment-composer-new-primary"
+      }
+    ]
+  },
+  {
+    "id": "mobile-comment-composer-typed",
+    "from": "mobile-comment-composer-new",
+    "steps": [
+      {
+        "type": "mobile-comment-composer-new-input",
+        "text": "Retry with backoff"
+      }
+    ]
+  },
+  {
+    "id": "mobile-comment-composer-typed-newline",
+    "from": "mobile-comment-composer-new",
+    "steps": [
+      {
+        "type": "mobile-comment-composer-new-input",
+        "text": "Retry"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "mobile-comment-composer-primary-focus",
+    "from": "mobile-comment-composer-editing",
+    "steps": [
+      {
+        "focus": "mobile-comment-composer-editing-primary"
+      }
+    ]
+  }
+]

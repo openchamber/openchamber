@@ -1,0 +1,7 @@
+[
+  {
+    "id": "reviewer-chip-pending-hover",
+    "from": "reviewer-chip-pending",
+    "steps": [{ "hover": "reviewer-chip-pending" }]
+  }
+]

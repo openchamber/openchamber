@@ -1,0 +1,4 @@
+[
+  { "id": "session-actions-menu-items-rename-hint", "from": "session-actions-menu-items-base", "steps": [{ "hover": "session-actions-menu-items-base-rename" }] },
+  { "id": "session-actions-menu-items-key-down", "from": "session-actions-menu-items-base", "steps": [{ "key": "ArrowDown" }, { "key": "ArrowDown" }] }
+]

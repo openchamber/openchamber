@@ -1,0 +1,83 @@
+[
+  {
+    "id": "context-pages-header-return-by-press",
+    "from": "context-pages-header-page",
+    "steps": [
+      {
+        "press": "context-pages-header-page-back"
+      },
+      {
+        "waitFor": "context-pages-header-page-list-icon"
+      }
+    ]
+  },
+  {
+    "id": "context-pages-header-return-by-enter",
+    "from": "context-pages-header-page",
+    "steps": [
+      {
+        "key": "Tab"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "context-pages-header-page-list-icon"
+      }
+    ]
+  },
+  {
+    "id": "context-pages-header-return-by-space",
+    "from": "context-pages-header-page",
+    "steps": [
+      {
+        "key": "Tab"
+      },
+      {
+        "key": "Space"
+      },
+      {
+        "waitFor": "context-pages-header-page-list-icon"
+      }
+    ]
+  },
+  {
+    "id": "context-pages-header-back-hover",
+    "from": "context-pages-header-page",
+    "steps": [
+      {
+        "hover": "context-pages-header-page-back"
+      }
+    ]
+  },
+  {
+    "id": "context-pages-header-back-focus",
+    "from": "context-pages-header-page",
+    "steps": [
+      {
+        "key": "Tab"
+      }
+    ]
+  },
+  {
+    "id": "context-pages-header-back-without-directory",
+    "from": "context-pages-header-no-directory",
+    "steps": [
+      {
+        "press": "context-pages-header-no-directory-back"
+      }
+    ]
+  },
+  {
+    "id": "context-pages-header-back-keyboard-without-directory",
+    "from": "context-pages-header-no-directory",
+    "steps": [
+      {
+        "key": "Tab"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  }
+]

@@ -1,0 +1,8 @@
+[
+  {"id":"chat-viewport-load-older-focused","from":"chat-viewport-history","steps":[{"focus":"chat-viewport-history-load-older"}]},
+  {"id":"chat-viewport-load-older","from":"chat-viewport-history","steps":[{"focus":"chat-viewport-history-load-older"},{"key":"Enter"}]},
+  {"id":"chat-viewport-load-older-disabled","from":"chat-viewport-loading-older","steps":[{"focus":"chat-viewport-loading-older-switch"},{"key":"Tab"}]},
+  {"id":"chat-viewport-session-switched","from":"chat-viewport-history","steps":[{"focus":"chat-viewport-history-switch"},{"key":"Enter"}]},
+  {"id":"chat-viewport-show-pending","from":"chat-viewport-pending","steps":[{"press":"chat-viewport-pending-reveal"}]},
+  {"id":"chat-viewport-navigator-open","from":"chat-viewport-navigator","steps":[{"hover":"chat-viewport-navigator-navigator"}]}
+]

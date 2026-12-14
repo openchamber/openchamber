@@ -1,0 +1,28 @@
+[
+  {
+    "id": "note-field-opened-by-press",
+    "from": "note-field-closed",
+    "steps": [
+      { "hover": "note-field-closed-toggle" },
+      { "press": "note-field-closed-toggle" },
+      { "waitFor": "note-field-closed-field" }
+    ]
+  },
+  {
+    "id": "note-field-answered-by-press",
+    "from": "note-field-open",
+    "steps": [
+      { "type": "note-field-open-field", "text": "Keep it small" },
+      { "press": "note-field-open-answer" }
+    ]
+  },
+  {
+    "id": "note-field-submitted-by-key",
+    "from": "note-field-open",
+    "steps": [
+      { "type": "note-field-open-field", "text": "Keep it small" },
+      { "key": "Enter" },
+      { "key": "Control+Enter" }
+    ]
+  }
+]

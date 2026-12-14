@@ -1,0 +1,49 @@
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -132,6 +132,6 @@
+ /** `accessibilityRole`s whose ARIA role has another name; others are the same. */
+ const ARIA_ROLES = {
+   none: null, header: "heading", image: "img", imagebutton: "button", keyboardkey: "button", adjustable: "slider",
+-  search: "searchbox", textbox: "textbox", text: null, summary: "status", togglebutton: "button",
++  textbox: "textbox", text: null, summary: "status", togglebutton: "button",
+   dropdownlist: "combobox",
+ };
+@@ -4180,7 +4180,9 @@
+     const button = el._button && el._kind !== "input";
+     const role = ARIA_ROLES[p.role] ?? (p.role && p.role !== "none" ? p.role : button ? "button" : null);
+-    // A combo box or text box that is an input is its field, which keeps
+-    // the focus (`fieldAria`); the view around it is no second element.
+-    set("role", el._field && (p.role === "combobox" || p.role === "textbox") ? null : role);
++    // A search view is a landmark. An Input's search role belongs to
++    // its focusable field, even when props arrive before the field.
++    const searchInput = el._kind === "input" && (role === "search" || role === "searchbox");
++    const fieldRole = searchInput || (el._field && (role === "combobox" || role === "textbox"));
++    set("role", fieldRole ? null : role);
+     if (!el._field) {
+       set("aria-label", p.label ?? el._textLabel);
+@@ -5140,5 +5142,6 @@
+     // A text box's field is the text box, and a textarea is multi-line.
+     const textbox = p.role === "textbox";
+-    set("role", combobox ? "combobox" : textbox || field._inline ? "textbox" : null);
++    const searchbox = p.role === "search" || p.role === "searchbox";
++    set("role", combobox ? "combobox" : searchbox ? "searchbox" : textbox || field._inline ? "textbox" : null);
+     set("aria-multiline", (textbox && field.tagName === "TEXTAREA") || field._inline ? "true" : null);
+     set("aria-expanded", combobox && p.expanded != null ? String(p.expanded) : null);
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -2042,8 +2042,13 @@
+   assert.equal(role(element({ _kind: "input", _pressable: true, _button: true, _props: {} })), null, "before its field");
+-  // A role of its app's still applies.
++  // Search is a landmark on a view and an editable search box on a field.
++  const search = element({ _kind: "view", _props: { role: "search", label: "Find in chat" } });
++  assert.equal(role(search), "search");
++  assert.equal(search.attrs.get("aria-label"), "Find in chat");
+   input._props.role = "search";
+-  assert.equal(role(input), "searchbox");
++  assert.equal(role(input), null);
++  assert.equal(field.attrs.get("role"), "searchbox");
++  assert.equal(role(element({ _kind: "input", _props: { role: "search" } })), null, "before its field");
+   // A combo box is its field, as before.
+   input._props.role = "combobox";
+   assert.equal(role(input), null);
+   assert.equal(field.attrs.get("role"), "combobox");

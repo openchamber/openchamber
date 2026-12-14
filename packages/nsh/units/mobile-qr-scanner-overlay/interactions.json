@@ -1,0 +1,35 @@
+[
+  {
+    "id": "mobile-qr-scanner-overlay-cancelled-by-press",
+    "from": "mobile-qr-scanner-overlay-base",
+    "steps": [
+      { "press": "mobile-qr-scanner-overlay-base-cancel" },
+      { "waitFor": "mobile-qr-scanner-overlay-base-dismissed" }
+    ]
+  },
+  {
+    "id": "mobile-qr-scanner-overlay-cancelled-by-enter",
+    "from": "mobile-qr-scanner-overlay-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "mobile-qr-scanner-overlay-base-dismissed" }
+    ]
+  },
+  {
+    "id": "mobile-qr-scanner-overlay-cancelled-by-space",
+    "from": "mobile-qr-scanner-overlay-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "mobile-qr-scanner-overlay-base-dismissed" }
+    ]
+  },
+  {
+    "id": "mobile-qr-scanner-overlay-cancel-hovered",
+    "from": "mobile-qr-scanner-overlay-base",
+    "steps": [
+      { "hover": "mobile-qr-scanner-overlay-base-cancel" }
+    ]
+  }
+]

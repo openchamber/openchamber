@@ -1,0 +1,4 @@
+[
+  { "id": "answered-summary-hover", "from": "answered-summary", "steps": [{ "hover": "page-ask-answered-summary-label" }, { "waitFor": "page-ask-answered-summary-tooltip" }] },
+  { "id": "undelivered-hover", "from": "undelivered", "steps": [{ "hover": "page-ask-undelivered-label" }, { "waitFor": "page-ask-undelivered-tooltip" }] }
+]

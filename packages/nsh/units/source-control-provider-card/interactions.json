@@ -1,0 +1,29 @@
+[
+  {
+    "id": "source-control-provider-card-base-open",
+    "from": "source-control-provider-card-base",
+    "steps": [
+      {
+        "press": "source-control-provider-card-base-trigger"
+      },
+      {
+        "waitFor": "source-control-provider-card-base-add-instance"
+      }
+    ]
+  },
+  {
+    "id": "source-control-provider-card-base-adding",
+    "from": "source-control-provider-card-base",
+    "steps": [
+      {
+        "press": "source-control-provider-card-base-trigger"
+      },
+      {
+        "waitFor": "source-control-provider-card-base-add-instance"
+      },
+      {
+        "press": "source-control-provider-card-base-add-instance"
+      }
+    ]
+  }
+]

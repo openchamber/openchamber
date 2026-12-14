@@ -1,0 +1,180 @@
+diff --git a/crates/nsh-core/src/text.rs b/crates/nsh-core/src/text.rs
+index f07061d..c9e7948 100644
+--- a/crates/nsh-core/src/text.rs
++++ b/crates/nsh-core/src/text.rs
+@@ -1172,6 +1172,25 @@ impl AttributedText {
+             .map(|h| &*h.href)
+     }
+ 
++    /// The empty attachments that stand for a span's padding, in order:
++    /// each one's offset and whether it opens its span (its padding
++    /// before the span's text) or closes it. Told by the styles around
++    /// it: one that neither or both of its neighbors share is left out.
++    #[doc(hidden)]
++    pub fn span_paddings(&self) -> impl Iterator<Item = (u32, bool)> + '_ {
++        let len = self.len_utf16();
++        self.attachments
++            .iter()
++            .filter(|a| a.height <= Points::ZERO)
++            .filter_map(move |a| {
++                let style = self.span_at(a.index)?.style;
++                let same = |i: u32| i < len && self.span_at(i).is_some_and(|s| s.style == style);
++                let before = a.index.checked_sub(1).is_some_and(same);
++                let after = same(a.index + 1);
++                (before != after).then_some((a.index, after))
++            })
++    }
++
+     /// Appends an attachment of `size` on the baseline.
+     pub fn push_attachment(&mut self, size: Size<Points>, style: ResolvedTextStyle) {
+         let index = self.len_utf16();
+@@ -2548,6 +2567,35 @@ fn font_name(font: &skrifa::FontRef<'_>, id: skrifa::raw::types::NameId) -> Opti
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn span_paddings_tell_the_side_of_their_span() {
++        let plain = ResolvedTextStyle::default();
++        let chip = ResolvedTextStyle {
++            font_weight: 700,
++            ..plain
++        };
++        let pad = size(px(4.0), px(0.0));
++        let mut t = AttributedText::default();
++        t.push("a ", plain);
++        t.push_attachment(pad, chip);
++        t.push("bc", chip);
++        t.push_attachment(pad, chip);
++        // A view in the text is no padding.
++        t.push_attachment(size(px(8.0), px(8.0)), plain);
++        // Padding that looks like the text around it has no side.
++        t.push("d", plain);
++        t.push_attachment(pad, plain);
++        t.push("e", plain);
++        // At the text's end.
++        t.push_attachment(pad, chip);
++        t.push("f", chip);
++        t.push_attachment(pad, chip);
++        assert_eq!(
++            t.span_paddings().collect::<Vec<_>>(),
++            [(2, true), (5, false), (10, true), (12, false)]
++        );
++    }
++
+     #[test]
+     fn push_merges_and_counts_utf16() {
+         let mut t = AttributedText::default();
+diff --git a/crates/nsh-platform-ios/src/text.rs b/crates/nsh-platform-ios/src/text.rs
+index 809045d..2bc9a73 100644
+--- a/crates/nsh-platform-ios/src/text.rs
++++ b/crates/nsh-platform-ios/src/text.rs
+@@ -861,6 +861,22 @@ impl CoreTextEngine {
+         };
+         // SAFETY: valid mutable string and range.
+         unsafe { CFMutableAttributedString::replace_string(s, WHOLE, Some(&content)) };
++        // A span's padding stays on the line of the span's text beside it,
++        // as a CSS inline box's does. CoreText breaks a line on either side
++        // of an attachment's placeholder, so padding is laid out as a
++        // bracket, which it keeps with what it encloses: a full width one,
++        // the kind lines break outside of beside any text, as beside a
++        // placeholder. One UTF-16 unit too, and never drawn (its run
++        // delegate stands for it).
++        for (index, opens) in text.span_paddings() {
++            let bracket = CFString::from_static_str(if opens { "\u{ff08}" } else { "\u{ff09}" });
++            let range = CFRange {
++                location: index as CFIndex,
++                length: 1,
++            };
++            // SAFETY: a valid mutable string; the placeholder lies in it.
++            unsafe { CFMutableAttributedString::replace_string(s, range, Some(&bracket)) };
++        }
+         let length = text.spans.last().map_or(0, |span| span.end as CFIndex);
+         CFMutableAttributedString::begin_editing(s);
+         let set = |range: CFRange, key: &CFString, value: &CFType| {
+diff --git a/crates/nsh-platform-macos/src/text.rs b/crates/nsh-platform-macos/src/text.rs
+index 8addef1..27d2405 100644
+--- a/crates/nsh-platform-macos/src/text.rs
++++ b/crates/nsh-platform-macos/src/text.rs
+@@ -629,6 +629,22 @@ impl CoreTextEngine {
+         };
+         // SAFETY: valid mutable string and range.
+         unsafe { CFMutableAttributedString::replace_string(s, WHOLE, Some(&content)) };
++        // A span's padding stays on the line of the span's text beside it,
++        // as a CSS inline box's does. CoreText breaks a line on either side
++        // of an attachment's placeholder, so padding is laid out as a
++        // bracket, which it keeps with what it encloses: a full width one,
++        // the kind lines break outside of beside any text, as beside a
++        // placeholder. One UTF-16 unit too, and never drawn (its run
++        // delegate stands for it).
++        for (index, opens) in text.span_paddings() {
++            let bracket = CFString::from_static_str(if opens { "\u{ff08}" } else { "\u{ff09}" });
++            let range = CFRange {
++                location: index as CFIndex,
++                length: 1,
++            };
++            // SAFETY: a valid mutable string; the placeholder lies in it.
++            unsafe { CFMutableAttributedString::replace_string(s, range, Some(&bracket)) };
++        }
+         let length = text.spans.last().map_or(0, |span| span.end as CFIndex);
+         CFMutableAttributedString::begin_editing(s);
+         let set = |range: CFRange, key: &CFString, value: &CFType| {
+@@ -4738,6 +4754,59 @@ mod tests {
+         (baseline, top, line.ascender.0, line.descender.0)
+     }
+ 
++    /// Where a line breaks beside a padded span (an inline code chip), its
++    /// padding stays with the span's text: none is left at the end of the
++    /// line before, or starts the line after.
++    #[test]
++    fn a_spans_padding_stays_on_the_line_of_its_text() {
++        let engine = CoreTextEngine::default();
++        let plain = ResolvedTextStyle {
++            font_size: Points(14.0),
++            line_height: Points(23.0),
++            ..Default::default()
++        };
++        let chip = ResolvedTextStyle {
++            font_size: Points(12.0),
++            font_weight: 700,
++            ..plain
++        };
++        let pad = Size::new(Points(5.6), Points(0.0));
++        let mut text = AttributedText::default();
++        text.push("a line of text with ", plain);
++        let open = text.len_utf16();
++        text.push_attachment(pad, chip);
++        text.push("retry", chip);
++        let close = text.len_utf16();
++        text.push_attachment(pad, chip);
++        text.push(", then \u{4e2d}", plain);
++        let cjk = text.len_utf16();
++        text.push_attachment(pad, chip);
++        text.push("run", chip);
++        text.push_attachment(pad, chip);
++
++        let prepared = engine.prepare(&text);
++        let (mut chip_wrapped, mut cjk_wrapped) = (false, false);
++        for width in 80..260 {
++            let width = Points(width as f32);
++            let height = engine.measure(&prepared, Some(width)).height;
++            let layout = engine.layout(&prepared, Size::new(width, height));
++            let lines = engine.lines(&layout);
++            let line = |at: u32| {
++                lines
++                    .iter()
++                    .position(|l| l.start <= at && at < l.end)
++                    .unwrap()
++            };
++            assert_eq!(line(open), line(open + 1), "{width:?}");
++            assert_eq!(line(close), line(close - 1), "{width:?}");
++            assert_eq!(line(cjk), line(cjk + 1), "{width:?}");
++            assert!(engine.attachments(&layout).iter().all(Option::is_some));
++            chip_wrapped |= line(open) > line(open - 1);
++            cjk_wrapped |= line(cjk) > line(cjk - 1);
++        }
++        assert!(chip_wrapped && cjk_wrapped);
++    }
++
+     /// An attachment with a baseline of its own (the first baseline of
+     /// the text in it: a chip's label) stands on the line's by it, as an
+     /// `inline-flex` box in CSS: what is under it goes into the line's descent. The other

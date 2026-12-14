@@ -1,0 +1,59 @@
+[
+  {
+    "id": "background-shell-tool-part-content-expand",
+    "from": "background-shell-tool-part-content-running",
+    "steps": [
+      {
+        "focus": "background-shell-tool-part-content-header"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "background-shell-tool-part-content-collapse",
+    "from": "background-shell-tool-part-content-running-expanded",
+    "steps": [
+      {
+        "press": "background-shell-tool-part-content-header"
+      }
+    ]
+  },
+  {
+    "id": "background-shell-tool-part-content-pending",
+    "from": "background-shell-tool-part-content-stop-pending",
+    "steps": [
+      {
+        "focus": "background-shell-tool-part-content-stop"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "background-shell-tool-part-content-stop-retry",
+    "from": "background-shell-tool-part-content-stop-fails",
+    "steps": [
+      {
+        "press": "background-shell-tool-part-content-stop"
+      },
+      {
+        "waitFor": "background-shell-tool-part-content-stop"
+      },
+      {
+        "press": "background-shell-tool-part-content-stop"
+      }
+    ]
+  },
+  {
+    "id": "background-shell-tool-part-content-stop-success",
+    "from": "background-shell-tool-part-content-running-expanded",
+    "steps": [
+      {
+        "press": "background-shell-tool-part-content-stop"
+      }
+    ]
+  }
+]

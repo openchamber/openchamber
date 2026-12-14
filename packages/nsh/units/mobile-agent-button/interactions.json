@@ -1,0 +1,22 @@
+[
+  {
+    "id": "mobile-agent-button-after-cycle",
+    "from": "mobile-agent-button-unavailable",
+    "steps": [{ "press": "mobile-agent-button-unavailable" }]
+  },
+  {
+    "id": "mobile-agent-button-hovered",
+    "from": "mobile-agent-button-base",
+    "steps": [{ "hover": "mobile-agent-button-base" }]
+  },
+  {
+    "id": "mobile-agent-button-custom-after-cycle",
+    "from": "mobile-agent-button-custom",
+    "steps": [{ "press": "mobile-agent-button-custom" }]
+  },
+  {
+    "id": "mobile-agent-button-after-keyboard",
+    "from": "mobile-agent-button-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "key": "Space" }]
+  }
+]

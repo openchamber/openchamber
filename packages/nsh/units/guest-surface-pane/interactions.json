@@ -1,0 +1,4 @@
+[
+  { "id": "guest-surface-pane-ready-focused", "from": "guest-surface-pane-ready", "steps": [{ "focus": "guest-surface-pane-ready-pane" }] },
+  { "id": "guest-surface-pane-you-tooltip", "from": "guest-surface-pane-you", "steps": [{ "hover": "guest-surface-pane-you-hand-back" }] }
+]

@@ -1,0 +1,4 @@
+[
+  { "id": "vs-code-app-settings-close-request", "from": "vs-code-app-settings", "steps": [{ "waitFor": "vs-code-app-settings-close-state" }, { "focus": "vs-code-app-settings-close-state" }, { "key": "Enter" }] },
+  { "id": "vs-code-app-settings-open-session", "from": "vs-code-app-settings", "steps": [{ "waitFor": "vs-code-app-settings-open-session" }, { "press": "vs-code-app-settings-open-session" }] }
+]

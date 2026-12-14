@@ -306,7 +306,7 @@ export function DialogTitle(props: DialogTextProps & { icon?: IconName }) {
   return (
     <View testID={props.testID} role="header" class={`${layout()} font-semibold text-foreground ${props.class ?? ""}`}>
       {props.icon ? <Icon name={props.icon} class="size-5" /> : null}
-      <Text class="text-[14px] leading-[14px]">{props.children}</Text>
+      <Text class="text-[14px] leading-[20px]">{props.children}</Text>
     </View>
   );
 }

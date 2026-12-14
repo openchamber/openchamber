@@ -1,0 +1,82 @@
+[
+  {
+    "id": "message-search-settings-row-press",
+    "from": "message-search-settings-base",
+    "steps": [{ "press": "message-search-settings-base-row" }]
+  },
+  {
+    "id": "message-search-settings-row-enter",
+    "from": "message-search-settings-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "message-search-settings-row-space",
+    "from": "message-search-settings-base",
+    "steps": [{ "key": "Tab" }, { "key": " " }]
+  },
+  {
+    "id": "message-search-settings-checkbox-press",
+    "from": "message-search-settings-ready",
+    "steps": [{ "press": "message-search-settings-ready-checkbox" }]
+  },
+  {
+    "id": "message-search-settings-checkbox-space",
+    "from": "message-search-settings-ready",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": " " }]
+  },
+  {
+    "id": "message-search-settings-checkbox-enter",
+    "from": "message-search-settings-ready",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "message-search-settings-delete-press",
+    "from": "message-search-settings-off-with-file",
+    "steps": [{ "press": "message-search-settings-off-with-file-action" }]
+  },
+  {
+    "id": "message-search-settings-rebuild-press",
+    "from": "message-search-settings-ready",
+    "steps": [{ "press": "message-search-settings-ready-action" }]
+  },
+  {
+    "id": "message-search-settings-delete-enter",
+    "from": "message-search-settings-off-with-file",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "message-search-settings-rebuild-space",
+    "from": "message-search-settings-ready",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": " " }]
+  },
+  {
+    "id": "message-search-settings-failed-delete",
+    "from": "message-search-settings-delete-error",
+    "steps": [{ "press": "message-search-settings-delete-error-action" }]
+  },
+  {
+    "id": "message-search-settings-hint-hover",
+    "from": "message-search-settings-base",
+    "steps": [{ "hover": "message-search-settings-base-info" }, { "waitFor": "message-search-settings-base-hint" }]
+  },
+  {
+    "id": "message-search-settings-hint-focus",
+    "from": "message-search-settings-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "waitFor": "message-search-settings-base-hint" }]
+  },
+  {
+    "id": "message-search-settings-hint-escape",
+    "from": "message-search-settings-base",
+    "steps": [{ "hover": "message-search-settings-base-info" }, { "waitFor": "message-search-settings-base-hint" }, { "key": "Escape" }]
+  },
+  {
+    "id": "message-search-settings-hint-press",
+    "from": "message-search-settings-base",
+    "steps": [{ "press": "message-search-settings-base-info" }, { "waitFor": "message-search-settings-base-hint" }]
+  },
+  {
+    "id": "message-search-settings-disabled-tab",
+    "from": "message-search-settings-unsupported",
+    "steps": [{ "key": "Tab" }, { "waitFor": "message-search-settings-unsupported-hint" }]
+  }
+]

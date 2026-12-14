@@ -600,12 +600,13 @@ export function ModelPickerList(props: ModelPickerListProps) {
     });
 
   const captionClass = () =>
-    props.sheetCaptions ? "text-[12px] leading-[17px] font-semibold uppercase tracking-wider" : "text-[12.5px] leading-[18px] font-medium";
-  const headerClass = () => cx("text-muted-foreground flex-row items-center gap-2 px-2 py-1.5", captionClass(), props.sectionHeaderClassName);
+    props.sheetCaptions ? "text-[16px] leading-[23px] font-semibold uppercase tracking-wider" : "text-[12.5px] leading-[18px] font-medium";
+  const headerClass = () => cx("text-muted-foreground flex-row items-center gap-2 px-2 py-1.5", captionClass(), props.sheetCaptions && "min-h-9", props.sectionHeaderClassName);
 
   const rowHighlightClass = (isHighlighted: boolean) =>
     cx(
-      "w-full flex-row items-center gap-2 rounded-md px-2 py-1.5 text-start text-[12.5px] leading-[18px] pointer-coarse:min-h-11",
+      "w-full flex-row items-center gap-2 rounded-md px-2 py-1.5 text-start pointer-coarse:min-h-11",
+      props.sheetCaptions ? "text-[16px] leading-[23px]" : "text-[12.5px] leading-[18px]",
       !props.disabled && (isHighlighted
         ? "bg-oc-chat-background bg-linear-to-b from-interactive-selection to-interactive-selection text-interactive-selection-foreground"
         : "hover:bg-interactive-hover/50"),
@@ -766,13 +767,13 @@ export function ModelPickerList(props: ModelPickerListProps) {
             {name}
           </Text>
           {contextTokens ? (
-            <Text testID={part(testID, "context")} class={cx("shrink-0 text-[12px] leading-[17px]", metaTone)}>
+            <Text testID={part(testID, "context")} class={cx("shrink-0", props.sheetCaptions ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]", metaTone)}>
               {contextTokens}
             </Text>
           ) : null}
         </View>
         {count > 0 ? (
-          <Text testID={part(testID, "count")} class={cx("shrink-0 text-[12px] leading-[17px]", metaTone)}>
+          <Text testID={part(testID, "count")} class={cx("shrink-0", props.sheetCaptions ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]", metaTone)}>
             {`x${count}`}
           </Text>
         ) : null}
@@ -891,32 +892,33 @@ export function ModelPickerList(props: ModelPickerListProps) {
 
   const list = () => (
     <View
-      class={cx("relative min-h-0 min-w-0 flex-1", props.overlayScrollbar && "pe-1.5")}
+      class="relative min-h-0 min-w-0 flex-1 overflow-hidden pe-[6px]"
       onWheel={() => pinned.set(null)}
       onMouseEnter={props.overlayScrollbar ? () => hoveringList.set(true) : undefined}
       onMouseLeave={props.overlayScrollbar ? () => hoveringList.set(false) : undefined}
     >
-      <List
-        testID={part(props.testID, "list")}
-        role="listbox"
-        accessibilityLabel={props.labels.list}
-        each={model().rows}
-        keyExtractor={(row) => row.key}
-        estimatedItemSize={ROW_HEIGHTS.model}
-        ref={listRef.set}
-        onScroll={(event) => scrolled.set(event.offset.y)}
-        onScrollDragStart={() => pinned.set(null)}
-        onViewableItemsChange={({ viewableItems }) => {
-          const indexes = viewableItems.map((token) => token.index ?? -1).filter((index) => index >= 0);
-          firstVisibleRow.set(indexes.length > 0 ? Math.min(...indexes) : 0);
-        }}
-        scrollbar={props.overlayScrollbar ? false : undefined}
-        contentClass="px-1"
-        class="w-full"
-        style={{ height: listHeight(), maskImage: listFade() }}
-      >
-        {(item) => <Cell item={item} />}
-      </List>
+      {/* React's listbox is the list's content above the scrolling edge (the faded viewport scrolls it),
+          so the box is the rows' total height and the scroll view inside it owns the viewport. */}
+      <View testID={part(props.testID, "list")} role="listbox" accessibilityLabel={props.labels.list} class="relative w-full" style={{ height: rowsHeight(model().rows) }}>
+        <List
+          each={model().rows}
+          keyExtractor={(row) => row.key}
+          estimatedItemSize={ROW_HEIGHTS.model}
+          ref={listRef.set}
+          onScroll={(event) => scrolled.set(event.offset.y)}
+          onScrollDragStart={() => pinned.set(null)}
+          onViewableItemsChange={({ viewableItems }) => {
+            const indexes = viewableItems.map((token) => token.index ?? -1).filter((index) => index >= 0);
+            firstVisibleRow.set(indexes.length > 0 ? Math.min(...indexes) : 0);
+          }}
+          scrollbar={props.overlayScrollbar ? false : undefined}
+          contentClass="px-1"
+          class="w-full"
+          style={{ height: listHeight(), maskImage: listFade() }}
+        >
+          {(item) => <Cell item={item} />}
+        </List>
+      </View>
       {props.overlayScrollbar ? (
         <Scrollbar
           scroll={listRef()}
@@ -965,8 +967,8 @@ export function ModelPickerList(props: ModelPickerListProps) {
             label={props.labels.searchPlaceholder}
             placeholder={props.labels.searchPlaceholder}
             autoFocus={props.autoFocus !== false}
-            class="rounded-none ps-8 pe-0"
-            inputClass="text-[12.5px]"
+            class="pointer-coarse:min-h-9 rounded-none ps-8 pe-0"
+            inputClass={props.sheetCaptions ? "text-[16px] leading-[23px]" : "text-[12.5px]"}
           />
         </View>
         {props.searchAction ? (
@@ -979,7 +981,7 @@ export function ModelPickerList(props: ModelPickerListProps) {
             onPress={() => props.searchAction?.onSelect()}
             class={cx(
               "min-w-0 flex-row items-center text-muted-foreground hover:text-foreground disabled:opacity-50",
-              props.searchAction.iconOnly ? "size-8 shrink-0 justify-center" : "max-w-[45%] gap-1 pe-1 text-[12px] leading-[17px]",
+              props.searchAction.iconOnly ? "size-8 pointer-coarse:size-9 shrink-0 justify-center" : "max-w-[45%] gap-1 pe-1 text-[12px] leading-[17px]",
             )}
           >
             <Icon name={props.searchAction.icon} class={cx("shrink-0", props.searchAction.iconOnly ? "size-4" : "size-3.5")} />

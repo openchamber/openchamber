@@ -1,0 +1,47 @@
+[
+  {
+    "id": "saved-workflow-webhook-relay-secret-shown",
+    "from": "saved-workflow-webhook-relay",
+    "steps": [
+      {
+        "press": "saved-workflow-webhook-relay-secret-toggle"
+      }
+    ]
+  },
+  {
+    "id": "saved-workflow-webhook-relay-log-open",
+    "from": "saved-workflow-webhook-relay",
+    "steps": [
+      {
+        "press": "saved-workflow-webhook-relay-log-toggle"
+      },
+      {
+        "waitFor": "saved-workflow-webhook-relay-log-list"
+      }
+    ]
+  },
+  {
+    "id": "saved-workflow-webhook-rtl-log-open",
+    "from": "saved-workflow-webhook-rtl",
+    "steps": [
+      {
+        "press": "saved-workflow-webhook-rtl-log-toggle"
+      },
+      {
+        "waitFor": "saved-workflow-webhook-rtl-log-list"
+      }
+    ]
+  },
+  {
+    "id": "saved-workflow-webhook-secret-pasted-editing",
+    "from": "saved-workflow-webhook-secret-pasted",
+    "steps": [
+      {
+        "press": "saved-workflow-webhook-secret-pasted-secret-replace"
+      },
+      {
+        "waitFor": "saved-workflow-webhook-secret-pasted-secret-input"
+      }
+    ]
+  }
+]

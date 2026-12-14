@@ -1,0 +1,13 @@
+[
+  {"id":"workflow-panel-list-hidden","from":"workflows-panel-wide","steps":[{"hover":"workflows-panel-wide-lead"},{"focus":"workflows-panel-wide-lead"},{"key":"Enter"}]},
+  {"id":"workflow-panel-list-restored","from":"workflows-panel-wide-closed","steps":[{"focus":"workflows-panel-wide-closed-lead"},{"key":"Enter"}]},
+  {"id":"workflow-panel-back","from":"workflows-panel-narrow","steps":[{"focus":"workflows-panel-narrow-lead"},{"key":"Enter"}]},
+  {"id":"workflow-panel-save-request","from":"workflows-panel-saved","steps":[{"focus":"workflows-panel-saved-saved-run"},{"key":"Enter"},{"waitFor":"workflows-panel-saved-request-popup"}]},
+  {"id":"workflow-panel-save-request-cancelled","from":"workflows-panel-saved","steps":[{"press":"workflows-panel-saved-saved-run"},{"key":"Escape"}]},
+  {"id":"workflow-panel-args-entered","from":"workflows-panel-saved-ownerless","steps":[{"press":"workflows-panel-saved-ownerless-saved-run"},{"type":"workflows-panel-saved-ownerless-request-arg-tag-control","text":"v2"}]},
+  {"id":"workflow-panel-run-version","from":"workflows-panel-run-again-changed","steps":[{"focus":"workflows-panel-run-again-changed-run-again"},{"key":"Enter"},{"waitFor":"workflows-panel-run-again-changed-request-popup"}]},
+  {"id":"workflow-panel-decline-pending","from":"workflows-panel-approval","steps":[{"focus":"workflows-panel-approval-run-decline"},{"key":"Enter"}]},
+  {"id":"workflow-panel-question-revealed","from":"workflows-panel-question","steps":[{"press":"workflows-panel-question-run-script"},{"press":"workflows-panel-question-reveal"}]},
+  {"id":"workflow-panel-new","from":"workflows-panel-empty","steps":[{"focus":"workflows-panel-empty-empty-new"},{"key":"Enter"}]},
+  {"id":"workflow-panel-edit","from":"workflows-panel-saved","steps":[{"press":"workflows-panel-saved-saved-edit"}]}
+]

@@ -1,0 +1,6 @@
+[
+  { "id": "use-project-on-machine-dialog-sent", "from": "use-project-on-machine-dialog-copy", "steps": [{ "press": "use-project-on-machine-dialog-copy-submit" }, { "waitFor": "use-project-on-machine-dialog-copy-ready" }] },
+  { "id": "use-project-on-machine-dialog-keep-on", "from": "use-project-on-machine-dialog-copy", "steps": [{ "press": "use-project-on-machine-dialog-copy-keep" }] },
+  { "id": "use-project-on-machine-dialog-file-off", "from": "use-project-on-machine-dialog-copy", "steps": [{ "press": "use-project-on-machine-dialog-copy-file-0" }] },
+  { "id": "use-project-on-machine-dialog-back-to-picker", "from": "use-project-on-machine-dialog-copy", "steps": [{ "press": "use-project-on-machine-dialog-copy-back" }] }
+]

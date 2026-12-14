@@ -1,0 +1,10 @@
+[
+  {"id":"back","from":"entry","steps":[{"focus":"plugins-page-back"},{"key":"Enter"}]},
+  {"id":"options-invalid","from":"entry","steps":[{"focus":"plugins-page-options-field"},{"type":"plugins-page-options-field","text":"oops"}]},
+  {"id":"delete-dialog","from":"entry","steps":[{"focus":"plugins-page-delete"},{"key":"Enter"},{"waitFor":"plugins-page-confirm"}]},
+  {"id":"delete-cancel","from":"entry","steps":[{"press":"plugins-page-delete"},{"waitFor":"plugins-page-confirm"},{"key":"Escape"}]},
+  {"id":"delete-pending","from":"entry","steps":[{"press":"plugins-page-delete"},{"waitFor":"plugins-page-confirm"},{"press":"plugins-page-remove"}]},
+  {"id":"file-shortcut","from":"entry","steps":[{"press":"plugins-state-file"},{"focus":"plugins-page-content-field"},{"type":"plugins-page-content-field","text":"changed"},{"key":"Control+Enter"}]},
+  {"id":"file-read-error","from":"entry","steps":[{"press":"plugins-state-file-error"},{"waitFor":"plugins-page-read-error"}]},
+  {"id":"file-narrow-rtl","from":"entry","steps":[{"press":"plugins-state-rtl"},{"waitFor":"plugins-page-content-field"}]}
+]

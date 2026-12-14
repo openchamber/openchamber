@@ -1,0 +1,5 @@
+[
+  { "id": "source-control-account-control-many-open", "from": "source-control-account-control-many", "steps": [{ "press": "source-control-account-control-many" }, { "waitFor": "source-control-account-control-many-menu" }] },
+  { "id": "source-control-account-control-rtl-open", "from": "source-control-account-control-rtl", "steps": [{ "press": "source-control-account-control-rtl" }, { "waitFor": "source-control-account-control-rtl-menu" }] },
+  { "id": "source-control-account-control-avatar-tooltip", "from": "source-control-account-control-avatar", "steps": [{ "hover": "source-control-account-control-avatar" }] }
+]

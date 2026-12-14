@@ -1,0 +1,434 @@
+import { Text, View } from "nsh";
+import type { JSX, TextStyle } from "nsh";
+import { useUIStore } from "@/stores/useUIStore";
+
+import { cx } from "./class-names";
+import { Icon } from "./icon";
+import type { IconName } from "./icon";
+import { Tooltip } from "./tooltip";
+
+export { WorkStatusMeter, WorkStatusValue } from "./work-status-value-meter";
+
+const HEADING_CLASS = "text-[13px] leading-[19.5px] font-medium text-foreground";
+const TOUCH_HEADING_CLASS = "text-[12.5px] leading-[18px] font-semibold text-muted-foreground";
+const SUMMARY_CLASS = "min-w-0 max-w-[60%] truncate text-end tabular-nums";
+const SUMMARY_DESKTOP_CLASS = "text-[13px] leading-[19.5px] text-foreground";
+const SUMMARY_TOUCH_CLASS = "text-[12.5px] leading-[18px] text-muted-foreground";
+const PILL_CLASS = "px-1.5 py-px text-[11px] leading-4";
+const PILL_TOUCH_CLASS = "px-2 py-0.5 text-[12px] leading-[17px]";
+const TOOLTIP_CLASS = "max-w-[320px] text-start";
+const AUTO: TextStyle = { writingDirection: "auto" };
+
+type Tone = "default" | "warning" | "error" | "info";
+
+const TONE_TOKEN = {
+  warning: "status-warning",
+  error: "status-error",
+  info: "status-info",
+} satisfies Record<Exclude<Tone, "default">, string>;
+
+const isText = (node: JSX.Element): node is JSX.Element & (string | number) => Object(node) instanceof String || Object(node) instanceof Number;
+
+const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
+
+const tokenOf = (color: string | undefined) => /^var\(--([\w-]+)\)$/.exec(color ?? "")?.[1];
+
+const mixOf = (color: string | undefined) => {
+  const match = /^color-mix\(in (?:srgb|oklab|oklch),\s*var\(--([\w-]+)\)\s+([\d.]+)%,\s*transparent\)$/.exec(color ?? "");
+  return match ? `${match[1]}/${match[2]}` : undefined;
+};
+
+function Slot(props: { node: JSX.Element; class?: string; testID?: string; style?: TextStyle }) {
+  return () =>
+    isText(props.node) ? (
+      <Text testID={props.testID} class={props.class} style={props.style}>
+        {String(props.node)}
+      </Text>
+    ) : (
+      <View testID={props.testID} class={props.class}>
+        {props.node}
+      </View>
+    );
+}
+
+function TouchCard(props: { children: JSX.Element; testID?: string }) {
+  return (
+    <View testID={props.testID} class="flex-col rounded-xl bg-foreground/3 py-0.5">
+      {props.children}
+    </View>
+  );
+}
+
+function StatusIcon(props: { name: IconName; color?: string; class: string; testID?: string }) {
+  return () => {
+    const token = tokenOf(props.color);
+    return (
+      <View testID={props.testID} class="shrink-0">
+        <Icon name={props.name} class={cx(props.class, !props.color && "text-muted-foreground", token && `text-${token}`)} />
+      </View>
+    );
+  };
+}
+
+export type WorkStatusSectionProps = {
+  title: string;
+  icon: IconName;
+  subject?: JSX.Element;
+  summary?: JSX.Element;
+  children: JSX.Element;
+  touch?: boolean;
+  testID?: string;
+};
+
+export function WorkStatusSection(props: WorkStatusSectionProps) {
+  return () => {
+    const touch = props.touch === true;
+    const trailing = props.summary ?? props.subject;
+    return (
+      <View testID={props.testID} class="flex-col">
+        <View testID={part(props.testID, "heading")} class={cx("flex-row items-center gap-2", touch ? "mb-1.5 min-h-6 px-2.5" : "mb-0.5 h-6 px-1")}>
+          {touch ? null : <Icon testID={part(props.testID, "icon")} name={props.icon} class="size-[13px] shrink-0 text-muted-foreground" />}
+          <Text testID={part(props.testID, "title")} role="header" accessibilityLevel={3} class={cx(touch ? TOUCH_HEADING_CLASS : HEADING_CLASS, "min-w-0 flex-1 truncate")}>
+            {props.title}
+          </Text>
+          {trailing !== undefined && trailing !== null ? (
+            <Slot node={trailing} testID={part(props.testID, "summary")} style={AUTO} class={cx(SUMMARY_CLASS, touch ? SUMMARY_TOUCH_CLASS : SUMMARY_DESKTOP_CLASS)} />
+          ) : null}
+        </View>
+        {touch ? <TouchCard testID={part(props.testID, "card")}>{props.children}</TouchCard> : props.children}
+      </View>
+    );
+  };
+}
+
+export type WorkStatusCollapsibleSectionProps = {
+  id: string;
+  title: string;
+  icon?: IconName;
+  iconNode?: JSX.Element;
+  iconColor?: string;
+  summary?: JSX.Element;
+  titleAction?: JSX.Element;
+  action?: JSX.Element;
+  actionLayout?: "inline" | "below";
+  defaultExpanded?: boolean;
+  collapsedContent?: JSX.Element;
+  children: JSX.Element;
+  touch?: boolean;
+  testID?: string;
+};
+
+export function WorkStatusCollapsibleSection(props: WorkStatusCollapsibleSectionProps) {
+  return () => {
+    const touch = props.touch === true;
+    const actionLayout = props.actionLayout ?? "inline";
+    const stored = useUIStore((state) => state.workStatusExpandedSections[props.id]);
+    const expanded = stored ?? props.defaultExpanded ?? false;
+    const hasSummary = props.summary !== undefined && props.summary !== null;
+    const summaryText = hasSummary && isText(props.summary) ? String(props.summary) : undefined;
+    const hasIcon = Boolean(props.iconNode || props.icon);
+    const leadingIcon = (size: string) =>
+      props.iconNode ?? (props.icon ? <StatusIcon name={props.icon} color={props.iconColor} class={size} testID={part(props.testID, "icon")} /> : null);
+    const toggle = () => useUIStore.getState().setWorkStatusSectionExpanded(props.id, !expanded);
+    const chevron = expanded ? "arrow-down-s" : "arrow-right-s";
+    return (
+      <View testID={props.testID} class="flex-col">
+        <View
+          testID={part(props.testID, "heading")}
+          class={cx("flex-row items-center gap-1", touch ? "mb-1.5 min-h-9 ps-2.5" : "mb-0.5", actionLayout === "inline" && !touch && "h-6")}
+        >
+          <View
+            testID={part(props.testID, "toggle")}
+            role="button"
+            accessibilityLabel={props.title}
+            accessibilityDescription={summaryText}
+            accessibilityState={{ expanded }}
+            onPress={toggle}
+            class={cx(
+              "group relative min-w-0 flex-1 flex-row items-center gap-2 rounded-md text-start focus-visible:ring-1 focus-visible:ring-interactive-focus-ring",
+              touch ? "min-h-9" : "px-1",
+            )}
+          >
+            {touch ? (
+              leadingIcon("size-3.5")
+            ) : (
+              <View class="relative size-[13px] shrink-0 items-center justify-center">
+                {hasIcon ? (
+                  <View class={cx("flex-row", expanded ? "opacity-0" : "group-hover:opacity-0 group-focus-visible:opacity-0")}>{leadingIcon("size-[13px]")}</View>
+                ) : null}
+                <View
+                  testID={part(props.testID, "chevron")}
+                  class={cx(
+                    "absolute inset-0 rtl:-scale-x-100",
+                    !hasIcon || expanded ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100",
+                  )}
+                >
+                  <Icon name={chevron} class="size-[13px] text-muted-foreground" />
+                </View>
+              </View>
+            )}
+            <Text
+              testID={part(props.testID, "title")}
+              class={cx(touch ? TOUCH_HEADING_CLASS : HEADING_CLASS, "min-w-0 shrink truncate group-hover:text-foreground")}
+            >
+              {props.title}
+            </Text>
+            {props.titleAction ? (
+              <View testID={part(props.testID, "title-action")} class="-ms-1.5 shrink-0 flex-row items-center">
+                {props.titleAction}
+              </View>
+            ) : null}
+            <View class="flex-1" />
+            {hasSummary ? (
+              <Slot node={props.summary} testID={part(props.testID, "summary")} style={AUTO} class={cx(SUMMARY_CLASS, touch ? SUMMARY_TOUCH_CLASS : SUMMARY_DESKTOP_CLASS)} />
+            ) : null}
+            {touch ? (
+              <View testID={part(props.testID, "chevron")} class="me-2.5 shrink-0 rtl:-scale-x-100">
+                <Icon name={chevron} class="size-3.5 text-muted-foreground" />
+              </View>
+            ) : null}
+          </View>
+          {actionLayout === "inline" ? props.action : null}
+        </View>
+        {actionLayout === "below" ? props.action : null}
+        {touch
+          ? expanded
+            ? <TouchCard testID={part(props.testID, "card")}>{props.children}</TouchCard>
+            : props.collapsedContent
+              ? <TouchCard testID={part(props.testID, "card")}>{props.collapsedContent}</TouchCard>
+              : null
+          : expanded
+            ? props.children
+            : props.collapsedContent}
+      </View>
+    );
+  };
+}
+
+export type WorkStatusRowProps = {
+  icon?: IconName;
+  iconColor?: string;
+  leading?: JSX.Element;
+  label: JSX.Element;
+  value?: JSX.Element;
+  detail?: JSX.Element;
+  muted?: boolean;
+  onClick?: () => void;
+  ariaLabel?: string;
+  expanded?: boolean;
+  controlsId?: string;
+  tooltip?: JSX.Element;
+  class?: string;
+  labelDir?: "auto" | "ltr";
+  touch?: boolean;
+  testID?: string;
+};
+
+export function WorkStatusRow(props: WorkStatusRowProps) {
+  return () => {
+    const touch = props.touch === true;
+    const twoLines = props.detail !== undefined && props.detail !== null;
+    const leadingNode = props.leading ?? (props.icon ? <StatusIcon name={props.icon} color={props.iconColor} class="size-[13px]" /> : null);
+    const leadingSlot =
+      touch && leadingNode ? (
+        <View testID={part(props.testID, "leading")} class="size-5 shrink-0 items-center justify-center">
+          {leadingNode}
+        </View>
+      ) : leadingNode ? (
+        <View testID={part(props.testID, "leading")} class="shrink-0 flex-row items-center">
+          {leadingNode}
+        </View>
+      ) : null;
+    const labelStyle: TextStyle | undefined = props.labelDir === "ltr" ? { writingDirection: "ltr" } : props.labelDir === "auto" ? AUTO : undefined;
+    const firstLine = (
+      <>
+        <Slot
+          node={props.label}
+          testID={part(props.testID, "label")}
+          style={labelStyle}
+          class={cx(
+            "min-w-0 flex-1 truncate",
+            props.labelDir && "text-start",
+            touch ? "text-[13.5px] leading-[20px]" : "text-[13px] leading-[19.5px]",
+            props.muted && "text-muted-foreground",
+          )}
+        />
+        {props.value !== undefined && props.value !== null ? (
+          <View
+            testID={part(props.testID, "value")}
+            class={cx("shrink-0 flex-row items-center gap-1.5 tabular-nums text-foreground", touch ? "text-[13.5px] leading-[20px] font-medium" : "text-[13px] leading-[19.5px]")}
+          >
+            {isText(props.value) ? <Text>{String(props.value)}</Text> : props.value}
+          </View>
+        ) : null}
+      </>
+    );
+    const body = twoLines ? (
+      <>
+        {leadingSlot ? <View class={cx("shrink-0 flex-row items-center", touch ? "h-6" : "h-5")}>{leadingSlot}</View> : null}
+        <View class="min-w-0 flex-1 flex-col">
+          <View class={cx("min-w-0 flex-row items-center", touch ? "h-6 gap-3" : "h-5 gap-2")}>{firstLine}</View>
+          <Slot
+            node={props.detail}
+            testID={part(props.testID, "detail")}
+            class={cx("min-w-0 truncate text-muted-foreground", touch ? "text-[12.5px] leading-[18px]" : "text-[11px] leading-4")}
+          />
+        </View>
+      </>
+    ) : (
+      <>
+        {leadingSlot}
+        {firstLine}
+      </>
+    );
+    const shared = cx(
+      "w-full flex-row text-start text-muted-foreground",
+      twoLines ? "items-start" : "items-center",
+      touch ? cx("min-h-11 gap-3 rounded-xl px-2.5", twoLines && "py-1.5") : cx("gap-2 rounded-md px-1", twoLines ? "py-[3px]" : "h-[26px]"),
+      props.class,
+    );
+    const name = props.ariaLabel ?? (isText(props.label) ? String(props.label) : undefined);
+    const row = props.onClick ? (
+      <View
+        testID={props.testID}
+        role="button"
+        accessibilityLabel={name}
+        accessibilityState={props.expanded === undefined ? undefined : { expanded: props.expanded }}
+        onPress={() => props.onClick?.()}
+        class={cx(shared, "hover:text-foreground focus-visible:ring-1 focus-visible:ring-interactive-focus-ring")}
+      >
+        {body}
+      </View>
+    ) : (
+      <View testID={props.testID} focusable={props.tooltip ? true : undefined} class={shared}>
+        {body}
+      </View>
+    );
+    if (!props.tooltip) return row;
+    return (
+      <Tooltip content={props.tooltip} side="top" sideOffset={4} delay={300} class={TOOLTIP_CLASS}>
+        {row}
+      </Tooltip>
+    );
+  };
+}
+
+export type WorkStatusRowActionProps = {
+  children: JSX.Element;
+  onClick: () => void;
+  tone?: Tone;
+  disabled?: boolean;
+  ariaLabel?: string;
+  touch?: boolean;
+  testID?: string;
+};
+
+export function WorkStatusRowAction(props: WorkStatusRowActionProps) {
+  return () => {
+    const tone = props.tone ?? "default";
+    const token = tone === "default" ? null : TONE_TOKEN[tone];
+    const button = (
+      <View
+        testID={props.testID}
+        role="button"
+        accessibilityLabel={props.ariaLabel ?? (isText(props.children) ? String(props.children) : undefined)}
+        accessibilityState={{ disabled: props.disabled === true }}
+        disabled={props.disabled}
+        onPress={() => props.onClick()}
+        class={cx(
+          "shrink-0 rounded-full font-medium hover:opacity-80 disabled:opacity-50",
+          props.touch ? PILL_TOUCH_CLASS : PILL_CLASS,
+          token ? `bg-${token}/18 text-${token}` : "bg-interactive-hover text-muted-foreground",
+        )}
+      >
+        {isText(props.children) ? <Text>{String(props.children)}</Text> : props.children}
+      </View>
+    );
+    if (!props.ariaLabel) return button;
+    return (
+      <Tooltip content={props.ariaLabel} side="top" sideOffset={4} delay={300}>
+        {button}
+      </Tooltip>
+    );
+  };
+}
+
+export type WorkStatusPillProps = {
+  children: JSX.Element;
+  color?: string;
+  background?: string;
+  touch?: boolean;
+  testID?: string;
+};
+
+export function WorkStatusPill(props: WorkStatusPillProps) {
+  return () => {
+    const colorToken = tokenOf(props.color);
+    const backgroundClass = props.color ? (tokenOf(props.background) ? `bg-${tokenOf(props.background)}` : mixOf(props.background) ? `bg-${mixOf(props.background)}` : undefined) : undefined;
+    const backgroundStyle = props.color && !backgroundClass ? props.background : undefined;
+    return (
+      <View
+        testID={props.testID}
+        class={cx("self-center rounded-full font-medium", props.touch ? PILL_TOUCH_CLASS : PILL_CLASS, !props.color && "bg-interactive-hover text-muted-foreground", colorToken && `text-${colorToken}`, backgroundClass)}
+        style={backgroundStyle ? { backgroundColor: backgroundStyle } : undefined}
+      >
+        {isText(props.children) ? (
+          <Text style={props.color && !colorToken ? { color: props.color } : undefined}>{String(props.children)}</Text>
+        ) : (
+          props.children
+        )}
+      </View>
+    );
+  };
+}
+
+export type WorkStatusCalloutProps = {
+  children: JSX.Element;
+  touch?: boolean;
+  testID?: string;
+};
+
+export function WorkStatusCallout(props: WorkStatusCalloutProps) {
+  return () => (
+    <View
+      testID={props.testID}
+      class={cx(
+        "flex-row items-center gap-2 bg-status-warning-background font-medium text-status-warning",
+        props.touch ? "mx-1.5 my-1 rounded-lg px-2.5 py-2 text-[13.5px] leading-[20px]" : "mx-1 mb-1 rounded-md px-2 py-1.5 text-[13px] leading-[19.5px]",
+      )}
+    >
+      <Icon name="alert" class={cx("shrink-0", props.touch ? "size-4" : "size-[13px]")} />
+      <Slot node={props.children} testID={part(props.testID, "text")} class="min-w-0 shrink truncate" />
+    </View>
+  );
+}
+
+export type WorkStatusNoteProps = {
+  children: JSX.Element;
+  truncate?: boolean;
+  tooltip?: string;
+  touch?: boolean;
+  testID?: string;
+};
+
+export function WorkStatusNote(props: WorkStatusNoteProps) {
+  return () => {
+    const note = (
+      <Slot
+        node={props.children}
+        testID={props.testID}
+        class={cx(
+          "text-muted-foreground tabular-nums",
+          props.touch ? "mb-2 ms-[42px] me-2.5 text-[12.5px] leading-[18px]" : "mx-1 mb-1 text-[11px] leading-4",
+          (props.truncate || props.tooltip) && "truncate",
+        )}
+      />
+    );
+    if (!props.tooltip) return note;
+    return (
+      <Tooltip content={props.tooltip} side="top" sideOffset={4} delay={300} class={TOOLTIP_CLASS} triggerClass="flex-col">
+        {note}
+      </Tooltip>
+    );
+  };
+}

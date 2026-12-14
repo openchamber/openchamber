@@ -1,0 +1,59 @@
+[
+  {
+    "id": "open-code-plugin-banner-hover",
+    "from": "open-code-plugin-banner-base",
+    "steps": [{ "hover": "open-code-plugin-banner-base-add" }]
+  },
+  {
+    "id": "open-code-plugin-banner-focus",
+    "from": "open-code-plugin-banner-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "open-code-plugin-banner-press-success",
+    "from": "open-code-plugin-banner-base",
+    "steps": [
+      { "press": "open-code-plugin-banner-base-add" },
+      { "waitFor": "open-code-plugin-banner-base-success" }
+    ]
+  },
+  {
+    "id": "open-code-plugin-banner-enter-success",
+    "from": "open-code-plugin-banner-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "open-code-plugin-banner-base-success" }
+    ]
+  },
+  {
+    "id": "open-code-plugin-banner-space-success",
+    "from": "open-code-plugin-banner-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "open-code-plugin-banner-base-success" }
+    ]
+  },
+  {
+    "id": "open-code-plugin-banner-write-pending",
+    "from": "open-code-plugin-banner-narrow",
+    "steps": [{ "press": "open-code-plugin-banner-narrow-add" }]
+  },
+  {
+    "id": "open-code-plugin-banner-failure-with-reason",
+    "from": "open-code-plugin-banner-restart",
+    "steps": [
+      { "press": "open-code-plugin-banner-restart-add" },
+      { "waitFor": "open-code-plugin-banner-error" }
+    ]
+  },
+  {
+    "id": "open-code-plugin-banner-failure-without-reason",
+    "from": "open-code-plugin-banner-rtl",
+    "steps": [
+      { "press": "open-code-plugin-banner-rtl-add" },
+      { "waitFor": "open-code-plugin-banner-error" }
+    ]
+  }
+]

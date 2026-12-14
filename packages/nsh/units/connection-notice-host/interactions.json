@@ -1,0 +1,31 @@
+[
+  {
+    "id": "connection-notice-host-appears",
+    "from": "connection-notice-host-empty",
+    "steps": [
+      { "type": "connection-notice-host-empty-editor", "text": "draft" },
+      { "waitFor": "connection-notice-host-empty-server" }
+    ]
+  },
+  {
+    "id": "connection-notice-host-updates",
+    "from": "connection-notice-host-empty",
+    "steps": [
+      { "type": "connection-notice-host-empty-editor", "text": "draft" },
+      { "waitFor": "connection-notice-host-empty-server" },
+      { "key": "Backspace" },
+      { "waitFor": "connection-notice-host-empty-opencode" }
+    ]
+  },
+  {
+    "id": "connection-notice-host-recovers",
+    "from": "connection-notice-host-empty",
+    "steps": [
+      { "type": "connection-notice-host-empty-editor", "text": "draft" },
+      { "waitFor": "connection-notice-host-empty-server" },
+      { "key": "Backspace" },
+      { "waitFor": "connection-notice-host-empty-opencode" },
+      { "key": "Backspace" }
+    ]
+  }
+]

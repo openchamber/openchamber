@@ -1,0 +1,198 @@
+diff --git a/crates/nsh-platform-macos/src/lib.rs b/crates/nsh-platform-macos/src/lib.rs
+--- a/crates/nsh-platform-macos/src/lib.rs
++++ b/crates/nsh-platform-macos/src/lib.rs
+@@ -48,6 +48,7 @@
+ mod login_item;
+ mod mount;
+ mod native;
++pub use native::clear_web_partition;
+ mod navigation;
+ mod net;
+ mod panels;
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -4381,6 +4381,13 @@
+     /// (with a warning): render a new element to change it.
+     #[prop(js = "incognito", on = WEBVIEW)]
+     Incognito(bool),
++    /// `dataPartition` (web views): the name of a persistent website data
++    /// store of the app's own (cookies, storage, the cache), shared by the
++    /// web views with the same name and kept apart from the app's other web
++    /// views. Unset: the app's default store. Ignored with `incognito`. Read
++    /// when the web view is made, as `incognito`.
++    #[prop(js = "dataPartition", on = WEBVIEW)]
++    DataPartition(Option<Arc<str>>),
+     /// `zoomable` (web views): the person can pinch to zoom the page, also
+     /// past the scale limits of its viewport (Android's built-in zoom with
+     /// no on-screen buttons, WebKit ignoring the viewport's scale limits on
+diff --git a/crates/nsh-core/src/mount.rs b/crates/nsh-core/src/mount.rs
+--- a/crates/nsh-core/src/mount.rs
++++ b/crates/nsh-core/src/mount.rs
+@@ -93,6 +93,10 @@
+     /// HTTP cache and no saved form data). Read when the platform makes the
+     /// web view: the core keeps it from changing afterwards.
+     pub incognito: bool,
++    /// The persistent website data store the web view uses, by name
++    /// (`None`: the app's default). Read when the platform makes the web
++    /// view, as `incognito`.
++    pub data_partition: Option<std::sync::Arc<str>>,
+     /// The person can pinch to zoom the page, past its viewport's scale
+     /// limits. Read when the platform makes the web view, as `incognito`.
+     pub zoomable: bool,
+@@ -122,6 +126,7 @@
+             javascript_enabled: true,
+             back_forward_gestures: false,
+             incognito: false,
++            data_partition: None,
+             zoomable: false,
+             url_schemes: Vec::new(),
+             defer_downloads: false,
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -8622,6 +8622,9 @@
+                 {
+                     let changed = match &prop {
+                         NativeProp::Incognito(on) => Some(("`incognito` is", *on != p.incognito)),
++                        NativeProp::DataPartition(name) => {
++                            Some(("`dataPartition` is", *name != p.data_partition))
++                        }
+                         NativeProp::Zoomable(on) => Some(("`zoomable` is", *on != p.zoomable)),
+                         // A re-render builds new handlers: only a change
+                         // of the schemes served is worth a warning.
+@@ -16357,6 +16360,9 @@
+         (NativeProps::WebView(p), P::JavaScriptEnabled(v)) => p.javascript_enabled = v,
+         (NativeProps::WebView(p), P::BackForwardGestures(v)) => p.back_forward_gestures = v,
+         (NativeProps::WebView(p), P::Incognito(v)) => p.incognito = v,
++        (NativeProps::WebView(p), P::DataPartition(v)) => {
++            p.data_partition = v.filter(|name| !name.is_empty() && name.len() <= 128)
++        }
+         (NativeProps::WebView(p), P::Zoomable(v)) => p.zoomable = v,
+         (NativeProps::WebView(p), P::UrlSchemes(v)) => p.url_schemes = v,
+         (NativeProps::WebView(p), P::DeferDownloads(v)) => p.defer_downloads = v,
+diff --git a/crates/nsh-platform-macos/src/native.rs b/crates/nsh-platform-macos/src/native.rs
+--- a/crates/nsh-platform-macos/src/native.rs
++++ b/crates/nsh-platform-macos/src/native.rs
+@@ -2494,7 +2494,7 @@
+     /// else its first props configure applies to a made web view: the
+     /// message handler here, scripts and preferences in [`Self::set`].
+     fn adopt(&mut self, p: &WebProps) -> bool {
+-        if self.config.is_some() || p.incognito || !p.url_schemes.is_empty() {
++        if self.config.is_some() || p.incognito || p.data_partition.is_some() || !p.url_schemes.is_empty() {
+             return false;
+         }
+         let Some(view) = self.holder.load().and_then(|v| NshView::from_ns(&v)) else {
+@@ -2555,6 +2555,9 @@
+                 if p.incognito {
+                     let store: Retained<AnyObject> =
+                         msg_send![class(c"WKWebsiteDataStore")?, nonPersistentDataStore];
++                    let _: () = msg_send![&config, setWebsiteDataStore: &*store];
++                } else if let Some(name) = &p.data_partition {
++                    let store = partition_store(name)?;
+                     let _: () = msg_send![&config, setWebsiteDataStore: &*store];
+                 }
+                 // Made on first use; the `WKWebView` would otherwise.
+@@ -2774,6 +2777,102 @@
+             ];
+         }
+     }
++}
++
++/// The persistent store of partition `name` (`dataStoreForIdentifier:`,
++/// macOS 14): the same identifier for the same app and name across launches.
++/// An older macOS has no named stores: each partition gets one store in
++/// memory for the app's run, so partitions never share the app's default
++/// store, and its views and [`clear_web_partition`] use the same one.
++fn partition_store(name: &str) -> Option<Retained<AnyObject>> {
++    thread_local! {
++        static MEMORY_STORES: RefCell<FxHashMap<String, Retained<AnyObject>>> = RefCell::default();
++    }
++    let store_class = class(c"WKWebsiteDataStore")?;
++    let named: Bool = unsafe { msg_send![store_class, respondsToSelector: objc2::sel!(dataStoreForIdentifier:)] };
++    if !named.as_bool() {
++        if let Some(store) = MEMORY_STORES.with(|s| s.borrow().get(name).cloned()) {
++            return Some(store);
++        }
++        let store: Retained<AnyObject> = unsafe { msg_send![store_class, nonPersistentDataStore] };
++        MEMORY_STORES.with(|s| s.borrow_mut().insert(name.to_owned(), store.clone()));
++        return Some(store);
++    }
++    let bundle = objc2_foundation::NSBundle::mainBundle().bundleIdentifier().map(|id| id.to_string()).unwrap_or_default();
++    let uuid = NSString::from_str(&partition_uuid(&bundle, name));
++    let alloc: Allocated<AnyObject> = unsafe { msg_send![class(c"NSUUID")?, alloc] };
++    let uuid: Option<Retained<AnyObject>> = unsafe { msg_send![alloc, initWithUUIDString: &*uuid] };
++    unsafe { msg_send![store_class, dataStoreForIdentifier: &*uuid?] }
++}
++
++/// Removes the cookies and/or the cache and site storage of partition
++/// `name`'s persistent store; `complete` hears whether anything was asked
++/// for. Only a named partition: the app's default store is never cleared
++/// here. Main thread.
++pub fn clear_web_partition(
++    name: &str,
++    cookies: bool,
++    cache: bool,
++    complete: impl FnOnce(bool) + 'static,
++) -> Result<(), String> {
++    use objc2_foundation::{NSDate, NSSet};
++    if name.is_empty() || name.len() > 128 {
++        return Err("A browser partition name is required".into());
++    }
++    let mut kinds = Vec::new();
++    if cookies {
++        kinds.push("WKWebsiteDataTypeCookies");
++    }
++    if cache {
++        kinds.extend([
++            "WKWebsiteDataTypeDiskCache",
++            "WKWebsiteDataTypeMemoryCache",
++            "WKWebsiteDataTypeFetchCache",
++            "WKWebsiteDataTypeLocalStorage",
++            "WKWebsiteDataTypeSessionStorage",
++            "WKWebsiteDataTypeIndexedDBDatabases",
++            "WKWebsiteDataTypeWebSQLDatabases",
++            "WKWebsiteDataTypeServiceWorkerRegistrations",
++        ]);
++    }
++    if kinds.is_empty() {
++        complete(false);
++        return Ok(());
++    }
++    let store = partition_store(name).ok_or("WebKit has no website data store here")?;
++    let kinds: Vec<Retained<NSString>> = kinds.into_iter().map(NSString::from_str).collect();
++    let refs: Vec<&NSString> = kinds.iter().map(|kind| &**kind).collect();
++    let kinds = NSSet::from_slice(&refs);
++    let complete = RefCell::new(Some(complete));
++    let done = RcBlock::new(move || {
++        if let Some(complete) = complete.borrow_mut().take() {
++            complete(true);
++        }
++    });
++    // SAFETY: WebKit's documented WKWebsiteDataStore API, main thread.
++    unsafe {
++        let _: () = msg_send![&*store, removeDataOfTypes: &*kinds, modifiedSince: &*NSDate::distantPast(), completionHandler: &*done];
++    }
++    Ok(())
++}
++
++/// A stable UUID (version 8) for `bundle` and partition `name`: two FNV-1a
++/// 64-bit hashes of `bundle`, a NUL and `name`, one of them salted.
++fn partition_uuid(bundle: &str, name: &str) -> String {
++    let hash = |seed: u64| {
++        let mut h = 0xcbf2_9ce4_8422_2325u64 ^ seed;
++        for byte in bundle.bytes().chain([0]).chain(name.bytes()) {
++            h = (h ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
++        }
++        h
++    };
++    let mut bytes = [0u8; 16];
++    bytes[..8].copy_from_slice(&hash(0).to_be_bytes());
++    bytes[8..].copy_from_slice(&hash(0x9e37_79b9_7f4a_7c15).to_be_bytes());
++    bytes[6] = (bytes[6] & 0x0f) | 0x80;
++    bytes[8] = (bytes[8] & 0x3f) | 0x80;
++    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
++    format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
+ }
+ 
+ /// Handles a [`WebViewOperation`] on the web view and answers through

@@ -1,0 +1,9 @@
+[
+  {"id":"checks","from":"ready","steps":[{"focus":"branch-pull-preview-checks"},{"key":"Enter"},{"waitFor":"branch-pull-checks-dialog"}]},
+  {"id":"close-checks","from":"ready","steps":[{"press":"branch-pull-preview-checks"},{"waitFor":"branch-pull-checks-dialog"},{"key":"Escape"}]},
+  {"id":"revision-menu","from":"ready","steps":[{"focus":"branch-pull-preview-revision"},{"key":"Enter"}]},
+  {"id":"loading","from":"ready","steps":[{"press":"branch-state-loading"}]},
+  {"id":"error","from":"ready","steps":[{"press":"branch-state-error"}]},
+  {"id":"explicit-no-stack","from":"ready","steps":[{"press":"branch-state-no-stack"}]},
+  {"id":"narrow-rtl","from":"ready","steps":[{"press":"branch-state-rtl"},{"waitFor":"branch-pull-preview-title"}]}
+]

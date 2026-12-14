@@ -1,0 +1,22 @@
+[
+  {
+    "id": "registry-banner-update-hovered",
+    "from": "registry-banner-update",
+    "steps": [{ "waitFor": "registry-banner-update-action" }, { "hover": "registry-banner-update-action" }]
+  },
+  {
+    "id": "registry-banner-update-pending",
+    "from": "registry-banner-update",
+    "steps": [{ "waitFor": "registry-banner-update-action" }, { "press": "registry-banner-update-action" }]
+  },
+  {
+    "id": "registry-banner-update-pending-enter",
+    "from": "registry-banner-update",
+    "steps": [{ "waitFor": "registry-banner-update-action" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "registry-banner-update-pending-space",
+    "from": "registry-banner-update",
+    "steps": [{ "waitFor": "registry-banner-update-action" }, { "key": "Tab" }, { "key": "Space" }]
+  }
+]

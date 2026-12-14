@@ -1,0 +1,31 @@
+[
+  {
+    "id": "language-default-open",
+    "from": "language-default",
+    "steps": [
+      { "press": "language-default" },
+      { "waitFor": "language-default-locale-uk" }
+    ]
+  },
+  {
+    "id": "export-offered-open",
+    "from": "export-offered",
+    "steps": [
+      { "press": "export-offered" },
+      { "waitFor": "export-offered-markdown" }
+    ]
+  },
+  {
+    "id": "steps-open",
+    "from": "steps",
+    "steps": [
+      { "press": "steps" },
+      { "waitFor": "steps-stop-2" }
+    ]
+  },
+  {
+    "id": "generate-new-hovered",
+    "from": "generate-new",
+    "steps": [{ "hover": "generate-new" }]
+  }
+]

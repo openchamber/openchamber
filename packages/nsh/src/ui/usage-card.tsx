@@ -1,0 +1,117 @@
+import { cleanup, effect, signal, Text, View } from "nsh";
+
+import type { QuotaProviderId, UsageWindow } from "@/types";
+
+import { t } from "../lib/i18n";
+import { Checkbox } from "./checkbox";
+import { UsageGiftResetButton } from "./usage-gift-reset-button";
+import { UsageProgressBar } from "./usage-progress-bar";
+
+type DisplayMode = "usage" | "remaining";
+type ResetDisplay = "absolute" | "relative";
+
+export type UsageCardFormat = {
+  valueLabel: (window: UsageWindow, percent: number | null, mode: DisplayMode) => string;
+  resetLabel: (resetAt: number | null, fallback: string | null | undefined, providerId?: QuotaProviderId) => string;
+  resetDuration: (resetAt: number | null, now: number) => string | null;
+  windowLabel: (title: string) => string;
+};
+
+export type UsageCardProps = {
+  title: string;
+  window: UsageWindow;
+  subtitle?: string | null;
+  showToggle?: boolean;
+  toggleEnabled?: boolean;
+  toggleDisabled?: boolean;
+  onToggle?: (enabled: boolean) => void;
+  providerId?: QuotaProviderId;
+  showGiftReset?: boolean;
+  machine?: string | null;
+  displayMode?: DisplayMode;
+  resetDisplay?: ResetDisplay;
+  format?: UsageCardFormat;
+  testID?: string;
+};
+
+const MINUTE_MS = 60_000;
+const LABEL = "text-[13.5px] leading-[20px]";
+const MICRO = "text-[12px] leading-[17px] text-muted-foreground";
+
+const PLAIN_FORMAT: UsageCardFormat = {
+  valueLabel: () => "",
+  resetLabel: () => "",
+  resetDuration: () => null,
+  windowLabel: (title) => title,
+};
+
+export function UsageCard(props: UsageCardProps) {
+  const now = signal(Date.now());
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const stop = () => {
+    if (timer !== null) clearInterval(timer);
+    timer = null;
+  };
+  effect(() => {
+    stop();
+    if (props.resetDisplay !== "relative") return;
+    now.set(Date.now());
+    timer = setInterval(() => now.set(Date.now()), MINUTE_MS);
+  });
+  cleanup(stop);
+  const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
+
+  return () => {
+    const { window } = props;
+    const format = props.format ?? PLAIN_FORMAT;
+    const mode = props.displayMode ?? "usage";
+    const displayPercent = mode === "remaining" ? window.remainingPercent : window.usedPercent;
+    const barLabel = mode === "remaining" ? t("settings.usage.card.bar.remaining") : t("settings.usage.card.bar.used");
+    const percentLabel = format.valueLabel(window, displayPercent, mode);
+    const resetLabel = format.resetLabel(window.resetAt, window.resetAfterFormatted ?? window.resetAtFormatted, props.providerId);
+    const resetDuration = props.resetDisplay === "relative" ? format.resetDuration(window.resetAt, now()) : null;
+    const resetText = resetDuration
+      ? t("settings.usage.card.resetsIn", { duration: resetDuration })
+      : resetLabel ? t("settings.usage.card.resetsAt", { time: resetLabel }) : "";
+    const providerId = props.providerId;
+
+    return (
+      <View testID={props.testID} class="py-3">
+        <View class="flex-row items-center justify-between gap-3">
+          <View class="min-w-0 flex-1 flex-row items-center gap-2">
+            {props.showToggle ? (
+              <Checkbox
+                testID={part("toggle")}
+                checked={props.toggleEnabled ?? false}
+                disabled={props.toggleDisabled ?? false}
+                onChange={(checked: boolean) => props.onToggle?.(checked)}
+                ariaLabel={t("settings.usage.page.options.showInWorkStatusAria")}
+              />
+            ) : null}
+            <View class="min-w-0 flex-col">
+              <Text testID={part("title")} class={`${LABEL} truncate text-foreground`}>{format.windowLabel(props.title)}</Text>
+              {props.subtitle ? <Text class="truncate text-[12.5px] leading-[18px] text-muted-foreground">{props.subtitle}</Text> : null}
+            </View>
+          </View>
+          <View class="flex-row items-center justify-end gap-1">
+            {props.showGiftReset && providerId ? (
+              <UsageGiftResetButton window={window} providerId={providerId} machine={props.machine ?? null} />
+            ) : null}
+            <Text testID={part("value")} class={`${LABEL} tabular-nums text-foreground`}>{percentLabel === "-" ? "" : percentLabel}</Text>
+          </View>
+        </View>
+        {displayPercent !== null ? (
+          <View testID={part("bar")} class="mt-2.5">
+            <UsageProgressBar percent={displayPercent} tonePercent={window.usedPercent} class="h-1.5" />
+            <View class="mt-1 flex-row items-center justify-between">
+              <Text class={MICRO}>{resetText}</Text>
+              <Text class={MICRO}>{barLabel}</Text>
+            </View>
+          </View>
+        ) : resetText ? (
+          <Text testID={part("reset")} class={`mt-1 ${MICRO}`}>{resetText}</Text>
+        ) : null}
+      </View>
+    );
+  };
+}

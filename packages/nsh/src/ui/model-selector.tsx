@@ -1,6 +1,7 @@
 import { effect, signal, Text, View } from "nsh";
 
 import { formatEffortLabel, getEffortTone } from "@/components/chat/mobileControlsUtils";
+import { useModelLists } from "@/hooks/useModelLists";
 import { AUTO_MODEL_ID, AUTO_PROVIDER_ID, isAutoModel } from "@/lib/routing/autoModel";
 import { listModelVariantIds } from "@/lib/modelVariants";
 import type { ModelVariantSource } from "@/lib/modelVariants";
@@ -88,6 +89,10 @@ export function ModelSelector(props: ModelSelectorProps) {
   const isAutoSelected = () => isAutoModel(props.providerId, props.modelId);
   const catalogDirectory = () => (props.directory === undefined ? props.spaceCatalogDirectory : props.directory);
   const providers = (): ProviderWithModelList[] => useConfigStore((state) => selectProvidersForDirectory(state, catalogDirectory()));
+  // React's ModelSelector resolves the favorite and recent lists itself; a caller can still hand its own.
+  const ownLists = useHook(() => useModelLists(catalogDirectory(), props.hiddenModels));
+  const favoriteModels = () => props.favoriteModelsList ?? ownLists().favoriteModelsList;
+  const recentModels = () => props.recentModelsList ?? ownLists().recentModelsList;
   effect(() => {
     const target = props.directory;
     if (target !== undefined) void useConfigStore.getState().loadProviders({ directory: target });
@@ -232,8 +237,8 @@ export function ModelSelector(props: ModelSelectorProps) {
         testID={part(props.testID, "picker")}
         providers={providers()}
         providerOrder={remote() ? [] : providerOrder()}
-        favoriteModels={remote() ? [] : (props.favoriteModelsList ?? [])}
-        recentModels={remote() ? [] : (props.recentModelsList ?? [])}
+        favoriteModels={remote() ? [] : favoriteModels()}
+        recentModels={remote() ? [] : recentModels()}
         searchQuery={searchQuery()}
         onSearchQueryChange={(value: string) => searchQuery.set(value)}
         onSelect={handleSelect}

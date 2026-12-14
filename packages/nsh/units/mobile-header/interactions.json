@@ -1,0 +1,11 @@
+[
+  { "id": "mobile-header-named-switcher-open", "from": "mobile-header-named", "steps": [{ "press": "mobile-header-named-title" }] },
+  { "id": "mobile-header-named-switcher-closed", "from": "mobile-header-named", "steps": [{ "press": "mobile-header-named-title" }, { "press": "mobile-header-named-title" }] },
+  { "id": "mobile-header-named-switcher-escape", "from": "mobile-header-named", "steps": [{ "press": "mobile-header-named-title" }, { "key": "Escape" }] },
+  { "id": "mobile-header-named-metadata-open", "from": "mobile-header-named", "steps": [{ "press": "mobile-header-named-metadata-trigger" }] },
+  { "id": "mobile-header-named-metadata-closes-switcher", "from": "mobile-header-named", "steps": [{ "press": "mobile-header-named-title" }, { "press": "mobile-header-named-metadata-trigger" }] },
+  { "id": "mobile-header-named-sessions-closes-switcher", "from": "mobile-header-named", "steps": [{ "press": "mobile-header-named-title" }, { "press": "mobile-header-named-sessions" }] },
+  { "id": "mobile-header-named-title-focus", "from": "mobile-header-named", "steps": [{ "focus": "mobile-header-named-title" }] },
+  { "id": "mobile-header-named-sessions-hover", "from": "mobile-header-named", "steps": [{ "hover": "mobile-header-named-sessions" }] },
+  { "id": "mobile-header-named-workspace-hover", "from": "mobile-header-named", "steps": [{ "hover": "mobile-header-named-workspace" }] }
+]

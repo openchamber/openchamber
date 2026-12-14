@@ -1,0 +1,7 @@
+[
+  { "id": "message-selection-bar-selected-cancel-hover", "from": "message-selection-bar-selected", "steps": [{ "hover": "message-selection-bar-selected-cancel" }] },
+  { "id": "message-selection-bar-selected-cancel-key", "from": "message-selection-bar-selected", "steps": [{ "focus": "message-selection-bar-selected-cancel" }, { "key": "Enter" }] },
+  { "id": "message-selection-bar-selected-escape", "from": "message-selection-bar-selected", "steps": [{ "key": "Escape" }] },
+  { "id": "message-selection-bar-copy-pending", "from": "message-selection-bar-selected", "steps": [{ "press": "message-selection-bar-selected-markdown" }] },
+  { "id": "message-selection-bar-image-pending", "from": "message-selection-bar-selected", "steps": [{ "press": "message-selection-bar-selected-image" }] }
+]

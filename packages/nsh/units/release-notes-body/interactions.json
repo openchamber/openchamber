@@ -1,0 +1,4 @@
+[
+  { "id": "release-notes-body-show-more", "from": "release-notes-body-full", "steps": [{ "press": "release-notes-body-full-group-new-toggle" }] },
+  { "id": "release-notes-body-show-all", "from": "release-notes-body-folded", "steps": [{ "press": "release-notes-body-folded-show-all" }] }
+]

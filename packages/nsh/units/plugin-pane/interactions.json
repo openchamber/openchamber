@@ -1,0 +1,4 @@
+[
+  { "id": "plugin-pane-error-hover-retry", "from": "plugin-pane-error", "steps": [{ "hover": "plugin-pane-error-retry" }] },
+  { "id": "plugin-pane-error-focus-retry", "from": "plugin-pane-error", "steps": [{ "focus": "plugin-pane-error-retry" }] }
+]

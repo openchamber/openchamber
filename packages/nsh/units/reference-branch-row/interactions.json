@@ -1,0 +1,17 @@
+[
+  {
+    "id": "reference-branch-row-changeable-focus",
+    "from": "reference-branch-row-changeable",
+    "steps": [{ "focus": "reference-branch-row-changeable-row-change-base" }]
+  },
+  {
+    "id": "reference-branch-row-changeable-open",
+    "from": "reference-branch-row-changeable",
+    "steps": [{ "press": "reference-branch-row-changeable-row-change-base" }]
+  },
+  {
+    "id": "reference-branch-row-changeable-open-escape",
+    "from": "reference-branch-row-changeable",
+    "steps": [{ "press": "reference-branch-row-changeable-row-change-base" }, { "key": "Escape" }]
+  }
+]

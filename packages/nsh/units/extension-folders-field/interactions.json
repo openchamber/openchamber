@@ -1,0 +1,5 @@
+[
+  { "id": "extension-folders-field-folders-remove-hover", "from": "extension-folders-field-folders", "steps": [{ "hover": "extension-folders-field-folders-field-folder-0-remove" }] },
+  { "id": "extension-folders-field-long-path-tooltip", "from": "extension-folders-field-long", "steps": [{ "hover": "extension-folders-field-long-field-folder-0-path" }] },
+  { "id": "extension-folders-field-install-focused", "from": "extension-folders-field-install", "steps": [{ "focus": "extension-folders-field-install-field-input" }] }
+]

@@ -1,20 +1,31 @@
-import { Clipboard, computed, platform, Text, View } from "nsh";
+import { Clipboard, computed, platform, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { IconName as PackagesIconName } from "@/components/icon/icons";
+import { openSessionInSidePanel } from "@/components/session/sessionSidePanel";
 import { requestNewFolder } from "@/components/session/sidebar/folders/newFolderRequest";
 import { machineCheckoutScopesOf } from "@/components/session/sidebar/list/machineProjects";
 import { canAddSidebarSection, requestNewPinList } from "@/components/session/sidebar/sections/sectionActions";
 import { getWorkFolderScope } from "@/components/session/sidebar/sessions/sessionFolderIdentity";
 import { canShowSessionWorktreeMenu, getSessionWorktreeMenuDisabled } from "@/components/session/sidebar/sessions/sessionNodeItemUtils";
-import type {
-  StartSessionWorktreeMenuLoadArgs,
-  StartSessionWorktreeMenuLoadResult,
+import { collectSessionMoveDescendants } from "@/components/session/sidebar/sessions/sessionSubtreeActions";
+import {
+  getSessionWorktreeMenuState,
+  type SessionWorktreeMenuTarget,
+  type StartSessionWorktreeMenuLoadArgs,
+  type StartSessionWorktreeMenuLoadResult,
 } from "@/components/session/sidebar/sessionWorktreeMenu";
+import { useSessionAiRenameAction } from "@/components/session/useSessionAiRenameAction";
+import {
+  buildSessionTreeMoveMessages,
+  requestSessionTreeMove,
+  useIsSessionWorktreeMovePending,
+} from "@/lib/worktrees/sessionWorktreeMove";
 import { getChatsRootFromDirectory } from "@/lib/chatDirectories";
 import { useNodesStore } from "@/lib/locations/nodes-store";
 import { traitsOf } from "@/lib/locations/traits";
 import { getMultiRunIdentity } from "@/lib/multirun/identity";
+import { useMultiRunMemberIds } from "@/lib/multirun/useMultiRuns";
 import type { Session } from "@/lib/opencode/model";
 import { normalizePath } from "@/lib/pathNormalization";
 import { getLeadAvatar } from "@/lib/sessionLead";
@@ -30,21 +41,17 @@ import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
 import { useSessionFoldersStore } from "@/stores/useSessionFoldersStore";
 import { useSessionWarmingStore } from "@/stores/useSessionWarmingStore";
 import { useUIStore } from "@/stores/useUIStore";
+import { setSessionLead } from "@/sync/session-lead";
+import { setSessionPinList } from "@/sync/session-pins";
+import { takeOverSession } from "@/sync/session-take-over";
 import { canSessionBeUnread, isSessionUnread } from "@/sync/session-unread";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import type { WorktreeMetadata } from "@/types/worktree";
 
+import { copySessionLink, toggleSessionMenuRead } from "./session-menu-actions";
 import { t } from "../lib/i18n";
 import { translateUi } from "../lib/i18n/ui-translate";
-import { toggleSessionRead } from "../ported/components/session/sessionReadActions";
-import { openSessionInSidePanel } from "../ported/components/session/sessionSidePanel";
 import { nativeSidebarLists } from "../ported/components/session/sidebar/nativeSidebarLists";
-import { useSessionAiRenameAction } from "../ported/components/session/useSessionAiRenameAction";
-import { useMultiRunMemberIds } from "../ported/lib/multirun/useMultiRuns";
-import { sessionTreeMoveUnavailableReason, useIsSessionWorktreeMovePending } from "../ported/lib/worktrees/sessionWorktreeMove";
-import { setSessionLead } from "../ported/sync/session-lead";
-import { setSessionPinList } from "../ported/sync/session-pins";
-import { takeOverSession } from "../ported/sync/session-take-over";
 import { select, snapshot } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";
 import { ArrowsMerge } from "./arrows-merge";
@@ -89,9 +96,6 @@ export type SessionWorktreeMenu = {
   showNewWorktreeAction: boolean;
   onOpenChange: (open: boolean) => void;
   moveToNew: () => void;
-  // Set when moving to a worktree is unavailable here; the submenu shows it in
-  // place of the targets.
-  unavailableReason?: string | null;
 };
 
 export type SessionMachineMove = { directory: string; source: string | null; projectLabel: string };
@@ -115,8 +119,6 @@ export type SessionActionsMenuItemsProps = {
   touch?: boolean;
   onRename: () => void;
   onExport: () => void;
-  // Why exporting is off here, when it is (use-session-markdown-export).
-  exportUnavailableReason?: string | null;
   onMoveSession: () => void;
   onArchive: () => void;
   onRestore: (() => void) | null;
@@ -299,8 +301,8 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
   const exportMarkdownItem = (inSubmenu: boolean) => {
     const { Item } = props.slots;
     return (
-      <SessionMenuItemHint hint={props.exportUnavailableReason ?? t("sessions.sidebar.session.menuHint.exportMarkdown")}>
-        <Item testID={testID("export-markdown")} disabled={Boolean(props.exportUnavailableReason)} onSelect={props.onExport}>
+      <SessionMenuItemHint hint={t("sessions.sidebar.session.menuHint.exportMarkdown")}>
+        <Item testID={testID("export-markdown")} onSelect={props.onExport}>
           <MenuIcon name="download" />
           <ItemLabel text={inSubmenu ? t("sessions.sidebar.session.menu.exportMarkdownFile") : t("sessions.sidebar.session.menu.exportMarkdown")} />
         </Item>
@@ -311,8 +313,68 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
   const movePending = useHook(() => useIsSessionWorktreeMovePending(props.session.id));
   const isMovingToWorktree = () => props.isMovingToWorktree ?? movePending();
   const isStreaming = () => props.isStreaming === true;
-  // NSH cannot move a session to a worktree yet (../ported/lib/worktrees/sessionWorktreeMove),
-  // so the menu it builds lists no targets and says why.
+  const worktreeTargets = signal<SessionWorktreeMenuTarget[]>([]);
+  const worktreeTargetsLoadFailed = signal(false);
+  let worktreeSubmenuOpen = false;
+  let worktreeLoadSequence = 0;
+
+  const handleWorktreeSubmenuOpenChange = (submenuOpen: boolean) => {
+    worktreeSubmenuOpen = submenuOpen;
+    worktreeLoadSequence += 1;
+    const loadSequence = worktreeLoadSequence;
+    const loadWorktrees = props.startWorktreeLoad;
+    if (!submenuOpen || !loadWorktrees) {
+      worktreeTargetsLoadFailed.set(false);
+      return;
+    }
+    const load = loadWorktrees({
+      projectId: props.projectId,
+      sourceDirectory: props.directory,
+      currentWorktree: props.currentWorktree,
+    });
+    worktreeTargets.set(load.cachedTargets);
+    worktreeTargetsLoadFailed.set(false);
+    void load.refreshTargets
+      .then((freshTargets) => {
+        if (!worktreeSubmenuOpen || worktreeLoadSequence !== loadSequence) return;
+        worktreeTargets.set(freshTargets);
+        worktreeTargetsLoadFailed.set(false);
+      })
+      .catch(() => {
+        if (!worktreeSubmenuOpen || worktreeLoadSequence !== loadSequence) return;
+        worktreeTargetsLoadFailed.set(true);
+      });
+  };
+
+  const moveTree = (request: { kind: "existing"; destination: WorktreeMetadata } | { kind: "quick" }) => {
+    if (!props.directory) return;
+    const common = {
+      root: props.session,
+      descendants: collectSessionMoveDescendants(props.session, props.descendants),
+      sourceDirectory: props.directory,
+    };
+    if (request.kind === "existing") {
+      requestSessionTreeMove({
+        ...common,
+        kind: "existing",
+        destination: request.destination,
+        messages: buildSessionTreeMoveMessages(translateUi, {
+          success: "sessions.sidebar.session.moveToWorktree.existingSuccess",
+          failure: "sessions.sidebar.session.moveToWorktree.existingFailed",
+        }),
+      });
+      return;
+    }
+    requestSessionTreeMove({
+      ...common,
+      kind: "quick",
+      messages: buildSessionTreeMoveMessages(translateUi, {
+        success: "sessions.sidebar.session.moveToWorktree.success",
+        failure: "sessions.sidebar.session.moveToWorktree.failed",
+      }),
+    });
+  };
+
   const builtWorktreeMenu: SessionWorktreeMenu = {
     get disabled() {
       return getSessionWorktreeMenuDisabled({
@@ -321,14 +383,31 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
         isMovingToWorktree: isMovingToWorktree(),
       });
     },
-    targets: [],
-    loadFailed: false,
-    showNewWorktreeAction: false,
-    onOpenChange: () => undefined,
-    moveToNew: () => undefined,
-    get unavailableReason() {
-      return sessionTreeMoveUnavailableReason();
+    get targets() {
+      return worktreeTargets().map((target) => {
+        const path = normalizePath(target.metadata.path ?? null) ?? target.metadata.path;
+        const label = target.isPrimary
+          ? t("sessions.sidebar.session.moveToWorktree.main")
+          : (target.metadata.label || target.metadata.branch || target.metadata.name || target.metadata.path);
+        const targetDisabled = target.isCurrent || target.metadata.worktreeStatus !== "ready";
+        return {
+          path,
+          label,
+          primary: target.isPrimary,
+          current: target.isCurrent,
+          disabled: targetDisabled,
+          move: () => moveTree({ kind: "existing", destination: target.metadata }),
+        };
+      });
     },
+    get loadFailed() {
+      return getSessionWorktreeMenuState({ targets: worktreeTargets(), loadFailed: worktreeTargetsLoadFailed() }).refreshState === "error";
+    },
+    get showNewWorktreeAction() {
+      return getSessionWorktreeMenuState({ targets: worktreeTargets(), loadFailed: worktreeTargetsLoadFailed() }).showNewWorktreeAction;
+    },
+    onOpenChange: handleWorktreeSubmenuOpenChange,
+    moveToNew: () => moveTree({ kind: "quick" }),
   };
 
   const renderMoveMenu = (worktree: SessionWorktreeMenu | null, machine: SessionMachineMove | null) => {
@@ -348,19 +427,14 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
             <>
               {canMoveToProject() ? (
                 <>
-                  <SessionMenuItemHint hint={sessionTreeMoveUnavailableReason()}>
-                    <Item testID={testID("move-to-project")} disabled onSelect={props.onMoveSession}>
+                  <SessionMenuItemHint hint={t("sessions.moveSession.hint")}>
+                    <Item testID={testID("move-to-project")} onSelect={props.onMoveSession}>
                       <MenuIcon name="folder-received" />
                       <ItemLabel text={t("sessions.sidebar.session.menu.moveToAnotherProject")} />
                     </Item>
                   </SessionMenuItemHint>
                   {worktree ? <Separator /> : null}
                 </>
-              ) : null}
-              {worktree?.unavailableReason ? (
-                <Item disabled class="py-0.5 text-muted-foreground">
-                  <Text class="text-[12px] leading-[17px]">{worktree.unavailableReason}</Text>
-                </Item>
               ) : null}
               {(worktree?.targets ?? []).map((target, index) => (
                 <Item
@@ -537,7 +611,7 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
     const isLead = avatar !== null;
     const worktree = props.worktreeMenu !== undefined
       ? (props.worktreeMenu && !isSubtaskSession() && !props.archived ? props.worktreeMenu : null)
-      : (canShowSessionWorktreeMenu({
+      : (props.startWorktreeLoad && canShowSessionWorktreeMenu({
         isSubtaskSession: isSubtaskSession(),
         archivedBucket: props.archived,
         isVSCode: false,
@@ -619,14 +693,7 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
           showShortcut={props.touch !== true}
           available={readAvailable()}
           unread={unread()}
-          toggleSessionRead={(sessionId, isUnread) => {
-            const store = snapshot(useGlobalSessionsStore);
-            if (!store.entityById.has(sessionId)) {
-              const session = props.session.directory || !props.directory ? props.session : { ...props.session, directory: props.directory };
-              store.upsertSession(session);
-            }
-            toggleSessionRead(sessionId, isUnread, translateUi);
-          }}
+          toggleSessionRead={(_sessionId, isUnread) => toggleSessionMenuRead(props.session, isUnread, props.directory)}
         />
         {canKeepWarm() ? (
           <SessionMenuItemHint hint={warming().warmed ? t("sessions.sidebar.session.menuHint.stopWarm") : t("sessions.sidebar.session.menuHint.keepWarm")}>
@@ -637,9 +704,9 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
           </SessionMenuItemHint>
         ) : null}
         {worktree || machine ? renderMoveMenu(worktree, machine) : canMoveToProject() ? (
-          <SessionMenuItemHint hint={sessionTreeMoveUnavailableReason()}>
+          <SessionMenuItemHint hint={isStreaming() ? t("sessions.sidebar.session.moveToWorktree.tooltipBusy") : t("sessions.moveSession.hint")}>
             <View class="w-full">
-              <Item testID={testID("move-session")} disabled onSelect={props.onMoveSession}>
+              <Item testID={testID("move-session")} disabled={isStreaming() || isMovingToWorktree()} onSelect={props.onMoveSession}>
                 <MenuIcon name="folder-received" />
                 <ItemLabel text={t("sessions.moveSession.menu")} />
               </Item>
@@ -669,6 +736,12 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
           <Item testID={testID("copy-id")} onSelect={copySessionId}>
             <MenuIcon name="file-copy" />
             <ItemLabel text={t("sessions.sidebar.session.menu.copyId")} />
+          </Item>
+        </SessionMenuItemHint>
+        <SessionMenuItemHint hint={t("sessions.sidebar.session.menuHint.copySessionLink")}>
+          <Item testID={testID("copy-link")} onSelect={() => { void copySessionLink(props.session.id); }}>
+            <MenuIcon name="link" />
+            <ItemLabel text={t("sessions.sidebar.session.menu.copySessionLink")} />
           </Item>
         </SessionMenuItemHint>
         <Separator />

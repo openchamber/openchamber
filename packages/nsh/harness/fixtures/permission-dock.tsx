@@ -1,0 +1,25 @@
+import { View } from "nsh";
+
+import { PermissionDock } from "../../src/ui/permission-dock";
+import { permissionDockStates } from "../../src/ui/permission-dock.states";
+import { probe } from "../probe";
+
+export function PermissionDockFixture() {
+  return (
+    <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
+      {permissionDockStates.map((state) => (
+        <View testID={`${state.id}-frame`} style={{ width: state.width, direction: state.direction }}>
+          <PermissionDock
+            testID={state.id}
+            sessionId={state.sessionId}
+            directory={state.directory}
+            hidden={state.hidden}
+            permissions={state.permissions}
+            respond={(permission, response) => Promise.resolve(probe(`${state.id}:respond:${permission.id}:${response}`)())}
+            isFromSubagent={() => false}
+          />
+        </View>
+      ))}
+    </View>
+  );
+}

@@ -1,0 +1,7 @@
+[
+  {"id":"app-recovery-retried","from":"app-retry","steps":[{"waitFor":"app-retry-retry"},{"focus":"app-retry-retry"},{"key":"Enter"},{"waitFor":"app-retry-retry"}]},
+  {"id":"app-cli-compatibility-rechecked","from":"app-compatibility","steps":[{"waitFor":"app-compatibility-compatibility-reconnect"},{"focus":"app-compatibility-compatibility-reconnect"},{"key":"Enter"},{"waitFor":"app-compatibility-compatibility-reconnect"}]},
+  {"id":"app-about-closed","from":"app-about","steps":[{"key":"Escape"}]},
+  {"id":"app-about-reopened","from":"app-about","steps":[{"key":"Escape"},{"focus":"app-about-about-trigger"},{"key":"Enter"}]},
+  {"id":"app-memory-debug-toggled","from":"app-memory","steps":[{"press":"app-memory-memory-trigger"}]}
+]

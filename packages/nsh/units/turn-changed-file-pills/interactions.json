@@ -1,0 +1,20 @@
+[
+  {
+    "id": "pills-overflow-expanded",
+    "from": "pills-overflow",
+    "steps": [
+      { "press": "pills-overflow-overflow" },
+      { "waitFor": "pills-overflow-file-5" }
+    ]
+  },
+  {
+    "id": "pills-latest-hovered",
+    "from": "pills-latest",
+    "steps": [{ "hover": "pills-latest-file-0" }]
+  },
+  {
+    "id": "pills-latest-focused",
+    "from": "pills-latest",
+    "steps": [{ "focus": "pills-latest-file-0" }]
+  }
+]

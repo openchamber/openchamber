@@ -1,0 +1,93 @@
+[
+  {
+    "id": "draft-starter-picker-list-run-highlighted",
+    "from": "draft-starter-picker-list-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "draft-starter-picker-list-arrow-run",
+    "from": "draft-starter-picker-list-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "draft-starter-picker-list-remove-enter",
+    "from": "draft-starter-picker-list-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "draft-starter-picker-list-remove-space",
+    "from": "draft-starter-picker-list-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "draft-starter-picker-list-front-enter",
+    "from": "draft-starter-picker-list-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "draft-starter-picker-list-hover-front",
+    "from": "draft-starter-picker-list-base",
+    "steps": [
+      { "hover": "draft-starter-picker-list-base-pinned-global:command:second-front" },
+      { "waitFor": "draft-starter-picker-list-base-pinned-global:command:second-front-tooltip" }
+    ]
+  },
+  {
+    "id": "draft-starter-picker-list-focus-front",
+    "from": "draft-starter-picker-list-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "draft-starter-picker-list-base-pinned-global:command:second-front-tooltip" }
+    ]
+  },
+  {
+    "id": "draft-starter-picker-list-no-matches",
+    "from": "draft-starter-picker-list-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "z" },
+      { "key": "z" },
+      { "waitFor": "draft-starter-picker-list-base-empty" }
+    ]
+  },
+  {
+    "id": "draft-starter-picker-list-press-pick",
+    "from": "draft-starter-picker-list-base",
+    "steps": [
+      { "press": "draft-starter-picker-list-base-pick-command:explore" }
+    ]
+  },
+  {
+    "id": "draft-starter-picker-list-press-share",
+    "from": "draft-starter-picker-list-base",
+    "steps": [
+      { "press": "draft-starter-picker-list-base-pinned-project:command:verify-share" }
+    ]
+  }
+]

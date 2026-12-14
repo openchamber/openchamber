@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { RuntimeUrlQuery, RuntimeUrlResolver } from '@openchamber/ui/lib/runtime-url';
+import type { SaveFileDownload } from './runtime-files';
 
 const runtimeFetchMock = vi.fn();
 const searchFilesMock = vi.fn();
@@ -14,10 +15,11 @@ vi.mock('@openchamber/ui/lib/runtime-fetch', () => ({
   runtimeFetch: runtimeFetchMock,
 }));
 
-const deferred = () => {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => { resolve = done; });
-  return { promise, resolve };
+const deferred = <T = void>() => {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
 };
 
 const toUrl = (path: string, query?: RuntimeUrlQuery): string => {
@@ -227,6 +229,47 @@ describe('createWebFilesAPI', () => {
       query: new URLSearchParams({ path: '/tmp/model.obj', download: 'true', allowOutsideWorkspace: 'true' }),
       headers: { 'x-opencode-directory': '/workspace' },
     });
+  });
+
+  it('waits for the save destination before reading and keeps the original file scope', async () => {
+    const { createWebFilesAPI } = await import('./files');
+    let picked = deferred<boolean>();
+    const fetched = deferred<string>();
+    const finished = deferred();
+    const { signal } = new AbortController();
+    let directory = '/repo';
+    const saveFileDownload: SaveFileDownload = async (name, read, transfer) => {
+      if (!await picked.promise) return { status: 'canceled' };
+      await transfer?.beforeTransfer?.();
+      fetched.resolve(`${name}: ${await (await read(signal)).text()}`);
+      await finished.promise;
+      return { status: 'saved', bytes: 10 };
+    };
+    const api = createWebFilesAPI({ getDirectory: () => directory, saveFileDownload });
+    const options = { allowOutsideWorkspace: true, outsideFileGrant: 'grant' };
+    const cancelled = api.downloadFile?.('/tmp/preview.bin', options);
+    expect(runtimeFetchMock).not.toHaveBeenCalled();
+    picked.resolve(false);
+    await expect(cancelled).resolves.toEqual({ status: 'canceled' });
+    expect(runtimeFetchMock).not.toHaveBeenCalled();
+
+    picked = deferred<boolean>();
+    runtimeFetchMock.mockResolvedValueOnce(new Response('file bytes'));
+    let settled = false;
+    const beforeTransfer = vi.fn(async () => {});
+    const saving = api.downloadFile?.('/tmp/preview.bin', options, { beforeTransfer }).finally(() => { settled = true; });
+    directory = '/other-repo';
+    picked.resolve(true);
+    await expect(fetched.promise).resolves.toBe('preview.bin: file bytes');
+    expect(beforeTransfer).toHaveBeenCalledTimes(1);
+    expect(runtimeFetchMock).toHaveBeenCalledWith('/api/fs/raw', {
+      query: new URLSearchParams({ path: '/tmp/preview.bin', download: 'true', allowOutsideWorkspace: 'true', outsideFileGrant: 'grant' }),
+      headers: { 'x-opencode-directory': '/repo' },
+      signal,
+    });
+    expect(settled).toBe(false);
+    finished.reject(new Error('write failed'));
+    await expect(saving).rejects.toThrow('write failed');
   });
 
   it('reads an outside file directly without a grant', async () => {

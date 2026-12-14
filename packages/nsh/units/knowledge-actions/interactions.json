@@ -1,0 +1,9 @@
+[
+  { "id": "knowledge-actions-menu-open", "from": "knowledge-actions-menu", "steps": [{ "press": "knowledge-actions-menu" }, { "waitFor": "knowledge-actions-menu-item-delete" }] },
+  { "id": "knowledge-actions-menu-highlight", "from": "knowledge-actions-menu", "steps": [{ "press": "knowledge-actions-menu" }, { "waitFor": "knowledge-actions-menu-item-delete" }, { "key": "ArrowDown" }] },
+  { "id": "knowledge-actions-menu-closed", "from": "knowledge-actions-menu", "steps": [{ "press": "knowledge-actions-menu" }, { "waitFor": "knowledge-actions-menu-item-delete" }, { "key": "Escape" }] },
+  { "id": "knowledge-actions-rtl-open", "from": "knowledge-actions-rtl", "steps": [{ "press": "knowledge-actions-rtl" }, { "waitFor": "knowledge-actions-rtl-item-delete" }] },
+  { "id": "knowledge-actions-pin-reveal-hover", "from": "knowledge-actions-pin-reveal", "steps": [{ "hover": "knowledge-actions-pin-reveal-row" }] },
+  { "id": "knowledge-actions-pin-tooltip", "from": "knowledge-actions-pin", "steps": [{ "hover": "knowledge-actions-pin" }] },
+  { "id": "knowledge-actions-pin-focus", "from": "knowledge-actions-pin-reveal", "steps": [{ "focus": "knowledge-actions-pin-reveal" }] }
+]

@@ -1,0 +1,4 @@
+[
+  { "id": "workflow-agents-view-agent-open", "from": "workflow-agents-view", "steps": [{ "press": "workflow-agents-view-agent-find-1" }] },
+  { "id": "workflow-agents-view-phase-folded", "from": "workflow-agents-view", "steps": [{ "press": "workflow-agents-view-phase-Find-toggle" }] }
+]

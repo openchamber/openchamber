@@ -1,0 +1,287 @@
+import { effect, signal, untracked } from "nsh";
+import type { Accessor } from "nsh";
+import { useContext } from "react";
+
+import { openSubagentsPanel } from "@/components/chat/subagents/panel";
+import { selectLoadedSkills } from "@/components/chat/work-status/loadedSkills";
+import type { CompletedTurnStats } from "@/components/chat/work-status/telemetry";
+import { formatTelemetryDuration, formatTelemetryTokens, formatThroughputRate, getLatestCompletedTurnStats, getPreviousCompletedTurnStats } from "@/components/chat/work-status/telemetry";
+import { useLoadSessionTodos } from "@/components/chat/work-status/useLoadSessionTodos";
+import { useSubagentRows } from "@/components/chat/work-status/useSubagentRows";
+import { useSessionProjectLabel } from "@/components/session/useSessionProjectLabel";
+import { usageRows, useUsageProviderGroups } from "@/components/usage/usageGroups";
+import { RuntimeAPIContext } from "@/contexts/runtimeAPIContext";
+import { useLimitResets } from "@/hooks/useLimitResets";
+import { nodeIdOfLocation } from "@/lib/locations/location";
+import type { GitAPI } from "@/lib/api/types";
+import type { Message, Part, Session } from "@/lib/opencode/model";
+import { opencodeClient } from "@/lib/opencode/client";
+import { compactQuotaValueLabel, formatQuotaResetLabel, formatQuotaResetRelative, formatQuotaResetShort, formatQuotaWindowValueLabel, isExtensionQuotaProviderId } from "@/lib/quota";
+import { findAnsweringModelKey, findSessionModelKey, resolveContextLimits } from "@/lib/routing/contextWindowLimits";
+import { getSessionGoal } from "@/lib/sessionGoalMetadata";
+import { fetchSessionKnowledgeSummary } from "@/lib/sessionKnowledgeApi";
+import type { SessionKnowledgeSummary } from "@/lib/sessionKnowledgeApi";
+import { selectSettingsTarget, settingsTarget } from "@/lib/settings/machine-target";
+import { useConfigStore } from "@/stores/useConfigStore";
+import { useEnterpriseMode } from "@/stores/useEnterprisePolicyStore";
+import { useGitStore } from "@/stores/useGitStore";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { useMcpStore } from "@/stores/useMcpStore";
+import { useQuotaAutoRefresh, useQuotaDropdownProviderIds, useQuotaProviders, useQuotaScope, useQuotaStore } from "@/stores/useQuotaStore";
+import type { QuotaMachine } from "@/stores/useQuotaStore";
+import { selectSessionCostSettings, useSessionCostSettingsStore } from "@/stores/useSessionCostSettingsStore";
+import { useSessionTodos } from "@/stores/useSessionTodosStore";
+import { selectAvailableSkillsForDirectory, useSkillsStore } from "@/stores/useSkillsStore";
+import { useUIStore } from "@/stores/useUIStore";
+
+import { memo, select, track } from "../../state/bind";
+import { useHook } from "../../state/hooks/use-hook";
+import type { WorkStatusSectionListProps } from "../../ui/work-status-section-list";
+import type { WorkStatusUsage } from "../../ui/work-status-usage-section";
+import { clearSessionGoal, setSessionGoal, setSessionGoalStatus } from "../goals/goal-actions";
+import { observeGoalObjective } from "../goals/goal-objective";
+import { observeGoalCheckAvailable } from "../goals/goal-state";
+import { openChildInMainChat } from "../surfaces/open-child";
+
+export type WorkStatusSectionInputs = NonNullable<WorkStatusSectionListProps["sections"]>;
+export type SessionRecord = { info: Message; parts: Part[] };
+
+export type WorkStatusSources = {
+  messages: (sessionId: string, directory: string | null) => Promise<readonly SessionRecord[]>;
+  session: (sessionId: string, directory: string | null) => Promise<Pick<Session, "cost">>;
+  knowledge: (directory: string | null, sessionId: string | null) => Promise<SessionKnowledgeSummary>;
+  git: (runtimeGit: GitAPI | undefined) => GitAPI | undefined;
+};
+
+export const NATIVE_WORK_STATUS_SOURCES: WorkStatusSources = {
+  messages: async (sessionId, directory) => (await opencodeClient.getSessionMessages(sessionId, { limit: MESSAGE_WINDOW, order: "desc" }, directory)).items,
+  session: (sessionId, directory) => opencodeClient.getSession(sessionId, directory),
+  knowledge: fetchSessionKnowledgeSummary,
+  git: (runtimeGit) => runtimeGit,
+};
+
+export type WorkStatusSectionScope = {
+  sessionId: Accessor<string | null>;
+  directory: Accessor<string | null>;
+  visible: Accessor<boolean>;
+  working: Accessor<boolean>;
+};
+
+const MESSAGE_WINDOW = 200;
+const EMPTY_KNOWLEDGE: SessionKnowledgeSummary = { notes: [], plans: [], memory: { global: 0, project: 0 } };
+const QUOTA_FORMAT = {
+  compactQuotaValueLabel,
+  formatQuotaWindowValueLabel,
+  formatQuotaResetShort,
+  formatQuotaResetRelative,
+  formatQuotaResetLabel,
+  isExtensionQuotaProviderId,
+  usageRows,
+};
+
+const openProviderAccounts = (integrationId: string | undefined, machine: QuotaMachine) => {
+  if (settingsTarget("opencode").machine !== machine) selectSettingsTarget("opencode", machine, null);
+  const ui = useUIStore.getState();
+  ui.setSettingsProvidersOpenRequested(integrationId ?? null);
+  ui.openSettingsAt("providers", integrationId ? "providers.auth" : null);
+};
+
+const byCreated = (left: SessionRecord, right: SessionRecord) => (left.info.time?.created ?? 0) - (right.info.time?.created ?? 0);
+
+export function createWorkStatusSections(scope: WorkStatusSectionScope, sources: WorkStatusSources = NATIVE_WORK_STATUS_SOURCES): Accessor<WorkStatusSectionInputs> {
+  const records = signal<readonly SessionRecord[]>([]);
+  const sessionCost = signal<number | null>(null);
+  const knowledge = signal<SessionKnowledgeSummary>(EMPTY_KNOWLEDGE);
+
+  let shownSession: string | null = null;
+  effect(() => {
+    const sessionId = scope.sessionId();
+    const directory = scope.directory();
+    if (sessionId !== shownSession) {
+      shownSession = sessionId;
+      untracked(() => {
+        records.set([]);
+        sessionCost.set(null);
+      });
+    }
+    if (scope.working() || !sessionId) return;
+    let cancelled = false;
+    void sources.messages(sessionId, directory)
+      .then((items) => { if (!cancelled) records.set([...items].sort(byCreated)); })
+      .catch((error) => console.warn("[work-status] failed to read session messages", error));
+    void sources.session(sessionId, directory)
+      .then((session) => { if (!cancelled) sessionCost.set(session.cost ?? null); })
+      .catch((error) => console.warn("[work-status] failed to read the session", error));
+    return () => { cancelled = true; };
+  });
+
+  effect(() => {
+    const sessionId = scope.sessionId();
+    const directory = scope.directory();
+    knowledge.set(EMPTY_KNOWLEDGE);
+    let cancelled = false;
+    void sources.knowledge(directory, sessionId)
+      .then((summary) => { if (!cancelled) knowledge.set(summary); })
+      .catch((error) => console.warn("[work-status] failed to read session knowledge", error));
+    return () => { cancelled = true; };
+  });
+
+  const runtime = useHook(() => useContext(RuntimeAPIContext));
+  const gitApi = () => sources.git(runtime()?.git);
+  const gitStatus = memo(() => {
+    const directory = scope.directory();
+    return directory ? track(useGitStore).directories.get(directory)?.status ?? null : null;
+  });
+  effect(() => {
+    const directory = scope.directory();
+    const git = gitApi();
+    if (!directory || !git) return;
+    void scope.working();
+    untracked(() => void useGitStore.getState().fetchStatus(directory, git, { silent: true }));
+  });
+  effect(() => {
+    const directory = scope.directory();
+    const git = gitApi();
+    if (!directory || !git || !scope.visible()) return;
+    untracked(() => void useGitStore.getState().ensureStatus(directory, git));
+  });
+
+  const projectLabel = useHook(() => useSessionProjectLabel(scope.sessionId(), scope.directory()));
+  const subagentRows = useHook(() => useSubagentRows(scope.sessionId(), scope.directory()));
+  const openChildSession = (childId: string, _label: string, childDirectory?: string) => {
+    openChildInMainChat(scope.directory(), childId, childDirectory);
+  };
+  const todos = useHook(() => {
+    useLoadSessionTodos(scope.sessionId(), scope.directory(), scope.visible());
+    return useSessionTodos(scope.sessionId());
+  });
+  const usage = useHook((): WorkStatusUsage => {
+    const machine: QuotaMachine = nodeIdOfLocation(scope.directory());
+    const groups = useUsageProviderGroups(machine);
+    const loadedRuntimeKey = useQuotaScope(machine, (state) => state.loadedRuntimeKey);
+    const usageExpanded = useUIStore((state) => state.workStatusExpandedSections.usage);
+    const limitResets = useLimitResets(machine, groups.map((group) => group.providerId), scope.visible() && usageExpanded === true);
+    useQuotaAutoRefresh(scope.visible() && (groups.length > 0 || loadedRuntimeKey === null), false, machine);
+    return {
+      machine,
+      groups,
+      displayMode: useQuotaStore((state) => state.displayMode),
+      resetDisplay: useQuotaStore((state) => state.resetDisplay),
+      selectedModels: useQuotaStore((state) => state.selectedModels),
+      isLoading: useQuotaScope(machine, (state) => state.isLoading),
+      loadedRuntimeKey,
+      stale: useQuotaScope(machine, (state) => state.unavailable !== null),
+      dropdownProviderIds: useQuotaDropdownProviderIds(machine),
+      fetchQuotas: useQuotaStore((state) => state.fetchQuotas),
+      isVSCode: false,
+      hasSeveralReadableAccounts: false,
+      accounts: null,
+      refreshAccounts: () => undefined,
+      limitResets,
+      quotaProviders: useQuotaProviders(machine),
+      enterpriseLocked: useEnterpriseMode(),
+      openProviderAccounts: (integrationId) => openProviderAccounts(integrationId, machine),
+      format: QUOTA_FORMAT,
+    };
+  });
+
+  const providers = select(useConfigStore, (state) => state.providers);
+  const currentModelLimit = select(useConfigStore, (state) => state.getCurrentModel()?.limit);
+  const sessionRecord = memo(() => {
+    const id = scope.sessionId();
+    return id ? track(useGlobalSessionsStore).entityById.get(id) : undefined;
+  });
+  const goalEnabled = select(useUIStore, (state) => state.sessionGoalEnabled);
+  const goalMetadata = memo(() => sessionRecord()?.metadata);
+  const goal = memo(() => getSessionGoal({ metadata: goalMetadata() }));
+  const goalVisible = () => scope.visible() && goalEnabled();
+  const objectiveContent = observeGoalObjective(scope.sessionId, () => goalVisible() ? goal() : null);
+  const goalCheckAvailable = observeGoalCheckAvailable(scope.directory, goalVisible);
+  const goalSection = {
+    get sessionGoal() {
+      return { enabled: goalEnabled(), goal: goal() };
+    },
+    get objectiveContent() {
+      return objectiveContent();
+    },
+    get goalCheckAvailable() {
+      return goalCheckAvailable();
+    },
+    onSetGoalStatus: setSessionGoalStatus,
+    setSessionGoal,
+    clearSessionGoal,
+  };
+  const costSettings = select(useSessionCostSettingsStore, selectSessionCostSettings);
+  const skillCount = select(useSkillsStore, (state) => selectAvailableSkillsForDirectory(state).length);
+  const mcpCount = memo(() => Object.values(track(useMcpStore).getStatusForDirectory(scope.directory()) ?? {})
+    .filter((entry) => entry?.status.status === "connected").length);
+  const connected = select(useConfigStore, (state) => state.isConnected);
+  effect(() => {
+    const directory = scope.directory();
+    void connected();
+    untracked(() => {
+      const load = useSkillsStore.getState().loadSkills;
+      void load().catch(() => undefined);
+      if (directory) void load(directory).catch(() => undefined);
+    });
+  });
+
+  const turnStats = signal<CompletedTurnStats | null>(null);
+  let statsSession: string | null | undefined;
+  effect(() => {
+    const list = records();
+    const session = scope.sessionId();
+    if (!scope.working()) {
+      statsSession = session;
+      untracked(() => turnStats.set(getLatestCompletedTurnStats(list)));
+    } else if (statsSession !== session) {
+      statsSession = session;
+      untracked(() => turnStats.set(getPreviousCompletedTurnStats(list)));
+    }
+  });
+
+  return memo(() => {
+    const list = records();
+    const messages = list.map((record) => record.info);
+    const partsById: Record<string, Part[] | undefined> = {};
+    for (const record of list) partsById[record.info.id] = record.parts;
+    const ownCost = sessionCost();
+    const idle = !scope.working();
+    return {
+      primary: {
+        gitStatus: gitStatus(),
+        projectLabel: projectLabel() ?? undefined,
+        sessionMessages: messages,
+        contextLimit: resolveContextLimits({
+          answeringModelKey: findAnsweringModelKey(messages),
+          sessionModelKey: findSessionModelKey(sessionRecord()),
+          fallbackLimit: currentModelLimit(),
+          providers: providers(),
+        }).context,
+        costRollup: { totalCost: ownCost, ownCost: ownCost ?? 0, subagentCost: 0, subagentCount: 0 },
+        costSettings: costSettings(),
+      },
+      usage: { usage: usage() },
+      goal: goalSection,
+      telemetry: {
+        stats: turnStats(),
+        idle,
+        formatTelemetryDuration,
+        formatTelemetryTokens,
+        formatThroughputRate,
+      },
+      tasks: { todos: todos() },
+      subagents: {
+        rows: subagentRows(),
+        openSubagentsPanel,
+        openChildSession,
+      },
+      context: {
+        knowledge: knowledge(),
+        loadedSkills: selectLoadedSkills(messages, partsById),
+        skillCount: skillCount(),
+        mcpCount: mcpCount(),
+      },
+    };
+  });
+}

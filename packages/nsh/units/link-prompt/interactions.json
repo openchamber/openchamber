@@ -1,0 +1,53 @@
+[
+  {
+    "id": "link-prompt-click-join",
+    "from": "link-prompt-base",
+    "steps": [
+      { "waitFor": "link-prompt-base-confirm" },
+      { "press": "link-prompt-base-confirm" }
+    ]
+  },
+  {
+    "id": "link-prompt-click-approve",
+    "from": "link-prompt-shown",
+    "steps": [
+      { "waitFor": "link-prompt-shown-confirm" },
+      { "press": "link-prompt-shown-confirm" }
+    ]
+  },
+  {
+    "id": "link-prompt-click-cancel",
+    "from": "link-prompt-loading",
+    "steps": [
+      { "waitFor": "link-prompt-loading-cancel" },
+      { "press": "link-prompt-loading-cancel" }
+    ]
+  },
+  {
+    "id": "link-prompt-keyboard-join",
+    "from": "link-prompt-base",
+    "steps": [
+      { "waitFor": "link-prompt-base-confirm" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "link-prompt-keyboard-cancel",
+    "from": "link-prompt-base",
+    "steps": [
+      { "waitFor": "link-prompt-base-cancel" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "link-prompt-hover-cancel",
+    "from": "link-prompt-base",
+    "steps": [
+      { "waitFor": "link-prompt-base-cancel" },
+      { "hover": "link-prompt-base-cancel" }
+    ]
+  }
+]

@@ -1,0 +1,153 @@
+[
+  {
+    "id": "theme-catalog-dialog-variants",
+    "from": "theme-catalog-dialog",
+    "steps": [
+      {
+        "waitFor": "theme-catalog-dialog-result-catppuccin.catppuccin-vsc"
+      },
+      {
+        "press": "theme-catalog-dialog-result-catppuccin.catppuccin-vsc"
+      },
+      {
+        "waitFor": "theme-catalog-dialog-variant-0:themes/mocha.json"
+      }
+    ]
+  },
+  {
+    "id": "theme-catalog-dialog-variant-unselected",
+    "from": "theme-catalog-dialog",
+    "steps": [
+      {
+        "waitFor": "theme-catalog-dialog-result-catppuccin.catppuccin-vsc"
+      },
+      {
+        "press": "theme-catalog-dialog-result-catppuccin.catppuccin-vsc"
+      },
+      {
+        "waitFor": "theme-catalog-dialog-variant-0:themes/mocha.json"
+      },
+      {
+        "press": "theme-catalog-dialog-variant-0:themes/mocha.json"
+      }
+    ]
+  },
+  {
+    "id": "theme-catalog-dialog-imported",
+    "from": "theme-catalog-dialog",
+    "steps": [
+      {
+        "waitFor": "theme-catalog-dialog-result-catppuccin.catppuccin-vsc"
+      },
+      {
+        "press": "theme-catalog-dialog-result-catppuccin.catppuccin-vsc"
+      },
+      {
+        "waitFor": "theme-catalog-dialog-import"
+      },
+      {
+        "press": "theme-catalog-dialog-import"
+      },
+      {
+        "waitFor": "theme-catalog-dialog-select-all"
+      }
+    ]
+  },
+  {
+    "id": "theme-catalog-dialog-package-loading",
+    "from": "theme-catalog-dialog-package-pending",
+    "steps": [
+      {
+        "waitFor": "theme-catalog-dialog-package-pending-result-catppuccin.catppuccin-vsc"
+      },
+      {
+        "press": "theme-catalog-dialog-package-pending-result-catppuccin.catppuccin-vsc"
+      }
+    ]
+  },
+  {
+    "id": "theme-catalog-dialog-package-failed",
+    "from": "theme-catalog-dialog-package-error",
+    "steps": [
+      {
+        "waitFor": "theme-catalog-dialog-package-error-result-catppuccin.catppuccin-vsc"
+      },
+      {
+        "press": "theme-catalog-dialog-package-error-result-catppuccin.catppuccin-vsc"
+      }
+    ]
+  },
+  {
+    "id": "theme-catalog-dialog-no-readable",
+    "from": "theme-catalog-dialog-unreadable",
+    "steps": [
+      {
+        "waitFor": "theme-catalog-dialog-unreadable-result-catppuccin.catppuccin-vsc"
+      },
+      {
+        "press": "theme-catalog-dialog-unreadable-result-catppuccin.catppuccin-vsc"
+      }
+    ]
+  },
+  {
+    "id": "theme-catalog-dialog-partial",
+    "from": "theme-catalog-dialog-import-fail",
+    "steps": [
+      {
+        "waitFor": "theme-catalog-dialog-import-fail-result-catppuccin.catppuccin-vsc"
+      },
+      {
+        "press": "theme-catalog-dialog-import-fail-result-catppuccin.catppuccin-vsc"
+      },
+      {
+        "waitFor": "theme-catalog-dialog-import-fail-import"
+      },
+      {
+        "press": "theme-catalog-dialog-import-fail-import"
+      }
+    ]
+  },
+  {
+    "id": "theme-catalog-dialog-mobile-variants",
+    "from": "theme-catalog-dialog-mobile",
+    "steps": [
+      {
+        "waitFor": "theme-catalog-dialog-mobile-result-catppuccin.catppuccin-vsc"
+      },
+      {
+        "press": "theme-catalog-dialog-mobile-result-catppuccin.catppuccin-vsc"
+      },
+      {
+        "waitFor": "theme-catalog-dialog-mobile-variant-0:themes/mocha.json"
+      }
+    ]
+  },
+  {
+    "id": "theme-catalog-dialog-variant-keyboard",
+    "from": "theme-catalog-dialog",
+    "steps": [
+      { "waitFor": "theme-catalog-dialog-result-catppuccin.catppuccin-vsc" },
+      { "press": "theme-catalog-dialog-result-catppuccin.catppuccin-vsc" },
+      { "waitFor": "theme-catalog-dialog-variant-0:themes/mocha.json" },
+      { "focus": "theme-catalog-dialog-variant-0:themes/mocha.json" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "theme-catalog-dialog-closed-with-escape",
+    "from": "theme-catalog-dialog",
+    "steps": [{ "waitFor": "theme-catalog-dialog-search" }, { "key": "Escape" }]
+  },
+  {
+    "id": "theme-catalog-dialog-result-hover",
+    "from": "theme-catalog-dialog",
+    "steps": [
+      {
+        "waitFor": "theme-catalog-dialog-result-catppuccin.catppuccin-vsc"
+      },
+      {
+        "hover": "theme-catalog-dialog-result-catppuccin.catppuccin-vsc"
+      }
+    ]
+  }
+]

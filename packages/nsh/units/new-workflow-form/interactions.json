@@ -1,0 +1,10 @@
+[
+  {"id": "new-workflow-form-picked-schedule", "from": "new-workflow-form-ready", "steps": [{"press": "new-workflow-form-ready-start-schedule"}]},
+  {"id": "new-workflow-form-picked-event", "from": "new-workflow-form-ready", "steps": [{"press": "new-workflow-form-ready-start-event"}]},
+  {"id": "new-workflow-form-typed", "from": "new-workflow-form-empty", "steps": [{"type": "new-workflow-form-empty-task-field", "text": "Summarize new issues"}]},
+  {"id": "new-workflow-form-start-hovered", "from": "new-workflow-form-ready", "steps": [{"hover": "new-workflow-form-ready-start-event"}]},
+  {"id": "new-workflow-form-radio-focused", "from": "new-workflow-form-ready", "steps": [{"focus": "new-workflow-form-ready-start-event"}]},
+  {"id": "new-workflow-form-radio-by-key", "from": "new-workflow-form-ready", "steps": [{"focus": "new-workflow-form-ready-start-event"}, {"key": "Enter"}]},
+  {"id": "new-workflow-form-create-focused", "from": "new-workflow-form-ready", "steps": [{"focus": "new-workflow-form-ready-create"}]},
+  {"id": "new-workflow-form-when-typed", "from": "new-workflow-form-event", "steps": [{"type": "new-workflow-form-event-when", "text": "a release is tagged"}]}
+]

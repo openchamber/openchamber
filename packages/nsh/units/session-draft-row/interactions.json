@@ -1,0 +1,7 @@
+[
+  {"id": "session-draft-row-hovered", "from": "session-draft-row-base", "steps": [{"hover": "session-draft-row-base"}]},
+  {"id": "session-draft-row-discard-tooltip", "from": "session-draft-row-actions", "steps": [{"hover": "session-draft-row-actions-discard"}]},
+  {"id": "session-draft-row-focused", "from": "session-draft-row-base", "steps": [{"focus": "session-draft-row-base-open"}]},
+  {"id": "session-draft-row-discard-focused", "from": "session-draft-row-base", "steps": [{"focus": "session-draft-row-base-discard"}]},
+  {"id": "session-draft-row-selected-hovered", "from": "session-draft-row-selected", "steps": [{"hover": "session-draft-row-selected"}]}
+]

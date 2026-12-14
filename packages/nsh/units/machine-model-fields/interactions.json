@@ -1,0 +1,59 @@
+[
+  {
+    "id": "machine-model-fields-toggle-tools",
+    "from": "machine-model-fields-base",
+    "steps": [{ "press": "machine-model-fields-base-tools" }]
+  },
+  {
+    "id": "machine-model-fields-toggle-image",
+    "from": "machine-model-fields-configured",
+    "steps": [{ "press": "machine-model-fields-configured-image-generation-checkbox" }]
+  },
+  {
+    "id": "machine-model-fields-capability-label-and-box",
+    "from": "machine-model-fields-base",
+    "steps": [
+      { "press": "machine-model-fields-base-input-image" },
+      { "press": "machine-model-fields-base-output-text-checkbox" }
+    ]
+  },
+  {
+    "id": "machine-model-fields-keyboard-toggles",
+    "from": "machine-model-fields-base",
+    "steps": [
+      { "focus": "machine-model-fields-base-tools" },
+      { "key": "Enter" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "focus": "machine-model-fields-base-image-generation" },
+      { "key": "Space" },
+      { "focus": "machine-model-fields-base-input-text-checkbox" },
+      { "key": "Enter" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "machine-model-fields-price-hover",
+    "from": "machine-model-fields-base",
+    "steps": [{ "hover": "machine-model-fields-base-inputPrice" }]
+  },
+  {
+    "id": "machine-model-fields-price-focus-and-step",
+    "from": "machine-model-fields-base",
+    "steps": [
+      { "focus": "machine-model-fields-base-inputPrice" },
+      { "type": "machine-model-fields-base-inputPrice", "text": "1.25" },
+      { "key": "ArrowUp" },
+      { "key": "ArrowDown" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "machine-model-fields-variants-edit",
+    "from": "machine-model-fields-base",
+    "steps": [
+      { "focus": "machine-model-fields-base-variants" },
+      { "type": "machine-model-fields-base-variants", "text": " low, , medium , high " }
+    ]
+  }
+]

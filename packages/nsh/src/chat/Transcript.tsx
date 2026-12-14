@@ -1,10 +1,24 @@
-import { effect, List, untracked, View } from "nsh";
-import type { ListRef, ScrollEvent } from "nsh";
+import { cleanup, effect, List, signal, untracked, View } from "nsh";
+import type { Accessor, JSX, ListRef, ScrollEvent, ViewRef } from "nsh";
 import { Perf } from "openchamber-native";
 
+import { useUIStore } from "@/stores/useUIStore";
+import { useGuestSelectionActions } from "./live-selection";
+
+import { select } from "../state/bind";
+import { subscribeRuntimeEndpointChanged } from "../state/runtime-switch";
 import type { TranscriptStore } from "../stores/transcript";
+import type { PartMatch } from "../stores/transcript-search";
+import { ChatHistoryHeader } from "../ui/chat-history-header";
+import { holdMatchInMiddle } from "./match-hold";
+import { ANCHOR_HOLD_MAX_FRAMES, ANCHOR_HOLD_STABLE_FRAMES } from "./open-position";
+import type { ListPosition, RowAnchor } from "./open-position";
+import { PageRow } from "./PageRow";
 import type { Row } from "./rows";
-import { FoldRow, FooterRow, GroupRow, ReasoningRow, TextRow, ToolRow, UserRow } from "./TranscriptRows";
+import type { PromptContext } from "./message-contexts";
+import { FoldRow, FooterRow, GroupRow, ReasoningRow, TextRow, ToolRow, UserRow, type TranscriptTableExpansion } from "./TranscriptRows";
+import type { LiveUiBlocks } from "./live-ui-block";
+import { createUiBlockAnswers } from "./ui-block-answers";
 
 const asUser = (row: Row) => (row.kind === "user" ? row : null);
 const asFold = (row: Row) => (row.kind === "fold" ? row : null);
@@ -12,12 +26,117 @@ const asGroup = (row: Row) => (row.kind === "group" ? row : null);
 const asTool = (row: Row) => (row.kind === "tool" ? row : null);
 const asReasoning = (row: Row) => (row.kind === "reasoning" ? row : null);
 const asText = (row: Row) => (row.kind === "text" ? row : null);
+const asPage = (row: Row) => (row.kind === "page" ? row : null);
 const asFooter = (row: Row) => (row.kind === "footer" ? row : null);
 
-const TAIL_RESERVE = 208;
+export const TAIL_RESERVE = 208;
+/** The rows' width (`max-w-[720px]` below): the message column, whatever the chat width setting says. */
+export const MESSAGE_COLUMN_WIDTH = 720;
+const AT_END_BAND = 40;
+const HISTORY_REACH_VIEWPORTS = 2;
+const ALIGNED_WITHIN = 1;
+const SCROLLED_OFF_TOP = 1;
+const PAGE_NOTE_GAP = 12;
+const NO_CONTEXTS: readonly PromptContext[] = [];
+const NO_EXPANDED_TABLES: string[] = [];
 
-export function Transcript(props: { store: TranscriptStore; topInset?: number; tailReserve?: number; gutter?: string }) {
+export type TranscriptView = {
+  endPosition: () => Promise<ListPosition | null>;
+  scrollToRow: (index: number, viewOffset: number) => void;
+  /** Brings the anchor's row to its offset and holds it there while rows above it take their measured heights. */
+  holdAnchor: (anchor: RowAnchor) => void;
+  /** Brings a search match to the middle of what shows between the top fade and the composer; the result stops it. */
+  holdMatch: (anchor: RowAnchor, match: PartMatch) => () => void;
+  anchor: () => RowAnchor | null;
+  atEnd: () => boolean;
+  resetPosition: () => void;
+};
+
+export function Transcript(props: {
+  store: TranscriptStore;
+  filePanelDirectory?: () => string;
+  openSession?: (sessionId: string, directory: string | null) => void;
+  topInset?: number;
+  tailReserve?: number;
+  gutter?: string;
+  gutterPx?: () => number;
+  /** The view floating over the list's end, the composer. */
+  floor?: () => ViewRef | null;
+  /** Read once, when the list is made; off when the owner restores a remembered position. */
+  initialScrollAtEnd?: boolean;
+  onAtEndChange?: (atEnd: boolean) => void;
+  /** Whether the list has scrolled off its top, as React's `useScrollShadow` decides it (more than 1 pt), for the top fade. */
+  onScrolledChange?: (scrolled: boolean) => void;
+  /** The rows' laid-out height with the insets, for a host that sizes the list to its content (the btw panel). */
+  onContentHeight?: (height: number) => void;
+  onView?: (view: TranscriptView | null) => void;
+  /** The reader started a wheel or drag scroll: a pending entry position must not move the view afterwards. */
+  onUserScroll?: () => void;
+  /** The turn of the row at the top of the view, each time the reading position is measured. */
+  onTopTurn?: (turnId: string | null) => void;
+  history?: { hasOlder: Accessor<boolean>; loading: Accessor<boolean>; loadOlder: () => void; testID?: string };
+  /** Below the rows, scrolling with them (React's MessageList `listFooter`). */
+  footer?: () => JSX.Element;
+  /** React's TextSelectionMenu over the answers' text (Comment, Ask, Add to chat), for the live chat. */
+  selectionMenu?: boolean;
+  /** The phone transcript: assistant answers take the mobile web's 16/26 prose. */
+  phone?: boolean;
+  /** The main desktop transcript lets a wide native table use the whole chat viewport. */
+  expandTables?: boolean;
+  /** The classes of each row's full-width backdrop: the chat's background unless the host draws its own surface. */
+  rowClass?: string;
+  testID?: string;
+  contextsOf?: (messageId: string) => readonly PromptContext[];
+  isPromptSelected?: (messageId: string) => boolean;
+  /** Whether the transcript is selecting messages: a press on a prompt toggles it, as React's click capture does. */
+  promptSelectionMode?: () => boolean;
+  onTogglePromptSelection?: (messageId: string) => void;
+  /** React's gutter checkbox per selectable row: null while the transcript is not selecting messages. */
+  selectionOf?: (unit: { kind: "prompt"; messageId: string } | { kind: "answer"; turnId: string }) => { selected: boolean; toggle: () => void } | null;
+  renderActions?: (row: Accessor<Extract<Row, { kind: "user" | "footer" }>>, visible: Accessor<boolean>) => JSX.Element;
+}) {
+  const viewportWidth = signal(0);
+  const expandedTables = signal(new Map<string, string[]>());
+  const tableExpansion: TranscriptTableExpansion = {
+    width: () => Math.max(0, viewportWidth() - (props.gutterPx?.() ?? 24) * 2 - 2),
+    keys: (partId) => expandedTables().get(partId) ?? NO_EXPANDED_TABLES,
+    set: (partId, key, expanded) => expandedTables.update((previous) => {
+      const keys = previous.get(partId) ?? NO_EXPANDED_TABLES;
+      if (keys.includes(key) === expanded) return previous;
+      const next = new Map(previous);
+      const updated = expanded ? [...keys, key] : keys.filter((value) => value !== key);
+      if (updated.length) next.set(partId, updated);
+      else next.delete(partId);
+      return next;
+    }),
+  };
+  // Prompts pin only with React's stickyUserHeader setting (off by default, turnItem.ts): pinned
+  // always, the first prompt sat over the end of the first reply and hid it.
+  const stickyPrompts = select(useUIStore, (state) => state.stickyUserHeader === true);
   const store = props.store;
+  const pageRuntimeGeneration = signal(0);
+  cleanup(subscribeRuntimeEndpointChanged(() => pageRuntimeGeneration.update((value) => value + 1)));
+  const history = props.history;
+  const guests = props.selectionMenu ? useGuestSelectionActions() : null;
+  const selectionMenu = props.selectionMenu && guests
+    ? {
+      sessionId: () => store.session()?.id ?? null,
+      directory: () => store.session()?.directory || null,
+      messageOf: store.ownerOfPart,
+      guests,
+    }
+    : undefined;
+  const uiBlockSession = () => store.session()?.id ?? null;
+  const uiBlockDirectory = () => store.session()?.directory || null;
+  const uiBlocks: LiveUiBlocks = {
+    sessionId: uiBlockSession,
+    directory: uiBlockDirectory,
+    messageOf: store.ownerOfPart,
+    answers: createUiBlockAnswers({ sessionId: uiBlockSession, directory: uiBlockDirectory, busy: store.busy, revert: store.revert }),
+  };
+  const initialScrollAtEnd = props.initialScrollAtEnd ?? true;
+  const hovered = signal<{ key: string; turn: string; kind: "user" | "answer" } | null>(null);
+  const nearStart = signal(true);
   let list: ListRef | undefined;
   effect(() => {
     const sent = store.sentPrompt();
@@ -26,18 +145,175 @@ export function Transcript(props: { store: TranscriptStore; topInset?: number; t
     if (index >= 0) list?.scrollToIndex({ index, animated: false, viewPosition: 0 });
   });
 
+  // React's startPositionRestore: a jump lands on estimated heights, so the row is put
+  // back each frame until it holds still, the user scrolls, or the time runs out.
+  let hold: { cancel: () => void } | null = null;
+  const stopHold = () => hold?.cancel();
+  cleanup(stopHold);
+
   effect(() => {
     const request = store.scrollRequest();
     if (!request) return;
+    untracked(stopHold);
     if ("end" in request) list?.scrollToEnd({ animated: false });
-    else list?.scrollToIndex({ index: request.index, animated: false, viewPosition: 0 });
+    else list?.scrollToIndex({ index: request.index, animated: false, viewPosition: 0, viewOffset: request.viewOffset });
   });
+
+  let anchor: RowAnchor | null = null;
+  let viewAtEnd = true;
+  let measuring = 0;
+  // A list emptied while the session switches has no reading position: the last one stands.
+  const track = () => {
+    if (store.rows().length === 0) return;
+    const ticket = ++measuring;
+    void list?.measureScrollPosition().then((position) => {
+      if (ticket !== measuring || store.rows().length === 0) return;
+      anchor = position ? store.anchorAt(position.index, -position.offset) : null;
+      props.onTopTurn?.(position ? store.rows()[position.index]?.turnId ?? null : null);
+    });
+  };
+  const holdAnchor = (target: RowAnchor) => {
+    stopHold();
+    let finished = false;
+    let frame: number | undefined;
+    let frames = 0;
+    let stable = 0;
+    const own = {
+      cancel: () => {
+        if (finished) return;
+        finished = true;
+        cancelAnimationFrame(frame);
+        if (hold === own) hold = null;
+      },
+    };
+    hold = own;
+    const align = (index: number) => list?.scrollToIndex({ index, animated: false, viewPosition: 0, viewOffset: target.offsetTop });
+    const step = () => {
+      frame = undefined;
+      const index = store.indexOfAnchor(target);
+      if (finished || !list || index < 0) {
+        own.cancel();
+        return;
+      }
+      void list.measureScrollPosition().then((position) => {
+        if (finished) return;
+        frames += 1;
+        const aligned = position !== null && position.index === index && Math.abs(-position.offset - target.offsetTop) <= ALIGNED_WITHIN;
+        stable = aligned ? stable + 1 : 0;
+        if (!aligned) align(index);
+        if (stable >= ANCHOR_HOLD_STABLE_FRAMES || frames >= ANCHOR_HOLD_MAX_FRAMES) {
+          own.cancel();
+          track();
+          return;
+        }
+        frame = requestAnimationFrame(step);
+      });
+    };
+    const index = store.indexOfAnchor(target);
+    if (index < 0) {
+      own.cancel();
+      return;
+    }
+    align(index);
+    track();
+    frame = requestAnimationFrame(step);
+  };
+  const holdMatch = (target: RowAnchor, match: PartMatch) => {
+    stopHold();
+    const alignRow = () => {
+      const index = store.indexOfAnchor(target);
+      if (index < 0) return false;
+      list?.scrollToIndex({ index, animated: false, viewPosition: 0, viewOffset: target.offsetTop });
+      return true;
+    };
+    let own: { cancel: () => void } | null = null;
+    own = holdMatchInMiddle({
+      match,
+      list: () => list,
+      floor: () => props.floor?.(),
+      alignRow,
+      measureMatch: store.search.measureMatch,
+      onEnd: () => {
+        if (own && hold === own) hold = null;
+        track();
+      },
+    });
+    const started = own;
+    hold = started;
+    return () => started.cancel();
+  };
+  let noteReveal = 0;
+  cleanup(() => { noteReveal += 1; });
+  const revealPageNote = async (key: string, page: ViewRef) => {
+    const viewport = list;
+    const session = store.session()?.id;
+    if (!viewport || !session) return;
+    const wasAtEnd = atEnd;
+    const ticket = ++noteReveal;
+    stopHold();
+    const [pageBox, listBox, floorBox] = await Promise.all([
+      page.measure(), viewport.measure(), props.floor?.()?.measure(),
+    ]);
+    if (!pageBox || !listBox || ticket !== noteReveal || session !== store.session()?.id) return;
+    const bottom = listBox.pagePosition.y + listBox.bounds.size.height;
+    const visibleBottom = Math.min(bottom, floorBox?.pagePosition.y ?? bottom) - PAGE_NOTE_GAP;
+    if (pageBox.pagePosition.y + pageBox.bounds.size.height <= visibleBottom) return;
+    const index = store.indexOfRowKey({ rowKey: key });
+    if (index === undefined) return;
+    if (wasAtEnd) viewport.scrollToEnd({ animated: false });
+    else viewport.scrollToIndex({ index, viewPosition: 1, viewOffset: visibleBottom - bottom, animated: false });
+  };
+  const takeViewport = () => {
+    stopHold();
+    noteReveal += 1;
+  };
+  const userScroll = () => {
+    takeViewport();
+    props.onUserScroll?.();
+  };
+  const view: TranscriptView = {
+    endPosition: () => {
+      if (!list) return Promise.resolve(null);
+      list.scrollToEnd({ animated: false });
+      return list.measureScrollPosition();
+    },
+    scrollToRow: (index, viewOffset) => {
+      list?.scrollToIndex({ index, animated: false, viewPosition: 0, viewOffset });
+      track();
+    },
+    holdAnchor,
+    holdMatch,
+    anchor: () => anchor,
+    atEnd: () => viewAtEnd,
+    resetPosition: () => {
+      takeViewport();
+      nearStart.set(true);
+      measuring += 1;
+      anchor = null;
+      viewAtEnd = true;
+    },
+  };
+
+  let scrolled = false;
+  const reportScrolled = (event: ScrollEvent) => {
+    const next = event.offset.y > SCROLLED_OFF_TOP;
+    if (next === scrolled) return;
+    scrolled = next;
+    props.onScrolledChange?.(next);
+  };
 
   const flags = Perf.flags();
   let travelled = 0;
   let last: number | null = null;
   let logged = 0;
-  const onScroll = flags.scrollLog
+  let atEnd = true;
+  const reportEnd = (event: ScrollEvent) => {
+    const next = event.contentSize.height - event.offset.y - event.size.height <= AT_END_BAND;
+    if (next === atEnd) return;
+    atEnd = next;
+    props.onAtEndChange?.(next);
+  };
+  const logScroll = flags.scrollLog
     ? (event: ScrollEvent) => {
         const y = event.offset.y;
         if (last !== null) travelled += Math.abs(y - last);
@@ -49,31 +325,115 @@ export function Transcript(props: { store: TranscriptStore; topInset?: number; t
         }
       }
     : undefined;
+  const onScroll = props.onAtEndChange || props.onScrolledChange || props.onView || props.onContentHeight || history || logScroll
+    ? (event: ScrollEvent) => {
+        reportEnd(event);
+        reportScrolled(event);
+        if (history) nearStart.set(event.offset.y < event.size.height * HISTORY_REACH_VIEWPORTS);
+        props.onContentHeight?.(event.contentSize.height);
+        if (props.onView && store.rows().length > 0) {
+          viewAtEnd = event.contentSize.height - event.offset.y - event.size.height <= AT_END_BAND;
+          track();
+        }
+        logScroll?.(event);
+      }
+    : undefined;
 
+  // The opaque background lets Chromium scroll the list on the compositor
+  // at 1x and keep LCD text (patches/nsh/web-compositor-scroll.md).
   return (
     <List
-      ref={(node: ListRef) => (list = node)}
+      onLayout={props.expandTables ? ({ bounds }) => viewportWidth.set(bounds.size.width) : undefined}
+      ref={(node: ListRef) => {
+        list = node;
+        props.onView?.(view);
+      }}
       each={store.list()}
       keyExtractor={(row: Row) => row.key}
-      stickyHeaderIndices={store.sticky()}
+      stickyHeaderIndices={stickyPrompts() ? store.sticky() : []}
       estimatedItemSize={96}
-      initialScrollAtEnd
+      initialScrollAtEnd={initialScrollAtEnd}
       onScroll={onScroll}
-      scrollEventThrottle={flags.scrollLog ? 100 : undefined}
-      testID="transcript"
-      class="flex-1"
-      contentStyle={{ paddingTop: props.topInset ?? 48, paddingBottom: props.tailReserve ?? TAIL_RESERVE }}
+      onLoadMoreAtStart={history ? () => nearStart.set(true) : undefined}
+      loadMoreAtStartThreshold={HISTORY_REACH_VIEWPORTS}
+      onWheel={userScroll}
+      onScrollDragStart={userScroll}
+      scrollEventThrottle={onScroll ? 100 : undefined}
+      testID={props.testID ?? "transcript"}
+      header={history ? () => (
+        <ChatHistoryHeader
+          buttonTestID={history.testID}
+          shown={nearStart() && history.hasOlder()}
+          loading={history.loading()}
+          onLoadOlder={() => {
+            takeViewport();
+            history.loadOlder();
+          }}
+        />
+      ) : undefined}
+      footer={props.footer}
+      class="flex-1 bg-background"
+      contentStyle={{ paddingTop: props.topInset ?? (history ? 0 : 48), paddingBottom: props.tailReserve ?? TAIL_RESERVE }}
     >
       {(row: () => Row) => (
-        <View class="w-full items-center bg-background">
-          <View class={`w-full max-w-[768px] ${props.gutter ?? "px-6"}`}>
-            <If when={asUser(row())}>{(r) => <UserRow row={r} />}</If>
+        <View
+          class={`w-full items-center ${props.gutterPx ? "" : props.gutter ?? "px-6"} ${props.rowClass ?? "bg-background"}`}
+          style={props.gutterPx ? { paddingHorizontal: props.gutterPx() } : undefined}
+        >
+          <View
+            testID={`transcript-row-${row().key}`}
+            class="w-full max-w-[720px]"
+            onMouseEnter={props.renderActions ? () => {
+              const current = row();
+              if (current.kind === "user" || current.kind === "footer" || current.kind === "page" || (current.kind === "text" && current.depth === 0)) {
+                hovered.set({ key: current.key, turn: current.turnId, kind: current.kind === "user" ? "user" : "answer" });
+              }
+            } : undefined}
+            onMouseLeave={props.renderActions ? () => {
+              if (hovered()?.key === row().key) hovered.set(null);
+            } : undefined}
+          >
+            <If when={asUser(row())}>
+              {(r) => (
+                <UserRow
+                  row={r}
+                  contexts={() => props.contextsOf?.(r().messageId) ?? NO_CONTEXTS}
+                  search={store.search}
+                  selected={() => props.isPromptSelected?.(r().messageId) ?? false}
+                  selecting={props.promptSelectionMode}
+                  onToggleSelection={() => props.onTogglePromptSelection?.(r().messageId)}
+                  selection={props.selectionOf ? () => props.selectionOf?.({ kind: "prompt", messageId: r().messageId }) ?? null : undefined}
+                  actions={props.renderActions?.(r, () => hovered()?.key === r().key)}
+                />
+              )}
+            </If>
             <If when={asFold(row())}>{(r) => <FoldRow row={r} onToggle={() => store.toggle(r())} />}</If>
-            <If when={asGroup(row())}>{(r) => <GroupRow row={r} onToggle={() => store.toggle(r())} />}</If>
-            <If when={asTool(row())}>{(r) => <ToolRow row={r} onToggle={() => store.toggle(r())} />}</If>
+            <If when={asGroup(row())}>{(r) => <GroupRow row={r} onToggle={() => store.toggle(r())} onMore={() => store.toggleGroupMore(r())}
+              directory={() => store.session()?.directory ?? ""} filePanelDirectory={props.filePanelDirectory} />}</If>
+            <If when={asTool(row())}>{(r) => (
+              <ToolRow row={r} filePanelDirectory={props.filePanelDirectory} directory={() => store.session()?.directory ?? ""}
+                openSession={props.openSession} onToggle={() => store.toggle(r())} />
+            )}</If>
             <If when={asReasoning(row())}>{(r) => <ReasoningRow row={r} onToggle={() => store.toggle(r())} />}</If>
-            <If when={asText(row())}>{(r) => <TextRow row={r} onSelect={store.select} />}</If>
-            <If when={asFooter(row())}>{(r) => <FooterRow row={r} />}</If>
+            <If when={asText(row())}>{(r) => <TextRow row={r} phone={props.phone} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} onSelect={store.select} selectionMenu={selectionMenu} uiBlocks={uiBlocks}
+              selection={props.selectionOf && r().opensAnswer ? () => props.selectionOf?.({ kind: "answer", turnId: r().turnId }) ?? null : undefined} />}</If>
+            <If when={asPage(row())}>{(r) => (
+              <Each
+                of={[{ key: JSON.stringify([pageRuntimeGeneration(), store.session()?.id, r().key]), row: r() }]}
+                key={(page) => page.key}
+              >
+                {(page) => (
+                  <PageRow
+                    row={() => page().row}
+                    sessionId={() => store.session()?.id ?? ""}
+                    directory={() => store.session()?.directory || null}
+                    revealNote={(view) => { void revealPageNote(page().row.key, view); }}
+                  />
+                )}
+              </Each>
+            )}</If>
+            <If when={asFooter(row())}>{(r) => <FooterRow row={r} directory={() => props.filePanelDirectory?.() || store.session()?.directory || ""}
+              actions={props.renderActions?.(r, () => hovered()?.kind === "answer" && hovered()?.turn === r().turnId)} />}</If>
           </View>
         </View>
       )}

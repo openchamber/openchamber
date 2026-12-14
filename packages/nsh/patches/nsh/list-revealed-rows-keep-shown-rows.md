@@ -23,4 +23,4 @@ The guarantee is narrower than "the end never moves": the compensation needs row
 
 `cargo test -p nsh-core --lib rows_revealed_above_the_shown_rows_keep_them_in_place rows_below_a_shown_row_or_with_none_shown_move_the_rows_below kept_rows_placed_before_count_as_shown`, then the list's other tests: `cargo test -p nsh-core --lib core::list`.
 
-OpenChamber's `tests/chat/list-scroll-anchor.test.tsx` jumps a list up by less than a viewport, onto rows never laid out above the placed ones, headless. `scripts/test-build/look.sh` scrolls the packaged app's transcript up 12,000 points and back (`list-end`).
+OpenChamber's `tests/chat/list-scroll-anchor.test.tsx` jumps a list up by less than a viewport, onto rows never laid out above the placed ones, headless.

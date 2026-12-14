@@ -1,0 +1,31 @@
+[
+  {
+    "id": "go-to-line-dialog-overlay-typed",
+    "from": "go-to-line-dialog-overlay",
+    "steps": [{ "type": "go-to-line-dialog-overlay-input", "text": "42" }]
+  },
+  {
+    "id": "go-to-line-dialog-overlay-past-end",
+    "from": "go-to-line-dialog-overlay",
+    "steps": [{ "type": "go-to-line-dialog-overlay-input", "text": "999" }]
+  },
+  {
+    "id": "go-to-line-dialog-overlay-escape",
+    "from": "go-to-line-dialog-overlay",
+    "steps": [{ "focus": "go-to-line-dialog-overlay-input" }, { "key": "Escape" }]
+  },
+  {
+    "id": "go-to-line-dialog-inline-typed-hover",
+    "from": "go-to-line-dialog-inline",
+    "steps": [
+      { "type": "go-to-line-dialog-inline-input", "text": "7" },
+      { "hover": "go-to-line-dialog-inline-go" },
+      { "waitFor": "go-to-line-dialog-inline-tooltip" }
+    ]
+  },
+  {
+    "id": "go-to-line-dialog-inline-submitted",
+    "from": "go-to-line-dialog-inline",
+    "steps": [{ "type": "go-to-line-dialog-inline-input", "text": "7" }, { "key": "Enter" }]
+  }
+]

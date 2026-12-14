@@ -1,0 +1,83 @@
+[
+  {
+    "id": "large-text-paste-choice-hover",
+    "from": "large-text-paste-choice-base",
+    "steps": [
+      { "hover": "large-text-paste-choice-base-attach" }
+    ]
+  },
+  {
+    "id": "large-text-paste-choice-attach-press",
+    "from": "large-text-paste-choice-base",
+    "steps": [
+      { "press": "large-text-paste-choice-base-attach" },
+      { "waitFor": "large-text-paste-choice-base-result-attach" }
+    ]
+  },
+  {
+    "id": "large-text-paste-choice-inline-press",
+    "from": "large-text-paste-choice-documents",
+    "steps": [
+      { "press": "large-text-paste-choice-documents-inline" },
+      { "waitFor": "large-text-paste-choice-documents-result-inline" }
+    ]
+  },
+  {
+    "id": "large-text-paste-choice-enter",
+    "from": "large-text-paste-choice-focused",
+    "steps": [
+      { "key": "Enter" },
+      { "waitFor": "large-text-paste-choice-focused-result-attach" }
+    ]
+  },
+  {
+    "id": "large-text-paste-choice-keyboard-focus",
+    "from": "large-text-paste-choice-focused",
+    "steps": [
+      { "key": "ArrowRight" }
+    ]
+  },
+  {
+    "id": "large-text-paste-choice-control-enter",
+    "from": "large-text-paste-choice-focused",
+    "steps": [
+      { "key": "Control+Enter" },
+      { "waitFor": "large-text-paste-choice-focused-result-attach" }
+    ]
+  },
+  {
+    "id": "large-text-paste-choice-keyboard-switch",
+    "from": "large-text-paste-choice-focused",
+    "steps": [
+      { "key": "ArrowRight" },
+      { "key": "Tab" },
+      { "key": "ArrowLeft" },
+      { "key": "Enter" },
+      { "waitFor": "large-text-paste-choice-focused-result-inline" }
+    ]
+  },
+  {
+    "id": "large-text-paste-choice-escape",
+    "from": "large-text-paste-choice-focused",
+    "steps": [
+      { "key": "Escape" },
+      { "waitFor": "large-text-paste-choice-focused-result-inline" }
+    ]
+  },
+  {
+    "id": "large-text-paste-choice-type-through",
+    "from": "large-text-paste-choice-focused",
+    "steps": [
+      { "key": "Space" },
+      { "waitFor": "large-text-paste-choice-focused-result-typed-space" }
+    ]
+  },
+  {
+    "id": "large-text-paste-choice-focus-out",
+    "from": "large-text-paste-choice-focused",
+    "steps": [
+      { "press": "large-text-paste-choice-outside" },
+      { "waitFor": "large-text-paste-choice-focused-result-blur" }
+    ]
+  }
+]

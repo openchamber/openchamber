@@ -1,0 +1,606 @@
+diff --git a/crates/nsh-base/src/text_view/direction.rs b/crates/nsh-base/src/text_view/direction.rs
+new file mode 100644
+index 0000000..de9a2ef
+--- /dev/null
++++ b/crates/nsh-base/src/text_view/direction.rs
+@@ -0,0 +1,245 @@
++//! The direction a document's blocks read in: most of a block's own words
++//! decide it, so a paragraph opening with a Latin name can still be Arabic.
++
++use nsh_core::prelude::LayoutDirection;
++
++use super::{Block, Inline, ListItem, Table};
++
++/// A paragraph's or heading's direction, left to right without letters.
++pub(super) fn of_paragraph(content: &[Inline]) -> LayoutDirection {
++    let mut text = String::new();
++    own_inlines(content, &mut text);
++    of_prose(&text).unwrap_or(LayoutDirection::Ltr)
++}
++
++/// The direction of a list item's or quotation's own words: those of the
++/// lists, quotations, tables and code in it are theirs.
++pub(super) fn of_blocks(blocks: &[Block]) -> Option<LayoutDirection> {
++    let mut text = String::new();
++    own_blocks(blocks, &mut text);
++    of_prose(&text)
++}
++
++/// The one direction of a list's items, none when they differ.
++pub(super) fn of_list(items: &[ListItem]) -> Option<LayoutDirection> {
++    let mut directions = items.iter().filter_map(|item| of_blocks(&item.children));
++    let first = directions.next()?;
++    directions.all(|d| d == first).then_some(first)
++}
++
++/// A table's direction, left to right without letters.
++pub(super) fn of_table(table: &Table) -> LayoutDirection {
++    let mut text = String::new();
++    for cell in std::iter::once(&table.head).chain(&table.rows).flatten() {
++        own_inlines(&cell.content, &mut text);
++        text.push(' ');
++    }
++    of_prose(&text).unwrap_or(LayoutDirection::Ltr)
++}
++
++/// A cell's direction, its first letter's.
++pub(super) fn of_cell(content: &[Inline]) -> LayoutDirection {
++    let mut text = String::new();
++    own_inlines(content, &mut text);
++    match text.chars().find(|c| c.is_alphabetic()) {
++        Some(c) if right_to_left(c) => LayoutDirection::Rtl,
++        _ => LayoutDirection::Ltr,
++    }
++}
++
++/// The direction most words of `text` run in, a tie right to left. A word
++/// counts once, by its first letter; code and URLs do not count.
++fn of_prose(text: &str) -> Option<LayoutDirection> {
++    if !text.chars().any(right_to_left) {
++        return text
++            .chars()
++            .any(char::is_alphabetic)
++            .then_some(LayoutDirection::Ltr);
++    }
++    let (mut words, mut rtl) = (0usize, 0usize);
++    for word in without_code_and_urls(text).split_whitespace() {
++        if let Some(letter) = word.chars().find(|c| c.is_alphabetic()) {
++            words += 1;
++            rtl += usize::from(right_to_left(letter));
++        }
++    }
++    match words {
++        0 => None,
++        _ if rtl * 2 >= words => Some(LayoutDirection::Rtl),
++        _ => Some(LayoutDirection::Ltr),
++    }
++}
++
++fn without_code_and_urls(text: &str) -> String {
++    let mut out = String::with_capacity(text.len());
++    let mut rest = text;
++    while let Some(c) = rest.chars().next() {
++        let skipped = if c == '`' {
++            rest[1..]
++                .find(['`', '\n'])
++                .filter(|&at| rest.as_bytes()[1 + at] == b'`')
++                .map(|at| at + 2)
++        } else {
++            ["http://", "https://"]
++                .iter()
++                .find(|scheme| rest.starts_with(**scheme))
++                .map(|scheme| {
++                    (
++                        scheme.len(),
++                        rest.find(char::is_whitespace).unwrap_or(rest.len()),
++                    )
++                })
++                .filter(|(scheme, end)| end > scheme)
++                .map(|(_, end)| end)
++        };
++        match skipped {
++            Some(end) => {
++                out.push(' ');
++                rest = &rest[end..];
++            }
++            None => {
++                out.push(c);
++                rest = &rest[c.len_utf8()..];
++            }
++        }
++    }
++    out
++}
++
++/// Whether `c` is a letter in a right-to-left script's block.
++fn right_to_left(c: char) -> bool {
++    c.is_alphabetic()
++        && matches!(
++            u32::from(c),
++            0x0590..=0x08ff
++                | 0xfb1d..=0xfdff
++                | 0xfe70..=0xfeff
++                | 0x10800..=0x10fff
++                | 0x1e800..=0x1efff
++        )
++}
++
++fn own_blocks(blocks: &[Block], out: &mut String) {
++    for block in blocks {
++        out.push(' ');
++        match block {
++            Block::Paragraph { content, .. } | Block::Heading { content, .. } => {
++                own_inlines(content, out);
++            }
++            Block::Custom(node) => {
++                own_inlines(&node.content, out);
++                own_blocks(&node.children, out);
++            }
++            _ => {}
++        }
++    }
++}
++
++fn own_inlines(inlines: &[Inline], out: &mut String) {
++    for inline in inlines {
++        match inline {
++            Inline::Text { text } | Inline::Keyboard { text } => out.push_str(text),
++            Inline::Strong { content }
++            | Inline::Emphasis { content }
++            | Inline::Strikethrough { content }
++            | Inline::Underline { content }
++            | Inline::Highlight { content, .. }
++            | Inline::TextStyle { content, .. }
++            | Inline::Superscript { content }
++            | Inline::Subscript { content }
++            | Inline::Small { content }
++            | Inline::Link { content, .. } => own_inlines(content, out),
++            Inline::Custom(node) if !node.content.is_empty() => own_inlines(&node.content, out),
++            Inline::Custom(node) => out.push_str(&node.text),
++            Inline::Code { .. }
++            | Inline::Math { .. }
++            | Inline::Break
++            | Inline::Image(_)
++            | Inline::FootnoteReference { .. } => out.push(' '),
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{super::Parser, *};
++
++    const LTR: LayoutDirection = LayoutDirection::Ltr;
++    const RTL: LayoutDirection = LayoutDirection::Rtl;
++
++    fn block(markdown: &str) -> Block {
++        Parser::new().markdown(markdown).blocks.remove(0)
++    }
++
++    fn paragraph(markdown: &str) -> LayoutDirection {
++        match block(markdown) {
++            Block::Paragraph { content, .. } | Block::Heading { content, .. } => {
++                of_paragraph(&content)
++            }
++            other => panic!("{other:?}"),
++        }
++    }
++
++    fn items(markdown: &str) -> (Vec<Option<LayoutDirection>>, Option<LayoutDirection>) {
++        match block(markdown) {
++            Block::List { items, .. } => (
++                items.iter().map(|i| of_blocks(&i.children)).collect(),
++                of_list(&items),
++            ),
++            other => panic!("{other:?}"),
++        }
++    }
++
++    #[test]
++    fn a_paragraph_takes_the_direction_of_most_of_its_words() {
++        assert_eq!(paragraph("Користувач переходить `GET /x`."), LTR);
++        assert_eq!(paragraph("React هي مكتبة لبناء واجهات المستخدم"), RTL);
++        assert_eq!(paragraph("# React هي مكتبة"), RTL);
++        assert_eq!(paragraph("The Arabic label is مرحبا, in English."), LTR);
++        assert_eq!(paragraph("rebase בתהליך"), RTL);
++        assert_eq!(paragraph("42 ✓ 7"), LTR);
++    }
++
++    #[test]
++    fn code_and_urls_do_not_count() {
++        assert_eq!(
++            paragraph("عدّل `useEffect` و `useMemo` و `useState` هنا"),
++            RTL
++        );
++        assert_eq!(
++            of_prose("راجع https://example.com/a الآن `one` `two`"),
++            Some(RTL)
++        );
++        assert_eq!(without_code_and_urls("a `b` c ` d"), "a   c ` d");
++        assert_eq!(
++            without_code_and_urls("see https:// and http://x"),
++            "see https:// and  "
++        );
++    }
++
++    #[test]
++    fn list_items_resolve_apart_and_a_list_of_one_direction_takes_it() {
++        assert_eq!(
++            items("- **nao** رخصة مفتوحة\n- Run the tests\n- 42"),
++            (vec![Some(RTL), Some(LTR), None], None)
++        );
++        assert_eq!(
++            items("1. React هي مكتبة\n2. MCP سيرفر محلي\n   - Keep this in English"),
++            (vec![Some(RTL), Some(RTL)], Some(RTL))
++        );
++        assert_eq!(items("- 1\n- 2"), (vec![None, None], None));
++    }
++
++    #[test]
++    fn a_table_takes_its_prose_and_a_cell_its_first_letter() {
++        let Block::Table(table) =
++            block("| React الاسم | القيمة |\n| --- | --- |\n| `longName` واحد | x |")
++        else {
++            panic!("no table");
++        };
++        assert_eq!(of_table(&table), RTL);
++        assert_eq!(of_cell(&table.head[0].content), LTR);
++        assert_eq!(of_cell(&table.head[1].content), RTL);
++        assert_eq!(of_cell(&table.rows[0][0].content), RTL);
++    }
++}
+diff --git a/crates/nsh-base/src/text_view/mod.rs b/crates/nsh-base/src/text_view/mod.rs
+index d3dbebb..a019a18 100644
+--- a/crates/nsh-base/src/text_view/mod.rs
++++ b/crates/nsh-base/src/text_view/mod.rs
+@@ -3,6 +3,7 @@
+ //! part by part.
+ 
+ mod common;
++mod direction;
+ pub mod document;
+ mod extension;
+ mod formula;
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index a4ed4f5..837e110 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -18,6 +18,7 @@ use nsh_core::{
+ use super::{
+     Alert, Block, CodeBlock, ColumnAlign, CustomNode, Document, Footnote, Image, ImageLength,
+     Inline, ListItem, MarkdownExtension, MarkdownOptions, MarkdownPlugins, Parser, Table,
++    direction,
+     markdown::{Incremental, Parsed, SharedBlock},
+     merge_styles,
+     parts::{TextViewClasses, TextViewPart as Part, TextViewParts, TextViewStyles},
+@@ -668,7 +669,8 @@ pub fn TextView(props: TextViewProps, cx: Scope<TextViewEvent>) -> impl IntoElem
+                 cx.part(footnotes.child(gap), Part::Footnotes)
+                     .children(notes.iter().map(|note| {
+                         let key = format!("f{}", note.index);
+-                        cx.part(view().flex_row().gap(px(6.0)), Part::Footnote)
++                        let row = laid_out(view(), direction::of_blocks(&note.children));
++                        cx.part(row.flex_row().gap(px(6.0)), Part::Footnote)
+                             .child(cx.part(
+                                 cx.chrome(text(format!("{}.", note.index))),
+                                 Part::FootnoteLabel,
+@@ -1025,7 +1027,13 @@ impl Cx {
+                 }
+                 None => self
+                     .part(
+-                        aligned(self.paragraph(content, key, tail), *align),
++                        aligned(
++                            read_in(
++                                self.paragraph(content, key, tail),
++                                direction::of_paragraph(content),
++                            ),
++                            *align,
++                        ),
+                         Part::Paragraph,
+                     )
+                     .into_element(),
+@@ -1055,7 +1063,13 @@ impl Cx {
+                 let h = Heading::of(*level);
+                 let el = self
+                     .with_line(h.size * h.line, || {
+-                        aligned(self.paragraph(content, key, tail), *align)
++                        aligned(
++                            read_in(
++                                self.paragraph(content, key, tail),
++                                direction::of_paragraph(content),
++                            ),
++                            *align,
++                        )
+                     })
+                     .font_weight(FontWeight::SEMIBOLD)
+                     .text_size(px(h.size))
+@@ -1086,9 +1100,9 @@ impl Cx {
+                     false => {
+                         let in_quote = self.in_quote.replace(true);
+                         let quote = self.blocks(
+-                            column
++                            laid_out(column, direction::of_blocks(children))
+                                 .text_color(move || theme().foreground.opacity(0.8))
+-                                .border_l(px(2.0))
++                                .border_s(px(2.0))
+                                 .border_color(strong_border)
+                                 .ps(px(BODY_SIZE * 0.9)),
+                             children,
+@@ -1142,7 +1156,7 @@ impl Cx {
+                 // (#2121).
+                 None if let Some(formula) = self.formula(tex, true, BODY_SIZE * 1.1) => self
+                     .part(
+-                        scroll().horizontal().scrollbar(false).child(
++                        scroll().direction(LayoutDirection::Ltr).horizontal().scrollbar(false).child(
+                             view()
+                                 .flex_row()
+                                 .justify_center()
+@@ -1166,6 +1180,7 @@ impl Cx {
+                 None => self
+                     .part(
+                         view()
++                            .direction(LayoutDirection::Ltr)
+                             .py(px(14.0))
+                             .px(px(16.0))
+                             .rounded(px(8.0))
+@@ -1239,18 +1254,19 @@ impl Cx {
+         key: &str,
+         tail: bool,
+     ) -> AnyElement {
+-        self.list_column(ordered)
++        self.list_column(ordered, items)
+             .children(self.list_rows((ordered, start, loose), items, key, tail, 0..items.len()))
+             .into_element()
+     }
+ 
+-    fn list_column(&self, ordered: bool) -> View {
++    fn list_column(&self, ordered: bool, items: &[ListItem]) -> View {
+         let kind = if ordered {
+             Part::OrderedList
+         } else {
+             Part::UnorderedList
+         };
+-        self.parts(view().flex_col().gap(px(ITEM_GAP)), &[Part::List, kind])
++        let column = laid_out(view().flex_col(), direction::of_list(items));
++        self.parts(column.gap(px(ITEM_GAP)), &[Part::List, kind])
+     }
+ 
+     fn list_rows(
+@@ -1270,6 +1286,7 @@ impl Cx {
+         let rows = range.map(|i| {
+             let item = &items[i];
+             let key = format!("{key}.{i}");
++            let reads = direction::of_blocks(&item.children);
+             // A press on a task's box reports it; the item's first line
+             // names the box to an assistive technology.
+             let press = item.checked.map(|checked| {
+@@ -1385,14 +1402,15 @@ impl Cx {
+                     // out of text selection and pointer hit-testing so drags
+                     // across the indent or past an item's end never capture
+                     // the marker.
++                    let marker = text(marker).when_some(reads, read_in);
+                     let marker = self
+-                        .chrome(text(marker))
++                        .chrome(marker)
+                         .absolute()
+                         .top(px(0.0))
+-                        .right(relative(1.0))
++                        .inset_end(relative(1.0))
+                         .w(px(MARKER_BOX))
+                         .pe(px(6.0))
+-                        .text_right()
++                        .text_end()
+                         .pointer_events(PointerEvents::None)
+                         .text_color(move || theme().muted_foreground);
+                     self.part(marker, Part::ListMarker).into_element()
+@@ -1440,12 +1458,8 @@ impl Cx {
+             let in_done = self.in_done.replace(done);
+             let content = self.blocks(content, &item.children, &key, tail && i + 1 == n);
+             self.in_done.set(in_done);
+-            // An item whose text starts in a right-to-left script is laid
+-            // out from the right (its indent and marker on the right), as a
+-            // browser lays out an item of `dir="auto"`.
+-            let row = row.when(!terminal && item_rtl(&item.children), |v| {
+-                v.direction(LayoutDirection::Rtl)
+-            });
++            // Its indent and marker are on the side its text starts from.
++            let row = laid_out(row, reads);
+             let kind = if ordered {
+                 Part::OrderedListItem
+             } else {
+@@ -1489,7 +1503,7 @@ impl Cx {
+         let count = items.len();
+         let key = Rc::<str>::from(row.index.to_string());
+         let context = Rc::new(self.clone());
+-        let mut column = self.list_column(*ordered);
++        let mut column = self.list_column(*ordered, items);
+         // Permanent endpoints let Select All keep its anchor and focus while
+         // intervening runs gain their styled rows.
+         column = column.children(self.list_rows(shape, items, &key, false, 0..1));
+@@ -1660,6 +1674,7 @@ impl Cx {
+             .border_1()
+             .border_color(move || tint().opacity(0.3))
+             .bg(move || tint().opacity(0.08));
++        let row = laid_out(row, direction::of_blocks(children));
+         self.parts(row, &[Part::Blockquote, Part::Alert, part])
+             .child(self.part(icon, Part::AlertIcon))
+             .child(self.blocks(column, children, key, tail))
+@@ -1890,6 +1905,7 @@ impl Cx {
+             }
+         };
+         let block = view()
++            .direction(LayoutDirection::Ltr)
+             .flex_col()
+             .when(hover, |b| b.group())
+             .rounded(px(8.0))
+@@ -2254,6 +2270,7 @@ impl Cx {
+         self.grid_frame(
+             tracks,
+             Length::from(rems(floors.iter().sum())),
++            direction::of_table(table),
+             actions,
+             grid,
+         )
+@@ -2281,6 +2298,12 @@ impl Cx {
+         let floors = computed(move || {
+             projection.with(|rows| rows.last().map(|r| r.floors.clone()).unwrap_or_default())
+         });
++        let reads = computed(move || {
++            row.with(|r| match &*r.block {
++                Block::Table(table) => direction::of_table(table),
++                _ => LayoutDirection::Ltr,
++            })
++        });
+         let key = row.with_untracked(|r| r.index.to_string());
+         let cx = self.clone();
+         cx.line.set(TABLE_SIZE * TABLE_LINE);
+@@ -2320,6 +2343,7 @@ impl Cx {
+         self.grid_frame(
+             move || floors.with(|f| grid_tracks(f)),
+             move || Length::from(rems(floors.with(|f| f.iter().sum()))),
++            move || reads.get(),
+             None,
+             vec![rows],
+         )
+@@ -2360,7 +2384,10 @@ impl Cx {
+                 .into_element()
+             }
+             None => {
+-                let t = self.paragraph(content, key, end);
++                let t = read_in(
++                    self.paragraph(content, key, end),
++                    direction::of_cell(content),
++                );
+                 match align {
+                     ColumnAlign::Center => t.text_center(),
+                     ColumnAlign::Right => t.text_right(),
+@@ -2406,6 +2433,7 @@ impl Cx {
+         &self,
+         tracks: impl IntoReactive<SharedString>,
+         minimum: impl IntoReactive<Length>,
++        reads: impl IntoReactive<LayoutDirection>,
+         actions: Option<View>,
+         grid: Vec<AnyElement>,
+     ) -> AnyElement {
+@@ -2427,15 +2455,19 @@ impl Cx {
+             .flex_col()
+             .text_size(px(TABLE_SIZE))
+             .line_height(px(TABLE_SIZE * TABLE_LINE));
+-        self.part(table, Part::Table)
+-            .child(actions)
+-            .child(
+-                self.part(
+-                    scroll().horizontal().scrollbar(self.table_scrollbar),
+-                    Part::TableScroll,
+-                )
+-                .child(grid),
++        let table = self.part(table, Part::Table).child(actions).child(
++            self.part(
++                scroll().horizontal().scrollbar(self.table_scrollbar),
++                Part::TableScroll,
+             )
++            .child(grid),
++        );
++        // A table narrower than the view is at the side it reads from.
++        view()
++            .flex_col()
++            .__pass_position(true)
++            .direction(reads)
++            .child(table)
+             .into_element()
+     }
+ 
+@@ -3058,6 +3090,27 @@ enum ImageFlow {
+     Inline(f32),
+ }
+ 
++/// `el`, its start on the side `direction` gives (the one around it without
++/// one; a terminal's always).
++fn laid_out<E: Styled>(el: E, direction: Option<LayoutDirection>) -> E {
++    match direction {
++        Some(direction) if !is_terminal() => el.direction(direction),
++        _ => el,
++    }
++}
++
++/// Text `t` read in `direction`, aligned to its start.
++fn read_in(t: Text, direction: LayoutDirection) -> Text {
++    if is_terminal() {
++        return t;
++    }
++    t.direction(direction).writing_direction(match direction {
++        LayoutDirection::Rtl => WritingDirection::Rtl,
++        LayoutDirection::Ltr => WritingDirection::Ltr,
++        LayoutDirection::Inherit => WritingDirection::Auto,
++    })
++}
++
+ /// Text `t` aligned by `align` (a paragraph's, a heading's).
+ fn aligned(t: Text, align: ColumnAlign) -> Text {
+     match align {
+@@ -3157,22 +3210,6 @@ fn strong_border() -> AdaptiveColor {
+     theme().foreground.opacity(0.15)
+ }
+ 
+-/// Whether an item's text starts in a right-to-left script: its first
+-/// strong character (a letter) is Hebrew, Arabic, Syriac, Thaana, N'Ko,
+-/// Samaritan, Mandaic or one of their presentation forms.
+-fn item_rtl(children: &[Block]) -> bool {
+-    let Some(Block::Paragraph { content, .. }) = children.first() else {
+-        return false;
+-    };
+-    let mut text = String::new();
+-    super::document::inline_text(content, &mut text);
+-    text.chars()
+-        .find(|c| c.is_alphabetic())
+-        .is_some_and(|c| {
+-            matches!(c as u32, 0x0590..=0x08ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff | 0x10800..=0x10fff | 0x1e800..=0x1efff)
+-        })
+-}
+-
+ /// `code` with a word joiner (U+2060) wherever a line could break in it,
+ /// each in a span that is laid out but not shown (left out of copies and
+ /// screen readers): the lines break around the code, not inside it.
+diff --git a/crates/nsh-core/src/element/style.rs b/crates/nsh-core/src/element/style.rs
+index 9b84aed..d468113 100644
+--- a/crates/nsh-core/src/element/style.rs
++++ b/crates/nsh-core/src/element/style.rs
+@@ -2367,6 +2367,23 @@ pub trait Styled: Sized {
+         self
+     }
+ 
++    /// Distance from the parent's leading edge (left in left-to-right
++    /// layouts).
++    fn inset_start(mut self, length: impl IntoReactive<Length>) -> Self {
++        self.style().bind_value(length, |s, length: Length| {
++            s.lengths(&[StyleKey::Start], length);
++        });
++        self
++    }
++
++    /// Distance from the parent's trailing edge.
++    fn inset_end(mut self, length: impl IntoReactive<Length>) -> Self {
++        self.style().bind_value(length, |s, length: Length| {
++            s.lengths(&[StyleKey::End], length);
++        });
++        self
++    }
++
+     /// The top border's color.
+     fn border_t_color(mut self, color: impl IntoReactive<AdaptiveColor>) -> Self {
+         self.style().bind_value(color, |s, color: AdaptiveColor| {
+@@ -4334,6 +4351,15 @@ pub trait Styled: Sized {
+         self
+     }
+ 
++    /// Text aligned to the trailing edge (right in left-to-right layouts).
++    fn text_end(mut self) -> Self {
++        self.style().value(
++            StyleKey::TextAlign,
++            PropertyValue::TextAlign(Some(crate::TextAlign::Right), false),
++        );
++        self
++    }
++
+     /// Text aligned right.
+     fn text_right(mut self) -> Self {
+         self.style().value(

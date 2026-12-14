@@ -1,0 +1,32 @@
+[
+  {
+    "id": "file-path-label-default-title-hover-and-leave",
+    "from": "file-path-label-narrow",
+    "steps": [
+      { "hover": "file-path-label-narrow" },
+      { "hover": "file-path-label-trailing" }
+    ]
+  },
+  {
+    "id": "file-path-label-custom-title-hover-and-leave",
+    "from": "file-path-label-custom-title",
+    "steps": [
+      { "hover": "file-path-label-custom-title" },
+      { "hover": "file-path-label-trailing" }
+    ]
+  },
+  {
+    "id": "file-path-label-null-title-hover",
+    "from": "file-path-label-trailing",
+    "steps": [
+      { "hover": "file-path-label-trailing" }
+    ]
+  },
+  {
+    "id": "file-path-label-blank-title-hover",
+    "from": "file-path-label-blank-title",
+    "steps": [
+      { "hover": "file-path-label-blank-title" }
+    ]
+  }
+]

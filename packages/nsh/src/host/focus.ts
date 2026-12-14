@@ -1,4 +1,4 @@
-import { cleanup, signal, untracked } from "nsh";
+import { cleanup, effect, signal, untracked } from "nsh";
 
 export type FocusedField = {
   readonly kind: "input" | "textarea";
@@ -17,7 +17,9 @@ type FieldReads = {
 };
 
 const focused = signal<FocusedField | null>(null);
-const shortcutCapture = signal<symbol | null>(null);
+/** A field that takes app shortcuts while it is focused. `keys` null means every chord. */
+type ShortcutCapture = { owner: symbol; keys: ReadonlySet<string> | null };
+const shortcutCapture = signal<ShortcutCapture | null>(null);
 
 export function focusedField(): FocusedField | null {
   return focused();
@@ -27,13 +29,40 @@ export function shortcutCaptureFocused(): boolean {
   return shortcutCapture() !== null;
 }
 
+/** The chords a field takes from the app: undefined without a capture, null for all of them. */
+export function capturedShortcutKeys(): ReadonlySet<string> | null | undefined {
+  const capture = shortcutCapture();
+  if (!capture) return undefined;
+  return capture.keys;
+}
+
 export function reportShortcutCapture() {
   const owner = Symbol();
   const release = () => {
-    if (untracked(shortcutCapture) === owner) shortcutCapture.set(null);
+    if (untracked(shortcutCapture)?.owner === owner) shortcutCapture.set(null);
   };
   cleanup(release);
-  return { onFocus: () => shortcutCapture.set(owner), onBlur: release };
+  return { onFocus: () => shortcutCapture.set({ owner, keys: null }), onBlur: release };
+}
+
+/** A field that owns only the chords it lists while it keeps the focus (a completion
+ *  popup's Ctrl+P/Ctrl+N), as React's dispatcher skips a key the field already handled. */
+export function useShortcutChordCapture(keys: () => readonly string[] | null) {
+  const owner = Symbol();
+  effect(() => {
+    const next = keys();
+    const current = untracked(shortcutCapture);
+    if (!next || next.length === 0) {
+      if (current?.owner === owner) shortcutCapture.set(null);
+      return;
+    }
+    const set = new Set(next);
+    if (current?.owner === owner && current.keys && current.keys.size === set.size && [...set].every((key) => current.keys?.has(key))) return;
+    shortcutCapture.set({ owner, keys: set });
+    return () => {
+      if (untracked(shortcutCapture)?.owner === owner) shortcutCapture.set(null);
+    };
+  });
 }
 
 export function setFocused(field: FocusedField) {

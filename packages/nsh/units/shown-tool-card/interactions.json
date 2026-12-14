@@ -1,0 +1,14 @@
+[
+  {
+    "id": "approve-proposed-run",
+    "from": "workflow",
+    "contract": "The enabled Run workflow button is focusable and accepts Enter, Space and a press. It submits the proposed run once and disables itself while the owner submits it.",
+    "steps": [{ "focus": "workflow-approve" }, { "key": "Enter" }]
+  },
+  {
+    "id": "download-generated-image",
+    "from": "images",
+    "contract": "The image download control is revealed on hover or keyboard focus. Activating it keeps focus in the image toolbar and uses the original file and message binding.",
+    "steps": [{ "focus": "images-image-0-download" }, { "key": "Enter" }]
+  }
+]

@@ -1,0 +1,134 @@
+import "./src/host/install";
+import { computed, effect, host, platform, signal, Storage, Text, untracked, View } from "nsh";
+import { Application } from "nsh/desktop";
+import { DesktopNative, DesktopServer, Perf } from "openchamber-native";
+
+import { ChatScreen } from "./src/chat/ChatScreen";
+import { startDesktopShell, useDesktopBridge } from "./src/desktop";
+import { setDeepLinkScheme } from "./src/desktop/links";
+import { runUpdaterProbe } from "./src/desktop/updater-probe";
+import { emitToPackagesUi } from "./src/host/window";
+import { direction, initializeLocale } from "./src/lib/i18n";
+import { MobileChat } from "./src/mobile/MobileChat";
+import { loadSurface } from "./src/app/load-surface";
+import { currentTitleBar, titleBarChrome, windowControlsSide, windowDragEnabled } from "./src/host/title-bar";
+import { SELECTION_KEY } from "./src/perf/selection-probe";
+import { DataScreen } from "./src/session/session-screen";
+import { AppRoot } from "./src/testbuild/AppRoot";
+import { connectionFailed, ConnectScreen, connectTestBuild, discoveryError, discovering, DiscoveringScreen, everConnected, needsConnection, WiredList } from "./src/testbuild/TestBuild";
+import { WindowResizeEdges } from "./src/ui/window-resize-edges";
+import { WindowsWindowControls } from "./src/ui/windows-window-controls";
+import { createNativeMobileConnection } from "./src/app/mobile-connect/native-connection";
+import { MobileConnectionWelcome } from "./src/ui/mobile-connection-welcome";
+import { Onboarding } from "./src/app/onboarding";
+import { status } from "./src/sources/desktop-data";
+import { fixtureSource } from "./src/sources/transcript-source";
+import { installRuntimeEndpointReset } from "@/apps/runtimeEndpointReset";
+import { useUIStore } from "@/stores/useUIStore";
+import { phoneSurface } from "./src/host/phone-surface";
+
+const fixtures = host.params.fixtures ? String(host.params.fixtures) : undefined;
+const perf = Perf.flags();
+const phone = platform.os === "ios" || platform.os === "android" || host.params.layout === "phone";
+Object.defineProperty(window, "__OPENCHAMBER_SURFACE__", { value: untracked(phoneSurface) ? "mobile" : "desktop", configurable: true, writable: true });
+const replay = fixtures !== undefined || perf.marks || perf.scrollLog || perf.autoSendMs != null;
+const diagnostics = host.params.dataDiagnostics === "true";
+const onSelection = host.params.selectionProbe ? (text: string) => void Storage.setItem(SELECTION_KEY, text) : undefined;
+
+// As React's main.tsx: a runtime switch (the native connection opening, Change server) rebuilds
+// the OpenCode client on the new base and resets the stores that belong to the old server.
+if (!replay) installRuntimeEndpointReset();
+export const backgroundLaunch = !replay && !phone && DesktopServer.backgroundLaunchRequested();
+let connection: Promise<void> | null = null;
+export function startAppConnection(): Promise<void> {
+  connection ??= replay ? Promise.resolve() : connectTestBuild();
+  return connection;
+}
+const page = signal<"app" | "wired">("app");
+const mobileConnection = phone && !replay ? createNativeMobileConnection(() => page.set("app")) : undefined;
+void initializeLocale();
+const deepLinkScheme = "openchamber-testbuild";
+setDeepLinkScheme(deepLinkScheme);
+export const desktopShell = phone ? null : startDesktopShell({
+  deferAutoUpdates: backgroundLaunch,
+  sessionLinkFallbackMs: null,
+  trayMiniChat: false,
+  deepLinkScheme,
+  dispatch: (windowId, event, detail) => {
+    if (windowId === "main") emitToPackagesUi(event, detail);
+  },
+});
+// Start the owned server only after the desktop shell exists.
+if (!backgroundLaunch) void startAppConnection();
+if (desktopShell && DesktopNative.updaterProbe()) void runUpdaterProbe(desktopShell);
+
+export function Shell() {
+  useDesktopBridge();
+  void startAppConnection();
+  const mobileShell = loadSurface(() => !replay && phoneSurface(), () => import("./src/app/mobile-shell"));
+  effect(() => {
+    if (!phoneSurface() && useUIStore.getState().isMobile) useUIStore.getState().setIsMobile(false);
+  });
+  const view = computed(() => (discovering() ? "discovering" : needsConnection() || connectionFailed() ? "connect" : !everConnected() ? "discovering" : page() === "wired" ? "wired" : "app"));
+  const startupFailed = () => !everConnected() && (Boolean(discoveryError()) || status().state === "down");
+  const liveScreen = () => (
+    <View style={{ direction: direction() }} class="flex-1 bg-background text-foreground antialiased">
+      {view() === "discovering" ? (
+        <DiscoveringScreen />
+      ) : view() === "connect" && phone ? (
+        <MobileConnectionWelcome connection={mobileConnection} onConnected={() => page.set("app")} />
+      ) : view() === "connect" ? (
+        platform.os === "macos" ? <ConnectScreen /> : platform.os === "windows" || platform.os === "linux" ? (
+          <View class="flex-1">
+            {startupFailed() ? (
+              <View class="items-center gap-2 p-4">
+                <Text class="text-foreground">Could not connect to OpenChamber.</Text>
+                <Text role="button" focusable class="text-foreground" onPress={() => Application.restart()}>
+                  Restart OpenChamber
+                </Text>
+              </View>
+            ) : null}
+            <Onboarding onConnected={() => page.set("app")} />
+          </View>
+        ) : <Onboarding onConnected={() => page.set("app")} />
+      ) : view() === "wired" ? (
+        <WiredList onClose={() => page.set("app")} />
+      ) : diagnostics ? (
+        <DataScreen />
+      ) : phoneSurface() ? (
+        (() => {
+          const MobileShell = mobileShell()?.MobileShell;
+          return MobileShell ? <MobileShell /> : <DiscoveringScreen />;
+        })()
+      ) : (
+        <AppRoot onShowWired={() => page.set("wired")} />
+      )}
+    </View>
+  );
+  const screen = () => {
+    if (!replay) return liveScreen();
+    if (phoneSurface()) return <MobileChat replaySource={fixtureSource({ dir: fixtures })} />;
+    return (
+      <View style={{ direction: direction() }} class="flex-1 antialiased">
+        <ChatScreen source={fixtureSource({ dir: fixtures })} onSelection={onSelection} />
+      </View>
+    );
+  };
+  if (titleBarChrome() !== "frameless") return screen();
+  const integratedTitleBar = () => !replay && !diagnostics && !phoneSurface() && view() === "app";
+  return (
+    <View class="relative flex-1 bg-background text-foreground antialiased">
+      {!integratedTitleBar() ? (
+        <View
+          desktop={{ windowDrag: windowDragEnabled() }}
+          class={`shrink-0 flex-row items-center ${windowControlsSide() === "left" ? "justify-start" : "justify-end"}`}
+          style={{ direction: "ltr", height: currentTitleBar().height }}
+        >
+          <WindowsWindowControls visible position={windowControlsSide()} />
+        </View>
+      ) : null}
+      {screen()}
+      <WindowResizeEdges />
+    </View>
+  );
+}

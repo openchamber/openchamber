@@ -1,0 +1,2490 @@
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index 8d84679..833f632 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -520,6 +520,8 @@ struct InputState {
+     composing: Option<String>,
+     /// `decorations`, as JS set them.
+     decorations: Arc<[crate::InputDecoration]>,
++    /// An empty list still opts an input into range decorations.
++    decorates: bool,
+     /// Everything but the text style, which comes from the node's style.
+     config: InputConfig,
+     /// Last content box sent to the platform.
+@@ -8722,8 +8724,9 @@ impl<M: TextEngine> Core<M> {
+             }
+             Prop::Decorations(list) => {
+                 if let Some(input) = node.input.as_mut()
+-                    && input.decorations != list
++                    && (!input.decorates || input.decorations != list)
+                 {
++                    input.decorates = true;
+                     input.decorations = list;
+                     flags |= dirty::INPUT_DECORATIONS;
+                 }
+@@ -11338,7 +11341,7 @@ impl<M: TextEngine> Core<M> {
+             if !input.value.is_empty() {
+                 flags |= dirty::INPUT_VALUE;
+             }
+-            if !input.decorations.is_empty() {
++            if input.decorates {
+                 flags |= dirty::INPUT_DECORATIONS;
+             }
+         }
+diff --git a/crates/nsh-platform-web/src/encode.rs b/crates/nsh-platform-web/src/encode.rs
+index 7e8c666..e3ea881 100644
+--- a/crates/nsh-platform-web/src/encode.rs
++++ b/crates/nsh-platform-web/src/encode.rs
+@@ -1513,9 +1513,12 @@ pub(crate) fn encode(out: &mut Out, item: &MountItem) {
+                 .class_arg(class)
+                 .end();
+         }
+-        // Not drawn on the web yet: the text shows undecorated.
+-        // docs/dev/input-decorations.md says how it will be.
+-        MountItem::InputDecorations { .. } => {}
++        MountItem::InputDecorations { id, decorations } => {
++            out.item("idc")
++                .num(*id)
++                .raw(&input::decorations_json(decorations, css_color))
++                .end();
++        }
+         MountItem::InputValue { id, text, count } => {
+             out.item("iv").num(*id).str(text).num(*count).end();
+         }
+diff --git a/crates/nsh-platform-web/src/encode/input.rs b/crates/nsh-platform-web/src/encode/input.rs
+index 9cbb132..b934002 100644
+--- a/crates/nsh-platform-web/src/encode/input.rs
++++ b/crates/nsh-platform-web/src/encode/input.rs
+@@ -3,7 +3,7 @@
+ 
+ use std::fmt::Write as _;
+ 
+-use nsh_core::{AutoFill, InputConfig};
++use nsh_core::{AutoFill, Color, InputConfig, InputDecoration};
+ 
+ pub(crate) fn auto_complete(out: &mut String, fill: AutoFill) {
+     // HTML's autofill field names, rather than the native platforms' names.
+@@ -47,6 +47,75 @@ pub(crate) fn shows_nothing(c: &InputConfig) -> bool {
+     c.caret_hidden && c.style.color.0 & 0xff == 0 && c.placeholder.is_empty()
+ }
+ 
++/// An input's decorations as the JSON `nsh.js` draws them (`op_idc`): one
++/// object per range with the props' names, and only what is set; colors as
++/// `css_color` writes them.
++pub(crate) fn decorations_json(
++    list: &[InputDecoration],
++    css_color: impl Fn(Color) -> String,
++) -> String {
++    let mut s = String::from("[");
++    for (i, d) in list.iter().enumerate() {
++        if i > 0 {
++            s.push(',');
++        }
++        let _ = write!(s, "{{\"start\":{},\"end\":{}", d.start, d.end);
++        let quoted = |t: &str| serde_json::Value::String(t.to_owned()).to_string();
++        let color = |s: &mut String, name: &str, c: Option<Color>| {
++            if let Some(c) = c {
++                let _ = write!(s, ",\"{name}\":{}", quoted(&css_color(c)));
++            }
++        };
++        let text = |s: &mut String, name: &str, t: Option<&str>| {
++            if let Some(t) = t {
++                let _ = write!(s, ",\"{name}\":{}", quoted(t));
++            }
++        };
++        let num = |s: &mut String, name: &str, n: f32| {
++            if n != 0.0 && n.is_finite() {
++                let _ = write!(s, ",\"{name}\":{n}");
++            }
++        };
++        let flag = |s: &mut String, name: &str, on: bool| {
++            if on {
++                let _ = write!(s, ",\"{name}\":true");
++            }
++        };
++        color(&mut s, "color", d.color);
++        color(&mut s, "backgroundColor", d.background);
++        color(&mut s, "borderColor", d.border);
++        color(&mut s, "iconColor", d.icon_color);
++        num(&mut s, "borderRadius", d.radius);
++        num(&mut s, "height", d.height);
++        if let Some(w) = d.weight {
++            let _ = write!(s, ",\"fontWeight\":{w}");
++        }
++        num(&mut s, "fontScale", d.font_scale);
++        num(&mut s, "spaceAfter", d.space_after);
++        num(&mut s, "iconInset", d.icon_inset);
++        num(&mut s, "iconSize", d.icon_size);
++        num(&mut s, "labelInset", d.label_inset);
++        num(&mut s, "margin", d.margin);
++        num(&mut s, "maxWidth", d.max_width);
++        text(&mut s, "icon", d.icon.as_deref());
++        text(&mut s, "label", d.label.as_deref());
++        text(&mut s, "key", d.key.as_deref());
++        flag(&mut s, "italic", d.italic);
++        flag(&mut s, "underline", d.underline);
++        flag(&mut s, "strikethrough", d.strikethrough);
++        flag(&mut s, "hidden", d.hidden);
++        flag(&mut s, "collapsed", d.collapsed);
++        flag(&mut s, "atomic", d.atomic);
++        flag(&mut s, "block", d.block);
++        flag(&mut s, "pointer", d.pointer && d.key.is_some());
++        flag(&mut s, "dashed", d.border_dashed);
++        flag(&mut s, "iconOriginal", d.icon_original);
++        s.push('}');
++    }
++    s.push(']');
++    s
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -69,6 +138,54 @@ mod tests {
+         assert!(!shows_nothing(&c));
+     }
+ 
++    #[test]
++    // InputDecoration is non-exhaustive outside nsh-core.
++    #[allow(clippy::field_reassign_with_default)]
++    fn decorations_reach_the_page_with_the_props_names() {
++        let mut chip = InputDecoration::default();
++        chip.start = 4;
++        chip.end = 21;
++        chip.key = Some("chip-0".into());
++        chip.label = Some("retry \"ts\"".into());
++        chip.background = Some(Color(0xf7f6_f4ff));
++        chip.border = Some(Color(0xe4e1_df86));
++        chip.radius = 6.0;
++        chip.height = 15.925;
++        chip.font_scale = 0.875;
++        chip.margin = 1.0;
++        chip.max_width = 288.0;
++        chip.atomic = true;
++        chip.pointer = true;
++        chip.border_dashed = true;
++        chip.icon_original = true;
++        let mut code = InputDecoration::default();
++        code.start = 30;
++        code.end = 36;
++        code.weight = Some(600);
++        // A pointer without a key hears nothing: none is sent.
++        code.pointer = true;
++        // As `encode.rs` writes colors.
++        let css_color = |c: Color| {
++            let v = c.0;
++            let (r, g, b, a) = (v >> 24, (v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff);
++            if a == 255 {
++                format!("#{r:02x}{g:02x}{b:02x}")
++            } else {
++                format!("rgba({r},{g},{b},{:.3})", a as f32 / 255.0)
++            }
++        };
++        assert_eq!(
++            decorations_json(&[chip, code], css_color),
++            concat!(
++                r##"[{"start":4,"end":21,"backgroundColor":"#f7f6f4","borderColor":"rgba(228,225,223,0.525)","borderRadius":6,"##,
++                r##""height":15.925,"fontScale":0.875,"margin":1,"maxWidth":288,"label":"retry \"ts\"","key":"chip-0","##,
++                r##""atomic":true,"pointer":true,"dashed":true,"iconOriginal":true},"##,
++                r##"{"start":30,"end":36,"fontWeight":600}]"##,
++            ),
++        );
++        assert_eq!(decorations_json(&[], css_color), "[]");
++    }
++
+     #[test]
+     fn default_leaves_autocomplete_unset() {
+         let mut out = String::from("{\"multiline\":false");
+diff --git a/crates/nsh-platform-web/src/event.rs b/crates/nsh-platform-web/src/event.rs
+index bdebd3d..90c1628 100644
+--- a/crates/nsh-platform-web/src/event.rs
++++ b/crates/nsh-platform-web/src/event.rs
+@@ -171,6 +171,12 @@ pub(crate) fn payload(kind: EventKind, value: serde_json::Value) -> Option<Event
+         EventKind::Audio => crate::decode_audio_payload(&value),
+         #[cfg(not(all(target_arch = "wasm32", feature = "browser-core")))]
+         EventKind::Audio => audio_payload(&value),
++        // `onDecorationHover` names no decoration (`key: null`) when the
++        // pointer leaves the one it was over, as the core's own payload
++        // does (`input_decorations::hover_payload`).
++        EventKind::DecorationHover if value.get("key").is_some_and(|k| k.is_null()) => {
++            EventPayload::Map(vec![("key", PayloadValue::Null)])
++        }
+         EventKind::Host => EventPayload::Json(value),
+         // `{ name, data }`: what a registered component's `emit` sent.
+         EventKind::NativeEvent => EventPayload::Native {
+diff --git a/crates/nsh-platform-web/tests/text/events.rs b/crates/nsh-platform-web/tests/text/events.rs
+index 9427a25..324a50f 100644
+--- a/crates/nsh-platform-web/tests/text/events.rs
++++ b/crates/nsh-platform-web/tests/text/events.rs
+@@ -364,3 +364,34 @@ fn file_drag_enter_reports_types_only_and_no_links() {
+     assert!(enter_links.links.is_empty());
+     assert!(enter_links.page_position.is_none());
+ }
++
++#[test]
++fn a_decoration_press_and_hover_carry_its_key_range_and_fill() {
++    let bounds_json =
++        json!({ "origin": { "x": 10.5, "y": 2.0 }, "size": { "width": 80.0, "height": 16.0 } });
++    let press = fields(
++        "onDecorationPress",
++        json!({ "key": "chip-0", "start": 4, "end": 21, "bounds": bounds_json, "clicks": 2,
++                "control": false, "alt": false, "shift": true, "platform": false }),
++    );
++    assert_eq!(get(&press, "key"), Some(PayloadValue::Str("chip-0".into())));
++    assert_eq!(get(&press, "start"), Some(PayloadValue::Number(4.0)));
++    assert_eq!(get(&press, "end"), Some(PayloadValue::Number(21.0)));
++    assert_eq!(get(&press, "clicks"), Some(PayloadValue::Number(2.0)));
++    assert_eq!(get(&press, "shift"), Some(PayloadValue::Bool(true)));
++    assert_eq!(
++        get(&press, "bounds"),
++        Some(PayloadValue::Bounds(bounds(
++            point(px(10.5), px(2.0)),
++            size(px(80.0), px(16.0))
++        ))),
++    );
++    let hover = fields(
++        "onDecorationHover",
++        json!({ "key": "chip-0", "start": 4, "end": 21, "bounds": bounds_json }),
++    );
++    assert_eq!(get(&hover, "key"), Some(PayloadValue::Str("chip-0".into())));
++    // Leaving it names none, as the native platforms report it.
++    let left = fields("onDecorationHover", json!({ "key": null }));
++    assert_eq!(left, vec![("key", PayloadValue::Null)]);
++}
+diff --git a/crates/nsh-platform-web/web/inline-input-browser.test.mjs b/crates/nsh-platform-web/web/inline-input-browser.test.mjs
+new file mode 100644
+index 0000000..859d8f9
+--- /dev/null
++++ b/crates/nsh-platform-web/web/inline-input-browser.test.mjs
+@@ -0,0 +1,1059 @@
++// Inline Input decorations through Chromium's native input and accessibility
++// protocols. The optional WebKit proof uses an installed browser driver.
++// `node --test crates/nsh-platform-web/web/inline-input-browser.test.mjs`
++// (`CHROME` names the browser).
++
++import assert from 'node:assert/strict';
++import { execFileSync, spawn } from 'node:child_process';
++import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { pathToFileURL } from 'node:url';
++import { setTimeout as sleep } from 'node:timers/promises';
++import test from 'node:test';
++
++const candidates = [
++  process.env.CHROME,
++  'chromium',
++  'chromium-browser',
++  'google-chrome',
++  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
++  '/Applications/Chromium.app/Contents/MacOS/Chromium',
++].filter(Boolean);
++let chromium;
++for (const candidate of candidates) {
++  try {
++    execFileSync(candidate, ['--version'], { stdio: 'ignore' });
++    chromium = candidate;
++    break;
++  } catch {}
++}
++
++const FILE_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="#e44" d="M3 1h7l3 3v11H3z"/></svg>';
++const SKILL_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>';
++
++// The composer's chips (`reactChipDecoration`), at 14px.
++const chip = (start, end, key, label, extra = {}) => ({
++  start, end, key, label, backgroundColor: 'rgba(120,120,120,0.15)', borderColor: '#d0d0d0', borderRadius: 6,
++  height: 14 * 0.875 * 1.3, atomic: true, iconColor: '#222', iconInset: 7, iconSize: 14 * 0.875 * 1.1,
++  labelInset: 7 + 14 * 0.875 * 1.1 + 4, color: '#222', fontScale: 0.875, spaceAfter: 7, margin: 1, maxWidth: 288,
++  pointer: true, ...extra,
++});
++
++async function fixture() {
++  const source = await readFile(new URL('./nsh.js', import.meta.url), 'utf8');
++  const module = 'data:text/javascript;base64,' + Buffer.from(source + '\nexport { Player, KEYFRAMES };').toString('base64');
++  return `<!doctype html><style>
++    body { margin:0; font:14px Arial }
++    .nsh-field.nsh-inline-editor { font:14px Arial; line-height:22px; padding:4px 6px; width:420px; height:120px }
++  </style>
++  <script type="module">
++    import { Player, KEYFRAMES } from '${module}';
++    try {
++      const style = document.createElement('style'); style.textContent = KEYFRAMES; document.head.append(style);
++      const el = document.createElement('div');
++      el.className = 'nsh-v';
++      el.style.cssText = 'left:20px;top:20px;width:420px;height:120px;font:14px Arial;line-height:22px;color:#111';
++      el._id = 1;
++      el._events = new Set(['onDecorationHover', 'onDecorationPress', 'onSelectionChange', 'onCaretMove', 'onChangeText']);
++      document.body.append(el);
++      const events = [];
++      const player = Object.create(Player.prototype);
++      player.views = new Map([[1, el]]);
++      player.view = (id) => player.views.get(id);
++      player.event = (id, name, payload) => events.push([name, payload]);
++      player.call = () => {}; player.shortcut = () => -1; player.cssZoom = () => 1;
++      player.changedStacks = new Set();
++      player.removals = [];
++      player.measureBatchBaselines = () => {};
++      player.endLayoutAnimation = () => {};
++      player.apply([
++        ['in', 1, { multiline: true, editable: true, submit: 'newline', placeholder: '', autoCorrect: false, autoCapitalize: 'none' }, null],
++        ['idc', 1, []],
++      ]);
++      window.t = { player, el, get field() { return el._field; }, events };
++      document.body.dataset.ready = '1';
++    } catch (e) { document.body.dataset.ready = 'failed: ' + e.message; }
++  </script>`;
++}
++
++async function withPage(run) {
++  const dir = await mkdtemp(join(tmpdir(), 'nsh-decor-browser-'));
++  const profile = join(dir, 'profile');
++  await writeFile(join(dir, 'index.html'), await fixture());
++  const child = spawn(chromium, ['--headless', '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--no-first-run',
++    '--no-default-browser-check', '--disable-features=MacAppCodeSignClone', '--remote-debugging-port=0',
++    '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });
++  try {
++    let port;
++    for (let i = 0; i < 200 && !port; i++) {
++      port = await readFile(join(profile, 'DevToolsActivePort'), 'utf8').then((text) => text.split('\n')[0], () => null);
++      if (!port) await sleep(100);
++    }
++    const page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((target) => target.type === 'page');
++    const socket = new WebSocket(page.webSocketDebuggerUrl);
++    await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail; });
++    let id = 0;
++    const replies = new Map();
++    socket.onmessage = (message) => { const reply = JSON.parse(message.data); replies.get(reply.id)?.(reply); };
++    const send = (method, params) => new Promise((done) => { replies.set(++id, done); socket.send(JSON.stringify({ id, method, params })); });
++    const evaluate = async (expression) => {
++      const reply = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
++      if (reply.result?.exceptionDetails) throw new Error(reply.result.exceptionDetails.exception?.description ?? 'evaluation failed');
++      return reply.result?.result?.value;
++    };
++    await send('Page.navigate', { url: pathToFileURL(join(dir, 'index.html')).href });
++    let ready;
++    for (let i = 0; i < 100 && !ready; i++) {
++      ready = await evaluate('document.body?.dataset.ready ?? null').catch(() => null);
++      if (!ready) await sleep(100);
++    }
++    assert.equal(ready, '1');
++    const key = async (key, code, keyCode, modifiers = 0, commands) => {
++      await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode, modifiers, commands });
++      await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, modifiers });
++      await sleep(30);
++    };
++    const mouse = async (type, x, y, clickCount = 1) => {
++      await send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount, pointerType: 'mouse' });
++    };
++    await run({ evaluate, key, mouse, send });
++    socket.close();
++  } finally {
++    if (child.exitCode === null && child.signalCode === null) {
++      const exited = new Promise((done) => child.once('exit', done));
++      child.kill();
++      await exited;
++    }
++    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
++  }
++}
++
++test('inline chip editing keeps the real value through clipboard, caret movement, history and IME', { skip: !chromium, timeout: 25000 }, async () => {
++  await withPage(async ({ evaluate, key, mouse, send }) => {
++    const text = () => evaluate('t.field.value');
++    const range = () => evaluate('[t.field.selectionStart, t.field.selectionEnd]');
++    const select = (a, b = a) => evaluate(`t.field.setSelectionRange(${a}, ${b})`);
++    const insert = (text) => send('Input.insertText', { text });
++    const modifier = process.platform === 'darwin' ? 4 : 2;
++    const command = (name, letter, extra = 0) => key(letter, `Key${letter.toUpperCase()}`, letter.toUpperCase().charCodeAt(0), modifier | extra, [name]);
++    const confirm = (value) => evaluate(`t.player.op_idc(['idc',1,${JSON.stringify(value)}])`);
++    const file = chip(6, 11, 'file', 'file.ts', { icon: FILE_ICON, iconOriginal: true, dashed: true });
++    const skill = chip(12, 19, 'skill', 'review', { icon: SKILL_ICON });
++    const put = (value) => evaluate(`t.player.op_iv(['iv',1,${JSON.stringify(value)},t.field._count])`);
++    const native = (name) => evaluate(`document.execCommand(${JSON.stringify(name)})`);
++    await evaluate('t.field.focus()');
++    await put('hello @file end');
++    await confirm([file]);
++    await select(6, 11);
++    await command('cut', 'x');
++    assert.equal(await text(), 'hello  end');
++    assert.equal(await evaluate(`document.queryCommandEnabled('undo')`), true, 'native Edit → Undo is enabled after Cut from a restored draft');
++    assert.equal(await native('undo'), true, 'native Undo dispatches');
++    assert.equal(await text(), 'hello @file end');
++    assert.equal(await native('redo'), true, 'native Redo dispatches');
++    assert.equal(await text(), 'hello  end');
++    assert.equal(await native('undo'), true);
++    assert.equal(await text(), 'hello @file end');
++    assert.equal(await native('undo'), false, 'initial controlled draft layout adds no native history');
++    await select(15);
++    await command('paste', 'v');
++    assert.equal(await text(), 'hello @file end@file');
++    await evaluate(`t.player.op_cmd(['cmd',1,'insertText',' $review '])`);
++    assert.equal(await text(), 'hello @file end@file $review ');
++    assert.equal(await native('undo'), true, 'composer insertion can be undone through the menu');
++    assert.equal(await text(), 'hello @file end@file');
++    await command('undo', 'z');
++    assert.equal(await text(), 'hello @file end');
++    assert.equal(await native('redo'), true, 'menu redo follows keyboard undo');
++    assert.equal(await text(), 'hello @file end@file');
++    assert.equal(await native('redo'), true, 'menu redo restores the composer insertion');
++    assert.equal(await text(), 'hello @file end@file $review ');
++    await evaluate(`t.player.op_cmd(['cmd',1,'insertText',''])`);
++    assert.equal(await native('undo'), true, 'a no-op insertion adds no undo step');
++    assert.equal(await text(), 'hello @file end@file');
++    await put('');
++    await insert('hello @file end');
++    await confirm([file]);
++    assert.equal(await text(), 'hello @file end', 'typing');
++    await command('undo', 'z');
++    assert.equal(await text(), 'hello @file end');
++    assert.equal(await evaluate('t.field.querySelector(".nsh-input-chip") !== null'), false);
++    await command('undo', 'z');
++    assert.equal(await text(), '');
++    await command('redo', 'z', 8);
++    assert.equal(await text(), 'hello @file end', JSON.stringify(await evaluate(`({
++      platform: navigator.platform, undo: t.field._inline.undo, redo: t.field._inline.redo
++    })`)));
++    await command('redo', 'z', 8);
++    assert.equal(await evaluate('t.field.querySelector(".nsh-input-chip")?.contentEditable'), 'false');
++
++    const ax = await send('Accessibility.getFullAXTree', {});
++    const textbox = ax.result.nodes.find((node) => node.role?.value === 'textbox');
++    assert.equal(textbox?.value?.value, 'hello @file end', await evaluate('t.field.innerText + "|" + t.field.innerHTML'));
++
++    await select(6);
++    await key('ArrowRight', 'ArrowRight', 39);
++    assert.deepEqual(await range(), [11, 11]);
++    await key('ArrowLeft', 'ArrowLeft', 37);
++    assert.deepEqual(await range(), [6, 6]);
++    await key('ArrowRight', 'ArrowRight', 39, 8);
++    assert.deepEqual(await range(), [6, 11]);
++    await command('cut', 'x');
++    assert.equal(await text(), 'hello  end');
++    await command('undo', 'z');
++    assert.equal(await text(), 'hello @file end');
++    await command('redo', 'z', 8);
++    assert.equal(await text(), 'hello  end');
++    await command('undo', 'z');
++    await key('ArrowRight', 'ArrowRight', 39);
++    await command('paste', 'v');
++    assert.equal(await text(), 'hello @file@file end');
++
++    await put('hello @file end');
++    await confirm([file]);
++    await select(6);
++    await insert('\ue001');
++    assert.equal(await text(), 'hello \ue001@file end');
++    await select(12);
++    await insert('\ue000\ue001\ue000\ue000\ue000\ue000');
++    assert.equal(await text(), 'hello \ue001@file\ue000\ue001\ue000\ue000\ue000\ue000 end');
++    await select(12);
++    await key('Backspace', 'Backspace', 8);
++    assert.equal(await text(), 'hello \ue001\ue000\ue001\ue000\ue000\ue000\ue000 end');
++    await command('undo', 'z');
++    assert.equal(await text(), 'hello \ue001@file\ue000\ue001\ue000\ue000\ue000\ue000 end');
++
++    // Real Blink composition, with a caret move between commits.
++    await put('hello @file /review end');
++    await confirm([file, skill]);
++    await select(11);
++    const compose = async (text) => {
++      await send('Input.imeSetComposition', { text, selectionStart: 1, selectionEnd: 1 });
++      await insert(text);
++    };
++    await compose('你');
++    await select(6);
++    await compose('好');
++    assert.equal(await text(), 'hello 好@file你 /review end');
++    assert.equal(await native('undo'), true);
++    assert.equal(await text(), 'hello @file你 /review end');
++    assert.equal(await native('redo'), true);
++    assert.equal(await text(), 'hello 好@file你 /review end');
++
++    const geometry = await evaluate(`(() => {
++      const chip = t.field.querySelector('.nsh-input-chip');
++      const box = chip.getBoundingClientRect();
++      const style = getComputedStyle(chip);
++      return { x: box.x + box.width / 2, y: box.y + box.height / 2, radius: style.borderRadius,
++        border: style.borderTopStyle, margin: style.marginInlineStart, font: style.fontSize,
++        icon: getComputedStyle(chip, '::before').backgroundImage };
++    })()`);
++    assert.deepEqual([geometry.radius, geometry.border, geometry.margin, geometry.font], ['6px', 'dashed', '1px', '12.25px']);
++    assert.match(geometry.icon, /data:image\/svg/);
++    await mouse('mouseMoved', geometry.x, geometry.y);
++    await mouse('mousePressed', geometry.x, geometry.y);
++    await mouse('mouseReleased', geometry.x, geometry.y);
++    const events = await evaluate('t.events');
++    assert.ok(events.some(([name, p]) => name === 'onDecorationHover' && p.key === 'file' && p.bounds.size.width > 0));
++    assert.ok(events.some(([name, p]) => name === 'onDecorationPress' && p.key === 'file' && p.start === 7 && p.end === 12 && p.clicks === 1));
++    assert.ok(events.some(([name, p]) => name === 'onCaretMove' && p.bounds.size.height > 0));
++
++    await put('prefix @src/very/long/path/to/a/file.ts suffix');
++    await confirm([chip(7, 39, 'file', 'file.ts', { icon: FILE_ICON, maxWidth: 90 })]);
++    await evaluate(`t.field.style.width = '220px'`);
++    const wrapped = await evaluate(`(() => {
++      const field = t.field;
++      const chip = field.querySelector('.nsh-input-chip');
++      const rect = chip.getBoundingClientRect();
++      field.setSelectionRange(39, 39);
++      const [x, y] = t.player.caretBounds(t.el, field);
++      const view = t.el.getBoundingClientRect();
++      return [rect.width, x + view.x - rect.right, y + view.y - rect.top];
++    })()`);
++    assert.ok(wrapped[0] <= 90 && Math.abs(wrapped[1]) < 3 && Math.abs(wrapped[2]) < 8, `caret and chip share the line: ${wrapped}`);
++    await select(39);
++    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
++    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
++    assert.equal(await text(), 'prefix @src/very/long/path/to/a/file.ts\n suffix');
++    await insert('📄 \u00a0');
++    assert.equal(await text(), 'prefix @src/very/long/path/to/a/file.ts\n📄 \u00a0 suffix');
++    await command('undo', 'z');
++    await command('undo', 'z');
++    assert.equal(await text(), 'prefix @src/very/long/path/to/a/file.ts suffix');
++
++    await evaluate(`t.field.dir = 'rtl'`);
++    await put('שלום @file עולם');
++    await confirm([chip(5, 10, 'file', 'file.ts')]);
++    await select(5, 10);
++    await command('cut', 'x');
++    assert.equal(await text(), 'שלום  עולם');
++    await command('undo', 'z');
++    assert.equal(await text(), 'שלום @file עולם');
++    assert.deepEqual(await range(), [5, 10]);
++  });
++});
++
++test('menu and keyboard Undo walk the same steps after a pause in typing', { skip: !chromium }, async () => {
++  await withPage(async ({ evaluate, send }) => {
++    const type = async (text) => {
++      for (const c of text) {
++        await send('Input.dispatchKeyEvent', { type: 'keyDown', key: c, text: c, unmodifiedText: c });
++        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: c });
++      }
++    };
++    await evaluate('t.field.focus()');
++    await type('abc');
++    await sleep(1200);
++    await type(' def');
++    const steps = await evaluate(`(() => {
++      const out = [];
++      while (document.queryCommandEnabled('undo') && out.length < 5) { document.execCommand('undo'); out.push(t.field.value); }
++      return { out, left: t.field._inline.undo.length };
++    })()`);
++    assert.deepEqual(steps, { out: [''], left: 0 }, 'one native step, one canonical step, nothing out of the menu\'s reach');
++  });
++});
++
++test('Chromium: a pending chip does not erase a committed IME replacement', { skip: !chromium }, async () => {
++  await withPage(async ({ evaluate, send }) => {
++    await evaluate(`t.player.op_iv(['iv', 1, '@old', 0]); t.field.focus(); t.field.setSelectionRange(1, 4)`);
++    await send('Input.imeSetComposition', { text: 'file', selectionStart: 4, selectionEnd: 4 });
++    await evaluate(`t.player.op_idc(['idc', 1, [${JSON.stringify(chip(0, 5, 'file', 'file.ts'))}]]);`);
++    assert.equal(await evaluate(`t.field.querySelector('.nsh-input-chip') === null`), true);
++    await send('Input.insertText', { text: 'file' });
++    await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
++    assert.deepEqual(await evaluate(`[t.field.value, t.field.querySelectorAll('.nsh-input-chip').length]`), ['@file', 1]);
++    for (const [command, text, chips] of [
++      ['undo', '@file', 0], ['undo', '@old', 0], ['redo', '@file', 0], ['redo', '@file', 1],
++    ]) {
++      assert.equal(await evaluate(`document.execCommand('${command}')`), true);
++      assert.deepEqual(await evaluate(`[t.field.value, t.field.querySelectorAll('.nsh-input-chip').length]`), [text, chips]);
++    }
++  });
++});
++
++test('Chromium: a blurred decoration preserves the native replacement', { skip: !chromium }, async () => {
++  await withPage(async ({ evaluate, send }) => {
++    await evaluate(`t.player.op_iv(['iv', 1, '@old', 0]); t.field.focus(); t.field.setSelectionRange(1, 4)`);
++    await send('Input.insertText', { text: 'file' });
++    const decoration = JSON.stringify(chip(0, 5, 'file', 'file.ts'));
++    const pending = await evaluate(`(() => {
++      const other = document.body.appendChild(document.createElement('input'));
++      other.focus();
++      const original = t.field.firstChild;
++      t.player.op_idc(['idc', 1, [${decoration}]]);
++      const editor = t.field._inline;
++      const names = editor.decorationHighlights?.names ?? [];
++      return { text: t.field.value, ranges: editor.list.map(({ start, end }) => [start, end]),
++        unchanged: original === t.field.firstChild && !t.field.querySelector('.nsh-input-chip'),
++        highlighted: names.flatMap(name => [...CSS.highlights.get(name)].map(range => range.toString())) };
++    })()`);
++    assert.deepEqual(pending, { text: '@file', ranges: [[0, 5]], unchanged: true, highlighted: ['@file'] });
++    const state = () => evaluate(`[t.field.value, t.field.querySelectorAll('.nsh-input-chip').length, CSS.highlights.size]`);
++    await evaluate('t.field.focus()');
++    assert.deepEqual(await state(), ['@file', 1, 0]);
++    for (const [command, text, chips] of [
++      ['undo', '@file', 0], ['undo', '@old', 0], ['redo', '@file', 0], ['redo', '@file', 1],
++    ]) {
++      assert.equal(await evaluate(`document.execCommand('${command}')`), true);
++      assert.deepEqual(await state(), [text, chips, 0]);
++    }
++  });
++});
++
++test('caret bounds use the trailing empty line without adding to the value', { skip: !chromium }, async () => {
++  await withPage(async ({ evaluate }) => {
++    const text = 'line1\nline2\n';
++    const [first, last, actual] = await evaluate(`(() => {
++      const { player, el } = t;
++      t.field.focus();
++      player.op_iv(['iv',1,${JSON.stringify(text)},0]);
++      const field = t.field;
++      field.setSelectionRange(0, 0);
++      const first = player.caretBounds(el, field);
++      field.setSelectionRange(${text.length}, ${text.length});
++      return [first, player.caretBounds(el, field), field.value];
++    })()`);
++    assert.ok(last[1] - first[1] > 40, `caret at end of a trailing empty line: ${first} -> ${last}`);
++    assert.equal(actual, text);
++  });
++});
++
++test('browser history cannot bring a previous controlled draft into the current draft', { skip: !chromium }, async () => {
++  await withPage(async ({ evaluate, send }) => {
++    await evaluate('t.field.focus()');
++    await send('Input.insertText', { text: 'an earlier draft' });
++    const result = await evaluate(`(() => {
++      t.player.op_iv(['iv', 1, 'a restored draft', t.field._count]);
++      t.events.length = 0;
++      const offered = document.queryCommandEnabled('undo');
++      const dispatched = document.execCommand('undo');
++      return { offered, dispatched, value: t.field.value, changed: t.events.some(([name]) => name === 'onChangeText'),
++        focused: document.activeElement === t.field };
++    })()`);
++    assert.deepEqual(result, { offered: false, dispatched: false, value: 'a restored draft', changed: false, focused: true },
++      'a previous draft must not leave a phantom native Undo step');
++  });
++});
++
++// An optional driver must already be installed. The engine and Chrome
++// proof do not depend on it.
++async function withWebKitPage(run, engine = 'webkit') {
++  const driver = await import(pathToFileURL(process.env.NSH_WEBKIT_DRIVER).href);
++  const browser = await driver[engine].launch({ headless: true });
++  try {
++    const context = await browser.newContext();
++    const page = await context.newPage();
++    await page.setContent(await fixture());
++    await page.waitForFunction(() => document.body.dataset.ready);
++    assert.equal(await page.getAttribute('body', 'data-ready'), '1');
++    await run(page, process.platform === 'darwin' ? 'Meta' : 'Control');
++  } finally {
++    await browser.close();
++  }
++}
++
++test('WebKit: a pending chip preserves native replacement history', { skip: !process.env.NSH_WEBKIT_DRIVER }, async () => {
++  await withWebKitPage(async (page) => {
++    await page.evaluate((decoration) => {
++      t.player.op_iv(['iv', 1, '@old', 0]);
++      t.field.focus();
++      t.field.setSelectionRange(1, 4);
++      // The driver has no IME composition interface. Exercise the pending
++      // decoration with real native replacement and synthetic IME events.
++      t.field.dispatchEvent(new CompositionEvent('compositionstart'));
++      document.execCommand('insertText', false, 'file');
++      t.player.op_idc(['idc', 1, [decoration]]);
++      t.field.dispatchEvent(new CompositionEvent('compositionend', { data: 'file' }));
++    }, chip(0, 5, 'file', 'file.ts'));
++    await page.waitForFunction(() => t.field.querySelector('.nsh-input-chip'), undefined, { timeout: 3000 });
++    for (const [command, text, chips] of [
++      ['undo', '@file', 0], ['undo', '@old', 0], ['redo', '@file', 0], ['redo', '@file', 1],
++    ]) {
++      assert.equal(await page.evaluate((name) => document.execCommand(name), command), true);
++      assert.deepEqual(await page.evaluate(() => [t.field.value, t.field.querySelectorAll('.nsh-input-chip').length]), [text, chips]);
++    }
++  });
++});
++
++test('WebKit: a blurred decoration preserves history without Highlights', { skip: !process.env.NSH_WEBKIT_DRIVER }, async () => {
++  await withWebKitPage(async (page) => {
++    await page.evaluate(() => {
++      Object.defineProperty(window, 'Highlight', { value: undefined });
++      t.player.op_iv(['iv', 1, '@old', 0]);
++      t.field.focus();
++      t.field.setSelectionRange(1, 4);
++    });
++    await page.keyboard.insertText('file');
++    const pending = await page.evaluate((decoration) => {
++      document.body.appendChild(document.createElement('input')).focus();
++      const original = t.field.firstChild;
++      t.player.op_idc(['idc', 1, [decoration]]);
++      return [t.field.value, original === t.field.firstChild, t.field._inline.list[0].key];
++    }, chip(0, 5, 'file', 'file.ts'));
++    assert.deepEqual(pending, ['@file', true, 'file']);
++    await page.evaluate(() => t.field.focus());
++    const state = () => page.evaluate(() => [t.field.value, t.field.querySelectorAll('.nsh-input-chip').length]);
++    assert.deepEqual(await state(), ['@file', 1]);
++    for (const [command, text, chips] of [
++      ['undo', '@file', 0], ['undo', '@old', 0], ['redo', '@file', 0], ['redo', '@file', 1],
++    ]) {
++      assert.equal(await page.evaluate((name) => document.execCommand(name), command), true);
++      assert.deepEqual(await state(), [text, chips]);
++    }
++  });
++});
++
++// The installed driver's engines (`NSH_WEBKIT_DRIVER`, Playwright's
++// entry point); NSH_ENGINES picks them (default: webkit).
++for (const engine of (process.env.NSH_ENGINES ?? 'webkit').split(',')) {
++// Playwright's WebKit turns one Cmd+Z into several Undo commands, for a plain
++  // textarea too, so Undo and Redo go through the Edit menu's command here;
++  // Chromium's test drives the keys.
++  test(`${engine}: edits and uses the clipboard around inline chips in a restored draft`, { skip: !process.env.NSH_WEBKIT_DRIVER, timeout: 25000 }, async () => {
++  await withWebKitPage(async (page, mod) => {
++    const field = page.locator('.nsh-inline-editor');
++    await field.focus();
++    await page.keyboard.insertText('hello @file end');
++    await page.evaluate((d) => t.player.op_idc(['idc', 1, [d]]), chip(6, 11, 'file', 'file.ts'));
++    assert.equal(await page.evaluate(() => t.field.value), 'hello @file end');
++    for (const [command, expected, chips] of [
++      ['undo', 'hello @file end', 0], ['undo', '', 0],
++      ['redo', 'hello @file end', 0], ['redo', 'hello @file end', 1],
++    ]) {
++      assert.equal(await page.evaluate((command) => document.execCommand(command), command), true);
++      assert.equal(await page.evaluate(() => t.field.value), expected);
++      assert.equal(await field.locator('.nsh-input-chip').count(), chips);
++    }
++    await page.evaluate(() => t.field.setSelectionRange(6, 6));
++    await page.keyboard.press('ArrowRight');
++    assert.equal(await page.evaluate(() => t.field.selectionStart), 11);
++    await page.keyboard.insertText('\ue001');
++    assert.equal(await page.evaluate(() => t.field.value), 'hello @file\ue001 end', await page.evaluate(() => {
++      const sel = getSelection();
++      return JSON.stringify([document.activeElement === t.field, sel.anchorNode?.nodeName, sel.anchorNode?.textContent, sel.anchorOffset, t.field.innerHTML]);
++    }));
++    for (const [direction, expected] of [
++      ['undo', 'hello @file end'], ['redo', 'hello @file\ue001 end'],
++      ['undo', 'hello @file end'], ['redo', 'hello @file\ue001 end'],
++    ]) {
++      assert.equal(await page.evaluate((direction) => document.execCommand(direction), direction), true);
++      assert.equal(await page.evaluate(() => t.field.value), expected, `native ${direction} after crossing a chip`);
++      assert.equal(await field.locator('.nsh-input-chip').count(), 1);
++    }
++    assert.equal(await page.evaluate(() => t.field.value), 'hello @file\ue001 end');
++    await page.evaluate(() => t.field.setSelectionRange(6, 11));
++    await page.keyboard.press('Backspace');
++    assert.equal(await page.evaluate(() => t.field.value), 'hello \ue001 end');
++    await page.evaluate(() => document.execCommand('undo'));
++    assert.equal(await page.evaluate(() => t.field.value), 'hello @file\ue001 end');
++    assert.equal(await field.textContent(), 'hello @file\ue001 end');
++    const accessibility = await field.ariaSnapshot();
++    assert.match(accessibility, /textbox/);
++    await page.evaluate(() => {
++      t.player.op_iv(['iv', 1, 'restored @file end', t.field._count]);
++      t.player.op_idc(['idc', 1, [{ start: 9, end: 14, label: 'file.ts', atomic: true }]]);
++      t.field.setSelectionRange(9, 14);
++    });
++    await page.keyboard.press(`${mod}+x`);
++    assert.equal(await page.evaluate(() => t.field.value), 'restored  end');
++    assert.equal(await page.evaluate(() => document.execCommand('undo')), true);
++    assert.equal(await page.evaluate(() => t.field.value), 'restored @file end');
++    await page.evaluate(() => t.field.setSelectionRange(t.field.value.length, t.field.value.length));
++    await page.keyboard.press(`${mod}+v`);
++    assert.equal(await page.evaluate(() => t.field.value), 'restored @file end@file');
++    assert.equal(await page.evaluate(() => document.execCommand('undo')), true);
++    assert.equal(await page.evaluate(() => t.field.value), 'restored @file end');
++    assert.equal(await page.evaluate(() => t.field._inline.nativeFailures ?? 0), 0, 'every editing command ran natively');
++  }, engine);
++});
++
++// WebKit keeps one undo stack per page, and no script can clear it: after
++// a controlled draft replacement its Edit menu still offers Undo, for a
++// plain textarea as much as for this editor. The command must then leave
++// the current draft, its events and its focus alone.
++test(`${engine}: menu history from a previous draft cannot change the current draft`, { skip: !process.env.NSH_WEBKIT_DRIVER, timeout: 25000 }, async () => {
++  await withWebKitPage(async (page) => {
++    await page.locator('.nsh-inline-editor').focus();
++    await page.keyboard.insertText('an earlier draft');
++    const result = await page.evaluate(() => {
++      t.player.op_iv(['iv', 1, 'a restored draft', t.field._count]);
++      t.events.length = 0;
++      const offered = document.queryCommandEnabled('undo');
++      document.execCommand('undo');
++      document.execCommand('redo');
++      return { offered, value: t.field.value, changed: t.events.some(([name]) => name === 'onChangeText'),
++        focused: document.activeElement === t.field };
++    });
++    assert.equal(result.value, 'a restored draft');
++    assert.equal(result.changed, false);
++    assert.equal(result.focused, true);
++    // The same sequence on the platform's own textarea, as the control.
++    const area = page.locator('body').evaluateHandle(() => {
++      const area = document.createElement('textarea');
++      document.body.append(area);
++      return area;
++    });
++    await (await area).asElement().focus();
++    await page.keyboard.insertText('an earlier draft');
++    const control = await page.evaluate(() => {
++      const area = document.querySelector('textarea');
++      area.value = 'a restored draft';
++      const offered = document.queryCommandEnabled('undo');
++      document.execCommand('undo');
++      return { offered, value: area.value };
++    });
++    assert.deepEqual(control, { offered: result.offered, value: 'a restored draft' },
++      'the editor offers the menu command exactly as WebKit offers it for a textarea');
++  }, engine);
++});
++}
++
++/** Chromium with one tab per page of `pages` (`{ name: html }`), each driven
++ * by its own DevTools connection; one browser, so one clipboard. */
++async function withTabs(pages, run) {
++  const dir = await mkdtemp(join(tmpdir(), 'nsh-decor-tabs-'));
++  const profile = join(dir, 'profile');
++  const child = spawn(chromium, ['--headless', '--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--no-first-run',
++    '--no-default-browser-check', '--disable-features=MacAppCodeSignClone', '--remote-debugging-port=0',
++    '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });
++  const sockets = [];
++  try {
++    let port;
++    for (let i = 0; i < 200 && !port; i++) {
++      port = await readFile(join(profile, 'DevToolsActivePort'), 'utf8').then((text) => text.split('\n')[0], () => null);
++      if (!port) await sleep(100);
++    }
++    const tabs = {};
++    let first = true;
++    for (const [name, html] of Object.entries(pages)) {
++      await writeFile(join(dir, `${name}.html`), html);
++      const target = first
++        ? (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === 'page')
++        : await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
++      first = false;
++      const socket = new WebSocket(target.webSocketDebuggerUrl);
++      sockets.push(socket);
++      await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail; });
++      let id = 0;
++      const replies = new Map();
++      socket.onmessage = (message) => { const reply = JSON.parse(message.data); replies.get(reply.id)?.(reply); };
++      const send = (method, params) => new Promise((done) => { replies.set(++id, done); socket.send(JSON.stringify({ id, method, params })); });
++      const evaluate = async (expression) => {
++        const reply = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
++        if (reply.result?.exceptionDetails) throw new Error(reply.result.exceptionDetails.exception?.description ?? 'evaluation failed');
++        return reply.result?.result?.value;
++      };
++      await send('Page.navigate', { url: pathToFileURL(join(dir, `${name}.html`)).href });
++      let ready;
++      for (let i = 0; i < 100 && !ready; i++) {
++        ready = await evaluate('document.body?.dataset.ready ?? null').catch(() => null);
++        if (!ready) await sleep(100);
++      }
++      assert.equal(ready, '1', name);
++      tabs[name] = { send, evaluate };
++    }
++    await run(tabs);
++  } finally {
++    for (const socket of sockets) socket.close();
++    if (child.exitCode === null && child.signalCode === null) {
++      const exited = new Promise((done) => child.once('exit', done));
++      child.kill();
++      await exited;
++    }
++    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
++  }
++}
++
++/** A page with the browser's own textarea, the control: `t.field` is it. */
++const TEXTAREA = `<!doctype html><style>body { margin:0; font:14px Arial } textarea { font:14px Arial; line-height:22px; padding:4px 6px; width:420px; height:120px }</style>
++  <textarea></textarea><script>window.t = { field: document.querySelector('textarea') }; document.body.dataset.ready = '1';</script>`;
++
++const CONTENTEDITABLE = `<!doctype html><style>div { white-space:pre-wrap; font:14px Arial; line-height:22px; width:420px; height:120px }</style>
++  <div contenteditable="plaintext-only"><br></div>
++  <script>
++    const field = document.querySelector('div');
++    const text = (parent, complete) => Array.from(parent.childNodes).map((node, i, siblings) => {
++      const block = (node) => ['DIV', 'P'].includes(node?.nodeName);
++      const separator = i && (block(node) || block(siblings[i - 1])) ? '\\n' : '';
++      if (node.nodeType === Node.TEXT_NODE) return separator + node.data;
++      if (node.nodeName === 'BR') return !complete || node.nextSibling ? '\\n' : '';
++      return separator + text(node, complete);
++    }).join('');
++    const fillerNodes = new WeakSet();
++    const nativeLineEnds = new Map();
++    const possibleFiller = (node) => node?.nodeType === Node.TEXT_NODE
++      || (node?.nodeName === 'DIV' && node.innerHTML === '<br>');
++    const value = () => {
++      const raw = text(field, true);
++      if (fillerNodes.has(field.lastChild)) return raw.replace(/\\n$/, '');
++      return possibleFiller(field.lastChild) ? nativeLineEnds.get(field.lastChild.nodeName + raw) ?? raw : raw;
++    };
++    const offset = (node, index) => {
++      if (!field.contains(node)) return 0;
++      const range = document.createRange();
++      range.setStart(field, 0);
++      range.setEnd(node, Math.min(index, node.nodeType === Node.TEXT_NODE ? node.length : node.childNodes.length));
++      return Math.min(text(range.cloneContents(), false).length, value().length);
++    };
++    const selection = () => {
++      const sel = getSelection();
++      return [offset(sel.anchorNode, sel.anchorOffset), offset(sel.focusNode, sel.focusOffset)];
++    };
++    // Native line breaks can include a filler character for the last visual
++    // line. Read the plain control without that character, without editing it.
++    let editedText;
++    let clipboardText;
++    field.addEventListener('copy', (event) => {
++      const [from, to] = selection().sort((a, b) => a - b);
++      if (from === to || !event.clipboardData) return;
++      // Compare the same plain clipboard string in both fields. WebKit's
++      // default copy can serialize the trailing visual filler as a newline.
++      event.clipboardData.setData('text/plain', value().slice(from, to));
++      event.preventDefault();
++    });
++    field.addEventListener('paste', (event) => {
++      clipboardText = event.clipboardData?.getData('text/plain');
++    });
++    field.addEventListener('beforeinput', (event) => {
++      editedText = null;
++      let [from, to] = selection().sort((a, b) => a - b);
++      const before = value();
++      if (['insertLineBreak', 'insertParagraph'].includes(event.inputType)) {
++        editedText = before.slice(0, from) + '\\n' + before.slice(to);
++      } else if (event.inputType === 'insertFromPaste') {
++        const pasted = clipboardText ?? event.dataTransfer?.getData('text/plain');
++        if (pasted != null) editedText = before.slice(0, from) + pasted + before.slice(to);
++      } else if (['deleteContentBackward', 'deleteContentForward'].includes(event.inputType)) {
++        if (from === to && event.inputType === 'deleteContentBackward') from = Math.max(0, from - 1);
++        else if (from === to) to++;
++        editedText = before.slice(0, from) + before.slice(to);
++      }
++    });
++    field.addEventListener('input', () => {
++      if (editedText != null && possibleFiller(field.lastChild) && value() === editedText + '\\n') {
++        fillerNodes.add(field.lastChild);
++        nativeLineEnds.set(field.lastChild.nodeName + text(field, true), editedText);
++      }
++      editedText = null;
++      clipboardText = null;
++    });
++    Object.defineProperties(field, {
++      value: { get: value },
++      selectionStart: { get: () => Math.min(...selection()) },
++      selectionEnd: { get: () => Math.max(...selection()) },
++    });
++    field.setSelectionRange = (start, end) => {
++      const point = (offset) => {
++        const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT);
++        for (let node; node = walker.nextNode();) {
++          if (offset <= node.length) return [node, offset];
++          offset -= node.length;
++        }
++        return [field, field.childNodes.length];
++      };
++      getSelection().setBaseAndExtent(...point(start), ...point(end));
++    };
++    window.t = { field };
++    document.body.dataset.ready = '1';
++  </script>`;
++
++/** One user action, the same keys for both tabs (`commands`: what the
++ * platform's key binding runs, as a real key press does). */
++const ACTIONS = (mac) => {
++  const mod = mac ? 4 : 2;
++  const named = (key, code, keyCode, modifiers = 0, commands) => ({ kind: 'key', key, code, keyCode, modifiers, commands });
++  return {
++    type: (c) => ({ kind: 'type', text: c }),
++    left: () => named('ArrowLeft', 'ArrowLeft', 37),
++    right: () => named('ArrowRight', 'ArrowRight', 39),
++    selectLeft: () => named('ArrowLeft', 'ArrowLeft', 37, 8),
++    selectRight: () => named('ArrowRight', 'ArrowRight', 39, 8),
++    home: () => named('Home', 'Home', 36),
++    end: () => named('End', 'End', 35),
++    backspace: () => named('Backspace', 'Backspace', 8),
++    del: () => named('Delete', 'Delete', 46),
++    enter: () => ({ kind: 'type', text: '\r', key: 'Enter', code: 'Enter', keyCode: 13 }),
++    cut: () => named('x', 'KeyX', 88, mod, ['cut']),
++    copy: () => named('c', 'KeyC', 67, mod, ['copy']),
++    paste: () => named('v', 'KeyV', 86, mod, ['paste']),
++    undoKey: () => named('z', 'KeyZ', 90, mod, ['undo']),
++    redoKey: () => named('z', 'KeyZ', 90, mod | 8, ['redo']),
++    undoMenu: () => ({ kind: 'menu', command: 'undo' }),
++    redoMenu: () => ({ kind: 'menu', command: 'redo' }),
++    refocus: () => ({ kind: 'refocus' }),
++  };
++};
++
++async function act({ send, evaluate }, a) {
++  if (a.kind === 'refocus') return evaluate(refocus);
++  if (a.kind === 'menu') return evaluate(`document.execCommand('${a.command}')`);
++  if (a.kind === 'type') {
++    const key = a.key ?? a.text;
++    await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: a.code, windowsVirtualKeyCode: a.keyCode, text: a.text, unmodifiedText: a.text });
++    await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: a.code, windowsVirtualKeyCode: a.keyCode });
++    return;
++  }
++  await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: a.key, code: a.code, windowsVirtualKeyCode: a.keyCode, modifiers: a.modifiers, commands: a.commands });
++  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: a.key, code: a.code, windowsVirtualKeyCode: a.keyCode, modifiers: a.modifiers });
++}
++
++const refocus = `(() => {
++  const field = t.field;
++  const range = [field.selectionStart, field.selectionEnd];
++  const other = document.body.appendChild(document.createElement('input'));
++  other.focus();
++  field.focus();
++  field.setSelectionRange(...range);
++  other.remove();
++})()`;
++
++const state = (tab) => tab.evaluate('({ text: t.field.value, selection: [t.field.selectionStart, t.field.selectionEnd] })');
++
++test('a caret that leaves and comes back ends the typing step, as in a textarea', { skip: !chromium, timeout: 30000 }, async () => {
++  await withTabs({ editor: await fixture(), control: TEXTAREA }, async (tabs) => {
++    const a = ACTIONS(process.platform === 'darwin');
++    const steps = [];
++    for (const tab of [tabs.editor, tabs.control]) {
++      await tab.evaluate('t.field.focus()');
++      if (tab === tabs.editor) await tab.evaluate(`t.player.op_idc(['idc', 1, []])`);
++      for (const action of [a.type('a'), a.left(), a.right(), a.type('b')]) await act(tab, action);
++      const undone = [];
++      for (let i = 0; i < 3; i++) { await act(tab, a.undoMenu()); undone.push((await state(tab)).text); }
++      steps.push(undone);
++    }
++    assert.deepEqual(steps[0], steps[1], 'browser-menu Undo steps: editor vs textarea');
++    assert.deepEqual(steps[1].slice(0, 2), ['a', '']);
++  });
++});
++
++/** A seeded generator (mulberry32), so a failing sequence can be replayed. */
++function random(seed) {
++  return () => {
++    seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
++    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
++    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
++    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
++  };
++}
++
++// WebKit uses a fresh native editing host per seed. Its full Undo/Redo walks
++// must reach the plain control's texts in order, including after a second
++// cycle. Chromium's textarea comparison records native grouping differences.
++async function sweep(tabs, act, { reset, strict = false } = {}) {
++  const sequences = Number(process.env.NSH_SWEEP_SEQUENCES ?? 40);
++  const length = Number(process.env.NSH_SWEEP_LENGTH ?? 30);
++  const a = ACTIONS(process.platform === 'darwin');
++  const pick = (r) => {
++    const x = r();
++    if (x < 0.30) return a.type('abxy '[Math.floor(r() * 5)]);
++    if (x < 0.34) return a.enter();
++    const rest = ['left', 'right', 'selectLeft', 'selectRight', 'home', 'end', 'backspace', 'del', 'cut', 'copy', 'paste', 'refocus',
++      'undoKey', 'redoKey', 'undoMenu', 'redoMenu', 'undoMenu', 'undoKey'];
++    return a[rest[Math.floor(r() * rest.length)]]();
++  };
++  const stepSplits = [];
++  {
++    for (let seed = Number(process.env.NSH_SWEEP_FROM ?? 1); seed <= sequences; seed++) {
++      const r = random(seed);
++      // Fresh fields and histories for each sequence.
++      if (reset) await reset(seed);
++      else {
++        await tabs.control.evaluate(`(() => { const old = t.field; const f = document.createElement('textarea'); old.replaceWith(f); t.field = f; f.focus(); })()`);
++        await tabs.editor.evaluate(`(() => { t.player.op_iv(['iv', 1, ' ', t.field._count]); t.player.op_iv(['iv', 1, '', t.field._count]);
++          t.player.op_idc(['idc', 1, []]); t.field.focus(); })()`);
++      }
++      await tabs.editor.evaluate('t.field._inline.historyLimit = 20');
++      await tabs.editor.evaluate(`(() => {
++        const editor = t.field._inline;
++        const paint = editor.paint;
++        editor.paint = function (...args) {
++          const before = this.layout().text;
++          paint.apply(this, args);
++          if (before === this.text && this.layout().text !== before) {
++            this.testPaintChangedText = true;
++          }
++        };
++      })()`);
++      const log = [];
++      let clipboard = false;
++      const seen = new Set(['']);
++      for (let step = 0; step < length; step++) {
++        let action = pick(r);
++        // Chromium's textarea records an undo step even for a deletion or a
++        // paste that changes nothing (its Undo then does nothing); the
++        // editor records none. Such actions are driven only where they
++        // change the text, so the textarea stays a fair control.
++        const before = await state(tabs.control);
++        const [from, to] = before.selection;
++        if ((action.key === 'Backspace' && from === 0 && to === 0)
++            || (action.key === 'Delete' && from === before.text.length && to === from)
++            || (action.key === 'v' && !clipboard)
++            || ((action.key === 'x' || action.key === 'c') && from === to)) action = a.left();
++        if (action.key === 'x' || action.key === 'c') clipboard = true;
++        log.push(action.kind === 'type' ? JSON.stringify(action.text)
++          : action.kind === 'menu' ? `menu:${action.command}` : action.key ?? action.kind);
++        for (const tab of [tabs.control, tabs.editor]) await act(tab, action);
++        const [control, editor] = [await state(tabs.control), await state(tabs.editor)];
++        const where = `seed ${seed}, step ${step}: ${log.join(' ')}`;
++        if (process.env.NSH_SWEEP_TRACE) console.log(step, log.at(-1), JSON.stringify(control), JSON.stringify(editor), JSON.stringify(await tabs.editor.evaluate('[t.field.innerHTML, t.field._inline.undo.map((s) => s.text), t.field._inline.redo.map((s) => s.text)]')), JSON.stringify(await tabs.control.evaluate('t.field.innerHTML')));
++        const history = action.kind === 'menu' || /^z/.test(action.key ?? '');
++        if (strict || !history) assert.equal(editor.text, control.text, where);
++        else {
++          // Undo and Redo bring back a text the field had: nothing lost,
++          // nothing doubled. Where the textarea split its typing into other
++          // steps (it follows its own text nodes: an emptied field, a break
++          // at the end), the step differs; it is counted and the control
++          // starts again from the editor's text.
++          assert.ok(seen.has(editor.text), `undo/redo made a text the field never had, ${where}: ${JSON.stringify(editor.text)}`);
++          if (editor.text !== control.text) {
++            stepSplits.push({ seed, step, editor: editor.text, textarea: control.text });
++            await tabs.control.evaluate(`(() => { const old = t.field; const f = document.createElement('textarea'); f.value = ${JSON.stringify(editor.text)};
++              old.replaceWith(f); t.field = f; f.focus(); f.setSelectionRange(${editor.selection[0]}, ${editor.selection[1]}); })()`);
++            control.text = editor.text;
++            control.selection = editor.selection;
++          }
++        }
++        seen.add(editor.text);
++        // After Undo or Redo the browser selects what it restored, the
++        // editor puts the caret back where it was: the next step starts
++        // from the textarea's selection in both.
++        if (history && editor.selection.join() !== control.selection.join()) {
++          await tabs.editor.evaluate(`t.field.setSelectionRange(${control.selection[0]}, ${control.selection[1]})`);
++          await tabs.control.evaluate(`t.field.setSelectionRange(${control.selection[0]}, ${control.selection[1]})`);
++        } else assert.deepEqual(editor.selection, control.selection, `selection, ${where}`);
++        // WebKit can leave old menu commands on a page after a draft switch.
++        // The strict run uses fresh documents and observes both native menus.
++        if (strict) {
++          const commands = `[document.queryCommandEnabled('undo'), document.queryCommandEnabled('redo')]`;
++          assert.deepEqual(await tabs.editor.evaluate(commands), await tabs.control.evaluate(commands), `native menu commands, ${where}`);
++        }
++      }
++      if (strict) {
++        for (const direction of ['undo', 'redo', 'undo', 'redo']) {
++          const command = direction === 'undo' ? a.undoMenu() : a.redoMenu();
++          const walk = async (tab) => {
++            const texts = [(await state(tab)).text];
++            let steps = 0;
++            while (await act(tab, command)) {
++              assert.ok(++steps <= length + 1, `seed ${seed}: native ${direction} did not exhaust`);
++              const { text } = await state(tab);
++              if (text !== texts.at(-1)) texts.push(text);
++            }
++            return texts;
++          };
++          const expected = await walk(tabs.control);
++          const actual = await walk(tabs.editor);
++          const where = `seed ${seed}: native ${direction}: ${log.join(' ')}`;
++          assert.equal(actual.at(-1), expected.at(-1), where);
++          assert.ok(actual.every((text) => seen.has(text)), `native command invented text, ${where}: ${JSON.stringify(actual)}`);
++          let next = 0;
++          for (const text of actual) {
++            if (text === expected[next]) next++;
++          }
++          assert.equal(next, expected.length, `unreachable control state, ${where}: ${JSON.stringify({ actual, expected })}`);
++        }
++      }
++      const failures = await tabs.editor.evaluate('t.field._inline.nativeFailures ?? 0');
++      assert.equal(failures, 0, `seed ${seed}: an editing command the browser refused`);
++      assert.equal(await tabs.editor.evaluate('t.field._inline.testPaintChangedText ?? false'), false,
++        `seed ${seed}: decoration paint changed the canonical DOM text`);
++    }
++  }
++  return stepSplits;
++}
++
++// Undo steps around line breaks can differ from a textarea's: Chromium
++// splits a contenteditable's typing at its own text and <br> nodes where a
++// textarea goes on. They are listed, not failed; text is never lost.
++test('Chromium: random editing, clipboard and history against a textarea', { skip: !chromium, timeout: 600000 }, async () => {
++  await withTabs({ editor: await fixture(), control: TEXTAREA }, async (tabs) => {
++    const splits = await sweep(tabs, act);
++    console.log(`Chromium undo/redo steps split differently from the textarea: ${splits.length}`, JSON.stringify(splits));
++  });
++});
++
++test('Chromium: native Undo and Redo retain text beyond the snapshot limit', { skip: !chromium, timeout: 30000 }, async () => {
++  await withTabs({ editor: await fixture(), control: TEXTAREA }, async ({ editor, control }) => {
++    for (const [edits, limit] of [[505, 500], [65, 20], [83, 20], [97, 20]]) {
++      const results = [];
++      for (const [name, tab] of Object.entries({ editor, control })) {
++        results.push(await tab.evaluate(`(() => {
++          if (${name === 'editor'}) {
++            t.player.op_iv(['iv', 1, '', t.field._count]);
++            t.player.op_iv(['iv', 1, 'seed', t.field._count]);
++            t.field._inline.historyLimit = ${limit};
++          } else {
++            const next = document.createElement('textarea');
++            next.value = 'seed';
++            t.field.replaceWith(next);
++            t.field = next;
++          }
++          const field = t.field;
++          field.focus();
++          let seed = ${edits};
++          for (let i = 0; i < ${edits}; i++) {
++            const offset = i % 2 ? 0 : field.value.length;
++            field.setSelectionRange(offset, offset);
++            seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
++            const char = String.fromCharCode(65 + (${edits} === 505 ? i % 26 : seed % 26));
++            document.execCommand('insertText', false, char);
++          }
++          const walk = (command) => {
++            const values = [];
++            while (values.length <= ${edits} && document.execCommand(command)) values.push(field.value);
++            return values;
++          };
++          const undo = walk('undo');
++          const redo = walk('redo');
++          return { undo, redo };
++        })()`));
++      }
++      if (edits === 505) assert.ok(results[1].undo.includes('DBseedACE'));
++      assert.equal(results[1].undo.length, edits, `native control runs all ${edits} edits`);
++      for (const direction of ['undo', 'redo']) {
++        assert.equal(results[0][direction].length, results[1][direction].length, `${direction}, ${edits} edits`);
++        results[1][direction].forEach((text, index) => assert.equal(results[0][direction][index], text, `${direction} ${index + 1}, ${edits} edits, cap ${limit}`));
++      }
++    }
++  });
++});
++
++test('Chromium: Undo/Redo around an empty final line matches native contenteditable', { skip: !chromium }, async () => {
++  await withTabs({ editor: await fixture(), control: CONTENTEDITABLE }, async (tabs) => {
++    const a = ACTIONS(process.platform === 'darwin');
++    const history = [];
++    for (const tab of [tabs.editor, tabs.control]) {
++      await tab.evaluate('t.field.focus()');
++      for (const action of [a.type('a'), a.enter(), a.type('b'), a.left(), a.left(), a.type('x')]) await act(tab, action);
++      const edited = (await state(tab)).text;
++      const states = [];
++      for (const command of [a.undoMenu(), a.undoMenu(), a.redoMenu(), a.redoMenu()]) {
++        await act(tab, command);
++        states.push((await state(tab)).text);
++      }
++      history.push({ edited, states });
++    }
++    assert.equal(history[0].edited, 'ax\nb');
++    assert.deepEqual(history[0], history[1]);
++  });
++});
++
++/** One action through Playwright. Its WebKit turns one Cmd+Z into several
++ * Undo commands (for a plain textarea too), so Undo and Redo, from a key or
++ * the menu, run the Edit menu's command. */
++async function playwrightAct(page, a) {
++  if (a.kind === 'refocus') return page.evaluate(refocus);
++  if (a.kind === 'menu' || a.key === 'z') {
++    const command = a.kind === 'menu' ? a.command : a.modifiers & 8 ? 'redo' : 'undo';
++    return page.evaluate(`document.execCommand('${command}')`);
++  }
++  if (a.kind === 'type') return a.key === 'Enter' ? page.keyboard.press('Enter') : page.keyboard.insertText(a.text);
++  const mods = [a.modifiers & 4 && 'Meta', a.modifiers & 2 && 'Control', a.modifiers & 8 && 'Shift'].filter(Boolean);
++  return page.keyboard.press([...mods, a.key].join('+'));
++}
++
++test('WebKit: random editing, clipboard and history against a native contenteditable', { skip: !process.env.NSH_WEBKIT_DRIVER, timeout: 600000 }, async () => {
++  const driver = await import(pathToFileURL(process.env.NSH_WEBKIT_DRIVER).href);
++  const browser = await driver.webkit.launch({ headless: true });
++  try {
++    const context = await browser.newContext();
++    const pages = { editor: await context.newPage(), control: await context.newPage() };
++    const html = { editor: await fixture(), control: CONTENTEDITABLE };
++    const tabs = Object.fromEntries(Object.entries(pages).map(([name, page]) => [name, { page, evaluate: (expression) => page.evaluate(expression) }]));
++    const reset = async (seed) => {
++      for (const [name, page] of Object.entries(pages)) {
++        await page.goto(`data:text/html,${seed}`);
++        await page.setContent(html[name]);
++        await page.waitForFunction(() => document.body.dataset.ready === '1');
++        await page.evaluate('t.field.focus()');
++      }
++    };
++    await sweep(tabs, (tab, a) => playwrightAct(tab.page, a), { strict: true, reset });
++    await reset('pruned');
++    await pages.editor.evaluate(() => { t.field._inline.historyLimit = 20; });
++    for (let i = 0; i < 48; i++) {
++      for (const page of Object.values(pages)) {
++        await page.evaluate((index) => {
++          const offset = index % 2 ? 0 : t.field.value.length;
++          t.field.setSelectionRange(offset, offset);
++        }, i);
++        await page.keyboard.insertText(String.fromCharCode(65 + i % 26));
++      }
++    }
++    assert.equal(await pages.editor.evaluate(() => t.field._inline.undo.length), 20);
++    for (const direction of ['undo', 'redo']) {
++      for (let i = 0; ; i++) {
++        assert.ok(i <= 48, `${direction} must exhaust the native stack`);
++        const command = (page) => page.evaluate((name) => document.execCommand(name), direction);
++        const expected = await command(pages.control);
++        assert.equal(await command(pages.editor), expected, `${direction} ${i}: native history availability`);
++        assert.equal((await state(tabs.editor)).text, (await state(tabs.control)).text, `${direction} ${i}: pruned text`);
++        if (!expected) break;
++      }
++    }
++  } finally {
++    await browser.close();
++  }
++});
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index ddb5396..7ddf00b 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -454,6 +454,21 @@ img.nsh-fill { pointer-events: none; }
+ .nsh-probe { position: fixed; left: 0; top: 0; width: 0; height: 0; visibility: hidden; pointer-events: none;
+   padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+ .nsh-field.nsh-inset { inset: 0; }
++.nsh-inline-editor { box-sizing: border-box; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
++.nsh-inline-editor:has(> .nsh-editor-end:only-child)::before {
++  content: attr(data-placeholder); position: absolute; color: var(--ph, GrayText); pointer-events: none;
++}
++.nsh-input-chip { position: relative; display: inline-block; box-sizing: border-box; overflow: hidden;
++  vertical-align: middle; white-space: nowrap; text-overflow: ellipsis; }
++.nsh-input-chip-source { font-size: 0; color: transparent; }
++.nsh-input-chip::after { content: attr(data-label) / ""; }
++.nsh-input-chip[data-icon]::before { content: ""; position: absolute; top: 50%; transform: translateY(-50%);
++  inline-size: var(--nsh-input-icon-size); block-size: var(--nsh-input-icon-size); inset-inline-start: var(--nsh-input-icon-inset);
++  background-image: var(--nsh-input-icon-image, none); background-color: var(--nsh-input-icon-color, transparent);
++  mask-image: var(--nsh-input-icon-mask, none);
++  background-size: contain; background-repeat: no-repeat;
++  background-position: center; mask-size: contain; mask-repeat: no-repeat; mask-position: center; }
++.nsh-input-chip-selected { background-color: Highlight !important; color: HighlightText !important; }
+ .nsh-ph::placeholder { color: var(--ph); opacity: 1; }
+ .nsh-field { position: absolute; border: 0; outline: none; background: transparent; padding: 0; margin: 0;
+   resize: none; font: inherit; color: inherit; -webkit-user-select: text; user-select: text; }
+@@ -1454,6 +1469,721 @@ function parseCssColor(value) {
+   return [p[0] / 255, p[1] / 255, p[2] / 255, p.length > 3 ? p[3] : 1];
+ }
+ 
++// Inline replacements need to participate in the browser's editing layout.
++// Keep the source in the DOM and in history; widget labels are paint only.
++let inlineHighlightId = 0;
++class InlineInput {
++  constructor(player, view, field) {
++    this.player = player;
++    this.view = view;
++    this.field = field;
++    this.widgets = new WeakMap();
++    this.lineEndText = new WeakSet();
++    this.list = [];
++    this.text = "";
++    this.selection = [0, 0];
++    this.undo = [];
++    this.redo = [];
++    this.historyLimit = 500;
++    this.paint();
++  }
++
++  // One walk maps both text and DOM boundaries (UTF-16). Browsers can
++  // introduce blocks and BRs while editing. A final filler BR is not text.
++  layout() {
++    if (this.mapping) return this.mapping;
++    let text = "";
++    const positions = new Map();
++    const leaves = [];
++    const block = (node) => node?.nodeName === "DIV" || node?.nodeName === "P";
++    const walk = (parent) => {
++      const offsets = [text.length];
++      for (const [i, child] of Array.from(parent.childNodes).entries()) {
++        let widget = this.widgets.get(child);
++        if (!widget && child.nodeType === 1 && child.classList.contains("nsh-input-chip") && child.dataset.nshDecoration) {
++          widget = { d: JSON.parse(child.dataset.nshDecoration), source: child.textContent };
++          this.widgets.set(child, widget);
++        }
++        const br = child.nodeName === "BR";
++        if (i && (block(child) || block(child.previousSibling))) text += "\n";
++        offsets[i] = text.length;
++        const start = text.length;
++        if (widget || child.nodeType === 3 || br) {
++          const source = widget?.source ?? (br
++            ? (child.nextSibling && !child.classList.contains("nsh-editor-end") ? "\n" : "")
++            : this.hasLineEndText(child) ? child.data.slice(0, -1) : child.data);
++          text += source;
++          leaves.push({ child, parent, i, start, end: text.length, widget, br });
++        } else {
++          walk(child);
++        }
++        offsets.push(text.length);
++      }
++      positions.set(parent, offsets);
++    };
++    walk(this.field);
++    return this.mapping = { text, positions, leaves };
++  }
++
++  selected() {
++    const selection = this.field.ownerDocument.getSelection();
++    if (!selection?.anchorNode || !this.field.contains(selection.anchorNode)
++        || !this.field.contains(selection.focusNode)) return this.selection;
++    return [this.offset(selection.anchorNode, selection.anchorOffset, 0), this.offset(selection.focusNode, selection.focusOffset, 0)];
++  }
++
++  offset(node, at, fallback) {
++    const { positions, leaves } = this.layout();
++    const boundaries = positions.get(node);
++    if (boundaries) return boundaries[at] ?? boundaries.at(-1);
++    for (const leaf of leaves) {
++      if (leaf.child === node && node.nodeType === 3) return Math.min(leaf.end, leaf.start + at);
++      if (leaf.widget && leaf.child.contains(node)) return at === 0 ? leaf.start : leaf.end;
++    }
++    return fallback;
++  }
++
++  hasLineEndText(node) {
++    return this.lineEndText.has(node) && node === this.field.lastChild && node.data.endsWith("\n");
++  }
++
++  preserveLineEndText(value) {
++    const tail = this.field.lastChild;
++    if (value.endsWith("\n") && tail?.nodeType === 3 && tail.data.endsWith("\n")
++        && !this.hasLineEndText(tail) && this.layout().text === value + "\n") {
++      // The browser keeps a visual filler LF in the same text node it edited.
++      // Retain that node so native Undo can still find it.
++      this.lineEndText.add(tail);
++      this.mapping = null;
++    }
++  }
++
++  point(offset) {
++    const { text, leaves } = this.layout();
++    const filler = leaves.at(-1);
++    if (offset === text.length && filler?.br && filler.child.classList.contains("nsh-editor-end")) {
++      return [filler.parent, filler.i];
++    }
++    const afterChip = leaves.findIndex((leaf) => leaf.widget && leaf.end === offset);
++    const following = afterChip < 0 ? null : leaves[afterChip + 1];
++    if (following?.child.nodeType === 3 && following.start === offset) return [following.child, 0];
++    for (const { child, parent, i, start, end, widget, br } of leaves) {
++      if (offset > end) continue;
++      if (widget || br) return [parent, i + Number(offset > start)];
++      return [child, Math.max(0, offset - start)];
++    }
++    return [this.field, this.field.childNodes.length];
++  }
++
++  select(anchor, focus = anchor) {
++    const limit = this.layout().text.length;
++    this.selection = [Math.max(0, Math.min(anchor, limit)), Math.max(0, Math.min(focus, limit))];
++    if (this.field.ownerDocument.activeElement === this.field) {
++      this.field.ownerDocument.getSelection().setBaseAndExtent(...this.point(this.selection[0]), ...this.point(this.selection[1]));
++    }
++  }
++
++  snapSelection() {
++    const [anchor, focus] = this.selected();
++    let next;
++    if (anchor === focus) {
++      const d = this.list.find((d) => d.atomic && focus > d.start && focus < d.end);
++      if (d) {
++        const caret = this.selection[1] <= d.start ? d.end : d.start;
++        next = [caret, caret];
++      }
++    } else {
++      const [from, to] = this.expand(Math.min(anchor, focus), Math.max(anchor, focus));
++      if (from !== Math.min(anchor, focus) || to !== Math.max(anchor, focus)) {
++        next = anchor < focus ? [from, to] : [to, from];
++      }
++    }
++    // A caret the browser left on the field itself, before a text node
++    // (WebKit, after Undo): WebKit types past a leading newline from there
++    // while the offset reads as before it. The caret moves into the text.
++    const dom = this.field.ownerDocument.getSelection();
++    const child = dom?.anchorNode === this.field ? this.field.childNodes[dom.anchorOffset] : null;
++    if (!next && anchor === focus && child?.nodeType === 3 && child.data.startsWith("\n")) next = [anchor, focus];
++    if (!next && anchor === focus && this.list.some((d) => d.atomic && focus === d.end)) {
++      const [node, at] = this.point(focus);
++      if (node !== dom?.anchorNode || at !== dom.anchorOffset) next = [anchor, focus];
++    }
++    if (next) this.select(...next);
++    else this.selection = [anchor, focus];
++  }
++
++  bounds(rect) {
++    const frame = this.view.getBoundingClientRect();
++    const scale = this.player.cssZoom(this.view) || 1;
++    return [(rect.left - frame.left) / scale, (rect.top - frame.top) / scale, rect.width / scale, rect.height / scale];
++  }
++
++  caret() {
++    const range = this.field.ownerDocument.createRange();
++    const p = this.selected()[1];
++    const { text, leaves } = this.layout();
++    const filler = leaves.at(-1);
++    if (p === text.length && filler?.br && filler.child.classList.contains("nsh-editor-end")) {
++      const box = filler.child.getBoundingClientRect();
++      if (box.height) return this.bounds({ left: box.left, top: box.top, width: 1, height: box.height });
++    }
++    if (p === text.length && filler && this.hasLineEndText(filler.child)) {
++      range.setStart(filler.child, filler.child.length - 1);
++      range.setEnd(filler.child, filler.child.length);
++      const box = range.getBoundingClientRect();
++      if (box.height) return this.bounds({ left: box.left, top: box.top, width: 1, height: box.height });
++    }
++    range.setStart(...this.point(p));
++    range.collapse(true);
++    const r = range.getBoundingClientRect();
++    if (r.height) return this.bounds(r);
++    // The DOM may return an empty range before a widget or an empty line.
++    // Measure the adjacent glyph on the same layout, without inserting text.
++    const leaf = this.layout().leaves.find(({ start, end }) => start <= p && p <= end);
++    if (leaf?.child.nodeType === 1) {
++      const box = leaf.child.getBoundingClientRect();
++      const rtl = getComputedStyle(this.field).direction === "rtl";
++      const x = (p === leaf.start) !== rtl ? box.left : box.right;
++      return this.bounds({ left: x, top: box.top, width: 1, height: box.height });
++    }
++    const box = this.field.getBoundingClientRect();
++    const style = getComputedStyle(this.field);
++    return this.bounds({ left: box.left + parseFloat(style.paddingLeft), top: box.top + parseFloat(style.paddingTop),
++      width: 1, height: parseFloat(style.lineHeight) || parseFloat(style.fontSize) });
++  }
++
++  widget(d, source) {
++    const node = document.createElement("span");
++    node.className = "nsh-input-chip";
++    node.contentEditable = "false";
++    node.dataset.nshDecoration = JSON.stringify(d);
++    this.widgets.set(node, { d, source });
++    const raw = document.createElement("span");
++    raw.className = "nsh-input-chip-source";
++    raw.textContent = source;
++    node.append(raw);
++    if (d.label == null && d.collapsed) return node;
++    const style = node.style;
++    style.height = d.height > 0 ? `${d.height}px` : "1em";
++    style.marginInline = `${d.margin ?? 0}px`;
++    style.paddingInlineStart = `${d.labelInset ?? 0}px`;
++    style.paddingInlineEnd = `${d.spaceAfter ?? 0}px`;
++    style.lineHeight = d.height > 0 ? `${Math.max(0, d.height - (d.borderColor ? 2 : 0))}px` : "1";
++    if (d.maxWidth > 0) style.maxWidth = `max(0px, min(${d.maxWidth}px, calc(100% - 2ch)))`;
++    if (d.pointer) style.cursor = "pointer";
++    this.style(node, d);
++    if (d.borderColor) style.border = `1px ${d.dashed ? "dashed" : "solid"} ${d.borderColor}`;
++    if (d.borderColor) {
++      // Insets include the border, as they do on the native platforms.
++      for (const side of ["paddingInlineStart", "paddingInlineEnd"]) {
++        style[side] = `${Math.max(0, parseFloat(style[side]) - 1)}px`;
++      }
++    }
++    if (d.icon) {
++      node.dataset.icon = "";
++      style.setProperty("--nsh-input-icon-size", d.iconSize > 0 ? `${d.iconSize}px` : "0.8em");
++      style.setProperty("--nsh-input-icon-inset", `${Math.max(0, (d.iconInset ?? 0) - (d.borderColor ? 1 : 0))}px`);
++      const url = `url("data:image/svg+xml,${encodeURIComponent(d.icon)}")`;
++      if (d.iconOriginal) style.setProperty("--nsh-input-icon-image", url);
++      else {
++        style.setProperty("--nsh-input-icon-color", d.iconColor ?? d.color ?? "currentColor");
++        style.setProperty("--nsh-input-icon-mask", url);
++      }
++    }
++    node.dataset.label = d.label ?? source;
++    return node;
++  }
++
++  style(node, d) {
++    const s = node.style;
++    if (d.color) s.color = d.color;
++    if (d.backgroundColor) s.backgroundColor = d.backgroundColor;
++    if (d.borderRadius) s.borderRadius = `${d.borderRadius}px`;
++    if (d.fontScale > 0) s.fontSize = `${d.fontScale * 100}%`;
++    if (d.fontWeight) s.fontWeight = d.fontWeight;
++    if (d.italic) s.fontStyle = "italic";
++    if (d.underline || d.strikethrough) s.textDecorationLine = [d.underline && "underline", d.strikethrough && "line-through"].filter(Boolean).join(" ");
++    if (d.hidden) s.color = "transparent";
++  }
++
++  paint(native = false) {
++    const scroll = [this.field.scrollLeft, this.field.scrollTop];
++    const children = [];
++    const text = this.text;
++    const list = this.list.filter(({ start, end }) => start >= 0 && start < end && end <= text.length);
++    const edges = [...new Set([0, text.length, ...list.flatMap(({ start, end }) => [start, end])])].sort((a, b) => a - b);
++    let active = [];
++    let next = 0;
++    for (let i = 0; i < edges.length - 1; i++) {
++      const start = edges[i];
++      active = active.filter((d) => d.end > start);
++      while (next < list.length && list[next].start <= start) {
++        if (list[next].end > start) active.push(list[next]);
++        next++;
++      }
++      const chip = active.find((d) => d.start === start && (d.label != null || d.collapsed));
++      if (chip) {
++        children.push(this.widget(chip, text.slice(start, chip.end)));
++        while (edges[i + 1] < chip.end) i++;
++      } else if (active.length) {
++        const span = document.createElement("span");
++        for (const d of active) this.style(span, d);
++        span.textContent = text.slice(start, edges[i + 1]);
++        children.push(span);
++      } else {
++        children.push(document.createTextNode(text.slice(start, edges[i + 1])));
++      }
++    }
++    if (!text || text.endsWith("\n")) {
++      const end = document.createElement("br");
++      end.className = "nsh-editor-end";
++      children.push(end);
++    }
++    // The browser's history points at the nodes it edited: nodes equal to
++    // the layout stay, so its Undo still finds them. Only a structure that
++    // changed is replaced.
++    const current = this.field.childNodes;
++    // Recognize the browser's own final filler without replacing it.
++    const tail = current[current.length - 1];
++    const filler = children.at(-1)?.classList?.contains("nsh-editor-end");
++    if (filler && tail?.nodeName === "BR") tail.className = "nsh-editor-end";
++    // Equal as text the editor reads: the browser may hold a line break
++    // as a <br> where the layout would write "\n", or split a text node.
++    const same = inlineRuns(children) === inlineRuns(current, this.hasLineEndText(tail) ? tail : null);
++    this.mapping = null;
++    if (same) {
++      const widgets = [...current].filter((node) => node.nodeType === 1 && node.classList.contains("nsh-input-chip"));
++      children.filter((node) => this.widgets.has(node)).forEach((node, i) => {
++        if (widgets[i]) this.widgets.set(widgets[i], this.widgets.get(node));
++      });
++    } else if (native) {
++      if (!this.paintNative(children)) return false;
++      this.select(...this.selection);
++    } else if (!this.field.isConnected) {
++      this.field.replaceChildren(...children);
++      this.select(...this.selection);
++      this.field.scrollLeft = scroll[0];
++      this.field.scrollTop = scroll[1];
++    }
++    this.updateSelectedChips();
++    this.refreshHover();
++    return true;
++  }
++
++  paintNative(children) {
++    const doc = this.field.ownerDocument;
++    if (doc.activeElement !== this.field) return false;
++    const template = doc.createElement("div");
++    template.append(...children);
++    const widgets = [...template.querySelectorAll(".nsh-input-chip")];
++    for (const node of widgets) node.removeAttribute("contenteditable");
++    const selection = this.selection;
++    this.field.contentEditable = "true";
++    try {
++      // WebKit can merge insertHTML into an open typing command. Replay the
++      // current entry without publishing intermediate input to close it.
++      if (this.undo.length && doc.queryCommandEnabled("undo") && this.nativeEdit("undo")) this.nativeEdit("redo");
++      doc.getSelection().selectAllChildren(this.field);
++      if (!this.nativeEdit("insertHTML", template.innerHTML)) return false;
++      widgets.forEach((node, index) => {
++        const mounted = this.field.querySelectorAll(".nsh-input-chip")[index];
++        if (mounted) {
++          mounted.contentEditable = "false";
++          this.widgets.set(mounted, this.widgets.get(node));
++        }
++      });
++      return true;
++    } finally {
++      this.field.contentEditable = "plaintext-only";
++      this.selection = selection;
++      this.mapping = null;
++    }
++  }
++
++  decorations(list) {
++    if (this.field._composing || this.compositionPaintPending) {
++      this.pending = list;
++      return;
++    }
++    if (!this.decorationDeferred && JSON.stringify(this.list) === JSON.stringify(list)) return;
++    this.selection = this.selected();
++    this.list = list;
++    if (this.field.ownerDocument.activeElement !== this.field) {
++      this.decorationDeferred = true;
++      this.highlightDecorations();
++      return;
++    }
++    this.flushDecorations();
++  }
++
++  flushDecorations() {
++    this.clearDecorationHighlights();
++    if (!this.decorationDeferred && !this.hasNativeEdits) {
++      // An untouched controlled draft can be initialized in a fresh host.
++      // Never replace the mounted text nodes of a host with editing history.
++      this.player.op_in([, this.view._id, this.view._config, this.view._inputClass], undefined, {
++        text: this.text, selection: this.selection, decorations: this.list,
++      });
++      return;
++    }
++    this.decorationDeferred = !this.paint(true);
++  }
++
++  clearDecorationHighlights() {
++    if (!this.decorationHighlights) return;
++    for (const name of this.decorationHighlights.names) {
++      this.field.ownerDocument.defaultView.CSS.highlights.delete(name);
++    }
++    this.decorationHighlights.style.remove();
++    this.decorationHighlights = null;
++  }
++
++  highlightDecorations() {
++    this.clearDecorationHighlights();
++    const doc = this.field.ownerDocument;
++    const win = doc.defaultView;
++    if (!win.CSS?.highlights || !win.Highlight) return;
++    const style = doc.createElement("style");
++    const names = [];
++    for (const d of this.list) {
++      if (!(d.label != null || d.collapsed) || d.start < 0 || d.start >= d.end || d.end > this.text.length) continue;
++      const rule = doc.createElement("span").style;
++      rule.color = d.color ?? "";
++      rule.backgroundColor = d.backgroundColor ?? "";
++      if (!rule.cssText) continue;
++      const name = `nsh-input-decoration-${++inlineHighlightId}`;
++      const range = doc.createRange();
++      range.setStart(...this.point(d.start));
++      range.setEnd(...this.point(d.end));
++      win.CSS.highlights.set(name, new win.Highlight(range));
++      names.push(name);
++      style.textContent += `::highlight(${name}) { ${rule.cssText} }\n`;
++    }
++    if (names.length) {
++      doc.head.append(style);
++      this.decorationHighlights = { names, style };
++    }
++  }
++
++  snapshot(selection = this.selected()) {
++    return { text: this.text, list: this.list, selection, lineEndValue: this.lineEndValue };
++  }
++
++  record(before) {
++    // Keep each edit so native history can restore the text, decorations
++    // and selection at either end of a browser-grouped transaction.
++    this.remember(this.undo, before);
++    this.hasNativeEdits = true;
++    this.redo.length = 0;
++  }
++
++  remember(stack, state) {
++    stack.push(state);
++    // Pruning drops decoration snapshots only. Native Undo still owns the
++    // editing transaction and can restore its text through the DOM.
++    if (stack.length > this.historyLimit) stack.shift();
++  }
++
++  historyInput(redo) {
++    if (!this.historyPending) {
++      this.historyPending = { redo };
++      // WebKit can emit several history inputs for one command. Read its
++      // final DOM once. Chromium's menu command emits input directly.
++      if (this.historyBeforeInput) queueMicrotask(() => this.finishHistory());
++      else this.finishHistory();
++    }
++  }
++
++  finishHistory() {
++    const pending = this.historyPending;
++    if (!pending) return;
++    this.historyPending = null;
++    this.historyBeforeInput = false;
++    this.before = null;
++    if (this.view._field !== this.field) return;
++    this.mapping = null;
++    const { redo } = pending;
++    const from = redo ? this.redo : this.undo;
++    const to = redo ? this.undo : this.redo;
++    const tail = this.field.lastChild;
++    const raw = this.layout().text;
++    // WebKit may recreate the native filler text node on Redo. Recognize
++    // its extra LF only when we saw this exact state with a filler before.
++    if (tail?.nodeType === 3 && raw.endsWith("\n") && !from.some((state) => state.text === raw)
++        && from.some((state) => state.lineEndValue && state.text + "\n" === raw)) {
++      this.lineEndText.add(tail);
++      this.mapping = null;
++    }
++    const { text, leaves } = this.layout();
++    const reached = from.findLastIndex((state) => state.text === text);
++    if (text !== this.text) {
++      this.remember(to, this.snapshot(this.selection));
++      if (reached >= 0) from.length = reached;
++    }
++    this.text = text;
++    this.list = leaves.flatMap(({ widget, child, start, end }) => {
++      if (!widget) return [];
++      child.contentEditable = "false";
++      return [{ ...widget.d, start, end }];
++    });
++    this.mapping = null;
++    this.selection = this.selected();
++    this.updateSelectedChips();
++    this.changed();
++  }
++
++  nativeEdit(command, text) {
++    this.transaction = true;
++    try {
++      return this.field.ownerDocument.execCommand(command, false, text);
++    } finally {
++      this.transaction = false;
++    }
++  }
++
++  changed() {
++    // A native history entry may briefly outlive the DOM editing host.
++    // It must never publish text or a selection to its replacement.
++    if (this.view._field !== this.field) return;
++    this.lineEndValue = this.hasLineEndText(this.field.lastChild);
++    this.player.textChanged(this.view, this.field);
++    this.player.selectionChanged(this.view, this.field);
++  }
++
++  moveRanges(from, to, size) {
++    const delta = size - (to - from);
++    const moved = (list) => list.flatMap((d) => d.end <= from ? [d]
++      : d.start >= to ? [{ ...d, start: d.start + delta, end: d.end + delta }] : []);
++    this.list = moved(this.list);
++    if (this.pending) this.pending = moved(this.pending);
++  }
++
++  replace(from, to, insert, type) {
++    this.before = null;
++    [from, to] = this.expand(from, to);
++    const kept = this.text.slice(0, from) + this.text.slice(to);
++    if (this.field._maxLength != null) insert = clipChars(insert, this.field._maxLength - charLength(kept));
++    const before = this.snapshot();
++    const value = this.text.slice(0, from) + insert + this.text.slice(to);
++    if (before.text !== value) {
++      if (this.field.ownerDocument.activeElement !== this.field) return;
++      if (type === "command" && this.undo.length && this.nativeEdit("undo")) this.nativeEdit("redo");
++      const [a, b] = this.selected();
++      if (Math.min(a, b) !== from || Math.max(a, b) !== to) this.select(from, to);
++      // Give the browser an editing transaction too, so its Edit menu
++      // can dispatch history input even on the first edit of a restored
++      // draft. The model still owns the canonical result of the edit.
++      const command = type === "insertLineBreak" || type === "insertParagraph"
++        ? type : insert ? "insertText" : "delete";
++      if (!this.nativeEdit(command, insert)) {
++        this.nativeFailures = (this.nativeFailures ?? 0) + 1;
++        // A refused command must not leave a model-only edit that the
++        // browser's Undo menu cannot reach.
++        this.selection = before.selection;
++        this.paint();
++        this.select(...before.selection);
++        return;
++      }
++      this.preserveLineEndText(value);
++    }
++    this.text = value;
++    this.selection = [from + insert.length, from + insert.length];
++    if (before.text !== this.text) {
++      this.moveRanges(from, to, insert.length);
++      this.record(before);
++    }
++    this.paint();
++    const [a, b] = this.selected();
++    if (a !== this.selection[0] || b !== this.selection[1]) this.select(...this.selection);
++    this.changed();
++  }
++
++  expand(from, to) {
++    for (const d of this.list) {
++      if (!(d.atomic || d.collapsed || d.label != null)) continue;
++      if (from > d.start && from < d.end) from = d.start;
++      if (to > d.start && to < d.end) to = d.end;
++    }
++    return [from, to];
++  }
++
++  beforeInput(e) {
++    if (this.transaction) return;
++    if (this.view._field !== this.field) {
++      e.preventDefault();
++      return;
++    }
++    if (this.field._composing || e.isComposing) return;
++    const type = e.inputType ?? "";
++    if (type === "historyUndo" || type === "historyRedo") {
++      this.historyBeforeInput = true;
++      return;
++    }
++    this.finishHistory();
++    this.historyBeforeInput = false;
++    this.before = this.snapshot();
++    this.lineBreak = type === "insertParagraph" || type === "insertLineBreak";
++    if (!e.cancelable) return;
++    if (type.startsWith("format")) {
++      e.preventDefault();
++      return;
++    }
++    const [from, to] = [...this.before.selection].sort((a, b) => a - b);
++    const target = e.getTargetRanges?.()[0];
++    let a = target ? this.offset(target.startContainer, target.startOffset, from) : from;
++    let b = target ? this.offset(target.endContainer, target.endOffset, to) : to;
++    if (type.startsWith("delete") && from === to) {
++      // Gecko and WebKit can supply no useful range beside an atomic node.
++      const backward = type.endsWith("Backward");
++      const chip = this.list.find((d) => (d.atomic || d.label != null || d.collapsed)
++        && (backward ? d.end === from : d.start === to));
++      if (chip) {
++        a = Math.min(a, chip.start);
++        b = Math.max(b, chip.end);
++      }
++    }
++    const [start, end] = this.expand(a, b);
++    if (this.lineBreak && (this.list.length || this.field._maxLength != null)) {
++      e.preventDefault();
++      this.replace(from, to, "\n", type);
++    } else if (type.startsWith("delete") && (start !== a || end !== b || (from === to && a !== b
++        && this.list.some((d) => (d.atomic || d.label != null || d.collapsed) && d.start < end && d.end > start)))) {
++      e.preventDefault();
++      this.replace(start, end, "", "atomic");
++    } else if (type.startsWith("insert") && e.data != null
++        && (start !== a || end !== b || this.field._maxLength != null)) {
++      e.preventDefault();
++      this.replace(start, end, e.data, type);
++    }
++  }
++
++  input(e) {
++    this.mapping = null;
++    if (this.transaction || this.view._field !== this.field) return;
++    if (e.inputType === "historyUndo" || e.inputType === "historyRedo") {
++      this.historyInput(e.inputType === "historyRedo");
++      return;
++    }
++    const before = this.before ?? this.snapshot(this.selection);
++    this.before = null;
++    if (this.lineBreak || e.inputType === "insertParagraph" || e.inputType === "insertLineBreak") {
++      const [from, to] = [...before.selection].sort((a, b) => a - b);
++      this.preserveLineEndText(before.text.slice(0, from) + "\n" + before.text.slice(to));
++    }
++    this.lineBreak = false;
++    const value = this.layout().text;
++    this.selection = this.selected();
++    if (value !== this.text) {
++      const [start, removed, added] = inlineInputChange(this.text, value, before.selection);
++      this.moveRanges(start, start + removed, added);
++      this.text = value;
++      if (!this.field._composing) this.record(before);
++    } else if (!this.field._composing && e.inputType && before.selection[0] !== before.selection[1]) {
++      // A selection replaced by the same text is still an edit to the
++      // browser: an undo step, and the end of its redo.
++      this.record(before);
++    }
++    if (!this.field._composing && this.list.length) this.paint();
++    this.changed();
++  }
++
++  composition(start) {
++    this.before = null;
++    if (start) {
++      this.compositionStart = this.snapshot();
++    } else {
++      const before = this.compositionStart;
++      this.compositionStart = null;
++      if (before && before.text !== this.text) this.record(before);
++      if (!this.pending) {
++        this.refreshHover();
++        return;
++      }
++      this.compositionPaintPending = true;
++      // Wait until the browser has finished recording the committed IME
++      // replacement before creating the native chip conversion.
++      setTimeout(() => {
++        this.compositionPaintPending = false;
++        if (this.view._field !== this.field || this.field._composing) return;
++        const pending = this.pending;
++        this.pending = null;
++        if (pending) this.decorations(pending);
++      }, 0);
++    }
++  }
++
++  updateSelectedChips() {
++    const [from, to] = [...this.selected()].sort((a, b) => a - b);
++    for (const { child, start, end, widget } of this.layout().leaves) {
++      if (widget) child.classList.toggle("nsh-input-chip-selected", start < to && end > from && from !== to);
++    }
++  }
++
++  target(node) {
++    const chip = node?.closest?.(".nsh-input-chip");
++    return this.widgets.has(chip) ? chip : null;
++  }
++
++  refreshHover() {
++    if (this.pointerPosition) {
++      const node = this.field.ownerDocument.elementFromPoint(...this.pointerPosition);
++      this.pointer("onDecorationHover", this.target(node));
++    }
++  }
++
++  pointer(event, node, mouse) {
++    const leaf = node ? this.layout().leaves.find((item) => item.child === node) : null;
++    const d = leaf?.widget?.d;
++    const bounds = d?.key == null ? null : this.bounds(node.getBoundingClientRect());
++    if (event === "onDecorationHover") {
++      const hover = bounds ? `${d.key}:${bounds.join()}` : null;
++      if (hover === (this.hover ?? null)) return;
++      this.hover = hover;
++    }
++    if (!this.view._events.has(event)) return;
++    const [x, y, width, height] = bounds ?? [];
++    const payload = bounds ? { key: d.key, start: leaf.start, end: leaf.end,
++      bounds: { origin: { x, y }, size: { width, height } } } : { key: null };
++    if (mouse) Object.assign(payload, { clicks: mouse.detail || 1, control: mouse.ctrlKey, alt: mouse.altKey,
++      shift: mouse.shiftKey, platform: mouse.metaKey });
++    this.player.event(this.view._id, event, payload);
++  }
++}
++
++/** `nodes` (an inline editor's children) as runs of text by their style:
++ * text nodes and line breaks merge, a chip is its markup. */
++function inlineRuns(nodes, lineEndText) {
++  const runs = [];
++  const add = (key, text) => {
++    const last = runs.at(-1);
++    if (last && last.key === key) last.text += text;
++    else runs.push({ key, text });
++  };
++  for (const node of nodes) {
++    if (node.nodeType === 3) add("", node === lineEndText ? node.data.slice(0, -1) : node.data);
++    else if (node.nodeName === "BR") add("", node.classList.contains("nsh-editor-end") ? "" : "\n");
++    else if (node.classList?.contains("nsh-input-chip")) {
++      add(`chip:${node.outerHTML}`, "");
++      runs.push({ key: "", text: "" });
++    } else add(`span:${node.getAttribute?.("style") ?? ""}`, node.textContent);
++  }
++  return JSON.stringify(runs.filter((r) => r.key || r.text));
++}
++
++// Equal characters on either side of an edit can make a string diff
++// ambiguous. Prefer the boundary recorded by beforeinput where it fits.
++function inlineInputChange(before, after, selection) {
++  let start = 0;
++  const limit = Math.min(before.length, after.length);
++  const selectionStart = Math.min(...selection);
++  while (start < limit && before[start] === after[start]) start++;
++  let tail = 0;
++  while (tail < limit && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
++  start = Math.min(start, Math.max(limit - tail, selectionStart));
++  tail = Math.min(tail, limit - start);
++  return [start, before.length - start - tail, after.length - start - tail];
++}
++
+ class Player {
+   /** The player that last took input (keys go to it while nothing has the focus). */
+   static active = null;
+@@ -3050,13 +3780,16 @@ class Player {
+ 
+   apply(batch) {
+     this.measureBatchBaselines(batch);
++    // Opt in at the initial mount, before the input takes focus or receives text.
++    let decorated;
++    for (const [op, id] of batch) if (op === "idc") (decorated ??= new Set()).add(id);
+     // The inputs whose value from JS the batch dropped as stale: a
+     // selection JS set with it in the batch is stale too (its offsets are
+     // for the text JS had, not for what the user typed since).
+     this.staleValues = null;
+     for (const item of batch) {
+       const handler = this[OP_METHODS.get(item[0]) ?? `op_${item[0]}`];
+-      if (handler) handler.call(this, item);
++      if (handler) handler.call(this, item, decorated);
+     }
+     this.staleValues = null;
+     this.endLayoutAnimation();
+@@ -3474,6 +4207,7 @@ class Player {
+   op_d([, id]) {
+     const el = this.view(id);
+     if (!el) return;
++    el._field?._inline?.clearDecorationHighlights();
+     this.views.delete(id);
+     this.mouseTracked.delete(id);
+     this.wheelTracked.delete(id);
+@@ -4348,7 +5082,8 @@ class Player {
+     if (!field) return;
+     const c = el._content;
+     const seen = this.seenByKeys(el) && (!c || (c[2] > 0 && c[3] > 0)) && !this.keysOff(el);
+-    if (seen) field.removeAttribute("tabindex");
++    if (seen && field._inline && field.readOnly) field.tabIndex = 0;
++    else if (seen) field.removeAttribute("tabindex");
+     else field.tabIndex = -1;
+     if (!seen && document.activeElement === field) field.blur();
+   }
+@@ -4369,8 +5104,8 @@ class Player {
+     const combobox = p.role === "combobox";
+     // A text box's field is the text box, and a textarea is multi-line.
+     const textbox = p.role === "textbox";
+-    set("role", combobox ? "combobox" : textbox ? "textbox" : null);
+-    set("aria-multiline", textbox && field.tagName === "TEXTAREA" ? "true" : null);
++    set("role", combobox ? "combobox" : textbox || field._inline ? "textbox" : null);
++    set("aria-multiline", (textbox && field.tagName === "TEXTAREA") || field._inline ? "true" : null);
+     set("aria-expanded", combobox && p.expanded != null ? String(p.expanded) : null);
+     set("aria-haspopup", combobox && p.hasPopup && "listbox");
+     // A field made after the relations takes them (`linkRelations`).
+@@ -6982,28 +7717,54 @@ class Player {
+ 
+   /** A field; `css` is the class of its text (font, color, alignment,
+    * line height, placeholder and caret colors). */
+-  op_in([, id, config, css]) {
++  op_in([, id, config, css], decorated, reset) {
+     const el = this.view(id);
+     if (!el) return;
+     let field = el._field;
+-    const tag = config.multiline ? "TEXTAREA" : "INPUT";
++    if (decorated?.has(id)) el._inlineRequested = true;
++    const inline = config.multiline && !config.secure && el._inlineRequested;
++    const tag = inline ? "DIV" : config.multiline ? "TEXTAREA" : "INPUT";
++    el._inputClass = css;
+     // The field the new kind replaces, if any: the text and the edit count
+     // are the user's (the core sends a value only when it changes), and the
+     // selection and the focus move with them, as on iOS and macOS.
+     let restoreFocus = false;
+     let restoreSelection = null;
+-    if (!field || field.tagName !== tag) {
++    if (!field || field.tagName !== tag || reset) {
+       const old = field;
+-      const value = old ? old.value : "";
+-      const known = old ? old._known : "";
++      const value = reset?.text ?? old?.value ?? "";
++      const known = reset?.text ?? old?._known ?? "";
+       const count = old ? old._count : 0;
+       // An email field has no selection range (`selectionStart` is null).
+-      const range = old && old.type !== "email" ? [old.selectionStart, old.selectionEnd] : null;
++      const range = reset ? reset.selection ?? [reset.caret, reset.caret]
++        : old && old.type !== "email" ? [old.selectionStart, old.selectionEnd] : null;
+       const focused = !!old && document.activeElement === old;
++      if (reset) old._refocusing = true;
++      old?._inline?.clearDecorationHighlights();
++      old?._inline?.resizeObserver?.disconnect();
+       old?.remove();
+       field = document.createElement(tag);
+       field.className = "nsh-field";
+-      field.value = value;
++      if (inline) {
++        field.classList.add("nsh-inline-editor");
++        const editor = field._inline = new InlineInput(this, el, field);
++        Object.defineProperties(field, {
++          value: { get: () => editor.text },
++          selectionStart: { get: () => Math.min(...editor.selected()) },
++          selectionEnd: { get: () => Math.max(...editor.selected()) },
++        });
++        field.setSelectionRange = (start, end) => editor.select(start, end);
++        editor.text = value;
++        if (reset?.decorations) {
++          editor.list = reset.decorations;
++        } else if (reset) {
++          editor.list = old._inline.list;
++          const [start, removed, added] = inlineInputChange(old.value, value, old._inline.selection);
++          editor.moveRanges(start, start + removed, added);
++        }
++        editor.selection = range ?? [value.length, value.length];
++        editor.paint();
++      } else field.value = value;
+       field._count = count;
+       // The text last reported or set: an `input` event that leaves it
+       // (a composition's end in Safari, after the text it committed was
+@@ -7036,6 +7797,12 @@ class Player {
+       field.enterKeyHint = { done: "done", go: "go", next: "next", search: "search", send: "send" }[config.returnKey] ?? "enter";
+     } else field.removeAttribute("enterkeyhint");
+     field.readOnly = !config.editable;
++    if (field._inline) {
++      field.contentEditable = config.editable ? "plaintext-only" : "false";
++      field.dataset.placeholder = config.placeholder;
++      setAriaAttribute(field, "aria-placeholder", config.placeholder);
++      setAriaAttribute(field, "aria-readonly", config.editable ? null : "true");
++    }
+     // A password shown as plain text (a password field that is not secure)
+     // is never capitalized or checked (the closest the browser has to
+     // Android's visible password keyboard).
+@@ -7065,7 +7832,9 @@ class Player {
+     // goes back after that. `_selectOnUp` is cleared so a later mouseup does
+     // not select all again.
+     if (restoreFocus) {
+-      field.focus();
++      if (reset) field._refocusing = true;
++      field.focus(reset ? { preventScroll: true } : undefined);
++      if (reset) field._refocusing = false;
+       if (restoreSelection?.[0] != null && field.type !== "email") {
+         setFieldSelection(field, restoreSelection[0], restoreSelection[1]);
+       }
+@@ -7074,11 +7843,18 @@ class Player {
+   }
+ 
+   wireInput(el, field) {
+-    field.addEventListener("beforeinput", (e) => this.beforeInput(field, e));
+-    field.addEventListener("input", () => this.textChanged(el, field));
++    const editor = field._inline;
++    if (editor) this.wireInlineInput(el, field, editor);
++    field.addEventListener("beforeinput", (e) => editor ? editor.beforeInput(e) : this.beforeInput(field, e));
++    field.addEventListener("input", (e) => editor ? editor.input(e) : this.textChanged(el, field));
+     field.addEventListener("scroll", () => this.inputScrolled(el, field), { passive: true });
+     if (typeof ResizeObserver === "function") {
+-      new ResizeObserver(() => this.inputScrolled(el, field)).observe(field);
++      const observer = new ResizeObserver(() => {
++        this.inputScrolled(el, field);
++        if (editor) this.caretMoved(el, field);
++      });
++      if (editor) editor.resizeObserver = observer;
++      observer.observe(field);
+     }
+     // An input method's composition: the app's value is held while it
+     // lasts (`op_iv`), since setting a field's value ends the composition
+@@ -7086,12 +7862,17 @@ class Player {
+     // characters chosen).
+     field.addEventListener("compositionstart", (e) => {
+       field._composing = true;
++      editor?.composition(true);
+       this.fieldLimit(field);
+       this.compositionChanged(el, field, e.data ?? "");
+     });
+     field.addEventListener("compositionupdate", (e) => this.compositionChanged(el, field, e.data ?? ""));
+     field.addEventListener("compositionend", () => {
++      // The committed DOM can already be in place before its final input
++      // event. Read it while still composing, before any decoration paint.
++      editor?.input({ inputType: "insertCompositionText" });
+       field._composing = false;
++      editor?.composition(false);
+       // The committed text is reported before the end (browsers differ in
+       // whether its `input` event comes before or after).
+       this.textChanged(el, field);
+@@ -7099,6 +7880,11 @@ class Player {
+       const pending = field._pending;
+       field._pending = null;
+       if (pending) this.op_iv([, el._id, ...pending]);
++      if (el._pendingInline) {
++        const list = el._pendingInline;
++        el._pendingInline = null;
++        this.op_idc([, el._id, list]);
++      }
+     });
+     field.addEventListener("keydown", (e) => {
+       // A key a shortcut takes (`keyDown`, after this) is the shortcut's
+@@ -7119,7 +7905,7 @@ class Player {
+       // Shift / Alt+Return always do in a textarea, and a return that
+       // commits an input method's composition never submits.
+       const submit = el._config?.submit ?? "blurAndSubmit";
+-      const lineBreak = field.tagName === "TEXTAREA" && (submit === "newline" || e.shiftKey || e.altKey);
++      const lineBreak = (field.tagName === "TEXTAREA" || editor) && (submit === "newline" || e.shiftKey || e.altKey);
+       if (e.key === "Enter" && !lineBreak && !e.isComposing && e.keyCode !== 229 && !taken) {
+         e.preventDefault();
+         this.event(el._id, "onSubmitEditing", { text: field.value, count: field._count });
+@@ -7148,6 +7934,10 @@ class Player {
+       this.selectionChanged(el, field);
+     });
+     field.addEventListener("focus", () => {
++      if (editor) {
++        editor.select(...editor.selection);
++        if (editor.decorationDeferred) editor.flushDecorations();
++      }
+       if (field._refocusing) return;
+       this.setState(el, FOCUSED, true);
+       this.event(el._id, "onFocus");
+@@ -7172,6 +7962,62 @@ class Player {
+     field.addEventListener("paste", (e) => this.pasted(el, e));
+   }
+ 
++  op_idc([, id, list]) {
++    const el = this.view(id);
++    if (!el?._field || this.staleValues?.has(id)) return;
++    if (el._field._composing && !el._field._inline) {
++      el._pendingInline = list;
++      return;
++    }
++    el._inlineRequested = true;
++    if (!el._field._inline && el._config.multiline && !el._config.secure) {
++      this.op_in([, id, el._config, el._inputClass]);
++    }
++    el._field._inline?.decorations(list);
++    if (el._field._inline && !el._field._composing) {
++      this.inputScrolled(el, el._field);
++      this.caretMoved(el, el._field);
++    }
++  }
++
++  wireInlineInput(el, field, editor) {
++    for (const type of ["copy", "cut"]) {
++      field.addEventListener(type, (e) => {
++        if (!e.clipboardData) return;
++        const [a, b] = [...editor.selected()].sort((x, y) => x - y);
++        if (a === b) return;
++        const [start, end] = editor.expand(a, b);
++        e.preventDefault();
++        e.clipboardData.setData("text/plain", field.value.slice(start, end));
++        if (type === "cut" && !field.readOnly && !field._composing) editor.replace(start, end, "", "cut");
++      });
++    }
++    field.addEventListener("pointermove", (e) => {
++      if (editor.press && Math.hypot(e.clientX - editor.press.x, e.clientY - editor.press.y) > 4) editor.press = null;
++      if (e.pointerType !== "mouse") return;
++      editor.pointerPosition = [e.clientX, e.clientY];
++      editor.pointer("onDecorationHover", editor.target(e.target));
++    });
++    field.addEventListener("scroll", () => editor.refreshHover(), { passive: true });
++    field.addEventListener("pointerleave", () => {
++      editor.pointerPosition = null;
++      editor.press = null;
++      editor.pointer("onDecorationHover", null);
++    });
++    field.addEventListener("pointerdown", (e) => {
++      const chip = e.button === 0 ? editor.target(e.target) : null;
++      editor.press = chip ? { chip, x: e.clientX, y: e.clientY } : null;
++      editor.dragging = e.button === 0;
++    });
++    field.addEventListener("pointercancel", () => { editor.press = null; editor.dragging = false; });
++    field.addEventListener("pointerup", () => { editor.dragging = false; this.selectionChanged(el, field); });
++    field.addEventListener("click", (e) => {
++      const chip = editor.target(e.target);
++      if (chip && editor.press?.chip === chip && editor.widgets.get(chip).d.key != null) editor.pointer("onDecorationPress", chip, e);
++      editor.press = null;
++    });
++  }
++
+   /** Holds the press of a tap on `field`'s input for the focus the mouse
+    * events the browser makes of the tap give the field (`pressOut`), and
+    * no longer than those events last: the tap's click, a key or
+@@ -7212,7 +8058,7 @@ class Player {
+   /** Reports how far `el`'s textarea scrolled, and its text's height and
+    * its viewport's, while a bar of the app's follows it (`reportScroll`). */
+   inputScrolled(el, field) {
+-    if (!el._config?.reportScroll || field.tagName !== "TEXTAREA") return;
++    if (!el._config?.reportScroll || (field.tagName !== "TEXTAREA" && !field._inline)) return;
+     const now = [field.scrollTop, field.clientWidth, field.scrollHeight, field.clientHeight];
+     if (field._scrolled?.every((v, i) => v === now[i])) return;
+     field._scrolled = now;
+@@ -7273,6 +8119,11 @@ class Player {
+   }
+ 
+   selectionChanged(el, field) {
++    if (field._inline && document.activeElement === field) {
++      if (!field._composing && !field._inline.dragging) field._inline.snapSelection();
++      else field._inline.selection = field._inline.selected();
++      field._inline.updateSelectedChips();
++    }
+     this.caretMoved(el, field);
+     if (!el._events.has("onSelectionChange")) return;
+     const sel = [field.selectionStart ?? 0, field.selectionEnd ?? 0];
+@@ -7287,6 +8138,12 @@ class Player {
+    * gives the clipboard only to this event, the user's paste. */
+   pasted(el, e) {
+     if (el._config?.pasteInserts === false) e.preventDefault();
++    const editor = el._field?._inline;
++    if (editor && !e.defaultPrevented && e.clipboardData && !el._field.readOnly) {
++      e.preventDefault();
++      const [start, end] = [...editor.selected()].sort((a, b) => a - b);
++      editor.replace(start, end, e.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n"), "paste");
++    }
+     if (!el._events.has("onPaste")) return;
+     const data = e.clipboardData;
+     const text = data?.getData("text/plain") ?? "";
+@@ -7333,6 +8190,7 @@ class Player {
+    * (its font, box and wrapping) holds the text up to the caret and a
+    * marker where the caret is, as libraries for textarea carets do. */
+   caretBounds(el, field) {
++    if (field._inline) return field._inline.caret();
+     const style = getComputedStyle(field);
+     const area = field.tagName === "TEXTAREA";
+     const mirror = this._caretMirror ??= document.createElement("div");
+@@ -7383,15 +8241,22 @@ class Player {
+     if (field.value !== text) {
+       const end = field.selectionEnd;
+       const atEnd = end === field.value.length;
++      let caret = atEnd ? text.length : Math.min(end, text.length);
++      if (caret > 0 && caret < text.length &&
++          text.charCodeAt(caret - 1) >= 0xd800 && text.charCodeAt(caret - 1) <= 0xdbff &&
++          text.charCodeAt(caret) >= 0xdc00 && text.charCodeAt(caret) <= 0xdfff) caret--;
++      if (field._inline) {
++        // The browser owns history entries for this editing host. Removing
++        // it discards its menu entries as well as the editor's snapshots.
++        this.op_in([, id, el._config, el._inputClass], undefined, { text, caret });
++        this.selectionChanged(el, el._field);
++        return;
++      }
+       // The app's value is never cut to `maxLength`, as on every platform
+       // (the browser's `maxlength` limits only the user's edits).
+       field.value = text;
+       // Keep the caret as core and the native platforms do, at the end if it was there.
+       if (document.activeElement === field && field.selectionStart != null) {
+-        let caret = atEnd ? text.length : Math.min(end, text.length);
+-        if (caret > 0 && caret < text.length &&
+-            text.charCodeAt(caret - 1) >= 0xd800 && text.charCodeAt(caret - 1) <= 0xdbff &&
+-            text.charCodeAt(caret) >= 0xdc00 && text.charCodeAt(caret) <= 0xdfff) caret--;
+         field.setSelectionRange(caret, caret);
+         this.selectionChanged(el, field);
+       }
+@@ -9148,6 +10013,10 @@ class Player {
+           break;
+         }
+         if (document.activeElement !== field) field.focus();
++        if (field._inline) {
++          field._inline.replace(field.selectionStart, field.selectionEnd, args[0].replace(/\r\n?/g, "\n"), "command");
++          break;
++        }
+         if (!document.execCommand("insertText", false, args[0])) {
+           field.setRangeText(args[0], field.selectionStart, field.selectionEnd, "end");
+           field.dispatchEvent(new Event("input", { bubbles: true }));
+@@ -10938,7 +11807,14 @@ class Player {
+       this.clickPress(e);
+     });
+     window.addEventListener("pointermove", (e) => this.pointerMove(e), { passive: false });
+-    window.addEventListener("pointerup", (e) => this.pointerUp(e, false));
++    window.addEventListener("pointerup", (e) => {
++      this.pointerUp(e, false);
++      const editor = document.activeElement?._inline;
++      if (editor?.player === this && editor.dragging) {
++        editor.dragging = false;
++        this.selectionChanged(editor.view, editor.field);
++      }
++    });
+     window.addEventListener("pointercancel", (e) => this.pointerUp(e, true));
+     window.addEventListener("blur", () => {
+       this.hoverButtons = 0;
+@@ -10963,6 +11839,8 @@ class Player {
+     window.addEventListener("pointerup", (e) => this.textDragPointer(e), true);
+     // A selectable view's `onSelectionChange`: what a copy would give.
+     document.addEventListener("selectionchange", () => {
++      const editor = document.activeElement?._inline;
++      if (editor?.player === this) this.selectionChanged(editor.view, editor.field);
+       this.mendTextSelection();
+       this.areaSelectionChanged();
+     });
+diff --git a/docs/dev/input-decorations.md b/docs/dev/input-decorations.md
+index 6aa6a11..a5189d7 100644
+--- a/docs/dev/input-decorations.md
++++ b/docs/dev/input-decorations.md
+@@ -100,12 +100,40 @@ a cutting edit into the replacement of the whole range. The input's paragraph di
+ - GTK gives the preedit text the tags at the caret. Beside a chip those draw nothing, so the chip shows its own text
+   while an input method composes there.
+ 
+-## Web (designed)
+-
+-The browser's `textarea` cannot style ranges. Colors come from the CSS Custom Highlight API (`CSS.highlights`,
+-`::highlight()`), which styles ranges of the textarea's mirror without changing text where supported; fills, chips
+-and collapsed ranges need a mirror `div` with the same text and metrics laid over a transparent textarea's text, as
+-CodeMirror-less chat composers do. Until then the web draws the text undecorated.
++## Web
++
++An explicitly decorated multiline input uses a plain-text editable textbox. An empty decorations list opts in at
++mount, so the first keystroke starts in the same editor that will draw chips. Ordinary multiline fields and secure
++or single-line inputs still use browser form controls.
++
++A chip is a noneditable inline box. Its DOM contains the original range text; CSS paints its label and icon.
++The textbox value exposed to accessibility, the edit events and the clipboard use the original text. A DOM
++selection maps to UTF-16 offsets, including across a chip. The browser lays out the inline box, text and caret
++together, so the caret and pointer events use rectangles in the layout the user sees.
++
++The browser edits the DOM during typing and composition. Beforeinput target ranges widen partial atomic edits;
++clipboard operations and app insert commands use native edit commands. If an explicit command is refused, the
++draft keeps its original text and selection. Decoration updates wait until the browser has committed the
++composition, then run through the same native chip conversion as other decoration updates.
++When the editor is blurred, the value and decoration ranges are already current. The browser paints the
++pending chip's foreground and background with CSS Custom Highlights when available. The chip itself is
++created through a native transaction on refocus, before the next input. Without Highlights, the source
++text stays visible until refocus. A new, untouched controlled draft can be initialized before mounting.
++
++The browser decides which edits one Undo or Redo covers. The editor stores text, decoration ranges and selection
++at each edit. It matches the result of the native command to those snapshots, preserving as much of the original
++DOM and selection as possible. WebKit can send several history inputs for one command; the editor reads the final
++result once. The restored DOM supplies the text and the surviving chips supply their decoration ranges. Converting
++typed text into a chip uses a separate native edit: Undo removes the chip first, then the typing. Pruning
++snapshots limits editor memory; the browser can still undo and redo its own entries.
++A different controlled value creates a fresh editing host. Old native events cannot publish edits to the new draft.
++
++A trailing newline has an empty visual line. Its filler break, or the extra line feed the browser inserts into a
++text node, supplies the caret geometry and contributes no UTF-16 units to the value. Keeping the native text
++node lets the browser undo a line break without losing its earlier typing history.
++
++See `web/inline-input-browser.test.mjs` for the browser contract. The optional WebKit test uses an already installed
++driver via `NSH_WEBKIT_DRIVER`.
+ 
+ ## Headless
+ 

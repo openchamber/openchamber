@@ -1,0 +1,12 @@
+[
+  {
+    "id": "subagent-live-timer-elapsed",
+    "from": "subagent-live-tool-elapsed",
+    "steps": [{ "press": "subagent-live-enable-clock" }, { "waitFor": "subagent-live-first-second" }]
+  },
+  {
+    "id": "subagent-live-timer-expired",
+    "from": "subagent-live-retry-relative",
+    "steps": [{ "press": "subagent-live-enable-clock" }, { "waitFor": "subagent-live-second-second" }]
+  }
+]

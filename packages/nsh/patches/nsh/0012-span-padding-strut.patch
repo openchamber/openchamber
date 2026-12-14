@@ -1,0 +1,20 @@
+diff --git a/crates/nsh-platform-linux/src/text.rs b/crates/nsh-platform-linux/src/text.rs
+index 67bd3b8..8dfa847 100644
+--- a/crates/nsh-platform-linux/src/text.rs
++++ b/crates/nsh-platform-linux/src/text.rs
+@@ -1553,7 +1553,14 @@ impl TextEngine for PangoTextEngine {
+                 up = up.max(above);
+                 down = down.max(below);
+             }
+-            if style.line_height.0 > 0.0 {
++            // A span's padding (an empty attachment) is room beside its
++            // text, as CSS's inline padding: it reserves only the
++            // paragraph's box. Its span's own box (a smaller font spread
++            // over the line height) sits lower than the strut's and would
++            // grow the line, which the span's text, moved onto the strut,
++            // does not (`natural_line_heights`).
++            let spacer = a.height.0 <= 0.0 && root_strut.line_height.0 > 0.0;
++            if style.line_height.0 > 0.0 && !spacer {
+                 let (above, below) = reserve(&style, style.line_height.0);
+                 up = up.max(above);
+                 down = down.max(below);

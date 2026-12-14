@@ -1,0 +1,128 @@
+import { effect, keymap, signal, View, windowSize } from "nsh";
+import type { JSX, ViewRef } from "nsh";
+import { Dialog } from "nsh/base";
+
+import { shortcutCaptureFocused } from "../host/focus";
+import { t } from "../lib/i18n";
+import { DIALOG_BACKDROP, dialogRoot, DialogRootContext, NestedDialogShade } from "./dialog/dialog";
+import { holdDialogOpen } from "./dialog/open-dialogs";
+import { Edge } from "./edge";
+import { WINDOW_CORNERS, WINDOW_RADIUS } from "./window-corners";
+import { SettingsView, type SettingsViewProps } from "./settings-view";
+
+type CloseTarget = { close: () => void; area: ViewRef; priority: 1 };
+
+export type SettingsWindowProps = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  settings?: Omit<SettingsViewProps, "onClose" | "isWindowed">;
+  floatingMenuOpen?: boolean;
+  registerCloseTarget?: (target: CloseTarget) => () => void;
+  focusSettingsSearch?: () => boolean;
+  renderInOverlay?: (content: JSX.Element) => JSX.Element;
+  onOverlayClosed?: () => void;
+  testID?: string;
+};
+
+const SHADOW = "shadow-[0_2px_6px_-1px_rgba(0,0,0,0.053),0_12px_28px_-6px_rgba(0,0,0,0.107),0_32px_72px_-12px_rgba(0,0,0,0.16)] dark:shadow-[0_2px_6px_-1px_rgba(0,0,0,0.3),0_12px_28px_-6px_rgba(0,0,0,0.45),0_32px_72px_-12px_rgba(0,0,0,0.6)]";
+
+export function SettingsWindow(props: SettingsWindowProps) {
+  const root = dialogRoot(() => props.open, (open) => props.onOpenChange(open));
+  const area = signal<ViewRef | null>(null);
+  const close = () => {
+    if (props.open && !props.floatingMenuOpen && !root.nestedOpen()) props.onOpenChange(false);
+  };
+  const canCloseFromKeys = () => !props.floatingMenuOpen && !root.nestedOpen() && !shortcutCaptureFocused();
+  effect(() => {
+    if (props.open) return holdDialogOpen();
+  });
+  effect(() => {
+    if (!props.open || !canCloseFromKeys()) return;
+    return keymap.bind("escape", close, { when: "always" });
+  });
+  effect(() => {
+    if (!props.open || props.registerCloseTarget || !canCloseFromKeys()) return;
+    return keymap.bind("mod+w", close, { when: "always", overFocused: true });
+  });
+  effect(() => {
+    const register = props.registerCloseTarget;
+    const view = area();
+    if (!props.open || !register || !view) return;
+    return register({ close, area: view, priority: 1 });
+  });
+  const popup = () => (
+    <DialogRootContext.Provider value={root}>
+      <Dialog
+        open={props.open}
+        animation="fade"
+        role="dialog"
+        autoFocus={!props.focusSettingsSearch}
+        accessibilityDescription={t("settings.window.description")}
+        closeOnBackdropPress={!props.floatingMenuOpen}
+        closeOnEscape={canCloseFromKeys()}
+        closeOnSwipe={!props.floatingMenuOpen}
+        onOpen={() => { if (props.focusSettingsSearch && !props.focusSettingsSearch()) area()?.focus(); }}
+        onOpenChange={close}
+        onClose={() => { if (!props.open) props.onOverlayClosed?.(); }}
+        testID={props.testID ? `${props.testID}-dialog` : undefined}
+        backdropTestID={props.testID ? `${props.testID}-backdrop` : undefined}
+        class="flex-1 items-center justify-center pointer-events-none"
+        backdropClass={DIALOG_BACKDROP}
+      >
+        <View
+          ref={area.set}
+          focusable
+          testID={props.testID}
+          class={`relative pointer-events-auto ${WINDOW_CORNERS} bg-background ${SHADOW}`}
+          style={{ width: Math.min(windowSize().width * 0.9, 1200), height: Math.min(windowSize().height * 0.85, 900) }}
+        >
+          <View class={`h-full w-full overflow-hidden ${WINDOW_CORNERS}`}>
+            {/* A spread is read once when the view mounts, so each field is its own prop: pages that
+                arrive later (Routing once the server's settings land), the jump request and the
+                rest reach a window that is already open. */}
+            <SettingsView
+              forceMobile={props.settings?.forceMobile}
+              visiblePageSlugs={props.settings?.visiblePageSlugs}
+              registerBackHandler={props.settings?.registerBackHandler}
+              registerSearchFocus={props.settings?.registerSearchFocus}
+              initialMobileStage={props.settings?.initialMobileStage}
+              testID={props.settings?.testID}
+              isMobile={props.settings?.isMobile}
+              isVSCode={props.settings?.isVSCode}
+              accountPageClosed={props.settings?.accountPageClosed}
+              settingsSlug={props.settings?.settingsSlug}
+              setSettingsPage={props.settings?.setSettingsPage}
+              pages={props.settings?.pages}
+              newSettingPages={props.settings?.newSettingPages}
+              acknowledgeNewSettingPage={props.settings?.acknowledgeNewSettingPage}
+              closeShortcut={props.settings?.closeShortcut}
+              runtimeKey={props.settings?.runtimeKey}
+              getSearchResults={props.settings?.getSearchResults}
+              prepareSearchTarget={props.settings?.prepareSearchTarget}
+              jumpRequest={props.settings?.jumpRequest}
+              consumeJumpRequest={props.settings?.consumeJumpRequest}
+              revealSearchItem={props.settings?.revealSearchItem}
+              openPluginAdd={props.settings?.openPluginAdd}
+              target={props.settings?.target}
+              navGroupTarget={props.settings?.navGroupTarget}
+              selectTarget={props.settings?.selectTarget}
+              targetDialog={props.settings?.targetDialog}
+              renderMachineTarget={props.settings?.renderMachineTarget}
+              detailHistory={props.settings?.detailHistory}
+              onPageVisible={props.settings?.onPageVisible}
+              renderSnippetDialog={props.settings?.renderSnippetDialog}
+              renderPage={props.settings?.renderPage}
+              renderSidebar={props.settings?.renderSidebar}
+              onFocusPageHeading={props.settings?.onFocusPageHeading ?? (() => area()?.focus())}
+              onClose={close}
+              isWindowed
+            />
+          </View>
+          <Edge radius={WINDOW_RADIUS} outside class="border-oc-elevation-ring corner-squircle" />
+          <NestedDialogShade root={root} corners={WINDOW_CORNERS} testID={props.testID ? `${props.testID}-shade` : undefined} />
+        </View>
+      </Dialog>
+    </DialogRootContext.Provider>
+  );
+  return <>{props.renderInOverlay ? props.renderInOverlay(popup()) : popup()}</>;
+}

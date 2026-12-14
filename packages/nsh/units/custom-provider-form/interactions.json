@@ -1,0 +1,32 @@
+[
+  {
+    "id": "custom-provider-form-create-validated",
+    "from": "custom-provider-form-create",
+    "steps": [{ "press": "custom-provider-form-submit" }]
+  },
+  {
+    "id": "custom-provider-form-create-icon-picked",
+    "from": "custom-provider-form-create",
+    "steps": [{ "press": "custom-provider-form-icon-cloud" }]
+  },
+  {
+    "id": "custom-provider-form-create-typed",
+    "from": "custom-provider-form-create",
+    "steps": [{ "type": "custom-provider-form-provider-id", "text": "acme" }]
+  },
+  {
+    "id": "custom-provider-form-edit-expand-model",
+    "from": "custom-provider-form-edit",
+    "steps": [{ "focus": "custom-provider-form-model-0-toggle" }, { "key": "Enter" }]
+  },
+  {
+    "id": "custom-provider-form-edit-discover-and-import",
+    "from": "custom-provider-form-edit-discovery",
+    "steps": [
+      { "press": "custom-provider-form-discover" },
+      { "waitFor": "custom-provider-form-discovery-import" },
+      { "press": "custom-provider-form-discovery-import" },
+      { "waitFor": "custom-provider-form-model-2-toggle" }
+    ]
+  }
+]

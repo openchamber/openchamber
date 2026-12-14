@@ -1,0 +1,281 @@
+diff --git a/crates/nsh-platform-macos/Cargo.toml b/crates/nsh-platform-macos/Cargo.toml
+--- a/crates/nsh-platform-macos/Cargo.toml
++++ b/crates/nsh-platform-macos/Cargo.toml
+@@ -380,6 +380,7 @@
+ version = "0.3.2"
+ features = [
+     "std",
++    "block2",
+     "objc2-core-foundation",
+     "objc2-core-graphics",
+     "CADisplayLink",
+diff --git a/crates/nsh-platform-macos/src/app.rs b/crates/nsh-platform-macos/src/app.rs
+--- a/crates/nsh-platform-macos/src/app.rs
++++ b/crates/nsh-platform-macos/src/app.rs
+@@ -684,6 +684,7 @@
+ struct Running {
+     window: Retained<NSWindow>,
+     view: Rc<AppView>,
++    startup: Option<StartupWindow>,
+     keep_alive_on_close: bool,
+     quit_options: QuitRequestOptions,
+     quit_requests: QuitRequests,
+@@ -741,6 +742,123 @@
+         NSApplication::sharedApplication(surface.mtm).activate();
+     }
+     crate::box_none::shown(window);
++}
++
++/// The macOS package can opt in to a visible native window before its JS
++/// window exists. An unconfigured app host remains hidden.
++fn startup_window_id() -> Option<String> {
++    let info = objc2_foundation::NSBundle::mainBundle().infoDictionary()?;
++    let value = info.objectForKey(&NSString::from_str("NSHStartupWindowID"))?;
++    let id = value.downcast::<NSString>().ok()?.to_string();
++    (!id.is_empty()).then_some(id)
++}
++
++/// The result of waiting for the startup window's native content transaction.
++#[derive(Clone, Copy)]
++pub enum StartupPaint {
++    Painted,
++    NotRequired,
++    TimedOut,
++}
++
++type StartupWaiter = Box<dyn FnOnce(StartupPaint) + Send>;
++
++const STARTUP_PAINT_TIMEOUT_MS: u64 = 8_000;
++
++struct StartupWindow {
++    id: String,
++    submitted: bool,
++    result: Option<StartupPaint>,
++    waiters: Vec<StartupWaiter>,
++}
++
++/// Subscribe on any thread. The result is latched for late subscribers.
++pub fn wait_for_startup_paint(waiter: impl FnOnce(StartupPaint) + Send + 'static) {
++    dispatch2::DispatchQueue::main().exec_async(move || {
++        let mut waiter: Option<StartupWaiter> = Some(Box::new(waiter));
++        let result = RUNNING.with(|running| {
++            let mut running = running.borrow_mut();
++            let Some(startup) = running.as_mut().and_then(|running| running.startup.as_mut()) else {
++                return Some(StartupPaint::NotRequired);
++            };
++            if startup.result.is_none() {
++                startup.waiters.extend(waiter.take());
++            }
++            startup.result
++        });
++        if let (Some(waiter), Some(result)) = (waiter, result) {
++            waiter(result);
++        }
++    });
++}
++
++pub(crate) fn needs_startup_content(surface: &Surface, id: &str) -> bool {
++    RUNNING.with(|running| {
++        let Ok(running) = running.try_borrow() else { return false };
++        running.as_ref().is_some_and(|running| {
++            std::ptr::eq(&**running.view.surface(), surface)
++                && running.startup.as_ref().is_some_and(|startup| {
++                    startup.id == id && !startup.submitted
++                })
++        })
++    })
++}
++
++/// Called only after a correctly sized layout for the configured JS window.
++pub(crate) fn submit_startup_content(surface: &Surface, id: &str, window: &NSWindow) {
++    if !window.isVisible()
++        || NSApplication::sharedApplication(surface.mtm).isHidden()
++        || !needs_startup_content(surface, id)
++    {
++        return;
++    }
++    RUNNING.with(|running| {
++        if let Some(startup) = running.borrow_mut().as_mut().and_then(|running| running.startup.as_mut()) {
++            startup.submitted = true;
++        }
++    });
++    let key = surface.key();
++    use objc2_quartz_core::CATransaction;
++    CATransaction::begin();
++    let completion = block2::RcBlock::new(move || {
++        dispatch2::DispatchQueue::main().exec_async(move || {
++            finish_startup_paint(key, StartupPaint::Painted);
++        });
++    });
++    // SAFETY: Core Animation copies the block. It captures only the
++    // surface key and dispatches the acknowledgement to the main queue.
++    unsafe { CATransaction::setCompletionBlock(Some(&completion)) };
++    window.display();
++    CATransaction::commit();
++    CATransaction::flush();
++}
++
++fn finish_startup_paint(key: u64, result: StartupPaint) {
++    let Some((window, waiters)) = RUNNING.with(|running| {
++        let mut running = running.try_borrow_mut().ok()?;
++        let running = running.as_mut()?;
++        if running.view.surface().key() != key {
++            return None;
++        }
++        let startup = running.startup.as_mut()?;
++        let window = matches!(result, StartupPaint::Painted).then(|| running.window.clone());
++        let waiters = if startup.result.is_none() {
++            startup.result = Some(result);
++            std::mem::take(&mut startup.waiters)
++        } else {
++            Vec::new()
++        };
++        Some((window, waiters))
++    }) else {
++        return;
++    };
++    if let Some(window) = window {
++        window.orderOut(None);
++        eprintln!("nsh startup: content transaction completed; native startup window retired");
++    }
++    for waiter in waiters {
++        waiter(result);
++    }
+ }
+ 
+ /// The window of the standalone app whose surface is `surface`, while a
+@@ -935,7 +1053,46 @@
+         // The app starts once the links it was launched with came.
+         #[unsafe(method(applicationDidFinishLaunching:))]
+         fn did_finish_launching(&self, _notification: &NSNotification) {
+-            start_pending();
++            let initial = RUNNING.with(|running| {
++                let running = running.borrow();
++                let running = running.as_ref()?;
++                running.startup.as_ref()?;
++                Some((running.window.clone(), running.view.clone()))
++            });
++            let Some((window, view)) = initial else {
++                start_pending();
++                return;
++            };
++            let app = NSApplication::sharedApplication(view.surface().mtm);
++            if app.isHidden() {
++                RUNNING.with_borrow_mut(|running| {
++                    if let Some(running) = running {
++                        running.startup = None;
++                    }
++                });
++                start_pending();
++                return;
++            }
++
++            // The application has finished launching. Order its native
++            // window before running bundle code, which can block AppKit.
++            show_launched(&window, view.surface(), false);
++            if !app.isActive() {
++                window.orderFrontRegardless();
++            }
++            crate::window::main_shown(view.surface());
++            window.displayIfNeeded();
++            objc2_quartz_core::CATransaction::flush();
++            eprintln!("nsh startup: native display submitted visible={}", window.isVisible());
++            let key = view.surface().key();
++            crate::surface::after(STARTUP_PAINT_TIMEOUT_MS, move || {
++                finish_startup_paint(key, StartupPaint::TimedOut);
++            });
++            dispatch2::DispatchQueue::main().exec_async(|| {
++                eprintln!("nsh startup: loading bundle");
++                start_pending();
++                eprintln!("nsh startup: bundle load returned");
++            });
+         }
+ 
+         #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
+@@ -1456,6 +1613,13 @@
+     let held = loaded.is_none();
+     // The app starts once launching finished (`start_pending`), after the
+     // links it was launched with.
++    let startup_window_id = if matches!(&loaded, Some(App::Js(_)))
++        && policy == NSApplicationActivationPolicy::Regular
++    {
++        startup_window_id()
++    } else {
++        None
++    };
+     let pending = match loaded {
+         Some(App::Rust(root)) => Some(AppSource::Rust(root)),
+         Some(App::Js(bundle)) => Some(AppSource::Bundle(bundle)),
+@@ -1474,6 +1638,12 @@
+         *r.borrow_mut() = Some(Running {
+             window,
+             view,
++            startup: startup_window_id.map(|id| StartupWindow {
++                id,
++                submitted: false,
++                result: None,
++                waiters: Vec::new(),
++            }),
+             keep_alive_on_close: options.keep_alive_on_close,
+             quit_options: QuitRequestOptions::default(),
+             quit_requests: QuitRequests::default(),
+diff --git a/crates/nsh-platform-macos/src/lib.rs b/crates/nsh-platform-macos/src/lib.rs
+--- a/crates/nsh-platform-macos/src/lib.rs
++++ b/crates/nsh-platform-macos/src/lib.rs
+@@ -91,8 +91,8 @@
+ pub use crate::app::set_root;
+ pub use crate::{
+     app::{
+-        ActivationPolicy, AppOptions, AppSource, AppView, WindowDisplay, quit_app, run_app,
+-        set_components, set_ui_sets,
++        ActivationPolicy, AppOptions, AppSource, AppView, StartupPaint, WindowDisplay, quit_app,
++        run_app, set_components, set_ui_sets, wait_for_startup_paint,
+     },
+     image::AssetBase,
+     native::{ComponentContext, ComponentFactory, Components, NativeComponent, capture_web_view},
+diff --git a/crates/nsh-platform-macos/src/window.rs b/crates/nsh-platform-macos/src/window.rs
+--- a/crates/nsh-platform-macos/src/window.rs
++++ b/crates/nsh-platform-macos/src/window.rs
+@@ -458,6 +458,7 @@
+ /// A window of the app's own.
+ pub(crate) struct AppWindow {
+     window: Retained<NSWindow>,
++    app_id: String,
+     /// The window's delegate (AppKit holds it weakly).
+     _delegate: Retained<WindowDelegate>,
+     /// The dialog root it shows.
+@@ -1620,6 +1621,7 @@
+         id,
+         AppWindow {
+             window: window.clone(),
++            app_id: options.id.clone(),
+             _delegate: delegate,
+             view: view.clone(),
+             container,
+@@ -1786,7 +1788,9 @@
+ pub(crate) fn laid_out(surface: &Surface, id: NodeId, size: Size<Points>) {
+     let ready = surface.windows.try_borrow().is_ok_and(|windows| {
+         windows.get(&id).is_some_and(|w| {
+-            matches!(w.showing.get(), Showing::Waiting(_)) && w.reported.get() == Some(size)
++            w.reported.get() == Some(size)
++                && (matches!(w.showing.get(), Showing::Waiting(_))
++                    || crate::app::needs_startup_content(surface, &w.app_id))
+         })
+     });
+     if ready {
+@@ -1794,6 +1798,15 @@
+         crate::surface::after(0, move || {
+             if let Some(surface) = Surface::with_key(key) {
+                 first_frame(&surface, id);
++                let startup = surface.windows.try_borrow().ok().and_then(|windows| {
++                    let window = windows.get(&id)?;
++                    (window.reported.get() == Some(size)
++                        && crate::app::needs_startup_content(&surface, &window.app_id))
++                        .then(|| (window.app_id.clone(), window.window.clone()))
++                });
++                if let Some((app_id, window)) = startup {
++                    crate::app::submit_startup_content(&surface, &app_id, &window);
++                }
+             }
+         });
+     }

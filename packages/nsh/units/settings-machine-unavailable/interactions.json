@@ -1,0 +1,7 @@
+[
+  { "id": "offline-retry-pointer", "from": "machine-offline", "steps": [{ "press": "machine-offline-retry" }] },
+  { "id": "offline-retry-keyboard", "from": "machine-offline", "steps": [{ "key": "Tab" }, { "key": "Enter" }] },
+  { "id": "usage-use-local-keyboard", "from": "machine-usage-forbidden", "steps": [{ "focus": "machine-usage-forbidden-local" }, { "key": "Space" }] },
+  { "id": "checkout-project-keyboard-open", "from": "machine-local-checkout", "steps": [{ "key": "Tab" }, { "key": "Space" }] },
+  { "id": "checkout-project-keyboard-dismiss", "from": "machine-local-checkout", "steps": [{ "key": "Tab" }, { "key": "Space" }, { "key": "Escape" }] }
+]

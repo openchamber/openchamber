@@ -1,0 +1,16 @@
+[
+  {
+    "id": "project-actions-tab-ready-menu-open",
+    "from": "project-actions-tab-ready",
+    "steps": [
+      { "press": "project-actions-tab-ready-action-dev-menu-trigger" }
+    ]
+  },
+  {
+    "id": "project-actions-tab-ready-row-hover",
+    "from": "project-actions-tab-ready",
+    "steps": [
+      { "hover": "project-actions-tab-ready-action-deploy" }
+    ]
+  }
+]

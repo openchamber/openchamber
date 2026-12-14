@@ -1,0 +1,12 @@
+[
+  {
+    "id": "compaction-settings-base-auto-off",
+    "from": "compaction-settings-base",
+    "steps": [{ "press": "compaction-settings-base-auto" }]
+  },
+  {
+    "id": "compaction-settings-base-keep-open",
+    "from": "compaction-settings-base",
+    "steps": [{ "press": "compaction-settings-base-keep" }, { "waitFor": "compaction-settings-base-keep-item-default" }]
+  }
+]

@@ -1,0 +1,22 @@
+[
+  {
+    "id": "use-composer-rows-suggestion-applied",
+    "from": "use-composer-rows-suggestion",
+    "steps": [{ "focus": "use-composer-rows-suggestion-suggestion" }, { "key": "Enter" }]
+  },
+  {
+    "id": "use-composer-rows-mobile-suggestion-applied",
+    "from": "use-composer-rows-suggestion-mobile",
+    "steps": [{ "press": "use-composer-rows-suggestion-mobile-suggestion" }]
+  },
+  {
+    "id": "use-composer-rows-mobile-model-opened",
+    "from": "use-composer-rows-mobile",
+    "steps": [{ "press": "use-composer-rows-mobile-model" }]
+  },
+  {
+    "id": "use-composer-rows-creating-finished",
+    "from": "use-composer-rows-creating",
+    "steps": [{ "waitFor": "use-composer-rows-creating-creating" }, { "press": "use-composer-rows-creating-complete" }]
+  }
+]

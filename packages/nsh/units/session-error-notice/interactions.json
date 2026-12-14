@@ -1,0 +1,50 @@
+[
+  {
+    "id": "session-error-notice-response-open",
+    "from": "session-error-notice-response",
+    "steps": [
+      { "press": "session-error-notice-response-response-trigger" },
+      { "waitFor": "session-error-notice-response-response-body" }
+    ]
+  },
+  {
+    "id": "session-error-notice-response-closed-again",
+    "from": "session-error-notice-response",
+    "steps": [
+      { "press": "session-error-notice-response-response-trigger" },
+      { "waitFor": "session-error-notice-response-response-body" },
+      { "press": "session-error-notice-response-response-trigger" }
+    ]
+  },
+  {
+    "id": "session-error-notice-long-open",
+    "from": "session-error-notice-long",
+    "steps": [
+      { "focus": "session-error-notice-long-error-toggle" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "session-error-notice-long-closed-again",
+    "from": "session-error-notice-long",
+    "steps": [
+      { "press": "session-error-notice-long-error-toggle" },
+      { "press": "session-error-notice-long-error-toggle" }
+    ]
+  },
+  {
+    "id": "session-error-notice-diagnostics-hover",
+    "from": "session-error-notice-diagnostics",
+    "steps": [
+      { "hover": "session-error-notice-diagnostics-status" }
+    ]
+  },
+  {
+    "id": "session-error-notice-diagnostics-keyboard",
+    "from": "session-error-notice-diagnostics",
+    "steps": [
+      { "focus": "session-error-notice-diagnostics-status" },
+      { "key": "Enter" }
+    ]
+  }
+]

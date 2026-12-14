@@ -1,11 +1,12 @@
-import { colorScheme, effect, inputModality, keyboardFrame, lifecycle, network, pixelRatio, platform, reduceMotion, untracked, wakeCount, windowSize } from "nsh";
-import { Application, currentWindow, isAvailable as desktopAvailable } from "nsh/desktop";
+import { colorScheme, effect, inputModality, keyboardFrame, lifecycle, network, pixelRatio, platform, reduceMotion, untracked, UrlScheme, wakeCount, windowSize } from "nsh";
+import { Application, currentWindow } from "nsh/desktop";
 
 import { getRuntimeApiBaseUrl, IN_APP_ORIGIN } from "../state/runtime-switch";
 import { Capacitor } from "./capacitor/core";
 import { namedNodeMap } from "./attributes";
 import { type FocusedField, focusedField } from "./focus";
 import { openExternal } from "./open";
+import { desktopWindowsAvailable as desktopAvailable } from "./desktop-windows";
 
 export type HostListener = ((event: Event) => void) | { handleEvent(event: Event): void };
 
@@ -129,7 +130,9 @@ type HistoryState = string | number | boolean | null | { readonly [key: string]:
 
 type HistoryEntry = { url: string; state: HistoryState };
 
-const firstEntry: HistoryEntry = { url: "/", state: null };
+const pageAddress = platform.os === "web" ? UrlScheme.url() : null;
+const contextWindowId = pageAddress && URL.canParse(pageAddress) ? new URL(pageAddress).searchParams.get("contextWindow") : null;
+const firstEntry: HistoryEntry = { url: contextWindowId ? `/?${new URLSearchParams({ contextWindow: contextWindowId })}` : "/", state: null };
 
 const history = { entries: [firstEntry], index: 0 };
 
@@ -511,6 +514,28 @@ const windowProperties = {
 } satisfies PropertyDescriptorMap;
 
 export const installed = !("window" in globalThis);
+
+const PLAYER_FRAME_SIZE_PROPERTIES = ["innerWidth", "innerHeight", "outerWidth", "outerHeight", "screen", "visualViewport", "matchMedia"] as const;
+
+if (!installed && platform.os === "web") {
+  for (const name of PLAYER_FRAME_SIZE_PROPERTIES) Object.defineProperty(globalThis, name, { ...windowProperties[name], configurable: true, enumerable: true });
+  let webSize = untracked(windowSize);
+  effect(() => {
+    const next = windowSize();
+    untracked(() => {
+      if (next.width === webSize.width && next.height === webSize.height) return;
+      webSize = next;
+      globalThis.dispatchEvent(new Event("resize"));
+      mediaChanged();
+    });
+  });
+  effect(() => {
+    colorScheme();
+    reduceMotion();
+    inputModality();
+    untracked(mediaChanged);
+  });
+}
 
 if (installed) {
   for (const [name, descriptor] of Object.entries(windowProperties)) Object.defineProperty(globalThis, name, { ...descriptor, configurable: true, enumerable: true });

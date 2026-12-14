@@ -1,0 +1,85 @@
+[
+  {
+    "id": "toolbar-hover",
+    "from": "markdown-mermaid-base",
+    "steps": [
+      { "hover": "markdown-mermaid-base-viewport" }
+    ]
+  },
+  {
+    "id": "zoom-in",
+    "from": "markdown-mermaid-base",
+    "steps": [
+      { "hover": "markdown-mermaid-base-viewport" },
+      { "press": "markdown-mermaid-base-zoom-in" }
+    ]
+  },
+  {
+    "id": "zoom-out",
+    "from": "markdown-mermaid-base",
+    "steps": [
+      { "hover": "markdown-mermaid-base-viewport" },
+      { "press": "markdown-mermaid-base-zoom-out" }
+    ]
+  },
+  {
+    "id": "reset-with-keyboard",
+    "from": "markdown-mermaid-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "preview",
+    "from": "markdown-mermaid-base",
+    "steps": [
+      { "press": "markdown-mermaid-base-viewport" },
+      { "waitFor": "markdown-mermaid-base-preview" }
+    ]
+  },
+  {
+    "id": "copy-svg-source",
+    "from": "markdown-mermaid-base",
+    "steps": [
+      { "hover": "markdown-mermaid-base-viewport" },
+      { "press": "markdown-mermaid-base-copy" }
+    ]
+  },
+  {
+    "id": "copy-ascii",
+    "from": "markdown-mermaid-ascii",
+    "steps": [
+      { "press": "markdown-mermaid-mode" },
+      { "hover": "markdown-mermaid-ascii-block" },
+      { "press": "markdown-mermaid-ascii-copy" }
+    ]
+  },
+  {
+    "id": "copy-from-slot",
+    "from": "markdown-mermaid-rtl",
+    "steps": [
+      { "hover": "markdown-mermaid-rtl-copy" },
+      { "press": "markdown-mermaid-rtl-copy" }
+    ]
+  },
+  {
+    "id": "download-svg",
+    "from": "markdown-mermaid-base",
+    "steps": [
+      { "hover": "markdown-mermaid-base-viewport" },
+      { "press": "markdown-mermaid-base-download" }
+    ]
+  },
+  {
+    "id": "inert-preview",
+    "from": "markdown-mermaid-export",
+    "steps": [
+      { "press": "markdown-mermaid-export-block" },
+      { "press": "markdown-mermaid-empty-block" }
+    ]
+  }
+]

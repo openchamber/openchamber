@@ -1,0 +1,17 @@
+[
+  { "id": "account-page-devices-hover", "from": "account-page", "steps": [{ "waitFor": "account-page-account-acc-test-devices" }, { "hover": "account-page-account-acc-test-devices" }] },
+  { "id": "account-page-manage", "from": "account-page", "steps": [{ "waitFor": "account-page-account-acc-test-manage" }, { "focus": "account-page-account-acc-test-manage" }, { "key": "Enter" }] },
+  { "id": "account-page-manage-devices", "from": "account-page", "steps": [{ "press": "account-page-account-acc-test-devices" }] },
+  { "id": "account-page-delete", "from": "account-page", "steps": [{ "press": "account-page-delete-account" }] },
+  { "id": "account-page-machines-open", "from": "account-page", "steps": [{ "press": "account-page-machines" }] },
+  { "id": "account-page-add-account", "from": "account-page", "steps": [{ "press": "account-page-add" }, { "waitFor": "account-page-flow-open" }] },
+  { "id": "account-page-signout-open", "from": "account-page", "steps": [{ "press": "account-page-account-acc-test-signout" }, { "waitFor": "account-page-confirm-popup" }] },
+  { "id": "account-page-signout-cancelled", "from": "account-page", "steps": [{ "press": "account-page-account-acc-test-signout" }, { "waitFor": "account-page-confirm-decline" }, { "press": "account-page-confirm-decline" }] },
+  { "id": "account-page-signout-confirmed", "from": "account-page", "steps": [{ "press": "account-page-account-acc-test-signout" }, { "waitFor": "account-page-confirm-action" }, { "press": "account-page-confirm-action" }, { "waitFor": "account-page-signin" }] },
+  { "id": "account-page-signout-busy", "from": "account-page-signing-out", "steps": [{ "press": "account-page-signing-out-account-acc-test-signout" }, { "waitFor": "account-page-signing-out-confirm-action" }, { "press": "account-page-signing-out-confirm-action" }] },
+  { "id": "account-page-signin-flow", "from": "account-page-signed-out", "steps": [{ "focus": "account-page-signed-out-signin" }, { "key": "Enter" }, { "waitFor": "account-page-signed-out-flow-open" }] },
+  { "id": "account-page-flow-browser", "from": "account-page-waiting", "steps": [{ "press": "account-page-waiting-flow-open" }] },
+  { "id": "account-page-flow-cancelled", "from": "account-page-waiting", "steps": [{ "press": "account-page-waiting-flow-cancel" }, { "waitFor": "account-page-waiting-signin" }] },
+  { "id": "account-page-signin-busy", "from": "account-page-starting", "steps": [{ "press": "account-page-starting-signin" }] },
+  { "id": "account-page-cancel-busy", "from": "account-page-cancelling", "steps": [{ "press": "account-page-cancelling-flow-cancel" }] }
+]

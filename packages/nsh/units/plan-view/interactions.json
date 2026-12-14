@@ -1,0 +1,32 @@
+[
+  {
+    "id": "edit-preview",
+    "from": "plan",
+    "contract": "Preview is a pressed button. Enter, Space and tapping toggle the view without losing toolbar focus or changing the document.",
+    "steps": [{ "focus": "plan-mode" }, { "key": "Enter" }, { "waitFor": "plan-editor" }]
+  },
+  {
+    "id": "implement-session",
+    "from": "plan",
+    "contract": "Implement opens its menu, moves keyboard focus to a menu item, and accepts Enter or Space on the enabled session option. The confirmation dialog exposes Run as goal and Escape returns focus to its trigger.",
+    "steps": [{ "focus": "plan-implement" }, { "key": "Enter" }, { "press": "plan-implement-session" }]
+  },
+  {
+    "id": "improve-session",
+    "from": "plan",
+    "contract": "More actions opens its menu. Improve opens its submenu with Right Arrow or a press; Send to new session opens a confirmation with no goal checkbox.",
+    "steps": [{ "focus": "toolbar-more" }, { "key": "Enter" }, { "key": "ArrowRight" }, { "press": "plan-improve-session" }]
+  },
+  {
+    "id": "parallel-session",
+    "from": "plan",
+    "contract": "The enabled Run on several models menu item opens and focuses the parallel composer for the saved plan's project. The item is absent on a phone.",
+    "steps": [{ "press": "plan-implement" }, { "press": "plan-parallel" }]
+  },
+  {
+    "id": "no-worktree-while-unavailable",
+    "from": "no-git",
+    "contract": "The disabled Send to new worktree session menu item remains visible and cannot be activated; Escape closes the menu.",
+    "steps": [{ "press": "no-git-implement" }, { "key": "Escape" }]
+  }
+]

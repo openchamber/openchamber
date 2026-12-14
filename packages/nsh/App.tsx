@@ -1,56 +1,32 @@
-import "./src/host/install";
-import { host, mount, platform, Storage, Text, UrlScheme, View } from "nsh";
+import { mount } from "nsh";
 import { Window } from "nsh/desktop";
-import { Data, Native, Perf } from "openchamber-native";
 
-import { ChatScreen } from "./src/chat/ChatScreen";
-import { LiveChatScreen } from "./src/chat/LiveChatScreen";
-import { direction, initializeLocale } from "./src/lib/i18n";
-import { resolveWebConnection } from "./src/lib/web-connection";
-import { MobileChat } from "./src/mobile/MobileChat";
-import { SELECTION_KEY } from "./src/perf/selection-probe";
-import { DataScreen } from "./src/session/session-screen";
-import { fixtureSource } from "./src/sources/transcript-source";
+import { backgroundLaunch, desktopShell, Shell, startAppConnection } from "./AppContent";
+import { windowFrame, windowTitleBar } from "./src/host/title-bar";
 
-const fixtures = host.params.fixtures ? String(host.params.fixtures) : undefined;
-const perf = Perf.flags();
-const phone = platform.os === "ios" || platform.os === "android" || host.params.layout === "phone";
-const replay = fixtures !== undefined || perf.marks || perf.scrollLog || perf.autoSendMs != null;
-const diagnostics = host.params.dataDiagnostics === "true";
-const onSelection = host.params.selectionProbe ? (text: string) => void Storage.setItem(SELECTION_KEY, text) : undefined;
-
-// On the web the page's address names the server and the project (`?server=<origin>&project=<dir>`),
-// the server defaulting to the one that served the page; natively the environment does.
-if (!phone && !replay) {
-  if (platform.os === "web") {
-    const { server, project } = resolveWebConnection(UrlScheme.url() ?? null);
-    Data.connect(server, project);
-  } else {
-    Data.connect();
-  }
-}
-void initializeLocale();
-
-function Shell() {
-  return (
-    <View style={{ direction: direction() }} class="flex-1 bg-background">
-      <View class="flex-row items-center gap-2 border-b border-border px-3 py-2">
-        <Text class="text-foreground">OpenChamber</Text>
-        <Text testID="native-version" class="text-xs text-foreground opacity-60">{`native ${Native.version()}`}</Text>
-      </View>
-      {diagnostics ? <DataScreen /> : <LiveChatScreen />}
-    </View>
-  );
+function showApp(): void {
+  mount(() => (
+    <Window id="main" title="OpenChamber NSH Test" titleBar={windowTitleBar()} frame={windowFrame()} restoreBounds>
+      {() => <Shell />}
+    </Window>
+  ));
 }
 
-mount(() => (
-  <Window id="main" title="OpenChamber">
-    {() => phone ? (
-      <MobileChat replaySource={replay ? fixtureSource({ dir: fixtures }) : undefined} />
-    ) : replay ? (
-      <View style={{ direction: direction() }} class="flex-1">
-        <ChatScreen source={fixtureSource({ dir: fixtures })} onSelection={onSelection} />
-      </View>
-    ) : <Shell />}
-  </Window>
-));
+if (desktopShell && backgroundLaunch) {
+  const shell = desktopShell;
+  let foreground = false;
+  shell.keepBackgroundWindowAvailable(() => {
+    foreground = true;
+    shell.startAutoUpdates();
+    showApp();
+  });
+  void (async () => {
+    await startAppConnection();
+    if (foreground || !shell.server.canDetach()) {
+      shell.startAutoUpdates();
+      return;
+    }
+    shell.clearBackgroundWindowOpener();
+    await shell.requestQuit(false, false);
+  })();
+} else showApp();

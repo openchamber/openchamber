@@ -1,0 +1,8 @@
+[
+  {"id":"full-path","from":"local","steps":[{"hover":"folder-missing-local-text"}]},
+  {"id":"move-tooltip","from":"local","steps":[{"hover":"folder-missing-local-action-trigger"}]},
+  {"id":"move-busy-tooltip","from":"busy","steps":[{"hover":"folder-missing-busy-action-trigger"}]},
+  {"id":"move-local","from":"local","steps":[{"focus":"folder-missing-local-action"},{"key":"Enter"},{"waitFor":"folder-missing-local-dialog"}]},
+  {"id":"move-dismiss","from":"local","steps":[{"press":"folder-missing-local-action"},{"waitFor":"folder-missing-local-dialog"},{"key":"Escape"}]},
+  {"id":"move-machine","from":"remote","steps":[{"focus":"folder-missing-remote-action"},{"key":"Space"}]}
+]

@@ -1,0 +1,17 @@
+[
+  { "id": "visual-session-activity-on", "from": "visual-activity", "steps": [{ "focus": "visual-activity-activity-toggle" }, { "key": "Space" }] },
+  { "id": "visual-chat-size-reset", "from": "visual-density", "steps": [{ "focus": "visual-density-chat-size-reset" }, { "key": "Enter" }] },
+  { "id": "visual-font-menu", "from": "visual-density", "steps": [{ "focus": "visual-density-interface-font" }, { "key": "Enter" }] },
+  { "id": "visual-custom-fonts", "from": "visual-density", "steps": [{ "press": "visual-custom" }, { "waitFor": "visual-density-interface-font-custom" }] },
+  { "id": "visual-locked-fonts", "from": "visual-density", "steps": [{ "press": "visual-enterprise" }, { "press": "visual-density-interface-font" }] },
+  { "id": "visual-time-options", "from": "visual-localized", "steps": [{ "focus": "visual-localized-time-format" }, { "key": "Enter" }, { "key": "ArrowDown" }] },
+  { "id": "visual-week-options", "from": "visual-localized", "steps": [{ "press": "visual-localized-week-start" }, { "key": "Escape" }] },
+  { "id": "visual-hebrew-settings", "from": "visual-localized", "steps": [{ "press": "visual-hebrew" }] },
+  { "id": "visual-pwa-name-enter", "from": "visual-install", "steps": [{ "type": "visual-install-pwa-name", "text": "Preview Shell" }, { "key": "Enter" }] },
+  { "id": "visual-pwa-orientation-reset", "from": "visual-install", "steps": [{ "press": "visual-install-pwa-orientation-reset" }] },
+  { "id": "visual-pwa-keyboard-reset", "from": "visual-install", "steps": [{ "press": "visual-install-keyboard-mode-reset" }] },
+  { "id": "visual-installed-pwa", "from": "visual-install", "steps": [{ "press": "visual-mode-pwa" }] },
+  { "id": "visual-mobile-density", "from": "visual-mobile", "steps": [{ "press": "visual-mode-mobile" }] },
+  { "id": "visual-frameless-window", "from": "visual-window", "steps": [{ "press": "visual-mode-desktop" }] },
+  { "id": "visual-vscode-scrollbars", "from": "visual-theme", "steps": [{ "press": "visual-mode-vscode" }, { "waitFor": "visual-theme-scrollbars" }, { "press": "visual-theme-scrollbars" }] }
+]

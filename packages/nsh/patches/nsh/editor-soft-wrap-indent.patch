@@ -1,0 +1,190 @@
+diff --git a/crates/nsh-base/src/editor/display.rs b/crates/nsh-base/src/editor/display.rs
+index 5f1172e..08e381f 100644
+--- a/crates/nsh-base/src/editor/display.rs
++++ b/crates/nsh-base/src/editor/display.rs
+@@ -1516,8 +1516,7 @@ impl Iterator for LineRanges<'_> {
+ /// after opening punctuation. Whitespace never wraps (it hangs past the
+ /// edge), a row never ends inside a grapheme, and a replaced range never
+ /// splits (its label is one unit, broken around as an object replacement
+-/// character, [`last_break`]). Continuation rows start at the line's
+-/// indentation unless that is over half the width.
++/// character, [`last_break`]). Continuation rows start at the content edge.
+ fn wrap_line(fonts: &Fonts, width: Points, line: usize, start: usize, text: &str, out: &mut Laid) {
+     if text.is_ascii() {
+         wrap::<true>(fonts, width, line, start, text, out);
+@@ -1539,26 +1538,18 @@ fn wrap<const ASCII: bool>(
+ ) {
+     let width = width.0.max(1.0);
+     let lead = text.len() - text.trim_start_matches([' ', '\t']).len();
+-    let lead_width = fonts.run_width(start, &text[..lead]);
+     let mut faced = fonts.from(start);
+-    let indent = if lead_width > width / 2.0 {
+-        0.0
+-    } else {
+-        lead_width
+-    };
+-    let mut push = |range: Range<usize>, row_indent: f32, row_width: f32| {
++    let mut push = |range: Range<usize>, row_width: f32| {
+         out.rows.push(Row {
+             line,
+             first: range.start == 0,
+             range: start + range.start..start + range.end,
+-            indent: Points(row_indent),
++            indent: Points::ZERO,
+         });
+-        out.widths.push(row_indent + row_width);
++        out.widths.push(row_width);
+     };
+ 
+     let mut row_start = 0;
+-    let mut row_indent = 0.0;
+-    let mut available = width;
+     let mut x = 0.0;
+     let ascii = ASCII;
+     // An ASCII line's last break opportunity: after the last whitespace, and
+@@ -1571,14 +1562,14 @@ fn wrap<const ASCII: bool>(
+             Some(label) => label.width,
+             None => faced.advance(start + at, unit, x),
+         };
+-        while !blank && at > row_start && x + advance > available {
++        while !blank && at > row_start && x + advance > width {
+             let found = if ascii {
+                 break_at.filter(|&(offset, _)| offset > row_start)
+             } else {
+                 overflow_break(fonts, start, text, row_start, lead, at, x)
+             };
+             let (end, end_x) = found.unwrap_or((at, x));
+-            push(row_start..end, row_indent, end_x);
++            push(row_start..end, end_x);
+             // The new row starts at `end`: what lies before `at` moves
+             // along, and a tab among it advances from the new start.
+             let moved = &text[end..at];
+@@ -1588,8 +1579,6 @@ fn wrap<const ASCII: bool>(
+                 x - end_x
+             };
+             row_start = end;
+-            row_indent = indent;
+-            available = width - indent;
+             break_at = None;
+         }
+         x += advance;
+@@ -1598,7 +1587,7 @@ fn wrap<const ASCII: bool>(
+             break_at = Some((at + unit.len(), x));
+         }
+     }
+-    push(row_start..text.len(), row_indent, x);
++    push(row_start..text.len(), x);
+ }
+ 
+ /// The width of `text` (at byte `start` of the text) moved to a new row
+@@ -2310,16 +2299,16 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn continuation_rows_start_at_the_indentation() {
++    fn continuation_rows_start_at_the_content_edge() {
+         let buffer = Buffer::new("    aaaa bbbb");
+         let map = map(&buffer, Some(80.0), vec![]);
+         assert_eq!(ranges(&map), vec![0..9, 9..13]);
+         assert_eq!(map.row(0).indent, Points::ZERO);
+-        assert_eq!(map.row(1).indent, px(40.0));
+-        assert_eq!(map.x_of(&buffer, 9), px(40.0));
+-        assert_eq!(map.x_of(&buffer, 11), px(60.0));
++        assert_eq!(map.row(1).indent, Points::ZERO);
++        assert_eq!(map.x_of(&buffer, 9), px(0.0));
++        assert_eq!(map.x_of(&buffer, 11), px(20.0));
+         assert_eq!(map.offset_at(&buffer, 1, px(0.0)), 9);
+-        assert_eq!(map.offset_at(&buffer, 1, px(56.0)), 11);
++        assert_eq!(map.offset_at(&buffer, 1, px(16.0)), 11);
+     }
+ 
+     #[test]
+diff --git a/crates/nsh-base/src/editor/state.rs b/crates/nsh-base/src/editor/state.rs
+index c5ac9ed..fd1abbd 100644
+--- a/crates/nsh-base/src/editor/state.rs
++++ b/crates/nsh-base/src/editor/state.rs
+@@ -2299,19 +2299,17 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn a_wrapped_rows_carets_and_selections_count_its_indent_once() {
++    fn a_wrapped_rows_carets_and_selections_start_at_the_content_edge() {
+         let mut st = state("    aaaa bbbb cccc dddd\n");
+         st.display.set_wrap_width(Some(px(80.0)));
+         st.relayout();
+-        // The line wraps; its continuation rows start at its indentation.
+         let row = st.display.row(1);
+-        assert!(!row.first && row.indent == px(32.0), "{:?}", row.indent);
++        assert!(!row.first && row.indent == px(0.0), "{:?}", row.indent);
+         let start = row.range.start;
+-        // A caret after the row's first char: the indent and one char.
+         let caret = st.caret_point(start + 1);
+-        assert_eq!(caret, Pt::new(px(40.0), px(20.0)));
++        assert_eq!(caret, Pt::new(px(8.0), px(20.0)));
+         // A press there finds it again.
+-        assert_eq!(st.offset_at(Pt::new(px(41.0), px(30.0))), start + 1);
++        assert_eq!(st.offset_at(Pt::new(px(9.0), px(30.0))), start + 1);
+         // Selecting the line covers the first row to its end, not to
+         // where the next row starts.
+         let first_end = st.display.row(0).range.end;
+@@ -2321,7 +2319,7 @@ mod tests {
+             st.display.x_in(&st.buffer, 0, first_end)
+         );
+         assert_eq!(rects[1].origin.x, px(0.0));
+-        assert_eq!(rects[1].size.width, px(48.0));
++        assert_eq!(rects[1].size.width, px(16.0));
+     }
+ 
+     fn pairs(folds: &[FoldRange]) -> Vec<(usize, usize)> {
+diff --git a/crates/nsh-base/tests/base/editor.rs b/crates/nsh-base/tests/base/editor.rs
+index 67e9ed2..ee94e2e 100644
+--- a/crates/nsh-base/tests/base/editor.rs
++++ b/crates/nsh-base/tests/base/editor.rs
+@@ -1390,6 +1390,47 @@ fn markdown_heading_folds_hide_the_section_through_nested_headings() {
+     see(&mut app, "nested body");
+ }
+ 
++#[test]
++fn soft_wrap_starts_continuations_at_the_content_edge() {
++    #[component]
++    fn WrappedEditor() -> impl IntoElement {
++        view().w(px(100.0)).h(px(220.0)).child(
++            editor()
++                .default_value("    prefix continuation\nreference")
++                .line_numbers(false)
++                .folding(false)
++                .soft_wrap(true)
++                .size_full(),
++        )
++    }
++    let app = start_component::<WrappedEditor>("reference");
++    let screen = app.screen();
++    let bounds = |text: &str| screen.layout(text).unwrap().unwrap().bounds;
++    let continuation = bounds("text:continuation");
++    let reference = bounds("text:reference");
++    assert_eq!(continuation.origin.x, reference.origin.x);
++    assert!(continuation.origin.y < reference.origin.y);
++}
++
++#[test]
++fn soft_wrap_continuation_aligns_with_the_content_edge() {
++    #[component]
++    fn WrappedEditor() -> impl IntoElement {
++        editor()
++            .default_value("edge\n    first continuation")
++            .font_family("monospace")
++            .font_size(px(14.0))
++            .line_numbers(false)
++            .folding(false)
++            .soft_wrap(true)
++            .w(px(130.0))
++            .h(px(160.0))
++    }
++    let app = start_component::<WrappedEditor>("edge");
++    let x = |text| app.screen().layout(text).unwrap().unwrap().bounds.origin.x;
++    assert_eq!(x("text:continuation"), x("text:edge"));
++}
++
+ #[test]
+ fn a_fold_lane_reserves_its_width_beside_the_numbers() {
+     use nsh_base::{editor::EditorStyles, text_view::PartStyle};

@@ -1,0 +1,886 @@
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index 8d846797165d57c3e39d52be121e368375034ee6..65fb58abd17aadbbf63ad66f6dcd2d82ab50e89e 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -12376,15 +12376,9 @@ impl<M: TextEngine> Core<M> {
+                     // inline box's does: an empty attachment at each end in
+                     // the span's style, so its background spans it too.
+                     let (first, last) = span_padding(child, out.rtl);
+-                    let pad = |out: &mut AttributedText, spacers: &mut Vec<u32>, w: f32| {
+-                        if w > 0.0 {
+-                            spacers.push(out.len_utf16());
+-                            out.push_attachment(crate::geometry::size_pt(w, 0.0), inner);
+-                        }
+-                    };
+-                    pad(out, &mut parts.spacers, first);
++                    parts.push_span_padding(out, first, inner, true);
+                     self.collect_text(c, inner, out, parts, in_press || press);
+-                    pad(out, &mut parts.spacers, last);
++                    parts.push_span_padding(out, last, inner, false);
+                     // A link with a hint (its URL) hears the pointer come
+                     // over its characters and leave them. A span that takes
+                     // no presses (a `RichEditor`'s link mark: the editor's
+@@ -16986,3 +16980,18 @@ struct TextAttachments<'a> {
+     /// order ([`Core::attachments_of`]).
+     next_baseline: usize,
+ }
++
++impl TextAttachments<'_> {
++    fn push_span_padding(
++        &mut self,
++        text: &mut AttributedText,
++        width: f32,
++        style: ResolvedTextStyle,
++        leading: bool,
++    ) {
++        if width > 0.0 {
++            self.spacers.push(text.len_utf16());
++            self.alignments.push_span_padding(text, Points(width), style, leading);
++        }
++    }
++}
+diff --git a/crates/nsh-core/src/text.rs b/crates/nsh-core/src/text.rs
+index eba0217029519e9a3cf6a9ee48010a776603105f..79e7bcc403d0583c40af12ce8ad205ffba46056a 100644
+--- a/crates/nsh-core/src/text.rs
++++ b/crates/nsh-core/src/text.rs
+@@ -506,7 +506,7 @@ impl TextAttachment {
+     }
+ }
+ 
+-/// Optional alignment of inline attachments, keyed by their UTF-16 offsets.
++/// Optional layout properties of inline attachments, keyed by UTF-16 offset.
+ /// Kept separately so existing `TextAttachment` and `AttributedText` literals
+ /// and custom text engines remain source compatible.
+ #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+@@ -517,9 +517,33 @@ pub struct AttachmentAlignments {
+     /// has one (the first baseline of the text in it): the bits of the points, so the table
+     /// compares and hashes.
+     baselines: Vec<(u32, u32)>,
++    /// Synthetic span insets, with `true` at the leading edge.
++    span_paddings: Vec<(u32, bool)>,
+ }
+ 
+ impl AttachmentAlignments {
++    /// Whether the attachment opens (`true`) or closes (`false`) a span
++    /// whose padding it represents. A real inline view has no side.
++    #[doc(hidden)]
++    pub fn span_padding(&self, index: u32) -> Option<bool> {
++        self.span_paddings
++            .binary_search_by_key(&index, |&(at, _)| at)
++            .ok()
++            .map(|i| self.span_paddings[i].1)
++    }
++
++    /// A span inset must stay on the line of its content.
++    pub(crate) fn push_span_padding(
++        &mut self,
++        text: &mut AttributedText,
++        width: Points,
++        style: ResolvedTextStyle,
++        leading: bool,
++    ) {
++        self.span_paddings.push((text.len_utf16(), leading));
++        text.push_attachment(Size::new(width, Points::ZERO), style);
++    }
++
+     /// The alignment at `index`; unspecified attachments stand on the baseline.
+     pub fn get(&self, index: u32) -> VerticalAlign {
+         self.values
+@@ -601,9 +625,9 @@ impl AttachmentAlignments {
+         text.push_attachment(size, style);
+     }
+ 
+-    /// Whether all attachments use the default baseline alignment.
++    /// Whether the attachments have no extra layout properties.
+     pub fn is_empty(&self) -> bool {
+-        self.values.is_empty() && self.baselines.is_empty()
++        self.values.is_empty() && self.baselines.is_empty() && self.span_paddings.is_empty()
+     }
+ 
+     /// The text's layout hash including attachment alignment.
+@@ -1172,25 +1196,6 @@ impl AttributedText {
+             .map(|h| &*h.href)
+     }
+ 
+-    /// The empty attachments that stand for a span's padding, in order:
+-    /// each one's offset and whether it opens its span (its padding
+-    /// before the span's text) or closes it. Told by the styles around
+-    /// it: one that neither or both of its neighbors share is left out.
+-    #[doc(hidden)]
+-    pub fn span_paddings(&self) -> impl Iterator<Item = (u32, bool)> + '_ {
+-        let len = self.len_utf16();
+-        self.attachments
+-            .iter()
+-            .filter(|a| a.height <= Points::ZERO)
+-            .filter_map(move |a| {
+-                let style = self.span_at(a.index)?.style;
+-                let same = |i: u32| i < len && self.span_at(i).is_some_and(|s| s.style == style);
+-                let before = a.index.checked_sub(1).is_some_and(same);
+-                let after = same(a.index + 1);
+-                (before != after).then_some((a.index, after))
+-            })
+-    }
+-
+     /// Appends an attachment of `size` on the baseline.
+     pub fn push_attachment(&mut self, size: Size<Points>, style: ResolvedTextStyle) {
+         let index = self.len_utf16();
+@@ -2591,31 +2596,18 @@ mod tests {
+ 
+     #[test]
+     fn span_paddings_tell_the_side_of_their_span() {
+-        let plain = ResolvedTextStyle::default();
+-        let chip = ResolvedTextStyle {
+-            font_weight: 700,
+-            ..plain
+-        };
+-        let pad = size(px(4.0), px(0.0));
++        let style = ResolvedTextStyle::default();
++        let mut alignments = AttachmentAlignments::default();
+         let mut t = AttributedText::default();
+-        t.push("a ", plain);
+-        t.push_attachment(pad, chip);
+-        t.push("bc", chip);
+-        t.push_attachment(pad, chip);
+-        // A view in the text is no padding.
+-        t.push_attachment(size(px(8.0), px(8.0)), plain);
+-        // Padding that looks like the text around it has no side.
+-        t.push("d", plain);
+-        t.push_attachment(pad, plain);
+-        t.push("e", plain);
+-        // At the text's end.
+-        t.push_attachment(pad, chip);
+-        t.push("f", chip);
+-        t.push_attachment(pad, chip);
+-        assert_eq!(
+-            t.span_paddings().collect::<Vec<_>>(),
+-            [(2, true), (5, false), (10, true), (12, false)]
+-        );
++        t.push("a ", style);
++        alignments.push_span_padding(&mut t, px(5.6), style, true);
++        t.push("😀", style);
++        alignments.push_span_padding(&mut t, px(5.6), style, false);
++        t.push_attachment(size(px(8.0), px(0.0)), style);
++        assert_eq!(alignments.span_padding(2), Some(true));
++        assert_eq!(alignments.span_padding(5), Some(false));
++        assert_eq!(alignments.span_padding(6), None);
++        assert_ne!(alignments.layout_hash(&t), t.layout_hash());
+     }
+ 
+     #[test]
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/TextLayouts.java b/crates/nsh-platform-android/java/com/longbridge/nsh/TextLayouts.java
+index d729e09f7afa08c08c56f52cdb578a5a010abd4a..859414be918f412baf68a84f4aad9058840141b1 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/TextLayouts.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/TextLayouts.java
+@@ -333,6 +333,8 @@ final class TextLayouts {
+     private static final int STRIKE = 4;
+     private static final int BACKGROUND = 16;
+     private static final int HIDDEN = 32;
++    private static final int LEADING_PADDING = 4, TRAILING_PADDING = 5;
++    private static final char OPEN_PADDING = '\uFF08', CLOSE_PADDING = '\uFF09';
+ 
+     static final class Prepared {
+         final CharSequence text;
+@@ -491,6 +493,78 @@ final class TextLayouts {
+         }
+ 
+         StaticLayout buildOnce(CharSequence source, int widthPx, int ellipsizedPx) {
++            StaticLayout layout = buildPlatform(source, widthPx, ellipsizedPx, null, null);
++            if (!(source instanceof Spanned) || layout.getLineCount() < 2) return layout;
++            Spanned spans = (Spanned) source;
++            Padding[] paddings = spans.getSpans(0, source.length(), Padding.class);
++            if (paddings.length == 0) return layout;
++            java.util.Arrays.sort(paddings, (a, b) -> Integer.compare(spans.getSpanStart(a), spans.getSpanStart(b)));
++
++            int[] left = null, right = null;
++            android.icu.text.BreakIterator clusters = null;
++            for (int i = 0; i < paddings.length; i++) {
++                Padding pad = paddings[i];
++                int at = spans.getSpanStart(pad);
++                int cut = pad.leading() ? at + 1 : at;
++                if (cut == 0 || cut == source.length() || source.charAt(cut - 1) == '\n'
++                        || source.charAt(cut) == '\n') continue;
++                int line = layout.getLineForOffset(cut - 1);
++                if (layout.getLineEnd(line) != cut) continue;
++
++                // Minikin's emergency wrap measures each grapheme separately
++                // and ignores the bracket's usual line-break class. Give just
++                // this line room through the previous valid break, or through
++                // the whole edge cluster if it has to overflow an empty line.
++                if (clusters == null) {
++                    clusters = android.icu.text.BreakIterator.getCharacterInstance();
++                    clusters.setText(source.toString());
++                }
++                int from = cut, to = cut;
++                while (from > 0 && source.charAt(from - 1) == OPEN_PADDING
++                        && paddingAt(spans, from - 1)) from--;
++                while (to < source.length() && source.charAt(to) == CLOSE_PADDING
++                        && paddingAt(spans, to)) to++;
++                if (from == cut) {
++                    from = clusters.preceding(cut);
++                    while (from > 0 && source.charAt(from - 1) == OPEN_PADDING
++                            && paddingAt(spans, from - 1)) from--;
++                }
++                if (to == cut) {
++                    to = clusters.following(cut);
++                    while (to < source.length() && source.charAt(to) == CLOSE_PADDING
++                            && paddingAt(spans, to)) to++;
++                }
++
++                // The first repair may move the edge onto a fresh line that
++                // is still too narrow. Recheck it there, this time reserving
++                // enough room for the whole edge cluster to overflow together.
++                for (int repair = 0; repair < 2; repair++) {
++                    line = layout.getLineForOffset(cut - 1);
++                    if (layout.getLineEnd(line) != cut) break;
++                    int lineStart = layout.getLineStart(line);
++                    int margin = lineStart == 0 || source.charAt(lineStart - 1) == '\n' ? Math.round(indent) : 0;
++                    boolean move = repair == 0 && lineStart < from;
++                    float room = Layout.getDesiredWidth(source, lineStart, move ? from : to, paint);
++                    int inset = widthPx - margin - (int) Math.ceil(room);
++                    // setIndents repeats the last slot. Leave a zero after the
++                    // furthest line we changed so following lines keep their width.
++                    if (left == null || left.length <= line + 1) {
++                        left = left == null ? new int[line + 2] : java.util.Arrays.copyOf(left, line + 2);
++                        right = right == null ? new int[line + 2] : java.util.Arrays.copyOf(right, line + 2);
++                    }
++                    Layout.Alignment alignment = layout.getParagraphAlignment(line);
++                    boolean rtl = layout.getParagraphDirection(line) < 0;
++                    left[line] = alignment == Layout.Alignment.ALIGN_CENTER ? inset / 2
++                            : (alignment == Layout.Alignment.ALIGN_OPPOSITE) != rtl ? inset : 0;
++                    right[line] = inset - left[line];
++                    layout = buildPlatform(source, widthPx, ellipsizedPx, left, right);
++                }
++            }
++            return layout;
++        }
++
++        private StaticLayout buildPlatform(CharSequence source, int widthPx, int ellipsizedPx,
++                                           int[] left, int[] right) {
+             // Break strategy and hyphenation match the PrecomputedText params,
+             // so the builder reuses its glyph measurements. LineBreaker's
+             // constants are the setters' type (Android Lint) and equal
+@@ -502,6 +576,7 @@ final class TextLayouts {
+                     .setLineSpacing(0f, 1f)
+                     .setBreakStrategy(LineBreaker.BREAK_STRATEGY_SIMPLE)
+                     .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
++            if (left != null) b.setIndents(left, right);
+             if (android.os.Build.VERSION.SDK_INT >= 35) {
+                 // `obtain` hands out pooled builders and does not reset these
+                 // two: a TextView in an app targeting 35 or later leaves them
+@@ -597,7 +672,17 @@ final class TextLayouts {
+                           float shadowDx, float shadowDy, float shadowRadius, float[] attachments,
+                           String strutFamily, int strutWeight, boolean strutItalic, float strutSize,
+                           float strutLineHeight) {
+-        SpannableString s = new SpannableString(text);
++        // Android typesets every ReplacementSpan as an object replacement
++        // character, with a break on either side. Use fullwidth bracket
++        // line-breaking classes for padding while preserving UTF-16 offsets.
++        char[] withPadding = null;
++        for (int i = 0; i + 4 < attachments.length; i += 5) {
++            int at = (int) attachments[i], kind = (int) attachments[i + 3];
++            if (at < 0 || at >= text.length() || (kind != LEADING_PADDING && kind != TRAILING_PADDING)) continue;
++            if (withPadding == null) withPadding = text.toCharArray();
++            withPadding[at] = kind == LEADING_PADDING ? OPEN_PADDING : CLOSE_PADDING;
++        }
++        SpannableString s = new SpannableString(withPadding == null ? text : new String(withPadding));
+         TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+         paint.density = density;
+         if ((shadowColor >>> 24) != 0) {
+@@ -683,10 +768,16 @@ final class TextLayouts {
+         for (int i = 0; i + 4 < attachments.length; i += 5) {
+             int at = (int) attachments[i];
+             if (at < 0 || at >= text.length()) continue;
+-            float baseline = attachments[i + 4];
+-            s.setSpan(new Attachment(Math.round(attachments[i + 1] * density), Math.round(attachments[i + 2] * density),
+-                    (int) attachments[i + 3], baseline < 0 ? -1 : Math.round(baseline * density)), at, at + 1,
+-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
++            int kind = (int) attachments[i + 3], width = Math.round(attachments[i + 1] * density);
++            Object span;
++            if (kind == LEADING_PADDING || kind == TRAILING_PADDING) {
++                span = new Padding(width, s.charAt(at));
++            } else {
++                float baseline = attachments[i + 4];
++                span = new Attachment(width, Math.round(attachments[i + 2] * density),
++                        kind, baseline < 0 ? -1 : Math.round(baseline * density));
++            }
++            s.setSpan(span, at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+         }
+         // `encode` packs the writing direction and the layout direction in.
+         int writing = (align >> 4) & 3;
+@@ -868,12 +959,12 @@ final class TextLayouts {
+         CharSequence text = l.getText();
+         if (!(text instanceof Spanned)) return new float[0];
+         Spanned spanned = (Spanned) text;
+-        Attachment[] spans = spanned.getSpans(0, text.length(), Attachment.class);
++        InlineObject[] spans = spanned.getSpans(0, text.length(), InlineObject.class);
+         java.util.Arrays.sort(spans, (a, b) -> spanned.getSpanStart(a) - spanned.getSpanStart(b));
+         float[] out = new float[spans.length * 2];
+         int lines = shownLines(l);
+         for (int i = 0; i < spans.length; i++) {
+-            Attachment a = spans[i];
++            InlineObject a = spans[i];
+             int at = spanned.getSpanStart(a);
+             int line = l.getLineForOffset(at);
+             boolean shown = lines > 0 && at < l.getLineEnd(lines - 1);
+@@ -885,9 +976,9 @@ final class TextLayouts {
+             }
+             float x = l.getPrimaryHorizontal(at);
+             // Right to left, the placeholder extends left of its offset.
+-            if (l.isRtlCharAt(at)) x -= a.width;
++            if (l.isRtlCharAt(at)) x -= a.width();
+             out[i * 2] = x / density;
+-            out[i * 2 + 1] = (l.getLineBaseline(line) - a.ascent) / density;
++            out[i * 2 + 1] = (l.getLineBaseline(line) - a.ascent()) / density;
+         }
+         return out;
+     }
+@@ -1180,6 +1271,8 @@ final class TextLayouts {
+             if (spanned == null || spanned.getSpans(at, next, Hidden.class).length == 0) {
+                 for (int i = at; i < next; i++) {
+                     char c = text.charAt(i);
++                    if ((c == OPEN_PADDING || c == CLOSE_PADDING) && spanned != null
++                            && spanned.getSpans(i, i + 1, Padding.class).length != 0) continue;
+                     if (c != '\uFFFC') {
+                         out.append(c);
+                         continue;
+@@ -1202,12 +1295,50 @@ final class TextLayouts {
+         return copied(text, start, end, NO_COPIES, NO_COPY_TEXTS);
+     }
+ 
++    private interface InlineObject {
++        int width();
++        int ascent();
++    }
++
++    private static boolean paddingAt(Spanned text, int at) {
++        return text.getSpans(at, at + 1, Padding.class).length > 0;
++    }
++
++    /** A transparent bracket with the inset's advance and the span's font metrics. */
++    private static final class Padding extends MetricAffectingSpan implements InlineObject {
++        private final int width;
++        private final String bracket;
++
++        Padding(int width, char bracket) {
++            this.width = width;
++            this.bracket = String.valueOf(bracket);
++        }
++
++        @Override public int width() { return width; }
++        @Override public int ascent() { return 0; }
++        boolean leading() { return bracket.charAt(0) == OPEN_PADDING; }
++
++        @Override
++        public void updateMeasureState(TextPaint paint) {
++            paint.setLetterSpacing(0);
++            float advance = paint.measureText(bracket);
++            if (advance > 0) paint.setTextScaleX(paint.getTextScaleX() * width / advance);
++        }
++
++        @Override
++        public void updateDrawState(TextPaint paint) {
++            updateMeasureState(paint);
++            paint.setAlpha(0);
++            paint.clearShadowLayer();
++        }
++    }
++
+     /**
+      * An attachment's placeholder: its size, placed in its line by its
+      * `verticalAlign` (as `AttachmentAlignments::ascent` in nsh-core places it, with
+      * the run's font metrics); the line grows to hold it. Draws nothing.
+      */
+-    static final class Attachment extends android.text.style.ReplacementSpan {
++    static final class Attachment extends android.text.style.ReplacementSpan implements InlineObject {
+         /** `verticalAlign`: on the baseline, at the font's top, at its bottom, in the middle. */
+         static final int BASELINE = 0, TEXT_TOP = 1, TEXT_BOTTOM = 2, MIDDLE = 3;
+         final int width, height, align;
+@@ -1228,6 +1359,9 @@ final class TextLayouts {
+             this.ascent = baseline < 0 ? height : Math.min(baseline, height);
+         }
+ 
++        @Override public int width() { return width; }
++        @Override public int ascent() { return ascent; }
++
+         @Override
+         public int getSize(Paint paint, CharSequence text, int start, int end, Paint.FontMetricsInt fm) {
+             if (align != BASELINE) {
+diff --git a/crates/nsh-platform-android/src/text.rs b/crates/nsh-platform-android/src/text.rs
+index 0cb0e5aa0afa413faf8f95ba833a153b05ff4e87..eb21425d5c18952d92630a65a2e7d1ac466d152c 100644
+--- a/crates/nsh-platform-android/src/text.rs
++++ b/crates/nsh-platform-android/src/text.rs
+@@ -216,7 +216,8 @@ fn prepare_options(
+     let shadow = text.shadow;
+     let strut = text.paragraph_strut_or_first();
+     // Offset, width, height, `verticalAlign` (0 baseline, 1 text top,
+-    // 2 text bottom, 3 middle) and how far below its top its own
++    // 2 text bottom, 3 middle, 4 leading padding, 5 trailing padding)
++    // and how far below its top its own
+     // baseline is (the first baseline of the text in it; negative: it has none):
+     // `TextLayouts.Attachment` places it as
+     // `AttachmentAlignments::ascent` does, with the run's font metrics.
+@@ -224,11 +225,15 @@ fn prepare_options(
+         .attachments
+         .iter()
+         .flat_map(|a| {
+-            let align = match alignments.get(a.index) {
+-                nsh_core::VerticalAlign::Baseline => 0.0,
+-                nsh_core::VerticalAlign::TextTop => 1.0,
+-                nsh_core::VerticalAlign::TextBottom => 2.0,
+-                nsh_core::VerticalAlign::Middle => 3.0,
++            let align = match alignments.span_padding(a.index) {
++                Some(true) => 4.0,
++                Some(false) => 5.0,
++                None => match alignments.get(a.index) {
++                    nsh_core::VerticalAlign::Baseline => 0.0,
++                    nsh_core::VerticalAlign::TextTop => 1.0,
++                    nsh_core::VerticalAlign::TextBottom => 2.0,
++                    nsh_core::VerticalAlign::Middle => 3.0,
++                },
+             };
+             let baseline = alignments.baseline(a.index).map_or(-1.0, |b| b.0.max(0.0));
+             [a.index as f32, a.width.0, a.height.0, align, baseline]
+diff --git a/crates/nsh-platform-android/tests/java/com/longbridge/nsh/LineLimitTest.java b/crates/nsh-platform-android/tests/java/com/longbridge/nsh/LineLimitTest.java
+index 33d5b286761de7cecc4a6702bb28243e493b6324..cafa6dec1da187c3fa11b030fab791746f24fb3f 100644
+--- a/crates/nsh-platform-android/tests/java/com/longbridge/nsh/LineLimitTest.java
++++ b/crates/nsh-platform-android/tests/java/com/longbridge/nsh/LineLimitTest.java
+@@ -32,6 +32,9 @@ public final class LineLimitTest extends android.app.Instrumentation {
+         failed += run("an attachment past a clipped limit is cut off", LineLimitTest::clippedAttachment);
+         failed += run("a point below a clipped limit hits its last line", LineLimitTest::clippedHit);
+         failed += run("an ellipsized limit and no limit are unchanged", LineLimitTest::unchanged);
++        failed += run("inline padding wraps with its text", LineLimitTest::wrappedPadding);
++        failed += run("padding and its glyph overflow a narrow line together", LineLimitTest::narrowPadding);
++        failed += run("padding stays with an oversized glyph after preceding text", LineLimitTest::narrowPaddingAfterText);
+         report.append(failed == 0 ? "ok" : failed + " failed").append('\n');
+         android.os.Bundle result = new android.os.Bundle();
+         result.putString(android.app.Instrumentation.REPORT_KEY_STREAMRESULT, report.toString());
+@@ -70,6 +73,50 @@ public final class LineLimitTest extends android.app.Instrumentation {
+         return TextLayouts.lines(layout, DENSITY).length / TextLayouts.LINE_FLOATS;
+     }
+ 
++    private static String wrappedPadding() {
++        String text = "prefix \uFFFCretry\uFFFC";
++        int leading = text.indexOf('\uFFFC'), trailing = text.length() - 1;
++        TextLayouts.Prepared prepared = preparePadding(text, leading, trailing);
++        int width = (int) Math.ceil(prepared.paint.measureText("prefix ") + 12 * DENSITY);
++        android.text.Layout layout = prepared.layout(width);
++        int code = layout.getLineForOffset(leading + 1);
++        if (code != 1 || layout.getLineForOffset(leading) != code || layout.getLineForOffset(trailing) != code) {
++            return "padding did not move to the second line with retry";
++        }
++        String copied = TextLayouts.shown(layout.getText(), 0, text.length());
++        return copied.equals("prefix retry") ? null : copied;
++    }
++
++    private static String narrowPadding() {
++        String text = "\uFFFCx\uFFFC";
++        TextLayouts.Prepared prepared = preparePadding(text, 0, 2);
++        int width = Math.round(8 * DENSITY);
++        android.text.Layout layout = prepared.layout(width);
++        if (layout.getLineCount() != 1) return "a one-glyph chip used " + layout.getLineCount() + " lines";
++        if (layout.getLineWidth(0) <= width) return "the chip lost some of its advance";
++        return null;
++    }
++
++    private static String narrowPaddingAfterText() {
++        String text = "(\uFFFCW\uFFFC";
++        TextLayouts.Prepared prepared = preparePadding(text, 1, 3);
++        int width = Math.round(16 * DENSITY);
++        android.text.Layout layout = prepared.layout(width);
++        if (layout.getLineCount() != 2 || layout.getLineStart(1) != 1) {
++            return "the opening parenthesis and the chip do not occupy one line each";
++        }
++        if (layout.getLineWidth(1) <= width) return "the chip lost some of its advance";
++        return null;
++    }
++
++    private static TextLayouts.Prepared preparePadding(String text, int leading, int trailing) {
++        int[] ints = {0, text.length(), 400, 0, 0xff000000, 0, -1, -1, 0, 0, 0};
++        float[] floats = {16, 24, 0, 0, 0, 0, 0, 0};
++        float[] attachments = {leading, 7, 0, 4, -1, trailing, 7, 0, 5, -1};
++        return (TextLayouts.Prepared) TextLayouts.prepare(text, ints, floats, new String[0],
++                TextLayouts.ALIGN_LEFT, 0, CLIP, DENSITY, 0, 0, 0, 0, 0, attachments, null, 400, false, 16, 24);
++    }
++
+     private static String clippedLines() {
+         Object layout = layout(prepare(1, CLIP, new float[0]));
+         int lines = lineCount(layout);
+diff --git a/crates/nsh-platform-ios/src/text.rs b/crates/nsh-platform-ios/src/text.rs
+index 2bc9a7319bb321a121ddc7f58c66315ec97d73b0..233bdfc42ee243464cd650274445549685a87543 100644
+--- a/crates/nsh-platform-ios/src/text.rs
++++ b/crates/nsh-platform-ios/src/text.rs
+@@ -868,7 +868,11 @@ impl CoreTextEngine {
+         // the kind lines break outside of beside any text, as beside a
+         // placeholder. One UTF-16 unit too, and never drawn (its run
+         // delegate stands for it).
+-        for (index, opens) in text.span_paddings() {
++        for attachment in &text.attachments {
++            let index = attachment.index;
++            let Some(opens) = alignments.span_padding(index) else {
++                continue;
++            };
+             let bracket = CFString::from_static_str(if opens { "\u{ff08}" } else { "\u{ff09}" });
+             let range = CFRange {
+                 location: index as CFIndex,
+diff --git a/crates/nsh-platform-linux/src/text.rs b/crates/nsh-platform-linux/src/text.rs
+index 181d04b3ff3c3d6d1c2c4f90af97e3ed30e287f6..7ec070ac14a7af4fb33a4f5a933f6d22431f534c 100644
+--- a/crates/nsh-platform-linux/src/text.rs
++++ b/crates/nsh-platform-linux/src/text.rs
+@@ -1629,14 +1629,11 @@ impl TextEngine for PangoTextEngine {
+             // A span's padding stays on the line of the span's own text
+             // beside it, as a CSS inline box's padding does: no line break
+             // between the padding and the span's first or last character.
+-            if a.height.0 <= 0.0 {
+-                let same = |i: u32| text.span_at(i).map(|s| s.style) == Some(style);
+-                let joined = if end < s.len() && same(a.index + 1) {
+-                    Some((start, end + s[end..].chars().next().map_or(0, char::len_utf8)))
+-                } else if a.index > 0 && same(a.index - 1) {
+-                    s[..start].char_indices().next_back().map(|(i, _)| (i, end))
++            if let Some(leading) = alignments.span_padding(a.index) {
++                let joined = if leading {
++                    s[end..].chars().next().map(|c| (start, end + c.len_utf8()))
+                 } else {
+-                    None
++                    s[..start].char_indices().next_back().map(|(i, _)| (i, end))
+                 };
+                 if let Some((from, to)) = joined {
+                     let mut keep = no_breaks();
+diff --git a/crates/nsh-platform-macos/src/text.rs b/crates/nsh-platform-macos/src/text.rs
+index 0c7f208241ca688e53c4643314df50fccd1cfd3e..8943da066be477a2c4cd1f2e409eab2c5a0e0ac7 100644
+--- a/crates/nsh-platform-macos/src/text.rs
++++ b/crates/nsh-platform-macos/src/text.rs
+@@ -636,7 +636,11 @@ impl CoreTextEngine {
+         // the kind lines break outside of beside any text, as beside a
+         // placeholder. One UTF-16 unit too, and never drawn (its run
+         // delegate stands for it).
+-        for (index, opens) in text.span_paddings() {
++        for attachment in &text.attachments {
++            let index = attachment.index;
++            let Some(opens) = alignments.span_padding(index) else {
++                continue;
++            };
+             let bracket = CFString::from_static_str(if opens { "\u{ff08}" } else { "\u{ff09}" });
+             let range = CFRange {
+                 location: index as CFIndex,
+diff --git a/crates/nsh-platform-web/src/text.rs b/crates/nsh-platform-web/src/text.rs
+index 1e6e45451f779cf22d0d3f8cdd090d779ecf83e8..e26dc164ddee094c3c98b0318de6382322d30625 100644
+--- a/crates/nsh-platform-web/src/text.rs
++++ b/crates/nsh-platform-web/src/text.rs
+@@ -291,9 +291,9 @@ enum AtomKind {
+     /// A forced line break.
+     Newline,
+     /// An inline attachment: width, how far its top is above the baseline,
+-    /// and what its line reserves above and below the baseline
+-    /// (`TextAttachment::ascent` and `extent`).
+-    Attachment(f32, f32, f32, f32),
++    /// what its line reserves above and below the baseline, and which side
++    /// of its span it pads (`true` for leading, `false` for trailing).
++    Attachment(f32, f32, f32, f32, Option<bool>),
+ }
+ 
+ /// A piece of text that is never broken across lines (except words wider
+@@ -500,6 +500,8 @@ impl wrap::Item for Atom {
+             AtomKind::Text => wrap::Piece::Text,
+             AtomKind::Space => wrap::Piece::Space,
+             AtomKind::Newline => wrap::Piece::Newline,
++            AtomKind::Attachment(_, _, _, _, Some(true)) => wrap::Piece::LeadingInset,
++            AtomKind::Attachment(_, _, _, _, Some(false)) => wrap::Piece::TrailingInset,
+             AtomKind::Attachment(..) => wrap::Piece::Object,
+         }
+     }
+@@ -635,7 +637,7 @@ struct Recent {
+ 
+ /// An attachment's width, top above the baseline and extent above and
+ /// below it.
+-type AttachmentBox = (f32, f32, f32, f32);
++type AttachmentBox = (f32, f32, f32, f32, Option<bool>);
+ 
+ /// Texts at least this long (UTF-16 units) are kept for the edits after
+ /// them ([`Recent`]); shorter ones are prepared again whole, quickly.
+@@ -848,11 +850,11 @@ impl WebTextEngine {
+                     if newline {
+                         push(out, "", AtomKind::Newline, at, at + len);
+                         pos = next;
+-                    } else if let Some(&(w, top, up, down)) = attachment {
++                    } else if let Some(&(w, top, up, down, padding)) = attachment {
+                         push(
+                             out,
+                             "",
+-                            AtomKind::Attachment(w, top, up, down),
++                            AtomKind::Attachment(w, top, up, down, padding),
+                             at,
+                             at + len,
+                         );
+@@ -1140,7 +1142,7 @@ impl WebTextEngine {
+         for (i, atom) in p.atoms.iter().enumerate() {
+             while wide.next_if(|w| w.end <= i).is_some() {}
+             match wide.peek() {
+-                Some(w) if w.contains(&i) => {
++                Some(w) if w.contains(&i) && atom.kind == AtomKind::Text => {
+                     let run = &p.styles[atom.style as usize];
+                     let mut at = atom.start;
+                     let mut from = 0;
+@@ -1209,7 +1211,7 @@ impl WebTextEngine {
+                     above = above.max(lead + s.ascent);
+                     text_above = text_above.max(lead + s.ascent);
+                     below = below.max(h - lead - s.ascent);
+-                    if let AtomKind::Attachment(_, _, up, down) = atom.kind {
++                    if let AtomKind::Attachment(_, _, up, down, _) = atom.kind {
+                         above = above.max(up);
+                         attachment_above = attachment_above.max(up);
+                         height = height.max(up + down);
+@@ -1274,7 +1276,13 @@ impl WebTextEngine {
+                 let (up, down) = alignments.extent(a, font);
+                 (
+                     a.index,
+-                    (a.width.0, alignments.ascent(a, font).0, up.0, down.0),
++                    (
++                        a.width.0,
++                        alignments.ascent(a, font).0,
++                        up.0,
++                        down.0,
++                        alignments.span_padding(a.index),
++                    ),
+                 )
+             })
+             .collect();
+diff --git a/crates/nsh-platform-web/src/text/wrap.rs b/crates/nsh-platform-web/src/text/wrap.rs
+index 6756186ee2bd9d99e7f80a977d160ef29f828d04..3d30d77cca635ea0aefd9346ca17abd3e0d65ffd 100644
+--- a/crates/nsh-platform-web/src/text/wrap.rs
++++ b/crates/nsh-platform-web/src/text/wrap.rs
+@@ -30,6 +30,9 @@ pub(crate) enum Piece {
+     Newline,
+     /// An inline attachment.
+     Object,
++    /// A synthetic attachment for the opening or closing inset of a span.
++    LeadingInset,
++    TrailingInset,
+ }
+ 
+ /// A piece of text that is never broken across lines.
+@@ -201,10 +204,11 @@ pub(crate) fn glue(c: char) -> bool {
+ pub(crate) fn breaks_between(before: &impl Item, after: &impl Item) -> bool {
+     match (before.piece(), after.piece()) {
+         (_, Piece::Space | Piece::Newline) => false,
++        (Piece::LeadingInset, _) | (_, Piece::TrailingInset) => false,
+         (Piece::Space | Piece::Newline, _) => true,
+-        (Piece::Object, Piece::Object) => true,
+-        (Piece::Object, Piece::Text) => !holds_before(after),
+-        (Piece::Text, Piece::Object) => !holds_after(before),
++        (Piece::Object | Piece::TrailingInset, Piece::Object | Piece::LeadingInset) => true,
++        (Piece::Object | Piece::TrailingInset, Piece::Text) => !holds_before(after),
++        (Piece::Text, Piece::Object | Piece::LeadingInset) => !holds_after(before),
+         (Piece::Text, Piece::Text) => {
+             !holds_after(before) && !holds_before(after) && cut_between(before, after)
+         }
+@@ -252,14 +256,18 @@ pub(crate) fn wide_words(items: &[impl Item], max: f32) -> Vec<Range<usize>> {
+     let mut width = 0.0f32;
+     for (i, item) in items.iter().enumerate() {
+         let joined = i > start && !breaks_between(&items[i - 1], item);
+-        if item.piece() != Piece::Text || !joined {
++        let word_piece = matches!(
++            item.piece(),
++            Piece::Text | Piece::LeadingInset | Piece::TrailingInset
++        );
++        if !word_piece || !joined {
+             if width > max + 0.01 {
+                 wide.push(start..i);
+             }
+             start = i;
+             width = 0.0;
+         }
+-        if item.piece() == Piece::Text {
++        if word_piece {
+             width += item.width();
+         } else {
+             start = i + 1;
+@@ -346,7 +354,7 @@ pub(crate) fn fill_from(
+                 }
+             }
+             Piece::Space => advance += item.width(),
+-            Piece::Text | Piece::Object => {
++            Piece::Text | Piece::Object | Piece::LeadingInset | Piece::TrailingInset => {
+                 if let Some(fit) = limit
+                     && start < i
+                     && advance + item.width() > fit + 0.01
+@@ -354,9 +362,13 @@ pub(crate) fn fill_from(
+                         .rev()
+                         .find(|&j| breaks_between(&items[j - 1], &items[j]))
+                         .or_else(|| {
+-                            (start + 1..=i)
+-                                .rev()
+-                                .find(|&j| cut_between(&items[j - 1], &items[j]))
++                            (start + 1..=i).rev().find(|&j| {
++                                let before = &items[j - 1];
++                                let after = &items[j];
++                                before.piece() != Piece::LeadingInset
++                                    && after.piece() != Piece::TrailingInset
++                                    && cut_between(before, after)
++                            })
+                         })
+                 {
+                     if at < i {
+diff --git a/crates/nsh-platform-web/tests/text/lines.rs b/crates/nsh-platform-web/tests/text/lines.rs
+index c99fede51e4273f27b076e32c25edb2444bca992..9de6a995d85c6916a05188ebeb4c6bacc3e27bc4 100644
+--- a/crates/nsh-platform-web/tests/text/lines.rs
++++ b/crates/nsh-platform-web/tests/text/lines.rs
+@@ -14,7 +14,7 @@ impl Item for Atom {
+     fn width(&self) -> f32 {
+         match self.1 {
+             Piece::Newline => 0.0,
+-            Piece::Object => 10.0,
++            Piece::Object | Piece::LeadingInset | Piece::TrailingInset => 10.0,
+             _ => 10.0 * self.0.chars().count() as f32,
+         }
+     }
+@@ -372,3 +372,29 @@ fn a_word_cut_by_style_changes_is_as_wide_as_all_its_pieces() {
+     assert!(!breaks_between(&Split("("), &Split("a")));
+     assert!(!breaks_between(&Split("a"), &Split("\u{a0}")));
+ }
++
++#[test]
++fn span_insets_wrap_with_the_glyphs_on_their_content_side() {
++    let leading = || Atom(String::new(), Piece::LeadingInset);
++    let trailing = || Atom(String::new(), Piece::TrailingInset);
++    let ranges = |runs: &[Atom], width| {
++        fill(runs, Some(width))
++            .into_iter()
++            .map(|line| (line.start..line.end, line.width))
++            .collect::<Vec<_>>()
++    };
++    let mut code = atoms("у ");
++    code.extend([leading(), Atom("retry".into(), Piece::Text), trailing()]);
++    assert_eq!(ranges(&code, 70.0), [(0..2, 10.0), (2..5, 70.0)]);
++
++    let cjk = [leading(), Atom("日".into(), Piece::Text), trailing()];
++    assert_eq!(ranges(&cjk, 10.0), [(0..3, 30.0)]);
++
++    // The padding counts toward the word's width. The engine splits
++    // oversized words into clusters, keeping the edge clusters attached.
++    assert_eq!(wide_words(&code, 60.0), [2..5]);
++    let mut clusters = vec![leading()];
++    clusters.extend(atoms("日本語"));
++    clusters.push(trailing());
++    assert_eq!(ranges(&clusters, 30.0), [(0..3, 30.0), (3..5, 20.0)]);
++}
+diff --git a/crates/nsh-platform-windows/src/text.rs b/crates/nsh-platform-windows/src/text.rs
+index 6a2f9f89532157ae9aa864a67f87da099e795a99..9a3ceffe38cd6a15ac88db945c53aed514b0d490 100644
+--- a/crates/nsh-platform-windows/src/text.rs
++++ b/crates/nsh-platform-windows/src/text.rs
+@@ -58,7 +58,8 @@ use windows::{
+                 ID2D1SolidColorBrush, ID2D1StrokeStyle1,
+             },
+             DirectWrite::{
+-                DWRITE_BREAK_CONDITION, DWRITE_BREAK_CONDITION_NEUTRAL, DWRITE_FONT_FEATURE,
++                DWRITE_BREAK_CONDITION, DWRITE_BREAK_CONDITION_MAY_NOT_BREAK,
++                DWRITE_BREAK_CONDITION_NEUTRAL, DWRITE_FONT_FEATURE,
+                 DWRITE_FONT_FEATURE_TAG, DWRITE_FONT_METRICS, DWRITE_FONT_STRETCH_NORMAL,
+                 DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL,
+                 DWRITE_FONT_WEIGHT, DWRITE_GLYPH_OFFSET, DWRITE_GLYPH_RUN,
+@@ -940,6 +941,7 @@ impl IDWriteTextRenderer_Impl for Recorder_Impl {
+ struct Placeholder {
+     width: f32,
+     height: f32,
++    span_padding: Option<bool>,
+ }
+ 
+ impl IDWriteInlineObject_Impl for Placeholder_Impl {
+@@ -976,8 +978,16 @@ impl IDWriteInlineObject_Impl for Placeholder_Impl {
+     ) -> windows::core::Result<()> {
+         // SAFETY: DirectWrite passes valid out pointers.
+         unsafe {
+-            *before = DWRITE_BREAK_CONDITION_NEUTRAL;
+-            *after = DWRITE_BREAK_CONDITION_NEUTRAL;
++            *before = if self.span_padding == Some(false) {
++                DWRITE_BREAK_CONDITION_MAY_NOT_BREAK
++            } else {
++                DWRITE_BREAK_CONDITION_NEUTRAL
++            };
++            *after = if self.span_padding == Some(true) {
++                DWRITE_BREAK_CONDITION_MAY_NOT_BREAK
++            } else {
++                DWRITE_BREAK_CONDITION_NEUTRAL
++            };
+         }
+         Ok(())
+     }
+@@ -1023,6 +1033,7 @@ struct AttachmentBox {
+     /// What its line reserves above and below the baseline.
+     up: f32,
+     down: f32,
++    span_padding: Option<bool>,
+ }
+ 
+ /// A part of the original text placed in a layout's text: `(start, end)`
+@@ -1131,6 +1142,7 @@ impl Indented {
+                     Placeholder {
+                         width: self.indent_width,
+                         height: 0.0,
++                        span_padding: None,
+                     }
+                     .into(),
+                 )
+@@ -1892,13 +1904,14 @@ impl DWriteTextEngine {
+         let Some(format) = self.format(t, p.rtl) else {
+             return false;
+         };
+-        let placeholders: Vec<IDWriteInlineObject> = t
++        let placeholders: Vec<IDWriteInlineObject> = p
+             .attachments
+             .iter()
+             .map(|a| {
+                 Placeholder {
+-                    width: a.width.0,
+-                    height: a.height.0,
++                    width: a.width,
++                    height: a.height,
++                    span_padding: a.span_padding,
+                 }
+                 .into()
+             })
+@@ -2252,17 +2265,7 @@ impl DWriteTextEngine {
+             .spans
+             .get(span_at(&t.spans, end.saturating_sub(1)))
+             .map_or_else(ResolvedTextStyle::default, |s| s.style);
+-        let placeholders: Vec<IDWriteInlineObject> = t
+-            .attachments
+-            .iter()
+-            .map(|a| {
+-                Placeholder {
+-                    width: a.width.0,
+-                    height: a.height.0,
+-                }
+-                .into()
+-            })
+-            .collect();
++        let placeholders = dw.placeholders.clone();
+         let layout = self.build(
+             t,
+             format,
+@@ -2341,17 +2344,7 @@ impl DWriteTextEngine {
+                 1 => vec![(0, dw.indents[0].1.clone())],
+                 _ => Vec::new(),
+             };
+-            let placeholders: Vec<IDWriteInlineObject> = t
+-                .attachments
+-                .iter()
+-                .map(|a| {
+-                    Placeholder {
+-                        width: a.width.0,
+-                        height: a.height.0,
+-                    }
+-                    .into()
+-                })
+-                .collect();
++            let placeholders = dw.placeholders.clone();
+             let layout = self.build(
+                 t,
+                 format,
+@@ -2860,6 +2853,7 @@ impl DWriteTextEngine {
+                         top: alignments.ascent(a, font).0,
+                         up: up.0,
+                         down: down.0,
++                        span_padding: alignments.span_padding(a.index),
+                     }
+                 })
+                 .collect(),

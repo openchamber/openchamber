@@ -1,0 +1,17 @@
+[
+  {
+    "id": "open-session-from-chip",
+    "from": "mention-session",
+    "steps": [{ "press": "mention-session-4" }, { "waitFor": "opened-target" }]
+  },
+  {
+    "id": "open-message-with-enter",
+    "from": "mention-message",
+    "steps": [{ "focus": "mention-message-11" }, { "key": "Enter" }, { "waitFor": "opened-target" }]
+  },
+  {
+    "id": "open-message-with-space",
+    "from": "mention-message",
+    "steps": [{ "focus": "mention-message-11" }, { "key": "Space" }, { "waitFor": "opened-target" }]
+  }
+]

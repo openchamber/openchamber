@@ -1,23 +1,21 @@
-import { describe, expect, test } from "bun:test";
-import * as m from "@/lib/contextWindow/store";
+import { expect, test } from "bun:test";
+import { useContextWindowStore } from "@/lib/contextWindow/store";
 
-describe("lib/contextWindow/store", () => {
-  test("exports", () => {
-    expect(Object.keys(m).sort());
-  });
-
-  test("a window starts attached and following nothing, and keeps what it is given", () => {
-    const store = m.useContextWindowStore;
-    const initial = store.getState();
-    try {
-      expect(initial);
-      store.setState({ followedDirectory: "/repo" });
-      expect(store.getState());
-      store.setState({ detached: true, followedDirectory: null });
-      expect(store.getState());
-    } finally {
-      store.setState(initial, true);
-    }
-    expect(store.getState());
-  });
+test("the followed directory updates independently of the owner’s detach state", () => {
+  const initial = useContextWindowStore.getState();
+  const updates = [];
+  const unsubscribe = useContextWindowStore.subscribe((state) => updates.push(state));
+  try {
+    useContextWindowStore.setState({ detached: true });
+    useContextWindowStore.setState({ followedDirectory: "/project" });
+    useContextWindowStore.setState({ followedDirectory: null });
+    expect(updates).toEqual([
+      { detached: true, followedDirectory: null },
+      { detached: true, followedDirectory: "/project" },
+      { detached: true, followedDirectory: null },
+    ]);
+  } finally {
+    unsubscribe();
+    useContextWindowStore.setState(initial);
+  }
 });

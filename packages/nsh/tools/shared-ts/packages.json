@@ -1,5 +1,6 @@
 {
   "zod": "schemas and parsing, plain JavaScript",
+  "strip-json-comments": "the locked plain JavaScript JSONC comment and trailing comma stripper used by the VS Code theme importer",
   "@openchamber/sdk": "the guest contract, aliased to packages/sdk/src as the React app's Vite config does",
   "@openchamber/sdk/schemas": "the guest contract's schemas, aliased to packages/sdk/src",
   "@openchamber/account-core": "account contract types and zod schemas",

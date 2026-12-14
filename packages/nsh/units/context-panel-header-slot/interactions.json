@@ -1,0 +1,27 @@
+[
+  {
+    "id": "context-panel-header-slot-clear",
+    "from": "context-panel-header-slot-active",
+    "steps": [
+      { "press": "context-panel-header-slot-active-toggle" },
+      { "waitFor": "context-panel-header-slot-active-action-inline" }
+    ]
+  },
+  {
+    "id": "context-panel-header-slot-fill",
+    "from": "context-panel-header-slot-inline",
+    "steps": [
+      { "press": "context-panel-header-slot-inline-toggle" },
+      { "waitFor": "context-panel-header-slot-inline-action-header" }
+    ]
+  },
+  {
+    "id": "context-panel-header-slot-clear-by-keyboard",
+    "from": "context-panel-header-slot-active",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "context-panel-header-slot-active-action-inline" }
+    ]
+  }
+]

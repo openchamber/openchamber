@@ -1,0 +1,7 @@
+[
+  {"id":"mobile-offline-pages-link-opened","from":"mobile-offline-pages-closed","steps":[{"focus":"mobile-offline-pages-closed-link"},{"key":"Enter"},{"waitFor":"mobile-offline-pages-closed-list"}]},
+  {"id":"mobile-offline-pages-document-opened","from":"mobile-offline-pages-list","steps":[{"waitFor":"mobile-offline-pages-list-row-phone.fixture.release"},{"focus":"mobile-offline-pages-list-row-phone.fixture.release"},{"key":"Enter"},{"waitFor":"mobile-offline-pages-list-detail"}]},
+  {"id":"mobile-offline-pages-document-closed","from":"mobile-offline-pages-detail","steps":[{"waitFor":"mobile-offline-pages-detail-detail-close"},{"focus":"mobile-offline-pages-detail-detail-close"},{"key":"Enter"}]},
+  {"id":"mobile-offline-pages-list-escaped","from":"mobile-offline-pages-list","steps":[{"waitFor":"mobile-offline-pages-list-list"},{"key":"Escape"}]},
+  {"id":"mobile-offline-pages-cache-loaded","from":"mobile-offline-pages-pending","steps":[{"press":"mobile-offline-pages-pending-load"},{"waitFor":"mobile-offline-pages-pending-list"}]}
+]

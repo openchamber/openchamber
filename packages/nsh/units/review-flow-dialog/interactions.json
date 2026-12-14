@@ -1,0 +1,39 @@
+[
+  { "id": "review-flow-dialog-handoff-off", "from": "review-flow-dialog-base", "steps": [{ "press": "review-flow-dialog-base-handoff-box" }] },
+  { "id": "review-flow-dialog-auto-review-on", "from": "review-flow-dialog-base", "steps": [{ "press": "review-flow-dialog-base-auto-review-box" }] },
+  { "id": "review-flow-dialog-labels-toggle", "from": "review-flow-dialog-base", "steps": [{ "press": "review-flow-dialog-base-handoff" }, { "press": "review-flow-dialog-base-auto-review" }] },
+  { "id": "review-flow-dialog-checkboxes-by-keyboard", "from": "review-flow-dialog-base", "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "key": "Space" }, { "key": "Tab" }, { "key": "Space" }] },
+  { "id": "review-flow-dialog-opened", "from": "review-flow-dialog-closed", "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "review-flow-dialog-closed" }] },
+  { "id": "review-flow-dialog-reopened", "from": "review-flow-dialog-closed", "steps": [
+    { "press": "review-flow-dialog-closed-open" }, { "waitFor": "review-flow-dialog-closed" },
+    { "press": "review-flow-dialog-closed-handoff" }, { "press": "review-flow-dialog-closed-auto-review" },
+    { "press": "review-flow-dialog-closed-cancel" }, { "press": "review-flow-dialog-closed-open" }, { "waitFor": "review-flow-dialog-closed" }
+  ] },
+  { "id": "review-flow-dialog-cancelled", "from": "review-flow-dialog-base", "steps": [{ "press": "review-flow-dialog-base-cancel" }] },
+  { "id": "review-flow-dialog-escaped", "from": "review-flow-dialog-base", "steps": [{ "key": "Escape" }] },
+  { "id": "review-flow-dialog-closed-with-cross", "from": "review-flow-dialog-base", "steps": [{ "press": "review-flow-dialog-base-close" }] },
+  { "id": "review-flow-dialog-start-hovered", "from": "review-flow-dialog-base", "steps": [{ "hover": "review-flow-dialog-base-start" }] },
+  { "id": "review-flow-dialog-started", "from": "review-flow-dialog-base", "steps": [{ "press": "review-flow-dialog-base-start" }] },
+  { "id": "review-flow-dialog-started-with-command", "from": "review-flow-dialog-base", "steps": [{ "key": "Meta+Enter" }] },
+  { "id": "review-flow-dialog-started-with-control", "from": "review-flow-dialog-base", "steps": [{ "key": "Tab" }, { "key": "Control+Enter" }] },
+  { "id": "review-flow-dialog-submitting-stays-open", "from": "review-flow-dialog-submitting", "steps": [
+    { "press": "review-flow-dialog-submitting-handoff" }, { "press": "review-flow-dialog-submitting-auto-review" },
+    { "press": "review-flow-dialog-submitting-close" }, { "key": "Escape" }, { "key": "Control+Enter" }
+  ] },
+  { "id": "review-flow-dialog-empty-refuses-confirmation", "from": "review-flow-dialog-empty", "steps": [{ "key": "Control+Enter" }] },
+  { "id": "review-flow-dialog-thinking-open", "from": "review-flow-dialog-base", "steps": [{ "press": "review-flow-dialog-base-thinking" }] },
+  { "id": "review-flow-dialog-thinking-reset", "from": "review-flow-dialog-base", "steps": [
+    { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }, { "key": "Enter" }
+  ] },
+  { "id": "review-flow-dialog-agent-open", "from": "review-flow-dialog-base", "steps": [{ "press": "review-flow-dialog-base-agent" }] },
+  { "id": "review-flow-dialog-agent-cleared", "from": "review-flow-dialog-base", "steps": [
+    { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }, { "key": "Enter" }
+  ] },
+  { "id": "review-flow-dialog-model-open", "from": "review-flow-dialog-base", "steps": [
+    { "press": "review-flow-dialog-base-model" }, { "waitFor": "review-flow-dialog-base-model-search" }
+  ] },
+  { "id": "review-flow-dialog-model-changed", "from": "review-flow-dialog-base", "steps": [
+    { "press": "review-flow-dialog-base-model" }, { "waitFor": "review-flow-dialog-base-model-search" },
+    { "type": "review-flow-dialog-base-model-search", "text": "Quick" }, { "key": "Enter" }
+  ] }
+]

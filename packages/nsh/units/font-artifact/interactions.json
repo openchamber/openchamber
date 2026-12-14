@@ -1,0 +1,9 @@
+[
+  {
+    "id": "font-artifact-loading-visible",
+    "from": "font-artifact-loading",
+    "steps": [
+      { "waitFor": "font-artifact-loading-loading-label" }
+    ]
+  }
+]

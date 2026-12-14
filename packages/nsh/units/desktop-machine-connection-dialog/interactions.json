@@ -1,0 +1,6 @@
+[
+  { "id": "desktop-machine-connection-dialog-pairing-choose-ssh", "from": "desktop-machine-connection-dialog-pairing", "steps": [{ "press": "desktop-machine-connection-dialog-pairing-methods-ssh" }, { "waitFor": "desktop-machine-connection-dialog-pairing-form-ssh" }] },
+  { "id": "desktop-machine-connection-dialog-pairing-escape", "from": "desktop-machine-connection-dialog-pairing", "steps": [{ "key": "Escape" }] },
+  { "id": "desktop-machine-connection-dialog-importing-escape", "from": "desktop-machine-connection-dialog-importing", "steps": [{ "key": "Escape" }] },
+  { "id": "desktop-machine-connection-dialog-pairing-tab", "from": "desktop-machine-connection-dialog-pairing", "steps": [{ "key": "Tab" }] }
+]

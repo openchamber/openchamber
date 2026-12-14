@@ -1,0 +1,20 @@
+[
+  {
+    "id": "pierre-diff-viewer-gaps-expanded",
+    "from": "pierre-diff-viewer-gaps",
+    "steps": [
+      {
+        "press": "pierre-diff-viewer-gaps-gap-0"
+      }
+    ]
+  },
+  {
+    "id": "pierre-diff-viewer-hunk-actions-hover",
+    "from": "pierre-diff-viewer-hunk-actions",
+    "steps": [
+      {
+        "hover": "pierre-diff-viewer-hunk-actions"
+      }
+    ]
+  }
+]

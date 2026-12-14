@@ -1,0 +1,339 @@
+diff --git a/crates/opencode-kit/src/client/sse.rs b/crates/opencode-kit/src/client/sse.rs
+index e671cf2..e6468a2 100644
+--- a/crates/opencode-kit/src/client/sse.rs
++++ b/crates/opencode-kit/src/client/sse.rs
+@@ -159,9 +159,10 @@ fn parse_payload(payload: &str) -> Result<Option<Incoming>, WireError> {
+             data["executionEventID"] = id.into();
+         }
+     }
+-    // When a request was asked, for the inbox's waiting age.
++    // Server creation times for waiting ages and live tool timing.
+     if ty.starts_with("session.execution.")
+         || matches!(ty.as_str(), "session.created" | "permission.asked" | "form.created" | "session.archived" | "session.unarchived")
++        || matches!(ty.as_str(), "session.tool.called" | "session.tool.success" | "session.tool.failed")
+     {
+         data["eventCreated"] = v["created"].clone();
+     }
+@@ -174,6 +175,32 @@ fn parse_payload(payload: &str) -> Result<Option<Incoming>, WireError> {
+     Ok(Some(Incoming::Event { ty, data }))
+ }
+ 
++#[cfg(test)]
++mod tool_event_timing {
++    use super::*;
++
++    #[test]
++    fn tool_events_keep_only_the_server_envelope_time() {
++        for kind in ["session.tool.called", "session.tool.success", "session.tool.failed"] {
++            let payload = serde_json::json!({
++                "type": kind, "created": 1_800_000_000_123i64,
++                "data": {"sessionID": "s", "eventCreated": 17},
++            });
++            let Some(Incoming::Event { data, .. }) = parse_payload(&payload.to_string()).unwrap() else {
++                panic!("expected tool event");
++            };
++            assert_eq!(data["eventCreated"].as_i64(), Some(1_800_000_000_123));
++
++            let mut payload = payload;
++            payload.as_object_mut().unwrap().remove("created");
++            let Some(Incoming::Event { data, .. }) = parse_payload(&payload.to_string()).unwrap() else {
++                panic!("expected tool event");
++            };
++            assert!(data["eventCreated"].is_null());
++        }
++    }
++}
++
+ /// Pre-handshake deadline gate shared with [`HandshakeTransport`]: clamps all pre-handshake
+ /// transport reads to `deadline` so `: heartbeat` comments or stalled streams never extend the
+ /// 2 s `CONNECT_TIMEOUT` window (`packages/client/src/solid/connection.ts:32,81-109`).
+diff --git a/crates/opencode-kit/src/model/cold_chunks.rs b/crates/opencode-kit/src/model/cold_chunks.rs
+index 3be44fe..fca059a 100644
+--- a/crates/opencode-kit/src/model/cold_chunks.rs
++++ b/crates/opencode-kit/src/model/cold_chunks.rs
+@@ -34,7 +34,7 @@ use super::{
+ pub const COLD_CHUNK_TARGET_BYTES: usize = 64 * 1024;
+ /// Soft cap when appending a 2nd+ turn so single chunks stay sub-millisecond to unpack.
+ const COLD_CHUNK_MAX_MULTI_BYTES: usize = COLD_CHUNK_TARGET_BYTES * 2;
+-const COLD_VERSION: u8 = 1;
++const COLD_VERSION: u8 = 2;
+ 
+ static LIVE_COLD_USER_COUNT: AtomicUsize = AtomicUsize::new(0);
+ 
+@@ -612,7 +612,9 @@ fn read_part(r: &mut R<'_>) -> Option<Part> {
+             let meta_out = r.os()?.map(String::into_boxed_str);
+             let err = r.os()?.map(String::into_boxed_str);
+             let ran = r.oi()?;
+-            let payload = ToolPayload::from_preview(&name, in_raw, meta_raw, content_out, meta_out, err, ran);
++            let (start, end) = (r.oi()?, r.oi()?);
++            let payload = ToolPayload::from_preview(&name, in_raw, meta_raw, content_out, meta_out, err, ran)
++                .with_timing(start, end);
+             let files = (!files.is_empty()).then(|| files.into_boxed_slice());
+             Part::Tool(Box::new(ToolPart { id, name, payload, files, status }))
+         }
+diff --git a/crates/opencode-kit/src/model/parse/mod.rs b/crates/opencode-kit/src/model/parse/mod.rs
+index f120d16..6ad88da 100644
+--- a/crates/opencode-kit/src/model/parse/mod.rs
++++ b/crates/opencode-kit/src/model/parse/mod.rs
+@@ -84,7 +84,7 @@ fn parse_part(c: &Value) -> Option<Part> {
+                 tool::extract_tool_output(content),
+                 err,
+                 ran,
+-            );
++            ).with_timing(c["time"]["ran"].as_i64(), c["time"]["completed"].as_i64());
+             Part::tool(
+                 c["id"].as_str().unwrap_or(""),
+                 name,
+@@ -220,4 +220,4 @@ pub fn parse_messages(v: &Value) -> Vec<Message> {
+             .cmp(&(i(&b["time"]["created"]), b["id"].as_str()))
+     });
+     list.into_iter().filter_map(parse_message).collect()
+-}
+\ No newline at end of file
++}
+diff --git a/crates/opencode-kit/src/model/parse/wire.rs b/crates/opencode-kit/src/model/parse/wire.rs
+index 59877fb..7039801 100644
+--- a/crates/opencode-kit/src/model/parse/wire.rs
++++ b/crates/opencode-kit/src/model/parse/wire.rs
+@@ -183,7 +183,7 @@ map_visitor!('de, PartItem, PartItem(None), |map| {
+                 None,
+                 st.error,
+                 ran,
+-            );
++            ).with_timing(time["ran"].as_i64(), time["completed"].as_i64());
+             Ok(PartItem(Some((
+                 Part::tool(id, &name, status, st.content.files, payload),
+                 None,
+@@ -439,4 +439,4 @@ pub fn parse_fixture_json(src: &str) -> Result<(Value, FixtureMessages), serde_j
+         de.end()?;
+         Ok(fixture)
+     })
+-}
+\ No newline at end of file
++}
+diff --git a/crates/opencode-kit/src/model/preview.rs b/crates/opencode-kit/src/model/preview.rs
+index fbaf309..5690ff5 100644
+--- a/crates/opencode-kit/src/model/preview.rs
++++ b/crates/opencode-kit/src/model/preview.rs
+@@ -5,7 +5,7 @@
+ //! messages before any server answers, with no `serde_json::Value` trees built on boot.
+ //!
+ //! The layout is private to this module and versioned ([`MIN_VERSION`]..=[`VERSION`]): older
+-//! compatible versions decode cleanly while writes emit [`VERSION`] (`[7, count, codec, payload]`,
++//! compatible versions decode cleanly while writes emit [`VERSION`] (`[8, count, codec, payload]`,
+ //! `codec`: `0` raw, `1` `zstd -1` native, `2` raw deflate `wasm32`); unknown versions decode as
+ //! none, and the session waits for the server as it would without a preview.
+ 
+@@ -22,7 +22,7 @@ pub const MIN_VERSION: u8 = 2;
+ /// First layout version that writes the 1-byte compression codec tag after `count`.
+ const FIRST_CODEC_VERSION: u8 = 7;
+ /// Current layout version written by [`encode`].
+-pub const VERSION: u8 = 7;
++pub const VERSION: u8 = 8;
+ const HEADER_FIXED: usize = 2; // version byte + codec byte (excludes count varint)
+ const CODEC_RAW: u8 = 0;
+ #[cfg(not(target_arch = "wasm32"))]
+@@ -574,7 +574,7 @@ fn part(w: &mut W, p: &Part) {
+                 ToolStatus::Completed => 2,
+                 ToolStatus::Error => 3,
+             });
+-            // Retain derived title in v7 wire format so older preview readers decode cleanly.
++            // Retain the derived title field from v7.
+             w.s(&tool.title());
+             files(w, tool.files());
+             tool.payload.write_preview(w);
+@@ -608,7 +608,9 @@ fn read_part(r: &mut R<'_>, version: u8) -> Option<Part> {
+             let meta_out = r.os()?.map(String::into_boxed_str);
+             let err = r.os()?.map(String::into_boxed_str);
+             let ran = r.oi()?;
+-            let payload = ToolPayload::from_preview(&name, in_raw, meta_raw, content_out, meta_out, err, ran);
++            let (start, end) = if version >= 8 { (r.oi()?, r.oi()?) } else { (None, None) };
++            let payload = ToolPayload::from_preview(&name, in_raw, meta_raw, content_out, meta_out, err, ran)
++                .with_timing(start, end);
+             let files = (!files.is_empty()).then(|| files.into_boxed_slice());
+             Part::Tool(Box::new(ToolPart { id, name, payload, files, status }))
+         }
+diff --git a/crates/opencode-kit/src/model/tool/mod.rs b/crates/opencode-kit/src/model/tool/mod.rs
+index aa6d728..df0d60b 100644
+--- a/crates/opencode-kit/src/model/tool/mod.rs
++++ b/crates/opencode-kit/src/model/tool/mod.rs
+@@ -47,7 +47,7 @@ pub(crate) struct ToolPayloadInner {
+ }
+ 
+ #[cfg(target_pointer_width = "64")]
+-const _: () = assert!(std::mem::size_of::<ToolPayloadInner>() <= 192);
++const _: () = assert!(std::mem::size_of::<ToolPayloadInner>() <= 208);
+ 
+ impl ToolPayloadInner {
+     #[inline]
+@@ -118,6 +118,8 @@ impl PartialEq for ToolPayload {
+             && a.metadata == b.metadata
+             && a.wire_error == b.wire_error
+             && a.wire_ran() == b.wire_ran()
++            && a.summary.started_at == b.summary.started_at
++            && a.summary.ended_at == b.summary.ended_at
+             && a.content_output == b.content_output
+             && a.meta_output == b.meta_output
+     }
+@@ -227,6 +229,16 @@ impl ToolPayload {
+         &self.0.summary
+     }
+ 
++    pub(super) fn with_timing(mut self, start: Option<i64>, end: Option<i64>) -> Self {
++        self.new_summary_mut().started_at = super::OptTimestamp::from_option(start);
++        self.new_summary_mut().ended_at = super::OptTimestamp::from_option(end);
++        self
++    }
++
++    fn new_summary_mut(&mut self) -> &mut ToolSummary {
++        &mut Arc::get_mut(&mut self.0).expect("new tool payload").summary
++    }
++
+     pub fn output(&self, status: &ToolStatus) -> Option<&str> {
+         match status {
+             ToolStatus::Running => self.0.meta_output.as_deref(),
+@@ -295,6 +307,8 @@ impl ToolPayload {
+         w.os(self.0.meta_output.as_deref());
+         w.os(self.0.wire_error.as_deref());
+         w.oi(self.0.wire_ran());
++        w.oi(self.0.summary.started_at());
++        w.oi(self.0.summary.ended_at());
+     }
+ 
+     fn rebuild_metadata(
+@@ -316,7 +330,8 @@ impl ToolPayload {
+             ran,
+             keep_meta_out,
+         );
+-        *self = Self(Arc::new(inner));
++        *self = Self(Arc::new(inner))
++            .with_timing(self.0.summary.started_at(), self.0.summary.ended_at());
+     }
+ 
+     /// Mutates `metadata` without re-parsing or re-scanning `input`.
+@@ -326,7 +341,7 @@ impl ToolPayload {
+         self.rebuild_metadata(&json_or_null(&meta), None, None, None, None, true);
+     }
+ 
+-    pub(super) fn set_called(&mut self, name: &str, new_input: &Value, now: i64) {
++    pub(super) fn set_called(&mut self, name: &str, new_input: &Value, now: i64, start: Option<i64>) {
+         *self = Self::from_preview(
+             name,
+             &json_or_null(new_input),
+@@ -335,7 +350,7 @@ impl ToolPayload {
+             self.0.meta_output.clone(),
+             self.0.wire_error.clone(),
+             Some(now),
+-        );
++        ).with_timing(start, None);
+     }
+ 
+     /// SSE `session.tool.progress` hot path: scans only the incoming `new_meta`, reusing the
+@@ -353,6 +368,7 @@ impl ToolPayload {
+         new_meta: Option<&Value>,
+         err: Option<&Value>,
+         content: &Value,
++        end: Option<i64>,
+     ) {
+         let err_box = err
+             .and_then(|e| e["message"].as_str().or_else(|| e.as_str()))
+@@ -367,6 +383,7 @@ impl ToolPayload {
+                 self.rebuild_metadata(&prev_meta, content_out, prev_meta_out, err_box, ran, false);
+             }
+         }
++        self.new_summary_mut().ended_at = super::OptTimestamp::from_option(end);
+     }
+ }
+ 
+@@ -419,4 +436,4 @@ fn object(metadata: &mut Value) -> &mut Value {
+         *metadata = Value::Object(Default::default());
+     }
+     metadata
+-}
+\ No newline at end of file
++}
+diff --git a/crates/opencode-kit/src/model/tool/summary.rs b/crates/opencode-kit/src/model/tool/summary.rs
+index 12ea205..b5ba780 100644
+--- a/crates/opencode-kit/src/model/tool/summary.rs
++++ b/crates/opencode-kit/src/model/tool/summary.rs
+@@ -225,12 +225,14 @@ impl PartialEq for SummaryBits {
+     }
+ }
+ 
+-/// Complete collapsed/projection summary for a [`super::ToolPayload`] (`112 B` on 64-bit).
++/// Complete collapsed/projection summary for a [`super::ToolPayload`].
+ #[derive(Clone, Debug, Default, PartialEq, Eq)]
+ pub struct ToolSummary {
+     pub input: InputScanResult,
+     pub metadata_hash: u64,
+     ran_raw: i64,
++    pub(super) started_at: super::super::OptTimestamp,
++    pub(super) ended_at: super::super::OptTimestamp,
+     meta: MetaDetail,
+     pub shell_message: bool,
+     pub timeout: bool,
+@@ -243,6 +245,16 @@ pub struct ToolSummary {
+ }
+ 
+ impl ToolSummary {
++    /// Authoritative tool start in epoch milliseconds.
++    pub fn started_at(&self) -> Option<i64> {
++        self.started_at.get()
++    }
++
++    /// Authoritative tool completion in epoch milliseconds.
++    pub fn ended_at(&self) -> Option<i64> {
++        self.ended_at.get()
++    }
++
+     /// Derived single-line tool title from `(name, self.input)`.
+     pub fn title(&self, name: &str) -> String {
+         tool_title_from_scan(name, &self.input)
+@@ -710,6 +722,8 @@ impl MetaSummaryBuilder {
+             bits |= BIT_WIRE_RAN;
+         }
+         ToolSummary {
++            started_at: Default::default(),
++            ended_at: Default::default(),
+             input,
+             metadata_hash,
+             ran_raw,
+@@ -768,5 +782,5 @@ pub(crate) fn summarize_file_entry(
+ #[cfg(target_pointer_width = "64")]
+ const _: () = {
+     assert!(std::mem::size_of::<MetaDetail>() == 32);
+-    assert!(std::mem::size_of::<ToolSummary>() <= 112);
++    assert!(std::mem::size_of::<ToolSummary>() <= 128);
+ };
+diff --git a/crates/opencode-kit/src/model/transcript.rs b/crates/opencode-kit/src/model/transcript.rs
+index 6c918e5..caf3984 100644
+--- a/crates/opencode-kit/src/model/transcript.rs
++++ b/crates/opencode-kit/src/model/transcript.rs
+@@ -570,7 +570,7 @@ impl Transcript {
+                                 if let Part::Tool(tool) = part {
+                                     tool.status = ToolStatus::Running;
+                                     // `packages/client/src/solid/data.ts:1254-1261`: record when the tool began running.
+-                                    tool.payload.set_called(&tool.name, &d["input"], now);
++                                    tool.payload.set_called(&tool.name, &d["input"], now, d["eventCreated"].as_i64());
+                                 }
+                             });
+                         }
+@@ -578,7 +578,9 @@ impl Transcript {
+                     None => {
+                         let name = d["name"].as_str().unwrap_or("");
+                         let ran = (ty == "session.tool.called").then_some(now);
+-                        let payload = ToolPayload::from_values(name, &d["input"], &Value::Null, None, None, ran);
++                        let start = (ty == "session.tool.called").then(|| d["eventCreated"].as_i64()).flatten();
++                        let payload = ToolPayload::from_values(name, &d["input"], &Value::Null, None, None, ran)
++                            .with_timing(start, None);
+                         a.push_part(Part::tool(
+                             id,
+                             name,
+@@ -621,6 +623,7 @@ impl Transcript {
+                             d["metadata"].is_object().then_some(&d["metadata"]),
+                             (ty == "session.tool.failed").then_some(&d["error"]),
+                             &d["content"],
++                            d["eventCreated"].as_i64(),
+                         );
+                         let got = parse_attachments(&d["content"]);
+                         if !got.is_empty() {

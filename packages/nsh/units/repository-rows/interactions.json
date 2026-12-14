@@ -1,0 +1,107 @@
+[
+  {
+    "id": "repo-list-clean-open",
+    "from": "repo-list",
+    "steps": [
+      {
+        "press": "repo-list-clean-toggle"
+      },
+      {
+        "waitFor": "repo-list-clean-row-1"
+      }
+    ]
+  },
+  {
+    "id": "repo-row-expanded-hovered",
+    "from": "repo-row-expanded",
+    "steps": [
+      {
+        "hover": "repo-row-expanded"
+      }
+    ]
+  },
+  {
+    "id": "repo-row-expanded-stage-focused",
+    "from": "repo-row-expanded",
+    "steps": [
+      {
+        "focus": "repo-row-expanded-stage-all"
+      }
+    ]
+  },
+  {
+    "id": "repo-list-only-clean-open",
+    "from": "repo-list-only-clean",
+    "steps": [
+      {
+        "press": "repo-list-only-clean-clean-toggle"
+      },
+      {
+        "waitFor": "repo-list-only-clean-clean-row-1"
+      }
+    ]
+  },
+  {
+    "id": "repo-end-clean-keyboard",
+    "from": "repo-end",
+    "steps": [
+      {
+        "focus": "repo-end-clean-toggle"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "repo-end-clean-row-0"
+      }
+    ]
+  },
+  {
+    "id": "repo-list-rtl-clean-open",
+    "from": "repo-list-rtl",
+    "steps": [
+      {
+        "press": "repo-list-rtl-clean-toggle"
+      },
+      {
+        "waitFor": "repo-list-rtl-clean-row-0"
+      }
+    ]
+  },
+  {
+    "id": "repo-row-pick-hovered",
+    "from": "repo-row",
+    "steps": [
+      {
+        "hover": "repo-row-pick"
+      }
+    ]
+  },
+  {
+    "id": "repo-row-toggle-focused",
+    "from": "repo-row",
+    "steps": [
+      {
+        "focus": "repo-row-toggle"
+      }
+    ]
+  },
+  {
+    "id": "repo-row-shown-count-hovered",
+    "from": "repo-row-shown-count",
+    "steps": [
+      {
+        "hover": "repo-row-shown-count"
+      }
+    ]
+  },
+  {
+    "id": "repo-list-unread-retry-hovered",
+    "from": "repo-list",
+    "steps": [
+      {
+        "hover": "repo-list-unread-0-retry"
+      }
+    ]
+  }
+]

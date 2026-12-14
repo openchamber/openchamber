@@ -1,0 +1,102 @@
+[
+  {
+    "id": "machine-provider-endpoint-pointer-open",
+    "from": "machine-provider-endpoint-closed",
+    "steps": [
+      { "hover": "machine-provider-endpoint-closed-summary" },
+      { "press": "machine-provider-endpoint-closed-summary" },
+      { "waitFor": "machine-provider-endpoint-closed-url" }
+    ]
+  },
+  {
+    "id": "machine-provider-endpoint-keyboard-focus",
+    "from": "machine-provider-endpoint-closed",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "machine-provider-endpoint-space-open",
+    "from": "machine-provider-endpoint-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "machine-provider-endpoint-closed-url" }
+    ]
+  },
+  {
+    "id": "machine-provider-endpoint-enter-open-escape",
+    "from": "machine-provider-endpoint-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "machine-provider-endpoint-closed-url" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "machine-provider-endpoint-keyboard-field-focus",
+    "from": "machine-provider-endpoint-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "machine-provider-endpoint-closed-url" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "machine-provider-endpoint-reopened",
+    "from": "machine-provider-endpoint-ready",
+    "steps": [
+      { "press": "machine-provider-endpoint-ready-summary" },
+      { "press": "machine-provider-endpoint-ready-summary" },
+      { "waitFor": "machine-provider-endpoint-ready-url" }
+    ]
+  },
+  {
+    "id": "machine-provider-endpoint-pointer-save",
+    "from": "machine-provider-endpoint-ready",
+    "steps": [
+      { "hover": "machine-provider-endpoint-ready-submit" },
+      { "press": "machine-provider-endpoint-ready-submit" }
+    ]
+  },
+  {
+    "id": "machine-provider-endpoint-keyboard-save",
+    "from": "machine-provider-endpoint-ready",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "machine-provider-endpoint-keyboard-conflict",
+    "from": "machine-provider-endpoint-empty",
+    "steps": [
+      { "type": "machine-provider-endpoint-empty-url", "text": "https://provider.example/v1" },
+      { "type": "machine-provider-endpoint-empty-key", "text": "fixture-input" },
+      { "key": "Enter" },
+      { "waitFor": "machine-provider-endpoint-empty-copy-id" }
+    ]
+  },
+  {
+    "id": "machine-provider-endpoint-keyboard-copy",
+    "from": "machine-provider-endpoint-conflict-empty-id",
+    "steps": [
+      { "type": "machine-provider-endpoint-conflict-empty-id-copy-id", "text": "another-provider" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "machine-provider-endpoint-url-reset",
+    "from": "machine-provider-endpoint-conflict",
+    "steps": [{ "type": "machine-provider-endpoint-conflict-url", "text": "x" }]
+  },
+  {
+    "id": "machine-provider-endpoint-invalid-url-submit",
+    "from": "machine-provider-endpoint-invalid-url",
+    "steps": [{ "press": "machine-provider-endpoint-invalid-url-submit" }]
+  }
+]

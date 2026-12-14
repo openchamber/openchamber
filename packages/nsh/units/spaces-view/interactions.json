@@ -1,0 +1,5 @@
+[
+  { "id": "spaces-view-new-open", "from": "spaces-view-base", "steps": [{ "press": "spaces-view-base-new" }] },
+  { "id": "spaces-view-new-keyboard", "from": "spaces-view-base", "steps": [{ "focus": "spaces-view-base-new" }, { "key": "Enter" }] },
+  { "id": "spaces-view-new-escape", "from": "spaces-view-base", "steps": [{ "press": "spaces-view-base-new" }, { "key": "Escape" }] }
+]

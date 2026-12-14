@@ -1,0 +1,5 @@
+[
+  { "id": "turn-actions-branch-open", "from": "turn-actions", "steps": [{ "press": "turn-actions-branch" }] },
+  { "id": "turn-actions-more-open", "from": "turn-actions", "steps": [{ "press": "turn-actions-more" }] },
+  { "id": "turn-actions-pin-hover", "from": "turn-actions", "steps": [{ "hover": "turn-actions-pin" }] }
+]

@@ -1,0 +1,64 @@
+[
+  {
+    "id": "canonical-provider-picker-none-open",
+    "from": "canonical-provider-picker-none",
+    "steps": [
+      { "press": "canonical-provider-picker-none" },
+      { "waitFor": "canonical-provider-picker-none-command-__none__" }
+    ]
+  },
+  {
+    "id": "canonical-provider-picker-selected-open",
+    "from": "canonical-provider-picker-selected",
+    "steps": [
+      { "press": "canonical-provider-picker-selected" },
+      { "waitFor": "canonical-provider-picker-selected-command-anthropic" }
+    ]
+  },
+  {
+    "id": "canonical-provider-picker-none-arrow-down",
+    "from": "canonical-provider-picker-none",
+    "steps": [
+      { "press": "canonical-provider-picker-none" },
+      { "waitFor": "canonical-provider-picker-none-command-__none__" },
+      { "key": "ArrowDown" }
+    ]
+  },
+  {
+    "id": "canonical-provider-picker-none-hover-row",
+    "from": "canonical-provider-picker-none",
+    "steps": [
+      { "press": "canonical-provider-picker-none" },
+      { "waitFor": "canonical-provider-picker-none-command-__none__" },
+      { "hover": "canonical-provider-picker-none-command-anthropic" }
+    ]
+  },
+  {
+    "id": "canonical-provider-picker-none-escape",
+    "from": "canonical-provider-picker-none",
+    "steps": [
+      { "press": "canonical-provider-picker-none" },
+      { "waitFor": "canonical-provider-picker-none-command-__none__" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "canonical-provider-picker-none-focus",
+    "from": "canonical-provider-picker-none",
+    "steps": [{ "focus": "canonical-provider-picker-none" }]
+  },
+  {
+    "id": "canonical-provider-picker-none-enter",
+    "from": "canonical-provider-picker-none",
+    "steps": [
+      { "focus": "canonical-provider-picker-none" },
+      { "key": "Enter" },
+      { "waitFor": "canonical-provider-picker-none-command-__none__" }
+    ]
+  },
+  {
+    "id": "canonical-provider-picker-selected-hover",
+    "from": "canonical-provider-picker-selected",
+    "steps": [{ "hover": "canonical-provider-picker-selected" }]
+  }
+]

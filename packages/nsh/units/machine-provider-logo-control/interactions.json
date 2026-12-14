@@ -1,0 +1,37 @@
+[
+  {
+    "id": "machine-provider-logo-control-upload-hover",
+    "from": "machine-provider-logo-control-ready",
+    "steps": [{ "hover": "machine-provider-logo-control-ready-controls-upload" }]
+  },
+  {
+    "id": "machine-provider-logo-control-remove-hover",
+    "from": "machine-provider-logo-control-ready",
+    "steps": [{ "hover": "machine-provider-logo-control-ready-controls-remove" }]
+  },
+  {
+    "id": "machine-provider-logo-control-upload-keyboard-focus",
+    "from": "machine-provider-logo-control-ready",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "machine-provider-logo-control-remove-keyboard-focus",
+    "from": "machine-provider-logo-control-ready",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }]
+  },
+  {
+    "id": "machine-provider-logo-control-remove-press",
+    "from": "machine-provider-logo-control-ready",
+    "steps": [{ "press": "machine-provider-logo-control-ready-controls-remove" }]
+  },
+  {
+    "id": "machine-provider-logo-control-remove-enter",
+    "from": "machine-provider-logo-control-ready",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "machine-provider-logo-control-remove-space",
+    "from": "machine-provider-logo-control-ready",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+  }
+]

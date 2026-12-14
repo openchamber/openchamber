@@ -236,6 +236,8 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
       pathInput?.setSelection(query().length);
     });
   };
+  const pathFocused = signal(false);
+  const showPathPreview = () => isMobile() && !pathFocused() && Boolean(query());
   const rowBoxes = new Map<number, { y: number; height: number }>();
   const viewport = { offset: 0, height: 0 };
 
@@ -790,7 +792,7 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
             ) : null}
           </>
         ) : null}
-        <View class={FIELD_CLASS} style={{ direction: "ltr" }}>
+        <View class={`${FIELD_CLASS} ${isMobile() ? "border border-oc-edge" : ""}`} style={{ direction: "ltr" }}>
           <Tooltip side="top" content={<Text>{t("directoryExplorerDialog.browse.parentDirectory")}</Text>}>
             <Button
               testID={part(props.testID, "parent")}
@@ -804,29 +806,40 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
               <Icon name="arrow-up" class="size-4" />
             </Button>
           </Tooltip>
-          <BaseInput
-            testID={part(props.testID, "path")}
-            autoFocus={props.open && !isMobile()}
-            ref={(ref) => { pathInput = ref; }}
-            value={query()}
-            disabled={isConfirming()}
-            readonly={isConfirming()}
-            autoComplete="off"
-            autoCorrect={false}
-            autoCapitalize="none"
-            submitBehavior="submit"
-            onChange={({ value }) => {
-              const next = normalizeSeparators(value);
-              query.set(next.includes("/") ? resolveBrowseQuery(next, browsedFolder()) : next);
-            }}
-            captureKeys={pathComposing() ? "none" : spaceSelects() ? [...pathKeys, "space"] : pathKeys}
-            onKeyDown={handlePathKey}
-            onCompositionChange={({ composing }) => pathComposing.set(composing)}
-            onBlur={() => pathComposing.set(false)}
-            placeholder={t("directoryExplorerDialog.pathInput.placeholder")}
-            accessibilityLabel={t("directoryExplorerDialog.pathInput.placeholder")}
-            class={`${FIELD_INPUT_CLASS} h-7 bg-transparent px-1 text-[14px] placeholder:text-muted-foreground`}
-          />
+          <View class="relative min-w-0 flex-1">
+            <BaseInput
+              testID={part(props.testID, "path")}
+              autoFocus={props.open && !isMobile()}
+              ref={(ref) => { pathInput = ref; }}
+              value={query()}
+              disabled={isConfirming()}
+              readonly={isConfirming()}
+              autoComplete="off"
+              autoCorrect={false}
+              autoCapitalize="none"
+              submitBehavior="submit"
+              onChange={({ value }) => {
+                const next = normalizeSeparators(value);
+                query.set(next.includes("/") ? resolveBrowseQuery(next, browsedFolder()) : next);
+              }}
+              captureKeys={pathComposing() ? "none" : spaceSelects() ? [...pathKeys, "space"] : pathKeys}
+              onKeyDown={handlePathKey}
+              onCompositionChange={({ composing }) => pathComposing.set(composing)}
+              onFocus={() => pathFocused.set(true)}
+              onBlur={() => {
+                pathComposing.set(false);
+                pathFocused.set(false);
+              }}
+              placeholder={t("directoryExplorerDialog.pathInput.placeholder")}
+              accessibilityLabel={t("directoryExplorerDialog.pathInput.placeholder")}
+              class={`${FIELD_INPUT_CLASS} h-7 bg-transparent px-1 ${isMobile() ? "text-[16px]" : "text-[14px]"} placeholder:text-muted-foreground ${showPathPreview() ? "text-transparent" : ""}`}
+            />
+            {showPathPreview() ? (
+              <View accessibilityElementsHidden class="pointer-events-none absolute inset-0 flex-row items-center justify-end overflow-hidden px-1">
+                <Text class="min-w-full shrink-0 whitespace-nowrap font-mono text-[16px] text-foreground">{query()}</Text>
+              </View>
+            ) : null}
+          </View>
           {showHiddenToggle()}
         </View>
       </View>
@@ -888,7 +901,7 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
           },
           children: (
             <>
-              <Text class="min-w-0 flex-1 truncate text-start text-[13.5px] leading-[20px] text-foreground">{row.name}</Text>
+              <Text class={`min-w-0 flex-1 truncate text-start text-foreground ${isMobile() ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px]"}`}>{row.name}</Text>
               {row.linkTarget ? (
                 <Tooltip
                   side="top"
@@ -901,7 +914,7 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
                 </Tooltip>
               ) : null}
               {row.added ? (
-                <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("directoryExplorerDialog.browse.addedBadge")}</Text>
+                <Text class={`text-muted-foreground ${isMobile() ? "text-[16px] leading-[23px]" : "text-[12.5px] leading-[18px]"}`}>{t("directoryExplorerDialog.browse.addedBadge")}</Text>
               ) : view() === "folder" && (!isMobile() || props.onProjectAdded) ? (
                 <Button
                   testID={part(props.testID, `row-${index}-add`)}
@@ -1122,7 +1135,9 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
         open={props.open}
         onClose={handleClose}
         title={t("directoryExplorerDialog.actions.addProject")}
-        class="h-[88%] max-h-[720px]"
+        class="h-[85%] max-h-[720px]"
+        scrollContent={false}
+        contentMaxHeight={720}
         footer={
           <View class="flex flex-col gap-2">
             {existingRepositoryIdentity()}
@@ -1133,7 +1148,7 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
           </View>
         }
       >
-        <View class="flex h-full min-h-0 flex-col">
+        <View class="flex min-h-0 flex-1 flex-col">
           <Scroll horizontal class="-mx-1 shrink-0" contentClass="flex-row gap-1.5 px-1 pb-2">
             {places().map((place) => (
               <Button

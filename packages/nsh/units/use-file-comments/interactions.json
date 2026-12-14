@@ -1,0 +1,9 @@
+[
+  { "id": "use-file-comments-selected-press", "from": "use-file-comments-base", "steps": [{ "press": "use-file-comments-base-select" }, { "waitFor": "use-file-comments-base-selection" }] },
+  { "id": "use-file-comments-no-file-selected", "from": "use-file-comments-no-file", "steps": [{ "press": "use-file-comments-no-file-select" }, { "waitFor": "use-file-comments-no-file-selection" }] },
+  { "id": "use-file-comments-rtl-selected", "from": "use-file-comments-rtl", "steps": [{ "press": "use-file-comments-rtl-select" }, { "waitFor": "use-file-comments-rtl-selection" }] },
+  { "id": "use-file-comments-base-typed", "from": "use-file-comments-base", "steps": [{ "press": "use-file-comments-base-select" }, { "press": "use-file-comments-base-type" }, { "waitFor": "use-file-comments-base-text" }] },
+  { "id": "use-file-comments-typed-saved", "from": "use-file-comments-typed", "steps": [{ "press": "use-file-comments-typed-save" }, { "waitFor": "use-file-comments-typed-selection" }] },
+  { "id": "use-file-comments-typed-cancelled", "from": "use-file-comments-typed", "steps": [{ "press": "use-file-comments-typed-cancel" }, { "waitFor": "use-file-comments-typed-text" }] },
+  { "id": "use-file-comments-selected-outside", "from": "use-file-comments-selected", "steps": [{ "waitFor": "use-file-comments-selected-selection" }, { "press": "use-file-comments-base-select" }, { "waitFor": "use-file-comments-selected-selection" }] }
+]

@@ -1,0 +1,4 @@
+[
+  { "id": "about-release-notes-all-hovered", "from": "about-release-notes-base", "steps": [{ "waitFor": "about-release-notes-base-all" }, { "hover": "about-release-notes-base-all" }] },
+  { "id": "about-release-notes-all-focused", "from": "about-release-notes-base", "steps": [{ "waitFor": "about-release-notes-base-all" }, { "focus": "about-release-notes-base-all" }] }
+]

@@ -11,11 +11,15 @@ export type ButtonProps = {
   disabled?: boolean;
   pressed?: boolean;
   onPress?: () => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
   label?: string;
   children?: JSX.Element;
   accessibilityLabel?: string;
   /** In a dialog, it takes the focus as the dialog opens (React's autoFocus). */
   autoFocus?: boolean;
+  /** A hint on the button's own view (React's tooltip on the trigger), so a menu trigger keeps its button as the element the pointer and the keyboard focus land on. */
+  tooltip?: JSX.Element;
   ref?: (node: ViewRef) => void;
   testID?: string;
   class?: string;
@@ -72,6 +76,9 @@ export function Button(props: ButtonProps) {
       accessibilityState={{ disabled: props.disabled === true, pressed: props.pressed }}
       disabled={props.disabled}
       onPress={props.onPress}
+      onFocus={props.onFocus}
+      onBlur={props.onBlur}
+      tooltip={props.tooltip}
       class={classes()}
     >
       <ButtonIconSlotProvider value={icon.slot}>

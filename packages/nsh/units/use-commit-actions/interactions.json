@@ -1,0 +1,181 @@
+[
+  {
+    "id": "use-commit-actions-open-branch",
+    "from": "use-commit-actions-idle",
+    "steps": [
+      { "press": "use-commit-actions-idle-trigger-branch" },
+      { "waitFor": "use-commit-actions-idle-branch-name" }
+    ]
+  },
+  {
+    "id": "use-commit-actions-open-checkout",
+    "from": "use-commit-actions-idle",
+    "steps": [
+      { "press": "use-commit-actions-idle-trigger-checkout" },
+      { "waitFor": "use-commit-actions-idle-confirm-action" }
+    ]
+  },
+  {
+    "id": "use-commit-actions-open-cherry-pick",
+    "from": "use-commit-actions-idle",
+    "steps": [
+      { "press": "use-commit-actions-idle-trigger-cherry-pick" },
+      { "waitFor": "use-commit-actions-idle-confirm-action" }
+    ]
+  },
+  {
+    "id": "use-commit-actions-open-revert",
+    "from": "use-commit-actions-idle",
+    "steps": [
+      { "press": "use-commit-actions-idle-trigger-revert" },
+      { "waitFor": "use-commit-actions-idle-confirm-action" }
+    ]
+  },
+  {
+    "id": "use-commit-actions-open-soft",
+    "from": "use-commit-actions-idle",
+    "steps": [
+      { "press": "use-commit-actions-idle-trigger-soft" },
+      { "waitFor": "use-commit-actions-idle-confirm-action" }
+    ]
+  },
+  {
+    "id": "use-commit-actions-open-mixed",
+    "from": "use-commit-actions-idle",
+    "steps": [
+      { "press": "use-commit-actions-idle-trigger-mixed" },
+      { "waitFor": "use-commit-actions-idle-confirm-action" }
+    ]
+  },
+  {
+    "id": "use-commit-actions-open-hard",
+    "from": "use-commit-actions-idle",
+    "steps": [
+      { "press": "use-commit-actions-idle-trigger-hard" },
+      { "waitFor": "use-commit-actions-idle-confirm-action" }
+    ]
+  },
+  {
+    "id": "use-commit-actions-copy-hash",
+    "from": "use-commit-actions-idle",
+    "steps": [{ "press": "use-commit-actions-idle-trigger-copy" }]
+  },
+  {
+    "id": "use-commit-actions-long-branch",
+    "from": "use-commit-actions-rtl",
+    "steps": [
+      { "waitFor": "use-commit-actions-rtl-branch-name" },
+      { "type": "use-commit-actions-rtl-branch-name", "text": "feature/واجهة-المراجعة-المترجمة/quarterly-release-and-compatibility-checks" }
+    ]
+  },
+  {
+    "id": "use-commit-actions-cancel-branch",
+    "from": "use-commit-actions-branch-empty",
+    "steps": [
+      { "type": "use-commit-actions-branch-empty-branch-name", "text": "discard-me" },
+      { "press": "use-commit-actions-branch-empty-branch-cancel" },
+      { "press": "use-commit-actions-branch-empty-trigger-branch" },
+      { "waitFor": "use-commit-actions-branch-empty-branch-name" }
+    ]
+  },
+  {
+    "id": "use-commit-actions-escape-branch",
+    "from": "use-commit-actions-branch-empty",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "use-commit-actions-whitespace-branch",
+    "from": "use-commit-actions-branch-empty",
+    "steps": [
+      { "type": "use-commit-actions-branch-empty-branch-name", "text": "   " },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "use-commit-actions-create-by-keyboard",
+    "from": "use-commit-actions-branch-empty",
+    "steps": [
+      { "type": "use-commit-actions-branch-empty-branch-name", "text": "  release/next  " },
+      { "key": "Enter" },
+      { "waitFor": "use-commit-actions-branch-empty-toast-title" }
+    ]
+  },
+  {
+    "id": "use-commit-actions-branch-busy",
+    "from": "use-commit-actions-pending",
+    "steps": [
+      { "type": "use-commit-actions-pending-branch-name", "text": "release/next" },
+      { "press": "use-commit-actions-pending-branch-submit" },
+      { "waitFor": "use-commit-actions-pending-branch-submit" }
+    ]
+  },
+  {
+    "id": "use-commit-actions-branch-error",
+    "from": "use-commit-actions-failure",
+    "steps": [
+      { "type": "use-commit-actions-failure-branch-name", "text": "release/next" },
+      { "press": "use-commit-actions-failure-branch-submit" },
+      { "waitFor": "use-commit-actions-failure-toast-title" }
+    ]
+  },
+  {
+    "id": "use-commit-actions-checkout-confirmed",
+    "from": "use-commit-actions-checkout",
+    "steps": [
+      { "press": "use-commit-actions-checkout-confirm-action" },
+      { "waitFor": "use-commit-actions-checkout-toast-title" }
+    ]
+  },
+  {
+    "id": "use-commit-actions-cherry-pick-conflict",
+    "from": "use-commit-actions-cherry-pick",
+    "steps": [{ "press": "use-commit-actions-cherry-pick-confirm-action" }]
+  },
+  {
+    "id": "use-commit-actions-revert-confirmed",
+    "from": "use-commit-actions-revert",
+    "steps": [
+      { "press": "use-commit-actions-revert-confirm-action" },
+      { "waitFor": "use-commit-actions-revert-toast-title" }
+    ]
+  },
+  {
+    "id": "use-commit-actions-soft-confirmed",
+    "from": "use-commit-actions-soft",
+    "steps": [
+      { "press": "use-commit-actions-soft-confirm-action" },
+      { "waitFor": "use-commit-actions-soft-toast-title" }
+    ]
+  },
+  {
+    "id": "use-commit-actions-mixed-confirmed",
+    "from": "use-commit-actions-mixed",
+    "steps": [
+      { "press": "use-commit-actions-mixed-confirm-action" },
+      { "waitFor": "use-commit-actions-mixed-toast-title" }
+    ]
+  },
+  {
+    "id": "use-commit-actions-hard-confirmed",
+    "from": "use-commit-actions-hard",
+    "steps": [
+      { "press": "use-commit-actions-hard-confirm-action" },
+      { "waitFor": "use-commit-actions-hard-toast-title" }
+    ]
+  },
+  {
+    "id": "use-commit-actions-hard-declined",
+    "from": "use-commit-actions-hard",
+    "steps": [{ "press": "use-commit-actions-hard-confirm-decline" }]
+  },
+  {
+    "id": "use-commit-actions-hard-escape",
+    "from": "use-commit-actions-hard",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "use-commit-actions-hard-default-key",
+    "from": "use-commit-actions-hard",
+    "steps": [{ "key": "Enter" }]
+  }
+]

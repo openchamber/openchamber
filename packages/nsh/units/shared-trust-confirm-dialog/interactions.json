@@ -1,0 +1,52 @@
+[
+  {
+    "id": "shared-trust-confirm-dialog-skip-press",
+    "from": "shared-trust-confirm-dialog-base",
+    "steps": [{ "press": "shared-trust-confirm-dialog-base-skip" }]
+  },
+  {
+    "id": "shared-trust-confirm-dialog-trust-press",
+    "from": "shared-trust-confirm-dialog-base",
+    "steps": [{ "press": "shared-trust-confirm-dialog-base-trust" }]
+  },
+  {
+    "id": "shared-trust-confirm-dialog-worktree-escape",
+    "from": "shared-trust-confirm-dialog-base",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "shared-trust-confirm-dialog-space-escape",
+    "from": "shared-trust-confirm-dialog-space",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "shared-trust-confirm-dialog-safe-initial-focus",
+    "from": "shared-trust-confirm-dialog-base",
+    "steps": [{ "key": "Enter" }]
+  },
+  {
+    "id": "shared-trust-confirm-dialog-keyboard-trust",
+    "from": "shared-trust-confirm-dialog-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "shared-trust-confirm-dialog-skip-hover",
+    "from": "shared-trust-confirm-dialog-base",
+    "steps": [{ "hover": "shared-trust-confirm-dialog-base-skip" }]
+  },
+  {
+    "id": "shared-trust-confirm-dialog-over-sheet",
+    "from": "shared-trust-confirm-dialog-layered",
+    "steps": [{ "press": "shared-trust-confirm-dialog-open" }, { "waitFor": "shared-trust-confirm-dialog-layered" }]
+  },
+  {
+    "id": "shared-trust-confirm-dialog-return-to-sheet",
+    "from": "shared-trust-confirm-dialog-layered",
+    "steps": [
+      { "press": "shared-trust-confirm-dialog-open" },
+      { "waitFor": "shared-trust-confirm-dialog-layered" },
+      { "press": "shared-trust-confirm-dialog-layered-skip" },
+      { "waitFor": "shared-trust-confirm-dialog-open" }
+    ]
+  }
+]

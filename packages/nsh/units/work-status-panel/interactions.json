@@ -1,0 +1,11 @@
+[
+  { "id": "work-panel-picker-hover", "from": "work-panel-docked", "steps": [{ "hover": "work-panel-docked-choose" }] },
+  { "id": "work-panel-keyboard-dialog", "from": "work-panel-docked", "steps": [{ "focus": "work-panel-docked-choose" }, { "key": "Enter" }] },
+  { "id": "work-panel-dialog-escape", "from": "work-panel-docked", "steps": [{ "press": "work-panel-docked-choose" }, { "key": "Escape" }] },
+  { "id": "work-panel-all-hidden", "from": "work-panel-docked", "steps": [{ "press": "work-panel-hide" }, { "waitFor": "work-panel-docked-empty" }] },
+  { "id": "work-panel-empty-dialog", "from": "work-panel-docked", "steps": [{ "press": "work-panel-hide" }, { "press": "work-panel-docked-choose-empty" }] },
+  { "id": "work-panel-unpopulated", "from": "work-panel-docked", "steps": [{ "press": "work-panel-no-data" }] },
+  { "id": "work-panel-dismiss-click", "from": "work-panel-overlay", "steps": [{ "press": "work-panel-outside" }] },
+  { "id": "work-panel-dismiss-escape", "from": "work-panel-overlay", "steps": [{ "focus": "work-panel-overlay-choose" }, { "key": "Escape" }] },
+  { "id": "work-panel-translated-empty", "from": "work-panel-docked", "steps": [{ "press": "work-panel-hebrew" }, { "press": "work-panel-hide" }, { "waitFor": "work-panel-docked-empty" }] }
+]

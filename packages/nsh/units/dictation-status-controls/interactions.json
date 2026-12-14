@@ -1,0 +1,8 @@
+[
+  { "id": "dictation-status-controls-recording-insert-hover", "from": "dictation-status-controls-recording", "steps": [{ "hover": "dictation-status-controls-recording-insert" }] },
+  { "id": "dictation-status-controls-failed-retry-hover", "from": "dictation-status-controls-failed", "steps": [{ "hover": "dictation-status-controls-failed-retry" }] },
+  { "id": "dictation-status-controls-failed-partial-accept-hover", "from": "dictation-status-controls-failed-partial", "steps": [{ "hover": "dictation-status-controls-failed-partial-accept" }] },
+  { "id": "dictation-status-controls-recording-cancel-focus", "from": "dictation-status-controls-recording", "steps": [{ "focus": "dictation-status-controls-recording-cancel" }] },
+  { "id": "dictation-status-controls-recording-tab", "from": "dictation-status-controls-recording", "steps": [{ "focus": "dictation-status-controls-recording-cancel" }, { "key": "Tab" }] },
+  { "id": "dictation-status-controls-failed-discard-focus", "from": "dictation-status-controls-failed", "steps": [{ "focus": "dictation-status-controls-failed-discard" }] }
+]

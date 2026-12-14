@@ -1,0 +1,34 @@
+[
+  {
+    "id": "provider-connect-picker-all-shown",
+    "from": "provider-connect-picker-catalog",
+    "steps": [
+      { "press": "provider-connect-picker-catalog-show-all" },
+      { "waitFor": "provider-connect-picker-catalog-others" }
+    ]
+  },
+  {
+    "id": "provider-connect-picker-searched",
+    "from": "provider-connect-picker-catalog",
+    "steps": [
+      { "type": "provider-connect-picker-catalog-search", "text": "open" },
+      { "waitFor": "provider-connect-picker-catalog-results" }
+    ]
+  },
+  {
+    "id": "provider-connect-picker-search-custom",
+    "from": "provider-connect-picker-catalog",
+    "steps": [
+      { "type": "provider-connect-picker-catalog-search", "text": "custom" },
+      { "waitFor": "provider-connect-picker-catalog-result-custom" }
+    ]
+  },
+  {
+    "id": "provider-connect-picker-search-empty",
+    "from": "provider-connect-picker-popular-only",
+    "steps": [
+      { "type": "provider-connect-picker-popular-only-search", "text": "zzzz" },
+      { "waitFor": "provider-connect-picker-popular-only-no-results" }
+    ]
+  }
+]

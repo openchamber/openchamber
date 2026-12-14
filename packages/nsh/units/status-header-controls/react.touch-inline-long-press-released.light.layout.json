@@ -1,0 +1,282 @@
+{
+  "source": "react",
+  "unit": "status-header-controls",
+  "scheme": "light",
+  "scale": 2,
+  "root": {
+    "width": 360,
+    "height": 280,
+    "background": "#fdfcfaff",
+    "color": "#262521ff"
+  },
+  "nodes": [
+    {
+      "testID": "touch-inline",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 24,
+        "y": 56,
+        "width": 260,
+        "height": 36
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "touch-inline-refresh",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 24,
+        "y": 56,
+        "width": 128,
+        "height": 36
+      },
+      "background": "#0000000a",
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#0000000a",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#0000000a",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "touch-inline-refresh-label",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 36,
+        "y": 65.5,
+        "width": 104,
+        "height": 17
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Refresh all remote branches",
+      "textBounds": {
+        "x": 36,
+        "y": 65.5,
+        "width": 104,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "touch-inline-scope",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 156,
+        "y": 56,
+        "width": 128,
+        "height": 36
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 6,
+        "right": 6
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#0000000a",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#0000000a",
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "touch-inline-scope-label",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 162,
+        "y": 65.5,
+        "width": 100,
+        "height": 17
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Current repository",
+      "textBounds": {
+        "x": 162,
+        "y": 65.5,
+        "width": 100,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "touch-inline-scope-arrow",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 266,
+        "y": 68,
+        "width": 12,
+        "height": 12
+      },
+      "background": null,
+      "color": "#262521ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#262521ff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    }
+  ]
+}

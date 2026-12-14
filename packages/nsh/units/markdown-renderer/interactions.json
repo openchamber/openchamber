@@ -1,0 +1,6 @@
+[
+  { "id": "markdown-cold-show", "from": "cold-load", "steps": [{ "focus": "markdown-show" }, { "key": "Enter" }] },
+  { "id": "markdown-cold-loaded", "from": "cold-load", "steps": [{ "press": "markdown-show" }, { "press": "markdown-resolve" }] },
+  { "id": "markdown-cold-edit", "from": "cold-load", "steps": [{ "press": "markdown-show" }, { "press": "markdown-resolve" }, { "press": "markdown-edit" }] },
+  { "id": "markdown-cold-error", "from": "cold-error", "steps": [{ "press": "markdown-show" }, { "press": "markdown-resolve" }, { "waitFor": "markdown-renderer-load-error" }] }
+]

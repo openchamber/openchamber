@@ -1,0 +1,17 @@
+[
+  {
+    "id": "scheduled-task-editor-fields-hover",
+    "from": "scheduled-task-editor-fields-empty",
+    "steps": [{ "hover": "scheduled-task-editor-fields-empty-check" }]
+  },
+  {
+    "id": "scheduled-task-editor-fields-typed",
+    "from": "scheduled-task-editor-fields-empty",
+    "steps": [{ "type": "scheduled-task-editor-fields-empty-check-field", "text": "x" }]
+  },
+  {
+    "id": "scheduled-task-editor-fields-keyboard",
+    "from": "scheduled-task-editor-fields-empty",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  }
+]

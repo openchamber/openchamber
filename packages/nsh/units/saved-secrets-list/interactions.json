@@ -1,0 +1,95 @@
+[
+  {
+    "id": "saved-secrets-list-remove-hovered",
+    "from": "saved-secrets-list-base",
+    "steps": [{ "hover": "saved-secrets-list-base-remove-0" }]
+  },
+  {
+    "id": "saved-secrets-list-remove-click",
+    "from": "saved-secrets-list-base",
+    "steps": [{ "press": "saved-secrets-list-base-remove-1" }]
+  },
+  {
+    "id": "saved-secrets-list-remove-focused",
+    "from": "saved-secrets-list-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }]
+  },
+  {
+    "id": "saved-secrets-list-remove-enter",
+    "from": "saved-secrets-list-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "saved-secrets-list-remove-space",
+    "from": "saved-secrets-list-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "saved-secrets-list-hint-open-click",
+    "from": "saved-secrets-list-base",
+    "steps": [{ "press": "saved-secrets-list-base-hint" }, { "waitFor": "saved-secrets-list-base-hint-popup" }]
+  },
+  {
+    "id": "saved-secrets-list-hint-open-hover",
+    "from": "saved-secrets-list-base",
+    "steps": [{ "hover": "saved-secrets-list-base-hint" }, { "waitFor": "saved-secrets-list-base-hint-popup" }]
+  },
+  {
+    "id": "saved-secrets-list-hint-open-focus",
+    "from": "saved-secrets-list-base",
+    "steps": [{ "key": "Tab" }, { "waitFor": "saved-secrets-list-base-hint-popup" }]
+  },
+  {
+    "id": "saved-secrets-list-hint-closed-escape",
+    "from": "saved-secrets-list-base",
+    "steps": [{ "key": "Tab" }, { "waitFor": "saved-secrets-list-base-hint-popup" }, { "key": "Escape" }]
+  },
+  {
+    "id": "saved-secrets-list-hint-closed-toggle",
+    "from": "saved-secrets-list-base",
+    "steps": [
+      { "press": "saved-secrets-list-base-hint" },
+      { "waitFor": "saved-secrets-list-base-hint-popup" },
+      { "press": "saved-secrets-list-base-hint" }
+    ]
+  },
+  {
+    "id": "saved-secrets-list-hint-closed-enter",
+    "from": "saved-secrets-list-base",
+    "steps": [{ "key": "Tab" }, { "waitFor": "saved-secrets-list-base-hint-popup" }, { "key": "Enter" }]
+  },
+  {
+    "id": "saved-secrets-list-hint-closed-space",
+    "from": "saved-secrets-list-base",
+    "steps": [{ "key": "Tab" }, { "waitFor": "saved-secrets-list-base-hint-popup" }, { "key": "Space" }]
+  },
+  {
+    "id": "saved-secrets-list-hint-closed-pointer-leave",
+    "from": "saved-secrets-list-base",
+    "steps": [
+      { "hover": "saved-secrets-list-base-hint" },
+      { "waitFor": "saved-secrets-list-base-hint-popup" },
+      { "hover": "saved-secrets-list-base-list" }
+    ]
+  },
+  {
+    "id": "saved-secrets-list-hint-closed-outside",
+    "from": "saved-secrets-list-base",
+    "steps": [
+      { "press": "saved-secrets-list-base-hint" },
+      { "waitFor": "saved-secrets-list-base-hint-popup" },
+      { "press": "saved-secrets-list-base-remove-2" }
+    ]
+  },
+  {
+    "id": "saved-secrets-list-disabled-skipped",
+    "from": "saved-secrets-list-disabled",
+    "steps": [
+      { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" },
+      { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" },
+      { "waitFor": "saved-secrets-list-disabled-hint-popup" },
+      { "key": "Tab" },
+      { "waitFor": "saved-secrets-list-narrow-hint-popup" }
+    ]
+  }
+]

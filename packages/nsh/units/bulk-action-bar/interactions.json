@@ -1,0 +1,112 @@
+[
+  {
+    "id": "bulk-action-bar-menu-press",
+    "from": "bulk-action-bar-base",
+    "steps": [{ "press": "bulk-action-bar-base-move" }, { "waitFor": "bulk-action-bar-base-folder-inbox" }]
+  },
+  {
+    "id": "bulk-action-bar-move-press",
+    "from": "bulk-action-bar-base",
+    "steps": [{ "press": "bulk-action-bar-base-move" }, { "waitFor": "bulk-action-bar-base-folder-review" }, { "press": "bulk-action-bar-base-folder-review" }]
+  },
+  {
+    "id": "bulk-action-bar-create-press",
+    "from": "bulk-action-bar-empty-folders",
+    "steps": [{ "press": "bulk-action-bar-empty-folders-move" }, { "waitFor": "bulk-action-bar-empty-folders-no-folders" }, { "press": "bulk-action-bar-empty-folders-create" }]
+  },
+  {
+    "id": "bulk-action-bar-remove-press",
+    "from": "bulk-action-bar-base",
+    "steps": [{ "press": "bulk-action-bar-base-move" }, { "waitFor": "bulk-action-bar-base-remove" }, { "press": "bulk-action-bar-base-remove" }]
+  },
+  {
+    "id": "bulk-action-bar-archive-press",
+    "from": "bulk-action-bar-base",
+    "steps": [{ "press": "bulk-action-bar-base-archive" }]
+  },
+  {
+    "id": "bulk-action-bar-restore-press",
+    "from": "bulk-action-bar-archived",
+    "steps": [{ "press": "bulk-action-bar-archived-restore" }]
+  },
+  {
+    "id": "bulk-action-bar-mark-press",
+    "from": "bulk-action-bar-base",
+    "steps": [{ "press": "bulk-action-bar-base-mark" }]
+  },
+  {
+    "id": "bulk-action-bar-delete-press",
+    "from": "bulk-action-bar-base",
+    "steps": [{ "press": "bulk-action-bar-base-delete" }]
+  },
+  {
+    "id": "bulk-action-bar-done-press",
+    "from": "bulk-action-bar-no-selection",
+    "steps": [{ "press": "bulk-action-bar-no-selection-done" }]
+  },
+  {
+    "id": "bulk-action-bar-move-hint",
+    "from": "bulk-action-bar-base",
+    "steps": [{ "hover": "bulk-action-bar-base-move" }, { "waitFor": "bulk-action-bar-base-move-tooltip" }]
+  },
+  {
+    "id": "bulk-action-bar-restore-hint",
+    "from": "bulk-action-bar-archived",
+    "steps": [{ "hover": "bulk-action-bar-archived-restore" }, { "waitFor": "bulk-action-bar-archived-restore-tooltip" }]
+  },
+  {
+    "id": "bulk-action-bar-mark-hint",
+    "from": "bulk-action-bar-base",
+    "steps": [{ "hover": "bulk-action-bar-base-mark" }, { "waitFor": "bulk-action-bar-base-mark-tooltip" }]
+  },
+  {
+    "id": "bulk-action-bar-archive-hint",
+    "from": "bulk-action-bar-base",
+    "steps": [{ "hover": "bulk-action-bar-base-archive" }, { "waitFor": "bulk-action-bar-base-archive-tooltip" }]
+  },
+  {
+    "id": "bulk-action-bar-delete-hint",
+    "from": "bulk-action-bar-base",
+    "steps": [{ "hover": "bulk-action-bar-base-delete" }, { "waitFor": "bulk-action-bar-base-delete-tooltip" }]
+  },
+  {
+    "id": "bulk-action-bar-done-hint",
+    "from": "bulk-action-bar-base",
+    "steps": [{ "hover": "bulk-action-bar-base-done" }, { "waitFor": "bulk-action-bar-base-done-tooltip" }]
+  },
+  {
+    "id": "bulk-action-bar-keyboard-focus",
+    "from": "bulk-action-bar-base",
+    "steps": [{ "key": "Tab" }, { "waitFor": "bulk-action-bar-base-move-tooltip" }, { "key": "Tab" }, { "waitFor": "bulk-action-bar-base-mark-tooltip" }]
+  },
+  {
+    "id": "bulk-action-bar-keyboard-menu",
+    "from": "bulk-action-bar-base",
+    "steps": [{ "key": "Tab" }, { "key": "ArrowDown" }, { "waitFor": "bulk-action-bar-base-folder-inbox" }, { "key": "ArrowDown" }]
+  },
+  {
+    "id": "bulk-action-bar-keyboard-dismiss",
+    "from": "bulk-action-bar-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "bulk-action-bar-base-folder-inbox" }, { "key": "Escape" }]
+  },
+  {
+    "id": "bulk-action-bar-keyboard-select",
+    "from": "bulk-action-bar-base",
+    "steps": [{ "key": "Tab" }, { "key": " " }, { "waitFor": "bulk-action-bar-base-folder-inbox" }, { "key": "End" }, { "key": "ArrowUp" }, { "key": "Enter" }]
+  },
+  {
+    "id": "bulk-action-bar-keyboard-disabled-item",
+    "from": "bulk-action-bar-empty-folders",
+    "steps": [{ "press": "bulk-action-bar-empty-folders-move" }, { "waitFor": "bulk-action-bar-empty-folders-no-folders" }, { "key": "Home" }, { "key": "Enter" }]
+  },
+  {
+    "id": "bulk-action-bar-keyboard-button",
+    "from": "bulk-action-bar-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": " " }]
+  },
+  {
+    "id": "bulk-action-bar-menu-rtl",
+    "from": "bulk-action-bar-rtl",
+    "steps": [{ "press": "bulk-action-bar-rtl-move" }, { "waitFor": "bulk-action-bar-rtl-folder-mixed" }, { "hover": "bulk-action-bar-rtl-folder-long" }]
+  }
+]

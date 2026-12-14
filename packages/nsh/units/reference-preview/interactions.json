@@ -1,0 +1,77 @@
+[
+  {
+    "id": "reference-preview-diff-toggled",
+    "from": "reference-preview-pull-pinned",
+    "steps": [{ "focus": "reference-preview-pull-pinned-include-diff" }, { "key": "Space" }]
+  },
+  {
+    "id": "reference-preview-checks-opened",
+    "from": "reference-preview-pull",
+    "steps": [{ "focus": "reference-preview-pull-checks" }, { "key": "Enter" }]
+  },
+  {
+    "id": "reference-preview-revision-menu-open",
+    "from": "reference-preview-change-revisions",
+    "steps": [{ "focus": "reference-preview-change-revisions-revision" }, { "key": "ArrowDown" }]
+  },
+  {
+    "id": "reference-preview-revision-menu-dismissed",
+    "from": "reference-preview-change-revisions",
+    "steps": [{ "press": "reference-preview-change-revisions-revision" }, { "key": "Escape" }]
+  },
+  {
+    "id": "reference-preview-state-menu-open",
+    "from": "reference-preview-pull-loading",
+    "steps": [{ "press": "reference-preview-pull-loading-state-menu" }, { "waitFor": "reference-preview-pull-loading-menu-item" }]
+  },
+  {
+    "id": "reference-preview-state-menu-dismissed",
+    "from": "reference-preview-pull-loading",
+    "steps": [{ "press": "reference-preview-pull-loading-state-menu" }, { "key": "Escape" }]
+  },
+  {
+    "id": "reference-preview-copy-tooltip",
+    "from": "reference-preview-pull",
+    "steps": [{ "hover": "reference-preview-pull-copy-link" }]
+  },
+  {
+    "id": "reference-preview-host-tooltip",
+    "from": "reference-preview-tracker",
+    "steps": [{ "hover": "reference-preview-tracker-host-link" }]
+  },
+  {
+    "id": "reference-preview-display-menu-open",
+    "from": "reference-preview-pull-long",
+    "steps": [{ "focus": "reference-preview-pull-long-display" }, { "key": "Enter" }]
+  },
+  {
+    "id": "reference-preview-display-collapse-description",
+    "from": "reference-preview-pull-long",
+    "steps": [{ "press": "reference-preview-pull-long-display" }, { "key": "ArrowUp" }, { "key": "Space" }, { "key": "Escape" }]
+  },
+  {
+    "id": "reference-preview-title-editing",
+    "from": "reference-preview-edit",
+    "steps": [{ "focus": "reference-preview-edit-edit" }, { "key": "Enter" }, { "waitFor": "reference-preview-edit-title-input" }]
+  },
+  {
+    "id": "reference-preview-title-cancelled",
+    "from": "reference-preview-edit",
+    "steps": [{ "press": "reference-preview-edit-edit" }, { "type": "reference-preview-edit-title-input", "text": "New title" }, { "key": "Escape" }, { "waitFor": "reference-preview-edit-edit" }]
+  },
+  {
+    "id": "reference-preview-title-saved",
+    "from": "reference-preview-edit",
+    "steps": [{ "press": "reference-preview-edit-edit" }, { "type": "reference-preview-edit-title-input", "text": "New title" }, { "key": "Enter" }, { "waitFor": "reference-preview-edit-edit" }]
+  },
+  {
+    "id": "reference-preview-title-save-rejected",
+    "from": "reference-preview-edit-rejected",
+    "steps": [{ "press": "reference-preview-edit-rejected-edit" }, { "type": "reference-preview-edit-rejected-title-input", "text": "New title" }, { "press": "reference-preview-edit-rejected-save" }, { "waitFor": "reference-preview-edit-rejected-title-input" }]
+  },
+  {
+    "id": "reference-preview-title-save-pending",
+    "from": "reference-preview-edit-saving",
+    "steps": [{ "press": "reference-preview-edit-saving-edit" }, { "type": "reference-preview-edit-saving-title-input", "text": "New title" }, { "press": "reference-preview-edit-saving-save" }]
+  }
+]

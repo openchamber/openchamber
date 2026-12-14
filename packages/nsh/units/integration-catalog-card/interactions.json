@@ -1,0 +1,53 @@
+[
+  {
+    "id": "integration-catalog-card-hovered-by-pointer",
+    "from": "integration-catalog-card-base",
+    "steps": [{ "hover": "integration-catalog-card-base-trigger" }]
+  },
+  {
+    "id": "integration-catalog-card-focused-by-tab",
+    "from": "integration-catalog-card-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "integration-catalog-card-opened-by-press",
+    "from": "integration-catalog-card-base",
+    "steps": [
+      { "press": "integration-catalog-card-base-trigger" },
+      { "waitFor": "integration-catalog-card-base-action" }
+    ]
+  },
+  {
+    "id": "integration-catalog-card-opened-by-enter",
+    "from": "integration-catalog-card-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "integration-catalog-card-base-action" }
+    ]
+  },
+  {
+    "id": "integration-catalog-card-opened-by-space",
+    "from": "integration-catalog-card-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "integration-catalog-card-base-action" }
+    ]
+  },
+  {
+    "id": "integration-catalog-card-connected",
+    "from": "integration-catalog-card-base",
+    "steps": [
+      { "press": "integration-catalog-card-base-trigger" },
+      { "waitFor": "integration-catalog-card-base-action" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "integration-catalog-card-closed-by-press",
+    "from": "integration-catalog-card-open",
+    "steps": [{ "press": "integration-catalog-card-open-trigger" }]
+  }
+]

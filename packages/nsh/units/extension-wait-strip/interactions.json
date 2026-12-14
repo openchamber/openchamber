@@ -1,0 +1,22 @@
+[
+  {
+    "id": "extension-wait-strip-stopped",
+    "from": "extension-wait-strip-waking",
+    "steps": [{ "hover": "extension-wait-strip-waking-stop" }, { "press": "extension-wait-strip-waking-stop" }]
+  },
+  {
+    "id": "extension-wait-strip-enter-stopped",
+    "from": "extension-wait-strip-timer",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "extension-wait-strip-space-stopped",
+    "from": "extension-wait-strip-timer",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "extension-wait-strip-stop-failed",
+    "from": "extension-wait-strip-extension",
+    "steps": [{ "press": "extension-wait-strip-extension-stop" }, { "waitFor": "extension-wait-strip-stop-error" }]
+  }
+]

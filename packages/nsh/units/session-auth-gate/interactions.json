@@ -1,0 +1,33 @@
+[
+  {
+    "id": "session-auth-gate-password-rejected",
+    "from": "session-auth-gate-locked",
+    "steps": [
+      { "waitFor": "session-auth-gate-locked-password" },
+      { "type": "session-auth-gate-locked-password", "text": "wrong" },
+      { "key": "Enter" },
+      { "waitFor": "session-auth-gate-locked-password-error" }
+    ]
+  },
+  {
+    "id": "session-auth-gate-trust-device",
+    "from": "session-auth-gate-locked",
+    "steps": [
+      { "focus": "session-auth-gate-locked-trust-device" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "session-auth-gate-passkey-setup-needs-password",
+    "from": "session-auth-gate-passkey-setup",
+    "steps": [
+      { "press": "session-auth-gate-passkey-setup-add-passkey" },
+      { "waitFor": "session-auth-gate-passkey-setup-password-error" }
+    ]
+  },
+  {
+    "id": "session-auth-gate-retry-rate-limit",
+    "from": "session-auth-gate-rate-default",
+    "steps": [{ "focus": "session-auth-gate-rate-default-retry" }, { "key": "Enter" }]
+  }
+]

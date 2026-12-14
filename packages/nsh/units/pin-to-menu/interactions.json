@@ -1,0 +1,100 @@
+[
+  {
+    "id": "pin-to-menu-pointer-open",
+    "from": "pin-to-menu-closed",
+    "steps": [
+      { "press": "pin-to-menu-closed-parent" },
+      { "waitFor": "pin-to-menu-closed" },
+      { "hover": "pin-to-menu-closed" },
+      { "waitFor": "pin-to-menu-closed-default" }
+    ]
+  },
+  {
+    "id": "pin-to-menu-keyboard-open",
+    "from": "pin-to-menu-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "pin-to-menu-closed" },
+      { "key": "ArrowRight" },
+      { "waitFor": "pin-to-menu-closed-default" }
+    ]
+  },
+  {
+    "id": "pin-to-menu-keyboard-select",
+    "from": "pin-to-menu-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "pin-to-menu-closed" },
+      { "key": "Enter" },
+      { "waitFor": "pin-to-menu-closed-default" },
+      { "key": "ArrowDown" },
+      { "key": "ArrowUp" },
+      { "key": "Control+n" },
+      { "key": "Control+p" },
+      { "key": "Control+n" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "pin-to-menu-keyboard-return",
+    "from": "pin-to-menu-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "pin-to-menu-closed" },
+      { "key": "Space" },
+      { "waitFor": "pin-to-menu-closed-default" },
+      { "key": "ArrowLeft" }
+    ]
+  },
+  {
+    "id": "pin-to-menu-keyboard-dismiss",
+    "from": "pin-to-menu-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "pin-to-menu-closed" },
+      { "key": "ArrowRight" },
+      { "waitFor": "pin-to-menu-closed-default" },
+      { "key": "Escape" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "pin-to-menu-choose-default",
+    "from": "pin-to-menu-unpinned",
+    "steps": [{ "press": "pin-to-menu-unpinned-default" }]
+  },
+  {
+    "id": "pin-to-menu-keep-default",
+    "from": "pin-to-menu-default",
+    "steps": [{ "press": "pin-to-menu-default-default" }]
+  },
+  {
+    "id": "pin-to-menu-keep-custom",
+    "from": "pin-to-menu-custom",
+    "steps": [{ "press": "pin-to-menu-custom-list-work" }]
+  },
+  {
+    "id": "pin-to-menu-move-to-custom",
+    "from": "pin-to-menu-default",
+    "steps": [{ "press": "pin-to-menu-default-list-work" }]
+  },
+  {
+    "id": "pin-to-menu-request-list",
+    "from": "pin-to-menu-unpinned",
+    "steps": [{ "press": "pin-to-menu-unpinned-new" }]
+  },
+  {
+    "id": "pin-to-menu-remove-pin",
+    "from": "pin-to-menu-custom",
+    "steps": [{ "press": "pin-to-menu-custom-unpin" }]
+  },
+  {
+    "id": "pin-to-menu-hover-disabled",
+    "from": "pin-to-menu-disabled",
+    "steps": [{ "hover": "pin-to-menu-disabled" }]
+  }
+]

@@ -1,0 +1,71 @@
+[
+  {
+    "id": "open-in-app-button-first-app-press",
+    "from": "open-in-app-button-first-app",
+    "steps": [{ "press": "open-in-app-button-first-app" }]
+  },
+  {
+    "id": "open-in-app-button-primary-press",
+    "from": "open-in-app-button-base",
+    "steps": [{ "press": "open-in-app-button-base" }]
+  },
+  {
+    "id": "open-in-app-button-hover-tooltip",
+    "from": "open-in-app-button-narrow",
+    "steps": [
+      { "hover": "open-in-app-button-narrow" },
+      { "waitFor": "open-in-app-button-narrow-tooltip" }
+    ]
+  },
+  {
+    "id": "open-in-app-button-keyboard-menu",
+    "from": "open-in-app-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Shift+F10" },
+      { "waitFor": "open-in-app-button-base-copy" },
+      { "key": "Home" },
+      { "key": "ArrowDown" }
+    ]
+  },
+  {
+    "id": "open-in-app-button-dismiss-menu",
+    "from": "open-in-app-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Shift+F10" },
+      { "waitFor": "open-in-app-button-base-copy" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "open-in-app-button-choose",
+    "from": "open-in-app-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Shift+F10" },
+      { "waitFor": "open-in-app-button-base-app-vscode" },
+      { "press": "open-in-app-button-base-app-vscode" }
+    ]
+  },
+  {
+    "id": "open-in-app-button-copy",
+    "from": "open-in-app-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Shift+F10" },
+      { "waitFor": "open-in-app-button-base-copy" },
+      { "press": "open-in-app-button-base-copy" }
+    ]
+  },
+  {
+    "id": "open-in-app-button-refresh",
+    "from": "open-in-app-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Shift+F10" },
+      { "waitFor": "open-in-app-button-base-refresh" },
+      { "press": "open-in-app-button-base-refresh" }
+    ]
+  }
+]

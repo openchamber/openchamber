@@ -1,0 +1,18 @@
+[
+  { "id": "mobile-app-update-toast-action-hover", "from": "mobile-app-update-toast-base", "steps": [{ "hover": "mobile-app-update-toast-base-action" }] },
+  { "id": "mobile-app-update-toast-close-hover", "from": "mobile-app-update-toast-base", "steps": [{ "hover": "mobile-app-update-toast-base-close" }] },
+  { "id": "mobile-app-update-toast-action-focus", "from": "mobile-app-update-toast-base", "steps": [{ "focus": "mobile-app-update-toast-base-action" }] },
+  { "id": "mobile-app-update-toast-close-focus", "from": "mobile-app-update-toast-base", "steps": [{ "focus": "mobile-app-update-toast-base-close" }] },
+  { "id": "mobile-app-update-toast-download", "from": "mobile-app-update-toast-base", "steps": [{ "press": "mobile-app-update-toast-base-action" }, { "waitFor": "mobile-app-update-toast-empty" }] },
+  { "id": "mobile-app-update-toast-close", "from": "mobile-app-update-toast-base", "steps": [{ "press": "mobile-app-update-toast-base-close" }, { "waitFor": "mobile-app-update-toast-empty" }] },
+  { "id": "mobile-app-update-toast-download-key", "from": "mobile-app-update-toast-base", "steps": [{ "focus": "mobile-app-update-toast-base-action" }, { "key": "Enter" }, { "waitFor": "mobile-app-update-toast-empty" }] },
+  { "id": "mobile-app-update-toast-close-key", "from": "mobile-app-update-toast-base", "steps": [{ "focus": "mobile-app-update-toast-base-close" }, { "key": "Space" }, { "waitFor": "mobile-app-update-toast-empty" }] },
+  { "id": "mobile-app-update-toast-show-narrow", "from": "mobile-app-update-toast-base", "steps": [{ "press": "mobile-app-update-toast-select-narrow" }, { "waitFor": "mobile-app-update-toast-narrow" }] },
+  { "id": "mobile-app-update-toast-show-rtl", "from": "mobile-app-update-toast-base", "steps": [{ "press": "mobile-app-update-toast-select-rtl" }, { "waitFor": "mobile-app-update-toast-rtl" }] },
+  { "id": "mobile-app-update-toast-remove-unavailable", "from": "mobile-app-update-toast-base", "steps": [{ "press": "mobile-app-update-toast-select-unavailable" }, { "waitFor": "mobile-app-update-toast-empty" }] },
+  { "id": "mobile-app-update-toast-remove-other-platform", "from": "mobile-app-update-toast-base", "steps": [{ "press": "mobile-app-update-toast-select-other-platform" }, { "waitFor": "mobile-app-update-toast-empty" }] },
+  { "id": "mobile-app-update-toast-remove-other-runtime", "from": "mobile-app-update-toast-base", "steps": [{ "press": "mobile-app-update-toast-select-other-runtime" }, { "waitFor": "mobile-app-update-toast-empty" }] },
+  { "id": "mobile-app-update-toast-remove-no-version", "from": "mobile-app-update-toast-base", "steps": [{ "press": "mobile-app-update-toast-select-no-version" }, { "waitFor": "mobile-app-update-toast-empty" }] },
+  { "id": "mobile-app-update-toast-remove-no-url", "from": "mobile-app-update-toast-base", "steps": [{ "press": "mobile-app-update-toast-select-no-url" }, { "waitFor": "mobile-app-update-toast-empty" }] },
+  { "id": "mobile-app-update-toast-skip-dismissed", "from": "mobile-app-update-toast-base", "steps": [{ "press": "mobile-app-update-toast-base-close" }, { "waitFor": "mobile-app-update-toast-empty" }, { "press": "mobile-app-update-toast-select-dismissed" }, { "waitFor": "mobile-app-update-toast-state-dismissed" }] }
+]

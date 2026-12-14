@@ -1,0 +1,17 @@
+[
+  {
+    "id": "mobile-changes-surface-scope-menu",
+    "from": "mobile-changes-surface-clean",
+    "steps": [{ "focus": "mobile-changes-surface-clean-mode" }, { "key": "Enter" }]
+  },
+  {
+    "id": "mobile-changes-surface-scope-menu-dismissed",
+    "from": "mobile-changes-surface-clean",
+    "steps": [{ "press": "mobile-changes-surface-clean-mode" }, { "key": "Escape" }]
+  },
+  {
+    "id": "mobile-changes-surface-last-turn-empty",
+    "from": "mobile-changes-surface-clean",
+    "steps": [{ "focus": "mobile-changes-surface-clean-mode" }, { "key": "Enter" }, { "key": "ArrowDown" }, { "key": "Enter" }]
+  }
+]

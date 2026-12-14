@@ -1,0 +1,195 @@
+import { computed, effect, platform, untracked, type Accessor } from "nsh";
+import type { MenuItem } from "nsh/desktop";
+import { useContext } from "react";
+import { z } from "zod";
+
+import { ThemeSystemContext } from "@/contexts/theme-system-context";
+import { sessionEvents } from "@/lib/sessionEvents";
+import { readOrderedActiveSessions, stepSession } from "@/lib/sessionListOrder";
+import { getNativeMenuShortcutCombos } from "@/lib/shortcuts";
+import type { ShortcutActionId } from "@/lib/shortcuts/schema";
+import { useDirectoryStore } from "@/stores/useDirectoryStore";
+import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUIStore";
+import { isSessionUnread } from "@/sync/session-unread";
+import { useSessionUIStore } from "@/sync/session-ui-store";
+import type { ThemeMode } from "@/types/theme";
+
+import { GLOBAL_SHORTCUT_IDS } from "../app/shell/global-shortcuts";
+import { invokeActiveSelectionAddToChat } from "../app/chat/selection-toolbar";
+import { configureDesktopMenu, desktopBridgeFor, localServerSupported } from "../desktop";
+import { linkRuntimeKey } from "../desktop/links";
+import { invokeShortcutAction } from "../host/shortcut-bridge";
+import { locale } from "../lib/i18n";
+import { select } from "../state/bind";
+import { useHook } from "../state/hooks/use-hook";
+import { sessions as listed, status } from "../sources/desktop-data";
+import { registeredMenuShortcutIds } from "./menu-actions";
+import { ownServer, realOpencodeData, setOwnServer, setRealOpencodeData } from "./own-server";
+
+const SHORTCUT_FOR_MENU_ACTION = {
+  "new-session": "new_chat",
+  "new-worktree-session": "new_chat_worktree",
+  "open-right-sidebar-git": "open_git_panel",
+  "toggle-terminal": "toggle_terminal",
+  "toggle-context-panel-expanded": "toggle_context_panel_expanded",
+  "toggle-sidebar": "toggle_sidebar",
+  "go-back": "session_history_back",
+  "go-forward": "session_history_forward",
+  "previous-project": "previous_project",
+  "next-project": "next_project",
+  "download-logs": "show_diagnostics",
+} as const satisfies Record<string, ShortcutActionId>;
+const shortcutForMenuAction = new Map<string, ShortcutActionId>(Object.entries(SHORTCUT_FOR_MENU_ACTION));
+
+const menuActionSchema = z.string().catch("");
+
+const THEME_FOR_MENU_ACTION = { "theme-light": "light", "theme-dark": "dark", "theme-system": "system" } as const satisfies Record<string, ThemeMode>;
+const themeForMenuAction = new Map<string, ThemeMode>(Object.entries(THEME_FOR_MENU_ACTION));
+
+function contextPanelKey(): string | null {
+  const directory = useDirectoryStore.getState().currentDirectory;
+  return directory ? normalizeContextPanelDirectoryKey(directory) : null;
+}
+
+// The menu follows sidebar order, independently of tab and history shortcuts.
+function navigateMenuSession(direction: -1 | 1): void {
+  const next = stepSession(readOrderedActiveSessions(), useSessionUIStore.getState().currentSessionId, direction);
+  if (!next) return;
+  useUIStore.getState().setSessionSwitcherOpen(false);
+  useSessionUIStore.getState().setCurrentSession(next.id, resolveGlobalSessionDirectory(next));
+}
+
+const STORE_MENU_ACTIONS = {
+  settings: () => useUIStore.getState().setSettingsDialogOpen(true),
+  "previous-session": () => navigateMenuSession(-1),
+  "next-session": () => navigateMenuSession(1),
+  "add-selection-to-chat": invokeActiveSelectionAddToChat,
+  "command-palette": () => useUIStore.getState().toggleCommandPalette(),
+  "change-workspace": () => sessionEvents.requestDirectoryDialog(),
+  "toggle-right-sidebar": () => {
+    const key = contextPanelKey();
+    if (key) useUIStore.getState().toggleContextPanel(key);
+  },
+  "open-right-sidebar-files": () => {
+    const key = contextPanelKey();
+    if (key) useUIStore.getState().openContextSurface(key, "file");
+  },
+} as const satisfies Record<string, () => void>;
+const storeMenuActions = new Map<string, () => void>(Object.entries(STORE_MENU_ACTIONS));
+
+function offeredMenuActions(): ReadonlySet<string> {
+  const registered = new Set<ShortcutActionId>([...GLOBAL_SHORTCUT_IDS, ...registeredMenuShortcutIds()]);
+  const byShortcut = Object.entries(SHORTCUT_FOR_MENU_ACTION).filter(([, id]) => registered.has(id)).map(([action]) => action);
+  return new Set([...byShortcut, ...Object.keys(STORE_MENU_ACTIONS), ...Object.keys(THEME_FOR_MENU_ACTION)]);
+}
+
+function serverLabel(server: string): string {
+  try {
+    return new URL(server).host || server;
+  } catch {
+    return server;
+  }
+}
+
+const useThemeSystem = () => useContext(ThemeSystemContext);
+
+export type TestBuildDesktopShell = {
+  onShowWired: () => void;
+  onChangeServer: () => void;
+  openSession: Accessor<{ id: string; title: string } | null>;
+};
+
+export function useTestBuildDesktopShell(props: TestBuildDesktopShell): void {
+  const themeSystem = useHook(useThemeSystem);
+  const bridge = desktopBridgeFor("main");
+  if (!bridge) return;
+  const offered = offeredMenuActions();
+
+  const openId = computed(() => props.openSession()?.id ?? "");
+  effect(() => {
+    const hasSession = openId() !== "";
+    const usesOwnServer = ownServer();
+    const usesRealData = realOpencodeData();
+    const appItems: MenuItem[] = [
+      { label: "What works in this test build", onSelect: props.onShowWired },
+      ...(platform.os === "macos" ? [] : [{ label: "Change server…", onSelect: props.onChangeServer, disabled: usesOwnServer }]),
+      ...(platform.os !== "macos" && localServerSupported()
+        ? [
+            { label: "Use the app's own server", checked: usesOwnServer, onSelect: () => void setOwnServer(!usesOwnServer) },
+            {
+              label: "Own server: use my real OpenCode data (a second server on your live sessions and keys)",
+              checked: usesRealData,
+              disabled: !usesOwnServer,
+              onSelect: () => void setRealOpencodeData(!usesRealData),
+            },
+          ]
+        : []),
+      {
+        label: "Send test notification for this session",
+        disabled: !hasSession,
+        onSelect: () => {
+          const session = untracked(props.openSession);
+          if (!session) return;
+          void bridge.invoke("desktop_notify", { title: "OpenChamber NSH Test", body: session.title || session.id, sessionId: session.id, runtimeKey: linkRuntimeKey(status().server), tag: "openchamber-test-session" });
+        },
+      },
+    ];
+    configureDesktopMenu({ offered, appItems });
+  });
+
+  const overrides = select(useUIStore, (state) => state.shortcutOverrides);
+  effect(() => void bridge.invoke("desktop_set_menu_shortcuts", { shortcuts: getNativeMenuShortcutCombos(overrides()) }));
+  effect(() => {
+    const language = locale();
+    void bridge.invoke("desktop_set_locale", { locale: language });
+    void bridge.invoke("desktop_set_tray_locale", { locale: language });
+  });
+  void bridge.invoke("desktop_set_close_tab_target", { active: true });
+
+  effect(() => {
+    const onMenuAction = (event: Event) => {
+      const action = menuActionSchema.parse(event instanceof CustomEvent ? event.detail : null);
+      const shortcut = shortcutForMenuAction.get(action);
+      if (shortcut) {
+        invokeShortcutAction(shortcut);
+        return;
+      }
+      const theme = themeForMenuAction.get(action);
+      if (theme) {
+        untracked(themeSystem)?.setThemeMode(theme);
+        return;
+      }
+      storeMenuActions.get(action)?.();
+    };
+    const onNewSession = () => invokeShortcutAction("new_chat");
+    window.addEventListener("openchamber:menu-action", onMenuAction);
+    window.addEventListener("openchamber:open-draft-session", onNewSession);
+    return () => {
+      window.removeEventListener("openchamber:menu-action", onMenuAction);
+      window.removeEventListener("openchamber:open-draft-session", onNewSession);
+    };
+  });
+
+  const unread = select(useGlobalSessionsStore, (state) => state.entityById);
+  effect(() => {
+    const entities = unread();
+    const sessions = listed().items.filter((session) => !session.parentId).map((session) => ({
+      id: session.id,
+      title: session.title,
+      status: session.busy ? "busy" : "idle",
+      unseen: isSessionUnread(entities.get(session.id)) ? 1 : 0,
+      hasError: false,
+      directory: session.directory,
+      subtitle: "",
+    }));
+    void bridge.invoke("desktop_tray_update", {
+      sessions,
+      approvals: [],
+      instanceName: serverLabel(status().server),
+      usage: null,
+      dockBadgeCount: sessions.reduce((sum, session) => sum + session.unseen, 0),
+    });
+  });
+  void bridge.invoke("desktop_tray_actions_ready");
+}

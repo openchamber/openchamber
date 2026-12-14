@@ -1,0 +1,7 @@
+[
+  { "id": "render-composer-dialogs-take-photo", "from": "render-composer-dialogs-attachment", "steps": [{ "press": "render-composer-dialogs-attachment-camera" }] },
+  { "id": "render-composer-dialogs-pick-files", "from": "render-composer-dialogs-attachment", "steps": [{ "press": "render-composer-dialogs-attachment-files" }] },
+  { "id": "render-composer-dialogs-link-repository", "from": "render-composer-dialogs-attachment", "steps": [{ "focus": "render-composer-dialogs-attachment-repository" }, { "key": "Enter" }] },
+  { "id": "render-composer-dialogs-link-tracker", "from": "render-composer-dialogs-attachment", "steps": [{ "press": "render-composer-dialogs-attachment-tracker-linear" }] },
+  { "id": "render-composer-dialogs-link-guest", "from": "render-composer-dialogs-attachment", "steps": [{ "press": "render-composer-dialogs-attachment-guest-fixture" }] }
+]

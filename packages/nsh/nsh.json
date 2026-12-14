@@ -1,16 +1,34 @@
 {
-  "name": "OpenChamber",
-  "id": "dev.openchamber.nsh",
+  "name": "OpenChamber NSH Test",
+  "id": "dev.openchamber.nsh.testbuild",
   "version": "0.0.0",
   "build": 1,
   "entry": "bundle.tsx",
   "nsh": "=0.9.0",
+  "linuxSplitJavaScript": true,
+  "windowsSplitJavaScript": true,
+  "singleInstance": true,
+  "application": {
+    "backgroundAtLogin": true
+  },
   "theme": "theme/themes/openchamber.theme.json",
   "window": {
-    "title": "OpenChamber",
+    "title": "OpenChamber NSH Test",
     "defaultSize": {
       "width": 1280,
       "height": 800
+    },
+    "minSize": {
+      "width": 800,
+      "height": 520
+    },
+    "titleBar": {
+      "style": "hidden",
+      "height": 44,
+      "controlsOffset": {
+        "x": 14,
+        "y": 15
+      }
     }
   },
   "dependencies": {
@@ -20,9 +38,27 @@
   },
   "resolve": {
     "alias": {
+      "@/lib/i18n/messages/en$": "./src/lib/i18n/catalogs/en.dictionary.js",
+      "@/lib/i18n/messages/ar$": "./src/lib/i18n/catalogs/ar.dictionary.js",
+      "@/lib/i18n/messages/de$": "./src/lib/i18n/catalogs/de.dictionary.js",
+      "@/lib/i18n/messages/es$": "./src/lib/i18n/catalogs/es.dictionary.js",
+      "@/lib/i18n/messages/fr$": "./src/lib/i18n/catalogs/fr.dictionary.js",
+      "@/lib/i18n/messages/gl$": "./src/lib/i18n/catalogs/gl.dictionary.js",
+      "@/lib/i18n/messages/he$": "./src/lib/i18n/catalogs/he.dictionary.js",
+      "@/lib/i18n/messages/it$": "./src/lib/i18n/catalogs/it.dictionary.js",
+      "@/lib/i18n/messages/ja$": "./src/lib/i18n/catalogs/ja.dictionary.js",
+      "@/lib/i18n/messages/ko$": "./src/lib/i18n/catalogs/ko.dictionary.js",
+      "@/lib/i18n/messages/nl$": "./src/lib/i18n/catalogs/nl.dictionary.js",
+      "@/lib/i18n/messages/pl$": "./src/lib/i18n/catalogs/pl.dictionary.js",
+      "@/lib/i18n/messages/pt-BR$": "./src/lib/i18n/catalogs/pt-BR.dictionary.js",
+      "@/lib/i18n/messages/tr$": "./src/lib/i18n/catalogs/tr.dictionary.js",
+      "@/lib/i18n/messages/uk$": "./src/lib/i18n/catalogs/uk.dictionary.js",
+      "@/lib/i18n/messages/zh-CN$": "./src/lib/i18n/catalogs/zh-CN.dictionary.js",
+      "@/lib/i18n/messages/zh-TW$": "./src/lib/i18n/catalogs/zh-TW.dictionary.js",
       "@/lib/runtime-switch": "./src/state/runtime-switch.ts",
       "@/stores/utils/safeStorage": "./src/state/safe-storage.ts",
       "@/lib/buildEnv": "./src/host/build-env.ts",
+      "@/lib/account/relayWake$": "./src/host/relay-wake.ts",
       "@": "../ui/src",
       "@ui": "../ui/src",
       "sonner$": "./src/host/sonner.ts",
@@ -34,7 +70,7 @@
       "@capacitor/status-bar$": "./src/host/capacitor/status-bar.ts",
       "@capacitor/push-notifications$": "./src/host/capacitor/push-notifications.ts",
       "@openchamber/ui": "../ui/src",
-      "@web/api$": "../web/src/api/index.ts",
+      "@web/api$": "../web/src/api/runtime.ts",
       "@openchamber/sdk/schemas$": "../sdk/src/schemas.ts",
       "@openchamber/sdk$": "../sdk/src/index.ts",
       "@openchamber/account-core$": "../account-core/src/index.ts",
@@ -52,18 +88,112 @@
     }
   },
   "capabilities": {
+    "webview": {
+      "hosts": [
+        "*"
+      ],
+      "input": true
+    },
     "network": {
       "http": [
-        { "host": "*", "schemes": ["http", "https"], "methods": ["GET"], "paths": ["/health", "/auth/session", "/api/session"] },
-        { "host": "*", "schemes": ["http", "https"], "methods": ["POST"], "paths": ["/api/client-auth/pairing/redeem"] }
+        {
+          "host": "*",
+          "schemes": [
+            "http",
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ],
+          "paths": [
+            "/health",
+            "/auth/session",
+            "/api/session",
+            "/api/version"
+          ]
+        },
+        {
+          "host": "*",
+          "schemes": [
+            "http",
+            "https"
+          ],
+          "methods": [
+            "POST"
+          ],
+          "paths": [
+            "/api/client-auth/pairing/redeem"
+          ]
+        },
+        {
+          "host": "*",
+          "schemes": [
+            "http",
+            "https"
+          ],
+          "methods": [
+            "POST"
+          ],
+          "paths": [
+            "/auth/session",
+            "/api/openchamber/update-install"
+          ]
+        },
+        {
+          "host": "models.dev",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ],
+          "pathPrefixes": [
+            "/logos/"
+          ]
+        },
+        {
+          "host": "open-vsx.org",
+          "schemes": ["https"],
+          "methods": ["GET"],
+          "pathPrefixes": ["/api/"]
+        },
+        {
+          "host": "openvsx.eclipsecontent.org",
+          "schemes": ["https"],
+          "methods": ["GET"]
+        },
+        {
+          "host": "raw.githubusercontent.com",
+          "schemes": [
+            "https"
+          ],
+          "methods": [
+            "GET"
+          ],
+          "pathPrefixes": [
+            "/carloscuesta/gitmoji/"
+          ]
+        }
       ]
     },
+    "openUrl": {
+      "schemes": [
+        "http",
+        "https",
+        "mailto"
+      ]
+    },
+    "clipboard": true,
     "picker": true,
-    "windows": true
+    "windows": true,
+    "application": true,
+    "notifications": true
   },
-  "schemes": ["openchamber"],
-  "android": {
-    "usesCleartextTraffic": true
+  "macos": {
+    "splitJavaScript": true,
+    "infoPlist": {
+      "NSHStartupWindowID": "main"
+    }
   },
   "ios": {
     "infoPlist": {
@@ -75,6 +205,15 @@
     }
   },
   "tailwind": {
-    "radius": { "sm": 4, "md": 7, "lg": 9, "xl": 12, "2xl": 16 }
+    "radius": {
+      "sm": 4,
+      "md": 7,
+      "lg": 9,
+      "xl": 12,
+      "2xl": 16
+    }
+  },
+  "android": {
+    "usesCleartextTraffic": true
   }
 }

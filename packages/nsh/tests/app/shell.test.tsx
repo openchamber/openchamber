@@ -1,0 +1,72 @@
+import { describe, expect, open, test } from "nsh/test";
+import type { App } from "nsh/test";
+
+import { CALLS_KEY, DIRECTORY, PROJECT_LABEL, TITLE_A, TITLE_B } from "./shell-keys";
+
+const openShell = (params: Record<string, string> = {}) =>
+  open("./shell-app.tsx", { platform: "macos", width: 1280, height: 860, host: { params } });
+
+const calls = (app: App): string[] => JSON.parse(app.storage()[CALLS_KEY] ?? "[]");
+
+describe("AppShell", () => {
+  test("the slots render inside the shell frame", async () => {
+    const app = await openShell();
+    expect(app.count("id:slot-sidebar")).toBe(1);
+    expect(app.count("id:slot-center")).toBe(1);
+    expect(app.count("id:slot-panel")).toBe(1);
+    expect(app.count("id:shell-header")).toBe(1);
+  });
+
+  test("the header shows the selected session from the global session store and follows the selection", async () => {
+    const app = await openShell();
+    expect(app.texts()).toContain(TITLE_A);
+    expect(app.texts()).toContain(PROJECT_LABEL);
+    await app.press("id:select-b");
+    expect(app.texts()).toContain(TITLE_B);
+    expect(app.texts()).not.toContain(TITLE_A);
+  });
+
+  test("an open chat can decline a shared project action without a draft composer", async () => {
+    const app = await openShell();
+    expect(app.texts()).toContain(TITLE_A);
+    await app.press("id:request-shared-trust");
+    await app.waitFor("label:Run the commands stored in this repository?");
+    await app.press("label:Not this time");
+    await app.waitFor("label:Run the commands stored in this repository?", { state: "gone" });
+    expect(calls(app)).toContain("trusted:false");
+  });
+
+  test("without a session the header names the active project and the rail stays hidden", async () => {
+    const app = await openShell({ empty: "true" });
+    expect(app.texts()).toContain(PROJECT_LABEL);
+    expect(app.count("id:shell-rail")).toBe(0);
+  });
+
+  test("closing the sidebar in the UI store shows the header's session switcher", async () => {
+    const app = await openShell();
+    expect(app.count("id:shell-header-switcher")).toBe(0);
+    await app.press("id:close-sidebar");
+    expect(app.count("id:shell-header-switcher")).toBe(1);
+  });
+
+  test("the work status toggle calls the UI store's setter", async () => {
+    const app = await openShell();
+    await app.press("id:shell-header-work-status");
+    expect(calls(app)).toContain("work-enabled:true");
+    expect(app.accessibility("id:shell-header-work-status")?.pressed).toBe("true");
+  });
+
+  test("the rail opens a surface in the session's directory through the UI store", async () => {
+    const app = await openShell();
+    expect(app.count("id:shell-rail")).toBe(1);
+    await app.press("id:shell-rail-surface-git");
+    expect(calls(app)).toContain(`open:${DIRECTORY}:git`);
+  });
+
+  test("clearing the selection hides the rail", async () => {
+    const app = await openShell();
+    expect(app.count("id:shell-rail")).toBe(1);
+    await app.press("id:clear-session");
+    expect(app.count("id:shell-rail")).toBe(0);
+  });
+});

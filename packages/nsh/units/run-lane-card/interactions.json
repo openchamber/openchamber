@@ -1,0 +1,4 @@
+[
+  { "id": "lane-finished-hovered", "from": "lane-finished", "steps": [{ "hover": "lane-finished" }] },
+  { "id": "lane-fuse-excluded-toggled", "from": "lane-fuse-excluded", "steps": [{ "focus": "lane-fuse-excluded" }] }
+]

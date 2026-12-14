@@ -1,0 +1,60 @@
+[
+  {
+    "id": "review-push-fields-edit",
+    "from": "review-push-fields-tip",
+    "steps": [
+      { "type": "review-push-fields-tip-topic", "text": "docs" },
+      { "type": "review-push-fields-tip-hashtags", "text": "docs, release" }
+    ]
+  },
+  {
+    "id": "review-push-fields-options-pressed",
+    "from": "review-push-fields-tip",
+    "steps": [
+      { "press": "review-push-fields-tip-wip" },
+      { "press": "review-push-fields-tip-private-checkbox" }
+    ]
+  },
+  {
+    "id": "review-push-fields-options-keyboard",
+    "from": "review-push-fields-tip",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "key": "Space" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "review-push-fields-add-tooltip-open",
+    "from": "review-push-fields-tip",
+    "steps": [
+      { "hover": "review-push-fields-tip-add" },
+      { "waitFor": "review-push-fields-tip-add-tooltip" }
+    ]
+  },
+  {
+    "id": "review-push-fields-add-pressed",
+    "from": "review-push-fields-tip",
+    "steps": [
+      { "hover": "review-push-fields-tip-add" },
+      { "waitFor": "review-push-fields-tip-add-tooltip" },
+      { "press": "review-push-fields-tip-add" }
+    ]
+  },
+  {
+    "id": "review-push-fields-add-keyboard",
+    "from": "review-push-fields-tip",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  }
+]

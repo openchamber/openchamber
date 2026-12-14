@@ -1,0 +1,15 @@
+[
+  { "id": "tracker-item-meta-parent-hovered", "from": "tracker-item-meta-full", "steps": [{ "hover": "tracker-item-meta-full-parent" }] },
+  { "id": "tracker-item-meta-parent-pressed", "from": "tracker-item-meta-full", "steps": [{ "press": "tracker-item-meta-full-parent" }] },
+  { "id": "tracker-item-meta-parent-keyboard-focus", "from": "tracker-item-meta-full", "steps": [{ "key": "Tab" }] },
+  { "id": "tracker-item-meta-parent-enter", "from": "tracker-item-meta-full", "steps": [{ "key": "Tab" }, { "key": "Enter" }] },
+  { "id": "tracker-item-meta-parent-space", "from": "tracker-item-meta-full", "steps": [{ "key": "Tab" }, { "key": "Space" }] },
+  { "id": "tracker-item-meta-tab-skips-static-parent", "from": "tracker-item-meta-full", "steps": [{ "key": "Tab" }, { "key": "Tab" }] },
+  { "id": "tracker-item-meta-static-parent-hovered", "from": "tracker-item-meta-parent-static", "steps": [{ "hover": "tracker-item-meta-parent-static-parent" }] },
+  { "id": "tracker-item-meta-related-assignee-pressed", "from": "tracker-item-meta-related-assignee", "steps": [{ "press": "tracker-item-meta-related-assignee" }] },
+  {
+    "id": "tracker-item-meta-translated",
+    "from": "tracker-item-meta-full",
+    "steps": [{ "press": "tracker-item-meta-show-ukrainian" }, { "waitFor": "tracker-item-meta-ukrainian" }]
+  }
+]

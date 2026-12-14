@@ -1,0 +1,44 @@
+[
+  {
+    "id": "mcp-o-auth-sign-in-hover",
+    "from": "mcp-o-auth-sign-in-base",
+    "steps": [{ "hover": "mcp-o-auth-sign-in-base-personal-start" }]
+  },
+  {
+    "id": "mcp-o-auth-sign-in-keyboard-prompt",
+    "from": "mcp-o-auth-sign-in-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "mcp-o-auth-sign-in-base-personal-field-workspace" }
+    ]
+  },
+  {
+    "id": "mcp-o-auth-sign-in-required",
+    "from": "mcp-o-auth-sign-in-base",
+    "steps": [
+      { "press": "mcp-o-auth-sign-in-base-personal-start" },
+      { "waitFor": "mcp-o-auth-sign-in-base-personal-continue" },
+      { "press": "mcp-o-auth-sign-in-base-personal-continue" },
+      { "waitFor": "mcp-o-auth-sign-in-base-personal-error" }
+    ]
+  },
+  {
+    "id": "mcp-o-auth-sign-in-cancel",
+    "from": "mcp-o-auth-sign-in-base",
+    "steps": [
+      { "press": "mcp-o-auth-sign-in-base-personal-start" },
+      { "waitFor": "mcp-o-auth-sign-in-base-personal-cancel" },
+      { "press": "mcp-o-auth-sign-in-base-personal-cancel" }
+    ]
+  },
+  {
+    "id": "mcp-o-auth-sign-in-work-choice",
+    "from": "mcp-o-auth-sign-in-choice",
+    "steps": [
+      { "press": "mcp-o-auth-sign-in-choice-work-start" },
+      { "waitFor": "mcp-o-auth-sign-in-choice-work-field-workspace" },
+      { "type": "mcp-o-auth-sign-in-choice-work-field-workspace", "text": "Docs team" }
+    ]
+  }
+]

@@ -1,0 +1,77 @@
+[
+  {
+    "id": "thinking-pill-hover",
+    "from": "thinking-pill-default",
+    "steps": [{ "key": "Escape" }, { "hover": "thinking-pill-default" }]
+  },
+  {
+    "id": "thinking-pill-open-default",
+    "from": "thinking-pill-default",
+    "steps": [{ "key": "Escape" }, { "press": "thinking-pill-default" }, { "waitFor": "thinking-pill-default-option-2" }]
+  },
+  {
+    "id": "thinking-pill-select-option",
+    "from": "thinking-pill-default",
+    "steps": [{ "key": "Escape" }, { "press": "thinking-pill-default" }, { "waitFor": "thinking-pill-default-option-2" }, { "press": "thinking-pill-default-option-2" }]
+  },
+  {
+    "id": "thinking-pill-select-default",
+    "from": "thinking-pill-selected",
+    "steps": [{ "key": "Escape" }, { "press": "thinking-pill-selected" }, { "waitFor": "thinking-pill-selected-default" }, { "press": "thinking-pill-selected-default" }]
+  },
+  {
+    "id": "thinking-pill-same-option",
+    "from": "thinking-pill-selected",
+    "steps": [{ "key": "Escape" }, { "press": "thinking-pill-selected" }, { "waitFor": "thinking-pill-selected-option-1" }, { "press": "thinking-pill-selected-option-1" }]
+  },
+  {
+    "id": "thinking-pill-open-empty",
+    "from": "thinking-pill-empty",
+    "steps": [{ "key": "Escape" }, { "press": "thinking-pill-empty" }, { "waitFor": "thinking-pill-empty-default" }]
+  },
+  {
+    "id": "thinking-pill-open-unknown",
+    "from": "thinking-pill-unknown",
+    "steps": [{ "key": "Escape" }, { "press": "thinking-pill-unknown" }, { "waitFor": "thinking-pill-unknown-option-2" }]
+  },
+  {
+    "id": "thinking-pill-open-long-option",
+    "from": "thinking-pill-narrow",
+    "steps": [{ "key": "Escape" }, { "press": "thinking-pill-narrow" }, { "waitFor": "thinking-pill-narrow-option-0" }]
+  },
+  {
+    "id": "thinking-pill-open-rtl",
+    "from": "thinking-pill-rtl",
+    "steps": [{ "key": "Escape" }, { "press": "thinking-pill-rtl" }, { "waitFor": "thinking-pill-rtl-option-1" }]
+  },
+  {
+    "id": "thinking-pill-escape",
+    "from": "thinking-pill-open",
+    "steps": [{ "waitFor": "thinking-pill-open-option-1" }, { "key": "Escape" }]
+  },
+  {
+    "id": "thinking-pill-keyboard",
+    "from": "thinking-pill-default",
+    "steps": [{ "key": "Escape" }, { "press": "thinking-pill-default" }, { "waitFor": "thinking-pill-default-default" }, { "key": "Escape" }, { "key": "ArrowDown" }, { "waitFor": "thinking-pill-default-default" }, { "key": "ArrowDown" }, { "key": "Control+n" }, { "key": "Enter" }]
+  },
+  {
+    "id": "thinking-pill-keyboard-previous",
+    "from": "thinking-pill-default",
+    "steps": [{ "key": "Escape" }, { "press": "thinking-pill-default" }, { "waitFor": "thinking-pill-default-default" }, { "key": "Escape" }, { "key": "ArrowDown" }, { "waitFor": "thinking-pill-default-default" }, { "key": "Control+p" }, { "key": "Enter" }]
+  },
+  {
+    "id": "thinking-pill-keyboard-up",
+    "from": "thinking-pill-default",
+    "steps": [{ "key": "Escape" }, { "press": "thinking-pill-default" }, { "waitFor": "thinking-pill-default-default" }, { "key": "Escape" }, { "key": "ArrowUp" }, { "waitFor": "thinking-pill-default-option-2" }, { "key": "Enter" }]
+  },
+  {
+    "id": "thinking-pill-tab-focus",
+    "from": "thinking-pill-default",
+    "steps": [{ "key": "Escape" }, { "press": "thinking-pill-default" }, { "waitFor": "thinking-pill-default-default" }, { "key": "Escape" }, { "key": "Tab" }, { "key": "ArrowDown" }, { "waitFor": "thinking-pill-selected-default" }, { "key": "Escape" }]
+  },
+  {
+    "id": "thinking-pill-disabled-press",
+    "from": "thinking-pill-disabled",
+    "steps": [{ "key": "Escape" }, { "press": "thinking-pill-disabled" }]
+  }
+]

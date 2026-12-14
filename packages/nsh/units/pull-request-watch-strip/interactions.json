@@ -1,0 +1,97 @@
+[
+  {
+    "id": "pull-request-watch-strip-expand-by-press",
+    "from": "pull-request-watch-strip-collapsed",
+    "steps": [
+      { "press": "pull-request-watch-strip-collapsed-toggle" },
+      { "waitFor": "pull-request-watch-strip-collapsed-row-1" }
+    ]
+  },
+  {
+    "id": "pull-request-watch-strip-collapse-by-press",
+    "from": "pull-request-watch-strip-expanded",
+    "steps": [
+      { "press": "pull-request-watch-strip-expanded-toggle" }
+    ]
+  },
+  {
+    "id": "pull-request-watch-strip-expand-by-keyboard",
+    "from": "pull-request-watch-strip-collapsed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "pull-request-watch-strip-collapsed-row-1" }
+    ]
+  },
+  {
+    "id": "pull-request-watch-strip-collapse-by-keyboard",
+    "from": "pull-request-watch-strip-collapsed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "pull-request-watch-strip-collapsed-row-1" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "pull-request-watch-strip-hover-show",
+    "from": "pull-request-watch-strip-collapsed",
+    "steps": [
+      { "hover": "pull-request-watch-strip-collapsed-toggle" },
+      { "waitFor": "pull-request-watch-strip-collapsed-toggle-tooltip" }
+    ]
+  },
+  {
+    "id": "pull-request-watch-strip-hover-hide",
+    "from": "pull-request-watch-strip-expanded",
+    "steps": [
+      { "hover": "pull-request-watch-strip-expanded-toggle" },
+      { "waitFor": "pull-request-watch-strip-expanded-toggle-tooltip" }
+    ]
+  },
+  {
+    "id": "pull-request-watch-strip-hover-stop",
+    "from": "pull-request-watch-strip-single",
+    "steps": [
+      { "hover": "pull-request-watch-strip-single-row-0-stop" },
+      { "waitFor": "pull-request-watch-strip-single-row-0-stop-tooltip" }
+    ]
+  },
+  {
+    "id": "pull-request-watch-strip-hover-stop-all",
+    "from": "pull-request-watch-strip-collapsed",
+    "steps": [
+      { "hover": "pull-request-watch-strip-collapsed-stop-all" },
+      { "waitFor": "pull-request-watch-strip-collapsed-stop-all-tooltip" }
+    ]
+  },
+  {
+    "id": "pull-request-watch-strip-stop-one",
+    "from": "pull-request-watch-strip-expanded",
+    "steps": [
+      { "press": "pull-request-watch-strip-expanded-row-1-stop" }
+    ]
+  },
+  {
+    "id": "pull-request-watch-strip-stop-last",
+    "from": "pull-request-watch-strip-single",
+    "steps": [
+      { "press": "pull-request-watch-strip-single-row-0-stop" }
+    ]
+  },
+  {
+    "id": "pull-request-watch-strip-stop-all",
+    "from": "pull-request-watch-strip-collapsed",
+    "steps": [
+      { "press": "pull-request-watch-strip-collapsed-stop-all" }
+    ]
+  },
+  {
+    "id": "pull-request-watch-strip-stop-failure",
+    "from": "pull-request-watch-strip-failed",
+    "steps": [
+      { "press": "pull-request-watch-strip-failed-row-0-stop" },
+      { "waitFor": "pull-request-watch-strip-stop-error-title" }
+    ]
+  }
+]

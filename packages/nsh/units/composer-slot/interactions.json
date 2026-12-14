@@ -1,0 +1,4 @@
+[
+  { "id": "stop-pressed", "from": "composer-slot-stop", "steps": [{ "press": "composer-slot-stop-read-only-stop" }] },
+  { "id": "stop-keyboard", "from": "composer-slot-stop", "steps": [{ "focus": "composer-slot-stop-read-only-stop" }, { "key": "Enter" }] }
+]

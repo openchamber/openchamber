@@ -1,0 +1,44 @@
+[
+  {
+    "id": "received-pages-tab-open",
+    "from": "received-pages-tab",
+    "steps": [
+      {
+        "waitFor": "received-pages-tab-list-release"
+      },
+      {
+        "press": "received-pages-tab-list-release"
+      }
+    ]
+  },
+  {
+    "id": "received-pages-tab-keyboard-open",
+    "from": "received-pages-tab",
+    "steps": [
+      {
+        "waitFor": "received-pages-tab-list-release"
+      },
+      {
+        "focus": "received-pages-tab-list-release"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "received-pages-tab-retry",
+    "from": "received-pages-tab-error",
+    "steps": [
+      {
+        "waitFor": "received-pages-tab-list-retry"
+      },
+      {
+        "press": "received-pages-tab-list-retry"
+      },
+      {
+        "waitFor": "received-pages-tab-list-release"
+      }
+    ]
+  }
+]

@@ -1,0 +1,1395 @@
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index 3683d09..08bec1e 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -1268,6 +1268,11 @@ impl Node {
+             .as_ref()
+             .and_then(|root| root.overlay.as_ref())
+             .and_then(|overlay| overlay.tab_after);
++        props.top_layer = self
++            .root
++            .as_ref()
++            .and_then(|root| root.overlay.as_ref())
++            .is_some_and(|overlay| overlay.layer == crate::overlay::OverlayLayer::Top);
+         props.key_parent = self.rare().key_parent;
+         if props.pointer_events == crate::props::PointerEvents::Auto {
+             props.pointer_events = self.class_pointer;
+@@ -8497,6 +8502,17 @@ impl<M: TextEngine> Core<M> {
+                 }
+                 return Ok(());
+             }
++            Prop::Overlay(crate::OverlayProp::Layer(layer)) => {
++                if let Some(state) = self.overlay_mut(key)
++                    && state.layer != layer
++                {
++                    state.layer = layer;
++                    if self.nodes[key as usize].created {
++                        self.mark(key, dirty::VIEW_PROPS);
++                    }
++                }
++                return Ok(());
++            }
+             Prop::Overlay(crate::OverlayProp::EscapeOnly(escape_only)) => {
+                 if let Some(state) = self.overlay_mut(key)
+                     && state.escape_only != escape_only
+@@ -8533,7 +8549,8 @@ impl<M: TextEngine> Core<M> {
+                     OverlayProp::Trigger(_)
+                     | OverlayProp::StaysOpen(_)
+                     | OverlayProp::Closing(_)
+-                    | OverlayProp::EscapeOnly(_) => {
++                    | OverlayProp::EscapeOnly(_)
++                    | OverlayProp::Layer(_) => {
+                         unreachable!()
+                     }
+                 });
+diff --git a/crates/nsh-core/src/core/overlay.rs b/crates/nsh-core/src/core/overlay.rs
+index 34073ca..8619482 100644
+--- a/crates/nsh-core/src/core/overlay.rs
++++ b/crates/nsh-core/src/core/overlay.rs
+@@ -185,6 +185,9 @@ pub(super) struct OverlayState {
+     /// Internal (`OverlayProp::EscapeOnly`): its `onCancel` hears Escape,
+     /// not the back button.
+     pub(super) escape_only: bool,
++    /// `OverlayProp::Layer`: drawn above the dialogs over its root view
++    /// ([`crate::ViewProps::top_layer`]).
++    pub(super) layer: crate::overlay::OverlayLayer,
+     /// Its `margin` was set: it keeps that from the edges, else the app's
+     /// overlay margin ([`Core::set_snap_to_window_margin`]).
+     pub(super) margin_set: bool,
+@@ -352,6 +355,7 @@ impl<M: TextEngine> Core<M> {
+                 stays_open: false,
+                 closing: false,
+                 escape_only: false,
++                layer: crate::overlay::OverlayLayer::Default,
+                 margin_set: false,
+                 hinted: false,
+                 waiting: None,
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index 0668356..00a1191 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -42706,6 +42706,71 @@ fn overlays_hear_presses_outside_and_cancel_from_the_top() {
+     assert!(root_events.is_some_and(|e| !e.contains(EventKind::Touch)));
+ }
+ 
++#[test]
++fn a_top_layer_overlay_is_marked_for_the_platform_and_leaves_the_keyboard_to_a_dialog() {
++    let top_layer_in = |batch: &MountBatch, id: NodeId| {
++        batch.items.iter().rev().find_map(|i| match i {
++            MountItem::ViewProps { id: at, props } if *at == id => Some(props.top_layer),
++            _ => None,
++        })
++    };
++    let mut c = core();
++    add(&mut c, 2, Tag::View, ROOT_ID, &[]);
++    // A toaster (top layer, hearing Escape) and a plain overlay.
++    add(&mut c, 4, Tag::Overlay, 2, &[]);
++    add(&mut c, 6, Tag::Overlay, 2, &[]);
++    apply(
++        &mut c,
++        vec![
++            overlay_prop(4, crate::OverlayProp::Layer(crate::overlay::OverlayLayer::Top)),
++            Op::Listen {
++                id: 4,
++                event: EventKind::Cancel,
++                enabled: true,
++            },
++        ],
++    );
++    let batch = c.commit().unwrap();
++    assert_eq!(top_layer_in(&batch, 4), Some(true));
++    assert_ne!(top_layer_in(&batch, 6), Some(true));
++    // Shown in its root view, as any overlay.
++    assert!(inserts(&batch).contains(&(ROOT_ID, 4, None)));
++
++    // A dialog opens: the toaster stays in the root view, marked, and the
++    // dialog takes Escape from it.
++    add(&mut c, 10, Tag::Modal, ROOT_ID, &[]);
++    add(&mut c, 12, Tag::View, 10, &[]);
++    let batch = c.commit().unwrap();
++    assert!(
++        !inserts(&batch).iter().any(|&(_, child, _)| child == 4),
++        "{:?}",
++        inserts(&batch)
++    );
++    js_events(&mut c);
++    assert!(!c.overlay_cancel(false));
++    assert!(js_events(&mut c).is_empty());
++
++    // Back to the default layer: the platform hears it.
++    apply(
++        &mut c,
++        vec![overlay_prop(
++            4,
++            crate::OverlayProp::Layer(crate::overlay::OverlayLayer::Default),
++        )],
++    );
++    let batch = c.commit().unwrap();
++    assert_eq!(top_layer_in(&batch, 4), Some(false));
++    // Setting the same layer again mounts nothing.
++    apply(
++        &mut c,
++        vec![overlay_prop(
++            4,
++            crate::OverlayProp::Layer(crate::overlay::OverlayLayer::Default),
++        )],
++    );
++    assert_eq!(c.commit().and_then(|b| top_layer_in(&b, 4)), None);
++}
++
+ #[test]
+ fn a_dialog_above_takes_escape_and_back_from_the_overlays_under_it() {
+     let mut c = core();
+diff --git a/crates/nsh-core/src/element/host.rs b/crates/nsh-core/src/element/host.rs
+index 564ac85..27a859e 100644
+--- a/crates/nsh-core/src/element/host.rs
++++ b/crates/nsh-core/src/element/host.rs
+@@ -1491,6 +1491,13 @@ impl Overlay {
+         self.bind_prop(escape_only, |e| Prop::Overlay(OverlayProp::EscapeOnly(e)))
+     }
+ 
++    /// Where it is drawn: [`crate::overlay::OverlayLayer::Top`] keeps it
++    /// above the dialogs shown over its root view and their backdrops (a
++    /// toast over a modal), which keep the keyboard.
++    pub fn layer(self, layer: impl IntoReactive<crate::overlay::OverlayLayer>) -> Self {
++        self.bind_prop(layer, |l| Prop::Overlay(OverlayProp::Layer(l)))
++    }
++
+     /// Escape or the Android back button, while it is the top overlay
+     /// listening (it takes them from those below, the pages and
+     /// [`super::on_back_press`]). A dialog shown above it takes them first:
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+index 6f634a1..87ed815 100644
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -2783,6 +2783,12 @@ pub enum OverlayProp {
+     #[doc(hidden)]
+     #[prop(reset = OverlayProp::EscapeOnly(false))]
+     EscapeOnly(bool),
++    /// `layer`: `"top"` draws it above the dialogs shown over its root
++    /// view and their backdrops (a toast over a modal), which keep the
++    /// keyboard; default `"default"`, under them
++    /// ([`crate::overlay::OverlayLayer`]).
++    #[prop(js = "layer", reset = OverlayProp::Layer(crate::overlay::OverlayLayer::Default), on = OVERLAY)]
++    Layer(crate::overlay::OverlayLayer),
+ }
+ 
+ /// Input for a web view's page, delivered as the user's hands give it: the
+diff --git a/crates/nsh-core/src/overlay.rs b/crates/nsh-core/src/overlay.rs
+index 1c50dc7..49c994b 100644
+--- a/crates/nsh-core/src/overlay.rs
++++ b/crates/nsh-core/src/overlay.rs
+@@ -121,6 +121,22 @@ impl Placement {
+     }
+ }
+ 
++/// Where an overlay is drawn among its root view's other overlays and the
++/// dialogs shown over that root view (`layer`).
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nsh_macros::PropEnum)]
++pub enum OverlayLayer {
++    /// With the root view's other overlays, under the dialogs (modals)
++    /// shown over it (default).
++    #[default]
++    Default,
++    /// Above the dialogs shown over its root view and their backdrops, as
++    /// the Web's toasts sit above a modal `<dialog>`: it is drawn and
++    /// takes the pointer there, while the dialog keeps the keyboard, Tab,
++    /// Escape and the back button. For notices that must stay readable
++    /// whatever is open (toasts).
++    Top,
++}
++
+ /// How an overlay lines up with its anchor along the side it is on
+ /// (`align`), as `gpui-base`'s `Align`: `start` and `end` follow the
+ /// layout direction above or below the anchor.
+diff --git a/crates/nsh-core/src/props.rs b/crates/nsh-core/src/props.rs
+index 7fbe861..f056ca8 100644
+--- a/crates/nsh-core/src/props.rs
++++ b/crates/nsh-core/src/props.rs
+@@ -479,6 +479,13 @@ pub struct ViewProps {
+     /// native view is in. Set by the core; platforms that order Tab
+     /// themselves walk with [`crate::input::tab_order`].
+     pub tab_after: Option<crate::NodeId>,
++    /// An overlay drawn above the dialogs (modals) shown over its root
++    /// view and their backdrops (`layer="top"`, a toast over a dialog):
++    /// the platform keeps its view above them in that root view, or where
++    /// it shows them, and lets presses reach it there, while the dialog
++    /// keeps the keyboard focus, Tab and Escape (the overlay stays out of
++    /// the dialog's Tab cycle). Set by the core.
++    pub top_layer: bool,
+     /// Tab and screen readers go through the view's children as they are
+     /// on screen, along this axis and then across it, instead of in tree
+     /// order. The core sets it on a list in its parent's viewport: a list
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/ModalHost.java b/crates/nsh-platform-android/java/com/longbridge/nsh/ModalHost.java
+index 79438e5..9a1079b 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/ModalHost.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/ModalHost.java
+@@ -82,6 +82,44 @@ final class ModalHost {
+         return dialog != null && !closing;
+     }
+ 
++    /** The surface's overlays over this modal, in its dialog window ({@link TopLayer}). */
++    private TopLayer topLayer;
++
++    /** Where the surface's top-layer overlays go while this modal is the newest on the screen, or null. */
++    TopLayer topLayer() {
++        return dialog != null ? topLayer : null;
++    }
++
++    /** Over the content in the dialog's window: the surface's overlays above the modal. */
++    private void addTopLayer(Window window) {
++        // The window of a presentation that ended early (shown again while going) is gone.
++        if (topLayer != null) {
++            TopLayer old = topLayer;
++            topLayer = null;
++            mounter.touchTrackers.remove(old.touches);
++            mounter.releaseTopLayer(old);
++            if (old.getParent() instanceof ViewGroup) ((ViewGroup) old.getParent()).removeView(old);
++        }
++        if (window == null) return;
++        topLayer = new TopLayer(mounter.context, mounter, mounter.root.container());
++        ((ViewGroup) window.getDecorView()).addView(topLayer,
++                new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
++        mounter.touchTrackers.add(topLayer.touches);
++        mounter.overlayWindowShown(this);
++    }
++
++    /** The dialog's window goes: its overlays go back to the root, or to the modal under it. */
++    private void removeTopLayer() {
++        mounter.overlayWindowClosed(this);
++        TopLayer layer = topLayer;
++        topLayer = null;
++        if (layer == null) return;
++        mounter.touchTrackers.remove(layer.touches);
++        mounter.releaseTopLayer(layer);
++        if (layer.getParent() instanceof ViewGroup) ((ViewGroup) layer.getParent()).removeView(layer);
++        mounter.syncTopLayers();
++    }
++
+     /** The shown dialog's window (its decor view), or null. */
+     View window() {
+         Window window = dialogWindow();
+@@ -179,6 +217,8 @@ final class ModalHost {
+                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::backPressed);
+         }
+         dialog.show();
++        addTopLayer(window);
++        mounter.syncTopLayers();
+         // The dialog's own root takes the fallback focus (its id is the modal's).
+         if (!container.hasFocus()) container.requestFocus();
+         container.post(() -> {
+@@ -215,6 +255,7 @@ final class ModalHost {
+         Dialog d = dialog;
+         dialog = null;
+         away = true;
++        removeTopLayer();
+         d.dismiss();
+         if (container.getParent() instanceof ViewGroup) ((ViewGroup) container.getParent()).removeView(container);
+     }
+@@ -393,7 +434,10 @@ final class ModalHost {
+         Dialog d = dialog;
+         Runnable done = () -> {
+             d.dismiss();
+-            if (dialog == d) dialog = null;
++            if (dialog == d) {
++                dialog = null;
++                removeTopLayer();
++            }
+             closing = false;
+             mounter.event(id, Native.DISMISS);
+         };
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/Mounter.java b/crates/nsh-platform-android/java/com/longbridge/nsh/Mounter.java
+index 3a62152..5ad3c88 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/Mounter.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Mounter.java
+@@ -827,6 +827,7 @@ final class Mounter {
+         staleValues.clear();
+         if (!unsizedImages.isEmpty()) loadUnsizedImages();
+         finishNavigation();
++        if (topLayersDirty || !topLayers.isEmpty()) syncTopLayers();
+         // Commands run before the navigation: a page's `focus()` in the
+         // batch that pushes it finds the page placed only now, so it is
+         // focused before the frame draws.
+@@ -1978,6 +1979,8 @@ final class Mounter {
+         String nativeId = string(objects, b.getInt());
+         float longPressDelay = b.getFloat();
+         int ripple = b.getInt();
++        // Bit 3 (`encode.rs`): an overlay kept over the modals ({@link #syncTopLayers}).
++        boolean topLayer = (ripple & 8) != 0;
+         Integer rippleColor = null;
+         float rippleRadius = -1;
+         if ((ripple & 1) != 0) {
+@@ -1993,6 +1996,12 @@ final class Mounter {
+         }
+         boolean selectableView = b.getInt() != 0;
+         boolean continuesText = b.getInt() != 0;
++        if (topLayer ? topLayers.add(id) : topLayers.remove(id)) topLayersDirty = true;
++        if (!topLayer && v != null && v.getParent() instanceof TopLayer) {
++            detach(v);
++            root.container().addView(v);
++            Box.place(v);
++        }
+         // `selectionMenu` (`encode.rs` `selection_menu`): the count, then per
+         // item its id (-1 a separator), whether it is enabled and its label.
+         int menuCount = b.getInt();
+@@ -2573,6 +2582,83 @@ final class Mounter {
+         return null;
+     }
+ 
++    /** The views with `ViewProps::top_layer` (a toast stack's overlay). */
++    private final java.util.HashSet<Integer> topLayers = new java.util.HashSet<>();
++    // Window order is independent of shownModals, which only tracks back targets.
++    private final java.util.ArrayList<ModalHost> overlayWindows = new java.util.ArrayList<>();
++    void overlayWindowShown(ModalHost modal) {
++        overlayWindows.remove(modal);
++        overlayWindows.add(modal);
++    }
++
++    void overlayWindowClosed(ModalHost modal) {
++        overlayWindows.remove(modal);
++    }
++
++    private boolean topLayersDirty;
++
++    /**
++     * Keeps the surface's top-layer overlays over the modals: while a modal's dialog window is on the screen (its
++     * presentation or dismissal included), in that window's {@link TopLayer} over the modal's content (the newest
++     * modal's), else in the root. A modal's own overlays stay in it. Runs at the end of each batch that has them, and
++     * when a dialog window comes or goes ({@link ModalHost}).
++     */
++    void syncTopLayers() {
++        topLayersDirty = false;
++        ViewGroup home = root.container();
++        topLayers.removeIf(id -> views.get(id) == null);
++        if (topLayers.isEmpty()) return;
++        ModalHost top = TopLayers.target(overlayWindows);
++        ViewGroup want = top != null && top.topLayer() != null ? top.topLayer() : home;
++        // From the root and the other modals' layers, in the order they stack there.
++        java.util.ArrayList<TopLayers.Children<View>> from = new java.util.ArrayList<>();
++        if (want != home) from.add(children(home));
++        for (ModalHost m : overlayWindows) {
++            TopLayer layer = m.topLayer();
++            if (layer != null && layer != want) from.add(children(layer));
++        }
++        @SuppressWarnings("unchecked")
++        TopLayers.Children<View>[] sources = from.toArray(new TopLayers.Children[0]);
++        java.util.List<View> moving = TopLayers.marked(
++                v -> v instanceof Node && topLayers.contains(((Node) v).nodeId()), sources);
++        for (View v : moving) {
++            detach(v);
++            want.addView(v);
++            Box.place(v);
++        }
++    }
++
++    /** {@code group}'s children for {@link TopLayers}. */
++    private static TopLayers.Children<View> children(ViewGroup group) {
++        return new TopLayers.Children<View>() {
++            @Override
++            public int count() {
++                return group.getChildCount();
++            }
++
++            @Override
++            public View at(int index) {
++                return group.getChildAt(index);
++            }
++
++            @Override
++            public void remove(View child) {
++                group.removeView(child);
++            }
++
++            @Override
++            public void append(View child) {
++                group.addView(child);
++                Box.place(child);
++            }
++        };
++    }
++
++    /** Puts the overlays {@code layer} holds back in the root, in the order they stack: its dialog window goes. */
++    void releaseTopLayer(TopLayer layer) {
++        TopLayers.moveAll(children(layer), children(root.container()));
++    }
++
+     /** A modal closed itself (`closeOnEscape`): the back button no longer goes to it. */
+     void modalClosed(ModalHost modal) {
+         shownModals.remove(modal);
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/TopLayer.java b/crates/nsh-platform-android/java/com/longbridge/nsh/TopLayer.java
+new file mode 100644
+index 0000000..e727e82
+--- /dev/null
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/TopLayer.java
+@@ -0,0 +1,72 @@
++package com.longbridge.nsh;
++
++import android.annotation.SuppressLint;
++import android.content.Context;
++import android.view.MotionEvent;
++import android.view.View;
++import android.view.ViewGroup;
++
++/**
++ * The surface's overlays above a modal (`ViewProps::top_layer`, `layer="top"`: a toast over a dialog), in the
++ * modal's dialog window over its content ({@link ModalHost}): a dialog is a window of its own over the activity's,
++ * so no view of the activity can show over it. The layer is a sibling of the modal's container in the window's
++ * decor, so the modal's own motion (its fade or slide) leaves the overlays where they are, and it is placed where
++ * the surface's root is on the screen, so the overlays keep the root's frames ({@link Mounter#syncTopLayers} moves
++ * them in and out).
++ *
++ * <p>A touch the overlays do not take goes on to the modal under them: the layer claims only a touch that a view
++ * inside it handles or that its tracker follows (a view listening to touches under it), as the roots do. Keys and
++ * Tab stay the modal's ({@code FOCUS_BLOCK_DESCENDANTS}); screen readers read the overlays after the modal.
++ */
++@SuppressLint("ViewConstructor")
++final class TopLayer extends ViewGroup {
++    private final View home;
++    final TouchTracker touches;
++    private final int[] at = new int[2], from = new int[2];
++
++    /** {@code home}: the surface root's container, which the overlays' frames are in. */
++    TopLayer(Context context, Mounter mounter, View home) {
++        super(context);
++        this.home = home;
++        setClipChildren(false);
++        setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
++        touches = new TouchTracker(mounter, this);
++    }
++
++    @Override
++    protected void onMeasure(int widthSpec, int heightSpec) {
++        setMeasuredDimension(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec));
++        for (int i = 0; i < getChildCount(); i++) {
++            View child = getChildAt(i);
++            Box.Frame f = Box.frame(child);
++            child.measure(MeasureSpec.makeMeasureSpec(f.right - f.left, MeasureSpec.EXACTLY),
++                    MeasureSpec.makeMeasureSpec(f.bottom - f.top, MeasureSpec.EXACTLY));
++        }
++    }
++
++    @Override
++    protected void onLayout(boolean changed, int l, int t, int r, int b) {
++        align();
++        for (int i = 0; i < getChildCount(); i++) {
++            View child = getChildAt(i);
++            Box.Frame f = Box.frame(child);
++            child.layout(f.left, f.top, f.right, f.bottom);
++        }
++    }
++
++    /** Moves the layer over where the surface's root is on the screen. */
++    void align() {
++        if (!(getParent() instanceof View) || !home.isAttachedToWindow()) return;
++        home.getLocationOnScreen(at);
++        ((View) getParent()).getLocationOnScreen(from);
++        float x = TopLayers.offset(at[0], from[0], getLeft()), y = TopLayers.offset(at[1], from[1], getTop());
++        if (getTranslationX() != x) setTranslationX(x);
++        if (getTranslationY() != y) setTranslationY(y);
++    }
++
++    @Override
++    public boolean dispatchTouchEvent(MotionEvent e) {
++        boolean tracking = touches.onTouch(e);
++        return super.dispatchTouchEvent(e) || tracking;
++    }
++}
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/TopLayers.java b/crates/nsh-platform-android/java/com/longbridge/nsh/TopLayers.java
+new file mode 100644
+index 0000000..53d54a5
+--- /dev/null
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/TopLayers.java
+@@ -0,0 +1,54 @@
++package com.longbridge.nsh;
++
++import java.util.ArrayList;
++import java.util.List;
++import java.util.function.Predicate;
++
++/** What {@link Mounter#syncTopLayers} and {@link TopLayer} decide, without Android APIs (`TopLayersTest`). */
++final class TopLayers {
++    private TopLayers() {}
++
++    /** The frontmost window, including one still animating out. */
++    static <M> M target(List<M> windows) {
++        return windows.isEmpty() ? null : windows.get(windows.size() - 1);
++    }
++
++    /** A view's children as {@link #marked} and {@link #moveAll} use them (a {@code ViewGroup}, or a list in tests). */
++    interface Children<V> {
++        int count();
++
++        V at(int index);
++
++        void remove(V child);
++
++        void append(V child);
++    }
++
++    /** The children of each of {@code from} that {@code marked} accepts, in order: back to front, one after another. */
++    @SafeVarargs
++    static <V> List<V> marked(Predicate<V> marked, Children<V>... from) {
++        List<V> out = new ArrayList<>();
++        for (Children<V> c : from) {
++            if (c == null) continue;
++            for (int i = 0; i < c.count(); i++) if (marked.test(c.at(i))) out.add(c.at(i));
++        }
++        return out;
++    }
++
++    /** Moves every child of {@code from} to the front of {@code to}, keeping their order (the front one last). */
++    static <V> void moveAll(Children<V> from, Children<V> to) {
++        while (from.count() > 0) {
++            V v = from.at(0);
++            from.remove(v);
++            to.append(v);
++        }
++    }
++
++    /**
++     * The translation that puts a layer whose parent is at {@code parent} on the screen, laid out at {@code own}
++     * in it, at {@code home} on the screen (one axis, px).
++     */
++    static float offset(int home, int parent, int own) {
++        return home - parent - own;
++    }
++}
+diff --git a/crates/nsh-platform-android/src/encode.rs b/crates/nsh-platform-android/src/encode.rs
+index c4cd059..52214ae 100644
+--- a/crates/nsh-platform-android/src/encode.rs
++++ b/crates/nsh-platform-android/src/encode.rs
+@@ -1603,13 +1603,17 @@ fn view_props(e: &mut Encoded, p: &ViewProps) {
+     e.opt_string(p.test_id.as_deref());
+     e.opt_string(p.native_id.as_deref());
+     e.float(p.long_press_delay.unwrap_or(-1.0));
++    // The ripple's bits, and bit 3 for `top_layer` (Mounter.java
++    // `topLayers`): a bit no runtime before it reads, so a Java runtime
++    // without top layers still reads the same layout.
++    let top = (p.top_layer as i32) << 3;
+     match p.ripple {
+         Some(r) => {
+-            e.int(1 | (r.borderless as i32) << 1 | (r.foreground as i32) << 2);
++            e.int(1 | (r.borderless as i32) << 1 | (r.foreground as i32) << 2 | top);
+             opt_color(e, r.color);
+             e.float(r.radius.map_or(-1.0, |r| r.0));
+         }
+-        None => e.int(0),
++        None => e.int(top),
+     }
+     match p.pan_activation {
+         Some(a) => {
+@@ -2498,6 +2502,40 @@ mod tests {
+         assert_eq!(ints[ints.len() - 2], 7);
+     }
+ 
++    #[test]
++    fn view_props_encode_a_top_layer_overlays_mark_as_the_ripples_bit_3() {
++        let ints = |props: &ViewProps| -> Vec<i32> {
++            let mut encoded = Encoded::default();
++            view_props(&mut encoded, props);
++            encoded
++                .bytes
++                .as_chunks::<4>()
++                .0
++                .iter()
++                .map(|chunk| i32::from_le_bytes(*chunk))
++                .collect()
++        };
++        let plain = ints(&ViewProps::default());
++        let top = ints(&ViewProps {
++            top_layer: true,
++            ..ViewProps::default()
++        });
++        // The same layout: one int differs, by bit 3 alone.
++        assert_eq!(plain.len(), top.len());
++        let at: Vec<usize> = (0..plain.len()).filter(|&i| plain[i] != top[i]).collect();
++        assert_eq!(at.len(), 1, "{at:?}");
++        assert_eq!((plain[at[0]], top[at[0]]), (0, 8));
++        // With a ripple, its own bits stay and its color and radius follow.
++        let mut ripple = ViewProps::default().ripple.unwrap_or_default();
++        ripple.foreground = true;
++        let both = ints(&ViewProps {
++            top_layer: true,
++            ripple: Some(ripple),
++            ..ViewProps::default()
++        });
++        assert_eq!(both[at[0]], 1 | 4 | 8);
++    }
++
+     #[test]
+     fn view_props_encode_only_the_sheet_opt_in_for_android_scroll_handoff() {
+         for (pan_scroll_handoff, sheet_scroll_handoff, expected) in
+diff --git a/crates/nsh-platform-android/tests/java/com/longbridge/nsh/TopLayersTest.java b/crates/nsh-platform-android/tests/java/com/longbridge/nsh/TopLayersTest.java
+new file mode 100644
+index 0000000..36c1271
+--- /dev/null
++++ b/crates/nsh-platform-android/tests/java/com/longbridge/nsh/TopLayersTest.java
+@@ -0,0 +1,84 @@
++package com.longbridge.nsh;
++
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.List;
++
++/**
++ * Coverage for where the surface's top-layer overlays go (`layer="top"`, a toast over a dialog). Plain JDK, no
++ * Android APIs:
++ *
++ * <pre>
++ * javac -d target/java-tests \
++ *   crates/nsh-platform-android/java/com/longbridge/nsh/TopLayers.java \
++ *   crates/nsh-platform-android/tests/java/com/longbridge/nsh/TopLayersTest.java
++ * java -cp target/java-tests com.longbridge.nsh.TopLayersTest
++ * </pre>
++ */
++public final class TopLayersTest {
++    public static void main(String[] args) {
++        List<String> windows = new ArrayList<>();
++        check("no modal: the root keeps them", TopLayers.target(windows) == null);
++        windows.add("A");
++        windows.add("B");
++        check("over the newest modal", "B".equals(TopLayers.target(windows)));
++        // B leaves the back-target stack when dismissal starts, but its window remains.
++        check("B keeps the toast while dismissing", "B".equals(TopLayers.target(windows)));
++        windows.remove("B");
++        check("B finished: A gets the toast", "A".equals(TopLayers.target(windows)));
++        check("A keeps the toast while dismissing", "A".equals(TopLayers.target(windows)));
++        windows.remove("A");
++        check("last dismissal finished: back in the root", TopLayers.target(windows) == null);
++
++        // The surface's root at (0, 63) on the screen (below a status bar), the dialog's decor at (0, 0), the
++        // layer laid out at its top left: moved down by the bar, so the overlays keep the root's frames.
++        check("placed over the root", TopLayers.offset(0, 0, 0) == 0 && TopLayers.offset(63, 0, 0) == 63);
++        check("its own place in the parent counts", TopLayers.offset(63, 10, 5) == 48);
++        // Two overlapping toasts in a dialog's layer, the newer in front: back in the root as they stacked.
++        Kids layer = new Kids("toast-old", "toast-new");
++        Kids root = new Kids("page", "menu");
++        TopLayers.moveAll(layer, root);
++        check("the layer is empty", layer.list.isEmpty());
++        check("the root keeps their order, in front", root.list.equals(Arrays.asList("page", "menu", "toast-old", "toast-new")));
++
++        // Into a newer dialog's layer from the root and an older dialog's layer: in the order they stack.
++        Kids home = new Kids("page", "toast-a", "menu", "toast-b");
++        Kids older = new Kids("toast-c");
++        List<String> moving = TopLayers.marked(s -> s.startsWith("toast"), home, older);
++        check("marked in stacking order", moving.equals(Arrays.asList("toast-a", "toast-b", "toast-c")));
++        System.out.println("TopLayersTest: ok");
++    }
++
++    /** Children in a list, back to front. */
++    private static final class Kids implements TopLayers.Children<String> {
++        final List<String> list;
++
++        Kids(String... names) {
++            list = new ArrayList<>(Arrays.asList(names));
++        }
++
++        @Override
++        public int count() {
++            return list.size();
++        }
++
++        @Override
++        public String at(int index) {
++            return list.get(index);
++        }
++
++        @Override
++        public void remove(String child) {
++            list.remove(child);
++        }
++
++        @Override
++        public void append(String child) {
++            list.add(child);
++        }
++    }
++
++    private static void check(String what, boolean ok) {
++        if (!ok) throw new AssertionError(what);
++    }
++}
+diff --git a/crates/nsh-platform-ios/src/lib.rs b/crates/nsh-platform-ios/src/lib.rs
+index 5ff5cb4..48e90cf 100644
+--- a/crates/nsh-platform-ios/src/lib.rs
++++ b/crates/nsh-platform-ios/src/lib.rs
+@@ -108,6 +108,7 @@ mod text;
+ mod text_access;
+ mod text_selection;
+ mod text_view;
++mod top_layer;
+ mod touch;
+ mod video;
+ mod view;
+diff --git a/crates/nsh-platform-ios/src/mount.rs b/crates/nsh-platform-ios/src/mount.rs
+index 99ffba1..623d6d8 100644
+--- a/crates/nsh-platform-ios/src/mount.rs
++++ b/crates/nsh-platform-ios/src/mount.rs
+@@ -862,6 +862,12 @@ pub(crate) struct Mounter {
+     touch_trackers: Vec<(NodeId, Retained<crate::touch::TouchTracker>)>,
+     /// Views listening to touches (the trackers run while there are any).
+     touch_listeners: usize,
++    /// The views with `ViewProps::top_layer` (a toast stack's overlay).
++    top_layers: Vec<NodeId>,
++    /// The window the surface's top-layer overlays show in while a modal is
++    /// presented (`crate::top_layer`), made the first time one is.
++    top_layer: Option<crate::top_layer::TopLayer>,
++    departing_top_layer: crate::top_layer::Departing,
+     /// The native gestures a JS responder keeps from taking its touches:
+     /// the pans of the scroll views and the swipe back of the stacks around
+     /// it.
+@@ -1013,6 +1019,9 @@ impl Mounter {
+             sticky: Default::default(),
+             touch_trackers: Vec::new(),
+             touch_listeners: 0,
++            top_layers: Vec::new(),
++            top_layer: None,
++            departing_top_layer: Default::default(),
+             blocked_gestures: Vec::new(),
+             content_sizes: Default::default(),
+             narrowed: Vec::new(),
+@@ -1627,7 +1636,11 @@ impl Mounter {
+                         }
+                         let control = self.control.clone();
+                         let shared = self.shared.clone();
++                        let completed = changes.then(|| self.departing_top_layer.begin());
+                         modal.dismiss(at_once, move || {
++                            if let Some(complete) = &completed {
++                                complete();
++                            }
+                             control.dispatch_event(id, EventKind::Dismiss, EventPayload::None);
+                             Self::present_waiting(&shared);
+                         });
+@@ -4778,6 +4791,10 @@ impl Mounter {
+             }
+         }
+         self.finish_modals();
++        // Every path that presents or dismisses modals comes through here
++        // (a batch, a presentation that waited for a dismissal, a deferred
++        // stack, a split): the top-layer overlays follow at once.
++        self.sync_top_layers();
+         let views = &self.views;
+         self.following_scroll
+             .retain(|&id| match views.get(id as usize).map(Box::as_ref) {
+@@ -4798,6 +4815,76 @@ impl Mounter {
+         self.shaders.release_held(|key| deferred.contains(&key));
+     }
+ 
++    /// Keeps the surface's top-layer overlays over the modals
++    /// (`crate::top_layer`): in the overlays' window while a modal is
++    /// presented, in the root's container otherwise.
++    fn sync_top_layers(&mut self) {
++        let live: Vec<NodeId> = self
++            .top_layers
++            .iter()
++            .copied()
++            .filter(|&id| self.slot(id).is_some())
++            .collect();
++        self.top_layers = live;
++        if self.top_layers.is_empty() && self.top_layer.is_none() {
++            return;
++        }
++        let ids = crate::top_layer::of_root(&self.top_layers, |id| {
++            self.slot(id).and_then(|s| s.parent)
++        });
++        let presented = self
++            .modal_attached
++            .iter()
++            .any(|&(id, _)| self.modal(id).is_some_and(|m| m.presented));
++        let Some(root) = self
++            .slot(nsh_core::ROOT_ID)
++            .map(|s| s.native.view().retain())
++        else {
++            return;
++        };
++        if (presented || self.departing_top_layer.keeps_layer()) && !ids.is_empty() {
++            if self.top_layer.is_none() {
++                let Some(layer) = crate::top_layer::TopLayer::new(self.mtm, &root, &self.target)
++                else {
++                    return;
++                };
++                layer.tracker.setEnabled(self.touch_listeners > 0);
++                self.touch_trackers.push((u32::MAX, layer.tracker.clone()));
++                self.top_layer = Some(layer);
++            }
++            let Some(layer) = &self.top_layer else { return };
++            layer.align(&root);
++            for id in ids {
++                if let Some(s) = self.slot(id) {
++                    layer.take(s.native.view());
++                }
++            }
++            layer.show(true);
++        } else if self.top_layer.is_some() {
++            for id in ids {
++                self.return_top_layer(id);
++            }
++            if let Some(layer) = &self.top_layer {
++                layer.show(false);
++            }
++        }
++    }
++
++    /// Puts top-layer overlay `id` back in the root's container from the
++    /// overlays' window, over the root's other children.
++    fn return_top_layer(&self, id: NodeId) {
++        let Some(layer) = &self.top_layer else { return };
++        let (Some(p), Some(c)) = (self.slot(nsh_core::ROOT_ID), self.slot(id)) else {
++            return;
++        };
++        let view = c.native.view();
++        if !layer.holds(view) {
++            return;
++        }
++        view.removeFromSuperview();
++        p.decor.container(p.native.view()).addSubview(view);
++    }
++
+     /// Presents and dismisses the modals whose place in the tree changed.
+     fn finish_modals(&mut self) {
+         if std::mem::take(&mut self.tree_changed) {
+@@ -4901,10 +4988,14 @@ impl Mounter {
+             if changes {
+                 self.dismissed_now.push(id);
+             }
++            let completed = changes.then(|| self.departing_top_layer.begin());
+             let Some(modal) = self.modal_mut(id) else {
+                 continue;
+             };
+             modal.dismiss(at_once, move || {
++                if let Some(complete) = &completed {
++                    complete();
++                }
+                 for &id in &gone {
+                     control.dispatch_event(id, EventKind::Dismiss, EventPayload::None);
+                 }
+@@ -5014,11 +5105,14 @@ impl Mounter {
+         DispatchQueue::main().exec_async(move || {
+             let mtm = MainThreadMarker::new().expect("main queue");
+             if let Some(m) = shared.get(mtm).borrow_mut().as_mut()
+-                && !(m.waiting_modals.is_empty() && m.closing_taken.is_empty())
+             {
+-                let waiting = std::mem::take(&mut m.waiting_modals);
+-                m.dirty_modals.extend(waiting);
+-                m.finish_navigation();
++                if m.waiting_modals.is_empty() && m.closing_taken.is_empty() {
++                    m.sync_top_layers();
++                } else {
++                    let waiting = std::mem::take(&mut m.waiting_modals);
++                    m.dirty_modals.extend(waiting);
++                    m.finish_navigation();
++                }
+             }
+         });
+     }
+@@ -5807,6 +5901,14 @@ impl Mounter {
+     /// Touch, accessibility and test properties.
+     fn set_view_props(&mut self, id: NodeId, props: ViewProps) {
+         let (control, mtm, target) = (self.control.clone(), self.mtm, self.target.clone());
++        if props.top_layer != self.top_layers.contains(&id) {
++            if props.top_layer {
++                self.top_layers.push(id);
++            } else {
++                self.top_layers.retain(|&t| t != id);
++                self.return_top_layer(id);
++            }
++        }
+         let native_id = props.native_id.clone();
+         let edge_element = props.scroll_edge_element;
+         let Some(s) = self.slot_mut(id) else { return };
+diff --git a/crates/nsh-platform-ios/src/top_layer.rs b/crates/nsh-platform-ios/src/top_layer.rs
+new file mode 100644
+index 0000000..6013132
+--- /dev/null
++++ b/crates/nsh-platform-ios/src/top_layer.rs
+@@ -0,0 +1,161 @@
++//! Overlays above the modals (`ViewProps::top_layer`, `layer="top"`): a
++//! toast stays over a presented dialog. A modal is a view controller UIKit
++//! presents over the app's root controller, in containers of its own above
++//! the surface's root view, so no view of that root can be raised over it.
++//! While a modal is presented, the surface's top-layer overlays move into a
++//! window of their own one level over the app's ([`TOP_LEVEL`]), in a layer
++//! placed where the surface's root view is (their frames stay the root's),
++//! and come back to the root once none is.
++//!
++//! The window is never made key: the modal keeps the keyboard focus and
++//! the first responder, and VoiceOver reads it as before, the overlay
++//! after it. It has no root controller, so the status bar and the
++//! orientations stay the app's. It takes no touch of its own
++//! ([`PassWindow`]): a touch outside the overlays' views falls through to
++//! the app's window and the modal under it. A touch tracker on the layer
++//! reports the overlays' touches (`onTouch`) in the root's coordinates, as
++//! the root's own does; presses are the views' own recognizers.
++
++use nsh_core::NodeId;
++use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained};
++use objc2_core_foundation::CGPoint;
++use objc2_foundation::NSObject;
++use objc2_ui_kit::{UIColor, UIEvent, UIResponder, UIView, UIWindow};
++
++use crate::target::EventTarget;
++use crate::touch::TouchTracker;
++
++/// The window level of the overlays' window: one over the app's
++/// (`UIWindowLevelNormal`, 0), under the status bar's and the alerts' and
++/// the keyboard's windows.
++const TOP_LEVEL: f64 = 1.0;
++
++/// The tag of the window and its layer, which take no touch themselves.
++const PASS_TAG: isize = -0x7470;
++
++define_class!(
++    /// A window that takes only the touches its overlays' views take: a
++    /// touch on the window or the layer goes to the windows under it.
++    #[unsafe(super(UIWindow, UIView, UIResponder, NSObject))]
++    #[thread_kind = MainThreadOnly]
++    pub(crate) struct PassWindow;
++
++    impl PassWindow {
++        #[unsafe(method_id(hitTest:withEvent:))]
++        fn hit_test(&self, point: CGPoint, event: Option<&UIEvent>) -> Option<Retained<UIView>> {
++            // SAFETY: UIWindow's own hit testing.
++            let hit: Option<Retained<UIView>> =
++                unsafe { msg_send![super(self), hitTest: point, withEvent: event] };
++            hit.filter(|view| view.tag() != PASS_TAG)
++        }
++    }
++);
++
++/// The overlays' window, its layer and the layer's touch tracker.
++pub(crate) struct TopLayer {
++    window: Retained<PassWindow>,
++    layer: Retained<UIView>,
++    pub(crate) tracker: Retained<TouchTracker>,
++}
++
++impl TopLayer {
++    /// A hidden window over the scene of `root`'s window; none while `root`
++    /// is in no window of a scene.
++    pub(crate) fn new(
++        mtm: MainThreadMarker,
++        root: &UIView,
++        target: &Retained<EventTarget>,
++    ) -> Option<Self> {
++        let scene = root.window()?.windowScene()?;
++        // SAFETY: UIWindow's initializer for a scene's window.
++        let window: Retained<PassWindow> =
++            unsafe { msg_send![PassWindow::alloc(mtm), initWithWindowScene: &*scene] };
++        window.setWindowLevel(TOP_LEVEL);
++        window.setBackgroundColor(Some(&UIColor::clearColor()));
++        window.setTag(PASS_TAG);
++        window.setHidden(true);
++        let layer = UIView::initWithFrame(UIView::alloc(mtm), root.bounds());
++        layer.setTag(PASS_TAG);
++        layer.setBackgroundColor(Some(&UIColor::clearColor()));
++        window.addSubview(&layer);
++        let tracker = TouchTracker::new(mtm, target);
++        layer.addGestureRecognizer(&tracker);
++        Some(TopLayer {
++            window,
++            layer,
++            tracker,
++        })
++    }
++
++    /// Places the layer where `root` is on the screen, its size.
++    pub(crate) fn align(&self, root: &UIView) {
++        let frame = root.convertRect_toView(root.bounds(), None);
++        self.layer.setFrame(frame);
++    }
++
++    /// Whether `view` is in the layer.
++    pub(crate) fn holds(&self, view: &UIView) -> bool {
++        view.superview()
++            .is_some_and(|parent| std::ptr::eq::<UIView>(&*parent, &*self.layer))
++    }
++
++    /// Moves `view` into the layer, over the views there already.
++    pub(crate) fn take(&self, view: &UIView) {
++        if self.holds(view) {
++            return;
++        }
++        view.removeFromSuperview();
++        self.layer.addSubview(view);
++    }
++
++    /// Shows the window (without making it key) or hides it.
++    pub(crate) fn show(&self, shown: bool) {
++        self.window.setHidden(!shown);
++    }
++}
++
++/// The top-layer overlays among `ids` that are the surface root's
++/// children: the overlays of a modal stay in it, over its own content.
++pub(crate) fn of_root(ids: &[NodeId], parent: impl Fn(NodeId) -> Option<NodeId>) -> Vec<NodeId> {
++    ids.iter()
++        .copied()
++        .filter(|&id| parent(id) == Some(nsh_core::ROOT_ID))
++        .collect()
++}
++
++/// Dismissals still on screen, including modals deleted from the mount tree.
++#[derive(Clone, Default)]
++pub(crate) struct Departing(std::rc::Rc<std::cell::Cell<usize>>);
++
++impl Departing {
++    pub(crate) fn begin(&self) -> impl Fn() + use<> {
++        self.0.set(self.0.get() + 1);
++        let pending = self.0.clone();
++        let finished = std::cell::Cell::new(false);
++        move || {
++            if !finished.replace(true) {
++                pending.set(pending.get() - 1);
++            }
++        }
++    }
++
++    pub(crate) fn keeps_layer(&self) -> bool {
++        self.0.get() != 0
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::Departing;
++
++    #[test]
++    fn closing_the_last_modal_keeps_the_layer_until_completion() {
++        let departing = Departing::default();
++        assert!(!departing.keeps_layer());
++        let finished = departing.begin();
++        // The modal has been removed from the mounted tree, but is still animating.
++        assert!(departing.keeps_layer());
++        finished();
++        assert!(!departing.keeps_layer());
++    }
++}
+diff --git a/crates/nsh-platform-linux/src/navigation.rs b/crates/nsh-platform-linux/src/navigation.rs
+index 4d4c34e..ed8ef1b 100644
+--- a/crates/nsh-platform-linux/src/navigation.rs
++++ b/crates/nsh-platform-linux/src/navigation.rs
+@@ -488,6 +488,24 @@ fn hosts(surface: &Surface) -> Vec<(NodeId, NshView)> {
+     hosts
+ }
+ 
++/// The overlays above the modals among `host`'s children
++/// (`ViewProps::top_layer`, a toast over a dialog), in their order: kept
++/// over the modals and the images of those leaving ([`keep_last`]).
++fn top_layers(host: &impl IsA<gtk::Widget>) -> Vec<gtk::Widget> {
++    let mut out = Vec::new();
++    let mut child = host.first_child();
++    while let Some(c) = child {
++        child = c.next_sibling();
++        if c
++            .downcast_ref::<NshView>()
++            .is_some_and(|v| v.state().props.top_layer)
++        {
++            out.push(c);
++        }
++    }
++    out
++}
++
+ /// Moves `tail` to the end of `parent`'s children (drawn last), unless it
+ /// is there already. A widget still under another parent leaves it first:
+ /// GTK refuses `insert_before` into a new parent and keeps it where it was.
+@@ -1289,7 +1307,12 @@ impl Nav {
+                 push(host.clone(), layer.clone().upcast());
+             }
+         }
+-        for (host, tail) in tails {
++        for (host, mut tail) in tails {
++            for widget in top_layers(&host) {
++                if !tail.contains(&widget) {
++                    tail.push(widget);
++                }
++            }
+             keep_last(&host, &tail);
+         }
+     }
+@@ -2254,6 +2277,31 @@ mod tests {
+     /// Raising the modals moves one still under another root into its
+     /// host: GTK refuses `insert_before` into a new parent and would leave
+     /// it where it was.
++    #[test]
++    fn an_overlay_above_the_modals_is_raised_over_them() {
++        gtk_test::run(|| {
++            let host = NshView::new(2, ViewKind::View);
++            let content = NshView::new(3, ViewKind::View);
++            let toast = NshView::new(5, ViewKind::View);
++            let menu = NshView::new(6, ViewKind::View);
++            let modal = NshView::new(4, ViewKind::Modal);
++            toast.state_mut().props.top_layer = true;
++            for v in [&content, &toast, &menu, &modal] {
++                v.set_parent(&host);
++            }
++            let mut tail: Vec<gtk::Widget> = vec![modal.clone().upcast()];
++            tail.extend(top_layers(&host));
++            keep_last(&host, &tail);
++            let order: Vec<_> = std::iter::successors(host.first_child(), |w| w.next_sibling())
++                .map(|w| w.downcast::<NshView>().map(|v| v.id()).unwrap_or(0))
++                .collect();
++            assert_eq!(order, [3, 6, 4, 5], "the toast over the modal, the menu under it");
++            for v in [&content, &toast, &menu, &modal] {
++                v.unparent();
++            }
++        });
++    }
++
+     #[test]
+     fn raising_a_modal_moves_it_from_another_root() {
+         gtk_test::run(|| {
+diff --git a/crates/nsh-platform-macos/src/navigation.rs b/crates/nsh-platform-macos/src/navigation.rs
+index 653cf5b..7062a54 100644
+--- a/crates/nsh-platform-macos/src/navigation.rs
++++ b/crates/nsh-platform-macos/src/navigation.rs
+@@ -1447,7 +1447,18 @@ impl Nav {
+                 _ => {}
+             }
+         }
+-        for (host, tail) in tails {
++        for (host, mut tail) in tails {
++            // Overlays above the modals (`ViewProps::top_layer`, a toast
++            // over a dialog) stay over them and the images of those leaving.
++            let subviews = host.ns().subviews();
++            for i in 0..subviews.len() {
++                let sub = subviews.objectAtIndex(i);
++                if NshView::from_ns(&sub).is_some_and(|v| v.state().props().top_layer)
++                    && !tail.contains(&sub)
++                {
++                    tail.push(sub);
++                }
++            }
+             keep_last(host.ns(), &tail);
+         }
+     }
+diff --git a/crates/nsh-platform-web/src/encode.rs b/crates/nsh-platform-web/src/encode.rs
+index 7e8c666..8dd6b5a 100644
+--- a/crates/nsh-platform-web/src/encode.rs
++++ b/crates/nsh-platform-web/src/encode.rs
+@@ -942,6 +942,10 @@ fn props_json(p: &ViewProps) -> String {
+     if let Some(after) = p.tab_after {
+         let _ = write!(s, ",\"tabAfter\":{after}");
+     }
++    // An overlay above the modals (`layer="top"`, `topLayer`).
++    if p.top_layer {
++        s.push_str(",\"topLayer\":true");
++    }
+     // A list in its parent's viewport: its cells are read in screen order.
+     match p.screen_order {
+         Some(nsh_core::geometry::Axis::Vertical) => s.push_str(",\"screenOrder\":\"vertical\""),
+@@ -2187,6 +2191,14 @@ mod tests {
+         assert!(props_json(&props).contains(r#","tabAfter":6"#));
+     }
+ 
++    #[test]
++    fn a_top_layer_overlays_mark_reaches_the_player() {
++        let mut props = ViewProps::default();
++        assert!(!props_json(&props).contains("topLayer"));
++        props.top_layer = true;
++        assert!(props_json(&props).contains(r#","topLayer":true"#));
++    }
++
+     #[test]
+     fn a_context_menus_trigger_mark_reaches_the_player() {
+         let mut props = ViewProps::default();
+diff --git a/crates/nsh-platform-web/web/modal-tab-browser.test.mjs b/crates/nsh-platform-web/web/modal-tab-browser.test.mjs
+index 1f1d673..85b033f 100644
+--- a/crates/nsh-platform-web/web/modal-tab-browser.test.mjs
++++ b/crates/nsh-platform-web/web/modal-tab-browser.test.mjs
+@@ -104,3 +104,93 @@ test("Tab goes through a shown overlay's content right after the view it follows
+     assert.equal(html.match(/data-result="([^"]*)"/)?.[1], 'passed');
+   } finally { await rm(dir, { recursive: true, force: true }); }
+ });
++
++test('An overlay above the modals is drawn over them and takes the pointer, outside their Tab cycle', { skip: !chromium }, async () => {
++  const dir = await mkdtemp(join(tmpdir(), 'nsh-top-layer-browser-'));
++  try {
++    const source = await readFile(new URL('./nsh.js', import.meta.url), 'utf8');
++    const module = 'data:text/javascript;base64,' + Buffer.from(source + '\nexport { Player, KEYFRAMES };').toString('base64');
++    await writeFile(join(dir, 'index.html'), `<!doctype html><body style="margin:0">
++    <script type="module">
++      import { Player, KEYFRAMES } from '${module}';
++      try {
++        const style=document.createElement('style'); style.textContent=KEYFRAMES; document.head.append(style);
++        const view=(parent, box)=>{ const el=document.createElement('div'); el.className='nsh-v'; Object.assign(el.style, box); parent.append(el); return el; };
++        const stop=(parent, name)=>{ const el=view(parent, {left:'0px', top:'0px', width:'20px', height:'20px'}); el.tabIndex=0; el.id=name; return el; };
++        const root=document.createElement('div'); root.className='nsh-root'; root.style.width='400px'; root.style.height='300px';
++        document.body.append(root);
++        const all={left:'0px', top:'0px', width:'400px', height:'300px'};
++        const screen=view(root, all); stop(screen, 'behind');
++        // A toaster in the top layer and a plain overlay, both in the corner.
++        const corner={left:'300px', top:'200px', width:'100px', height:'100px'};
++        const plain=view(root, corner); stop(plain, 'plain');
++        const toaster=view(root, corner); stop(toaster, 'toast');
++        toaster._topLayer=true; toaster.classList.add('nsh-top-layer');
++        // A dialog presented after them: a layer with a backdrop over the root.
++        const modal=view(root, all); modal._kind='modal'; modal.classList.add('nsh-modal');
++        const backdrop=view(modal, all); backdrop.id='backdrop';
++        const first=stop(modal, 'first'), last=stop(modal, 'last');
++        const player=Object.create(Player.prototype); player.root=root; player.dialogs=[];
++        player.scopeFocus();
++        if (!screen.inert || !plain.inert) throw Error('the views under the dialog are not inert');
++        if (toaster.inert) throw Error('the top layer overlay is inert under the dialog');
++        const hit=document.elementFromPoint(350, 250);
++        if (!toaster.contains(hit)) throw Error('the pointer reaches '+(hit.id||hit.className)+', not the toast');
++        if (!backdrop.contains(document.elementFromPoint(100, 100))) throw Error('the backdrop lost the rest');
++        last.focus();
++        if (!player.trapTab(false, last) || document.activeElement!==first) throw Error('Tab left the dialog for '+document.activeElement.id);
++        // An alert over everything covers the toast too.
++        const alert=document.createElement('div'); root.append(alert); player.dialogs=[alert];
++        player.scopeFocus();
++        if (!toaster.inert) throw Error('the toast takes input under an alert');
++        document.body.dataset.result='passed';
++      } catch(e) { document.body.dataset.result='failed: '+e.message; }
++    </script>`);
++    const html = execFileSync(chromium, ['--headless', '--no-sandbox', '--disable-dev-shm-usage',
++      '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--virtual-time-budget=1000',
++      '--user-data-dir=' + join(dir, 'profile'), '--dump-dom', pathToFileURL(join(dir, 'index.html')).href],
++      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20000, maxBuffer: 1024 * 1024 });
++    assert.equal(html.match(/data-result="([^"]*)"/)?.[1], 'passed');
++  } finally { await rm(dir, { recursive: true, force: true }); }
++});
++
++test('Tab in a modal with nothing to Tab to keeps the focus on it, not on a toast over it', { skip: !chromium }, async () => {
++  const dir = await mkdtemp(join(tmpdir(), 'nsh-top-layer-empty-browser-'));
++  try {
++    const source = await readFile(new URL('./nsh.js', import.meta.url), 'utf8');
++    const module = 'data:text/javascript;base64,' + Buffer.from(source + '\nexport { Player, KEYFRAMES };').toString('base64');
++    await writeFile(join(dir, 'index.html'), `<!doctype html><body style="margin:0">
++    <script type="module">
++      import { Player, KEYFRAMES } from '${module}';
++      try {
++        const style=document.createElement('style'); style.textContent=KEYFRAMES; document.head.append(style);
++        const view=(parent, box)=>{ const el=document.createElement('div'); el.className='nsh-v'; Object.assign(el.style, box); parent.append(el); return el; };
++        const root=document.createElement('div'); root.className='nsh-root'; root.style.width='400px'; root.style.height='300px';
++        document.body.append(root);
++        const all={left:'0px', top:'0px', width:'400px', height:'300px'};
++        view(root, all);
++        // A toast with an action, shown before the dialog opened.
++        const toaster=view(root, {left:'300px', top:'200px', width:'100px', height:'100px'});
++        const action=view(toaster, {left:'0px', top:'0px', width:'40px', height:'20px'}); action.tabIndex=0; action.id='action';
++        toaster._topLayer=true; toaster.classList.add('nsh-top-layer');
++        // A dialog with text only: no Tab stop.
++        const modal=view(root, all); modal._kind='modal'; modal.classList.add('nsh-modal');
++        view(modal, all).textContent='Read me';
++        const player=Object.create(Player.prototype); player.root=root; player.dialogs=[];
++        player.raiseTopLayers();
++        if (root.lastElementChild!==toaster) throw Error('the toast is not after the dialog in the root');
++        player.scopeFocus();
++        if (toaster.inert) throw Error('the toast is inert');
++        if (!player.trapTab(false, document.body) || document.activeElement!==modal) throw Error('Tab went to '+(document.activeElement.id||document.activeElement.tagName));
++        if (!player.trapTab(false, modal) || document.activeElement!==modal) throw Error('Tab left the dialog for '+(document.activeElement.id||document.activeElement.tagName));
++        if (!player.trapTab(true, modal) || document.activeElement!==modal) throw Error('Shift+Tab left the dialog');
++        document.body.dataset.result='passed';
++      } catch(e) { document.body.dataset.result='failed: '+e.message; }
++    </script>`);
++    const html = execFileSync(chromium, ['--headless', '--no-sandbox', '--disable-dev-shm-usage',
++      '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--virtual-time-budget=1000',
++      '--user-data-dir=' + join(dir, 'profile'), '--dump-dom', pathToFileURL(join(dir, 'index.html')).href],
++      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20000, maxBuffer: 1024 * 1024 });
++    assert.equal(html.match(/data-result="([^"]*)"/)?.[1], 'passed');
++  } finally { await rm(dir, { recursive: true, force: true }); }
++});
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 672e7e3..1249115 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -472,6 +472,9 @@ a.nsh-link { color: inherit; text-decoration: none; outline: none; }
+ .nsh-screen { isolation: isolate; }
+ /* Modals: transparent layers over the root; what shows is the app's. */
+ .nsh-modal { transition: transform .35s cubic-bezier(.2,.8,.2,1), opacity .25s ease; z-index: 100; }
++/* Overlays above the modals (layer="top", a toast over a dialog): over their layers and backdrops, under the
++   alerts' (.nsh-dialog-backdrop). */
++.nsh-root > .nsh-top-layer { z-index: 200; }
+ /* Dialogs and alerts over the window (dialogs: "viewport") are popovers in
+    the top layer: above the page, wherever the container is, and as large as
+    the window. The second rule undoes the popover's own box; an alert's
+@@ -4105,6 +4108,16 @@ class Player {
+     el._tabAfter = props.tabAfter ?? null;
+     if (el._tabAfter == null) this.tabAfters?.delete(el);
+     else (this.tabAfters ??= new Set()).add(el);
++    // An overlay above the modals (`ViewProps::top_layer`): drawn over
++    // them, and not inert under them (`scopeFocus`).
++    if (!!el._topLayer !== !!props.topLayer) {
++      el._topLayer = !!props.topLayer;
++      el.classList.toggle("nsh-top-layer", el._topLayer);
++      if (el.parentNode === this.root && (this.dialogs?.length || this.topModal())) {
++        if (el._topLayer) this.raiseTopLayers();
++        this.scopeFocus();
++      }
++    }
+     // A list in its parent's viewport: its cells are read in screen order.
+     if (el._screenOrder !== props.screenOrder) {
+       el._screenOrder = props.screenOrder;
+@@ -8430,6 +8443,7 @@ class Player {
+     el._restoreFocus?.blur();
+     el.setAttribute("aria-modal", "true");
+     this.root.append(el);
++    this.raiseTopLayers();
+     if (this.viewportDialogs) {
+       this.raise(el);
+       // Alerts stay above the dialogs, as over the container.
+@@ -8793,13 +8807,23 @@ class Player {
+     }
+   }
+ 
++  /** Overlays above the modals (`_topLayer`) after the newest one in the
++   * root: drawn over it (`nsh-top-layer`) and read after it. */
++  raiseTopLayers() {
++    for (const child of [...this.root.children]) if (child._topLayer) this.placeChild(this.root, child, null);
++  }
++
+   /** Only the newest modal or dialog takes the focus, input and the
+    * screen reader: what lies under it is inert. */
+   scopeFocus() {
+-    const top = this.dialogs?.[this.dialogs.length - 1] ?? this.topModal();
++    const alert = this.dialogs?.[this.dialogs.length - 1];
++    const top = alert ?? this.topModal();
+     for (const child of this.root.children) {
+       if (child === this.live || child === this.values || child.classList.contains("nsh-error")) continue;
+-      child.inert = (child._kind === "modal" && !!child._leaving) || (!!top && child !== top);
++      // An overlay above the modals (`_topLayer`) still takes the pointer
++      // over them; Tab stays in the modal (`trapTab`). An alert covers it.
++      const above = !!child._topLayer && !alert;
++      child.inert = (child._kind === "modal" && !!child._leaving) || (!!top && child !== top && !above);
+     }
+   }
+ 
+@@ -11272,7 +11296,14 @@ class Player {
+     if (!modal) return false;
+     const stops = [...modal.querySelectorAll(TAB_STOPS)]
+       .filter((el) => el.tabIndex >= 0 && !el.disabled && !el.closest("[inert]") && el.getClientRects().length > 0);
+-    if (!stops.length) return false;
++    if (!stops.length) {
++      // A modal with nothing to Tab to keeps the focus itself, as a dialog
++      // does on the Web: the focus never leaves for an overlay over it
++      // (`_topLayer`) or the page.
++      if (modal.tabIndex < 0 && !modal.hasAttribute("tabindex")) modal.tabIndex = -1;
++      modal.focus({ preventScroll: true });
++      return true;
++    }
+     const at = stops.indexOf(focus?.closest?.(TAB_STOPS) ?? focus);
+     const inside = at >= 0 && modal.contains(focus);
+     if (inside && (back ? at > 0 : at < stops.length - 1)) return false;
+diff --git a/crates/nsh-platform-windows/src/navigation.rs b/crates/nsh-platform-windows/src/navigation.rs
+index 64f0e21..e74bbb6 100644
+--- a/crates/nsh-platform-windows/src/navigation.rs
++++ b/crates/nsh-platform-windows/src/navigation.rs
+@@ -1386,6 +1386,16 @@ impl Nav {
+                     tail.push(layer.clone());
+                 }
+             }
++            // Overlays above the modals (`ViewProps::top_layer`, a toast
++            // over a dialog) stay over them: drawn later and picked first.
++            let raised: Vec<NshView> = host.with_children(|children| {
++                children
++                    .iter()
++                    .filter(|c| c.state().props.top_layer && !tail.contains(*c))
++                    .cloned()
++                    .collect()
++            });
++            tail.extend(raised);
+             keep_last(host, &tail);
+         }
+     }

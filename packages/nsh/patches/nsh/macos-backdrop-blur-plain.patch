@@ -1,0 +1,186 @@
+--- a/crates/nsh-platform-macos/src/visual.rs
++++ b/crates/nsh-platform-macos/src/visual.rs
+@@ -132,10 +132,9 @@
+     Glass,
+     /// A glass surface that clips and hosts the element content.
+     ClippedGlass,
+-    /// `NSVisualEffectView`: an explicit macOS material, or a blur the
+-    /// material tints.
++    /// `NSVisualEffectView`: an explicit macOS material.
+     Material,
+-    /// `PlainBlur`: a masked `backdropFilter` blur at its own radius.
++    /// `PlainBlur`: a `backdropFilter` blur at its own radius.
+     Plain,
+ }
+ 
+@@ -167,7 +166,7 @@
+ }
+ 
+ define_class!(
+-    /// A masked `backdropFilter`: what a progressive blur stacks. AppKit's
++    /// A `backdropFilter` blur, and what a progressive blur stacks. AppKit's
+     /// materials blur by a radius of their own and tint, so layers of them
+     /// differ in nothing but darken what is behind; this view's backdrop
+     /// layer blurs by the view's radius and draws nothing else, as CSS.
+@@ -403,17 +402,15 @@
+ /// What draws a view's backdrop: `macos={{ backdrop }}` wins (an
+ /// `NSVisualEffectView` of that material, blending and state, with or
+ /// without a blur filter), then glass where AppKit has it (macOS 26), then
+-/// the `backdropFilter` blur (a [`PlainBlur`] when a mask is over it).
++/// the `backdropFilter` blur, a [`PlainBlur`] at its own radius with a
++/// mask or without. As an AppKit material it would blur by a radius of its
++/// own and tint, and a mask asked for only to avoid that also clips the
++/// view's shadows to its box.
+ ///
+ /// `glass_available` says whether this Mac has `NSGlassEffectView`: the
+ /// class is looked up at run time, so an older macOS keeps the blur, as
+ /// before.
+-fn backdrop_kind(
+-    style: &ViewStyle,
+-    radius: f32,
+-    masked: bool,
+-    glass_available: bool,
+-) -> Option<BackdropKind> {
++fn backdrop_kind(style: &ViewStyle, radius: f32, glass_available: bool) -> Option<BackdropKind> {
+     if style.macos_backdrop.is_some() {
+         return Some(BackdropKind::Material);
+     }
+@@ -421,11 +418,7 @@
+         return Some(BackdropKind::Glass);
+     }
+     if radius > 0.0 {
+-        return Some(if masked {
+-            BackdropKind::Plain
+-        } else {
+-            BackdropKind::Material
+-        });
++        return Some(BackdropKind::Plain);
+     }
+     None
+ }
+@@ -835,8 +828,7 @@
+                 })
+                 .sum::<f32>()
+         });
+-        let masked = effects.is_some_and(|e| !e.mask_images.is_empty());
+-        let mut backdrop = backdrop_kind(style, blur, masked, glass_class().is_some());
++        let mut backdrop = backdrop_kind(style, blur, glass_class().is_some());
+         if backdrop == Some(BackdropKind::Glass) && uses_glass_content(state) {
+             backdrop = Some(BackdropKind::ClippedGlass);
+         }
+@@ -1355,8 +1347,8 @@
+     /// Draws what the view asked behind it below everything the view draws
+     /// (the view's background moves to a fill layer above it: `decor`):
+     /// `macos={{ backdrop }}`'s material on an `NSVisualEffectView`, glass
+-    /// where AppKit has it (macOS 26), or the `backdropFilter` blur (AppKit
+-    /// chooses its radius, not `radius`; a masked blur is a [`PlainBlur`]).
++    /// where AppKit has it (macOS 26), or the `backdropFilter` blur (a
++    /// [`PlainBlur`] of `radius`).
+     ///
+     /// The view is reused while the kind of backdrop stays the same, so a
+     /// material, blending, state, glass style or tint that changes is
+@@ -2250,23 +2242,19 @@
+     }
+ 
+     /// `macos={{ backdrop }}` wins over glass and the blur; glass wins over
+-    /// the blur; without either, the blur is an AppKit material, or a
+-    /// radius-exact [`PlainBlur`] under a mask. Glass before macOS 26 leaves
++    /// the blur; without either, the blur is a radius-exact [`PlainBlur`],
++    /// with a mask or without. Glass before macOS 26 leaves
+     /// the blur (and draws nothing of its own without one).
+     #[test]
+     fn an_explicit_backdrop_wins_then_glass_then_the_blur() {
+         let none = ViewStyle::default();
+-        assert_eq!(backdrop_kind(&none, 0.0, false, true), None);
++        assert_eq!(backdrop_kind(&none, 0.0, true), None);
+         assert!(!has_backdrop(&none));
+ 
+         let blurred = blur_style(12.0);
+         assert!(has_backdrop(&blurred));
+         assert_eq!(
+-            backdrop_kind(&blurred, 12.0, false, true),
+-            Some(BackdropKind::Material)
+-        );
+-        assert_eq!(
+-            backdrop_kind(&blurred, 12.0, true, true),
++            backdrop_kind(&blurred, 12.0, true),
+             Some(BackdropKind::Plain)
+         );
+ 
+@@ -2274,24 +2262,18 @@
+             glass_effect: GlassEffect::Regular,
+             ..ViewStyle::default()
+         };
++        assert_eq!(backdrop_kind(&glass, 0.0, true), Some(BackdropKind::Glass));
+         assert_eq!(
+-            backdrop_kind(&glass, 0.0, false, true),
+-            Some(BackdropKind::Glass)
+-        );
+-        assert_eq!(
+-            backdrop_kind(&glass, 0.0, false, false),
++            backdrop_kind(&glass, 0.0, false),
+             None,
+             "no NSGlassEffectView, no blur: glass alone draws nothing"
+         );
+         assert_eq!(
+-            backdrop_kind(&glass, 12.0, true, false),
++            backdrop_kind(&glass, 12.0, false),
+             Some(BackdropKind::Plain),
+             "the blur stands in for glass before macOS 26"
+         );
+-        assert_eq!(
+-            backdrop_kind(&glass, 12.0, false, true),
+-            Some(BackdropKind::Glass)
+-        );
++        assert_eq!(backdrop_kind(&glass, 12.0, true), Some(BackdropKind::Glass));
+ 
+         let mut backdrop = MacOsBackdrop::default();
+         backdrop.material = MacOsBackdropMaterial::HudWindow;
+@@ -2300,17 +2282,17 @@
+         glass.macos_backdrop = Some(backdrop);
+         assert!(has_backdrop(&glass));
+         assert_eq!(
+-            backdrop_kind(&glass, 0.0, false, true),
++            backdrop_kind(&glass, 0.0, true),
+             Some(BackdropKind::Material),
+             "an explicit material needs no blur and beats glass"
+         );
+         assert_eq!(
+-            backdrop_kind(&glass, 0.0, false, false),
++            backdrop_kind(&glass, 0.0, false),
+             Some(BackdropKind::Material),
+             "an explicit material needs no glass class"
+         );
+         assert_eq!(
+-            backdrop_kind(&glass, 12.0, true, true),
++            backdrop_kind(&glass, 12.0, true),
+             Some(BackdropKind::Material)
+         );
+ 
+@@ -2319,23 +2301,20 @@
+             ..ViewStyle::default()
+         };
+         assert_eq!(
+-            backdrop_kind(&tinted, 0.0, false, true),
++            backdrop_kind(&tinted, 0.0, true),
+             None,
+             "a tint needs glass"
+         );
+         assert!(!has_backdrop(&tinted));
+         tinted.glass_effect = GlassEffect::Clear;
+-        assert_eq!(
+-            backdrop_kind(&tinted, 0.0, false, true),
+-            Some(BackdropKind::Glass)
+-        );
++        assert_eq!(backdrop_kind(&tinted, 0.0, true), Some(BackdropKind::Glass));
+ 
+         let interactive_only = ViewStyle {
+             glass_interactive: true,
+             ..ViewStyle::default()
+         };
+         assert_eq!(
+-            backdrop_kind(&interactive_only, 0.0, false, true),
++            backdrop_kind(&interactive_only, 0.0, true),
+             None,
+             "interactive glass needs glassEffect"
+         );

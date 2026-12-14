@@ -1,0 +1,102 @@
+[
+  {
+    "id": "use-branch-push-push-button-tab-enter",
+    "from": "use-branch-push-ok",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "use-branch-push-review-button-tab-space",
+    "from": "use-branch-push-ok",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "use-branch-push-disabled-buttons-tab-skips-to-language",
+    "from": "use-branch-push-disabled",
+    "steps": [{ "focus": "use-branch-push-contributor-empty-review" }, { "key": "Tab" }]
+  },
+  {
+    "id": "use-branch-push-push-button-hover",
+    "from": "use-branch-push-ok",
+    "steps": [{ "hover": "use-branch-push-ok-push" }]
+  },
+  {
+    "id": "use-branch-push-review-button-hover",
+    "from": "use-branch-push-ok",
+    "steps": [{ "hover": "use-branch-push-ok-review" }]
+  },
+  {
+    "id": "use-branch-push-busy-toast",
+    "from": "use-branch-push-busy",
+    "steps": [{ "press": "use-branch-push-busy-push" }, { "waitFor": "use-branch-push-toast" }]
+  },
+  {
+    "id": "use-branch-push-request-error-toast",
+    "from": "use-branch-push-fails",
+    "steps": [{ "press": "use-branch-push-fails-push" }, { "waitFor": "use-branch-push-toast" }]
+  },
+  {
+    "id": "use-branch-push-pending-error-toast",
+    "from": "use-branch-push-pending",
+    "steps": [{ "press": "use-branch-push-pending-push" }, { "waitFor": "use-branch-push-toast" }]
+  },
+  {
+    "id": "use-branch-push-result-error-toast",
+    "from": "use-branch-push-unreported",
+    "steps": [{ "press": "use-branch-push-unreported-push" }, { "waitFor": "use-branch-push-toast" }]
+  },
+  {
+    "id": "use-branch-push-stale-without-toast",
+    "from": "use-branch-push-stale",
+    "steps": [{ "press": "use-branch-push-stale-push" }]
+  },
+  {
+    "id": "use-branch-push-review-without-directory",
+    "from": "use-branch-push-no-directory",
+    "steps": [{ "press": "use-branch-push-no-directory-review" }]
+  },
+  {
+    "id": "use-branch-push-invalid-review-option-toast",
+    "from": "use-branch-push-invalid-review",
+    "steps": [{ "press": "use-branch-push-invalid-review-review" }, { "waitFor": "use-branch-push-toast" }]
+  },
+  {
+    "id": "use-branch-push-publish-dialog-open-disabled-submit",
+    "from": "use-branch-push-publish",
+    "steps": [{ "press": "use-branch-push-publish-push" }, { "waitFor": "use-branch-push-publish-open" }]
+  },
+  {
+    "id": "use-branch-push-publish-escape",
+    "from": "use-branch-push-publish",
+    "steps": [{ "press": "use-branch-push-publish-push" }, { "waitFor": "use-branch-push-publish-open" }, { "key": "Escape" }, { "waitFor": "use-branch-push-toast" }]
+  },
+  {
+    "id": "use-branch-push-publish-submit-from-branch-field",
+    "from": "use-branch-push-publish-ready",
+    "steps": [{ "press": "use-branch-push-publish-ready-push" }, { "waitFor": "use-branch-push-publish-ready-open" }, { "key": "Enter" }]
+  },
+  {
+    "id": "use-branch-push-contributor-dialog-open",
+    "from": "use-branch-push-contributor",
+    "steps": [{ "press": "use-branch-push-contributor-push" }, { "waitFor": "use-branch-push-contributor-open" }]
+  },
+  {
+    "id": "use-branch-push-contributor-select-first-button",
+    "from": "use-branch-push-contributor",
+    "steps": [{ "press": "use-branch-push-contributor-push" }, { "waitFor": "use-branch-push-contributor-open" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "use-branch-push-contributor-empty-dialog-open",
+    "from": "use-branch-push-contributor-empty",
+    "steps": [{ "press": "use-branch-push-contributor-empty-push" }, { "waitFor": "use-branch-push-contributor-empty-open" }]
+  },
+  {
+    "id": "use-branch-push-contributor-empty-escape",
+    "from": "use-branch-push-contributor-empty",
+    "steps": [{ "press": "use-branch-push-contributor-empty-push" }, { "waitFor": "use-branch-push-contributor-empty-open" }, { "key": "Escape" }, { "waitFor": "use-branch-push-toast" }]
+  },
+  {
+    "id": "use-branch-push-translated-rtl-busy-toast",
+    "from": "use-branch-push-busy",
+    "steps": [{ "press": "use-branch-push-language-en" }, { "waitFor": "use-branch-push-language-ar" }, { "press": "use-branch-push-busy-push" }, { "waitFor": "use-branch-push-toast" }]
+  }
+]

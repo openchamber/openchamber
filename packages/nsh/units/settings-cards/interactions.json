@@ -1,0 +1,62 @@
+[
+  {
+    "id": "card-open-hovered",
+    "from": "card-open",
+    "steps": [{ "hover": "card-open" }]
+  },
+  {
+    "id": "add-card-hovered",
+    "from": "add-card",
+    "steps": [{ "hover": "add-card" }]
+  },
+  {
+    "id": "search-empty-typed",
+    "from": "search-empty",
+    "steps": [{ "type": "search-empty-input", "text": "notify" }]
+  },
+  {
+    "id": "card-open-focused",
+    "from": "card-open",
+    "steps": [{ "focus": "card-open" }]
+  },
+  {
+    "id": "add-card-focused",
+    "from": "add-card",
+    "steps": [{ "focus": "add-card" }]
+  },
+  {
+    "id": "back-focused",
+    "from": "back",
+    "steps": [{ "focus": "back" }]
+  },
+  {
+    "id": "search-empty-focused",
+    "from": "search-empty",
+    "steps": [{ "focus": "search-empty-input" }]
+  },
+  {
+    "id": "card-actions-focused",
+    "from": "card-actions",
+    "steps": [{ "focus": "card-actions-card" }]
+  },
+  {
+    "id": "card-open-enter",
+    "from": "card-open",
+    "steps": [{ "focus": "card-open" }, { "key": "enter" }]
+  },
+  {
+    "id": "card-open-space",
+    "from": "card-open",
+    "steps": [{ "focus": "card-open" }, { "key": "space" }]
+  },
+  {
+    "id": "add-card-enter",
+    "from": "add-card",
+    "steps": [{ "focus": "add-card" }, { "key": "enter" }]
+  },
+  {
+    "id": "back-enter",
+    "from": "back",
+    "steps": [{ "focus": "back" }, { "key": "enter" }]
+  }
+]

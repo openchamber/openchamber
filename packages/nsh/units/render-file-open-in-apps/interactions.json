@@ -1,0 +1,92 @@
+[
+  {
+    "id": "render-file-open-in-apps-full-open",
+    "from": "render-file-open-in-apps-full",
+    "steps": [
+      {
+        "press": "render-file-open-in-apps-full-trigger"
+      },
+      {
+        "waitFor": "render-file-open-in-apps-full-default"
+      }
+    ]
+  },
+  {
+    "id": "render-file-open-in-apps-default-only-open",
+    "from": "render-file-open-in-apps-default-only",
+    "steps": [
+      {
+        "press": "render-file-open-in-apps-default-only-trigger"
+      },
+      {
+        "waitFor": "render-file-open-in-apps-default-only-default"
+      }
+    ]
+  },
+  {
+    "id": "render-file-open-in-apps-full-highlight",
+    "from": "render-file-open-in-apps-full",
+    "steps": [
+      {
+        "press": "render-file-open-in-apps-full-trigger"
+      },
+      {
+        "waitFor": "render-file-open-in-apps-full-default"
+      },
+      {
+        "key": "ArrowDown"
+      }
+    ]
+  },
+  {
+    "id": "render-file-open-in-apps-rtl-open",
+    "from": "render-file-open-in-apps-rtl",
+    "steps": [
+      {
+        "press": "render-file-open-in-apps-rtl-trigger"
+      },
+      {
+        "waitFor": "render-file-open-in-apps-rtl-default"
+      }
+    ]
+  },
+  {
+    "id": "render-file-open-in-apps-no-file-open",
+    "from": "render-file-open-in-apps-no-file",
+    "steps": [
+      {
+        "press": "render-file-open-in-apps-no-file-trigger"
+      },
+      {
+        "waitFor": "render-file-open-in-apps-no-file-default"
+      }
+    ]
+  },
+  {
+    "id": "render-file-open-in-apps-refresh-only-open",
+    "from": "render-file-open-in-apps-refresh-only",
+    "steps": [
+      {
+        "press": "render-file-open-in-apps-refresh-only-trigger"
+      },
+      {
+        "waitFor": "render-file-open-in-apps-refresh-only-default"
+      }
+    ]
+  },
+  {
+    "id": "render-file-open-in-apps-full-escape",
+    "from": "render-file-open-in-apps-full",
+    "steps": [
+      {
+        "press": "render-file-open-in-apps-full-trigger"
+      },
+      {
+        "waitFor": "render-file-open-in-apps-full-default"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  }
+]

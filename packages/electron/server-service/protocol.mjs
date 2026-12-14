@@ -102,9 +102,9 @@ export const attachLineReader = (socket, onMessage, onInvalid) => {
   });
 };
 
-export const sendMessage = (socket, message) => {
+export const sendMessage = (socket, message, onWritten) => {
   if (socket.destroyed || !socket.writable) return false;
-  socket.write(`${JSON.stringify(message)}\n`);
+  socket.write(`${JSON.stringify(message)}\n`, onWritten);
   return true;
 };
 

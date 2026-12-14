@@ -17,8 +17,11 @@ mod generated;
 mod pairing;
 #[cfg(not(target_arch = "wasm32"))]
 mod stream;
+#[cfg(target_arch = "wasm32")]
+mod web_file_stream;
 mod upload;
 pub use bridge::{RouteAnswer, RouteHeader, RouteStreamEvent, Routes};
+pub(crate) use bridge::send_route;
 pub use control_events::{ControlEvent, ControlEvents};
 pub use generated::*;
 pub use pairing::{PairedHub, Pairing};

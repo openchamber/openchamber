@@ -1,0 +1,37 @@
+[
+  {
+    "id": "about-update-banners-hover",
+    "from": "about-update-banners-base",
+    "steps": [{ "hover": "about-update-banners-base-main-action" }]
+  },
+  {
+    "id": "about-update-banners-main-pressed",
+    "from": "about-update-banners-base",
+    "steps": [{ "press": "about-update-banners-base-main-action" }]
+  },
+  {
+    "id": "about-update-banners-remote-pressed",
+    "from": "about-update-banners-all",
+    "steps": [{ "press": "about-update-banners-all-remote-action" }]
+  },
+  {
+    "id": "about-update-banners-download-pressed",
+    "from": "about-update-banners-android",
+    "steps": [{ "press": "about-update-banners-android-download-action" }]
+  },
+  {
+    "id": "about-update-banners-tab-focus",
+    "from": "about-update-banners-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "about-update-banners-keyboard-enter",
+    "from": "about-update-banners-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "about-update-banners-keyboard-space",
+    "from": "about-update-banners-base",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  }
+]

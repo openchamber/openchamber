@@ -1,0 +1,144 @@
+[
+  {
+    "id": "directory-explorer-dialog-clone",
+    "from": "directory-explorer-dialog-folder",
+    "steps": [
+      {
+        "waitFor": "directory-explorer-dialog-folder-row-0"
+      },
+      {
+        "press": "directory-explorer-dialog-folder-place-clone"
+      }
+    ]
+  },
+  {
+    "id": "directory-explorer-dialog-home",
+    "from": "directory-explorer-dialog-folder",
+    "steps": [
+      {
+        "waitFor": "directory-explorer-dialog-folder-row-0"
+      },
+      {
+        "press": "directory-explorer-dialog-folder-place-~/"
+      },
+      {
+        "waitFor": "directory-explorer-dialog-folder-row-2"
+      }
+    ]
+  },
+  {
+    "id": "directory-explorer-dialog-arrow-down",
+    "from": "directory-explorer-dialog-folder",
+    "steps": [
+      {
+        "waitFor": "directory-explorer-dialog-folder-row-0"
+      },
+      {
+        "focus": "directory-explorer-dialog-folder-path"
+      },
+      {
+        "key": "ArrowDown"
+      }
+    ]
+  },
+  {
+    "id": "directory-explorer-dialog-typed",
+    "from": "directory-explorer-dialog-folder",
+    "steps": [
+      {
+        "waitFor": "directory-explorer-dialog-folder-row-0"
+      },
+      {
+        "type": "directory-explorer-dialog-folder-path",
+        "text": "~/new-folder"
+      }
+    ]
+  },
+  {
+    "id": "directory-explorer-dialog-hidden",
+    "from": "directory-explorer-dialog-folder",
+    "steps": [
+      {
+        "press": "directory-explorer-dialog-folder-place-~/"
+      },
+      {
+        "waitFor": "directory-explorer-dialog-folder-row-2"
+      },
+      {
+        "press": "directory-explorer-dialog-folder-show-hidden"
+      },
+      {
+        "waitFor": "directory-explorer-dialog-folder-row-3"
+      }
+    ]
+  },
+  {
+    "id": "directory-explorer-dialog-parent-hover",
+    "from": "directory-explorer-dialog-folder",
+    "steps": [
+      {
+        "hover": "directory-explorer-dialog-folder-parent"
+      }
+    ]
+  },
+  {
+    "id": "directory-explorer-dialog-selection",
+    "from": "directory-explorer-dialog-folder",
+    "steps": [
+      {
+        "press": "directory-explorer-dialog-folder-place-~/"
+      },
+      {
+        "waitFor": "directory-explorer-dialog-folder-row-2"
+      },
+      {
+        "focus": "directory-explorer-dialog-folder-path"
+      },
+      {
+        "key": "ArrowDown"
+      },
+      {
+        "key": " "
+      }
+    ]
+  },
+  {
+    "id": "directory-explorer-dialog-retry",
+    "from": "directory-explorer-dialog-failure",
+    "steps": [
+      {
+        "waitFor": "directory-explorer-dialog-failure-retry"
+      },
+      {
+        "press": "directory-explorer-dialog-failure-retry"
+      },
+      {
+        "waitFor": "directory-explorer-dialog-failure-row-0"
+      }
+    ]
+  },
+  {
+    "id": "directory-explorer-dialog-opencode",
+    "from": "directory-explorer-dialog-opencode-place",
+    "steps": [
+      {
+        "waitFor": "directory-explorer-dialog-opencode-place-place-opencode"
+      },
+      {
+        "press": "directory-explorer-dialog-opencode-place-place-opencode"
+      },
+      {
+        "waitFor": "directory-explorer-dialog-opencode-place-row-0"
+      }
+    ]
+  },
+  {
+    "id": "directory-explorer-dialog-dismiss",
+    "from": "directory-explorer-dialog-folder",
+    "steps": [
+      {
+        "key": "Escape"
+      }
+    ]
+  }
+]

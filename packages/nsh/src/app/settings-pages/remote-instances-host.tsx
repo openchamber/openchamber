@@ -1,0 +1,266 @@
+import { computed, effect, openUrl, signal, untracked } from "nsh";
+import type { Accessor } from "nsh";
+
+import { openMachineWorkDialog } from "@/components/machine-work/machineWorkDialogState";
+import { machineErrorText, machineRequestErrorText } from "@/components/sections/machines/machine-error";
+import { browserCanOpen, machineDetails, machineNotice, visibleProjects } from "@/components/sections/machines/machine-row-text";
+import { useAccountWindows } from "@/components/sections/machines/useAccountWindows";
+import type { PairingTransportOptions } from "@/components/sections/remote-instances/pairingTransport";
+import { useDeviceClientAuth } from "@/components/sections/remote-instances/useDeviceClientAuth";
+import { getProjectLabel } from "@/components/session/sidebar/projects/sessionProjectListActions";
+import { useAccountMachineSource } from "@/hooks/useAccountMachineSource";
+import { useAccountMachineLists } from "@/hooks/useAccountMachines";
+import { useAccountStorage } from "@/hooks/useAccountStorage";
+import { useAgentSlots } from "@/hooks/useAgentSlots";
+import { useAutoIncludesLocal } from "@/hooks/useAutoIncludesLocal";
+import { revealMachineCheckout } from "@/hooks/useMachineCheckoutNavigation";
+import { useMachineAccess } from "@/hooks/useMachineAccess";
+import { useMachineList } from "@/hooks/useMachineList";
+import { usePreviewDomain } from "@/hooks/usePreviewDomain";
+import { useProjectsFolderSetting } from "@/hooks/useProjectsFolderSetting";
+import type { PendingPairingRecord, RemoteClientRecord } from "@/lib/api/types";
+import { useI18n } from "@/lib/i18n/useI18n";
+import { locationOf, machinePathOf } from "@/lib/locations/location";
+import { matchSidebarHubProject } from "@/lib/locations/matchSidebarHubProject";
+import { MachineRequestError, removeMachine, retryMachine, updateMachine } from "@/lib/locations/nodes-api";
+import type { Machine } from "@/lib/locations/nodes-api";
+import { useNodesStore } from "@/lib/locations/nodes-store";
+import { normalizePath } from "@/lib/pathNormalization";
+import { captureRuntimeInstance } from "@/lib/runtime-switch";
+import { useEnterprisePolicyStore } from "@/stores/useEnterprisePolicyStore";
+import { useOpenChamberAccountStore } from "@/stores/useOpenChamberAccountStore";
+import { useProjectsStore } from "@/stores/useProjectsStore";
+
+import { select } from "../../state/bind";
+import { useHook } from "../../state/hooks/use-hook";
+import { toast } from "../../ui/toast";
+import type { MachineLocalProject, MachineRowProps } from "../../ui/machine-row";
+import { RemoteInstancesPage } from "../../ui/remote-instances-page";
+
+type PairingDialog = { options: PairingTransportOptions | null; startWithPhone: boolean };
+type OpenPairing = { id: string; seen: boolean; isCurrent: () => boolean };
+
+const NO_ACCOUNTS: never[] = [];
+
+function remoteDevices(runtimeKey: Accessor<string>) {
+  const i18n = useHook(() => useI18n());
+  const auth = useHook(() => useDeviceClientAuth());
+  const clients = signal<RemoteClientRecord[]>([]);
+  const pending = signal<PendingPairingRecord[]>([]);
+  const loading = signal(false);
+  const error = signal<string | null>(null);
+  const pairing = signal<PairingDialog | null>(null);
+  let read = 0;
+  let open: OpenPairing | null = null;
+  const closePairing = () => { open = null; pairing.set(null); };
+
+  const load = async (silent = false) => {
+    const clientAuth = untracked(auth).clientAuth;
+    if (!clientAuth) return;
+    const isCurrent = captureRuntimeInstance();
+    const mine = ++read;
+    if (!silent) { loading.set(true); error.set(null); }
+    try {
+      const [listed, waiting] = await Promise.all([clientAuth.listClients(), clientAuth.listPendingPairings().catch(() => null)]);
+      if (!isCurrent() || mine !== read) return;
+      clients.set(listed);
+      if (waiting) pending.set(waiting);
+      const current = open;
+      if (current?.isCurrent()) {
+        if (listed.some((client) => client.pairingId === current.id && !client.revokedAt)) {
+          closePairing();
+          toast.success(untracked(i18n).t("settings.remoteInstances.clientAuth.addDevice.connectedToast"));
+        } else if (waiting?.some((entry) => entry.id === current.id)) {
+          current.seen = true;
+        } else if (waiting && current.seen) {
+          closePairing();
+        }
+      }
+    } catch (failure) {
+      if (isCurrent() && mine === read && !silent) error.set(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      if (isCurrent() && mine === read) loading.set(false);
+    }
+  };
+
+  effect(() => {
+    runtimeKey();
+    if (!auth().clientAuth) return;
+    void untracked(() => load());
+    const interval = setInterval(() => void load(true), 5_000);
+    return () => clearInterval(interval);
+  });
+
+  const transportOptions = async (): Promise<PairingTransportOptions> => {
+    const clientAuth = untracked(auth).clientAuth;
+    if (clientAuth?.getPairingTransports) {
+      try {
+        const transports = await clientAuth.getPairingTransports();
+        return { localUrl: transports.local, lanUrl: transports.lan, relayAvailable: transports.relayAvailable };
+      } catch {
+        return { localUrl: null, lanUrl: null, relayAvailable: true };
+      }
+    }
+    return { localUrl: null, lanUrl: null, relayAvailable: true };
+  };
+
+  const openPairing = async (startWithPhone = false) => {
+    const isCurrent = captureRuntimeInstance();
+    const opening: PairingDialog = { options: null, startWithPhone };
+    pairing.set(opening);
+    const [options] = await Promise.all([transportOptions(), useEnterprisePolicyStore.getState().load()]);
+    if (isCurrent() && untracked(pairing) === opening) pairing.set({ ...opening, options });
+  };
+
+  const revoke = async (client: RemoteClientRecord) => {
+    const clientAuth = untracked(auth).clientAuth;
+    if (!clientAuth) return;
+    const isCurrent = captureRuntimeInstance();
+    error.set(null);
+    try {
+      await clientAuth.revokeClient(client.id);
+      if (!isCurrent()) return;
+      read += 1;
+      clients.update((list) => list.filter((entry) => entry.id !== client.id && entry.issuedBy !== client.id));
+      await load();
+    } catch (failure) {
+      if (isCurrent()) error.set(failure instanceof Error ? failure.message : String(failure));
+    }
+  };
+
+  const cancelPending = async (id: string) => {
+    const clientAuth = untracked(auth).clientAuth;
+    if (!clientAuth) return;
+    try {
+      await clientAuth.cancelPairing(id);
+      pending.update((list) => list.filter((entry) => entry.id !== id));
+      await load(true);
+    } catch (failure) {
+      error.set(failure instanceof Error ? failure.message : String(failure));
+    }
+  };
+
+  return { auth, clients, pending, loading, error, pairing, openPairing, revoke, cancelPending, closePairing, load,
+    created: (id: string) => { open = { id, seen: false, isCurrent: captureRuntimeInstance() }; void load(true); } };
+}
+
+function rowProps(t: Accessor<ReturnType<typeof useI18n>["t"]>): (machine: Machine | null) => Partial<MachineRowProps> {
+  const nodes = select(useNodesStore, (state) => state.nodes);
+  const projects = select(useProjectsStore, (state) => state.projects);
+  const localProjects = computed((): MachineLocalProject[] => projects().flatMap((project) => {
+    const normalizedPath = normalizePath(project.path);
+    return normalizedPath && locationOf(normalizedPath).kind === "local"
+      ? [{ id: project.id, label: project.label, normalizedPath, displayLabel: getProjectLabel({ id: project.id, label: project.label, normalizedPath }, null) }]
+      : [];
+  }));
+  return (machine) => {
+    const hub = machine?.linked ? machine : null;
+    const node = hub ? nodes().get(hub.id) : undefined;
+    const locals = localProjects();
+    const byPath = new Map(locals.map((project) => [project.normalizedPath, project]));
+    const roots = new Set(byPath.keys());
+    const checkouts = (node?.projects ?? []).flatMap((checkout) => {
+      const root = matchSidebarHubProject(checkout, roots);
+      const project = root ? byPath.get(root) : undefined;
+      const directory = normalizePath(checkout.directory);
+      return project && directory ? [{ directory, machinePath: machinePathOf(directory), project }] : [];
+    });
+    const direct = machine?.routes.find((route) => route.kind === "direct");
+    const translate = t();
+    return {
+      localProjects: locals,
+      nodeProjects: node?.projects.map((project) => ({ path: project.path, identity: project.identity ?? null })),
+      checkouts,
+      hubDetails: hub ? machineDetails(hub, translate) : null,
+      notice: machineNotice(machine),
+      projects: hub ? visibleProjects(hub) : [],
+      canOpenHere: direct?.url ? browserCanOpen(direct.url, globalThis.location?.hostname ?? "") : false,
+      machineError: machineErrorText(translate, machine?.errorCode, machine?.error ?? null),
+      requestErrorText: (failure) => machineRequestErrorText(translate, failure, "settings.machines.requestFailed"),
+      retryMachine,
+      removeMachine,
+      updateMachine,
+      revealMachineCheckout,
+      openMachineWorkDialog,
+      openExternalUrl: (url) => void openUrl(url),
+    };
+  };
+}
+
+export function RemoteInstancesPageHost(props: { testID?: string; runtimeKey: Accessor<string> }) {
+  const i18n = useHook(() => useI18n());
+  const policyKnown = select(useEnterprisePolicyStore, (state) => state.status === "known");
+  const remoteMachines = select(useEnterprisePolicyStore, (state) => state.remoteMachines);
+  const accountsAvailable = select(useOpenChamberAccountStore, (state) => state.status?.available === true);
+  const accounts = select(useOpenChamberAccountStore, (state) => (state.status?.available ? state.status.accounts : NO_ACCOUNTS));
+  const accountKey = computed(() => accounts().map((account) => account.id).join("\n"));
+  const accountIds = computed(() => accountKey() ? accountKey().split("\n") : []);
+  const lists = useHook(() => useAccountMachineLists(accountIds()));
+  const accountWindowFor = useHook(() => useAccountWindows(lists().lists, lists().reload, null));
+  const storage = useHook(() => useAccountStorage(accounts().length > 0));
+  const machineList = useHook(() => useMachineList());
+  const hubOff = () => {
+    const failure = machineList().error;
+    return failure instanceof MachineRequestError && failure.code === "enterprise_mode";
+  };
+  const accountSource = useHook(() => useAccountMachineSource(accounts().length > 0 && !hubOff()));
+  const access = useHook(() => useMachineAccess(accountsAvailable() && policyKnown() && remoteMachines()));
+  const agentSlots = useHook(() => useAgentSlots());
+  const autoLocal = useHook(() => useAutoIncludesLocal());
+  const projectsFolder = useHook(() => useProjectsFolderSetting());
+  const previewDomain = useHook(() => usePreviewDomain());
+  const devices = remoteDevices(props.runtimeKey);
+  const rowsFor = rowProps(() => i18n().t);
+
+  return () => {
+    const policy = { known: policyKnown(), remoteMachines: remoteMachines() };
+    const list = machineList();
+    const failure = list.error;
+    const deviceAuth = devices.auth().deviceAuth;
+    const clientAuth = devices.auth().clientAuth;
+    const dialog = devices.pairing();
+    return (
+      <RemoteInstancesPage
+        testID={props.testID}
+        runtimeKey={props.runtimeKey()}
+        isDesktopShell={false}
+        remoteMachines={remoteMachines()}
+        machines={{
+          policy,
+          accountsAvailable: accountsAvailable(),
+          accounts: accounts(),
+          accountLists: lists(),
+          accountKeys: storage().keys,
+          machineList: {
+            machines: list.machines,
+            hubOff: hubOff(),
+            failureText: failure && !hubOff() ? machineRequestErrorText(i18n().t, failure, "settings.machines.loadFailed") : null,
+            applyChange: list.applyChange,
+          },
+          accountSource: accountSource(),
+          accountWindowFor: accountWindowFor(),
+          rowProps: rowsFor,
+        }}
+        thisComputer={{
+          policy,
+          agentSlots: agentSlots(),
+          autoLocal: autoLocal(),
+          projectsFolder: projectsFolder(),
+          previewDomain: { previewDomain: previewDomain() },
+        }}
+        devices={deviceAuth && clientAuth ? {
+          auth: deviceAuth,
+          clients: devices.clients(),
+          pending: devices.pending(),
+          loading: devices.loading(),
+          error: devices.error() ?? undefined,
+          onRevoke: (client) => void devices.revoke(client),
+          onCancelPending: (id) => void devices.cancelPending(id),
+          access: { onChange: () => void devices.load(true), policy, accountsAvailable: accountsAvailable(), access: access() },
+          openPairing: (startWithPhone) => void devices.openPairing(startWithPhone),
+          pairing: dialog ? { options: dialog.options, startWithPhone: dialog.startWithPhone, onClose: devices.closePairing, onCreated: devices.created } : undefined,
+        } : undefined}
+      />
+    );
+  };
+}

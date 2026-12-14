@@ -1,0 +1,4 @@
+[
+  { "id": "saved-workflow-page-failed-only", "from": "saved-workflow-page-narrow", "steps": [{ "press": "saved-workflow-page-narrow-runs-filter-failed" }] },
+  { "id": "saved-workflow-page-edit-tooltip", "from": "saved-workflow-page-narrow", "steps": [{ "hover": "saved-workflow-page-narrow-edit" }] }
+]

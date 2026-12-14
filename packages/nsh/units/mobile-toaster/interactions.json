@@ -1,0 +1,37 @@
+[
+  {
+    "id": "mobile-toaster-close-hover",
+    "from": "mobile-toaster-base",
+    "steps": [{ "hover": "mobile-toaster-base-close" }]
+  },
+  {
+    "id": "mobile-toaster-closed",
+    "from": "mobile-toaster-base",
+    "steps": [{ "press": "mobile-toaster-base-close" }, { "waitFor": "mobile-toaster-base-dismissed" }]
+  },
+  {
+    "id": "mobile-toaster-closed-by-keyboard",
+    "from": "mobile-toaster-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "mobile-toaster-base-dismissed" }]
+  },
+  {
+    "id": "mobile-toaster-action-pressed",
+    "from": "mobile-toaster-actions",
+    "steps": [{ "press": "mobile-toaster-actions-action" }, { "waitFor": "mobile-toaster-actions-dismissed" }]
+  },
+  {
+    "id": "mobile-toaster-cancel-pressed",
+    "from": "mobile-toaster-actions",
+    "steps": [{ "press": "mobile-toaster-actions-cancel" }, { "waitFor": "mobile-toaster-actions-dismissed" }]
+  },
+  {
+    "id": "mobile-toaster-pan-by-keyboard",
+    "from": "mobile-toaster-base",
+    "steps": [{ "key": "F9" }]
+  },
+  {
+    "id": "mobile-toaster-pan-reset",
+    "from": "mobile-toaster-base",
+    "steps": [{ "key": "F9" }, { "key": "F9" }]
+  }
+]

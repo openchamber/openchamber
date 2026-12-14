@@ -1,0 +1,43 @@
+[
+  {
+    "id": "received-page-card-open-by-press",
+    "from": "received-page-card-waiting",
+    "steps": [
+      { "press": "received-page-card-waiting-open" },
+      { "waitFor": "received-page-card-opened-title" }
+    ]
+  },
+  {
+    "id": "received-page-card-open-hovered",
+    "from": "received-page-card-waiting",
+    "steps": [{ "hover": "received-page-card-waiting-open" }]
+  },
+  {
+    "id": "received-page-card-open-keyboard-focus",
+    "from": "received-page-card-waiting",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "received-page-card-open-by-enter",
+    "from": "received-page-card-waiting",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "received-page-card-opened-title" }
+    ]
+  },
+  {
+    "id": "received-page-card-open-by-space",
+    "from": "received-page-card-waiting",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "received-page-card-opened-title" }
+    ]
+  },
+  {
+    "id": "received-page-card-title-hovered",
+    "from": "received-page-card-narrow",
+    "steps": [{ "hover": "received-page-card-narrow-title" }]
+  }
+]

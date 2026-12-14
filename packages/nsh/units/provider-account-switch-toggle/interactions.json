@@ -1,0 +1,123 @@
+[
+  {
+    "id": "provider-account-switch-toggle-row-press",
+    "from": "provider-account-switch-toggle-off",
+    "steps": [{ "press": "provider-account-switch-toggle-off-label" }, { "waitFor": "provider-account-switch-toggle-off-checkbox-mark" }]
+  },
+  {
+    "id": "provider-account-switch-toggle-checkbox-press",
+    "from": "provider-account-switch-toggle-on",
+    "steps": [{ "press": "provider-account-switch-toggle-on-checkbox" }]
+  },
+  {
+    "id": "provider-account-switch-toggle-row-enter",
+    "from": "provider-account-switch-toggle-off",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "provider-account-switch-toggle-off-checkbox-mark" }]
+  },
+  {
+    "id": "provider-account-switch-toggle-row-space",
+    "from": "provider-account-switch-toggle-off",
+    "steps": [{ "key": "Tab" }, { "key": " " }, { "waitFor": "provider-account-switch-toggle-off-checkbox-mark" }]
+  },
+  {
+    "id": "provider-account-switch-toggle-checkbox-focus",
+    "from": "provider-account-switch-toggle-off",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }]
+  },
+  {
+    "id": "provider-account-switch-toggle-checkbox-hover",
+    "from": "provider-account-switch-toggle-off",
+    "steps": [{ "hover": "provider-account-switch-toggle-off-checkbox" }]
+  },
+  {
+    "id": "provider-account-switch-toggle-checkbox-enter",
+    "from": "provider-account-switch-toggle-off",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "provider-account-switch-toggle-checkbox-space",
+    "from": "provider-account-switch-toggle-off",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": " " }, { "waitFor": "provider-account-switch-toggle-off-checkbox-mark" }]
+  },
+  {
+    "id": "provider-account-switch-toggle-info-press",
+    "from": "provider-account-switch-toggle-off",
+    "steps": [{ "press": "provider-account-switch-toggle-off-info" }, { "waitFor": "provider-account-switch-toggle-off-info-tooltip" }]
+  },
+  {
+    "id": "provider-account-switch-toggle-info-press-close",
+    "from": "provider-account-switch-toggle-off",
+    "steps": [
+      { "press": "provider-account-switch-toggle-off-info" },
+      { "waitFor": "provider-account-switch-toggle-off-info-tooltip" },
+      { "press": "provider-account-switch-toggle-off-info" }
+    ]
+  },
+  {
+    "id": "provider-account-switch-toggle-info-hover",
+    "from": "provider-account-switch-toggle-borrow",
+    "steps": [{ "hover": "provider-account-switch-toggle-borrow-info" }, { "waitFor": "provider-account-switch-toggle-borrow-info-tooltip" }]
+  },
+  {
+    "id": "provider-account-switch-toggle-info-keyboard",
+    "from": "provider-account-switch-toggle-off",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "waitFor": "provider-account-switch-toggle-off-info-tooltip" }]
+  },
+  {
+    "id": "provider-account-switch-toggle-info-escape",
+    "from": "provider-account-switch-toggle-off",
+    "steps": [
+      { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" },
+      { "waitFor": "provider-account-switch-toggle-off-info-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "provider-account-switch-toggle-info-enter",
+    "from": "provider-account-switch-toggle-off",
+    "steps": [
+      { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" },
+      { "waitFor": "provider-account-switch-toggle-off-info-tooltip" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "provider-account-switch-toggle-info-space",
+    "from": "provider-account-switch-toggle-off",
+    "steps": [
+      { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" },
+      { "waitFor": "provider-account-switch-toggle-off-info-tooltip" },
+      { "key": " " }
+    ]
+  },
+  {
+    "id": "provider-account-switch-toggle-info-outside",
+    "from": "provider-account-switch-toggle-off",
+    "steps": [
+      { "press": "provider-account-switch-toggle-off-info" },
+      { "waitFor": "provider-account-switch-toggle-off-info-tooltip" },
+      { "press": "provider-account-switch-toggle-on-checkbox" }
+    ]
+  },
+  {
+    "id": "provider-account-switch-toggle-disabled-info",
+    "from": "provider-account-switch-toggle-no-accounts",
+    "steps": [{ "press": "provider-account-switch-toggle-no-accounts-info" }, { "waitFor": "provider-account-switch-toggle-no-accounts-info-tooltip" }]
+  },
+  {
+    "id": "provider-account-switch-toggle-disabled-tab-skip",
+    "from": "provider-account-switch-toggle-off",
+    "steps": [
+      { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" },
+      { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" },
+      { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "provider-account-switch-toggle-no-accounts-info-tooltip" }
+    ]
+  },
+  {
+    "id": "provider-account-switch-toggle-retry",
+    "from": "provider-account-switch-toggle-save-failed",
+    "steps": [{ "press": "provider-account-switch-toggle-save-failed-checkbox" }]
+  }
+]

@@ -1,0 +1,153 @@
+[
+  {
+    "id": "header-project-controls-idle-tooltip",
+    "from": "header-project-controls-idle",
+    "steps": [{ "hover": "header-project-controls-idle" }, { "waitFor": "header-project-controls-idle-tooltip" }]
+  },
+  {
+    "id": "header-project-controls-running-tooltip",
+    "from": "header-project-controls-running",
+    "steps": [{ "hover": "header-project-controls-running" }, { "waitFor": "header-project-controls-running-tooltip" }]
+  },
+  {
+    "id": "header-project-controls-focus-tooltip",
+    "from": "header-project-controls-idle",
+    "steps": [{ "focus": "header-project-controls-idle" }, { "waitFor": "header-project-controls-idle-tooltip" }]
+  },
+  {
+    "id": "header-project-controls-preview-focus",
+    "from": "header-project-controls-running",
+    "steps": [{ "focus": "header-project-controls-running-preview" }, { "waitFor": "header-project-controls-running-preview-tooltip" }]
+  },
+  {
+    "id": "header-project-controls-preview-press",
+    "from": "header-project-controls-running",
+    "steps": [
+      { "hover": "header-project-controls-running-preview" },
+      { "waitFor": "header-project-controls-running-preview-tooltip" },
+      { "press": "header-project-controls-running-preview" }
+    ]
+  },
+  {
+    "id": "header-project-controls-preview-keyboard",
+    "from": "header-project-controls-running",
+    "steps": [{ "focus": "header-project-controls-running-preview" }, { "key": "Enter" }]
+  },
+  {
+    "id": "header-project-controls-lifecycle-press",
+    "from": "header-project-controls-lifecycle",
+    "steps": [{ "press": "header-project-controls-lifecycle" }]
+  },
+  {
+    "id": "header-project-controls-lifecycle-keyboard",
+    "from": "header-project-controls-lifecycle",
+    "steps": [{ "focus": "header-project-controls-lifecycle" }, { "key": "Enter" }, { "key": "Space" }]
+  },
+  {
+    "id": "header-project-controls-loading-disabled",
+    "from": "header-project-controls-loading",
+    "steps": [{ "hover": "header-project-controls-loading" }]
+  },
+  {
+    "id": "header-project-controls-stopping-disabled",
+    "from": "header-project-controls-stopping",
+    "steps": [{ "hover": "header-project-controls-stopping" }]
+  },
+  {
+    "id": "header-project-controls-menu-open",
+    "from": "header-project-controls-idle",
+    "steps": [
+      { "focus": "header-project-controls-idle" }, { "key": "Shift+F10" },
+      { "waitFor": "header-project-controls-idle-add" }, { "key": "Home" }
+    ]
+  },
+  {
+    "id": "header-project-controls-menu-agent",
+    "from": "header-project-controls-running",
+    "steps": [
+      { "focus": "header-project-controls-running" }, { "key": "Shift+F10" },
+      { "waitFor": "header-project-controls-running-action-dev" }, { "key": "Home" }
+    ]
+  },
+  {
+    "id": "header-project-controls-menu-narrow",
+    "from": "header-project-controls-narrow",
+    "steps": [
+      { "focus": "header-project-controls-narrow" }, { "key": "Shift+F10" },
+      { "waitFor": "header-project-controls-narrow-action-build" }, { "key": "Home" },
+      { "key": "ArrowDown" }, { "key": "Ctrl+N" }
+    ]
+  },
+  {
+    "id": "header-project-controls-menu-rtl",
+    "from": "header-project-controls-rtl",
+    "steps": [
+      { "focus": "header-project-controls-rtl" }, { "key": "Shift+F10" },
+      { "waitFor": "header-project-controls-rtl-action-dev" }, { "key": "End" },
+      { "key": "ArrowUp" }, { "key": "Ctrl+P" }
+    ]
+  },
+  {
+    "id": "header-project-controls-menu-select",
+    "from": "header-project-controls-idle",
+    "steps": [
+      { "focus": "header-project-controls-idle" }, { "key": "Shift+F10" },
+      { "waitFor": "header-project-controls-idle-action-build" },
+      { "press": "header-project-controls-idle-action-build" }
+    ]
+  },
+  {
+    "id": "header-project-controls-menu-done",
+    "from": "header-project-controls-idle",
+    "steps": [
+      { "focus": "header-project-controls-idle" }, { "key": "Shift+F10" },
+      { "waitFor": "header-project-controls-idle-add" }, { "key": "End" }, { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "header-project-controls-menu-escape",
+    "from": "header-project-controls-idle",
+    "steps": [
+      { "focus": "header-project-controls-idle" }, { "key": "Shift+F10" },
+      { "waitFor": "header-project-controls-idle-add" }, { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "header-project-controls-menu-empty",
+    "from": "header-project-controls-empty-menu",
+    "steps": [
+      { "focus": "header-project-controls-empty-menu" }, { "key": "Shift+F10" },
+      { "waitFor": "header-project-controls-empty-menu-add" }, { "key": "Home" }
+    ]
+  },
+  {
+    "id": "header-project-controls-menu-settings",
+    "from": "header-project-controls-empty-menu",
+    "steps": [
+      { "focus": "header-project-controls-empty-menu" }, { "key": "Shift+F10" },
+      { "waitFor": "header-project-controls-empty-menu-add" }, { "press": "header-project-controls-empty-menu-add" }
+    ]
+  },
+  {
+    "id": "header-project-controls-no-project",
+    "from": "header-project-controls-controls",
+    "steps": [{ "press": "header-project-controls-scope" }]
+  },
+  {
+    "id": "header-project-controls-shortcut-unassigned",
+    "from": "header-project-controls-idle",
+    "steps": [
+      { "press": "header-project-controls-unassign" }, { "hover": "header-project-controls-idle" },
+      { "waitFor": "header-project-controls-idle-tooltip" }
+    ]
+  },
+  {
+    "id": "header-project-controls-translated-tooltip",
+    "from": "header-project-controls-running",
+    "steps": [
+      { "press": "header-project-controls-language" }, { "waitFor": "header-project-controls-language-ready" },
+      { "hover": "header-project-controls-running" },
+      { "waitFor": "header-project-controls-running-tooltip" }
+    ]
+  }
+]

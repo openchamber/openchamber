@@ -1,0 +1,79 @@
+[
+  {
+    "id": "project-edit-dialog-opened",
+    "from": "project-edit-dialog-closed",
+    "steps": [
+      { "press": "project-edit-dialog-closed-trigger" },
+      { "waitFor": "project-edit-dialog-closed-panel-name" }
+    ]
+  },
+  {
+    "id": "project-edit-dialog-close-hover",
+    "from": "project-edit-dialog-base",
+    "steps": [{ "hover": "project-edit-dialog-base-close" }]
+  },
+  {
+    "id": "project-edit-dialog-closed-with-button",
+    "from": "project-edit-dialog-base",
+    "steps": [{ "press": "project-edit-dialog-base-close" }]
+  },
+  {
+    "id": "project-edit-dialog-closed-with-escape",
+    "from": "project-edit-dialog-base",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "project-edit-dialog-empty-keyboard-close",
+    "from": "project-edit-dialog-empty",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "project-edit-dialog-actions",
+    "from": "project-edit-dialog-base",
+    "steps": [{ "press": "project-edit-dialog-base-panel-tabs-actions" }]
+  },
+  {
+    "id": "project-edit-dialog-worktrees",
+    "from": "project-edit-dialog-base",
+    "steps": [
+      { "press": "project-edit-dialog-base-panel-tabs-worktrees" },
+      { "waitFor": "project-edit-dialog-base-panel-manage-worktrees" }
+    ]
+  },
+  {
+    "id": "project-edit-dialog-environment",
+    "from": "project-edit-dialog-base",
+    "steps": [{ "press": "project-edit-dialog-base-panel-tabs-environment" }]
+  },
+  {
+    "id": "project-edit-dialog-manage-worktrees",
+    "from": "project-edit-dialog-base",
+    "steps": [
+      { "press": "project-edit-dialog-base-panel-tabs-worktrees" },
+      { "waitFor": "project-edit-dialog-base-panel-manage-worktrees" },
+      { "press": "project-edit-dialog-base-panel-manage-worktrees" },
+      { "waitFor": "project-edit-dialog-base-destination" }
+    ]
+  },
+  {
+    "id": "project-edit-dialog-no-worktrees-destination",
+    "from": "project-edit-dialog-no-project-id",
+    "steps": [{ "press": "project-edit-dialog-no-project-id-panel-tabs-worktrees" }]
+  },
+  {
+    "id": "project-edit-dialog-reopened",
+    "from": "project-edit-dialog-closed",
+    "steps": [
+      { "press": "project-edit-dialog-closed-trigger" },
+      { "press": "project-edit-dialog-closed-panel-tabs-actions" },
+      { "key": "Escape" },
+      { "press": "project-edit-dialog-closed-trigger" },
+      { "waitFor": "project-edit-dialog-closed-panel-name" }
+    ]
+  },
+  {
+    "id": "project-edit-dialog-renamed",
+    "from": "project-edit-dialog-unnamed",
+    "steps": [{ "type": "project-edit-dialog-unnamed-panel-name", "text": "Atlas Docs" }]
+  }
+]

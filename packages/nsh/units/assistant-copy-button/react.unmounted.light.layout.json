@@ -1,0 +1,13 @@
+{
+  "source": "react",
+  "unit": "assistant-copy-button",
+  "scheme": "light",
+  "scale": 2,
+  "root": {
+    "width": 192,
+    "height": 112,
+    "background": "#fdfcfaff",
+    "color": "#262521ff"
+  },
+  "nodes": []
+}

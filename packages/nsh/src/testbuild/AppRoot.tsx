@@ -1,0 +1,360 @@
+import { computed, effect, signal, untracked, View } from "nsh";
+import { Data } from "openchamber-native";
+import { z } from "zod";
+
+import { ChatScreen } from "../app/chat/ChatScreen";
+import { bootLikeReact } from "../app/boot";
+import { followOwnerOpenchamberControlStream } from "@/lib/openchamberEvents";
+import { loadSurface } from "../app/load-surface";
+import { lastSessionRestore } from "../app/last-session-restore";
+import { CommentsProvider } from "../app/comments/CommentsProvider";
+import { ComposerHost } from "../app/composer/ComposerHost";
+import { DraftColumn } from "../app/draft/DraftColumn";
+import { connectSpacesJourney } from "../app/spaces/spaces-journey";
+import { useAgentMemorySync } from "@/hooks/useAgentMemorySync";
+import { useTerminalSessionKeepalive } from "@/hooks/useTerminalSessionKeepalive";
+import { useDirectoryStore } from "@/stores/useDirectoryStore";
+import { syncSessionList } from "../app/session-list-sync";
+import { SidebarScreen } from "../app/sidebar";
+import { AppShell } from "../app/shell";
+import { hasWebSessionRoute, watchWebSessionRoute } from "../app/web-session-route";
+import { isLinkIdentifier, requestMessageFocus } from "../chat/message-focus";
+import { sessions as listed, status, transcript as live } from "../sources/desktop-data";
+import { followFilesystemHome } from "../sources/filesystem-home";
+import { desktopBridgeFor } from "../desktop";
+import { linkRuntimeKey } from "../desktop/links";
+import { locale } from "../lib/i18n";
+import { bridgePackagesUi } from "../state/app-bridges";
+import { useRoutingSync } from "@/hooks/useRoutingSync";
+import { getRuntimeKey } from "@/lib/runtime-switch";
+import { sessionEvents } from "@/lib/sessionEvents";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { useProjectsStore } from "@/stores/useProjectsStore";
+import { trace, tracing } from "./trace";
+import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUIStore";
+import { useEffectiveDirectory } from "@/hooks/useEffectiveDirectory";
+import { useSessionUIStore } from "@/sync/session-ui-store";
+import { restoreLastActiveSession } from "@/sync/last-session-restore";
+import { memo, select, track } from "../state/bind";
+import { useHook } from "../state/hooks/use-hook";
+import { subscribeRuntimeEndpointChanged } from "../state/runtime-switch";
+import { FireworksProvider } from "../ui/fireworks-context";
+import { Toaster } from "../ui/sonner";
+import { OpenCodeUpdateToast } from "../ui/open-code-update-toast";
+import { OPENCODE_UPDATE_HOST } from "./opencode-update-host";
+import { forgetConnection } from "./TestBuild";
+import { useTestBuildDesktopShell } from "./desktop-shell";
+import { useWebNotificationStream } from "@/hooks/useWebNotificationStream";
+import { registerMenuActions } from "./menu-actions";
+import { installPluginPaneHost } from "../app/guests";
+import { webContextWindowOwner } from "../host/web-context-window";
+import { refreshIntegrationRegistries } from "../app/settings-pages/integration-registries";
+
+const shellSessionSchema = z.object({
+  sessionId: z.string().trim().min(1),
+  directory: z.string().trim().optional().catch(undefined),
+  messageId: z.string().refine(isLinkIdentifier).optional().catch(undefined),
+  runtimeKey: z.string().trim().optional().catch(undefined),
+});
+type ShellSession = z.infer<typeof shellSessionSchema>;
+
+export function AppRoot(props: { onShowWired: () => void }) {
+  const panelPage = webContextWindowOwner() !== null;
+  if (panelPage) followOwnerOpenchamberControlStream();
+  const chromeReady = signal(!hasWebSessionRoute());
+  const settingsOpen = select(useUIStore, (state) => state.isSettingsDialogOpen);
+  const settings = loadSurface(settingsOpen, () => import("./settings-surface"));
+  const panels = loadSurface(chromeReady, () => import("./panel-surfaces"));
+  const dialogs = loadSurface(chromeReady, () => import("./dialog-surfaces"));
+  const multirun = loadSurface(chromeReady, () => import("../app/multirun/MultirunScreen"));
+  effect(() => {
+    if (chromeReady()) return;
+    // Keep navigation reachable on failed or declined links and stalled history.
+    const timer = setTimeout(() => chromeReady.set(true), 5_000);
+    return () => clearTimeout(timer);
+  });
+  bridgePackagesUi({ runPrompts: true });
+  if (!panelPage) useHook(useTerminalSessionKeepalive);
+  installPluginPaneHost();
+  followFilesystemHome();
+  bootLikeReact();
+  useHook(() => useRoutingSync());
+  const runtimeEpoch = signal(0);
+  effect(() => subscribeRuntimeEndpointChanged(() => runtimeEpoch.update((count) => count + 1)));
+  refreshIntegrationRegistries(runtimeEpoch);
+  connectSpacesJourney();
+  syncSessionList(() => status().state === "open");
+  useHook(() => useAgentMemorySync(useDirectoryStore((state) => state.currentDirectory) || null));
+
+  // The new-session draft lives where React keeps it (useSessionUIStore.newSessionDraft), so every
+  // screen that reads it (the context panel, the terminal, the header) sees the same draft.
+  const draftState = select(useSessionUIStore, (state) => state.newSessionDraft);
+  const draft = () => draftState().open;
+  // Both native signals notify on every write with a fresh object (the session list on each refresh),
+  // so the values everything below reads are held here and pass on only when they change.
+  const sessionId = computed(() => live().session || null);
+  // The sidebar's session list is scoped to the active project, so a session opened from another
+  // project is missing from it and the directory fell back to the active project's path (the work
+  // status and Changes then listed that project's files). React resolves the same directory from the
+  // opened session's record; take it from the held sessions, then from the route, before that fallback.
+  const heldDirectories = select(useGlobalSessionsStore, (state) => state.entityById);
+  const routeDirectory = select(useSessionUIStore, (state) => state.currentSessionDirectory);
+  const sessionDirectory = computed(() => {
+    const id = sessionId();
+    if (!id) return status().project;
+    return listed().items.find((item) => item.id === id)?.directory
+      ?? heldDirectories().get(id)?.directory
+      ?? routeDirectory()
+      ?? status().project;
+  });
+  const draftDir = () => draftState().directoryOverride || sessionDirectory() || status().project;
+  const directory = computed(() => (draft() ? draftDir() : sessionDirectory()));
+  const panelDirectory = useHook(() => useEffectiveDirectory() ?? "");
+  const terminalTarget = memo(() => {
+    const key = normalizeContextPanelDirectoryKey(panelDirectory());
+    const panel = key ? track(useUIStore).contextPanelByDirectory[key] : undefined;
+    return panel?.tabs.find((tab) => tab.mode === "terminal")?.targetDirectory ?? null;
+  });
+
+  const openSession = (id: string) => {
+    if (draft()) useSessionUIStore.getState().closeNewSessionDraft();
+    if (live().session !== id) Data.openSession(id);
+  };
+  // The draft opens with what its caller asks, as React's: the sidebar's Chats '+' targets Chats,
+  // a project's '+' its directory, and no options the store's own default.
+  type DraftOptions = Parameters<ReturnType<typeof useSessionUIStore.getState>["openNewSessionDraft"]>[0];
+  const openDraft = (options?: DraftOptions) => {
+    useSessionUIStore.getState().openNewSessionDraft(options);
+  };
+  const setDraftDir = (dir: string) => {
+    useSessionUIStore.setState((state) => ({ newSessionDraft: { ...state.newSessionDraft, directoryOverride: dir } }));
+  };
+  // The open session goes where React keeps it (useSessionUIStore.currentSessionId), so the terminal,
+  // the context panel and the header follow the same session React's do.
+  // Only when the native open session itself changes: a row update or a list refresh of the same
+  // session must not reselect it, and an open draft is never closed from here (setCurrentSession
+  // closes it and would drop its Lead, context pins, folder and metadata).
+  let mirroredId: string | null = null;
+  effect(() => {
+    if (panelPage) return;
+    const id = sessionId();
+    if (id === mirroredId) return;
+    mirroredId = id;
+    if (!id || untracked(draft)) return;
+    const dir = untracked(sessionDirectory);
+    if (untracked(() => useSessionUIStore.getState().currentSessionId) === id) return;
+    untracked(() => void useSessionUIStore.getState().setCurrentSession(id, dir || null, { confirmedDirectory: true }));
+  });
+  if (tracing("sidebar")) {
+    // The data the sidebar starts from: the native session list, the SDK's global sessions and the projects store.
+    effect(() => trace("sidebar", "native-sessions", { status: status(), listed: listed().items.length, directories: [...new Set(listed().items.map((item) => item.directory))] }));
+    const heldSessions = select(useGlobalSessionsStore, (state) => state.entityById.size);
+    effect(() => trace("sidebar", "global-sessions", { held: heldSessions() }));
+    const storeProjects = select(useProjectsStore, (state) => state.projects.map((project) => project.path));
+    effect(() => trace("sidebar", "projects-store", storeProjects()));
+  }
+  // And back: a session picked through the store (palette, header dropdown, a link) opens natively.
+  // A session the store lets go of (archived or deleted while open) leaves the center as React's
+  // does: the draft takes it, so nothing more is typed into the closed session.
+  const storeSession = select(useSessionUIStore, (state) => state.currentSessionId);
+  let storeHeld: string | null = null;
+  effect(() => {
+    const id = storeSession();
+    const released = storeHeld !== null && id === null;
+    storeHeld = id;
+    if (id && untracked(() => live().session) !== id) untracked(() => Data.openSession(id));
+    if (!panelPage && released && untracked(() => live().session) !== null && !untracked(draft)) untracked(() => openDraft());
+  });
+  // "Add project" anywhere (sidebar, draft target, projects settings) asks through sessionEvents,
+  // which React's SessionDialogs answers with the directory explorer; the test build answers here.
+  const directoryDialog = signal(false);
+  effect(() => sessionEvents.onDirectoryRequest(() => directoryDialog.set(true)));
+
+  effect(() => useSessionUIStore.subscribe((state, prev) => {
+    const sessionSelected = Boolean(state.currentSessionId) && state.currentSessionId !== prev.currentSessionId;
+    const draftOpened = Boolean(state.newSessionDraft?.open) && state.newSessionDraft !== prev.newSessionDraft;
+    if (sessionSelected || draftOpened) useUIStore.getState().closeMainSurfaces();
+  }));
+
+  // Look runs with trace=composer: who closes the draft (the permission press found it closed).
+  if (tracing("composer")) {
+    effect(() => useSessionUIStore.subscribe((state, prev) => {
+      const was = Boolean(prev.newSessionDraft?.open);
+      const now = Boolean(state.newSessionDraft?.open);
+      if (was === now) return;
+      trace("composer", "draft-open", { now, currentSessionId: state.currentSessionId ?? null, stack: String(new Error().stack ?? "").split("\n").slice(1, 9) });
+    }));
+  }
+
+  const restore = lastSessionRestore();
+  const storeHoldsSession = () => Boolean(useSessionUIStore.getState().currentSessionId);
+
+  effect(() => {
+    if (!panelPage && !sessionId() && !untracked(draft) && !untracked(storeHoldsSession)) untracked(() => openDraft({ automatic: true }));
+  });
+  // The runtime switch on connect restores the session UI state (restoreForRuntimeSwitch), which
+  // closes the draft the app had just opened: the composer still showed it, but its writes (the
+  // permission mode, Chat) went nowhere. After the switch, with no session open, open it again.
+  let firstConnect = true;
+  effect(() => subscribeRuntimeEndpointChanged(() => queueMicrotask(() => {
+    if (panelPage) return;
+    if (firstConnect) {
+      firstConnect = false;
+      restore.begin();
+    }
+    if (!untracked(sessionId) && !untracked(draft) && !storeHoldsSession()) openDraft({ automatic: true });
+  })));
+
+  effect(() => registerMenuActions({ switchProject: (path) => Data.switchProject(path) }));
+
+  const openShellSession = (target: ShellSession) => {
+    const connected = [linkRuntimeKey(status().server), linkRuntimeKey(getRuntimeKey())];
+    if (target.runtimeKey && !connected.includes(target.runtimeKey)) {
+      console.warn(`[test build] session link for another server (${target.runtimeKey}) ignored`);
+      return;
+    }
+    if (target.messageId) requestMessageFocus(target.sessionId, target.messageId);
+    useSessionUIStore.getState().setCurrentSession(target.sessionId, target.directory || null);
+  };
+  effect(() => {
+    const onOpenSession = (event: Event) => {
+      const target = shellSessionSchema.safeParse(event instanceof CustomEvent ? event.detail : null);
+      if (target.success) openShellSession(target.data);
+    };
+    window.addEventListener("openchamber:open-session", onOpenSession);
+    return () => window.removeEventListener("openchamber:open-session", onOpenSession);
+  });
+  if (!panelPage) effect(() => watchWebSessionRoute());
+  useHook(() => useWebNotificationStream({ enabled: !panelPage }));
+  useTestBuildDesktopShell({
+    onShowWired: props.onShowWired,
+    onChangeServer: () => void forgetConnection(),
+    openSession: computed(() => {
+      const id = live().session;
+      if (!id) return null;
+      return { id, title: listed().items.find((item) => item.id === id)?.title ?? "" };
+    }),
+  });
+  void desktopBridgeFor("main")?.invoke("desktop_take_pending_session_links").then((links) => {
+    for (const link of z.array(z.unknown()).catch([]).parse(links)) {
+      const target = shellSessionSchema.safeParse(link);
+      if (target.success) openShellSession(target.data);
+    }
+  });
+
+  // The center is made again only when it switches between the draft and the chat, and the draft
+  // composer only for a new draft. Reading draft() and sessionId() here directly rebuilt it on every
+  // draft write and every transcript write (both are whole-object signals): a new ComposerHost
+  // re-seeded the target right after Chat was picked, and each new ChatColumn saved a mid-restore
+  // "at end" over the session's remembered position.
+  const showsDraft = computed(() => draft() || !sessionId());
+  const draftKey = computed(() => draftState().draftId);
+  const center = () =>
+    showsDraft() ? (
+      <DraftColumn draft={draftState} effectiveDirectory={sessionDirectory} testID="draft">
+        {() => {
+          void draftKey();
+          return untracked(() => (
+            <ComposerHost
+              sessionId={null}
+              // The shell's own directory, not the draft's: the composer seeds the draft from it only when
+              // it changes, so a project, worktree or Chat picked in the draft stays picked.
+              directory={sessionDirectory() || status().project}
+              draft
+              onDirectoryChange={(dir) => dir && setDraftDir(dir)}
+              onSent={(result) => {
+                if (result.started) void useSessionUIStore.getState().setCurrentSession(result.sessionId, result.directory, { transition: "submitted-draft" });
+              }}
+            />
+          ));
+        }}
+      </DraftColumn>
+    ) : untracked(() => (
+      <ChatScreen
+        sessionId={sessionId()}
+        directory={sessionDirectory() || null}
+        openSession={(id) => openSession(id)}
+        onAutoOpenDraft={() => openDraft()}
+        onFirstTranscriptFrame={() => chromeReady.set(true)}
+        renderComposer={(input) => <ComposerHost sessionId={input.sessionId()} directory={input.directory() ?? ""} draft={false} btw
+          sessionWorking={input.working} scrollToBottomOnSend={input.scrollToBottomOnSend}
+          onFloatingPanelClearance={input.onFloatingPanelClearance} />}
+      />
+    ));
+
+  return (
+    <FireworksProvider>
+    <CommentsProvider>
+    <View class="flex-1 bg-background">
+      <AppShell
+        testID="shell"
+        chromeReady={chromeReady}
+        onOpenAppMenu={(point) => void desktopBridgeFor("main")?.invoke("desktop_show_app_menu", { ...point, locale: locale() })}
+        renderSidebar={(slot) => (
+          <SidebarScreen
+            testID="sidebar"
+            listControlsSlot={slot.listControlsSlot}
+            onSelectSession={openSession}
+            // SAFETY: the sidebar's draft options are the store's openNewSessionDraft options;
+            // sidebar/actions.ts passes them to that same call unchanged.
+            onNewSession={(options) => openDraft(options as DraftOptions)}
+            onProjectChange={(_id, path) => Data.switchProject(path || null)}
+            onAddProject={() => sessionEvents.requestDirectoryDialog()}
+          />
+        )}
+        center={<>{center()}{() => {
+          const MultirunScreen = multirun()?.MultirunScreen;
+          return MultirunScreen ? <MultirunScreen testID="multirun" /> : null;
+        }}</>}
+        restoreContextPanelOwner={() => { void restoreLastActiveSession({ refresh: false }); }}
+        contextPanels={(panel) => <>{() => {
+          const surfaces = panels();
+          if (!surfaces) return null;
+          const { ContextPanelScreen, DiffScreen, WalkthroughScreen, GitScreen, FilesScreen, TerminalScreen, terminalScreenWiring } = surfaces;
+          return (
+            <ContextPanelScreen
+              testID={panel.variant ? `context-window-panel-${panel.zone}` : panel.zone === "right" ? "context-panel" : `context-panel-${panel.zone}`}
+              zone={panel.zone}
+              variant={panel.variant}
+              availableSize={panel.availableSize}
+              detached={panel.detached}
+              onDetach={panel.onDetach}
+              git={<GitScreen directory={() => (panelPage ? panelDirectory() : directory()) || null} />}
+              terminal={<TerminalScreen {...terminalScreenWiring} directory={terminalTarget() ?? ((panelPage ? panelDirectory() : directory()) || null)} />}
+              files={<FilesScreen directory={panelDirectory() || null} inContextWindow={Boolean(panel.variant)} />}
+              diff={(pane) => <DiffScreen testID="context-diff" tab={pane.tab} visible={pane.visible} />}
+              walkthrough={(pane) => <WalkthroughScreen testID="context-walkthrough" directory={pane.directory} visible={pane.visible} />}
+            />
+          );
+        }}</>}
+      />
+      {() => {
+        const hosts = dialogs();
+        if (!hosts) return null;
+        const { DirectoryExplorerDialog, CommandPalette, HelpDialogHost, SnippetQuickCreateDialog, SpaceAccessDialogHost } = hosts;
+        return <>
+          <DirectoryExplorerDialog
+            open={directoryDialog()}
+            onOpenChange={directoryDialog.set}
+            onProjectAdded={(project) => {
+              Data.switchProject(project.path);
+              openDraft({ directoryOverride: project.path });
+            }}
+          />
+          <CommandPalette />
+          <HelpDialogHost />
+          <SnippetQuickCreateDialog />
+          <SpaceAccessDialogHost />
+        </>;
+      }}
+      {() => {
+        const SettingsSurface = settings()?.SettingsSurface;
+        return SettingsSurface ? <SettingsSurface /> : null;
+      }}
+      <Toaster />
+      <OpenCodeUpdateToast {...OPENCODE_UPDATE_HOST} />
+    </View>
+    </CommentsProvider>
+    </FireworksProvider>
+  );
+}

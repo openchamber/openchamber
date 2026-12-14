@@ -1,0 +1,26 @@
+[
+  {
+    "id": "composer-attachment-controls-menu-open",
+    "from": "composer-attachment-controls-menu",
+    "steps": [
+      { "press": "composer-attachment-controls-menu-add" },
+      { "waitFor": "composer-attachment-controls-menu-item-files" }
+    ]
+  },
+  {
+    "id": "composer-attachment-controls-menu-closed-by-escape",
+    "from": "composer-attachment-controls-menu",
+    "steps": [
+      { "press": "composer-attachment-controls-menu-add" },
+      { "waitFor": "composer-attachment-controls-menu-item-files" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "composer-attachment-controls-settings-hover",
+    "from": "composer-attachment-controls-menu",
+    "steps": [
+      { "hover": "composer-attachment-controls-menu-settings" }
+    ]
+  }
+]

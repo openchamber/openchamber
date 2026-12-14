@@ -1,0 +1,40 @@
+[
+  {
+    "id": "desktop-auto-update-row-pointer-enables",
+    "from": "desktop-auto-update-row-off",
+    "steps": [{ "press": "desktop-auto-update-row-off" }]
+  },
+  {
+    "id": "desktop-auto-update-row-pointer-disables",
+    "from": "desktop-auto-update-row-on",
+    "steps": [{ "press": "desktop-auto-update-row-on" }]
+  },
+  {
+    "id": "desktop-auto-update-row-hovered",
+    "from": "desktop-auto-update-row-off",
+    "steps": [{ "hover": "desktop-auto-update-row-off" }]
+  },
+  {
+    "id": "desktop-auto-update-row-keyboard-focus",
+    "from": "desktop-auto-update-row-off",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "desktop-auto-update-row-space-enables",
+    "from": "desktop-auto-update-row-off",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "desktop-auto-update-row-enter-disables",
+    "from": "desktop-auto-update-row-on",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "desktop-auto-update-row-failed-save",
+    "from": "desktop-auto-update-row-save-fails",
+    "steps": [
+      { "press": "desktop-auto-update-row-save-fails" },
+      { "waitFor": "desktop-auto-update-row-save-error" }
+    ]
+  }
+]

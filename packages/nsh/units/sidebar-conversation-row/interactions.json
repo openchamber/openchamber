@@ -1,0 +1,14 @@
+[
+  { "id": "sidebar-conversation-row-title-open", "from": "sidebar-conversation-row-match", "steps": [{ "press": "sidebar-conversation-row-match-result-title-action" }] },
+  { "id": "sidebar-conversation-row-excerpt-open", "from": "sidebar-conversation-row-match", "steps": [{ "press": "sidebar-conversation-row-match-result-excerpt-action" }] },
+  { "id": "sidebar-conversation-row-excerpt-open-mobile", "from": "sidebar-conversation-row-match-mobile", "steps": [{ "press": "sidebar-conversation-row-match-mobile-result-excerpt-action" }] },
+  { "id": "sidebar-conversation-row-matches-expanded", "from": "sidebar-conversation-row-match", "steps": [{ "press": "sidebar-conversation-row-match-result-more-matches" }, { "waitFor": "sidebar-conversation-row-match-matches-hit-msg_2" }] },
+  { "id": "sidebar-conversation-row-matches-pending", "from": "sidebar-conversation-row-pending", "steps": [{ "press": "sidebar-conversation-row-pending-result-more-matches" }, { "waitFor": "sidebar-conversation-row-pending-matches-status" }] },
+  { "id": "sidebar-conversation-row-matches-unavailable", "from": "sidebar-conversation-row-unavailable", "steps": [{ "press": "sidebar-conversation-row-unavailable-result-more-matches" }, { "waitFor": "sidebar-conversation-row-unavailable-matches-status" }] },
+  { "id": "sidebar-conversation-row-matches-error", "from": "sidebar-conversation-row-error", "steps": [{ "press": "sidebar-conversation-row-error-result-more-matches" }, { "waitFor": "sidebar-conversation-row-error-matches-status" }] },
+  { "id": "sidebar-conversation-row-matches-too-short", "from": "sidebar-conversation-row-too-short", "steps": [{ "press": "sidebar-conversation-row-too-short-result-more-matches" }, { "waitFor": "sidebar-conversation-row-too-short-matches-status" }] },
+  { "id": "sidebar-conversation-row-matches-page-failed", "from": "sidebar-conversation-row-match", "steps": [{ "press": "sidebar-conversation-row-match-result-more-matches" }, { "waitFor": "sidebar-conversation-row-match-matches-more" }, { "press": "sidebar-conversation-row-control-fail-page" }, { "press": "sidebar-conversation-row-match-matches-more" }, { "waitFor": "sidebar-conversation-row-match-matches-status" }] },
+  { "id": "sidebar-conversation-row-matches-page-pending", "from": "sidebar-conversation-row-match", "steps": [{ "press": "sidebar-conversation-row-match-result-more-matches" }, { "waitFor": "sidebar-conversation-row-match-matches-more" }, { "press": "sidebar-conversation-row-control-hold-page" }, { "press": "sidebar-conversation-row-match-matches-more" }] },
+  { "id": "sidebar-conversation-row-load-more-pressed", "from": "sidebar-conversation-row-load-more", "steps": [{ "press": "sidebar-conversation-row-load-more" }] },
+  { "id": "sidebar-conversation-row-show-archived-pressed", "from": "sidebar-conversation-row-show-archived", "steps": [{ "press": "sidebar-conversation-row-show-archived" }] }
+]

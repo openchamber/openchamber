@@ -1,0 +1,1170 @@
+diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+index 32497f9..6358814 100644
+--- a/crates/nsh-base/src/lib.rs
++++ b/crates/nsh-base/src/lib.rs
+@@ -259,8 +259,8 @@ pub use crate::{
+         TextViewCodeAction, TextViewCodeActionEvent, TextViewContextMenuSelectEvent,
+         TextViewElement, TextViewEvent, TextViewImageContext, TextViewImageLink,
+         TextViewLinkPressEvent, TextViewLinks, TextViewMath, TextViewMenuItem, TextViewPart,
+-        TextViewParts, TextViewProps, TextViewSelectionEvent, TextViewStyles,
+-        TextViewTaskPressEvent, text_view,
++        TextViewParts, TextViewProps, TextViewSearch, TextViewSearchMatch, TextViewSelectionEvent,
++        TextViewStyles, TextViewTaskPressEvent, text_view,
+     },
+     theme::{DEFAULT_THEME, Theme, ThemeError, theme, theme_overrides, tokens_of},
+     time_field::{
+diff --git a/crates/nsh-base/src/text_view/highlight.rs b/crates/nsh-base/src/text_view/highlight.rs
+index 0b72138..6943415 100644
+--- a/crates/nsh-base/src/text_view/highlight.rs
++++ b/crates/nsh-base/src/text_view/highlight.rs
+@@ -60,9 +60,13 @@ pub(crate) async fn tokens_later(_: String, _: String) -> Option<Tokens> {
+ /// Without the feature only the app's highlighting ([`app`]) colors code
+ /// blocks; the others are plain.
+ #[cfg(not(feature = "highlight"))]
+-pub(super) fn built_in(code: &super::CodeBlock, streaming: bool) -> Option<Vec<nsh_core::element::AnyElement>> {
++pub(super) fn built_in(
++    code: &super::CodeBlock,
++    streaming: bool,
++    marks: Option<super::search::CodeMarks>,
++) -> Option<Vec<nsh_core::element::AnyElement>> {
+     if let Some(tokens) = app(code, streaming) {
+-        return Some(spans(&code.code, &tokens));
++        return Some(styled(&code.code, &tokens, marks.as_ref()));
+     }
+     crate::syntax::warn_no_highlight();
+     None
+@@ -105,6 +109,26 @@ pub(super) fn spans(code: &str, tokens: &[(Range<usize>, Token)]) -> Vec<AnyElem
+     out
+ }
+ 
++/// `code` in spans styled by its `tokens`, the runs of `marks` marked
++/// ([`super::search::marked_spans`]).
++pub(super) fn styled(
++    code: &str,
++    tokens: &[(Range<usize>, Token)],
++    marks: Option<&super::search::CodeMarks>,
++) -> Vec<AnyElement> {
++    use nsh_core::prelude::{IntoElement, Styled, text};
++    match marks {
++        None => spans(code, tokens),
++        Some(marks) => super::search::marked_spans(code, tokens, marks, |piece, token| {
++            let mut span = text(piece.to_owned());
++            if let Some(token) = token {
++                *span.style() = token.style();
++            }
++            span.into_element()
++        }),
++    }
++}
++
+ /// How many lines each chunk of a streamed code block holds
+ /// ([`CodeParts`]): every chunk but the last is a run of this many lines,
+ /// the last the lines still being written.
+@@ -231,10 +255,12 @@ mod syntect_highlighter {
+         util::LinesWithEndings,
+     };
+ 
+-    use super::{SharedTokens, spans};
++    #[cfg(test)]
++    use super::spans;
++    use super::{SharedTokens, styled};
+     use crate::{
+         syntax::{Parse, find_syntax, loaded, plain, scope_token, syntaxes},
+-        text_view::CodeBlock,
++        text_view::{CodeBlock, search::CodeMarks},
+     };
+ 
+     static CACHE: Mutex<Cache> = Mutex::new(Cache {
+@@ -251,9 +277,13 @@ mod syntect_highlighter {
+     /// The spans of a code block highlighted by the built-in highlighter,
+     /// or `None` for a block it leaves plain (no language, or one syntect
+     /// does not know).
+-    pub(in crate::text_view) fn built_in(code: &CodeBlock, streaming: bool) -> Option<Vec<AnyElement>> {
++    pub(in crate::text_view) fn built_in(
++        code: &CodeBlock,
++        streaming: bool,
++        marks: Option<CodeMarks>,
++    ) -> Option<Vec<AnyElement>> {
+         if let Some(tokens) = super::app(code, streaming) {
+-            return Some(spans(&code.code, &tokens));
++            return Some(styled(&code.code, &tokens, marks.as_ref()));
+         }
+         let language = code.language.as_deref()?.trim();
+         if plain(language) {
+@@ -261,7 +291,7 @@ mod syntect_highlighter {
+         }
+         let partial = if loaded() {
+             match now(find_syntax(language)?, &code.code) {
+-                Ok(tokens) => return Some(spans(&code.code, &tokens)),
++                Ok(tokens) => return Some(styled(&code.code, &tokens, marks.as_ref())),
+                 Err(partial) => partial,
+             }
+         } else {
+@@ -271,7 +301,7 @@ mod syntect_highlighter {
+         let highlighted = signal(SharedTokens::from(partial));
+         later(language.to_owned(), source.clone(), highlighted);
+         Some(vec![dynamic(move || {
+-            highlighted.with(|tokens| spans(&source, tokens))
++            highlighted.with(|tokens| styled(&source, tokens, marks.as_ref()))
+         })])
+     }
+ 
+diff --git a/crates/nsh-base/src/text_view/mod.rs b/crates/nsh-base/src/text_view/mod.rs
+index d3dbebb..9662514 100644
+--- a/crates/nsh-base/src/text_view/mod.rs
++++ b/crates/nsh-base/src/text_view/mod.rs
+@@ -12,6 +12,7 @@ mod markdown;
+ #[cfg(feature = "math")]
+ mod math;
+ mod parts;
++mod search;
+ mod selection;
+ mod tex_text;
+ mod view;
+@@ -33,6 +34,7 @@ pub use self::{
+     },
+     markdown::MarkdownStream,
+     parts::{PartStyle, TextViewClasses, TextViewPart, TextViewParts, TextViewStyles},
++    search::{TextViewSearch, TextViewSearchMatch},
+     selection::{TextSelectionFormat, TextSelectionOptions},
+     view::{
+         CodeHighlighter, TextView, TextViewApi, TextViewCodeAction, TextViewCodeActionEvent,
+diff --git a/crates/nsh-base/src/text_view/parts.rs b/crates/nsh-base/src/text_view/parts.rs
+index 69b1c10..ebae518 100644
+--- a/crates/nsh-base/src/text_view/parts.rs
++++ b/crates/nsh-base/src/text_view/parts.rs
+@@ -164,6 +164,12 @@ parts! {
+     /// Highlighted text (`<mark>`; on the document's color when it gives
+     /// one).
+     highlight => Highlight,
++    /// A match of the view's search terms (`search`): the theme's primary
++    /// at 30% behind it.
++    search_match => SearchMatch,
++    /// The current match (`search.current`): on the theme's primary, in
++    /// its foreground.
++    search_match_current => SearchMatchCurrent,
+     /// Text in styles the document gives it (`<span style="color: …">`,
+     /// `<font color>`; in the document's color when it gives one).
+     text_style => TextStyle,
+diff --git a/crates/nsh-base/src/text_view/search.rs b/crates/nsh-base/src/text_view/search.rs
+new file mode 100644
+index 0000000..86ff974
+--- /dev/null
++++ b/crates/nsh-base/src/text_view/search.rs
+@@ -0,0 +1,396 @@
++//! A [`super::TextView`]'s search marks (`search`): every match of the
++//! terms in its text tinted (`searchMatch`), the current one solid
++//! (`searchMatchCurrent`), as a browser's find marks text ranges over the
++//! text as it is laid out.
++//!
++//! A match is looked for in each text of the document on its own (a run of
++//! text, inline code, a key, a code block's code), as a find over a page
++//! looks in each of its text nodes: case-insensitively, a term's matches
++//! not overlapping each other, the matches of all terms in the order they
++//! start. A text whose lowercase is not as long as it is (a character that
++//! lowercases to more than one) is left unmarked. Matches are counted in
++//! reading order, the footnotes' after the blocks'
++//! ([`TextViewSearch::matches`]); `current` is one of them by that count,
++//! and the view reports where it is laid out (`onSearchMatchLayout`).
++
++use std::{ops::Range, rc::Rc};
++
++use nsh_core::{element::ElementRef, prelude::*};
++
++use super::document::{Block, CodeBlock, Document, Inline, Table};
++
++/// What a [`super::TextView`] marks (`search`).
++#[derive(Debug, Clone, Default, PartialEq, JsObject)]
++#[non_exhaustive]
++pub struct TextViewSearch {
++    /// The terms, matched without regard to case; empty ones are skipped.
++    pub terms: Vec<SharedString>,
++    /// The match shown as the current one, counted from 0 in reading
++    /// order (none: every match is marked alike).
++    pub current: Option<u32>,
++}
++
++impl TextViewSearch {
++    /// Marks of every match of `terms`, `current` as the current one.
++    pub fn new(terms: impl IntoIterator<Item = impl Into<SharedString>>, current: Option<u32>) -> Self {
++        Self {
++            terms: terms.into_iter().map(Into::into).collect(),
++            current,
++        }
++    }
++
++    /// How many matches a view of `document` marks, when the view shows
++    /// every custom node and code block itself.
++    pub fn matches(&self, document: &Document) -> u32 {
++        let Some(terms) = self.lowered() else {
++            return 0;
++        };
++        let counter = Counter {
++            terms: &terms,
++            custom_shown_elsewhere: false,
++            code_shown_elsewhere: false,
++        };
++        let notes = document.footnotes.iter().map(|note| counter.blocks(&note.children));
++        counter.blocks(&document.blocks) + notes.sum::<u32>()
++    }
++
++    /// Its terms in lowercase, empty ones left out: none when it marks
++    /// nothing.
++    pub(crate) fn lowered(&self) -> Option<Vec<String>> {
++        let terms: Vec<String> = self
++            .terms
++            .iter()
++            .filter(|term| !term.is_empty())
++            .map(|term| term.to_lowercase())
++            .collect();
++        (!terms.is_empty()).then_some(terms)
++    }
++}
++
++/// Where a [`super::TextView`]'s current match is (`onSearchMatchLayout`).
++#[derive(Debug, Clone, Default, PartialEq, JsObject)]
++#[non_exhaustive]
++pub struct TextViewSearchMatch {
++    /// The top of its first line, from the top of the view.
++    pub top: f32,
++    /// The height of that line.
++    pub height: f32,
++}
++
++impl TextViewSearchMatch {
++    /// A match whose line is `height` tall, `top` below the view's top.
++    pub(crate) fn new(top: f32, height: f32) -> Self {
++        Self { top, height }
++    }
++}
++
++/// The text that holds the current match, and the match in it: its
++/// number, its line's top and height in the text's content, and the
++/// content's height.
++#[derive(Clone, Copy)]
++pub(crate) struct FoundMatch {
++    pub(crate) text: ElementRef,
++    pub(crate) laid: Signal<Option<(u32, f32, f32, f32)>>,
++}
++
++/// What a run of the view marks: the terms in lowercase and the current
++/// match.
++#[derive(Debug, Clone, PartialEq)]
++pub(crate) struct Marking {
++    pub(crate) terms: Vec<String>,
++    pub(crate) current: Option<u32>,
++}
++
++/// Where the matches of each row of a view start, and its footnotes'.
++#[derive(Debug, Clone, Default, PartialEq)]
++pub(crate) struct MatchStarts {
++    pub(crate) rows: Vec<u32>,
++    pub(crate) notes: u32,
++}
++
++/// The marks of a code block's code: its runs ([`runs`]) and what marks a
++/// span as a run is marked.
++#[derive(Clone)]
++pub(crate) struct CodeMarks {
++    pub(crate) runs: Rc<[(Range<usize>, Mark)]>,
++    pub(crate) mark: Rc<dyn Fn(Text, Mark) -> Text>,
++}
++
++/// `code` in spans: its `styled` pieces (byte ranges, in order, not
++/// overlapping, on character boundaries; what lies between them is plain)
++/// made by `make`, cut where the runs of `marks` start and end, each
++/// marked run's spans in one span marked as it is. The current match is
++/// one span in the mark's colors alone, as a browser's find paints its
++/// text over the code's own colors.
++pub(crate) fn marked_spans<S>(
++    code: &str,
++    styled: &[(Range<usize>, S)],
++    marks: &CodeMarks,
++    make: impl Fn(&str, Option<&S>) -> AnyElement,
++) -> Vec<AnyElement> {
++    let mut out = Vec::new();
++    for (run, mark) in marks.runs.iter() {
++        if *mark == Mark::Current {
++            out.push((marks.mark)(text(code[run.clone()].to_owned()), Mark::Current).into_element());
++            continue;
++        }
++        let mut pieces = Vec::new();
++        let mut at = run.start;
++        for (range, style) in styled.iter().filter(|(range, _)| range.end > run.start && range.start < run.end) {
++            let start = range.start.max(run.start);
++            let end = range.end.min(run.end);
++            if start > at {
++                pieces.push(make(&code[at..start], None));
++            }
++            pieces.push(make(&code[start..end], Some(style)));
++            at = end;
++        }
++        if at < run.end {
++            pieces.push(make(&code[at..run.end], None));
++        }
++        match mark {
++            Mark::None => out.extend(pieces),
++            _ => out.push((marks.mark)(text("").children(pieces), *mark).into_element()),
++        }
++    }
++    out
++}
++
++/// How a piece of text is marked.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub(crate) enum Mark {
++    /// Not at all.
++    None,
++    /// As a match.
++    Match,
++    /// As the current match.
++    Current,
++}
++
++/// `text` in lowercase, character for character, or none when a character
++/// lowercases to more than one or to one of another length (its matches
++/// would not fall on the same bytes of `text`).
++fn lower(text: &str) -> Option<String> {
++    let mut out = String::with_capacity(text.len());
++    for c in text.chars() {
++        let mut lowered = c.to_lowercase();
++        let first = lowered.next()?;
++        if lowered.next().is_some() || first.len_utf8() != c.len_utf8() {
++            return None;
++        }
++        out.push(first);
++    }
++    Some(out)
++}
++
++/// The byte ranges of `text` the `terms` (lowercase) match, in the order
++/// they start (a term's matches before another's that start at the same
++/// place when it comes first).
++pub(crate) fn find(text: &str, terms: &[String]) -> Vec<Range<usize>> {
++    let Some(lowered) = lower(text) else {
++        return Vec::new();
++    };
++    let mut found = Vec::new();
++    for term in terms.iter().filter(|term| !term.is_empty()) {
++        let mut from = 0;
++        while let Some(at) = lowered[from..].find(term.as_str()) {
++            let start = from + at;
++            found.push(start..start + term.len());
++            from = start + term.len();
++        }
++    }
++    found.sort_by_key(|range| range.start);
++    found
++}
++
++/// `text` in runs (byte ranges, in order, covering it) each marked alike,
++/// for `found` (its matches, [`find`]) numbered from `first`: a run in any
++/// match is marked, in the current one (`current`) as current.
++pub(crate) fn runs(text: &str, found: &[Range<usize>], first: u32, current: Option<u32>) -> Vec<(Range<usize>, Mark)> {
++    let mut cuts: Vec<usize> = vec![0, text.len()];
++    for range in found {
++        cuts.push(range.start);
++        cuts.push(range.end);
++    }
++    cuts.sort_unstable();
++    cuts.dedup();
++    let mut out: Vec<(Range<usize>, Mark)> = Vec::new();
++    for pair in cuts.windows(2) {
++        let piece = pair[0]..pair[1];
++        let mut mark = Mark::None;
++        for (n, range) in found.iter().enumerate() {
++            if range.start <= piece.start && piece.end <= range.end {
++                let order = first + u32::try_from(n).unwrap_or(u32::MAX);
++                if current == Some(order) {
++                    mark = Mark::Current;
++                    break;
++                }
++                mark = Mark::Match;
++            }
++        }
++        match out.last_mut() {
++            Some((last, kept)) if *kept == mark => last.end = piece.end,
++            _ => out.push((piece, mark)),
++        }
++    }
++    out
++}
++
++/// Counts the matches of a document's parts in the order the view makes
++/// them, so a block's first match has the number the view gives it.
++pub(crate) struct Counter<'a> {
++    /// The terms, lowercase.
++    pub(crate) terms: &'a [String],
++    /// Custom nodes are the app's or a plugin's to show: their text is not
++    /// the view's and is not marked.
++    pub(crate) custom_shown_elsewhere: bool,
++    /// Code blocks are the app's to show (`renderCodeBlock`).
++    pub(crate) code_shown_elsewhere: bool,
++}
++
++impl Counter<'_> {
++    fn text(&self, text: &str) -> u32 {
++        u32::try_from(find(text, self.terms).len()).unwrap_or(u32::MAX)
++    }
++
++    /// The matches of `blocks`.
++    pub(crate) fn blocks(&self, blocks: &[Block]) -> u32 {
++        blocks.iter().map(|block| self.block(block)).sum()
++    }
++
++    /// The matches of `block`.
++    pub(crate) fn block(&self, block: &Block) -> u32 {
++        match block {
++            Block::Paragraph { content, .. } | Block::Heading { content, .. } => self.inlines(content),
++            Block::Blockquote { children, .. } => self.blocks(children),
++            Block::List { items, .. } => items.iter().map(|item| self.blocks(&item.children)).sum(),
++            Block::CodeBlock(code) => self.code(code),
++            Block::Table(table) => self.table(table),
++            Block::Details { summary, children, .. } => self.inlines(summary) + self.blocks(children),
++            Block::Custom(node) if !self.custom_shown_elsewhere => {
++                if !node.children.is_empty() {
++                    self.blocks(&node.children)
++                } else {
++                    self.inlines(&node.content)
++                }
++            }
++            Block::Custom(_) | Block::Math { .. } | Block::Rule => 0,
++        }
++    }
++
++    fn code(&self, code: &CodeBlock) -> u32 {
++        if self.code_shown_elsewhere {
++            return 0;
++        }
++        match super::view::annotated(code) {
++            Some(content) => self.inlines(content),
++            None => self.text(&code.code),
++        }
++    }
++
++    /// A table's cells as the view places them: the header's first, each
++    /// row's up to the table's width.
++    fn table(&self, table: &Table) -> u32 {
++        let columns = table.columns();
++        let head = (!table.head.is_empty()).then_some(&table.head);
++        head.into_iter()
++            .chain(&table.rows)
++            .map(|cells| {
++                let mut col = 0;
++                let mut count = 0;
++                for cell in cells {
++                    if col >= columns {
++                        break;
++                    }
++                    count += self.inlines(&cell.content);
++                    col += cell.span().min(columns - col);
++                }
++                count
++            })
++            .sum()
++    }
++
++    fn inlines(&self, content: &[Inline]) -> u32 {
++        content.iter().map(|inline| self.inline(inline)).sum()
++    }
++
++    fn inline(&self, inline: &Inline) -> u32 {
++        match inline {
++            Inline::Text { text } | Inline::Code { code: text } | Inline::Keyboard { text } => self.text(text),
++            Inline::Strong { content }
++            | Inline::Emphasis { content }
++            | Inline::Strikethrough { content }
++            | Inline::Underline { content }
++            | Inline::Highlight { content, .. }
++            | Inline::TextStyle { content, .. }
++            | Inline::Superscript { content }
++            | Inline::Small { content }
++            | Inline::Subscript { content }
++            | Inline::Link { content, .. } => self.inlines(content),
++            Inline::Custom(node) if !self.custom_shown_elsewhere => self.inlines(&node.content),
++            Inline::Custom(_)
++            | Inline::Image(_)
++            | Inline::Math { .. }
++            | Inline::Break
++            | Inline::FootnoteReference { .. } => 0,
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn terms(list: &[&str]) -> Vec<String> {
++        list.iter().map(|term| term.to_string()).collect()
++    }
++
++    #[test]
++    fn matches_ignore_case_and_do_not_overlap() {
++        assert_eq!(find("Retry retryRETRY", &terms(&["retry"])), vec![0..5, 6..11, 11..16]);
++        assert_eq!(find("aaaa", &terms(&["aa"])), vec![0..2, 2..4]);
++    }
++
++    #[test]
++    fn matches_of_all_terms_in_the_order_they_start() {
++        assert_eq!(find("with retry and sleep", &terms(&["sleep", "retry"])), vec![5..10, 15..20]);
++    }
++
++    #[test]
++    fn text_that_lowercases_to_another_length_is_left_unmarked() {
++        assert!(find("İstanbul retry", &terms(&["retry"])).is_empty());
++        assert_eq!(find("Повтор retry", &terms(&["повтор"])), vec![0..12]);
++    }
++
++    #[test]
++    fn runs_cover_the_text_and_mark_the_current_match() {
++        let text = "a retry b retry";
++        let found = find(text, &terms(&["retry"]));
++        assert_eq!(
++            runs(text, &found, 4, Some(5)),
++            vec![(0..2, Mark::None), (2..7, Mark::Match), (7..10, Mark::None), (10..15, Mark::Current)]
++        );
++        assert_eq!(runs(text, &[], 0, None), vec![(0..15, Mark::None)]);
++    }
++
++    #[test]
++    fn overlapping_terms_merge_into_one_run() {
++        let text = "retrying";
++        let found = find(text, &terms(&["retry", "trying"]));
++        assert_eq!(runs(text, &found, 0, None), vec![(0..8, Mark::Match)]);
++        assert_eq!(runs(text, &found, 0, Some(1)), vec![(0..2, Mark::Match), (2..8, Mark::Current)]);
++    }
++
++    #[test]
++    fn a_document_counts_its_texts_code_and_cells() {
++        let doc = super::super::Parser::new().markdown(
++            "Use `withRetry` to retry.\n\n| a | retry |\n|---|---|\n| retry | b |\n\n```ts\nretry(); retry();\n```\n",
++        );
++        let terms = terms(&["retry"]);
++        let counter = Counter { terms: &terms, custom_shown_elsewhere: false, code_shown_elsewhere: false };
++        assert_eq!(counter.blocks(&doc.blocks), 6);
++        assert_eq!(TextViewSearch::new(["Retry"], None).matches(&doc), 6);
++        let elsewhere = Counter { terms: &terms, custom_shown_elsewhere: false, code_shown_elsewhere: true };
++        assert_eq!(elsewhere.blocks(&doc.blocks), 4);
++    }
++}
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index a4ed4f5..179929a 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -21,6 +21,10 @@ use super::{
+     markdown::{Incremental, Parsed, SharedBlock},
+     merge_styles,
+     parts::{TextViewClasses, TextViewPart as Part, TextViewParts, TextViewStyles},
++    search::{
++        CodeMarks, Counter, FoundMatch, Mark, Marking, MatchStarts, TextViewSearch,
++        TextViewSearchMatch, find, marked_spans, runs,
++    },
+     selection::{Reported, Source, TextSelectionFormat, TextSelectionOptions, selected},
+ };
+ use crate::{
+@@ -124,6 +128,10 @@ pub struct TextViewProps {
+     /// (default 0: inline code breaks where its text may).
+     #[prop(default)]
+     pub unbroken_code: Prop<u32>,
++    /// Marks every match of `terms` in its text (`searchMatch`), the
++    /// `current` one solid (`searchMatchCurrent`), and reports where that
++    /// one is (`onSearchMatchLayout`). Not in a terminal.
++    pub search: Prop<Option<TextViewSearch>>,
+     /// Shown inline at the end of the last block (a streaming reply's
+     /// caret).
+     pub streaming_caret: Prop<Option<Slot>>,
+@@ -302,6 +310,10 @@ pub enum TextViewEvent {
+     /// its part): its id, and the link's URL when it was opened on one.
+     #[args(event)]
+     ContextMenuSelect(TextViewContextMenuSelectEvent),
++    /// Where the current match of `search` is in the view, once it is laid
++    /// out and each time it moves there.
++    #[args(event)]
++    SearchMatchLayout(TextViewSearchMatch),
+ }
+ 
+ /// The methods of a [`TextView`]'s ref.
+@@ -529,6 +541,59 @@ pub fn TextView(props: TextViewProps, cx: Scope<TextViewEvent>) -> impl IntoElem
+             kept.clone()
+         })
+     });
++    // Where each row's search matches start, the footnotes' after the
++    // blocks', counted as the rows make them: none while nothing is
++    // searched.
++    let plugged = !plugins.is_empty();
++    let starts = computed(move || {
++        let terms = props.search.with(|search| search.as_ref().and_then(TextViewSearch::lowered))?;
++        if is_terminal() {
++            return None;
++        }
++        let counter = Counter {
++            terms: &terms,
++            custom_shown_elsewhere: plugged || props.render_custom.with(Option::is_some),
++            code_shown_elsewhere: props.render_code_block.with(Option::is_some),
++        };
++        let mut at = 0u32;
++        let rows = rows.with(|rows| {
++            rows.iter()
++                .map(|row| {
++                    let first = at;
++                    at += counter.block(&row.block);
++                    first
++                })
++                .collect()
++        });
++        Some(MatchStarts { rows, notes: at })
++    });
++    let found = FoundMatch {
++        text: element_ref(),
++        laid: signal(None),
++    };
++    let (root, height) = (element_ref(), signal(Points::ZERO));
++    effect(move || {
++        height.get();
++        let current = props.search.with(|s| s.as_ref().and_then(|s| s.current));
++        let Some((order, top, line, content)) = found.laid.get() else {
++            return;
++        };
++        if current != Some(order) {
++            return;
++        }
++        spawn(async move {
++            // Both asked before either is awaited: one commit's layout.
++            let (text, view) = (found.text.measure(), root.measure());
++            if let (Some(text), Some(view)) = (text.await, view.await) {
++                // The text's padding (a code block's), as much above as below.
++                let padding = ((text.frame.size.height.0 - content) / 2.0).max(0.0);
++                cx.emit(TextViewEvent::SearchMatchLayout(TextViewSearchMatch::new(
++                    (text.page.y - view.page.y).0 + padding + top,
++                    line,
++                )));
++            }
++        });
++    });
+     let plugins = Rc::new(plugins);
+     let row_plugins = plugins.clone();
+     let math_loaded = signal(false);
+@@ -547,6 +612,8 @@ pub fn TextView(props: TextViewProps, cx: Scope<TextViewEvent>) -> impl IntoElem
+         TextViewLinks::Report,
+     );
+     view()
++        .element_ref(&root)
++        .on_layout(move |frame: &Bounds<Points>| height.set(frame.size.height))
+         .when_some(text_menu, |v, menu| v.on_context_menu(menu))
+         .flex_col()
+         .gap(px(BLOCK_GAP))
+@@ -623,10 +690,16 @@ pub fn TextView(props: TextViewProps, cx: Scope<TextViewEvent>) -> impl IntoElem
+                     computed(move || code.with(|c| c.as_ref().map(|c| c.shape.clone())))
+                 });
+                 view().__pass_position(true).child(dynamic(move || {
+-                    let cx = Cx::read(&props, cx, plugins.clone(), math_loaded);
++                    let mut cx = Cx::read(&props, cx, plugins.clone(), math_loaded);
++                    if cx.search.is_some() {
++                        cx.found = Some(found);
++                        let index = row.with_untracked(|r| r.index);
++                        cx.mark.set(starts.with(|s| s.as_ref().and_then(|s| s.rows.get(index).copied()).unwrap_or(0)));
++                    }
+                     if !is_terminal()
+                         && props.options.get().streaming
+                         && cx.caret.is_none()
++                        && cx.search.is_none()
+                         && cx.render_table_actions.is_none()
+                         && let Some((width, align)) = table_shape.and_then(|shape| shape.get())
+                     {
+@@ -634,6 +707,7 @@ pub fn TextView(props: TextViewProps, cx: Scope<TextViewEvent>) -> impl IntoElem
+                     }
+                     if let Some(code) = streamed_code
+                         && cx.caret.is_none()
++                        && cx.search.is_none()
+                         && let Some(shape) = code_shape.and_then(|shape| shape.get())
+                     {
+                         return cx.streaming_code(row, code, shape);
+@@ -654,8 +728,12 @@ pub fn TextView(props: TextViewProps, cx: Scope<TextViewEvent>) -> impl IntoElem
+             if notes.is_empty() {
+                 return None;
+             }
+-            let cx = Cx::read(&props, cx, plugins.clone(), math_loaded);
++            let mut cx = Cx::read(&props, cx, plugins.clone(), math_loaded);
+             cx.task.set(tasks.get());
++            if cx.search.is_some() {
++                cx.found = Some(found);
++                cx.mark.set(starts.with(|s| s.as_ref().map_or(0, |s| s.notes)));
++            }
+             // A terminal's blank row before them, as before a block.
+             let footnotes = view()
+                 .flex_col()
+@@ -710,10 +788,11 @@ impl CodeHighlighter {
+         Self(Rc::new(highlight))
+     }
+ 
+-    /// `code` in spans styled as the highlighter says.
+-    fn spans(&self, code: &CodeBlock) -> Vec<AnyElement> {
++    /// `code` in spans styled as the highlighter says, the runs of
++    /// `marks` marked.
++    fn spans(&self, code: &CodeBlock, marks: Option<&CodeMarks>) -> Vec<AnyElement> {
+         let source = code.code.as_str();
+-        let mut out = Vec::new();
++        let mut styled = Vec::new();
+         let mut at = 0;
+         for (range, style) in (self.0)(code) {
+             // Ranges out of order, overlapping or off a character boundary
+@@ -725,16 +804,30 @@ impl CodeHighlighter {
+             {
+                 continue;
+             }
++            at = range.end;
++            styled.push((range, style));
++        }
++        let make = |piece: &str, style: Option<&StyleRefinement>| {
++            let mut span = text(piece.to_owned());
++            if let Some(style) = style {
++                *span.style() = style.clone();
++            }
++            span.into_element()
++        };
++        if let Some(marks) = marks {
++            return marked_spans(source, &styled, marks, make);
++        }
++        let mut out = Vec::new();
++        let mut at = 0;
++        for (range, style) in &styled {
+             if range.start > at {
+-                out.push(text(source[at..range.start].to_owned()).into_element());
++                out.push(make(&source[at..range.start], None));
+             }
+-            let mut span = text(source[range.clone()].to_owned());
+-            *span.style() = style;
+-            out.push(span.into_element());
++            out.push(make(&source[range.clone()], Some(style)));
+             at = range.end;
+         }
+         if at < source.len() {
+-            out.push(text(source[at..].to_owned()).into_element());
++            out.push(make(&source[at..], None));
+         }
+         out
+     }
+@@ -801,6 +894,20 @@ struct Cx {
+     links: TextViewLinks,
+     context_menu: Vec<TextViewMenuItem>,
+     scope: Scope<TextViewEvent>,
++    /// What the view's search marks (`search`), none in a terminal.
++    search: Option<Rc<Marking>>,
++    /// The number of the next match made (a copy keeps its place, for
++    /// content made later).
++    mark: std::cell::Cell<u32>,
++    /// Inside content the counting leaves out (a custom node no plugin
++    /// showed): its matches are not marked.
++    mark_off: std::cell::Cell<bool>,
++    /// The text that holds the current match, when the view looks for one.
++    found: Option<FoundMatch>,
++    /// How far into its text the inline content being made is (UTF-16
++    /// units, as laid out), and where in it the current match starts.
++    unit: std::cell::Cell<u32>,
++    found_at: std::cell::Cell<Option<u32>>,
+ }
+ 
+ impl Cx {
+@@ -852,9 +959,150 @@ impl Cx {
+             links: props.links.get(),
+             context_menu: props.context_menu.get(),
+             scope,
++            search: props
++                .search
++                .with(|search| {
++                    let search = search.as_ref()?;
++                    Some(Marking {
++                        terms: search.lowered()?,
++                        current: search.current,
++                    })
++                })
++                .filter(|_| !is_terminal())
++                .map(Rc::new),
++            mark: std::cell::Cell::new(0),
++            mark_off: std::cell::Cell::new(false),
++            found: None,
++            unit: std::cell::Cell::new(0),
++            found_at: std::cell::Cell::new(None),
++        }
++    }
++
++    /// The runs of `text` and how each is marked, its matches numbered on
++    /// from the last made; none when it has no match to mark.
++    fn mark_runs(&self, text: &str) -> Option<Vec<(std::ops::Range<usize>, Mark)>> {
++        let search = self.search.as_ref()?;
++        if self.mark_off.get() {
++            return None;
++        }
++        let found = find(text, &search.terms);
++        if found.is_empty() {
++            return None;
++        }
++        let first = self.mark.get();
++        self.mark
++            .set(first.saturating_add(u32::try_from(found.len()).unwrap_or(u32::MAX)));
++        let marked = runs(text, &found, first, search.current);
++        if let Some((range, _)) = marked.iter().find(|(_, mark)| *mark == Mark::Current) {
++            self.found_at.set(Some(self.unit.get() + units(&text[..range.start])));
++        }
++        Some(marked)
++    }
++
++    /// What `f` makes as a text of its own, and where in it the current
++    /// match starts, when it holds it.
++    fn in_text<T>(&self, f: impl FnOnce() -> T) -> (T, Option<u32>) {
++        let outer = (self.unit.replace(0), self.found_at.take());
++        let made = f();
++        let at = self.found_at.take();
++        self.unit.set(outer.0);
++        self.found_at.set(outer.1);
++        (made, at)
++    }
++
++    /// Text `el`, whose unit `at` the current match starts at: where it is
++    /// laid out is kept for the view's report. Keyed by the match, so it is
++    /// laid out anew (a text only tinted anew is not, and tells nothing).
++    fn found_text(&self, el: Text, key: &str, at: Option<u32>) -> Text {
++        let current = self.search.as_ref().and_then(|s| s.current);
++        let (Some(found), Some(order), Some(at)) = (self.found, current, at) else {
++            return el;
++        };
++        el.key(format!("match:{key}:{order}:{at}"))
++            .element_ref(&found.text)
++            .on_text_layout(move |geometry: &nsh_core::TextGeometry| {
++                if let Some(rect) = geometry.range_rects(at..at + 1).first() {
++                    let content = geometry.lines().last().map_or(0.0, |line| line.y.0 + line.height.0);
++                    found.laid.set(Some((order, rect.origin.y.0, rect.size.height.0, content)));
++                }
++            })
++    }
++
++    /// `span` marked as `mark` says: a match on the theme's primary at 30%,
++    /// the current one on the primary in its foreground.
++    fn mark_span(&self, span: Text, mark: Mark) -> Text {
++        match mark {
++            Mark::None => span,
++            Mark::Match => self.part(
++                span.bg(move || theme().primary.opacity(0.3)),
++                Part::SearchMatch,
++            ),
++            Mark::Current => self.part(
++                span.bg(move || theme().primary)
++                    .text_color(move || theme().primary_foreground),
++                Part::SearchMatchCurrent,
++            ),
++        }
++    }
++
++    /// `s` as a span, its matches marked.
++    fn marked_text(&self, s: &str) -> Text {
++        let marked = self.mark_runs(s);
++        self.unit.set(self.unit.get() + units(s));
++        match marked {
++            None => text(s.to_owned()),
++            Some(runs) => text("").children(
++                runs.into_iter()
++                    .map(|(range, mark)| self.mark_span(text(s[range].to_owned()), mark).into_element())
++                    .collect::<Vec<_>>(),
++            ),
+         }
+     }
+ 
++    /// The marks of a code block's `code` for its highlighted spans, none
++    /// when it has no match to mark.
++    fn code_marks(&self, code: &str) -> Option<CodeMarks> {
++        let runs = self.mark_runs(code)?;
++        let cx = Rc::new(self.clone());
++        Some(CodeMarks {
++            runs: runs.into(),
++            mark: Rc::new(move |span, mark| cx.mark_span(span, mark)),
++        })
++    }
++
++    /// Inline `code`'s spans for its marked `runs`: kept to one line as
++    /// [`unbroken`] keeps it when `whole`, a joiner after a run where the
++    /// code could break between it and the next.
++    fn marked_code(&self, code: &str, runs: &[(std::ops::Range<usize>, Mark)], whole: bool) -> Vec<AnyElement> {
++        let mut out = Vec::new();
++        for (range, mark) in runs {
++            let piece = &code[range.clone()];
++            let span = if whole {
++                text("").children(unbroken(piece))
++            } else {
++                text(piece.to_owned())
++            };
++            out.push(self.mark_span(span, *mark).into_element());
++            let next = code[range.end..].chars().next();
++            let last = piece.chars().next_back();
++            if whole
++                && let (Some(last), Some(next)) = (last, next)
++                && !(last.is_ascii_alphanumeric() && next.is_ascii_alphanumeric())
++            {
++                out.push(text("\u{2060}").invisible().into_element());
++            }
++        }
++        out
++    }
++
++    /// The content `f` makes with its matches left unmarked when `off`.
++    fn unmarked_if<T>(&self, off: bool, f: impl FnOnce() -> T) -> T {
++        let was = self.mark_off.replace(self.mark_off.get() || off);
++        let out = f();
++        self.mark_off.set(was);
++        out
++    }
++
+     /// `tex` typeset, when it can be now.
+     fn formula(&self, tex: &str, display: bool, size: f32) -> Option<AnyElement> {
+         if !super::formula::ready(self.math_loaded) {
+@@ -934,10 +1182,11 @@ impl Cx {
+ 
+     /// A text of the block's inline content, selectable when asked.
+     fn paragraph(&self, content: &[Inline], key: &str, tail: bool) -> Text {
++        let (spans, found) = self.in_text(|| self.inlines(content, key));
+         let el = text("")
+             .when(self.selectable, |t| t.select_text())
+-            .children(self.inlines(content, key));
+-        self.caret_after(el, tail)
++            .children(spans);
++        self.found_text(self.caret_after(el, tail), key, found)
+     }
+ 
+     /// The caret at the end of `el` when it is the last text.
+@@ -1475,6 +1724,7 @@ impl Cx {
+         if items.len() < 6 * RUN
+             || is_terminal()
+             || self.caret.is_some()
++            || self.search.is_some()
+             || !self.typed.is_empty()
+             || self.classes != TextViewClasses::default()
+             || self.styles.changes_copy()
+@@ -1678,16 +1928,28 @@ impl Cx {
+         // The block's own annotated content, else the app's highlighter, else
+         // the built-in one (which may color the code a moment after it
+         // shows), else plain.
+-        let body = match annotated(code) {
++        let (body, found) = self.in_text(|| match annotated(code) {
+             Some(content) => self.span(content, key),
+-            None => match &self.highlighter {
+-                Some(h) => text("").children(h.spans(code)),
+-                None => match super::highlight::built_in(code, self.streaming) {
+-                    Some(spans) => text("").children(spans),
+-                    None => text(code.code.clone()),
+-                },
+-            },
+-        };
++            None => {
++                let marks = self.code_marks(&code.code);
++                match &self.highlighter {
++                    Some(h) => text("").children(h.spans(code, marks.as_ref())),
++                    None => match super::highlight::built_in(code, self.streaming, marks.clone()) {
++                        Some(spans) => text("").children(spans),
++                        None => match marks {
++                            Some(marks) => text("").children(marked_spans(
++                                &code.code,
++                                &[] as &[(std::ops::Range<usize>, ())],
++                                &marks,
++                                |piece, _| text(piece.to_owned()).into_element(),
++                            )),
++                            None => text(code.code.clone()),
++                        },
++                    },
++                }
++            }
++        });
++        let body = self.found_text(body, key, found);
+         let block = code.clone();
+         self.code_frame(body, code.wrap, key, tail, move || block.clone())
+     }
+@@ -1960,8 +2222,8 @@ impl Cx {
+     /// color), unless the app names it (`codeBlockLanguageLabel`).
+     fn terminal_code_block(&self, code: &CodeBlock, tail: bool) -> AnyElement {
+         let body = match &self.highlighter {
+-            Some(h) => text("").children(h.spans(code)),
+-            None => match super::highlight::built_in(code, self.streaming) {
++            Some(h) => text("").children(h.spans(code, None)),
++            None => match super::highlight::built_in(code, self.streaming, None) {
+                 Some(spans) => text("").children(spans),
+                 None => text(code.code.clone()),
+             },
+@@ -2453,6 +2715,20 @@ impl Cx {
+                 SharedString::from(if shown.get() { "▾ " } else { "▸ " })
+             }))
+             .text_color(move || theme().muted_foreground);
++        let name = self.paragraph(summary, &format!("{key}.s"), false);
++        let first_mark = self.mark.get();
++        let hidden = self.search.as_ref().map_or(0, |search| {
++            let counter = Counter {
++                terms: &search.terms,
++                custom_shown_elsewhere: !self.plugins.is_empty() || self.render_custom.is_some(),
++                code_shown_elsewhere: self.render_code_block.is_some(),
++            };
++            counter.blocks(children)
++        });
++        // A current match in the closed content is where the summary is.
++        let current = self.search.as_ref().and_then(|search| search.current);
++        let inside = current.is_some_and(|n| (first_mark..first_mark + hidden).contains(&n));
++        let name = self.found_text(name, &format!("{key}.s"), (inside && !open).then_some(0));
+         let summary = self.part(
+             view()
+                 .flex_row()
+@@ -2463,7 +2739,7 @@ impl Cx {
+                 })
+                 .on_press(move || shown.set(!shown.get()))
+                 .child(self.part(marker, Part::SummaryMarker))
+-                .child(self.paragraph(summary, &format!("{key}.s"), false).flex_1()),
++                .child(name.flex_1()),
+             Part::Summary,
+         );
+         // The content is made each time it opens, its tasks counted from
+@@ -2472,10 +2748,12 @@ impl Cx {
+         let first_task = self.task.get();
+         self.task
+             .set(first_task + children.iter().map(Block::tasks).sum::<u32>());
++        self.mark.set(first_mark.saturating_add(hidden));
+         let children = children.to_vec();
+         let key = key.to_owned();
+         let body = move || {
+             cx.task.set(first_task);
++            cx.mark.set(first_mark);
+             cx.blocks(view().flex_col().gap(px(BLOCK_GAP)), &children, &key, tail)
+         };
+         self.part(view().flex_col().gap(px(ITEM_GAP * 2.0)), Part::Details)
+@@ -2493,16 +2771,19 @@ impl Cx {
+                 .render(format!("custom:{key}"), node.clone())
+                 .into_element();
+         }
++        let plugged = !self.plugins.is_empty();
+         let el = if !node.children.is_empty() {
+-            self.blocks(
+-                view().flex_col().gap(px(BLOCK_GAP)),
+-                &node.children,
+-                key,
+-                tail,
+-            )
+-            .into_element()
++            self.unmarked_if(plugged, || {
++                self.blocks(
++                    view().flex_col().gap(px(BLOCK_GAP)),
++                    &node.children,
++                    key,
++                    tail,
++                )
++                .into_element()
++            })
+         } else if !node.content.is_empty() {
+-            self.paragraph(&node.content, key, tail).into_element()
++            self.unmarked_if(plugged, || self.paragraph(&node.content, key, tail).into_element())
+         } else {
+             self.caret_after(
+                 text(node.text.clone()).when(self.selectable, |t| t.select_text()),
+@@ -2528,8 +2809,19 @@ impl Cx {
+     }
+ 
+     fn inline(&self, inline: &Inline, key: &str) -> AnyElement {
++        // The content `marked_text` does not make: an image or a formula
++        // is one unit of its text.
++        self.unit.set(
++            self.unit.get()
++                + match inline {
++                    Inline::Break | Inline::Image(_) | Inline::Math { .. } => 1,
++                    Inline::FootnoteReference { index, .. } => units(&index.to_string()),
++                    Inline::Custom(node) if node.content.is_empty() => units(&node.text),
++                    _ => 0,
++                },
++        );
+         match inline {
+-            Inline::Text { text: t } => text(t.clone()).into_element(),
++            Inline::Text { text: t } => self.marked_text(t).into_element(),
+             Inline::Strong { content } => {
+                 let parts: &[Part] = if self.in_quote.get() {
+                     &[Part::Strong, Part::BlockquoteStrong]
+@@ -2596,15 +2888,23 @@ impl Cx {
+                 .into_element(),
+             Inline::Code { code } => {
+                 let units = code.encode_utf16().count();
+-                let span = if units > 0 && units <= self.unbroken_code as usize {
+-                    text("").children(unbroken(code))
+-                } else {
+-                    text(code.clone())
++                let whole = units > 0 && units <= self.unbroken_code as usize;
++                let from = self.unit.get();
++                let outer = self.found_at.take();
++                let marked = self.mark_runs(code);
++                let joined = |upto: u32| if whole { joints(code, upto) } else { 0 };
++                let at = self.found_at.take().map(|at| at + joined(at - from));
++                self.found_at.set(at.or(outer));
++                self.unit.set(from + units as u32 + joined(units as u32));
++                let span = match marked {
++                    Some(runs) => text("").children(self.marked_code(code, &runs, whole)),
++                    None if whole => text("").children(unbroken(code)),
++                    None => text(code.clone()),
+                 };
+                 self.part(code_span(span), Part::Code).into_element()
+             }
+             Inline::Keyboard { text: keys } => self
+-                .part(code_span(text(keys.clone())), Part::Keyboard)
++                .part(code_span(self.marked_text(keys)), Part::Keyboard)
+                 .into_element(),
+             Inline::Link {
+                 url,
+@@ -2684,9 +2984,11 @@ impl Cx {
+                             Part::Math,
+                         )
+                         .into_element(),
+-                    None => self
+-                        .part(code_span(text(tex.clone())), Part::Math)
+-                        .into_element(),
++                    None => {
++                        // Its source's characters, not a formula's one unit.
++                        self.unit.set((self.unit.get() + units(tex)).saturating_sub(1));
++                        self.part(code_span(text(tex.clone())), Part::Math).into_element()
++                    }
+                 },
+             },
+             Inline::Break => text("\n").into_element(),
+@@ -2726,7 +3028,7 @@ impl Cx {
+                 let el = if node.content.is_empty() {
+                     text(node.text.clone())
+                 } else {
+-                    self.span(&node.content, key)
++                    self.unmarked_if(!self.plugins.is_empty(), || self.span(&node.content, key))
+                 };
+                 self.part(el, Part::Custom).into_element()
+             }
+@@ -3195,6 +3497,25 @@ fn unbroken(code: &str) -> Vec<AnyElement> {
+     out
+ }
+ 
++/// The length of `text` in UTF-16 units.
++fn units(text: &str) -> u32 {
++    text.encode_utf16().count() as u32
++}
++
++/// How many joiners [`unbroken`] puts in the first `upto` UTF-16 units of
++/// `code`.
++fn joints(code: &str, upto: u32) -> u32 {
++    let (mut at, mut count) = (0, 0);
++    for (c, next) in code.chars().zip(code.chars().skip(1)) {
++        at += c.len_utf16() as u32;
++        if at > upto {
++            break;
++        }
++        count += u32::from(!(c.is_ascii_alphanumeric() && next.is_ascii_alphanumeric()));
++    }
++    count
++}
++
+ /// Code in text: monospace, smaller, on a rounded background (the text's
+ /// color, faint, so it shows on any surface).
+ fn code_span(span: Text) -> Text {
+@@ -3875,7 +4196,7 @@ fn code_rows(code: &str, geometry: &nsh_core::TextGeometry) -> Vec<(f32, f32)> {
+ /// A code block's annotated `content`, when it has one whose plain text is
+ /// its `code` (what copying takes): other content would show one text and
+ /// copy another, so it is ignored with a warning.
+-fn annotated(code: &CodeBlock) -> Option<&[Inline]> {
++pub(super) fn annotated(code: &CodeBlock) -> Option<&[Inline]> {
+     if code.content.is_empty() {
+         return None;
+     }

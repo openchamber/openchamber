@@ -1,0 +1,77 @@
+[
+  {
+    "id": "docker-setup-notice-details-open",
+    "from": "docker-setup-notice-failure-details",
+    "steps": [{ "press": "docker-setup-notice-failure-details-details" }, { "waitFor": "docker-setup-notice-failure-details-output" }]
+  },
+  {
+    "id": "docker-setup-notice-details-close",
+    "from": "docker-setup-notice-failure-details",
+    "steps": [{ "press": "docker-setup-notice-failure-details-details" }, { "waitFor": "docker-setup-notice-failure-details-output" }, { "press": "docker-setup-notice-failure-details-details" }]
+  },
+  {
+    "id": "docker-setup-notice-details-keyboard",
+    "from": "docker-setup-notice-failure-details",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "docker-setup-notice-failure-details-output" }, { "key": "Space" }]
+  },
+  {
+    "id": "docker-setup-notice-details-hover",
+    "from": "docker-setup-notice-failure-details",
+    "steps": [{ "hover": "docker-setup-notice-failure-details-details" }]
+  },
+  {
+    "id": "docker-setup-notice-long-output",
+    "from": "docker-setup-notice-failed-desktop",
+    "steps": [{ "press": "docker-setup-notice-failed-desktop-details" }, { "waitFor": "docker-setup-notice-failed-desktop-output" }]
+  },
+  {
+    "id": "docker-setup-notice-details-retry",
+    "from": "docker-setup-notice-failure-details",
+    "steps": [{ "press": "docker-setup-notice-failure-details-details" }, { "waitFor": "docker-setup-notice-failure-details-output" }, { "press": "docker-setup-notice-failure-details-start" }]
+  },
+  {
+    "id": "docker-setup-notice-started",
+    "from": "docker-setup-notice-install-all",
+    "steps": [{ "press": "docker-setup-notice-install-all-start" }, { "waitFor": "docker-setup-notice-install-all-spinner" }]
+  },
+  {
+    "id": "docker-setup-notice-starting-disabled",
+    "from": "docker-setup-notice-start-colima",
+    "steps": [{ "press": "docker-setup-notice-start-colima-start" }, { "waitFor": "docker-setup-notice-start-colima-starting" }]
+  },
+  {
+    "id": "docker-setup-notice-start-refusal",
+    "from": "docker-setup-notice-start-desktop",
+    "steps": [{ "press": "docker-setup-notice-start-desktop-start" }, { "waitFor": "docker-setup-notice-start-desktop-refusal" }]
+  },
+  {
+    "id": "docker-setup-notice-command-copied",
+    "from": "docker-setup-notice-linux-start",
+    "steps": [{ "press": "docker-setup-notice-linux-start-copy" }, { "waitFor": "docker-setup-notice-linux-start-copied" }]
+  },
+  {
+    "id": "docker-setup-notice-check-keyboard",
+    "from": "docker-setup-notice-failure-details",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "docker-setup-notice-link",
+    "from": "docker-setup-notice-get-brew",
+    "steps": [{ "press": "docker-setup-notice-get-brew-link" }]
+  },
+  {
+    "id": "docker-setup-notice-start-keyboard",
+    "from": "docker-setup-notice-failure-details",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "docker-setup-notice-link-keyboard",
+    "from": "docker-setup-notice-get-brew",
+    "steps": [{ "focus": "docker-setup-notice-get-brew-link" }, { "key": "Enter" }]
+  },
+  {
+    "id": "docker-setup-notice-copy-keyboard",
+    "from": "docker-setup-notice-linux-start",
+    "steps": [{ "focus": "docker-setup-notice-linux-start-copy" }, { "key": "Space" }, { "waitFor": "docker-setup-notice-linux-start-copied" }]
+  }
+]

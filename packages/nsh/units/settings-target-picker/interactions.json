@@ -1,0 +1,42 @@
+[
+  {
+    "id": "settings-target-picker-picker-remote-open",
+    "from": "settings-target-picker-picker-remote",
+    "steps": [
+      { "press": "settings-target-picker-picker-remote-picker" },
+      { "waitFor": "settings-target-picker-picker-remote-picker-item-local" }
+    ]
+  },
+  {
+    "id": "settings-target-picker-picker-local-open",
+    "from": "settings-target-picker-picker-local",
+    "steps": [
+      { "press": "settings-target-picker-picker-local-picker" },
+      { "waitFor": "settings-target-picker-picker-local-picker-item-a1b2c3d4e5f6" }
+    ]
+  },
+  {
+    "id": "settings-target-picker-picker-local-hover",
+    "from": "settings-target-picker-picker-local",
+    "steps": [
+      { "hover": "settings-target-picker-picker-local-picker" },
+      { "waitFor": "settings-target-picker-picker-local-picker-tooltip" }
+    ]
+  },
+  {
+    "id": "settings-target-picker-picker-rtl-open",
+    "from": "settings-target-picker-picker-rtl",
+    "steps": [
+      { "press": "settings-target-picker-picker-rtl-picker" },
+      { "waitFor": "settings-target-picker-picker-rtl-picker-item-local" }
+    ]
+  },
+  {
+    "id": "settings-target-picker-group-content-open",
+    "from": "settings-target-picker-group-content",
+    "steps": [
+      { "press": "settings-target-picker-group-content-picker" },
+      { "waitFor": "settings-target-picker-group-content-picker-item-local" }
+    ]
+  }
+]

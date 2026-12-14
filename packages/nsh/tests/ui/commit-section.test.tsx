@@ -1,0 +1,109 @@
+import { describe, expect, test } from "nsh/test";
+
+import { commitSectionStates } from "../../src/ui/commit-section.states";
+import reactDark from "../../units/commit-section/react.dark.layout.json";
+import reactLight from "../../units/commit-section/react.light.layout.json";
+import { openUnit, probeCount } from "../helpers/open-unit";
+
+const parts = ["title", "summary", "collapse", "generate", "commit", "push", "gitmoji", "actions"];
+const ids = commitSectionStates.flatMap(({ id }) => [id, ...parts.map((part) => `${id}-${part}`)]);
+
+describe("CommitSection", () => {
+  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+    test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
+      const app = await openUnit("commit-section", { colorScheme: scheme });
+      for (const id of ids) {
+        const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
+        if (!expected) {
+          expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
+          continue;
+        }
+        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+          id, height: expected.bounds.height, fill: expected.background,
+        });
+      }
+    });
+  }
+
+  test("shows React's texts", async () => {
+    const app = await openUnit("commit-section");
+    const texts = app.texts();
+    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+  });
+
+  test("the actions call their handlers once and name themselves", async () => {
+    const app = await openUnit("commit-section");
+    const id = "commit-section-ready";
+    expect(app.accessibility(`id:${id}-generate`)?.label).toBe("Generate commit message");
+    expect(app.accessibility(`id:${id}-commit`)?.label).toBe("Commit");
+    expect(app.accessibility(`id:${id}-push`)?.label).toBe("Commit and sync");
+    await app.press(`id:${id}-generate`);
+    await app.press(`id:${id}-commit`);
+    await app.press(`id:${id}-push`);
+    expect([
+      probeCount(app, `${id}:onGenerateMessage`),
+      probeCount(app, `${id}:onCommit`),
+      probeCount(app, `${id}:onCommitAndPush`),
+    ]).toEqual([1, 1, 1]);
+  });
+
+  test("nothing to commit, a running action, a pending index write or a blocked network disables what React disables", async () => {
+    const app = await openUnit("commit-section");
+    expect(app.enabled("id:commit-section-empty-commit")).toBe(false);
+    expect(app.enabled("id:commit-section-empty-generate")).toBe(false);
+    expect(app.enabled("id:commit-section-no-message-commit")).toBe(false);
+    expect(app.enabled("id:commit-section-no-message-generate")).toBe(true);
+    expect(app.enabled("id:commit-section-generating-generate")).toBe(false);
+    expect(app.enabled("id:commit-section-committing-push")).toBe(false);
+    expect(app.enabled("id:commit-section-pending-index-commit")).toBe(false);
+    expect(app.enabled("id:commit-section-network-blocked-push")).toBe(false);
+    expect(app.enabled("id:commit-section-network-blocked-commit")).toBe(true);
+    await app.press("id:commit-section-empty-commit");
+    expect(probeCount(app, "commit-section-empty:onCommit")).toBe(0);
+  });
+
+  test("the staged count and the busy labels show as React's", async () => {
+    const app = await openUnit("commit-section");
+    const texts = app.texts();
+    for (const text of ["3 staged", "Stage files to enable commit.", "Committing...", "Commit & sync"]) expect(texts).toContain(text);
+  });
+
+  test("a collapsible form folds to one line and opens again", async () => {
+    const app = await openUnit("commit-section");
+    const id = "commit-section-collapsible-open";
+    await app.press(`id:${id}-collapse`);
+    expect(app.count(`id:${id}-commit`)).toBe(0);
+    expect(app.accessibility(`id:${id}`)?.expanded).toBe(false);
+    await app.press(`id:${id}`);
+    expect(app.count(`id:${id}-commit`)).toBe(1);
+    expect(app.count("id:commit-section-collapsed-commit")).toBe(0);
+  });
+
+  test("gitmoji opens the picker", async () => {
+    const app = await openUnit("commit-section");
+    await app.press("id:commit-section-gitmoji-gitmoji");
+    expect(probeCount(app, "commit-section-gitmoji:onOpenGitmojiPicker")).toBe(1);
+  });
+
+  test("a narrow action row drops the labels, the push label first", async () => {
+    const app = await openUnit("commit-section");
+    expect(app.texts().filter((text) => text === "Generate").length).toBeGreaterThan(0);
+    expect(app.layout("id:commit-section-narrow-generate")?.width).toBeLessThan(app.layout("id:commit-section-ready-generate")?.width ?? 0);
+    expect(app.layout("id:commit-section-push-label-hidden-push")?.width).toBeLessThan(app.layout("id:commit-section-ready-push")?.width ?? 0);
+  });
+
+  test("the collapsed form is a button that says it is folded and opens on a press", async () => {
+    const app = await openUnit("commit-section");
+    const node = app.accessibility("id:commit-section-collapsed");
+    expect({ role: node?.role, expanded: node?.expanded ?? false }).toEqual({ role: "button", expanded: false });
+    await app.press("id:commit-section-collapsed");
+    await app.waitFor("id:commit-section-collapsed-commit");
+    expect(app.accessibility("id:commit-section-collapsed-collapse")?.label).toBe("Collapse commit form");
+  });
+
+  test("the title names the repository when one is given", async () => {
+    const app = await openUnit("commit-section");
+    expect(app.accessibility("id:commit-section-in-repository-title")?.name).toContain("openchamber");
+    expect(app.accessibility("id:commit-section-ready-title")?.name).toBe("Commit");
+  });
+});

@@ -1,0 +1,135 @@
+[
+  {
+    "id": "mobile-workspace-tabs-settings-row-pressed",
+    "from": "mobile-workspace-tabs-settings-base",
+    "steps": [{ "press": "mobile-workspace-tabs-settings-base-list-status-toggle" }]
+  },
+  {
+    "id": "mobile-workspace-tabs-settings-checkbox-pressed",
+    "from": "mobile-workspace-tabs-settings-base",
+    "steps": [{ "press": "mobile-workspace-tabs-settings-base-list-status-checkbox" }]
+  },
+  {
+    "id": "mobile-workspace-tabs-settings-row-keyboard",
+    "from": "mobile-workspace-tabs-settings-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "mobile-workspace-tabs-settings-checkbox-keyboard",
+    "from": "mobile-workspace-tabs-settings-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "mobile-workspace-tabs-settings-locked-tab-skipped",
+    "from": "mobile-workspace-tabs-settings-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "mobile-workspace-tabs-settings-picked-up",
+    "from": "mobile-workspace-tabs-settings-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "mobile-workspace-tabs-settings-reordered",
+    "from": "mobile-workspace-tabs-settings-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "key": "ArrowDown" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "mobile-workspace-tabs-settings-reorder-cancelled",
+    "from": "mobile-workspace-tabs-settings-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "key": "ArrowDown" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "mobile-workspace-tabs-settings-info-pressed",
+    "from": "mobile-workspace-tabs-settings-base",
+    "steps": [
+      { "press": "mobile-workspace-tabs-settings-base-info" },
+      { "waitFor": "mobile-workspace-tabs-settings-base-info-tooltip" }
+    ]
+  },
+  {
+    "id": "mobile-workspace-tabs-settings-info-focused",
+    "from": "mobile-workspace-tabs-settings-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "mobile-workspace-tabs-settings-base-info-tooltip" }
+    ]
+  },
+  {
+    "id": "mobile-workspace-tabs-settings-info-dismissed",
+    "from": "mobile-workspace-tabs-settings-base",
+    "steps": [
+      { "hover": "mobile-workspace-tabs-settings-base-info" },
+      { "waitFor": "mobile-workspace-tabs-settings-base-info-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "mobile-workspace-tabs-settings-reorder-hint",
+    "from": "mobile-workspace-tabs-settings-base",
+    "steps": [
+      { "hover": "mobile-workspace-tabs-settings-base-list-status-reorder" },
+      { "waitFor": "mobile-workspace-tabs-settings-base-list-status-reorder-tooltip" }
+    ]
+  },
+  {
+    "id": "mobile-workspace-tabs-settings-defaults",
+    "from": "mobile-workspace-tabs-settings-base",
+    "steps": [
+      { "press": "mobile-workspace-tabs-settings-defaults-show" },
+      { "waitFor": "mobile-workspace-tabs-settings-defaults" }
+    ]
+  },
+  {
+    "id": "mobile-workspace-tabs-settings-recovered",
+    "from": "mobile-workspace-tabs-settings-base",
+    "steps": [
+      { "press": "mobile-workspace-tabs-settings-recovered-show" },
+      { "waitFor": "mobile-workspace-tabs-settings-recovered" }
+    ]
+  },
+  {
+    "id": "mobile-workspace-tabs-settings-translated",
+    "from": "mobile-workspace-tabs-settings-base",
+    "steps": [
+      { "press": "mobile-workspace-tabs-settings-translated-show" },
+      { "waitFor": "mobile-workspace-tabs-settings-translated" }
+    ]
+  }
+]

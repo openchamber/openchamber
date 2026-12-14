@@ -1,0 +1,4 @@
+[
+  { "id": "shared-page-card-plan-step-open", "from": "shared-page-card-plan", "steps": [{ "press": "shared-page-card-plan-plan-0" }] },
+  { "id": "shared-page-card-draft-typed", "from": "shared-page-card-draft", "steps": [{ "type": "shared-page-card-draft-message", "text": " Thanks!" }] }
+]

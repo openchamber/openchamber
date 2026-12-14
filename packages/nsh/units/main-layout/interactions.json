@@ -1,0 +1,30 @@
+[
+  { "id": "main-layout-sidebar-closed", "from": "main-layout", "steps": [{ "press": "main-layout-case-sidebar-closed" }] },
+  { "id": "main-layout-bottom-dock", "from": "main-layout", "steps": [{ "press": "main-layout-case-bottom" }] },
+  { "id": "main-layout-detached", "from": "main-layout", "steps": [{ "press": "main-layout-case-detached" }] },
+  { "id": "main-layout-detached-bottom", "from": "main-layout", "steps": [{ "press": "main-layout-case-detached-bottom" }] },
+  { "id": "main-layout-settings", "from": "main-layout", "steps": [{ "press": "main-layout-case-settings" }] },
+  { "id": "main-layout-usage", "from": "main-layout", "steps": [{ "press": "main-layout-case-usage" }] },
+  { "id": "main-layout-mobile", "from": "main-layout", "steps": [{ "press": "main-layout-case-mobile" }] },
+  { "id": "main-layout-rtl", "from": "main-layout", "steps": [{ "press": "main-layout-case-rtl" }] },
+  { "id": "main-layout-overview", "from": "main-layout", "steps": [{ "press": "main-layout-case-overview" }] },
+  { "id": "main-layout-board", "from": "main-layout", "steps": [{ "press": "main-layout-case-source-board" }] },
+  { "id": "main-layout-integrations", "from": "main-layout", "steps": [{ "press": "main-layout-case-integrations" }] },
+  { "id": "main-layout-scheduled-tasks", "from": "main-layout", "steps": [{ "press": "main-layout-case-scheduled-tasks" }] },
+  { "id": "main-layout-help", "from": "main-layout", "steps": [{ "press": "main-layout-case-help" }] },
+  {
+    "id": "main-layout-close-usage",
+    "from": "main-layout",
+    "steps": [{ "press": "main-layout-case-usage" }, { "waitFor": "main-layout-usage" }, { "focus": "main-layout-close-tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "main-layout-switch-from-archive",
+    "from": "main-layout",
+    "steps": [{ "press": "main-layout-case-archive" }, { "press": "main-layout-select-session" }]
+  },
+  {
+    "id": "main-layout-start-draft-from-archive",
+    "from": "main-layout",
+    "steps": [{ "press": "main-layout-case-archive" }, { "press": "main-layout-open-draft" }]
+  }
+]

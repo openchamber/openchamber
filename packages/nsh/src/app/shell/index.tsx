@@ -1,0 +1,534 @@
+import { cleanup, computed, effect, signal, untracked, View } from "nsh";
+import type { JSX, Point, ViewRef } from "nsh";
+
+import { collectSessionSubtreeIds, undoArchive } from "@/components/session/sidebar/sessions/sessionSubtreeActions";
+import { openSessionLink } from "@/lib/router/openSessionFromRoute";
+import { sessionEvents } from "@/lib/sessionEvents";
+import type { ProjectActionRun } from "@/components/layout/useProjectActionsRunner";
+import { failureOfError, spaceFailureText } from "@/components/session/spaces/spaceFailureText";
+import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
+import { useGuestSurfaces } from "@/hooks/useGuestSurfaces";
+import { useDeviceInfo } from "@/lib/device";
+import { useGuestBadgeStore } from "@/lib/guests/badge-store";
+import { useI18n } from "@/lib/i18n/useI18n";
+import { getRuntimeKey } from "@/lib/runtime-switch";
+import { normalizeProjectActionDirectory } from "@/lib/projectActions";
+import { resolveSessionProject } from "@/lib/sessionProjectResolution";
+import { useGuestsStore } from "@/lib/guests/store";
+import { useMultiRunTitle } from "@/lib/multirun/useMultiRuns";
+import { spaceProjectDirectoryIn, useSpacesJourneyRead, useSpacesStore } from "@/lib/spaces/spaces-store";
+import { selectWorkflowsSurfaceAvailable } from "@/lib/workflows/availability";
+import { formatShortcutForDisplay } from "@/lib/shortcuts/bindings";
+import { UNASSIGNED_SHORTCUT } from "@/lib/shortcuts/combo";
+import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
+import { getEffectiveShortcutPrefix } from "@/lib/shortcuts/schema";
+import type { ShortcutActionId } from "@/lib/shortcuts/schema";
+import { railDockOf } from "@/lib/workspace/zones";
+import type { ContextZone } from "@/lib/workspace/zones";
+import { useEffectiveDirectory } from "@/hooks/useEffectiveDirectory";
+import { usePaletteShortcuts } from "@/hooks/usePaletteShortcuts";
+import { useProjectRepositories } from "@/hooks/useProjectRepositories";
+import { useDraftRemoteTarget } from "@/lib/locations/useDraftRemoteTarget";
+import { countChangedFiles } from "@/lib/projectRepositories";
+import { panelContentDirectory } from "@/lib/spaces/space-creation-requests";
+import { useSharedPagesSurfaceShown } from "@/components/chat/sharePages/sharedPagesShown";
+import { useSubagentsSurfaceShown } from "@/components/chat/subagents/panel";
+import { useRepositoryHostProvider } from "@/components/references/referenceSources";
+import { useSourceControlProvider, useSourceControlProviders } from "@/lib/source-control/providers/registry";
+import { useDirectoryStore as useAppDirectoryStore } from "@/stores/useDirectoryStore";
+import { useGitStore } from "@/stores/useGitStore";
+import { hasConnectedSourceControlAccount, useSourceControlAuthStore } from "@/stores/useSourceControlAuthStore";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { useProjectsStore } from "@/stores/useProjectsStore";
+import { useTerminalStore } from "@/stores/useTerminalStore";
+import { isChatCoveredByPage, normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUIStore";
+import { useSessionUIStore } from "@/sync/session-ui-store";
+import { useSessionWorktreeStore } from "@/sync/session-worktree-store";
+import { useIsSessionAiRenamePending } from "@/sync/use-session-ai-rename";
+
+import { contextPanelWindow, contextPanelWindowAvailable, createContextPanelWindow } from "../../host/context-panel-window";
+import { createWebContextWindow } from "../../host/web-context-window";
+import { Toaster } from "../../ui/sonner";
+import { ToasterScope } from "../../ui/toaster-scope";
+import { moveKnowledgeDeleteToasts } from "../../ui/pending-knowledge-deletes";
+import { ShortcutBridge } from "../../host/shortcut-bridge";
+import { currentTitleBar, titleBarChrome, windowControlsSide, windowDragEnabled } from "../../host/title-bar";
+import { setChatCovered } from "../../ported/components/layout/rightSlot";
+import { nativeSidebarLists } from "../../ported/components/session/sidebar/nativeSidebarLists";
+import { t } from "../../lib/i18n";
+import { memo, select, snapshot, track } from "../../state/bind";
+import { useHook } from "../../state/hooks/use-hook";
+import { syncGuestScope } from "./guest-scope";
+import { workStatusContextUsage } from "../chat/work-status-card";
+import { chatAreaWidth } from "../chat/work-status-placement";
+import { ArchiveView } from "../../ui/archive-view";
+import { archiveData } from "../sidebar/archive-data";
+import { MainCollisionBoundary } from "../../ui/dropdown-menu/dropdown-menu";
+import { ContextPanelRail } from "../../ui/context-panel-rail";
+import { ContextWindowLayout } from "../../ui/context-window-layout";
+import { DetachedPanelRail } from "../../ui/detached-panel-rail";
+import { ErrorBoundary } from "../../ui/error-boundary/error-boundary";
+import { IntegrationsCatalogView } from "../../ui/integrations-catalog-view";
+import { KeepAliveVisible } from "../../ui/keep-alive/keep-alive";
+import { ProjectActionsDialog } from "../../ui/project-actions-dialog";
+import { ScheduledTasksDialog } from "../../ui/scheduled-tasks-dialog";
+import { SourceBoardHost } from "./source-board";
+import { SharedTrustConfirmHost } from "../../ui/shared-trust-confirm-dialog";
+import { SpacesView } from "../../ui/spaces-view";
+import { UsageStatsView } from "../../ui/usage-stats-view";
+import { WorktreesView } from "../../ui/worktrees-view";
+import { Header } from "../../ui/header";
+import { Sidebar } from "../../ui/sidebar";
+import { SidebarTopBar } from "../../ui/sidebar-top-bar";
+import { ThemeBackdrop } from "../../ui/theme-backdrop";
+import { TitlebarLeftControls } from "../../ui/titlebar-left-controls";
+import {
+  activeProject,
+  activeSurface,
+  chatContext,
+  hasLocationMark,
+  normalizeDirectory,
+  openDirectory,
+  sameBadge,
+  sameLabel,
+  sameProject,
+  sameSurface,
+  nativeSessionLabel,
+  sessionLabel,
+  worktreeBadge,
+  worktreeBranch,
+} from "./shell-state";
+import { CommentsProvider } from "../comments/CommentsProvider";
+import { loadSurface } from "../load-surface";
+import { GlobalShortcuts } from "./global-shortcuts";
+import { OverviewHost } from "./overview";
+import { useProjectActionsRunner } from "./project-actions";
+import type { ProjectActionScope } from "./project-actions";
+import { sessionMenuPlacements } from "./session-menu-placement";
+import { SessionDialogsHost } from "./session-dialogs-host";
+import { watchExpandedZoneSidebar } from "./zone-fit-watch";
+
+export type SidebarListControlsSlot = { show: (controls: JSX.Element | null) => void };
+
+export type AppShellProps = {
+  chromeReady?: () => boolean;
+  sidebar?: JSX.Element;
+  renderSidebar?: (slot: { listControlsSlot: SidebarListControlsSlot }) => JSX.Element;
+  center: JSX.Element;
+  contextPanel?: JSX.Element;
+  onOpenAppMenu?: (point: Point) => void;
+  renderContextPanel?: (availableSize: () => number | undefined) => JSX.Element;
+  restoreContextPanelOwner?: () => void;
+  contextPanels?: (props: { zone: ContextZone; availableSize?: number; variant?: "center" | "side"; detached?: boolean; onDetach?: () => void }) => JSX.Element;
+  testID?: string;
+};
+
+type UiTranslate = ReturnType<typeof useI18n>["t"];
+
+const part = (id: string | undefined, name: string) => (id ? `${id}-${name}` : undefined);
+
+async function archiveSessionTree(id: string, uiT: UiTranslate): Promise<{ ok: boolean; undo?: () => void }> {
+  const ids = [id, ...collectSessionSubtreeIds(id, [], false)];
+  const reopenId = useSessionUIStore.getState().currentSessionId === id ? id : null;
+  const { archivedIds, failedIds } = await useSessionUIStore.getState().archiveSessions(ids);
+  if (failedIds.length > 0) return { ok: false };
+  const runtimeKey = getRuntimeKey();
+  return { ok: true, undo: () => void undoArchive(archivedIds, reopenId, runtimeKey, uiT) };
+}
+
+async function deleteSessionTree(id: string): Promise<{ ok: boolean }> {
+  const ids = [id, ...collectSessionSubtreeIds(id, [], true)];
+  const { failedIds } = await useSessionUIStore.getState().deleteSessions(ids);
+  return { ok: failedIds.length === 0 };
+}
+
+function SpacesPage() {
+  const spaces = useHook(() => {
+    const { t: uiT } = useI18n();
+    const { journey, error } = useSpacesJourneyRead();
+    return { journey, errorReason: error ? uiT("spaces.page.loadFailed", { reason: spaceFailureText(uiT, failureOfError(error)) }) : null };
+  });
+  return <SpacesView journey={spaces().journey} errorReason={spaces().errorReason} />;
+}
+
+const CONTEXT_WINDOW_TOASTER = "context-window";
+
+function ContextWindowToaster() {
+  cleanup(() => moveKnowledgeDeleteToasts(CONTEXT_WINDOW_TOASTER, undefined));
+  return <Toaster id={CONTEXT_WINDOW_TOASTER} />;
+}
+
+export function AppShell(props: AppShellProps) {
+  const contextAreaWidth = signal<number | undefined>(undefined);
+  const contextAreaHeight = signal<number | undefined>(undefined);
+  const listControls = signal<JSX.Element | null>(null);
+  const listControlsSlot: SidebarListControlsSlot = { show: (controls) => listControls.set(controls) };
+  const isSidebarOpen = select(useUIStore, (state) => state.isSidebarOpen);
+  const isMobile = select(useUIStore, (state) => state.isMobile);
+  const sessionTabsEnabled = select(useUIStore, (state) => state.sessionTabsEnabled);
+  const workVisible = select(useUIStore, (state) => state.workStatusPanelVisible);
+  const workEnabled = select(useUIStore, (state) => state.workStatusPanelEnabled);
+  const workFits = select(useUIStore, (state) => state.workStatusPanelFits);
+  const workOverlayOpen = select(useUIStore, (state) => state.workStatusOverlayOpen);
+  const contextSurfaceZones = select(useUIStore, (state) => state.contextSurfaceZones);
+  const railOrder = select(useUIStore, (state) => state.contextRailOrder);
+  const hiddenSurfaces = select(useUIStore, (state) => state.contextRailHiddenSurfaces);
+
+  const currentSessionId = select(useSessionUIStore, (state) => state.currentSessionId);
+  const isDraftOpen = select(useSessionUIStore, (state) => Boolean(state.newSessionDraft?.open));
+  const attachment = memo(() => {
+    const id = currentSessionId();
+    return id ? track(useSessionWorktreeStore).getAttachment(id) : undefined;
+  });
+  const labelForSession = (id: string | null) => sessionLabel(track(useGlobalSessionsStore), id)
+    ?? nativeSessionLabel(nativeSidebarLists().sessions, id);
+  const currentSession = memo(() => labelForSession(currentSessionId()), sameLabel);
+  const project = select(useProjectsStore, activeProject, sameProject);
+  const sessionDirectory = () => currentSession()?.directory ?? null;
+  const hooked = useHook(() => ({
+    runTitle: useMultiRunTitle(useUIStore((state) => state.runOverviewKey)),
+    draftSpace: useDraftRemoteTarget(),
+    homeDirectory: useAppDirectoryStore((state) => state.homeDirectory),
+    effectiveDirectory: useEffectiveDirectory(),
+    projectActionsMobile: useDeviceInfo().isMobile,
+  }));
+  const aiRenaming = useHook(() => {
+    const id = useSessionUIStore((state) => state.currentSessionId);
+    const sessionDir = useGlobalSessionsStore((state) => sessionLabel(state, id)?.directory ?? null);
+    return useIsSessionAiRenamePending(id ?? "", normalizeDirectory(sessionDir));
+  });
+  const directory = memo(() => openDirectory(track(useSessionUIStore), sessionDirectory(), hooked().draftSpace));
+  const gitBranch = memo(() => {
+    const open = directory();
+    return open ? track(useGitStore).directories.get(open)?.status?.current?.trim() ?? null : null;
+  });
+  const branch = memo(() => worktreeBranch(track(useSessionUIStore), sessionDirectory(), gitBranch()));
+  const isChatContext = memo(() => chatContext(track(useSessionUIStore), sessionDirectory(), hooked().homeDirectory));
+  const projectActionContext = memo(() => {
+    if (isChatContext()) return null;
+    const open = openDirectory(track(useSessionUIStore), sessionDirectory(), null);
+    const { projects, activeProjectId } = track(useProjectsStore);
+    const parent = spaceProjectDirectoryIn(track(useSpacesStore), open);
+    const owner = resolveSessionProject(projects, track(useSessionUIStore).availableWorktreesByProject, open, parent)
+      ?? projects.find((entry) => entry.id === activeProjectId);
+    return owner ? { projectRef: { id: owner.id, path: owner.path }, directory: open || owner.path } : null;
+  });
+  const actionScope = memo<ProjectActionScope | null>(() => {
+    const context = projectActionContext();
+    const space = hooked().draftSpace;
+    if (!context || hooked().projectActionsMobile || space?.kind === "preparing") return null;
+    const directory = normalizeProjectActionDirectory(space?.kind === "ready" ? space.directory : context.directory);
+    if (!directory) return null;
+    return {
+      project: context.projectRef, directory,
+      projectDirectory: normalizeProjectActionDirectory(context.projectRef.path), runtime: getRuntimeKey(),
+    };
+  }, (a, b) => a === b || Boolean(a && b && a.project.id === b.project.id && a.project.path === b.project.path
+    && a.directory === b.directory && a.runtime === b.runtime));
+  const actionRunner = useProjectActionsRunner(actionScope, () => hooked().effectiveDirectory);
+  const projectActionsDialogOpen = select(useUIStore, (state) => state.isProjectActionsDialogOpen);
+  const actionTab = (state: ReturnType<typeof useTerminalStore.getState>, run: ProjectActionRun) =>
+    state.getDirectoryState(run.directory)?.tabs.find((tab) => tab.id === run.tabId);
+  const actionPreviewUrl = select(useTerminalStore, (state) => {
+    const runner = actionRunner();
+    const run = runner?.shown ? runner.runOf(runner.shown) : null;
+    return run ? actionTab(state, run)?.previewUrl ?? null : null;
+  });
+  const actionAgentBadges = memo(() => {
+    const runner = actionRunner();
+    if (!runner) return {};
+    const state = track(useTerminalStore);
+    const badges: Record<string, boolean> = {};
+    for (const action of runner.actions) {
+      const run = runner.runOf(action);
+      const purpose = run ? actionTab(state, run)?.purpose : null;
+      if (purpose?.type === "project-action" && purpose.agentSessionId) badges[action.id] = true;
+    }
+    return badges;
+  });
+  const badge = memo(() => worktreeBadge(attachment(), {
+    pending: t("gitView.empty.worktreeSetupInProgress"),
+    missing: t("sessions.sidebar.group.worktreeMissing"),
+  }), sameBadge);
+
+  const directoryKey = memo(() => {
+    const effective = hooked().effectiveDirectory;
+    return effective ? normalizeContextPanelDirectoryKey(effective) : "";
+  });
+  effect(() => {
+    const key = directoryKey();
+    if (!key) return;
+    return watchExpandedZoneSidebar(key);
+  });
+  const panelState = memo(() => {
+    const key = directoryKey();
+    return key ? track(useUIStore).contextPanelByDirectory[key] : undefined;
+  });
+  const showsGitBadge = () => Boolean(directoryKey()) && !workVisible() && !hiddenSurfaces().includes("git");
+  const changedFilesCount = getRegisteredRuntimeAPIs() ? useHook(() => {
+    const visible = showsGitBadge();
+    const { draftSpace, effectiveDirectory } = hooked();
+    const repositories = useProjectRepositories(panelContentDirectory(draftSpace, effectiveDirectory), { visible, background: true });
+    return visible ? countChangedFiles(repositories) : 0;
+  }) : () => 0;
+  const sourceControlConnected = useHook(() => {
+    const key = directoryKey();
+    return useSourceControlAuthStore((state) => hasConnectedSourceControlAccount(state.entries, key || undefined));
+  });
+  const trackerDescriptor = useHook(() => {
+    const providers = useSourceControlProviders();
+    const repositoryProvider = useRepositoryHostProvider(directoryKey() || null);
+    const descriptor = useSourceControlProvider(repositoryProvider === "none" ? null : repositoryProvider ?? providers[0]?.id);
+    return repositoryProvider === "none" ? null : descriptor;
+  });
+  const receivedPagesShown = useHook(() => useSharedPagesSurfaceShown());
+  const subagentsShown = useHook(() => useSubagentsSurfaceShown());
+  const guestBadges = select(useGuestBadgeStore, (state) => state.countByGuest);
+  const workflowsAvailable = select(useUIStore, selectWorkflowsSurfaceAvailable);
+  const switcher = loadSurface(() => props.chromeReady?.() !== false, () => import("../session-switcher"));
+  const switcherSources = computed(() => switcher()?.headerSessionSwitcherSources());
+  const sessionMenuPlacement = sessionMenuPlacements();
+  const railAtBottom = () => railDockOf(contextSurfaceZones() ?? {}) === "bottom";
+  const webPanel = props.contextPanels ? createWebContextWindow(() => hooked().effectiveDirectory) : null;
+  const detached = () => Boolean(webPanel?.detached() || (props.contextPanels && contextPanelWindow()));
+  const railProps = () => ({
+    directoryKey: directoryKey(),
+    contextSurfaceZones: contextSurfaceZones(),
+    panelState: panelState(),
+    railOrder: railOrder(),
+    hiddenSurfaces: hiddenSurfaces(),
+    changedFilesCount: changedFilesCount(),
+    sourceControlConnected: sourceControlConnected(),
+    trackerDescriptor: trackerDescriptor(),
+    receivedPagesShown: receivedPagesShown(),
+    subagentsShown: subagentsShown(),
+    workflowsShown: workflowsAvailable() && Boolean(hooked().effectiveDirectory),
+    guestSurfaces: guestSurfaces(),
+    guestBadges: guestBadges(),
+    surfaceShortcut,
+    terminalShortcut: shortcutLabel("toggle_terminal", ""),
+    onOpenSurface: (key, mode) => snapshot(useUIStore).openContextSurface(key, mode),
+    onClearGuestBadge: (pluginId) => snapshot(useGuestBadgeStore).clearBadge(pluginId),
+  } satisfies Parameters<typeof ContextPanelRail>[0]);
+  const renderPanelWindow = (returnToOwner: () => void) => (
+    <ToasterScope.Provider value={CONTEXT_WINDOW_TOASTER}>
+      <View class="flex-1">
+        <ContextWindowLayout
+          testID="context-window"
+          effectiveDirectory={hooked().effectiveDirectory ?? ""}
+          rail={{ ...railProps(), testID: "context-window-rail", onReturnToOwner: returnToOwner }}
+          renderPanel={(zone, variant) => (
+            <CommentsProvider>{props.contextPanels?.({ zone, variant }) ?? null}</CommentsProvider>
+          )}
+        />
+        <ContextWindowToaster />
+      </View>
+    </ToasterScope.Provider>
+  );
+  const panelWindow = webPanel ?? (props.contextPanels && contextPanelWindowAvailable
+    ? createContextPanelWindow(renderPanelWindow, props.restoreContextPanelOwner)
+    : null);
+  const detachPanel = () => !isMobile() && !detached() && (!webPanel || webPanel.available()) ? panelWindow?.open : undefined;
+
+  const shortcutOverrides = select(useUIStore, (state) => state.shortcutOverrides);
+  const shortcutLabel = (action: ShortcutActionId, unassigned?: string) =>
+    formatShortcutForDisplay(getEffectiveShortcutCombo(action, shortcutOverrides()), unassigned);
+  const surfaceShortcut = (orderNumber: number) => {
+    const prefix = getEffectiveShortcutPrefix("switch_context_surface", shortcutOverrides());
+    return prefix && prefix !== UNASSIGNED_SHORTCUT ? formatShortcutForDisplay(`${prefix}+${orderNumber === 10 ? "0" : orderNumber}`) : undefined;
+  };
+  const titlebarControlsWidth = signal<number | undefined>(undefined);
+  const headerHeight = signal<number | undefined>(undefined);
+  const uiT = useHook(() => useI18n().t);
+  useHook(() => usePaletteShortcuts());
+  syncGuestScope();
+  const guestSurfaces = useHook(() => useGuestSurfaces());
+
+  const covered = select(useUIStore, isChatCoveredByPage);
+  const surface = memo(() => activeSurface(track(useUIStore), track(useGuestsStore).guests, track(useProjectsStore).projects, hooked().runTitle), sameSurface);
+  const runOpen = select(useUIStore, (state) => state.runOverviewKey !== null);
+  const runSurface = loadSurface(runOpen, () => import("../multirun/MultirunScreen"));
+  const scheduledOpen = select(useUIStore, (state) => state.isScheduledTasksDialogOpen);
+  const archiveOpen = select(useUIStore, (state) => state.isArchivePageOpen);
+  const overviewOpen = select(useUIStore, (state) => state.isOverviewOpen);
+  const worktreesOpen = select(useUIStore, (state) => state.worktreesPageProjectId !== null);
+  const usageOpen = select(useUIStore, (state) => state.isUsageStatsPageOpen);
+  const catalogOpen = select(useUIStore, (state) => state.isIntegrationsCatalogOpen);
+  const sourceBoardOpen = select(useUIStore, (state) => state.isSourceBoardOpen);
+  const sourceBoardOpened = signal(false);
+  effect(() => {
+    if (sourceBoardOpen()) sourceBoardOpened.set(true);
+  });
+  const guestPageOpen = select(useUIStore, (state) => state.openGuestPageId !== null);
+  const spacesOpen = select(useUIStore, (state) => state.isolatedSpacesEnabled && state.spacesPageProjectId !== null);
+  const settingsOpen = select(useUIStore, (state) => state.isSettingsDialogOpen);
+  const chatActive = () => !covered() && !settingsOpen();
+  const closeSurfaces = () => snapshot(useUIStore).closeMainSurfaces();
+  effect(() => {
+    const active = covered();
+    untracked(() => setChatCovered(active));
+  });
+  cleanup(() => setChatCovered(false));
+  effect(() => useSessionUIStore.subscribe((state, prev) => {
+    const sessionSelected = Boolean(state.currentSessionId) && state.currentSessionId !== prev.currentSessionId;
+    const draftOpened = Boolean(state.newSessionDraft?.open) && state.newSessionDraft !== prev.newSessionDraft;
+    if (sessionSelected || draftOpened) closeSurfaces();
+  }));
+
+  const mainView = signal<ViewRef | null>(null);
+  const center = () => (
+    <View testID={part(props.testID, "main")} ref={mainView.set} role="region" class="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+      <MainCollisionBoundary.Provider value={mainView}>
+        <View class="absolute inset-0" style={{ visibility: covered() ? "hidden" : "visible" }} accessibilityElementsHidden={covered()}>
+          <KeepAliveVisible.Provider value={chatActive}>
+            <ErrorBoundary>{props.center}</ErrorBoundary>
+          </KeepAliveVisible.Provider>
+        </View>
+        {() => {
+          const MultirunScreen = runSurface()?.MultirunScreen;
+          return runOpen() && MultirunScreen
+            ? <ErrorBoundary><MultirunScreen testID={part(props.testID, "run")} /></ErrorBoundary>
+            : null;
+        }}
+        {scheduledOpen() ? <ErrorBoundary><ScheduledTasksDialog /></ErrorBoundary> : null}
+        {archiveOpen() ? <ErrorBoundary><ArchiveView sessions={archiveData().sessions} buckets={archiveData().buckets} labelOf={archiveData().labelOf}
+          parentTitles={archiveData().parentTitles} sessionsStatus={archiveData().sessionsStatus}
+          requestDelete={(sessions) => sessionEvents.requestDelete({ sessions: [...sessions], mode: "session" })}
+          openSessionLink={(sessionId: string, messageId: string | null) => { void openSessionLink(sessionId, messageId); }} /></ErrorBoundary> : null}
+        {catalogOpen() ? <ErrorBoundary><IntegrationsCatalogView directory={hooked().effectiveDirectory ?? null} /></ErrorBoundary> : null}
+        {usageOpen() ? (
+          <View testID={part(props.testID, "usage")} class="absolute inset-0 z-10 bg-background">
+            <ErrorBoundary><UsageStatsView /></ErrorBoundary>
+          </View>
+        ) : null}
+        {sourceBoardOpened() ? <ErrorBoundary><SourceBoardHost open={sourceBoardOpen()} /></ErrorBoundary> : null}
+        {overviewOpen() ? <ErrorBoundary><OverviewHost /></ErrorBoundary> : null}
+        {worktreesOpen() ? <ErrorBoundary><WorktreesView /></ErrorBoundary> : null}
+        {spacesOpen() ? <ErrorBoundary><SpacesPage /></ErrorBoundary> : null}
+        {guestPageOpen() ? <View testID={part(props.testID, "guest")} class="absolute inset-0 z-10 bg-background" /> : null}
+      </MainCollisionBoundary.Provider>
+    </View>
+  );
+
+  if (webPanel?.parent) {
+    return <View class="flex-1 bg-background">{webPanel.ready() ? renderPanelWindow(webPanel.bringBack) : null}</View>;
+  }
+  return (
+    <View
+      testID={props.testID}
+      class="relative h-full flex-row bg-background"
+    >
+      {isMobile() ? null : <ShortcutBridge />}
+      {isMobile() ? null : <GlobalShortcuts />}
+      {projectActionsDialogOpen() ? <ProjectActionsDialog runner={actionRunner()} runStartedByAgentByActionId={actionAgentBadges()} /> : null}
+      <SharedTrustConfirmHost />
+      <ErrorBoundary><SessionDialogsHost testID={part(props.testID, "session-dialogs")} /></ErrorBoundary>
+      <TitlebarLeftControls
+        testID={part(props.testID, "titlebar")}
+        toggleSidebarShortcut={shortcutLabel("toggle_sidebar")}
+        newSessionShortcut={shortcutLabel("new_chat", "")}
+        onWidthChange={titlebarControlsWidth.set}
+        height={currentTitleBar().height}
+        startInset={currentTitleBar().startInset}
+        windowControls={{ usesFramelessChrome: titleBarChrome() === "frameless", side: windowControlsSide() }}
+        onOpenAppMenu={props.onOpenAppMenu}
+      />
+      <View class="min-w-0 flex-1 flex-row overflow-hidden">
+        {props.renderSidebar || props.sidebar ? (
+          <Sidebar
+            testID={part(props.testID, "sidebar")}
+            isOpen={isSidebarOpen()}
+            isMobile={isMobile()}
+            class="border-border"
+            topBar={props.renderSidebar ? <SidebarTopBar actionsSlotRef={() => undefined} titlebarStartInset={currentTitleBar().startInset} dragEnabled={windowDragEnabled()} titlebarControlsWidth={titlebarControlsWidth()} headerHeight={headerHeight() ?? currentTitleBar().height}>{listControls()}</SidebarTopBar> : undefined}
+          >
+            {/* Keep the reveal accessor as the slot value: Sidebar can read the slot untracked. */}
+            {() => props.renderSidebar ? props.renderSidebar({ listControlsSlot }) : props.sidebar}
+          </Sidebar>
+        ) : null}
+        <View class="relative min-w-0 flex-1 flex-col overflow-hidden">
+          <ThemeBackdrop />
+          <Header
+            testID={part(props.testID, "header")}
+            titlebar={{ ...currentTitleBar(), controlsWidth: titlebarControlsWidth(), drag: windowDragEnabled() }}
+            onHeaderHeight={(height) => { if (height > 0) headerHeight.set(height); }}
+            sidebarOpen={isSidebarOpen()}
+            isMobile={isMobile()}
+            isVSCode={false}
+            sessionTabsEnabled={sessionTabsEnabled()}
+            currentSessionId={currentSessionId()}
+            currentSession={currentSession()}
+            sessionById={labelForSession}
+            listedSessionById={(id) => nativeSidebarLists().sessions.find((session) => session.id === id)}
+            isNewSessionDraftOpen={isDraftOpen()}
+            isCurrentSessionAiRenaming={aiRenaming()}
+            activeProject={project()}
+            openDirectory={directory()}
+            branch={branch()}
+            worktreeBadge={badge()}
+            isChatContext={isChatContext()}
+            hasLocationMark={hasLocationMark(directory())}
+            workStatus={{ visible: workVisible(), enabled: workEnabled(), fits: workFits(), overlayOpen: workOverlayOpen() }}
+            setWorkStatusEnabled={(enabled) => snapshot(useUIStore).setWorkStatusPanelEnabled(enabled)}
+            setWorkStatusOverlayOpen={(open) => snapshot(useUIStore).setWorkStatusOverlayOpen(open)}
+            registryShortcuts
+            renameSession={(id, title) => snapshot(useSessionUIStore).updateSessionTitle(id, title)}
+            archiveSessionTree={(id) => archiveSessionTree(id, uiT())}
+            deleteSessionTree={deleteSessionTree}
+            sessionSwitcherSources={switcherSources()?.()}
+            sessionListShortcutLabel={shortcutLabel("open_session_list", "")}
+            activeSurface={surface()}
+            closeSurface={closeSurfaces}
+            sessionMenuPlacement={sessionMenuPlacement}
+            contextReading={workStatusContextUsage()?.reading ?? undefined}
+            contextDirectory={hooked().effectiveDirectory ?? null}
+            contextTotalCost={workStatusContextUsage()?.totalCost ?? null}
+            projectActionsContext={projectActionContext()}
+            projectActionsRunner={actionRunner()}
+            projectActionPreviewUrl={actionPreviewUrl()}
+            projectActionAgentBadges={actionAgentBadges()}
+            allProjectActionsShortcut={shortcutLabel("open_project_actions", "")}
+          />
+          <View testID={part(props.testID, "workspace")} class={`relative min-h-0 flex-1 overflow-hidden ${railAtBottom() ? "flex-col" : "flex-row"}`}>
+            <View
+              testID={part(props.testID, "row")}
+              class="relative min-h-0 min-w-0 flex-1 flex-row overflow-hidden"
+              onLayout={({ bounds }) => {
+                contextAreaHeight.set(Math.round(bounds.size.height) || undefined);
+                const width = Math.round(bounds.size.width);
+                chatAreaWidth.set(bounds.size.width);
+                contextAreaWidth.set(width || undefined);
+              }}
+            >
+              {props.contextPanels ? (
+                <>
+                  {props.contextPanels({ zone: "left", get availableSize() { return contextAreaWidth(); }, get detached() { return detached(); }, get onDetach() { return detachPanel(); } })}
+                  <View class="min-h-0 min-w-0 flex-1 flex-col">
+                    {center()}
+                    {props.contextPanels({ zone: "bottom", get availableSize() { return contextAreaHeight(); }, get detached() { return detached(); }, get onDetach() { return detachPanel(); } })}
+                  </View>
+                  {props.contextPanels({ zone: "right", get availableSize() { return contextAreaWidth(); }, get detached() { return detached(); }, get onDetach() { return detachPanel(); } })}
+                </>
+              ) : <>{center()}{props.renderContextPanel ? props.renderContextPanel(contextAreaWidth) : props.contextPanel ?? null}</>}
+            </View>
+            {props.chromeReady?.() === false ? null : detached() && panelWindow ? (
+              <DetachedPanelRail
+                testID={part(props.testID, "detached-rail")}
+                horizontal={railAtBottom()}
+                showContextPanelWindow={panelWindow.show}
+                bringContextPanelBack={panelWindow.bringBack}
+              />
+            ) : directoryKey() ? (
+              <ContextPanelRail
+                {...railProps()}
+                testID={part(props.testID, "rail")}
+                detachAvailable={Boolean(detachPanel())}
+                onDetach={detachPanel()}
+              />
+            ) : null}
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+}

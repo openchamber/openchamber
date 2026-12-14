@@ -1,0 +1,47 @@
+[
+  {
+    "id": "copy-hint-hover",
+    "from": "command-output-base",
+    "steps": [
+      { "hover": "command-output-base-copy" },
+      { "waitFor": "command-output-base-copy-tooltip" }
+    ]
+  },
+  {
+    "id": "copy-hint-focus",
+    "from": "command-output-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "command-output-base-copy-tooltip" }
+    ]
+  },
+  {
+    "id": "copy-hint-leave",
+    "from": "command-output-base",
+    "steps": [
+      { "hover": "command-output-base-copy" },
+      { "waitFor": "command-output-base-copy-tooltip" },
+      { "hover": "command-output-base" }
+    ]
+  },
+  {
+    "id": "copy-by-press",
+    "from": "command-output-base",
+    "steps": [{ "press": "command-output-base-copy" }]
+  },
+  {
+    "id": "copy-by-enter",
+    "from": "command-output-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "copy-by-space",
+    "from": "command-output-base",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "copy-empty",
+    "from": "command-output-empty",
+    "steps": [{ "press": "command-output-empty-copy" }]
+  }
+]

@@ -62,13 +62,13 @@ test("a failed send keeps a newer image of the same name with its own bytes", as
 
   const restored = drafts.failed("a", { text: "first [image.png] ", attachments: first }, "down", token);
 
-  expect(restored?.text).toBe("second [image.png] [image-2.png] ");
+  expect(restored?.text).toBe("second [image.png] \n\nfirst [image-2.png] ");
   expect(restored?.attachments.map((file) => [file.id, file.filename])).toEqual([[2, "image.png"], [1, "image-2.png"]]);
   const bytes = await Promise.all((restored?.attachments ?? []).map(async (file) => [...(await file.file!.bytes())]));
   expect(bytes).toEqual([[2, 2], [1, 1]]);
 });
 
-test("a failed image is restored when the newer draft only mentions its name", () => {
+test("a failed send comes back after the newer draft that only mentions its image", () => {
   const drafts = createLiveDrafts();
   const failed = [image(1)];
   drafts.edit("a", "first [image.png] ", failed);
@@ -77,7 +77,7 @@ test("a failed image is restored when the newer draft only mentions its name", (
 
   const restored = drafts.failed("a", { text: "first [image.png] ", attachments: failed }, "down", token);
 
-  expect(restored?.text).toBe("look at [image.png] please");
+  expect(restored?.text).toBe("look at [image.png] please\n\nfirst [image.png] ");
   expect(restored?.attachments.map((file) => file.id)).toEqual([1]);
 });
 
@@ -93,11 +93,60 @@ test("a failure from an older send leaves a newer send alone", () => {
   expect(drafts.draft("a").text).toBe("");
 });
 
-test("restoring a failed upload leaves a removed citation out of the newer draft", () => {
+test("a failed send restores its cited file without bringing back a removed citation from newer edits", () => {
   const drafts = createLiveDrafts();
   const sent = { text: "first [a.png]", attachments: [image(1, "a.png")] };
   const token = drafts.sent("a")!;
   drafts.edit("a", "second", [image(2, "b.png")]);
   const restored = drafts.failed("a", sent, "down", token);
-  expect(restored?.text).toBe("second [a.png] ");
+  expect(restored?.text).toBe("second\n\nfirst [a.png]");
+  expect(restored?.attachments.map((file) => file.filename)).toEqual(["a.png"]);
+});
+
+test("moving a draft does not revive a removed citation or attach it to another draft's bracketed text", () => {
+  const drafts = createLiveDrafts();
+  drafts.edit("source", "Reworded", [image(1, "removed.png"), image(2, "also-removed.png")]);
+  drafts.edit("destination", "Plain text [removed.png]", []);
+  drafts.move("source", "destination");
+  expect(drafts.draft("destination")).toEqual({ text: "Plain text [removed.png]\n\nReworded", attachments: [] });
+});
+
+test("moving to an empty draft keeps only the attachments the text still cites", () => {
+  const drafts = createLiveDrafts();
+  drafts.edit("source", "Keep [kept.png]", [image(1, "removed.png"), image(2, "kept.png")]);
+  drafts.move("source", "destination");
+  const moved = drafts.draft("destination");
+  expect(moved.text).toBe("Keep [kept.png]");
+  expect(moved.attachments.map((file) => file.id)).toEqual([2]);
+});
+
+test("a move into a draft that has text keeps both, renaming a taken file name", () => {
+  const drafts = createLiveDrafts();
+  drafts.edit("new", "typed meanwhile [image.png] ", [image(2)]);
+  drafts.edit("", "before any session [image.png] ", [image(1)]);
+  drafts.move("", "new");
+  const moved = drafts.draft("new");
+  expect(moved.text).toBe("typed meanwhile [image.png] \n\nbefore any session [image-2.png] ");
+  expect(moved.attachments.map((file) => [file.id, file.filename])).toEqual([[2, "image.png"], [1, "image-2.png"]]);
+  expect(drafts.draft("").text).toBe("");
+});
+
+test("a failed send typed again word for word comes back once", () => {
+  const drafts = createLiveDrafts();
+  drafts.edit("a", "same", []);
+  const token = drafts.sent("a")!;
+  drafts.edit("a", "same", []);
+  expect(drafts.failed("a", { text: "same", attachments: [] }, "down", token)?.text).toBe("same");
+});
+
+test("a failed send renames each cited file once, even when a new name is another cited name", () => {
+  const drafts = createLiveDrafts();
+  const sent = { text: "see [report.png] and [report-2.png]", attachments: [image(1, "report.png"), image(2, "report-2.png")] };
+  const token = drafts.sent("a")!;
+  drafts.edit("a", "later [report.png]", [image(3, "report.png")]);
+  const restored = drafts.failed("a", sent, "down", token);
+  const [first, second] = (restored?.attachments ?? []).slice(1);
+  expect(restored?.attachments.map((file) => file.id)).toEqual([3, 1, 2]);
+  expect(new Set(restored?.attachments.map((file) => file.filename)).size).toBe(3);
+  expect(restored?.text).toBe(`later [report.png]\n\nsee [${first.filename}] and [${second.filename}]`);
 });

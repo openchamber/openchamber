@@ -1,0 +1,77 @@
+[
+  {
+    "id": "multirun-agent-selector-trigger-hover",
+    "from": "multirun-agent-selector-base",
+    "steps": [{ "hover": "multirun-agent-selector-base" }]
+  },
+  {
+    "id": "multirun-agent-selector-trigger-focus",
+    "from": "multirun-agent-selector-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "multirun-agent-selector-open",
+    "from": "multirun-agent-selector-base",
+    "steps": [
+      { "press": "multirun-agent-selector-base" },
+      { "waitFor": "multirun-agent-selector-base-item-build" }
+    ]
+  },
+  {
+    "id": "multirun-agent-selector-option-hover",
+    "from": "multirun-agent-selector-base",
+    "steps": [
+      { "press": "multirun-agent-selector-base" },
+      { "waitFor": "multirun-agent-selector-base-item-plan" },
+      { "hover": "multirun-agent-selector-base-item-plan" }
+    ]
+  },
+  {
+    "id": "multirun-agent-selector-picked",
+    "from": "multirun-agent-selector-base",
+    "steps": [
+      { "press": "multirun-agent-selector-base" },
+      { "waitFor": "multirun-agent-selector-base-item-plan" },
+      { "press": "multirun-agent-selector-base-item-plan" }
+    ]
+  },
+  {
+    "id": "multirun-agent-selector-key-highlight",
+    "from": "multirun-agent-selector-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "multirun-agent-selector-base-item-plan" },
+      { "key": "ArrowDown" }
+    ]
+  },
+  {
+    "id": "multirun-agent-selector-key-picked",
+    "from": "multirun-agent-selector-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "multirun-agent-selector-base-item-plan" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "multirun-agent-selector-dismissed",
+    "from": "multirun-agent-selector-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "multirun-agent-selector-base-item-build" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "multirun-agent-selector-rtl-open",
+    "from": "multirun-agent-selector-rtl",
+    "steps": [
+      { "press": "multirun-agent-selector-rtl" },
+      { "waitFor": "multirun-agent-selector-rtl-item-plan" }
+    ]
+  }
+]

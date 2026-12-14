@@ -1,0 +1,47 @@
+[
+  {
+    "id": "detached-panel-rail-show-hint",
+    "from": "detached-panel-rail-base",
+    "steps": [
+      { "hover": "detached-panel-rail-base-show" },
+      { "waitFor": "detached-panel-rail-base-show-tooltip" }
+    ]
+  },
+  {
+    "id": "detached-panel-rail-return-hint",
+    "from": "detached-panel-rail-horizontal",
+    "steps": [
+      { "hover": "detached-panel-rail-horizontal-return" },
+      { "waitFor": "detached-panel-rail-horizontal-return-tooltip" }
+    ]
+  },
+  {
+    "id": "detached-panel-rail-dismiss-hint",
+    "from": "detached-panel-rail-base",
+    "steps": [
+      { "hover": "detached-panel-rail-base-show" },
+      { "waitFor": "detached-panel-rail-base-show-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "detached-panel-rail-pointer-actions",
+    "from": "detached-panel-rail-narrow",
+    "steps": [
+      { "press": "detached-panel-rail-narrow-show" },
+      { "press": "detached-panel-rail-narrow-return" }
+    ]
+  },
+  {
+    "id": "detached-panel-rail-keyboard-actions",
+    "from": "detached-panel-rail-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "detached-panel-rail-base-show-tooltip" },
+      { "key": "Enter" },
+      { "key": "Tab" },
+      { "waitFor": "detached-panel-rail-base-return-tooltip" },
+      { "key": "Space" }
+    ]
+  }
+]

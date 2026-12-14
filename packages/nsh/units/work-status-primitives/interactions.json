@@ -1,0 +1,13 @@
+[
+  { "id": "wsp-collapsible-stored-opened", "from": "wsp-collapsible-stored", "steps": [{ "press": "wsp-collapsible-stored-toggle" }] },
+  { "id": "wsp-collapsible-expanded-folded", "from": "wsp-collapsible-expanded", "steps": [{ "press": "wsp-collapsible-expanded-toggle" }] },
+  { "id": "wsp-collapsible-collapsed-hover", "from": "wsp-collapsible-collapsed", "steps": [{ "hover": "wsp-collapsible-collapsed-toggle" }] },
+  { "id": "wsp-collapsible-collapsed-focus", "from": "wsp-collapsible-collapsed", "steps": [{ "focus": "wsp-collapsible-collapsed-toggle" }] },
+  { "id": "wsp-collapsible-collapsed-content-opened", "from": "wsp-collapsible-collapsed-content", "steps": [{ "press": "wsp-collapsible-collapsed-content-toggle" }] },
+  { "id": "wsp-collapsible-title-action-pressed", "from": "wsp-collapsible-title-action", "steps": [{ "press": "wsp-collapsible-title-action-title-action-button" }] },
+  { "id": "wsp-collapsible-touch-folded", "from": "wsp-collapsible-touch", "steps": [{ "press": "wsp-collapsible-touch-toggle" }] },
+  { "id": "wsp-row-button-hover", "from": "wsp-row-button", "steps": [{ "hover": "wsp-row-button" }] },
+  { "id": "wsp-row-button-focus", "from": "wsp-row-button", "steps": [{ "focus": "wsp-row-button" }] },
+  { "id": "wsp-row-tooltip-hover", "from": "wsp-row-tooltip", "steps": [{ "hover": "wsp-row-tooltip" }, { "waitFor": "wsp-row-tooltip-tooltip" }] },
+  { "id": "wsp-action-hover", "from": "wsp-action-warning", "steps": [{ "hover": "wsp-action-warning" }] }
+]

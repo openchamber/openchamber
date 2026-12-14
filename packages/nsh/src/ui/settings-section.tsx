@@ -1,11 +1,14 @@
 import { context, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import type { SettingsSearchAvailabilityContext } from "@/lib/settings/search";
+import { useUIStore } from "@/stores/useUIStore";
 
 import { t } from "../lib/i18n";
+import { select } from "../state/bind";
 import { Button } from "./button";
 import { Checkbox } from "./checkbox";
 import { cx } from "./class-names";
+import { Icon, type IconName } from "./icon";
 import { Radio } from "./radio";
 import { settingsAnchor } from "./settings-anchors";
 import { SettingsInfoHint } from "./settings-info-hint";
@@ -33,7 +36,7 @@ export const SETTINGS_OPTION_STACK_CLASS = "flex flex-col gap-1.5";
 
 export const SETTINGS_PAGE_TITLE_CLASS = "text-[17px] leading-[1.25] font-semibold tracking-[-0.01em] text-muted-foreground";
 
-export const SETTINGS_SECTION_TITLE_CLASS = "text-[14px] leading-[1.2] font-semibold text-foreground";
+export const SETTINGS_SECTION_TITLE_CLASS = "text-[14px] leading-[1.35] font-semibold text-foreground";
 
 const SETTINGS_GROUP_TITLE_CLASS = "text-[13.5px] leading-[1.2] font-medium text-foreground";
 
@@ -168,6 +171,7 @@ export type SettingsSectionProps = {
 
 export function SettingsSection(props: SettingsSectionProps) {
   const anchor = settingsAnchor(() => props.settingsItem);
+  const isMobile = select(useUIStore, (state) => state.isMobile);
   return () => {
     const { title, description, titleAccessory, info, headerAction, divider = false, settingsItem, testID } = props;
     const hasHeader = title != null || description != null || headerAction != null || info != null;
@@ -182,7 +186,7 @@ export function SettingsSection(props: SettingsSectionProps) {
                   class={cx("flex flex-row flex-wrap content-center items-center gap-x-2 gap-y-1", headerAction != null && "min-h-7")}
                 >
                   {isText(title) ? (
-                    <Text testID={part(testID, "title")} role="header" accessibilityLevel={2} class={cx(SETTINGS_SECTION_TITLE_CLASS, "max-w-full")}>
+                    <Text testID={part(testID, "title")} role="header" accessibilityLevel={2} class={cx(isMobile() ? "text-[15px] leading-[1.2] font-semibold text-foreground" : SETTINGS_SECTION_TITLE_CLASS, "max-w-full")}>
                       {String(title)}
                     </Text>
                   ) : (
@@ -236,10 +240,11 @@ export type SettingsGroupTitleProps = {
 };
 
 export function SettingsGroupTitle(props: SettingsGroupTitleProps) {
+  const isMobile = select(useUIStore, (state) => state.isMobile);
   return () => {
     const tag = props.as ?? "h3";
     const heading = tag === "div" ? {} : { role: "header" as const, accessibilityLevel: tag === "h2" ? 2 : 3 };
-    const classes = cx(SETTINGS_GROUP_TITLE_CLASS, props.class);
+    const classes = cx(isMobile() ? "text-[14px] leading-[1.2] font-medium text-foreground" : SETTINGS_GROUP_TITLE_CLASS, props.class);
     return isText(props.children) ? (
       <Text testID={props.testID} class={classes} {...heading}>
         {String(props.children)}
@@ -521,6 +526,7 @@ export function SettingsRadioGroup(props: SettingsRadioGroupProps) {
 export type SettingsChipOption<T extends string> = {
   value: T;
   label: JSX.Element;
+  icon?: IconName;
   disabled?: boolean;
   selectedClass?: string;
   tooltip?: JSX.Element;
@@ -584,7 +590,7 @@ export function SettingsChipGroup<T extends string>(props: SettingsChipGroupProp
       {props.options.map((option) => {
         const selected = props.value === option.value;
         const chipID = option.testID ?? part(props.testID, `chip-${option.value}`);
-        const chip = isText(option.label) ? (
+        const chip = !option.icon && isText(option.label) ? (
           <Button
             testID={chipID}
             variant="ghost"
@@ -605,7 +611,8 @@ export function SettingsChipGroup<T extends string>(props: SettingsChipGroupProp
             class={settingsChipClassName(selected, option.selectedClass)}
             onPress={() => props.onChange(option.value)}
           >
-            {option.label}
+            {option.icon ? <Icon name={option.icon} class="size-3.5" /> : null}
+            {isText(option.label) ? <Text>{String(option.label)}</Text> : option.label}
           </Button>
         );
         if (!option.tooltip) return chip;

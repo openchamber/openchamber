@@ -1,0 +1,10 @@
+[
+  {
+    "id": "tool-part-diff-preview-gaps-hover",
+    "from": "tool-part-diff-preview-gaps",
+    "steps": [
+      { "waitFor": "tool-part-diff-preview-gaps-row-3-separator" },
+      { "hover": "tool-part-diff-preview-gaps-row-3-separator" }
+    ]
+  }
+]

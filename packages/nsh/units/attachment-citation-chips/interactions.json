@@ -1,0 +1,57 @@
+[
+  {
+    "id": "attachment-citation-chips-click",
+    "from": "attachment-citation-chips-mixed",
+    "steps": [
+      { "press": "attachment-citation-chips-mixed-0" },
+      { "waitFor": "attachment-citation-chips-mixed-opened" }
+    ]
+  },
+  {
+    "id": "attachment-citation-chips-unopenable-click",
+    "from": "attachment-citation-chips-mixed",
+    "steps": [{ "press": "attachment-citation-chips-mixed-11" }]
+  },
+  {
+    "id": "attachment-citation-chips-hover",
+    "from": "attachment-citation-chips-mixed",
+    "steps": [{ "hover": "attachment-citation-chips-mixed-0" }]
+  },
+  {
+    "id": "attachment-citation-chips-label-hover",
+    "from": "attachment-citation-chips-label",
+    "steps": [{ "hover": "attachment-citation-chips-label-4" }]
+  },
+  {
+    "id": "attachment-citation-chips-keyboard-focus",
+    "from": "attachment-citation-chips-mixed",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "attachment-citation-chips-enter",
+    "from": "attachment-citation-chips-mixed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "attachment-citation-chips-mixed-opened" }
+    ]
+  },
+  {
+    "id": "attachment-citation-chips-space",
+    "from": "attachment-citation-chips-mixed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "attachment-citation-chips-mixed-opened" }
+    ]
+  },
+  {
+    "id": "attachment-citation-chips-rtl-click",
+    "from": "attachment-citation-chips-rtl",
+    "steps": [
+      { "press": "attachment-citation-chips-rtl-19" },
+      { "waitFor": "attachment-citation-chips-rtl-opened" }
+    ]
+  }
+]

@@ -1,0 +1,153 @@
+[
+  {
+    "id": "managed-ssh-credentials-discover-pressed",
+    "from": "managed-ssh-credentials-unselected",
+    "steps": [
+      {
+        "press": "managed-ssh-credentials-unselected-discover"
+      },
+      {
+        "waitFor": "managed-ssh-credentials-unselected-candidate-0-confirm"
+      }
+    ]
+  },
+  {
+    "id": "managed-ssh-credentials-fingerprint-confirmed",
+    "from": "managed-ssh-credentials-unselected",
+    "steps": [
+      {
+        "press": "managed-ssh-credentials-unselected-discover"
+      },
+      {
+        "waitFor": "managed-ssh-credentials-unselected-candidate-0-confirm"
+      },
+      {
+        "press": "managed-ssh-credentials-unselected-candidate-0-confirm"
+      }
+    ]
+  },
+  {
+    "id": "managed-ssh-credentials-key-imported",
+    "from": "managed-ssh-credentials-unselected",
+    "steps": [
+      {
+        "press": "managed-ssh-credentials-unselected-discover"
+      },
+      {
+        "waitFor": "managed-ssh-credentials-unselected-candidate-0-confirm"
+      },
+      {
+        "press": "managed-ssh-credentials-unselected-candidate-0-confirm"
+      },
+      {
+        "press": "managed-ssh-credentials-unselected-candidate-0-import"
+      }
+    ]
+  },
+  {
+    "id": "managed-ssh-credentials-passphrase-typed",
+    "from": "managed-ssh-credentials-discovered",
+    "steps": [
+      {
+        "type": "managed-ssh-credentials-discovered-passphrase",
+        "text": "secret"
+      }
+    ]
+  },
+  {
+    "id": "managed-ssh-credentials-retry-pressed",
+    "from": "managed-ssh-credentials-error",
+    "steps": [
+      {
+        "press": "managed-ssh-credentials-error-load"
+      }
+    ]
+  },
+  {
+    "id": "managed-ssh-credentials-fingerprint-unconfirmed",
+    "from": "managed-ssh-credentials-unselected",
+    "steps": [
+      {
+        "press": "managed-ssh-credentials-unselected-discover"
+      },
+      {
+        "waitFor": "managed-ssh-credentials-unselected-candidate-0-confirm"
+      },
+      {
+        "press": "managed-ssh-credentials-unselected-candidate-0-confirm"
+      },
+      {
+        "press": "managed-ssh-credentials-unselected-candidate-0-confirm"
+      }
+    ]
+  },
+  {
+    "id": "managed-ssh-credentials-import-rejected-shown",
+    "from": "managed-ssh-credentials-import-rejected",
+    "steps": [
+      {
+        "press": "managed-ssh-credentials-import-rejected-discover"
+      },
+      {
+        "waitFor": "managed-ssh-credentials-import-rejected-candidate-0-confirm"
+      },
+      {
+        "press": "managed-ssh-credentials-import-rejected-candidate-0-confirm"
+      },
+      {
+        "press": "managed-ssh-credentials-import-rejected-candidate-0-import"
+      }
+    ]
+  },
+  {
+    "id": "managed-ssh-credentials-discover-focused",
+    "from": "managed-ssh-credentials-unselected",
+    "steps": [
+      {
+        "focus": "managed-ssh-credentials-unselected-discover"
+      }
+    ]
+  },
+  {
+    "id": "managed-ssh-credentials-discover-by-keyboard",
+    "from": "managed-ssh-credentials-unselected",
+    "steps": [
+      {
+        "focus": "managed-ssh-credentials-unselected-discover"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "managed-ssh-credentials-unselected-candidate-0-confirm"
+      }
+    ]
+  },
+  {
+    "id": "managed-ssh-credentials-confirm-by-keyboard",
+    "from": "managed-ssh-credentials-unselected",
+    "steps": [
+      {
+        "press": "managed-ssh-credentials-unselected-discover"
+      },
+      {
+        "waitFor": "managed-ssh-credentials-unselected-candidate-0-confirm"
+      },
+      {
+        "focus": "managed-ssh-credentials-unselected-candidate-0-confirm"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "managed-ssh-credentials-picker-opened",
+    "from": "managed-ssh-credentials-long",
+    "steps": [
+      {
+        "press": "managed-ssh-credentials-long-picker"
+      }
+    ]
+  }
+]

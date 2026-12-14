@@ -1,0 +1,121 @@
+[
+  {
+    "id": "multirun-branch-selector-base-focused",
+    "from": "multirun-branch-selector-base",
+    "steps": [
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "multirun-branch-selector-base-hover-trigger",
+    "from": "multirun-branch-selector-base",
+    "steps": [
+      { "hover": "multirun-branch-selector-base" }
+    ]
+  },
+  {
+    "id": "multirun-branch-selector-local-group",
+    "from": "multirun-branch-selector-local-only",
+    "steps": [
+      { "press": "multirun-branch-selector-local-only" },
+      { "waitFor": "multirun-branch-selector-local-only-item-feature/local" }
+    ]
+  },
+  {
+    "id": "multirun-branch-selector-remote-group",
+    "from": "multirun-branch-selector-remote-only",
+    "steps": [
+      { "press": "multirun-branch-selector-remote-only" },
+      { "waitFor": "multirun-branch-selector-remote-only-item-remotes/origin/main" }
+    ]
+  },
+  {
+    "id": "multirun-branch-selector-remote-selected",
+    "from": "multirun-branch-selector-base",
+    "steps": [
+      { "press": "multirun-branch-selector-base" },
+      { "waitFor": "multirun-branch-selector-base-item-remotes/origin/main" },
+      { "press": "multirun-branch-selector-base-item-remotes/origin/main" }
+    ]
+  },
+  {
+    "id": "multirun-branch-selector-base-open",
+    "from": "multirun-branch-selector-base",
+    "steps": [
+      { "press": "multirun-branch-selector-base" },
+      { "waitFor": "multirun-branch-selector-base-item-remotes/origin/main" }
+    ]
+  },
+  {
+    "id": "multirun-branch-selector-base-hover-item",
+    "from": "multirun-branch-selector-base",
+    "steps": [
+      { "press": "multirun-branch-selector-base" },
+      { "waitFor": "multirun-branch-selector-base-item-develop" },
+      { "hover": "multirun-branch-selector-base-item-develop" }
+    ]
+  },
+  {
+    "id": "multirun-branch-selector-long-open",
+    "from": "multirun-branch-selector-long",
+    "steps": [
+      { "press": "multirun-branch-selector-long" },
+      { "waitFor": "multirun-branch-selector-long-item-main" }
+    ]
+  },
+  {
+    "id": "multirun-branch-selector-base-escape",
+    "from": "multirun-branch-selector-base",
+    "steps": [
+      { "press": "multirun-branch-selector-base" },
+      { "waitFor": "multirun-branch-selector-base-item-develop" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "multirun-branch-selector-base-keyboard",
+    "from": "multirun-branch-selector-base",
+    "steps": [
+      { "focus": "multirun-branch-selector-base" },
+      { "key": "ArrowDown" },
+      { "waitFor": "multirun-branch-selector-base-item-develop" },
+      { "key": "Home" },
+      { "key": "ArrowDown" },
+      { "key": "ArrowDown" },
+      { "key": "ArrowUp" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "multirun-branch-selector-base-focus-restored",
+    "from": "multirun-branch-selector-base",
+    "steps": [
+      { "focus": "multirun-branch-selector-base" },
+      { "key": "ArrowDown" },
+      { "waitFor": "multirun-branch-selector-base-item-develop" },
+      { "key": "Escape" },
+      { "key": "Space" },
+      { "waitFor": "multirun-branch-selector-base-item-develop" }
+    ]
+  },
+  {
+    "id": "multirun-branch-selector-tab-skips-disabled",
+    "from": "multirun-branch-selector-empty",
+    "steps": [
+      { "focus": "multirun-branch-selector-empty" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "multirun-branch-selector-full-width-item-develop" }
+    ]
+  },
+  {
+    "id": "multirun-branch-selector-rtl-translated-open",
+    "from": "multirun-branch-selector-base",
+    "steps": [
+      { "press": "multirun-branch-selector-arabic" },
+      { "waitFor": "multirun-branch-selector-arabic-ready" },
+      { "press": "multirun-branch-selector-base" },
+      { "waitFor": "multirun-branch-selector-base-item-remotes/origin/main" }
+    ]
+  }
+]

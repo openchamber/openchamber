@@ -102,7 +102,7 @@ const writeKey = (userDataDir) => {
   return key;
 };
 
-export const startControlServer = async ({ userDataDir, getInfo, handlers, onMainAttached, onMainDetached, log }) => {
+export const startControlServer = async ({ userDataDir, getInfo, handlers, onMainAttached, onMainWelcomed, onMainDetached, log }) => {
   const runDir = ensureRunDirectory(userDataDir);
   const endpoint = controlEndpoint(userDataDir);
   const mains = new Set();
@@ -129,7 +129,10 @@ export const startControlServer = async ({ userDataDir, getInfo, handlers, onMai
         session = { socket, request: requester.request };
         const observer = message.role === 'observer';
         (observer ? observers : mains).add(session);
-        sendMessage(socket, { t: 'welcome', proof: proofFor(key, 'server', message.nonce), info: getInfo() });
+        const onWritten = !observer && onMainWelcomed
+          ? (error) => { if (!error && mains.has(session)) onMainWelcomed(); }
+          : undefined;
+        sendMessage(socket, { t: 'welcome', proof: proofFor(key, 'server', message.nonce), info: getInfo() }, onWritten);
         if (!observer) onMainAttached?.(session);
         return undefined;
       }

@@ -1,0 +1,62 @@
+[
+  { "id": "review-cards-draft-editing", "from": "review-cards-draft-base", "steps": [{ "press": "review-cards-draft-base-card-edit" }] },
+  { "id": "review-cards-draft-whole-file-editing", "from": "review-cards-draft-whole-file", "steps": [{ "press": "review-cards-draft-whole-file-card-edit" }] },
+  { "id": "review-cards-draft-deleting", "from": "review-cards-draft-hanging", "steps": [{ "press": "review-cards-draft-hanging-card-delete" }] },
+  { "id": "review-cards-draft-edit-hover", "from": "review-cards-draft-base", "steps": [{ "hover": "review-cards-draft-base-card-edit" }] },
+  { "id": "review-cards-thread-replying", "from": "review-cards-thread-base", "steps": [{ "press": "review-cards-thread-base-card-reply-open" }, { "waitFor": "review-cards-thread-base-card-reply-form" }] },
+  {
+    "id": "review-cards-thread-reply-typed",
+    "from": "review-cards-thread-base",
+    "steps": [
+      { "press": "review-cards-thread-base-card-reply-open" },
+      { "waitFor": "review-cards-thread-base-card-reply-input-field" },
+      { "type": "review-cards-thread-base-card-reply-input-field", "text": "Added the test in login.test.ts" }
+    ]
+  },
+  {
+    "id": "review-cards-thread-reply-sent",
+    "from": "review-cards-thread-base",
+    "steps": [
+      { "press": "review-cards-thread-base-card-reply-open" },
+      { "waitFor": "review-cards-thread-base-card-reply-input-field" },
+      { "type": "review-cards-thread-base-card-reply-input-field", "text": "Added the test" },
+      { "press": "review-cards-thread-base-card-reply-send" },
+      { "waitFor": "review-cards-thread-base-card-reply-open" }
+    ]
+  },
+  {
+    "id": "review-cards-thread-reply-escape",
+    "from": "review-cards-thread-base",
+    "steps": [
+      { "press": "review-cards-thread-base-card-reply-open" },
+      { "waitFor": "review-cards-thread-base-card-reply-input-field" },
+      { "focus": "review-cards-thread-base-card-reply-input-field" },
+      { "key": "Escape" },
+      { "waitFor": "review-cards-thread-base-card-reply-open" }
+    ]
+  },
+  {
+    "id": "review-cards-thread-reply-cancelled",
+    "from": "review-cards-thread-base",
+    "steps": [
+      { "press": "review-cards-thread-base-card-reply-open" },
+      { "waitFor": "review-cards-thread-base-card-reply-cancel" },
+      { "press": "review-cards-thread-base-card-reply-cancel" },
+      { "waitFor": "review-cards-thread-base-card-reply-open" }
+    ]
+  },
+  {
+    "id": "review-cards-thread-reply-busy",
+    "from": "review-cards-thread-hanging",
+    "steps": [
+      { "press": "review-cards-thread-hanging-card-reply-open" },
+      { "waitFor": "review-cards-thread-hanging-card-reply-input-field" },
+      { "type": "review-cards-thread-hanging-card-reply-input-field", "text": "Added the test" },
+      { "press": "review-cards-thread-hanging-card-reply-send" }
+    ]
+  },
+  { "id": "review-cards-thread-resolving", "from": "review-cards-thread-hanging", "steps": [{ "press": "review-cards-thread-hanging-card-resolve" }] },
+  { "id": "review-cards-thread-expanded", "from": "review-cards-thread-resolved", "steps": [{ "press": "review-cards-thread-resolved-card" }, { "waitFor": "review-cards-thread-resolved-card-actions" }] },
+  { "id": "review-cards-thread-expanded-rtl", "from": "review-cards-thread-resolved-rtl", "steps": [{ "press": "review-cards-thread-resolved-rtl-card" }, { "waitFor": "review-cards-thread-resolved-rtl-card-actions" }] },
+  { "id": "review-cards-thread-collapsed-hover", "from": "review-cards-thread-resolved", "steps": [{ "hover": "review-cards-thread-resolved-card" }] }
+]

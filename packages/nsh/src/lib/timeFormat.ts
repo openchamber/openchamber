@@ -1,4 +1,4 @@
-import { currentIntlLocale } from "./i18n";
+import { currentIntlLocale, t } from "./i18n";
 import { dateToLocaleString, dateToLocaleTimeString, type DateTimeFormatOptions } from "./i18n/intl";
 
 export type TimeFormatPreference = "auto" | "12h" | "24h";
@@ -29,11 +29,40 @@ export const formatTimeForPreference = (
   });
 };
 
+export function formatMessageTimestamp(timestamp: number, preference: TimeFormatPreference): string {
+  const date = new Date(timestamp);
+  const time = formatTimeForPreference(date, preference);
+  if (!time) return "";
+
+  const today = new Date();
+  const sameDay = (other: Date) => date.getFullYear() === other.getFullYear()
+    && date.getMonth() === other.getMonth() && date.getDate() === other.getDate();
+  if (sameDay(today)) return time;
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (sameDay(yesterday)) return t("common.date.yesterdayWithTime", { time });
+
+  const month = dateToLocaleString(date, currentIntlLocale(), { month: "short" });
+  const year = date.getFullYear() === today.getFullYear() ? "" : `, ${date.getFullYear()}`;
+  return `${month} ${date.getDate()}${year}, ${time}`;
+}
+
 export const formatMinutesOrHours = (totalSeconds: number): string => {
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
   return `${minutes}m ${totalSeconds % 60}s`;
+};
+
+export const formatTurnDuration = (durationMs: number): string => {
+  if (durationMs < 60_000) return `${(durationMs / 1000).toFixed(1)}s`;
+  return formatMinutesOrHours(Math.round(durationMs / 1000));
+};
+
+export const formatSettledToolDuration = (start: number, end: number): string => {
+  const elapsedMs = Math.max(0, end - start);
+  if (elapsedMs >= 60_000) return formatMinutesOrHours(Math.floor(elapsedMs / 1000));
+  return `${Math.max(0.1, elapsedMs / 1000).toFixed(1)}s`;
 };
 
 export const formatDateTimeForPreference = (

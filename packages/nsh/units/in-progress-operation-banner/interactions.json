@@ -1,0 +1,61 @@
+[
+  {
+    "id": "in-progress-operation-banner-continuing",
+    "from": "in-progress-operation-banner-base",
+    "steps": [
+      { "press": "in-progress-operation-banner-base-continue" },
+      { "waitFor": "in-progress-operation-banner-base-continue-pending" }
+    ]
+  },
+  {
+    "id": "in-progress-operation-banner-aborting",
+    "from": "in-progress-operation-banner-base",
+    "steps": [
+      { "press": "in-progress-operation-banner-base-abort" },
+      { "waitFor": "in-progress-operation-banner-base-abort-pending" }
+    ]
+  },
+  {
+    "id": "in-progress-operation-banner-abort-tooltip",
+    "from": "in-progress-operation-banner-base",
+    "steps": [
+      { "hover": "in-progress-operation-banner-base-abort-trigger" },
+      { "waitFor": "in-progress-operation-banner-base-abort-tooltip" }
+    ]
+  },
+  {
+    "id": "in-progress-operation-banner-continue-tooltip",
+    "from": "in-progress-operation-banner-base",
+    "steps": [
+      { "hover": "in-progress-operation-banner-base-continue-trigger" },
+      { "waitFor": "in-progress-operation-banner-base-continue-tooltip" }
+    ]
+  },
+  {
+    "id": "in-progress-operation-banner-resolve-tooltip",
+    "from": "in-progress-operation-banner-one-conflict",
+    "steps": [
+      { "hover": "in-progress-operation-banner-one-conflict-resolve-trigger" },
+      { "waitFor": "in-progress-operation-banner-one-conflict-resolve-tooltip" }
+    ]
+  },
+  {
+    "id": "in-progress-operation-banner-keyboard-continue",
+    "from": "in-progress-operation-banner-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "in-progress-operation-banner-base-continue-pending" }
+    ]
+  },
+  {
+    "id": "in-progress-operation-banner-keyboard-abort",
+    "from": "in-progress-operation-banner-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "in-progress-operation-banner-base-abort-pending" }
+    ]
+  }
+]

@@ -28,3 +28,12 @@ test("the message results have a way back that preserves the query", async () =>
   await app.waitFor("id:omni-all-messages");
   expect(app.shows("id:omni-new-session")).toBe(false);
 });
+
+test("the palette shows again when it opens after it was closed", async () => {
+  const app = await openUnit("command-palette");
+  await app.type("id:omni-root >> label:Command Palette", "terminal");
+  await app.keyboard.press("return");
+  expect(app.shows("id:omni-root")).toBe(false);
+  await app.press("id:reopen");
+  await app.waitFor("id:omni-new-session");
+});

@@ -1,0 +1,9 @@
+[
+  { "id": "source-board-view-narrow-open", "from": "source-board-view-narrow", "steps": [{ "press": "source-board-view-narrow-toggle" }, { "waitFor": "source-board-view-narrow-dropdown" }] },
+  { "id": "source-board-view-narrow-dismiss", "from": "source-board-view-narrow", "steps": [{ "press": "source-board-view-narrow-toggle" }, { "focus": "source-board-view-narrow-search" }, { "key": "Escape" }] },
+  { "id": "source-board-view-keyboard-resize", "from": "source-board-view-split", "steps": [{ "focus": "source-board-view-split-resize" }, { "key": "ArrowRight" }] },
+  { "id": "source-board-view-rtl-resize", "from": "source-board-view-rtl", "steps": [{ "focus": "source-board-view-rtl-resize" }, { "key": "ArrowRight" }] },
+  { "id": "source-board-view-refresh-hover", "from": "source-board-view-split", "steps": [{ "hover": "source-board-view-split-refresh" }] },
+  { "id": "source-board-view-retry-keyboard", "from": "source-board-view-error", "steps": [{ "focus": "source-board-view-error-retry" }, { "key": "Enter" }] },
+  { "id": "source-board-view-mobile-close", "from": "source-board-view-mobile-empty", "steps": [{ "press": "source-board-view-mobile-empty-close" }] }
+]

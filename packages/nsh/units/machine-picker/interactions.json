@@ -1,0 +1,41 @@
+[
+  {
+    "id": "machine-picker-hover",
+    "from": "machine-picker-base",
+    "steps": [{ "hover": "machine-picker-base-000000000001" }]
+  },
+  {
+    "id": "machine-picker-focus",
+    "from": "machine-picker-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "machine-picker-press",
+    "from": "machine-picker-base",
+    "steps": [
+      { "press": "machine-picker-base-000000000001" },
+      { "waitFor": "machine-picker-base-picked" }
+    ]
+  },
+  {
+    "id": "machine-picker-enter",
+    "from": "machine-picker-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "machine-picker-base-picked" }
+    ]
+  },
+  {
+    "id": "machine-picker-space",
+    "from": "machine-picker-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Shift+Tab" },
+      { "key": "Space" },
+      { "waitFor": "machine-picker-base-picked" }
+    ]
+  }
+]

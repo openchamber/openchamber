@@ -359,7 +359,7 @@ const KEYS = {
 }
 
 /** One browser tab, driven the way a user drives the app: pointer, keyboard, URL. */
-class Page {
+export class Page {
   constructor(client) {
     this.client = client
     this.requests = trackDataRequests(client, { debug: Boolean(process.env.SHOTS_DEBUG) })
@@ -939,10 +939,11 @@ const stop = async (code) => {
   await runCleanups()
   process.exit(code)
 }
-process.once("SIGINT", () => { void stop(130) })
-process.once("SIGTERM", () => { void stop(143) })
 
+// Only when run as the command: a script that imports Page keeps its own signal handling.
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.once("SIGINT", () => { void stop(130) })
+  process.once("SIGTERM", () => { void stop(143) })
   main().then(() => stop(0), (error) => {
     console.error(`[shots] failed: ${error.stack ?? error.message}`)
     void stop(1)

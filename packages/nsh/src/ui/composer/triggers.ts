@@ -49,12 +49,13 @@ function emojiTrigger(value: string, cursor: number): Trigger | null {
   return { ...found, query: found.query.toLowerCase() };
 }
 
-export function resolveTrigger(value: string, cursor: number): Trigger | null {
+/** `snippetsEnabled` is React's snippet picker setting: off, "#" opens nothing and stays plain text. */
+export function resolveTrigger(value: string, cursor: number, snippetsEnabled = true): Trigger | null {
   if (cursor < 0 || cursor > value.length) return null;
   return (
     commandTrigger(value, cursor) ??
     inlineTrigger(value, cursor, SIGILS.skill, "skill") ??
-    inlineTrigger(value, cursor, SIGILS.snippet, "snippet") ??
+    (snippetsEnabled ? inlineTrigger(value, cursor, SIGILS.snippet, "snippet") : null) ??
     inlineTrigger(value, cursor, ["@"], "mention") ??
     emojiTrigger(value, cursor)
   );

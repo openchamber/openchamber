@@ -1,0 +1,99 @@
+[
+  {
+    "id": "html-render-frame-fullscreen-open",
+    "from": "html-render-frame",
+    "steps": [
+      {
+        "hover": "html-render-frame-frame"
+      },
+      {
+        "press": "html-render-frame-fullscreen"
+      },
+      {
+        "waitFor": "html-render-frame-dialog"
+      }
+    ]
+  },
+  {
+    "id": "html-render-frame-fullscreen-escape",
+    "from": "html-render-frame",
+    "steps": [
+      {
+        "hover": "html-render-frame-frame"
+      },
+      {
+        "press": "html-render-frame-fullscreen"
+      },
+      {
+        "waitFor": "html-render-frame-dialog"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "html-render-frame-fullscreen-keyboard",
+    "from": "html-render-frame",
+    "steps": [
+      {
+        "focus": "html-render-frame-fullscreen"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "html-render-frame-dialog"
+      }
+    ]
+  },
+  {
+    "id": "html-render-frame-host-declined",
+    "from": "html-render-frame-waiting",
+    "steps": [
+      {
+        "waitFor": "html-render-frame-decline"
+      },
+      {
+        "press": "html-render-frame-decline"
+      }
+    ]
+  },
+  {
+    "id": "html-render-frame-decline-rejected",
+    "from": "html-render-frame-rejected",
+    "steps": [
+      {
+        "waitFor": "html-render-frame-decline"
+      },
+      {
+        "press": "html-render-frame-decline"
+      }
+    ]
+  },
+  {
+    "id": "html-render-frame-note-open",
+    "from": "html-render-frame-waiting",
+    "steps": [
+      {
+        "press": "html-render-frame-note-toggle"
+      }
+    ]
+  },
+  {
+    "id": "html-render-frame-note-only",
+    "from": "html-render-frame-waiting",
+    "steps": [
+      {
+        "press": "html-render-frame-note-toggle"
+      },
+      {
+        "type": "html-render-frame-note-input-field",
+        "text": "Looks good"
+      },
+      {
+        "press": "html-render-frame-note-send"
+      }
+    ]
+  }
+]

@@ -8,11 +8,11 @@ import { resolveSessionProject } from "@/lib/sessionProjectResolution";
 import { spaceProjectDirectoryIn, useSpacesStore } from "@/lib/spaces/spaces-state";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
+import { handSessionToLead } from "@/sync/session-lead";
 
 import { t } from "../lib/i18n";
 import { openLeadAppearance } from "../ported/components/session/leadAppearanceRequest";
 import { nativeSidebarLists, nativeSidebarProjectWorktrees } from "../ported/components/session/sidebar/nativeSidebarLists";
-import { handSessionToLead } from "../ported/sync/session-lead";
 import { select, track } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";
 import { DropdownMenuItem, DropdownMenuSub } from "./dropdown-menu/dropdown-menu";

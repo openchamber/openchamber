@@ -1,0 +1,47 @@
+diff --git a/crates/nsh-platform-linux/src/text.rs b/crates/nsh-platform-linux/src/text.rs
+index c7d24c1..d92df6b 100644
+--- a/crates/nsh-platform-linux/src/text.rs
++++ b/crates/nsh-platform-linux/src/text.rs
+@@ -1600,6 +1600,25 @@ impl TextEngine for PangoTextEngine {
+             shape.set_start_index(start as u32);
+             shape.set_end_index(end as u32);
+             attrs.insert(shape);
++            // A span's padding stays on the line of the span's own text
++            // beside it, as a CSS inline box's padding does: no line break
++            // between the padding and the span's first or last character.
++            if a.height.0 <= 0.0 {
++                let same = |i: u32| text.span_at(i).map(|s| s.style) == Some(style);
++                let joined = if end < s.len() && same(a.index + 1) {
++                    Some((start, end + s[end..].chars().next().map_or(0, char::len_utf8)))
++                } else if a.index > 0 && same(a.index - 1) {
++                    s[..start].char_indices().next_back().map(|(i, _)| (i, end))
++                } else {
++                    None
++                };
++                if let Some((from, to)) = joined {
++                    let mut keep = no_breaks();
++                    keep.set_start_index(from as u32);
++                    keep.set_end_index(to as u32);
++                    attrs.insert(keep);
++                }
++            }
+             attachments.push((start as u32, top.0));
+             attachment_extents.push((a.index, a.width.0));
+         }
+@@ -2021,6 +2040,16 @@ fn measure_font_map() -> pango::FontMap {
+     unsafe { pango::FontMap::from_glib_full(map.cast::<pango::ffi::PangoFontMap>()) }
+ }
+ 
++/// `pango_attr_allow_breaks_new(FALSE)`: no line break inside the range
++/// (Pango 1.44; the bindings expose it only behind their `v1_44` feature).
++fn no_breaks() -> pango::Attribute {
++    use glib::translate::FromGlibPtrFull;
++    unsafe extern "C" {
++        fn pango_attr_allow_breaks_new(allow_breaks: glib::ffi::gboolean) -> *mut pango::ffi::PangoAttribute;
++    }
++    unsafe { pango::Attribute::from_glib_full(pango_attr_allow_breaks_new(glib::ffi::GFALSE)) }
++}
++
+ mod fontconfig {
+     //! Fontconfig and PangoFc functions the bindings lack: an app font for
+     //! a Fontconfig font map without `pango_font_map_add_font_file`, which

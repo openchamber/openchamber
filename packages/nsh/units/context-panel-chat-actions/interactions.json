@@ -1,0 +1,100 @@
+[
+  {
+    "id": "context-panel-chat-actions-toolbar-hover",
+    "from": "context-panel-chat-actions-base",
+    "steps": [
+      { "hover": "context-panel-chat-actions-base" },
+      { "waitFor": "context-panel-chat-actions-base-tooltip" }
+    ]
+  },
+  {
+    "id": "context-panel-chat-actions-toolbar-focus",
+    "from": "context-panel-chat-actions-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "context-panel-chat-actions-base-tooltip" }
+    ]
+  },
+  {
+    "id": "context-panel-chat-actions-toolbar-dismiss",
+    "from": "context-panel-chat-actions-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "context-panel-chat-actions-base-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "context-panel-chat-actions-toolbar-press",
+    "from": "context-panel-chat-actions-base",
+    "steps": [
+      { "press": "context-panel-chat-actions-base" },
+      { "waitFor": "context-panel-chat-actions-base-navigated" }
+    ]
+  },
+  {
+    "id": "context-panel-chat-actions-toolbar-enter",
+    "from": "context-panel-chat-actions-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "context-panel-chat-actions-base-navigated" }
+    ]
+  },
+  {
+    "id": "context-panel-chat-actions-toolbar-space",
+    "from": "context-panel-chat-actions-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "context-panel-chat-actions-base-navigated" }
+    ]
+  },
+  {
+    "id": "context-panel-chat-actions-menu-keyboard-open",
+    "from": "context-panel-chat-actions-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Shift+F10" },
+      { "waitFor": "context-panel-chat-actions-menu-item" }
+    ]
+  },
+  {
+    "id": "context-panel-chat-actions-menu-keyboard-select",
+    "from": "context-panel-chat-actions-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Shift+F10" },
+      { "waitFor": "context-panel-chat-actions-menu-item" },
+      { "key": "ArrowDown" },
+      { "key": "Home" },
+      { "key": "Enter" },
+      { "waitFor": "context-panel-chat-actions-base-navigated" }
+    ]
+  },
+  {
+    "id": "context-panel-chat-actions-menu-dismiss",
+    "from": "context-panel-chat-actions-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Shift+F10" },
+      { "waitFor": "context-panel-chat-actions-menu-item" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "context-panel-chat-actions-menu-press",
+    "from": "context-panel-chat-actions-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Shift+F10" },
+      { "waitFor": "context-panel-chat-actions-menu-item" },
+      { "press": "context-panel-chat-actions-menu-item" },
+      { "waitFor": "context-panel-chat-actions-base-navigated" }
+    ]
+  }
+]

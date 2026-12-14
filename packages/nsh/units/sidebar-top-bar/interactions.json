@@ -1,0 +1,17 @@
+[
+  {
+    "id": "sidebar-top-bar-action-pressed",
+    "from": "sidebar-top-bar-base",
+    "steps": [{ "press": "sidebar-top-bar-base-action" }]
+  },
+  {
+    "id": "sidebar-top-bar-action-keyboard",
+    "from": "sidebar-top-bar-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "sidebar-top-bar-action-hovered",
+    "from": "sidebar-top-bar-base",
+    "steps": [{ "hover": "sidebar-top-bar-base-action" }]
+  }
+]

@@ -1,0 +1,137 @@
+[
+  {
+    "id": "machine-row-menu-open",
+    "from": "machine-row-base",
+    "steps": [
+      {
+        "press": "machine-row-base-actions"
+      },
+      {
+        "waitFor": "machine-row-base-rename"
+      }
+    ]
+  },
+  {
+    "id": "machine-row-rename-open",
+    "from": "machine-row-base",
+    "steps": [
+      {
+        "press": "machine-row-base-actions"
+      },
+      {
+        "waitFor": "machine-row-base-rename"
+      },
+      {
+        "press": "machine-row-base-rename"
+      },
+      {
+        "waitFor": "machine-row-base-name-input"
+      }
+    ]
+  },
+  {
+    "id": "machine-row-slots-open",
+    "from": "machine-row-base",
+    "steps": [
+      {
+        "press": "machine-row-base-actions"
+      },
+      {
+        "waitFor": "machine-row-base-slots"
+      },
+      {
+        "press": "machine-row-base-slots"
+      },
+      {
+        "waitFor": "machine-row-base-slots-input"
+      }
+    ]
+  },
+  {
+    "id": "machine-row-remove-open",
+    "from": "machine-row-base",
+    "steps": [
+      {
+        "press": "machine-row-base-actions"
+      },
+      {
+        "waitFor": "machine-row-base-remove"
+      },
+      {
+        "press": "machine-row-base-remove"
+      },
+      {
+        "waitFor": "machine-row-base-submit"
+      }
+    ]
+  },
+  {
+    "id": "machine-row-remove-cancelled",
+    "from": "machine-row-base",
+    "steps": [
+      {
+        "press": "machine-row-base-actions"
+      },
+      {
+        "waitFor": "machine-row-base-remove"
+      },
+      {
+        "press": "machine-row-base-remove"
+      },
+      {
+        "waitFor": "machine-row-base-cancel"
+      },
+      {
+        "press": "machine-row-base-cancel"
+      }
+    ]
+  },
+  {
+    "id": "machine-row-menu-escaped",
+    "from": "machine-row-base",
+    "steps": [
+      {
+        "press": "machine-row-base-actions"
+      },
+      {
+        "waitFor": "machine-row-base-rename"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "machine-row-actions-focused",
+    "from": "machine-row-base",
+    "steps": [
+      {
+        "focus": "machine-row-base-actions"
+      }
+    ]
+  },
+  {
+    "id": "machine-row-menu-open-by-keyboard",
+    "from": "machine-row-base",
+    "steps": [
+      {
+        "focus": "machine-row-base-actions"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "machine-row-base-rename"
+      }
+    ]
+  },
+  {
+    "id": "machine-row-checkout-hover",
+    "from": "machine-row-checkout",
+    "steps": [
+      {
+        "hover": "machine-row-checkout-checkout-proj_app"
+      }
+    ]
+  }
+]

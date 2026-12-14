@@ -1,0 +1,19 @@
+[
+  {
+    "id": "invite-panel-open-with-keyboard",
+    "from": "invite-panel-closed",
+    "steps": [
+      { "focus": "invite-panel-closed" },
+      { "key": "Enter" },
+      { "waitFor": "invite-panel-closed-qr" }
+    ]
+  },
+  {
+    "id": "invite-panel-cancel-with-keyboard",
+    "from": "invite-panel-open",
+    "steps": [
+      { "focus": "invite-panel-open-cancel" },
+      { "key": "Enter" }
+    ]
+  }
+]

@@ -1,0 +1,63 @@
+[
+  {
+    "id": "chat-error-boundary-open-details",
+    "from": "chat-error-boundary-base",
+    "steps": [
+      { "press": "chat-error-boundary-base-details-summary" },
+      { "waitFor": "chat-error-boundary-base-details-trace" }
+    ]
+  },
+  {
+    "id": "chat-error-boundary-toggle-details-by-keyboard",
+    "from": "chat-error-boundary-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "chat-error-boundary-base-details-trace" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "chat-error-boundary-summary-hover",
+    "from": "chat-error-boundary-base",
+    "steps": [
+      { "hover": "chat-error-boundary-base-details-summary" }
+    ]
+  },
+  {
+    "id": "chat-error-boundary-reset-chat",
+    "from": "chat-error-boundary-base",
+    "steps": [
+      { "press": "chat-error-boundary-base-repair" },
+      { "press": "chat-error-boundary-base-reset" },
+      { "waitFor": "chat-error-boundary-base-chat" }
+    ]
+  },
+  {
+    "id": "chat-error-boundary-retry-by-keyboard",
+    "from": "chat-error-boundary-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "chat-error-boundary-base-reset" }
+    ]
+  },
+  {
+    "id": "chat-error-boundary-switch-to-healthy",
+    "from": "chat-error-boundary-base",
+    "steps": [
+      { "press": "chat-error-boundary-base-healthy-session" },
+      { "waitFor": "chat-error-boundary-base-chat" }
+    ]
+  },
+  {
+    "id": "chat-error-boundary-switch-to-failing",
+    "from": "chat-error-boundary-base",
+    "steps": [
+      { "press": "chat-error-boundary-base-broken-session" },
+      { "press": "chat-error-boundary-base-details-summary" },
+      { "waitFor": "chat-error-boundary-base-details-trace" }
+    ]
+  }
+]

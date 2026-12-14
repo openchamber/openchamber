@@ -1,0 +1,36 @@
+[
+  {
+    "id": "quote-comment-menu-base-commenting",
+    "from": "quote-comment-menu-base",
+    "steps": [{ "press": "quote-comment-menu-base-menu-comment" }, { "waitFor": "quote-comment-menu-base-menu-input" }]
+  },
+  {
+    "id": "quote-comment-menu-long-commenting",
+    "from": "quote-comment-menu-long",
+    "steps": [{ "press": "quote-comment-menu-long-menu-comment" }, { "waitFor": "quote-comment-menu-long-menu-input" }]
+  },
+  {
+    "id": "quote-comment-menu-start-edge-commenting",
+    "from": "quote-comment-menu-start-edge",
+    "steps": [{ "press": "quote-comment-menu-start-edge-menu-comment" }, { "waitFor": "quote-comment-menu-start-edge-menu-input" }]
+  },
+  {
+    "id": "quote-comment-menu-rtl-commenting",
+    "from": "quote-comment-menu-rtl",
+    "steps": [{ "press": "quote-comment-menu-rtl-menu-comment" }, { "waitFor": "quote-comment-menu-rtl-menu-input" }]
+  },
+  {
+    "id": "quote-comment-menu-base-typed",
+    "from": "quote-comment-menu-base",
+    "steps": [
+      { "press": "quote-comment-menu-base-menu-comment" },
+      { "waitFor": "quote-comment-menu-base-menu-input" },
+      { "type": "quote-comment-menu-base-menu-input", "text": "Check this against Q2" }
+    ]
+  },
+  {
+    "id": "quote-comment-menu-base-pill-hover",
+    "from": "quote-comment-menu-base",
+    "steps": [{ "hover": "quote-comment-menu-base-menu-comment" }]
+  }
+]

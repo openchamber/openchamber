@@ -1,0 +1,110 @@
+[
+  {
+    "id": "tracker-disconnected-open",
+    "from": "tracker-disconnected",
+    "steps": [
+      {
+        "press": "tracker-disconnected-trigger"
+      }
+    ]
+  },
+  {
+    "id": "tracker-connected-open",
+    "from": "tracker-connected",
+    "steps": [
+      {
+        "press": "tracker-connected-trigger"
+      }
+    ]
+  },
+  {
+    "id": "tracker-attention-open",
+    "from": "tracker-attention",
+    "steps": [
+      {
+        "press": "tracker-attention-trigger"
+      }
+    ]
+  },
+  {
+    "id": "tracker-unsupported-open",
+    "from": "tracker-unsupported",
+    "steps": [
+      {
+        "press": "tracker-unsupported-trigger"
+      }
+    ]
+  },
+  {
+    "id": "tracker-ext-both-open",
+    "from": "tracker-ext-both",
+    "steps": [
+      {
+        "press": "tracker-ext-both-trigger"
+      }
+    ]
+  },
+  {
+    "id": "tracker-ext-token-open",
+    "from": "tracker-ext-token",
+    "steps": [
+      {
+        "press": "tracker-ext-token-trigger"
+      }
+    ]
+  },
+  {
+    "id": "tracker-ext-service-open",
+    "from": "tracker-ext-service",
+    "steps": [
+      {
+        "press": "tracker-ext-service-trigger"
+      }
+    ]
+  },
+  {
+    "id": "tracker-rtl-open",
+    "from": "tracker-rtl",
+    "steps": [
+      {
+        "press": "tracker-rtl-trigger"
+      }
+    ]
+  },
+  {
+    "id": "tracker-disconnected-trigger-focus",
+    "from": "tracker-disconnected",
+    "steps": [
+      {
+        "focus": "tracker-disconnected-trigger"
+      }
+    ]
+  },
+  {
+    "id": "tracker-disconnected-keyboard-open",
+    "from": "tracker-disconnected",
+    "steps": [
+      {
+        "focus": "tracker-disconnected-trigger"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "tracker-connected-add-account",
+    "from": "tracker-connected",
+    "steps": [
+      {
+        "press": "tracker-connected-trigger"
+      },
+      {
+        "waitFor": "tracker-connected-add-account"
+      },
+      {
+        "press": "tracker-connected-add-account"
+      }
+    ]
+  }
+]

@@ -1,0 +1,42 @@
+[
+  {
+    "id": "motion-tuning-panel-reset-hover",
+    "from": "motion-tuning-panel-default",
+    "steps": [{ "hover": "motion-tuning-panel-default-reset" }]
+  },
+  {
+    "id": "motion-tuning-panel-reset-to-defaults",
+    "from": "motion-tuning-panel-narrow",
+    "steps": [{ "press": "motion-tuning-panel-narrow-reset" }]
+  },
+  {
+    "id": "motion-tuning-panel-fade-track-press",
+    "from": "motion-tuning-panel-default",
+    "steps": [{ "press": "motion-tuning-panel-default-fade" }]
+  },
+  {
+    "id": "motion-tuning-panel-duration-keyboard",
+    "from": "motion-tuning-panel-default",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "ArrowUp" }]
+  },
+  {
+    "id": "motion-tuning-panel-rtl-left-increases",
+    "from": "motion-tuning-panel-rtl",
+    "steps": [{ "press": "motion-tuning-panel-rtl-fade" }, { "key": "ArrowLeft" }]
+  },
+  {
+    "id": "motion-tuning-panel-close-press",
+    "from": "motion-tuning-panel-default",
+    "steps": [{ "press": "motion-tuning-panel-default-close" }]
+  },
+  {
+    "id": "motion-tuning-panel-close-keyboard",
+    "from": "motion-tuning-panel-default",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "motion-tuning-panel-open-shortcut",
+    "from": "motion-tuning-panel-closed",
+    "steps": [{ "key": "Control+Alt+m" }, { "waitFor": "motion-tuning-panel-closed" }]
+  }
+]

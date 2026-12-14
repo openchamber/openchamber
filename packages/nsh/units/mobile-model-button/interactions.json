@@ -1,0 +1,35 @@
+[
+  {
+    "id": "mobile-model-button-pressed",
+    "from": "mobile-model-button-base",
+    "steps": [
+      { "press": "mobile-model-button-base" },
+      { "waitFor": "mobile-model-button-base-opened" }
+    ]
+  },
+  {
+    "id": "mobile-model-button-hovered",
+    "from": "mobile-model-button-base",
+    "steps": [
+      { "hover": "mobile-model-button-base" }
+    ]
+  },
+  {
+    "id": "mobile-model-button-keyboard-enter",
+    "from": "mobile-model-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "mobile-model-button-base-opened" }
+    ]
+  },
+  {
+    "id": "mobile-model-button-keyboard-space",
+    "from": "mobile-model-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "mobile-model-button-base-opened" }
+    ]
+  }
+]

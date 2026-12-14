@@ -1,0 +1,5 @@
+[
+  { "id": "changes-panel-revert-all-open", "from": "changes-panel-base", "steps": [{ "press": "changes-panel-base-revert-all" }, { "waitFor": "changes-panel-base-revert-all-confirm" }] },
+  { "id": "changes-panel-revert-all-cancelled", "from": "changes-panel-base", "steps": [{ "press": "changes-panel-base-revert-all" }, { "waitFor": "changes-panel-base-revert-all-cancel" }, { "press": "changes-panel-base-revert-all-cancel" }] },
+  { "id": "changes-panel-revert-all-escaped", "from": "changes-panel-base", "steps": [{ "press": "changes-panel-base-revert-all" }, { "waitFor": "changes-panel-base-revert-all-confirm" }, { "key": "Escape" }] }
+]

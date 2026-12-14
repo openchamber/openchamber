@@ -1,0 +1,174 @@
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index 4d215c2..5f2256e 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -108,6 +108,12 @@ pub struct TextViewProps {
+     /// view (default true).
+     #[prop(default = true)]
+     pub table_scrollbar: Prop<bool>,
++    /// Whether table cells wrap their text (default true). Off, each cell
++    /// keeps its text on one line (breaks inside the cell still start a
++    /// new one), every column is as wide as its widest cell, and a table
++    /// wider than the view scrolls sideways.
++    #[prop(default = true)]
++    pub table_cell_wrap: Prop<bool>,
+     /// Shown inline at the end of the last block (a streaming reply's
+     /// caret).
+     pub streaming_caret: Prop<Option<Slot>>,
+@@ -133,6 +139,10 @@ pub struct TextViewProps {
+     pub code_block_actions: Prop<Vec<TextViewCodeAction>>,
+     /// Content of the app's above each table (a copy or export button).
+     pub render_table_actions: Prop<Option<Renderer<Table>>>,
++    /// Keep tables on the incremental rendering path while streaming by
++    /// showing the app's table actions only once the document settles.
++    #[prop(default)]
++    pub defer_table_actions_while_streaming: Prop<bool>,
+     /// Shows a formula (`$…$` in text, `$$…$$` blocks); without it, its
+     /// TeX shows as code. Give a formula in text a `copyText` (its `$…$`
+     /// source) so that a copy of the text keeps it in place, as the
+@@ -738,6 +748,7 @@ struct Cx {
+     code_line_numbers: bool,
+     code_wrap: bool,
+     table_scrollbar: bool,
++    table_cell_wrap: bool,
+     caret: Option<Slot>,
+     render_custom: Option<Renderer<CustomNode>>,
+     render_code_block: Option<Renderer<CodeBlock>>,
+@@ -790,12 +801,19 @@ impl Cx {
+             code_line_numbers: props.code_block_line_numbers.get(),
+             code_wrap: props.code_block_wrap.get(),
+             table_scrollbar: props.table_scrollbar.get(),
++            table_cell_wrap: props.table_cell_wrap.get(),
+             caret: props.streaming_caret.get(),
+             render_custom: props.render_custom.get(),
+             render_code_block: props.render_code_block.get(),
+             render_code_block_action: props.render_code_block_action.get(),
+             code_block_actions: props.code_block_actions.get(),
+-            render_table_actions: props.render_table_actions.get(),
++            render_table_actions: if props.defer_table_actions_while_streaming.get()
++                && props.options.with(|options| options.streaming)
++            {
++                None
++            } else {
++                props.render_table_actions.get()
++            },
+             render_math: props.render_math.get(),
+             render_image: props.render_image.get(),
+             plugins,
+@@ -2090,10 +2108,11 @@ impl Cx {
+             }
+             None
+         };
++        let wrap = self.table_cell_wrap;
+         let floors: Vec<f32> = (0..columns)
+             .map(|c| {
+                 let cells = std::iter::once(&table.head).chain(&table.rows);
+-                column_floor(cells.filter_map(|row| at(row, c).map(|i| &row[i])))
++                column_floor(cells.filter_map(|row| at(row, c).map(|i| &row[i])), wrap)
+             })
+             .collect();
+         let tracks = grid_tracks(&floors);
+@@ -2150,12 +2169,13 @@ impl Cx {
+         align: Vec<ColumnAlign>,
+     ) -> AnyElement {
+         let cache = std::cell::RefCell::new(GridRowCache::default());
++        let wrap = self.table_cell_wrap;
+         let projection = computed(move || {
+             row.with(|r| {
+                 let Block::Table(table) = &*r.block else {
+                     return Vec::new();
+                 };
+-                cache.borrow_mut().update(table, columns)
++                cache.borrow_mut().update(table, columns, wrap)
+             })
+         });
+         let floors = computed(move || {
+@@ -2298,7 +2318,10 @@ impl Cx {
+             .min_w(minimum)
+             .border_t_1()
+             .border_l_1()
+-            .border_color(move || theme().border);
++            .border_color(move || theme().border)
++            // Unwrapped, the cells' texts inherit one line each; the floors
++            // are their full widths, so the grid scrolls instead.
++            .when(!self.table_cell_wrap, |v| v.whitespace_nowrap());
+         let grid = self.part(frame, Part::TableGrid).children(grid);
+         let table = view()
+             .flex_col()
+@@ -3236,7 +3259,7 @@ struct GridRow {
+ struct GridRowCache(Vec<GridRow>);
+ 
+ impl GridRowCache {
+-    fn update(&mut self, table: &Table, columns: usize) -> Vec<GridRow> {
++    fn update(&mut self, table: &Table, columns: usize, wrap: bool) -> Vec<GridRow> {
+         let rows = std::iter::once(&table.head).chain(&table.rows);
+         let same = self
+             .0
+@@ -3251,7 +3274,7 @@ impl GridRowCache {
+                 .last()
+                 .map_or_else(|| vec![0.0; columns], |r| r.floors.to_vec());
+             for (floor, cell) in floors.iter_mut().zip(cells) {
+-                *floor = floor.max(column_floor(std::iter::once(cell)));
++                *floor = floor.max(column_floor(std::iter::once(cell), wrap));
+             }
+             self.0.push(GridRow {
+                 index,
+@@ -3483,7 +3506,9 @@ impl Heading {
+ /// threshold arbitrarily far; a narrower column keeps its content width
+ /// plus room for the cells' padding, so it never wraps. The content is
+ /// estimated from the cells' text, as text is measured on the platforms.
+-fn column_floor<'a>(cells: impl Iterator<Item = &'a super::TableCell>) -> f32 {
++/// When cells don't `wrap`, the floor is the content width plus the
++/// padding, unclamped: the column never wraps and the table scrolls.
++fn column_floor<'a>(cells: impl Iterator<Item = &'a super::TableCell>, wrap: bool) -> f32 {
+     const MIN: f32 = 10.0;
+     const MAX: f32 = 30.0;
+     const PADDING: f32 = 2.0;
+@@ -3494,6 +3519,9 @@ fn column_floor<'a>(cells: impl Iterator<Item = &'a super::TableCell>) -> f32 {
+             text.lines().map(text_width).fold(0.0, f32::max)
+         })
+         .fold(0.0, f32::max);
++    if !wrap {
++        return content + PADDING;
++    }
+     (content + PADDING).min((content / 2.0).clamp(MIN, MAX))
+ }
+ 
+@@ -3682,21 +3710,33 @@ mod tests {
+             ..Default::default()
+         };
+         let mut cache = GridRowCache::default();
+-        let initial = cache.update(&table, 1);
++        let initial = cache.update(&table, 1, true);
+         table.rows.push(vec![cell(&"宽".repeat(40))]);
+-        let wider = cache.update(&table, 1);
++        let wider = cache.update(&table, 1, true);
+         assert!(Rc::ptr_eq(&initial[1].cells, &wider[1].cells));
+         assert!(wider[2].floors[0] > initial[1].floors[0]);
+         table.rows[1] = vec![cell("")];
+-        let narrower = cache.update(&table, 1);
++        let narrower = cache.update(&table, 1, true);
+         assert!(Rc::ptr_eq(&initial[1].cells, &narrower[1].cells));
+         assert_eq!(narrower[2].floors, initial[1].floors);
+         table.rows.clear();
+-        let truncated = cache.update(&table, 1);
++        let truncated = cache.update(&table, 1, true);
+         assert_eq!(truncated.len(), 1);
+         assert!(Rc::ptr_eq(&initial[0].cells, &truncated[0].cells));
+     }
+ 
++    #[test]
++    fn unwrapped_cells_floor_their_column_at_the_widest_line() {
++        let cell =
++            |text: &str| super::super::TableCell::new(vec![Inline::Text { text: text.into() }]);
++        let long = "x".repeat(200);
++        let cells = [cell(&long), cell("short\nlines")];
++        let wrapped = column_floor(cells.iter(), true);
++        let unwrapped = column_floor(cells.iter(), false);
++        assert!(wrapped <= 30.0);
++        assert!((unwrapped - (text_width(&long) + 2.0)).abs() < 0.001);
++    }
++
+     fn image(src: &str) -> Inline {
+         Inline::Image(Image::new(src))
+     }

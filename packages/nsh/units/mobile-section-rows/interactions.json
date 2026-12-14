@@ -1,0 +1,22 @@
+[
+  {"id":"mobile-section-rows-zone-focused","from":"mobile-section-rows-zone","steps":[{"focus":"mobile-section-rows-zone"}]},
+  {"id":"mobile-section-rows-zone-toggle","from":"mobile-section-rows-zone","steps":[{"press":"mobile-section-rows-zone"},{"focus":"mobile-section-rows-zone"},{"key":"Enter"}]},
+  {"id":"mobile-section-rows-projects-toggle","from":"mobile-section-rows-projects","steps":[{"press":"mobile-section-rows-projects"},{"focus":"mobile-section-rows-projects"},{"key":"Space"}]},
+  {"id":"mobile-section-rows-project-toggle","from":"mobile-section-rows-project","steps":[{"focus":"mobile-section-rows-project-toggle"},{"key":"Enter"}]},
+  {"id":"mobile-section-rows-project-new-worktree","from":"mobile-section-rows-project","steps":[{"hover":"mobile-section-rows-project-new-worktree"},{"focus":"mobile-section-rows-project-new-worktree"},{"key":"Enter"}]},
+  {"id":"mobile-section-rows-project-new-session","from":"mobile-section-rows-project","steps":[{"focus":"mobile-section-rows-project-new-session"},{"key":"Enter"}]},
+  {"id":"mobile-section-rows-project-menu","from":"mobile-section-rows-project","steps":[{"focus":"mobile-section-rows-project-new-session"},{"key":"Shift+F10"},{"waitFor":"mobile-section-rows-project-menu-new-lead"}]},
+  {"id":"mobile-section-rows-project-menu-escaped","from":"mobile-section-rows-project","steps":[{"focus":"mobile-section-rows-project-new-session"},{"key":"Shift+F10"},{"waitFor":"mobile-section-rows-project-menu-new-session"},{"key":"Escape"}]},
+  {"id":"mobile-section-rows-project-menu-lead","from":"mobile-section-rows-project","steps":[{"focus":"mobile-section-rows-project-new-session"},{"key":"Shift+F10"},{"waitFor":"mobile-section-rows-project-menu-new-lead"},{"press":"mobile-section-rows-project-menu-new-lead"}]},
+  {"id":"mobile-section-rows-project-swipe-dismissed","from":"mobile-section-rows-project-revealed","steps":[{"press":"mobile-section-rows-project-revealed-toggle"}]},
+  {"id":"mobile-section-rows-project-remove-armed","from":"mobile-section-rows-project-revealed","steps":[{"press":"mobile-section-rows-project-revealed-remove"}]},
+  {"id":"mobile-section-rows-project-removed","from":"mobile-section-rows-project-revealed","steps":[{"press":"mobile-section-rows-project-revealed-remove"},{"press":"mobile-section-rows-project-revealed-remove"}]},
+  {"id":"mobile-section-rows-project-edited","from":"mobile-section-rows-project-revealed","steps":[{"focus":"mobile-section-rows-project-revealed-edit"},{"key":"Enter"}]},
+  {"id":"mobile-section-rows-group-toggled","from":"mobile-section-rows-group","steps":[{"focus":"mobile-section-rows-group"},{"key":"Enter"}]},
+  {"id":"mobile-section-rows-empty-group-ignored","from":"mobile-section-rows-group-empty","steps":[{"focus":"mobile-section-rows-group-empty"},{"key":"Enter"}]},
+  {"id":"mobile-section-rows-folder-toggled","from":"mobile-section-rows-folder","steps":[{"focus":"mobile-section-rows-folder"},{"key":"Enter"}]},
+  {"id":"mobile-section-rows-empty-folder-ignored","from":"mobile-section-rows-folder-empty","steps":[{"focus":"mobile-section-rows-folder-empty"},{"key":"Enter"}]},
+  {"id":"mobile-section-rows-retried","from":"mobile-section-rows-load-failed","steps":[{"focus":"mobile-section-rows-load-failed-retry"},{"key":"Enter"}]},
+  {"id":"mobile-section-rows-access-requested","from":"mobile-section-rows-permission-denied","steps":[{"focus":"mobile-section-rows-permission-denied-grant"},{"key":"Enter"}]},
+  {"id":"mobile-section-rows-trust-reviewed","from":"mobile-section-rows-trust-paused","steps":[{"focus":"mobile-section-rows-trust-paused-review-trust"},{"key":"Enter"}]}
+]

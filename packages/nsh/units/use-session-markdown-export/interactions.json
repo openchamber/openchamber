@@ -1,0 +1,105 @@
+[
+  {
+    "id": "use-session-markdown-export-opened",
+    "from": "use-session-markdown-export-idle",
+    "steps": [
+      { "press": "use-session-markdown-export-idle-trigger" },
+      { "waitFor": "use-session-markdown-export-idle-popup" }
+    ]
+  },
+  {
+    "id": "use-session-markdown-export-keyboard-dismissed",
+    "from": "use-session-markdown-export-idle",
+    "steps": [
+      { "key": "Tab" }, { "key": "Enter" },
+      { "waitFor": "use-session-markdown-export-idle-popup" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "use-session-markdown-export-checkbox-focused",
+    "from": "use-session-markdown-export",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "use-session-markdown-export-unchecked",
+    "from": "use-session-markdown-export",
+    "steps": [{ "press": "use-session-markdown-export-checkbox" }]
+  },
+  {
+    "id": "use-session-markdown-export-label-click",
+    "from": "use-session-markdown-export",
+    "steps": [{ "press": "use-session-markdown-export-label" }]
+  },
+  {
+    "id": "use-session-markdown-export-keyboard-unchecked",
+    "from": "use-session-markdown-export",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "key": "Space" }]
+  },
+  {
+    "id": "use-session-markdown-export-cancelled",
+    "from": "use-session-markdown-export",
+    "steps": [{ "press": "use-session-markdown-export-cancel" }]
+  },
+  {
+    "id": "use-session-markdown-export-escaped",
+    "from": "use-session-markdown-export",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "use-session-markdown-export-keyboard-cancelled",
+    "from": "use-session-markdown-export",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "use-session-markdown-export-hover-cancel",
+    "from": "use-session-markdown-export",
+    "steps": [{ "hover": "use-session-markdown-export-cancel" }]
+  },
+  {
+    "id": "use-session-markdown-export-hover-confirm",
+    "from": "use-session-markdown-export",
+    "steps": [{ "hover": "use-session-markdown-export-confirm" }]
+  },
+  {
+    "id": "use-session-markdown-export-confirmed",
+    "from": "use-session-markdown-export-many",
+    "steps": [
+      { "press": "use-session-markdown-export-many-confirm" },
+      { "waitFor": "use-session-markdown-export-many-success" }
+    ]
+  },
+  {
+    "id": "use-session-markdown-export-keyboard-confirmed",
+    "from": "use-session-markdown-export",
+    "steps": [
+      { "key": "Tab" }, { "key": "Space" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" },
+      { "waitFor": "use-session-markdown-export-success" }
+    ]
+  },
+  {
+    "id": "use-session-markdown-export-reveal-failed",
+    "from": "use-session-markdown-export-saved",
+    "steps": [
+      { "waitFor": "use-session-markdown-export-saved-success-action" },
+      { "press": "use-session-markdown-export-saved-success-action" },
+      { "waitFor": "use-session-markdown-export-saved-error" }
+    ]
+  },
+  {
+    "id": "use-session-markdown-export-skipped-many",
+    "from": "use-session-markdown-export-partial",
+    "steps": [
+      { "press": "use-session-markdown-export-partial-confirm" },
+      { "waitFor": "use-session-markdown-export-partial-warning" }
+    ]
+  },
+  {
+    "id": "use-session-markdown-export-skipped-one",
+    "from": "use-session-markdown-export-partial-single",
+    "steps": [
+      { "press": "use-session-markdown-export-partial-single-confirm" },
+      { "waitFor": "use-session-markdown-export-partial-single-warning" }
+    ]
+  }
+]

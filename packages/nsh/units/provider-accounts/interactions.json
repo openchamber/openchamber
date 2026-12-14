@@ -1,0 +1,36 @@
+[
+  {
+    "id": "provider-accounts-menu-open",
+    "from": "provider-accounts-base",
+    "steps": [
+      { "press": "provider-accounts-base-crd_018f2a3b4c5d6e7f8091a2b3-menu-trigger" },
+      { "waitFor": "provider-accounts-base-crd_018f2a3b4c5d6e7f8091a2b3-menu-rename" }
+    ]
+  },
+  {
+    "id": "provider-accounts-renaming",
+    "from": "provider-accounts-base",
+    "steps": [
+      { "press": "provider-accounts-base-crd_018f2a3b4c5d6e7f8091a2b3-menu-trigger" },
+      { "waitFor": "provider-accounts-base-crd_018f2a3b4c5d6e7f8091a2b3-menu-rename" },
+      { "press": "provider-accounts-base-crd_018f2a3b4c5d6e7f8091a2b3-menu-rename" }
+    ]
+  },
+  {
+    "id": "provider-accounts-rename-escape",
+    "from": "provider-accounts-base",
+    "steps": [
+      { "press": "provider-accounts-base-crd_018f2a3b4c5d6e7f8091a2b3-menu-trigger" },
+      { "waitFor": "provider-accounts-base-crd_018f2a3b4c5d6e7f8091a2b3-menu-rename" },
+      { "press": "provider-accounts-base-crd_018f2a3b4c5d6e7f8091a2b3-menu-rename" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "provider-accounts-use-hover",
+    "from": "provider-accounts-base",
+    "steps": [
+      { "hover": "provider-accounts-base-crd_018f2a3b4c6e7f8091a2b3c4-use" }
+    ]
+  }
+]

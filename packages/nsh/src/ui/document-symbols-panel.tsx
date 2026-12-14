@@ -1,0 +1,150 @@
+import { batch, cleanup, computed, effect, keymap, signal, Text, View, windowSize } from "nsh";
+import type { CommandRef } from "nsh/base";
+import type { DocumentSymbol, DocumentSymbolKind } from "@/lib/codemirror/documentSymbols";
+
+import { Command } from "./command";
+import type { CommandListItem } from "./command";
+import { Icon } from "./icon";
+import type { IconName } from "./icons";
+import { t } from "../lib/i18n";
+
+export type { DocumentSymbol, DocumentSymbolKind } from "@/lib/codemirror/documentSymbols";
+
+export type DocumentSymbolsPanelProps = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  symbols?: DocumentSymbol[];
+  onSelectSymbol?: (symbol: DocumentSymbol) => void;
+  onFocusEditor?: () => void;
+  testID?: string;
+};
+
+const KIND_ICON = {
+  function: "braces",
+  method: "braces",
+  class: "box-3",
+  type: "code-box",
+  module: "folder-3",
+  heading: "text",
+} satisfies Record<DocumentSymbolKind, IconName>;
+
+const symbolID = ({ from }: DocumentSymbol) => String(from);
+
+export function DocumentSymbolsPanel(props: DocumentSymbolsPanelProps) {
+  const query = signal("");
+  const symbols = signal<DocumentSymbol[]>([]);
+  const listHeight = () => Math.max(0, Math.min(320, windowSize().height - 256));
+
+  const close = () => {
+    props.onOpenChange(false);
+    props.onFocusEditor?.();
+  };
+
+  const select = (symbol: DocumentSymbol) => {
+    props.onSelectSymbol?.(symbol);
+    close();
+  };
+
+  const shown = computed(() => {
+    const search = query().trim().toLowerCase();
+    return search ? symbols().filter((symbol) => symbol.name.toLowerCase().includes(search)) : symbols();
+  });
+
+  const items = computed<CommandListItem[]>(() =>
+    shown().map((symbol) => ({ id: symbolID(symbol), label: `${symbol.name} ${symbol.line}` })),
+  );
+  const byID = computed(() => new Map(symbols().map((symbol) => [symbolID(symbol), symbol])));
+  const rowID = (symbol: DocumentSymbol, part: string) => props.testID && `${props.testID}-command-${symbolID(symbol)}-${part}`;
+
+  let command: CommandRef | undefined;
+  let highlighted: string | null = null;
+  const bindings: (() => void)[] = [];
+  const release = () => bindings.splice(0).forEach((remove) => remove());
+  cleanup(release);
+  effect(() => {
+    if (!props.open) {
+      release();
+      command = undefined;
+      highlighted = null;
+      return;
+    }
+    const snapshot = props.symbols ?? [];
+    batch(() => {
+      symbols.set(snapshot);
+      query.set("");
+    });
+  });
+
+  const move = (offset: number) => {
+    const rows = items();
+    if (rows.length === 0) return;
+    const index = rows.findIndex(({ id }) => id === highlighted);
+    const next = index < 0 ? 0 : (index + offset + rows.length) % rows.length;
+    command?.highlight(rows[next].id);
+  };
+  const highlightEdge = (last: boolean) => {
+    const rows = items();
+    const item = rows[last ? rows.length - 1 : 0];
+    if (item) command?.highlight(item.id);
+  };
+  const bind = () => {
+    if (bindings.length) return;
+    bindings.push(keymap.bind({
+      "ctrl+n": () => move(1),
+      "ctrl+j": () => move(1),
+      "ctrl+p": () => move(-1),
+      "ctrl+k": () => move(-1),
+      "cmd+down": () => highlightEdge(true),
+      "cmd+up": () => highlightEdge(false),
+      "alt+down": () => move(1),
+      "alt+up": () => move(-1),
+    }, { when: "always", forFocus: true, overFocused: true, repeat: true }));
+  };
+  return () =>
+    props.open ? (
+      <View
+        testID={props.testID}
+        class="absolute start-3 end-3 top-3 z-40 max-w-[448px] overflow-hidden rounded-xl border border-interactive-border bg-surface-elevated shadow-lg"
+        onFocusIn={bind}
+        onFocusOut={release}
+      >
+        <Command
+          testID={props.testID ? `${props.testID}-command` : undefined}
+          ref={(ref) => { command = ref; }}
+          loop
+          autoFocus
+          shouldFilter={false}
+          items={items()}
+          query={query()}
+          onQueryChange={(next) => query.set(next)}
+          placeholder={t("filesView.symbols.placeholder")}
+          accessibilityLabel={t("filesView.symbols.placeholder")}
+          empty={symbols().length === 0 ? t("filesView.symbols.noneInFile") : t("filesView.symbols.noMatches")}
+          listClass={`max-h-[${listHeight()}px] pl-0 pr-1.5 pb-0`}
+          onHighlightChange={(id) => { highlighted = id; }}
+          onCancel={close}
+          onSelect={(id) => {
+            const symbol = byID().get(id);
+            if (symbol) select(symbol);
+          }}
+          renderItem={(item) => {
+            const symbol = byID().get(item.id);
+            if (!symbol) return <Text>{item.label}</Text>;
+            return (
+              <>
+                <View class="min-w-0 flex-1 flex-row items-center gap-2" style={{ paddingStart: symbol.depth * 12 }}>
+                  <Icon testID={rowID(symbol, "icon")} name={KIND_ICON[symbol.kind]} class="size-3.5 shrink-0 text-muted-foreground" />
+                  <Text testID={rowID(symbol, "name")} class="min-w-0 shrink truncate text-surface-elevated-foreground">
+                    {symbol.name}
+                  </Text>
+                </View>
+                <Text testID={rowID(symbol, "line")} class="shrink-0 tabular-nums text-muted-foreground">
+                  {String(symbol.line)}
+                </Text>
+              </>
+            );
+          }}
+        />
+      </View>
+    ) : null;
+}

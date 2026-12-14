@@ -1,0 +1,81 @@
+[
+  {
+    "id": "new-space-files-shown",
+    "from": "new-space-popup",
+    "steps": [
+      { "waitFor": "new-space-files-toggle" },
+      { "press": "new-space-files-toggle" },
+      { "waitFor": "new-space-file-1" }
+    ]
+  },
+  {
+    "id": "new-space-start-clean",
+    "from": "new-space-popup",
+    "steps": [
+      { "waitFor": "new-space-start-clean" },
+      { "press": "new-space-start-clean" }
+    ]
+  },
+  {
+    "id": "new-space-domain-added",
+    "from": "new-space-popup",
+    "steps": [
+      { "waitFor": "new-space-domain-input" },
+      { "type": "new-space-domain-input", "text": "registry.npmjs.org," },
+      { "waitFor": "new-space-domain-0" }
+    ]
+  },
+  {
+    "id": "new-space-domain-invalid",
+    "from": "new-space-popup",
+    "steps": [
+      { "waitFor": "new-space-domain-input" },
+      { "type": "new-space-domain-input", "text": "https://bad/path," },
+      { "waitFor": "new-space-domain-error" }
+    ]
+  },
+  {
+    "id": "new-space-open-internet",
+    "from": "new-space-popup",
+    "steps": [
+      { "waitFor": "new-space-network-open" },
+      { "press": "new-space-network-open" }
+    ]
+  },
+  {
+    "id": "new-space-no-model",
+    "from": "new-space-popup",
+    "steps": [
+      { "waitFor": "new-space-provider-0-check" },
+      { "press": "new-space-provider-0-check" }
+    ]
+  },
+  {
+    "id": "new-space-second-model",
+    "from": "new-space-popup",
+    "steps": [
+      { "waitFor": "new-space-provider-1-check" },
+      { "press": "new-space-provider-1-check" }
+    ]
+  },
+  {
+    "id": "new-space-domain-added-with-return",
+    "from": "new-space-popup",
+    "steps": [
+      { "waitFor": "new-space-domain-input" },
+      { "type": "new-space-domain-input", "text": "registry.npmjs.org" },
+      { "key": "Enter" },
+      { "waitFor": "new-space-domain-0" }
+    ]
+  },
+  {
+    "id": "new-space-reopened",
+    "from": "new-space-popup",
+    "steps": [
+      { "waitFor": "new-space-cancel" },
+      { "press": "new-space-cancel" },
+      { "press": "new-space-reopen" },
+      { "waitFor": "new-space-provider-0-check" }
+    ]
+  }
+]

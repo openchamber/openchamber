@@ -1,0 +1,89 @@
+[
+  {
+    "id": "command-autocomplete-open",
+    "from": "command-autocomplete-interactive",
+    "steps": [
+      { "type": "command-autocomplete-interactive-input", "text": "/apply-patch" },
+      { "waitFor": "command-autocomplete-interactive-row-0" }
+    ]
+  },
+  {
+    "id": "command-autocomplete-keyboard-highlight",
+    "from": "command-autocomplete-interactive",
+    "steps": [
+      { "type": "command-autocomplete-interactive-input", "text": "/apply-patch" },
+      { "waitFor": "command-autocomplete-interactive-row-1" },
+      { "key": "ArrowDown" }
+    ]
+  },
+  {
+    "id": "command-autocomplete-hover-highlight",
+    "from": "command-autocomplete-interactive",
+    "steps": [
+      { "type": "command-autocomplete-interactive-input", "text": "/apply-patch" },
+      { "waitFor": "command-autocomplete-interactive-row-1" },
+      { "hover": "command-autocomplete-interactive-row-1" }
+    ]
+  },
+  {
+    "id": "command-autocomplete-enter-pick",
+    "from": "command-autocomplete-interactive",
+    "steps": [
+      { "type": "command-autocomplete-interactive-input", "text": "/apply-patch" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "command-autocomplete-tab-pick",
+    "from": "command-autocomplete-interactive",
+    "steps": [
+      { "type": "command-autocomplete-interactive-input", "text": "/apply-patch" },
+      { "key": "ArrowUp" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "command-autocomplete-pointer-pick",
+    "from": "command-autocomplete-interactive",
+    "steps": [
+      { "type": "command-autocomplete-interactive-input", "text": "/apply-patch" },
+      { "press": "command-autocomplete-interactive-row-0" }
+    ]
+  },
+  {
+    "id": "command-autocomplete-escape",
+    "from": "command-autocomplete-interactive",
+    "steps": [
+      { "type": "command-autocomplete-interactive-input", "text": "/apply-patch" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "command-autocomplete-outside",
+    "from": "command-autocomplete-interactive",
+    "steps": [
+      { "type": "command-autocomplete-interactive-input", "text": "/apply-patch" },
+      { "press": "command-autocomplete-interactive-outside" }
+    ]
+  },
+  {
+    "id": "command-autocomplete-wrapped-scroll",
+    "from": "command-autocomplete-interactive",
+    "steps": [
+      { "type": "command-autocomplete-interactive-input", "text": "/" },
+      { "key": "ArrowUp" },
+      { "waitFor": "command-autocomplete-interactive-row-8" }
+    ]
+  },
+  {
+    "id": "command-autocomplete-query-reset",
+    "from": "command-autocomplete-interactive",
+    "steps": [
+      { "type": "command-autocomplete-interactive-input", "text": "/apply-patch" },
+      { "key": "ArrowDown" },
+      { "key": "-" },
+      { "waitFor": "command-autocomplete-interactive-row-0" }
+    ]
+  }
+]

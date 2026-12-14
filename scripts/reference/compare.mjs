@@ -129,8 +129,9 @@ const facets = (tree, absolute, widthPx, skip) => {
  * Pairs facets with equal keys in tree order; the rest stay unmatched. Items
  * with a holder (texts) pair first with the item of the same key under the
  * same holder, then by key alone: two trees create repeated texts ("Line 1"
- * in every scroll section) in different orders, and only where they are
- * tells which is which.
+ * in every scroll section, a closing brace on many diff rows) in different
+ * orders, and only where they are tells which is which, so a key that
+ * repeats pairs each reference text with the nearest one still free.
  */
 const pair = (left, right) => {
   const pairs = []
@@ -158,11 +159,34 @@ const pair = (left, right) => {
     queues.get(item.key).push(item)
   }
   const missing = []
+  const byKey = new Map()
   for (const item of left) {
     if (matched.has(item)) continue
-    const match = queues.get(item.key)?.shift()
-    if (match) pairs.push([item, match])
-    else missing.push(item)
+    if (!byKey.has(item.key)) byKey.set(item.key, [])
+    byKey.get(item.key).push(item)
+  }
+  for (const [key, wanted] of byKey) {
+    const offered = queues.get(key) ?? []
+    if (wanted.length === 1 || offered.length <= 1) {
+      for (const item of wanted) {
+        const match = offered.shift()
+        if (match) pairs.push([item, match])
+        else missing.push(item)
+      }
+      continue
+    }
+    const distance = (a, b) => Math.hypot(a.bounds[0] - b.bounds[0], a.bounds[1] - b.bounds[1])
+    const candidates = wanted.flatMap((a) => offered.map((b) => [distance(a, b), a, b])).sort((x, y) => x[0] - y[0])
+    const used = new Set()
+    const done = new Set()
+    for (const [, a, b] of candidates) {
+      if (done.has(a) || used.has(b)) continue
+      pairs.push([a, b])
+      done.add(a)
+      used.add(b)
+    }
+    for (const item of wanted) if (!done.has(item)) missing.push(item)
+    queues.set(key, offered.filter((item) => !used.has(item)))
   }
   const extra = [...queues.values()].flat()
   return { pairs, missing, extra }
@@ -343,7 +367,13 @@ const compareText = (reference, nsh) => {
   if (fontA.lineHeight && fontB.lineHeight && Math.abs(fontA.lineHeight - fontB.lineHeight) > TOLERANCE.lineHeightPx) hints.push(`line height ${fontB.lineHeight} instead of ${fontA.lineHeight}`)
   if (Math.abs((fontA.letterSpacing ?? 0) - (fontB.letterSpacing ?? 0)) > TOLERANCE.letterSpacingPx) hints.push(`letter spacing ${fontB.letterSpacing ?? 0} instead of ${fontA.letterSpacing ?? 0}`)
   if (a.lines && b.lines && a.lines !== b.lines) hints.push(`${b.lines} lines instead of ${a.lines}`)
-  const color = styled ? null : colorHint("color", a.color, a.colorTokens, b.color, b.colorTokens ?? b.colorToken)
+  // A text whose only visible run is styled apart from its element (a
+  // comment token inside a diff word span, after a space in the span's
+  // color) is drawn in that run's color.
+  const drawn = (text, runs) => (runs.length === 1 && runs[0].color ? runs[0] : text)
+  const colorA = drawn(a, runsA)
+  const colorB = drawn(b, runsB)
+  const color = styled ? null : colorHint("color", colorA.color, colorA.colorTokens, colorB.color, colorB.colorTokens ?? colorB.colorToken)
   if (color) hints.push(color)
   if (runsA.length > 1 || runsB.length > 1) {
     if (runsA.length !== runsB.length) hints.push(`${runsB.length || 1} styled runs instead of ${runsA.length || 1}`)

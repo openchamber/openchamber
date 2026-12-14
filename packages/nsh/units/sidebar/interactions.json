@@ -1,0 +1,30 @@
+[
+  {
+    "id": "sidebar-resize-hovered",
+    "from": "sidebar-open",
+    "contract": "The named resize separator is a pointer grip and is skipped by Tab. Drag updates the live sidebar and titlebar cap without persisting; release persists once. RTL reverses the drag, with widths clamped to 264 to 500.",
+    "steps": [{ "hover": "sidebar-open-resize" }]
+  },
+  {
+    "id": "sidebar-opened-by-press",
+    "from": "sidebar-closed",
+    "steps": [{ "press": "sidebar-closed-toggle" }, { "waitFor": "sidebar-closed-resize" }]
+  },
+  {
+    "id": "sidebar-opened-by-keyboard",
+    "from": "sidebar-closed",
+    "contract": "The enabled Toggle sidebar button accepts Enter or Space and keeps focus. The closed pane's children and grip are skipped by Tab.",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }, { "waitFor": "sidebar-closed-action" }]
+  },
+  {
+    "id": "sidebar-child-selected",
+    "from": "sidebar-open",
+    "contract": "The enabled child button updates its pressed state once. Its disabled neighbour cannot be activated. The pane keeps its child state across closing and reopening.",
+    "steps": [{ "press": "sidebar-open-action" }]
+  },
+  {
+    "id": "sidebar-peek-left",
+    "from": "sidebar-peek-in",
+    "steps": [{ "hover": "sidebar-peek-in-action" }, { "hover": "sidebar-peek-in-toggle" }]
+  }
+]

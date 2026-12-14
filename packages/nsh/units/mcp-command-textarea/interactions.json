@@ -1,0 +1,65 @@
+[
+  {
+    "id": "mcp-command-textarea-pressed-open",
+    "from": "mcp-command-textarea-base",
+    "steps": [
+      { "press": "mcp-command-textarea-base-preview" },
+      { "waitFor": "mcp-command-textarea-base-arg-1" }
+    ]
+  },
+  {
+    "id": "mcp-command-textarea-pressed-closed",
+    "from": "mcp-command-textarea-base",
+    "steps": [
+      { "press": "mcp-command-textarea-base-preview" },
+      { "waitFor": "mcp-command-textarea-base-arg-1" },
+      { "press": "mcp-command-textarea-base-preview" }
+    ]
+  },
+  {
+    "id": "mcp-command-textarea-hovered",
+    "from": "mcp-command-textarea-base",
+    "steps": [
+      { "hover": "mcp-command-textarea-base-preview" }
+    ]
+  },
+  {
+    "id": "mcp-command-textarea-focused",
+    "from": "mcp-command-textarea-base",
+    "steps": [
+      { "focus": "mcp-command-textarea-base-input-field" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "mcp-command-textarea-keyboard-open",
+    "from": "mcp-command-textarea-base",
+    "steps": [
+      { "focus": "mcp-command-textarea-base-input-field" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "mcp-command-textarea-base-arg-1" }
+    ]
+  },
+  {
+    "id": "mcp-command-textarea-keyboard-closed",
+    "from": "mcp-command-textarea-base",
+    "steps": [
+      { "focus": "mcp-command-textarea-base-input-field" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "mcp-command-textarea-base-arg-1" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "mcp-command-textarea-typed",
+    "from": "mcp-command-textarea-empty",
+    "steps": [
+      { "type": "mcp-command-textarea-empty-input-field", "text": "node" },
+      { "key": "Enter" },
+      { "type": "mcp-command-textarea-empty-input-field", "text": "server.js" },
+      { "waitFor": "mcp-command-textarea-empty-preview" }
+    ]
+  }
+]

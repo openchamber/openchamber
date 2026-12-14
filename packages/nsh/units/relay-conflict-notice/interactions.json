@@ -1,0 +1,100 @@
+[
+  {
+    "id": "relay-conflict-notice-hovered",
+    "from": "relay-conflict-notice-base",
+    "steps": [
+      { "hover": "relay-conflict-notice-base-action" }
+    ]
+  },
+  {
+    "id": "relay-conflict-notice-focused",
+    "from": "relay-conflict-notice-base",
+    "steps": [
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "relay-conflict-notice-confirming",
+    "from": "relay-conflict-notice-base",
+    "steps": [
+      { "press": "relay-conflict-notice-base-action" },
+      { "waitFor": "relay-conflict-notice-base-confirm-popup" }
+    ]
+  },
+  {
+    "id": "relay-conflict-notice-cancelled",
+    "from": "relay-conflict-notice-base",
+    "steps": [
+      { "press": "relay-conflict-notice-base-action" },
+      { "waitFor": "relay-conflict-notice-base-confirm-decline" },
+      { "press": "relay-conflict-notice-base-confirm-decline" }
+    ]
+  },
+  {
+    "id": "relay-conflict-notice-dismissed",
+    "from": "relay-conflict-notice-base",
+    "steps": [
+      { "press": "relay-conflict-notice-base-action" },
+      { "waitFor": "relay-conflict-notice-base-confirm-popup" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "relay-conflict-notice-keyboard",
+    "from": "relay-conflict-notice-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "relay-conflict-notice-base-confirm-popup" }
+    ]
+  },
+  {
+    "id": "relay-conflict-notice-keyboard-cancelled",
+    "from": "relay-conflict-notice-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "relay-conflict-notice-base-confirm-decline" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "relay-conflict-notice-busy",
+    "from": "relay-conflict-notice-before-busy",
+    "steps": [
+      { "press": "relay-conflict-notice-before-busy-action" },
+      { "waitFor": "relay-conflict-notice-before-busy-confirm-action" },
+      { "press": "relay-conflict-notice-before-busy-confirm-action" }
+    ]
+  },
+  {
+    "id": "relay-conflict-notice-resolved",
+    "from": "relay-conflict-notice-base",
+    "steps": [
+      { "press": "relay-conflict-notice-base-action" },
+      { "waitFor": "relay-conflict-notice-base-confirm-action" },
+      { "press": "relay-conflict-notice-base-confirm-action" },
+      { "waitFor": "relay-conflict-notice-feedback" }
+    ]
+  },
+  {
+    "id": "relay-conflict-notice-reset-retains-conflict",
+    "from": "relay-conflict-notice-before-retained",
+    "steps": [
+      { "press": "relay-conflict-notice-before-retained-action" },
+      { "waitFor": "relay-conflict-notice-before-retained-confirm-action" },
+      { "press": "relay-conflict-notice-before-retained-confirm-action" },
+      { "waitFor": "relay-conflict-notice-feedback" }
+    ]
+  },
+  {
+    "id": "relay-conflict-notice-reset-error",
+    "from": "relay-conflict-notice-before-failure",
+    "steps": [
+      { "press": "relay-conflict-notice-before-failure-action" },
+      { "waitFor": "relay-conflict-notice-before-failure-confirm-action" },
+      { "press": "relay-conflict-notice-before-failure-confirm-action" },
+      { "waitFor": "relay-conflict-notice-feedback" }
+    ]
+  }
+]

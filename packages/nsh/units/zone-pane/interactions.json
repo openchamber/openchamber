@@ -1,0 +1,42 @@
+[
+  {
+    "id": "zone-pane-guest-revealed-by-press",
+    "from": "zone-pane-guest-hidden",
+    "steps": [
+      { "press": "zone-pane-toggle" },
+      { "waitFor": "zone-pane-guest-revealed" },
+      { "press": "zone-pane-guest-hidden-action" },
+      { "waitFor": "zone-pane-guest-hidden-activated" }
+    ]
+  },
+  {
+    "id": "zone-pane-inert-click-through",
+    "from": "zone-pane-guest-hidden",
+    "steps": [
+      { "press": "zone-pane-guest-shown-action" },
+      { "waitFor": "zone-pane-guest-shown-activated" }
+    ]
+  },
+  {
+    "id": "zone-pane-inert-skipped-by-tab",
+    "from": "zone-pane-guest-hidden",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "zone-pane-guest-shown-activated" }
+    ]
+  },
+  {
+    "id": "zone-pane-guest-revealed-by-keyboard",
+    "from": "zone-pane-guest-hidden",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "zone-pane-guest-revealed" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "zone-pane-guest-hidden-activated" }
+    ]
+  }
+]

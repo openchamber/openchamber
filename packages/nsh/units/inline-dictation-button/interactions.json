@@ -1,0 +1,108 @@
+[
+  {
+    "id": "inline-dictation-button-hover",
+    "from": "inline-dictation-button-base",
+    "steps": [
+      { "hover": "inline-dictation-button-base" },
+      { "waitFor": "inline-dictation-button-base-tooltip" }
+    ]
+  },
+  {
+    "id": "inline-dictation-button-focused",
+    "from": "inline-dictation-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "inline-dictation-button-base-tooltip" }
+    ]
+  },
+  {
+    "id": "inline-dictation-button-dismissed",
+    "from": "inline-dictation-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "inline-dictation-button-base-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "inline-dictation-button-clicked",
+    "from": "inline-dictation-button-base",
+    "steps": [
+      { "press": "inline-dictation-button-base" },
+      { "waitFor": "inline-dictation-button-base-status" }
+    ]
+  },
+  {
+    "id": "inline-dictation-button-enter",
+    "from": "inline-dictation-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "inline-dictation-button-base-status" }
+    ]
+  },
+  {
+    "id": "inline-dictation-button-space",
+    "from": "inline-dictation-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "inline-dictation-button-base-status" }
+    ]
+  },
+  {
+    "id": "inline-dictation-button-disabled-hover",
+    "from": "inline-dictation-button-disabled",
+    "steps": [
+      { "hover": "inline-dictation-button-disabled" },
+      { "waitFor": "inline-dictation-button-disabled-tooltip" }
+    ]
+  },
+  {
+    "id": "inline-dictation-button-cancelled",
+    "from": "inline-dictation-button-recording",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "inline-dictation-button-recording" }
+    ]
+  },
+  {
+    "id": "inline-dictation-button-finished",
+    "from": "inline-dictation-button-recording",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "inline-dictation-button-discarded",
+    "from": "inline-dictation-button-failed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "inline-dictation-button-failed" }
+    ]
+  },
+  {
+    "id": "inline-dictation-button-retried",
+    "from": "inline-dictation-button-failed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "inline-dictation-button-partial-inserted",
+    "from": "inline-dictation-button-failed-partial",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "inline-dictation-button-failed-partial" }
+    ]
+  }
+]

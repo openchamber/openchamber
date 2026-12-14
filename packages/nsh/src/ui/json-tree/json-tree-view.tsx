@@ -85,12 +85,12 @@ export function JsonTreeView(props: JsonTreeViewProps) {
         <>
           <View class="shrink-0 flex-row items-center gap-1 border-b border-interactive-border px-2 py-1 antialiased">
             <Button testID={partID("expand")} variant="ghost" size="xs" class="gap-1 px-1.5 text-muted-foreground" onPress={() => viewer?.expandAll()}>
-              <Icon name="arrow-down-s" class="size-3" />
-              <Text class="text-[12px] leading-[16px]">{label("expandAll")}</Text>
+              <Icon name="arrow-down-s" class="size-4" />
+              <Text class="text-[12px] leading-[16px] pointer-coarse:text-[16px] pointer-coarse:leading-[21.3333px]">{label("expandAll")}</Text>
             </Button>
             <Button testID={partID("collapse")} variant="ghost" size="xs" class="gap-1 px-1.5 text-muted-foreground" onPress={() => viewer?.collapseAll()}>
-              <Icon name="arrow-up-s" class="size-3" />
-              <Text class="text-[12px] leading-[16px]">{label("collapseAll")}</Text>
+              <Icon name="arrow-up-s" class="size-4" />
+              <Text class="text-[12px] leading-[16px] pointer-coarse:text-[16px] pointer-coarse:leading-[21.3333px]">{label("collapseAll")}</Text>
             </Button>
           </View>
           <View

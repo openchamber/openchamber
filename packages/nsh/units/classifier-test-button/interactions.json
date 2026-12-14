@@ -1,0 +1,42 @@
+[
+  {
+    "id": "classifier-test-button-hovered",
+    "from": "classifier-test-button-base",
+    "steps": [{ "hover": "classifier-test-button-base-button" }]
+  },
+  {
+    "id": "classifier-test-button-keyboard-focus",
+    "from": "classifier-test-button-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "classifier-test-button-enter-result",
+    "from": "classifier-test-button-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "classifier-test-button-base-report" }]
+  },
+  {
+    "id": "classifier-test-button-space-result",
+    "from": "classifier-test-button-base",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }, { "waitFor": "classifier-test-button-base-report" }]
+  },
+  {
+    "id": "classifier-test-button-keyboard-skip-disabled",
+    "from": "classifier-test-button-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "classifier-test-button-press-result",
+    "from": "classifier-test-button-base",
+    "steps": [{ "press": "classifier-test-button-base-button" }, { "waitFor": "classifier-test-button-base-report" }]
+  },
+  {
+    "id": "classifier-test-button-press-error",
+    "from": "classifier-test-button-press-failure",
+    "steps": [{ "press": "classifier-test-button-press-failure-button" }, { "waitFor": "classifier-test-button-press-failure-report" }]
+  },
+  {
+    "id": "classifier-test-button-invalid-draft",
+    "from": "classifier-test-button-null-draft",
+    "steps": [{ "press": "classifier-test-button-null-draft-button" }]
+  }
+]

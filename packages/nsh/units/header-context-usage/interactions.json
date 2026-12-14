@@ -1,0 +1,7 @@
+[
+  { "id": "header-context-pressed", "from": "header-context-base", "steps": [{ "press": "header-context-base" }] },
+  { "id": "header-context-hover", "from": "header-context-base", "steps": [{ "hover": "header-context-base" }] },
+  { "id": "header-context-focus", "from": "header-context-base", "steps": [{ "focus": "header-context-base" }] },
+  { "id": "header-context-enter", "from": "header-context-base", "steps": [{ "focus": "header-context-base" }, { "key": "Enter" }] },
+  { "id": "header-context-pressed-hover", "from": "header-context-base", "steps": [{ "press": "header-context-base" }, { "hover": "header-context-base" }] }
+]

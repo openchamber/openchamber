@@ -1,0 +1,4 @@
+[
+  { "id": "space-actions-menu-open", "from": "space-actions-menu", "steps": [{ "press": "space-actions-menu" }, { "waitFor": "space-actions-menu-remove" }] },
+  { "id": "space-actions-running-hover", "from": "space-actions-running", "steps": [{ "hover": "space-actions-running-access" }] }
+]

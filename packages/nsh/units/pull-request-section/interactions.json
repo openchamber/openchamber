@@ -1,0 +1,609 @@
+[
+  {
+    "id": "pull-request-section-create",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-create"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-base-branch",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-base-branch"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-base-input",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-base-input"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-binding-loading",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-binding-loading"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-binding-error",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-binding-error"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-disconnected",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-disconnected"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-status-error",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-status-error"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-capability-error",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-capability-error"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-capability-loading",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-capability-loading"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-unsupported",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-unsupported"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-unpublished",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-unpublished"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-ahead-one",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-ahead-one"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-ahead-many",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-ahead-many"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-closed",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-closed"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-merged",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-merged"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-live",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-live"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-upstream",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-upstream"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-stacked",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-stacked"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-merge-request",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-merge-request"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-review",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-review"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-review-loading",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-review-loading"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-review-failed",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-review-failed"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-review-empty",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-review-empty"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-review-amend",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-review-amend"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-review-rebase",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-review-rebase"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-review-upload",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-review-upload"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-review-patchset",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-review-patchset"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-review-uploaded",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-review-uploaded"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-generate-pending",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-generate-pending"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      },
+      {
+        "press": "pull-request-section-generate"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-generate-error",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-generate-error"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      },
+      {
+        "press": "pull-request-section-generate"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-create-pending",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-create-pending"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      },
+      {
+        "press": "pull-request-section-create"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-create-error",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-create-error"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      },
+      {
+        "press": "pull-request-section-create"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-narrow-rtl",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-narrow-rtl"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-base-picker",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "waitFor": "pull-request-section-settled"
+      },
+      {
+        "focus": "pull-request-section-base"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "key": "ArrowDown"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-choose-draft",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "waitFor": "pull-request-section-settled"
+      },
+      {
+        "focus": "pull-request-section-create-kind"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "press": "pull-request-section-draft"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-generate-hover",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "waitFor": "pull-request-section-settled"
+      },
+      {
+        "hover": "pull-request-section-generate"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-open-notes",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "waitFor": "pull-request-section-settled"
+      },
+      {
+        "focus": "pull-request-section-generate-options"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "press": "pull-request-section-with-notes"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-generate-with-notes",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "waitFor": "pull-request-section-settled"
+      },
+      {
+        "press": "pull-request-section-generate-options"
+      },
+      {
+        "press": "pull-request-section-with-notes"
+      },
+      {
+        "type": "pull-request-section-notes",
+        "text": "Mention the checkout tests"
+      },
+      {
+        "press": "pull-request-section-generate"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-remove-notes",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "waitFor": "pull-request-section-settled"
+      },
+      {
+        "press": "pull-request-section-generate-options"
+      },
+      {
+        "press": "pull-request-section-with-notes"
+      },
+      {
+        "focus": "pull-request-section-remove-notes"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-refresh",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "waitFor": "pull-request-section-settled"
+      },
+      {
+        "focus": "pull-request-section-refresh"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-retry-capabilities",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-capability-error"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      },
+      {
+        "focus": "pull-request-section-retry-capabilities"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-section-translated",
+    "from": "pull-request-section",
+    "steps": [
+      {
+        "press": "pull-request-section-state-narrow-rtl"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      },
+      {
+        "press": "pull-request-section-arabic"
+      },
+      {
+        "waitFor": "pull-request-section-settled"
+      }
+    ]
+  }
+]

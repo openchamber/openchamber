@@ -1,0 +1,41 @@
+[
+  {
+    "id": "session-trust-paused-row-review-pressed",
+    "from": "session-trust-paused-row-base",
+    "steps": [
+      { "press": "session-trust-paused-row-base-action" },
+      { "waitFor": "session-trust-paused-row-base-requested" }
+    ]
+  },
+  {
+    "id": "session-trust-paused-row-review-keyboard",
+    "from": "session-trust-paused-row-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "session-trust-paused-row-base-requested" }
+    ]
+  },
+  {
+    "id": "session-trust-paused-row-review-hovered",
+    "from": "session-trust-paused-row-base",
+    "steps": [
+      { "hover": "session-trust-paused-row-base-action" }
+    ]
+  },
+  {
+    "id": "session-trust-paused-row-review-focused",
+    "from": "session-trust-paused-row-base",
+    "steps": [
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "session-trust-paused-row-windows-reviewed",
+    "from": "session-trust-paused-row-windows",
+    "steps": [
+      { "press": "session-trust-paused-row-windows-action" },
+      { "waitFor": "session-trust-paused-row-windows-requested" }
+    ]
+  }
+]

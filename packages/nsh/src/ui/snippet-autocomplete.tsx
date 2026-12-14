@@ -1,0 +1,206 @@
+import { effect, signal, Text, View } from "nsh";
+import type { ScrollRef, ViewStyle } from "nsh";
+
+import { matchesFuzzyQuery } from "@/lib/search/fuzzySearch";
+import { findSnippetByTrigger, isValidSnippetName } from "@/lib/snippetNames";
+import { useUIStore } from "@/stores/useUIStore";
+import type { Snippet } from "@/types/snippet";
+import { t } from "../lib/i18n";
+import { AutocompleteRowDetail } from "./autocomplete-row-parts";
+import { cx } from "./class-names";
+import { FLOATING_SHADOW } from "./elevation";
+import { Icon } from "./icon";
+import type { IconName } from "./icon";
+import { ScrollableOverlay } from "./scrollable-overlay";
+
+export type SnippetAutocompleteHandle = { handleKeyDown: (key: string) => void };
+
+export type SnippetQuickCreateRequest = { name?: string; content: string; onSaved?: (name: string) => void };
+
+export type SnippetAutocompleteProps = {
+  searchQuery: string;
+  onSnippetSelect: (snippet: Snippet, trigger: string) => void;
+  onClose: () => void;
+  style?: ViewStyle;
+  maxHeight?: number;
+  draftText?: string;
+  onDraftSaved?: (typedName: string) => void;
+  ref?: (handle: SnippetAutocompleteHandle) => void;
+  snippets?: readonly Snippet[];
+  loadSnippets?: () => void;
+  openQuickCreate?: (request: SnippetQuickCreateRequest) => void;
+  mobileMaxHeight?: number;
+  testID?: string;
+};
+
+type PickerAction = { id: string; label: string; icon: IconName; run: () => void };
+
+export const SNIPPET_ROW_HEIGHT = 32;
+const LIST_PADDING = 4;
+const LABEL = "text-[13.5px] leading-[20px]";
+
+const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
+
+const snippetPreview = (snippet: Snippet): string => (snippet.description || snippet.content).replace(/\s+/g, " ").trim().slice(0, 120);
+
+export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
+  const selectedIndex = signal(0);
+  let scroller: ScrollRef | undefined;
+  let scrollY = 0;
+  let viewport = 0;
+  props.loadSnippets?.();
+
+  const query = () => props.searchQuery.trim();
+  const snippets = () => props.snippets ?? [];
+
+  const filteredSnippets = () => {
+    const q = query();
+    const matches = q.length
+      ? snippets().filter((snippet) => matchesFuzzyQuery(snippet.name, q) || snippet.aliases.some((alias) => matchesFuzzyQuery(alias, q)))
+      : snippets();
+    return [...matches].sort((a, b) => {
+      if (a.source === "project" && b.source !== "project") return -1;
+      if (a.source !== "project" && b.source === "project") return 1;
+      return a.name.localeCompare(b.name);
+    });
+  };
+
+  const actions = (): PickerAction[] => {
+    const create = (request: SnippetQuickCreateRequest) => () => {
+      props.openQuickCreate?.(request);
+      props.onClose();
+    };
+    const q = query();
+    const typedName = isValidSnippetName(q) && !findSnippetByTrigger(snippets(), q) ? q : null;
+    if (!typedName) return [{ id: "new", label: t("chat.snippetAutocomplete.action.addNew"), icon: "add", run: create({ content: "" }) }];
+    const typedActions: PickerAction[] = [];
+    const draft = props.draftText?.trim() ?? "";
+    if (draft) {
+      typedActions.push({
+        id: "save-draft",
+        label: t("chat.snippetAutocomplete.action.saveDraft", { name: typedName }),
+        icon: "save-3",
+        run: create({ name: typedName, content: draft, onSaved: props.onDraftSaved ? () => props.onDraftSaved?.(typedName) : undefined }),
+      });
+    }
+    typedActions.push({ id: "create", label: t("chat.snippetAutocomplete.action.create", { name: typedName }), icon: "add", run: create({ name: typedName, content: "" }) });
+    return typedActions;
+  };
+
+  effect(() => {
+    selectedIndex.set(filteredSnippets().length ? actions().length : 0);
+  });
+
+  effect(() => {
+    const top = LIST_PADDING + selectedIndex() * SNIPPET_ROW_HEIGHT;
+    const bottom = top + SNIPPET_ROW_HEIGHT;
+    if (!scroller || viewport === 0) return;
+    if (top < scrollY) scroller.scrollTo({ y: top - LIST_PADDING, animated: false });
+    else if (bottom > scrollY + viewport) scroller.scrollTo({ y: bottom + LIST_PADDING - viewport, animated: false });
+  });
+
+  const chooseSnippet = (snippet: Snippet) => {
+    const q = query();
+    props.onSnippetSelect(snippet, snippet.aliases.includes(q) ? q : snippet.name);
+  };
+
+  props.ref?.({
+    handleKeyDown: (key: string) => {
+      if (key === "Escape") {
+        props.onClose();
+        return;
+      }
+      const currentActions = actions();
+      const currentSnippets = filteredSnippets();
+      const itemCount = currentActions.length + currentSnippets.length;
+      if (key === "ArrowDown") {
+        selectedIndex.set((selectedIndex() + 1) % itemCount);
+        return;
+      }
+      if (key === "ArrowUp") {
+        selectedIndex.set((selectedIndex() - 1 + itemCount) % itemCount);
+        return;
+      }
+      if (key === "Enter" || key === "Tab") {
+        const index = selectedIndex();
+        if (index < currentActions.length) {
+          currentActions[index]?.run();
+          return;
+        }
+        const snippet = currentSnippets[index - currentActions.length];
+        if (snippet) chooseSnippet(snippet);
+      }
+    },
+  });
+
+  return () => {
+    const currentActions = actions();
+    const currentSnippets = filteredSnippets();
+    const maxHeight = props.style?.maxHeight === undefined ? props.mobileMaxHeight ?? props.maxHeight : undefined;
+    return (
+      <View
+        testID={props.testID}
+        role="list"
+        class={cx(
+          props.style?.left === undefined && "start-0",
+          "absolute bottom-full z-[100] mb-2 w-full min-w-0 max-w-[420px] max-h-64 flex-col rounded-xl bg-oc-glass-popover backdrop-blur-[22px] dark:backdrop-blur-[26px]",
+          FLOATING_SHADOW,
+        )}
+        style={maxHeight === undefined ? props.style : { ...props.style, maxHeight }}
+      >
+        <View class="min-h-0 shrink" onLayout={(event) => { viewport = event.bounds.size.height; }}>
+          <ScrollableOverlay
+            ref={(ref) => { scroller = ref; }}
+            onScroll={(event) => {
+              scrollY = event.offset.y;
+              viewport = event.size.height;
+            }}
+            outerClass="shrink"
+            fillContainer={false}
+            class="min-h-0 shrink"
+            contentClass="p-1"
+          >
+            {currentActions.map((action, index) => (
+              <View
+                testID={part(props.testID, `action-${action.id}`)}
+                role="button"
+                focusable={false}
+                accessibilityState={{ selected: selectedIndex() === index }}
+                onPress={action.run}
+                onMouseEnter={() => selectedIndex.set(index)}
+                class={cx("min-w-0 flex-row items-center gap-2 rounded-lg px-2 py-1.5", selectedIndex() === index ? "bg-interactive-selection" : null)}
+              >
+                <Icon name={action.icon} class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                <Text class={cx(LABEL, "truncate text-muted-foreground")}>{action.label}</Text>
+              </View>
+            ))}
+            {currentSnippets.length ? currentSnippets.map((snippet, index) => {
+              const itemIndex = currentActions.length + index;
+              return (
+                <View
+                  testID={part(props.testID, `snippet-${index}`)}
+                  role="button"
+                  focusable={false}
+                  accessibilityState={{ selected: itemIndex === selectedIndex() }}
+                  onPress={() => chooseSnippet(snippet)}
+                  onMouseEnter={() => selectedIndex.set(itemIndex)}
+                  class={cx("flex-row items-center gap-2 rounded-lg px-2 py-1.5", LABEL, itemIndex === selectedIndex() ? "bg-interactive-selection" : null)}
+                >
+                  <Text class={cx(LABEL, "max-w-[60%] shrink-0 truncate font-semibold")}>{`#${snippet.name}`}</Text>
+                  <AutocompleteRowDetail scope={snippet.source === "project" ? "project" : "user"} description={snippetPreview(snippet)} />
+                </View>
+              );
+            }) : (
+              <Text testID={part(props.testID, "empty")} class={cx(LABEL, "px-2 py-1.5 text-muted-foreground")}>{t("chat.snippetAutocomplete.empty")}</Text>
+            )}
+          </ScrollableOverlay>
+        </View>
+        {useUIStore((state) => state.isMobile) ? null : (
+          <Text testID={part(props.testID, "footer")} class="border-t border-border px-3 py-1.5 text-[12.5px] leading-[18px] text-muted-foreground">
+            {t("chat.snippetAutocomplete.footer")}
+          </Text>
+        )}
+      </View>
+    );
+  };
+}

@@ -9,6 +9,7 @@ import { direction, locale, t } from "../lib/i18n";
 import { formatNumberToLocaleString } from "../lib/i18n/intl";
 import { Button } from "./button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./dialog/dialog";
+import { Icon } from "./icon";
 import { icons } from "./icons";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { toast } from "./toast";
@@ -206,11 +207,11 @@ export function ConflictDialog(props: ConflictDialogProps) {
 
           <View class="gap-2 pt-2">
             <Button testID={id("new")} variant="default" onPress={() => void resolve("new")} disabled={isLoading() || !details()} class="w-full gap-2" accessibilityLabel={newLabel()}>
-              <Image src={icons[isLoading() ? "loader-4" : "add"]} accessibilityElementsHidden class={isLoading() ? "tint-current size-4 animate-spin" : "tint-current size-4"} />
+              <Icon name={isLoading() ? "loader-4" : "add"} accessibilityElementsHidden class={isLoading() ? "tint-current size-4 animate-spin" : "tint-current size-4"} />
               <Text>{newLabel()}</Text>
             </Button>
             <Button testID={id("current")} variant="outline" onPress={() => void resolve("current")} disabled={isLoading() || !details() || !currentSessionId() || !canWriteCurrentInput()} class="w-full gap-2" accessibilityLabel={currentLabel()}>
-              <Image src={icons[isLoading() ? "loader-4" : "chat-1"]} accessibilityElementsHidden class={isLoading() ? "tint-current size-4 animate-spin" : "tint-current size-4"} />
+              <Icon name={isLoading() ? "loader-4" : "chat-1"} accessibilityElementsHidden class={isLoading() ? "tint-current size-4 animate-spin" : "tint-current size-4"} />
               <Text>{currentLabel()}</Text>
             </Button>
             <View class="flex-row gap-2 pt-1">

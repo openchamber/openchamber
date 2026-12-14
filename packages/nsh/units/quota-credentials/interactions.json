@@ -1,0 +1,81 @@
+[
+  {
+    "id": "quota-credentials-saved-by-keyboard",
+    "from": "quota-credentials-cursor",
+    "steps": [
+      { "type": "quota-credentials-cursor-accessToken", "text": "example-access" },
+      { "key": "Enter" },
+      { "key": "Tab" },
+      { "type": "quota-credentials-cursor-refreshToken", "text": "example-refresh" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "quota-credentials-cursor-validate" }
+    ]
+  },
+  {
+    "id": "quota-credentials-busy",
+    "from": "quota-credentials-cursor-saved",
+    "steps": [
+      { "waitFor": "quota-credentials-cursor-saved-validate" },
+      { "type": "quota-credentials-cursor-saved-refreshToken", "text": "draft" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "quota-credentials-imported",
+    "from": "quota-credentials-cursor",
+    "steps": [
+      { "press": "quota-credentials-cursor-import" },
+      { "waitFor": "quota-credentials-cursor-delete" }
+    ]
+  },
+  {
+    "id": "quota-credentials-deleted",
+    "from": "quota-credentials-exe",
+    "steps": [
+      { "waitFor": "quota-credentials-exe-delete" },
+      { "press": "quota-credentials-exe-delete" }
+    ]
+  },
+  {
+    "id": "quota-credentials-rejected",
+    "from": "quota-credentials-error",
+    "steps": [
+      { "type": "quota-credentials-error-platformApiKey", "text": "invalid-example" },
+      { "press": "quota-credentials-error-save" }
+    ]
+  },
+  {
+    "id": "quota-credentials-input-hover",
+    "from": "quota-credentials-exe",
+    "steps": [{ "hover": "quota-credentials-exe-usageToken" }]
+  },
+  {
+    "id": "quota-credentials-button-hover",
+    "from": "quota-credentials-exe",
+    "steps": [{ "hover": "quota-credentials-exe-save" }]
+  },
+  {
+    "id": "quota-credentials-field-key-focus",
+    "from": "quota-credentials-cursor",
+    "steps": [{ "key": "Tab" }, { "key": "x" }]
+  },
+  {
+    "id": "quota-credentials-button-key-focus",
+    "from": "quota-credentials-cursor",
+    "steps": [
+      { "type": "quota-credentials-cursor-refreshToken", "text": "draft" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "quota-credentials-validated",
+    "from": "quota-credentials-exe",
+    "steps": [
+      { "waitFor": "quota-credentials-exe-validate" },
+      { "press": "quota-credentials-exe-validate" }
+    ]
+  }
+]

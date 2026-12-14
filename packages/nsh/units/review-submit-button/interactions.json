@@ -1,0 +1,11 @@
+[
+  {"id": "review-button-open", "from": "review-button-drafts", "steps": [{"press": "review-button-drafts"}, {"waitFor": "review-button-drafts-form"}]},
+  {"id": "review-button-closed", "from": "review-button-open", "steps": [{"key": "Escape"}]},
+  {"id": "review-form-typed", "from": "review-form-no-draft", "steps": [{"type": "review-form-no-draft-body", "text": "Looks good once the rename lands."}]},
+  {"id": "review-form-discard-confirm", "from": "review-form-verdict", "steps": [{"press": "review-form-verdict-discard"}, {"waitFor": "review-form-verdict-confirm-popup"}]},
+  {"id": "review-form-discard-declined", "from": "review-form-verdict", "steps": [{"press": "review-form-verdict-discard"}, {"waitFor": "review-form-verdict-confirm-popup"}, {"press": "review-form-verdict-confirm-decline"}]},
+  {"id": "review-form-sending", "from": "review-form-one", "steps": [{"press": "review-form-one-send"}]},
+  {"id": "review-form-verdict-typed", "from": "review-form-verdict", "steps": [{"type": "review-form-verdict-body", "text": "Please rename the helper before merging."}]},
+  {"id": "review-form-focus-send", "from": "review-form-verdict", "steps": [{"focus": "review-form-verdict-send"}]},
+  {"id": "review-button-hover", "from": "review-button-drafts", "steps": [{"hover": "review-button-drafts"}]}
+]

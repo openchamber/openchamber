@@ -1,0 +1,384 @@
+diff --git a/crates/nsh-core/src/desktop.rs b/crates/nsh-core/src/desktop.rs
+index b42a664..a7e411c 100644
+--- a/crates/nsh-core/src/desktop.rs
++++ b/crates/nsh-core/src/desktop.rs
+@@ -82,6 +82,8 @@ impl QuitMode {
+ pub struct ApplicationOptions {
+     /// When closing the last window quits.
+     pub quit_mode: QuitMode,
++    /// Whether Windows and Linux pass `--background` when launching at login.
++    pub background_at_login: bool,
+     /// Whether nsh.json set `quitMode` (a plain root's implicit main
+     /// window quits on close unless it did).
+     quit_mode_set: bool,
+@@ -101,6 +103,11 @@ impl ApplicationOptions {
+                         QuitMode::from_json(value).map_err(|e| format!("quitMode: {e}"))?;
+                     options.quit_mode_set = true;
+                 }
++                "backgroundAtLogin" => {
++                    options.background_at_login = value
++                        .as_bool()
++                        .ok_or_else(|| "backgroundAtLogin: expected a boolean".to_owned())?;
++                }
+                 other => return Err(format!("unknown key `{other}`")),
+             }
+         }
+diff --git a/crates/nsh-linux-app/src/lib.rs b/crates/nsh-linux-app/src/lib.rs
+index ee4c89c..3a1df78 100644
+--- a/crates/nsh-linux-app/src/lib.rs
++++ b/crates/nsh-linux-app/src/lib.rs
+@@ -73,6 +73,12 @@ fn setup() -> Option<(std::path::PathBuf, nsh_platform_linux::AppOptions)> {
+     let info = std::fs::read_to_string(dir.join("app.json"))
+         .ok()
+         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
++    options.background_at_login = info
++        .as_ref()
++        .and_then(|info| {
++            nsh_core::desktop::ApplicationOptions::from_json(info.get("application")?).ok()
++        })
++        .is_some_and(|application| application.background_at_login);
+     let field = |key: &str| {
+         info.as_ref()
+             .and_then(|info| info.get(key)?.as_str().map(str::to_owned))
+diff --git a/crates/nsh-platform-linux/src/app.rs b/crates/nsh-platform-linux/src/app.rs
+index cbe170e..94cb842 100644
+--- a/crates/nsh-platform-linux/src/app.rs
++++ b/crates/nsh-platform-linux/src/app.rs
+@@ -179,6 +179,8 @@ pub struct AppOptions {
+     /// embedded in another app has no login item. The release runner sets
+     /// it, except under `nsh run`.
+     pub login_item: bool,
++    /// Pass `--background` when registering the app's login item.
++    pub background_at_login: bool,
+     /// The embedding app's channel with the apps the view runs
+     /// (`nsh/host`): their launch parameters, events to them and handlers of
+     /// their calls and posts ([`AppView::host`]). One for every app the view
+@@ -229,6 +231,7 @@ impl Default for AppOptions {
+             storage: None,
+             notifications: false,
+             login_item: false,
++            background_at_login: false,
+             host: nsh_engine::HostChannel::default(),
+             schemes: Vec::new(),
+             single_instance: false,
+@@ -441,6 +444,7 @@ impl AppView {
+             Arc::new(crate::login_item::LoginItem::new(
+                 &options.app_id,
+                 &options.title,
++                options.background_at_login,
+             )) as Arc<dyn nsh_core::desktop::LoginItemBackend>
+         })
+     }
+@@ -674,13 +678,18 @@ pub fn run_app(source: AppSource, mut options: AppOptions) -> glib::ExitCode {
+             &mime_types,
+         );
+     }
+-    let args: Vec<String> = if single {
++    let mut args: Vec<String> = if single {
+         std::env::args().collect()
+     } else if links {
+         crate::links::launch_args(&options.schemes, &options.file_types)
+     } else {
+         Vec::new()
+     };
++    // The standalone host reads this flag itself. Keep it positional when
++    // passing the launch to GApplication rather than parsing it as a GTK option.
++    if options.background_at_login && args.get(1).is_some_and(|arg| arg == "--background") {
++        args.insert(1, "--".to_owned());
++    }
+     let shown: Rc<RefCell<Option<Shown>>> = Rc::default();
+     let shown_open = shown.clone();
+     // The URLs the app was launched with: the view gets them before its app
+diff --git a/crates/nsh-platform-linux/src/login_item.rs b/crates/nsh-platform-linux/src/login_item.rs
+index e3fb633..1d8ddac 100644
+--- a/crates/nsh-platform-linux/src/login_item.rs
++++ b/crates/nsh-platform-linux/src/login_item.rs
+@@ -38,16 +38,24 @@ use crate::desktop_file::{escape, exec_arg, program, read, value, write_atomical
+ pub(crate) struct LoginItem {
+     app_id: String,
+     name: String,
++    background: bool,
+     /// The program the app started from, taken as the app starts.
+     program: Option<PathBuf>,
+ }
+ 
+ impl LoginItem {
+-    pub(crate) fn new(app_id: &str, name: &str) -> Self {
++    pub(crate) fn new(app_id: &str, name: &str, background: bool) -> Self {
++        // The AppImage mount is gone at the next login; register the launcher.
++        let appimage = background
++            .then(|| std::env::var_os("APPIMAGE"))
++            .flatten()
++            .map(PathBuf::from)
++            .filter(|path| path.is_absolute());
+         Self {
+             app_id: app_id.to_owned(),
+             name: name.to_owned(),
+-            program: nsh_core::restart::program_path().ok(),
++            background,
++            program: appimage.or_else(|| nsh_core::restart::program_path().ok()),
+         }
+     }
+ 
+@@ -83,7 +91,7 @@ impl LoginItem {
+         let path = self.path(dir)?;
+         let current = read(&path)?;
+         if enabled {
+-            let entry = entry(&self.app_id, &self.name, exe)?;
++            let entry = entry(&self.app_id, &self.name, exe, self.background)?;
+             if current.as_deref() != Some(entry.as_str()) {
+                 write_atomically(dir, &path, &entry)?;
+             }
+@@ -150,7 +158,7 @@ fn this_copys(text: &str, exe: &Path) -> bool {
+ }
+ 
+ /// The entry that starts `exe` at login, for the app `app_id` named `name`.
+-fn entry(app_id: &str, name: &str, exe: &Path) -> io::Result<String> {
++fn entry(app_id: &str, name: &str, exe: &Path, background: bool) -> io::Result<String> {
+     let exe = exe
+         .to_str()
+         .filter(|e| !e.contains(char::is_control))
+@@ -167,11 +175,12 @@ fn entry(app_id: &str, name: &str, exe: &Path) -> io::Result<String> {
+         .chars()
+         .map(|c| if c.is_control() { ' ' } else { c })
+         .collect();
++    let exec = exec_arg(exe);
++    let arguments = if background { " --background" } else { "" };
+     Ok(format!(
+-        "[Desktop Entry]\nType=Application\nName={}\nExec={}\nTryExec={}\nIcon={}\n\
++        "[Desktop Entry]\nType=Application\nName={}\nExec={exec}{arguments}\nTryExec={}\nIcon={}\n\
+          Terminal=false\nX-GNOME-Autostart-enabled=true\n",
+         escape(&name),
+-        exec_arg(exe),
+         escape(exe),
+         escape(app_id),
+     ))
+@@ -181,6 +190,18 @@ fn entry(app_id: &str, name: &str, exe: &Path) -> io::Result<String> {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn background_entry_still_names_the_same_launcher() {
++        let exe = Path::new("/opt/Open Chamber 100%.AppImage");
++        let text = entry("com.example.a", "A", exe, true).unwrap();
++        assert!(value(&text, "Exec").unwrap().ends_with(" --background"));
++        assert_eq!(status_of(&text, exe), LoginItemStatus::Enabled);
++        assert_eq!(
++            status_of(&text.replace("Terminal=false", "Hidden=true"), exe),
++            LoginItemStatus::Disabled,
++        );
++    }
++
+     /// A fresh autostart directory of the test's own.
+     fn dir(name: &str) -> PathBuf {
+         let dir =
+@@ -192,7 +213,7 @@ mod tests {
+     #[test]
+     fn entries_quote_and_escape_as_the_specification_asks() {
+         let exe = Path::new("/opt/my \"b\" $x 100%/a\\b/app");
+-        let text = entry("com.example.a", "A\nB\\C", exe).unwrap();
++        let text = entry("com.example.a", "A\nB\\C", exe, false).unwrap();
+         assert!(text.starts_with("[Desktop Entry]\nType=Application\nName=A B\\\\C\n"));
+         assert!(
+             text.contains("Exec=\"/opt/my \\\\\"b\\\\\" \\\\$x 100%%/a\\\\\\\\b/app\"\n"),
+@@ -209,11 +230,11 @@ mod tests {
+             exe.to_str()
+         );
+         assert!(this_copys(&text, exe));
+-        assert!(entry("a", "A", Path::new("/opt/a\nb")).is_err());
++        assert!(entry("a", "A", Path::new("/opt/a\nb"), false).is_err());
+         // Spaces at a path's end, which readers trim from a line, are kept.
+         for exe in ["/opt/app/app ", "/opt/app/app\u{3000}", " /opt/app/app  "] {
+             let exe = Path::new(exe);
+-            let text = entry("com.example.a", " A ", exe).unwrap();
++            let text = entry("com.example.a", " A ", exe, false).unwrap();
+             assert_eq!(value(&text, "TryExec").as_deref(), exe.to_str(), "{text}");
+             assert_eq!(value(&text, "Name").as_deref(), Some(" A "));
+             assert_eq!(status_of(&text, exe), LoginItemStatus::Enabled, "{text}");
+@@ -223,7 +244,7 @@ mod tests {
+     #[test]
+     fn statuses_follow_the_entry_and_the_desktops_settings() {
+         let exe = Path::new("/opt/app/app");
+-        let ours = entry("com.example.a", "A", exe).unwrap();
++        let ours = entry("com.example.a", "A", exe, false).unwrap();
+         assert_eq!(status_of(&ours, exe), LoginItemStatus::Enabled);
+         assert_eq!(
+             status_of(&ours, Path::new("/elsewhere/app")),
+@@ -268,7 +289,7 @@ mod tests {
+     fn enabling_writes_the_entry_and_disabling_removes_only_this_copys() {
+         let dir = dir("set");
+         let (exe, other) = (Path::new("/opt/a/app"), Path::new("/opt/b/app"));
+-        let item = LoginItem::new("com.example.a", "A");
++        let item = LoginItem::new("com.example.a", "A", false);
+         let path = dir.join("com.example.a.desktop");
+         assert_eq!(
+             item.status_in(&dir, exe).unwrap(),
+@@ -285,7 +306,7 @@ mod tests {
+         );
+         assert_eq!(
+             std::fs::read_to_string(&path).unwrap(),
+-            entry("com.example.a", "A", exe).unwrap()
++            entry("com.example.a", "A", exe, false).unwrap()
+         );
+         // No temporary file is left behind.
+         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+@@ -348,7 +369,7 @@ mod tests {
+     fn app_ids_that_cannot_name_a_file_are_refused() {
+         let dir = dir("ids");
+         for id in ["", ".hidden", "a/b", "a\0b", "a\nb"] {
+-            let error = LoginItem::new(id, "A")
++            let error = LoginItem::new(id, "A", false)
+                 .set_in(&dir, Path::new("/opt/a"), true)
+                 .unwrap_err();
+             assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{id:?}");
+diff --git a/crates/nsh-platform-windows/src/app.rs b/crates/nsh-platform-windows/src/app.rs
+index 2008d0c..9f60cf3 100644
+--- a/crates/nsh-platform-windows/src/app.rs
++++ b/crates/nsh-platform-windows/src/app.rs
+@@ -210,6 +210,8 @@ pub struct AppOptions {
+     /// by [`run_app`]'s view only: a view embedded in another app has no
+     /// login item. The release runner sets it, except under `nsh run`.
+     pub login_item: bool,
++    /// Pass `--background` when registering the app's login item.
++    pub background_at_login: bool,
+     /// The embedding app's channel with the apps the view runs
+     /// (`nsh/host`): their launch parameters, events to them and handlers of
+     /// their calls and posts ([`AppView::host`]). One for every app the view
+@@ -266,6 +268,7 @@ impl Default for AppOptions {
+             file_types: Vec::new(),
+             notifications: false,
+             login_item: false,
++            background_at_login: false,
+             host: nsh_engine::HostChannel::default(),
+             background: false,
+         }
+@@ -530,7 +533,10 @@ impl AppView {
+         options: &AppOptions,
+     ) -> Option<Arc<dyn nsh_core::desktop::LoginItemBackend>> {
+         (options.login_item && self.surface.standalone.get()).then(|| {
+-            Arc::new(crate::login_item::LoginItem::new(&options.app_id))
++            Arc::new(crate::login_item::LoginItem::new(
++                &options.app_id,
++                options.background_at_login,
++            ))
+                 as Arc<dyn nsh_core::desktop::LoginItemBackend>
+         })
+     }
+diff --git a/crates/nsh-platform-windows/src/login_item.rs b/crates/nsh-platform-windows/src/login_item.rs
+index 3689bad..fe181c2 100644
+--- a/crates/nsh-platform-windows/src/login_item.rs
++++ b/crates/nsh-platform-windows/src/login_item.rs
+@@ -51,6 +51,7 @@ const MAX_COMMAND: usize = 260;
+ /// The login item of the app whose id names its value.
+ pub(crate) struct LoginItem {
+     name: String,
++    background: bool,
+     /// The keys it reads and writes under `HKEY_CURRENT_USER`: [`RUN`] and
+     /// [`APPROVED`] (a test's own in tests).
+     run: String,
+@@ -60,9 +61,10 @@ pub(crate) struct LoginItem {
+ }
+ 
+ impl LoginItem {
+-    pub(crate) fn new(app_id: &str) -> Self {
++    pub(crate) fn new(app_id: &str, background: bool) -> Self {
+         Self {
+             name: app_id.to_owned(),
++            background,
+             run: RUN.to_owned(),
+             approved: APPROVED.to_owned(),
+             program: nsh_core::restart::program_path().ok(),
+@@ -100,7 +102,7 @@ impl LoginItem {
+         let name = self.name()?;
+         let current = read_string(&self.run, name)?;
+         if enabled {
+-            let command = command(exe)?;
++            let command = command(exe, self.background)?;
+             if current.as_deref() != Some(command.as_str()) {
+                 write_string(&self.run, name, &command)?;
+             }
+@@ -138,7 +140,7 @@ fn status_of(command: Option<&str>, mark: Option<&[u8]>, exe: &Path) -> LoginIte
+ /// The `Run` command that starts `exe`: its path, quoted. A path that is not
+ /// Unicode (an unpaired UTF-16 surrogate, which Windows allows) is refused:
+ /// written as text, it would name another file.
+-fn command(exe: &Path) -> io::Result<String> {
++fn command(exe: &Path, background: bool) -> io::Result<String> {
+     let path = exe.to_str().ok_or_else(|| {
+         io::Error::new(
+             io::ErrorKind::InvalidInput,
+@@ -148,7 +150,8 @@ fn command(exe: &Path) -> io::Result<String> {
+             ),
+         )
+     })?;
+-    let command = format!("\"{path}\"");
++    let arguments = if background { " --background" } else { "" };
++    let command = format!("\"{path}\"{arguments}");
+     if command.encode_utf16().count() > MAX_COMMAND {
+         return Err(io::Error::new(
+             io::ErrorKind::InvalidFilename,
+@@ -307,14 +310,29 @@ mod tests {
+ 
+     const EXE: &str = r"C:\Users\Ana\AppData\Local\Programs\Tray App\Tray App.exe";
+ 
++    #[test]
++    fn background_command_still_names_the_same_launcher() {
++        let exe = Path::new(r"C:\Program Files\OpenChamber.exe");
++        let launch = command(exe, true).unwrap();
++        assert_eq!(launch, r#""C:\Program Files\OpenChamber.exe" --background"#);
++        assert_eq!(
++            status_of(Some(&launch), Some(&[2]), exe),
++            LoginItemStatus::Enabled,
++        );
++        assert_eq!(
++            status_of(Some(&launch), Some(&[3]), exe),
++            LoginItemStatus::RequiresApproval,
++        );
++    }
++
+     #[test]
+     fn commands_are_quoted_and_held_to_the_run_keys_limit() {
+         let exe = Path::new(EXE);
+-        let command = command(exe).unwrap();
++        let command = command(exe, false).unwrap();
+         assert_eq!(command, format!("\"{EXE}\""));
+         assert!(names(&command, exe));
+         let long = PathBuf::from(format!(r"C:\{}\app.exe", "a".repeat(260)));
+-        let error = super::command(&long).unwrap_err();
++        let error = super::command(&long, false).unwrap_err();
+         assert_eq!(error.kind(), io::ErrorKind::InvalidFilename);
+     }
+ 
+@@ -328,7 +346,7 @@ mod tests {
+             .chain(".exe".encode_utf16())
+             .collect();
+         let exe = PathBuf::from(std::ffi::OsString::from_wide(&units));
+-        let error = command(&exe).unwrap_err();
++        let error = command(&exe, false).unwrap_err();
+         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+         // Its lossy form (U+FFFD in place of the surrogate) is another path.
+         let lossy = format!("\"{}\"", exe.display());
+@@ -414,6 +432,7 @@ mod tests {
+ 
+         fn item(&self, app_id: &str) -> LoginItem {
+             LoginItem {
++                background: false,
+                 name: app_id.to_owned(),
+                 run: format!(r"{}\Run", self.0),
+                 approved: format!(r"{}\Approved", self.0),
+diff --git a/crates/nsh-windows-app/src/lib.rs b/crates/nsh-windows-app/src/lib.rs
+index 56d9c85..45e788e 100644
+--- a/crates/nsh-windows-app/src/lib.rs
++++ b/crates/nsh-windows-app/src/lib.rs
+@@ -82,6 +82,12 @@ fn setup() -> (std::path::PathBuf, nsh_platform_windows::AppOptions) {
+     let info = std::fs::read_to_string(dir.join("app.json"))
+         .ok()
+         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
++    options.background_at_login = info
++        .as_ref()
++        .and_then(|info| {
++            nsh_core::desktop::ApplicationOptions::from_json(info.get("application")?).ok()
++        })
++        .is_some_and(|application| application.background_at_login);
+     let field = |key: &str| {
+         info.as_ref()
+             .and_then(|info| info.get(key)?.as_str().map(str::to_owned))

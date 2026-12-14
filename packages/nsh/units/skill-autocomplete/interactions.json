@@ -1,0 +1,62 @@
+[
+  {
+    "id": "skill-autocomplete-opened",
+    "from": "skill-autocomplete-closed",
+    "steps": [{ "press": "skill-autocomplete-closed-action" }, { "waitFor": "skill-autocomplete-closed-row-0" }]
+  },
+  {
+    "id": "skill-autocomplete-arrow-highlight",
+    "from": "skill-autocomplete-base",
+    "steps": [{ "focus": "skill-autocomplete-base-query" }, { "key": "ArrowDown" }]
+  },
+  {
+    "id": "skill-autocomplete-hover-highlight",
+    "from": "skill-autocomplete-base",
+    "steps": [{ "hover": "skill-autocomplete-base-row-1" }]
+  },
+  {
+    "id": "skill-autocomplete-scroll-to-wrapped-option",
+    "from": "skill-autocomplete-overflow",
+    "steps": [{ "focus": "skill-autocomplete-overflow-query" }, { "key": "ArrowUp" }, { "waitFor": "skill-autocomplete-overflow-row-11" }]
+  },
+  {
+    "id": "skill-autocomplete-pressed",
+    "from": "skill-autocomplete-base",
+    "steps": [{ "press": "skill-autocomplete-base-row-2" }]
+  },
+  {
+    "id": "skill-autocomplete-accepted-with-enter",
+    "from": "skill-autocomplete-base",
+    "steps": [{ "focus": "skill-autocomplete-base-query" }, { "key": "ArrowDown" }, { "key": "Enter" }]
+  },
+  {
+    "id": "skill-autocomplete-accepted-with-tab",
+    "from": "skill-autocomplete-base",
+    "steps": [{ "focus": "skill-autocomplete-base-query" }, { "key": "ArrowUp" }, { "key": "Tab" }]
+  },
+  {
+    "id": "skill-autocomplete-escaped",
+    "from": "skill-autocomplete-base",
+    "steps": [{ "focus": "skill-autocomplete-base-query" }, { "key": "Escape" }]
+  },
+  {
+    "id": "skill-autocomplete-outside",
+    "from": "skill-autocomplete-base",
+    "steps": [{ "press": "skill-autocomplete-base-action" }]
+  },
+  {
+    "id": "skill-autocomplete-narrowed",
+    "from": "skill-autocomplete-base",
+    "steps": [{ "hover": "skill-autocomplete-base-row-2" }, { "focus": "skill-autocomplete-base-query" }, { "type": "skill-autocomplete-base-query", "text": "oc-scroll" }]
+  },
+  {
+    "id": "skill-autocomplete-loaded-empty",
+    "from": "skill-autocomplete-loading",
+    "steps": [{ "press": "skill-autocomplete-loading-action" }]
+  },
+  {
+    "id": "skill-autocomplete-loaded-results",
+    "from": "skill-autocomplete-loading-results",
+    "steps": [{ "press": "skill-autocomplete-loading-results-action" }, { "waitFor": "skill-autocomplete-loading-results-row-0" }]
+  }
+]

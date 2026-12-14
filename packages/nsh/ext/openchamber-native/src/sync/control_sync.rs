@@ -1,16 +1,44 @@
-use std::collections::BTreeSet;
-use std::time::{Duration, Instant};
+use std::collections::{BTreeSet, HashMap};
+use std::time::Duration;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
 
-use nsh_core::prelude::{blocking, timer};
-use opencode_kit::client::{PreviewAbort, Server};
+#[cfg(not(target_arch = "wasm32"))]
+use nsh_core::prelude::blocking;
+use nsh_core::prelude::timer;
+#[cfg(not(target_arch = "wasm32"))]
+use opencode_kit::client::PreviewAbort;
+use opencode_kit::client::Server;
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::sync::mpsc;
 
-use crate::routes::{Client, ControlEvent, Query};
+use crate::routes::ControlEvent;
+#[cfg(target_arch = "wasm32")]
+use crate::routes::ControlEvents;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::routes::{Client, Query};
 
 use super::{Workspace, list_sessions, with_store, workspace};
 
+/// The control events the follower acts on; the stream's others are read past.
+fn followed(kind: &str) -> bool {
+    matches!(
+        kind,
+        "openchamber:event-stream-ready"
+            | "openchamber:settings-changed"
+            | "openchamber:themes-changed"
+            | "openchamber:terminal-sessions-changed"
+            | "openchamber:session-created"
+            | "openchamber:session-archived"
+            | "openchamber:session-metadata"
+            | "openchamber:worktree-changed"
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 struct CancelAttempt(PreviewAbort);
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for CancelAttempt {
     fn drop(&mut self) {
         self.0.abort();
@@ -20,17 +48,20 @@ impl Drop for CancelAttempt {
 #[derive(Default)]
 struct Dirty {
     terminals: bool,
+    themes: bool,
     ready: bool,
     settings: bool,
     sessions_without_directory: bool,
     sessions: BTreeSet<String>,
     worktrees: BTreeSet<String>,
+    metadata: HashMap<String, String>,
 }
 
 impl Dirty {
     fn take(&mut self, event: ControlEvent) {
         match event.kind.as_str() {
             "openchamber:terminal-sessions-changed" => self.terminals = true,
+            "openchamber:themes-changed" => self.themes = true,
             "openchamber:event-stream-ready" => self.ready = true,
             "openchamber:settings-changed" => self.settings = true,
             "openchamber:session-created" | "openchamber:session-archived" => {
@@ -38,6 +69,15 @@ impl Dirty {
                     self.sessions.insert(directory.to_owned());
                 } else if event.kind == "openchamber:session-archived" {
                     self.sessions_without_directory = true;
+                }
+            }
+            "openchamber:session-metadata" => {
+                // As React's event pipeline: an event without a session id or
+                // with metadata that is not an object is dropped, never applied.
+                let id = event.properties["sessionID"].as_str().filter(|id| !id.is_empty());
+                let metadata = event.properties.get("metadata").filter(|value| value.is_object());
+                if let (Some(id), Some(Ok(metadata))) = (id, metadata.map(serde_json::to_string)) {
+                    self.metadata.insert(id.to_owned(), metadata);
                 }
             }
             "openchamber:worktree-changed" => {
@@ -53,25 +93,92 @@ impl Dirty {
         if self.ready || self.terminals {
             super::workspace::invalidate_terminals();
         }
+        if self.ready || self.themes {
+            workspace::invalidate_themes();
+        }
+        workspace::apply_session_metadata(&self.metadata);
         let (sessions, git) = workspace::loaded_directories();
         let selected = with_store(|store| store.project.clone());
         let all_sessions = self.ready || self.sessions_without_directory;
         if all_sessions || selected.as_ref().is_some_and(|path| self.sessions.contains(path)) {
             list_sessions();
         }
+        let sessions = sessions.into_iter()
+            .filter(|directory| all_sessions || self.sessions.contains(directory))
+            .filter(|directory| !workspace::invalidate_session_read(directory))
+            .collect::<Vec<_>>();
         if self.ready || self.settings || !self.worktrees.is_empty() {
             let _ = Workspace::load_settings().await;
         }
-        for directory in sessions {
-            if all_sessions || self.sessions.contains(&directory) {
-                let _ = Workspace::load_sessions(directory).await;
-            }
+        if !sessions.is_empty() {
+            let _ = Workspace::load_sidebar_sessions(sessions).await;
         }
         for directory in git {
             if self.ready || self.worktrees.iter().any(|changed| same_tree(&directory, changed)) {
                 let _ = Workspace::load_git(directory).await;
             }
         }
+    }
+}
+
+/// The web host's follower: the same stream, events and refresh as the native
+/// one, read in the page through the browser's own `fetch` (`page_fetch::stream`),
+/// since a page runs no blocking worker. A stream silent for longer than the
+/// server's heartbeat allows (`STREAM_IDLE` natively, 75 s) is dropped and opened again.
+#[cfg(target_arch = "wasm32")]
+pub(super) async fn follow(server: Server) {
+    use std::future::{Future, poll_fn};
+    use std::task::Poll;
+
+    const IDLE: Duration = Duration::from_secs(75);
+    let headers = [("Accept".to_owned(), "text/event-stream".to_owned())];
+    let mut delay = Duration::from_secs(1);
+    loop {
+        let mut ready_at: Option<f64> = None;
+        let mut refused = false;
+        if let Ok(mut stream) = super::page_fetch::stream(&server, "/api/openchamber/events", &headers).await {
+            let event_stream = stream.content_type.split(';').next().is_some_and(|value| value.trim().eq_ignore_ascii_case("text/event-stream"));
+            if stream.status != 200 || !event_stream {
+                refused = (400..500).contains(&stream.status) && stream.status != 408 && stream.status != 429;
+            } else {
+                let mut decoder = ControlEvents::default();
+                loop {
+                    let chunk = {
+                        let mut next = std::pin::pin!(stream.next());
+                        let mut idle = std::pin::pin!(timer(IDLE));
+                        poll_fn(|cx| match next.as_mut().poll(cx) {
+                            Poll::Ready(chunk) => Poll::Ready(chunk),
+                            Poll::Pending => idle.as_mut().poll(cx).map(|_| Err("idle".to_owned())),
+                        })
+                        .await
+                    };
+                    let Ok(Some(bytes)) = chunk else { break };
+                    let mut dirty = Dirty::default();
+                    let mut seen = false;
+                    let fed = decoder.feed(&bytes, |event| {
+                        if followed(&event.kind) {
+                            seen = true;
+                            dirty.take(event);
+                        }
+                        true
+                    });
+                    if dirty.ready {
+                        ready_at = Some(js_sys::Date::now());
+                    }
+                    if seen {
+                        dirty.refresh().await;
+                    }
+                    if fed.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        if ready_at.is_some_and(|ready| js_sys::Date::now() - ready >= 5_000.0) {
+            delay = Duration::from_secs(1);
+        }
+        timer(if refused { Duration::from_secs(30) } else { delay }).await;
+        delay = (delay * 2).min(Duration::from_secs(30));
     }
 }
 
@@ -83,6 +190,7 @@ fn same_tree(a: &str, b: &str) -> bool {
 
 /// One connection per Data store. Re-read known scopes at every ready
 /// boundary, because the control stream has no replay cursor.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) async fn follow(server: Server) {
     let mut delay = Duration::from_secs(1);
     loop {
@@ -92,15 +200,7 @@ pub(super) async fn follow(server: Server) {
         let client = Client::from_hub(server.clone());
         let worker = blocking(move || {
             client.read_control_events(&Query::default(), &abort, |event| {
-                match event.kind.as_str() {
-                    "openchamber:event-stream-ready"
-                    | "openchamber:settings-changed"
-                    | "openchamber:terminal-sessions-changed"
-                    | "openchamber:session-created"
-                    | "openchamber:session-archived"
-                    | "openchamber:worktree-changed" => send.blocking_send(event).is_ok(),
-                    _ => !send.is_closed(),
-                }
+                if followed(&event.kind) { send.blocking_send(event).is_ok() } else { !send.is_closed() }
             })
         });
         let mut ready_at = None;
@@ -124,5 +224,43 @@ pub(super) async fn follow(server: Server) {
         let refused = matches!(result, Ok(Err(crate::routes::Error::ControlStatus(status))) if (400..500).contains(&status) && status != 408 && status != 429);
         timer(if refused { Duration::from_secs(30) } else { delay }).await;
         delay = (delay * 2).min(Duration::from_secs(30));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Dirty;
+    use crate::routes::ControlEvent;
+    use serde_json::json;
+
+    fn event(properties: serde_json::Value) -> ControlEvent {
+        ControlEvent { kind: "openchamber:session-metadata".into(), properties }
+    }
+
+    #[test]
+    fn a_metadata_event_keeps_the_latest_whole_metadata_of_each_session() {
+        let mut dirty = Dirty::default();
+        dirty.take(event(json!({ "sessionID": "ses_a", "metadata": { "openchamber": { "work": { "state": "open" } } } })));
+        dirty.take(event(json!({ "sessionID": "ses_a", "metadata": { "openchamber": { "work": { "state": "done" } } } })));
+        assert_eq!(dirty.metadata.len(), 1);
+        assert_eq!(dirty.metadata["ses_a"], r#"{"openchamber":{"work":{"state":"done"}}}"#);
+    }
+
+    #[test]
+    fn a_metadata_event_without_an_object_is_dropped() {
+        let mut dirty = Dirty::default();
+        dirty.take(event(json!({ "sessionID": "ses_a", "metadata": { "pinned": true } })));
+        for properties in [
+            json!({ "sessionID": "ses_a" }),
+            json!({ "sessionID": "ses_a", "metadata": null }),
+            json!({ "sessionID": "ses_a", "metadata": "pinned" }),
+            json!({ "sessionID": "ses_a", "metadata": [] }),
+            json!({ "sessionID": "", "metadata": {} }),
+            json!({ "metadata": {} }),
+        ] {
+            dirty.take(event(properties));
+        }
+        assert_eq!(dirty.metadata.len(), 1);
+        assert_eq!(dirty.metadata["ses_a"], r#"{"pinned":true}"#);
     }
 }

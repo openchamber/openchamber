@@ -1,0 +1,165 @@
+[
+  {
+    "id": "desktop-open",
+    "from": "pull-request-filter-button-base",
+    "steps": [
+      { "press": "pull-request-filter-button-base" },
+      { "waitFor": "pull-request-filter-button-base-group-0-option-0" }
+    ]
+  },
+  {
+    "id": "hover-trigger",
+    "from": "pull-request-filter-button-base",
+    "steps": [{ "hover": "pull-request-filter-button-base" }]
+  },
+  {
+    "id": "focus-trigger",
+    "from": "pull-request-filter-button-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "keyboard-status",
+    "from": "pull-request-filter-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "pull-request-filter-button-base-group-0-option-0" },
+      { "key": "ArrowDown" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "escape-returns-focus",
+    "from": "pull-request-filter-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "pull-request-filter-button-base-group-0-option-0" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "people-choice",
+    "from": "pull-request-filter-button-base",
+    "steps": [
+      { "press": "pull-request-filter-button-base" },
+      { "press": "pull-request-filter-button-base-group-1-option-3" }
+    ]
+  },
+  {
+    "id": "taken-groups",
+    "from": "pull-request-filter-button-both-taken",
+    "steps": [
+      { "press": "pull-request-filter-button-both-taken" },
+      { "waitFor": "pull-request-filter-button-both-taken-group-0-option-0" }
+    ]
+  },
+  {
+    "id": "clear-taken-groups",
+    "from": "pull-request-filter-button-both-taken",
+    "steps": [
+      { "press": "pull-request-filter-button-both-taken" },
+      { "press": "pull-request-filter-button-both-taken-clear-all" }
+    ]
+  },
+  {
+    "id": "repository-choice",
+    "from": "pull-request-filter-button-network",
+    "steps": [
+      { "press": "pull-request-filter-button-network" },
+      { "press": "pull-request-filter-button-network-group-2-option-2" }
+    ]
+  },
+  {
+    "id": "author-choice",
+    "from": "pull-request-filter-button-network",
+    "steps": [
+      { "press": "pull-request-filter-button-network" },
+      { "press": "pull-request-filter-button-network-group-3-option-2" }
+    ]
+  },
+  {
+    "id": "labels-expanded",
+    "from": "pull-request-filter-button-network",
+    "steps": [
+      { "press": "pull-request-filter-button-network" },
+      { "press": "pull-request-filter-button-network-labels" },
+      { "waitFor": "pull-request-filter-button-network-labels-search" }
+    ]
+  },
+  {
+    "id": "label-keyboard-choice",
+    "from": "pull-request-filter-button-network",
+    "steps": [
+      { "press": "pull-request-filter-button-network" },
+      { "press": "pull-request-filter-button-network-labels" },
+      { "type": "pull-request-filter-button-network-labels-search", "text": "bug" },
+      { "waitFor": "pull-request-filter-button-network-label-bug" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "label-no-results",
+    "from": "pull-request-filter-button-network",
+    "steps": [
+      { "press": "pull-request-filter-button-network" },
+      { "press": "pull-request-filter-button-network-labels" },
+      { "type": "pull-request-filter-button-network-labels-search", "text": "no-matching-label" }
+    ]
+  },
+  {
+    "id": "stale-label-clear",
+    "from": "pull-request-filter-button-stale",
+    "steps": [
+      { "press": "pull-request-filter-button-stale" },
+      { "press": "pull-request-filter-button-stale-labels" },
+      { "waitFor": "pull-request-filter-button-stale-label-retired" },
+      { "press": "pull-request-filter-button-stale-labels-clear" }
+    ]
+  },
+  {
+    "id": "label-limit",
+    "from": "pull-request-filter-button-limit",
+    "steps": [
+      { "press": "pull-request-filter-button-limit" },
+      { "press": "pull-request-filter-button-limit-labels" },
+      { "type": "pull-request-filter-button-limit-labels-search", "text": "blocked" },
+      { "waitFor": "pull-request-filter-button-limit-label-blocked" }
+    ]
+  },
+  {
+    "id": "narrow-open",
+    "from": "pull-request-filter-button-narrow",
+    "steps": [
+      { "press": "pull-request-filter-button-narrow" },
+      { "waitFor": "pull-request-filter-button-narrow-labels" }
+    ]
+  },
+  {
+    "id": "rtl-open",
+    "from": "pull-request-filter-button-rtl",
+    "steps": [
+      { "press": "pull-request-filter-button-rtl" },
+      { "waitFor": "pull-request-filter-button-rtl-group-0-option-0" }
+    ]
+  },
+  {
+    "id": "mobile-open",
+    "from": "pull-request-filter-button-mobile",
+    "steps": [
+      { "press": "pull-request-filter-button-mobile" },
+      { "waitFor": "pull-request-filter-button-mobile-close" }
+    ]
+  },
+  {
+    "id": "mobile-select-and-close",
+    "from": "pull-request-filter-button-mobile",
+    "steps": [
+      { "press": "pull-request-filter-button-mobile" },
+      { "waitFor": "pull-request-filter-button-mobile-close" },
+      { "press": "pull-request-filter-button-mobile-group-0-option-3" },
+      { "press": "pull-request-filter-button-mobile-close" }
+    ]
+  }
+]

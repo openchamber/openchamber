@@ -8,18 +8,23 @@ use std::{
 const COMMIT: &str = "83fb95624b04";
 const LOCK: &str = include_str!("archives.lock");
 
-fn source_dir(target: &str) -> Option<PathBuf> {
+/// The archives root and the target's archive directory inside it.
+/// `OPENCHAMBER_GHOSTTY_DIR` is both.
+fn source_dirs(target: &str) -> Option<(PathBuf, PathBuf)> {
     if let Some(dir) = env::var_os("OPENCHAMBER_GHOSTTY_DIR").filter(|dir| !dir.is_empty()) {
-        return Some(dir.into());
+        let dir = PathBuf::from(dir);
+        return Some((dir.clone(), dir));
     }
-    let root = env::var_os("OPENCHAMBER_NSH_HOME")
+    let home = env::var_os("OPENCHAMBER_NSH_HOME")
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
         .or_else(|| {
             let home = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE"))?;
             Some(PathBuf::from(home).join(".openchamber-nsh"))
         })?;
-    Some(root.join("ghostty").join(COMMIT).join(target))
+    let root = home.join("ghostty").join(COMMIT);
+    let dir = root.join(target);
+    Some((root, dir))
 }
 
 fn missing(required: bool, reason: &str) {
@@ -50,15 +55,23 @@ fn main() {
     } else {
         "libghostty-vt.a"
     };
-    let Some(path) = source_dir(&target).map(|dir| dir.join(name)) else {
+    let Some((root, dir)) = source_dirs(&target) else {
         missing(required, "no Ghostty archive directory configured");
         return;
     };
-    println!("cargo::rerun-if-changed={}", path.display());
+    let path = dir.join(name);
 
     let file = match fs::File::open(&path) {
-        Ok(file) => file,
+        Ok(file) => {
+            println!("cargo::rerun-if-changed={}", path.display());
+            file
+        }
         Err(err) if err.kind() == ErrorKind::NotFound => {
+            // Cargo reruns on every build for a path that does not exist, so
+            // watch the nearest existing directory instead: adding the archive
+            // there changes its mtime and reruns this script.
+            let watched = if dir.is_dir() { &dir } else { &root };
+            println!("cargo::rerun-if-changed={}", watched.display());
             missing(
                 required,
                 &format!("Ghostty archive is absent at {}", path.display()),

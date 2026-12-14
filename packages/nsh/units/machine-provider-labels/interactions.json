@@ -1,0 +1,6 @@
+[
+  { "id": "machine-provider-labels-added", "from": "machine-provider-labels", "steps": [{ "waitFor": "machine-provider-labels-name" }, { "press": "machine-provider-labels-add-model" }] },
+  { "id": "machine-provider-labels-removed", "from": "machine-provider-labels", "steps": [{ "waitFor": "machine-provider-labels-name" }, { "press": "machine-provider-labels-model-qwen3-coder-remove" }] },
+  { "id": "machine-provider-labels-name-focus", "from": "machine-provider-labels", "steps": [{ "waitFor": "machine-provider-labels-name" }, { "focus": "machine-provider-labels-name" }] },
+  { "id": "machine-provider-labels-typed", "from": "machine-provider-labels", "steps": [{ "waitFor": "machine-provider-labels-name" }, { "type": "machine-provider-labels-header-name", "text": "X-Api-Key" }] }
+]

@@ -1,0 +1,94 @@
+[
+  {
+    "id": "ext-section-clock-open-keyboard",
+    "from": "ext-section-folded",
+    "steps": [
+      { "focus": "ext-section-folded-toggle" },
+      { "key": "Enter" },
+      { "waitFor": "ext-section-folded-controls-refresh" }
+    ]
+  },
+  {
+    "id": "ext-section-clock-folded-with-summary",
+    "from": "ext-section-folded",
+    "steps": [
+      { "focus": "ext-section-folded-toggle" },
+      { "key": "Enter" },
+      { "waitFor": "ext-section-folded-controls-refresh" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "ext-section-refresh-pending",
+    "from": "ext-section-folded",
+    "steps": [
+      { "press": "ext-section-folded-toggle" },
+      { "waitFor": "ext-section-folded-controls-refresh" },
+      { "focus": "ext-section-folded-controls-refresh" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "ext-section-folded-hover",
+    "from": "ext-section-folded",
+    "steps": [{ "hover": "ext-section-folded-toggle" }]
+  },
+  {
+    "id": "ext-section-disabled-skipped",
+    "from": "ext-section-below",
+    "steps": [
+      { "focus": "ext-section-below-controls-reload" },
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "ext-section-below-controls-mode-short" }
+    ]
+  },
+  {
+    "id": "ext-section-menu-open",
+    "from": "ext-section-below",
+    "steps": [
+      { "focus": "ext-section-below-controls-mode" },
+      { "key": "ArrowDown" },
+      { "waitFor": "ext-section-below-controls-mode-short" }
+    ]
+  },
+  {
+    "id": "ext-section-menu-escape",
+    "from": "ext-section-below",
+    "steps": [
+      { "press": "ext-section-below-controls-mode" },
+      { "waitFor": "ext-section-below-controls-mode-short" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "ext-section-menu-choice",
+    "from": "ext-section-below",
+    "steps": [
+      { "focus": "ext-section-below-controls-mode" },
+      { "key": "ArrowDown" },
+      { "waitFor": "ext-section-below-controls-mode-short" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "ext-section-stale-refresh",
+    "from": "ext-section-stale",
+    "steps": [{ "press": "ext-section-stale-controls-retry" }]
+  },
+  {
+    "id": "ext-section-touch-folded",
+    "from": "ext-section-rtl",
+    "steps": [{ "press": "ext-section-rtl-toggle" }]
+  },
+  {
+    "id": "ext-section-frame-reopened",
+    "from": "ext-section-frame",
+    "steps": [
+      { "press": "ext-section-frame-toggle" },
+      { "press": "ext-section-frame-toggle" },
+      { "waitFor": "ext-section-frame-body" }
+    ]
+  }
+]

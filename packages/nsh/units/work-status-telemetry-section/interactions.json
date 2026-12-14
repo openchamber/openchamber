@@ -1,0 +1,7 @@
+[
+  { "id": "work-status-telemetry-section-elapsed-hovered", "from": "work-status-telemetry-section-base", "steps": [{ "hover": "work-status-telemetry-section-base-elapsed" }] },
+  { "id": "work-status-telemetry-section-tokens-focused", "from": "work-status-telemetry-section-base", "steps": [{ "focus": "work-status-telemetry-section-base-tokens" }] },
+  { "id": "work-status-telemetry-section-cost-focused", "from": "work-status-telemetry-section-base", "steps": [{ "focus": "work-status-telemetry-section-base-cost" }] },
+  { "id": "work-status-telemetry-section-toggle", "from": "work-status-telemetry-section-base", "steps": [{ "focus": "work-status-telemetry-section-base-toggle" }, { "key": "Enter" }] },
+  { "id": "work-status-telemetry-section-folded-correction", "from": "work-status-telemetry-section-live", "steps": [{ "press": "telemetry-ready" }, { "press": "telemetry-busy" }, { "press": "telemetry-corrected" }] }
+]

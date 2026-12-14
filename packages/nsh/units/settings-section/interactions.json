@@ -1,0 +1,22 @@
+[
+  { "id": "settings-section-checkbox-off-pressed", "from": "settings-section-checkbox-off", "steps": [{ "press": "settings-section-checkbox-off" }] },
+  { "id": "settings-section-checkbox-on-box-pressed", "from": "settings-section-checkbox-on", "steps": [{ "press": "settings-section-checkbox-on-checkbox" }] },
+  { "id": "settings-section-checkbox-footer-pressed", "from": "settings-section-checkbox-footer", "steps": [{ "press": "settings-section-checkbox-footer-row" }] },
+  { "id": "settings-section-checkbox-off-enter", "from": "settings-section-checkbox-off", "steps": [{ "focus": "settings-section-checkbox-off" }, { "key": "Enter" }] },
+  { "id": "settings-section-radio-unselected-pressed", "from": "settings-section-radio-unselected", "steps": [{ "press": "settings-section-radio-unselected" }] },
+  { "id": "settings-section-radio-unselected-enter", "from": "settings-section-radio-unselected", "steps": [{ "focus": "settings-section-radio-unselected" }, { "key": "Enter" }] },
+  { "id": "settings-section-radio-group-light", "from": "settings-section-radio-group", "steps": [{ "press": "settings-section-radio-group-light" }] },
+  { "id": "settings-section-chips-roomy", "from": "settings-section-chips", "steps": [{ "press": "settings-section-chips-chip-roomy" }] },
+  { "id": "settings-section-chips-compact-hover", "from": "settings-section-chips", "steps": [{ "hover": "settings-section-chips-chip-compact" }] },
+  { "id": "settings-section-chips-selected-hover", "from": "settings-section-chips", "steps": [{ "hover": "settings-section-chips-chip-auto" }] },
+  {
+    "id": "settings-section-chips-tooltips-web-hover",
+    "from": "settings-section-chips-tooltips",
+    "steps": [{ "hover": "settings-section-chips-tooltips-chip-web" }, { "waitFor": "settings-section-chips-tooltips-web-tooltip" }]
+  },
+  {
+    "id": "settings-section-chips-tooltips-desktop-pressed",
+    "from": "settings-section-chips-tooltips",
+    "steps": [{ "press": "settings-section-chips-tooltips-chip-desktop-trigger" }, { "waitFor": "settings-section-chips-tooltips-desktop-tooltip" }]
+  }
+]

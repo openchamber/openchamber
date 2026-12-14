@@ -1,0 +1,42 @@
+[
+  {
+    "id": "session-read-menu-item-mark-unread",
+    "from": "session-read-menu-item-read",
+    "steps": [{ "press": "session-read-menu-item-read" }]
+  },
+  {
+    "id": "session-read-menu-item-mark-read",
+    "from": "session-read-menu-item-unread",
+    "steps": [{ "press": "session-read-menu-item-unread" }]
+  },
+  {
+    "id": "session-read-menu-item-disabled-press",
+    "from": "session-read-menu-item-disabled",
+    "steps": [{ "press": "session-read-menu-item-disabled" }]
+  },
+  {
+    "id": "session-read-menu-item-keyboard-focus",
+    "from": "session-read-menu-item-read",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "session-read-menu-item-keyboard-enter",
+    "from": "session-read-menu-item-read",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "session-read-menu-item-keyboard-space",
+    "from": "session-read-menu-item-read",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "session-read-menu-item-hover-unread-hint",
+    "from": "session-read-menu-item-read",
+    "steps": [{ "hover": "session-read-menu-item-read" }]
+  },
+  {
+    "id": "session-read-menu-item-hover-read-hint",
+    "from": "session-read-menu-item-unread",
+    "steps": [{ "hover": "session-read-menu-item-unread" }]
+  }
+]

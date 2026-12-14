@@ -1,0 +1,97 @@
+[
+  {
+    "id": "mobile-row-display-items-opened",
+    "from": "mobile-row-display-items-closed",
+    "steps": [
+      { "press": "mobile-row-display-items-closed-trigger" },
+      { "waitFor": "mobile-row-display-items-closed-detailed" }
+    ]
+  },
+  {
+    "id": "mobile-row-display-items-hovered",
+    "from": "mobile-row-display-items-base",
+    "steps": [
+      { "waitFor": "mobile-row-display-items-base-branch-names" },
+      { "hover": "mobile-row-display-items-base-branch-names" }
+    ]
+  },
+  {
+    "id": "mobile-row-display-items-pinned-toggled",
+    "from": "mobile-row-display-items-base",
+    "steps": [
+      { "press": "mobile-row-display-items-base-pinned-in-work" },
+      { "press": "mobile-row-display-items-base-trigger" },
+      { "waitFor": "mobile-row-display-items-base-pinned-in-work-check" }
+    ]
+  },
+  {
+    "id": "mobile-row-display-items-detailed-toggled",
+    "from": "mobile-row-display-items-base",
+    "steps": [
+      { "press": "mobile-row-display-items-base-detailed" },
+      { "press": "mobile-row-display-items-base-trigger" },
+      { "waitFor": "mobile-row-display-items-base-detailed" }
+    ]
+  },
+  {
+    "id": "mobile-row-display-items-branch-toggled",
+    "from": "mobile-row-display-items-base",
+    "steps": [
+      { "press": "mobile-row-display-items-base-branch-names" },
+      { "press": "mobile-row-display-items-base-trigger" },
+      { "waitFor": "mobile-row-display-items-base-branch-names-check" }
+    ]
+  },
+  {
+    "id": "mobile-row-display-items-keyboard-selected",
+    "from": "mobile-row-display-items-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "mobile-row-display-items-closed-subagents" },
+      { "key": "ArrowDown" },
+      { "key": "End" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "mobile-row-display-items-escaped",
+    "from": "mobile-row-display-items-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "mobile-row-display-items-closed-detailed" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "mobile-row-display-items-state-checked",
+    "from": "mobile-row-display-items-checked",
+    "steps": [{ "waitFor": "mobile-row-display-items-checked-branch-names-check" }]
+  },
+  {
+    "id": "mobile-row-display-items-state-unchecked",
+    "from": "mobile-row-display-items-unchecked",
+    "steps": [{ "waitFor": "mobile-row-display-items-unchecked-branch-names" }]
+  },
+  {
+    "id": "mobile-row-display-items-state-work-hidden",
+    "from": "mobile-row-display-items-work-hidden",
+    "steps": [{ "waitFor": "mobile-row-display-items-work-hidden-detailed" }]
+  },
+  {
+    "id": "mobile-row-display-items-state-narrow",
+    "from": "mobile-row-display-items-narrow",
+    "steps": [{ "waitFor": "mobile-row-display-items-narrow-branch-names" }]
+  },
+  {
+    "id": "mobile-row-display-items-state-rtl",
+    "from": "mobile-row-display-items-rtl",
+    "steps": [{ "waitFor": "mobile-row-display-items-rtl-detailed-check" }]
+  },
+  {
+    "id": "mobile-row-display-items-state-disabled",
+    "from": "mobile-row-display-items-disabled",
+    "steps": [{ "waitFor": "mobile-row-display-items-disabled-detailed" }]
+  }
+]

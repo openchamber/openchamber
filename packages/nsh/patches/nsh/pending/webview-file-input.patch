@@ -1,0 +1,106 @@
+diff --git a/crates/nsh-platform-macos/src/lib.rs b/crates/nsh-platform-macos/src/lib.rs
+--- a/crates/nsh-platform-macos/src/lib.rs
++++ b/crates/nsh-platform-macos/src/lib.rs
+@@ -78,6 +78,7 @@
+ pub use nsh_engine::{
+     App, Bundle, ByteSize, CacheLocation, CacheOptions, CachePolicy, Limits, Root, perf,
+ };
++pub use native::grant_web_file_choice;
+ pub use objc2;
+ pub use objc2_app_kit;
+ pub use objc2_foundation;
+diff --git a/crates/nsh-platform-macos/src/native.rs b/crates/nsh-platform-macos/src/native.rs
+--- a/crates/nsh-platform-macos/src/native.rs
++++ b/crates/nsh-platform-macos/src/native.rs
+@@ -1935,6 +1935,34 @@
+     evaluations: Rc<nsh_platform_apple::web_evaluation::Evaluations>,
+     /// A navigation whose page may not have painted yet is under way.
+     loading: Rc<Cell<bool>>,
++    /// Files the app granted to the next file chooser of this page
++    /// ([`grant_web_file_choice`]).
++    file_grant: RefCell<Option<FileGrant>>,
++}
++
++/// Files the app chose for a page's next `<input type="file">`, in place of
++/// the open panel: for the document that was showing when they were
++/// granted (its navigation), its main frame, and a short time only.
++struct FileGrant {
++    paths: Vec<std::path::PathBuf>,
++    navigation: Option<usize>,
++    until: std::time::Instant,
++}
++
++/// Grants `paths` (absolute, existing regular files) to the next file
++/// chooser the page of `node` opens within `ttl`: WebKit gets those files
++/// instead of showing the open panel. Only the document showing now, its
++/// main frame, a chooser that takes as many files; anything else, or a
++/// later chooser, shows the panel as before. A new grant replaces one that
++/// was not used.
++pub fn grant_web_file_choice(node: NodeId, paths: Vec<std::path::PathBuf>, ttl: std::time::Duration) -> Result<(), String> {
++    if paths.is_empty() || paths.iter().any(|p| !p.is_absolute() || !p.is_file()) {
++        return Err("Only existing files can be given to a page".into());
++    }
++    let (_, handler) = mounted_web_view(node)?;
++    let navigation = handler.ivars().navigation.get();
++    handler.ivars().file_grant.replace(Some(FileGrant { paths, navigation, until: std::time::Instant::now() + ttl }));
++    Ok(())
+ }
+ 
+ define_class!(
+@@ -2049,7 +2077,7 @@
+             &self,
+             _web: &AnyObject,
+             parameters: &AnyObject,
+-            _frame: &AnyObject,
++            frame: &AnyObject,
+             complete: &block2::Block<dyn Fn(*mut NSArray<NSURL>)>,
+         ) {
+             // SAFETY: WebKit's documented WKOpenPanelParameters.
+@@ -2058,11 +2086,38 @@
+                 let folders: bool = msg_send![parameters, allowsDirectories];
+                 (multiple, folders)
+             };
++            // SAFETY: WebKit's documented WKFrameInfo getter.
++            let main_frame: Bool = unsafe { msg_send![frame, isMainFrame] };
++            let navigation = self.ivars().navigation.get();
++            if let Some(grant) = self.ivars().file_grant.take() {
++                let usable = main_frame.as_bool()
++                    && grant.navigation == navigation
++                    && std::time::Instant::now() < grant.until
++                    && (multiple || grant.paths.len() == 1);
++                if usable {
++                    let urls: Vec<Retained<NSURL>> = grant
++                        .paths
++                        .iter()
++                        .map(|path| NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy())))
++                        .collect();
++                    let urls = NSArray::from_retained_slice(&urls);
++                    complete.call((Retained::as_ptr(&urls).cast_mut(),));
++                    return;
++                }
++            }
++            // The panel's answer goes only to the document that asked: a
++            // page that navigated away meanwhile gets nothing.
++            let handler = objc2::rc::Weak::new(self);
++            let complete = complete.copy();
++            let answer = RcBlock::new(move |urls: *mut NSArray<NSURL>| {
++                let same = handler.load().is_some_and(|h| h.ivars().navigation.get() == navigation);
++                complete.call((if same { urls } else { std::ptr::null_mut() },));
++            });
+             crate::file_requests::web_open_panel(
+                 self.ivars().emitter.surface.upgrade(),
+                 multiple,
+                 folders,
+-                complete.copy(),
++                answer,
+             );
+         }
+ 
+@@ -2180,6 +2235,7 @@
+             allow_navigation: RefCell::default(),
+             evaluations,
+             loading,
++            file_grant: RefCell::default(),
+         });
+         // SAFETY: NSObject's designated initializer.
+         unsafe { msg_send![super(this), init] }

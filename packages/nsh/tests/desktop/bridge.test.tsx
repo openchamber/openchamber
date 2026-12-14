@@ -1,0 +1,468 @@
+import { describe, expect, open as openApp, test } from "nsh/test";
+import type { MenuItem } from "nsh/desktop";
+import type { App, OpenOptions } from "nsh/test";
+
+import { DESKTOP_LOG, type DesktopLogEntry } from "../../harness/desktop/DesktopHarness";
+import type { DesktopArgs } from "../../src/desktop";
+import { linkRuntimeKey, linksFromLaunchArgs, parseDeepLink, sessionDeepLinkTarget, sessionLinkForNotification, setDeepLinkScheme } from "../../src/desktop/links";
+import { applicationMenu } from "../../src/desktop/menu";
+import { trayMenu, trayTooltip, type TrayAction } from "../../src/desktop/tray";
+
+type Result = Extract<DesktopLogEntry, { kind: "result" }>;
+type Dispatch = Extract<DesktopLogEntry, { kind: "dispatch" }>;
+
+// SAFETY: the harness writes this key as JSON of DesktopLogEntry values.
+const entries = (app: App): DesktopLogEntry[] => JSON.parse(app.storage()[DESKTOP_LOG] ?? "[]") as DesktopLogEntry[];
+const dispatched = (app: App, event: string): Dispatch[] =>
+  entries(app).filter((entry): entry is Dispatch => entry.kind === "dispatch" && entry.event === event);
+
+function open(options: Omit<OpenOptions, "host"> = {}, params: Record<string, string> = {}): Promise<App> {
+  return openApp("../../harness/desktop/DesktopHarness.tsx", {
+    platform: "macos",
+    width: 1280,
+    height: 800,
+    ...options,
+    host: { params },
+  });
+}
+
+let calls = 0;
+
+async function invoke(app: App, command: string, args: DesktopArgs = {}, window = "main"): Promise<Result> {
+  calls += 1;
+  const id = `call-${calls}`;
+  await app.host.send("desktop.invoke", { id, window, command, args });
+  await app.waitUntil(() => entries(app).some((entry) => entry.kind === "result" && entry.id === id));
+  const result = entries(app).find((entry): entry is Result => entry.kind === "result" && entry.id === id);
+  if (!result) throw new Error(`no answer to ${command}`);
+  return result;
+}
+
+describe("desktop bridge: windows", () => {
+  test("maximize, restore and minimize act on the window and tell the UI", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    expect(await invoke(app, "desktop_toggle_current_window_maximized")).toMatchObject({ value: { maximized: true } });
+    expect(app.window("main").state()?.mode).toBe("maximized");
+    expect(await invoke(app, "desktop_get_current_window_state")).toMatchObject({ ok: true, value: { maximized: true, visible: true } });
+    expect(dispatched(app, "openchamber:window-maximized-changed").map((entry) => entry.detail)).toEqual([{ maximized: true }]);
+
+    expect(await invoke(app, "desktop_toggle_current_window_maximized")).toMatchObject({ ok: true, value: { maximized: false } });
+    expect(app.window("main").state()?.mode).toBe("normal");
+
+    await invoke(app, "desktop_minimize_current_window");
+    expect(app.window("main").state()?.minimized).toBe(true);
+    expect(dispatched(app, "openchamber:window-visibility").at(-1)?.detail).toBe(false);
+  });
+
+  test("a pinned window floats and says so", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    expect(await invoke(app, "desktop_get_window_pinned")).toMatchObject({ ok: true, value: { pinned: false } });
+    expect(await invoke(app, "desktop_set_window_pinned", { pinned: true })).toMatchObject({ ok: true, value: { pinned: true } });
+    expect(await invoke(app, "desktop_get_window_pinned")).toMatchObject({ ok: true, value: { pinned: true } });
+  });
+
+  test("New Window opens another app window with its own bridge, and close closes only the window that asked", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    await invoke(app, "desktop_new_window");
+    await app.waitFor("id:desktop-window-1");
+    expect(app.windowIds()).toEqual(["main", "window-1"]);
+    await invoke(app, "desktop_close_current_window", {}, "window-1");
+    expect(app.windowIds()).toEqual(["main"]);
+  });
+
+  test("a command this build does not carry out fails as an unknown command", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    expect(await invoke(app, "desktop_ssh_connect", { id: "x" })).toMatchObject({ ok: false, error: "Unknown desktop command: desktop_ssh_connect" });
+  });
+});
+
+describe("desktop bridge: deep links", () => {
+  test("a session link waits until the main window asks for it", async () => {
+    const app = await open({ urlScheme: "openchamber://session/ses_abc?message=msg_1&host=box" });
+    await app.waitFor("id:desktop-main");
+    expect(dispatched(app, "openchamber:open-session")).toEqual([]);
+    expect(await invoke(app, "desktop_take_pending_session_links")).toMatchObject({ ok: true, value: [
+      { sessionId: "ses_abc", messageId: "msg_1", runtimeKey: "host:box" },
+    ] });
+    expect(await invoke(app, "desktop_take_pending_session_links")).toMatchObject({ ok: true, value: [] });
+
+    await app.openWithUrl("openchamber://session/ses_next");
+    expect(dispatched(app, "openchamber:open-session").map((entry) => [entry.windowId, entry.detail])).toEqual([
+      ["main", { sessionId: "ses_next" }],
+    ]);
+  });
+
+  test("pending session links reach the main window on their own when it never asks", async () => {
+    const app = await open({ urlScheme: "openchamber://session/ses_late", clock: {} }, { fallbackMs: "500" });
+    await app.waitFor("id:desktop-main");
+    expect(dispatched(app, "openchamber:open-session")).toEqual([]);
+    await app.clock!.runFor(600);
+    expect(dispatched(app, "openchamber:open-session").map((entry) => entry.detail)).toEqual([{ sessionId: "ses_late" }]);
+  });
+
+  test("links of another scheme, a jump-list link that is not one session and unknown kinds open nothing", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    await invoke(app, "desktop_take_pending_session_links");
+    await app.openWithUrl("openchamber://session/a/b?source=jump-list");
+    await app.openWithUrl("openchamber://session/not-a-session?source=jump-list");
+    await app.openWithUrl("openchamber://nothing/here");
+    expect(dispatched(app, "openchamber:open-session")).toEqual([]);
+  });
+
+  test("a notification link opens its session on the machine it names", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    await invoke(app, "desktop_take_pending_session_links");
+    await app.openWithUrl("openchamber://notification/n1?session=ses_abc&host=box&message=msg_1");
+    expect(dispatched(app, "openchamber:open-session").map((entry) => entry.detail)).toEqual([
+      { sessionId: "ses_abc", messageId: "msg_1", runtimeKey: "host:box" },
+    ]);
+  });
+
+  test("a second launch on Windows or Linux counts only its openchamber:// arguments as links", () => {
+    expect(linksFromLaunchArgs(["--background", "openchamber://session/ses_x", "/tmp/file", "https://x.dev"])).toEqual(["openchamber://session/ses_x"]);
+  });
+
+  test("a build with its own scheme reads and makes only links of that scheme", () => {
+    setDeepLinkScheme("openchamber-testbuild");
+    try {
+      expect(parseDeepLink("openchamber-testbuild://session/ses_a")?.value).toBe("ses_a");
+      expect(parseDeepLink("openchamber://session/ses_a")).toBeNull();
+      expect(sessionLinkForNotification({ sessionId: "ses_a", runtimeKey: "" }).startsWith("openchamber-testbuild://session/ses_a")).toBe(true);
+      expect(linksFromLaunchArgs(["openchamber://session/ses_a", "openchamber-testbuild://session/ses_b"])).toEqual(["openchamber-testbuild://session/ses_b"]);
+    } finally {
+      setDeepLinkScheme("openchamber");
+    }
+  });
+
+  test("a server address becomes a host key that a notification link carries and reads back", () => {
+    const key = linkRuntimeKey("http://10.0.0.5:3000");
+    expect(key).toMatch(/^host:server-[0-9a-f]{8}$/);
+    expect(linkRuntimeKey("http://10.0.0.5:3000")).toBe(key);
+    expect(linkRuntimeKey("http://10.0.0.6:3000")).not.toBe(key);
+    expect(linkRuntimeKey("local")).toBe("local");
+    expect(linkRuntimeKey("host:mac")).toBe("host:mac");
+    const link = parseDeepLink(sessionLinkForNotification({ sessionId: "ses_a", runtimeKey: key }));
+    expect(link && sessionDeepLinkTarget(link).runtimeKey).toBe(key);
+  });
+
+  test("an install link keeps only an https address", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    await app.openWithUrl("openchamber://extensions/install?url=https%3A%2F%2Fexample.com%2Fext.json");
+    await app.openWithUrl("openchamber://themes/install?url=http%3A%2F%2Fexample.com%2Ftheme.json");
+    expect(await invoke(app, "desktop_take_pending_extension_installs")).toMatchObject({ ok: true, value: ["https://example.com/ext.json"] });
+    expect(await invoke(app, "desktop_take_pending_theme_installs")).toMatchObject({ ok: true, value: [] });
+  });
+});
+
+describe("desktop bridge: external links and paths", () => {
+  test("web and mail links open outside the app, other schemes do not", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    expect(await invoke(app, "desktop_open_external_url", { url: "https://openchamber.dev/docs" })).toMatchObject({ ok: true });
+    expect(await invoke(app, "desktop_open_external_url", { url: "mailto:team@example.com?subject=Hi" })).toMatchObject({ ok: true });
+    expect(await invoke(app, "desktop_open_external_url", { url: "javascript:alert(1)" })).toMatchObject({ ok: false });
+    expect(await invoke(app, "desktop_open_external_url", { url: "mailto:team@example.com?x-header=1" })).toMatchObject({ ok: false });
+    expect(await invoke(app, "desktop_open_external_url", { url: "file:///etc/passwd" })).toMatchObject({ ok: false });
+    expect(await invoke(app, "desktop_open_external_url", { url: "" })).toMatchObject({ ok: false, error: "URL is required" });
+    expect(app.openedUrls()).toEqual(["https://openchamber.dev/docs", "mailto:team@example.com?subject=Hi"]);
+  });
+
+  test("a path that is relative or missing is refused before anything opens", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    expect(await invoke(app, "desktop_reveal_path", { path: "relative/file.txt" })).toMatchObject({ ok: false });
+    expect(await invoke(app, "desktop_open_path", { path: "/nonexistent/openchamber-desktop-test" })).toMatchObject({
+      ok: false,
+      error: "Path does not exist: /nonexistent/openchamber-desktop-test",
+    });
+  });
+});
+
+describe("desktop bridge: dialogs", () => {
+  test("a checked path and a dialog reach NSH's file services, whose answer comes back as it is", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    const noFileServices = "this platform has no file dialogs, file manager or trash";
+    expect(await invoke(app, "desktop_reveal_path", { path: "/" })).toMatchObject({ ok: false, error: noFileServices });
+    await app.host.send("desktop.dialog", { id: "dialog-1", options: { directory: true, title: "Select Working Directory" } });
+    await app.waitUntil(() => entries(app).some((entry) => entry.kind === "result" && entry.id === "dialog-1"));
+    expect(entries(app).find((entry) => entry.kind === "result" && entry.id === "dialog-1")).toMatchObject({ ok: false, error: noFileServices });
+  });
+});
+
+describe("desktop bridge: the application menu", () => {
+  test("the app menu pops up with the Electron app's items and hands their actions to the window", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    await invoke(app, "desktop_show_app_menu", { x: 12, y: 40, locale: "en" });
+    const labels = (app.menu() ?? []).map((entry) => entry.label);
+    expect(labels).toContain("OpenChamber > Settings");
+    expect(labels).toContain("View > Toggle Terminal Dock");
+    expect(labels).not.toContain("View > Reload");
+    await app.chooseMenuItem("View > Toggle Terminal Dock");
+    expect(dispatched(app, "openchamber:menu-action").map((entry) => [entry.windowId, entry.detail])).toEqual([["main", "toggle-terminal"]]);
+  });
+
+  test("the menu speaks the UI's language", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    await invoke(app, "desktop_show_app_menu", { locale: "uk" });
+    expect((app.menu() ?? []).map((entry) => entry.label)).toContain("Довідка > Повідомити про помилку");
+  });
+
+  test("zoom items go out as zoom events", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    await invoke(app, "desktop_show_app_menu", {});
+    await app.chooseMenuItem("Window > Zoom In");
+    expect(dispatched(app, "openchamber:zoom").map((entry) => entry.detail)).toEqual(["zoom-in"]);
+  });
+});
+
+describe("desktop bridge: an offered application menu", () => {
+  const handlers = { action: () => {}, checkForUpdates: () => {}, openMiniChat: () => {}, newWindow: () => {}, closeTabOrWindow: () => {}, restart: () => {}, openExternal: () => {} };
+  const labelsOf = (items: readonly (MenuItem | null | undefined | false)[]): string[] => items.flatMap((item) => (!item ? [] : "type" in item ? ["—"] : [item.label ?? item.role ?? ""]));
+  const submenuOf = (menu: readonly MenuItem[], label: string): readonly (MenuItem | null | undefined | false)[] => {
+    const found = menu.find((item) => "label" in item && item.label === label);
+    return found && "submenu" in found ? found.submenu ?? [] : [];
+  };
+
+  test("only the offered actions show, the app's own items go into the app menu, and no separator is left dangling", () => {
+    const menu = applicationMenu({
+      platform: "macos",
+      locale: "en",
+      shortcuts: {},
+      handlers,
+      offered: new Set(["settings", "download-logs"]),
+      appItems: [{ label: "What works in this test build" }],
+    });
+    expect(labelsOf(submenuOf(menu, "OpenChamber"))).toEqual(["What works in this test build", "—", "Settings", "Restart", "—", "hide", "hideOthers", "—", "quit"]);
+    expect(labelsOf(submenuOf(menu, "File"))).toEqual(["Close"]);
+    expect(labelsOf(submenuOf(menu, "Help"))).toEqual(["Show Diagnostics", "—", "Report a Bug", "Suggest a Feature", "—", "Join Discord"]);
+    expect(labelsOf(submenuOf(menu, "View"))).not.toContain("Toggle Memory Debug");
+  });
+});
+
+describe("desktop bridge: the system", () => {
+  test("waking from sleep tells every window once per wake", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    expect(dispatched(app, "openchamber:system-resume")).toEqual([]);
+    await app.wake();
+    expect(dispatched(app, "openchamber:system-resume").map((entry) => entry.windowId)).toEqual(["main"]);
+  });
+});
+
+describe("desktop bridge: listeners", () => {
+  test("a bridge listener hears the window's events", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    await app.host.send("desktop.listen", { id: "l1", event: "openchamber:window-maximized-changed" });
+    await invoke(app, "desktop_toggle_current_window_maximized");
+    const heard = entries(app).flatMap((entry) => (entry.kind === "heard" ? [entry.payload] : []));
+    expect(heard).toEqual([{ maximized: true }]);
+  });
+});
+
+describe("desktop bridge: the tray", () => {
+  const snapshot = {
+    instanceName: "",
+    usage: null,
+    sessions: [
+      { id: "ses_a", title: "Fix login", status: "busy", unseen: 0, hasError: false, directory: "/p", subtitle: "" },
+      { id: "ses_b", title: "", status: "idle", unseen: 2, hasError: false, directory: "/p", subtitle: "" },
+    ],
+    approvals: [
+      { kind: "permission", id: "per_1", sessionId: "ses_a", sessionTitle: "Fix login", label: "bash: rm", directory: "/p", canSave: true },
+    ],
+  };
+
+  test("the menu lists approvals with their answers, sessions and the app's items, and its items hand over their actions", () => {
+    const actions: TrayAction[] = [];
+    const items = trayMenu(snapshot, "en", "macos", (action) => actions.push(action));
+    const labels = items.map((item) => ("label" in item ? item.label : "—"));
+    expect(labels).toEqual([
+      "OpenChamber", "—", "Needs your attention", "⛔ Fix login — bash: rm", "—",
+      "Sessions", "Fix login", "Untitled session", "—", "New Session", "New Mini Chat", "Show OpenChamber", "—", "Quit OpenChamber",
+    ]);
+    const approval = items[3];
+    const answers = approval && "submenu" in approval ? approval.submenu ?? [] : [];
+    const allowAlways = answers.find((item) => item && "label" in item && item.label === "Allow always");
+    if (allowAlways && "onSelect" in allowAlways) allowAlways.onSelect?.();
+    const session = items[6];
+    if (session && "onSelect" in session) session.onSelect?.();
+    expect(actions).toEqual([
+      { type: "respond-permission", sessionId: "ses_a", id: "per_1", response: "always" },
+      { type: "focus-session", sessionId: "ses_a", directory: "/p" },
+    ]);
+  });
+
+  test("Windows and Linux get Show, Hide and Close instead of the macOS items", () => {
+    const labels = trayMenu({ ...snapshot, approvals: [], sessions: [] }, "en", "linux", () => {}).map((item) => ("label" in item ? item.label : "—"));
+    expect(labels.slice(-7)).toEqual(["New Session", "New Mini Chat", "—", "Show Window", "Hide Window", "—", "Close"]);
+    expect(labels).toContain("No active sessions");
+  });
+
+  test("a build without mini chats leaves New Mini Chat out of the tray", () => {
+    const labels = trayMenu({ ...snapshot, approvals: [], sessions: [] }, "en", "macos", () => {}, false).map((item) => ("label" in item ? item.label : "—"));
+    expect(labels).toContain("New Session");
+    expect(labels).not.toContain("New Mini Chat");
+  });
+
+  test("the tooltip counts sessions by the language's plural rules", () => {
+    expect(trayTooltip({ busy: 1, error: 0, approvals: 1, unseen: 2 }, 2, "en")).toBe("OpenChamber — 2 sessions · 1 awaiting approval, 1 working, 2 unread");
+    expect(trayTooltip({ busy: 0, error: 0, approvals: 0, unseen: 0 }, 0, "en")).toBe("OpenChamber — no active sessions");
+  });
+
+  test("an action that needs the UI waits until the main window says it listens", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    await app.host.send("desktop.trayAction", { type: "respond-permission", sessionId: "ses_a", id: "per_1", response: "once" });
+    expect(dispatched(app, "openchamber:tray-action")).toEqual([]);
+    await invoke(app, "desktop_tray_actions_ready");
+    expect(dispatched(app, "openchamber:tray-action").map((entry) => entry.detail)).toEqual([
+      { type: "respond-permission", sessionId: "ses_a", id: "per_1", response: "once" },
+    ]);
+    await app.host.send("desktop.trayAction", { type: "focus-session", sessionId: "ses_b", directory: "/p" });
+    expect(dispatched(app, "openchamber:open-session").map((entry) => entry.detail)).toEqual([{ sessionId: "ses_b", directory: "/p" }]);
+  });
+
+  test("a tray snapshot from the main window is taken without error", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    expect(await invoke(app, "desktop_tray_update", { ...snapshot, dockBadgeCount: 3, dockUnreadSessions: [] })).toMatchObject({ ok: true, value: null });
+  });
+});
+
+describe("desktop bridge: selection and theme files", () => {
+  test("the Linux primary selection reads and writes, and a non-string write is refused", async () => {
+    const written: string[] = [];
+    const app = await open({
+      platform: "linux",
+      modules: {
+        "openchamber-native": {
+          "DesktopNative.readSelection": async () => "selected text",
+          "DesktopNative.writeSelection": (text: string) => {
+            written.push(text);
+            return true;
+          },
+        },
+      },
+    });
+    await app.waitFor("id:desktop-main");
+    expect(await invoke(app, "desktop_clipboard_read_selection")).toMatchObject({ ok: true, value: "selected text" });
+    expect(await invoke(app, "desktop_clipboard_write_selection", { text: "new selection" })).toMatchObject({ ok: true, value: true });
+    expect(await invoke(app, "desktop_clipboard_write_selection", { text: 42 })).toMatchObject({ ok: true, value: false });
+    expect(written).toEqual(["new selection"]);
+  });
+
+  test("other desktops carry no selection command", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    expect(await invoke(app, "desktop_clipboard_read_selection")).toMatchObject({ ok: false, error: "Unknown desktop command: desktop_clipboard_read_selection" });
+    expect(await invoke(app, "desktop_clipboard_write_selection", { text: "x" })).toMatchObject({ ok: false });
+  });
+
+  test("the theme picker hands over the file's name, size and text, and nothing on cancel", async () => {
+    let picked: unknown[] = [{
+      name: "theme.jsonc",
+      size: 8,
+      file: {
+        text: async () => "// theme",
+        arrayBuffer: async () => new ArrayBuffer(0),
+      },
+    }];
+    const app = await open({ modules: { nsh: { "Picker.pickFiles": async () => picked } } });
+    await app.waitFor("id:desktop-main");
+    expect(await invoke(app, "desktop_pick_theme_file")).toMatchObject({ ok: true, value: { name: "theme.jsonc", size: 8, text: "// theme" } });
+    picked = [];
+    expect(await invoke(app, "desktop_pick_theme_file")).toMatchObject({ ok: true, value: null });
+  });
+});
+
+describe("desktop bridge: the updater", () => {
+  const shell = { version: "0.0.1", build: 1, nshVersion: "0.9.0", packages: false };
+  const update = { version: "0.0.2", notes: "Faster tray", url: "https://downloads.openchamber.dev/desktop-nsh/stable/OpenChamber.tar.gz", canInstall: true, shell: false };
+
+  test("a development run has no updater, and says so", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    expect(await invoke(app, "desktop_get_auto_update")).toMatchObject({ ok: true, value: { supported: false } });
+    expect(await invoke(app, "desktop_check_for_updates")).toMatchObject({ ok: false, error: "Updates are not available in this build" });
+  });
+
+  test("a newer version is offered in the shape packages/ui reads, on the chosen channel", async () => {
+    const channels: (string | null)[] = [];
+    const app = await open({
+      modules: {
+        "nsh/updater": {
+          shellInfo: shell,
+          checkForUpdate: (options: { channel?: string | null }) => {
+            channels.push(options.channel ?? null);
+            return update;
+          },
+        },
+      },
+    });
+    await app.waitFor("id:desktop-main");
+    expect(await invoke(app, "desktop_get_update_channel")).toMatchObject({ ok: true, value: { channel: "stable" } });
+    expect(await invoke(app, "desktop_check_for_updates")).toMatchObject({
+      ok: true,
+      value: { available: true, downloaded: false, currentVersion: "0.0.0", version: "0.0.2", body: "Faster tray", date: null },
+    });
+    expect(await invoke(app, "desktop_set_update_channel", { channel: "canary" })).toMatchObject({ ok: true, value: { channel: "canary" } });
+    await invoke(app, "desktop_check_for_updates");
+    expect(await invoke(app, "desktop_set_update_channel", { channel: "beta" })).toMatchObject({ ok: false });
+    expect(channels).toEqual([null, "canary"]);
+  });
+
+  test("an installation that cannot replace itself is told to update by hand", async () => {
+    const app = await open({ modules: { "nsh/updater": { shellInfo: shell, checkForUpdate: () => ({ ...update, canInstall: false }) } } });
+    await app.waitFor("id:desktop-main");
+    expect(await invoke(app, "desktop_check_for_updates")).toMatchObject({ ok: true, value: { available: true, installBlocked: "manual-install" } });
+    expect(await invoke(app, "desktop_download_and_install_update")).toMatchObject({ ok: false, error: "This installation cannot update itself" });
+  });
+
+  test("a download reports its start and end, waits to install on quit, and Restart installs it", async () => {
+    const calls: string[] = [];
+    const app = await open({
+      modules: {
+        "nsh/updater": {
+          shellInfo: shell,
+          checkForUpdate: () => update,
+          downloadUpdate: () => {
+            calls.push("download");
+            return null;
+          },
+          installOnQuit: () => {
+            calls.push("installOnQuit");
+            return null;
+          },
+          installAndRestart: () => {
+            calls.push("installAndRestart");
+            return null;
+          },
+        },
+      },
+    });
+    await app.waitFor("id:desktop-main");
+    expect(await invoke(app, "desktop_download_and_install_update")).toMatchObject({ ok: false, error: "No update to download: check for updates first" });
+    await invoke(app, "desktop_check_for_updates");
+    expect(await invoke(app, "desktop_download_and_install_update")).toMatchObject({ ok: true, value: null });
+    expect(dispatched(app, "openchamber:update-progress").map((entry) => entry.detail)).toEqual([
+      { event: "Started", data: { contentLength: null } },
+      { event: "Finished", data: {} },
+    ]);
+    expect(dispatched(app, "openchamber:update-downloaded").map((entry) => entry.detail)).toEqual([{ version: "0.0.2" }]);
+    expect(await invoke(app, "desktop_check_for_updates")).toMatchObject({ ok: true, value: { downloaded: true } });
+    await invoke(app, "desktop_restart");
+    expect(calls).toEqual(["download", "installOnQuit", "installAndRestart"]);
+  });
+});

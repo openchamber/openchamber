@@ -72,6 +72,7 @@ export function ComposerFixture() {
   });
 
   const record = (message: ComposerMessage) => {
+    if (host.params.rejectSend === "1") return false;
     sent.push(message);
     const summary = sent.map((m) => ({
       text: m.text,
@@ -93,6 +94,7 @@ export function ComposerFixture() {
       </View>
       <View class={`w-full px-10 pb-4 ${expanded() ? "flex-1 pt-6" : ""}`}>
         <Composer
+          bare={host.params.bare === "true"}
           textOnly={host.params.textOnly === "1"}
           files={fixtureFiles}
           commands={fixtureCommands}

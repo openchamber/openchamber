@@ -1,0 +1,230 @@
+import { effect, Image, signal, View } from "nsh";
+import type { JSX } from "nsh";
+
+import type { WorkflowRunAction } from "@/lib/workflows/api";
+import {
+  canResumeWorkflowRun,
+  groupWorkflowAgentsByPhase,
+  isWorkflowRunOpen,
+  type WorkflowAgent,
+  type WorkflowAgentState,
+  type WorkflowRun,
+  type WorkflowRunState,
+} from "@/lib/workflows/model";
+
+import { t, translate } from "../lib/i18n";
+import type { I18nKey } from "../lib/i18n";
+import { icons } from "./icons";
+import { ScrollableOverlay } from "./scrollable-overlay";
+import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusRowAction, WorkStatusValue } from "./work-status-primitives";
+
+export type WorkflowStateLook = { icon: keyof typeof icons; color?: string; labelKey: I18nKey };
+export type WorkflowAgentWait = "permission" | "question" | null;
+
+export type WorkStatusWorkflowsSectionProps = {
+  sessionId: string | null;
+  directory: string | null;
+  runs?: readonly WorkflowRun[];
+  panelAvailable?: boolean;
+  openWorkflowRunInPanel?: (directory: string, sessionId: string, runId: string) => void;
+  openChildSession?: (childId: string, label: string, childDirectory?: string) => void;
+  pendingRunId?: string | null;
+  onRunAction?: (run: WorkflowRun, action: WorkflowRunAction) => void;
+  agentWait?: (sessionId: string | undefined) => WorkflowAgentWait;
+  workflowRunLook?: (state: WorkflowRunState) => WorkflowStateLook;
+  workflowAgentLook?: (state: WorkflowAgentState, wait: WorkflowAgentWait) => WorkflowStateLook;
+  onPresenceChange?: (id: string, present: boolean) => void;
+  testID?: string;
+};
+
+const SECTION_ID = "workflows";
+
+const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
+
+function StateGlyph(props: { look: WorkflowStateLook | undefined }) {
+  return (
+    <View class="size-[0.8125rem] shrink-0 items-center justify-center">
+      {props.look ? (
+        <Image
+          src={icons[props.look.icon]}
+          accessibilityElementsHidden
+          class="tint-current size-3"
+          style={props.look.color ? { tintColor: props.look.color } : undefined}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+const lookLabel = (look: WorkflowStateLook | undefined) => (look ? [translate(look.labelKey)] : []);
+
+function AgentStatusRow(props: {
+  agent: WorkflowAgent;
+  onOpen: (() => void) | undefined;
+  wait: WorkflowAgentWait;
+  look: WorkflowStateLook | undefined;
+  testID?: string;
+}) {
+  return () => {
+    const { agent, wait, look } = props;
+    const stateLabel = look ? translate(look.labelKey) : "";
+    return (
+      <WorkStatusRow
+        testID={props.testID}
+        class="ps-8"
+        leading={<StateGlyph look={look} />}
+        label={agent.label}
+        labelDir="auto"
+        tooltip={agent.error ?? agent.preview}
+        onClick={props.onOpen}
+        ariaLabel={[t("chat.workStatus.workflow.openAgent", { name: agent.label }), ...lookLabel(look)].join(". ")}
+        value={
+          wait || agent.state === "failed" || agent.replayed ? (
+            <WorkStatusValue tone={wait ? "warning" : agent.state === "failed" ? "error" : "muted"}>
+              {wait || agent.state === "failed" ? stateLabel : t("chat.workflow.agent.reused")}
+            </WorkStatusValue>
+          ) : null
+        }
+      />
+    );
+  };
+}
+
+const runProgress = (run: WorkflowRun): string | null => {
+  const phase = groupWorkflowAgentsByPhase(run).find((group) => group.title === run.currentPhase && group.agents.length > 0);
+  if (!phase) return null;
+  return `${phase.title ?? ""} ${phase.done}/${phase.agents.length}`.trim();
+};
+
+export function WorkStatusWorkflowsSection(props: WorkStatusWorkflowsSectionProps) {
+  const toggled = signal<ReadonlySet<string>>(new Set());
+  const runs = () => props.runs ?? [];
+
+  effect(() => {
+    const present = runs().length > 0;
+    const report = props.onPresenceChange;
+    report?.(SECTION_ID, present);
+    return () => report?.(SECTION_ID, false);
+  });
+
+  const act = (run: WorkflowRun, action: WorkflowRunAction) => props.onRunAction?.(run, action);
+  const runLook = (run: WorkflowRun) => props.workflowRunLook?.(run.state);
+  const toggle = (runId: string) => {
+    const next = new Set(toggled());
+    if (next.has(runId)) next.delete(runId);
+    else next.add(runId);
+    toggled.set(next);
+  };
+
+  const actionsOf = (run: WorkflowRun, panel: boolean): JSX.Element => {
+    const busy = props.pendingRunId === run.id;
+    const id = part(props.testID, `run-${run.id}`);
+    if (run.state === "awaiting-approval") {
+      return (
+        <>
+          <WorkStatusRowAction testID={part(id, "approve")} tone="info" disabled={busy} onClick={() => act(run, "approve")}>
+            {t("chat.workflow.action.run")}
+          </WorkStatusRowAction>
+          <WorkStatusRowAction testID={part(id, "decline")} disabled={busy} onClick={() => act(run, "decline")}>
+            {t("chat.workflow.action.decline")}
+          </WorkStatusRowAction>
+        </>
+      );
+    }
+    if (!panel && (run.state === "running" || run.state === "waiting")) {
+      return (
+        <WorkStatusRowAction testID={part(id, "stop")} disabled={busy} onClick={() => act(run, "stop")}>
+          {t("chat.workflow.action.stop")}
+        </WorkStatusRowAction>
+      );
+    }
+    if (canResumeWorkflowRun(run)) {
+      return (
+        <WorkStatusRowAction testID={part(id, "resume")} disabled={busy} onClick={() => act(run, "resume")}>
+          {t("chat.workflow.action.resume")}
+        </WorkStatusRowAction>
+      );
+    }
+    if (!panel) return null;
+    const look = runLook(run);
+    if (run.state === "waiting") return <WorkStatusValue tone="warning">{look ? translate(look.labelKey) : ""}</WorkStatusValue>;
+    const progress = run.state === "running" ? runProgress(run) : null;
+    return progress ? <WorkStatusValue tone="muted">{progress}</WorkStatusValue> : null;
+  };
+
+  return () => {
+    const list = runs();
+    if (list.length === 0) return null;
+    const newestFirst = list.slice().reverse();
+    const openRuns = list.filter(isWorkflowRunOpen).length;
+    const { sessionId, directory } = props;
+    const panel = props.panelAvailable !== false && sessionId !== null && directory !== null;
+
+    const rows = newestFirst.map((run) => {
+      const look = runLook(run);
+      const runRow = (
+        <WorkStatusRow
+          testID={part(props.testID, `run-${run.id}`)}
+          leading={<StateGlyph look={look} />}
+          label={run.name}
+          labelDir="auto"
+          tooltip={run.error ?? run.description}
+          onClick={() => {
+            if (panel && sessionId && directory) props.openWorkflowRunInPanel?.(directory, sessionId, run.id);
+            else toggle(run.id);
+          }}
+          ariaLabel={[panel ? t("chat.workStatus.workflow.openRun", { name: run.name }) : run.name, ...lookLabel(look)].join(". ")}
+          value={actionsOf(run, panel)}
+        />
+      );
+      if (panel) return runRow;
+      const expanded = isWorkflowRunOpen(run) !== toggled().has(run.id);
+      return (
+        <>
+          {runRow}
+          {expanded
+            ? groupWorkflowAgentsByPhase(run).map((phase, phaseIndex) => (
+                <>
+                  <WorkStatusRow
+                    testID={part(props.testID, `run-${run.id}-phase-${phaseIndex}`)}
+                    class="ps-5"
+                    label={phase.title ?? t("chat.workflow.phase.unphased")}
+                    labelDir={phase.title ? "auto" : undefined}
+                    value={phase.agents.length > 0 ? <WorkStatusValue tone="muted">{`${phase.done}/${phase.agents.length}`}</WorkStatusValue> : null}
+                  />
+                  {phase.agents.map((agent) => {
+                    const sessionOf = agent.sessionId;
+                    const wait = props.agentWait?.(sessionOf) ?? null;
+                    return (
+                      <AgentStatusRow
+                        testID={part(props.testID, `agent-${agent.key}`)}
+                        agent={agent}
+                        wait={wait}
+                        look={props.workflowAgentLook?.(agent.state, wait)}
+                        onOpen={sessionOf ? () => props.openChildSession?.(sessionOf, agent.label, agent.directory) : undefined}
+                      />
+                    );
+                  })}
+                </>
+              ))
+            : null}
+        </>
+      );
+    });
+
+    return (
+      <WorkStatusCollapsibleSection
+        testID={props.testID}
+        id={SECTION_ID}
+        title={t("chat.workStatus.section.workflows")}
+        icon="flow-chart"
+        defaultExpanded
+        summary={openRuns > 0 ? `${openRuns}/${list.length}` : list.length}
+      >
+        <ScrollableOverlay outerClass="max-h-72" disableHorizontal>
+          {rows}
+        </ScrollableOverlay>
+      </WorkStatusCollapsibleSection>
+    );
+  };
+}

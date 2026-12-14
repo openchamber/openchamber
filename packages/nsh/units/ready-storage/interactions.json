@@ -1,0 +1,6 @@
+[
+  { "id": "ready-storage-sync-focus", "from": "ready-storage-base", "steps": [{ "focus": "ready-storage-base-sync-now" }, { "key": "Enter" }] },
+  { "id": "ready-storage-new-kit", "from": "ready-storage-base", "steps": [{ "press": "ready-storage-base-new-kit" }] },
+  { "id": "ready-storage-account-choice", "from": "ready-storage-choice", "steps": [{ "press": "ready-storage-choice-choose-account" }] },
+  { "id": "ready-storage-local-choice", "from": "ready-storage-choice", "steps": [{ "press": "ready-storage-choice-choose-local" }] }
+]

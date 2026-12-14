@@ -1,0 +1,10 @@
+[
+  {"id":"choose-sections","from":"panel","steps":[{"focus":"mobile-workspace-sections"},{"key":"Enter"}]},
+  {"id":"files","from":"panel","steps":[{"focus":"mobile-workspace-tabs-files"},{"key":"Enter"}]},
+  {"id":"terminal-escape","from":"panel","steps":[{"press":"mobile-workspace-tabs-terminal"},{"key":"Escape"}]},
+  {"id":"close-panel","from":"panel","steps":[{"focus":"mobile-workspace-close"},{"key":"Space"}]},
+  {"id":"close-drawer","from":"panel","steps":[{"press":"workspace-state-drawer"},{"waitFor":"mobile-workspace-dialog"},{"key":"Escape"}]},
+  {"id":"single-tab","from":"panel","steps":[{"press":"workspace-state-single"},{"waitFor":"mobile-workspace-single-tab"}]},
+  {"id":"waiting-pages","from":"panel","steps":[{"press":"workspace-state-pages"}]},
+  {"id":"rtl-drawer","from":"panel","steps":[{"press":"workspace-state-rtl"},{"waitFor":"mobile-workspace-dialog"}]}
+]

@@ -1,0 +1,112 @@
+[
+  {
+    "id": "generated-json-result-card-copy-hover",
+    "from": "generated-json-result-card-commit",
+    "steps": [
+      { "hover": "generated-json-result-card-commit" },
+      { "hover": "generated-json-result-card-commit-copy" },
+      { "waitFor": "generated-json-result-card-commit-tooltip" }
+    ]
+  },
+  {
+    "id": "generated-json-result-card-copy-hover-leave",
+    "from": "generated-json-result-card-commit",
+    "steps": [
+      { "hover": "generated-json-result-card-commit" },
+      { "hover": "generated-json-result-card-commit-copy" },
+      { "waitFor": "generated-json-result-card-commit-tooltip" },
+      { "hover": "generated-json-result-card-commit-subject" }
+    ]
+  },
+  {
+    "id": "generated-json-result-card-copy-success",
+    "from": "generated-json-result-card-commit",
+    "steps": [
+      { "hover": "generated-json-result-card-commit" },
+      { "hover": "generated-json-result-card-commit-copy" },
+      { "waitFor": "generated-json-result-card-commit-tooltip" },
+      { "press": "generated-json-result-card-commit-copy" },
+      { "waitFor": "generated-json-result-card-commit-copied" }
+    ]
+  },
+  {
+    "id": "generated-json-result-card-copy-reset",
+    "from": "generated-json-result-card-commit",
+    "steps": [
+      { "hover": "generated-json-result-card-commit" },
+      { "press": "generated-json-result-card-commit-copy" },
+      { "waitFor": "generated-json-result-card-commit-copied" },
+      { "waitFor": "generated-json-result-card-commit-copy-icon" }
+    ]
+  },
+  {
+    "id": "generated-json-result-card-clipboard-denied",
+    "from": "generated-json-result-card-copy-failure",
+    "steps": [
+      { "hover": "generated-json-result-card-copy-failure" },
+      { "press": "generated-json-result-card-copy-failure-copy" },
+      { "waitFor": "generated-json-result-card-copy-failure-copy-icon" }
+    ]
+  },
+  {
+    "id": "generated-json-result-card-copy-focus",
+    "from": "generated-json-result-card-commit",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "generated-json-result-card-commit-tooltip" }
+    ]
+  },
+  {
+    "id": "generated-json-result-card-copy-focus-escape",
+    "from": "generated-json-result-card-commit",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "generated-json-result-card-commit-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "generated-json-result-card-copy-focus-next",
+    "from": "generated-json-result-card-commit",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "generated-json-result-card-commit-tooltip" },
+      { "key": "Tab" },
+      { "waitFor": "generated-json-result-card-copy-failure-tooltip" }
+    ]
+  },
+  {
+    "id": "generated-json-result-card-copy-hover-focus-next",
+    "from": "generated-json-result-card-commit",
+    "steps": [
+      { "hover": "generated-json-result-card-commit" },
+      { "hover": "generated-json-result-card-commit-copy" },
+      { "waitFor": "generated-json-result-card-commit-tooltip" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "generated-json-result-card-copy-failure-tooltip" }
+    ]
+  },
+  {
+    "id": "generated-json-result-card-copy-enter",
+    "from": "generated-json-result-card-commit",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "generated-json-result-card-commit-tooltip" },
+      { "key": "Enter" },
+      { "hover": "generated-json-result-card-commit" },
+      { "waitFor": "generated-json-result-card-commit-copied" }
+    ]
+  },
+  {
+    "id": "generated-json-result-card-copy-space",
+    "from": "generated-json-result-card-commit",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "generated-json-result-card-commit-tooltip" },
+      { "key": "Space" },
+      { "hover": "generated-json-result-card-commit" },
+      { "waitFor": "generated-json-result-card-commit-copied" }
+    ]
+  }
+]

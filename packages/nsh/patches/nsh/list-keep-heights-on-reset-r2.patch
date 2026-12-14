@@ -1,0 +1,514 @@
+diff --git a/crates/nsh-core/src/core/list.rs b/crates/nsh-core/src/core/list.rs
+--- a/crates/nsh-core/src/core/list.rs
++++ b/crates/nsh-core/src/core/list.rs
+@@ -4231,6 +4231,40 @@
+         assert_eq!(l.count, 101);
+     }
+ 
++    #[test]
++    fn a_keyed_snapshot_reset_keeps_measured_heights_and_the_reading_anchor() {
++        let count = 40;
++        let mut l = list(count, 96.0, 756.0);
++        for i in 0..count {
++            l.measured(i, 800.0 + i as f32 * 9.0);
++        }
++        let anchor = 28;
++        l.offset = l.item_at(anchor) - 24.0;
++        let before = l.offset;
++        let content = l.content_len();
++
++        let append = ListDiff::from_matched_sources(count, count + 1, count, 0, vec![u32::MAX])
++            .expect("valid snapshot");
++        l.reorder(&append);
++        assert_eq!(l.offset, before);
++        assert_eq!(l.content_len(), content + 96.0);
++
++        // Both ends changed in the next snapshot. Keeping only its common
++        // prefix/suffix would discard all the heights in the middle.
++        let mut sources = vec![u32::MAX];
++        sources.extend(0..count);
++        let replace = ListDiff::from_matched_sources(count + 1, count + 1, 0, 0, sources)
++            .expect("valid snapshot");
++        l.reorder(&replace);
++        assert_eq!(l.offset, before + 96.0);
++        assert_eq!(l.item_at(anchor + 1) - l.offset, 24.0);
++        assert_eq!(l.content_len(), content + 96.0);
++        assert_eq!(l.row_extent(0), 96.0);
++        for i in 0..count {
++            assert_eq!(l.row_extent(i + 1), 800.0 + i as f32 * 9.0);
++        }
++    }
++
+     /// A list of `count` rows at `offset` with every cell of its window
+     /// made (cell `100 + slot`) and showing its row.
+     fn with_cells(count: u32, offset: f32) -> ListState {
+diff --git a/crates/nsh-core/src/js/host_values.rs b/crates/nsh-core/src/js/host_values.rs
+--- a/crates/nsh-core/src/js/host_values.rs
++++ b/crates/nsh-core/src/js/host_values.rs
+@@ -767,6 +767,32 @@
+     Some(Prop::Splice(at(0), at(1), at(2)))
+ }
+ 
++/// `listRowDiff`: `[oldLen, newLen, keptStart, keptEnd, ...sources]`.
++/// A source is an old index within the changed middle, or `-1` for a new row.
++pub(crate) fn list_row_diff<I: HostInput>(input: &I, _: &mut HostCx) -> Option<Prop> {
++    const MAX_INDEXED_ROWS: u32 = 1 << 22;
++    let items = input.as_list()?;
++    let read = |index| items.item(index)?.as_number();
++    let unsigned = |n: f64| {
++        (n.fract() == 0.0 && (0.0..=f64::from(MAX_INDEXED_ROWS)).contains(&n)).then_some(n as u32)
++    };
++    let old_len = unsigned(read(0)?)?;
++    let new_len = unsigned(read(1)?)?;
++    let start = unsigned(read(2)?)?;
++    let end = unsigned(read(3)?)?;
++    let middle = new_len.checked_sub(start)?.checked_sub(end)? as usize;
++    if items.len() != middle + 4 {
++        return None;
++    }
++    let mut sources = Vec::with_capacity(middle);
++    for index in 4..items.len() {
++        let source = read(index)?;
++        sources.push(if source == -1.0 { u32::MAX } else { unsigned(source)? });
++    }
++    let diff = crate::list_diff::ListDiff::from_matched_sources(old_len, new_len, start, end, sources)?;
++    Some(Prop::ListDiff(std::rc::Rc::new(diff)))
++}
++
+ /// `stickyHeaderIndices`: the indexes, negative ones skipped.
+ pub(crate) fn sticky<I: HostInput>(input: &I, _: &mut HostCx) -> Option<Prop> {
+     Some(Prop::StickyIndices(indices(input)))
+diff --git a/crates/nsh-core/src/list_diff.rs b/crates/nsh-core/src/list_diff.rs
+--- a/crates/nsh-core/src/list_diff.rs
++++ b/crates/nsh-core/src/list_diff.rs
+@@ -239,6 +239,40 @@
+             matched: Some(Pairing::Sparse(pairs)),
+             runs: OnceLock::new(),
+         }
++    }
++
++    /// A host has already paired its new rows by key. Each source index is
++    /// relative to the changed middle; `NONE` starts an unmeasured row.
++    pub(crate) fn from_matched_sources(
++        old_len: u32,
++        new_len: u32,
++        start: u32,
++        end: u32,
++        sources: Vec<u32>,
++    ) -> Option<Self> {
++        let old_middle = old_len.checked_sub(start)?.checked_sub(end)?;
++        let new_middle = new_len.checked_sub(start)?.checked_sub(end)?;
++        if sources.len() != new_middle as usize {
++            return None;
++        }
++        let mut seen = vec![false; old_middle as usize];
++        for &source in &sources {
++            if source != NONE && std::mem::replace(seen.get_mut(source as usize)?, true) {
++                return None;
++            }
++        }
++        Some(Self {
++            old_len,
++            new_len,
++            matched: Some(Pairing::Matched(Matched {
++                start,
++                end,
++                sources: OnceLock::from(sources),
++                keys: None,
++                sparse_cache: RefCell::default(),
++            })),
++            runs: OnceLock::new(),
++        })
+     }
+ 
+     /// Whether the rows are not paired yet: where a few went is cheaper
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -3856,6 +3856,7 @@
+     /// The items of a keyed list changed: rows kept, moved, inserted and
+     /// removed, each row that stays keeping its cell (precedes the new
+     /// `Count`). Set by the runtime's lists.
++    #[prop(js = "listRowDiff", with = crate::js::host_values::list_row_diff, internal)]
+     ListDiff(std::rc::Rc<crate::list_diff::ListDiff>),
+     /// `inverted`: laid out from the end, item 0 last (chat style); starts scrolled
+     /// to the end and keeps its distance from the end as content changes.
+diff --git a/crates/nsh-js/src/list.rs b/crates/nsh-js/src/list.rs
+--- a/crates/nsh-js/src/list.rs
++++ b/crates/nsh-js/src/list.rs
+@@ -3493,10 +3493,15 @@
+             r#"
+             import { List, mount, signal } from "nsh";
+             import { text } from "nsh:rt";
+-            const snapshot = keys => ({ length: keys.length, at: i => ({ key: keys[i] }) });
++            const snapshot = keys => ({
++                length: keys.length,
++                at: i => ({ key: keys[i] }),
++                spliceFrom: () => undefined,
++            });
+             const rows = signal(snapshot(["a", "b", "c"]));
+             globalThis.replace = () => rows.set(snapshot(["a", "b", "c"]));
+             globalThis.append = () => rows.set(snapshot(["a", "b", "c", "d"]));
++            globalThis.reorder = () => rows.set(snapshot(["x", "c", "b", "y"]));
+             mount(() => List({
+                 get each() { return rows(); },
+                 keyExtractor: row => row.key,
+@@ -3516,6 +3521,12 @@
+         assert!(ops.iter().any(|op| matches!(op,
+             Op::SetProp { prop: Prop::ListDiff(diff), .. } if diff.as_splice() == Some((3, 0, 1))
+         )));
++        ops.clear();
++        assert!(host.eval_script("reorder", "reorder(); true").unwrap());
++        host.take_ops(&mut ops);
++        let changes = diffs(&ops);
++        assert_eq!(changes.len(), 1);
++        assert_eq!(changes[0].new_indices(), [None, Some(2), Some(1), None]);
+     }
+ 
+     #[test]
+diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -2321,12 +2321,59 @@
+ 				throw new RangeError("Invalid indexed list splice");
+ 			}
+ 		}
+-		return [
+-			0,
+-			oldLen,
+-			nextLen
+-		];
++		return void 0;
+ 	};
++	// Match an indexed reset as the native List does: preserve the common ends,
++	// then pair the remaining occurrences in order. Only the changed middle
++	// crosses the bridge; a keyed append still uses the ordinary splice.
++	const missingKey = Symbol();
++	function keyedSnapshotChange(old, next, oldLen, nextLen, props) {
++		const keyOf = props.keyExtractor;
++		const key = (item, index) => {
++			try { return keyOf.call(props, item, index); }
++			catch { return missingKey; }
++		};
++		const same = (i, j) => {
++			const a = sourceItem(old, i), b = sourceItem(next, j);
++			if (a === b) return true;
++			const oldKey = key(a, i);
++			return oldKey !== missingKey && oldKey === key(b, j);
++		};
++		let start = 0, oldEnd = oldLen, nextEnd = nextLen;
++		while (start < oldEnd && start < nextEnd && same(start, start)) start++;
++		while (oldEnd > start && nextEnd > start && same(oldEnd - 1, nextEnd - 1)) {
++			oldEnd--; nextEnd--;
++		}
++		const splice = [start, oldEnd - start, nextEnd - start];
++		if (oldEnd === start || nextEnd === start) return { splice };
++
++		const oldPositions = new Map();
++		for (let i = oldEnd - 1; i >= start; i--) {
++			const id = key(sourceItem(old, i), i);
++			if (id === missingKey) continue;
++			let positions = oldPositions.get(id);
++			if (!positions) oldPositions.set(id, positions = []);
++			positions.push(i);
++		}
++		const sources = [oldLen, nextLen, start, oldLen - oldEnd];
++		const newPositions = new Map();
++		for (let i = start; i < nextEnd; i++) {
++			const id = key(sourceItem(next, i), i);
++			const previous = oldPositions.get(id)?.pop();
++			sources.push(previous === undefined ? -1 : previous - start);
++			if (previous !== undefined) newPositions.set(previous, i);
++		}
++		if (newPositions.size === 0) return { splice };
++		return {
++			diff: sources,
++			nextIndex(index) {
++				if (index < start) return index;
++				if (index >= oldEnd) return index + nextLen - oldLen;
++				return newPositions.get(index);
++			},
++		};
++	}
++
+ 	function createLists(invoke, values, reactive, dom, live, wake) {
+ 		const lists = /* @__PURE__ */ new Map(), rt = dom.rt;
+ 		const slot = (value) => typeof value === "function" && !values.signals.has(value) && !values.memos.has(value) ? reactive.untracked(() => value({})) : value;
+@@ -2363,15 +2410,17 @@
+ 				}
+ 				if (failure) throw failure.error;
+ 			});
+-			const splices = [];
+-			state.items = reactive.computed((previous) => {
++			const changes = [];
++			// Cells move with their items before their item memos read the new data, as the core moves them
++			// (Rust lists' `move_rows`): otherwise each shows the item now at its old index until it is bound again.
++			state.items = reactive.computed(previous => {
+ 				const next = props.each, old = previous;
+ 				if (old === next) return next;
+ 				const nextIsArray = Array.isArray(next);
+ 				const nextLen = sourceLength(next, nextIsArray);
+ 				const spliceFn = sourceSpliceFn(next, nextIsArray);
+ 				const oldLen = state.lastLen, oldIsArray = state.lastIsArray;
+-				let splice = null;
++				let splice, keyedChange;
+ 				if (oldLen > 0) {
+ 					let at, removed, inserted;
+ 					if (oldIsArray && nextIsArray) {
+@@ -2381,39 +2430,44 @@
+ 							if (old[i] === next[j]) return true;
+ 							if (!keyed) return false;
+ 							try {
+-								return props.keyExtractor(old[i], i) === props.keyExtractor(next[j], j);
+-							} catch {
+-								return false;
+-							}
++								const a = props.keyExtractor(old[i], i), b = props.keyExtractor(next[j], j);
++								return a === b;
++							} catch { return false; }
+ 						};
+ 						while (start < end && start < nextEnd && same(start, start)) start++;
+-						while (end > start && nextEnd > start && same(end - 1, nextEnd - 1)) {
+-							end--;
+-							nextEnd--;
+-						}
+-						at = start;
+-						removed = end - start;
+-						inserted = nextEnd - start;
+-					} else [at, removed, inserted] = reactive.untracked(() => indexedSplice(old, next, spliceFn, oldLen, nextLen));
+-					if (removed !== 0 || inserted !== 0) splice = [
+-						at,
+-						removed,
+-						inserted
+-					];
++						while (end > start && nextEnd > start && same(end - 1, nextEnd - 1)) { end--; nextEnd--; }
++						at = start; removed = end - start; inserted = nextEnd - start;
++						splice = [at, removed, inserted];
++					} else {
++						reactive.untracked(() => {
++							splice = indexedSplice(old, next, spliceFn, oldLen, nextLen);
++							if (splice) return;
++							if (typeof props.keyExtractor === "function"
++									&& oldLen <= MAX_SOURCE_LENGTH && nextLen <= MAX_SOURCE_LENGTH) {
++								keyedChange = keyedSnapshotChange(old, next, oldLen, nextLen, props);
++								splice = keyedChange.splice;
++							} else {
++								splice = [0, oldLen, nextLen];
++							}
++						});
++					}
+ 				}
+ 				if (lists.get(id) === state) {
+ 					state.lastLen = nextLen;
+ 					state.lastIsArray = nextIsArray;
+-					if (splice) {
+-						splices.push(splice);
++					if (keyedChange?.diff) {
++						changes.push(["listRowDiff", keyedChange.diff]);
++						reactive.untracked(() => {
++							for (const cell of state.cells.values()) {
++								const i = cell.index(), nextIndex = keyedChange.nextIndex(i);
++								if (nextIndex !== undefined && nextIndex !== i) cell.index.set(nextIndex);
++							}
++						});
++					} else if (splice && (splice[1] !== 0 || splice[2] !== 0)) {
++						changes.push(["splice", splice]);
+ 						const [at, removed, inserted] = splice;
+ 						const tail = at + removed, shift = inserted - removed;
+-						reactive.untracked(() => {
+-							for (const cell of state.cells.values()) {
+-								const i = cell.index();
+-								if (i >= tail) cell.index.set(i + shift);
+-							}
+-						});
++						reactive.untracked(() => { for (const cell of state.cells.values()) { const i = cell.index(); if (i >= tail) cell.index.set(i + shift); } });
+ 					}
+ 				}
+ 				return next;
+@@ -2423,7 +2477,7 @@
+ 				const next = state.items();
+ 				const len = sourceLength(next);
+ 				if (!live() || lists.get(id) !== state) return;
+-				for (const splice of splices.splice(0)) rt.prop(node, "splice", splice);
++				for (const [name, value] of changes.splice(0)) rt.prop(node, name, value);
+ 				rt.prop(node, "count", len);
+ 			});
+ 			if (!live() || lists.get(id) !== state) return node;
+diff --git a/crates/nsh-platform-web/web/browser/list.js b/crates/nsh-platform-web/web/browser/list.js
+--- a/crates/nsh-platform-web/web/browser/list.js
++++ b/crates/nsh-platform-web/web/browser/list.js
+@@ -45,8 +45,60 @@
+       throw new RangeError("Invalid indexed list splice");
+     }
+   }
+-  return [0, oldLen, nextLen];
++  return undefined;
+ };
++
++// Match an indexed reset as the native List does: preserve the common ends,
++// then pair the remaining occurrences in order. Only the changed middle
++// crosses the bridge; a keyed append still uses the ordinary splice.
++const missingKey = Symbol();
++function keyedSnapshotChange(old, next, oldLen, nextLen, props) {
++  const keyOf = props.keyExtractor;
++  const key = (item, index) => {
++    try { return keyOf.call(props, item, index); }
++    catch { return missingKey; }
++  };
++  const same = (i, j) => {
++    const a = sourceItem(old, i), b = sourceItem(next, j);
++    if (a === b) return true;
++    const oldKey = key(a, i);
++    return oldKey !== missingKey && oldKey === key(b, j);
++  };
++  let start = 0, oldEnd = oldLen, nextEnd = nextLen;
++  while (start < oldEnd && start < nextEnd && same(start, start)) start++;
++  while (oldEnd > start && nextEnd > start && same(oldEnd - 1, nextEnd - 1)) {
++    oldEnd--; nextEnd--;
++  }
++  const splice = [start, oldEnd - start, nextEnd - start];
++  if (oldEnd === start || nextEnd === start) return { splice };
++
++  const oldPositions = new Map();
++  for (let i = oldEnd - 1; i >= start; i--) {
++    const id = key(sourceItem(old, i), i);
++    if (id === missingKey) continue;
++    let positions = oldPositions.get(id);
++    if (!positions) oldPositions.set(id, positions = []);
++    positions.push(i);
++  }
++  const sources = [oldLen, nextLen, start, oldLen - oldEnd];
++  const newPositions = new Map();
++  for (let i = start; i < nextEnd; i++) {
++    const id = key(sourceItem(next, i), i);
++    const previous = oldPositions.get(id)?.pop();
++    sources.push(previous === undefined ? -1 : previous - start);
++    if (previous !== undefined) newPositions.set(previous, i);
++  }
++  if (newPositions.size === 0) return { splice };
++  return {
++    diff: sources,
++    nextIndex(index) {
++      if (index < start) return index;
++      if (index >= oldEnd) return index + nextLen - oldLen;
++      return newPositions.get(index);
++    },
++  };
++}
++
+ export function createLists(invoke, values, reactive, dom, live, wake) {
+   const lists = new Map(), rt = dom.rt;
+   // `<If>` and `<Each>` are memos, the insert's to track (as QuickJS's `slot`).
+@@ -64,7 +116,7 @@
+       for (const entry of entries) { try { entry.dispose(); } catch (error) { failure ??= { error }; } }
+       if (failure) throw failure.error;
+     });
+-    const splices = [];
++    const changes = [];
+     // Cells move with their items before their item memos read the new data, as the core moves them
+     // (Rust lists' `move_rows`): otherwise each shows the item now at its old index until it is bound again.
+     state.items = reactive.computed(previous => {
+@@ -74,7 +126,7 @@
+       const nextLen = sourceLength(next, nextIsArray);
+       const spliceFn = sourceSpliceFn(next, nextIsArray);
+       const oldLen = state.lastLen, oldIsArray = state.lastIsArray;
+-      let splice = null;
++      let splice, keyedChange;
+       if (oldLen > 0) {
+         let at, removed, inserted;
+         if (oldIsArray && nextIsArray) {
+@@ -91,16 +143,34 @@
+           while (start < end && start < nextEnd && same(start, start)) start++;
+           while (end > start && nextEnd > start && same(end - 1, nextEnd - 1)) { end--; nextEnd--; }
+           at = start; removed = end - start; inserted = nextEnd - start;
++          splice = [at, removed, inserted];
+         } else {
+-          [at, removed, inserted] = reactive.untracked(() => indexedSplice(old, next, spliceFn, oldLen, nextLen));
++          reactive.untracked(() => {
++            splice = indexedSplice(old, next, spliceFn, oldLen, nextLen);
++            if (splice) return;
++            if (typeof props.keyExtractor === "function"
++                && oldLen <= MAX_SOURCE_LENGTH && nextLen <= MAX_SOURCE_LENGTH) {
++              keyedChange = keyedSnapshotChange(old, next, oldLen, nextLen, props);
++              splice = keyedChange.splice;
++            } else {
++              splice = [0, oldLen, nextLen];
++            }
++          });
+         }
+-        if (removed !== 0 || inserted !== 0) splice = [at, removed, inserted];
+       }
+       if (lists.get(id) === state) {
+         state.lastLen = nextLen;
+         state.lastIsArray = nextIsArray;
+-        if (splice) {
+-          splices.push(splice);
++        if (keyedChange?.diff) {
++          changes.push(["listRowDiff", keyedChange.diff]);
++          reactive.untracked(() => {
++            for (const cell of state.cells.values()) {
++              const i = cell.index(), nextIndex = keyedChange.nextIndex(i);
++              if (nextIndex !== undefined && nextIndex !== i) cell.index.set(nextIndex);
++            }
++          });
++        } else if (splice && (splice[1] !== 0 || splice[2] !== 0)) {
++          changes.push(["splice", splice]);
+           const [at, removed, inserted] = splice;
+           const tail = at + removed, shift = inserted - removed;
+           reactive.untracked(() => { for (const cell of state.cells.values()) { const i = cell.index(); if (i >= tail) cell.index.set(i + shift); } });
+@@ -113,7 +183,7 @@
+       const next = state.items();
+       const len = sourceLength(next);
+       if (!live() || lists.get(id) !== state) return;
+-      for (const splice of splices.splice(0)) rt.prop(node, "splice", splice);
++      for (const [name, value] of changes.splice(0)) rt.prop(node, name, value);
+       rt.prop(node, "count", len);
+     });
+     if (!live() || lists.get(id) !== state) return node;
+diff --git a/crates/nsh-platform-web/web/browser/reactive.test.mjs b/crates/nsh-platform-web/web/browser/reactive.test.mjs
+--- a/crates/nsh-platform-web/web/browser/reactive.test.mjs
++++ b/crates/nsh-platform-web/web/browser/reactive.test.mjs
+@@ -832,6 +832,43 @@
+   close();
+ });
+ 
++test("keyed indexed list resets send only new rows and move surviving cells by key", { skip: !path }, async () => {
++  const { api, invoke, values, dom, close } = await fixture();
++  const lists = createLists(invoke, values, api, dom, () => true, () => {});
++  const snapshot = keys => ({
++    length: keys.length,
++    at: index => ({ key: keys[index] }),
++    spliceFrom: () => undefined,
++  });
++  const data = api.signal(snapshot(["a", "b", "c", "d"]));
++  const changes = [], cells = [];
++  const prop = dom.rt.prop;
++  dom.rt.prop = (node, name, value) => {
++    if (name === "splice" || name === "listRowDiff") changes.push([name, value]);
++    return prop(node, name, value);
++  };
++  let node, dispose;
++  api.root(stop => {
++    dispose = stop;
++    node = lists.render({
++      get each() { return data(); },
++      keyExtractor: item => item.key,
++      children(item, index) {
++        cells.push({ item, index });
++        return () => item().key;
++      },
++    });
++  });
++  lists.bind(values.nodeIds.get(node), [[0, 1], [1, 3]]);
++  data.set(snapshot(["a", "b", "c", "d", "e"]));
++  assert.deepEqual(changes, [["splice", [4, 0, 1]]]);
++  data.set(snapshot(["a", "x", "d", "b", "e"]));
++  assert.deepEqual(changes[1], ["listRowDiff", [5, 5, 1, 1, -1, 2, 0]]);
++  assert.deepEqual(cells.map(({ item, index }) => [item().key, index()]), [["b", 3], ["d", 2]]);
++  dispose();
++  close();
++});
++
+ test("list header, footer and empty that are one If or Each follow their conditions", { skip: !path }, async () => {
+   const { createLists } = await import("./list.js");
+   const { api, invoke, values, dom, close } = await fixture();

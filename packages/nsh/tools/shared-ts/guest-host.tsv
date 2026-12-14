@@ -1,0 +1,40 @@
+components/chat/chatColumnSession.ts	none linked
+components/chat/message/parts/foregroundShellStop.ts	components/chat/message/parts/foregroundShellStop.test.ts
+components/layout/openGuestFrameSurface.ts	components/layout/openGuestFrameSurface.test.ts
+components/layout/usePanelItem.ts	none linked
+components/sourceBoard/openTrackerItem.ts	components/sourceBoard/openTrackerItem.test.ts
+contexts/useThemeSystem.ts	none linked
+hooks/useEffectiveDirectory.ts	none linked
+hooks/usePageColors.ts	none linked
+lib/device.ts	lib/device.test.ts;lib/tabletLayout.test.ts
+lib/guests/capabilities.ts	lib/guests/workspace.test.ts
+lib/guests/files.ts	lib/guests/files.test.ts
+lib/guests/frame-subscriptions.ts	none linked
+lib/guests/generate.ts	lib/guests/generate.test.ts
+lib/guests/host-linear-request.ts	lib/guests/host-linear-request.test.ts
+lib/guests/knowledge-effects.ts	none linked
+lib/guests/navigation.ts	lib/guests/navigation.test.ts
+lib/guests/oauth.ts	lib/guests/oauth-request.test.ts
+lib/guests/oauth-store.ts	lib/guests/oauth-store.test.ts
+lib/guests/open-url.ts	lib/guests/open-url.test.ts
+lib/guests/resolve.ts	components/layout/GuestHosts.test.tsx
+lib/guests/service.ts	lib/guests/service.test.ts
+lib/guests/shells.ts	lib/guests/shells.test.ts
+lib/guests/start-session.ts	lib/guests/start-session.integration.test.ts;lib/guests/start-session.test.ts
+lib/guests/storage.ts	none linked
+lib/guests/surface-client.ts	lib/guests/surface-client.test.ts
+lib/guests/tabs.ts	lib/guests/tabs.test.ts
+lib/guests/useGuestFrameUrl.ts	lib/guests/useGuestFrameUrl.test.tsx
+lib/guests/useGuestTracker.ts	lib/guests/useGuestTracker.test.tsx
+lib/guests/workspace.ts	lib/guests/workspace.test.ts
+lib/guests/workspace-effects.ts	none linked
+lib/i18n/useI18n.ts	none linked
+lib/openchamberEvents.ts	lib/openchamberEvents.test.ts
+lib/relay/runtime-socket.ts	none linked
+lib/relay/runtime-tunnel.ts	lib/relay/runtime-tunnel.test.ts
+lib/runtime-url.ts	lib/runtime-url.test.ts
+lib/runtimeSurface.ts	lib/runtimeSurface.test.ts
+lib/url.ts	lib/url.test.ts
+sync/background-shells.ts	sync/background-shells.test.ts
+sync/input-store.ts	sync/input-store.desktopPath.test.ts;sync/input-store.test.ts
+sync/sync-context.tsx	sync/sync-context-selection-boundary.test.tsx

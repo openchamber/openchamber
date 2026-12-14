@@ -1,4 +1,5 @@
-//! The transcript store: one session's messages and parts, kept in Rust.
+//! The transcript stores: a session's messages and parts, kept in Rust, one
+//! store for the open session and one for the side session beside it.
 //!
 //! Text bodies never cross into TSX. Each text, reasoning and tool part has
 //! a signal of its own that the part's view binds to, so a streamed delta
@@ -49,13 +50,17 @@ pub struct MessageShell {
     pub created: f64,
     /// When the assistant finished it.
     pub completed: Option<f64>,
+    /// The provider of the model that wrote it.
+    pub provider_id: Option<SharedString>,
     /// The model that wrote it.
     pub model_id: Option<SharedString>,
+    /// The model variant (effort) it ran with.
+    pub variant: Option<SharedString>,
     /// The agent that wrote it.
     pub agent: Option<SharedString>,
     /// Why the assistant stopped.
     pub finish: Option<SharedString>,
-    /// The error it ended with.
+    /// The serialized structured error, including any provider response body.
     pub error: Option<SharedString>,
     /// Its parts, in order.
     pub parts: Vec<PartShell>,
@@ -103,16 +108,37 @@ pub struct PartShell {
 /// stopping work.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct TranscriptChange {
-    /// `"message"`, `"part"`, `"removed"`, `"replace"` or `"busy"`.
+    /// `"message"`, `"part"`, `"removed"`, `"replace"`, `"prepend"` or `"busy"`.
     pub kind: SharedString,
     /// The message, for `"message"` (with its parts) and `"removed"` (its id).
     pub message: Option<MessageShell>,
     /// The part, for `"part"`.
     pub part: Option<PartShell>,
-    /// The history, in page order, for `"replace"`.
+    /// The history, oldest first, for `"replace"` and `"prepend"`.
     pub messages: Option<Vec<MessageShell>>,
+    /// The staged history, if any, accompanying a replacement.
+    pub revert: Option<RevertView>,
     /// Whether the session works, for `"busy"`.
     pub busy: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct RevertView {
+    pub message_id: SharedString,
+    pub prompts: Vec<RevertedPrompt>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct RevertedPrompt {
+    pub id: SharedString,
+    pub text: SharedString,
+}
+
+/// A prompt's whole text: its text parts, joined by newlines.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct PromptText {
+    pub id: SharedString,
+    pub text: SharedString,
 }
 
 /// The session a transcript shows, as TSX sees it.
@@ -128,6 +154,7 @@ pub struct SessionShell {
     pub messages: u32,
     /// How many parts they hold.
     pub parts: u32,
+    pub revert: Option<RevertView>,
 }
 
 #[derive(Default)]
@@ -135,6 +162,8 @@ pub struct Store {
     session: Option<SessionInfo>,
     mirrors_live_session: bool,
     messages: Vec<Message>,
+    revert: Option<String>,
+    revert_cut: Option<String>,
     index: HashMap<String, usize>,
     parts: HashMap<String, Entry>,
     owner: Option<Owner>,
@@ -147,19 +176,39 @@ pub struct Store {
     writes: Vec<Box<dyn FnOnce()>>,
 }
 
+/// Which of the app's two transcripts: the open session's, or the side
+/// session's a floating panel shows beside it (a /btw fork).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot {
+    Main,
+    Side,
+}
+
 thread_local! {
     static STORE: Rc<RefCell<Store>> = Rc::new(RefCell::new(Store::default()));
+    static SIDE: Rc<RefCell<Store>> = Rc::new(RefCell::new(Store::default()));
 }
 
 /// The app's transcript store.
 pub fn store() -> Rc<RefCell<Store>> {
-    STORE.with(Rc::clone)
+    store_of(Slot::Main)
 }
 
-/// The live values of `part_id`, once the store has the part: made the
-/// first time a view asks (views run with the reactive graph entered).
+/// The store of `slot`.
+pub fn store_of(slot: Slot) -> Rc<RefCell<Store>> {
+    match slot {
+        Slot::Main => STORE.with(Rc::clone),
+        Slot::Side => SIDE.with(Rc::clone),
+    }
+}
+
+/// The live values of `part_id`, once a store has the part: made the
+/// first time a view asks (views run with the reactive graph entered). A
+/// part view names only its part, so the open session's store answers
+/// first and the side session's after it.
 pub fn part_signals(part_id: &str) -> Option<PartSignals> {
-    STORE.with(|store| {
+    [Slot::Main, Slot::Side].into_iter().find_map(|slot| {
+        let store = store_of(slot);
         let mut store = store.borrow_mut();
         let owner = store.owner();
         let entry = store.parts.get_mut(part_id)?;
@@ -175,9 +224,22 @@ pub fn part_signals(part_id: &str) -> Option<PartSignals> {
     })
 }
 
-/// A part's record, once the store has it.
+/// A part's record, once a store has it (the open session's first).
 pub fn part(part_id: &str) -> Option<Part> {
-    STORE.with(|store| store.borrow().parts.get(part_id).map(|entry| entry.part.clone()))
+    with_part(part_id, Part::clone)
+}
+
+pub(super) fn with_part<T>(part_id: &str, read: impl Fn(&Part) -> T) -> Option<T> {
+    for slot in [Slot::Main, Slot::Side] {
+        if let Some(entry) = store_of(slot).borrow().parts.get(part_id) {
+            return Some(read(&entry.part));
+        }
+    }
+    None
+}
+
+fn part_in(slot: Slot, part_id: &str) -> Option<Part> {
+    store_of(slot).borrow().parts.get(part_id).map(|entry| entry.part.clone())
 }
 
 fn shell_of_part(part: &Part, user: bool) -> PartShell {
@@ -220,7 +282,9 @@ impl Store {
             role: message.role.name().into(),
             created: message.created,
             completed: message.completed,
+            provider_id: message.provider_id.clone().map(Into::into),
             model_id: message.model_id.clone().map(Into::into),
+            variant: message.variant.clone().map(Into::into),
             agent: message.agent.clone().map(Into::into),
             finish: message.finish.clone().map(Into::into),
             error: message.error.clone().map(Into::into),
@@ -242,12 +306,52 @@ impl Store {
             directory: session.directory.clone().into(),
             messages: self.messages.len() as u32,
             parts: self.parts.len() as u32,
+            revert: self.revert_view(),
         })
     }
 
     /// Every message, in order.
     pub fn messages(&self) -> Vec<MessageShell> {
-        self.messages.iter().map(|message| self.shell_of_message(message)).collect()
+        self.messages[..self.visible_end()].iter().map(|message| self.shell_of_message(message)).collect()
+    }
+
+    /// The whole text of every shown prompt, in order: the shells carry only
+    /// a preview, and the Timeline's search reads the whole prompt.
+    pub fn prompt_texts(&self) -> Vec<PromptText> {
+        self.messages[..self.visible_end()]
+            .iter()
+            .filter(|message| message.role == Role::User)
+            .map(|message| PromptText {
+                id: message.id.clone().into(),
+                text: message
+                    .parts
+                    .iter()
+                    .filter_map(|part| self.parts.get(part))
+                    .filter(|entry| entry.part.kind == PartKind::Text)
+                    .map(|entry| entry.part.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    .into(),
+            })
+            .collect()
+    }
+
+    fn visible_end(&self) -> usize {
+        self.revert.as_ref().and_then(|id| {
+            self.index.get(id).or_else(|| self.revert_cut.as_ref().and_then(|cut| self.index.get(cut)))
+        }).copied().unwrap_or(self.messages.len())
+    }
+
+    fn revert_view(&self) -> Option<RevertView> {
+        let id = self.revert.as_ref()?;
+        let prompts = self.messages[self.visible_end()..].iter().filter(|message| message.role == Role::User)
+            .map(|message| RevertedPrompt {
+                id: message.id.clone().into(),
+                text: message.parts.iter().filter_map(|part| self.parts.get(part))
+                    .find(|entry| entry.part.kind == PartKind::Text)
+                    .map(|entry| preview(&entry.part.text)).unwrap_or_default(),
+            }).collect();
+        Some(RevertView { message_id: id.clone().into(), prompts })
     }
 
     pub fn busy(&self) -> bool {
@@ -318,6 +422,8 @@ impl Store {
         self.index.clear();
         self.parts.clear();
         self.busy = false;
+        self.revert = snapshot.revert;
+        self.revert_cut = snapshot.revert_cut;
         self.session = Some(snapshot.session);
         for (message, parts) in snapshot.messages {
             self.upsert_message(message);
@@ -326,6 +432,25 @@ impl Store {
             }
         }
         Ok(())
+    }
+
+    /// Forgets the session and its history: the side session's panel closed.
+    pub fn close(&mut self) {
+        self.following = None;
+        self.session = None;
+        self.mirrors_live_session = false;
+        self.messages.clear();
+        self.index.clear();
+        self.parts.clear();
+        self.busy = false;
+        self.revert = None;
+        self.revert_cut = None;
+        // The parts' signals and the follow task live under the owner: dispose it, or each panel
+        // that opens and closes leaves them behind. Views still reading them unmount in the same
+        // update, so it goes once that update rendered.
+        if let Some(owner) = self.owner.take() {
+            nsh_core::element::after_render(move || owner.dispose());
+        }
     }
 
     /// Applies `events` and tells the listeners what changed in structure.
@@ -492,25 +617,30 @@ impl Store {
 
     /// Replaces the whole history with a page read: messages take the page's
     /// order, removed ones go, and matching parts keep their signals.
-    fn replace_messages(&mut self, messages: Vec<(Message, Vec<Part>)>, busy: bool) {
+    fn replace_messages(&mut self, messages: Vec<(Message, Vec<Part>)>, busy: bool, revert: Option<String>, revert_cut: Option<String>, kind: &'static str) {
         let keep_parts: HashSet<String> =
             messages.iter().flat_map(|(_, parts)| parts.iter().map(|part| part.id.clone())).collect();
         self.parts.retain(|id, _| keep_parts.contains(id));
-        self.messages = messages
-            .iter()
-            .map(|(message, _)| Message { parts: message.parts.clone(), ..message.clone() })
-            .collect();
-        self.index = self.messages.iter().enumerate().map(|(at, message)| (message.id.clone(), at)).collect();
+        self.messages.clear();
+        self.index.clear();
         self.busy = busy;
-        for (_, parts) in messages {
+        self.revert = revert;
+        self.revert_cut = revert_cut;
+        for (mut message, parts) in messages {
+            message.parts = parts.iter().map(|part| part.id.clone()).collect();
+            self.index.insert(message.id.clone(), self.messages.len());
+            self.messages.push(message);
             for part in parts {
                 self.insert_part(part);
             }
         }
-        let history = self.messages.iter().map(|message| self.shell_of_message(message)).collect();
+        if self.listeners.is_empty() {
+            return;
+        }
         let mut changes = vec![TranscriptChange {
-            kind: "replace".into(),
-            messages: Some(history),
+            kind: kind.into(),
+            messages: Some(self.messages()),
+            revert: self.revert_view(),
             ..Default::default()
         }];
         changes.push(TranscriptChange { kind: "busy".into(), busy: Some(busy), ..Default::default() });
@@ -566,14 +696,29 @@ impl Store {
     }
 }
 
+/// Which part of the live transcript the data layer is mirroring.
+pub enum LiveUpdate {
+    /// A changed suffix, as during streaming.
+    Suffix,
+    /// The whole history following an authoritative tail read or revert.
+    Replace,
+    /// The whole history after an older page was prepended.
+    Prepend,
+}
+
 /// Mirrors the live data layer's messages into the store: each message's
 /// structure and all its parts, as the engine already applied them.
-pub fn apply_live(messages: Vec<(Message, Vec<Part>)>, busy: bool, replace: bool) {
-    if replace {
+pub fn apply_live(slot: Slot, messages: Vec<(Message, Vec<Part>)>, busy: bool, update: LiveUpdate, revert: Option<String>, revert_cut: Option<String>) {
+    let replacement = match update {
+        LiveUpdate::Suffix => None,
+        LiveUpdate::Replace => Some("replace"),
+        LiveUpdate::Prepend => Some("prepend"),
+    };
+    if let Some(kind) = replacement {
         let writes = {
-            let store = store();
+            let store = store_of(slot);
             let mut store = store.borrow_mut();
-            store.replace_messages(messages, busy);
+            store.replace_messages(messages, busy, revert, revert_cut, kind);
             store.take_writes()
         };
         batch(|| {
@@ -588,7 +733,7 @@ pub fn apply_live(messages: Vec<(Message, Vec<Part>)>, busy: bool, replace: bool
         events.push(Event::MessageUpdated(message));
         for incoming in parts {
             let streamed = matches!(incoming.kind, PartKind::Text | PartKind::Reasoning);
-            if streamed && let Some(old) = part(&incoming.id) && incoming.text.starts_with(&old.text) {
+            if streamed && let Some(old) = part_in(slot, &incoming.id) && incoming.text.starts_with(&old.text) {
                 if incoming.text.len() > old.text.len() {
                     events.push(Event::TextDelta {
                         part_id: incoming.id.clone(),
@@ -604,26 +749,30 @@ pub fn apply_live(messages: Vec<(Message, Vec<Part>)>, busy: bool, replace: bool
         }
     }
     events.push(Event::Busy(busy));
-    apply(events);
+    apply_in(slot, events);
 }
 
-pub fn mirrors_live_session(session: &str) -> bool {
-    STORE.with(|store| {
-        let store = store.borrow();
-        store.mirrors_live_session && store.session.as_ref().is_some_and(|opened| opened.id == session)
-    })
+/// Whether `slot`'s store shows the data layer's session `session`.
+pub fn mirrors_live_session(slot: Slot, session: &str) -> bool {
+    let store = store_of(slot);
+    let store = store.borrow();
+    store.mirrors_live_session && store.session.as_ref().is_some_and(|opened| opened.id == session)
 }
 
-/// How many messages the transcript store holds.
-pub fn message_count() -> usize {
-    store().borrow().messages.len()
+/// How many messages `slot`'s store holds.
+pub fn message_count(slot: Slot) -> usize {
+    store_of(slot).borrow().messages.len()
 }
 
 /// Applies `events` to the app's store, then writes the signals they
 /// changed in one batch, with the store released.
 pub fn apply(events: Vec<Event>) {
+    apply_in(Slot::Main, events);
+}
+
+fn apply_in(slot: Slot, events: Vec<Event>) {
     let writes = {
-        let store = store();
+        let store = store_of(slot);
         let mut store = store.borrow_mut();
         store.apply(events);
         store.take_writes()
@@ -665,6 +814,113 @@ mod tests {
             }))
             .unwrap(),
         )
+    }
+
+    #[test]
+    fn staged_revert_keeps_parts_and_unrevert_shows_the_same_history() {
+        let history = history();
+        let mut store = Store::default();
+        store.open(&history).unwrap();
+        let before = store.messages();
+
+        store.replace_messages(history.0.messages.clone(), false, Some("msg_1".into()), None, "replace");
+        assert!(store.messages().is_empty());
+        assert!(store.parts.contains_key("prt_2"));
+        let revert = store.revert_view().unwrap();
+        assert_eq!(revert.message_id.as_ref(), "msg_1");
+        assert_eq!(revert.prompts.len(), 1);
+        assert_eq!(revert.prompts[0].text.as_ref(), "Hi");
+
+        store.replace_messages(history.0.messages, false, None, None, "replace");
+        assert_eq!(store.messages(), before);
+        assert!(store.revert_view().is_none());
+    }
+
+    #[test]
+    fn prompt_texts_hold_each_shown_prompt_whole() {
+        let long = "word ".repeat(80);
+        let mut store = Store::default();
+        store.open(&Fixed(
+            snapshot_from_json(&json!({
+                "session": { "id": "ses_1", "title": "t", "directory": "/p" },
+                "messages": [
+                    { "info": { "id": "msg_1", "role": "user", "time": { "created": 1 } },
+                      "parts": [
+                          { "id": "prt_1", "messageID": "msg_1", "type": "text", "text": long },
+                          { "id": "prt_1b", "messageID": "msg_1", "type": "text", "text": "tail" }
+                      ] },
+                    { "info": { "id": "msg_2", "role": "assistant", "time": { "created": 2 } },
+                      "parts": [{ "id": "prt_2", "messageID": "msg_2", "type": "text", "text": "answer" }] }
+                ]
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+        let texts = store.prompt_texts();
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].id.as_ref(), "msg_1");
+        assert_eq!(texts[0].text.as_ref(), format!("{long}\ntail"));
+    }
+
+    #[test]
+    fn unresolved_revert_preserves_visible_history_without_listing_it_as_staged() {
+        let history = history();
+        let mut store = Store::default();
+        store.open(&history).unwrap();
+        let before = store.messages();
+
+        store.replace_messages(history.0.messages, false, Some("missing-marker".into()), None, "replace");
+
+        assert_eq!(store.messages(), before);
+        assert!(store.revert_view().unwrap().prompts.is_empty());
+    }
+
+    #[test]
+    fn committed_revert_replaces_the_tail_and_its_parts() {
+        let history = history();
+        let mut store = Store::default();
+        store.open(&history).unwrap();
+        store.replace_messages(history.0.messages.clone(), false, Some("msg_context".into()), Some("msg_2".into()), "replace");
+        assert_eq!(store.messages().len(), 1);
+        store.replace_messages(history.0.messages.into_iter().take(1).collect(), false, None, None, "replace");
+        assert_eq!(store.messages().len(), 1);
+        assert!(!store.parts.contains_key("prt_2"));
+        assert!(store.revert_view().is_none());
+    }
+
+    #[test]
+    fn closing_lets_go_of_the_parts_and_their_owner() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, nsh_core::Size::default());
+        let disposed = Arc::new(AtomicBool::new(false));
+        let mut registry = Registry::new();
+        registry.setup({
+            let disposed = Arc::clone(&disposed);
+            move || {
+                let mut store = Store::default();
+                store.open(&history()).unwrap();
+                let first = store.owner();
+                first.run(|| {
+                    let disposed = Arc::clone(&disposed);
+                    nsh_core::element::cleanup(move || disposed.store(true, Ordering::Relaxed));
+                });
+                assert!(store.owner.is_some());
+                store.close();
+                assert!(store.owner.is_none());
+                assert!(store.parts.is_empty() && store.session().is_none());
+                store.open(&history()).unwrap();
+                let second = store.owner();
+                assert!(first != second, "a reopened store makes a fresh owner");
+            }
+        });
+        core.set_components(registry);
+        assert!(!disposed.load(Ordering::Relaxed));
+        let _ = core.commit();
+        assert!(disposed.load(Ordering::Relaxed));
     }
 
     #[test]

@@ -1,0 +1,4 @@
+[
+  { "id": "selection-comment-input-attach-tooltip", "from": "selection-comment-input-base", "steps": [{ "hover": "selection-comment-input-base-attach" }] },
+  { "id": "selection-comment-input-cancel-tooltip", "from": "selection-comment-input-base", "steps": [{ "hover": "selection-comment-input-base-cancel" }] }
+]

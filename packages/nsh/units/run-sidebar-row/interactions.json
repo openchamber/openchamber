@@ -1,0 +1,16 @@
+[
+  {
+    "id": "run-sidebar-row-compact-hover",
+    "from": "run-sidebar-row-compact",
+    "steps": [
+      { "hover": "run-sidebar-row-compact" }
+    ]
+  },
+  {
+    "id": "run-sidebar-row-actions-menu-open",
+    "from": "run-sidebar-row-actions",
+    "steps": [
+      { "press": "run-sidebar-row-actions-menu-trigger" }
+    ]
+  }
+]

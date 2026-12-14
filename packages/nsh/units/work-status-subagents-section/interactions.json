@@ -1,0 +1,12 @@
+[
+  {
+    "id": "subagents-panel-focused",
+    "from": "subagents-mixed",
+    "steps": [{ "focus": "subagents-mixed-open-panel" }]
+  },
+  {
+    "id": "subagents-panel-hovered",
+    "from": "subagents-mixed",
+    "steps": [{ "hover": "subagents-mixed-open-panel" }]
+  }
+]

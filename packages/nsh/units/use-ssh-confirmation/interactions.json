@@ -1,0 +1,75 @@
+[
+  {
+    "id": "use-ssh-confirmation-open-by-press",
+    "from": "use-ssh-confirmation-closed",
+    "steps": [
+      { "press": "use-ssh-confirmation-closed-trigger" },
+      { "waitFor": "use-ssh-confirmation-closed-popup" }
+    ]
+  },
+  {
+    "id": "use-ssh-confirmation-confirmed",
+    "from": "use-ssh-confirmation",
+    "steps": [
+      { "waitFor": "use-ssh-confirmation-action" },
+      { "press": "use-ssh-confirmation-action" },
+      { "waitFor": "use-ssh-confirmation-settled" }
+    ]
+  },
+  {
+    "id": "use-ssh-confirmation-cancelled",
+    "from": "use-ssh-confirmation",
+    "steps": [
+      { "waitFor": "use-ssh-confirmation-cancel" },
+      { "press": "use-ssh-confirmation-cancel" },
+      { "waitFor": "use-ssh-confirmation-settled" }
+    ]
+  },
+  {
+    "id": "use-ssh-confirmation-escape",
+    "from": "use-ssh-confirmation",
+    "steps": [
+      { "waitFor": "use-ssh-confirmation-popup" },
+      { "key": "Escape" },
+      { "waitFor": "use-ssh-confirmation-settled" }
+    ]
+  },
+  {
+    "id": "use-ssh-confirmation-enter-declines",
+    "from": "use-ssh-confirmation",
+    "steps": [
+      { "waitFor": "use-ssh-confirmation-cancel" },
+      { "key": "Enter" },
+      { "waitFor": "use-ssh-confirmation-settled" }
+    ]
+  },
+  {
+    "id": "use-ssh-confirmation-tab-to-action",
+    "from": "use-ssh-confirmation",
+    "steps": [
+      { "waitFor": "use-ssh-confirmation-cancel" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "use-ssh-confirmation-settled" }
+    ]
+  },
+  {
+    "id": "use-ssh-confirmation-tab-to-close",
+    "from": "use-ssh-confirmation",
+    "steps": [
+      { "waitFor": "use-ssh-confirmation-cancel" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "use-ssh-confirmation-settled" }
+    ]
+  },
+  {
+    "id": "use-ssh-confirmation-action-hover",
+    "from": "use-ssh-confirmation",
+    "steps": [
+      { "waitFor": "use-ssh-confirmation-action" },
+      { "hover": "use-ssh-confirmation-action" }
+    ]
+  }
+]

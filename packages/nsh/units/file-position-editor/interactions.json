@@ -1,0 +1,31 @@
+[
+  {
+    "id": "file-position-editor-reopened",
+    "from": "file-position-editor-base",
+    "steps": [
+      { "press": "file-position-editor-select" },
+      { "press": "file-position-editor-close" },
+      { "press": "file-position-editor-open" },
+      { "waitFor": "file-position-editor-base" }
+    ]
+  },
+  {
+    "id": "file-position-editor-reopened-shorter",
+    "from": "file-position-editor-base",
+    "steps": [
+      { "press": "file-position-editor-select" },
+      { "press": "file-position-editor-close" },
+      { "press": "file-position-editor-shorten" },
+      { "waitFor": "file-position-editor-base" }
+    ]
+  },
+  {
+    "id": "file-position-editor-keyboard-find",
+    "from": "file-position-editor-base",
+    "steps": [
+      { "press": "file-position-editor-select" },
+      { "key": "Control+f" },
+      { "key": "Escape" }
+    ]
+  }
+]

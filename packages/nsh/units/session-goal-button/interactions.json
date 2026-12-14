@@ -1,0 +1,16 @@
+[
+  {
+    "id": "session-goal-button-disarmed",
+    "from": "session-goal-button-session",
+    "steps": [
+      { "press": "session-goal-button-session-button" }
+    ]
+  },
+  {
+    "id": "session-goal-button-tooltip-hover",
+    "from": "session-goal-button-tooltip",
+    "steps": [
+      { "hover": "session-goal-button-tooltip-button" }
+    ]
+  }
+]

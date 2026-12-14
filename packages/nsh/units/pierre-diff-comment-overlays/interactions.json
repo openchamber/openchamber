@@ -1,0 +1,34 @@
+[
+  {
+    "id": "pierre-diff-comment-overlays-edit-saved",
+    "from": "pierre-diff-comment-overlays-saved",
+    "steps": [
+      { "focus": "pierre-diff-comment-overlays-saved-draft-saved-edit" },
+      { "key": "Enter" },
+      { "waitFor": "pierre-diff-comment-overlays-saved-draft-saved-field" }
+    ]
+  },
+  {
+    "id": "pierre-diff-comment-overlays-delete-saved",
+    "from": "pierre-diff-comment-overlays-saved",
+    "steps": [
+      { "focus": "pierre-diff-comment-overlays-saved-draft-saved-delete" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "pierre-diff-comment-overlays-new-typed",
+    "from": "pierre-diff-comment-overlays-new",
+    "steps": [
+      { "type": "pierre-diff-comment-overlays-new-new-comment-additions-15-17-field", "text": "Check coverage" }
+    ]
+  },
+  {
+    "id": "pierre-diff-comment-overlays-cancel-edit",
+    "from": "pierre-diff-comment-overlays-editing-original",
+    "steps": [
+      { "focus": "pierre-diff-comment-overlays-editing-original-draft-saved-field" },
+      { "key": "Escape" }
+    ]
+  }
+]

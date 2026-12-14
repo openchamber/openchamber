@@ -1,0 +1,9 @@
+[
+  {
+    "id": "use-file-assets-download-hover",
+    "from": "use-file-assets",
+    "steps": [
+      { "hover": "use-file-assets" }
+    ]
+  }
+]

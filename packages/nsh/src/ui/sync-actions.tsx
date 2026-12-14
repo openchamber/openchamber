@@ -1,4 +1,4 @@
-import { effect, keymap, platform, signal, Text, View, windowSize } from "nsh";
+import { effect, inputModality, keymap, platform, signal, Text, View, windowSize } from "nsh";
 
 import type { GitRemote } from "@/lib/api/types";
 
@@ -61,6 +61,7 @@ export function SyncActions(props: SyncActionsProps) {
   const reasonFocusable = () => blockedRebase() || detached();
   const publishLabel = () => t(props.choosesPushDestination ? "gitView.publish.pushTo" : "gitView.publish.title");
   const primaryLabel = () => props.hasTracking ? t("gitView.sync.syncChanges") : publishLabel();
+  const moreKeyboardFocused = signal(false);
   const moreLabel = () => t("gitView.sync.moreActionsAria");
 
   const counts = () => {
@@ -129,7 +130,7 @@ export function SyncActions(props: SyncActionsProps) {
           disabled={primaryDisabled()}
           onPress={activatePrimary}
           accessibilityLabel={primaryLabel()}
-          class={`h-7 flex-row items-center gap-1.5 px-2 text-[13.5px] leading-[20px] font-medium text-foreground ${CONTROL_STATE}`}
+          class={`h-7 flex-row items-center gap-1.5 px-2 text-[13.5px] leading-[20px] font-medium text-foreground pointer-coarse:h-9 pointer-coarse:min-w-9 pointer-coarse:text-[16px] pointer-coarse:leading-[23px] ${CONTROL_STATE}`}
         >
           {spinning() ? <Spinner testID={id("spinner")} /> : <Icon name="refresh" />}
           {primaryText() ? (
@@ -148,14 +149,16 @@ export function SyncActions(props: SyncActionsProps) {
             role="button"
             disabled={moreDisabled()}
             accessibilityLabel={moreLabel()}
+            onFocus={() => moreKeyboardFocused.set(inputModality() === "keyboard")}
+            onBlur={() => moreKeyboardFocused.set(false)}
             onLongPress={TOUCH ? moreTouchHint.onLongPress : undefined}
             delayLongPress={600}
             tooltip={
-              <TooltipContent testID={id("more-tooltip")} side="bottom" sideOffset={6} open={moreTouchHint.open()}>
+              <TooltipContent delay={100} testID={id("more-tooltip")} side="bottom" sideOffset={6} open={TOUCH ? moreTouchHint.open() : moreKeyboardFocused() || undefined}>
                 <Text>{moreLabel()}</Text>
               </TooltipContent>
             }
-            class={`h-7 w-6 items-center justify-center border-s border-interactive-border text-muted-foreground hover:text-foreground disabled:hover:text-muted-foreground ${CONTROL_STATE}`}
+            class={`h-7 w-6 items-center justify-center border-s border-interactive-border text-muted-foreground hover:text-foreground disabled:hover:text-muted-foreground pointer-coarse:h-9 pointer-coarse:w-9 pointer-coarse:min-w-9 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${CONTROL_STATE}`}
           >
             <Icon name="arrow-down-s" />
           </View>

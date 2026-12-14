@@ -1,0 +1,22 @@
+[
+  {
+    "id": "reply-ui-block-sent-by-keyboard",
+    "from": "reply-ui-block-ready",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "reply-ui-block-delivery-error",
+    "from": "reply-ui-block-retry",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "reply-ui-block-delivery-in-flight",
+    "from": "reply-ui-block-pending",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "reply-ui-block-source-open",
+    "from": "reply-ui-block-invalid",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  }
+]

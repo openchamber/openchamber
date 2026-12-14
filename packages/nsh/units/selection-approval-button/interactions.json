@@ -1,0 +1,77 @@
+[
+  {
+    "id": "selection-approval-button-hover",
+    "from": "selection-approval-button-desktop",
+    "steps": [{ "hover": "selection-approval-button-desktop" }, { "waitFor": "selection-approval-button-desktop-tooltip" }]
+  },
+  {
+    "id": "selection-approval-button-hover-leave",
+    "from": "selection-approval-button-no-selection",
+    "steps": [{ "hover": "selection-approval-button-no-selection" }, { "waitFor": "selection-approval-button-no-selection-tooltip" }, { "hover": "selection-approval-button-mobile" }]
+  },
+  {
+    "id": "selection-approval-button-hover-press",
+    "from": "selection-approval-button-no-selection",
+    "steps": [{ "hover": "selection-approval-button-no-selection" }, { "waitFor": "selection-approval-button-no-selection-tooltip" }, { "press": "selection-approval-button-no-selection" }]
+  },
+  {
+    "id": "selection-approval-button-focus",
+    "from": "selection-approval-button-desktop",
+    "steps": [{ "key": "Tab" }, { "waitFor": "selection-approval-button-desktop-tooltip" }]
+  },
+  {
+    "id": "selection-approval-button-escape",
+    "from": "selection-approval-button-desktop",
+    "steps": [{ "key": "Tab" }, { "waitFor": "selection-approval-button-desktop-tooltip" }, { "key": "Escape" }]
+  },
+  {
+    "id": "selection-approval-button-blur",
+    "from": "selection-approval-button-desktop",
+    "steps": [{ "key": "Tab" }, { "waitFor": "selection-approval-button-desktop-tooltip" }, { "key": "Tab" }, { "waitFor": "selection-approval-button-no-selection-tooltip" }]
+  },
+  {
+    "id": "selection-approval-button-enter",
+    "from": "selection-approval-button-desktop",
+    "steps": [{ "key": "Tab" }, { "waitFor": "selection-approval-button-desktop-tooltip" }, { "key": "Enter" }]
+  },
+  {
+    "id": "selection-approval-button-space",
+    "from": "selection-approval-button-mobile",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "selection-approval-button-desktop-press",
+    "from": "selection-approval-button-desktop",
+    "steps": [{ "press": "selection-approval-button-desktop" }]
+  },
+  {
+    "id": "selection-approval-button-mobile-press",
+    "from": "selection-approval-button-mobile",
+    "steps": [{ "press": "selection-approval-button-mobile" }]
+  },
+  {
+    "id": "selection-approval-button-empty-press",
+    "from": "selection-approval-button-empty-text",
+    "steps": [{ "press": "selection-approval-button-empty-text" }]
+  },
+  {
+    "id": "selection-approval-button-missing-scope-press",
+    "from": "selection-approval-button-missing-scope",
+    "steps": [{ "press": "selection-approval-button-missing-scope" }]
+  },
+  {
+    "id": "selection-approval-button-stale-scope-press",
+    "from": "selection-approval-button-stale-scope",
+    "steps": [{ "press": "selection-approval-button-stale-scope" }]
+  },
+  {
+    "id": "selection-approval-button-full-press",
+    "from": "selection-approval-button-full",
+    "steps": [{ "press": "selection-approval-button-full" }]
+  },
+  {
+    "id": "selection-approval-button-retry",
+    "from": "selection-approval-button-full",
+    "steps": [{ "press": "selection-approval-button-full" }, { "press": "selection-approval-button-full" }]
+  }
+]

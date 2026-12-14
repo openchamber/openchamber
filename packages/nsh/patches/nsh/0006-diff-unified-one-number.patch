@@ -1,0 +1,97 @@
+diff --git a/crates/nsh-base/src/diff/mod.rs b/crates/nsh-base/src/diff/mod.rs
+index 44f1ab2..bdc0cab 100644
+--- a/crates/nsh-base/src/diff/mod.rs
++++ b/crates/nsh-base/src/diff/mod.rs
+@@ -56,6 +56,17 @@ pub enum DiffIndicators {
+     None,
+ }
+ 
++/// The line numbers of a unified [`DiffView`]'s gutter.
++#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PropEnum)]
++pub enum DiffUnifiedNumbers {
++    /// The old and the new line's numbers, in two columns.
++    #[default]
++    Both,
++    /// One column: a deleted line's old number, every other line's new
++    /// one, as a code review's unified view numbers lines.
++    One,
++}
++
+ /// A side of a diff.
+ #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PropEnum)]
+ pub enum DiffSide {
+@@ -289,6 +300,9 @@ pub struct DiffViewProps {
+     /// The line numbers (default true).
+     #[prop(default = true)]
+     pub line_numbers: Prop<bool>,
++    /// The number columns of the unified layout (default both).
++    #[prop(default)]
++    pub unified_numbers: Prop<DiffUnifiedNumbers>,
+     /// Changed lines are tinted (default true).
+     #[prop(default = true)]
+     pub background: Prop<bool>,
+diff --git a/crates/nsh-base/src/diff/view.rs b/crates/nsh-base/src/diff/view.rs
+index 2aa13d7..349c2a2 100644
+--- a/crates/nsh-base/src/diff/view.rs
++++ b/crates/nsh-base/src/diff/view.rs
+@@ -13,7 +13,7 @@ use nsh_core::{
+ };
+ 
+ use super::{
+-    DiffAnnotation, DiffExpand, DiffIndicators, DiffLayout, DiffSeparator, DiffSide, DiffViewPart,
++    DiffAnnotation, DiffExpand, DiffIndicators, DiffLayout, DiffSeparator, DiffSide, DiffUnifiedNumbers, DiffViewPart,
+     DiffViewProps,
+     controller::{Dv, RowCell, Span, Tint},
+     geometry,
+@@ -250,7 +250,7 @@ fn gutter_width(dv: &Dv, column: Column) -> impl Fn() -> Points + Clone + 'stati
+     let sw = sign_width(dv);
+     move || {
+         let numbers = if props.line_numbers.get() {
+-            let n = if column == Column::Both { 2.0 } else { 1.0 };
++            let n = if column == Column::Both && props.unified_numbers.get() == DiffUnifiedNumbers::Both { 2.0 } else { 1.0 };
+             nw() * n + px(PAD * (n + 1.0))
+         } else {
+             px(0.0)
+@@ -275,7 +275,8 @@ fn gutter(dv: Dv, column: Column, rows: Memo<Vec<usize>>) -> impl IntoElement {
+             Column::Old => (DiffSide::Old, false),
+             Column::New => (DiffSide::New, false),
+             Column::Both => {
+-                let numbers = props.line_numbers.get_untracked();
++                let numbers = props.line_numbers.get_untracked()
++                    && props.unified_numbers.get_untracked() == DiffUnifiedNumbers::Both;
+                 let edge = px(PAD * 1.5) + dv.st.borrow().number_width();
+                 if numbers && x < edge {
+                     (DiffSide::Old, true)
+@@ -424,8 +425,10 @@ fn gutter_row(
+                 .flex_row()
+                 .items_center();
+             if props.line_numbers.get() {
++                let one = column == Column::Both && props.unified_numbers.get() == DiffUnifiedNumbers::One;
+                 let numbers: Vec<Option<usize>> = match column {
+                     Column::Old | Column::New => vec![cell.number],
++                    Column::Both if one => vec![cell.number],
+                     Column::Both => {
+                         let (old, new) = match tint {
+                             Tint::Deleted => (cell.number, None),
+@@ -438,6 +441,8 @@ fn gutter_row(
+                 let sides = match column {
+                     Column::Old => [Some(DiffSide::Old), None],
+                     Column::New => [Some(DiffSide::New), None],
++                    Column::Both if one && tint == Tint::Deleted => [Some(DiffSide::Old), None],
++                    Column::Both if one => [Some(DiffSide::New), None],
+                     Column::Both => [Some(DiffSide::Old), Some(DiffSide::New)],
+                 };
+                 for (number, side) in numbers.into_iter().zip(sides) {
+diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+index 1be7696..5ee6dce 100644
+--- a/crates/nsh-base/src/lib.rs
++++ b/crates/nsh-base/src/lib.rs
+@@ -288,7 +288,7 @@ pub use crate::{
+     diff::{
+         DiffAnnotation, DiffChange, DiffExpand, DiffFile, DiffFileStatus, DiffHunk, DiffHunkBounds,
+         DiffIndicators, DiffInline, DiffLayout, DiffLine, DiffLineRange, DiffSeparator, DiffSide,
+-        DiffStats, DiffView, DiffViewApi, DiffViewClasses, DiffViewElement, DiffViewEvent,
++        DiffStats, DiffUnifiedNumbers, DiffView, DiffViewApi, DiffViewClasses, DiffViewElement, DiffViewEvent,
+         DiffViewPart, DiffViewProps, DiffViewStyles, diff_view,
+     },
+     editor::{

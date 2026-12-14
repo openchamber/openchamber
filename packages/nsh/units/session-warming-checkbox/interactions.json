@@ -1,0 +1,76 @@
+[
+  {
+    "id": "session-warming-checkbox-row-press",
+    "from": "session-warming-checkbox-off",
+    "steps": [{ "press": "session-warming-checkbox-off" }]
+  },
+  {
+    "id": "session-warming-checkbox-box-press",
+    "from": "session-warming-checkbox-on",
+    "steps": [{ "press": "session-warming-checkbox-on-checkbox" }]
+  },
+  {
+    "id": "session-warming-checkbox-disabled-press",
+    "from": "session-warming-checkbox-loading",
+    "steps": [{ "press": "session-warming-checkbox-loading" }, { "press": "session-warming-checkbox-loading-checkbox" }]
+  },
+  {
+    "id": "session-warming-checkbox-row-enter",
+    "from": "session-warming-checkbox-off",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "session-warming-checkbox-row-space",
+    "from": "session-warming-checkbox-off",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "session-warming-checkbox-box-keys",
+    "from": "session-warming-checkbox-off",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }, { "key": "Space" }]
+  },
+  {
+    "id": "session-warming-checkbox-box-hover",
+    "from": "session-warming-checkbox-off",
+    "steps": [{ "hover": "session-warming-checkbox-off-checkbox" }]
+  },
+  {
+    "id": "session-warming-checkbox-info-press",
+    "from": "session-warming-checkbox-narrow",
+    "steps": [{ "press": "session-warming-checkbox-narrow-info" }, { "waitFor": "session-warming-checkbox-narrow-tooltip" }]
+  },
+  {
+    "id": "session-warming-checkbox-info-hover",
+    "from": "session-warming-checkbox-loading",
+    "steps": [{ "hover": "session-warming-checkbox-loading-info" }, { "waitFor": "session-warming-checkbox-loading-tooltip" }]
+  },
+  {
+    "id": "session-warming-checkbox-info-escape",
+    "from": "session-warming-checkbox-off",
+    "steps": [
+      { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" },
+      { "waitFor": "session-warming-checkbox-off-tooltip" }, { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "session-warming-checkbox-info-enter",
+    "from": "session-warming-checkbox-off",
+    "steps": [
+      { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" },
+      { "waitFor": "session-warming-checkbox-off-tooltip" }, { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "session-warming-checkbox-info-outside",
+    "from": "session-warming-checkbox-narrow",
+    "steps": [
+      { "press": "session-warming-checkbox-narrow-info" }, { "waitFor": "session-warming-checkbox-narrow-tooltip" },
+      { "press": "session-warming-checkbox-on" }
+    ]
+  },
+  {
+    "id": "session-warming-checkbox-save-rollback",
+    "from": "session-warming-checkbox-save-error",
+    "steps": [{ "press": "session-warming-checkbox-save-error" }]
+  }
+]

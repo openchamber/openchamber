@@ -1,0 +1,592 @@
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index 455e259..d4f9ef6 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -132,15 +132,15 @@ pub struct TextViewProps {
+     /// view (default true).
+     #[prop(default = true)]
+     pub table_scrollbar: Prop<bool>,
+-    /// Whether table cells wrap their text (default true). Off, each cell
+-    /// keeps its text on one line (breaks inside the cell still start a
+-    /// new one), every column is as wide as its widest cell, and a table
+-    /// wider than the view scrolls sideways.
++    /// Whether a settled table shares the view's available width among
++    /// wrapping columns (default true). Off, each column sizes independently
++    /// up to the view's width and the table can scroll sideways. Provisional
++    /// and spanning grids keep their text on one line when off.
+     #[prop(default = true)]
+     pub table_cell_wrap: Prop<bool>,
+-    /// Whether a wrapping table's columns shrink no further than their
+-    /// widest word, as a browser's automatic table layout does (default
+-    /// false: about half their content, at least 10 rems).
++    /// Whether provisional and spanning table grids shrink no further than
++    /// their widest word (default false: about half their content, at least
++    /// 10 rems). Settled regular tables fit their measured cell widths.
+     #[prop(default)]
+     pub table_word_floor: Prop<bool>,
+     /// Inline code of at most this many UTF-16 units keeps to one line,
+@@ -836,7 +836,10 @@ pub fn TextView(props: TextViewProps, cx: Scope<TextViewEvent>) -> impl IntoElem
+                 // the row's place among the blocks (`first:`, `last:`).
+                 let table_shape = row
+                     .with_untracked(|r| matches!(&*r.block, Block::Table(_)))
+-                    .then(|| computed(move || row.with(|r| regular_table_shape(&r.block))));
++                    .then(|| computed(move || row.with(|r| match &*r.block {
++                        Block::Table(table) => regular_table_shape(table),
++                        _ => None,
++                    })));
+                 // A code block of a streaming view whose tokens the built-in
+                 // highlighter has at once: its frame is made once, and only
+                 // the lines still being written are made again
+@@ -2707,8 +2710,12 @@ impl Cx {
+             None
+         };
+         let (wrap, word) = (self.table_cell_wrap, self.table_word_floor);
++        let fit = regular_table_shape(table).is_some();
+         let floors: Vec<f32> = (0..columns)
+             .map(|c| {
++                if fit && !self.streaming {
++                    return 0.0;
++                }
+                 let cells = std::iter::once(&table.head).chain(&table.rows);
+                 column_floor(cells.filter_map(|row| at(row, c).map(|i| &row[i])), wrap, word)
+             })
+@@ -2755,6 +2762,7 @@ impl Cx {
+             direction::of_table(table),
+             actions,
+             grid,
++            fit,
+         )
+     }
+ 
+@@ -2828,6 +2836,7 @@ impl Cx {
+             move || reads.get(),
+             None,
+             vec![rows],
++            true,
+         )
+     }
+ 
+@@ -2918,6 +2927,7 @@ impl Cx {
+         reads: impl IntoReactive<LayoutDirection>,
+         actions: Option<View>,
+         grid: Vec<AnyElement>,
++        fit: bool,
+     ) -> AnyElement {
+         // As wide as the view, never narrower than the floors: past them,
+         // the scroll view moves it.
+@@ -2929,9 +2939,9 @@ impl Cx {
+             .border_t_1()
+             .border_l_1()
+             .border_color(move || theme().border)
+-            // Unwrapped, the cells' texts inherit one line each; the floors
+-            // are their full widths, so the grid scrolls instead.
+-            .when(!self.table_cell_wrap, |v| v.whitespace_nowrap());
++            .when(fit, |v| v.__table_fit(self.table_cell_wrap, self.streaming))
++            .when(fit && !self.streaming, |v| v.whitespace_normal())
++            .when((!fit || self.streaming) && !self.table_cell_wrap, |v| v.whitespace_nowrap());
+         let grid = self.part(frame, Part::TableGrid).children(grid);
+         let table = view()
+             .flex_col()
+@@ -3975,10 +3985,7 @@ const TASK_BOX: f32 = 15.0;
+ const ALERT_ICON: f32 = 16.0;
+ 
+ /// A grid of one cell per column can keep the same positioned cell nodes.
+-fn regular_table_shape(block: &Block) -> Option<(usize, Vec<ColumnAlign>)> {
+-    let Block::Table(table) = block else {
+-        return None;
+-    };
++fn regular_table_shape(table: &Table) -> Option<(usize, Vec<ColumnAlign>)> {
+     let n = table.head.len();
+     (n > 0
+         && table.align.len() <= n
+diff --git a/crates/nsh-core/src/core/layout_tree.rs b/crates/nsh-core/src/core/layout_tree.rs
+index bf45123..7fc284d 100644
+--- a/crates/nsh-core/src/core/layout_tree.rs
++++ b/crates/nsh-core/src/core/layout_tree.rs
+@@ -75,6 +75,7 @@ use super::{
+     terminal_layout::{self, Grid, Role},
+ };
+ use crate::chunked_slab::Slab;
++use crate::ops::TableFit;
+ 
+ /// A node: its style, place in the tree, cache and layout, and what
+ /// measures it when it is a leaf.
+@@ -87,6 +88,7 @@ struct LayoutNode<C> {
+     /// ([`reads_parent`]): its cached layouts are keyed by those it reads
+     /// only.
+     reads_parent: Size<bool>,
++    table_fit: Option<TableFit>,
+     /// What only a terminal's layout keeps of it ([`Terminal`]): boxed,
+     /// as off a terminal no node has one.
+     terminal: Option<Box<Terminal>>,
+@@ -161,6 +163,7 @@ impl<C> LayoutNode<C> {
+     fn new(style: Rc<Style>, context: Option<C>) -> Self {
+         LayoutNode {
+             reads_parent: reads_parent(&style),
++            table_fit: None,
+             style,
+             terminal: None,
+             role: Role::default(),
+@@ -676,6 +679,14 @@ impl<C> LayoutTree<C> {
+         true
+     }
+ 
++    pub(crate) fn set_table_fit(&mut self, node: NodeId, fit: Option<TableFit>) {
++        let current = &mut self.nodes[key(node)].table_fit;
++        if *current != fit {
++            *current = fit;
++            self.mark_dirty(node);
++        }
++    }
++
+     /// Replaces `node`'s style with an already-shared `Rc<Style>`, fast-pathing
+     /// pointer equality and skipping `Self::shared` scans.
+     pub(crate) fn set_style_shared(&mut self, node: NodeId, style: Rc<Style>) -> bool {
+@@ -1708,7 +1719,7 @@ where
+     fn keyed(&self, node: NodeId, mut input: LayoutInput) -> LayoutInput {
+         if self.tree.grid().is_none() {
+             let reads = self.node(node).reads_parent;
+-            if !reads.width {
++            if !reads.width && self.node(node).table_fit.is_none() {
+                 input.parent_size.width = None;
+             }
+             if !reads.height {
+@@ -1718,6 +1729,137 @@ where
+         input
+     }
+ 
++    fn compute_table_grid(
++        &mut self,
++        node: NodeId,
++        mut input: LayoutInput,
++        fit: TableFit,
++    ) -> LayoutOutput {
++        use taffy::{Dimension, GridPlacement, GridTemplateComponent, ResolveOrZero};
++
++        let original = self.node(node).style.clone();
++        let count = original.grid_template_columns.len();
++        let room = input
++            .parent_size
++            .width
++            .or(input.known_dimensions.width)
++            .or(input.available_space.width.into_option());
++        let intrinsic = |width| LayoutInput {
++            run_mode: RunMode::ComputeSize,
++            sizing_mode: SizingMode::InherentSize,
++            axis: RequestedAxis::Horizontal,
++            available_space: Size {
++                width,
++                height: AvailableSpace::MaxContent,
++            },
++            ..LayoutInput::HIDDEN
++        };
++        let line = |placement: &GridPlacement| match placement {
++            GridPlacement::Line(line) => usize::try_from(line.as_i16()).ok(),
++            _ => None,
++        };
++        let mut natural = vec![0.0_f32; count];
++        let mut headings = vec![0.0_f32; count];
++        let mut heading_max = vec![0.0_f32; count];
++        let mut has_body = false;
++        let cells: Vec<_> = self.child_ids(node).collect();
++        for cell in cells {
++            let style = &self.node(cell).style;
++            let (Some(start), Some(end), Some(row)) = (
++                line(&style.grid_column.start),
++                line(&style.grid_column.end),
++                line(&style.grid_row.start),
++            ) else {
++                continue; // The backgrounds span the grid and have no text.
++            };
++            if start == 0 || start > count || end != start + 1 || style.display == Display::None {
++                continue;
++            }
++            let col = start - 1;
++            let border = style.border.resolve_or_zero(None, |_, _| 0.0);
++            let edge = border.horizontal_axis_sum();
++            let max = self
++                .compute_child_layout(cell, intrinsic(AvailableSpace::MaxContent), None)
++                .size
++                .width;
++            // Body widths come from a collapsed-border table. The first
++            // and last column each contribute half a shared internal rule.
++            let inset = edge * ((start == 1) as u8 + (start == count) as u8) as f32 * 0.5;
++            let body_width = max - inset;
++            if row == 1 {
++                heading_max[col] = body_width;
++                if matches!(fit, TableFit::Settled { .. }) {
++                    let min = self
++                        .compute_child_layout(cell, intrinsic(AvailableSpace::MinContent), None)
++                        .size
++                        .width;
++                    // A standalone header box has no end rule in the last column.
++                    let inset = if start == count { edge } else { 0.0 };
++                    headings[col] =
++                        (max - inset).min(TABLE_MIN_COLUMN).max(min - inset).ceil() + 1.0;
++                }
++            } else {
++                has_body = true;
++                natural[col] = natural[col].max(body_width);
++            }
++        }
++        let available = room.map(|room| (room.round() - 2.0).max(0.0));
++        let widths = match fit {
++            TableFit::Pending => {
++                // Auto table layout interpolates between the minimum and
++                // natural widths. Preserve the grid's existing word floors.
++                let minimums: Vec<_> = original
++                    .grid_template_columns
++                    .iter()
++                    .map(|track| match track {
++                        GridTemplateComponent::Single(track) => track
++                            .min_sizing_function()
++                            .definite_value(room, |_, _| 0.0)
++                            .unwrap_or(0.0)
++                            .max(TABLE_MIN_COLUMN),
++                        _ => TABLE_MIN_COLUMN,
++                    })
++                    .collect();
++                for ((width, head), &min) in natural.iter_mut().zip(heading_max).zip(&minimums) {
++                    *width = width.max(head).max(min);
++                }
++                fit_pending_columns(natural, &minimums, available)
++            }
++            TableFit::Settled { wrap } => {
++                if has_body {
++                    for (width, heading) in natural.iter_mut().zip(headings) {
++                        *width = width.ceil().max(heading);
++                    }
++                } else {
++                    natural = heading_max.into_iter().map(f32::ceil).collect();
++                }
++                match available {
++                    Some(available) => fit_table_columns(&natural, available, wrap),
++                    None => natural,
++                }
++            }
++        };
++        let border = original.border.resolve_or_zero(room, |_, _| 0.0);
++        let padding = original.padding.resolve_or_zero(room, |_, _| 0.0);
++        let width = widths.iter().sum::<f32>()
++            + border.horizontal_axis_sum()
++            + padding.horizontal_axis_sum();
++        let mut style = (*original).clone();
++        style.size.width = Dimension::length(width);
++        style.grid_template_columns = widths
++            .into_iter()
++            .map(|width| GridTemplateComponent::Single(Dimension::length(width).into()))
++            .collect();
++        // Keep the fitted tracks local to this layout invocation. The
++        // shared style and the cache key still describe the original grid.
++        input.known_dimensions.width = Some(width);
++        input.known_dimensions_are_definite.width = true;
++        self.tree.nodes[key(node)].style = Rc::new(style);
++        let output = compute_grid_layout(self, node, input);
++        self.tree.nodes[key(node)].style = original;
++        output
++    }
++
+     /// What both `compute_child_layout` and `compute_block_child_layout`
+     /// run (`TaffyView::compute_child_layout`).
+     fn compute_child_layout(
+@@ -1748,7 +1890,10 @@ where
+                 (Display::Block, true) => compute_block_layout(view, node, inputs, block),
+                 (Display::FlowRoot, true) => compute_block_layout(view, node, inputs, None),
+                 (Display::Flex, true) => compute_flex_layout(view, node, inputs),
+-                (Display::Grid, true) => compute_grid_layout(view, node, inputs),
++                (Display::Grid, true) => match view.node(node).table_fit {
++                    Some(fit) => view.compute_table_grid(node, inputs, fit),
++                    None => compute_grid_layout(view, node, inputs),
++                },
+                 (_, false) => view.measure_leaf(node, inputs, false),
+             };
+             // The out-of-flow nodes this one is the containing block of, in
+@@ -1765,6 +1910,62 @@ where
+     }
+ }
+ 
++const TABLE_MIN_COLUMN: f32 = 120.0;
++const TABLE_WIDE_COLUMN: f32 = 280.0;
++
++fn fit_pending_columns(natural: Vec<f32>, minimums: &[f32], available: Option<f32>) -> Vec<f32> {
++    let full = natural.iter().sum::<f32>();
++    let Some(available) = available.filter(|&width| width < full) else {
++        return natural;
++    };
++    let min = minimums.iter().sum::<f32>();
++    if available <= min {
++        return minimums.to_vec();
++    }
++    let ratio = (available - min) / (full - min);
++    natural
++        .into_iter()
++        .zip(minimums)
++        .map(|(width, &min)| min + (width - min) * ratio)
++        .collect()
++}
++
++fn fit_table_columns(natural: &[f32], available: f32, wrap: bool) -> Vec<f32> {
++    let cap = if available == 0.0 { 320.0 } else { available }.max(TABLE_MIN_COLUMN);
++    let mut widths: Vec<_> = natural.iter().map(|&width| width.min(cap)).collect();
++    if !wrap || available <= 0.0 {
++        return widths;
++    }
++    let mut remaining = available;
++    let mut open: Vec<_> = (0..widths.len()).collect();
++    while !open.is_empty() {
++        let share = remaining / open.len() as f32;
++        let count = open.len();
++        open.retain(|&col| {
++            if widths[col] <= share {
++                remaining -= widths[col];
++                false
++            } else {
++                true
++            }
++        });
++        if open.len() == count {
++            let width = if share < TABLE_MIN_COLUMN {
++                TABLE_WIDE_COLUMN
++            } else {
++                share.floor()
++            };
++            for col in open {
++                widths[col] = TABLE_MIN_COLUMN
++                    .min(natural[col])
++                    .max(natural[col].min(width));
++            }
++            break;
++        }
++    }
++    widths
++}
++
+ impl<C, M> terminal_layout::Tree for View<'_, C, M>
+ where
+     M: FnMut(LayoutInput, NodeId, Option<&mut C>, &Style, Aligned) -> LayoutOutput,
+@@ -2363,7 +2564,127 @@ mod tests {
+         LengthPercentage, LengthPercentageAuto, Line, Rect, Size, Style,
+     };
+ 
+-    use super::{LayoutTree, SHARED_SETS, SHARED_WAYS, hash_taffy_style};
++    use super::{LayoutTree, SHARED_SETS, SHARED_WAYS, TableFit, hash_taffy_style};
++
++    #[test]
++    fn text_view_retry_table_fits_columns_and_wraps_the_503_row() {
++        use taffy::{AvailableSpace, style_helpers::auto};
++
++        let mut tree = LayoutTree::with_capacity(0);
++        let cell = |tree: &mut LayoutTree<(f32, f32)>, row, col: i16, widths| {
++            let style = Style {
++                padding: Rect {
++                    left: LengthPercentage::length(16.0),
++                    right: LengthPercentage::length(16.0),
++                    top: LengthPercentage::length(10.0),
++                    bottom: LengthPercentage::length(10.0),
++                },
++                border: Rect {
++                    right: LengthPercentage::length(1.0),
++                    bottom: LengthPercentage::length(1.0),
++                    ..Rect::length(0.0)
++                },
++                grid_column: Line {
++                    start: GridPlacement::Line(col.into()),
++                    end: GridPlacement::Line((col + 1).into()),
++                },
++                grid_row: Line {
++                    start: GridPlacement::Line(row),
++                    end: GridPlacement::Auto,
++                },
++                ..Style::DEFAULT
++            };
++            tree.new_leaf_with_context(style, widths)
++        };
++        // Intrinsic content from the retry transcript capture, with the
++        // cell padding and collapsed borders removed. The first two body
++        // maxima come from different rows.
++        let header = [(63.703125, 63.703125), (42.625, 42.625), (96.875, 54.0)];
++        let widest = [(244.265625, 92.0), (233.484375, 100.0), (166.71875, 86.0)];
++        let retry = [(144.0, 56.0), widest[1], (141.0, 68.0)];
++        let row = |tree: &mut _, n: i16, widths: [(f32, f32); 3]| {
++            widths
++                .into_iter()
++                .enumerate()
++                .map(|(col, width)| cell(tree, n.into(), col as i16 + 1, width))
++                .collect::<Vec<_>>()
++        };
++        let mut children = row(&mut tree, 1, header);
++        children.extend(row(&mut tree, 2, [widest[0], (145.0, 66.0), widest[2]]));
++        let retry_row = row(&mut tree, 3, retry);
++        children.extend(&retry_row);
++        let grid = tree.new_with_children(
++            Style {
++                display: Display::Grid,
++                size: Size {
++                    width: Dimension::percent(1.0),
++                    height: auto(),
++                },
++                grid_template_columns: vec![auto(); 3],
++                ..Style::DEFAULT
++            },
++            &children,
++        );
++        let layout = |tree: &mut LayoutTree<_>| {
++            tree.compute_layout_with_measure(
++                grid,
++                Size {
++                    width: AvailableSpace::Definite(720.0),
++                    height: AvailableSpace::MaxContent,
++                },
++                |input, _, widths, style, _| {
++                    let &(max, min) = widths.as_deref().unwrap();
++                    taffy::compute_leaf_layout(
++                        input,
++                        style,
++                        |_, _| 0.0,
++                        |known, available| {
++                            let width = known
++                                .width
++                                .map(|width| width - 33.0)
++                                .or(available.width.into_option())
++                                .unwrap_or(if available.width == AvailableSpace::MinContent {
++                                    min
++                                } else {
++                                    max
++                                });
++                            Size {
++                                width: width.min(max),
++                                height: (max / width.max(1.0)).ceil().max(1.0) * 23.0,
++                            }
++                        },
++                    )
++                },
++            );
++            retry_row
++                .iter()
++                .map(|&id| tree.unrounded_layout(id).size.width)
++                .collect::<Vec<_>>()
++        };
++        tree.set_table_fit(grid, Some(TableFit::Pending));
++        let pending = layout(&mut tree);
++        for (actual, expected) in pending.into_iter().zip([266.734375, 257.109375, 194.15625]) {
++            assert!((actual - expected).abs() <= 1.0);
++        }
++        assert_eq!(tree.unrounded_layout(retry_row[1]).size.height, 67.0);
++        tree.set_table_fit(grid, Some(TableFit::Settled { wrap: true }));
++        let settled = layout(&mut tree);
++        assert_eq!(settled, [259.0, 259.0, 200.0]);
++        assert_eq!(layout(&mut tree), settled);
++        assert_eq!(tree.unrounded_layout(retry_row[1]).size.height, 67.0);
++
++        let long = cell(&mut tree, 4.into(), 1, (1_500.0, 1_500.0));
++        let following = cell(&mut tree, 4.into(), 2, (90.0, 90.0));
++        tree.add_child(grid, long);
++        tree.add_child(grid, following);
++        tree.set_table_fit(grid, Some(TableFit::Settled { wrap: false }));
++        layout(&mut tree);
++        let long = tree.unrounded_layout(long);
++        let following = tree.unrounded_layout(following);
++        assert_eq!(long.size.width, 718.0);
++        assert!(long.size.height >= 90.0);
++        assert!(long.location.x + long.size.width <= following.location.x);
++    }
+ 
+     fn distinct_row_styles(count: usize) -> Vec<Style> {
+         (0..count)
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index 703dd2d..eb529a1 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -7503,6 +7503,12 @@ impl<M: TextEngine> Core<M> {
+                 self.set_pass_position(key, pass);
+                 return Ok(());
+             }
++            Prop::TableFit(fit) => {
++                if let Some(layout) = self.nodes[key as usize].layout {
++                    self.layout.set_table_fit(layout, fit);
++                }
++                return Ok(());
++            }
+             Prop::ContextMenuFallback(fallback) => {
+                 let id = self.nodes[key as usize].id;
+                 if fallback {
+diff --git a/crates/nsh-core/src/element/builder.rs b/crates/nsh-core/src/element/builder.rs
+index d714e86..72b2207 100644
+--- a/crates/nsh-core/src/element/builder.rs
++++ b/crates/nsh-core/src/element/builder.rs
+@@ -237,6 +237,7 @@ pub(crate) struct RareAttrs {
+     /// Its children take its position among its siblings
+     /// (`Element::__pass_position`).
+     pub(crate) pass_position: bool,
++    pub(crate) table_fit: Option<crate::ops::TableFit>,
+     /// Its `onContextMenu` yields to one around it
+     /// (`Element::__context_menu_fallback`).
+     pub(crate) context_menu_fallback: bool,
+@@ -276,6 +277,7 @@ impl RareAttrs {
+             && !self.selectable_view
+             && !self.continues_text
+             && !self.pass_position
++            && self.table_fit.is_none()
+             && !self.context_menu_fallback
+             && self.projected_states == 0
+             && self.projected_data.is_empty()
+@@ -452,6 +454,9 @@ impl Attrs {
+             if sr.pass_position != or.pass_position {
+                 out.push(Prop::PassPosition(sr.pass_position));
+             }
++            if sr.table_fit != or.table_fit {
++                out.push(Prop::TableFit(sr.table_fit));
++            }
+             if sr.context_menu_fallback != or.context_menu_fallback {
+                 out.push(Prop::ContextMenuFallback(sr.context_menu_fallback));
+             }
+@@ -1202,6 +1207,23 @@ pub trait Element: IntoElement + Sized {
+         self
+     }
+ 
++    /// Applies the TextView column fit to a regular table grid.
++    #[doc(hidden)]
++    fn __table_fit(mut self, wrap: bool, streaming: bool) -> Self {
++        use crate::ops::TableFit;
++        let fit = match (streaming, wrap) {
++            (true, true) => Some(TableFit::Pending),
++            (true, false) => None,
++            (false, wrap) => Some(TableFit::Settled { wrap }),
++        };
++        self.node().bind_attr(fit, |a, fit| {
++            if fit.is_some() || a.rare.is_some() {
++                a.rare_mut().table_fit = fit;
++            }
++        });
++        self
++    }
++
+     /// Makes the view's `onContextMenu` a fallback: a secondary click on
+     /// it goes to the nearest view around it listening to
+     /// `onContextMenu`, when one does, so an app's menu wraps a component
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+index a16de95..5ecdb2f 100644
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -3702,6 +3702,12 @@ pub fn dialog_default_button(buttons: &[DialogButton]) -> Option<usize> {
+         .rposition(|b| b.style == DialogButtonStyle::Default)
+ }
+ 
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum TableFit {
++    Pending,
++    Settled { wrap: bool },
++}
++
+ /// A non-style property of a host node.
+ #[derive(Debug, Clone, PartialEq, HostProps)]
+ pub enum Prop {
+@@ -4314,6 +4320,8 @@ pub enum Prop {
+     /// its children: a node that only wraps its content. Set by
+     /// components (`Element::__pass_position`), never by JS.
+     PassPosition(bool),
++    /// Regular TextView grid sizing, set only by the Rust component.
++    TableFit(Option<TableFit>),
+     /// The view's `onContextMenu` is a fallback: a secondary click on it
+     /// goes to the nearest view around it that listens, when one does,
+     /// as an app's menu around a component with a built-in one (a rich

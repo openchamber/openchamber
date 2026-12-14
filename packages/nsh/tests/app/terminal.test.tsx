@@ -1,0 +1,86 @@
+import { expect, open, test } from "nsh/test";
+import type { App } from "nsh/test";
+import { z } from "zod";
+
+const callList = z.array(z.string());
+
+const calls = (app: App): string[] => callList.parse(JSON.parse(app.storage().calls ?? "[]"));
+const called = (app: App, entry: string) => calls(app).includes(entry);
+
+test("the store's tab streams from the hub and its buffer reaches the viewport", async () => {
+  const app = await open("./terminal-app.tsx", { platform: "ios" });
+  await app.waitFor("id:terminal");
+  expect(app.shows("text:Build shell")).toBe(true);
+  await app.waitUntil(() => called(app, "connect:pty-1:/repo"));
+  await app.waitUntil(() => app.storage().buffer === "pty-1 ready\r\n");
+  await app.waitUntil(() => called(app, "list"));
+
+  await app.press("id:emit-data");
+  await app.waitUntil(() => app.storage().buffer === "pty-1 ready\r\nmore output\r\n");
+
+  await app.press("id:bump-revision");
+  await app.waitUntil(() => calls(app).filter((entry) => entry === "list").length >= 2);
+});
+
+test("quick keys and restart call the terminal API with the active session", async () => {
+  const app = await open("./terminal-app.tsx", { platform: "ios" });
+  await app.waitUntil(() => app.storage().buffer === "pty-1 ready\r\n");
+
+  await app.press("id:terminal-key-esc");
+  await app.waitUntil(() => called(app, `input:pty-1:${JSON.stringify("\u001b")}`));
+
+  await app.press("id:terminal-restart");
+  await app.waitUntil(() => called(app, "restart:pty-1"));
+  await app.waitUntil(() => called(app, "connect:pty-2:/repo"));
+  expect(called(app, "detach:pty-1")).toBe(true);
+});
+
+test("a fatal stream error shows the connection error and a hard restart on touch", async () => {
+  const app = await open("./terminal-app.tsx", { platform: "ios" });
+  await app.waitUntil(() => app.storage().buffer === "pty-1 ready\r\n");
+
+  await app.press("id:emit-fatal");
+  await app.waitFor("id:terminal-error");
+  expect(app.texts().some((text) => text.includes("socket refused"))).toBe(true);
+  expect(app.shows("id:terminal-hard-restart")).toBe(true);
+});
+
+test("a new tab becomes active and asks the hub for a session at the viewport's size", async () => {
+  const app = await open("./terminal-app.tsx", { platform: "ios" });
+  await app.waitUntil(() => app.storage().buffer === "pty-1 ready\r\n");
+
+  await app.press("id:terminal-tabs-new");
+  await app.waitUntil(() => calls(app).some((entry) => entry.startsWith("create:/repo:")));
+  await app.waitUntil(() => called(app, "connect:pty-new:/repo"));
+});
+
+test("closing the only tab closes its hub session and tells the shell", async () => {
+  const app = await open("./terminal-app.tsx", { platform: "macos" });
+  await app.waitUntil(() => app.storage().buffer === "pty-1 ready\r\n");
+
+  await app.press("role:button[Close tab]");
+  await app.waitUntil(() => called(app, "close:pty-1"));
+  await app.waitUntil(() => called(app, "last-tab-closed"));
+});
+
+test("without a folder or an open session it asks for a session", async () => {
+  const app = await open("./terminal-app.tsx", { platform: "macos", host: { params: { directory: "" } } });
+  await app.waitFor("id:terminal-select-session");
+  expect(calls(app).some((entry) => entry.startsWith("connect:"))).toBe(false);
+});
+
+test("a dev server announced in the output offers React's Open preview for that tab", async () => {
+  const app = await open("./terminal-app.tsx", { platform: "macos" });
+  await app.waitUntil(() => app.storage().buffer === "pty-1 ready\r\n");
+  expect(app.count("id:terminal-preview")).toBe(0);
+  await app.press("id:emit-preview");
+  await app.waitFor("id:terminal-preview");
+});
+
+test("the close-tab shortcut closes the active terminal tab, as React's close-tab target does", async () => {
+  const app = await open("./terminal-app.tsx", { platform: "macos" });
+  await app.waitUntil(() => app.storage().buffer === "pty-1 ready\r\n");
+  await app.press("id:close-tab-shortcut");
+  await app.waitUntil(() => called(app, "close:pty-1"));
+  await app.waitUntil(() => called(app, "last-tab-closed"));
+});

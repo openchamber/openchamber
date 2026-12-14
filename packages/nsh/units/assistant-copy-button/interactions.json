@@ -1,0 +1,8 @@
+[
+  { "id": "assistant-copy-hover-open", "from": "assistant-copy-hover", "steps": [{ "hover": "assistant-copy-hover-button" }, { "waitFor": "assistant-copy-hover-tooltip" }] },
+  { "id": "assistant-copy-focus-open", "from": "assistant-copy-focus", "steps": [{ "key": "Tab" }, { "waitFor": "assistant-copy-focus-tooltip" }] },
+  { "id": "assistant-copy-blur-closed", "from": "assistant-copy-blur", "steps": [{ "key": "Tab" }, { "waitFor": "assistant-copy-blur-tooltip" }, { "key": "Tab" }] },
+  { "id": "assistant-copy-success-copied", "from": "assistant-copy-success", "steps": [{ "key": "Tab" }, { "waitFor": "assistant-copy-success-tooltip" }, { "key": "Enter" }] },
+  { "id": "assistant-copy-false-pressed", "from": "assistant-copy-false", "steps": [{ "press": "assistant-copy-false-button" }] },
+  { "id": "assistant-copy-touch-hint-pressed", "from": "assistant-copy-touch-hint", "steps": [{ "press": "assistant-copy-touch-hint-button" }] }
+]

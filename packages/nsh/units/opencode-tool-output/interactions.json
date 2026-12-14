@@ -1,0 +1,56 @@
+[
+  {
+    "id": "opencode-tool-output-artifact-link-keyboard",
+    "from": "opencode-tool-output-artifact-create",
+    "steps": [
+      { "focus": "opencode-tool-output-rename-raw" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "opencode-tool-output-raw-pressed",
+    "from": "opencode-tool-output-rename",
+    "steps": [
+      { "press": "opencode-tool-output-rename-raw" },
+      { "waitFor": "opencode-tool-output-rename-answer" }
+    ]
+  },
+  {
+    "id": "opencode-tool-output-raw-keyboard",
+    "from": "opencode-tool-output-rename",
+    "steps": [
+      { "focus": "opencode-tool-output-language" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "opencode-tool-output-rename-answer" }
+    ]
+  },
+  {
+    "id": "opencode-tool-output-raw-hidden",
+    "from": "opencode-tool-output-rename",
+    "steps": [
+      { "focus": "opencode-tool-output-language" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "opencode-tool-output-rename-answer" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "opencode-tool-output-raw-hovered",
+    "from": "opencode-tool-output-rename",
+    "steps": [
+      { "hover": "opencode-tool-output-rename-raw" }
+    ]
+  },
+  {
+    "id": "opencode-tool-output-ukrainian",
+    "from": "opencode-tool-output-rename",
+    "steps": [
+      { "press": "opencode-tool-output-language" },
+      { "waitFor": "opencode-tool-output-translated" }
+    ]
+  }
+]

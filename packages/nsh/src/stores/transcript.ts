@@ -1,9 +1,13 @@
-import { batch, signal } from "nsh";
+import { batch, computed, effect, signal, untracked } from "nsh";
 import type { ReadonlyListSource } from "nsh";
-import type { MessageShell, SessionShell, TranscriptChange } from "openchamber-native";
+import { Transcript as NativeTranscript, type MessageShell, type SessionShell, type TranscriptChange } from "openchamber-native";
 
-import { reuseRows, splitTurns, turnRows, type Row, type Turn } from "../chat/rows";
+import { findUnreadReply, type RowAnchor } from "../chat/open-position";
+import { promptPreviewsOf, samePromptPreviews, type PromptPreview } from "../chat/prompt-previews";
+import { carryingTurn, reuseRows, splitTurns, turnRows, type Row, type Turn } from "../chat/rows";
 import type { TranscriptMessage, TranscriptSource } from "../sources/transcript-source";
+import { createTranscriptSearch } from "./transcript-search";
+import { opencodeClient } from "@/lib/opencode/client";
 
 export type TranscriptStore = ReturnType<typeof createTranscriptStore>;
 
@@ -24,17 +28,47 @@ function snapshotOf(rows: readonly Row[], previous: number | null, span: Span | 
 }
 
 const sameNumbers = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((value, at) => value === b[at]);
+const sameStrings = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value, at) => value === b[at]);
+
+// A tool call's input and metadata stay in Rust; the activity summary reads them for file and script tools.
+const toolStates = (partId: string) => NativeTranscript.toolState(partId);
 
 export function createTranscriptStore(source: TranscriptSource) {
   const session = signal<SessionShell | null>(null);
+  const revert = signal<SessionShell["revert"]>(null);
   const busy = signal(false);
+  // React's directory bootstrap reads the server's active sessions and treats every other session as
+  // idle (sync/session-actions.ts, sync/materialization.ts): a native row's busy comes from the session's
+  // busy/idle times, which stay set for a turn the server no longer runs. A turn that is not running there
+  // has ended, so its unfinished tool calls are interrupted, not waiting.
+  const serverActive = signal<boolean | null>(null);
+  let readingActive = false;
+  const readServerActive = () => {
+    const shell = session();
+    if (!shell || readingActive) return;
+    readingActive = true;
+    void opencodeClient.getActiveSessionStatuses(shell.directory).then((statuses) => {
+      readingActive = false;
+      serverActive.set(statuses ? shell.id in statuses : null);
+    }, () => { readingActive = false; });
+  };
+  const running = computed(() => busy() && serverActive() !== false);
   const open = signal<ReadonlySet<string>>(new Set());
+  // Groups the reader closed: React opens a turn's activity groups with its fold, so a group is open
+  // unless its key is here (see Expansion in chat/rows.ts).
+  const closed = signal<ReadonlySet<string>>(new Set());
+  // Live groups the reader expanded past the seven-row preview ("Show less" / "Show N earlier").
+  const groupAll = signal<ReadonlySet<string>>(new Set());
   const rows = signal<Row[]>([]);
   const list = signal<RowSnapshot>(snapshotOf([], null, null));
   const sticky = signal<number[]>([]);
+  const prompts = signal<readonly string[]>([]);
+  const promptPreviews = signal<readonly PromptPreview[]>([]);
+  // The whole texts, read over the bridge once per prompt set (promptPreviews only changes with it).
+  let textsFor: { prompts: readonly PromptPreview[]; texts: ReadonlyMap<string, string> } | null = null;
   const sentPrompt = signal<string | null>(null);
   const selection = signal("");
-  const scrollRequest = signal<{ index: number } | { end: true } | null>(null);
+  const scrollRequest = signal<{ index: number; viewOffset?: number } | { end: true } | null>(null);
 
   let messages: MessageShell[] = [];
   let index = new Map<string, number>();
@@ -44,6 +78,36 @@ export function createTranscriptStore(source: TranscriptSource) {
   let starts: number[] = [];
   const cache = new Map<string, Row[]>();
   let awaitingPrompt = false;
+  let carrying: string | undefined;
+  // Built on first use and then kept in step with each change, never rebuilt per change: a new row
+  // asks for its part's owner as it mounts, and a long session holds thousands of parts.
+  let partOwners: Map<string, string> | null = null;
+
+  const ownerOfPart = (partId: string) => {
+    if (!partOwners) {
+      partOwners = new Map();
+      for (const message of messages) for (const part of message.parts) partOwners.set(part.id, message.id);
+    }
+    return partOwners.get(partId);
+  };
+
+  const search = createTranscriptSearch({
+    ownerOfPart,
+    textPartsOf: (messageId) => {
+      const at = index.get(messageId);
+      if (at === undefined) return [];
+      const texts = messages[at].parts.filter((part) => part.kind === "text").map((part) => part.id);
+      return messages[at].role === "user" ? texts.slice(0, 1) : texts;
+    },
+    countMatches: (partId, terms) => NativeTranscript.countMatches(partId, terms),
+  });
+
+  const messageOfRow = (row: Row): string | undefined => {
+    if (row.kind === "user") return row.messageId;
+    if (row.kind === "footer") return row.key.slice(2);
+    if ("partId" in row) return ownerOfPart(row.partId);
+    return turns[turnAt.get(row.turnId) ?? -1]?.assistant[0]?.id;
+  };
 
   const reindex = () => {
     index = new Map(messages.map((message, at) => [message.id, at]));
@@ -62,32 +126,79 @@ export function createTranscriptStore(source: TranscriptSource) {
   const rowsOf = (turn: Turn, dirty: boolean, last: string | undefined) => {
     const cached = cache.get(turn.id);
     if (cached && !dirty) return cached;
-    const fresh = reuseRows(cached ?? [], turnRows(turn, { open: open() }, busy() && turn.id === last));
+    const working = running();
+    const live = working && (turn.id === last || turn.id === carrying);
+    const fresh = reuseRows(cached ?? [], turnRows(turn, { open: open(), closed: closed(), all: groupAll() }, live, toolStates, working && turn.id === last));
     cache.set(turn.id, fresh);
     return fresh;
   };
 
+  const ownParts = (message: MessageShell) => {
+    if (!partOwners) return;
+    const previous = messages[index.get(message.id) ?? -1];
+    if (previous) for (const part of previous.parts) partOwners.delete(part.id);
+    for (const part of message.parts) partOwners.set(part.id, message.id);
+  };
+
+  // A prompt's text can change while its row does not (the row keeps only whether it is blank).
+  const publishPromptPreviews = () => {
+    const next = promptPreviewsOf(messages);
+    if (!samePromptPreviews(next, promptPreviews())) promptPreviews.set(next);
+  };
+
   const publish = (next: Row[], span: Span | null) => {
     const heads: number[] = [];
-    for (let at = 0; at < turns.length; at += 1) if (turns[at].user) heads.push(starts[at]);
+    const promptIds: string[] = [];
+    for (let at = 0; at < turns.length; at += 1) {
+      const user = turns[at].user;
+      if (!user) continue;
+      heads.push(starts[at]);
+      promptIds.push(user.id);
+    }
     batch(() => {
       list.set(snapshotOf(next, list().version, span));
       rows.set(next);
       if (!sameNumbers(heads, sticky())) sticky.set(heads);
+      if (!sameStrings(promptIds, prompts())) prompts.set(promptIds);
+      publishPromptPreviews();
     });
   };
 
-  const rebuildAll = (regrouped = false) => {
+  const publishChanged = (next: Row[], head = 0) => {
+    const old = rows();
+    let same = head;
+    const shorter = Math.min(old.length, next.length);
+    while (same < shorter && old[same] === next[same]) same += 1;
+    if (same === old.length && same === next.length) {
+      publishPromptPreviews();
+      return;
+    }
+    let tail = 0;
+    while (tail < shorter - same && old[old.length - 1 - tail] === next[next.length - 1 - tail]) tail += 1;
+    publish(next, [same, old.length - same - tail, next.length - same - tail]);
+  };
+
+  const rebuildAll = (reset = false) => {
     indexTurns();
+    for (const id of cache.keys()) if (!turnAt.has(id)) cache.delete(id);
+    carrying = carryingTurn(turns, running());
     const last = turns.at(-1)?.id;
     const next: Row[] = [];
     starts = [];
     for (const turn of turns) {
       starts.push(next.length);
-      for (const row of rowsOf(turn, regrouped, last)) next.push(row);
+      for (const row of rowsOf(turn, true, last)) next.push(row);
     }
-    publish(next, null);
+    if (reset) publish(next, null);
+    else publishChanged(next);
   };
+
+  // The server's answer about which sessions run arrives after the transcript is drawn: redraw every turn
+  // once it lands, so a turn it does not list stops reading as live.
+  effect(() => {
+    serverActive();
+    untracked(() => { cache.clear(); rebuildAll(true); });
+  });
 
   const refresh = (dirty: ReadonlySet<string>) => {
     let from = Infinity;
@@ -106,13 +217,7 @@ export function createTranscriptStore(source: TranscriptSource) {
       starts.push(next.length);
       for (const row of rowsOf(turn, dirty.has(turn.id), last)) next.push(row);
     }
-    let same = head;
-    const shorter = Math.min(old.length, next.length);
-    while (same < shorter && old[same] === next[same]) same += 1;
-    if (same === old.length && same === next.length) return;
-    let tail = 0;
-    while (tail < shorter - same && old[old.length - 1 - tail] === next[next.length - 1 - tail]) tail += 1;
-    publish(next, [same, old.length - same - tail, next.length - same - tail]);
+    publishChanged(next, head);
   };
 
   const placeMessage = (message: MessageShell): string | undefined => {
@@ -147,7 +252,9 @@ export function createTranscriptStore(source: TranscriptSource) {
     return turn.id;
   };
 
-  const apply = (changes: TranscriptChange[]) => {
+  const apply = (changes: TranscriptChange[]) => batch(() => applyChanges(changes));
+
+  const applyChanges = (changes: TranscriptChange[]) => {
     const dirty = new Set<string>();
     let whole = false;
     let sent: string | null = null;
@@ -155,12 +262,13 @@ export function createTranscriptStore(source: TranscriptSource) {
       if (turnId !== undefined) dirty.add(turnId);
     };
     for (const change of changes) {
-      if (change.kind === "replace" && change.messages) {
-        const previous = new Set(messages.map((message) => message.id));
+      if ((change.kind === "replace" || change.kind === "prepend") && change.messages) {
+        revert.set(change.revert ?? null);
+        const previous = awaitingPrompt && change.kind === "replace" ? new Set(messages.map((message) => message.id)) : null;
         messages = [...change.messages];
+        partOwners = null;
         reindex();
-        cache.clear();
-        if (awaitingPrompt) {
+        if (previous) {
           const prompt = messages.find((message) => message.role === "user" && !previous.has(message.id));
           if (prompt) {
             awaitingPrompt = false;
@@ -172,6 +280,7 @@ export function createTranscriptStore(source: TranscriptSource) {
         rebuildAll();
       } else if (change.kind === "message" && change.message) {
         const fresh = !index.has(change.message.id);
+        ownParts(change.message);
         touch(placeMessage(change.message));
         if (fresh && change.message.role === "user" && awaitingPrompt) {
           awaitingPrompt = false;
@@ -185,6 +294,7 @@ export function createTranscriptStore(source: TranscriptSource) {
         const parts = message.parts.some((existing) => existing.id === part.id)
           ? message.parts.map((existing) => (existing.id === part.id ? part : existing))
           : [...message.parts, part];
+        partOwners?.set(part.id, message.id);
         touch(placeMessage({ ...message, parts }));
       } else if (change.kind === "removed" && change.message) {
         const removed = change.message.id;
@@ -192,28 +302,46 @@ export function createTranscriptStore(source: TranscriptSource) {
         if (turnId !== undefined) cache.delete(turnId);
         if (!index.has(removed)) continue;
         messages = messages.filter((message) => message.id !== removed);
+        partOwners = null;
         reindex();
         whole = true;
       } else if (change.kind === "busy") {
         busy.set(change.busy === true);
+        if (change.busy === true) readServerActive();
         touch(turns.at(-1)?.id);
       }
     }
-    if (whole) rebuildAll(true);
-    else if (dirty.size > 0) refresh(dirty);
+    if (whole) rebuildAll();
+    else {
+      const next = carryingTurn(turns, running());
+      if (next !== carrying) {
+        touch(carrying);
+        touch(next);
+        carrying = next;
+      }
+      if (dirty.size > 0) refresh(dirty);
+    }
     if (sent) sentPrompt.set(sent);
   };
 
   let stop: (() => void) | null = null;
 
   const openSnapshot = (initiallyOpen: Iterable<string> = []) => {
-    session.set(source.open());
+    const opened = source.open();
+    session.set(opened);
+    serverActive.set(null);
+    readServerActive();
+    revert.set(opened.revert ?? null);
     messages = [...source.messages()];
+    partOwners = null;
     reindex();
     cache.clear();
     busy.set(false);
-    open.set(new Set(initiallyOpen));
-    rebuildAll();
+    const initial = new Set(initiallyOpen);
+    open.set(initial);
+    closed.set(new Set());
+    groupAll.set(new Set([...initial].filter((key) => key.startsWith("g:"))));
+    rebuildAll(true);
   };
 
   const followChanges = () => {
@@ -223,19 +351,44 @@ export function createTranscriptStore(source: TranscriptSource) {
 
   return {
     session,
+    revert,
+    /** The message a part belongs to. */
+    ownerOfPart,
+    /** The newest prompt or answer: read it under `rows()`, which changes with it. */
+    lastConversationMessage: (): MessageShell | undefined =>
+      [...messages].reverse().find((message) => message.role === "user" || message.role === "assistant"),
+    assistantMessageIds: (turnId: string) => turns[turnAt.get(turnId) ?? -1]?.assistant.map((message) => message.id) ?? [],
     busy,
     rows,
     list,
     sticky,
+    /** The prompts' message ids, oldest first; a new array only when they change. */
+    prompts,
+    /** The readable prompts with their preview text, oldest first; a new array only when they change. */
+    promptPreviews,
+    /** The shown prompts' whole texts, read from the source when the prompts change and asked for. */
+    promptTexts: (): ReadonlyMap<string, string> => {
+      const current = promptPreviews();
+      if (textsFor?.prompts !== current) textsFor = { prompts: current, texts: new Map((source.promptTexts?.() ?? []).map((prompt) => [prompt.id, prompt.text])) };
+      return textsFor.texts;
+    },
     sentPrompt,
     selection,
     scrollRequest,
+    search,
     select: (text: string) => selection.set(text),
     scrollToRow: (index: number) => scrollRequest.set({ index }),
     scrollToEnd: () => scrollRequest.set({ end: true }),
     revealMessage(id: string): boolean {
+      const row = this.rowOfMessage(id);
+      if (row < 0) return false;
+      scrollRequest.set({ index: row });
+      return true;
+    },
+    /** The message's first row, opening its folded turn when needed; -1 when the message is not loaded or has no row. */
+    rowOfMessage(id: string): number {
       const at = index.get(id);
-      if (at === undefined) return false;
+      if (at === undefined) return -1;
       const message = messages[at];
       const parts = new Set(message.parts.map((part) => part.id));
       const locate = () => rows().findIndex((row) =>
@@ -244,15 +397,37 @@ export function createTranscriptStore(source: TranscriptSource) {
       let row = locate();
       if (row < 0) {
         const turn = turns.find((item) => item.assistant.some((assistant) => assistant.id === id));
-        if (!turn) return false;
+        if (!turn) return -1;
         this.openTurn(turn.id);
         row = locate();
       }
-      if (row < 0) return false;
-      scrollRequest.set({ index: row });
-      return true;
+      return row;
     },
-    isOpen: (key: string) => open().has(key),
+    /** The row that draws a text part, opening its folded turn when needed; -1 when the part has none. */
+    rowOfTextPart(messageId: string, partId: string): number {
+      const locate = () => rows().findIndex((row) => (row.kind === "user" || row.kind === "text") && row.partId === partId);
+      const row = locate();
+      const turnId = turnOf.get(messageId);
+      if (row >= 0 || turnId === undefined) return row;
+      this.openTurn(turnId);
+      return locate();
+    },
+    unreadReply: (unreadSince: number | undefined, working: boolean) => findUnreadReply(turns, rows(), unreadSince, working, ownerOfPart),
+    indexOfRowKey: (anchor: { rowKey: string }) => {
+      const at = rows().findIndex((row) => row.key === anchor.rowKey);
+      return at < 0 ? undefined : at;
+    },
+    anchorAt(index: number, offsetTop: number): RowAnchor | null {
+      const row = rows()[index];
+      const messageId = row ? messageOfRow(row) : undefined;
+      return row && messageId !== undefined ? { rowKey: row.key, messageId, offsetTop } : null;
+    },
+    indexOfAnchor(anchor: RowAnchor): number {
+      const exact = rows().findIndex((row) => row.key === anchor.rowKey);
+      return exact >= 0 ? exact : rows().findIndex((row) => messageOfRow(row) === anchor.messageId);
+    },
+    scrollToRowAt: (index: number, viewOffset: number) => scrollRequest.set({ index, viewOffset }),
+    isOpen: (key: string) => open().has(key) || !closed().has(key),
     open: openSnapshot,
     follow: followChanges,
     load(initiallyOpen: Iterable<string> = []) {
@@ -260,24 +435,50 @@ export function createTranscriptStore(source: TranscriptSource) {
       followChanges();
     },
     toggle(row: Row) {
+      if (row.kind === "group") {
+        const nextOpen = new Set(open());
+        const nextClosed = new Set(closed());
+        if (row.open) {
+          nextOpen.delete(row.key);
+          nextClosed.add(row.key);
+        } else {
+          nextClosed.delete(row.key);
+          nextOpen.add(row.key);
+        }
+        open.set(nextOpen);
+        closed.set(nextClosed);
+        refresh(new Set([row.turnId]));
+        return;
+      }
       const next = new Set(open());
       if (next.has(row.key)) next.delete(row.key);
       else next.add(row.key);
       open.set(next);
       refresh(new Set([row.turnId]));
     },
+    toggleGroupMore(row: Row) {
+      if (row.kind !== "group") return;
+      const next = new Set(groupAll());
+      if (next.has(row.key)) next.delete(row.key);
+      else next.add(row.key);
+      groupAll.set(next);
+      refresh(new Set([row.turnId]));
+    },
     openTurn(turnId: string) {
       const next = new Set(open());
+      const all = new Set(groupAll());
       const turn = turns[turnAt.get(turnId) ?? -1];
       if (!turn) return;
       next.add(`fold:${turnId}`);
-      for (const row of turnRows(turn, { open: next }, false)) {
-        if (row.kind === "group") next.add(row.key);
-      }
-      for (const row of turnRows(turn, { open: next }, false)) {
+      for (const row of turnRows(turn, { open: next }, false, toolStates)) {
+        if (row.kind === "group") {
+          next.add(row.key);
+          all.add(row.key);
+        }
         if (row.kind === "reasoning" || (row.kind === "tool" && row.expandable)) next.add(row.key);
       }
       open.set(next);
+      groupAll.set(all);
       refresh(new Set([turnId]));
     },
     turnIds: () => turns.map((turn) => turn.id),

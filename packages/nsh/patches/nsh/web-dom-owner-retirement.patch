@@ -1,0 +1,496 @@
+--- a/crates/nsh-core/src/reactive.rs
++++ b/crates/nsh-core/src/reactive.rs
+@@ -280,6 +280,7 @@
+     /// Roots disposed with an owner other than the one they were made
+     /// under, by that owner, each with its generation ([`dispose_with`]).
+     companions: rustc_hash::FxHashMap<u32, Vec<(u32, u32)>>,
++    retirements: rustc_hash::FxHashMap<u32, Vec<H::Cleanup>>,
+     /// The host's own state.
+     pub data: H::Data,
+ }
+@@ -301,6 +302,7 @@
+             run_seq: 0,
+             floor: 1,
+             companions: rustc_hash::FxHashMap::default(),
++            retirements: rustc_hash::FxHashMap::default(),
+             data,
+         }
+     }
+@@ -726,6 +728,15 @@
+             return Err(f);
+         }
+         self.nodes[self.owner as usize].cleanups.push(f);
++        Ok(())
++    }
++
++    /// Runs only when the current owner is disposed, not when it recomputes.
++    pub fn on_dispose(&mut self, f: H::Cleanup) -> Result<(), H::Cleanup> {
++        if !self.is_live_owner(self.owner) {
++            return Err(f);
++        }
++        self.retirements.entry(self.owner).or_default().push(f);
+         Ok(())
+     }
+ 
+@@ -1481,6 +1492,11 @@
+         graph.running = DISPOSED;
+     }
+     clean_node(h, id);
++    if let Some(retirements) = g(h).retirements.remove(&id) {
++        for cleanup in retirements.into_iter().rev() {
++            h.run_cleanup(cleanup);
++        }
++    }
+     let graph = g(h);
+     graph.unlink_observers(id);
+     let n = &mut graph.nodes[id as usize];
+--- a/crates/nsh-core/src/reactive/tests.rs
++++ b/crates/nsh-core/src/reactive/tests.rs
+@@ -210,6 +210,28 @@
+     assert_eq!(*log.borrow(), [0, 1]);
+     set(a, 2);
+     assert_eq!(*log.borrow(), [0, 1], "a disposed effect runs no more");
++}
++
++#[test]
++fn retirement_runs_once_after_cleanups_and_not_on_rerun() {
++    let source = signal(0);
++    let log = Rc::new(RefCell::new(Vec::new()));
++    let (root, ()) = with_root(Test, || {
++        let log = log.clone();
++        render_effect(move || {
++            let value = get(source);
++            let cleanups = log.clone();
++            let _ = graph().on_cleanup(Box::new(move || cleanups.borrow_mut().push("cleanup")));
++            if value == 0 {
++                let terminal = log.clone();
++                let _ = graph().on_dispose(Box::new(move || terminal.borrow_mut().push("retire")));
++            }
++        });
++    });
++    set(source, 1);
++    assert_eq!(*log.borrow(), ["cleanup"]);
++    dispose_owner(Test, root);
++    assert_eq!(*log.borrow(), ["cleanup", "cleanup", "retire"]);
+ }
+ 
+ #[test]
+--- a/crates/nsh-platform-web/src/browser/mod.rs
++++ b/crates/nsh-platform-web/src/browser/mod.rs
+@@ -128,13 +128,13 @@
+             800..=807 => self.resources.call(op, args),
+             900..=906 => self.standard.call(op, args),
+             700..=702 => self.gestures.call(&self.bindings, op, args),
+-            313..=315 => self.dom.call(op, args),
++            313..=316 => self.dom.call(op, args),
+             600..=606 => canvas::call(&self.bindings, op, args),
+             500..=507 => self.animation.call(&self.bindings, op, args),
+             450..=451 => keymap::call(&self.bindings, op, args),
+             310..=312 => self.rows.call(op, args),
+             300..=309 => self.dom.call(op, args),
+-            100..=114 => self.reactive.call(op, args),
++            100..=115 => self.reactive.call(op, args),
+             430 => {
+                 let host = self.host.borrow().clone();
+                 let available = host.as_ref().is_some_and(|host| host.available());
+--- a/crates/nsh-platform-web/src/browser/reactive.rs
++++ b/crates/nsh-platform-web/src/browser/reactive.rs
+@@ -347,6 +347,13 @@
+                 }
+                 Ok(Value(0))
+             }
++            115 => {
++                let func = args.index(0)?;
++                unsafe { h.graph() }
++                    .on_dispose(Cleanup::Browser(func))
++                    .map_err(|_| PropError("owner retirement requires a live owner".into()))?;
++                Ok(Value(0))
++            }
+             _ => Err(PropError("unknown reactive operation".into())),
+         };
+         let error = unsafe { h.graph() }.data.error.take();
+--- a/crates/nsh-platform-web/src/browser/dom.rs
++++ b/crates/nsh-platform-web/src/browser/dom.rs
+@@ -655,15 +655,29 @@
+                 self.remove_child(parent, child)?;
+                 Ok(Value(0))
+             }
+-            307 => {
++            307 | 316 => {
+                 let id = args.index(0)?.as_number().unwrap_or(0.0) as u32;
+                 let Some(slot) = Self::slot(id).filter(|&s| s > 0) else {
+                     return Ok(Value(0));
+                 };
++                if op == 316 {
++                    // A retired owner can still have an attached view playing
++                    // its exit transition. Retire only after it leaves the tree.
++                    let nodes = self.nodes.borrow();
++                    let mut ancestor = nodes.get(slot).and_then(|n| n.parent);
++                    while let Some(parent) = ancestor {
++                        if parent == 1 {
++                            return Ok(Value(2));
++                        }
++                        ancestor = Self::slot(parent)
++                            .and_then(|slot| nodes.get(slot))
++                            .and_then(|node| node.parent);
++                    }
++                }
+                 let (node, detached) = {
+                     let mut nodes = self.nodes.borrow_mut();
+                     let Some(node) = nodes.remove(slot) else {
+-                        return Ok(Value(0));
++                        return Ok(Value(if op == 316 { 3 } else { 0 }));
+                     };
+                     if let Some(parent_id) = node.parent {
+                         let prev = node.prev_sibling;
+@@ -713,7 +727,7 @@
+                 self.bindings.ops.borrow_mut().push(Op::Release { id });
+                 drop(detached);
+                 drop(node);
+-                Ok(Value(0))
++                Ok(Value(if op == 316 { 3 } else { 0 }))
+             }
+             _ => Err(PropError("unknown DOM operation".into())),
+         }
+--- a/crates/nsh-platform-web/web/browser/dom.js
++++ b/crates/nsh-platform-web/web/browser/dom.js
+@@ -27,17 +27,83 @@
+   prototype.scrollToOffset = function (options) { return this.scrollTo({ x: options?.offset, y: options?.offset, animated: options?.animated }); };
+   prototype.measure = function () { return measure(this); };
+   prototype.measureScrollPosition = function () { return measure(this, "scrollPosition"); };
+-  const finalizers = new FinalizationRegistry(id => {
+-    if (live()) { invoke(307, [id]); values.nodes.delete(id); wake(); }
++  const scopes = new Map();
++  let batches = [], batch = 0, parked = new Map(), scheduled = false;
++  const forget = ({ id, ref, scope }) => {
++    if (values.nodes.get(id) !== ref) return false;
++    finalizers.unregister(ref);
++    values.nodes.delete(id);
++    parked.delete(id);
++    scope?.delete(id);
++    const value = ref.deref();
++    if (value) {
++      values.nodeIds.delete(value);
++      handlers.delete(value);
++      owners.delete(value);
++      heldProps.delete(value);
++    }
++    return true;
++  };
++  const finalizers = new FinalizationRegistry(record => {
++    if (live() && forget(record)) { invoke(307, [record.id]); wake(); }
+   });
++  const schedule = () => {
++    if (!scheduled && batch < batches.length && live()) {
++      scheduled = true;
++      requestAnimationFrame(retireFrame);
++    }
++  };
++  const retireFrame = () => {
++    scheduled = false;
++    if (!live()) return;
++    const deadline = performance.now() + 2;
++    let attempts = 0, changed = false;
++    while (batch < batches.length && attempts < 64 && performance.now() < deadline) {
++      const entry = batches[batch].next();
++      attempts++;
++      if (entry.done) { batch++; continue; }
++      const record = entry.value;
++      if (values.nodes.get(record.id) !== record.ref) continue;
++      if (!invoke(316, [record.id])) {
++        // Exit motion may keep a retired owner's view attached. Recheck
++        // stalled nodes only when reconciliation can have detached them.
++        parked.set(record.id, record);
++        continue;
++      }
++      forget(record);
++      changed = true;
++    }
++    if (batch === batches.length) { batches = []; batch = 0; }
++    if (changed) wake();
++    schedule();
++  };
+   const node = (id, text = false) => {
+     const existing = values.nodes.get(id)?.deref();
+     if (existing) return existing;
+     const value = Object.create(prototype);
+     values.nodeIds.set(value, id);
+-    owners.set(value, reactive.getOwner());
+-    values.nodes.set(id, new WeakRef(value));
+-    if (id !== 1) finalizers.register(value, id);
++    const owner = reactive.getOwner();
++    owners.set(value, owner);
++    const ref = new WeakRef(value);
++    values.nodes.set(id, ref);
++    if (id !== 1) {
++      let scope;
++      if (owner) {
++        const key = `${owner[0]}:${owner[1]}`;
++        scope = scopes.get(key);
++        if (!scope) {
++          const records = new Map();
++          invoke(115, [() => {
++            scopes.delete(key);
++            if (records.size) { batches.push(records.values()); schedule(); }
++          }]);
++          scopes.set(key, scope = records);
++        }
++      }
++      const record = { id, ref, scope };
++      scope?.set(id, record);
++      finalizers.register(value, record, ref);
++    }
+     return value;
+   };
+   values.makeNode = node;
+@@ -45,6 +111,11 @@
+   const call = (op, args) => {
+     if (!live()) throw new Error("the app was disposed");
+     const result = invoke(op, args);
++    if ((op === 306 || op === 308) && parked.size) {
++      batches.push(parked.values());
++      parked = new Map();
++      schedule();
++    }
+     wake();
+     return result;
+   };
+--- a/crates/nsh-platform-web/web/browser/dom.test.mjs
++++ b/crates/nsh-platform-web/web/browser/dom.test.mjs
+@@ -49,3 +49,121 @@
+   await assert.rejects(web.evaluate.call(null, "1"), TypeError);
+   await assert.rejects(web.evaluate("1", 5), TypeError);
+ });
++
++function useRetirement(t) {
++  const nodes = new Map(), nodeIds = new WeakMap();
++  const frames = [], retired = [], registrations = new Map(), attached = new Set();
++  const effects = [];
++  const rows = new Map();
++  let current = null, nextOwner = 0;
++  const frame = globalThis.requestAnimationFrame;
++  globalThis.requestAnimationFrame = callback => frames.push(callback);
++  t.after(() => {
++    if (frame === undefined) delete globalThis.requestAnimationFrame;
++    else globalThis.requestAnimationFrame = frame;
++  });
++  const makeOwner = () => [++nextOwner, 1];
++  const within = (owner, fn) => {
++    const old = current;
++    current = owner;
++    try { return fn(); } finally { current = old; }
++  };
++  const dispose = owner => {
++    const stop = registrations.get(owner);
++    registrations.delete(owner);
++    stop?.();
++  };
++  const values = { nodeIds, nodes };
++  const invoke = (op, args) => {
++    if (op === 115) {
++      assert.equal(registrations.has(current), false, "one registration per owner");
++      registrations.set(current, args[0]);
++    } else if (op === 316) {
++      if (attached.has(args[0])) return false;
++      retired.push(args[0]);
++      return true;
++    } else if (op === 308) {
++      for (const child of args[2]) attached.delete(nodeIds.get(child));
++      for (const child of args[1]) attached.add(nodeIds.get(child));
++      return args[1];
++    } else if (op === 310) {
++      return 1;
++    } else if (op === 311) {
++      const [, items, factory, key] = args;
++      const keys = items.map(key);
++      for (const [id, row] of rows) {
++        if (!keys.includes(id)) { rows.delete(id); row.dispose(); }
++      }
++      return items.map((item, index) => {
++        if (!rows.has(keys[index])) rows.set(keys[index], factory(item, index));
++        return rows.get(keys[index]).output;
++      });
++    }
++  };
++  const dom = createDom(invoke, values, {
++    getOwner: () => current,
++    renderEffect(fn) { effects.push(fn); fn(); },
++    untracked: fn => fn(),
++    computed: fn => fn,
++    cleanup() {},
++    signal: value => () => value,
++    root(fn) {
++      const owner = makeOwner();
++      return within(owner, () => fn(() => dispose(owner)));
++    },
++  }, () => true, () => {});
++  return {
++    values, frames, retired, attached, dom, makeOwner, within, dispose,
++    flush() { while (frames.length) frames.shift()(); },
++    render() { for (const effect of effects) effect(); },
++  };
++}
++
++test("terminal retirement releases owned nodes within the frame budget", t => {
++  const rig = useRetirement(t), owner = rig.makeOwner();
++  const views = rig.within(owner, () => Array.from({ length: 75 }, (_, i) => rig.values.makeNode(2 + 2 * i)));
++  rig.dispose(owner);
++  assert.equal(rig.retired.length, 0);
++  rig.frames.shift()();
++  assert.ok(rig.retired.length <= 64, "one frame cannot release the whole owner");
++  rig.flush();
++  assert.equal(rig.retired.length, views.length);
++  assert.equal(rig.values.nodeIds.has(views[0]), false);
++});
++
++test("detach and reinsert under a live owner keep the view identity", t => {
++  const rig = useRetirement(t), owner = rig.makeOwner();
++  const view = rig.within(owner, () => rig.values.makeNode(2));
++  let children = [view];
++  rig.dom.rt.insert(rig.values.makeNode(1), () => children);
++  assert.ok(rig.attached.has(2));
++  children = [];
++  rig.render();
++  assert.equal(rig.attached.has(2), false);
++  rig.flush();
++  children = [view];
++  rig.render();
++  assert.equal(rig.values.makeNode(2), view);
++  assert.deepEqual(rig.retired, []);
++  rig.dispose(owner);
++  rig.flush();
++  assert.deepEqual(rig.retired, [], "attached exit view is still alive");
++  children = [];
++  rig.render();
++  rig.flush();
++  assert.deepEqual(rig.retired, [2]);
++});
++
++test("keyed list reuse does not retire a surviving row", t => {
++  const rig = useRetirement(t);
++  let items = [2, 4];
++  const list = rig.dom.rt.each(() => items, item => rig.values.makeNode(item()), item => item);
++  const [kept, removed] = list();
++  items = [6, 2];
++  const [added, keptAgain] = list();
++  rig.flush();
++  assert.equal(keptAgain, kept);
++  assert.equal(rig.values.makeNode(6), added);
++  assert.equal(rig.values.nodeIds.has(removed), false);
++  assert.deepEqual(rig.retired, [4]);
++});
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -3655,21 +3655,93 @@
+ 		prototype.measureScrollPosition = function() {
+ 			return measure(this, "scrollPosition");
+ 		};
+-		const finalizers = new FinalizationRegistry((id) => {
+-			if (live()) {
+-				invoke(307, [id]);
+-				values.nodes.delete(id);
++		const scopes = new Map();
++		let batches = [], batch = 0, parked = new Map(), scheduled = false;
++		const forget = ({ id, ref, scope }) => {
++			if (values.nodes.get(id) !== ref) return false;
++			finalizers.unregister(ref);
++			values.nodes.delete(id);
++			parked.delete(id);
++			scope?.delete(id);
++			const value = ref.deref();
++			if (value) {
++				values.nodeIds.delete(value);
++				handlers.delete(value);
++				owners.delete(value);
++				heldProps.delete(value);
++			}
++			return true;
++		};
++		const finalizers = new FinalizationRegistry((record) => {
++			if (live() && forget(record)) {
++				invoke(307, [record.id]);
+ 				wake();
+ 			}
+ 		});
++		const schedule = () => {
++			if (!scheduled && batch < batches.length && live()) {
++				scheduled = true;
++				requestAnimationFrame(retireFrame);
++			}
++		};
++		const retireFrame = () => {
++			scheduled = false;
++			if (!live()) return;
++			const deadline = performance.now() + 2;
++			let attempts = 0, changed = false;
++			while (batch < batches.length && attempts < 64 && performance.now() < deadline) {
++				const entry = batches[batch].next();
++				attempts++;
++				if (entry.done) {
++					batch++;
++					continue;
++				}
++				const record = entry.value;
++				if (values.nodes.get(record.id) !== record.ref) continue;
++				if (!invoke(316, [record.id])) {
++					parked.set(record.id, record);
++					continue;
++				}
++				forget(record);
++				changed = true;
++			}
++			if (batch === batches.length) {
++				batches = [];
++				batch = 0;
++			}
++			if (changed) wake();
++			schedule();
++		};
+ 		const node = (id, text = false) => {
+ 			const existing = values.nodes.get(id)?.deref();
+ 			if (existing) return existing;
+ 			const value = Object.create(prototype);
+ 			values.nodeIds.set(value, id);
+-			owners.set(value, reactive.getOwner());
+-			values.nodes.set(id, new WeakRef(value));
+-			if (id !== 1) finalizers.register(value, id);
++			const owner = reactive.getOwner();
++			owners.set(value, owner);
++			const ref = new WeakRef(value);
++			values.nodes.set(id, ref);
++			if (id !== 1) {
++				let scope;
++				if (owner) {
++					const key = `${owner[0]}:${owner[1]}`;
++					scope = scopes.get(key);
++					if (!scope) {
++						const records = new Map();
++						invoke(115, [() => {
++							scopes.delete(key);
++							if (records.size) {
++								batches.push(records.values());
++								schedule();
++							}
++						}]);
++						scopes.set(key, scope = records);
++					}
++				}
++				const record = { id, ref, scope };
++				scope?.set(id, record);
++				finalizers.register(value, record, ref);
++			}
+ 			return value;
+ 		};
+ 		values.makeNode = node;
+@@ -3677,6 +3749,11 @@
+ 		const call = (op, args) => {
+ 			if (!live()) throw new Error("the app was disposed");
+ 			const result = invoke(op, args);
++			if ((op === 306 || op === 308) && parked.size) {
++				batches.push(parked.values());
++				parked = new Map();
++				schedule();
++			}
+ 			wake();
+ 			return result;
+ 		};

@@ -1,0 +1,173 @@
+[
+  {
+    "id": "compatible-voice-field-edit-manual",
+    "from": "compatible-voice-field-base",
+    "steps": [
+      { "focus": "compatible-voice-field-base-input" },
+      { "type": "compatible-voice-field-base-input", "text": "af_bella+af_sky" }
+    ]
+  },
+  {
+    "id": "compatible-voice-field-hint-hover",
+    "from": "compatible-voice-field-base",
+    "steps": [
+      { "hover": "compatible-voice-field-base-info" },
+      { "waitFor": "compatible-voice-field-base-hint" }
+    ]
+  },
+  {
+    "id": "compatible-voice-field-hint-keyboard",
+    "from": "compatible-voice-field-base",
+    "steps": [
+      { "focus": "compatible-voice-field-base-info" },
+      { "waitFor": "compatible-voice-field-base-hint" },
+      { "key": "Enter" },
+      { "key": "Space" },
+      { "waitFor": "compatible-voice-field-base-hint" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "compatible-voice-field-short-open",
+    "from": "compatible-voice-field-short",
+    "steps": [
+      { "press": "compatible-voice-field-short-select" },
+      { "waitFor": "compatible-voice-field-short-select-item-custom" }
+    ]
+  },
+  {
+    "id": "compatible-voice-field-short-keyboard",
+    "from": "compatible-voice-field-short",
+    "steps": [
+      { "focus": "compatible-voice-field-short-select" },
+      { "key": "ArrowDown" },
+      { "waitFor": "compatible-voice-field-short-select-item-voice:af_sky" },
+      { "key": "Escape" },
+      { "key": "ArrowDown" },
+      { "key": "ArrowUp" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "compatible-voice-field-short-custom",
+    "from": "compatible-voice-field-short",
+    "steps": [
+      { "press": "compatible-voice-field-short-select" },
+      { "press": "compatible-voice-field-short-select-item-voice:$custom" },
+      { "press": "compatible-voice-field-short-select" },
+      { "press": "compatible-voice-field-short-select-item-custom" },
+      { "waitFor": "compatible-voice-field-short-input" }
+    ]
+  },
+  {
+    "id": "compatible-voice-field-narrow-long-id",
+    "from": "compatible-voice-field-narrow",
+    "steps": [
+      { "press": "compatible-voice-field-narrow-select" },
+      { "press": "compatible-voice-field-narrow-select-item-voice:voice_with_a_long_server_generated_identifier" }
+    ]
+  },
+  {
+    "id": "compatible-voice-field-rtl-open",
+    "from": "compatible-voice-field-rtl",
+    "steps": [
+      { "press": "compatible-voice-field-rtl-select" },
+      { "waitFor": "compatible-voice-field-rtl-select-item-custom" }
+    ]
+  },
+  {
+    "id": "compatible-voice-field-arrived-while-focused",
+    "from": "compatible-voice-field-late-on-focus",
+    "steps": [
+      { "focus": "compatible-voice-field-late-on-focus-input" },
+      { "waitFor": "compatible-voice-field-late-on-focus-select" }
+    ]
+  },
+  {
+    "id": "compatible-voice-field-arrived-after-blur",
+    "from": "compatible-voice-field-late-on-blur",
+    "steps": [
+      { "focus": "compatible-voice-field-late-on-blur-input" },
+      { "key": "Tab" },
+      { "waitFor": "compatible-voice-field-late-on-blur-select" }
+    ]
+  },
+  {
+    "id": "compatible-voice-field-retry-short",
+    "from": "compatible-voice-field-rejected",
+    "steps": [
+      { "focus": "compatible-voice-field-rejected-action" },
+      { "key": "Space" },
+      { "waitFor": "compatible-voice-field-rejected-select" }
+    ]
+  },
+  {
+    "id": "compatible-voice-field-send-saved-key",
+    "from": "compatible-voice-field-withheld",
+    "steps": [
+      { "press": "compatible-voice-field-withheld-action" },
+      { "waitFor": "compatible-voice-field-withheld-select" }
+    ]
+  },
+  {
+    "id": "compatible-voice-field-retry-empty",
+    "from": "compatible-voice-field-unreachable",
+    "steps": [
+      { "focus": "compatible-voice-field-unreachable-action" },
+      { "key": "Enter" },
+      { "key": "End" },
+      { "key": "Backspace" }
+    ]
+  },
+  {
+    "id": "compatible-voice-field-retry-long",
+    "from": "compatible-voice-field-failed",
+    "steps": [
+      { "focus": "compatible-voice-field-failed-action" },
+      { "key": "Enter" },
+      { "waitFor": "compatible-voice-field-failed-long" },
+      { "key": "Enter" },
+      { "waitFor": "compatible-voice-field-failed-long-search" }
+    ]
+  },
+  {
+    "id": "compatible-voice-field-long-custom",
+    "from": "compatible-voice-field-long",
+    "steps": [
+      { "press": "compatible-voice-field-long-long" },
+      { "waitFor": "compatible-voice-field-long-long-search" },
+      { "press": "compatible-voice-field-long-long-item-voice:$custom" },
+      { "press": "compatible-voice-field-long-long" },
+      { "press": "compatible-voice-field-long-long-item-custom" },
+      { "waitFor": "compatible-voice-field-long-input" }
+    ]
+  },
+  {
+    "id": "compatible-voice-field-long-search",
+    "from": "compatible-voice-field-long-missing",
+    "steps": [
+      { "press": "compatible-voice-field-long-missing-long" },
+      { "waitFor": "compatible-voice-field-long-missing-long-search" },
+      { "type": "compatible-voice-field-long-missing-long-search", "text": "VOICE_0987" },
+      { "waitFor": "compatible-voice-field-long-missing-long-item-voice:voice_0987" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "compatible-voice-field-long-no-matches",
+    "from": "compatible-voice-field-long",
+    "steps": [
+      { "press": "compatible-voice-field-long-long" },
+      { "waitFor": "compatible-voice-field-long-long-search" },
+      { "type": "compatible-voice-field-long-long-search", "text": "no-such-voice" },
+      { "waitFor": "compatible-voice-field-long-long-item-custom" }
+    ]
+  },
+  {
+    "id": "compatible-voice-field-translated",
+    "from": "compatible-voice-field-rejected",
+    "steps": [
+      { "press": "compatible-voice-field-translate" }
+    ]
+  }
+]

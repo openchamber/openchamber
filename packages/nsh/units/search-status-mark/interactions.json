@@ -1,0 +1,52 @@
+[
+  {
+    "id": "search-status-mark-error-open",
+    "from": "search-status-mark-error",
+    "steps": [
+      { "hover": "search-status-mark-error" },
+      { "waitFor": "search-status-mark-error-tooltip" }
+    ]
+  },
+  {
+    "id": "search-status-mark-narrow-open",
+    "from": "search-status-mark-narrow",
+    "steps": [
+      { "hover": "search-status-mark-narrow" },
+      { "waitFor": "search-status-mark-narrow-tooltip" }
+    ]
+  },
+  {
+    "id": "search-status-mark-assistant-failed-open",
+    "from": "search-status-mark-assistant-failed",
+    "steps": [
+      { "hover": "search-status-mark-assistant-failed" },
+      { "waitFor": "search-status-mark-assistant-failed-tooltip" }
+    ]
+  },
+  {
+    "id": "search-status-mark-rtl-open",
+    "from": "search-status-mark-rtl",
+    "steps": [
+      { "hover": "search-status-mark-rtl" },
+      { "waitFor": "search-status-mark-rtl-tooltip" }
+    ]
+  },
+  {
+    "id": "search-status-mark-dismissed",
+    "from": "search-status-mark-user-error",
+    "steps": [
+      { "hover": "search-status-mark-user-error" },
+      { "waitFor": "search-status-mark-user-error-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "search-status-mark-pointer-left",
+    "from": "search-status-mark-error",
+    "steps": [
+      { "hover": "search-status-mark-error" },
+      { "waitFor": "search-status-mark-error-tooltip" },
+      { "hover": "search-status-mark-error-frame" }
+    ]
+  }
+]

@@ -1,13 +1,18 @@
 {
   "known": {
+    "stores/useSmallModelStore.ts": "src/app/composer/ComposerHost.tsx reads the Small Model availability the goal button needs, as React's useGoalCheckAvailable does; runs through the state binding (zustand aliased to src/state/zustand.ts) and reads only GET /api/small-model over the route bridge. Its only test imports happy-dom, so the sweep has no runnable case yet",
+    "components/session/sidebar/sessions/sessionRowOrder.tsx": "mergeSessionRowLifecycle is the lifecycle registry the sidebar row model owns; NSH imports only that helper, never the React provider",
     "lib/updateChannel.ts": "parseCanaryVersion is pure; formatCanaryBuild formats with the global Intl, which in NSH writes some locales (uk, ar, he) in English. Imported by src/ui/update-dialog before the sweep existed",
     "lib/i18n/messages/en.ts": "The English catalog as data, for the update dialog fixture's release notes",
     "lib/i18n/react-context.ts": "packages/ui's I18nContext object, which src/state/i18n-bridge.ts provides to every hook useHook runs so useI18n sees NSH's locale",
     "lib/i18n/runtime.ts": "LOCALES and getLocaleDirection, for the context value src/state/i18n-bridge.ts provides",
     "lib/i18n/store.ts": "useI18nStore and formatMessage: src/state/i18n-bridge.ts writes NSH's locale and dictionary into the store and formats t() as packages/ui's provider does",
     "lib/messages/messageMarkdown.ts": "Pure message and context formatting used for session Markdown export. Its context parser is already admitted and the desktop and React dependencies in that graph run through the NSH host adapters.",
-    "lib/locations/traits.ts": "Imported by src/state/read-session-descendants.ts, the shared descendant reader for session Markdown export, which uses the same routing decision as packages/ui.",
+    "lib/locations/traits.ts": "Already used by NSH session revert and worktree actions; the shared descendant reader uses the same routing decision for export.",
     "lib/opencode/client.ts": "packages/ui's OpenCode client, whose requests the route bridge carries: src/state/sync-bridge.ts hands it to the SessionMessageLoader and as the sync runtime's sdk, as React's SyncProvider does",
+    "lib/router/openSessionFromRoute.ts": "Browser links use the shared session opener through the NSH store and runtime bridges, as the sidebar's session links already do. Covered by the web session route browser test.",
+    "lib/router/parseRoute.ts": "NSH supplies the browser player's URLSearchParams directly, so this call does not use the parser's window fallback. Covered by the web session route browser test.",
+    "lib/worktrees/worktreeStartDirectory.ts": "Already loaded by the shared session store; src/app/draft/quick-worktree.ts uses its checkout validation to share one start directory between the draft and a pending send",
     "sync/child-store.ts": "packages/ui's per-directory sync stores, which src/state/sync-bridge.ts fills from the native session lists",
     "sync/session-message-loader.ts": "packages/ui's message page loader, part of the sync runtime src/state/sync-bridge.ts provides",
     "sync/sync-runtime-context.ts": "packages/ui's SyncContext and SyncRuntimeContext, which src/state/sync-bridge.ts provides to every hook",
@@ -15,7 +20,17 @@
     "stores/useUIStore.ts": "runs through the state binding (zustand aliased to src/state/zustand.ts); reaches no sync hot module; its globalThis and window reads are answered by the window seam (src/host/window.ts) where installed",
     "contexts/theme-storage.ts": "packages/ui's theme preference storage per runtime, which src/state/theme-bridge.ts reads and writes as React's ThemeSystemProvider does",
     "contexts/theme-system-context.ts": "packages/ui's ThemeSystemContext, which src/state/theme-bridge.ts provides to every hook",
-    "lib/theme/themes/index.ts": "packages/ui's built-in theme definitions and defaults; src/state/theme-bridge.ts lists those NSH's theme codegen generated",
+    "lib/theme/themes/index.ts": "packages/ui's built-in theme definitions and defaults, listed by src/state/theme-bridge.ts",
+    "lib/theme/cssGenerator.ts": "NSH calls generate() for its runtime theme tokens; apply() is only called in the browser. tests/state/theme-tokens.test.ts compares generate() and native color evaluation with the Chromium fixtures",
+    "lib/runtime-fetch.ts": "Shared runtime HTTP entry point; NSH's src/host/fetch.ts carries same-runtime requests through the native Routes bridge",
+    "lib/goalObjectiveFiles.ts": "NSH goal actions and the composer read and write the same objective files as React through the runtime HTTP bridge",
+    "lib/smallModelRequest.ts": "NSH goal objective distillation uses the shared small-model request and error handling through the runtime fetch and Sonner host seams",
+    "sync/session-metadata-helpers.ts": "NSH goal edits and chat forks use the shared conditional metadata protocol through the runtime HTTP bridge without loading React's session actions for those writes",
+    "components/chat/message/parts/htmlRender.ts": "Shares the render tool's document, theme, note merging and message protocol; embedded scripts run only in the sandboxed WebView document",
+    "lib/theme/themePackage.ts": "Shared package inspection and import protocol over the NSH runtime HTTP bridge; download is not called in NSH",
+    "lib/theme/importErrors.ts": "Shared theme import limits and error codes",
+    "lib/theme/vscode/catalog.ts": "Shared catalog search and preview decoding over NSH's runtime HTTP bridge; QuickJS proof pending",
+    "lib/theme/vscode/import.ts": "Shared VS Code JSONC conversion with the locked strip-json-comments package; QuickJS proof pending",
     "stores/useConfigStore.ts": "runs through the state binding (zustand aliased to src/state/zustand.ts); its reach of the sync hot modules is allowed through hot-allowances.json and proven idle by tools/hot-idle/proofs/live.prove.ts",
     "sync/session-ui-store.ts": "runs through the state binding (zustand aliased to src/state/zustand.ts); its reach of the sync hot modules is allowed through hot-allowances.json and proven idle by tools/hot-idle/proofs/live.prove.ts",
     "stores/useGlobalSessionsStore.ts": "runs through the state binding (zustand aliased to src/state/zustand.ts); its reach of the sync hot modules is allowed through hot-allowances.json and proven idle by tools/hot-idle/proofs/live.prove.ts",
@@ -23,7 +38,12 @@
     "contexts/runtimeAPIContext.ts": "packages/ui's RuntimeAPIContext, which src/state/runtime-apis-bridge.ts provides to every hook with packages/web's APIs",
     "contexts/runtimeAPIRegistry.ts": "src/state/runtime-apis-bridge.ts registers the same APIs for packages/ui code that reads them outside a hook, as React's App does",
     "lib/api/types.ts": "RuntimeAPIs and its parts, the types src/state/runtime-apis-bridge.ts assembles",
-    "lib/clipboard.ts": "Sweep 2026-12-10 (Mac2, logs host-adapters-sweep): its 7 cases run the same in QuickJS; reclassified only because it reads `navigator`, which src/host/navigator.ts installs (clipboard.writeText, readText and write with ClipboardItem). tests/host/clipboard-open-app.tsx runs its copyMarkdownToClipboard unchanged"
+    "lib/clipboard.ts": "Sweep 2026-12-10 (Mac2, logs host-adapters-sweep): its 7 cases run the same in QuickJS; reclassified only because it reads `navigator`, which src/host/navigator.ts installs (clipboard.writeText, readText and write with ClipboardItem). tests/host/clipboard-open-app.tsx runs its copyMarkdownToClipboard unchanged",
+    "components/chat/formDrafts.ts": "in-memory form draft map keyed by runtime, directory, session and form; its 6 sweep cases run the same in QuickJS, and the sweep reclassifies it only because its packages/ui graph reaches lib/desktop.ts through lib/runtime-switch, which NSH aliases to src/state/runtime-switch.ts",
+    "sync/form-request-error.ts": "pure form and connection error predicates and connection-lost text; the sweep has no runnable test because the packages/ui test graph imports React, Capacitor and @opencode/client, while the module itself only reaches the shared error classes and i18n types",
+    "lib/opencode/events.ts": "wire event translation and routing; its 105 sweep cases run the same in QuickJS, and the sweep reclassifies it only because its runtime graph reaches FileReader in lib/opencode/history-image.ts, which the live-form event path does not call",
+    "sync/event-pipeline.ts": "live form event delivery uses createEventPipeline; the sweep reclassifies its graph because packages/ui tests and desktop helpers import host packages (Capacitor, Base UI, @opencode/client, sonner, heic2any), which NSH replaces with its host adapters or applies in Rust (DATA.md)",
+    "sync/recoverable-questions.ts": "recoverable question store and helpers; its 57 sweep cases run the same in QuickJS, and the sweep reclassifies it only because its runtime graph reaches lib/desktop.ts, which reads window, while NSH runs on its host window and state binding"
   },
   "hot": {
     "components/chat/lib/streamTextCommit.ts": "decides how much of a streaming reply to show, on every delta; in NSH ext/openchamber-native/src/transcript/stream_commit.rs ports it, checked against cases recorded from this module (tools/stream-commit), and PartText applies it in Rust",
@@ -603,6 +623,12 @@
       ],
       "cases": 17
     },
+    "components/chat/markdown/remarkGuestLinks.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/chat/markdown/remarkGuestLinks.cases.js"
+      ],
+      "cases": 4
+    },
     "components/chat/markdown/remarkMathCompatibility.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/chat/markdown/remarkMathCompatibility.cases.js"
@@ -1011,6 +1037,12 @@
       ],
       "cases": 5
     },
+    "components/layout/contextPanelHeaderSlotContext.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/layout/contextPanelHeaderSlotContext.cases.js"
+      ],
+      "cases": 1
+    },
     "components/layout/contextPanelPaths.ts": {
       "tests": [
         "components/layout/contextPanelPaths.test.ts"
@@ -1359,24 +1391,6 @@
       ],
       "cases": 7
     },
-    "components/session/sidebar/folders/newFolderRequest.ts": {
-      "tests": [
-        "../../nsh/tools/shared-ts/cases/components/session/sidebar/folders/newFolderRequest.cases.js"
-      ],
-      "cases": 2
-    },
-    "components/session/sidebar/list/machineProjects.ts": {
-      "tests": [
-        "components/session/sidebar/list/machineProjects.test.ts"
-      ],
-      "cases": 2
-    },
-    "components/session/sidebar/list/projectSort.ts": {
-      "tests": [
-        "components/session/sidebar/list/projectSort.test.ts"
-      ],
-      "cases": 8
-    },
     "components/session/sidebar/list/registeredContextDirectories.ts": {
       "tests": [
         "components/session/sidebar/list/registeredContextDirectories.test.ts",
@@ -1433,12 +1447,6 @@
       ],
       "cases": 2
     },
-    "components/session/sidebar/sections/sectionActions.ts": {
-      "tests": [
-        "../../nsh/tools/shared-ts/cases/components/session/sidebar/sections/sectionActions.cases.js"
-      ],
-      "cases": 7
-    },
     "components/session/sidebar/sections/sectionMembership.ts": {
       "tests": [
         "components/session/sidebar/sections/sectionMembership.test.ts"
@@ -1469,46 +1477,11 @@
       ],
       "cases": 8
     },
-    "components/session/sidebar/sessionWorktreeMenu.ts": {
-      "tests": [
-        "components/session/sidebar/sessionWorktreeMenu.test.ts"
-      ],
-      "cases": 17
-    },
-    "components/session/sidebar/sessions/collapsedActivityState.ts": {
-      "tests": [
-        "components/session/sidebar/sessions/collapsedActivityIndicator.test.ts",
-        "../../nsh/tools/shared-ts/cases/components/session/sidebar/sessions/collapsedActivityState.cases.js"
-      ],
-      "cases": 8
-    },
     "components/session/sidebar/sessions/rowPlace.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/session/sidebar/sessions/rowPlace.cases.js"
       ],
       "cases": 6
-    },
-    "components/session/sidebar/sessions/sessionFolderIdentity.ts": {
-      "tests": [
-        "components/session/sidebar/folders/sessionFolderDrop.test.ts",
-        "components/session/sidebar/sessionSidebarRowModel.folders.test.ts"
-      ],
-      "cases": 20
-    },
-    "components/session/sidebar/sessions/sessionNodeItemUtils.ts": {
-      "tests": [
-        "components/session/sidebar/projects/SessionGroupSection.test.ts",
-        "components/session/sidebar/sessions/blockingRequestTarget.test.ts"
-      ],
-      "cases": 15
-    },
-    "components/session/sidebar/sessions/sessionOwnership.ts": {
-      "tests": [
-        "components/session/sidebar/sessionSidebarRowModel.folders.test.ts",
-        "components/session/sidebar/sessions/sessionOwnership.test.ts",
-        "lib/locations/machineProjectResolver.test.ts"
-      ],
-      "cases": 43
     },
     "components/session/sidebar/sessions/sessionPrSummaries.ts": {
       "tests": [
@@ -1527,12 +1500,6 @@
         "components/session/sidebar/sessions/sessionTreeGeometry.test.ts"
       ],
       "cases": 5
-    },
-    "components/session/sidebar/sessions/useProjectLeads.ts": {
-      "tests": [
-        "../../nsh/tools/shared-ts/cases/components/session/sidebar/sessions/useProjectLeads.cases.js"
-      ],
-      "cases": 2
     },
     "components/session/sidebar/test-utils/testDom.ts": {
       "tests": [
@@ -2011,6 +1978,12 @@
       ],
       "cases": 4
     },
+    "contexts/runtimeAPIContext.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/contexts/runtimeAPIContext.cases.js"
+      ],
+      "cases": 1
+    },
     "contexts/runtimeAPIRegistry.ts": {
       "tests": [
         "components/chat/work-status/prRowTarget.test.ts",
@@ -2035,12 +2008,6 @@
         "../../nsh/tools/shared-ts/cases/hooks/useKeybind.cases.js"
       ],
       "cases": 3
-    },
-    "hooks/useOpenCodeReadiness.ts": {
-      "tests": [
-        "../../nsh/tools/shared-ts/cases/hooks/useOpenCodeReadiness.cases.js"
-      ],
-      "cases": 2
     },
     "hooks/usePermissionModesLock.ts": {
       "tests": [
@@ -2103,16 +2070,9 @@
       ],
       "cases": 5
     },
-    "lib/agentColors.ts": {
-      "tests": [
-        "lib/agentColors.test.ts",
-        "../../nsh/tools/shared-ts/cases/lib/agentColors.cases.js"
-      ],
-      "cases": 18
-    },
     "lib/agentLabel.ts": {
       "tests": [
-        "../../nsh/tools/shared-ts/cases/lib/agentLabel.cases.js"
+        "lib/agentLabel.test.ts"
       ],
       "cases": 3
     },
@@ -2236,17 +2196,6 @@
       ],
       "cases": 18
     },
-    "lib/chatDirectories.ts": {
-      "tests": [
-        "hooks/useProjectContextOwner.test.ts",
-        "lib/settings/search.test.ts",
-        "stores/globalSessions.test.ts",
-        "stores/useGlobalSessionsStore-chats-root.test.ts",
-        "sync/persist-cache.test.ts",
-        "../../nsh/tools/shared-ts/cases/lib/chatDirectories.cases.js"
-      ],
-      "cases": 85
-    },
     "lib/chatDirectoryRoots.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/chatDirectoryRoots.cases.js"
@@ -2332,12 +2281,6 @@
         "../../nsh/tools/shared-ts/cases/lib/contextWindow/routing.cases.js"
       ],
       "cases": 8
-    },
-    "lib/contextWindow/store.ts": {
-      "tests": [
-        "../../nsh/tools/shared-ts/cases/lib/contextWindow/store.cases.js"
-      ],
-      "cases": 2
     },
     "lib/desktop.ts": {
       "tests": [
@@ -3080,13 +3023,6 @@
       ],
       "cases": 5
     },
-    "lib/multirun/runs.ts": {
-      "tests": [
-        "lib/multirun/identity.test.ts",
-        "lib/multirun/runs.test.ts"
-      ],
-      "cases": 12
-    },
     "lib/multirun/title.ts": {
       "tests": [
         "lib/multirun/identity.test.ts",
@@ -3303,12 +3239,6 @@
       ],
       "cases": 5
     },
-    "lib/pinnedInWork.ts": {
-      "tests": [
-        "../../nsh/tools/shared-ts/cases/lib/pinnedInWork.cases.js"
-      ],
-      "cases": 4
-    },
     "lib/planSaveQueue.ts": {
       "tests": [
         "lib/planSaveQueue.test.ts"
@@ -3419,12 +3349,6 @@
       ],
       "cases": 6
     },
-    "lib/runtime-fetch.ts": {
-      "tests": [
-        "../../nsh/tools/shared-ts/cases/lib/runtime-fetch.cases.js"
-      ],
-      "cases": 5
-    },
     "lib/runtimeSurface.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/runtimeSurface.cases.js"
@@ -3509,13 +3433,6 @@
       ],
       "cases": 1
     },
-    "lib/sessionKnowledgeApi.ts": {
-      "tests": [
-        "lib/sessionKnowledgeApi.test.ts",
-        "sync/opencode-startup-gate.test.ts"
-      ],
-      "cases": 17
-    },
     "lib/sessionLead.ts": {
       "tests": [
         "lib/sessionLead.test.ts"
@@ -3528,13 +3445,6 @@
         "lib/sessionOperatorChild.test.ts"
       ],
       "cases": 10
-    },
-    "lib/sessionPins.ts": {
-      "tests": [
-        "stores/useSessionPinnedStore.test.ts",
-        "../../nsh/tools/shared-ts/cases/lib/sessionPins.cases.js"
-      ],
-      "cases": 8
     },
     "lib/sessionProjectResolution.ts": {
       "tests": [
@@ -4291,13 +4201,6 @@
       ],
       "cases": 5
     },
-    "stores/useAgentsStore.ts": {
-      "tests": [
-        "stores/catalogRefresh.test.ts",
-        "stores/useAgentsStore.catalog-refresh.test.ts"
-      ],
-      "cases": 18
-    },
     "stores/useAutoReviewStore.ts": {
       "tests": [
         "stores/useAutoReviewStore.test.ts"
@@ -4309,14 +4212,6 @@
         "stores/useBtwStore.test.ts"
       ],
       "cases": 16
-    },
-    "stores/useDirectoryStore.ts": {
-      "tests": [
-        "lib/diagnostics/capture.test.ts",
-        "stores/useProjectsStore.test.ts",
-        "stores/useSnippetsStore.test.ts"
-      ],
-      "cases": 34
     },
     "stores/useEnterprisePolicyStore.ts": {
       "tests": [
@@ -4340,12 +4235,6 @@
       ],
       "cases": 29
     },
-    "stores/useModelPickerSectionsStore.ts": {
-      "tests": [
-        "../../nsh/tools/shared-ts/cases/stores/useModelPickerSectionsStore.cases.js"
-      ],
-      "cases": 3
-    },
     "stores/usePermissionHookStore.ts": {
       "tests": [
         "stores/usePermissionHookStore.test.ts"
@@ -4364,22 +4253,6 @@
       ],
       "cases": 6
     },
-    "stores/useSessionDisplayStore.ts": {
-      "tests": [
-        "components/session/sidebar/projects/SessionProjectScroller.test.ts",
-        "stores/useSessionDisplayStore.sections.test.ts",
-        "../../nsh/tools/shared-ts/cases/stores/useSessionDisplayStore.cases.js"
-      ],
-      "cases": 15
-    },
-    "stores/useSessionFoldersStore.ts": {
-      "tests": [
-        "components/session/sidebar/projects/SessionGroupSection.test.ts",
-        "sync/draft-first-send.test.ts",
-        "sync/session-deletion-cleanup.test.ts"
-      ],
-      "cases": 27
-    },
     "stores/useSessionGoalArmStore.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/stores/useSessionGoalArmStore.cases.js"
@@ -4392,24 +4265,11 @@
       ],
       "cases": 6
     },
-    "stores/useSessionPinnedStore.ts": {
-      "tests": [
-        "lib/sessionListOrder.test.ts",
-        "stores/useSessionPinnedStore.test.ts"
-      ],
-      "cases": 8
-    },
     "stores/useSessionTabsStore.ts": {
       "tests": [
         "stores/useSessionTabsStore.test.ts"
       ],
       "cases": 19
-    },
-    "stores/useSessionWarmingStore.ts": {
-      "tests": [
-        "stores/useSessionWarmingStore.test.ts"
-      ],
-      "cases": 2
     },
     "stores/useTerminalStore.ts": {
       "tests": [
@@ -4654,12 +4514,6 @@
       ],
       "cases": 11
     },
-    "sync/session-metadata-helpers.ts": {
-      "tests": [
-        "sync/session-metadata-helpers.test.ts"
-      ],
-      "cases": 3
-    },
     "sync/session-move-confirmation.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/sync/session-move-confirmation.cases.js"
@@ -4684,16 +4538,6 @@
       ],
       "cases": 10
     },
-    "sync/session-ordering.ts": {
-      "tests": [
-        "lib/sessionListOrder.test.ts",
-        "sync/global-blocking-requests.test.ts",
-        "sync/global-session-status.test.ts",
-        "sync/host-session-status-seed.test.ts",
-        "sync/session-ordering.test.ts"
-      ],
-      "cases": 87
-    },
     "sync/session-record-intern.ts": {
       "tests": [
         "sync/session-record-intern.test.ts"
@@ -4711,12 +4555,6 @@
         "../../nsh/tools/shared-ts/cases/sync/session-restore-rule.cases.js"
       ],
       "cases": 8
-    },
-    "sync/session-unread.ts": {
-      "tests": [
-        "../../nsh/tools/shared-ts/cases/sync/session-unread.cases.js"
-      ],
-      "cases": 5
     },
     "sync/session-worktree-contract.ts": {
       "tests": [

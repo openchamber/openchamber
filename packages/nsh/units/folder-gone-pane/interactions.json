@@ -1,0 +1,17 @@
+[
+  {
+    "id": "folder-gone-pane-path-hover-and-leave",
+    "from": "folder-gone-pane-base",
+    "steps": [
+      { "hover": "folder-gone-pane-base-body" },
+      { "hover": "folder-gone-pane-base-title" }
+    ]
+  },
+  {
+    "id": "folder-gone-pane-empty-path-hover",
+    "from": "folder-gone-pane-empty-directory",
+    "steps": [
+      { "hover": "folder-gone-pane-empty-directory-body" }
+    ]
+  }
+]

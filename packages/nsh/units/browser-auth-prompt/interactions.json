@@ -1,0 +1,57 @@
+[
+  {
+    "id": "browser-auth-prompt-submitted",
+    "from": "browser-auth-prompt-base",
+    "steps": [
+      { "type": "browser-auth-prompt-base-username", "text": "lab" },
+      { "type": "browser-auth-prompt-base-password", "text": "example" },
+      { "press": "browser-auth-prompt-base-sign-in" }
+    ]
+  },
+  {
+    "id": "browser-auth-prompt-cancelled",
+    "from": "browser-auth-prompt-base",
+    "steps": [
+      { "press": "browser-auth-prompt-base-cancel" }
+    ]
+  },
+  {
+    "id": "browser-auth-prompt-escaped",
+    "from": "browser-auth-prompt-narrow",
+    "steps": [
+      { "type": "browser-auth-prompt-narrow-password", "text": "example" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "browser-auth-prompt-enter",
+    "from": "browser-auth-prompt-base",
+    "steps": [
+      { "type": "browser-auth-prompt-base-username", "text": "lab" },
+      { "type": "browser-auth-prompt-base-password", "text": "example" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "browser-auth-prompt-password-focused",
+    "from": "browser-auth-prompt-base",
+    "steps": [
+      { "type": "browser-auth-prompt-base-username", "text": "lab" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "browser-auth-prompt-cancel-hovered",
+    "from": "browser-auth-prompt-base",
+    "steps": [
+      { "hover": "browser-auth-prompt-base-cancel" }
+    ]
+  },
+  {
+    "id": "browser-auth-prompt-sign-in-hovered",
+    "from": "browser-auth-prompt-base",
+    "steps": [
+      { "hover": "browser-auth-prompt-base-sign-in" }
+    ]
+  }
+]

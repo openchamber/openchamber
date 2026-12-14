@@ -1,0 +1,55 @@
+[
+  {
+    "id": "draft-kind-toggle-hover",
+    "from": "draft-kind-toggle-base",
+    "steps": [
+      { "hover": "draft-kind-toggle-base-lead" },
+      { "waitFor": "draft-kind-toggle-base-tooltip" }
+    ]
+  },
+  {
+    "id": "draft-kind-toggle-keyboard-focus",
+    "from": "draft-kind-toggle-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "draft-kind-toggle-base-tooltip" }
+    ]
+  },
+  {
+    "id": "draft-kind-toggle-keyboard-dismiss",
+    "from": "draft-kind-toggle-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "draft-kind-toggle-base-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "draft-kind-toggle-press-lead",
+    "from": "draft-kind-toggle-base",
+    "steps": [
+      { "press": "draft-kind-toggle-base-lead" }
+    ]
+  },
+  {
+    "id": "draft-kind-toggle-press-session",
+    "from": "draft-kind-toggle-base",
+    "steps": [
+      { "press": "draft-kind-toggle-base-lead" },
+      { "press": "draft-kind-toggle-base-session" }
+    ]
+  },
+  {
+    "id": "draft-kind-toggle-keyboard-select",
+    "from": "draft-kind-toggle-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "key": "Shift+Tab" },
+      { "key": "Space" }
+    ]
+  }
+]

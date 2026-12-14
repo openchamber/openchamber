@@ -1,0 +1,12 @@
+[
+  {
+    "id": "walkthrough-blocker-empty-diff-hover",
+    "from": "walkthrough-blocker-empty-diff",
+    "steps": [{ "hover": "walkthrough-blocker-empty-diff-retry" }, { "waitFor": "walkthrough-blocker-empty-diff-retry-tooltip" }]
+  },
+  {
+    "id": "walkthrough-blocker-empty-diff-focus",
+    "from": "walkthrough-blocker-empty-diff",
+    "steps": [{ "focus": "walkthrough-blocker-empty-diff-retry" }]
+  }
+]

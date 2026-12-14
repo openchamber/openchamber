@@ -1,0 +1,49 @@
+[
+  {
+    "id": "mobile-connection-debug-panel-copied",
+    "from": "mobile-connection-debug-panel-base",
+    "steps": [
+      { "press": "mobile-connection-debug-panel-base-copy" },
+      { "waitFor": "mobile-connection-debug-panel-base-copied-icon" }
+    ]
+  },
+  {
+    "id": "mobile-connection-debug-panel-copy-refused",
+    "from": "mobile-connection-debug-panel-copy-failure",
+    "steps": [{ "press": "mobile-connection-debug-panel-copy-failure-copy" }]
+  },
+  {
+    "id": "mobile-connection-debug-panel-closed",
+    "from": "mobile-connection-debug-panel-base",
+    "steps": [{ "press": "mobile-connection-debug-panel-base-close" }]
+  },
+  {
+    "id": "mobile-connection-debug-panel-copy-hover",
+    "from": "mobile-connection-debug-panel-base",
+    "steps": [{ "hover": "mobile-connection-debug-panel-base-copy" }]
+  },
+  {
+    "id": "mobile-connection-debug-panel-close-hover",
+    "from": "mobile-connection-debug-panel-base",
+    "steps": [{ "hover": "mobile-connection-debug-panel-base-close" }]
+  },
+  {
+    "id": "mobile-connection-debug-panel-copy-focused",
+    "from": "mobile-connection-debug-panel-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "mobile-connection-debug-panel-keyboard-copy",
+    "from": "mobile-connection-debug-panel-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "mobile-connection-debug-panel-base-copied-icon" }
+    ]
+  },
+  {
+    "id": "mobile-connection-debug-panel-keyboard-close",
+    "from": "mobile-connection-debug-panel-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+  }
+]

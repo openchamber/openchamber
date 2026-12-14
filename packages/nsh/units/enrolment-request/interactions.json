@@ -1,0 +1,86 @@
+[
+  {
+    "id": "enrolment-request-code-ready",
+    "from": "enrolment-request-base",
+    "steps": [
+      { "type": "enrolment-request-base-code", "text": "abcd-EFGH ijkl" }
+    ]
+  },
+  {
+    "id": "enrolment-request-code-approved",
+    "from": "enrolment-request-base",
+    "steps": [
+      { "type": "enrolment-request-base-code", "text": "abcd-EFGH ijkl" },
+      { "press": "enrolment-request-base-approve" }
+    ]
+  },
+  {
+    "id": "enrolment-request-code-error",
+    "from": "enrolment-request-base",
+    "steps": [
+      { "type": "enrolment-request-base-code", "text": "XXXX-XXXX-XXXX" },
+      { "key": "Enter" },
+      { "waitFor": "enrolment-request-base-error" }
+    ]
+  },
+  {
+    "id": "enrolment-request-compare",
+    "from": "enrolment-request-base",
+    "steps": [
+      { "press": "enrolment-request-base-match" },
+      { "waitFor": "enrolment-request-base-choice-0" }
+    ]
+  },
+  {
+    "id": "enrolment-request-match-confirmed",
+    "from": "enrolment-request-choose",
+    "steps": [
+      { "press": "enrolment-request-choose-choice-1" }
+    ]
+  },
+  {
+    "id": "enrolment-request-match-rejected",
+    "from": "enrolment-request-choose",
+    "steps": [
+      { "press": "enrolment-request-choose-none" }
+    ]
+  },
+  {
+    "id": "enrolment-request-declined",
+    "from": "enrolment-request-base",
+    "steps": [
+      { "press": "enrolment-request-base-deny" }
+    ]
+  },
+  {
+    "id": "enrolment-request-scan-hover",
+    "from": "enrolment-request-base",
+    "steps": [
+      { "hover": "enrolment-request-base-scan" }
+    ]
+  },
+  {
+    "id": "enrolment-request-scan-pressed",
+    "from": "enrolment-request-base",
+    "steps": [
+      { "press": "enrolment-request-base-scan" }
+    ]
+  },
+  {
+    "id": "enrolment-request-approval-awaits-owner",
+    "from": "enrolment-request-pending-approval",
+    "steps": [
+      { "type": "enrolment-request-pending-approval-code", "text": "abcd-EFGH ijkl" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "enrolment-request-approval-finished",
+    "from": "enrolment-request-pending-approval",
+    "steps": [
+      { "type": "enrolment-request-pending-approval-code", "text": "abcd-EFGH ijkl" },
+      { "press": "enrolment-request-pending-approval-approve" },
+      { "press": "enrolment-request-pending-approval-resolve" }
+    ]
+  }
+]

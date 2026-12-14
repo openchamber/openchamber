@@ -1,0 +1,107 @@
+[
+  {
+    "id": "setup-open",
+    "from": "mobile-account-sheets-closed",
+    "steps": [
+      { "press": "mobile-account-sheets-setup" },
+      { "waitFor": "mobile-account-sheets-keys-dialog" }
+    ]
+  },
+  {
+    "id": "enrolment-close",
+    "from": "mobile-account-sheets-closed",
+    "steps": [
+      { "press": "mobile-account-sheets-enrolment" },
+      { "waitFor": "mobile-account-sheets-keys-dialog" },
+      { "hover": "panel-close" },
+      { "press": "panel-close" },
+      { "waitFor": "mobile-account-sheets-no-dialog" }
+    ]
+  },
+  {
+    "id": "notifications-open",
+    "from": "mobile-account-sheets-closed",
+    "steps": [
+      { "press": "mobile-account-sheets-notifications" },
+      { "waitFor": "mobile-account-sheets-notifications-dialog-turn-on" }
+    ]
+  },
+  {
+    "id": "notifications-decline",
+    "from": "mobile-account-sheets-closed",
+    "steps": [
+      { "press": "mobile-account-sheets-notifications" },
+      { "waitFor": "mobile-account-sheets-notifications-dialog-not-now" },
+      { "press": "mobile-account-sheets-notifications-dialog-not-now" },
+      { "waitFor": "mobile-account-sheets-no-dialog" }
+    ]
+  },
+  {
+    "id": "notifications-busy",
+    "from": "mobile-account-sheets-closed",
+    "steps": [
+      { "press": "mobile-account-sheets-busy" },
+      { "waitFor": "mobile-account-sheets-notifications-dialog-turn-on" },
+      { "press": "mobile-account-sheets-notifications-dialog-turn-on" }
+    ]
+  },
+  {
+    "id": "notifications-enabled",
+    "from": "mobile-account-sheets-closed",
+    "steps": [
+      { "press": "mobile-account-sheets-notifications" },
+      { "waitFor": "mobile-account-sheets-notifications-dialog-turn-on" },
+      { "press": "mobile-account-sheets-notifications-dialog-turn-on" },
+      { "waitFor": "mobile-account-sheets-no-dialog" }
+    ]
+  },
+  {
+    "id": "notifications-blocked",
+    "from": "mobile-account-sheets-closed",
+    "steps": [
+      { "press": "mobile-account-sheets-denied" },
+      { "waitFor": "mobile-account-sheets-notifications-dialog-turn-on" },
+      { "press": "mobile-account-sheets-notifications-dialog-turn-on" },
+      { "waitFor": "mobile-account-sheets-permission-blocked" }
+    ]
+  },
+  {
+    "id": "notifications-permission-error",
+    "from": "mobile-account-sheets-closed",
+    "steps": [
+      { "press": "mobile-account-sheets-error" },
+      { "waitFor": "mobile-account-sheets-notifications-dialog-turn-on" },
+      { "press": "mobile-account-sheets-notifications-dialog-turn-on" },
+      { "waitFor": "mobile-account-sheets-no-dialog" }
+    ]
+  },
+  {
+    "id": "both-escape",
+    "from": "mobile-account-sheets-closed",
+    "steps": [
+      { "press": "mobile-account-sheets-narrow" },
+      { "waitFor": "mobile-account-sheets-notifications-dialog" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "both-escape-twice",
+    "from": "mobile-account-sheets-closed",
+    "steps": [
+      { "press": "mobile-account-sheets-narrow" },
+      { "waitFor": "mobile-account-sheets-notifications-dialog" },
+      { "key": "Escape" },
+      { "waitFor": "mobile-account-sheets-keys-dialog" },
+      { "key": "Escape" },
+      { "waitFor": "mobile-account-sheets-no-dialog" }
+    ]
+  },
+  {
+    "id": "blocked-arabic",
+    "from": "mobile-account-sheets-closed",
+    "steps": [
+      { "press": "mobile-account-sheets-rtl" },
+      { "waitFor": "mobile-account-sheets-notifications-dialog-not-now" }
+    ]
+  }
+]

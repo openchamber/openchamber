@@ -1,0 +1,68 @@
+diff --git a/crates/nsh-base/src/diff/files.rs b/crates/nsh-base/src/diff/files.rs
+index 59cb5d1..a5929d8 100644
+--- a/crates/nsh-base/src/diff/files.rs
++++ b/crates/nsh-base/src/diff/files.rs
+@@ -208,6 +208,48 @@ pub(crate) struct Joined {
+     pub(crate) path: Option<String>,
+ }
+ 
++/// The changes `file`'s hunks write, in the lines of its texts
++/// ([`FilePatch::texts`]): each run of deleted and added lines between
++/// unchanged ones, runs that touch across hunks merged.
++fn patch_changes(file: &FilePatch) -> Vec<Hunk> {
++    fn close(open: &mut Option<(usize, usize)>, old: usize, new: usize, out: &mut Vec<Hunk>) {
++        if let Some((from_old, from_new)) = open.take() {
++            match out.last_mut() {
++                Some(last) if last.old.end == from_old && last.new.end == from_new => {
++                    last.old.end = old;
++                    last.new.end = new;
++                }
++                _ => out.push(Hunk { old: from_old..old, new: from_new..new }),
++            }
++        }
++    }
++    let mut out: Vec<Hunk> = Vec::new();
++    let (mut old, mut new) = (0usize, 0usize);
++    let mut open: Option<(usize, usize)> = None;
++    for hunk in &file.hunks {
++        for line in &hunk.lines {
++            match line {
++                patch::PatchLine::Context(_) => {
++                    close(&mut open, old, new, &mut out);
++                    old += 1;
++                    new += 1;
++                }
++                patch::PatchLine::Deleted(_) => {
++                    open.get_or_insert((old, new));
++                    old += 1;
++                }
++                patch::PatchLine::Added(_) => {
++                    open.get_or_insert((old, new));
++                    new += 1;
++                }
++                patch::PatchLine::NoNewline => {}
++            }
++        }
++    }
++    close(&mut open, old, new, &mut out);
++    out
++}
++
+ /// The files of `text`, a unified diff, joined; `language` (the prop) is
+ /// every file's language, else each file's path decides its own; with
+ /// `ignore_whitespace`, changes only in whitespace are unchanged.
+@@ -224,7 +266,13 @@ pub(crate) fn join(text: &str, language: Option<&str>, ignore_whitespace: bool)
+     let (mut old_at, mut new_at, mut header_at) = (0, 0, 0);
+     for (index, file) in files.iter().enumerate() {
+         let (old, new, firsts) = file.texts();
+-        let model = DiffModel::compute_with(&old, &new, ignore_whitespace);
++        // The patch's own lines say what changed, as it was written (a line
++        // deleted and added again stays so); ignoring whitespace diffs the
++        // texts again.
++        let model = match ignore_whitespace {
++            true => DiffModel::compute_with(&old, &new, true),
++            false => DiffModel::joined(&old, &new, patch_changes(file)),
++        };
+         let mut headers = Vec::with_capacity(file.hunks.len());
+         let mut at_top = false;
+         let places = file.hunks.iter().zip(firsts).zip(file.text_starts());

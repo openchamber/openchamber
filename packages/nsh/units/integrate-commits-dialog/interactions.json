@@ -1,0 +1,9 @@
+[
+  {
+    "id": "integrate-commits-dialog-escape",
+    "from": "integrate",
+    "steps": [
+      { "key": "Escape" }
+    ]
+  }
+]

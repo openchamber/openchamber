@@ -12,7 +12,7 @@ import { SessionActionsMenuItems } from "./session-actions-menu-items";
 import type { SessionActionsMenuItemsProps } from "./session-actions-menu-items";
 import { contextSessionMenuSlots, dropdownSessionMenuSlots } from "./session-menu-slots";
 import type { SessionMenuSlots } from "./session-menu-slots";
-import { markdownExportUnavailableReason, useSessionMarkdownExport } from "./use-session-markdown-export";
+import { useSessionMarkdownExport } from "./use-session-markdown-export";
 
 type ReactInput = Parameters<typeof useReactSessionRowMenus>[0];
 type MenuKind = "overflow" | "context";
@@ -113,7 +113,6 @@ export function useSessionRowMenus(props: SessionRowMenusInput) {
         touch={props.mobileVariant}
         onRename={() => { rename = { kind, id: session.id, title: props.sessionTitle, rowKey: props.sessionRowKey }; }}
         onExport={() => exporter().requestExport(session, directory, node)}
-        exportUnavailableReason={props.sessionExport ? null : markdownExportUnavailableReason()}
         onMoveSession={() => moveOpen.set(true)}
         onArchive={() => props.handleDeleteSession(session, { archivedBucket: props.archivedBucket })}
         onRestore={archived ? () => props.handleRestoreSession(session) : null}

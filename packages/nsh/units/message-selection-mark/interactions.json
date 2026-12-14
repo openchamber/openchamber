@@ -1,0 +1,39 @@
+[
+  {
+    "id": "message-selection-mark-pointer-select",
+    "from": "message-selection-mark-prompt-unselected",
+    "steps": [
+      { "press": "message-selection-mark-prompt-unselected-checkbox" },
+      { "waitFor": "message-selection-mark-prompt-unselected-checkbox-mark" }
+    ]
+  },
+  {
+    "id": "message-selection-mark-pointer-deselect",
+    "from": "message-selection-mark-answer-selected",
+    "steps": [{ "press": "message-selection-mark-answer-selected-checkbox" }]
+  },
+  {
+    "id": "message-selection-mark-hover",
+    "from": "message-selection-mark-prompt-unselected",
+    "steps": [{ "hover": "message-selection-mark-prompt-unselected-checkbox" }]
+  },
+  {
+    "id": "message-selection-mark-tab-focus",
+    "from": "message-selection-mark-prompt-unselected",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "message-selection-mark-enter-preserves-selection",
+    "from": "message-selection-mark-prompt-unselected",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "message-selection-mark-space-select",
+    "from": "message-selection-mark-prompt-unselected",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "message-selection-mark-prompt-unselected-checkbox-mark" }
+    ]
+  }
+]

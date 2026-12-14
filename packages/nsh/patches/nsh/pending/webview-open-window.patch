@@ -1,0 +1,255 @@
+diff --git a/crates/nsh-platform-macos/src/lib.rs b/crates/nsh-platform-macos/src/lib.rs
+--- a/crates/nsh-platform-macos/src/lib.rs
++++ b/crates/nsh-platform-macos/src/lib.rs
+@@ -76,6 +76,7 @@
+ mod window_state;
+ 
+ pub use native::{WebAuthChallenge, on_web_auth_challenge, respond_to_web_auth};
++pub use native::{WebOpenDecision, WebOpenRequest, on_web_open_window};
+ pub use nsh_core::platform::{Appearance, Locale};
+ pub use nsh_engine::{
+     App, Bundle, ByteSize, CacheLocation, CacheOptions, CachePolicy, Limits, Root, perf,
+diff --git a/crates/nsh-platform-macos/src/native.rs b/crates/nsh-platform-macos/src/native.rs
+--- a/crates/nsh-platform-macos/src/native.rs
++++ b/crates/nsh-platform-macos/src/native.rs
+@@ -1980,6 +1980,164 @@
+ 
+ type AuthListener = Rc<dyn Fn(WebAuthChallenge)>;
+ 
++/// A page asked for a new window (`window.open`, `target=_blank`): what
++/// Electron's `setWindowOpenHandler` hears.
++pub struct WebOpenRequest {
++    /// The address the page asked to open.
++    pub url: String,
++    /// `new-window` (the page gave window features: a popup),
++    /// `background-tab` (Command held), `foreground-tab`.
++    pub disposition: &'static str,
++    /// Whether the request is a POST (a form with a body).
++    pub has_post_body: bool,
++    /// The request's `Referer`, `""` when it has none.
++    pub referrer: String,
++}
++
++/// What the app decides for a [`WebOpenRequest`], at once.
++pub enum WebOpenDecision {
++    /// Nothing opens.
++    Deny,
++    /// The URL loads in this web view instead.
++    InPlace,
++    /// A window of its own, sharing the page's process and `window.opener`
++    /// (sign-in popups need it).
++    Popup,
++    /// The app opens it itself (a tab); WebKit gets no window.
++    Handled,
++}
++
++type OpenListener = Rc<dyn Fn(WebOpenRequest) -> WebOpenDecision>;
++
++/// Lets the app decide the new windows `node`'s pages ask for; without a
++/// listener they open nothing, as before.
++pub fn on_web_open_window(node: NodeId, listener: OpenListener) -> Result<(), String> {
++    let (_, handler) = mounted_web_view(node)?;
++    handler.ivars().open_listener.replace(Some(listener));
++    Ok(())
++}
++
++thread_local! {
++    /// The popup windows pages opened, alive until they close.
++    static POPUPS: RefCell<Vec<(Retained<NSWindow>, Retained<PopupDelegate>)>> = RefCell::default();
++}
++
++define_class!(
++    /// The UI and navigation delegate of a popup's web view: `window.close()`
++    /// closes the popup, a popup's own new windows load in the popup, it
++    /// navigates only to web pages, and it gets no camera or microphone.
++    #[unsafe(super(NSObject))]
++    #[thread_kind = MainThreadOnly]
++    #[name = "NshPopupDelegate"]
++    struct PopupDelegate;
++
++    unsafe impl NSObjectProtocol for PopupDelegate {}
++
++    impl PopupDelegate {
++        #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
++        fn decide_policy(&self, _web: &AnyObject, action: &AnyObject, decide: &block2::Block<dyn Fn(isize)>) {
++            // SAFETY: WebKit's documented WKNavigationAction API.
++            let (main, url) = unsafe {
++                let frame: Option<Retained<AnyObject>> = msg_send![action, targetFrame];
++                let main = frame.is_none_or(|f| msg_send![&*f, isMainFrame]);
++                let request: Retained<AnyObject> = msg_send![action, request];
++                let url: Option<Retained<NSURL>> = msg_send![&request, URL];
++                (main, url.and_then(|u| u.absoluteString()).map(|s| s.to_string()).unwrap_or_default())
++            };
++            let scheme = url.split(':').next().unwrap_or_default().to_ascii_lowercase();
++            let allowed = match scheme.as_str() {
++                "http" | "https" => true,
++                "about" | "data" | "blob" => !main || url == "about:blank",
++                _ => false,
++            };
++            // WKNavigationActionPolicyCancel = 0, Allow = 1.
++            decide.call((isize::from(allowed),));
++        }
++
++        #[unsafe(method(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:))]
++        fn media_capture(
++            &self,
++            _web: &AnyObject,
++            _origin: &AnyObject,
++            _frame: &AnyObject,
++            _kind: isize,
++            decide: &block2::Block<dyn Fn(isize)>,
++        ) {
++            // WKPermissionDecisionDeny = 2.
++            decide.call((2,));
++        }
++
++        #[unsafe(method(webViewDidClose:))]
++        fn did_close(&self, web: &AnyObject) {
++            POPUPS.with(|popups| {
++                let mut popups = popups.borrow_mut();
++                if let Some(at) = popups.iter().position(|(window, _)| {
++                    window.contentView().is_some_and(|view| std::ptr::eq(Retained::as_ptr(&view).cast::<AnyObject>(), web))
++                }) {
++                    let (window, _) = popups.remove(at);
++                    window.close();
++                }
++            });
++        }
++
++        #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
++        fn create_web_view(
++            &self,
++            web: &AnyObject,
++            _config: &AnyObject,
++            action: &AnyObject,
++            _features: &AnyObject,
++        ) -> Option<Retained<AnyObject>> {
++            // SAFETY: WebKit's documented API.
++            unsafe {
++                let request: Retained<AnyObject> = msg_send![action, request];
++                let _: Option<Retained<AnyObject>> = msg_send![web, loadRequest: &*request];
++            }
++            None
++        }
++    }
++);
++
++/// A popup window showing a web view made with WebKit's `config` (the
++/// opener's process and `window.opener`), `features`' size or 600 × 700.
++fn open_popup(opener: &AnyObject, config: &AnyObject, features: &AnyObject) -> Option<Retained<AnyObject>> {
++    let mtm = MainThreadMarker::new()?;
++    // SAFETY: WebKit's documented WKWindowFeatures (NSNumber or nil) and
++    // AppKit's documented NSWindow API on the main thread.
++    unsafe {
++        let width: Option<Retained<AnyObject>> = msg_send![features, width];
++        let height: Option<Retained<AnyObject>> = msg_send![features, height];
++        let width = width.map(|v| -> f64 { msg_send![&*v, doubleValue] }).filter(|w| (200.0..4000.0).contains(w)).unwrap_or(600.0);
++        let height = height.map(|v| -> f64 { msg_send![&*v, doubleValue] }).filter(|h| (200.0..4000.0).contains(h)).unwrap_or(700.0);
++        let frame = NSRect::new(NSPoint::new(0.0, 0.0), CGSize::new(width, height));
++        let alloc: Allocated<AnyObject> = msg_send![class(c"WKWebView")?, alloc];
++        let web: Retained<AnyObject> = msg_send![alloc, initWithFrame: frame, configuration: config];
++        let delegate: Retained<PopupDelegate> = msg_send![super(PopupDelegate::alloc(mtm).set_ivars(())), init];
++        let _: () = msg_send![&*web, setUIDelegate: &*delegate];
++        let _: () = msg_send![&*web, setNavigationDelegate: &*delegate];
++        // NSWindowStyleMaskTitled | Closable | Miniaturizable | Resizable.
++        let window = NSWindow::initWithContentRect_styleMask_backing_defer(
++            NSWindow::alloc(mtm),
++            frame,
++            objc2_app_kit::NSWindowStyleMask(1 | 2 | 4 | 8),
++            objc2_app_kit::NSBackingStoreType::Buffered,
++            false,
++        );
++        window.setReleasedWhenClosed(false);
++        let view: &NSView = &*Retained::as_ptr(&web).cast::<NSView>();
++        window.setContentView(Some(view));
++        let opener_window: Option<Retained<NSWindow>> = opener.downcast_ref::<NSView>().and_then(|v| v.window());
++        if let Some(parent) = opener_window {
++            window.setFrameTopLeftPoint(NSPoint::new(parent.frame().origin.x + 40.0, parent.frame().origin.y + parent.frame().size.height - 40.0));
++        } else {
++            window.center();
++        }
++        window.makeKeyAndOrderFront(None);
++        POPUPS.with(|popups| popups.borrow_mut().push((window, delegate)));
++        Some(web)
++    }
++}
++
+ /// A challenge WebKit waits on: answered once, cancelled when dropped
+ /// (navigation, the view going, a newer challenge, an app that gave up).
+ struct PendingAuth {
+@@ -2049,6 +2207,8 @@
+ struct WebIvars {
+     /// The app's listener for HTTP sign-in challenges.
+     auth_listener: RefCell<Option<AuthListener>>,
++    /// The app's decision for the new windows the page asks for.
++    open_listener: RefCell<Option<OpenListener>>,
+     /// The challenge the page waits on.
+     auth_pending: RefCell<Option<PendingAuth>>,
+     auth_next_id: Cell<u64>,
+@@ -2300,6 +2460,58 @@
+         /// HTTP Basic and Digest sign-in of the page's server, to the
+         /// app's listener; everything else (TLS trust, client
+         /// certificates, proxies) keeps WebKit's own handling.
++        /// `window.open` and `target=_blank`: the app's listener decides.
++        #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
++        fn create_web_view(
++            &self,
++            web: &AnyObject,
++            config: &AnyObject,
++            action: &AnyObject,
++            features: &AnyObject,
++        ) -> Option<Retained<AnyObject>> {
++            // `method_id` wraps the return value: no early return in this body.
++            let listener = self.ivars().open_listener.borrow().clone();
++            listener.and_then(|listener| {
++            // SAFETY: WebKit's documented WKNavigationAction, NSURLRequest and
++            // WKWindowFeatures getters.
++            let (url, method, referrer, command, sized, request) = unsafe {
++                let request: Retained<AnyObject> = msg_send![action, request];
++                let url: Option<Retained<NSURL>> = msg_send![&*request, URL];
++                let method: Option<Retained<NSString>> = msg_send![&*request, HTTPMethod];
++                let referrer: Option<Retained<NSString>> =
++                    msg_send![&*request, valueForHTTPHeaderField: &*NSString::from_str("Referer")];
++                let flags: usize = msg_send![action, modifierFlags];
++                let width: Option<Retained<AnyObject>> = msg_send![features, width];
++                let height: Option<Retained<AnyObject>> = msg_send![features, height];
++                (
++                    url.and_then(|u| u.absoluteString()).map(|s| s.to_string()).unwrap_or_default(),
++                    method.map(|m| m.to_string()).unwrap_or_default(),
++                    referrer.map(|r| r.to_string()).unwrap_or_default(),
++                    flags & (1 << 20) != 0,
++                    width.is_some() || height.is_some(),
++                    request,
++                )
++            };
++            let disposition = if sized {
++                "new-window"
++            } else if command {
++                "background-tab"
++            } else {
++                "foreground-tab"
++            };
++            let has_post_body = method.eq_ignore_ascii_case("POST");
++            match listener(WebOpenRequest { url, disposition, has_post_body, referrer }) {
++                WebOpenDecision::Popup => open_popup(web, config, features),
++                WebOpenDecision::InPlace => {
++                    // SAFETY: WebKit's documented API.
++                    let _: Option<Retained<AnyObject>> = unsafe { msg_send![web, loadRequest: &*request] };
++                    None
++                }
++                WebOpenDecision::Deny | WebOpenDecision::Handled => None,
++            }
++            })
++        }
++
+         #[unsafe(method(webView:didReceiveAuthenticationChallenge:completionHandler:))]
+         fn did_receive_authentication_challenge(
+             &self,
+@@ -2432,6 +2644,7 @@
+     ) -> Retained<Self> {
+         let this = Self::alloc(mtm).set_ivars(WebIvars {
+             auth_listener: RefCell::default(),
++            open_listener: RefCell::default(),
+             auth_pending: RefCell::default(),
+             auth_next_id: Cell::default(),
+             emitter,

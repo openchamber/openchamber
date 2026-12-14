@@ -1,0 +1,6 @@
+[
+  {"id":"pull-request-view-retry-discovery","from":"pull-request-view-discovery-failed","steps":[{"focus":"pull-request-view-discovery-failed-retry"},{"key":"Enter"}]},
+  {"id":"pull-request-view-repository-picker-open","from":"pull-request-view-picker","steps":[{"focus":"pull-request-view-picker-picker-trigger"},{"key":"Enter"}]},
+  {"id":"pull-request-view-repository-picker-dismissed","from":"pull-request-view-picker","steps":[{"focus":"pull-request-view-picker-picker-trigger"},{"key":"Enter"},{"key":"Escape"}]},
+  {"id":"pull-request-view-repository-switched","from":"pull-request-view-picker","steps":[{"focus":"pull-request-view-picker-picker-trigger"},{"key":"Enter"},{"key":"ArrowDown"},{"key":"Enter"}]}
+]

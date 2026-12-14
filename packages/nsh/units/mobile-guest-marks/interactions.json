@@ -1,0 +1,9 @@
+[
+  { "id": "mobile-guest-marks-open-panel", "from": "mobile-guest-marks", "steps": [{ "press": "mobile-guest-marks-linear" }, { "waitFor": "mobile-guest-marks-row-opened" }, { "waitFor": "mobile-guest-marks-workspace-opened" }] },
+  { "id": "mobile-guest-marks-link", "from": "mobile-guest-marks", "steps": [{ "press": "mobile-guest-marks-sentry" }, { "waitFor": "mobile-guest-marks-url-opened" }, { "waitFor": "toast-1" }] },
+  { "id": "mobile-guest-marks-panel-fallback", "from": "mobile-guest-marks-unavailable", "steps": [{ "press": "mobile-guest-marks-unavailable-linear" }, { "waitFor": "mobile-guest-marks-row-opened" }, { "waitFor": "mobile-guest-marks-url-opened" }, { "waitFor": "toast-1" }] },
+  { "id": "mobile-guest-marks-missing-guest", "from": "mobile-guest-marks-narrow", "steps": [{ "press": "mobile-guest-marks-narrow-linear" }, { "waitFor": "mobile-guest-marks-url-opened" }, { "waitFor": "toast-1" }] },
+  { "id": "mobile-guest-marks-toast-only", "from": "mobile-guest-marks-one", "steps": [{ "press": "mobile-guest-marks-one-ci" }, { "waitFor": "toast-1" }] },
+  { "id": "mobile-guest-marks-desktop-panel-toast", "from": "mobile-guest-marks-desktop-panel", "steps": [{ "press": "mobile-guest-marks-desktop-panel-desktop" }, { "waitFor": "toast-1" }] },
+  { "id": "mobile-guest-marks-enabled-images-skip-keyboard", "from": "mobile-guest-marks", "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "waitFor": "mobile-guest-marks-after-focused" }, { "key": "Enter" }, { "key": "Space" }] }
+]

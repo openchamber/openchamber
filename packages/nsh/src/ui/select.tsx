@@ -1,6 +1,6 @@
-import { signal, Text, View } from "nsh";
+import { platform, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
-import { Select as BaseSelect } from "nsh/base";
+import { Popover, Select as BaseSelect } from "nsh/base";
 
 import { MenuTooltipScope, useMenuTooltipScope } from "./dropdown-menu/menu-window-dismiss";
 import { FLOATING_SHADOW } from "./elevation";
@@ -31,7 +31,17 @@ export type SelectProps = {
   triggerClass?: string;
   popupClass?: string;
   testID?: string;
+  popover?: boolean;
 };
+
+// React's SelectContent is at least 8rem wide (min-w-[8rem]) as well as at least its trigger, unless it fits its content.
+const POPUP_MIN_WIDTH = 128;
+// With fitContent React's popup is as wide as its widest row (w-max min-w-0), narrower than the trigger when the rows
+// are. The host keeps a popup at least as wide as its trigger but honours a max width, so the popup is capped at the
+// widest row content measured: + the row's ps-2 / pe-8, the list's p-1 on both sides and the popup's pr-1.5.
+const FIT_CONTENT_CHROME = 8 + 32 + 8 + 6;
+// Phones and tablets show the list as a bottom sheet, which popupStyle also styles: no width cap there.
+const sheetList = () => platform.idiom === "phone" || platform.idiom === "pad";
 
 export function Select(props: SelectProps) {
   const own = signal<string | null>(props.defaultValue ?? null);
@@ -39,9 +49,80 @@ export function Select(props: SelectProps) {
   const tooltipScope = useMenuTooltipScope(() => props.open ?? ownOpen());
   const value = () => (props.value !== undefined ? props.value : own());
   const triggerWidth = signal(0);
+  const fitPopup = () => props.fitContent === true && !sheetList();
+  // Widest row content (its max-content width: the measured view never shrinks) for the current options; it only grows.
+  const contentWidth = signal(0);
+  // Keyed on what the rows show, not the array: hosts rebuild their options on every render.
+  let measuredFor = "";
+  const measure = (width: number) => {
+    const key = props.options.map((option) => `${option.value}\u0000${option.title}`).join("\u0001");
+    if (measuredFor !== key) { measuredFor = key; contentWidth.set(0); }
+    if (width > contentWidth()) contentWidth.set(width);
+  };
   const chosen = () => props.options.find((option) => option.value === value());
   const groups = () => [...new Set(props.options.map((option) => option.group ?? ""))];
   const optionOf = (entryValue: string) => props.options.find((option) => option.value === entryValue);
+  const opened = () => (props.open !== undefined ? props.open : ownOpen());
+  const setOpened = (next: boolean) => {
+    if (props.open === undefined) ownOpen.set(next);
+    props.onOpenChange?.(next);
+  };
+
+  if (props.popover) {
+    return (
+      <Popover
+        open={opened()}
+        onOpenChange={({ open }) => setOpened(open)}
+        placement={props.side ?? "bottom"}
+        align={props.align ?? "start"}
+        offset={props.sideOffset ?? 4}
+        margin={8}
+        popupClass={`relative rounded-xl bg-oc-glass-popover pr-1.5 text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] transition duration-[251ms] ease-out ${FLOATING_SHADOW} ${props.popupClass ?? ""}`}
+        popupStyle={{ minWidth: Math.max(155, triggerWidth() + 30) }}
+        trigger={
+          <SelectTrigger
+            testID={props.testID}
+            value={chosen()?.title ?? props.placeholder ?? ""}
+            placeholder={chosen() === undefined}
+            label={props.label}
+            disabled={props.disabled}
+            invalid={props.invalid}
+            onWidth={(width) => triggerWidth.set(width)}
+            class={props.triggerClass}
+          >
+            {props.renderValue ? props.renderValue(chosen()) : undefined}
+          </SelectTrigger>
+        }
+      >
+        <View role="listbox" class="w-full p-1">
+          {props.options.map((option) => {
+            const selected = option.value === value();
+            return (
+              <View
+                role="option"
+                accessibilityLabel={option.title}
+                accessibilityState={{ selected, disabled: option.disabled === true }}
+                onPress={() => {
+                  if (option.disabled) return;
+                  own.set(option.value);
+                  props.onValueChange?.(option.value);
+                  setOpened(false);
+                }}
+                class="group relative w-full flex-row items-center rounded-[9px] text-[16px] leading-[23px] text-surface-elevated-foreground"
+              >
+                <View class={`relative min-w-0 flex-1 flex-row items-center gap-2 rounded-[9px] py-1.5 pe-8 ps-2 ${selected ? "bg-interactive-hover" : "hover:bg-interactive-hover"}`}>
+                  {props.renderOption ? props.renderOption(option) : <Text class="min-w-0 shrink">{option.title}</Text>}
+                  <View class={`absolute end-2 size-3.5 items-center justify-center ${selected ? "" : "opacity-0"}`}>
+                    <Icon name="check" class="text-foreground" />
+                  </View>
+                </View>
+              </View>
+            );
+          })}
+        </View>
+      </Popover>
+    );
+  }
 
   return (
     <BaseSelect
@@ -71,7 +152,9 @@ export function Select(props: SelectProps) {
         props.onOpenChange?.(open);
       }}
       popupClass={`relative rounded-xl bg-oc-glass-popover pr-1.5 text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] transition duration-[251ms] ease-out ${FLOATING_SHADOW} ${props.popupClass ?? ""}`}
-      popupStyle={props.fitContent ? undefined : { minWidth: triggerWidth() + 6 }}
+      popupStyle={props.fitContent
+        ? (fitPopup() && contentWidth() > 0 ? { maxWidth: Math.ceil(contentWidth()) + FIT_CONTENT_CHROME } : undefined)
+        : { minWidth: Math.max(POPUP_MIN_WIDTH, triggerWidth() + 6) }}
       popupStartingClass="opacity-0 scale-95"
       popupEndingClass="opacity-0 scale-95 duration-[110ms] ease-in"
       listClass={`p-1 ${props.fitContent ? "" : "w-full"}`}
@@ -93,7 +176,11 @@ export function Select(props: SelectProps) {
         return (
           <View testID={props.testID ? `${props.testID}-item-${entry.value}` : undefined} class="relative flex-1 flex-row items-center gap-2 rounded-[9px] py-1.5 pe-8 ps-2 group-hover:bg-interactive-hover group-focus:bg-interactive-hover group-disabled:opacity-50">
             <MenuTooltipScope.Provider value={tooltipScope}>
-              {option && props.renderOption ? props.renderOption(option) : <Text class="shrink">{entry.title}</Text>}
+              {fitPopup() ? (
+                <View class="shrink-0 flex-row items-center gap-2" onLayout={({ bounds }) => measure(bounds.size.width)}>
+                  {option && props.renderOption ? props.renderOption(option) : <Text class="shrink">{entry.title}</Text>}
+                </View>
+              ) : option && props.renderOption ? props.renderOption(option) : <Text class="shrink">{entry.title}</Text>}
             </MenuTooltipScope.Provider>
             <View class="absolute end-2 size-3.5 items-center justify-center opacity-0 group-selected:opacity-100">
               <Icon name="check" class="text-foreground" />

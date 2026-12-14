@@ -1,0 +1,37 @@
+[
+  {
+    "id": "guest-popover-sheet-opened",
+    "from": "guest-popover-sheet-closed",
+    "steps": [{ "press": "guest-popover-sheet-open" }, { "waitFor": "panel-close" }]
+  },
+  {
+    "id": "guest-popover-sheet-close-hover",
+    "from": "guest-popover-sheet-base",
+    "steps": [{ "hover": "panel-close" }]
+  },
+  {
+    "id": "guest-popover-sheet-closed-by-button",
+    "from": "guest-popover-sheet-base",
+    "steps": [{ "press": "panel-close" }, { "waitFor": "guest-popover-sheet-open" }]
+  },
+  {
+    "id": "guest-popover-sheet-closed-by-backdrop",
+    "from": "guest-popover-sheet-base",
+    "steps": [{ "press": "panel-overlay" }, { "waitFor": "guest-popover-sheet-open" }]
+  },
+  {
+    "id": "guest-popover-sheet-closed-by-escape",
+    "from": "guest-popover-sheet-base",
+    "steps": [{ "key": "Escape" }, { "waitFor": "guest-popover-sheet-open" }]
+  },
+  {
+    "id": "guest-popover-sheet-stays-open-after-guest-press",
+    "from": "guest-popover-sheet-base",
+    "steps": [{ "press": "guest-popover-sheet-guest-action" }, { "waitFor": "panel-close" }]
+  },
+  {
+    "id": "guest-popover-sheet-closed-by-host-dialog",
+    "from": "guest-popover-sheet-base",
+    "steps": [{ "press": "guest-popover-sheet-host-action" }, { "waitFor": "guest-popover-sheet-open" }]
+  }
+]

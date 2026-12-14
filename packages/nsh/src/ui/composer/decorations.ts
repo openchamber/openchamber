@@ -1,16 +1,18 @@
-import { platform, token } from "nsh";
+import { platform, signal, token } from "nsh";
 import type { InputDecoration } from "nsh/base";
 import { FileIcons } from "openchamber-native";
 import type { Chip, Reading, Segment } from "openchamber-native";
 
 import { fileTypeIconName } from "@/lib/fileTypeIconName";
 
+import { fileTypeIconAsset } from "../file-type-icon";
 import { CHIP_ICONS } from "./chipIcons";
 import type { ChipIcon } from "./chipIcons";
 
 export type ChipStyle = { fontSize: number; light: boolean; pressable: (chip: Chip) => boolean };
 
-export const CHIPS_LIKE_REACT = platform.os === "macos" || platform.os === "linux" || platform.os === "windows";
+// The web build runs where React's own composer runs (ReferenceChipWidget), on any form factor.
+export const CHIPS_LIKE_REACT = platform.os === "macos" || platform.os === "linux" || platform.os === "windows" || platform.os === "web";
 
 const IMAGE_EXTENSIONS = /\.(png|jpe?g|gif|webp|heic|avif|bmp|svg|tiff?)$/i;
 
@@ -72,12 +74,34 @@ function clipLabel(label: string): string {
 
 const fileIcons = new Map<string, string>();
 
+/** Bumps when a file type icon finishes loading, for the composers to paint their chips again. */
+export const fileIconRevision = signal(0);
+
+/**
+ * The web runtime leaves packages/ui's sprite out of `FileIcons` (the page has it), so there the
+ * chip reads the same icon from the app's own file type assets. Until it arrives the chip keeps
+ * the generic file glyph.
+ */
+function loadFileIcon(id: string, name: string, light: boolean) {
+  fileIcons.set(id, "");
+  const asset = fileTypeIconAsset(name, undefined, light ? "light" : "dark");
+  void fetch(asset.url)
+    .then((response) => (response.ok ? response.text() : ""))
+    .then((svg) => {
+      if (!svg.includes("<svg")) return;
+      fileIcons.set(id, svg);
+      fileIconRevision.update((n) => n + 1);
+    })
+    .catch(() => undefined);
+}
+
 function fileIcon(name: string, light: boolean): string {
   const id = fileTypeIconName(name, { themeVariant: light ? "light" : "dark" });
   let svg = fileIcons.get(id);
   if (svg === undefined) {
     svg = FileIcons.svg(id);
-    fileIcons.set(id, svg);
+    if (svg) fileIcons.set(id, svg);
+    else loadFileIcon(id, name, light);
   }
   return svg;
 }

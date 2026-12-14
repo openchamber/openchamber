@@ -1,0 +1,60 @@
+[
+  {
+    "id": "desktop-host-switcher-inline-hover",
+    "from": "desktop-host-switcher-inline-base",
+    "steps": [{ "hover": "desktop-host-switcher-inline-base" }]
+  },
+  {
+    "id": "desktop-host-switcher-inline-keyboard-focus",
+    "from": "desktop-host-switcher-inline-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "desktop-host-switcher-inline-open",
+    "from": "desktop-host-switcher-inline-base",
+    "steps": [
+      { "press": "desktop-host-switcher-inline-base" },
+      { "waitFor": "desktop-host-switcher-inline-base-dialog" }
+    ]
+  },
+  {
+    "id": "desktop-host-switcher-inline-enter",
+    "from": "desktop-host-switcher-inline-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "desktop-host-switcher-inline-base-dialog" }
+    ]
+  },
+  {
+    "id": "desktop-host-switcher-inline-space",
+    "from": "desktop-host-switcher-inline-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": " " },
+      { "waitFor": "desktop-host-switcher-inline-base-dialog" }
+    ]
+  },
+  {
+    "id": "desktop-host-switcher-inline-escape",
+    "from": "desktop-host-switcher-inline-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "desktop-host-switcher-inline-base-dialog" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "desktop-host-switcher-inline-reopen",
+    "from": "desktop-host-switcher-inline-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "desktop-host-switcher-inline-base-dialog" },
+      { "key": "Escape" },
+      { "key": "Enter" },
+      { "waitFor": "desktop-host-switcher-inline-base-dialog" }
+    ]
+  }
+]

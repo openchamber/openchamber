@@ -1,0 +1,53 @@
+[
+  {
+    "id": "status-row-container-hover-background",
+    "from": "status-row-container-background",
+    "steps": [
+      { "hover": "status-row-container-background-background" },
+      { "waitFor": "status-row-container-background-background-tooltip" }
+    ]
+  },
+  {
+    "id": "status-row-container-focus-background",
+    "from": "status-row-container-background",
+    "steps": [
+      { "focus": "status-row-container-background-background" },
+      { "waitFor": "status-row-container-background-background-tooltip" }
+    ]
+  },
+  {
+    "id": "status-row-container-dismiss-background-tooltip",
+    "from": "status-row-container-background",
+    "steps": [
+      { "hover": "status-row-container-background-background" },
+      { "waitFor": "status-row-container-background-background-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "status-row-container-press-background",
+    "from": "status-row-container-background",
+    "steps": [{ "press": "status-row-container-background-background" }]
+  },
+  {
+    "id": "status-row-container-enter-background",
+    "from": "status-row-container-background",
+    "steps": [
+      { "focus": "status-row-container-background-background" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "status-row-container-space-background",
+    "from": "status-row-container-background",
+    "steps": [
+      { "focus": "status-row-container-background-background" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "status-row-container-background-shortcut",
+    "from": "status-row-container-background",
+    "steps": [{ "key": "Control+Shift+b" }]
+  }
+]

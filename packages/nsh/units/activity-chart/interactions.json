@@ -1,0 +1,4 @@
+[
+  { "id": "activity-daily-bar-hover", "from": "activity-daily", "steps": [{ "hover": "activity-daily-bars" }, { "waitFor": "activity-daily-tooltip" }] },
+  { "id": "activity-daily-bars-focus", "from": "activity-daily", "steps": [{ "focus": "activity-daily-bars" }, { "key": "Home" }, { "waitFor": "activity-daily-tooltip" }] }
+]

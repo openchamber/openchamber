@@ -1,4 +1,4 @@
-import { cleanup, effect, Text, View } from "nsh";
+import { cleanup, effect, signal, Text, View } from "nsh";
 import { Perf } from "openchamber-native";
 
 import type { TranscriptSource } from "../sources/transcript-source";
@@ -6,11 +6,14 @@ import { Sidebar } from "../layout/Sidebar";
 import { createSessionsStore } from "../stores/sessions";
 import { createTranscriptStore } from "../stores/transcript";
 import { Composer } from "../ui/composer/Composer";
+import { createComposerTailInset } from "./composer-presentation";
 import { Transcript } from "./Transcript";
 
 const STREAM_PROMPT = "Explain the next part in depth.";
 
 export function ChatScreen(props: { source: TranscriptSource; onSelection?: (text: string) => void }) {
+  const composerExpanded = signal(false);
+  const composerTail = createComposerTailInset(composerExpanded);
   const transcript = createTranscriptStore(props.source);
   const sessions = createSessionsStore();
   const now = Date.now();
@@ -61,9 +64,18 @@ export function ChatScreen(props: { source: TranscriptSource; onSelection?: (tex
           <Text class="text-[14px] font-medium text-foreground whitespace-nowrap">{transcript.session()?.title ?? ""}</Text>
         </View>
         <View class="flex-1">
-          <Transcript store={transcript} />
-          <View class="absolute bottom-0 inset-x-0 items-center px-6 pb-4">
-            <Composer sendDisabled={transcript.busy()} onSend={({ text, attachments }) => void transcript.send(transcript.session()?.id ?? "", { text, attachments })} />
+          <View class="flex-1" accessibilityElementsHidden={composerExpanded()}>
+            <Transcript store={transcript} tailReserve={composerTail.tailInset()} />
+          </View>
+          <View
+            class={`absolute bottom-0 inset-x-0 items-center px-6 pb-4 ${composerExpanded() ? "top-0 bg-background pt-4" : ""}`}
+            onLayout={composerTail.onLayout}
+          >
+            <Composer
+              sendDisabled={transcript.busy()}
+              onExpandedChange={(expanded) => composerExpanded.set(expanded)}
+              onSend={({ text, attachments }) => void transcript.send(transcript.session()?.id ?? "", { text, attachments })}
+            />
             <Text class="text-[12.5px] text-muted-foreground">
               {transcript.busy() ? "Working" : "perf/agent-20tools-300cps"}
             </Text>

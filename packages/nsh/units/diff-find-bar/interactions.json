@@ -1,0 +1,82 @@
+[
+  {
+    "id": "previous-press",
+    "from": "diff-find-bar-matches",
+    "steps": [{ "press": "diff-find-bar-matches-previous" }]
+  },
+  {
+    "id": "next-press",
+    "from": "diff-find-bar-matches",
+    "steps": [{ "press": "diff-find-bar-matches-next" }]
+  },
+  {
+    "id": "close-press",
+    "from": "diff-find-bar-matches",
+    "steps": [{ "press": "diff-find-bar-matches-close" }]
+  },
+  {
+    "id": "previous-tooltip",
+    "from": "diff-find-bar-matches",
+    "steps": [{ "hover": "diff-find-bar-matches-previous" }, { "waitFor": "diff-find-bar-matches-previous-tooltip" }]
+  },
+  {
+    "id": "next-tooltip",
+    "from": "diff-find-bar-matches",
+    "steps": [{ "hover": "diff-find-bar-matches-next" }, { "waitFor": "diff-find-bar-matches-next-tooltip" }]
+  },
+  {
+    "id": "close-tooltip",
+    "from": "diff-find-bar-matches",
+    "steps": [{ "hover": "diff-find-bar-matches-close" }, { "waitFor": "diff-find-bar-matches-close-tooltip" }]
+  },
+  {
+    "id": "disabled-tooltip",
+    "from": "diff-find-bar-no-matches",
+    "steps": [{ "hover": "diff-find-bar-no-matches-next-trigger" }, { "waitFor": "diff-find-bar-no-matches-next-tooltip" }]
+  },
+  {
+    "id": "input-change",
+    "from": "diff-find-bar-empty",
+    "steps": [{ "type": "diff-find-bar-empty-input", "text": "x" }]
+  },
+  {
+    "id": "input-next",
+    "from": "diff-find-bar-matches",
+    "steps": [{ "focus": "diff-find-bar-matches-input" }, { "key": "Enter" }]
+  },
+  {
+    "id": "input-previous",
+    "from": "diff-find-bar-matches",
+    "steps": [{ "focus": "diff-find-bar-matches-input" }, { "key": "Shift+Enter" }]
+  },
+  {
+    "id": "input-close",
+    "from": "diff-find-bar-empty",
+    "steps": [{ "focus": "diff-find-bar-empty-input" }, { "key": "Escape" }]
+  },
+  {
+    "id": "keyboard-previous",
+    "from": "diff-find-bar-matches",
+    "steps": [{ "focus": "diff-find-bar-matches-input" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "keyboard-next",
+    "from": "diff-find-bar-matches",
+    "steps": [{ "focus": "diff-find-bar-matches-input" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "keyboard-skips-disabled",
+    "from": "diff-find-bar-no-matches",
+    "steps": [{ "focus": "diff-find-bar-no-matches-input" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "keyboard-focus-fill",
+    "from": "diff-find-bar-matches",
+    "steps": [{ "focus": "diff-find-bar-matches-input" }, { "key": "Tab" }]
+  },
+  {
+    "id": "refocus-and-select",
+    "from": "diff-find-bar-refocus",
+    "steps": [{ "press": "diff-find-bar-refocus-request" }]
+  }
+]

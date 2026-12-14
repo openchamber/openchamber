@@ -1,0 +1,68 @@
+[
+  {
+    "id": "composer-action-buttons-queue-hover",
+    "from": "composer-action-buttons-queue",
+    "steps": [
+      { "hover": "composer-action-buttons-queue-send" },
+      { "waitFor": "composer-action-buttons-queue-send-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "composer-action-buttons-disabled-hover",
+    "from": "composer-action-buttons-empty",
+    "steps": [
+      { "hover": "composer-action-buttons-empty-send" },
+      { "waitFor": "composer-action-buttons-empty-send-tooltip" }
+    ]
+  },
+  {
+    "id": "composer-action-buttons-long-hover",
+    "from": "composer-action-buttons-long",
+    "steps": [
+      { "hover": "composer-action-buttons-long-send" },
+      { "waitFor": "composer-action-buttons-long-send-tooltip" }
+    ]
+  },
+  {
+    "id": "composer-action-buttons-stop-hover",
+    "from": "composer-action-buttons-stop",
+    "steps": [
+      { "hover": "composer-action-buttons-stop-stop" },
+      { "waitFor": "composer-action-buttons-stop-stop-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "composer-action-buttons-bare-stop-hover",
+    "from": "composer-action-buttons-paired",
+    "steps": [
+      { "hover": "composer-action-buttons-paired-stop" },
+      { "waitFor": "composer-action-buttons-paired-stop-tooltip" }
+    ]
+  },
+  {
+    "id": "composer-action-buttons-keyboard-dismiss",
+    "from": "composer-action-buttons-send",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "composer-action-buttons-send-send-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "composer-action-buttons-keyboard-send",
+    "from": "composer-action-buttons-send",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "composer-action-buttons-pointer-stop",
+    "from": "composer-action-buttons-paired",
+    "steps": [
+      { "press": "composer-action-buttons-paired-stop" }
+    ]
+  }
+]

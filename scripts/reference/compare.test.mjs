@@ -207,3 +207,21 @@ test("a wrapped reference text pairs with the lines that spell it; rows past a v
   const joined = tree(codeLine(2, "alphabeta", [61, 148, 300, 20]), codeLine(3, "gamma", [61, 168, 40, 20]))
   assert.equal(compareTrees(reference, joined).hints.some(({ hint }) => hint.startsWith("missing in NSH")), true)
 })
+
+test("a text that repeats pairs with the nearest one, whatever order the trees list them in", () => {
+  const brace = (id, y) => ({ id, parent: 0, kind: "Text", bounds: [16, y, 8, 14], text: { content: "}", box: [16, y, 8, 14], lines: 1, font: { family: "Mono", size: 12, weight: 400, lineHeight: 20 }, color: "#262521ff" } })
+  const left = { format: "oc-layout/1", nodes: [{ id: 0, parent: null, kind: "Root", bounds: [0, 0, 800, 600] }, brace(1, 20), brace(2, 200), brace(3, 400)] }
+  const right = { format: "oc-layout/1", nodes: [{ id: 0, parent: null, kind: "Root", bounds: [0, 0, 800, 600] }, brace(7, 400), brace(8, 20), brace(9, 200)] }
+  assert.deepEqual(compareTrees(left, right).hints, [])
+  const moved = { format: "oc-layout/1", nodes: [{ id: 0, parent: null, kind: "Root", bounds: [0, 0, 800, 600] }, brace(7, 400), brace(8, 20), brace(9, 230)] }
+  assert.deepEqual(compareTrees(left, moved).hints.map(({ hint }) => hint), ["middle y +30 px"])
+})
+
+test("a text whose one visible run has its own color is compared by that run's color", () => {
+  const root = { id: 0, parent: null, kind: "Root", bounds: [0, 0, 800, 600] }
+  const font = { family: "Mono", size: 12, weight: 400, lineHeight: 20 }
+  const left = { format: "oc-layout/1", nodes: [root, { id: 1, parent: 0, kind: "Text", bounds: [16, 20, 120, 14], text: { content: "// arrival order", box: [16, 20, 120, 14], lines: 1, font, color: "#262521ff", runs: [{ content: " ", font, color: "#6b6b61ff" }, { content: "// arrival order", font, color: "#6c826cff" }] } }] }
+  const right = (color) => ({ format: "oc-layout/1", nodes: [root, { id: 2, parent: 0, kind: "Text", bounds: [16, 20, 120, 14], text: { content: "// arrival order", lines: 1, font, color } }] })
+  assert.deepEqual(compareTrees(left, right("#6c826cff")).hints, [])
+  assert.deepEqual(compareTrees(left, right("#262521ff")).hints.map(({ hint }) => hint), ["color #262521ff instead of #6c826cff"])
+})

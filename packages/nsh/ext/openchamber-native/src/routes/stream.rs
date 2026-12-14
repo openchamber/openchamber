@@ -122,7 +122,7 @@ fn start(server: Server, path: String, headers: Vec<(String, String)>) -> Result
             &abort,
             |head| {
                 answered = true;
-                queue(RouteStreamEvent::open(head.status, head.content_type.clone())) && head.status == 200
+                queue(RouteStreamEvent::open(head.status, head.content_type.clone(), head.content_length)) && head.status == 200
             },
             |bytes| queue(RouteStreamEvent::bytes(bytes)),
         );
@@ -360,6 +360,25 @@ mod tests {
         assert_eq!(kinds(&steps), ["error"]);
         assert_eq!(steps[0].message.as_deref(), Some("Could not reach the OpenChamber server"));
         assert!(!registered(id));
+    }
+
+    #[cfg(feature = "desktop-sidecar-bearer")]
+    #[test]
+    fn a_forwarded_event_stream_uses_the_ready_sidecar_bearer() {
+        let (listener, hub) = listen();
+        let token = format!("oc_client_desktop_{}", "x".repeat(43));
+        let expected = format!("authorization: bearer {token}");
+        let sidecar = Server::from_loopback_bearer(&hub, &token, || true).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, request) = accept(&listener);
+            stream.write_all(EVENT_STREAM_HEAD).unwrap();
+            request
+        });
+        let (id, reader) = start(sidecar, "/api/openchamber/events".to_owned(), Vec::new()).unwrap();
+        let steps = read_to_the_end(id);
+        reader.join().unwrap();
+        assert_eq!(kinds(&steps), ["open", "end"]);
+        assert!(server.join().unwrap().contains(&expected));
     }
 
     #[test]

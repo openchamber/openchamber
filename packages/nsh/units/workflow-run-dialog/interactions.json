@@ -1,0 +1,199 @@
+[
+  {
+    "id": "workflow-run-dialog-empty-args-required",
+    "from": "workflow-run-dialog-empty-args",
+    "steps": [
+      { "press": "workflow-run-dialog-empty-args-confirm" },
+      { "waitFor": "workflow-run-dialog-empty-args-error" }
+    ]
+  },
+  {
+    "id": "workflow-run-dialog-empty-args-integer",
+    "from": "workflow-run-dialog-empty-args",
+    "steps": [
+      { "type": "workflow-run-dialog-empty-args-arg-release-control", "text": "v1.4.0" },
+      { "type": "workflow-run-dialog-empty-args-arg-attempts-control", "text": ".5" },
+      { "press": "workflow-run-dialog-empty-args-confirm" },
+      { "waitFor": "workflow-run-dialog-empty-args-error" }
+    ]
+  },
+  {
+    "id": "workflow-run-dialog-empty-args-number",
+    "from": "workflow-run-dialog-empty-args",
+    "steps": [
+      { "type": "workflow-run-dialog-empty-args-arg-release-control", "text": "v1.4.0" },
+      { "type": "workflow-run-dialog-empty-args-arg-budget-control", "text": "two" },
+      { "press": "workflow-run-dialog-empty-args-confirm" },
+      { "waitFor": "workflow-run-dialog-empty-args-error" }
+    ]
+  },
+  {
+    "id": "workflow-run-dialog-choice-invalid-error",
+    "from": "workflow-run-dialog-choice-invalid",
+    "steps": [
+      { "press": "workflow-run-dialog-choice-invalid-confirm" },
+      { "waitFor": "workflow-run-dialog-choice-invalid-error" }
+    ]
+  },
+  {
+    "id": "workflow-run-dialog-refused-error",
+    "from": "workflow-run-dialog-refused",
+    "steps": [
+      { "press": "workflow-run-dialog-refused-confirm" },
+      { "waitFor": "workflow-run-dialog-refused-error" }
+    ]
+  },
+  {
+    "id": "workflow-run-dialog-pending-busy",
+    "from": "workflow-run-dialog-pending",
+    "steps": [
+      { "press": "workflow-run-dialog-pending-confirm" },
+      { "key": "Escape" },
+      { "press": "workflow-run-dialog-pending-close" },
+      { "type": "workflow-run-dialog-pending-arg-budget-control", "text": "4.5" },
+      { "waitFor": "workflow-run-dialog-pending-popup" }
+    ]
+  },
+  {
+    "id": "workflow-run-dialog-switch-key",
+    "from": "workflow-run-dialog",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "workflow-run-dialog-switch-on",
+    "from": "workflow-run-dialog-empty-args",
+    "steps": [
+      { "press": "workflow-run-dialog-empty-args-arg-dryRun-control" }
+    ]
+  },
+  {
+    "id": "workflow-run-dialog-choice-open",
+    "from": "workflow-run-dialog",
+    "steps": [
+      { "press": "workflow-run-dialog-arg-channel-control" },
+      { "waitFor": "workflow-run-dialog-arg-channel-control-item-beta" }
+    ]
+  },
+  {
+    "id": "workflow-run-dialog-choice-press",
+    "from": "workflow-run-dialog",
+    "steps": [
+      { "press": "workflow-run-dialog-arg-channel-control" },
+      { "waitFor": "workflow-run-dialog-arg-channel-control-item-stable" },
+      { "press": "workflow-run-dialog-arg-channel-control-item-stable" }
+    ]
+  },
+  {
+    "id": "workflow-run-dialog-choice-key",
+    "from": "workflow-run-dialog-choice-invalid",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "workflow-run-dialog-choice-invalid-arg-channel-control-item-nightly" },
+      { "key": "End" },
+      { "key": "ArrowUp" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "workflow-run-dialog-choice-escape",
+    "from": "workflow-run-dialog",
+    "steps": [
+      { "press": "workflow-run-dialog-arg-channel-control" },
+      { "waitFor": "workflow-run-dialog-arg-channel-control-item-beta" },
+      { "key": "Escape" },
+      { "waitFor": "workflow-run-dialog-popup" }
+    ]
+  },
+  {
+    "id": "workflow-run-dialog-input-autofocus",
+    "from": "workflow-run-dialog-empty-args",
+    "steps": [{ "key": "v" }, { "key": "Enter" }]
+  },
+  {
+    "id": "workflow-run-dialog-textarea-newline",
+    "from": "workflow-run-dialog-textarea-first",
+    "steps": [{ "key": "a" }, { "key": "Enter" }, { "key": "b" }]
+  },
+  {
+    "id": "workflow-run-dialog-implicit-submit",
+    "from": "workflow-run-dialog-one-field",
+    "steps": [
+      { "type": "workflow-run-dialog-one-field-arg-prs-control", "text": "4, 7" },
+      { "key": "Enter" },
+      { "waitFor": "workflow-run-dialog-one-field-reopen" }
+    ]
+  },
+  {
+    "id": "workflow-run-dialog-cancel-key",
+    "from": "workflow-run-dialog-no-args",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "workflow-run-dialog-no-args-reopen" }
+    ]
+  },
+  {
+    "id": "workflow-run-dialog-confirm-key",
+    "from": "workflow-run-dialog-no-args",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "workflow-run-dialog-no-args-reopen" }
+    ]
+  },
+  {
+    "id": "workflow-run-dialog-escape",
+    "from": "workflow-run-dialog",
+    "steps": [
+      { "key": "Escape" },
+      { "waitFor": "workflow-run-dialog-reopen" }
+    ]
+  },
+  {
+    "id": "workflow-run-dialog-close",
+    "from": "workflow-run-dialog",
+    "steps": [
+      { "press": "workflow-run-dialog-close" },
+      { "waitFor": "workflow-run-dialog-reopen" }
+    ]
+  },
+  {
+    "id": "workflow-run-dialog-close-key",
+    "from": "workflow-run-dialog-no-args",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "workflow-run-dialog-no-args-reopen" }
+    ]
+  },
+  {
+    "id": "workflow-run-dialog-request-reset",
+    "from": "workflow-run-dialog-empty-args",
+    "steps": [
+      { "press": "workflow-run-dialog-empty-args-confirm" },
+      { "waitFor": "workflow-run-dialog-empty-args-error" },
+      { "type": "workflow-run-dialog-empty-args-arg-release-control", "text": "old" },
+      { "press": "workflow-run-dialog-empty-args-cancel" },
+      { "waitFor": "workflow-run-dialog-empty-args-reopen" },
+      { "press": "workflow-run-dialog-empty-args-reopen" },
+      { "waitFor": "workflow-run-dialog-empty-args-popup" }
+    ]
+  },
+  {
+    "id": "workflow-run-dialog-confirm-hover",
+    "from": "workflow-run-dialog",
+    "steps": [
+      { "hover": "workflow-run-dialog-confirm" }
+    ]
+  }
+]

@@ -1,0 +1,67 @@
+[
+  {
+    "id": "context-panel-reveal-menu-item-hovered",
+    "from": "context-panel-reveal-menu-item-base",
+    "steps": [{ "waitFor": "context-panel-reveal-menu-item-base" }, { "hover": "context-panel-reveal-menu-item-base" }]
+  },
+  {
+    "id": "context-panel-reveal-menu-item-keyboard-highlighted",
+    "from": "context-panel-reveal-menu-item-base",
+    "steps": [{ "waitFor": "context-panel-reveal-menu-item-base" }, { "key": "Home" }, { "key": "ArrowDown" }]
+  },
+  {
+    "id": "context-panel-reveal-menu-item-keyboard-revealed",
+    "from": "context-panel-reveal-menu-item-base",
+    "steps": [
+      { "waitFor": "context-panel-reveal-menu-item-base" },
+      { "key": "Home" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "context-panel-reveal-menu-item-pointer-revealed",
+    "from": "context-panel-reveal-menu-item-base",
+    "steps": [{ "waitFor": "context-panel-reveal-menu-item-base" }, { "press": "context-panel-reveal-menu-item-base" }]
+  },
+  {
+    "id": "context-panel-reveal-menu-item-dismissed",
+    "from": "context-panel-reveal-menu-item-base",
+    "steps": [{ "waitFor": "context-panel-reveal-menu-item-base" }, { "key": "Escape" }]
+  },
+  {
+    "id": "context-panel-reveal-menu-item-reopened",
+    "from": "context-panel-reveal-menu-item-base",
+    "steps": [
+      { "waitFor": "context-panel-reveal-menu-item-base" },
+      { "key": "Escape" },
+      { "press": "context-panel-reveal-menu-item-trigger" },
+      { "waitFor": "context-panel-reveal-menu-item-base" }
+    ]
+  },
+  {
+    "id": "context-panel-reveal-menu-item-reveal-failed",
+    "from": "context-panel-reveal-menu-item-rejects",
+    "steps": [
+      { "waitFor": "context-panel-reveal-menu-item-rejects" },
+      { "press": "context-panel-reveal-menu-item-rejects" },
+      { "waitFor": "context-panel-reveal-menu-item-error" }
+    ]
+  },
+  {
+    "id": "context-panel-reveal-menu-item-label-mac",
+    "from": "context-panel-reveal-menu-item-base",
+    "steps": [
+      { "key": "Escape" }, { "press": "reveal-platform-mac" },
+      { "press": "context-panel-reveal-menu-item-trigger" }, { "waitFor": "context-panel-reveal-menu-item-base" }
+    ]
+  },
+  {
+    "id": "context-panel-reveal-menu-item-label-windows",
+    "from": "context-panel-reveal-menu-item-base",
+    "steps": [
+      { "key": "Escape" }, { "press": "reveal-platform-windows" },
+      { "press": "context-panel-reveal-menu-item-trigger" }, { "waitFor": "context-panel-reveal-menu-item-base" }
+    ]
+  }
+]

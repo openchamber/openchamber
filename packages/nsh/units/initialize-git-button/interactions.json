@@ -1,0 +1,47 @@
+[
+  {
+    "id": "initialize-git-button-hovered",
+    "from": "initialize-git-button-base",
+    "steps": [{ "hover": "initialize-git-button-base" }]
+  },
+  {
+    "id": "initialize-git-button-focused",
+    "from": "initialize-git-button-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "initialize-git-button-pressed",
+    "from": "initialize-git-button-base",
+    "steps": [{ "press": "initialize-git-button-base" }]
+  },
+  {
+    "id": "initialize-git-button-enter",
+    "from": "initialize-git-button-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "initialize-git-button-space",
+    "from": "initialize-git-button-base",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "initialize-git-button-repository-detected",
+    "from": "initialize-git-button-success",
+    "steps": [{ "press": "initialize-git-button-success" }]
+  },
+  {
+    "id": "initialize-git-button-repository-not-detected",
+    "from": "initialize-git-button-not-detected",
+    "steps": [{ "press": "initialize-git-button-not-detected" }, { "waitFor": "initialize-git-button-error-toast" }]
+  },
+  {
+    "id": "initialize-git-button-older-opencode",
+    "from": "initialize-git-button-missing-route",
+    "steps": [{ "press": "initialize-git-button-missing-route" }, { "waitFor": "initialize-git-button-error-toast" }]
+  },
+  {
+    "id": "initialize-git-button-initialization-failed",
+    "from": "initialize-git-button-failed",
+    "steps": [{ "press": "initialize-git-button-failed" }, { "waitFor": "initialize-git-button-error-toast" }]
+  }
+]

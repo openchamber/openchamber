@@ -1,0 +1,43 @@
+import { signal, Text } from "nsh";
+
+import { t } from "../lib/i18n";
+import { Button } from "./button";
+import { DesktopHostSwitcherDialog } from "./desktop-host-switcher";
+import { Icon } from "./icon";
+
+export type DesktopHostSwitcherInlineProps = {
+  isDesktopShell?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  testID?: string;
+};
+
+export function DesktopHostSwitcherInline(props: DesktopHostSwitcherInlineProps) {
+  const ownOpen = signal(false);
+  const setOpen = (open: boolean) => {
+    if (props.open === undefined) ownOpen.set(open);
+    props.onOpenChange?.(open);
+  };
+  const label = () => t("desktopHostSwitcher.actions.switchInstance");
+
+  return () => props.isDesktopShell ? (
+    <>
+      <Button
+        testID={props.testID}
+        variant="ghost"
+        size="sm"
+        class="w-full justify-center px-2 focus-visible:bg-interactive-hover transition-colors duration-150 ease-out"
+        accessibilityLabel={label()}
+        onPress={() => setOpen(true)}
+      >
+        <Icon name="server" class="h-4 w-4" />
+        <Text>{label()}</Text>
+      </Button>
+      <DesktopHostSwitcherDialog
+        open={props.open ?? ownOpen()}
+        onOpenChange={setOpen}
+        testID={props.testID && `${props.testID}-dialog`}
+      />
+    </>
+  ) : null;
+}

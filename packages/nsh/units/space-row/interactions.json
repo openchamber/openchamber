@@ -1,0 +1,4 @@
+[
+  { "id": "space-row-sheet-hovered", "from": "space-row-sheet", "steps": [{ "hover": "space-row-sheet-sheet" }] },
+  { "id": "space-row-sheet-focused", "from": "space-row-sheet", "steps": [{ "focus": "space-row-sheet-sheet" }] }
+]

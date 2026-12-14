@@ -1,0 +1,123 @@
+import { describe, expect, test } from "nsh/test";
+
+import { transcriptCorrectionRowStates, type TranscriptCorrectionRowState } from "../../src/ui/transcript-correction-row.states";
+import interactions from "../../units/transcript-correction-row/interactions.json";
+import reactDark from "../../units/transcript-correction-row/react.dark.layout.json";
+import reactLight from "../../units/transcript-correction-row/react.light.layout.json";
+import { openUnit, probeCount } from "../helpers/open-unit";
+
+const PREFIX = "transcript-correction-row";
+const OFF = `${PREFIX}-off`;
+const LABEL = "Fix misheard words";
+const LINK = "Small model settings";
+const WARNING = "No Small Model is available, so dictation is inserted as heard.";
+const INFO = "More information";
+const JUMP = "jump:sessions:sessions.small-model";
+
+type LayoutNode = {
+  testID: string | null;
+  bounds: { height: number };
+  background: string | null;
+  text?: string | null;
+};
+
+describe("TranscriptCorrectionRow", () => {
+  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+    test(`matches the initial React row, checkbox and info control in ${scheme}`, async () => {
+      const app = await openUnit(PREFIX, { colorScheme: scheme });
+      const nodes: LayoutNode[] = react.nodes;
+      for (const id of [`${OFF}-frame`, OFF, `${OFF}-checkbox`, `${OFF}-info`]) {
+        const expected = nodes.find((node) => node.testID === id);
+        expect(expected).toBeDefined();
+        expect(app.count(`id:${id}`)).toBe(1);
+        expect(app.layout(`id:${id}`)?.height).toBe(expected?.bounds.height);
+        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected?.background);
+      }
+      const textNodes = nodes.flatMap((node) => node.text ? [node.text] : []);
+      expect(textNodes).toContain(LABEL);
+      for (const text of textNodes) expect(app.texts()).toContain(text);
+    });
+  }
+
+  for (const fixture of transcriptCorrectionRowStates) {
+    const state: TranscriptCorrectionRowState = fixture;
+    test(`shows the controls and footer for ${state.id}`, async () => {
+      const app = await openUnit(state.id);
+      const on = state.props.sttCorrectTranscript;
+      await app.waitFor(`id:${state.id}`);
+      const row = app.accessibility(`id:${state.id}`);
+      expect(row).toMatchObject({ role: "button", pressed: String(on), disabled: false });
+      expect(row?.name).toContain(state.locale === "ar" ? "تصحيح الكلمات المسموعة خطأً" : LABEL);
+      expect(app.accessibility(`id:${state.id}-checkbox`)).toMatchObject({ role: "checkbox", name: "", checked: String(on), disabled: false });
+      expect(app.accessibility(`id:${state.id}-info`)).toMatchObject({
+        role: "button",
+        name: state.locale === "ar" ? "مزيد من المعلومات" : INFO,
+        expanded: false,
+        disabled: false,
+      });
+      expect(app.count(`id:${state.id}-hint`)).toBe(0);
+      if (on) {
+        expect(app.accessibility(`id:${state.id}-model`)).toMatchObject({
+          role: "button",
+          name: state.locale === "ar" ? "إعدادات النموذج الصغير" : LINK,
+          disabled: false,
+        });
+        await app.waitUntil(() => probeCount(app, "ensure:null") === 1);
+      } else {
+        expect(app.count(`id:${state.id}-model`)).toBe(0);
+        expect(probeCount(app, "ensure:null")).toBe(0);
+      }
+      const warning = state.locale === "ar" ? "لا يتوفر نموذج صغير، لذا يُدرج الإملاء كما سُمع." : WARNING;
+      expect(app.texts().includes(warning)).toBe(on && state.props.smallModel === "unavailable");
+    });
+  }
+
+  for (const { id, from, steps } of interactions) {
+    test(id, async () => {
+      const app = await openUnit(from, { clock: {} });
+      const checkedAtStart = transcriptCorrectionRowStates.find((state) => state.id === from)?.props.sttCorrectTranscript === true;
+      const action = id.slice(PREFIX.length + 1);
+      const enables = ["row-press", "checkbox-press", "row-enter", "row-space", "checkbox-space", "info-outside-press"].includes(action);
+      const disables = action === "turn-off";
+      const navigates = action.startsWith("model-");
+      const hintOpen = ["info-hover", "info-press", "info-key"].includes(action);
+
+      for (const step of steps) {
+        if ("press" in step && step.press !== undefined) await app.press(`id:${step.press}`);
+        if ("hover" in step && step.hover !== undefined) await app.hover(`id:${step.hover}`);
+        if ("key" in step && step.key !== undefined) {
+          await app.keyboard.press(step.key === "Enter" ? "return" : step.key.toLowerCase());
+        }
+        if ("waitFor" in step && step.waitFor !== undefined) await app.waitFor(`id:${step.waitFor}`);
+      }
+
+      const checked = enables || (checkedAtStart && !disables);
+      expect(app.accessibility(`id:${from}-checkbox`)?.checked).toBe(String(checked));
+      expect(app.accessibility(`id:${from}`)?.pressed).toBe(String(checked));
+      expect(app.count(`id:${from}-model`)).toBe(checked ? 1 : 0);
+      expect(probeCount(app, "correction:true")).toBe(enables ? 1 : 0);
+      expect(probeCount(app, "correction:false")).toBe(disables ? 1 : 0);
+      expect(probeCount(app, "ensure:null")).toBe(checkedAtStart || enables ? 1 : 0);
+      expect(probeCount(app, JUMP)).toBe(navigates ? 1 : 0);
+
+      await app.waitUntil(() => app.count(`id:${from}-hint`) === (hintOpen ? 1 : 0));
+      expect(app.accessibility(`id:${from}-info`)?.expanded).toBe(hintOpen);
+      if (hintOpen) {
+        expect(app.texts().some((text) => text.includes("The dictated text goes to the Small Model's provider"))).toBe(true);
+      }
+    });
+  }
+
+  test("a tap opens or closes the info hint without toggling correction", async () => {
+    const app = await openUnit(OFF, { platform: "ios", clock: {} });
+    await app.press(`id:${OFF}-info`);
+    await app.waitFor(`id:${OFF}-hint`);
+    expect(app.accessibility(`id:${OFF}-info`)?.expanded).toBe(true);
+    await app.press(`id:${OFF}-info`);
+    await app.waitUntil(() => app.count(`id:${OFF}-hint`) === 0);
+    expect(app.accessibility(`id:${OFF}-info`)?.expanded).toBe(false);
+    expect(app.accessibility(`id:${OFF}-checkbox`)?.checked).toBe("false");
+    expect(probeCount(app, "correction:true")).toBe(0);
+    expect(probeCount(app, "correction:false")).toBe(0);
+  });
+});

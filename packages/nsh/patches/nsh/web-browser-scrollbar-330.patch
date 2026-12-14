@@ -1,0 +1,260 @@
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -2197,6 +2197,9 @@
+     /// `scrollIndicatorInsets`); the content still scrolls under them.
+     #[prop(js = "scrollbarInset", on = SCROLLING)]
+     ScrollbarInset(EdgeInsets),
++    /// Let the browser draw the desktop web scroll view's indicator.
++    #[prop(js = "browserScrollbar", on = SCROLLING)]
++    BrowserScrollbar(bool),
+     /// `contentOffset`: where it starts.
+     #[prop(js = "contentOffset", with = crate::js::host_values::content_offset, once, ts = "Partial<Point>", on = SCROLLING)]
+     ContentOffset(Point<Points>),
+diff --git a/crates/nsh-core/src/mount.rs b/crates/nsh-core/src/mount.rs
+--- a/crates/nsh-core/src/mount.rs
++++ b/crates/nsh-core/src/mount.rs
+@@ -243,6 +243,8 @@
+     /// the right (bottom) one. Platforms add the room they keep for the
+     /// keyboard to the bottom.
+     pub scrollbar_inset: EdgeInsets,
++    /// Whether a desktop web scroll view uses the browser indicator.
++    pub browser_scrollbar: bool,
+     /// Whether taps dismiss the keyboard.
+     pub keyboard_taps: KeyboardTaps,
+     /// A fling moves one snap point at most (`disableIntervalMomentum`).
+@@ -286,6 +288,7 @@
+             wheel_line_height: Points::ZERO,
+             content_inset: EdgeInsets::default(),
+             scrollbar_inset: EdgeInsets::default(),
++            browser_scrollbar: false,
+             keyboard_taps: KeyboardTaps::Never,
+             one_step: false,
+             min_zoom: 1.0,
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -419,6 +419,7 @@
+ #[derive(Debug)]
+ struct ScrollState {
+     horizontal: bool,
++    browser_scrollbar_gutter: f32,
+     scrollbar: crate::ScrollbarSetting,
+     /// Its built-in bar ([`Core::sync_scrollbars`]).
+     bar: Option<Bar>,
+@@ -478,6 +479,7 @@
+     fn default() -> Self {
+         Self {
+             horizontal: false,
++            browser_scrollbar_gutter: 0.0,
+             // React Native shows scroll indicators by default.
+             scrollbar: crate::ScrollbarSetting::Shown,
+             bar: None,
+@@ -3192,6 +3194,17 @@
+         self.kept_lists = lists;
+     }
+ 
++    /// Reserve the space taken by the browser's scrollbar in scroll layout.
++    pub fn set_browser_scrollbar_gutter(&mut self, id: NodeId, gutter: f32) {
++        let Ok(key) = self.key(id) else { return };
++        let Some(scroll) = self.nodes[key as usize].scroll.as_mut() else { return };
++        if scroll.browser_scrollbar_gutter == gutter {
++            return;
++        }
++        scroll.browser_scrollbar_gutter = gutter;
++        self.sync_layout_style(key);
++    }
++
+     /// The platform scrolled the text of multiline input `id` to `offset`,
+     /// its text `content` large in a `viewport` (reported while a built-in
+     /// bar or a scroll watch follows it, `InputConfig::report_scroll`).
+@@ -5903,6 +5916,9 @@
+                 // Children may overflow along the scroll axis; a horizontal
+                 // scroll lays its content out in a row.
+                 let horizontal = node.scroll.as_ref().is_some_and(|s| s.horizontal);
++                if let Some(scroll) = &node.scroll {
++                    style.scrollbar_width = scroll.browser_scrollbar_gutter;
++                }
+                 if horizontal {
+                     style.flex_direction = taffy::FlexDirection::Row;
+                     style.overflow.x = Overflow::Scroll;
+@@ -7729,6 +7745,7 @@
+                                 self.needs_layout = true;
+                             }
+                         }
++                        ScrollProp::BrowserScrollbar(on) => b.browser_scrollbar = on,
+                         ScrollProp::KeyboardTaps(t) => b.keyboard_taps = t,
+                         ScrollProp::DisableIntervalMomentum(on) => b.one_step = on,
+                         ScrollProp::MinZoom(v) => b.min_zoom = v.max(0.01),
+diff --git a/crates/nsh-engine/src/lib.rs b/crates/nsh-engine/src/lib.rs
+--- a/crates/nsh-engine/src/lib.rs
++++ b/crates/nsh-engine/src/lib.rs
+@@ -1668,6 +1668,7 @@
+     Kept(Vec<NodeId>),
+     ContentCulling(bool),
+     InputScroll(NodeId, Point<Points>, Size<Points>, Size<Points>),
++    BrowserScrollbarGutter(NodeId, f32),
+     InputComposing(NodeId, Option<String>),
+     Zoom(NodeId, f32),
+     ComponentSize(NodeId, Size<Points>),
+@@ -1904,6 +1905,11 @@
+         let _ = self.tx.send(Message::Scroll(id, offset, applied));
+     }
+ 
++    /// Reports the space taken by the browser scrollbar of scroll view `id`.
++    pub fn browser_scrollbar_gutter(&self, id: NodeId, gutter: f32) {
++        let _ = self.tx.send(Message::BrowserScrollbarGutter(id, gutter));
++    }
++
+     /// Reports that a scroll key moved scroll view `id` by `key_move`. Sent
+     /// after the platform started its own key scroll, for every key move
+     /// and not End alone: the core takes a list on to its real end from
+@@ -5337,6 +5343,9 @@
+         }
+         Message::InputScroll(id, offset, content, viewport) => {
+             state.core.set_input_scroll(id, offset, content, viewport);
++        }
++        Message::BrowserScrollbarGutter(id, gutter) => {
++            state.core.set_browser_scrollbar_gutter(id, gutter);
+         }
+         Message::InputComposing(id, shown) => state.core.input_composing(id, shown.as_deref()),
+         Message::Zoom(id, scale) => state.core.set_zoom(id, scale),
+diff --git a/crates/nsh-platform-web/src/lib.rs b/crates/nsh-platform-web/src/lib.rs
+--- a/crates/nsh-platform-web/src/lib.rs
++++ b/crates/nsh-platform-web/src/lib.rs
+@@ -2305,6 +2305,12 @@
+         }
+         app.control.scroll(id, point(px(x), px(y)), applied);
+     })
++}
++
++/// The browser reports the layout space its scrollbar took from `id`.
++#[unsafe(no_mangle)]
++pub extern "C" fn nsh_browser_scrollbar_gutter(id: u32, gutter: f32) -> f64 {
++    send(|app| app.control.browser_scrollbar_gutter(id, gutter.max(0.0)))
+ }
+ 
+ /// The user moved scroll view `id` with a scroll key, which the page
+diff --git a/crates/nsh-platform-web/src/encode.rs b/crates/nsh-platform-web/src/encode.rs
+--- a/crates/nsh-platform-web/src/encode.rs
++++ b/crates/nsh-platform-web/src/encode.rs
+@@ -1076,7 +1076,7 @@
+ fn behavior_json(b: &ScrollBehavior) -> String {
+     let offsets: Vec<String> = b.snap_offsets.iter().map(|o| o.0.to_string()).collect();
+     format!(
+-        "{{\"paging\":{},\"snapInterval\":{},\"snapOffsets\":[{}],\"snapAlignment\":{},\"enabled\":{},\"bounces\":{},\"inset\":[{},{},{},{}],\"bar\":[{},{},{},{}],\"minZoom\":{},\"maxZoom\":{},\"bouncesZoom\":{},\"pinch\":{},\"centerContent\":{},\"refreshIndicator\":{}}}",
++        "{{\"paging\":{},\"snapInterval\":{},\"snapOffsets\":[{}],\"snapAlignment\":{},\"enabled\":{},\"bounces\":{},\"inset\":[{},{},{},{}],\"bar\":[{},{},{},{}],\"browserScrollbar\":{},\"minZoom\":{},\"maxZoom\":{},\"bouncesZoom\":{},\"pinch\":{},\"centerContent\":{},\"refreshIndicator\":{}}}",
+         b.paging,
+         b.snap_interval.0,
+         offsets.join(","),
+@@ -1091,6 +1091,7 @@
+         b.scrollbar_inset.right.0,
+         b.scrollbar_inset.bottom.0,
+         b.scrollbar_inset.left.0,
++        b.browser_scrollbar,
+         b.min_zoom,
+         b.max_zoom,
+         b.bounces_zoom,
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -376,11 +376,11 @@
+    rather than the platform's scrollbar (with arrow buttons on Windows).
+    Chromium ignores the pseudo-elements once scrollbar-width / scrollbar-color
+    are set, so those are only for browsers without them (Firefox). */
+-.nsh-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+-.nsh-scroll::-webkit-scrollbar-track, .nsh-scroll::-webkit-scrollbar-corner { background: transparent; }
+-.nsh-scroll::-webkit-scrollbar-track:vertical { margin: var(--nsh-bar-t, 0) 0 var(--nsh-bar-b, 0); }
+-.nsh-scroll::-webkit-scrollbar-track:horizontal { margin: 0 var(--nsh-bar-r, 0) 0 var(--nsh-bar-l, 0); }
+-.nsh-scroll::-webkit-scrollbar-thumb { border-radius: 3px; background: rgba(128,128,128,.45); }
++.nsh-scroll:not(.nsh-browser-bar)::-webkit-scrollbar { width: 6px; height: 6px; }
++.nsh-scroll:not(.nsh-browser-bar)::-webkit-scrollbar-track, .nsh-scroll:not(.nsh-browser-bar)::-webkit-scrollbar-corner { background: transparent; }
++.nsh-scroll:not(.nsh-browser-bar)::-webkit-scrollbar-track:vertical { margin: var(--nsh-bar-t, 0) 0 var(--nsh-bar-b, 0); }
++.nsh-scroll:not(.nsh-browser-bar)::-webkit-scrollbar-track:horizontal { margin: 0 var(--nsh-bar-r, 0) 0 var(--nsh-bar-l, 0); }
++.nsh-scroll:not(.nsh-browser-bar)::-webkit-scrollbar-thumb { border-radius: 3px; background: rgba(128,128,128,.45); }
+ @supports not selector(::-webkit-scrollbar) {
+   .nsh-scroll { scrollbar-width: thin; scrollbar-color: rgba(128,128,128,.45) transparent; }
+ }
+@@ -392,8 +392,9 @@
+    view's top, so it stays in place as the content scrolls, and its thumb is
+    placed from the view's left edge whichever way the view runs: a right to
+    left one would start a narrower box at its right edge. */
+-.nsh-desktop .nsh-scroll { scrollbar-width: none; }
+-.nsh-desktop .nsh-scroll::-webkit-scrollbar { display: none; }
++.nsh-desktop .nsh-scroll:not(.nsh-browser-bar) { scrollbar-width: none; }
++.nsh-desktop .nsh-scroll:not(.nsh-browser-bar)::-webkit-scrollbar { display: none; }
++.nsh-scroll.nsh-browser-bar { scrollbar-width: thin; scrollbar-color: auto; }
+ .nsh-bar { position: sticky; left: 0; right: 0; top: 0; width: 100%; height: 0; z-index: 2147483000; pointer-events: none; }
+ .nsh-bar > div { position: absolute; border-radius: 2px; background: rgba(0,0,0,.45); transition: opacity .3s; }
+ .nsh-dark .nsh-bar > div { background: rgba(255,255,255,.55); }
+@@ -4262,6 +4263,7 @@
+   op_d([, id]) {
+     const el = this.view(id);
+     if (!el) return;
++    el._browserBarObserver?.disconnect();
+     el._field?._inline?.clearDecorationHighlights();
+     this.views.delete(id);
+     this.mouseTracked.delete(id);
+@@ -6545,8 +6547,8 @@
+     el._horizontal = horizontal;
+     el._indicator = indicator;
+     el._replaced = replaced;
+-    this.scrollOverflow(el);
+     el.classList.toggle("nsh-noindicator", !indicator);
++    this.scrollOverflow(el);
+     if (el._bar && !this.barShown(el)) this.showBar(el);
+   }
+ 
+@@ -6643,7 +6645,43 @@
+     const axes = scroll === "hidden" ? "nsh-onone" : zooms ? "nsh-oxy" : el._horizontal ? "nsh-ox" : "nsh-oy";
+     swapClass(el, "_overflow", axes);
+     el.classList.toggle("nsh-zoom", zooms);
++    this.syncBrowserScrollbar(el);
+     this.scrollFits(el);
++  }
++
++  syncBrowserScrollbar(el) {
++    const shows = this.desktopUI && el._kind === "scroll" && el._behavior?.browserScrollbar
++      && el._indicator && !el._replaced && !this.zooms(el) && el._behavior.enabled !== false;
++    if (!!shows === !!el._browserBarObserver) return;
++    el.classList.toggle("nsh-browser-bar", !!shows);
++    if (shows) {
++      const observer = new ResizeObserver(() => {
++        if (el._browserBarObserver !== observer || !el.isConnected) return;
++        const style = getComputedStyle(el);
++        const cross = el._horizontal ? el.offsetHeight - el.clientHeight : el.offsetWidth - el.clientWidth;
++        const border = el._horizontal
++          ? parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth)
++          : parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
++        const gutter = Math.max(0, Math.round(cross - border));
++        if (gutter === (el._browserBarGutter ?? 0)) return;
++        el._browserBarGutter = gutter;
++        this.call(w => w.nsh_browser_scrollbar_gutter(el._id, gutter));
++      });
++      el._browserBarObserver = observer;
++      observer.observe(el);
++    } else {
++      el._browserBarObserver.disconnect();
++      el._browserBarObserver = null;
++      if (el._browserBarGutter) {
++        el._browserBarGutter = 0;
++        queueMicrotask(() => {
++          if (this.view(el._id) === el && !el._browserBarGutter) {
++            this.call(w => w.nsh_browser_scrollbar_gutter(el._id, 0));
++          }
++        });
++      }
++    }
++    if (el._bar) this.barSoon(el);
+   }
+ 
+   /** Whether the content of scroll view `el` fits along its axis, which
+@@ -6836,7 +6874,7 @@
+    * indicator, on either axis, unless a built-in bar of the app's takes
+    * its place. */
+   barShown(el) {
+-    return this.desktopUI && el._kind === "scroll" && !this.zooms(el) && el._behavior?.enabled !== false && !!(el._indicator && !el._replaced);
++    return this.desktopUI && el._kind === "scroll" && !el._browserBarObserver && !this.zooms(el) && el._behavior?.enabled !== false && !!(el._indicator && !el._replaced);
+   }
+ 
+   /** `el`'s thumb along its axis: `[start, length, travel, max offset]`, or null when the content fits. */

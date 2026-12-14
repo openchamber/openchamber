@@ -3,12 +3,8 @@ import { Scroll, Text, View } from "nsh";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../dialog/dialog";
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
+import { t } from "../../lib/i18n";
 
-export const helpDialogStrings = {
-  title: "Keyboard shortcuts",
-  description: "Use these keyboard shortcuts to navigate OpenChamber efficiently",
-  or: "or",
-};
 
 export type ShortcutRow = {
   id?: string;
@@ -61,7 +57,7 @@ function Keys(props: { row: number; keys: string[]; testIDs?: HelpDialogIDs }) {
     <View class="shrink-0 flex-row items-center gap-1">
       {props.keys.map((combo, at) => (
         <>
-          {at > 0 ? <Text class="mx-1 text-[12.5px] leading-[18px] text-muted-foreground">{helpDialogStrings.or}</Text> : null}
+          {at > 0 ? <Text class="mx-1 text-[12.5px] leading-[18px] text-muted-foreground">{t("helpDialog.keyCombiner.or")}</Text> : null}
           <View testID={props.testIDs?.key?.(props.row, at)} class="flex-row items-center gap-1 rounded-[4px] bg-tile-inset px-1.5 py-0.5">
             <Text class="text-[12.5px] leading-[18px] text-foreground">{combo}</Text>
           </View>
@@ -109,9 +105,9 @@ export function HelpDialog(props: HelpDialogProps) {
       <DialogContent testID={ids?.popup} class="max-w-6xl overflow-hidden" layerClass="px-3 py-4">
         <DialogHeader>
           <DialogTitle testID={ids?.title} icon="command">
-            {helpDialogStrings.title}
+            {t("helpDialog.title")}
           </DialogTitle>
-          <DialogDescription testID={ids?.description}>{helpDialogStrings.description}</DialogDescription>
+          <DialogDescription testID={ids?.description}>{t("helpDialog.description")}</DialogDescription>
         </DialogHeader>
         <Scroll class="mt-3 min-h-0 shrink" contentClass="pe-2.5">
           <View class="gap-x-12 gap-y-4 lg:flex-row">

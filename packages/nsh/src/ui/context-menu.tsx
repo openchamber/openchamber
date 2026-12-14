@@ -22,6 +22,7 @@ export type ContextMenuProps = {
   onOpenChange?: (open: boolean) => void;
   disabled?: boolean;
   popupClass?: string;
+  alignOffset?: number;
   triggerClass?: string;
   triggerTestID?: string;
   testID?: string;
@@ -44,7 +45,7 @@ export function ContextMenu(props: ContextMenuProps) {
       disabled={props.disabled}
       presentation="popover"
       offset={-5}
-      alignOffset={2}
+      alignOffset={props.alignOffset ?? 2}
       margin={5}
       collisionSide="shift"
       onOpenChange={({ open: next }) => setOpen(next)}

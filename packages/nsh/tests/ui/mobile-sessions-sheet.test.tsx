@@ -1,0 +1,79 @@
+import { expect, test } from "nsh/test";
+
+import reactDark from "../../units/mobile-sessions-sheet/react.dark.layout.json";
+import reactLight from "../../units/mobile-sessions-sheet/react.light.layout.json";
+import { openUnit, probeCount } from "../helpers/open-unit";
+
+const id = (part: string) => `id:mobile-sessions-${part}`;
+const state = (name: string) => `id:sheet-state-${name}`;
+
+for (const [theme, reference] of [["light", reactLight], ["dark", reactDark]] as const) {
+  test(`the sidebar header and new chat button match React in ${theme}`, async () => {
+    const app = await openUnit("mobile-sessions-sheet", { colorScheme: theme });
+    for (const name of ["sidebar", "header", "new-chat"]) {
+      const expected = reference.nodes.find((node: { testID: string | null }) => node.testID === `mobile-sessions-${name}`);
+      expect(expected).toBeDefined();
+      expect(app.count(id(name))).toBe(1);
+      expect(app.layout(id(name))?.height).toBe(expected?.bounds.height);
+      expect(app.viewStyle(id(name))?.backgroundColor ?? null).toBe(expected?.background);
+    }
+  });
+}
+
+test("the sidebar toggles its search and the drawer starts with search visible", async () => {
+  const app = await openUnit("mobile-sessions-sheet");
+  expect(app.count(id("search-input"))).toBe(0);
+  await app.press(id("toggle-search"));
+  expect(app.count(id("search-input"))).toBe(1);
+  await app.type(id("search-input"), "alpha");
+  expect(app.value(id("search-input"))).toBe("alpha");
+  await app.press(id("toggle-search"));
+  expect(app.count(id("search-input"))).toBe(0);
+  await app.press(state("drawer"));
+  await app.waitFor(id("drawer"));
+  expect(app.accessibility(id("drawer"))?.role).toBe("dialog");
+  expect(app.value(id("search-input"))).toBe("");
+  await app.press(id("more"));
+  await app.press(id("source-board"));
+  expect(probeCount(app, "source-board")).toBe(1);
+  await app.keyboard.press("escape");
+  expect(probeCount(app, "open:false")).toBe(1);
+});
+
+test("manual reordering is keyboard-operated and submits the source project indexes", async () => {
+  const app = await openUnit("mobile-sessions-sheet");
+  await app.press(id("display"));
+  expect(app.accessibility(id("mark-read"))?.disabled).toBe(true);
+  await app.press(id("reorder"));
+  expect(app.count(id("order"))).toBe(1);
+  const handle = id("drag-fixture-a");
+  expect(app.accessibility(handle)?.role).toBe("button");
+  await app.press(handle);
+  await app.keyboard.press("arrowdown");
+  await app.keyboard.press("enter");
+  expect(probeCount(app, "reorder:0:1")).toBe(1);
+  await app.press(id("done"));
+  expect(app.count(id("order"))).toBe(0);
+  await app.press(state("time"));
+  await app.press(id("display"));
+  expect(app.count(id("reorder"))).toBe(0);
+  expect(app.count(id("sort-manual"))).toBe(0);
+});
+
+test("the empty state hides display controls and the footer invokes its own actions", async () => {
+  const app = await openUnit("mobile-sessions-sheet");
+  await app.press(state("empty"));
+  expect(app.count(id("empty"))).toBe(1);
+  expect(app.count(id("display"))).toBe(0);
+  await app.press(state("footer"));
+  await app.press(id("settings"));
+  await app.press(id("update"));
+  await app.press(id("instances"));
+  for (const action of ["settings", "update", "instances"]) expect(probeCount(app, action)).toBe(1);
+  await app.press(state("no-updates"));
+  expect(app.count(id("update"))).toBe(0);
+  expect(app.count(id("instances"))).toBe(0);
+  await app.press(id("new-chat"));
+  expect(probeCount(app, "new-chat")).toBe(1);
+  expect(probeCount(app, "open:false")).toBe(1);
+});

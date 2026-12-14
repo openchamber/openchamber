@@ -1,0 +1,15 @@
+[
+  {"id":"browse-focus","from":"desktop","steps":[{"focus":"integrations-page-browse"}]},
+  {"id":"browse-hint","from":"desktop","steps":[{"hover":"integrations-page-browse"}]},
+  {"id":"browse-click","from":"desktop","steps":[{"press":"integrations-page-browse"},{"waitFor":"integrations-catalog-open"}]},
+  {"id":"browse-enter","from":"desktop","steps":[{"focus":"integrations-page-browse"},{"key":"Enter"},{"waitFor":"integrations-catalog-open"}]},
+  {"id":"browse-space","from":"desktop","steps":[{"focus":"integrations-page-browse"},{"key":"Space"},{"waitFor":"integrations-catalog-open"}]},
+  {"id":"all-first-party","from":"desktop","steps":[{"press":"integrations-state-populated"},{"waitFor":"integrations-page-first-party"}]},
+  {"id":"tracker-only","from":"desktop","steps":[{"press":"integrations-state-tracker-only"},{"waitFor":"integrations-page-first-party"}]},
+  {"id":"trackers-unavailable","from":"desktop","steps":[{"press":"integrations-state-trackers-unavailable"},{"waitFor":"integrations-state-selected-trackers-unavailable"}]},
+  {"id":"extension-tracker","from":"desktop","steps":[{"press":"integrations-state-extension-tracker"},{"waitFor":"integrations-state-selected-extension-tracker"}]},
+  {"id":"enterprise","from":"desktop","steps":[{"press":"integrations-state-enterprise"},{"waitFor":"integrations-state-selected-enterprise"}]},
+  {"id":"vscode","from":"desktop","steps":[{"press":"integrations-state-vscode"},{"waitFor":"integrations-state-selected-vscode"}]},
+  {"id":"mobile","from":"desktop","steps":[{"press":"integrations-state-mobile"},{"waitFor":"integrations-state-selected-mobile"}]},
+  {"id":"narrow-rtl","from":"desktop","steps":[{"press":"integrations-state-narrow-rtl"},{"waitFor":"integrations-state-selected-narrow-rtl"}]}
+]

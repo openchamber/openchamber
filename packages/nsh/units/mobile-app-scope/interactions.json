@@ -1,0 +1,21 @@
+[
+  {
+    "id": "mobile-app-scope-navigate-press",
+    "from": "mobile-app-scope-base",
+    "steps": [
+      { "press": "mobile-app-scope-base" },
+      { "waitFor": "mobile-app-scope-files" },
+      { "press": "mobile-app-scope-base" },
+      { "waitFor": "mobile-app-scope-chat" }
+    ]
+  },
+  {
+    "id": "mobile-app-scope-navigate-keyboard",
+    "from": "mobile-app-scope-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "mobile-app-scope-files" }
+    ]
+  }
+]

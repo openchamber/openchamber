@@ -1,0 +1,3 @@
+[
+  { "id": "add-machine-typed", "from": "add-machine", "steps": [{ "type": "add-machine-link", "text": "oc://pair/abc" }] }
+]

@@ -1,0 +1,4 @@
+[
+  { "id": "right-sidebar-tabs-plan-switch-session", "from": "right-sidebar-tabs-plan", "steps": [{ "waitFor": "right-sidebar-tabs-plan-leave" }, { "press": "right-sidebar-tabs-plan-leave" }] },
+  { "id": "right-sidebar-tabs-plan-return", "from": "right-sidebar-tabs-plan", "steps": [{ "waitFor": "right-sidebar-tabs-plan-leave" }, { "press": "right-sidebar-tabs-plan-leave" }, { "press": "right-sidebar-tabs-plan-return" }] }
+]

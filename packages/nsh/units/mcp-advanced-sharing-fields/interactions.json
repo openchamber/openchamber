@@ -1,0 +1,13 @@
+[
+  { "id": "mcp-advanced-sharing-fields-codemode-open", "from": "mcp-advanced-sharing-fields-local", "steps": [{ "press": "mcp-advanced-sharing-fields-local-codemode" }] },
+  { "id": "mcp-advanced-sharing-fields-pool-open", "from": "mcp-advanced-sharing-fields-local-set", "steps": [{ "press": "mcp-advanced-sharing-fields-local-set-pool" }] },
+  { "id": "mcp-advanced-sharing-fields-remote-pool-open", "from": "mcp-advanced-sharing-fields-remote", "steps": [{ "press": "mcp-advanced-sharing-fields-remote-pool" }] },
+  { "id": "mcp-advanced-sharing-fields-codemode-escape", "from": "mcp-advanced-sharing-fields-local", "steps": [{ "press": "mcp-advanced-sharing-fields-local-codemode" }, { "key": "Escape" }] },
+  { "id": "mcp-advanced-sharing-fields-codemode-keyboard-open", "from": "mcp-advanced-sharing-fields-local", "steps": [{ "focus": "mcp-advanced-sharing-fields-local-codemode" }, { "key": "ArrowDown" }] },
+  { "id": "mcp-advanced-sharing-fields-codemode-keyboard-choose", "from": "mcp-advanced-sharing-fields-local", "steps": [{ "focus": "mcp-advanced-sharing-fields-local-codemode" }, { "key": "ArrowDown" }, { "key": "ArrowDown" }, { "key": "Enter" }] },
+  { "id": "mcp-advanced-sharing-fields-codemode-tab-to-pool", "from": "mcp-advanced-sharing-fields-local", "steps": [{ "focus": "mcp-advanced-sharing-fields-local-codemode" }, { "key": "Tab" }] },
+  { "id": "mcp-advanced-sharing-fields-pool-tab-to-cwd", "from": "mcp-advanced-sharing-fields-local", "steps": [{ "focus": "mcp-advanced-sharing-fields-local-pool" }, { "key": "Tab" }] },
+  { "id": "mcp-advanced-sharing-fields-cwd-focused", "from": "mcp-advanced-sharing-fields-local", "steps": [{ "focus": "mcp-advanced-sharing-fields-local-cwd" }] },
+  { "id": "mcp-advanced-sharing-fields-cwd-typed", "from": "mcp-advanced-sharing-fields-local", "steps": [{ "type": "mcp-advanced-sharing-fields-local-cwd", "text": "/srv/mcp" }] },
+  { "id": "mcp-advanced-sharing-fields-codemode-hover", "from": "mcp-advanced-sharing-fields-local", "steps": [{ "hover": "mcp-advanced-sharing-fields-local-codemode" }] }
+]

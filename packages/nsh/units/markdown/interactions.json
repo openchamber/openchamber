@@ -1,0 +1,37 @@
+[
+  {
+    "id": "markdown-link-hover",
+    "from": "markdown-links",
+    "steps": [{ "hover": "markdown-links-0-link-0" }]
+  },
+  {
+    "id": "markdown-link-press",
+    "from": "markdown-links",
+    "steps": [{ "press": "markdown-links-0-link-0" }]
+  },
+  {
+    "id": "markdown-link-keyboard",
+    "from": "markdown-links",
+    "steps": [{ "key": "Tab" }, { "key": " " }, { "key": "Enter" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "markdown-checked-task-press",
+    "from": "markdown-task-list",
+    "steps": [{ "press": "markdown-task-list-0-0-task" }]
+  },
+  {
+    "id": "markdown-disclosure-press",
+    "from": "markdown-disclosure",
+    "steps": [{ "press": "markdown-disclosure-0-summary" }, { "waitFor": "markdown-disclosure-0-0" }]
+  },
+  {
+    "id": "markdown-disclosure-keyboard",
+    "from": "markdown-disclosure",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }, { "waitFor": "markdown-disclosure-0-0" }, { "key": " " }]
+  },
+  {
+    "id": "markdown-footnote-press",
+    "from": "markdown-footnotes",
+    "steps": [{ "press": "markdown-footnotes-0-1-link-0" }]
+  }
+]

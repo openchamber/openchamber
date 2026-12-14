@@ -1,0 +1,16 @@
+[
+  {
+    "id": "permission-dock-single-collapsed",
+    "from": "permission-dock-single",
+    "steps": [
+      { "press": "permission-dock-single-toggle" }
+    ]
+  },
+  {
+    "id": "permission-dock-several-third",
+    "from": "permission-dock-several",
+    "steps": [
+      { "press": "permission-dock-several-step-2" }
+    ]
+  }
+]

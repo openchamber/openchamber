@@ -1,0 +1,107 @@
+[
+  {
+    "id": "sidebar-files-tree-file-row-file-hover",
+    "from": "sidebar-files-tree-file-row-file",
+    "steps": [
+      {
+        "hover": "sidebar-files-tree-file-row-file-button"
+      }
+    ]
+  },
+  {
+    "id": "sidebar-files-tree-file-row-folder-hover",
+    "from": "sidebar-files-tree-file-row-folder-closed",
+    "steps": [
+      {
+        "hover": "sidebar-files-tree-file-row-folder-closed-button"
+      }
+    ]
+  },
+  {
+    "id": "sidebar-files-tree-file-row-file-focus",
+    "from": "sidebar-files-tree-file-row-file",
+    "steps": [
+      {
+        "focus": "sidebar-files-tree-file-row-file-button"
+      }
+    ]
+  },
+  {
+    "id": "sidebar-files-tree-file-row-folder-pressed",
+    "from": "sidebar-files-tree-file-row-folder-closed",
+    "steps": [
+      {
+        "press": "sidebar-files-tree-file-row-folder-closed-button"
+      }
+    ]
+  },
+  {
+    "id": "sidebar-files-tree-file-row-folder-open-pressed",
+    "from": "sidebar-files-tree-file-row-folder-open",
+    "steps": [
+      {
+        "press": "sidebar-files-tree-file-row-folder-open-button"
+      }
+    ]
+  },
+  {
+    "id": "sidebar-files-tree-file-row-file-pressed",
+    "from": "sidebar-files-tree-file-row-file",
+    "steps": [
+      {
+        "press": "sidebar-files-tree-file-row-file-button"
+      }
+    ]
+  },
+  {
+    "id": "sidebar-files-tree-file-row-file-enter",
+    "from": "sidebar-files-tree-file-row-file",
+    "steps": [
+      {
+        "focus": "sidebar-files-tree-file-row-file-button"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "sidebar-files-tree-file-row-folder-space",
+    "from": "sidebar-files-tree-file-row-folder-closed",
+    "steps": [
+      {
+        "focus": "sidebar-files-tree-file-row-folder-closed-button"
+      },
+      {
+        "key": "Space"
+      }
+    ]
+  },
+  {
+    "id": "sidebar-files-tree-file-row-active-hover",
+    "from": "sidebar-files-tree-file-row-active",
+    "steps": [
+      {
+        "hover": "sidebar-files-tree-file-row-active-button"
+      }
+    ]
+  },
+  {
+    "id": "sidebar-files-tree-file-row-drop-target-hover",
+    "from": "sidebar-files-tree-file-row-drop-target",
+    "steps": [
+      {
+        "hover": "sidebar-files-tree-file-row-drop-target-button"
+      }
+    ]
+  },
+  {
+    "id": "sidebar-files-tree-file-row-rtl-pressed",
+    "from": "sidebar-files-tree-file-row-rtl",
+    "steps": [
+      {
+        "press": "sidebar-files-tree-file-row-rtl-button"
+      }
+    ]
+  }
+]

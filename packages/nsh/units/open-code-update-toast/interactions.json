@@ -1,0 +1,59 @@
+[
+  {
+    "id": "open-code-update-toast-available-hover",
+    "from": "open-code-update-toast-available",
+    "steps": [{ "hover": "open-code-update-toast-available-offer-action" }]
+  },
+  {
+    "id": "open-code-update-toast-update-press",
+    "from": "open-code-update-toast-available",
+    "steps": [
+      { "press": "open-code-update-toast-available-offer-action" },
+      { "waitFor": "open-code-update-toast-available-progress-action" }
+    ]
+  },
+  {
+    "id": "open-code-update-toast-update-enter",
+    "from": "open-code-update-toast-available",
+    "steps": [
+      { "focus": "open-code-update-toast-available-offer-action" },
+      { "key": "Enter" },
+      { "waitFor": "open-code-update-toast-available-progress-action" }
+    ]
+  },
+  {
+    "id": "open-code-update-toast-reload-press",
+    "from": "open-code-update-toast-updated",
+    "steps": [{ "press": "open-code-update-toast-updated-progress-action" }]
+  },
+  {
+    "id": "open-code-update-toast-reload-space",
+    "from": "open-code-update-toast-updated",
+    "steps": [{ "focus": "open-code-update-toast-updated-progress-action" }, { "key": "Space" }]
+  },
+  {
+    "id": "open-code-update-toast-close-press",
+    "from": "open-code-update-toast-available",
+    "steps": [{ "press": "open-code-update-toast-available-offer-close" }]
+  },
+  {
+    "id": "open-code-update-toast-close-space",
+    "from": "open-code-update-toast-manual",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "open-code-update-toast-copy-error",
+    "from": "open-code-update-toast-error",
+    "steps": [{ "press": "open-code-update-toast-error-progress-action" }]
+  },
+  {
+    "id": "open-code-update-toast-copy-error-enter",
+    "from": "open-code-update-toast-error",
+    "steps": [{ "focus": "open-code-update-toast-error-progress-action" }, { "key": "Enter" }]
+  },
+  {
+    "id": "open-code-update-toast-close-progress",
+    "from": "open-code-update-toast-upgrading",
+    "steps": [{ "press": "open-code-update-toast-upgrading-progress-close" }]
+  }
+]

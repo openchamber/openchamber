@@ -1,0 +1,140 @@
+[
+  {
+    "id": "reference-reviews-others-menu",
+    "from": "reference-reviews-others",
+    "steps": [
+      {
+        "press": "reference-reviews-others-alice-actions"
+      },
+      {
+        "waitFor": "reference-reviews-others-alice-dismiss"
+      }
+    ]
+  },
+  {
+    "id": "reference-reviews-dismiss-dialog",
+    "from": "reference-reviews-others",
+    "steps": [
+      {
+        "press": "reference-reviews-others-alice-actions"
+      },
+      {
+        "waitFor": "reference-reviews-others-alice-dismiss"
+      },
+      {
+        "press": "reference-reviews-others-alice-dismiss"
+      },
+      {
+        "waitFor": "reference-reviews-others-dismiss-dialog"
+      }
+    ]
+  },
+  {
+    "id": "reference-reviews-restore-menu",
+    "from": "reference-reviews-others",
+    "steps": [
+      {
+        "press": "reference-reviews-others-carol-actions"
+      },
+      {
+        "waitFor": "reference-reviews-others-carol-restore"
+      }
+    ]
+  },
+  {
+    "id": "reference-reviews-own-menu",
+    "from": "reference-reviews-own",
+    "steps": [
+      {
+        "press": "reference-reviews-own-viewer-actions"
+      },
+      {
+        "waitFor": "reference-reviews-own-viewer-withdraw"
+      }
+    ]
+  },
+  {
+    "id": "reference-reviews-actions-hover",
+    "from": "reference-reviews-others",
+    "steps": [
+      {
+        "hover": "reference-reviews-others-alice-actions"
+      }
+    ]
+  },
+  {
+    "id": "reference-reviews-history-mona-menu",
+    "from": "reference-reviews-history",
+    "steps": [
+      {
+        "press": "reference-reviews-history-mona-actions"
+      },
+      {
+        "waitFor": "reference-reviews-history-mona-restore"
+      }
+    ]
+  },
+  {
+    "id": "reference-reviews-history-lisa-menu",
+    "from": "reference-reviews-history",
+    "steps": [
+      {
+        "press": "reference-reviews-history-lisa-actions"
+      },
+      {
+        "waitFor": "reference-reviews-history-lisa-dismiss"
+      }
+    ]
+  },
+  {
+    "id": "reference-reviews-menu-escape",
+    "from": "reference-reviews-others",
+    "steps": [
+      {
+        "press": "reference-reviews-others-alice-actions"
+      },
+      {
+        "waitFor": "reference-reviews-others-alice-dismiss"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "reference-reviews-menu-by-key",
+    "from": "reference-reviews-others",
+    "steps": [
+      {
+        "focus": "reference-reviews-others-alice-actions"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "reference-reviews-others-alice-dismiss"
+      }
+    ]
+  },
+  {
+    "id": "reference-reviews-dialog-escape",
+    "from": "reference-reviews-others",
+    "steps": [
+      {
+        "press": "reference-reviews-others-alice-actions"
+      },
+      {
+        "waitFor": "reference-reviews-others-alice-dismiss"
+      },
+      {
+        "press": "reference-reviews-others-alice-dismiss"
+      },
+      {
+        "waitFor": "reference-reviews-others-dismiss-dialog"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  }
+]

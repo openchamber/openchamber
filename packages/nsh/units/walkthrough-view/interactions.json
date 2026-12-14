@@ -1,0 +1,368 @@
+[
+  {
+    "id": "walkthrough-view-repositories",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-repositories"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-empty",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-empty"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-outside-repository",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-outside-repository"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-discovering",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-discovering"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-unreadable",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-unreadable"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-pr-unavailable",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-pr-unavailable"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-pr-pick",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-pr-pick"
+      },
+      {
+        "press": "walkthrough-view-source"
+      },
+      {
+        "press": "walkthrough-view-scope-pr"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-pr-wait",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-pr-wait"
+      },
+      {
+        "press": "walkthrough-view-source"
+      },
+      {
+        "press": "walkthrough-view-scope-pr"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-pr-error",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-pr-error"
+      },
+      {
+        "press": "walkthrough-view-source"
+      },
+      {
+        "press": "walkthrough-view-scope-pr"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-commit-empty",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-commit-empty"
+      },
+      {
+        "press": "walkthrough-view-source"
+      },
+      {
+        "press": "walkthrough-view-scope-commit"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-commit-loading",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-commit-loading"
+      },
+      {
+        "press": "walkthrough-view-source"
+      },
+      {
+        "press": "walkthrough-view-scope-commit"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-commit-error",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-commit-error"
+      },
+      {
+        "press": "walkthrough-view-source"
+      },
+      {
+        "press": "walkthrough-view-scope-commit"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-branch-needs-base",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-branch-needs-base"
+      },
+      {
+        "press": "walkthrough-view-source"
+      },
+      {
+        "press": "walkthrough-view-scope-branch"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-branch-loading",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-branch-loading"
+      },
+      {
+        "press": "walkthrough-view-source"
+      },
+      {
+        "press": "walkthrough-view-scope-branch"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-loading",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-loading"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-error",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-error"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-blocked",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-blocked"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-stages",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-stages"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-wide",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-wide"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-narrow",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-narrow"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-narrow-rtl",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-narrow-rtl"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-find",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-find"
+      },
+      {
+        "press": "walkthrough-view-find-open"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-switch-repository",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-select-web"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-source-focus",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "focus": "walkthrough-view-source"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-source-hover",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "hover": "walkthrough-view-source"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-source-keyboard",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "focus": "walkthrough-view-source"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "key": "ArrowDown"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-follow-next-step",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-wide"
+      },
+      {
+        "focus": "walkthrough-view-next"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-resize-toc-keyboard",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-wide"
+      },
+      {
+        "focus": "walkthrough-view-resize"
+      },
+      {
+        "key": "ArrowRight"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-unreviewed-only",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-wide"
+      },
+      {
+        "focus": "walkthrough-view-unreviewed"
+      },
+      {
+        "key": "Space"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-options-open",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-narrow"
+      },
+      {
+        "focus": "walkthrough-view-more"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "walkthrough-view-translated",
+    "from": "walkthrough-view",
+    "steps": [
+      {
+        "press": "walkthrough-view-state-narrow-rtl"
+      },
+      {
+        "press": "walkthrough-view-arabic"
+      }
+    ]
+  }
+]

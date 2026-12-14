@@ -1,0 +1,19 @@
+[
+  {
+    "id": "space-access-dialog-openai-open",
+    "from": "access",
+    "steps": [
+      { "press": "access-model-openai-open" },
+      { "waitFor": "access-model-openai-form" }
+    ]
+  },
+  {
+    "id": "space-access-dialog-domain-invalid",
+    "from": "access",
+    "steps": [
+      { "type": "access-domain-input", "text": "not a domain" },
+      { "press": "access-domain-open" },
+      { "waitFor": "access-domain-invalid" }
+    ]
+  }
+]

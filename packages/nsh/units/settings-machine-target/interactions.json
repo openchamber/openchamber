@@ -1,0 +1,12 @@
+[
+  {
+    "id": "settings-machine-target-offline-retry",
+    "from": "settings-machine-target-offline",
+    "steps": [{ "focus": "settings-machine-target-offline-unavailable-retry" }, { "key": "Enter" }]
+  },
+  {
+    "id": "settings-machine-target-offline-use-local",
+    "from": "settings-machine-target-offline",
+    "steps": [{ "press": "settings-machine-target-offline-unavailable-local" }, { "waitFor": "settings-machine-target-offline-contents" }]
+  }
+]

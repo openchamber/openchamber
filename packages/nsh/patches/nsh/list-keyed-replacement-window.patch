@@ -1,0 +1,273 @@
+--- a/crates/nsh-js/src/list.rs
++++ b/crates/nsh-js/src/list.rs
+@@ -513,8 +513,7 @@
+ }
+
+ /// Computes the structural splice between two snapshots for a `ReadonlyListSource`
+-/// without scanning rows. Uses `spliceFrom(old)` when provided; falls back to
+-/// full replacement `(0, old_len, next_len)` when omitted or returning `undefined`.
++/// without scanning rows when `spliceFrom(old)` provides a valid splice.
+ fn indexed_splice(
+     cx: *mut JsContext,
+     old: JsValue,
+@@ -522,7 +521,7 @@
+     splice_fn: Option<JsValue>,
+     old_len: i64,
+     next_len: i64,
+-) -> Result<(i64, i64, i64), JsValue> {
++) -> Result<Option<(i64, i64, i64)>, JsValue> {
+     // SAFETY: calls `spliceFrom` with `next` as receiver and validates the 3-tuple
+     // without tracking reads from either the callback or the returned tuple.
+     reactive::untracked_with(cx, || unsafe {
+@@ -561,7 +560,7 @@
+                         && at + removed <= old_len
+                         && old_len - removed + inserted == next_len
+                     {
+-                        return Ok((at, removed, inserted));
++                        return Ok(Some((at, removed, inserted)));
+                     }
+                 }
+                 return Err(qjs::JS_ThrowRangeError(
+@@ -570,7 +569,7 @@
+                 ));
+             }
+         }
+-        Ok((0, old_len, next_len))
++        Ok(None)
+     })
+ }
+
+@@ -862,16 +861,27 @@
+             .map_or((0, false), |d| (d.last_len, d.last_is_array));
+         let computed_diff = if old_len > 0 {
+             let both_arrays = old_is_array && next_is_array;
+-            let (diff, changed) = if both_arrays {
++            let explicit_splice = if both_arrays {
++                None
++            } else {
++                match indexed_splice(cx, old, next.1, splice_fn.as_ref().map(|g| g.1), old_len, next_len) {
++                    Ok(splice) => splice,
++                    Err(error) => return error,
++                }
++            };
++            let key_of = Guard(cx, if explicit_splice.is_none() {
++                get_atom(cx, props, atoms.key_extractor)
++            } else {
++                UNDEFINED
++            });
++            if qjs::JS_IsException(key_of.1) {
++                return key_of.1;
++            }
++            let keyed = qjs::JS_IsFunction(cx, key_of.1);
++            let (diff, changed) = if explicit_splice.is_none() && (both_arrays || keyed) {
+                 let max = old_len.min(next_len);
+-                // With a `keyExtractor`, rows are the same when their keys
+-                // are: apps that rebuild their rows (new objects, same keys)
+-                // keep the rows' measurements and the reader's place.
+-                let key_of = Guard(cx, get_atom(cx, props, atoms.key_extractor));
+-                if qjs::JS_IsException(key_of.1) {
+-                    return key_of.1;
+-                }
+-                let keyed = qjs::JS_IsFunction(cx, key_of.1);
++                // A keyed indexed snapshot without a splice can still retain
++                // the same cells and measurements as a keyed array.
+                 let key = |item: JsValue, i: i64| {
+                     let mut args = [qjs::JS_DupValue(cx, item), qjs::JS_NewFloat64(i as f64)];
+                     let k = qjs::JS_Call(cx, key_of.1, UNDEFINED, 2, args.as_mut_ptr());
+@@ -879,11 +889,11 @@
+                     k
+                 };
+                 let same = |i: i64, j: i64| -> Result<bool, JsValue> {
+-                    let a = qjs::JS_GetPropertyInt64(cx, old, i);
++                    let a = source_item(cx, old, i);
+                     if qjs::JS_IsException(a) {
+                         return Err(a);
+                     }
+-                    let b = qjs::JS_GetPropertyInt64(cx, next.1, j);
++                    let b = source_item(cx, next.1, j);
+                     if qjs::JS_IsException(b) {
+                         qjs::JS_FreeValue(cx, a);
+                         return Err(b);
+@@ -940,8 +950,8 @@
+                 // a structural splice to avoid millions of JS key extractions.
+                 let diff = if removed > 0
+                     && inserted > 0
+-                    && removed <= FULL_KEY_DIFF_LIMIT
+-                    && inserted <= FULL_KEY_DIFF_LIMIT
++                    && ((keyed && !both_arrays)
++                        || (removed <= FULL_KEY_DIFF_LIMIT && inserted <= FULL_KEY_DIFF_LIMIT))
+                 {
+                     // The keys stay alive until they are compared: an object's
+                     // is its address, which a freed key's memory could reuse.
+@@ -952,7 +962,7 @@
+                      -> Result<Vec<Option<ItemKey>>, JsValue> {
+                         let mut out = Vec::with_capacity((to - from) as usize);
+                         for i in from..to {
+-                            let item = qjs::JS_GetPropertyInt64(cx, array, i);
++                            let item = source_item(cx, array, i);
+                             if qjs::JS_IsException(item) {
+                                 return Err(item);
+                             }
+@@ -998,25 +1008,11 @@
+                 };
+                 (diff, removed != 0 || inserted != 0)
+             } else {
+-                match indexed_splice(
+-                    cx,
+-                    old,
+-                    next.1,
+-                    splice_fn.as_ref().map(|g| g.1),
+-                    old_len,
+-                    next_len,
+-                ) {
+-                    Ok((at, removed, inserted)) => (
+-                        ListDiff::splice(
+-                            old_len as u32,
+-                            at as u32,
+-                            removed as u32,
+-                            inserted as u32,
+-                        ),
+-                        removed != 0 || inserted != 0,
+-                    ),
+-                    Err(error) => return error,
+-                }
++                let (at, removed, inserted) = explicit_splice.unwrap_or((0, old_len, next_len));
++                (
++                    ListDiff::splice(old_len as u32, at as u32, removed as u32, inserted as u32),
++                    removed != 0 || inserted != 0,
++                )
+             };
+             changed.then(|| Rc::new(diff))
+         } else {
+@@ -3491,6 +3487,38 @@
+     }
+
+     #[test]
++    fn keyed_indexed_replacement_keeps_surviving_rows() {
++        let host = Host::with_options(HostOptions::default()).unwrap();
++        host.eval_source(
++            r#"
++            import { List, mount, signal } from "nsh";
++            import { text } from "nsh:rt";
++            const snapshot = keys => ({ length: keys.length, at: i => ({ key: keys[i] }) });
++            const rows = signal(snapshot(["a", "b", "c"]));
++            globalThis.replace = () => rows.set(snapshot(["a", "b", "c"]));
++            globalThis.append = () => rows.set(snapshot(["a", "b", "c", "d"]));
++            mount(() => List({
++                get each() { return rows(); },
++                keyExtractor: row => row.key,
++                children: row => () => text(row().key),
++            }));
++            "#,
++        ).unwrap();
++        let mut ops = Vec::new();
++        host.take_ops(&mut ops);
++        ops.clear();
++        assert!(host.eval_script("replace", "replace(); true").unwrap());
++        host.take_ops(&mut ops);
++        assert!(!ops.iter().any(|op| matches!(op, Op::SetProp { prop: Prop::ListDiff(_), .. })));
++        ops.clear();
++        assert!(host.eval_script("append", "append(); true").unwrap());
++        host.take_ops(&mut ops);
++        assert!(ops.iter().any(|op| matches!(op,
++            Op::SetProp { prop: Prop::ListDiff(diff), .. } if diff.as_splice() == Some((3, 0, 1))
++        )));
++    }
++
++    #[test]
+     fn indexed_prepend_preserves_the_bound_item() {
+         let host = Host::with_options(HostOptions::default()).unwrap();
+         host.eval_source(
+--- a/crates/nsh-core/src/core/list.rs
++++ b/crates/nsh-core/src/core/list.rs
+@@ -1017,8 +1017,9 @@
+             return;
+         }
+         self.items_changed = true;
+-        // The visible content keeps its place instead.
+-        self.pin = None;
++        // An index pin names the old key set. An end pin still names the
++        // same edge and can follow new rows while they are measured.
++        self.pin = self.pin.filter(|pin| pin.target == PinTarget::End);
+         let anchor = self
+             .reading_anchor()
+             .filter(|&(index, _)| index >= at + removed)
+@@ -1093,7 +1094,7 @@
+             return;
+         }
+         self.items_changed = true;
+-        self.pin = None;
++        self.pin = self.pin.filter(|pin| pin.target == PinTarget::End);
+         self.reorder_sparse(diff);
+     }
+
+@@ -2792,9 +2793,27 @@
+             }
+             return Edges::default();
+         }
++        // Structural changes can put the old offset beyond the new extent
++        // before the platform reports its clamp. Bind against the reachable
++        // viewport in this commit; don't wait for a scroll event.
++        if self.items_changed && !self.parent {
++            self.offset = self.clamped(self.offset);
++        }
+         let at = self.natural_offset();
+         let (start, end) = self.item_window(at);
+-        let range = self.items_in(start, end);
++        let range = self.items_in(start, end).or_else(|| {
++            if self.parent || self.offset == self.clamped(self.offset) {
++                return None;
++            }
++            let offset = self.clamped(self.offset);
++            let at = if self.inverted {
++                self.content_len() - offset - self.viewport
++            } else {
++                offset - self.leading()
++            };
++            let (start, end) = self.item_window(at);
++            self.items_in(start, end)
++        });
+         let sticky = self.active_sticky();
+         // And the one before it: scrolled back, it shows at once, pushed by
+         // the pinned one, before a round of binding could render it.
+@@ -3598,6 +3617,40 @@
+         l.jump(offset);
+         let mut binds = Vec::new();
+         assert!(l.update_window(&mut binds).start);
++    }
++
++    #[test]
++    fn replacing_rows_under_a_deep_offset_binds_the_new_window() {
++        let mut list = list(100, 50.0, 400.0);
++        list.jump(4600.0);
++        list.splice(0, 100, 15);
++        let mut binds = Vec::new();
++        list.update_window(&mut binds);
++        assert_eq!(list.offset, 350.0);
++        assert!(binds.iter().any(|&(_, index)| index == 14));
++    }
++
++    #[test]
++    fn appending_rows_keeps_an_active_end_pin() {
++        let mut list = list(100, 50.0, 400.0);
++        list.jump(4600.0);
++        list.pin(Some(PinTarget::End), 4600.0, false);
++        list.splice(100, 0, 1);
++        assert_eq!(list.follow_pin(0.0), Follow::By(50.0));
++        let mut binds = Vec::new();
++        list.update_window(&mut binds);
++        assert!(binds.iter().any(|&(_, index)| index == 100));
++    }
++
++    #[test]
++    fn appending_rows_keeps_a_reader_away_from_the_end() {
++        let mut list = list(100, 50.0, 400.0);
++        list.jump(2000.0);
++        list.splice(100, 0, 1);
++        let mut binds = Vec::new();
++        list.update_window(&mut binds);
++        assert_eq!(list.offset, 2000.0);
++        assert!(!binds.iter().any(|&(_, index)| index == 100));
+     }
+
+     #[test]

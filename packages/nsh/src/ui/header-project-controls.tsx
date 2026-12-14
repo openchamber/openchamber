@@ -1,0 +1,203 @@
+import { cleanup, computed, effect, inputModality, keymap, platform, signal, Text, View } from "nsh";
+
+import type { ProjectActionsRunner } from "@/components/layout/useProjectActionsRunner";
+import type { ProjectActionsContext } from "@/hooks/useProjectActionsContext";
+import { AUTO_DISCOVER_ACTION_ID, resolveProjectActionIconName } from "@/lib/projectActions";
+import { useUIStore } from "@/stores/useUIStore";
+
+import { t } from "../lib/i18n";
+import { snapshot } from "../state/bind";
+import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
+import { cx } from "./class-names";
+import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "./context-menu";
+import { Icon } from "./icon";
+import { icons } from "./icons";
+import type { IconName } from "./icon";
+import { OpenInAppButton } from "./open-in-app-button";
+import { ProjectActionAgentBadge, ProjectActionRunIndicator } from "./project-action-run-indicator";
+import { Tooltip } from "./tooltip";
+
+const MICRO = "text-[12px] leading-[17px]";
+const LABEL = "text-[13.5px] leading-[20px]";
+const DEFAULT_SHORTCUT = platform.os === "macos" ? "⌘ + ⌥ + R" : "Ctrl + Alt + R";
+
+const registeredIcon = (name: string): name is IconName => Object.hasOwn(icons, name);
+const actionIcon = (action: { id: string; icon?: string | null }): IconName => {
+  const name = resolveProjectActionIconName(action);
+  return registeredIcon(name) ? name : "play";
+};
+
+export type HeaderProjectActionProps = {
+  buttonClassName: string;
+  runner?: ProjectActionsRunner | null;
+  runStartedByAgentByActionId?: Readonly<Record<string, boolean>>;
+  previewUrl?: string | null;
+  allActionsShortcut?: string;
+  testID?: string;
+};
+
+export function HeaderProjectAction(props: HeaderProjectActionProps) {
+  const menuOpen = signal(false);
+  const actionFocusVisible = signal(false);
+  const previewFocusVisible = signal(false);
+  const part = (suffix: string) => (props.testID ? `${props.testID}-${suffix}` : undefined);
+  let unbindContextKey: (() => void) | undefined;
+  const clearActionFocus = () => {
+    unbindContextKey?.();
+    unbindContextKey = undefined;
+    actionFocusVisible.set(false);
+  };
+  cleanup(() => unbindContextKey?.());
+
+  const observe = computed(() => props.runner?.observe);
+  effect(() => observe()?.());
+
+  return () => {
+    const runner = props.runner ?? null;
+    const shown = runner?.available ? runner.shown : null;
+    if (!runner || !shown) return null;
+    const shownRun = runner.runOf(shown);
+    const startedByAgent = (id: string) => props.runStartedByAgentByActionId?.[id] === true;
+    const previewUrl = props.previewUrl;
+    const disabled = runner.isLoading || shownRun?.status === "stopping";
+    const label = shownRun
+      ? t("projectActions.actions.stopNamedAria", { name: shown.name })
+      : shown.id === AUTO_DISCOVER_ACTION_ID
+        ? shown.name
+        : t("projectActions.actions.runNamedAria", { name: shown.name });
+
+    return (
+      <>
+        {shownRun && previewUrl ? (
+          <Tooltip testID={part("preview-tooltip")} side="bottom" delay={0}
+            open={previewFocusVisible() ? true : undefined}
+            content={<Text>{t("projectActions.actions.openPreview")}</Text>}>
+            <View
+              testID={part("preview")}
+              role="button"
+              accessibilityLabel={t("projectActions.actions.openPreview")}
+              class={cx("flex-row", props.buttonClassName)}
+              onFocus={() => previewFocusVisible.set(inputModality() === "keyboard")}
+              onBlur={() => previewFocusVisible.set(false)}
+              onPress={() => {
+                previewFocusVisible.set(false);
+                snapshot(useUIStore).openContextPreview(shownRun.directory, previewUrl);
+              }}
+            >
+              <Icon name="global" class="size-4" />
+            </View>
+          </Tooltip>
+        ) : null}
+        <ContextMenu
+          testID={part("menu")}
+          open={menuOpen()}
+          onOpenChange={(open) => menuOpen.set(open)}
+          popupClass="w-60 max-h-[70vh]"
+          alignOffset={-242}
+          trigger={
+            <Tooltip
+              testID={part("tooltip")}
+              side="bottom"
+              delay={0}
+              disabled={disabled}
+              open={menuOpen() ? false : actionFocusVisible() && !disabled ? true : undefined}
+              content={
+                <View class="flex-col gap-0.5">
+                  <Text>{label}</Text>
+                  {shownRun && startedByAgent(shown.id) ? <Text class={cx(MICRO, "text-muted-foreground")}>{t("projectActions.run.startedByAgent")}</Text> : null}
+                  <View class={cx(MICRO, "text-muted-foreground")}>
+                    <TooltipLabelWithShortcut label={t("projectActions.header.allActions")} shortcut={props.allActionsShortcut ?? DEFAULT_SHORTCUT} />
+                  </View>
+                </View>
+              }
+            >
+              <View
+                testID={props.testID}
+                role="button"
+                accessibilityLabel={label}
+                disabled={disabled}
+                accessibilityState={{ disabled }}
+                class={cx("flex-row", props.buttonClassName, menuOpen() && "text-foreground")}
+                onFocus={() => {
+                  clearActionFocus();
+                  if (disabled) return;
+                  actionFocusVisible.set(inputModality() === "keyboard");
+                  unbindContextKey = keymap.bind("shift+f10", () => menuOpen.set(true), { forFocus: true });
+                }}
+                onBlur={clearActionFocus}
+                onPress={() => {
+                  if (disabled) return;
+                  actionFocusVisible.set(false);
+                  runner.toggle(shown);
+                }}
+              >
+                {shownRun ? (
+                  <ProjectActionRunIndicator run={shownRun} large />
+                ) : (
+                  <Icon name={actionIcon(shown)} class="size-4" />
+                )}
+              </View>
+            </Tooltip>
+          }
+        >
+          <ContextMenuItem testID={part("add")} class="gap-2"
+            accessibilityLabel={t("projectActions.actions.addNewAction")} onSelect={() => runner.openSettings()}>
+            <Icon name="add" class="size-3.5 text-muted-foreground" />
+            <Text class={cx(LABEL, "text-foreground")}>{t("projectActions.actions.addNewAction")}</Text>
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          {runner.actions.map((entry) => {
+            const run = runner.runOf(entry);
+            const agent = run !== null && startedByAgent(entry.id);
+            const sharedBadge = entry.source === "shared" ? t("projectActions.menu.sharedBadge") : null;
+            const agentBadge = agent ? t("projectActions.menu.agentBadge") : null;
+            const badgeProps = { run, startedByAgent: agent };
+            return (
+              <ContextMenuItem
+                testID={part(`action-${entry.id}`)}
+                class="gap-2"
+                accessibilityLabel={[entry.name, sharedBadge, agentBadge].filter(Boolean).join(" ")}
+                onSelect={() => {
+                  runner.select(entry);
+                  runner.toggle(entry);
+                }}
+              >
+                <Icon name={actionIcon(entry)} class="size-3.5 text-muted-foreground" />
+                <Text class={cx(LABEL, "min-w-0 shrink truncate whitespace-nowrap text-foreground")}>{entry.name}</Text>
+                {sharedBadge ? (
+                  <Text class="shrink-0 rounded bg-surface-subtle px-1 pb-px text-[12px] leading-none text-muted-foreground">{sharedBadge}</Text>
+                ) : null}
+                <ProjectActionAgentBadge {...badgeProps} />
+                <ProjectActionRunIndicator run={run} className="ms-auto" />
+              </ContextMenuItem>
+            );
+          })}
+        </ContextMenu>
+      </>
+    );
+  };
+}
+
+export type HeaderProjectControlsProps = HeaderProjectActionProps & {
+  projectActionsContext?: ProjectActionsContext | null;
+};
+
+export function HeaderProjectControls(props: HeaderProjectControlsProps) {
+  return () => {
+    const context = props.projectActionsContext ?? null;
+    if (!context) return null;
+    return (
+      <>
+        <OpenInAppButton directory={context.directory} buttonClassName={props.buttonClassName} />
+        <HeaderProjectAction
+          testID={props.testID}
+          buttonClassName={props.buttonClassName}
+          runner={props.runner}
+          runStartedByAgentByActionId={props.runStartedByAgentByActionId}
+          previewUrl={props.previewUrl}
+          allActionsShortcut={props.allActionsShortcut}
+        />
+      </>
+    );
+  };
+}

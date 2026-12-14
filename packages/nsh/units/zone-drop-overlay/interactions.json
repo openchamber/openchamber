@@ -1,0 +1,29 @@
+[
+  {
+    "id": "zone-drop-overlay-pointer-moved",
+    "from": "zone-drop-overlay-pass-through",
+    "steps": [
+      { "waitFor": "zone-drop-overlay-pass-through-chip" },
+      { "hover": "zone-drop-overlay-pass-through-behind" }
+    ]
+  },
+  {
+    "id": "zone-drop-overlay-pointer-passed-through",
+    "from": "zone-drop-overlay-pass-through",
+    "steps": [
+      { "waitFor": "zone-drop-overlay-pass-through-chip" },
+      { "press": "zone-drop-overlay-pass-through-behind" },
+      { "waitFor": "zone-drop-overlay-pass-through-pressed" }
+    ]
+  },
+  {
+    "id": "zone-drop-overlay-keyboard-passed-through",
+    "from": "zone-drop-overlay-pass-through",
+    "steps": [
+      { "waitFor": "zone-drop-overlay-pass-through-chip" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "zone-drop-overlay-pass-through-pressed" }
+    ]
+  }
+]

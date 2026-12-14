@@ -1,0 +1,12 @@
+[
+  { "id": "theme-appearance-picker-radio-advance", "from": "theme-appearance-picker-system", "steps": [{ "focus": "theme-appearance-picker-system-mode-system" }, { "key": "ArrowDown" }] },
+  { "id": "theme-appearance-picker-rtl-radio-advance", "from": "theme-appearance-picker-rtl", "steps": [{ "focus": "theme-appearance-picker-rtl-mode-system" }, { "key": "ArrowLeft" }] },
+  { "id": "theme-appearance-picker-dark-tab", "from": "theme-appearance-picker-system", "steps": [{ "press": "theme-appearance-picker-system-tab-dark" }, { "waitFor": "theme-appearance-picker-system-list-option-openchamber-dark" }] },
+  { "id": "theme-appearance-picker-search-match", "from": "theme-appearance-picker-system", "steps": [{ "type": "theme-appearance-picker-system-search-input", "text": "Flex" }, { "waitFor": "theme-appearance-picker-system-list-option-flexoki-light" }] },
+  { "id": "theme-appearance-picker-search-miss", "from": "theme-appearance-picker-system", "steps": [{ "type": "theme-appearance-picker-system-search-input", "text": "No matching fixture theme" }, { "waitFor": "theme-appearance-picker-system-list-empty" }] },
+  { "id": "theme-appearance-picker-preview", "from": "theme-appearance-picker-system", "steps": [{ "hover": "theme-appearance-picker-system-list-option-flexoki-light" }] },
+  { "id": "theme-appearance-picker-option-end", "from": "theme-appearance-picker-system", "steps": [{ "focus": "theme-appearance-picker-system-list-option-openchamber-light" }, { "key": "Home" }, { "key": "Enter" }] },
+  { "id": "theme-appearance-picker-delete-pending", "from": "theme-appearance-picker-deleting", "steps": [{ "press": "theme-appearance-picker-deleting-list-delete-fixture-import" }] },
+  { "id": "theme-appearance-picker-delete-failure", "from": "theme-appearance-picker-delete-error", "steps": [{ "press": "theme-appearance-picker-delete-error-list-delete-fixture-import" }] },
+  { "id": "theme-appearance-picker-keyboard-delete", "from": "theme-appearance-picker-imported", "steps": [{ "focus": "theme-appearance-picker-imported-list-option-openchamber-light" }, { "key": "Home" }, { "key": "Delete" }] }
+]

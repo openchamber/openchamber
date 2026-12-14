@@ -1,0 +1,96 @@
+[
+  {
+    "id": "session-row-marks-permission-hover",
+    "from": "session-row-marks-pending-open",
+    "steps": [
+      { "hover": "session-row-marks-pending-open-permission" },
+      { "waitFor": "session-row-marks-pending-open-permission-tooltip" }
+    ]
+  },
+  {
+    "id": "session-row-marks-hub-hover",
+    "from": "session-row-marks-hub-narrow",
+    "steps": [
+      { "hover": "session-row-marks-hub-narrow" },
+      { "waitFor": "session-row-marks-hub-narrow-tooltip" }
+    ]
+  },
+  {
+    "id": "session-row-marks-translated-hover",
+    "from": "session-row-marks-folder-rtl",
+    "steps": [
+      { "hover": "session-row-marks-folder-rtl" },
+      { "waitFor": "session-row-marks-folder-rtl-tooltip" }
+    ]
+  },
+  {
+    "id": "session-row-marks-permission-focus",
+    "from": "session-row-marks-pending-open",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "session-row-marks-pending-open-permission-tooltip" }
+    ]
+  },
+  {
+    "id": "session-row-marks-form-focus",
+    "from": "session-row-marks-pending-open",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "session-row-marks-pending-open-permission-tooltip" },
+      { "key": "Tab" },
+      { "waitFor": "session-row-marks-pending-open-form-tooltip" }
+    ]
+  },
+  {
+    "id": "session-row-marks-dismiss-hint",
+    "from": "session-row-marks-pending-open",
+    "steps": [
+      { "hover": "session-row-marks-pending-open-permission" },
+      { "waitFor": "session-row-marks-pending-open-permission-tooltip" },
+      { "hover": "session-row-marks-pending-open-frame" }
+    ]
+  },
+  {
+    "id": "session-row-marks-permission-pointer-open",
+    "from": "session-row-marks-pending-open",
+    "steps": [
+      { "press": "session-row-marks-pending-open-permission" },
+      { "waitFor": "session-row-marks-pending-open-opened-permission" }
+    ]
+  },
+  {
+    "id": "session-row-marks-form-pointer-open",
+    "from": "session-row-marks-pending-open",
+    "steps": [
+      { "press": "session-row-marks-pending-open-form" },
+      { "waitFor": "session-row-marks-pending-open-opened-form" }
+    ]
+  },
+  {
+    "id": "session-row-marks-permission-keyboard-open",
+    "from": "session-row-marks-pending-open",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "session-row-marks-pending-open-opened-permission" }
+    ]
+  },
+  {
+    "id": "session-row-marks-form-keyboard-open",
+    "from": "session-row-marks-pending-open",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "session-row-marks-pending-open-opened-form" }
+    ]
+  },
+  {
+    "id": "session-row-marks-passive-row-press",
+    "from": "session-row-marks-pending-passive-rtl",
+    "steps": [
+      { "press": "session-row-marks-pending-passive-rtl-permission" },
+      { "waitFor": "session-row-marks-pending-passive-rtl-opened-row" }
+    ]
+  }
+]

@@ -1,0 +1,43 @@
+[
+  {
+    "id": "row-focus-without-keyboard-drag",
+    "from": "session-folder-dnd-default",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ],
+    "expect": { "focused": "session-folder-dnd-default-ses_a", "role": "button", "name": "Session search", "disabled": false }
+  },
+  {
+    "id": "archived-row-remains-in-tab-order",
+    "from": "session-folder-dnd-default",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "key": "Enter" }
+    ],
+    "expect": { "focused": "session-folder-dnd-default-ses_c", "role": "button", "name": "Archived experiment", "disabled": true }
+  },
+  {
+    "id": "row-without-owner-folder-remains-in-tab-order",
+    "from": "session-folder-dnd-default",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ],
+    "expect": { "focused": "session-folder-dnd-default-ses_foreign", "role": "button", "name": "Another project", "disabled": true }
+  },
+  {
+    "id": "folder-hover-without-drag",
+    "from": "session-folder-dnd-default",
+    "steps": [{ "hover": "session-folder-dnd-default-folder-ui" }],
+    "expect": { "target": "session-folder-dnd-default-folder-ui", "role": null }
+  }
+]

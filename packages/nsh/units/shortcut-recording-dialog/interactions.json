@@ -1,0 +1,112 @@
+[
+  {
+    "id": "shortcut-recording-dialog-opened",
+    "from": "shortcut-recording-dialog-closed",
+    "steps": [
+      { "press": "shortcut-recording-dialog-closed-open" },
+      { "waitFor": "shortcut-recording-dialog-closed-recorder" }
+    ]
+  },
+  {
+    "id": "shortcut-recording-dialog-first-chord",
+    "from": "shortcut-recording-dialog",
+    "steps": [{ "key": "x" }, { "waitFor": "shortcut-recording-dialog-chord-1" }]
+  },
+  {
+    "id": "shortcut-recording-dialog-two-chords",
+    "from": "shortcut-recording-dialog",
+    "steps": [{ "key": "x" }, { "key": "Enter" }, { "waitFor": "shortcut-recording-dialog-chord-2" }]
+  },
+  {
+    "id": "shortcut-recording-dialog-backspace-as-second-chord",
+    "from": "shortcut-recording-dialog",
+    "steps": [{ "key": "x" }, { "key": "Backspace" }, { "waitFor": "shortcut-recording-dialog-chord-2" }]
+  },
+  {
+    "id": "shortcut-recording-dialog-cleared",
+    "from": "shortcut-recording-dialog-single",
+    "steps": [{ "key": "x" }, { "key": "Backspace" }, { "waitFor": "shortcut-recording-dialog-single-placeholder" }]
+  },
+  {
+    "id": "shortcut-recording-dialog-protected-after-timeout",
+    "from": "shortcut-recording-dialog",
+    "steps": [{ "key": "Escape" }, { "waitFor": "shortcut-recording-dialog-error" }]
+  },
+  {
+    "id": "shortcut-recording-dialog-protected-prefix",
+    "from": "shortcut-recording-dialog",
+    "steps": [{ "key": "Escape" }, { "key": "x" }, { "waitFor": "shortcut-recording-dialog-error" }]
+  },
+  {
+    "id": "shortcut-recording-dialog-modifier-release",
+    "from": "shortcut-recording-dialog-modifier-only",
+    "steps": [{ "key": "Shift" }, { "waitFor": "shortcut-recording-dialog-modifier-only-chord-1" }]
+  },
+  {
+    "id": "shortcut-recording-dialog-menu-error",
+    "from": "shortcut-recording-dialog-native-menu",
+    "steps": [{ "key": "x" }, { "waitFor": "shortcut-recording-dialog-native-menu-error" }]
+  },
+  {
+    "id": "shortcut-recording-dialog-exact-warning",
+    "from": "shortcut-recording-dialog-exact",
+    "steps": [{ "key": "x" }, { "waitFor": "shortcut-recording-dialog-exact-replacement" }]
+  },
+  {
+    "id": "shortcut-recording-dialog-prefix-error",
+    "from": "shortcut-recording-dialog-prefix",
+    "steps": [{ "key": "x" }, { "waitFor": "shortcut-recording-dialog-prefix-error" }]
+  },
+  {
+    "id": "shortcut-recording-dialog-hidden-warning",
+    "from": "shortcut-recording-dialog-hidden",
+    "steps": [
+      { "key": "x" },
+      { "press": "shortcut-recording-dialog-hidden-confirm" },
+      { "waitFor": "shortcut-recording-dialog-hidden-replacement" }
+    ]
+  },
+  {
+    "id": "shortcut-recording-dialog-overview-error",
+    "from": "shortcut-recording-dialog-overview",
+    "steps": [{ "key": "x" }, { "waitFor": "shortcut-recording-dialog-overview-error" }]
+  },
+  {
+    "id": "shortcut-recording-dialog-browser-warning",
+    "from": "shortcut-recording-dialog-single",
+    "steps": [{ "key": "Control+s" }, { "waitFor": "shortcut-recording-dialog-single-risky" }]
+  },
+  {
+    "id": "shortcut-recording-dialog-menu-accepted",
+    "from": "shortcut-recording-dialog-native-menu",
+    "steps": [{ "key": "Control+x" }, { "waitFor": "shortcut-recording-dialog-native-menu-chord-1" }]
+  },
+  {
+    "id": "shortcut-recording-dialog-cancel-hover",
+    "from": "shortcut-recording-dialog",
+    "steps": [{ "hover": "shortcut-recording-dialog-cancel" }]
+  },
+  {
+    "id": "shortcut-recording-dialog-recorder-focus",
+    "from": "shortcut-recording-dialog",
+    "steps": [{ "focus": "shortcut-recording-dialog-recorder" }, { "key": "Tab" }, { "waitFor": "shortcut-recording-dialog-chord-1" }]
+  },
+  {
+    "id": "shortcut-recording-dialog-cancelled",
+    "from": "shortcut-recording-dialog",
+    "steps": [
+      { "key": "x" },
+      { "press": "shortcut-recording-dialog-cancel" },
+      { "waitFor": "shortcut-recording-dialog-open" }
+    ]
+  },
+  {
+    "id": "shortcut-recording-dialog-saved",
+    "from": "shortcut-recording-dialog",
+    "steps": [
+      { "key": "x" },
+      { "press": "shortcut-recording-dialog-confirm" },
+      { "waitFor": "shortcut-recording-dialog-open" }
+    ]
+  }
+]

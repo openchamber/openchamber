@@ -1,0 +1,22 @@
+[
+  {
+    "id": "session-folder-item-collapsed-hover",
+    "from": "session-folder-item-collapsed",
+    "steps": [{ "hover": "session-folder-item-collapsed-item-header" }]
+  },
+  {
+    "id": "session-folder-item-collapsed-toggled",
+    "from": "session-folder-item-collapsed",
+    "steps": [{ "press": "session-folder-item-collapsed-item-header" }]
+  },
+  {
+    "id": "session-folder-item-actions-rename",
+    "from": "session-folder-item-actions",
+    "steps": [{ "press": "session-folder-item-actions-item-rename-start" }, { "waitFor": "session-folder-item-actions-item-rename-input" }]
+  },
+  {
+    "id": "session-folder-item-actions-rename-cancelled",
+    "from": "session-folder-item-actions",
+    "steps": [{ "press": "session-folder-item-actions-item-rename-start" }, { "waitFor": "session-folder-item-actions-item-rename-input" }, { "key": "Escape" }]
+  }
+]

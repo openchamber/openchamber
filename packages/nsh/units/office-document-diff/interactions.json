@@ -1,0 +1,19 @@
+[
+  {
+    "id": "office-document-diff-narrow-keyboard-right",
+    "from": "office-document-diff-narrow",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowRight" }
+    ]
+  },
+  {
+    "id": "office-document-diff-narrow-keyboard-back",
+    "from": "office-document-diff-narrow",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowRight" },
+      { "key": "ArrowLeft" }
+    ]
+  }
+]

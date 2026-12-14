@@ -1,0 +1,27 @@
+[
+  {
+    "id": "settings-sidebar-layout-scroll-middle-press",
+    "from": "settings-sidebar-layout-scroll-top",
+    "steps": [
+      { "press": "settings-sidebar-layout-scroll-top-next" },
+      { "waitFor": "settings-sidebar-layout-scroll-top-top-shadow" }
+    ]
+  },
+  {
+    "id": "settings-sidebar-layout-scroll-end-press",
+    "from": "settings-sidebar-layout-scroll-top",
+    "steps": [
+      { "press": "settings-sidebar-layout-scroll-top-end" },
+      { "waitFor": "settings-sidebar-layout-scroll-top-top-shadow" }
+    ]
+  },
+  {
+    "id": "settings-sidebar-layout-scroll-middle-key",
+    "from": "settings-sidebar-layout-scroll-top",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "settings-sidebar-layout-scroll-top-top-shadow" }
+    ]
+  }
+]

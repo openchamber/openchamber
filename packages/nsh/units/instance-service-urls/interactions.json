@@ -1,0 +1,79 @@
+[
+  {
+    "id": "instance-service-urls-application-press",
+    "from": "instance-service-urls-base",
+    "steps": [
+      { "press": "instance-service-urls-base-application" }
+    ]
+  },
+  {
+    "id": "instance-service-urls-tunnel-press",
+    "from": "instance-service-urls-base",
+    "steps": [
+      { "press": "instance-service-urls-base-tunnel" }
+    ]
+  },
+  {
+    "id": "instance-service-urls-application-hover",
+    "from": "instance-service-urls-base",
+    "steps": [
+      { "hover": "instance-service-urls-base-application" }
+    ]
+  },
+  {
+    "id": "instance-service-urls-tunnel-hover",
+    "from": "instance-service-urls-base",
+    "steps": [
+      { "hover": "instance-service-urls-base-tunnel" }
+    ]
+  },
+  {
+    "id": "instance-service-urls-application-focus",
+    "from": "instance-service-urls-base",
+    "steps": [
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "instance-service-urls-tunnel-focus",
+    "from": "instance-service-urls-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "instance-service-urls-application-enter",
+    "from": "instance-service-urls-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "instance-service-urls-application-space",
+    "from": "instance-service-urls-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "instance-service-urls-tunnel-enter",
+    "from": "instance-service-urls-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "instance-service-urls-tunnel-space",
+    "from": "instance-service-urls-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  }
+]

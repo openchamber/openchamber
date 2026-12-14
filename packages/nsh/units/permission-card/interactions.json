@@ -1,0 +1,9 @@
+[
+  { "id": "permission-card-inline-hover-once", "from": "permission-card-inline", "steps": [{ "hover": "permission-card-inline-once" }] },
+  { "id": "permission-card-inline-hover-always", "from": "permission-card-inline", "steps": [{ "hover": "permission-card-inline-always" }] },
+  { "id": "permission-card-inline-hover-deny", "from": "permission-card-inline", "steps": [{ "hover": "permission-card-inline-deny" }] },
+  { "id": "permission-card-inline-many-tooltip", "from": "permission-card-inline-many", "steps": [{ "hover": "permission-card-inline-many-always" }] },
+  { "id": "permission-card-dock-hover-deny", "from": "permission-card-dock", "steps": [{ "hover": "permission-card-dock-deny" }] },
+  { "id": "permission-card-inline-focus-once", "from": "permission-card-inline", "steps": [{ "focus": "permission-card-inline-once" }] },
+  { "id": "permission-card-generic-details-open", "from": "permission-card-generic", "steps": [{ "press": "permission-card-generic-content-details-toggle" }] }
+]

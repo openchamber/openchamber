@@ -1,0 +1,4 @@
+[
+  { "id": "chat-quote-mark-popover-edit", "from": "chat-quote-mark-popover-comment", "steps": [{ "press": "chat-quote-mark-popover-comment-edit" }] },
+  { "id": "chat-quote-mark-popover-edit-hover", "from": "chat-quote-mark-popover-comment", "steps": [{ "hover": "chat-quote-mark-popover-comment-edit" }] }
+]

@@ -1,0 +1,6 @@
+[
+  { "id": "chat-message-copy", "from": "base", "steps": [{ "hover": "chat-message-bubble" }, { "press": "chat-message-copy" }] },
+  { "id": "chat-message-keyboard-selection", "from": "selected", "steps": [{ "focus": "chat-message-select" }, { "key": "Space" }] },
+  { "id": "chat-message-preview", "from": "image-preview", "steps": [{ "press": "chat-message-image" }] },
+  { "id": "chat-message-preview-close", "from": "image-preview", "steps": [{ "press": "chat-message-image" }, { "key": "Escape" }] }
+]

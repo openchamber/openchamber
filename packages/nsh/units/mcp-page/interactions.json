@@ -1,0 +1,9 @@
+[
+  { "id": "mcp-page-remote-advanced", "from": "mcp-page-base", "steps": [{ "press": "mcp-page-base-advanced" }] },
+  { "id": "mcp-page-local-advanced", "from": "mcp-page-local", "steps": [{ "focus": "mcp-page-local-advanced" }, { "key": "Enter" }] },
+  { "id": "mcp-page-show-import", "from": "mcp-page-new", "steps": [{ "press": "mcp-page-new-import" }] },
+  { "id": "mcp-page-close-import", "from": "mcp-page-new", "steps": [{ "press": "mcp-page-new-import" }, { "key": "Escape" }] },
+  { "id": "mcp-page-show-delete", "from": "mcp-page-base", "steps": [{ "press": "mcp-page-base-delete" }] },
+  { "id": "mcp-page-authorize", "from": "mcp-page-connected-oauth", "steps": [{ "press": "mcp-page-connected-oauth-authorize" }] },
+  { "id": "mcp-page-authorize-multiple", "from": "mcp-page-connected-multi-oauth", "steps": [{ "press": "mcp-page-connected-multi-oauth-authorize" }] }
+]

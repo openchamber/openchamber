@@ -1,0 +1,129 @@
+[
+  {
+    "id": "commit-list-panel-filtered",
+    "from": "commit-list-panel-base",
+    "steps": [
+      { "type": "commit-list-panel-base-search", "text": "baseline" },
+      { "waitFor": "commit-list-panel-base-clear" }
+    ]
+  },
+  {
+    "id": "commit-list-panel-no-match",
+    "from": "commit-list-panel-base",
+    "steps": [
+      { "type": "commit-list-panel-base-search", "text": "no-such-commit" },
+      { "waitFor": "commit-list-panel-base-empty" }
+    ]
+  },
+  {
+    "id": "commit-list-panel-cleared",
+    "from": "commit-list-panel-base",
+    "steps": [
+      { "type": "commit-list-panel-base-search", "text": "baseline" },
+      { "press": "commit-list-panel-base-clear" },
+      { "waitFor": "commit-list-panel-base-divider" }
+    ]
+  },
+  {
+    "id": "commit-list-panel-selected-baseline",
+    "from": "commit-list-panel-base",
+    "steps": [
+      { "press": "commit-list-panel-base-row-7f10bc2000" }
+    ]
+  },
+  {
+    "id": "commit-list-panel-divider-hint",
+    "from": "commit-list-panel-base",
+    "steps": [
+      { "hover": "commit-list-panel-base-divider" },
+      { "waitFor": "commit-list-panel-base-divider-tooltip" }
+    ]
+  },
+  {
+    "id": "commit-list-panel-divider-plural-hint",
+    "from": "commit-list-panel-focused",
+    "steps": [
+      { "hover": "commit-list-panel-focused-divider" },
+      { "waitFor": "commit-list-panel-focused-divider-tooltip" }
+    ]
+  },
+  {
+    "id": "commit-list-panel-actions-hint",
+    "from": "commit-list-panel-actions",
+    "steps": [
+      { "hover": "commit-list-panel-actions" },
+      { "waitFor": "commit-list-panel-actions-tooltip" }
+    ]
+  },
+  {
+    "id": "commit-list-panel-dropdown-open",
+    "from": "commit-list-panel-actions",
+    "steps": [
+      { "press": "commit-list-panel-actions" },
+      { "waitFor": "commit-list-panel-actions-copy" }
+    ]
+  },
+  {
+    "id": "commit-list-panel-reset-open",
+    "from": "commit-list-panel-actions",
+    "steps": [
+      { "press": "commit-list-panel-actions" },
+      { "waitFor": "commit-list-panel-actions-reset" },
+      { "hover": "commit-list-panel-actions-reset" },
+      { "waitFor": "commit-list-panel-actions-reset-soft" }
+    ]
+  },
+  {
+    "id": "commit-list-panel-actions-disabled",
+    "from": "commit-list-panel-busy",
+    "steps": [
+      { "press": "commit-list-panel-busy" },
+      { "waitFor": "commit-list-panel-busy-checkout" }
+    ]
+  },
+  {
+    "id": "commit-list-panel-reset-from-keyboard",
+    "from": "commit-list-panel-actions",
+    "steps": [
+      { "press": "commit-list-panel-actions" },
+      { "waitFor": "commit-list-panel-actions-reset" },
+      { "key": "End" },
+      { "key": "ArrowRight" },
+      { "waitFor": "commit-list-panel-actions-reset-soft" }
+    ]
+  },
+  {
+    "id": "commit-list-panel-copy-only",
+    "from": "commit-list-panel-read-only",
+    "steps": [
+      { "press": "commit-list-panel-read-only" },
+      { "waitFor": "commit-list-panel-read-only-copy" }
+    ]
+  },
+  {
+    "id": "commit-list-panel-only-reset-offered",
+    "from": "commit-list-panel-reset-only",
+    "steps": [
+      { "press": "commit-list-panel-reset-only" },
+      { "waitFor": "commit-list-panel-reset-only-reset" }
+    ]
+  },
+  {
+    "id": "commit-list-panel-dropdown-dismissed",
+    "from": "commit-list-panel-actions",
+    "steps": [
+      { "press": "commit-list-panel-actions" },
+      { "waitFor": "commit-list-panel-actions-copy" },
+      { "key": "ArrowDown" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "commit-list-panel-context-open",
+    "from": "commit-list-panel-focused",
+    "steps": [
+      { "key": "Shift+F10" },
+      { "waitFor": "commit-list-panel-focused-row-6d12ab3000-copy" }
+    ]
+  }
+]

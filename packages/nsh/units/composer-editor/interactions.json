@@ -1,0 +1,6 @@
+[
+  { "id": "composer-editor-text-focus", "from": "composer-editor-text", "steps": [{ "focus": "composer-editor-text-input" }] },
+  { "id": "composer-editor-empty-typed", "from": "composer-editor-empty", "steps": [{ "type": "composer-editor-empty-input", "text": "hello @build" }] },
+  { "id": "composer-editor-text-enter", "from": "composer-editor-text", "steps": [{ "focus": "composer-editor-text-input" }, { "key": "Enter" }] },
+  { "id": "composer-editor-send-enter", "from": "composer-editor-send", "steps": [{ "focus": "composer-editor-send-input" }, { "key": "Enter" }] }
+]

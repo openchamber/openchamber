@@ -1,0 +1,11 @@
+[
+  {"id":"retry-focus","from":"error-busy","steps":[{"focus":"session-placeholder-error-busy-retry"}]},
+  {"id":"retry-hover","from":"error-busy","steps":[{"hover":"session-placeholder-error-busy-retry"}]},
+  {"id":"retry-press","from":"error-busy","steps":[{"press":"session-placeholder-error-busy-retry"},{"waitFor":"session-placeholder-error-busy-result"}]},
+  {"id":"retry-enter","from":"error-busy","steps":[{"focus":"session-placeholder-error-busy-retry"},{"key":"Enter"},{"waitFor":"session-placeholder-error-busy-result"}]},
+  {"id":"login-focus","from":"error-auth","steps":[{"focus":"session-placeholder-error-auth-login"}]},
+  {"id":"login-hover","from":"error-auth","steps":[{"hover":"session-placeholder-error-auth-login"}]},
+  {"id":"login-press","from":"error-auth","steps":[{"press":"session-placeholder-error-auth-login"},{"waitFor":"session-placeholder-error-auth-result"}]},
+  {"id":"login-space","from":"error-auth","steps":[{"focus":"session-placeholder-error-auth-login"},{"key":"Space"},{"waitFor":"session-placeholder-error-auth-result"}]},
+  {"id":"start-stopped-space","from":"stopped-space","steps":[{"press":"session-placeholder-stopped-space-space-start"},{"waitFor":"session-placeholder-stopped-space-result"}]}
+]

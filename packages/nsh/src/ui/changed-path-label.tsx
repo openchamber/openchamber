@@ -59,7 +59,7 @@ export function ChangedPathLabel(props: ChangedPathLabelProps) {
         <>
           <Text class="max-w-full shrink-0 truncate text-foreground" style={ltrText}>{name()}</Text>
           {dir() && dir() !== fromDir() ? (
-            <Text class="min-w-0 shrink truncate text-[12px] leading-[17px] text-muted-foreground" style={ltrText}>{dir()}</Text>
+            <Text class={`min-w-0 shrink truncate ${props.nameFirst ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]"} text-muted-foreground`} style={ltrText}>{dir()}</Text>
           ) : null}
         </>
       ) : (

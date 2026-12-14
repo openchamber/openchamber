@@ -1,4 +1,4 @@
-import { computed, effect, untracked, type Accessor } from "nsh";
+import { computed, effect, signal, untracked, type Accessor } from "nsh";
 import type { DirectorySessions, SessionRow, Sessions, SessionsByDirectory } from "openchamber-native";
 import { useContext } from "react";
 
@@ -23,6 +23,23 @@ export function useBridgedSyncRuntime(): Accessor<SyncRuntime | null> {
 
 const IDLE: SessionStatus = { type: "idle" };
 const BUSY: SessionStatus = { type: "busy" };
+
+// The shown session's own transcript reports its turn as streaming (`Transcript` change "busy"),
+// while the native session list can keep the row idle for a turn another client started. React's
+// phase (`useSessionActivity`) returns idle as soon as the status store is authoritative, so a
+// streaming turn with an idle status lost its Stop control, its status row and its elapsed time.
+// Publishing the streamed session here makes it win in mirror(), and every consumer of the status
+// store follows: the composer's Stop, the status row and the sidebar's active-turn mark.
+const streamingNow = signal<ReadonlySet<string>>(new Set());
+export const setStreamingSession = (sessionId: string | null, working: boolean): void => {
+  if (!sessionId) return;
+  const current = untracked(streamingNow);
+  if (current.has(sessionId) === working) return;
+  const next = new Set(current);
+  if (working) next.add(sessionId);
+  else next.delete(sessionId);
+  streamingNow.set(next);
+};
 
 type Mirrored = { row: SessionRow; session: Session };
 
@@ -59,7 +76,18 @@ function toSession(row: SessionRow, directory: string): Session {
   return session;
 }
 
-type MirroredDirectory = { rows: Map<string, Mirrored>; status: Map<string, SessionStatus> };
+// React's directory bootstrap reads the server's active sessions (`session.active`) and treats every
+// other session as idle until a status event says otherwise. A native row's `busy` comes from the
+// session's busy/idle times, which stay "busy" for a turn the server no longer runs (a stopped or
+// orphaned turn), and the live list carries the same flag. So a session the server did not list as
+// active is idle until its row or its live flag changes after the snapshot.
+type ActiveSnapshot = { active: ReadonlySet<string>; rows: ReadonlyMap<string, SessionRow>; live: ReadonlyMap<string, boolean> };
+type MirroredDirectory = { rows: Map<string, Mirrored>; status: Map<string, SessionStatus>; snapshot?: ActiveSnapshot; reading?: boolean; stale: Set<string> };
+
+const staleBusy = signal<ReadonlySet<string>>(new Set());
+/** Sessions whose native busy flag the server's active sessions contradict (see ActiveSnapshot): the
+ * sidebar and the session switcher, which read the native rows, leave them idle as React does. */
+export const staleBusySessions: Accessor<ReadonlySet<string>> = staleBusy;
 
 const byId = (left: SessionRow, right: SessionRow) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
 
@@ -79,10 +107,18 @@ function mirror(childStores: ChildStoreManager, entry: DirectorySessions, known:
     const mirrored = previous && sameRow(previous.row, row) ? previous : { row, session: toSession(row, entry.directory) };
     if (mirrored !== previous) changedRows.add(row.id);
     nextRows.set(row.id, mirrored);
-    const status = (liveBusy.get(row.id) ?? row.busy) ? BUSY : IDLE;
+    const snapshot = known.snapshot;
+    const snapshotRow = snapshot?.rows.get(row.id);
+    const held = snapshot && snapshotRow && sameRow(snapshotRow, row) && snapshot.live.get(row.id) === liveBusy.get(row.id);
+    const nativeBusy = liveBusy.get(row.id) ?? row.busy;
+    const streaming = streamingNow().has(row.id);
+    const status = (streaming || (held ? snapshot.active.has(row.id) : nativeBusy)) ? BUSY : IDLE;
+    if (held && nativeBusy && !snapshot.active.has(row.id) && !streaming) known.stale.add(row.id);
+    else known.stale.delete(row.id);
     if (known.status.get(row.id) !== status) changedStatus.set(row.id, status);
   }
   const removed = [...known.rows.keys()].filter((id) => !nextRows.has(id));
+  for (const id of removed) known.stale.delete(id);
   const store = childStores.ensureChild(entry.directory, { bootstrap: false });
   const state = store.getState();
   const fresh = state.status !== "complete" || state.sessionListSource !== "authoritative";
@@ -137,19 +173,44 @@ export function bridgeSync(source: SyncSource): SyncRuntime {
     });
   });
   const mirrored = new Map<string, MirroredDirectory>();
+  const publishStale = () => {
+    const next = new Set<string>();
+    for (const known of mirrored.values()) for (const id of known.stale) next.add(id);
+    const current = untracked(staleBusy);
+    if (next.size !== current.size || [...next].some((id) => !current.has(id))) staleBusy.set(next);
+  };
+  const latest = new Map<string, DirectorySessions>();
+  let liveNow: ReadonlyMap<string, boolean> = new Map();
+  const readActive = (directory: string, known: MirroredDirectory) => {
+    if (known.reading || known.snapshot) return;
+    known.reading = true;
+    void opencodeClient.getActiveSessionStatuses(directory).then((statuses) => {
+      known.reading = false;
+      const entry = latest.get(directory);
+      if (!statuses || !entry) return;
+      known.snapshot = { active: new Set(Object.keys(statuses)), rows: new Map(entry.items.map((row) => [row.id, row])), live: new Map(liveNow) };
+      mirror(childStores, entry, known, liveNow);
+      publishStale();
+    }, () => { known.reading = false; });
+  };
   effect(() => {
     const { entries } = source.sessions();
+    void streamingNow();
     const liveBusy = new Map(source.live().items.map((item) => [item.id, item.busy]));
+    liveNow = liveBusy;
     untracked(() => {
       for (const entry of entries) {
         if (!entry.directory) continue;
         let known = mirrored.get(entry.directory);
         if (!known) {
-          known = { rows: new Map(), status: new Map() };
+          known = { rows: new Map(), status: new Map(), stale: new Set() };
           mirrored.set(entry.directory, known);
         }
+        latest.set(entry.directory, entry);
         mirror(childStores, entry, known, liveBusy);
+        readActive(entry.directory, known);
       }
+      publishStale();
     });
   });
   const system = computed<SyncSystem>(() => ({ ...runtime, directory: source.directory() }));

@@ -1,0 +1,46 @@
+[
+  {
+    "id": "text-selection-menu-desktop-comment",
+    "from": "text-selection-menu-desktop-session",
+    "steps": [
+      { "waitFor": "text-selection-menu-desktop-session-comment" },
+      { "press": "text-selection-menu-desktop-session-comment" },
+      { "waitFor": "text-selection-menu-desktop-session-input" }
+    ]
+  },
+  {
+    "id": "text-selection-menu-desktop-typed-comment",
+    "from": "text-selection-menu-desktop-session",
+    "steps": [
+      { "waitFor": "text-selection-menu-desktop-session-comment" },
+      { "key": "a" },
+      { "waitFor": "text-selection-menu-desktop-session-input" }
+    ]
+  },
+  {
+    "id": "text-selection-menu-desktop-comment-hover",
+    "from": "text-selection-menu-desktop-session",
+    "steps": [
+      { "waitFor": "text-selection-menu-desktop-session-comment" },
+      { "hover": "text-selection-menu-desktop-session-comment" },
+      { "waitFor": "text-selection-menu-desktop-session-comment-tooltip" }
+    ]
+  },
+  {
+    "id": "text-selection-menu-desktop-comment-focus",
+    "from": "text-selection-menu-desktop-session",
+    "steps": [
+      { "waitFor": "text-selection-menu-desktop-session-comment" },
+      { "focus": "text-selection-menu-desktop-session-comment" }
+    ]
+  },
+  {
+    "id": "text-selection-menu-mobile-comment",
+    "from": "text-selection-menu-mobile",
+    "steps": [
+      { "waitFor": "text-selection-menu-mobile-comment" },
+      { "press": "text-selection-menu-mobile-comment" },
+      { "waitFor": "text-selection-menu-mobile-highlight" }
+    ]
+  }
+]

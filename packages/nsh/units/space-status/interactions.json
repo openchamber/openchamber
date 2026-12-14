@@ -1,0 +1,17 @@
+[
+  { "id": "start-hover", "from": "space-status-stopped", "steps": [{ "hover": "space-status-stopped-row-0-action" }] },
+  { "id": "start-keyboard-focus", "from": "space-status-stopped", "steps": [{ "key": "Tab" }] },
+  { "id": "start-enter", "from": "space-status-stopped", "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "space-status-stopped-handled" }] },
+  { "id": "start-space", "from": "space-status-stopped", "steps": [{ "key": "Tab" }, { "key": "Space" }, { "waitFor": "space-status-stopped-handled" }] },
+  { "id": "start-press", "from": "space-status-stopped", "steps": [{ "press": "space-status-stopped-row-0-action" }, { "waitFor": "space-status-stopped-handled" }] },
+  { "id": "stop-retry", "from": "space-status-failed-stop", "steps": [{ "press": "space-status-failed-stop-row-0-action" }, { "waitFor": "space-status-failed-stop-handled" }] },
+  { "id": "restart", "from": "space-status-damaged", "steps": [{ "press": "space-status-damaged-row-0-action" }, { "waitFor": "space-status-damaged-handled" }] },
+  { "id": "restart-opencode-retry", "from": "space-status-failed-restart_opencode", "steps": [{ "press": "space-status-failed-restart_opencode-row-0-action" }, { "waitFor": "space-status-failed-restart_opencode-handled" }] },
+  { "id": "setup-again", "from": "space-status-setup-interrupted", "steps": [{ "press": "space-status-setup-interrupted-row-0-action" }, { "waitFor": "space-status-setup-interrupted-handled" }] },
+  { "id": "failed-creation-delete", "from": "space-status-create-failed-delete-failed", "steps": [{ "press": "space-status-create-failed-delete-failed-row-1-action" }, { "waitFor": "space-status-create-failed-delete-failed-handled" }] },
+  { "id": "confirm-delete", "from": "space-status-container-gone", "steps": [{ "press": "space-status-container-gone-row-0-action" }, { "waitFor": "space-status-container-gone-handled" }] },
+  { "id": "docker-settings", "from": "space-status-docker-off", "steps": [{ "press": "space-status-docker-off-row-0-action" }, { "waitFor": "space-status-docker-off-handled" }] },
+  { "id": "setup-output", "from": "space-status-setup-failed", "steps": [{ "press": "space-status-setup-failed-row-0-action" }, { "waitFor": "space-status-setup-failed-handled" }] },
+  { "id": "grant-access", "from": "space-status-no-model", "steps": [{ "press": "space-status-no-model-row-0-action" }, { "waitFor": "space-status-no-model-handled" }] },
+  { "id": "grant-second-provider", "from": "space-status-access-needs-again", "steps": [{ "press": "space-status-access-needs-again-row-1-action" }, { "waitFor": "space-status-access-needs-again-handled" }] }
+]

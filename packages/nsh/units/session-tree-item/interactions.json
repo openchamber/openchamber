@@ -1,0 +1,41 @@
+[
+  {
+    "id": "session-tree-item-keyboard-expand",
+    "from": "session-tree-item",
+    "steps": [
+      {
+        "focus": "session-tree-item-expand"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "session-tree-item-ses_child"
+      }
+    ]
+  },
+  {
+    "id": "session-tree-item-collapse",
+    "from": "session-tree-item-expanded",
+    "steps": [
+      {
+        "press": "session-tree-item-expand"
+      }
+    ]
+  },
+  {
+    "id": "session-tree-item-cancel-rename",
+    "from": "session-tree-item-editing",
+    "steps": [
+      {
+        "focus": "session-tree-item-input"
+      },
+      {
+        "key": "Escape"
+      },
+      {
+        "waitFor": "session-tree-item-main"
+      }
+    ]
+  }
+]

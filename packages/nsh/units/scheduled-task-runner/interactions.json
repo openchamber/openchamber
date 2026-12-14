@@ -1,0 +1,48 @@
+[
+  {
+    "id": "scheduled-task-runner-click",
+    "from": "scheduled-task-runner-named",
+    "steps": [
+      { "press": "scheduled-task-runner-named-button" },
+      { "waitFor": "scheduled-task-runner-named-ran" }
+    ]
+  },
+  {
+    "id": "scheduled-task-runner-hover",
+    "from": "scheduled-task-runner-named",
+    "steps": [{ "hover": "scheduled-task-runner-named-button" }]
+  },
+  {
+    "id": "scheduled-task-runner-tab-focus",
+    "from": "scheduled-task-runner-named",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "scheduled-task-runner-enter",
+    "from": "scheduled-task-runner-named",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "scheduled-task-runner-named-ran" }
+    ]
+  },
+  {
+    "id": "scheduled-task-runner-space",
+    "from": "scheduled-task-runner-named",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "scheduled-task-runner-named-ran" }
+    ]
+  },
+  {
+    "id": "scheduled-task-runner-tab-skips-disabled",
+    "from": "scheduled-task-runner-named",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "scheduled-task-runner-missing-device-ran" }
+    ]
+  }
+]

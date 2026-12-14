@@ -1,0 +1,5 @@
+[
+  { "id": "remote-add-dialog-open", "from": "remote-direct", "steps": [{ "press": "remote-direct-machines-add" }] },
+  { "id": "remote-add-keyboard", "from": "remote-direct", "steps": [{ "focus": "remote-direct-machines-add" }, { "key": "Enter" }] },
+  { "id": "remote-add-dialog-closed", "from": "remote-direct", "steps": [{ "press": "remote-direct-machines-add" }, { "key": "Escape" }] }
+]

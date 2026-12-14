@@ -1,0 +1,17 @@
+[
+  {
+    "id": "provider-form-fields-select-open",
+    "from": "provider-form-fields-select",
+    "steps": [{ "press": "provider-form-fields-select-region-select" }]
+  },
+  {
+    "id": "provider-form-fields-text-typed",
+    "from": "provider-form-fields-text",
+    "steps": [{ "type": "provider-form-fields-text-apiKey-input", "text": "sk-test" }]
+  },
+  {
+    "id": "provider-form-fields-boolean-toggled",
+    "from": "provider-form-fields-boolean",
+    "steps": [{ "press": "provider-form-fields-boolean-streaming-checkbox" }]
+  }
+]

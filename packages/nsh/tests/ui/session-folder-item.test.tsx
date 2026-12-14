@@ -1,0 +1,95 @@
+import { describe, expect, test } from "nsh/test";
+
+import { t } from "../../src/lib/i18n";
+import { sessionFolderItemStates } from "../../src/ui/session-folder-item.states";
+import reactDark from "../../units/session-folder-item/react.dark.layout.json";
+import reactLight from "../../units/session-folder-item/react.light.layout.json";
+import { openUnit, probeCount } from "../helpers/open-unit";
+
+const states = [...sessionFolderItemStates];
+const part = (state: string, name: string) => `id:session-folder-item-${state}-item-${name}`;
+const probeOf = (state: string, name: string) => `session-folder-item-${state}:${name}`;
+
+describe("SessionFolderItem", () => {
+  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+    test(`every state has React's height and fill, ${scheme}`, async () => {
+      const app = await openUnit("session-folder-item", { colorScheme: scheme });
+      for (const { id } of states) {
+        const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
+        if (!expected) continue;
+        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+          id, height: expected.bounds.height, fill: expected.background,
+        });
+      }
+    });
+  }
+
+  test("shows React's texts", async () => {
+    const app = await openUnit("session-folder-item");
+    const texts = app.texts();
+    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+  });
+
+  test("the header names the folder and its session count, and toggles once per press", async () => {
+    const app = await openUnit("session-folder-item");
+    expect(app.texts()).toContain("• 3");
+    expect(app.accessibility(part("collapsed", "header"))?.label).toBe(t("sessions.sidebar.folderItem.expandAria", { folderName: "Design reviews" }));
+    expect(app.count(part("collapsed", "body"))).toBe(0);
+    await app.press(part("collapsed", "header"));
+    expect(probeCount(app, probeOf("collapsed", "toggle"))).toBe(1);
+    expect(app.shows(part("collapsed", "body"))).toBe(true);
+    expect(app.accessibility(part("collapsed", "header"))?.label).toBe(t("sessions.sidebar.folderItem.collapseAria", { folderName: "Design reviews" }));
+  });
+
+  test("an expanded folder shows its sessions; an empty one says so", async () => {
+    const app = await openUnit("session-folder-item");
+    expect(app.texts()).toContain("Fix the header");
+    expect(app.shows(part("empty", "empty"))).toBe(true);
+    expect(app.texts()).toContain(t("sessions.sidebar.folderItem.emptyFolder"));
+  });
+
+  test("the actions are labeled with the folder and each runs once", async () => {
+    const app = await openUnit("session-folder-item");
+    expect(app.accessibility(part("actions", "new-session"))?.label).toBe(t("sessions.sidebar.folderItem.newSessionAria", { folderName: "Releases" }));
+    await app.press(part("actions", "new-session"));
+    expect(probeCount(app, probeOf("actions", "new-session"))).toBe(1);
+    await app.press(part("actions", "delete"));
+    expect(probeCount(app, probeOf("actions", "delete"))).toBe(1);
+    expect(probeCount(app, probeOf("actions", "toggle"))).toBe(0);
+  });
+
+  test("an archived bucket only deletes its archived sessions and cannot be expanded", async () => {
+    const app = await openUnit("session-folder-item");
+    expect(app.count(part("archived", "rename-start"))).toBe(0);
+    expect(app.count(part("archived", "new-session"))).toBe(0);
+    expect(app.accessibility(part("archived", "delete"))?.label).toBe(t("sessions.sidebar.folderItem.deleteArchivedInFolderAria", { folderName: "Archived" }));
+    await app.press(part("archived", "header"));
+    expect(probeCount(app, probeOf("archived", "toggle"))).toBe(0);
+  });
+
+  test("renaming in place submits the trimmed new name once", async () => {
+    const app = await openUnit("session-folder-item");
+    await app.press(part("actions", "rename-start"));
+    expect(app.shows(part("actions", "rename-input"))).toBe(true);
+    await app.clear(part("actions", "rename-input"));
+    await app.type(part("actions", "rename-input"), "  Shipped  ");
+    await app.press(part("actions", "rename-save"));
+    expect(probeCount(app, probeOf("actions", "rename:Shipped"))).toBe(1);
+    expect(app.count(part("actions", "rename-input"))).toBe(0);
+  });
+
+  test("Escape cancels a rename the host started", async () => {
+    const app = await openUnit("session-folder-item");
+    expect(app.shows(part("renaming", "rename-input"))).toBe(true);
+    await app.press(part("renaming", "rename-input"));
+    await app.keyboard.press("escape");
+    expect(probeCount(app, probeOf("renaming", "rename-cancel"))).toBe(1);
+  });
+
+  test("a deeper folder starts further in", async () => {
+    const app = await openUnit("session-folder-item");
+    const shallow = app.layout(part("collapsed", "name"));
+    const deep = app.layout(part("nested", "name"));
+    expect((deep?.x ?? 0) > (shallow?.x ?? 0)).toBe(true);
+  });
+});

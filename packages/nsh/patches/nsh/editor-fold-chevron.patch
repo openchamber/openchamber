@@ -1,0 +1,118 @@
+diff --git a/crates/nsh-base/src/editor/view.rs b/crates/nsh-base/src/editor/view.rs
+index 8d5bf1f..aedef55 100644
+--- a/crates/nsh-base/src/editor/view.rs
++++ b/crates/nsh-base/src/editor/view.rs
+@@ -746,7 +746,16 @@ fn gutter_row(
+                                         ed.fold(line, None);
+                                     })
+                                     .focusable(false)
+-                                    .child(chevron(size.height, folded)),
++                                    .child(chevron(folded).opacity(move || {
++                                        let row = slot.get().1;
++                                        if pointer.hover.get() == Some(row)
++                                            || pointer.pressed.get() == Some(row)
++                                        {
++                                            1.0
++                                        } else {
++                                            0.6
++                                        }
++                                    })),
+                             )
+                         });
+                     part(el, props, EditorPart::FoldMarker)
+@@ -755,27 +764,30 @@ fn gutter_row(
+         ))
+ }
+ 
+-/// A fold marker's chevron, `size` the marker's: two sides of a square
+-/// turned to point down (open) or right (folded), drawn rather than a
+-/// glyph so it sits in the middle of the line in every font.
+-fn chevron(size: Points, folded: bool) -> impl IntoElement {
+-    let side = (size * 0.3).round();
+-    // The turned square's corner points one way: half its diagonal is
+-    // empty on the other side, so it moves back to look centered.
+-    let shift = px(-(side.0 * std::f32::consts::SQRT_2 / 4.0).round());
+-    let el = view()
+-        .w(Length::from(side))
+-        .h(Length::from(side))
+-        .border_r(px(1.5))
+-        .border_b(px(1.5))
+-        .border_color(move || theme().muted_foreground);
+-    if folded {
+-        el.rotate(Radians(-std::f32::consts::FRAC_PI_4))
+-            .translate_x(shift)
+-    } else {
+-        el.rotate(Radians(std::f32::consts::FRAC_PI_4))
+-            .translate_y(shift)
+-    }
++/// A fixed 12-point icon with a 1-point stroke, independent of row height.
++fn chevron(folded: bool) -> CanvasView {
++    canvas(move || {
++        let points = [
++            (6.0, 6.586),
++            (8.475, 4.111),
++            (9.182, 4.818),
++            (6.0, 8.0),
++            (2.818, 4.818),
++            (3.525, 4.111),
++        ];
++        let point = |(x, y)| if folded { (y, 12.0 - x) } else { (x, y) };
++        let (x, y) = point(points[0]);
++        let mut path = Painter::new()
++            .fill_style(color(theme().muted_foreground))
++            .begin_path()
++            .move_to(x, y);
++        for point_xy in points.into_iter().skip(1) {
++            let (x, y) = point(point_xy);
++            path = path.line_to(x, y);
++        }
++        path.close_path().fill()
++    })
++    .size(px(12.0))
+ }
+ 
+ /// The display rows to make, each with its slot, as a list `each` keeps
+diff --git a/crates/nsh-base/tests/base/editor.rs b/crates/nsh-base/tests/base/editor.rs
+index c33e64e..3a52a70 100644
+--- a/crates/nsh-base/tests/base/editor.rs
++++ b/crates/nsh-base/tests/base/editor.rs
+@@ -550,6 +550,39 @@ fn line_number_gutter_fills_a_fixed_viewport_with_short_content() {
+     assert!(node(hit).bounds.size.height < gutter.bounds.size.height);
+ }
+ 
++#[test]
++fn line_number_fold_chevrons_keep_their_size_at_different_line_heights() {
++    #[component]
++    fn FoldEditors() -> impl IntoElement {
++        let editor_at_height = |id, height| {
++            view().test_id(id).w(px(400.0)).h(px(140.0)).child(
++                editor()
++                    .default_value("header\n    body\nnext")
++                    .line_height(height)
++                    .fold_gutter_width(px(14.0))
++                    .size_full(),
++            )
++        };
++        view()
++            .child(editor_at_height("short", px(20.0)))
++            .child(editor_at_height("tall", px(28.0)))
++    }
++    let app = start_component::<FoldEditors>("header");
++    let nodes = app.screen().layout_nodes();
++    let glyphs: Vec<_> = nodes
++        .iter()
++        .filter(|node| node.bounds.size == Size::new(px(12.0), px(12.0)))
++        .collect();
++    assert_eq!(glyphs.len(), 2);
++    for glyph in glyphs {
++        let button = nodes.iter().find(|node| node.id == glyph.parent).unwrap();
++        let lane = nodes.iter().find(|node| node.id == button.parent).unwrap();
++        assert_eq!(lane.bounds.size.width, px(14.0));
++        assert!((glyph.bounds.center().x - lane.bounds.center().x).abs() <= px(0.5));
++        assert!((glyph.bounds.center().y - lane.bounds.center().y).abs() <= px(0.5));
++    }
++}
++
+ fn gutter_mouse(
+     app: &Headless,
+ ) -> impl Fn(&mut Headless, nsh_core::TouchPhase, f32, f32, bool) + use<> {

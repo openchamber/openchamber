@@ -1,11 +1,11 @@
 import { context, effect, keymap, signal, split, View } from "nsh";
-import type { InputRef } from "nsh";
+import type { InputRef, StyleProp, TextStyle, ViewStyle } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 import type { InputProps as BaseInputProps } from "nsh/base";
 
 import { reportFocus } from "../../host/focus";
 import { dialogTextField } from "../dialog/focus-scope";
-import { Edge, TopLight } from "../edge";
+import { TopLight } from "../edge";
 
 export type InputSize = "default" | "compact";
 export const InputEscapeAction = context<(() => void) | null>(null);
@@ -28,8 +28,12 @@ export type InputProps = {
   testID?: string;
   class?: string;
   inputClass?: string;
+  style?: StyleProp<ViewStyle>;
+  inputStyle?: StyleProp<TextStyle>;
   inputRef?: (node: InputRef) => void;
   onKeyPress?: (event: { key: string }) => void;
+  captureKeys?: BaseInputProps["captureKeys"];
+  onKeyDown?: BaseInputProps["onKeyDown"];
 };
 
 const SIZE = {
@@ -37,19 +41,24 @@ const SIZE = {
   compact: "h-7",
 } satisfies Record<InputSize, string>;
 
+// React's field fill is --surface-elevated (components/ui/input.tsx: bg-[var(--surface-elevated)]), the same
+// in both themes; field-bg sits a shade darker in dark, which is what made every NSH field read darker there.
 export const FIELD_SURFACE =
-  "group relative rounded-[7px] bg-field-bg text-surface-elevated-foreground shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] hover:bg-field-bg-hover focus-within:hover:bg-field-bg";
+  "group relative rounded-[7px] bg-surface-elevated text-surface-elevated-foreground shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] hover:bg-field-bg-hover focus-within:hover:bg-surface-elevated";
 
-export function fieldEdgeClass(invalid: boolean | undefined) {
+function fieldEdgeClass(invalid: boolean | undefined) {
   return invalid
-    ? "border border-status-error"
-    : "border-foreground/16 dark:border-foreground/14 group-focus-within:border group-focus-within:border-foreground/26";
+    ? "inset-ring-[1px] inset-ring-status-error"
+    : "inset-ring-[0.5px] inset-ring-foreground/16 dark:inset-ring-foreground/14 group-focus-within:inset-ring-[1px] group-focus-within:inset-ring-foreground/26";
 }
 
-export function FieldEdges(props: { radius: number; invalid?: boolean }) {
+export function FieldEdges(props: { radius: number; invalid?: boolean; class?: string }) {
   return (
     <>
-      <Edge radius={props.radius} class={fieldEdgeClass(props.invalid)} />
+      <View
+        class={`pointer-events-none absolute ${fieldEdgeClass(props.invalid)} ${props.class ?? ""}`}
+        style={{ top: 0, left: 0, right: 0, bottom: 0, borderRadius: props.radius }}
+      />
       <TopLight radius={props.radius} class="hidden dark:flex h-[0.5px] bg-foreground/8" />
     </>
   );
@@ -98,9 +107,10 @@ export function Input(props: InputProps) {
       .filter(Boolean)
       .join(" ");
   return (
-    <View testID={props.testID} class={classes()}>
+    <View testID={props.testID} class={classes()} style={props.style}>
       {props.bare ? null : <FieldEdges radius={7} invalid={props.invalid} />}
       <NativeInput
+        style={props.inputStyle}
         ref={(node) => {
           report.ref(node);
           props.inputRef?.(node);
@@ -119,6 +129,8 @@ export function Input(props: InputProps) {
         onChange={({ value }) => props.onChange?.(value)}
         onSubmit={({ text }) => props.onSubmit?.(text)}
         onKeyPress={(event) => props.onKeyPress?.(event)}
+        captureKeys={props.captureKeys}
+        onKeyDown={props.onKeyDown}
         onFocus={() => {
           report.onFocus();
           props.onFocus?.();

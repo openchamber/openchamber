@@ -1,0 +1,64 @@
+[
+  {
+    "id": "use-reference-image-preview-press",
+    "from": "use-reference-image-preview-base",
+    "steps": [
+      { "press": "use-reference-image-preview-after" },
+      { "waitFor": "use-reference-image-preview-viewer-ready" }
+    ]
+  },
+  {
+    "id": "use-reference-image-preview-escape",
+    "from": "use-reference-image-preview-base",
+    "steps": [
+      { "press": "use-reference-image-preview-after" },
+      { "waitFor": "use-reference-image-preview-viewer-ready" },
+      { "key": "Escape" },
+      { "waitFor": "use-reference-image-preview-frame" }
+    ]
+  },
+  {
+    "id": "use-reference-image-preview-next",
+    "from": "use-reference-image-preview-base",
+    "steps": [
+      { "press": "use-reference-image-preview-after" },
+      { "waitFor": "use-reference-image-preview-viewer-ready" },
+      { "key": "ArrowRight" }
+    ]
+  },
+  {
+    "id": "use-reference-image-preview-next-rtl",
+    "from": "use-reference-image-preview-rtl",
+    "steps": [
+      { "waitFor": "use-reference-image-preview-viewer-ready" },
+      { "key": "ArrowLeft" }
+    ]
+  },
+  {
+    "id": "use-reference-image-preview-follow-link",
+    "from": "use-reference-image-preview-base",
+    "steps": [
+      { "press": "use-reference-image-preview-badge" },
+      { "waitFor": "use-reference-image-preview-frame" }
+    ]
+  },
+  {
+    "id": "use-reference-image-preview-ignore-broken",
+    "from": "use-reference-image-preview-base",
+    "steps": [
+      { "press": "use-reference-image-preview-broken" },
+      { "waitFor": "use-reference-image-preview-frame" }
+    ]
+  },
+  {
+    "id": "use-reference-image-preview-picture-now-ready",
+    "from": "use-reference-image-preview-pending",
+    "steps": [
+      { "press": "use-reference-image-preview-before" },
+      { "press": "use-reference-image-preview-load-picture" },
+      { "waitFor": "use-reference-image-preview-picture-loaded" },
+      { "press": "use-reference-image-preview-before" },
+      { "waitFor": "use-reference-image-preview-viewer-ready" }
+    ]
+  }
+]

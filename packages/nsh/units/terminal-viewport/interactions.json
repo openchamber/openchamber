@@ -1,0 +1,97 @@
+[
+  {
+    "id": "terminal-viewport-empty-menu",
+    "from": "terminal-viewport-empty",
+    "steps": [
+      { "press": "terminal-viewport-empty-open" },
+      { "waitFor": "terminal-viewport-empty-paste" }
+    ]
+  },
+  {
+    "id": "terminal-viewport-selected-menu",
+    "from": "terminal-viewport-output",
+    "steps": [
+      { "press": "terminal-viewport-output-open" },
+      { "waitFor": "terminal-viewport-output-copy" },
+      { "hover": "terminal-viewport-output-copy" }
+    ]
+  },
+  {
+    "id": "terminal-viewport-keyboard-paste-highlight",
+    "from": "terminal-viewport-output",
+    "steps": [
+      { "press": "terminal-viewport-output-open" },
+      { "waitFor": "terminal-viewport-output-copy" },
+      { "hover": "terminal-viewport-output-copy" },
+      { "key": "ArrowDown" },
+      { "key": "ArrowUp" },
+      { "key": "Control+n" },
+      { "key": "Control+p" },
+      { "key": "ArrowDown" }
+    ]
+  },
+  {
+    "id": "terminal-viewport-copy-action",
+    "from": "terminal-viewport-output",
+    "steps": [
+      { "press": "terminal-viewport-output-open" },
+      { "waitFor": "terminal-viewport-output-copy" },
+      { "press": "terminal-viewport-output-copy" }
+    ]
+  },
+  {
+    "id": "terminal-viewport-paste-action",
+    "from": "terminal-viewport-empty",
+    "steps": [
+      { "press": "terminal-viewport-empty-open" },
+      { "waitFor": "terminal-viewport-empty-paste" },
+      { "press": "terminal-viewport-empty-paste" }
+    ]
+  },
+  {
+    "id": "terminal-viewport-keyboard-paste",
+    "from": "terminal-viewport-empty",
+    "steps": [
+      { "press": "terminal-viewport-empty-open" },
+      { "waitFor": "terminal-viewport-empty-paste" },
+      { "hover": "terminal-viewport-empty-paste" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "terminal-viewport-menu-escape",
+    "from": "terminal-viewport-output",
+    "steps": [
+      { "press": "terminal-viewport-output-open" },
+      { "waitFor": "terminal-viewport-output-copy" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "terminal-viewport-touch-menu-blocked",
+    "from": "terminal-viewport-touch",
+    "steps": [{ "press": "terminal-viewport-touch-open" }]
+  },
+  {
+    "id": "terminal-viewport-app-menu-blocked",
+    "from": "terminal-viewport-narrow",
+    "steps": [{ "press": "terminal-viewport-narrow-open" }]
+  },
+  {
+    "id": "terminal-viewport-app-menu-override",
+    "from": "terminal-viewport-narrow",
+    "steps": [
+      { "press": "terminal-viewport-narrow-override" },
+      { "waitFor": "terminal-viewport-narrow-paste" }
+    ]
+  },
+  {
+    "id": "terminal-viewport-rtl-menu",
+    "from": "terminal-viewport-rtl",
+    "steps": [
+      { "press": "terminal-viewport-rtl-open" },
+      { "waitFor": "terminal-viewport-rtl-copy" },
+      { "hover": "terminal-viewport-rtl-paste" }
+    ]
+  }
+]

@@ -1,0 +1,10 @@
+[
+  {
+    "id": "lane-status-icon-title-dismissed",
+    "from": "lane-status-icon",
+    "steps": [
+      { "hover": "lane-status-icon-rtl" },
+      { "hover": "lane-status-icon-rtl-frame" }
+    ]
+  }
+]

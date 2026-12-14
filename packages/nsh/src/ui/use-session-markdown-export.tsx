@@ -1,6 +1,7 @@
 import { batch, cleanup, keymap, platform, signal, Text, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { Checkbox } from "nsh/base";
+import { DesktopNative } from "openchamber-native";
 
 import type { SessionNode } from "@/components/session/sidebar/types";
 import type { ChildSessionExport, SessionMessageRecord } from "@/lib/exportSession";
@@ -67,16 +68,6 @@ async function loadActiveTree(root: Session, directory: string, sameRuntime: () 
 const loadFailed = () => toast.error(t("sessions.sidebar.session.export.failedLoadHistory"));
 const nothingToExport = () => toast.error(t("sessions.sidebar.session.export.nothingToExport"));
 const saveFailed = () => toast.error(t("filesView.toast.saveFailed"));
-// Saving to a file the user picks needs openchamber-native's DesktopNative,
-// which the public native module does not have yet. On the web the browser
-// downloads the file; elsewhere, unless the owner supplies a save, the menu
-// item is off and says why.
-export const markdownExportUnavailableReason = (options: Pick<SessionMarkdownExportOptions, "saveAsMarkdownDesktop" | "downloadAsMarkdown"> = {}): string | null => (
-  platform.os === "web" || options.saveAsMarkdownDesktop || options.downloadAsMarkdown
-    ? null
-    : t("sessions.sidebar.session.export.unavailableNative")
-);
-
 const revealLabelKey = (): RevealLabelKey => {
   if (platform.os === "macos") return "common.revealPath.finder";
   if (platform.os === "windows") return "common.revealPath.fileExplorer";
@@ -172,7 +163,10 @@ export function useSessionMarkdownExport(options: SessionMarkdownExportOptions =
       loadFailed();
       return;
     }
-    const save = options.saveAsMarkdownDesktop;
+    const desktop = platform.os === "macos" || platform.os === "windows" || platform.os === "linux";
+    const save = options.saveAsMarkdownDesktop ?? (desktop && DesktopNative.capabilities().pickPaths
+      ? (content: string, filename: string) => DesktopNative.save(filename, "md", content)
+      : undefined);
     const download = options.downloadAsMarkdown ?? (platform.os === "web" ? downloadMarkdown : undefined);
     if (!save && !download) {
       saveFailed();
@@ -189,19 +183,22 @@ export function useSessionMarkdownExport(options: SessionMarkdownExportOptions =
       return;
     }
     if (savedPath) {
-      const reveal = options.revealExportedMarkdown;
-      toast.success(t("sessions.sidebar.session.export.success"), reveal ? {
+      toast.success(t("sessions.sidebar.session.export.success"), {
         action: {
           label: t(options.exportRevealLabelKey ?? revealLabelKey()),
           onClick: () => {
             void (async () => {
+              const reveal = options.revealExportedMarkdown ?? (async (path: string) => {
+                await DesktopNative.reveal(path).catch(() => DesktopNative.open(path, null));
+                return true;
+              });
               if (!await reveal(savedPath).catch(() => false)) {
                 toast.error(t("sessions.sidebar.session.export.failedRevealPath"));
               }
             })();
           },
         },
-      } : undefined);
+      });
     } else if (download) {
       try {
         await download(markdown, filename);

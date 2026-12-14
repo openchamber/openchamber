@@ -1,0 +1,30 @@
+[
+  {
+    "id": "provider-o-auth-methods-prompting-refused",
+    "from": "provider-o-auth-methods-prompting",
+    "steps": [
+      { "press": "provider-o-auth-methods-prompting-pending-continue" }
+    ]
+  },
+  {
+    "id": "provider-o-auth-methods-idle-connect-hover",
+    "from": "provider-o-auth-methods-idle",
+    "steps": [
+      { "hover": "provider-o-auth-methods-idle-auto-connect" }
+    ]
+  },
+  {
+    "id": "provider-o-auth-methods-waiting-cancelled",
+    "from": "provider-o-auth-methods-waiting",
+    "steps": [
+      { "press": "provider-o-auth-methods-waiting-auto-waiting-cancel" }
+    ]
+  },
+  {
+    "id": "provider-o-auth-methods-code-typed",
+    "from": "provider-o-auth-methods-code",
+    "steps": [
+      { "type": "provider-o-auth-methods-code-code-code-input", "text": "pasted-code" }
+    ]
+  }
+]

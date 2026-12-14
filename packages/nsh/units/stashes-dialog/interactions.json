@@ -1,0 +1,126 @@
+[
+  {
+    "id": "stashes-dialog-opened",
+    "from": "stashes-dialog-closed",
+    "steps": [
+      { "press": "stashes-dialog-closed-open" },
+      { "waitFor": "stashes-dialog-closed-row-stash@{0}" }
+    ]
+  },
+  {
+    "id": "stashes-dialog-escaped",
+    "from": "stashes-dialog-base",
+    "steps": [
+      { "waitFor": "stashes-dialog-base-row-stash@{0}" },
+      { "key": "Escape" },
+      { "waitFor": "stashes-dialog-base-open" }
+    ]
+  },
+  {
+    "id": "stashes-dialog-no-results",
+    "from": "stashes-dialog-base",
+    "steps": [
+      { "waitFor": "stashes-dialog-base-row-stash@{0}" },
+      { "type": "stashes-dialog-base-search", "text": "qqqqqqqqq" },
+      { "waitFor": "stashes-dialog-base-no-results" }
+    ]
+  },
+  {
+    "id": "stashes-dialog-filtered",
+    "from": "stashes-dialog-base",
+    "steps": [
+      { "waitFor": "stashes-dialog-base-row-stash@{0}" },
+      { "type": "stashes-dialog-base-search", "text": "documentation" },
+      { "waitFor": "stashes-dialog-base-row-stash@{2}" }
+    ]
+  },
+  {
+    "id": "stashes-dialog-apply-tooltip",
+    "from": "stashes-dialog-base",
+    "steps": [
+      { "waitFor": "stashes-dialog-base-row-stash@{0}" },
+      { "hover": "stashes-dialog-base-row-stash@{0}-apply" },
+      { "waitFor": "stashes-dialog-base-row-stash@{0}-apply-tooltip" }
+    ]
+  },
+  {
+    "id": "stashes-dialog-created-by-key",
+    "from": "stashes-dialog-base",
+    "steps": [
+      { "waitFor": "stashes-dialog-base-row-stash@{0}" },
+      { "type": "stashes-dialog-base-message", "text": "  Keep draft  " },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "stashes-dialog-base-row-stash@{3}" }
+    ]
+  },
+  {
+    "id": "stashes-dialog-applied",
+    "from": "stashes-dialog-base",
+    "steps": [
+      { "waitFor": "stashes-dialog-base-row-stash@{0}" },
+      { "press": "stashes-dialog-base-row-stash@{0}-apply" },
+      { "waitFor": "stashes-dialog-base-notice" }
+    ]
+  },
+  {
+    "id": "stashes-dialog-popped",
+    "from": "stashes-dialog-base",
+    "steps": [
+      { "waitFor": "stashes-dialog-base-row-stash@{2}" },
+      { "press": "stashes-dialog-base-row-stash@{2}-pop" },
+      { "waitFor": "stashes-dialog-base-notice" }
+    ]
+  },
+  {
+    "id": "stashes-dialog-creating",
+    "from": "stashes-dialog-action-pending",
+    "steps": [
+      { "press": "stashes-dialog-action-pending-create" },
+      { "waitFor": "stashes-dialog-action-pending-create-busy" }
+    ]
+  },
+  {
+    "id": "stashes-dialog-applying",
+    "from": "stashes-dialog-action-pending",
+    "steps": [
+      { "waitFor": "stashes-dialog-action-pending-row-stash@{0}" },
+      { "press": "stashes-dialog-action-pending-row-stash@{0}-apply" },
+      { "waitFor": "stashes-dialog-action-pending-row-stash@{0}-apply-busy" }
+    ]
+  },
+  {
+    "id": "stashes-dialog-popping",
+    "from": "stashes-dialog-action-pending",
+    "steps": [
+      { "waitFor": "stashes-dialog-action-pending-row-stash@{0}" },
+      { "press": "stashes-dialog-action-pending-row-stash@{0}-pop" },
+      { "waitFor": "stashes-dialog-action-pending-row-stash@{0}-pop-busy" }
+    ]
+  },
+  {
+    "id": "stashes-dialog-apply-error",
+    "from": "stashes-dialog-action-error",
+    "steps": [
+      { "waitFor": "stashes-dialog-action-error-row-stash@{0}" },
+      { "press": "stashes-dialog-action-error-row-stash@{0}-apply" },
+      { "waitFor": "stashes-dialog-action-error-notice" }
+    ]
+  },
+  {
+    "id": "stashes-dialog-create-error",
+    "from": "stashes-dialog-action-error",
+    "steps": [
+      { "press": "stashes-dialog-action-error-create" },
+      { "waitFor": "stashes-dialog-action-error-notice" }
+    ]
+  },
+  {
+    "id": "stashes-dialog-create-no-changes",
+    "from": "stashes-dialog-no-changes",
+    "steps": [
+      { "press": "stashes-dialog-no-changes-create" },
+      { "waitFor": "stashes-dialog-no-changes-notice" }
+    ]
+  }
+]

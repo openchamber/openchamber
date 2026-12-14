@@ -1,0 +1,27 @@
+[
+  {
+    "id": "windows-window-controls-close-hovered",
+    "from": "windows-window-controls-base",
+    "steps": [{ "hover": "windows-window-controls-base-close" }]
+  },
+  {
+    "id": "windows-window-controls-maximized-by-press",
+    "from": "windows-window-controls-base",
+    "steps": [{ "press": "windows-window-controls-base-maximize" }]
+  },
+  {
+    "id": "windows-window-controls-maximized-by-key",
+    "from": "windows-window-controls-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "windows-window-controls-maximized-by-host",
+    "from": "external-maximize",
+    "steps": [{ "press": "windows-window-controls-external-maximize" }]
+  },
+  {
+    "id": "windows-window-controls-traffic-glyphs-revealed",
+    "from": "windows-window-controls-traffic",
+    "steps": [{ "hover": "windows-window-controls-traffic-close" }]
+  }
+]

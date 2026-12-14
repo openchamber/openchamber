@@ -1,0 +1,60 @@
+[
+  {
+    "id": "connected-devices-list-revoke-by-press",
+    "from": "connected-devices-list-base",
+    "steps": [
+      { "press": "connected-devices-list-base-client-paired-revoke" },
+      { "waitFor": "connected-devices-list-base-client-account-revoke" }
+    ]
+  },
+  {
+    "id": "connected-devices-list-revoke-by-enter",
+    "from": "connected-devices-list-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "connected-devices-list-base-client-paired-revoke" }
+    ]
+  },
+  {
+    "id": "connected-devices-list-cancel-by-space",
+    "from": "connected-devices-list-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "connected-devices-list-base-client-paired-revoke" }
+    ]
+  },
+  {
+    "id": "connected-devices-list-cancel-by-press",
+    "from": "connected-devices-list-pending",
+    "steps": [
+      { "press": "connected-devices-list-pending-pending-unnamed-cancel" },
+      { "waitFor": "connected-devices-list-pending" }
+    ]
+  },
+  {
+    "id": "connected-devices-list-revoke-hover",
+    "from": "connected-devices-list-base",
+    "steps": [
+      { "hover": "connected-devices-list-base-client-paired-revoke" }
+    ]
+  },
+  {
+    "id": "connected-devices-list-cancel-hover",
+    "from": "connected-devices-list-base",
+    "steps": [
+      { "hover": "connected-devices-list-base-pending-phone-cancel" }
+    ]
+  },
+  {
+    "id": "connected-devices-list-revoke-focus",
+    "from": "connected-devices-list-base",
+    "steps": [
+      { "key": "Tab" }
+    ]
+  }
+]

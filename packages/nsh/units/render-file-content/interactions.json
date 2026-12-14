@@ -1,0 +1,5 @@
+[
+  { "id": "render-file-content-json-expanded", "from": "render-file-content-json", "steps": [{ "press": "render-file-content-json-json-expand" }] },
+  { "id": "render-file-content-json-collapsed", "from": "render-file-content-json", "steps": [{ "press": "render-file-content-json-json-collapse" }] },
+  { "id": "render-file-content-json-expand-keyboard", "from": "render-file-content-json", "steps": [{ "focus": "render-file-content-json-json-expand" }, { "key": "Enter" }] }
+]

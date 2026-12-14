@@ -1,0 +1,83 @@
+[
+  {
+    "id": "pick-replace-and-clear",
+    "from": "source-board-votes-base",
+    "steps": [
+      { "press": "source-board-votes-base-row-0-vote--2" },
+      { "press": "source-board-votes-base-row-0-vote-2" },
+      { "press": "source-board-votes-base-row-0-vote-2" }
+    ]
+  },
+  {
+    "id": "clear-second-label",
+    "from": "source-board-votes-base",
+    "steps": [{ "press": "source-board-votes-base-row-1-vote-1" }]
+  },
+  {
+    "id": "described-hover",
+    "from": "source-board-votes-base",
+    "steps": [
+      { "hover": "source-board-votes-base-row-0-vote-2" },
+      { "waitFor": "source-board-votes-base-row-0-vote-2-tooltip" }
+    ]
+  },
+  {
+    "id": "translated-fallback-hover",
+    "from": "source-board-votes-rtl",
+    "steps": [
+      { "hover": "source-board-votes-rtl-row-0-vote-0" },
+      { "waitFor": "source-board-votes-rtl-row-0-vote-0-tooltip" }
+    ]
+  },
+  {
+    "id": "disabled-hover",
+    "from": "source-board-votes-disabled",
+    "steps": [
+      { "hover": "source-board-votes-disabled-row-0-vote-2-trigger" },
+      { "waitFor": "source-board-votes-disabled-row-0-vote-2-tooltip" }
+    ]
+  },
+  {
+    "id": "keyboard-focus",
+    "from": "source-board-votes-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "source-board-votes-base-row-0-vote--2-tooltip" }
+    ]
+  },
+  {
+    "id": "keyboard-dismiss-enter-and-space",
+    "from": "source-board-votes-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "source-board-votes-base-row-0-vote--2-tooltip" },
+      { "key": "Escape" },
+      { "key": "Enter" },
+      { "key": "Tab" },
+      { "waitFor": "source-board-votes-base-row-0-vote-0-tooltip" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "hover-replaces-focused-hint",
+    "from": "source-board-votes-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "source-board-votes-base-row-0-vote--2-tooltip" },
+      { "hover": "source-board-votes-base-row-0-vote-2" },
+      { "waitFor": "source-board-votes-base-row-0-vote-2-tooltip" }
+    ]
+  },
+  {
+    "id": "tab-skips-disabled",
+    "from": "source-board-votes-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "source-board-votes-narrow-row-0-vote--3-tooltip" }
+    ]
+  }
+]

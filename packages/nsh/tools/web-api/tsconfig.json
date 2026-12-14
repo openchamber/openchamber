@@ -16,6 +16,6 @@
     }
   },
   "include": [],
-  "files": ["../../../web/src/api/index.ts"],
+  "files": ["../../../web/src/api/runtime.ts"],
   "references": []
 }

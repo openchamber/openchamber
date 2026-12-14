@@ -1,0 +1,50 @@
+[
+  {
+    "id": "archive-view-page-project",
+    "from": "archive-view-page",
+    "steps": [{ "press": "archive-view-page-bucket-/workspace" }]
+  },
+  {
+    "id": "archive-view-mobile-project",
+    "from": "archive-view-mobile",
+    "steps": [{ "press": "archive-view-mobile-bucket-/workspace" }]
+  },
+  {
+    "id": "archive-view-page-row-hover",
+    "from": "archive-view-page",
+    "steps": [{ "hover": "archive-view-page-row-ses_archive_1" }]
+  },
+  {
+    "id": "archive-view-loading",
+    "from": "archive-view-page",
+    "steps": [{ "press": "archive-view-scenario-loading" }, { "waitFor": "archive-view-page-empty" }]
+  },
+  {
+    "id": "archive-view-failed",
+    "from": "archive-view-page",
+    "steps": [{ "press": "archive-view-scenario-error" }, { "waitFor": "archive-view-page-empty" }]
+  },
+  {
+    "id": "archive-view-empty",
+    "from": "archive-view-page",
+    "steps": [{ "press": "archive-view-scenario-empty" }, { "waitFor": "archive-view-page-empty" }]
+  },
+  {
+    "id": "archive-view-title-matches",
+    "from": "archive-view-page",
+    "steps": [
+      { "type": "archive-view-page-search-input", "text": "flaky" },
+      { "waitFor": "archive-view-page-result-ses_archive_2" }
+    ]
+  },
+  {
+    "id": "archive-view-expanded-matches",
+    "from": "archive-view-page",
+    "steps": [
+      { "type": "archive-view-page-search-input", "text": "needle" },
+      { "waitFor": "archive-view-page-hit-ses_archive_1-more-matches" },
+      { "press": "archive-view-page-hit-ses_archive_1-more-matches" },
+      { "waitFor": "archive-view-page-match-msg_archive_follow_up" }
+    ]
+  }
+]

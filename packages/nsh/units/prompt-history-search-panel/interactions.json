@@ -1,0 +1,10 @@
+[
+  { "id": "prompt-history-search-panel-step-older", "from": "prompt-history-search-panel-list", "steps": [{ "focus": "prompt-history-search-panel-list-input" }, { "key": "ArrowUp" }] },
+  { "id": "prompt-history-search-panel-step-back", "from": "prompt-history-search-panel-list", "steps": [{ "focus": "prompt-history-search-panel-list-input" }, { "key": "ArrowUp" }, { "key": "ArrowUp" }, { "key": "ArrowDown" }] },
+  { "id": "prompt-history-search-panel-typed", "from": "prompt-history-search-panel-list", "steps": [{ "focus": "prompt-history-search-panel-list-input" }, { "key": "ArrowUp" }, { "type": "prompt-history-search-panel-list-input", "text": "prompt" }] },
+  { "id": "prompt-history-search-panel-open-request", "from": "prompt-history-search-panel-list", "steps": [{ "press": "prompt-history-search-panel-list-older" }] },
+  { "id": "prompt-history-search-panel-replaced", "from": "prompt-history-search-panel-list", "steps": [{ "focus": "prompt-history-search-panel-list-input" }, { "key": "ArrowUp" }, { "press": "prompt-history-search-panel-list-replace" }] },
+  { "id": "prompt-history-search-panel-row-hover", "from": "prompt-history-search-panel-list", "steps": [{ "hover": "prompt-history-search-panel-list-row-0" }] },
+  { "id": "prompt-history-search-panel-close-hover", "from": "prompt-history-search-panel-list", "steps": [{ "hover": "prompt-history-search-panel-list-close" }] },
+  { "id": "prompt-history-search-panel-close-focus", "from": "prompt-history-search-panel-list", "steps": [{ "focus": "prompt-history-search-panel-list-close" }] }
+]

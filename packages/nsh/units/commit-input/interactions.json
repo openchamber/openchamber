@@ -1,0 +1,36 @@
+[
+  {
+    "id": "commit-input-focused",
+    "from": "commit-input-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "commit-input-edited",
+    "from": "commit-input-base",
+    "steps": [
+      { "key": "Tab" },
+      { "type": "commit-input-base", "text": "A" },
+      { "key": "Enter" },
+      { "type": "commit-input-base", "text": "B" }
+    ]
+  },
+  {
+    "id": "commit-input-submitted",
+    "from": "commit-input-base",
+    "steps": [
+      { "key": "Tab" },
+      { "type": "commit-input-base", "text": "A" },
+      { "key": "Control+Enter" },
+      { "key": "Meta+Enter" }
+    ]
+  },
+  {
+    "id": "commit-input-disabled-skipped",
+    "from": "commit-input-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Control+Enter" }
+    ]
+  }
+]

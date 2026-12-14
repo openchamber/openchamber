@@ -1,0 +1,175 @@
+[
+  {
+    "id": "session-retention-settings-deletion-row-press",
+    "from": "session-retention-settings-base",
+    "steps": [{ "press": "session-retention-settings-base-deletion-dialog" }]
+  },
+  {
+    "id": "session-retention-settings-auto-enable",
+    "from": "session-retention-settings-base",
+    "steps": [{ "press": "session-retention-settings-base-auto-cleanup-checkbox" }]
+  },
+  {
+    "id": "session-retention-settings-auto-disable",
+    "from": "session-retention-settings-loading",
+    "steps": [{ "press": "session-retention-settings-loading-auto-cleanup-checkbox" }]
+  },
+  {
+    "id": "session-retention-settings-deletion-row-keyboard",
+    "from": "session-retention-settings-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "session-retention-settings-checkbox-keyboard",
+    "from": "session-retention-settings-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }, { "key": " " }]
+  },
+  {
+    "id": "session-retention-settings-work-toggle",
+    "from": "session-retention-settings-base",
+    "steps": [{ "press": "session-retention-settings-base-include-in-work-checkbox" }]
+  },
+  {
+    "id": "session-retention-settings-section-hint",
+    "from": "session-retention-settings-rtl",
+    "steps": [
+      { "press": "session-retention-settings-rtl-section-info" },
+      { "waitFor": "session-retention-settings-rtl-section-info-popup" }
+    ]
+  },
+  {
+    "id": "session-retention-settings-work-hint",
+    "from": "session-retention-settings-base",
+    "steps": [
+      { "hover": "session-retention-settings-base-include-in-work-info" },
+      { "waitFor": "session-retention-settings-base-include-in-work-info-popup" }
+    ]
+  },
+  {
+    "id": "session-retention-settings-hint-focus",
+    "from": "session-retention-settings-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "session-retention-settings-base-section-info-popup" }
+    ]
+  },
+  {
+    "id": "session-retention-settings-hint-dismiss",
+    "from": "session-retention-settings-base",
+    "steps": [
+      { "press": "session-retention-settings-base-section-info" },
+      { "waitFor": "session-retention-settings-base-section-info-popup" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "session-retention-settings-target-archive-hint",
+    "from": "session-retention-settings-base",
+    "steps": [
+      { "press": "session-retention-settings-base-target-info" },
+      { "waitFor": "session-retention-settings-base-target-info-popup" }
+    ]
+  },
+  {
+    "id": "session-retention-settings-target-delete-hint",
+    "from": "session-retention-settings-base",
+    "steps": [
+      { "press": "session-retention-settings-base-delete" },
+      { "press": "session-retention-settings-base-target-info" },
+      { "waitFor": "session-retention-settings-base-target-info-popup" }
+    ]
+  },
+  {
+    "id": "session-retention-settings-target-archived-hint",
+    "from": "session-retention-settings-base",
+    "steps": [
+      { "press": "session-retention-settings-base-archived" },
+      { "press": "session-retention-settings-base-target-info" },
+      { "waitFor": "session-retention-settings-base-target-info-popup" }
+    ]
+  },
+  {
+    "id": "session-retention-settings-return-to-archive",
+    "from": "session-retention-settings-archived",
+    "steps": [
+      { "press": "session-retention-settings-archived-unarchived" },
+      { "press": "session-retention-settings-archived-archive" },
+      { "press": "session-retention-settings-archived-target-info" },
+      { "waitFor": "session-retention-settings-archived-target-info-popup" }
+    ]
+  },
+  {
+    "id": "session-retention-settings-step-down",
+    "from": "session-retention-settings-base",
+    "steps": [{ "press": "session-retention-settings-base-days-decrease" }]
+  },
+  {
+    "id": "session-retention-settings-mobile-step-up",
+    "from": "session-retention-settings-mobile",
+    "steps": [{ "press": "session-retention-settings-mobile-days-increase" }]
+  },
+  {
+    "id": "session-retention-settings-period-edit",
+    "from": "session-retention-settings-base",
+    "steps": [{ "type": "session-retention-settings-base-days-field", "text": "999" }, { "key": "Tab" }]
+  },
+  {
+    "id": "session-retention-settings-period-reset",
+    "from": "session-retention-settings-delete",
+    "steps": [{ "press": "session-retention-settings-delete-reset" }]
+  },
+  {
+    "id": "session-retention-settings-keyboard-reset",
+    "from": "session-retention-settings-base",
+    "steps": [
+      { "type": "session-retention-settings-base-days-field", "text": "999" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "session-retention-settings-run-empty",
+    "from": "session-retention-settings-base",
+    "steps": [
+      { "press": "session-retention-settings-base-cleanup" },
+      { "waitFor": "session-retention-settings-toast-1-title" }
+    ]
+  },
+  {
+    "id": "session-retention-settings-run-partial",
+    "from": "session-retention-settings-delete",
+    "steps": [
+      { "press": "session-retention-settings-delete-cleanup" },
+      { "waitFor": "session-retention-settings-toast-2-title" }
+    ]
+  },
+  {
+    "id": "session-retention-settings-run-archive-partial",
+    "from": "session-retention-settings-rtl",
+    "steps": [
+      { "press": "session-retention-settings-rtl-cleanup" },
+      { "waitFor": "session-retention-settings-toast-2-title" }
+    ]
+  },
+  {
+    "id": "session-retention-settings-run-delete-empty",
+    "from": "session-retention-settings-archived",
+    "steps": [
+      { "press": "session-retention-settings-archived-cleanup" },
+      { "waitFor": "session-retention-settings-toast-1-title" }
+    ]
+  },
+  {
+    "id": "session-retention-settings-run-rejected",
+    "from": "session-retention-settings-error",
+    "steps": [
+      { "press": "session-retention-settings-error-cleanup" },
+      { "waitFor": "session-retention-settings-toast-1-title" }
+    ]
+  },
+  {
+    "id": "session-retention-settings-run-skipped",
+    "from": "session-retention-settings-loading",
+    "steps": [{ "press": "session-retention-settings-loading-cleanup" }]
+  }
+]

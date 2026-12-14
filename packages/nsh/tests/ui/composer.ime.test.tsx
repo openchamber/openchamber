@@ -104,8 +104,8 @@ describe("Composer with input methods", () => {
     if (!app) return;
     await compose(app, [mark("かんじ")]);
     await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
-    // AppKit receives image data without a filename. The other test agents pass the fixture name.
-    const filename = onMac(app) ? "image.png" : "shot.png";
+    // AppKit receives image data without a filename, and the composer names a generic image image-N as React does. The other test agents pass the fixture name.
+    const filename = onMac(app) ? "image-1.png" : "shot.png";
     const expected = `かんじ [${filename}] `;
     await app.waitUntil(() => app.value(INPUT) === expected).catch(() => {
       throw new Error(

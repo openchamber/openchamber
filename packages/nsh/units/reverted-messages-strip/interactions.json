@@ -1,0 +1,67 @@
+[
+  {
+    "id": "reverted-messages-strip-open-by-press",
+    "from": "reverted-messages-strip-multiple",
+    "steps": [
+      { "press": "reverted-messages-strip-multiple-toggle" },
+      { "waitFor": "reverted-messages-strip-multiple-row-message-2" }
+    ]
+  },
+  {
+    "id": "reverted-messages-strip-close-by-press",
+    "from": "reverted-messages-strip-expanded",
+    "steps": [{ "press": "reverted-messages-strip-expanded-toggle" }]
+  },
+  {
+    "id": "reverted-messages-strip-open-by-keyboard",
+    "from": "reverted-messages-strip-multiple",
+    "steps": [
+      { "focus": "reverted-messages-strip-multiple-toggle" },
+      { "key": "Space" },
+      { "waitFor": "reverted-messages-strip-multiple-row-message-2" }
+    ]
+  },
+  {
+    "id": "reverted-messages-strip-toggle-hover",
+    "from": "reverted-messages-strip-multiple",
+    "steps": [
+      { "hover": "reverted-messages-strip-multiple-toggle" },
+      { "waitFor": "reverted-messages-strip-multiple-toggle-tip" }
+    ]
+  },
+  {
+    "id": "reverted-messages-strip-dismiss-tooltip",
+    "from": "reverted-messages-strip-multiple",
+    "steps": [
+      { "focus": "reverted-messages-strip-multiple-toggle" },
+      { "waitFor": "reverted-messages-strip-multiple-toggle-tip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "reverted-messages-strip-restore-hover",
+    "from": "reverted-messages-strip-single",
+    "steps": [
+      { "hover": "reverted-messages-strip-single-restore" },
+      { "waitFor": "reverted-messages-strip-single-restore-tip" }
+    ]
+  },
+  {
+    "id": "reverted-messages-strip-restore-one",
+    "from": "reverted-messages-strip-single",
+    "steps": [{ "press": "reverted-messages-strip-single-restore" }]
+  },
+  {
+    "id": "reverted-messages-strip-restore-all",
+    "from": "reverted-messages-strip-multiple",
+    "steps": [{ "press": "reverted-messages-strip-multiple-restore" }]
+  },
+  {
+    "id": "reverted-messages-strip-restore-error",
+    "from": "reverted-messages-strip-failure",
+    "steps": [
+      { "press": "reverted-messages-strip-failure-restore" },
+      { "waitFor": "reverted-messages-strip-error-toast" }
+    ]
+  }
+]

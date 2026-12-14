@@ -1,0 +1,3 @@
+[
+  { "id": "starters-wide-chip-hovered", "from": "starters-wide", "steps": [{ "hover": "starters-wide-chip-1" }] }
+]

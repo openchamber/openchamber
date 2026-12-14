@@ -1,0 +1,55 @@
+[
+  {
+    "id": "guest-hosts-run-actions",
+    "from": "guest-hosts-base",
+    "steps": [{ "press": "guest-hosts-run" }, { "waitFor": "guest-hosts-actions-frame" }]
+  },
+  {
+    "id": "guest-hosts-start-command",
+    "from": "guest-hosts-actions",
+    "steps": [{ "press": "guest-hosts-resolve" }, { "waitFor": "guest-hosts-actions-and-command-frame" }]
+  },
+  {
+    "id": "guest-hosts-finish-action",
+    "from": "guest-hosts-actions-and-command",
+    "steps": [{ "press": "guest-hosts-stop" }, { "waitFor": "guest-hosts-command-frame" }]
+  },
+  {
+    "id": "guest-hosts-finish-command",
+    "from": "guest-hosts-command",
+    "steps": [{ "press": "guest-hosts-reset" }, { "waitFor": "guest-hosts-base-frame" }]
+  },
+  {
+    "id": "guest-hosts-open-attachment",
+    "from": "guest-hosts-base",
+    "steps": [{ "press": "guest-hosts-attach" }, { "waitFor": "guest-hosts-narrow-frame" }]
+  },
+  {
+    "id": "guest-hosts-dismiss-attachment",
+    "from": "guest-hosts-narrow",
+    "contract": "Escape dismisses the named attachment dialog. Its enabled Close button also accepts Enter, Space and a press. On dismissal the attachment request clears and focus returns to the previous surface.",
+    "steps": [{ "key": "Escape" }, { "waitFor": "guest-hosts-base-frame" }]
+  },
+  {
+    "id": "guest-hosts-open-picker",
+    "from": "guest-hosts-base",
+    "steps": [{ "press": "guest-hosts-pick" }, { "waitFor": "guest-hosts-picker-loading-frame" }]
+  },
+  {
+    "id": "guest-hosts-cancel-picker",
+    "from": "guest-hosts-picker-loading",
+    "contract": "Escape or the enabled Close button dismisses Select model and settles the request with null. No model choice appears while loading.",
+    "steps": [{ "key": "Escape" }, { "waitFor": "guest-hosts-base-frame" }]
+  },
+  {
+    "id": "guest-hosts-open-picker-ready",
+    "from": "guest-hosts-base",
+    "contract": "With the catalog ready the enabled picker exposes its Search models field and model rows. Selecting a row settles the request with the provider and model IDs.",
+    "steps": [{ "press": "guest-hosts-pick-ready" }, { "waitFor": "guest-hosts-picker-ready-frame" }]
+  },
+  {
+    "id": "guest-hosts-open-picker-rtl",
+    "from": "guest-hosts-base",
+    "steps": [{ "press": "guest-hosts-pick-rtl" }, { "waitFor": "guest-hosts-rtl-frame" }]
+  }
+]

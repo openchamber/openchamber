@@ -4,15 +4,25 @@
 //! the row and the id changes, they follow it.
 
 use nsh_base::{
-    DiffLayout, MarkdownOptions, TextViewPart, TextViewParts, TextViewSelectionEvent, diff_view, text_view, theme,
+    MarkdownExtension, MarkdownOptions, TextViewClasses, TextViewCodePressEvent, TextViewCodeAction, TextViewCodeActionEvent, TextViewPart, TextViewParts, TextViewSearch,
+    TextViewSearchMatch, TextViewSelectionEvent,
+    text_view, theme,
 };
+use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
 use super::store::{PartSignals, part, part_signals};
 use super::stream_commit::committed_len;
+use super::tool_diff::ToolBodyProps;
+use super::ui_blocks::{self, PartUiBlock, fence_ui_blocks};
+use crate::highlight;
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const MAX_PREVIEW_BYTES: usize = 4 * 1024 * 1024;
+/// The gap between the chat text's blocks (`--markdown-paragraph-spacing`).
+const BLOCK_GAP: f32 = 10.4;
+/// A UI block's own vertical margin (`UiBlock`'s `my-3`).
+const UI_BLOCK_MARGIN: f32 = 12.0;
 
 fn base64(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -37,7 +47,16 @@ fn file_url(part_id: &str) -> String {
     format!("data:{};base64,{}", file.mime, base64(&file.bytes))
 }
 
-fn token(name: &'static str) -> impl Fn() -> AdaptiveColor + Copy + 'static {
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use nsh_base::text_view::{CustomNode, Inline, Parser, Table as MarkdownTable};
+use nsh_base::{MenuPresentation, menu, menu_item};
+use nsh_core::Checked;
+use nsh_core::file_dialog::{FileFilter, SaveDialog};
+
+pub(super) fn token(name: &'static str) -> impl Fn() -> AdaptiveColor + Copy + 'static {
     move || theme().color(name).unwrap_or_else(|| theme().foreground)
 }
 
@@ -49,73 +68,337 @@ pub struct PartTextProps {
     /// `"assistant"` (default), `"user"` or `"reasoning"`: the typography.
     #[prop(default = SharedString::from("assistant"))]
     pub variant: Prop<SharedString>,
+    /// The phone transcript uses mobile `--text-markdown` and `--text-meta`.
+    #[prop(default)]
+    pub phone: Prop<bool>,
+    /// Code blocks wrap long lines: the app-wide setting the React chat
+    /// keeps (`useUIStore.codeBlockLineWrap`), which the header's toggle
+    /// asks to change (`onCodeWrapChange`).
+    #[prop(default = true)]
+    pub code_wrap: Prop<bool>,
+    /// The localized accessible name of the code copy action at rest.
+    pub code_copy_label: Prop<SharedString>,
+    /// The localized accessible name while the code copy action confirms a copy.
+    pub code_copied_label: Prop<SharedString>,
+    /// Table cells wrap: the app-wide setting the React chat keeps
+    /// (`useUIStore.tableCellWrap`), which the table's toggle asks to
+    /// change (`onTableCellWrapChange`).
+    #[prop(default = true)]
+    pub table_cell_wrap: Prop<bool>,
+    #[prop(default)]
+    pub table_expand: Prop<bool>,
+    #[prop(default)]
+    pub table_expand_width: Prop<f32>,
+    #[prop(default)]
+    pub expanded_table_keys: Prop<Vec<SharedString>>,
+    #[prop(default)]
+    pub table_expand_label: Prop<SharedString>,
+    #[prop(default)]
+    pub table_fit_label: Prop<SharedString>,
+    /// The terms of the chat's search, lowercase: their matches in the
+    /// text are marked (React's `::highlight(oc-chat-search)`); none marks
+    /// nothing.
+    #[prop(default)]
+    pub search_terms: Prop<Vec<SharedString>>,
+    /// Which of the part's matches, in reading order, is the search's
+    /// current one (`::highlight(oc-chat-search-current)`).
+    pub search_current: Prop<Option<u32>>,
+    /// Draws the reply's UI blocks (React's `MarkdownUiBlock`): each
+    /// `openui-lang` fence, and what `taggedBlocks.ts` turns into one, is
+    /// handed over with its program and whether it is complete, under a key
+    /// that stays while the reply streams. Without it they show as code.
+    pub render_ui_block: Prop<Option<Renderer<PartUiBlock>>>,
+    /// The inline code that names a file TSX confirmed (React's
+    /// `useConfirmedInlineFile`): drawn as a link and reported when
+    /// pressed (`onCodePress`).
+    #[prop(default)]
+    pub pressable_codes: Prop<Vec<SharedString>>,
 }
 
-/// The chat's Markdown typography: 14 pt text in 23 pt lines, blocks
-/// 9 pt apart, code in 12 pt mono on the sidebar surface in a bordered,
-/// rounded card (`packages/ui` `typography-markdown-body`).
-fn chat_parts() -> TextViewParts {
-    let prose = token("markdown-prose");
+/// The chat's Markdown typography, as `packages/ui`'s `.markdown-content`
+/// computes it: 14 pt text in 23 pt lines, blocks 10.4 pt apart (its
+/// `--markdown-paragraph-spacing`, 0.65rem), headings in the foreground at
+/// weight 600 (h2 18/23.4, h3 16/20.8), strong text at 700 (a quote's in
+/// the quote's color), inline code 12 pt on a chip padded 5.6 by 1.6 with
+/// a 6 pt radius, a numbered list's content 28 pt in and a bulleted list's
+/// 20 pt, items 4 pt apart, a quote's text 12.8 pt past its 2 pt rule,
+/// table cells 14/23 padded 10 by 16. A code block is a 16 pt card with a
+/// 32 pt header (its language in 13/17.33 mono, its actions 24 pt ghost
+/// buttons with a 5 pt radius, 6 pt from the end), its lines numbered in a
+/// 44 pt column ruled at its end (each number 13 pt before the rule), code
+/// 12/23 padded 12 by 10. The text's own color is `PartText`'s, by variant.
+/// Colors are passed as closures: bound, they win over the text view's own
+/// bound colors (a link's primary, a quote's 80% foreground) and follow
+/// the theme. The margins that depend on a block's place are classes
+/// ([`chat_classes`]).
+/// Reasoning uses `--text-meta` and the same rounded 1.625em line height.
+fn prose_metrics(variant: &str, phone: bool) -> (f32, f32) {
+    match (variant, phone) {
+        ("reasoning", false) => (12.5, 20.0),
+        ("assistant" | "user", true) => (16.0, 26.0),
+        _ => (14.0, 23.0),
+    }
+}
+
+fn chat_parts(prose_size: f32, prose_line: f32, reasoning: bool) -> TextViewParts {
+    let ink = |normal| token(if reasoning { "surface-muted-foreground" } else { normal });
+    let heading = ink("foreground");
+    let bold = ink("markdown-bold");
     let border = token("border");
-    let code_bg = token("surface-muted");
+    let code_bg = token("surface-elevated");
     let inline = token("markdown-inline-code");
-    let inline_bg = token("markdown-inline-code-bg");
-    let link = token("markdown-link");
-    let muted = token("muted-foreground");
-    TextViewParts::new()
-        .part(TextViewPart::Root, move |s| s.gap(px(9.0)).text_size(px(14.0)).line_height(px(23.0)).text_color(prose()))
-        .part(TextViewPart::Paragraph, |s| s.text_size(px(14.0)).line_height(px(23.0)))
-        .part(TextViewPart::Heading1, |s| s.text_size(px(20.0)).line_height(px(28.0)))
-        .part(TextViewPart::Heading2, |s| s.text_size(px(17.0)).line_height(px(25.0)))
-        .part(TextViewPart::Heading3, |s| s.text_size(px(15.0)).line_height(px(23.0)))
-        .part(TextViewPart::CodeBlock, move |s| {
-            s.rounded(px(12.0)).border_1().border_color(border()).bg(code_bg()).p(px(8.0)).my(px(7.0))
+    let chip = token("markdown-inline-code-chip");
+    let link = ink("markdown-link");
+    let quote = ink("markdown-blockquote");
+    let quote_border = token("markdown-blockquote-border");
+    let cell = ink("markdown-table-cell");
+    let code_rule = token("markdown-code-rule");
+    let line_number = token("markdown-code-line-number");
+    // Reasoning removes the bottom margin, but the next block still has its top margin.
+    let parts = TextViewParts::new()
+        .part(TextViewPart::Root, move |s| s.gap(px(BLOCK_GAP)).text_size(px(prose_size)).line_height(px(prose_line)).font_family(sans_font))
+        .part(TextViewPart::Paragraph, move |s| s.text_size(px(prose_size)).line_height(px(prose_line)))
+        // React's headings keep the font's own spacing; the text view
+        // tightens them by 0.012 em.
+        .part(TextViewPart::Heading, |s| s.letter_spacing(px(0.0)))
+        .part(TextViewPart::Heading1, move |s| s.text_size(px(20.0)).line_height(px(28.0)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
+        .part(TextViewPart::Heading2, move |s| s.text_size(px(18.0)).line_height(px(23.4)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
+        .part(TextViewPart::Heading3, move |s| s.text_size(px(16.0)).line_height(px(20.8)).font_weight(FontWeight::SEMIBOLD).text_color(heading))
+        .part(TextViewPart::Strong, move |s| s.font_weight(if reasoning { FontWeight::NORMAL } else { FontWeight::BOLD }).text_color(bold))
+        .part(TextViewPart::BlockquoteStrong, move |s| s.text_color(quote))
+        .part(TextViewPart::List, |s| s.gap(px(4.0)))
+        .part(TextViewPart::ListItem, |s| s.ps(px(28.0)))
+        .part(TextViewPart::UnorderedListItem, |s| s.ps(px(20.0)))
+        .part(TextViewPart::ListMarker, |s| s.w(px(28.0)))
+        .part(TextViewPart::CodeBlock, move |s| s.rounded(px(16.0)).border_1().border_color(border).bg(code_bg))
+        .part(TextViewPart::CodeBlockHeader, |s| s.h(px(32.0)).pl(px(12.0)).pr(px(6.0)))
+        .part(TextViewPart::CodeBlockAction, |s| s.rounded(px(5.0)))
+        .part(TextViewPart::CodeBlockLanguage, move |s| {
+            // 1 pt above the header's middle, where React's label line sits.
+            s.font_family(mono_font).text_size(px(13.0)).line_height(px(13.0 * 4.0 / 3.0)).mb(px(2.0)).text_color(heading)
         })
-        .part(TextViewPart::CodeBlockCode, |s| s.text_size(px(12.0)).line_height(px(16.0)))
-        .part(TextViewPart::Code, move |s| s.text_color(inline()).bg(inline_bg()).rounded(px(4.0)).text_size(px(12.5)))
-        .part(TextViewPart::Link, move |s| s.text_color(link()))
-        .part(TextViewPart::Blockquote, move |s| s.text_color(muted()).border_color(border()))
-        .part(TextViewPart::TableCell, move |s| s.border_color(border()))
-        .part(TextViewPart::TableGrid, move |s| s.border_color(border()))
+        .part(TextViewPart::CodeBlockCode, |s| s.text_size(px(12.0)).line_height(px(23.0)).px(px(12.0)).py(px(10.0)))
+        .part(TextViewPart::CodeBlockLineNumbers, move |s| s.w(px(44.0)).border_r_1().border_color(code_rule))
+        .part(TextViewPart::CodeBlockLineNumber, move |s| {
+            s.text_size(px(12.0)).line_height(px(23.0)).pr(px(13.0)).mt(px(10.0)).text_color(line_number)
+        })
+        .part(TextViewPart::Code, move |s| {
+            s.text_color(inline).bg(chip).rounded(px(6.0)).text_size(px(12.0)).px(px(5.6)).py(px(1.6))
+        })
+        .part(TextViewPart::CodeLink, move |s| {
+            s.font_family(mono_font).text_size(px(12.0)).text_color(inline).text_decoration_color(inline).underline_offset(px(2.0))
+        })
+        .part(TextViewPart::Link, move |s| s.text_color(link))
+        .part(TextViewPart::Blockquote, move |s| s.text_color(quote).border_color(quote_border).ps(px(12.8)))
+        // The grid clips its header row and cells to its 8 pt corners, as
+        // React's table frame does (`overflow: hidden` on a rounded box).
+        .part(TextViewPart::TableGrid, move |s| s.rounded(px(8.0)).overflow_hidden().border_color(border).bg(code_bg))
+        .part(TextViewPart::TableHeaderCell, move |s| {
+            s.text_size(px(14.0)).line_height(px(23.0)).font_weight(FontWeight::SEMIBOLD).text_color(heading).px(px(16.0)).py(px(10.0))
+        })
+        .part(TextViewPart::TableCell, move |s| {
+            s.text_size(px(14.0)).line_height(px(23.0)).text_color(cell).border_color(border).px(px(16.0)).py(px(10.0))
+        });
+    if !reasoning {
+        return parts;
+    }
+    parts
+        .part(TextViewPart::Emphasis, move |s| s.text_color(bold))
+        .part(TextViewPart::Strikethrough, move |s| s.text_color(bold))
+        .part(TextViewPart::TableCell, move |s| s.text_size(px(prose_size)).line_height(px(prose_line)))
+        .part(TextViewPart::TableHeaderCell, move |s| s.text_size(px(prose_size)).line_height(px(prose_line)))
+}
+
+/// The theme's sans font list, as React's `.markdown-content` takes
+/// `--font-sans`: its generic `sans-serif` is where a character the first
+/// font lacks comes from (NSH's GTK host follows Chromium there).
+fn sans_font() -> SharedString {
+    theme().font_sans.clone().unwrap_or_else(|| SharedString::from("sans-serif"))
+}
+
+/// The theme's monospaced font, as the text view's code takes it.
+fn mono_font() -> SharedString {
+    theme().font_mono.clone().unwrap_or_else(|| SharedString::from("monospace"))
+}
+
+/// The margins of `.markdown-content` that depend on a block's place, as
+/// classes (a typed part style has no `first:`). A heading's 1.25rem above
+/// collapses with the block before's 0.65rem: 20 pt in all, 9.6 past the
+/// blocks' gap; none first. A code block keeps its 0.65rem margin first too
+/// (the first-block reset does not reach it in the React chat). A table and
+/// its toolbar take its content's width (`w-fit`), the toolbar's buttons
+/// at the table's end, up to the column's width, past which it scrolls.
+fn chat_classes() -> TextViewClasses {
+    TextViewClasses {
+        heading: Some("mt-[9.6px] first:mt-0".into()),
+        code_block: Some("first:mt-[10.4px]".into()),
+        table: Some("w-fit max-w-full".into()),
+        ..TextViewClasses::default()
+    }
+}
+
+/// Remix's `text-wrap`, as the React chat's code block header draws it.
+const TEXT_WRAP: &str = r#"<path d="M15 18H16.5C17.8807 18 19 16.8807 19 15.5C19 14.1193 17.8807 13 16.5 13H3V11H16.5C18.9853 11 21 13.0147 21 15.5C21 17.9853 18.9853 20 16.5 20H15V22L11 19L15 16V18ZM3 4H21V6H3V4ZM9 18V20H3V18H9Z" fill="currentColor"/>"#;
+
+/// A 14 pt icon of the app's set: `paths` on a 24 unit grid, in the
+/// button's muted color.
+fn icon(paths: &str) -> impl IntoElement {
+    let markup = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{paths}</svg>"#);
+    svg(ImageSrc::svg_markup(&markup)).w(px(14.0)).h(px(14.0)).text_color(token("muted-foreground"))
 }
 
 /// The events of a [`PartText`].
 #[derive(Debug, Clone, PartialEq, Event)]
 pub enum PartTextEvent {
     /// The selection in the part changed: the selected text, empty once
-    /// nothing is selected.
-    #[args(text)]
-    SelectionChange(SharedString),
+    /// nothing is selected, and the box around it in the window (an
+    /// `Overlay`'s coordinates), all zero when the platform does not say.
+    #[args(text, left, top, width, height)]
+    SelectionChange(SharedString, f32, f32, f32, f32),
+    /// A code block's wrap toggle was pressed: the setting it asks for.
+    #[args(wrap)]
+    CodeWrapChange(bool),
+    /// A table's cell wrap toggle was pressed: the setting it asks for.
+    #[args(wrap)]
+    TableCellWrapChange(bool),
+    /// The reader changed a table's presentation for this part.
+    #[args(key, expanded)]
+    TableExpansionChange(SharedString, bool),
+    /// Where the search's current match is laid out in the part: the top of
+    /// its line from the part's top, and the line's height.
+    #[args(top, height)]
+    SearchMatchLayout(f32, f32),
+    /// Inline code listed in `pressableCodes` was pressed: its code and the
+    /// modifier keys held.
+    #[args(event)]
+    CodePress(TextViewCodePressEvent),
 }
 
-/// A text or reasoning part's Markdown, live while it streams. An answer
-/// shows whole blocks only while it streams, as React's
-/// `commitStreamedText` does; the view re-reads only the block that grew.
+/// A text or reasoning part's Markdown, live while it streams: each delta
+/// re-reads only the block being written.
 #[component]
 pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElement {
-    provide_context(chat_parts());
+    let phone = props.phone.get_untracked();
+    let kind = props.variant.get_untracked();
+    let (prose_size, prose_line) = prose_metrics(&kind, phone);
+    provide_context(chat_parts(prose_size, prose_line, kind.as_ref() == "reasoning"));
     let signals = computed(move || part_signals(&props.part_id.get()));
     let variant = move || props.variant.get();
     let foreground = token("foreground");
-    let muted = token("tools-description");
+    let muted = token("surface-muted-foreground");
+    // The view streams while the part is live, and its code blocks are lexed
+    // on as they grow (the view tells the highlighter); when it stops, or
+    // the part goes, the instances that lexed them on are freed.
+    let streaming = signal(untracked(|| signals.get().is_some_and(|s| s.live.get())));
+    // The cleanup reads a plain cell: it runs after the component's own signals
+    // are disposed, so reading `streaming` there failed on every unmount.
+    let streaming_at_cleanup = Rc::new(Cell::new(untracked(|| streaming.get())));
+    let tracked = Rc::clone(&streaming_at_cleanup);
+    effect(move || {
+        let live = signals.get().is_some_and(|s| s.live.get());
+        if untracked(|| streaming.get()) && !live {
+            highlight::release_streams();
+        }
+        streaming.set(live);
+        tracked.set(live);
+    });
+    cleanup(move || {
+        if streaming_at_cleanup.get() {
+            highlight::release_streams();
+        }
+    });
+    // While an assistant part streams, the view takes the text up to its
+    // last committed point (`stream_commit`), not a half-written construct.
+    // With UI blocks drawn, their fences are found here (`ui_blocks`).
+    let blocks = move || props.render_ui_block.with(Option::is_some);
     let shown = computed(move || {
         let signals = signals.get()?;
         let text = signals.text.get();
-        if signals.live.get() && variant().as_ref() == "assistant" {
+        let live = signals.live.get();
+        let text = if live && variant().as_ref() == "assistant" {
             let committed = committed_len(&text);
-            if committed < text.len() {
-                return Some(SharedString::from(text[..committed].to_owned()));
-            }
+            if committed < text.len() { SharedString::from(text[..committed].to_owned()) } else { text }
+        } else {
+            text
+        };
+        if !blocks() {
+            return Some(text);
         }
-        Some(text)
+        Some(match fence_ui_blocks(&text, live) {
+            std::borrow::Cow::Borrowed(_) => text,
+            std::borrow::Cow::Owned(fenced) => SharedString::from(fenced),
+        })
     });
+    let wrap = move || props.code_wrap.get();
     text_view()
+        .classes(move || chat_classes())
         .markdown(move || shown.get())
-        .options(move || MarkdownOptions { streaming: signals.get().is_some_and(|s| s.live.get()), ..Default::default() })
+        .extensions(move || if blocks() { vec![MarkdownExtension::language(ui_blocks::LANGUAGE, ui_blocks::LANGUAGE)] } else { Vec::new() })
+        .render_custom(move |node: &CustomNode| {
+            let Some(render) = props.render_ui_block.get() else { return view().into_element() };
+            let meta = ui_blocks::read_meta(node.attributes.get("meta").map(String::as_str))
+                .unwrap_or(ui_blocks::Meta { index: u32::MAX, complete: true, first: false, last: false });
+            let block = PartUiBlock { code: SharedString::from(node.text.clone()), complete: meta.complete };
+            // The block's own 12 pt margin (`my-3`) stands for the blocks' gap, as React's margins
+            // collapse; at the text's start and end it goes, as `.markdown-content`'s first and
+            // last child.
+            let edge = |at_edge: bool| px(if at_edge { -UI_BLOCK_MARGIN } else { -BLOCK_GAP });
+            render.render(format!("ui-block:{}", meta.index), block).mt(edge(meta.first)).mb(edge(meta.last)).into_element()
+        })
+        .code_block_header(true)
+        .code_block_line_numbers(true)
+        .code_block_wrap(wrap)
+        .code_block_actions(move || {
+            vec![
+                TextViewCodeAction::new("wrap").with_label(if wrap() { "Disable line wrap" } else { "Enable line wrap" }),
+                TextViewCodeAction::new("copy")
+                    .with_label(props.code_copy_label.get())
+                    .with_confirmed_label(props.code_copied_label.get()),
+            ]
+        })
+        .render_code_block_action(|action: &TextViewCodeAction| icon(if action.id.as_ref() == "wrap" { TEXT_WRAP } else { "" }))
+        .on_code_block_action(move |event: &TextViewCodeActionEvent| {
+            if event.id.as_ref() == "wrap" {
+                cx.emit(PartTextEvent::CodeWrapChange(!props.code_wrap.get_untracked()));
+            }
+        })
+        .pressable_codes(move || props.pressable_codes.get())
+        .on_code_press(move |event: &TextViewCodePressEvent| cx.emit(PartTextEvent::CodePress(event.clone())))
+        .table_cell_wrap(move || props.table_cell_wrap.get())
+        .table_expand(move || props.table_expand.get())
+        .table_expand_width(move || props.table_expand_width.get())
+        .expanded_table_keys(move || props.expanded_table_keys.get())
+        .on_table_expansion_change(move |event: &nsh_base::text_view::TextViewEvent| {
+            if let nsh_base::text_view::TextViewEvent::TableExpansionChange(key, expanded) = event {
+                cx.emit(PartTextEvent::TableExpansionChange(key.clone(), *expanded));
+            }
+        })
+        .table_expand_label(move || props.table_expand_label.get())
+        .table_fit_label(move || props.table_fit_label.get())
+        .table_word_floor(true)
+        .unbroken_code(32u32)
+        .defer_table_actions_while_streaming(true)
+        .render_table_actions(move |table: &MarkdownTable| {
+            table_actions(
+                table.clone(),
+                move || props.table_cell_wrap.get(),
+                move |wrap| cx.emit(PartTextEvent::TableCellWrapChange(wrap)),
+            )
+        })
+        .search(move || {
+            let terms = props.search_terms.get();
+            (!terms.is_empty()).then(|| TextViewSearch::new(terms, props.search_current.get()))
+        })
+        .on_search_match_layout(move |found: &TextViewSearchMatch| cx.emit(PartTextEvent::SearchMatchLayout(found.top, found.height)))
+        .options(move || MarkdownOptions { streaming: streaming.get(), ..Default::default() })
         .selectable(true)
         .on_selection_change(move |event: &TextViewSelectionEvent| {
             if !event.dragging {
-                cx.emit(PartTextEvent::SelectionChange(event.text.clone()));
+                let (left, top, width, height) = event
+                    .page_bounds
+                    .map(|b| (b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0))
+                    .unwrap_or_default();
+                cx.emit(PartTextEvent::SelectionChange(event.text.clone(), left, top, width, height));
             }
         })
         .text_color(move || match variant().as_ref() {
@@ -123,7 +406,375 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
             "reasoning" => muted(),
             _ => token("markdown-prose")(),
         })
-        .line_height(move || px(if variant().as_ref() == "user" { 24.0 } else { 23.0 }))
+        .line_height(move || px(if !phone && variant().as_ref() == "user" { 24.0 } else { prose_line }))
+}
+
+/// How many matches of `terms` the assistant's or user's text part
+/// `part_id` shows, as [`PartText`] counts them, drawn or not.
+pub(super) fn count_matches(part_id: &str, terms: Vec<SharedString>) -> u32 {
+    let Some(part) = part(part_id) else { return 0 };
+    let shown = if part.live { &part.text[..committed_len(&part.text)] } else { part.text.as_str() };
+    let options = MarkdownOptions { streaming: part.live, ..Default::default() };
+    TextViewSearch::new(terms, None).matches(&Parser::new().options(options).markdown(shown))
+}
+
+/// The code in a settled part's text, each once, in reading order, outside
+/// links and code blocks: what TSX checks for file names before it makes
+/// some of it pressable (the text view's `inlineCodes`, read from the
+/// store so TSX never holds the text). None while the part streams.
+pub(super) fn inline_codes(part_id: &str) -> Vec<String> {
+    let Some(part) = part(part_id) else { return Vec::new() };
+    if part.live {
+        return Vec::new();
+    }
+    let document = Parser::new().markdown(&part.text);
+    let mut out = Vec::new();
+    let notes = document.footnotes.iter().flat_map(|note| note.children.iter());
+    for block in document.blocks.iter().chain(notes) {
+        block_codes(block, &mut out);
+    }
+    out
+}
+
+fn block_codes(block: &nsh_base::text_view::Block, out: &mut Vec<String>) {
+    use nsh_base::text_view::Block;
+    match block {
+        Block::Paragraph { content, .. } | Block::Heading { content, .. } => inline_code_texts(content, out),
+        Block::Blockquote { children, .. } => children.iter().for_each(|b| block_codes(b, out)),
+        Block::List { items, .. } => items.iter().flat_map(|item| item.children.iter()).for_each(|b| block_codes(b, out)),
+        Block::Table(table) => table.head.iter().chain(table.rows.iter().flatten()).for_each(|cell| inline_code_texts(&cell.content, out)),
+        Block::Details { summary, children, .. } => {
+            inline_code_texts(summary, out);
+            children.iter().for_each(|b| block_codes(b, out));
+        }
+        Block::Custom(node) => {
+            inline_code_texts(&node.content, out);
+            node.children.iter().for_each(|b| block_codes(b, out));
+        }
+        _ => {}
+    }
+}
+
+fn inline_code_texts(inlines: &[Inline], out: &mut Vec<String>) {
+    for inline in inlines {
+        match inline {
+            Inline::Code { code } => {
+                if !code.is_empty() && !out.contains(code) {
+                    out.push(code.clone());
+                }
+            }
+            Inline::Strong { content }
+            | Inline::Emphasis { content }
+            | Inline::Strikethrough { content }
+            | Inline::Underline { content }
+            | Inline::Highlight { content, .. }
+            | Inline::TextStyle { content, .. }
+            | Inline::Superscript { content }
+            | Inline::Subscript { content }
+            | Inline::Small { content } => inline_code_texts(content, out),
+            Inline::Custom(node) => inline_code_texts(&node.content, out),
+            _ => {}
+        }
+    }
+}
+
+/// Remix's `file-copy`, `download` and `check`, as the React chat's table
+/// toolbar draws them.
+const FILE_COPY: &str = r#"<path d="M6.9998 6V3C6.9998 2.44772 7.44752 2 7.9998 2H19.9998C20.5521 2 20.9998 2.44772 20.9998 3V17C20.9998 17.5523 20.5521 18 19.9998 18H16.9998V20.9991C16.9998 21.5519 16.5499 22 15.993 22H4.00666C3.45059 22 3 21.5554 3 20.9991L3.0026 7.00087C3.0027 6.44811 3.45264 6 4.00942 6H6.9998ZM5.00242 8L5.00019 20H14.9998V8H5.00242ZM8.9998 6H16.9998V16H18.9998V4H8.9998V6Z" fill="currentColor"/>"#;
+const DOWNLOAD: &str = r#"<path d="M3 19H21V21H3V19ZM13 13.1716L19.0711 7.1005L20.4853 8.51472L12 17L3.51472 8.51472L4.92893 7.1005L11 13.1716V2H13V13.1716Z" fill="currentColor"/>"#;
+const CHECK: &str = r#"<path d="M9.9997 15.1709L19.1921 5.97852L20.6063 7.39273L9.9997 17.9993L3.63574 11.6354L5.04996 10.2212L9.9997 15.1709Z" fill="currentColor"/>"#;
+
+/// The popup and item classes of the app's dropdown menus
+/// (`src/ui/dropdown-menu`), opened below the trigger and lined up with its
+/// end, as the React table's `DropdownMenuContent align="end"`.
+const MENU_POPUP_CLASS: &str = "min-w-[8rem] rounded-xl p-[3.5px] border-[0.5px] border-oc-elevation-ring bg-dropdown-popup-bg text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.08),0_4px_10px_-2px_rgba(0,0,0,0.11),0_14px_28px_-6px_rgba(0,0,0,0.12)] dark:shadow-[0_0_0_0.5px_rgba(0,0,0,0.55),0_8px_16px_0_rgba(0,0,0,0.25),0_4px_8px_0_rgba(0,0,0,0.25)] transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity origin-top-right rtl:origin-top-left";
+const MENU_POPUP_STARTING_CLASS: &str = "opacity-0 scale-95";
+const MENU_POPUP_ENDING_CLASS: &str = "opacity-0 scale-95 duration-[110ms] ease-in";
+const MENU_ITEM_CLASS: &str = "group relative flex-row gap-2 rounded-[9px] text-[13.5px] leading-[20px] hover:bg-interactive-hover focus:bg-interactive-hover items-center px-2 py-1 disabled:bg-transparent disabled:opacity-50";
+
+/// How long the copy button shows its check, as the React table's
+/// `useMarkdownCopyFeedback`.
+const COPIED_FOR: std::time::Duration = std::time::Duration::from_millis(2000);
+
+/// A format a table is copied or saved in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TableFormat {
+    Csv,
+    Tsv,
+    Markdown,
+}
+
+impl TableFormat {
+    fn label(self) -> &'static str {
+        match self {
+            TableFormat::Csv => "CSV",
+            TableFormat::Tsv => "TSV",
+            TableFormat::Markdown => "Markdown",
+        }
+    }
+
+    fn extension(self) -> &'static str {
+        match self {
+            TableFormat::Csv => "csv",
+            TableFormat::Tsv => "tsv",
+            TableFormat::Markdown => "md",
+        }
+    }
+}
+
+/// The row above each table, as the React chat's `MarkdownTable` has it:
+/// ghost buttons at its end, 4 pt apart and 8 pt above the table. The cell
+/// wrap toggle (pressed while cells wrap) asks for the other setting
+/// through `on_wrap`; Copy opens CSV, TSV and Markdown, copies the table
+/// in the one chosen and shows a check for a moment; Download opens CSV
+/// and Markdown and saves `table.<ext>` where the save dialog says.
+fn table_actions(table: MarkdownTable, wrap: impl Fn() -> bool + Copy + 'static, on_wrap: impl Fn(bool) + 'static) -> impl IntoElement {
+    let table = Rc::new(table);
+    let selection = token("interactive-selection");
+    let wrap_button = table_button(
+        move || if wrap() { selection() } else { AdaptiveColor::TRANSPARENT },
+        move || if wrap() { selection() } else { token("interactive-hover")() },
+    )
+    .label(move || SharedString::from(if wrap() { "Disable cell wrap" } else { "Enable cell wrap" }))
+    .accessibility_state(move || AccessibilityState {
+        pressed: Some(if wrap() { Checked::True } else { Checked::False }),
+        ..AccessibilityState::default()
+    })
+    .on_press(move || on_wrap(!wrap()))
+    .child(table_icon(TEXT_WRAP, move || {
+        if wrap() { token("interactive-selection-foreground")() } else { token("foreground")() }
+    }));
+
+    let copied = signal(false);
+    let copies = signal(0u32);
+    let copy_trigger = table_button(|| AdaptiveColor::TRANSPARENT, token("interactive-hover"))
+        .label(move || SharedString::from(if copied.get() { "Copied" } else { "Copy table" }))
+        .child(dynamic(move || table_icon(if copied.get() { CHECK } else { FILE_COPY }, token("foreground"))));
+    let copy_source = table.clone();
+    let copy = format_menu(
+        copy_trigger,
+        &[TableFormat::Csv, TableFormat::Tsv, TableFormat::Markdown],
+        Rc::new(move |format| copy_table(table_text(&copy_source, format), copied, copies)),
+    );
+
+    let download_trigger = table_button(|| AdaptiveColor::TRANSPARENT, token("interactive-hover"))
+        .label("Download table")
+        .child(table_icon(DOWNLOAD, token("foreground")));
+    let download = format_menu(
+        download_trigger,
+        &[TableFormat::Csv, TableFormat::Markdown],
+        Rc::new(move |format| save_table(table_text(&table, format), format)),
+    );
+
+    view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .justify_end()
+        .gap(px(4.0))
+        .mb(px(8.0))
+        .child(wrap_button)
+        .child(copy)
+        .child(download)
+}
+
+/// A ghost xs button of the React chat (26 by 24, a 5 pt radius) on `bg`,
+/// `hover` under the pointer.
+fn table_button(bg: impl Fn() -> AdaptiveColor + Copy + 'static, hover: impl Fn() -> AdaptiveColor + Copy + 'static) -> View {
+    view()
+        .flex_none()
+        .w(px(26.0))
+        .h(px(24.0))
+        .rounded(px(5.0))
+        .items_center()
+        .justify_center()
+        .bg(bg)
+        .hover(move |s| s.bg(hover))
+        .role(AccessibilityRole::Button)
+}
+
+/// A 14 pt icon of the app's set in `color`: `paths` on a 24 unit grid.
+fn table_icon(paths: &str, color: impl Fn() -> AdaptiveColor + 'static) -> AnyElement {
+    let markup = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{paths}</svg>"#);
+    svg(ImageSrc::svg_markup(&markup)).w(px(14.0)).h(px(14.0)).text_color(color).into_element()
+}
+
+/// The app's dropdown menu of `formats` opened by `trigger`, each item
+/// handing its format to `choose`.
+fn format_menu(trigger: View, formats: &[TableFormat], choose: Rc<dyn Fn(TableFormat)>) -> impl IntoElement {
+    let mut m = menu()
+        .presentation(MenuPresentation::Popover)
+        .placement(Placement::Bottom)
+        .align(Align::End)
+        .offset(px(4.0))
+        .popup_class(MENU_POPUP_CLASS)
+        .popup_starting_class(MENU_POPUP_STARTING_CLASS)
+        .popup_ending_class(MENU_POPUP_ENDING_CLASS)
+        .trigger(trigger);
+    for &format in formats {
+        let choose = choose.clone();
+        m = m.child(menu_item().app_class(MENU_ITEM_CLASS).on_select(move || choose(format)).child(text(format.label())));
+    }
+    m
+}
+
+/// Puts `text` on the clipboard; once the system took it, the copy button
+/// shows its check (`copied`) for [`COPIED_FOR`] after the latest copy
+/// (`copies` counts them).
+fn copy_table(text: String, copied: Signal<bool>, copies: Signal<u32>) {
+    spawn(async move {
+        if matches!(set_clipboard_text(text).await, ClipboardWrite::Failed) {
+            return;
+        }
+        let copy = copies.get_untracked().wrapping_add(1);
+        copies.set(copy);
+        copied.set(true);
+        set_timeout(COPIED_FOR, move || {
+            if copies.get_untracked() == copy {
+                copied.set(false);
+            }
+        });
+    });
+}
+
+/// Asks where to save `text` (`table.<ext>`, as the React table names its
+/// download) and writes it there.
+fn save_table(text: String, format: TableFormat) {
+    let extension = format.extension();
+    let dialog = SaveDialog::new()
+        .file_name(format!("table.{extension}"))
+        .filter(FileFilter::new(format.label(), [extension]));
+    spawn(async move {
+        match pick_save_path(dialog).await {
+            Ok(Some(path)) => {
+                if let Err(error) = std::fs::write(&path, text) {
+                    eprintln!("openchamber-native: could not save the table to {}: {error}", path.display());
+                }
+            }
+            Ok(None) => {}
+            Err(error) => eprintln!("openchamber-native: no save dialog for the table: {error}"),
+        }
+    });
+}
+
+/// `table` in `format`, as the React table serializes its rendered rows:
+/// the first row is the header (the header row, or the first body row of a
+/// table without one), each cell's text trimmed; links are their URLs, and
+/// in Markdown `[label](url)` with `\` and `|` escaped.
+fn table_text(table: &MarkdownTable, format: TableFormat) -> String {
+    let markdown = format == TableFormat::Markdown;
+    let head = (!table.head.is_empty()).then_some(&table.head);
+    let mut rows: Vec<Vec<String>> = head
+        .into_iter()
+        .chain(&table.rows)
+        .map(|row| {
+            row.iter()
+                .map(|cell| {
+                    let mut text = String::new();
+                    cell_text(&cell.content, markdown, &mut text);
+                    text.trim().to_owned()
+                })
+                .collect()
+        })
+        .collect();
+    let headers = if rows.is_empty() { Vec::new() } else { rows.remove(0) };
+    match format {
+        TableFormat::Csv => delimited(&headers, &rows, ",", csv_cell),
+        TableFormat::Tsv => delimited(&headers, &rows, "\t", tsv_cell),
+        TableFormat::Markdown => {
+            let rule: Vec<String> = headers.iter().map(|_| "---".to_owned()).collect();
+            std::iter::once(&headers)
+                .chain(std::iter::once(&rule))
+                .chain(&rows)
+                .map(|row| format!("| {} |", row.join(" | ")))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+    }
+}
+
+/// The text of a cell's `content`, as the React table reads a cell's DOM:
+/// text as it is (escaped in Markdown), links as above, images and line
+/// breaks as nothing.
+fn cell_text(content: &[Inline], markdown: bool, out: &mut String) {
+    let push = |out: &mut String, text: &str| {
+        if markdown {
+            out.push_str(&escape_cell(text));
+        } else {
+            out.push_str(text);
+        }
+    };
+    for inline in content {
+        match inline {
+            Inline::Text { text } | Inline::Keyboard { text } => push(out, text),
+            Inline::Code { code } => push(out, code),
+            Inline::Math { tex } => push(out, tex),
+            Inline::Link { url, content, .. } if !url.is_empty() => out.push_str(&link_text(url, content, markdown)),
+            Inline::Strong { content }
+            | Inline::Emphasis { content }
+            | Inline::Strikethrough { content }
+            | Inline::Underline { content }
+            | Inline::Highlight { content, .. }
+            | Inline::TextStyle { content, .. }
+            | Inline::Superscript { content }
+            | Inline::Subscript { content }
+            | Inline::Small { content }
+            | Inline::Link { content, .. } => cell_text(content, markdown, out),
+            Inline::Image(_) | Inline::Break => {}
+            Inline::FootnoteReference { index, .. } => out.push_str(&index.to_string()),
+            other => push(out, &other.plain_text()),
+        }
+    }
+}
+
+/// A link in a cell: its URL (spaces as `%20`), or in Markdown
+/// `[label](url)`, the URL in `<…>` when it has parentheses.
+fn link_text(url: &str, content: &[Inline], markdown: bool) -> String {
+    let url = url.replace(' ', "%20");
+    if !markdown {
+        return url;
+    }
+    let label: String = content.iter().map(Inline::plain_text).collect();
+    let label = escape_cell(&label).replace('[', "\\[").replace(']', "\\]");
+    let destination = url.replace('|', "%7C");
+    let destination = if destination.contains(['(', ')']) {
+        format!("<{}>", destination.replace('<', "%3C").replace('>', "%3E"))
+    } else {
+        destination
+    };
+    format!("[{label}]({destination})")
+}
+
+fn escape_cell(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('|', "\\|")
+}
+
+/// Rows of cells joined by `separator`, each cell through `escape`; the
+/// header row only when there is one (streamdown's `tableDataToCSV` and
+/// `tableDataToTSV`).
+fn delimited(headers: &[String], rows: &[Vec<String>], separator: &str, escape: fn(&str) -> String) -> String {
+    let line = |row: &[String]| row.iter().map(|cell| escape(cell.as_str())).collect::<Vec<_>>().join(separator);
+    (!headers.is_empty())
+        .then(|| line(headers))
+        .into_iter()
+        .chain(rows.iter().map(|row| line(row.as_slice())))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A CSV cell: quoted, its quotes doubled, when it holds a comma, a quote
+/// or a line break.
+fn csv_cell(cell: &str) -> String {
+    if cell.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", cell.replace('"', "\"\""))
+    } else {
+        cell.to_owned()
+    }
+}
+
+/// A TSV cell: tabs and line breaks written as `\t`, `\n`, `\r`.
+fn tsv_cell(cell: &str) -> String {
+    cell.replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r")
 }
 
 /// A file part's image, from the bytes the message carries.
@@ -136,64 +787,94 @@ pub fn PartImage(props: ToolBodyProps) -> impl IntoElement {
         .rounded(px(8.0))
 }
 
-/// The props of [`ToolDiff`] and [`ToolOutput`].
+/// The props of [`ToolOutput`].
 #[derive(Debug, Clone, PartialEq, Props)]
-pub struct ToolBodyProps {
-    /// The tool part whose body to show.
+pub struct ToolOutputProps {
+    /// The tool part whose output to show.
     pub part_id: Prop<SharedString>,
+    /// The language React highlights the output in (`getToolOutputLanguage`);
+    /// plain without one.
+    pub language: Prop<Option<SharedString>>,
+    /// Shell output sits directly on the transcript canvas.
+    #[prop(default)]
+    pub plain_surface: Prop<bool>,
 }
 
-/// Rows a diff of `patch` shows, for its height.
-fn diff_rows(patch: &str) -> usize {
-    patch.lines().filter(|line| !line.starts_with("---") && !line.starts_with("+++") && !line.starts_with("diff ") && !line.starts_with("index ")).count()
-}
-
-/// A file tool's change, unified, in 12 pt mono rows of 24 pt, at most
-/// 480 pt tall with its own scroll (the React row's `max-h-[60vh]`).
+/// A tool's output (or error) in 12 pt mono with its own scroll.
+/// Shell follows the React row's `max-h-[46vh]`. Once the tool is done
+/// it is highlighted in `language`, as React's `HighlightedCode` shows it
+/// (plain text in the code's foreground); while it runs it is plain and
+/// muted (React's `StreamingPlainTextOutput`).
 #[component]
-pub fn ToolDiff(props: ToolBodyProps) -> impl IntoElement {
-    let revision = computed(move || part_signals(&props.part_id.get()).map(|s| s.revision.get()));
-    let patch = computed(move || {
-        revision.get();
-        part(&props.part_id.get()).and_then(|part| part.tool.and_then(|tool| tool.patch())).map(SharedString::from)
-    });
-    let height = move || px((patch.get().map(|p| diff_rows(&p)).unwrap_or(0) as f32 * 24.0 + 8.0).min(480.0));
-    diff_view()
-        .patch(move || patch.get())
-        .layout(DiffLayout::Unified)
-        .font_size(px(12.0))
-        .line_height(px(24.0))
-        .h(height)
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(token("tools-border"))
-        .overflow_hidden()
-}
-
-/// A tool's output (or error) in 12 pt mono, at most 368 pt tall with its
-/// own scroll (the React shell row's `max-h-[46vh]`).
-#[component]
-pub fn ToolOutput(props: ToolBodyProps) -> impl IntoElement {
+pub fn ToolOutput(props: ToolOutputProps) -> impl IntoElement {
     let signals = computed(move || part_signals(&props.part_id.get()));
-    scroll()
-        .max_h(px(368.0))
-        .rounded(px(6.0))
-        .bg(token("surface-muted"))
-        .border_1()
-        .border_color(token("tools-border"))
-        .child(
-            text(move || signals.get().map(|s| s.text.get()).unwrap_or_default())
+    let output = computed(move || {
+        let text = signals.get().map(|s| s.text.get()).unwrap_or_default();
+        if props.plain_surface.get()
+            && let Some(visible) = text.strip_suffix("\r\n").or_else(|| text.strip_suffix('\n'))
+        {
+            return SharedString::from(visible.to_owned());
+        }
+        text
+    });
+    let tokens = computed(move || {
+        let language = props.language.get()?;
+        if signals.get().is_none_or(|s| s.live.get()) {
+            return None;
+        }
+        highlight::highlight(highlight::language_id(&language.to_lowercase()), &output.get(), highlight::Runs::Html)
+    });
+    let muted = token("muted-foreground");
+    let code = token("syntax-foreground");
+    dynamic(move || {
+        let plain = props.plain_surface.get();
+        let body = scroll().max_h(move || {
+            Length::from(if plain { nsh_core::element::window().height * 0.46 } else { px(368.0) })
+        }).child(
+            text("")
+                .children(vec![dynamic(move || {
+                    let output = output.get();
+                    match tokens.get() {
+                        Some(tokens) => highlight::spans(&output, &tokens),
+                        None => vec![text(output).into_element()],
+                    }
+                })])
                 .font_family(move || theme().font_mono.clone().unwrap_or_else(|| "Menlo".into()))
                 .text_size(px(12.0))
-                .line_height(px(16.0))
-                .text_color(token("muted-foreground"))
-                .p(px(8.0))
+                .line_height(px(if plain { 22.0 } else { 16.0 }))
+                .text_color(move || if tokens.with(Option::is_some) { code() } else { muted() })
+                .p(px(if plain { 0.0 } else { 8.0 }))
                 .select_text(),
-        )
+        );
+        if plain {
+            body.into_element()
+        } else {
+            body.rounded(px(6.0))
+                .bg(token("surface-muted"))
+                .border_1()
+                .border_color(token("tools-border"))
+                .into_element()
+        }
+    })
 }
 
 impl PartialEq for PartSignals {
     fn eq(&self, other: &Self) -> bool {
         self.text == other.text && self.live == other.live && self.revision == other.revision
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prose_metrics;
+
+    #[test]
+    fn transcript_prose_matches_desktop_and_mobile() {
+        assert_eq!(prose_metrics("assistant", true), (16.0, 26.0));
+        assert_eq!(prose_metrics("assistant", false), (14.0, 23.0));
+        assert_eq!(prose_metrics("reasoning", true), (14.0, 23.0));
+        assert_eq!(prose_metrics("reasoning", false), (12.5, 20.0));
+        assert_eq!(prose_metrics("user", true), (16.0, 26.0));
+        assert_eq!(prose_metrics("user", false), (14.0, 23.0));
     }
 }

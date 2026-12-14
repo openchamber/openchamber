@@ -145,7 +145,7 @@ export const captureUnit = async ({ key, revision, revisionNow, browser, fixture
     // The NSH harness names its fixture view `fixture`; the page's #fixture gets the same test id to crop by.
     await page.evaluate(`document.getElementById("fixture").dataset.testid = "fixture"`)
     if (page.sourceUpdates.length) throw new Error(`The fixture's source changed during the read (${[...new Set(page.sourceUpdates)].join(", ")}), so it is not kept; read it again`)
-    const read = await readPage(page, staging, { repoRoot: REPO_ROOT, scriptUrls, meta: { target: key.target, unit: key.unit, theme: key.theme } })
+    const read = await readPage(page, staging, { repoRoot: REPO_ROOT, scriptUrls, meta: { target: key.target, unit: key.unit, theme: key.theme }, wholePage: true })
     const dump = await dumpUnit(page)
     writeFileSync(join(staging, "unit-layout.json"), `${JSON.stringify({ source: "react", unit: key.unit, scheme: key.theme, scale: DPR, ...dump }, null, 2)}\n`)
     // The fixture alone, as the NSH side draws it: its box is the root of the tree and the screenshot.

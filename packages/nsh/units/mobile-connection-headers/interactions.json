@@ -1,0 +1,10 @@
+[
+  { "id": "mobile-connection-headers-added", "from": "mobile-connection-headers-empty", "steps": [{ "press": "mobile-connection-headers-empty-add" }, { "waitFor": "mobile-connection-headers-empty-header-0" }] },
+  { "id": "mobile-connection-headers-removed", "from": "mobile-connection-headers-base", "steps": [{ "press": "mobile-connection-headers-base-remove-0" }] },
+  { "id": "mobile-connection-headers-typed", "from": "mobile-connection-headers-empty", "steps": [{ "press": "mobile-connection-headers-empty-add" }, { "waitFor": "mobile-connection-headers-empty-name-0" }, { "type": "mobile-connection-headers-empty-name-0", "text": "X-Proxy" }, { "type": "mobile-connection-headers-empty-value-0", "text": "secret" }] },
+  { "id": "mobile-connection-headers-name-focused", "from": "mobile-connection-headers-base", "steps": [{ "focus": "mobile-connection-headers-base-name-0" }] },
+  { "id": "mobile-connection-headers-tab-to-value", "from": "mobile-connection-headers-base", "steps": [{ "focus": "mobile-connection-headers-base-name-0" }, { "key": "Tab" }] },
+  { "id": "mobile-connection-headers-remove-hovered", "from": "mobile-connection-headers-base", "steps": [{ "hover": "mobile-connection-headers-base-remove-0" }] },
+  { "id": "mobile-connection-headers-add-hovered", "from": "mobile-connection-headers-base", "steps": [{ "hover": "mobile-connection-headers-base-add" }] },
+  { "id": "mobile-connection-headers-add-by-keyboard", "from": "mobile-connection-headers-base", "steps": [{ "focus": "mobile-connection-headers-base-add" }, { "key": "Enter" }, { "waitFor": "mobile-connection-headers-base-header-2" }] }
+]

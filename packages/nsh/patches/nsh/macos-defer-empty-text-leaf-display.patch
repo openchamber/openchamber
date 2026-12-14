@@ -1,0 +1,184 @@
+--- a/crates/nsh-platform-macos/src/view.rs
++++ b/crates/nsh-platform-macos/src/view.rs
+@@ -3451,7 +3451,12 @@
+             return layer.clone();
+         }
+         let size = self.ns().frame().size;
+         let layer = self.new_content_layer(CGRect::new(CGPoint::new(0.0, 0.0), size));
+-        layer.setNeedsDisplay();
++        // The first text update schedules its own drawing. Painting a new
++        // empty text leaf here bypasses the mounter's visibility check
++        // and can paint it again when it scrolls into view.
++        if self.kind() != ViewKind::Text || self.state().text.is_some() {
++            layer.setNeedsDisplay();
++        }
+         layer
+     }
+--- a/crates/nsh-platform-macos/tests/draw_on_show.rs
++++ b/crates/nsh-platform-macos/tests/draw_on_show.rs
+@@ -5,7 +5,7 @@
+ //! window itself; an app hides a view of its own with `visibility: hidden`.
+ //! AppKit views live on the main thread, so this test runs without
+ //! libtest's harness, on the process's own. Its arguments pick the cases to
+-//! run (`window`, `unhide`, `invisible`, `scaled`, `animated`, `sharp`,
++//! run (`window`, `late-text`, `unhide`, `invisible`, `scaled`, `animated`, `sharp`,
+ //! `nested`, `canvas`); none runs all.
+
+ #[cfg(target_os = "macos")]
+@@ -19,23 +19,53 @@
+ #[cfg(target_os = "macos")]
+ mod macos {
+     use std::{
+-        sync::atomic::{AtomicBool, AtomicU8, Ordering},
++        sync::{
++            OnceLock,
++            atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
++        },
+         time::{Duration, Instant},
+     };
+
+     use nsh_core::{element::Root, prelude::*};
+     use nsh_platform_macos::{
+         AppOptions, AppView,
+-        objc2::{MainThreadMarker, MainThreadOnly, Message, rc::Retained, runtime::AnyObject},
++        objc2::{
++            MainThreadMarker, MainThreadOnly, Message, rc::Retained,
++            runtime::{AnyClass, AnyObject, Imp, Sel},
++            sel,
++        },
+         objc2_app_kit::{
+             NSAccessibility, NSApplication, NSBackingStoreType, NSGraphicsContext, NSView,
+             NSWindow, NSWindowStyleMask,
+         },
+         objc2_foundation::{NSDate, NSPoint, NSRect, NSRunLoop, NSSize, NSString},
+     };
++    use objc2_core_graphics::CGContext;
++    use objc2_quartz_core::CALayer;
+
+     /// The test sets it to change the text.
+     static CHANGED: AtomicBool = AtomicBool::new(false);
++
++    static OBSERVED_LAYER: AtomicUsize = AtomicUsize::new(0);
++    static OBSERVED_DRAWS: AtomicUsize = AtomicUsize::new(0);
++    static ORIGINAL_DRAW: OnceLock<Imp> = OnceLock::new();
++
++    type Draw = unsafe extern "C-unwind" fn(&AnyObject, Sel, &CALayer, &CGContext);
++
++    unsafe extern "C-unwind" fn count_draw(
++        drawer: &AnyObject,
++        selector: Sel,
++        layer: &CALayer,
++        cx: &CGContext,
++    ) {
++        // SAFETY: this hook is installed only for NshContentDrawer's
++        // drawLayer:inContext:, with the same arguments and calling convention.
++        let original: Draw = unsafe { std::mem::transmute(*ORIGINAL_DRAW.get().unwrap()) };
++        unsafe { original(drawer, selector, layer, cx) };
++        if std::ptr::from_ref(layer) as usize == OBSERVED_LAYER.load(Ordering::SeqCst) {
++            OBSERVED_DRAWS.fetch_add(1, Ordering::SeqCst);
++        }
++    }
+
+     /// The test sets it to hide [`Hiding`]'s view, and clears it to show it.
+     static INVISIBLE: AtomicBool = AtomicBool::new(false);
+@@ -68,6 +98,22 @@
+         view().test_id("label").child(text(
+             move || if changed.get() { "Trades" } else { "Orders" },
+         ))
++    }
++
++    #[component]
++    fn LateText() -> impl IntoElement {
++        let arrived = signal(false);
++        set_interval(Duration::from_millis(20), move || {
++            if CHANGED.load(Ordering::SeqCst) && !arrived.get_untracked() {
++                arrived.set(true);
++            }
++        });
++        // This width exceeds the text atlas limit even at 1x. The leaf
++        // therefore draws through its CALayer delegate instead of an atlas swap.
++        view().test_id("late-label").w(px(180.0)).h(px(32.0)).overflow_hidden().child(
++            text(move || if arrived.get() { "Arrived after mount" } else { "" })
++                .absolute().w(px(5000.0)).h(px(24.0)),
++        )
+     }
+
+     /// A text the test changes, in a view the test hides with
+@@ -365,6 +411,67 @@
+         app.stop();
+         window.close();
+         println!("draw_on_show: window: ok");
++    }
++
++    fn check_late_text(mtm: MainThreadMarker) {
++        CHANGED.store(false, Ordering::SeqCst);
++        let app = app_view(mtm);
++        let root = app.view();
++        let window = window(mtm);
++        window.setContentView(Some(&root));
++        window.orderFrontRegardless();
++        app.load(Root::of::<LateText>().into());
++        until("the empty text's initial mount", || {
++            find(&root, "late-label").as_deref().and_then(text_layer).is_some()
++        });
++        let label = find(&root, "late-label").expect("the text holder");
++        let layer = text_layer(&label).expect("the layer-only text leaf");
++        spin(0.2);
++        let blank = picture(&label);
++        assert!(blank.iter().all(|&byte| byte == 0), "the empty label already contains pixels");
++
++        let method = AnyClass::get(c"NshContentDrawer")
++            .and_then(|drawer| drawer.instance_method(sel!(drawLayer:inContext:)))
++            .expect("the text layer's draw method");
++        let original = method.implementation();
++        ORIGINAL_DRAW.set(original).unwrap();
++        OBSERVED_LAYER.store(std::ptr::from_ref(&*layer) as usize, Ordering::SeqCst);
++        OBSERVED_DRAWS.store(0, Ordering::SeqCst);
++        // SAFETY: both implementations have the Draw signature above.
++        unsafe { method.set_implementation(std::mem::transmute::<Draw, Imp>(count_draw)) };
++
++        CHANGED.store(true, Ordering::SeqCst);
++        until("the layer-only text's state and visible pixels", || {
++            label.accessibilityChildren().is_some_and(|children| children.iter().any(|child| {
++                child.downcast::<NSView>().ok().and_then(|leaf| leaf.accessibilityValue())
++                    .and_then(|value| value.downcast::<NSString>().ok())
++                    .is_some_and(|value| value.to_string() == "Arrived after mount")
++            })) && picture(&label) != blank
++        });
++        spin(0.2);
++        assert_eq!(OBSERVED_DRAWS.load(Ordering::SeqCst), 1, "draws of the late text leaf");
++        // SAFETY: restore the original implementation of this exact method.
++        unsafe { method.set_implementation(original) };
++        OBSERVED_LAYER.store(0, Ordering::SeqCst);
++
++        CHANGED.store(false, Ordering::SeqCst);
++        app.stop();
++        window.close();
++        println!("draw_on_show: late-text: ok");
++    }
++
++    fn text_layer(view: &NSView) -> Option<Retained<CALayer>> {
++        fn find_drawer(layer: &CALayer) -> Option<Retained<CALayer>> {
++            if layer.delegate().is_some_and(|delegate| {
++                let delegate: &AnyObject = (*delegate).as_ref();
++                delegate.class().name() == c"NshContentDrawer"
++            }) {
++                return Some(layer.retain());
++            }
++            unsafe { layer.sublayers() }?.iter().find_map(|child| find_drawer(&child))
++        }
++        let host = view.layer()?;
++        find_drawer(&host)
+     }
+
+     /// The text changes while the view is hidden, as a host app hides a
+@@ -592,6 +699,9 @@
+         if runs("window") {
+             window_entry(mtm);
+         }
++        if runs("late-text") {
++            check_late_text(mtm);
++        }
+         if runs("unhide") {
+             unhide(mtm);
+         }

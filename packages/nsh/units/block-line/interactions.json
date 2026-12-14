@@ -1,0 +1,50 @@
+[
+  {
+    "id": "block-line-default-pressed",
+    "from": "block-line-default",
+    "steps": [{ "press": "block-line-default-strip" }]
+  },
+  {
+    "id": "block-line-body-pressed",
+    "from": "block-line-body",
+    "steps": [{ "press": "block-line-body-strip" }]
+  },
+  {
+    "id": "block-line-no-disclosure-pressed",
+    "from": "block-line-no-disclosure",
+    "steps": [{ "press": "block-line-no-disclosure-strip" }]
+  },
+  {
+    "id": "block-line-details-closed-by-strip",
+    "from": "block-line-details-open",
+    "steps": [{ "press": "block-line-details-open-strip" }]
+  },
+  {
+    "id": "block-line-details-opened-by-summary",
+    "from": "block-line-details-closed",
+    "steps": [
+      { "press": "block-line-details-closed-summary" },
+      { "waitFor": "block-line-details-closed-text" }
+    ]
+  },
+  {
+    "id": "block-line-details-focused",
+    "from": "block-line-details-open",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "block-line-details-closed-by-enter",
+    "from": "block-line-details-open",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "block-line-details-reopened-by-space",
+    "from": "block-line-details-open",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "key": "Space" },
+      { "waitFor": "block-line-details-open-text" }
+    ]
+  }
+]

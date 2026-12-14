@@ -1,0 +1,15 @@
+[
+  { "id": "options-basic-open", "from": "options-basic", "steps": [{ "press": "options-basic" }, { "waitFor": "options-basic-wrap" }] },
+  { "id": "options-all-open", "from": "options-all", "steps": [{ "press": "options-all" }, { "waitFor": "options-all-expand" }] },
+  { "id": "options-folded-open", "from": "options-folded", "steps": [{ "press": "options-folded" }, { "waitFor": "options-folded-review" }] },
+  { "id": "options-submitting-open", "from": "options-submitting", "steps": [{ "press": "options-submitting" }, { "waitFor": "options-submitting-review" }] },
+  { "id": "options-basic-escape", "from": "options-basic", "steps": [{ "press": "options-basic" }, { "waitFor": "options-basic-wrap" }, { "key": "Escape" }] },
+  { "id": "options-basic-tooltip", "from": "options-basic", "steps": [{ "hover": "options-basic" }, { "waitFor": "options-basic-tooltip" }] },
+  { "id": "options-rtl-open", "from": "options-rtl", "steps": [{ "press": "options-rtl" }, { "waitFor": "options-rtl-wrap" }] },
+  { "id": "options-review-unfolded-open", "from": "options-review-unfolded", "steps": [{ "press": "options-review-unfolded" }, { "waitFor": "options-review-unfolded-wrap" }] },
+  { "id": "options-walkthrough-override-open", "from": "options-walkthrough-override", "steps": [{ "press": "options-walkthrough-override" }, { "waitFor": "options-walkthrough-override-review" }] },
+  { "id": "options-walkthrough-override-selected", "from": "options-walkthrough-override", "steps": [{ "press": "options-walkthrough-override" }, { "waitFor": "options-walkthrough-override-walkthrough" }, { "press": "options-walkthrough-override-walkthrough" }] },
+  { "id": "options-all-repositories-selected", "from": "options-all", "steps": [{ "press": "options-all" }, { "waitFor": "options-all-all-repositories" }, { "press": "options-all-all-repositories" }] },
+  { "id": "options-folded-expand-selected", "from": "options-folded", "steps": [{ "press": "options-folded" }, { "waitFor": "options-folded-expand" }, { "press": "options-folded-expand" }] },
+  { "id": "options-basic-keyboard", "from": "options-basic", "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "options-basic-wrap" }, { "key": "Escape" }, { "key": "Enter" }, { "waitFor": "options-basic-wrap" }] }
+]

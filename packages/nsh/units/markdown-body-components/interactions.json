@@ -1,0 +1,27 @@
+[
+  {
+    "id": "markdown-body-components-summary-pressed-open",
+    "from": "markdown-body-components-summary",
+    "steps": [{ "press": "markdown-body-components-summary" }]
+  },
+  {
+    "id": "markdown-body-components-summary-pressed-closed",
+    "from": "markdown-body-components-summary-open",
+    "steps": [{ "press": "markdown-body-components-summary-open" }]
+  },
+  {
+    "id": "markdown-body-components-summary-focus",
+    "from": "markdown-body-components-summary",
+    "steps": [{ "focus": "markdown-body-components-summary" }]
+  },
+  {
+    "id": "markdown-body-components-summary-enter",
+    "from": "markdown-body-components-summary",
+    "steps": [{ "focus": "markdown-body-components-summary" }, { "key": "Enter" }]
+  },
+  {
+    "id": "markdown-body-components-summary-space",
+    "from": "markdown-body-components-summary-open",
+    "steps": [{ "focus": "markdown-body-components-summary-open" }, { "key": " " }]
+  }
+]

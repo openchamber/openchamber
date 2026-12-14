@@ -1,0 +1,45 @@
+[
+  {
+    "id": "snippet-quick-create-dialog-typed-invalid",
+    "from": "snippet-quick-create-dialog-new",
+    "steps": [
+      { "type": "snippet-quick-create-dialog-new-name", "text": "!" },
+      { "type": "snippet-quick-create-dialog-new-content", "text": "Some text" }
+    ]
+  },
+  {
+    "id": "snippet-quick-create-dialog-content-typed",
+    "from": "snippet-quick-create-dialog-new",
+    "steps": [
+      { "type": "snippet-quick-create-dialog-new-content", "text": "Some text to keep" }
+    ]
+  },
+  {
+    "id": "snippet-quick-create-dialog-scope-open",
+    "from": "snippet-quick-create-dialog",
+    "steps": [
+      { "press": "snippet-quick-create-dialog-scope" }
+    ]
+  },
+  {
+    "id": "snippet-quick-create-dialog-pending-saving",
+    "from": "snippet-quick-create-dialog-pending",
+    "steps": [
+      { "press": "snippet-quick-create-dialog-pending-save" }
+    ]
+  },
+  {
+    "id": "snippet-quick-create-dialog-save-hover",
+    "from": "snippet-quick-create-dialog",
+    "steps": [
+      { "hover": "snippet-quick-create-dialog-save" }
+    ]
+  },
+  {
+    "id": "snippet-quick-create-dialog-cancel-hover",
+    "from": "snippet-quick-create-dialog",
+    "steps": [
+      { "hover": "snippet-quick-create-dialog-cancel" }
+    ]
+  }
+]

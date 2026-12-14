@@ -1,0 +1,60 @@
+[
+  {
+    "id": "browser-address-suggestions-highlighted-by-pointer",
+    "from": "browser-address-suggestions-base",
+    "steps": [
+      { "hover": "browser-address-suggestions-base-row-1" }
+    ]
+  },
+  {
+    "id": "browser-address-suggestions-selected-by-pointer",
+    "from": "browser-address-suggestions-base",
+    "steps": [
+      { "press": "browser-address-suggestions-base-row-0" }
+    ]
+  },
+  {
+    "id": "browser-address-suggestions-forgotten-by-pointer",
+    "from": "browser-address-suggestions-base",
+    "steps": [
+      { "hover": "browser-address-suggestions-base-row-0" },
+      { "press": "browser-address-suggestions-base-row-0-forget" }
+    ]
+  },
+  {
+    "id": "browser-address-suggestions-tooltip-on-hover",
+    "from": "browser-address-suggestions-base",
+    "steps": [
+      { "hover": "browser-address-suggestions-base-row-0" },
+      { "hover": "browser-address-suggestions-base-row-0-forget" },
+      { "waitFor": "browser-address-suggestions-base-row-0-forget-tooltip" }
+    ]
+  },
+  {
+    "id": "browser-address-suggestions-tooltip-on-focus",
+    "from": "browser-address-suggestions-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "browser-address-suggestions-base-row-0-forget-tooltip" }
+    ]
+  },
+  {
+    "id": "browser-address-suggestions-tooltip-dismissed-by-keyboard",
+    "from": "browser-address-suggestions-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "browser-address-suggestions-base-row-0-forget-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "browser-address-suggestions-keyboard-does-not-remove",
+    "from": "browser-address-suggestions-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "browser-address-suggestions-base-row-0-forget-tooltip" },
+      { "key": "Enter" },
+      { "key": "Space" }
+    ]
+  }
+]

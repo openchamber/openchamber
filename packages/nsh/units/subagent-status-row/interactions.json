@@ -1,0 +1,67 @@
+[
+  {
+    "id": "subagent-status-row-done-hover",
+    "from": "subagent-status-row-done",
+    "steps": [
+      { "hover": "subagent-status-row-done" },
+      { "waitFor": "subagent-status-row-done-tooltip-report" }
+    ]
+  },
+  {
+    "id": "subagent-status-row-done-focus",
+    "from": "subagent-status-row-done",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "subagent-status-row-done-tooltip-report" }
+    ]
+  },
+  {
+    "id": "subagent-status-row-done-dismiss",
+    "from": "subagent-status-row-done",
+    "steps": [
+      { "hover": "subagent-status-row-done" },
+      { "waitFor": "subagent-status-row-done-tooltip-report" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "subagent-status-row-done-press",
+    "from": "subagent-status-row-done",
+    "steps": [{ "press": "subagent-status-row-done" }]
+  },
+  {
+    "id": "subagent-status-row-done-enter",
+    "from": "subagent-status-row-done",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "subagent-status-row-done-space",
+    "from": "subagent-status-row-done",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "subagent-status-row-blocked-enter",
+    "from": "subagent-status-row-blocked",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "subagent-status-row-identity-hover",
+    "from": "subagent-status-row-identity",
+    "steps": [
+      { "hover": "subagent-status-row-identity" },
+      { "waitFor": "subagent-status-row-identity-tooltip-identity" }
+    ]
+  },
+  {
+    "id": "subagent-status-row-identity-focus-no-activation",
+    "from": "subagent-status-row-identity",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "subagent-status-row-identity-tooltip-identity" },
+      { "key": "Enter" },
+      { "key": "Space" }
+    ]
+  }
+]

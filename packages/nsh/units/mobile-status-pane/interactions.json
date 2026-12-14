@@ -1,0 +1,41 @@
+[
+  {
+    "id": "mobile-status-pane-choose",
+    "from": "mobile-status-pane-all-hidden",
+    "steps": [
+      {
+        "focus": "mobile-status-pane-choose"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "mobile-status-pane-dialog-row-tasks"
+      }
+    ]
+  },
+  {
+    "id": "mobile-status-pane-dismiss",
+    "from": "mobile-status-pane-all-hidden",
+    "steps": [
+      {
+        "press": "mobile-status-pane-choose"
+      },
+      {
+        "waitFor": "mobile-status-pane-dialog-row-tasks"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "mobile-status-pane-refresh-tasks",
+    "from": "mobile-status-pane-lifecycle",
+    "steps": [
+      {
+        "press": "mobile-status-pane-refresh"
+      }
+    ]
+  }
+]

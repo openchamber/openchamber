@@ -1,0 +1,4 @@
+[
+  { "id": "switcher-row-1-focus", "from": "switcher", "steps": [{ "focus": "switcher-row-1" }] },
+  { "id": "switcher-row-0-pressed", "from": "switcher", "steps": [{ "press": "switcher-row-0" }] }
+]

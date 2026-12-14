@@ -1,0 +1,40 @@
+[
+  {
+    "id": "mobile-workflows-panel-agent-press",
+    "from": "mobile-workflows-panel-base",
+    "steps": [
+      { "press": "workflow-agent-mobile-workflows-panel-base" },
+      { "waitFor": "mobile-workflows-panel-base-left" }
+    ]
+  },
+  {
+    "id": "mobile-workflows-panel-agent-enter",
+    "from": "mobile-workflows-panel-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "mobile-workflows-panel-base-left" }
+    ]
+  },
+  {
+    "id": "mobile-workflows-panel-agent-space",
+    "from": "mobile-workflows-panel-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "mobile-workflows-panel-base-left" }
+    ]
+  }
+]

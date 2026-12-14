@@ -1,0 +1,53 @@
+[
+  {
+    "id": "session-review-hint-row-ai-review-hover",
+    "from": "session-review-hint-row-base",
+    "steps": [
+      { "hover": "session-review-hint-row-base-ai-review" },
+      { "waitFor": "session-review-hint-row-base-ai-review-tooltip" }
+    ]
+  },
+  {
+    "id": "session-review-hint-row-walkthrough-hover",
+    "from": "session-review-hint-row-base",
+    "steps": [
+      { "hover": "session-review-hint-row-base-walkthrough" },
+      { "waitFor": "session-review-hint-row-base-walkthrough-tooltip" }
+    ]
+  },
+  {
+    "id": "session-review-hint-row-ai-review-press",
+    "from": "session-review-hint-row-base",
+    "steps": [
+      { "press": "session-review-hint-row-base-ai-review" }
+    ]
+  },
+  {
+    "id": "session-review-hint-row-walkthrough-press",
+    "from": "session-review-hint-row-base",
+    "steps": [
+      { "press": "session-review-hint-row-base-walkthrough" }
+    ]
+  },
+  {
+    "id": "session-review-hint-row-keyboard-tooltip",
+    "from": "session-review-hint-row-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "session-review-hint-row-base-ai-review-tooltip" }
+    ]
+  },
+  {
+    "id": "session-review-hint-row-keyboard-actions",
+    "from": "session-review-hint-row-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "session-review-hint-row-base-ai-review-tooltip" },
+      { "key": "Escape" },
+      { "key": "Enter" },
+      { "key": "Tab" },
+      { "waitFor": "session-review-hint-row-base-walkthrough-tooltip" },
+      { "key": "Space" }
+    ]
+  }
+]

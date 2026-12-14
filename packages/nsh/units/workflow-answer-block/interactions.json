@@ -1,0 +1,62 @@
+[
+  {
+    "id": "workflow-answer-block-click-raw",
+    "from": "workflow-answer-block-base",
+    "steps": [
+      { "press": "workflow-answer-block-base-toggle" },
+      { "waitFor": "workflow-answer-block-base-raw" }
+    ]
+  },
+  {
+    "id": "workflow-answer-block-click-formatted",
+    "from": "workflow-answer-block-raw",
+    "steps": [
+      { "press": "workflow-answer-block-raw-toggle" },
+      { "waitFor": "workflow-answer-block-raw-tree" }
+    ]
+  },
+  {
+    "id": "workflow-answer-block-hover",
+    "from": "workflow-answer-block-base",
+    "steps": [
+      { "hover": "workflow-answer-block-base-toggle" },
+      { "waitFor": "workflow-answer-block-base-tooltip" }
+    ]
+  },
+  {
+    "id": "workflow-answer-block-focus",
+    "from": "workflow-answer-block-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "workflow-answer-block-base-tooltip" }
+    ]
+  },
+  {
+    "id": "workflow-answer-block-escape",
+    "from": "workflow-answer-block-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "workflow-answer-block-base-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "workflow-answer-block-keyboard-raw",
+    "from": "workflow-answer-block-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "workflow-answer-block-base-raw" }
+    ]
+  },
+  {
+    "id": "workflow-answer-block-keyboard-formatted",
+    "from": "workflow-answer-block-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "key": "Space" },
+      { "waitFor": "workflow-answer-block-base-tree" }
+    ]
+  }
+]

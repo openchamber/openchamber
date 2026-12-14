@@ -1,0 +1,7 @@
+[
+  { "id": "reference-picker-row-issue-hover", "from": "reference-picker-row-issue", "steps": [{ "hover": "reference-picker-row-issue" }] },
+  { "id": "reference-picker-row-checked-toggled", "from": "reference-picker-row-checked", "steps": [{ "press": "reference-picker-row-checked-checkbox" }] },
+  { "id": "reference-picker-row-unchecked-toggled", "from": "reference-picker-row-unchecked", "steps": [{ "press": "reference-picker-row-unchecked-checkbox" }] },
+  { "id": "reference-picker-row-checkbox-focus", "from": "reference-picker-row-unchecked", "steps": [{ "focus": "reference-picker-row-unchecked-checkbox" }] },
+  { "id": "reference-picker-row-progress-tooltip", "from": "reference-picker-row-tracker", "steps": [{ "hover": "reference-picker-row-tracker-progress" }] }
+]

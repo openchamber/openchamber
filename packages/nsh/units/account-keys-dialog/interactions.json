@@ -1,0 +1,39 @@
+[
+  {
+    "id": "account-keys-dialog-opened",
+    "from": "account-keys-dialog-closed",
+    "steps": [
+      { "press": "account-keys-dialog-closed-open" },
+      { "waitFor": "account-keys-dialog-closed-title" }
+    ]
+  },
+  {
+    "id": "account-keys-dialog-escaped",
+    "from": "account-keys-dialog",
+    "steps": [
+      { "waitFor": "account-keys-dialog-title" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "account-keys-dialog-keyboard-closed",
+    "from": "account-keys-dialog-enrolment",
+    "steps": [
+      { "waitFor": "account-keys-dialog-enrolment-title" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "account-keys-dialog-keyboard-reopened",
+    "from": "account-keys-dialog-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "account-keys-dialog-closed-title" },
+      { "key": "Escape" },
+      { "key": "Enter" },
+      { "waitFor": "account-keys-dialog-closed-title" }
+    ]
+  }
+]

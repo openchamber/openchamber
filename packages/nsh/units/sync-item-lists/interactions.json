@@ -1,0 +1,38 @@
+[
+  {
+    "id": "sync-item-lists-pressed-open",
+    "from": "sync-item-lists-mixed",
+    "steps": [
+      { "press": "sync-item-lists-mixed-trigger" },
+      { "waitFor": "sync-item-lists-mixed-list" }
+    ]
+  },
+  {
+    "id": "sync-item-lists-keyboard-focus",
+    "from": "sync-item-lists-mixed",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "sync-item-lists-enter-open",
+    "from": "sync-item-lists-mixed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "sync-item-lists-mixed-list" }
+    ]
+  },
+  {
+    "id": "sync-item-lists-space-open",
+    "from": "sync-item-lists-mixed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "sync-item-lists-mixed-list" }
+    ]
+  },
+  {
+    "id": "sync-item-lists-trigger-hovered",
+    "from": "sync-item-lists-mixed",
+    "steps": [{ "hover": "sync-item-lists-mixed-trigger" }]
+  }
+]

@@ -1,4 +1,4 @@
-import { effect, reduceMotion, signal, View } from "nsh";
+import { effect, reduceMotion, signal, View, windowSize } from "nsh";
 
 import { waitingBlink } from "./clock";
 import { Skeleton } from "./skeleton";
@@ -12,10 +12,10 @@ const groups = [
 export function HydrationSkeleton(props: { waiting: boolean; freezeAt?: "bright" | "dim" }) {
   const width = signal(0);
   const columnPadding = () => {
-    const available = width();
-    return available >= 1024
-      ? Math.min(24, Math.max(16, available * 0.03))
-      : Math.min(16, Math.max(12, available * 0.025));
+    const viewport = windowSize().width;
+    return viewport >= 1024
+      ? Math.min(24, Math.max(16, width() * 0.03))
+      : Math.min(16, Math.max(12, viewport * 0.025));
   };
 
   const capturedDim = signal<boolean | undefined>(undefined);

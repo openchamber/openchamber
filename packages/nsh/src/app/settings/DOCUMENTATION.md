@@ -1,0 +1,131 @@
+# Settings shell and OpenChamber pages
+
+`SettingsApp` mounts `SettingsWindow` and feeds `SettingsView` what packages/ui's `SettingsView` computes itself. `settings-context.tsx` holds that wiring; `../settings-pages/openchamber/` holds the data each OpenChamber page (`OpenChamberPage`'s `childSettings`) reads in React.
+
+## What the shell wires
+
+| Part | Source in packages/ui |
+|---|---|
+| Navigation rows, groups, split pages, unavailable state | `lib/settings/metadata` with `isAvailable` against `useSettingsRuntimeContext` |
+| Search results, draft preparation, tab jumps | `lib/settings/search` (`buildSettingsSearchResults`, tracker and source control items), the agents, commands, MCP, snippets and skills stores, `chatSettingsTabs`, `themeVariantTab`, `projectSettingsTabs` |
+| Reveal and highlight of a found setting | `src/ui/settings-anchors.ts`: every settings section, field and checkbox row registers under its `settingsItem`, as React's `data-settings-item`; `findSettingsSearchAnchor`'s notification fallback is kept |
+| New badges | `lib/settings/newSettings` |
+| Anchor availability (`SettingsAnchorGate`, `SettingsNewBadge`) | `isSettingsAnchorAvailable` and `isNewSetting`, provided around every page and page sidebar |
+| Account fallback | `useOpenChamberAccountStore` |
+| Machine picker, target gate, store loads per target | `lib/settings/machine-target`, `hooks/useMachines`, `hooks/useMachineSettingsSupport`, `lib/locations/nodes-api` |
+
+The desktop app is the NSH app on macOS, Windows and Linux: `useSettingsRuntimeContext` runs with `isDesktop` true there, and the OpenChamber pages draw the `desktop-local` surface when the runtime is the local server (`desktop-remote` otherwise).
+
+## Not wired
+
+- Cmd+W close-tab target. packages/ui's `lib/closeTabTarget` ranks DOM areas and listens for `openchamber:close-tab`, which nothing in NSH dispatches; registering there would take away the window's own Mod+W binding, so `SettingsWindow` keeps that binding.
+- The checkout selector inside the machine target's "checkout unavailable" state (`SettingsProjectSelector` needs its project choices).
+
+- Exporting an imported theme. The theme list shows its download button only when `exportTheme` is passed, and nothing passes it: React downloads the `.octheme` through `saveFile`'s link, and NSH's JS has no save dialog (`Picker` opens files only; nsh-core's `pick_save_path` is not exposed to JS). Import, the catalog, drop and delete are wired: `state/theme-bridge.ts` posts to the server, resolves an imported theme's tokens at run time (`state/theme-tokens.ts`) and reloads the custom list when the native host reports `themes-changed` or a ready event stream (`Workspace.themeRevision`).
+
+## Why shortcut capture releases the app's key bindings
+
+NSH matches `keymap` bindings before delivering `captureKeys` events. While Find by key or the Edit recorder has focus, the shortcut bridge releases its registered chords and any armed sequence, and Settings gives up its Escape binding. Blur, close and unmount release the capture so those bindings come back.
+
+## Layout
+
+### Why the selected page owns its error boundary
+
+The NSH error boundary mounts its children once. Key the page and its split sidebar on the selected slug so a page switch replaces their content and clears any error left by the previous page.
+
+### Why the page is an `@container` and not a width signal
+
+React's `SettingsPageLayout` scroller is `@container`, and the page's `@xl:` and `@3xl:` classes (the theme list's columns, the card grids, "Browse themes"' label) answer to it. NSH resolves those variants against the nearest `@container` ancestor and drops them without one, so the layout's scroll content carries the class. A unit inside a page uses React's container classes as they are.
+
+`SettingsTwoColumn` and `SettingsFieldRow` use React's `@3xl:` and `@xl:` classes too; the runtime re-applies them when the page is resized. Their unit states give each fixed-width frame `@container` so the classes have a container there as well. Measuring their own width instead put a two-column block of a 744-wide page into one column.
+
+### Why a page's children sit in a view of their own
+
+React drops the first section's top padding with `first:pt-0` and the page's `[&>section:first-of-type]:pt-0`. NSH has `first:` only, and the screen-reader heading and the save status come before the sections, so the page wraps its children and the first section in it is a first child. On a page whose sections follow a search field or tabs, the sections have a view of their own for the same reason. A wrapper React does not have, around one section in the middle of a page, removes that section's gap: give the section the test id instead.
+
+### Why a wrapper around the page layout fills the viewport
+
+`SettingsPageLayout` fills its parent. A width-only wrapper can leave the scroller at zero height even after the sections mount. Keep the layout at the page root or give its wrapper `h-full min-h-0`.
+
+## Native functions the desktop pages need
+
+| Function | Arguments | Returns | Used by |
+|---|---|---|---|
+| `getMinimizeToTray` / `setMinimizeToTray` | `enabled: boolean` (set) | `{ supported: boolean; enabled: boolean } \| null` | General, Desktop app |
+| `getKeepAwake` / `setKeepAwake` | `enabled: boolean` (set) | `{ supported: boolean; enabled: boolean } \| null` | General, Desktop app |
+| `getMiniChatGlobalShortcut` / `setMiniChatGlobalShortcut` | `combo: string \| null` (set) | `{ supported: boolean; combo: string \| null; active: boolean; error?: "unsupported-combo" } \| null` | General, Quick access |
+| Quake mode (`useDesktopQuakeMode`) | `enabled`, `combo`, `heightFraction` | `DesktopQuakeState` | General, Quick access |
+| `getDesktopLanAddress` | none | `string \| null` (the machine's LAN address) | General, Network |
+| `requestFileAccess` (open dialog returning an absolute path) | `{ title, filters }` | `{ success: boolean; path?: string }` | General, OpenCode CLI binary; Tunnel config path |
+| Desktop server service (`useDesktopServerService`) | none | `DesktopServerServiceStatus` | General, Desktop app |
+| Mac menu bar honoured at start | `desktopMacMenuBarEnabled` from settings | none | General, Desktop app |
+| Audio playback of a fetched clip | URL and body of `/api/tts/speak`, `/api/tts/say/speak` | play, stop, ended | Voice previews |
+| System speech voices (`speechSynthesis.getVoices`) | none | `Array<{ name: string; lang: string }>` | Voice, browser provider |
+| QR code image of a URL | `url: string` | image data | Tunnel connect link |
+
+Launch at login and restart use NSH's `Application.launchAtLogin`, `setLaunchAtLogin` and `restart`.
+The Linux native frame comes from the local `settings.json` at startup, as described in [App shell](../shell/DOCUMENTATION.md#where-linux-reads-its-frame-setting).
+
+## Unadmitted modules used
+
+The test build imports these packages/ui modules through `@/` as React does; each waits for the admission sweep (`tools/shared-ts`).
+
+- `components/sections/classification/classifierSources.ts`
+- `components/sections/openchamber/chatSettingsTabs.ts`
+- `components/sections/openchamber/desktopRestartDrafts.ts`
+- `components/sections/openchamber/themeVariantTab.ts`
+- `components/sections/projects/projectSettingsTabs.ts`
+- `hooks/useCallableModelProviders.ts`
+- `hooks/useChatsRoot.ts`
+- `hooks/useCustomServerVoices.ts`
+- `hooks/useKeyProviders.ts`
+- `hooks/useMachineSettingsSupport.ts`
+- `hooks/useMachines.ts`
+- `hooks/useManagedByText.ts`
+- `hooks/useOutboundProxySetting.ts`
+- `hooks/usePushDeliveryLocalOnly.ts`
+- `hooks/useSessionAutoCleanup.ts`
+- `hooks/useSettingsDirectory.ts`
+- `hooks/useSettingsRuntimeContext.ts`
+- `hooks/useSharedOpenCodeService.ts`
+- `lib/desktop.ts`
+- `lib/directoryShowHidden.ts`
+- `lib/environmentApi.ts`
+- `lib/guests/load-catalog.ts`
+- `lib/locations/location.ts`
+- `lib/locations/nodes-api.ts`
+- `lib/restartOpenCode.ts`
+- `lib/runtime-fetch.ts`
+- `lib/settings/machine-target.ts`
+- `lib/settings/metadata.ts`
+- `lib/settings/newSettings.ts`
+- `lib/settings/search.ts`
+- `lib/sharedOpenCodeService.ts`
+- `lib/shortcuts/bindings.ts`
+- `lib/shortcuts/schema.ts`
+- `lib/source-control/providers/registry.ts`
+- `lib/trackers/registry.ts`
+- `lib/voice/keyProviders.ts`
+- `lib/voice/speechServerKey.ts`
+- `stores/messageQueueStore.ts`
+- `stores/useAgentMemoryStore.ts`
+- `stores/useAgentsStore.ts`
+- `stores/useCommandsStore.ts`
+- `stores/useEnterprisePolicyStore.ts`
+- `stores/useInputHistoryStore.ts`
+- `stores/useMcpConfigStore.ts`
+- `stores/useOpenChamberAccountStore.ts`
+- `stores/useRoutingStore.ts`
+- `stores/useSessionCostSettingsStore.ts`
+- `stores/useSessionDisplayStore.ts`
+- `stores/useSkillsStore.ts`
+- `stores/useSnippetsStore.ts`
+- `sync/selection-store.ts`
+- `sync/session-retention.ts`
+- `sync/session-work-auto-done.ts`
+
+check-imports also reports hot-module reaches through these: `sync/optimistic.ts` (via `useOpenChamberAccountStore`, `messageQueueStore`, `usePushDeliveryLocalOnly`, `session-retention`), `sync/message-ordering.ts` and `sync/session-cache.ts` (via `session-retention`), `sync/sanitize.ts` (via `useSessionAutoCleanup`). None of these run per streamed event from the settings screen; each needs its proof before admission.
+
+## Phone
+
+With `mobile` (`initialMobileStage`, `registerBackHandler`, `visiblePageSlugs`, `onClose`), `SettingsApp` renders the same `SettingsView` inline with `forceMobile` and `isWindowed` instead of the settings window, so the phone shell can show it full screen as React's `MobileApp` does. It counts as open while mounted.

@@ -9,6 +9,34 @@ keywords = ["nshm"]
 members = ["../ghostty-term"]
 default-members = [".", "../ghostty-term"]
 
+[features]
+default = ["locale-compare-hook", "desktop-sidecar-bearer", "nsh-engine-drafts"]
+# Registers the collator with nsh-js's localeCompare hook. Needs
+# patches/nsh-js-locale-compare-hook.patch in patches/nsh/series (and nsh-js
+# in patches/nsh/crates): without it nsh_js::set_collator does not exist.
+# On: the patch is in the series (the test build carries it).
+locale-compare-hook = ["dep:nsh-js"]
+# On only with an engine carrying patches/nsh-paste-file-grant.patch
+# (`nsh_core::paste_grant`): files copied in a file manager and pasted are
+# read only as that paste's one-shot grant allows. Off, a paste of copied
+# files reads nothing and the composer points to Add attachment.
+paste-grant = []
+# The app's own server (the sidecar) reached with the desktop bearer bound to
+# its loopback origin. Needs patches/opencode-kit/desktop-loopback-bearer.patch
+# in patches/opencode-kit/series (DESKTOP.md, step 2 of taking the shell into
+# the test build). Starting the sidecar is a separate decision; without it
+# this feature changes nothing.
+desktop-sidecar-bearer = []
+# The browser panel's native operations (partition stores, HTTP sign-in, the
+# file grant, captures, new windows) on macOS. Needs the seven
+# patches/nsh/pending patches in patches/nsh/series (DESKTOP.md, step 3).
+nsh-engine-drafts = []
+# Commands marked for security review that have not had their headed proof
+# (DESKTOP.md, "Held until proven"): dev tunnels and the relay bridge,
+# openchamber://connect and host links, open in an editor over SSH, the
+# favicon fetch. Off: the bridge does not offer them.
+desktop-unproven = []
+
 [dependencies]
 ghostty-term = { path = "../ghostty-term" }
 nsh-base = "=0.9.0"
@@ -32,32 +60,57 @@ tokio = { version = "1", default-features = false, features = ["sync"] }
 net-trust = { git = "https://github.com/anomalyco/opencode-rune", rev = "e3c954cece700cbe72b341675aa8db4b9071e4f1" }
 nsh-core = { version = "=0.9.0", features = ["websocket"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+# Code highlighting runs @pierre/highlights' highlights.wasm, the lexer React
+# runs, in this interpreter natively (src/highlight/native.rs); it uses Wasm
+# SIMD. A page runs the module on its own WebAssembly instead.
+wasmi = { version = "=1.1.0", default-features = false, features = ["std", "simd"] }
+# ID_Start / ID_Continue for the module's `env` imports, as the JavaScript
+# glue tests them with /\p{ID_Start}/u.
+unicode-id = "=0.3.7"
 
-# In a page the hub's requests go through the browser's own `fetch`
-# (src/sync/page_fetch.rs); js-sys is already in the build through NSH's
-# crates, at this version.
+# HMAC, SHA-256 and random bytes for the desktop server's control channel
+# (`server_service.rs`); the ring rustls already links.
+ring = "0.17"
+
+# In a page the highlighter runs highlights.wasm on the page's own
+# WebAssembly (src/highlight/web.rs); js-sys is already in the build through
+# NSH's crates, at this version.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "=0.3.107"
+
+# The desktop server's process checks (`server_service.rs`); already linked
+# through std's dependents.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nsh-platform-macos = "=0.9.0"
 
-# The collator behind localeCompare and Intl.Collator (src/collation/apple.rs).
+# The Keychain (src/secure_store/keychain.rs): Security.framework's item
+# calls. OSX_10_15 declares kSecUseDataProtectionKeychain on macOS. The
+# collator behind localeCompare and Intl.Collator (src/collation/apple.rs).
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+core-foundation = "=0.10.1"
 core-foundation-sys = "=0.8.7"
+security-framework-sys = { version = "=2.17.0", features = ["OSX_10_15"] }
 nsh-js = { version = "=0.9.0", default-features = false, optional = true }
 
+# Credential Manager (src/secure_store/credential_manager.rs) and the collator
+# (src/collation/windows.rs).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Globalization"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_Globalization"] }
 nsh-js = { version = "=0.9.0", default-features = false, optional = true }
 
+# The Secret Service (src/secure_store/secret_service.rs): dlopen and dlsym of
+# the system's libsecret, so nothing links against it.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "=0.2.191"
+# GDK's primary selection through the surface that runs the module's
+# main-thread function (`presenting_window`), the OS selection Electron's
+# `clipboard.selection` reads and writes.
+nsh-platform-linux = "=0.9.0"
+
+# The collator through the system's ICU (src/collation/icu.rs), loaded at run time.
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 libloading = "=0.8.9"
 nsh-js = { version = "=0.9.0", default-features = false, optional = true }
-
-[features]
-default = ["locale-compare-hook"]
-# Registers the collator with nsh-js's localeCompare hook. Needs
-# patches/nsh-js-locale-compare-hook.patch in patches/nsh/series (and nsh-js
-# in patches/nsh/crates): without it nsh_js::set_collator does not exist.
-locale-compare-hook = ["dep:nsh-js"]

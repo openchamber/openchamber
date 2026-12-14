@@ -1,0 +1,8 @@
+[
+  { "id": "share-answer-sent", "from": "share-message", "steps": [{ "type": "share-message-field", "text": "Ready to ship." }, { "focus": "share-message-send" }, { "key": "Enter" }] },
+  { "id": "share-answer-failed", "from": "share-message-error", "steps": [{ "type": "share-message-error-field", "text": "Retry me." }, { "press": "share-message-error-send" }] },
+  { "id": "share-plan-feedback", "from": "share-plan", "steps": [{ "press": "share-plan-step-check-add" }, { "type": "share-plan-step-check-comment", "text": "Check the package." }, { "press": "share-plan-send" }] },
+  { "id": "share-plan-signed-off", "from": "share-plan", "steps": [{ "focus": "share-plan-send" }, { "key": "Space" }] },
+  { "id": "share-viewer-answer", "from": "share-message", "steps": [{ "key": "Control+r" }] },
+  { "id": "share-locale-changed", "from": "share-message", "steps": [{ "type": "share-message-field", "text": "Keep this draft." }, { "key": "Control+l" }] }
+]

@@ -1,0 +1,45 @@
+[
+  {
+    "id": "ai-highlights-box-hover-tooltip",
+    "from": "ai-highlights-box-base",
+    "steps": [
+      { "hover": "ai-highlights-box-base-insert" },
+      { "waitFor": "ai-highlights-box-base-insert-tooltip" }
+    ]
+  },
+  {
+    "id": "ai-highlights-box-keyboard-tooltip",
+    "from": "ai-highlights-box-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "ai-highlights-box-base-insert-tooltip" }
+    ]
+  },
+  {
+    "id": "ai-highlights-box-escape-dismissed",
+    "from": "ai-highlights-box-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "ai-highlights-box-base-insert-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "ai-highlights-box-inserted",
+    "from": "ai-highlights-box-base",
+    "steps": [
+      { "hover": "ai-highlights-box-base-insert" },
+      { "waitFor": "ai-highlights-box-base-insert-tooltip" },
+      { "press": "ai-highlights-box-base-insert" }
+    ]
+  },
+  {
+    "id": "ai-highlights-box-keyboard-inserted",
+    "from": "ai-highlights-box-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "ai-highlights-box-base-insert-tooltip" },
+      { "key": "Enter" }
+    ]
+  }
+]

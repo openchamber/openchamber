@@ -1,0 +1,4 @@
+[
+  { "id": "page-closed-hovered", "from": "page-closed", "steps": [{ "hover": "page-closed" }] },
+  { "id": "page-closed-focused", "from": "page-closed", "steps": [{ "focus": "page-closed" }] }
+]

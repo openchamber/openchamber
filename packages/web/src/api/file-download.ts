@@ -3,7 +3,6 @@ import type {
   FileDownloadResult,
   FileDownloadTransfer,
   FileReadOptions,
-  FilesAPI,
 } from '@openchamber/ui/lib/api/types';
 import {
   FilesystemError,
@@ -14,6 +13,7 @@ import {
   type DesktopFileDownloadErrorCode,
 } from '@openchamber/ui/lib/desktopFileDownload';
 import { locationOf } from '@openchamber/ui/lib/locations/location';
+import { shareFileFromNativeApp } from '@openchamber/ui/lib/nativeFileShare';
 import { isRelayModeActive } from '@openchamber/ui/lib/relay/runtime-tunnel';
 import {
   getRuntimeBearerTokenSync,
@@ -22,7 +22,7 @@ import {
 } from '@openchamber/ui/lib/runtime-auth';
 import { runtimeFetch } from '@openchamber/ui/lib/runtime-fetch';
 import { captureRuntimeInstance, getRuntimeApiBaseUrl } from '@openchamber/ui/lib/runtime-switch';
-import type { RuntimeUrlResolver } from '@openchamber/ui/lib/runtime-url';
+import { prepareFileDownload, type DownloadFileDeps } from './runtime-files';
 
 const DOWNLOAD_WRITE_CHUNK_BYTES = 512 * 1024;
 const MAX_WRITE_BATCH_BYTES = 2 * 1024 * 1024;
@@ -40,12 +40,15 @@ type SaveFilePickerHandle = {
 
 type WindowWithDownloadCapabilities = Window & {
   showSaveFilePicker?: (options?: { suggestedName?: string }) => Promise<SaveFilePickerHandle>;
+  Capacitor?: { isNativePlatform?: () => boolean };
 };
 
-const readDownloadWindow = (): WindowWithDownloadCapabilities | undefined => (
-  // SAFETY: Global window may carry browser File System Access globals when present.
-  globalThis.window as WindowWithDownloadCapabilities | undefined
-);
+const readDownloadWindow = (): WindowWithDownloadCapabilities | undefined => globalThis.window;
+
+/** Browser DOM operations for an app whose UI JavaScript runs in a separate realm. */
+export interface BrowserFileDownloadDelivery {
+  downloadBytes: (bytes: Uint8Array, contentType: string, filename: string) => void;
+}
 
 const createAbortError = (): DOMException => new DOMException('Download canceled', 'AbortError');
 
@@ -91,8 +94,8 @@ const isCrossOriginUrl = (rawUrl: string): boolean => {
 };
 
 const mergeChunks = (chunks: Uint8Array[], totalLength: number): Uint8Array<ArrayBuffer> => {
-  if (chunks.length === 1) {
-    const first = chunks[0]!;
+  const first = chunks[0];
+  if (chunks.length === 1 && first) {
     const buffer = first.buffer;
     if (buffer instanceof ArrayBuffer) {
       return new Uint8Array(buffer, first.byteOffset, first.byteLength);
@@ -242,19 +245,24 @@ const triggerAnchorDownload = (href: string, filename: string): void => {
   document.body.removeChild(a);
 };
 
-interface DownloadFileDeps {
-  resolveDirectory: (override?: string, path?: string) => string | undefined;
-  directoryHeaders: (override?: string, path?: string) => Record<string, string> | undefined;
-  statFile: NonNullable<FilesAPI['statFile']>;
-  resolver: () => RuntimeUrlResolver;
-}
-
 export const downloadRuntimeFile = async (
   target: string,
   options: FileReadOptions | undefined,
   transfer: FileDownloadTransfer | undefined,
   deps: DownloadFileDeps,
-): Promise<FileDownloadResult> => {
+  browser?: BrowserFileDownloadDelivery,
+): Promise<FileDownloadResult | void> => {
+  if (readDownloadWindow()?.Capacitor?.isNativePlatform?.() === true) {
+    const { filename, read } = prepareFileDownload(target, options, deps.directoryHeaders);
+    const response = await read();
+    if (!response.ok) {
+      throw new Error(`Download failed (${response.status})`);
+    }
+    const blob = await response.blob();
+    await shareFileFromNativeApp(new File([blob], filename, { type: blob.type || 'application/octet-stream' }));
+    return;
+  }
+
   const isCurrentRuntime = captureRuntimeInstance();
   const resolvedDirectory = deps.resolveDirectory(options?.directory, target);
   const resolvedHeaders = deps.directoryHeaders(resolvedDirectory, target);
@@ -345,8 +353,7 @@ export const downloadRuntimeFile = async (
   const resolvedBase = activeResolver.api('/api/fs/raw');
   const crossOrigin = isCrossOriginUrl(resolvedBase);
   const crossOriginUpstream = crossOrigin && locationOf(resolvedDirectory ?? target).kind !== 'local';
-  const hasDocument = Boolean(globalThis.document);
-  const canDelegateToBrowser = hasDocument
+  const canDelegateToBrowser = !browser && Boolean(globalThis.document)
     && !isRelayModeActive()
     && Object.keys(getRuntimeExtraHeadersSync()).length === 0
     && !isNgrokRuntimeUrl(apiBaseUrl || resolvedBase)
@@ -371,7 +378,7 @@ export const downloadRuntimeFile = async (
     return { status: 'delegated' };
   }
 
-  const savePicker = runtimeWindow?.showSaveFilePicker;
+  const savePicker = browser ? undefined : runtimeWindow?.showSaveFilePicker;
   if (savePicker) {
     let handle: SaveFilePickerHandle;
     try {
@@ -430,7 +437,13 @@ export const downloadRuntimeFile = async (
         chunks.push(batch);
       },
     });
-    const blob = new Blob(chunks, { type: response.headers.get('content-type') || 'application/octet-stream' });
+    const contentType = response.headers.get('content-type') || 'application/octet-stream';
+    if (browser) {
+      if (transfer?.signal?.aborted || !isCurrentRuntime()) return { status: 'canceled' };
+      browser.downloadBytes(mergeChunks(chunks, receivedBytes), contentType, filename);
+      return { status: 'saved', bytes: receivedBytes };
+    }
+    const blob = new Blob(chunks, { type: contentType });
     const url = URL.createObjectURL(blob);
     triggerAnchorDownload(url, filename);
     setTimeout(() => URL.revokeObjectURL(url), 1_000);

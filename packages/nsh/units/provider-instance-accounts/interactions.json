@@ -1,0 +1,19 @@
+[
+  {
+    "id": "provider-instance-accounts-adding",
+    "from": "provider-instance-accounts-connected",
+    "steps": [
+      { "waitFor": "provider-instance-accounts-connected-add-account" },
+      { "press": "provider-instance-accounts-connected-add-account" }
+    ]
+  },
+  {
+    "id": "provider-instance-accounts-token-typed",
+    "from": "provider-instance-accounts-token",
+    "steps": [
+      { "waitFor": "provider-instance-accounts-token-token" },
+      { "type": "provider-instance-accounts-token-username", "text": "octo-cat" },
+      { "type": "provider-instance-accounts-token-token", "text": "glpat-secret" }
+    ]
+  }
+]

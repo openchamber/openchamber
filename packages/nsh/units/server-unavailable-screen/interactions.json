@@ -1,0 +1,8 @@
+[
+  { "id": "unavailable-options-open", "from": "warm", "steps": [{ "press": "unavailable-options" }] },
+  { "id": "unavailable-options-keyboard", "from": "warm", "steps": [{ "focus": "unavailable-options" }, { "key": "Enter" }] },
+  { "id": "unavailable-warm-connected", "from": "warm", "steps": [{ "press": "unavailable-options" }, { "press": "unavailable-retry" }] },
+  { "id": "unavailable-warm-remote-options", "from": "warm-remote", "steps": [{ "press": "unavailable-options" }] },
+  { "id": "unavailable-native-exit", "from": "native", "steps": [{ "press": "unavailable-servers" }] },
+  { "id": "unavailable-checking-options", "from": "warm-checking", "steps": [{ "press": "unavailable-options" }] }
+]

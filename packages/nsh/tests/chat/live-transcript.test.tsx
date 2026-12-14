@@ -80,9 +80,14 @@ test("a page read rebuilds the rows in its order and keeps selection and folds",
   store.select("picked");
   void store.send("s", { text: "next", attachments: [] });
 
-  live.emit([{ kind: "replace", messages: [u1, a1, u2, a2] }, { kind: "busy", busy: false }]);
+  const first = user("old");
+  live.emit([{ kind: "prepend", messages: [first, u1, a1, a2] }]);
+  expect(store.sentPrompt()).toBe(null);
+  expect(users(store.rows())).toEqual(["old", "u1"]);
 
-  expect(users(store.rows())).toEqual(["u1", "u2"]);
+  live.emit([{ kind: "replace", messages: [first, u1, a1, u2, a2] }, { kind: "busy", busy: false }]);
+
+  expect(users(store.rows())).toEqual(["old", "u1", "u2"]);
   expect(texts(store.rows()).map((row) => row.partId)).toEqual(["a1:text:1", "a2:text:0"]);
   expect(texts(store.rows())[1].turnId).toBe("u2");
   expect(store.selection()).toBe("picked");
@@ -190,4 +195,145 @@ test("a new turn and a part change splice only what they changed", () => {
   expect(store.list().spliceFrom?.(after)?.[0]).toBeGreaterThanOrEqual(before.length);
   expect(store.list().spliceFrom?.(before)).toBe(undefined);
   expect(store.rows()[0]).toBe(kept);
+});
+
+test("a native snapshot which appends a prompt while busy publishes a one-row splice", () => {
+  const u1 = user("u1");
+  const a1 = assistant("a1", [part("a1:text:0", "a1")]);
+  const live = source([u1, a1]);
+  const store = createTranscriptStore(live);
+  store.load();
+  const before = store.list();
+
+  live.emit([
+    { kind: "replace", messages: [user("u1"), assistant("a1", [part("a1:text:0", "a1")]), user("u2")] },
+    { kind: "busy", busy: true },
+  ]);
+
+  const after = store.list();
+  expect(after.spliceFrom?.(before)).toEqual([before.length, 0, 1]);
+  expect(after.rows.slice(0, before.length)).toEqual(before.rows);
+  expect(after.rows.at(-1)?.key).toBe("u:u2");
+});
+
+test("a row's message and the prompt list follow each change without a rebuild", () => {
+  const live = source([user("u1"), assistant("a1", [part("a1:text:0", "a1")])]);
+  const store = createTranscriptStore(live);
+  store.load();
+  const rowOf = (partId: string) => store.rows().findIndex((row) => row.kind === "text" && row.partId === partId);
+  expect(store.anchorAt(rowOf("a1:text:0"), 0)?.messageId).toBe("a1");
+  const prompts = store.prompts();
+  expect(prompts).toEqual(["u1"]);
+
+  live.emit([{ kind: "part", part: part("a1:text:1", "a1") }]);
+  expect(store.anchorAt(rowOf("a1:text:1"), 0)?.messageId).toBe("a1");
+  expect(store.prompts()).toBe(prompts);
+
+  live.emit([{ kind: "message", message: user("u2") }, { kind: "message", message: assistant("a2", [part("a2:text:0", "a2")]) }]);
+  expect(store.anchorAt(rowOf("a2:text:0"), 0)?.messageId).toBe("a2");
+  expect(store.prompts()).toEqual(["u1", "u2"]);
+
+  live.emit([{ kind: "removed", message: { id: "a2", role: "assistant", created: 0, parts: [] } }]);
+  expect(rowOf("a2:text:0")).toBe(-1);
+  expect(store.anchorAt(rowOf("a1:text:1"), 0)?.messageId).toBe("a1");
+});
+
+function step(id: string, finish: string | undefined, parts: PartShell[]): MessageShell {
+  const shell: MessageShell = { id, role: "assistant", created: 2, parts };
+  return finish ? { ...shell, completed: 3, finish } : shell;
+}
+
+const calls = (messageId: string, count: number) =>
+  Array.from({ length: count }, (_, at) => ({ ...part(`${messageId}:tool:${at}`, messageId, "tool", at % 2 ? "bash" : "edit"), status: "completed" }));
+const shownTools = (rows: Row[], turnId: string) =>
+  rows.flatMap((row) => (row.kind === "tool" && row.turnId === turnId ? [row.partId] : []));
+const foldOf = (rows: Row[], turnId: string) => rows.find((row) => row.kind === "fold" && row.turnId === turnId);
+
+test("a prompt sent between two steps keeps the turn it cut into in view until its answer is complete", () => {
+  const u1 = user("u1");
+  const s1 = step("s1", "tool-calls", calls("s1", 8));
+  const live = source([u1, s1]);
+  const store = createTranscriptStore(live);
+  store.load();
+  live.emit([{ kind: "busy", busy: true }]);
+  const working = store.rows().filter((row) => row.turnId === "u1");
+  expect(shownTools(working, "u1")).toEqual(["s1:tool:2", "s1:tool:3", "s1:tool:4", "s1:tool:5", "s1:tool:6", "s1:tool:7"]);
+  expect(foldOf(working, "u1")).toMatchObject({ live: true, hidden: 2 });
+
+  live.emit([{ kind: "message", message: user("u2") }]);
+  const carried = store.rows().slice(0, working.length);
+  expect(foldOf(carried, "u1")).toMatchObject({ live: false, hidden: 2 });
+  expect(carried.every((row, at) => row.kind === "fold" || row === working[at])).toBe(true);
+
+  live.emit([{ kind: "replace", messages: [u1, s1, user("u2"), step("s2", undefined, [{ ...part("s2:tool:0", "s2", "tool", "bash"), status: "running" }])] }]);
+  expect(shownTools(store.rows(), "u1")).toHaveLength(6);
+  expect(foldOf(store.rows(), "u1")).toMatchObject({ live: false });
+
+  live.emit([{ kind: "message", message: step("s2", "tool-calls", calls("s2", 1)) }, { kind: "message", message: step("s3", undefined, [{ ...part("s3:text:0", "s3"), live: true }]) }]);
+  expect(shownTools(store.rows(), "u1")).toHaveLength(6);
+
+  live.emit([{ kind: "message", message: step("s3", "stop", [part("s3:text:0", "s3")]) }]);
+  expect(shownTools(store.rows(), "u1")).toEqual([]);
+  expect(foldOf(store.rows(), "u1")).toMatchObject({ live: false, open: false });
+});
+
+const toolCalls = (messageId: string, tool: string, count: number, status = "completed") =>
+  Array.from({ length: count }, (_, at) => ({ ...part(`${messageId}:${tool}:${at}`, messageId, "tool", tool), status }));
+
+test("a live carried turn with one tool group keeps the group and has no fold header", () => {
+  const u1 = user("u1");
+  const reads = toolCalls("s1", "read", 5).map((call, at) => ({ ...call, status: at < 3 ? "completed" : "running" }));
+  const live = source([u1, step("s1", "tool-calls", reads), user("u2"), step("s2", undefined, toolCalls("s2", "bash", 1, "running"))]);
+  const store = createTranscriptStore(live);
+  store.load();
+  live.emit([{ kind: "busy", busy: true }]);
+  const rows = store.rows().filter((row) => row.turnId === "u1");
+  expect(rows.some((row) => row.kind === "fold")).toBe(false);
+  expect(rows.find((row) => row.kind === "group")).toMatchObject({ open: true, live: true });
+  expect(shownTools(rows, "u1")).toHaveLength(5);
+});
+
+test("a live carried turn previews its last group and keeps earlier groups closed", () => {
+  const u1 = user("u1");
+  const parts = [...toolCalls("s1", "read", 5), ...toolCalls("s1", "bash", 2)];
+  const live = source([u1, step("s1", "tool-calls", parts), user("u2"), step("s2", undefined, toolCalls("s2", "bash", 1, "running"))]);
+  const store = createTranscriptStore(live);
+  store.load();
+  live.emit([{ kind: "busy", busy: true }]);
+  const rows = store.rows().filter((row) => row.turnId === "u1");
+  expect(foldOf(rows, "u1")).toMatchObject({ live: false, hidden: 0 });
+  expect(rows.flatMap((row) => (row.kind === "group" ? [[row.summary.explored, row.open]] : []))).toEqual([[true, false], [false, true]]);
+  expect(shownTools(rows, "u1")).toEqual(["s1:bash:0", "s1:bash:1"]);
+});
+
+test("opening a whole live turn reveals calls outside the group preview", () => {
+  const messages = [user("u1"), step("s1", undefined, toolCalls("s1", "read", 9, "running"))];
+  const live = source(messages);
+  const store = createTranscriptStore(live);
+  store.load();
+  live.emit([{ kind: "busy", busy: true }]);
+  expect(shownTools(store.rows(), "u1")).toHaveLength(7);
+  store.openTurn("u1");
+  expect(shownTools(store.rows(), "u1")).toHaveLength(9);
+
+  const reopened = createTranscriptStore(live);
+  reopened.load(["g:s1:read:0"]);
+  live.emit([{ kind: "busy", busy: true }]);
+  expect(shownTools(reopened.rows(), "u1")).toHaveLength(9);
+});
+
+test("a turn a prompt cut into folds once the session stops, and a turn that stopped never carries on", () => {
+  const live = source([user("u1"), step("s1", "tool-calls", calls("s1", 3)), user("u2")]);
+  const store = createTranscriptStore(live);
+  store.load();
+  live.emit([{ kind: "busy", busy: true }]);
+  expect(shownTools(store.rows(), "u1")).toHaveLength(3);
+  live.emit([{ kind: "busy", busy: false }]);
+  expect(shownTools(store.rows(), "u1")).toEqual([]);
+
+  const done = source([user("u1"), step("s1", "stop", [...calls("s1", 3), part("s1:text:3", "s1")]), user("u2")]);
+  const stopped = createTranscriptStore(done);
+  stopped.load();
+  done.emit([{ kind: "busy", busy: true }]);
+  expect(shownTools(stopped.rows(), "u1")).toEqual([]);
 });

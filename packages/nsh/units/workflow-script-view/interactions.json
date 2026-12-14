@@ -1,0 +1,6 @@
+[
+  { "id": "workflow-script-view-copy-hint", "from": "workflow-script-view-saved", "steps": [{ "hover": "workflow-script-view-saved-copy" }] },
+  { "id": "workflow-script-view-copy-focus", "from": "workflow-script-view-saved", "steps": [{ "focus": "workflow-script-view-saved-copy" }] },
+  { "id": "workflow-script-view-copied", "from": "workflow-script-view-saved", "steps": [{ "press": "workflow-script-view-saved-copy" }] },
+  { "id": "workflow-script-view-keyboard-copied", "from": "workflow-script-view-saved", "steps": [{ "focus": "workflow-script-view-saved-copy" }, { "key": "Enter" }] }
+]

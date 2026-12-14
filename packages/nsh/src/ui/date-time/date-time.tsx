@@ -4,7 +4,8 @@ import { Input, Popover, Select } from "nsh/base";
 
 import { Button } from "../button";
 import { DropdownTrigger } from "../dropdown-trigger/dropdown-trigger";
-import { Edge, TopLight } from "../edge";
+import { FLOATING_SHADOW } from "../elevation";
+import { Edge } from "../edge";
 import { Icon } from "../icon";
 import { FieldEdges } from "../input/input";
 import { calendarPreferences } from "./calendar-preferences";
@@ -369,17 +370,7 @@ export function TimePill(props: TimePillProps) {
 }
 
 const POPUP =
-  "relative min-w-[128px] overflow-hidden rounded-[12px] bg-dropdown-popup-bg backdrop-blur-[22px] dark:backdrop-blur-[26px] text-surface-elevated-foreground antialiased shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.08),0_4px_10px_-2px_rgba(0,0,0,0.11),0_14px_28px_-6px_rgba(0,0,0,0.12)] dark:shadow-[0_8px_16px_0_rgba(0,0,0,0.25),0_4px_8px_0_rgba(0,0,0,0.25)]";
-
-function PopupEdges() {
-  return (
-    <>
-      <Edge radius={12} outside class="border-oc-elevation-ring dark:border-black/55" />
-      <Edge radius={12} class="hidden dark:flex border-oc-elevation-ring" />
-      <TopLight radius={12} class="bg-white/70 dark:bg-white/4" />
-    </>
-  );
-}
+  `relative min-w-[128px] overflow-hidden rounded-[12px] bg-dropdown-popup-bg backdrop-blur-[22px] dark:backdrop-blur-[26px] text-surface-elevated-foreground antialiased ${FLOATING_SHADOW}`;
 
 export type DatePickerProps = {
   value: string;
@@ -395,6 +386,7 @@ export type DatePickerProps = {
   defaultOpen?: boolean;
   labels?: Partial<DatePickerLabels>;
   testID?: string;
+  triggerClass?: string;
 };
 
 export type DatePickerLabels = {
@@ -477,7 +469,7 @@ export function DatePicker(props: DatePickerProps) {
           expanded={open()}
           disabled={props.disabled}
           accessibilityLabel={props.ariaLabel}
-          class="shrink-0 self-start antialiased"
+          class={`shrink-0 self-start antialiased${props.triggerClass ? ` ${props.triggerClass}` : ""}`}
         >
           <View class="flex-row items-center gap-2">
             <Icon name="calendar" class="text-muted-foreground" />
@@ -487,7 +479,6 @@ export function DatePicker(props: DatePickerProps) {
       }
     >
       <View testID={partID("popup")} role="dialog" class={`${POPUP} w-[288px] p-3`}>
-        <PopupEdges />
         <View class="mb-2 flex-row items-center justify-between">
           <View
             testID={partID("previous")}

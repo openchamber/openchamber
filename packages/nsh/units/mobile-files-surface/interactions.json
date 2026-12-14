@@ -1,0 +1,42 @@
+[
+  {
+    "id": "mobile-files-surface-folder-opened",
+    "from": "mobile-files-surface-listed",
+    "steps": [
+      { "waitFor": "mobile-files-surface-listed-row-1" },
+      { "press": "mobile-files-surface-listed-row-1" },
+      { "waitFor": "mobile-files-surface-listed-back" }
+    ]
+  },
+  {
+    "id": "mobile-files-surface-folder-left",
+    "from": "mobile-files-surface-listed",
+    "steps": [
+      { "waitFor": "mobile-files-surface-listed-row-1" },
+      { "press": "mobile-files-surface-listed-row-1" },
+      { "waitFor": "mobile-files-surface-listed-back" },
+      { "press": "mobile-files-surface-listed-back" },
+      { "waitFor": "mobile-files-surface-listed-row-4" }
+    ]
+  },
+  {
+    "id": "mobile-files-surface-searched",
+    "from": "mobile-files-surface-listed",
+    "steps": [
+      { "type": "mobile-files-surface-listed-search-input", "text": "readme" },
+      { "waitFor": "mobile-files-surface-listed-result-1" }
+    ]
+  },
+  {
+    "id": "mobile-files-surface-search-empty",
+    "from": "mobile-files-surface-listed",
+    "steps": [
+      { "type": "mobile-files-surface-listed-search-input", "text": "zzz" },
+      { "waitFor": "mobile-files-surface-listed-state" }
+    ]
+  },
+  { "id": "mobile-files-surface-search-loading", "from": "mobile-files-surface-listed", "steps": [{ "type": "mobile-files-surface-listed-search-input", "text": "pending" }, { "waitFor": "mobile-files-surface-listed-state" }] },
+  { "id": "mobile-files-surface-file-opened", "from": "mobile-files-surface-listed", "steps": [{ "focus": "mobile-files-surface-listed-row-3" }, { "key": "Enter" }, { "waitFor": "mobile-files-surface-listed-file-header" }] },
+  { "id": "mobile-files-surface-refresh-focused", "from": "mobile-files-surface-listed", "steps": [{ "focus": "mobile-files-surface-listed-refresh" }, { "key": "Space" }] },
+  { "id": "mobile-files-surface-row-menu", "from": "mobile-files-surface-listed", "steps": [{ "focus": "mobile-files-surface-listed-row-3" }, { "key": "Shift+F10" }] }
+]

@@ -1,0 +1,12 @@
+[
+  {
+    "id": "tracker-project-mapping-mapped-default-open",
+    "from": "tracker-project-mapping-mapped",
+    "steps": [{ "press": "tracker-project-mapping-mapped-default" }]
+  },
+  {
+    "id": "tracker-project-mapping-mapped-container-open",
+    "from": "tracker-project-mapping-mapped",
+    "steps": [{ "press": "tracker-project-mapping-mapped-container-c3" }]
+  }
+]

@@ -1,0 +1,7 @@
+[
+  {
+    "id": "reply-command-idle-run-hover",
+    "from": "reply-command-idle",
+    "steps": [{ "hover": "reply-command-idle-run" }, { "waitFor": "reply-command-idle-run-tooltip" }]
+  }
+]

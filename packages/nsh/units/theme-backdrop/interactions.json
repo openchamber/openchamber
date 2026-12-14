@@ -1,0 +1,7 @@
+[
+  {
+    "id": "theme-backdrop-control-behind-decoration",
+    "from": "theme-backdrop-pointer",
+    "steps": [{ "focus": "theme-backdrop-covered-control" }, { "key": "Enter" }, { "press": "theme-backdrop-covered-control" }]
+  }
+]

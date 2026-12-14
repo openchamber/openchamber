@@ -1,0 +1,13 @@
+[
+  {"id":"whole-file-toggle-focus","from":"use-whole-file-comment-empty","steps":[{"focus":"use-whole-file-comment-empty-toggle"}]},
+  {"id":"whole-file-opened","from":"use-whole-file-comment-empty","steps":[{"focus":"use-whole-file-comment-empty-toggle"},{"key":"Enter"},{"waitFor":"use-whole-file-comment-empty-input-field"}]},
+  {"id":"whole-file-cancelled","from":"use-whole-file-comment-open","steps":[{"focus":"use-whole-file-comment-open-input-field"},{"key":"Escape"}]},
+  {"id":"whole-file-cancelled-by-button","from":"use-whole-file-comment-open","steps":[{"focus":"use-whole-file-comment-open-input-cancel"},{"key":"Enter"}]},
+  {"id":"whole-file-attached","from":"use-whole-file-comment-open","steps":[{"type":"use-whole-file-comment-open-input-field","text":"Note for the agent"},{"focus":"use-whole-file-comment-open-input-attach"},{"key":"Enter"},{"waitFor":"use-whole-file-comment-open-cards"}]},
+  {"id":"whole-file-attach-rejected","from":"use-whole-file-comment-attach-refused","steps":[{"type":"use-whole-file-comment-attach-refused-input-field","text":"Keep this text"},{"press":"use-whole-file-comment-attach-refused-input-attach"}]},
+  {"id":"whole-file-edit-opened","from":"use-whole-file-comment-attached","steps":[{"focus":"use-whole-file-comment-attached-draft-attached-whole-edit"},{"key":"Enter"},{"waitFor":"use-whole-file-comment-attached-input-field"}]},
+  {"id":"whole-file-draft-deleted","from":"use-whole-file-comment-attached","steps":[{"focus":"use-whole-file-comment-attached-draft-attached-whole-delete"},{"key":"Enter"}]},
+  {"id":"whole-file-review-added","from":"use-whole-file-comment-review-write","steps":[{"type":"use-whole-file-comment-review-write-input-field","text":"Review the file"},{"focus":"use-whole-file-comment-review-write-input-review"},{"key":"Enter"}]},
+  {"id":"whole-file-review-refused","from":"use-whole-file-comment-review-refused","steps":[{"type":"use-whole-file-comment-review-refused-input-field","text":"Review the file"},{"press":"use-whole-file-comment-review-refused-input-review"}]},
+  {"id":"whole-file-host-changed","from":"use-whole-file-comment-open","steps":[{"type":"use-whole-file-comment-open-input-field","text":"Unattached text"},{"press":"use-whole-file-comment-open-switch"}]}
+]

@@ -1,0 +1,5 @@
+[
+  { "id": "chat-external-link-hover", "from": "chat-external-link", "steps": [{ "hover": "chat-external-link" }] },
+  { "id": "chat-external-link-row-hover", "from": "chat-external-link-row", "steps": [{ "hover": "chat-external-link-row" }] },
+  { "id": "chat-external-link-focus", "from": "chat-external-link", "steps": [{ "focus": "chat-external-link" }] }
+]

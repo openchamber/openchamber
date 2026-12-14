@@ -1,0 +1,85 @@
+[
+  {
+    "id": "session-tabs-strip-hover-tab",
+    "from": "session-tabs-strip-base",
+    "steps": [
+      { "hover": "session-tabs-strip-base-tab-ses_unread-tab" }
+    ]
+  },
+  {
+    "id": "session-tabs-strip-hover-active-tab",
+    "from": "session-tabs-strip-base",
+    "steps": [
+      { "hover": "session-tabs-strip-base-tab-ses_active-tab" }
+    ]
+  },
+  {
+    "id": "session-tabs-strip-hover-suppressed-active-tab",
+    "from": "session-tabs-strip-suppressed",
+    "steps": [
+      { "hover": "session-tabs-strip-suppressed-tab-ses_active-tab" }
+    ]
+  },
+  {
+    "id": "session-tabs-strip-select-tab",
+    "from": "session-tabs-strip-base",
+    "steps": [
+      { "press": "session-tabs-strip-base-tab-ses_unread-tab" }
+    ]
+  },
+  {
+    "id": "session-tabs-strip-focus-tab",
+    "from": "session-tabs-strip-base",
+    "steps": [
+      { "focus": "session-tabs-strip-base-tab-ses_failed-tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "session-tabs-strip-space-selects-tab",
+    "from": "session-tabs-strip-base",
+    "steps": [
+      { "focus": "session-tabs-strip-base-tab-ses_running-tab" },
+      { "key": " " }
+    ]
+  },
+  {
+    "id": "session-tabs-strip-focus-close",
+    "from": "session-tabs-strip-base",
+    "steps": [
+      { "focus": "session-tabs-strip-base-tab-ses_unread-close" }
+    ]
+  },
+  {
+    "id": "session-tabs-strip-close-inactive",
+    "from": "session-tabs-strip-base",
+    "steps": [
+      { "hover": "session-tabs-strip-base-tab-ses_unread-tab" },
+      { "press": "session-tabs-strip-base-tab-ses_unread-close" }
+    ]
+  },
+  {
+    "id": "session-tabs-strip-close-active",
+    "from": "session-tabs-strip-base",
+    "steps": [
+      { "hover": "session-tabs-strip-base-tab-ses_active-tab" },
+      { "press": "session-tabs-strip-base-tab-ses_active-close" },
+      { "waitFor": "session-tabs-strip-base-tab-ses_unread-close" }
+    ]
+  },
+  {
+    "id": "session-tabs-strip-focus-new",
+    "from": "session-tabs-strip-base",
+    "steps": [
+      { "focus": "session-tabs-strip-base-new" }
+    ]
+  },
+  {
+    "id": "session-tabs-strip-new-draft",
+    "from": "session-tabs-strip-base",
+    "steps": [
+      { "press": "session-tabs-strip-base-new" },
+      { "waitFor": "session-tabs-strip-base-draft" }
+    ]
+  }
+]

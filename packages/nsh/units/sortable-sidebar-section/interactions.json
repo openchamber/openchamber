@@ -1,0 +1,57 @@
+[
+  {
+    "id": "sortable-sidebar-section-keyboard-focus",
+    "from": "sortable-sidebar-section-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "sortable-sidebar-section-hover",
+    "from": "sortable-sidebar-section-base",
+    "steps": [{ "hover": "sortable-sidebar-section-base-chats" }]
+  },
+  {
+    "id": "sortable-sidebar-section-lifted",
+    "from": "sortable-sidebar-section-base",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }, { "waitFor": "sortable-sidebar-section-base-preview" }]
+  },
+  {
+    "id": "sortable-sidebar-section-moved",
+    "from": "sortable-sidebar-section-base",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }, { "waitFor": "sortable-sidebar-section-base-preview" }, { "key": "ArrowDown" }]
+  },
+  {
+    "id": "sortable-sidebar-section-reordered",
+    "from": "sortable-sidebar-section-base",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }, { "waitFor": "sortable-sidebar-section-base-preview" }, { "key": "ArrowDown" }, { "key": "Enter" }]
+  },
+  {
+    "id": "sortable-sidebar-section-cancelled",
+    "from": "sortable-sidebar-section-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "sortable-sidebar-section-base-preview" }, { "key": "ArrowDown" }, { "key": "Escape" }]
+  },
+  {
+    "id": "sortable-sidebar-section-tab-drop",
+    "from": "sortable-sidebar-section-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }, { "waitFor": "sortable-sidebar-section-base-preview" }, { "key": "ArrowUp" }, { "key": "Tab" }]
+  },
+  {
+    "id": "sortable-sidebar-section-child-pressed",
+    "from": "sortable-sidebar-section-base",
+    "steps": [{ "press": "sortable-sidebar-section-base-chats-action" }]
+  },
+  {
+    "id": "sortable-sidebar-section-child-keyboard",
+    "from": "sortable-sidebar-section-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "sortable-sidebar-section-disabled-keyboard",
+    "from": "sortable-sidebar-section-disabled",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }, { "key": "ArrowDown" }, { "key": "Enter" }]
+  },
+  {
+    "id": "sortable-sidebar-section-disabled-child-pressed",
+    "from": "sortable-sidebar-section-disabled",
+    "steps": [{ "press": "sortable-sidebar-section-disabled-chats-action" }]
+  }
+]

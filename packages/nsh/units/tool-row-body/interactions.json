@@ -1,0 +1,32 @@
+[
+  {
+    "id": "tool-row-body-retry-hover",
+    "from": "tool-row-body-failed",
+    "steps": [{ "hover": "tool-row-body-failed-retry" }]
+  },
+  {
+    "id": "tool-row-body-retry-focus",
+    "from": "tool-row-body-failed",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "tool-row-body-retry-press",
+    "from": "tool-row-body-failed",
+    "steps": [{ "press": "tool-row-body-failed-retry" }, { "waitFor": "tool-row-body-failed-progress" }]
+  },
+  {
+    "id": "tool-row-body-retry-enter",
+    "from": "tool-row-body-failed",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "tool-row-body-failed-progress" }]
+  },
+  {
+    "id": "tool-row-body-retry-space",
+    "from": "tool-row-body-failed",
+    "steps": [{ "key": "Tab" }, { "key": " " }, { "waitFor": "tool-row-body-failed-progress" }]
+  },
+  {
+    "id": "tool-row-body-strip-press",
+    "from": "tool-row-body-failed",
+    "steps": [{ "press": "tool-row-body-failed-strip" }]
+  }
+]

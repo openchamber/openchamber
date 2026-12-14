@@ -1,0 +1,135 @@
+[
+  {
+    "id": "voice-api-key-field-empty-enter",
+    "from": "voice-api-key-field-base",
+    "steps": [
+      { "focus": "voice-api-key-field-base-input" },
+      { "key": "Enter" },
+      { "key": "x" }
+    ]
+  },
+  {
+    "id": "voice-api-key-field-blank-enter",
+    "from": "voice-api-key-field-base",
+    "steps": [
+      { "type": "voice-api-key-field-base-input", "text": "   " },
+      { "key": "Enter" },
+      { "key": "x" }
+    ]
+  },
+  {
+    "id": "voice-api-key-field-focused",
+    "from": "voice-api-key-field-saved",
+    "steps": [
+      { "focus": "voice-api-key-field-saved-input" }
+    ]
+  },
+  {
+    "id": "voice-api-key-field-typing-long",
+    "from": "voice-api-key-field-narrow",
+    "steps": [
+      { "type": "voice-api-key-field-narrow-input", "text": "fixture-keyABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789" }
+    ]
+  },
+  {
+    "id": "voice-api-key-field-saved-on-enter",
+    "from": "voice-api-key-field-base",
+    "steps": [
+      { "type": "voice-api-key-field-base-input", "text": "  fixture-key  " },
+      { "key": "Enter" },
+      { "waitFor": "voice-api-key-field-base-remove" }
+    ]
+  },
+  {
+    "id": "voice-api-key-field-saved-on-blur",
+    "from": "voice-api-key-field-saved",
+    "steps": [
+      { "type": "voice-api-key-field-saved-input", "text": "  fixture-key  " },
+      { "key": "Tab" },
+      { "waitFor": "voice-api-key-field-saved-remove" }
+    ]
+  },
+  {
+    "id": "voice-api-key-field-saving-key",
+    "from": "voice-api-key-field-pending",
+    "steps": [
+      { "type": "voice-api-key-field-pending-input", "text": "fixture-key" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "voice-api-key-field-removing-key",
+    "from": "voice-api-key-field-pending",
+    "steps": [
+      { "press": "voice-api-key-field-pending-remove" }
+    ]
+  },
+  {
+    "id": "voice-api-key-field-save-failed",
+    "from": "voice-api-key-field-failure",
+    "steps": [
+      { "type": "voice-api-key-field-failure-input", "text": "fixture-key" },
+      { "key": "Enter" },
+      { "waitFor": "voice-api-key-field-save-error" }
+    ]
+  },
+  {
+    "id": "voice-api-key-field-retry-failed",
+    "from": "voice-api-key-field-failure",
+    "steps": [
+      { "type": "voice-api-key-field-failure-input", "text": "fixture-key" },
+      { "key": "Enter" },
+      { "waitFor": "voice-api-key-field-save-error" },
+      { "focus": "voice-api-key-field-failure-input" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "voice-api-key-field-remove-failed",
+    "from": "voice-api-key-field-failure",
+    "steps": [
+      { "press": "voice-api-key-field-failure-remove" },
+      { "waitFor": "voice-api-key-field-save-error" }
+    ]
+  },
+  {
+    "id": "voice-api-key-field-hover-remove",
+    "from": "voice-api-key-field-rtl",
+    "steps": [
+      { "hover": "voice-api-key-field-rtl-remove" }
+    ]
+  },
+  {
+    "id": "voice-api-key-field-focus-remove",
+    "from": "voice-api-key-field-saved",
+    "steps": [
+      { "focus": "voice-api-key-field-saved-input" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "voice-api-key-field-removed",
+    "from": "voice-api-key-field-saved",
+    "steps": [
+      { "press": "voice-api-key-field-saved-remove" }
+    ]
+  },
+  {
+    "id": "voice-api-key-field-removed-on-space",
+    "from": "voice-api-key-field-saved",
+    "steps": [
+      { "focus": "voice-api-key-field-saved-input" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "voice-api-key-field-removed-on-enter",
+    "from": "voice-api-key-field-rtl",
+    "steps": [
+      { "focus": "voice-api-key-field-rtl-input" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  }
+]

@@ -1,0 +1,19 @@
+[
+  {
+    "id": "project-environment-section-command-edited",
+    "from": "project-environment-section-applied",
+    "steps": [
+      { "waitFor": "project-environment-section-applied-command-run" },
+      { "type": "project-environment-section-applied-command-input", "text": " --strict" },
+      { "waitFor": "project-environment-section-applied-command-save" }
+    ]
+  },
+  {
+    "id": "project-environment-section-run-again",
+    "from": "project-environment-section-applied",
+    "steps": [
+      { "waitFor": "project-environment-section-applied-command-run" },
+      { "press": "project-environment-section-applied-command-run" }
+    ]
+  }
+]

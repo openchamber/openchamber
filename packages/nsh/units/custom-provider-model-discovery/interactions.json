@@ -1,0 +1,14 @@
+[
+  { "id": "discovery-many-filtered", "from": "discovery-many", "steps": [{ "type": "discovery-many-search", "text": "07" }, { "waitFor": "discovery-many-model-0" }] },
+  { "id": "discovery-many-metadata-name", "from": "discovery-many", "steps": [{ "type": "discovery-many-search", "text": "lunar" }, { "waitFor": "discovery-many-model-0" }] },
+  { "id": "discovery-many-no-match", "from": "discovery-many", "steps": [{ "type": "discovery-many-search", "text": "zzz" }, { "waitFor": "discovery-many-empty" }] },
+  { "id": "discovery-many-escape-clears", "from": "discovery-many", "steps": [{ "type": "discovery-many-search", "text": "zzz" }, { "waitFor": "discovery-many-empty" }, { "key": "Escape" }, { "waitFor": "discovery-many-model-11" }] },
+  { "id": "discovery-many-filtered-deselected", "from": "discovery-many", "steps": [{ "type": "discovery-many-search", "text": "07" }, { "waitFor": "discovery-many-model-0" }, { "press": "discovery-many-toggle-all" }] },
+  { "id": "discovery-few-deselected", "from": "discovery-few", "steps": [{ "press": "discovery-few-toggle-all" }] },
+  { "id": "discovery-few-row-off", "from": "discovery-few", "steps": [{ "press": "discovery-few-model-0" }] },
+  { "id": "discovery-few-row-space", "from": "discovery-few", "steps": [{ "focus": "discovery-few-model-0" }, { "key": "Space" }] },
+  { "id": "discovery-few-row-enter", "from": "discovery-few", "steps": [{ "focus": "discovery-few-model-2" }, { "key": "Enter" }] },
+  { "id": "discovery-few-row-hover", "from": "discovery-few", "steps": [{ "hover": "discovery-few-model-0" }] },
+  { "id": "discovery-few-import-focus", "from": "discovery-few", "steps": [{ "focus": "discovery-few-import" }] },
+  { "id": "discovery-few-tab-from-row", "from": "discovery-few", "steps": [{ "focus": "discovery-few-model-0" }, { "key": "Tab" }] }
+]

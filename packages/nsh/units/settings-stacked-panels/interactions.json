@@ -1,0 +1,29 @@
+[
+  {
+    "id": "settings-stacked-panels-shows-password",
+    "from": "settings-stacked-panels-focus",
+    "steps": [
+      { "press": "settings-stacked-panels-focus-show-password" },
+      { "waitFor": "settings-stacked-panels-focus-password-field" }
+    ]
+  },
+  {
+    "id": "settings-stacked-panels-restored-pairing",
+    "from": "settings-stacked-panels-focus",
+    "steps": [
+      { "type": "settings-stacked-panels-focus-pairing-field", "text": "workshop-link" },
+      { "press": "settings-stacked-panels-focus-show-password" },
+      { "waitFor": "settings-stacked-panels-focus-password-field" },
+      { "press": "settings-stacked-panels-focus-show-pairing" },
+      { "waitFor": "settings-stacked-panels-focus-pairing-field" }
+    ]
+  },
+  {
+    "id": "settings-stacked-panels-keyboard-add",
+    "from": "settings-stacked-panels-focus",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  }
+]

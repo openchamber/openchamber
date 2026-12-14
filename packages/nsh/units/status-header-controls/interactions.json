@@ -1,0 +1,350 @@
+[
+  {
+    "id": "desktop-inline-hover-refresh",
+    "from": "desktop-inline",
+    "steps": [
+      {
+        "hover": "desktop-inline-refresh"
+      }
+    ]
+  },
+  {
+    "id": "desktop-inline-activated",
+    "from": "desktop-inline",
+    "steps": [
+      {
+        "press": "desktop-inline-refresh"
+      }
+    ]
+  },
+  {
+    "id": "desktop-inline-focus-refresh",
+    "from": "desktop-inline",
+    "steps": [
+      {
+        "focus": "desktop-inline-refresh"
+      }
+    ]
+  },
+  {
+    "id": "desktop-inline-key-activate",
+    "from": "desktop-inline",
+    "steps": [
+      {
+        "focus": "desktop-inline-refresh"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "desktop-inline-menu-open",
+    "from": "desktop-inline",
+    "steps": [
+      {
+        "press": "desktop-inline-scope"
+      }
+    ]
+  },
+  {
+    "id": "desktop-inline-menu-key",
+    "from": "desktop-inline",
+    "steps": [
+      {
+        "press": "desktop-inline-scope"
+      },
+      {
+        "key": "ArrowDown"
+      }
+    ]
+  },
+  {
+    "id": "desktop-inline-menu-escape",
+    "from": "desktop-inline",
+    "steps": [
+      {
+        "press": "desktop-inline-scope"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "desktop-inline-selected",
+    "from": "desktop-inline",
+    "steps": [
+      {
+        "press": "desktop-inline-scope"
+      },
+      {
+        "key": "ArrowDown"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "desktop-below-hover-refresh",
+    "from": "desktop-below",
+    "steps": [
+      {
+        "hover": "desktop-below-refresh"
+      }
+    ]
+  },
+  {
+    "id": "desktop-below-activated",
+    "from": "desktop-below",
+    "steps": [
+      {
+        "press": "desktop-below-refresh"
+      }
+    ]
+  },
+  {
+    "id": "desktop-below-focus-refresh",
+    "from": "desktop-below",
+    "steps": [
+      {
+        "focus": "desktop-below-refresh"
+      }
+    ]
+  },
+  {
+    "id": "desktop-below-key-activate",
+    "from": "desktop-below",
+    "steps": [
+      {
+        "focus": "desktop-below-refresh"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "desktop-below-menu-open",
+    "from": "desktop-below",
+    "steps": [
+      {
+        "press": "desktop-below-scope"
+      }
+    ]
+  },
+  {
+    "id": "desktop-below-menu-key",
+    "from": "desktop-below",
+    "steps": [
+      {
+        "press": "desktop-below-scope"
+      },
+      {
+        "key": "ArrowDown"
+      }
+    ]
+  },
+  {
+    "id": "desktop-below-menu-escape",
+    "from": "desktop-below",
+    "steps": [
+      {
+        "press": "desktop-below-scope"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "desktop-below-selected",
+    "from": "desktop-below",
+    "steps": [
+      {
+        "press": "desktop-below-scope"
+      },
+      {
+        "key": "ArrowDown"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "touch-inline-hover-refresh",
+    "from": "touch-inline",
+    "steps": [
+      {
+        "hover": "touch-inline-refresh"
+      }
+    ]
+  },
+  {
+    "id": "touch-inline-activated",
+    "from": "touch-inline",
+    "steps": [
+      {
+        "press": "touch-inline-refresh"
+      }
+    ]
+  },
+  {
+    "id": "touch-inline-focus-refresh",
+    "from": "touch-inline",
+    "steps": [
+      {
+        "focus": "touch-inline-refresh"
+      }
+    ]
+  },
+  {
+    "id": "touch-inline-key-activate",
+    "from": "touch-inline",
+    "steps": [
+      {
+        "focus": "touch-inline-refresh"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "touch-inline-menu-open",
+    "from": "touch-inline",
+    "steps": [
+      {
+        "press": "touch-inline-scope"
+      }
+    ]
+  },
+  {
+    "id": "touch-inline-menu-key",
+    "from": "touch-inline",
+    "steps": [
+      {
+        "press": "touch-inline-scope"
+      },
+      {
+        "key": "ArrowDown"
+      }
+    ]
+  },
+  {
+    "id": "touch-inline-menu-escape",
+    "from": "touch-inline",
+    "steps": [
+      {
+        "press": "touch-inline-scope"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "touch-inline-selected",
+    "from": "touch-inline",
+    "steps": [
+      {
+        "press": "touch-inline-scope"
+      },
+      {
+        "key": "ArrowDown"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "touch-below-hover-refresh",
+    "from": "touch-below",
+    "steps": [
+      {
+        "hover": "touch-below-refresh"
+      }
+    ]
+  },
+  {
+    "id": "touch-below-activated",
+    "from": "touch-below",
+    "steps": [
+      {
+        "press": "touch-below-refresh"
+      }
+    ]
+  },
+  {
+    "id": "touch-below-focus-refresh",
+    "from": "touch-below",
+    "steps": [
+      {
+        "focus": "touch-below-refresh"
+      }
+    ]
+  },
+  {
+    "id": "touch-below-key-activate",
+    "from": "touch-below",
+    "steps": [
+      {
+        "focus": "touch-below-refresh"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "touch-below-menu-open",
+    "from": "touch-below",
+    "steps": [
+      {
+        "press": "touch-below-scope"
+      }
+    ]
+  },
+  {
+    "id": "touch-below-menu-key",
+    "from": "touch-below",
+    "steps": [
+      {
+        "press": "touch-below-scope"
+      },
+      {
+        "key": "ArrowDown"
+      }
+    ]
+  },
+  {
+    "id": "touch-below-menu-escape",
+    "from": "touch-below",
+    "steps": [
+      {
+        "press": "touch-below-scope"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "touch-below-selected",
+    "from": "touch-below",
+    "steps": [
+      {
+        "press": "touch-below-scope"
+      },
+      {
+        "key": "ArrowDown"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  }
+]

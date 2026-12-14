@@ -15,7 +15,7 @@ export type CheckboxProps = {
 };
 
 const BOX =
-  "relative shrink-0 self-center size-3.5 min-h-3.5 min-w-3.5 items-center justify-center rounded-[4px] border bg-transparent border-choice-border hover:bg-interactive-hover checked:border-choice-border-on indeterminate:border-choice-border-on transition-colors duration-200 ease-out focus-visible:ring-2 focus-visible:ring-interactive-focus-ring focus-visible:ring-offset-1 focus-visible:ring-offset-transparent";
+  "relative shrink-0 self-center size-3.5 min-h-3.5 min-w-3.5 items-center justify-center rounded-[4px] border bg-transparent border-choice-border hover:bg-interactive-hover checked:bg-transparent indeterminate:bg-transparent checked:border-choice-border-on indeterminate:border-choice-border-on transition-colors duration-200 ease-out focus-visible:ring-2 focus-visible:ring-interactive-focus-ring focus-visible:ring-offset-1 focus-visible:ring-offset-transparent";
 
 export function Checkbox(props: CheckboxProps) {
   const on = () => props.checked || props.indeterminate === true;

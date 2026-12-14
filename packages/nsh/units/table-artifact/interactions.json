@@ -1,0 +1,137 @@
+[
+  {
+    "id": "search-hover",
+    "from": "table-artifact-editable",
+    "steps": [{"hover": "table-artifact-editable-search"}]
+  },
+  {
+    "id": "search-focus",
+    "from": "table-artifact-editable",
+    "steps": [{"focus": "table-artifact-editable-search"}]
+  },
+  {
+    "id": "search-open",
+    "from": "table-artifact-editable",
+    "steps": [{"focus": "table-artifact-editable-search"}, {"key": "Enter"}, {"waitFor": "table-artifact-editable-search-field"}]
+  },
+  {
+    "id": "search-filtered",
+    "from": "table-artifact-editable",
+    "steps": [{"press": "table-artifact-editable-search"}, {"type": "table-artifact-editable-search-field", "text": "coffee"}]
+  },
+  {
+    "id": "search-no-matches",
+    "from": "table-artifact-readonly",
+    "steps": [{"press": "table-artifact-readonly-search"}, {"type": "table-artifact-readonly-search-field", "text": "no such item"}]
+  },
+  {
+    "id": "search-escape",
+    "from": "table-artifact-editable",
+    "steps": [{"press": "table-artifact-editable-search"}, {"type": "table-artifact-editable-search-field", "text": "coffee"}, {"key": "Escape"}]
+  },
+  {
+    "id": "sorted-ascending",
+    "from": "table-artifact-editable",
+    "steps": [{"focus": "table-artifact-editable-heading-1"}, {"key": "Space"}]
+  },
+  {
+    "id": "sorted-descending",
+    "from": "table-artifact-editable",
+    "steps": [{"focus": "table-artifact-editable-heading-1"}, {"key": "Space"}, {"key": "Space"}]
+  },
+  {
+    "id": "sort-cleared",
+    "from": "table-artifact-editable",
+    "steps": [{"focus": "table-artifact-editable-heading-1"}, {"key": "Space"}, {"key": "Space"}, {"key": "Space"}]
+  },
+  {
+    "id": "resize-hover",
+    "from": "table-artifact-editable",
+    "steps": [{"hover": "table-artifact-editable-resize-1"}]
+  },
+  {
+    "id": "selected-cell",
+    "from": "table-artifact-editable",
+    "steps": [{"press": "table-artifact-editable-cell-0-1"}]
+  },
+  {
+    "id": "selected-row",
+    "from": "table-artifact-editable",
+    "steps": [{"press": "table-artifact-editable-row-0"}]
+  },
+  {
+    "id": "comment-menu",
+    "from": "table-artifact-editable",
+    "steps": [{"press": "table-artifact-editable-cell-0-1"}, {"waitFor": "table-artifact-editable-comment-button"}]
+  },
+  {
+    "id": "comment-field",
+    "from": "table-artifact-editable",
+    "steps": [{"press": "table-artifact-editable-cell-0-1"}, {"waitFor": "table-artifact-editable-comment-button"}, {"press": "table-artifact-editable-comment-button"}]
+  },
+  {
+    "id": "heading-context-menu",
+    "from": "table-artifact-editable",
+    "steps": [{"focus": "table-artifact-editable-heading-1"}, {"key": "Shift+F10"}]
+  },
+  {
+    "id": "heading-context-menu-closed",
+    "from": "table-artifact-editable",
+    "steps": [{"focus": "table-artifact-editable-heading-1"}, {"key": "Shift+F10"}, {"key": "Escape"}]
+  },
+  {
+    "id": "range-chart-ready",
+    "from": "table-artifact-editable",
+    "steps": [{"press": "table-artifact-editable-cell-0-1"}, {"key": "Shift+ArrowRight"}, {"key": "Shift+ArrowDown"}, {"key": "Shift+ArrowDown"}, {"key": "Shift+ArrowDown"}, {"waitFor": "table-artifact-editable-chart"}]
+  },
+  {
+    "id": "range-chart-open",
+    "from": "table-artifact-editable",
+    "steps": [{"press": "table-artifact-editable-cell-0-1"}, {"key": "Shift+ArrowRight"}, {"key": "Shift+ArrowDown"}, {"key": "Shift+ArrowDown"}, {"key": "Shift+ArrowDown"}, {"press": "table-artifact-editable-chart"}, {"waitFor": "table-artifact-editable-chart-panel"}]
+  },
+  {
+    "id": "editing-cell",
+    "from": "table-artifact-editable",
+    "steps": [{"press": "table-artifact-editable-cell-0-1"}, {"key": "F2"}, {"waitFor": "table-artifact-editable-editor"}]
+  },
+  {
+    "id": "editing-cancelled",
+    "from": "table-artifact-editable",
+    "steps": [{"press": "table-artifact-editable-cell-0-1"}, {"key": "F2"}, {"type": "table-artifact-editable-editor", "text": "9"}, {"key": "Escape"}]
+  },
+  {
+    "id": "editing-tab",
+    "from": "table-artifact-editable",
+    "steps": [{"press": "table-artifact-editable-cell-0-1"}, {"key": "x"}, {"key": "Tab"}]
+  },
+  {
+    "id": "editing-enter",
+    "from": "table-artifact-editable",
+    "steps": [{"press": "table-artifact-editable-cell-0-1"}, {"key": "x"}, {"key": "Enter"}]
+  },
+  {
+    "id": "read-only-edit-refused",
+    "from": "table-artifact-readonly",
+    "steps": [{"press": "table-artifact-readonly-cell-0-1"}, {"key": "F2"}]
+  },
+  {
+    "id": "empty-editable-extension",
+    "from": "table-artifact-editable-empty",
+    "steps": [{"press": "table-artifact-editable-empty-cell-0-0"}, {"key": "x"}, {"key": "Enter"}]
+  },
+  {
+    "id": "rtl-changed-cell",
+    "from": "table-artifact-details",
+    "steps": [{"press": "table-artifact-details-cell-1-1"}]
+  },
+  {
+    "id": "rtl-status-hint",
+    "from": "table-artifact-details",
+    "steps": [{"hover": "table-artifact-details-meta"}]
+  },
+  {
+    "id": "rtl-supplied-action",
+    "from": "table-artifact-details",
+    "steps": [{"focus": "table-artifact-details-action"}, {"key": "Enter"}]
+  }
+]

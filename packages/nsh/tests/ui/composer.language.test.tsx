@@ -55,7 +55,7 @@ describe("Composer language", () => {
   test("a pasted image is a chip named by its file", async () => {
     const app = await open();
     await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
-    const name = headless(app) ? "shot.png" : "image.png";
+    const name = headless(app) ? "shot.png" : "image-1.png";
     expect(chips(app).map((d) => [d.label, textOf(app, d)])).toEqual([[name, `[${name}]`]]);
   });
 

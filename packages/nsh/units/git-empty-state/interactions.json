@@ -1,0 +1,27 @@
+[
+  {
+    "id": "git-empty-state-hover",
+    "from": "git-empty-state-base",
+    "steps": [{ "hover": "git-empty-state-base-stashes" }]
+  },
+  {
+    "id": "git-empty-state-focus",
+    "from": "git-empty-state-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "git-empty-state-press",
+    "from": "git-empty-state-base",
+    "steps": [{ "press": "git-empty-state-base-stashes" }, { "waitFor": "git-empty-state-base-opened" }]
+  },
+  {
+    "id": "git-empty-state-enter",
+    "from": "git-empty-state-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "git-empty-state-base-opened" }]
+  },
+  {
+    "id": "git-empty-state-space",
+    "from": "git-empty-state-base",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }, { "waitFor": "git-empty-state-base-opened" }]
+  }
+]

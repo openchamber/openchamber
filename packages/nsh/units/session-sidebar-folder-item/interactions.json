@@ -1,0 +1,107 @@
+[
+  {
+    "id": "session-sidebar-folder-item-open-by-press",
+    "from": "session-sidebar-folder-item-base",
+    "steps": [
+      { "press": "session-sidebar-folder-item-base-toggle" },
+      { "waitFor": "session-sidebar-folder-item-base-session" }
+    ]
+  },
+  {
+    "id": "session-sidebar-folder-item-open-by-enter",
+    "from": "session-sidebar-folder-item-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "session-sidebar-folder-item-base-session" }
+    ]
+  },
+  {
+    "id": "session-sidebar-folder-item-open-by-space",
+    "from": "session-sidebar-folder-item-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "session-sidebar-folder-item-base-session" }
+    ]
+  },
+  {
+    "id": "session-sidebar-folder-item-actions-on-focus",
+    "from": "session-sidebar-folder-item-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "session-sidebar-folder-item-base-new" }
+    ]
+  },
+  {
+    "id": "session-sidebar-folder-item-title-tooltip",
+    "from": "session-sidebar-folder-item-base",
+    "steps": [
+      { "hover": "session-sidebar-folder-item-base-title" },
+      { "waitFor": "session-sidebar-folder-item-base-tooltip" }
+    ]
+  },
+  {
+    "id": "session-sidebar-folder-item-create-session",
+    "from": "session-sidebar-folder-item-base",
+    "steps": [
+      { "hover": "session-sidebar-folder-item-base-toggle" },
+      { "press": "session-sidebar-folder-item-base-new" }
+    ]
+  },
+  {
+    "id": "session-sidebar-folder-item-delete-folder",
+    "from": "session-sidebar-folder-item-base",
+    "steps": [
+      { "hover": "session-sidebar-folder-item-base-toggle" },
+      { "press": "session-sidebar-folder-item-base-delete" }
+    ]
+  },
+  {
+    "id": "session-sidebar-folder-item-delete-archive",
+    "from": "session-sidebar-folder-item-archived",
+    "steps": [{ "press": "session-sidebar-folder-item-archived-delete" }]
+  },
+  {
+    "id": "session-sidebar-folder-item-local-rename",
+    "from": "session-sidebar-folder-item-base",
+    "steps": [
+      { "hover": "session-sidebar-folder-item-base-toggle" },
+      { "press": "session-sidebar-folder-item-base-rename" },
+      { "waitFor": "session-sidebar-folder-item-base-rename-input" }
+    ]
+  },
+  {
+    "id": "session-sidebar-folder-item-save-rename-by-enter",
+    "from": "session-sidebar-folder-item-rename-empty",
+    "steps": [
+      { "type": "session-sidebar-folder-item-rename-empty-rename-input", "text": "  Release folder  " },
+      { "key": "Enter" },
+      { "waitFor": "session-sidebar-folder-item-rename-empty-title" }
+    ]
+  },
+  {
+    "id": "session-sidebar-folder-item-save-rename-by-press",
+    "from": "session-sidebar-folder-item-renaming",
+    "steps": [
+      { "press": "session-sidebar-folder-item-renaming-rename-save" },
+      { "waitFor": "session-sidebar-folder-item-renaming-title" }
+    ]
+  },
+  {
+    "id": "session-sidebar-folder-item-cancel-rename-by-escape",
+    "from": "session-sidebar-folder-item-renaming",
+    "steps": [
+      { "key": "Escape" },
+      { "waitFor": "session-sidebar-folder-item-renaming-title" }
+    ]
+  },
+  {
+    "id": "session-sidebar-folder-item-cancel-rename-by-press",
+    "from": "session-sidebar-folder-item-renaming",
+    "steps": [
+      { "press": "session-sidebar-folder-item-renaming-rename-cancel" },
+      { "waitFor": "session-sidebar-folder-item-renaming-title" }
+    ]
+  }
+]

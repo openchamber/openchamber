@@ -1,0 +1,83 @@
+[
+  {
+    "id": "use-working-header-controls-base-scope-open",
+    "from": "use-working-header-controls-base",
+    "steps": [
+      {
+        "press": "use-working-header-controls-base-scope"
+      }
+    ]
+  },
+  {
+    "id": "use-working-header-controls-base-scope-escape",
+    "from": "use-working-header-controls-base",
+    "steps": [
+      {
+        "press": "use-working-header-controls-base-scope"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "use-working-header-controls-no-turn-scope-open",
+    "from": "use-working-header-controls-no-turn",
+    "steps": [
+      {
+        "press": "use-working-header-controls-no-turn-scope"
+      }
+    ]
+  },
+  {
+    "id": "use-working-header-controls-base-options-open",
+    "from": "use-working-header-controls-base",
+    "steps": [
+      {
+        "press": "use-working-header-controls-base-options"
+      }
+    ]
+  },
+  {
+    "id": "use-working-header-controls-many-options-open",
+    "from": "use-working-header-controls-many",
+    "steps": [
+      {
+        "press": "use-working-header-controls-many-options"
+      }
+    ]
+  },
+  {
+    "id": "use-working-header-controls-plain-options-open",
+    "from": "use-working-header-controls-plain",
+    "steps": [
+      {
+        "press": "use-working-header-controls-plain-options"
+      }
+    ]
+  },
+  {
+    "id": "use-working-header-controls-base-options-keyboard",
+    "from": "use-working-header-controls-base",
+    "steps": [
+      {
+        "focus": "use-working-header-controls-base-options"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "use-working-header-controls-base-options-escape",
+    "from": "use-working-header-controls-base",
+    "steps": [
+      {
+        "press": "use-working-header-controls-base-options"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  }
+]

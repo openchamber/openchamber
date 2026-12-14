@@ -1,0 +1,12 @@
+[
+  { "id": "vs-code-layout-rename-open", "from": "vs-code-layout-base", "steps": [{ "press": "vs-code-layout-base-actions" }, { "press": "vs-code-layout-base-rename-action" }, { "waitFor": "vs-code-layout-base-rename-field" }] },
+  { "id": "vs-code-layout-rename-cancel", "from": "vs-code-layout-base", "steps": [{ "press": "vs-code-layout-base-actions" }, { "press": "vs-code-layout-base-rename-action" }, { "type": "vs-code-layout-base-rename-field", "Discarded" }, { "key": "Escape" }] },
+  { "id": "vs-code-layout-rename-save", "from": "vs-code-layout-base", "steps": [{ "press": "vs-code-layout-base-actions" }, { "press": "vs-code-layout-base-rename-action" }, { "type": "vs-code-layout-base-rename-field", "  Renamed chat  " }, { "key": "Enter" }] },
+  { "id": "vs-code-layout-rename-outside", "from": "vs-code-layout-base", "steps": [{ "press": "vs-code-layout-base-actions" }, { "press": "vs-code-layout-base-rename-action" }, { "type": "vs-code-layout-base-rename-field", "Saved by click" }, { "press": "vs-code-layout-base-outside" }] },
+  { "id": "vs-code-layout-rename-session-switch", "from": "vs-code-layout-base", "steps": [{ "press": "vs-code-layout-base-actions" }, { "press": "vs-code-layout-base-rename-action" }, { "type": "vs-code-layout-base-rename-field", "Discarded" }, { "key": "F8" }] },
+  { "id": "vs-code-layout-compact-back", "from": "vs-code-layout-compact-chat", "steps": [{ "press": "vs-code-layout-compact-chat-back" }] },
+  { "id": "vs-code-layout-collapsed-sidebar", "from": "vs-code-layout-expanded", "steps": [{ "press": "vs-code-layout-expanded-toggle-sidebar" }] },
+  { "id": "vs-code-layout-toggle-sidebar-hover", "from": "vs-code-layout-expanded", "steps": [{ "hover": "vs-code-layout-expanded-toggle-sidebar" }] },
+  { "id": "vs-code-layout-work-overlay-open", "from": "vs-code-layout-overlay", "steps": [{ "press": "vs-code-layout-overlay-work-toggle" }] },
+  { "id": "vs-code-layout-work-status-disabled", "from": "vs-code-layout-work-status", "steps": [{ "press": "vs-code-layout-work-status-work-toggle" }] }
+]

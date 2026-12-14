@@ -1,5 +1,7 @@
 import { List, signal, Text, View } from "nsh";
+import type { Accessor } from "nsh";
 import { Data, MessageText } from "openchamber-native";
+import type { TranscriptState } from "openchamber-native";
 
 import { sessions, status, transcript } from "../sources/desktop-data";
 
@@ -80,17 +82,23 @@ function MessageRow(props: { row: () => import("openchamber-native").Row }) {
   );
 }
 
+const NO_ROWS: TranscriptState = { session: "", rows: [], loaded: false };
+
 function TranscriptView() {
+  // The rows' own accessor converts every row on each change, so only this screen asks for it.
+  const source = signal<{ read: Accessor<TranscriptState> } | null>(null);
+  void Promise.resolve(Data.transcriptRows()).then((read) => source.set({ read }));
+  const rows = () => (source()?.read() ?? NO_ROWS).rows;
   return (
     <View testID="transcript" class="flex-1">
       <View class="flex-row items-center justify-between border-b border-border px-4 py-2">
         <Text testID="status" class="text-xs text-foreground opacity-60">
           {`${status().state}${status().error ? ` · ${status().error}` : ""}`}
         </Text>
-        <Text testID="row-count" class="text-xs text-foreground opacity-60">{`${transcript().rows.length} messages`}</Text>
+        <Text testID="row-count" class="text-xs text-foreground opacity-60">{`${rows().length} messages`}</Text>
       </View>
       <List
-        each={transcript().rows}
+        each={rows()}
         keyExtractor={(row) => row.id}
         estimatedItemSize={80}
         alignment="bottom"

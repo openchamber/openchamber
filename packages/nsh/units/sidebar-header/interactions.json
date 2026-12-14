@@ -1,0 +1,10 @@
+[
+  { "id": "sidebar-header-menu-open", "from": "sidebar-header-base", "steps": [{ "press": "sidebar-header-base-display" }, { "waitFor": "sidebar-header-base-mark-all-read" }] },
+  { "id": "sidebar-header-menu-escaped", "from": "sidebar-header-base", "steps": [{ "press": "sidebar-header-base-display" }, { "waitFor": "sidebar-header-base-mark-all-read" }, { "key": "Escape" }] },
+  { "id": "sidebar-header-menu-arrow", "from": "sidebar-header-base", "steps": [{ "press": "sidebar-header-base-display" }, { "waitFor": "sidebar-header-base-select-sessions" }, { "key": "ArrowDown" }] },
+  { "id": "sidebar-header-customize-hovered", "from": "sidebar-header-base", "steps": [{ "hover": "sidebar-header-base-customize" }] },
+  { "id": "sidebar-header-display-hovered", "from": "sidebar-header-base", "steps": [{ "hover": "sidebar-header-base-display" }] },
+  { "id": "sidebar-header-customize-focus", "from": "sidebar-header-base", "steps": [{ "focus": "sidebar-header-base-customize" }] },
+  { "id": "sidebar-header-no-project-display-menu-open", "from": "sidebar-header-no-project-display", "steps": [{ "press": "sidebar-header-no-project-display-display" }, { "waitFor": "sidebar-header-no-project-display-mark-all-read" }] },
+  { "id": "sidebar-header-no-sections-menu-open", "from": "sidebar-header-no-sections", "steps": [{ "press": "sidebar-header-no-sections-display" }, { "waitFor": "sidebar-header-no-sections-mark-all-read" }] }
+]

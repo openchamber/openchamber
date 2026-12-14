@@ -1,0 +1,32 @@
+[
+  {
+    "id": "take-over-worktree-item-hover",
+    "from": "take-over-worktree-item-many",
+    "steps": [{ "hover": "take-over-worktree-item-many" }]
+  },
+  {
+    "id": "take-over-worktree-item-activate",
+    "from": "take-over-worktree-item-many",
+    "steps": [{ "press": "take-over-worktree-item-many" }]
+  },
+  {
+    "id": "take-over-worktree-item-keyboard-highlight",
+    "from": "take-over-worktree-item-one",
+    "steps": [{ "hover": "take-over-worktree-item-one" }, { "key": "ArrowDown" }, { "key": "ArrowDown" }]
+  },
+  {
+    "id": "take-over-worktree-item-keyboard-activate",
+    "from": "take-over-worktree-item-one",
+    "steps": [{ "hover": "take-over-worktree-item-one" }, { "key": "ArrowDown" }, { "key": "Enter" }]
+  },
+  {
+    "id": "take-over-worktree-item-keyboard-space",
+    "from": "take-over-worktree-item-one",
+    "steps": [{ "hover": "take-over-worktree-item-one" }, { "key": " " }]
+  },
+  {
+    "id": "take-over-worktree-item-escape",
+    "from": "take-over-worktree-item-one",
+    "steps": [{ "hover": "take-over-worktree-item-one" }, { "key": "Escape" }]
+  }
+]

@@ -1,0 +1,67 @@
+[
+  {
+    "id": "isolated-spaces-settings-turned-on",
+    "from": "isolated-spaces-settings-disabled",
+    "steps": [{ "focus": "isolated-spaces-settings-disabled-enabled" }, { "key": "Space" }, { "waitFor": "isolated-spaces-settings-disabled-idle-toggle" }]
+  },
+  {
+    "id": "isolated-spaces-settings-turned-off",
+    "from": "isolated-spaces-settings-enabled",
+    "steps": [{ "press": "isolated-spaces-settings-enabled-enabled" }]
+  },
+  {
+    "id": "isolated-spaces-settings-one-running-warning",
+    "from": "isolated-spaces-settings-one-running",
+    "steps": [{ "press": "isolated-spaces-settings-one-running-enabled" }, { "waitFor": "isolated-spaces-settings-one-running-notice" }]
+  },
+  {
+    "id": "isolated-spaces-settings-several-running-warning",
+    "from": "isolated-spaces-settings-several-running",
+    "steps": [{ "press": "isolated-spaces-settings-several-running-enabled" }, { "waitFor": "isolated-spaces-settings-several-running-notice" }]
+  },
+  {
+    "id": "isolated-spaces-settings-unknown-warning",
+    "from": "isolated-spaces-settings-unknown",
+    "steps": [{ "press": "isolated-spaces-settings-unknown-enabled" }, { "waitFor": "isolated-spaces-settings-unknown-notice" }]
+  },
+  {
+    "id": "isolated-spaces-settings-cancelled-stop",
+    "from": "isolated-spaces-settings-one-running",
+    "steps": [{ "press": "isolated-spaces-settings-one-running-enabled" }, { "focus": "isolated-spaces-settings-one-running-cancel" }, { "key": "Enter" }]
+  },
+  {
+    "id": "isolated-spaces-settings-still-running",
+    "from": "isolated-spaces-settings-partial-stop",
+    "steps": [{ "press": "isolated-spaces-settings-partial-stop-enabled" }, { "focus": "isolated-spaces-settings-partial-stop-confirm" }, { "key": "Enter" }]
+  },
+  {
+    "id": "isolated-spaces-settings-write-in-flight",
+    "from": "isolated-spaces-settings-switch-saving",
+    "steps": [{ "press": "isolated-spaces-settings-switch-saving-enabled" }]
+  },
+  {
+    "id": "isolated-spaces-settings-rejected-switch",
+    "from": "isolated-spaces-settings-switch-error",
+    "steps": [{ "press": "isolated-spaces-settings-switch-error-enabled" }]
+  },
+  {
+    "id": "isolated-spaces-settings-idle-enabled",
+    "from": "isolated-spaces-settings-idle-off",
+    "steps": [{ "focus": "isolated-spaces-settings-idle-off-idle-toggle" }, { "key": "Space" }, { "waitFor": "isolated-spaces-settings-idle-off-hours-field" }]
+  },
+  {
+    "id": "isolated-spaces-settings-hours-increased",
+    "from": "isolated-spaces-settings-enabled",
+    "steps": [{ "focus": "isolated-spaces-settings-enabled-hours-field" }, { "key": "ArrowUp" }, { "key": "Tab" }]
+  },
+  {
+    "id": "isolated-spaces-settings-idle-reset",
+    "from": "isolated-spaces-settings-enabled",
+    "steps": [{ "focus": "isolated-spaces-settings-enabled-reset" }, { "key": "Enter" }]
+  },
+  {
+    "id": "isolated-spaces-settings-idle-restored",
+    "from": "isolated-spaces-settings-idle-rollback",
+    "steps": [{ "press": "isolated-spaces-settings-idle-rollback-reset" }]
+  }
+]

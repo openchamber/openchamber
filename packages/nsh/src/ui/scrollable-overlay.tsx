@@ -2,6 +2,7 @@ import { cleanup, signal, View } from "nsh";
 import type { JSX, ScrollEvent, ScrollRef, ViewRef } from "nsh";
 import { Scrollbar } from "nsh/base";
 
+import { alwaysShowScrollbars } from "./overlay-scrollbar/overlay-scrollbar";
 import { ScrollShadow } from "./scroll-shadow";
 import type { ScrollShadowVisibility } from "./scroll-shadow";
 
@@ -12,6 +13,7 @@ export type ScrollableOverlayProps = {
   outerClass?: string;
   contentClass?: string;
   disableHorizontal?: boolean;
+  reserveScrollbar?: boolean;
   fillContainer?: boolean;
   useScrollShadow?: boolean;
   scrollShadowSize?: number;
@@ -45,7 +47,7 @@ export function ScrollableOverlay(props: ScrollableOverlayProps) {
   return (
     <View
       testID={props.frameTestID}
-      class={`relative min-h-0 w-full flex-col overflow-hidden pr-[6px] ${props.outerClass ?? ""}`}
+      class={`relative min-h-0 w-full flex-col overflow-hidden ${props.reserveScrollbar === false ? "pr-0" : "pr-[6px]"} ${props.outerClass ?? ""}`}
       onMouseEnter={() => {
         clearLeave();
         hovered.set(true);
@@ -80,7 +82,7 @@ export function ScrollableOverlay(props: ScrollableOverlayProps) {
       </ScrollShadow>
       <Scrollbar
         scroll={scroller()}
-        mode={hovered() ? "always" : "scrolling"}
+        mode={hovered() || alwaysShowScrollbars() ? "always" : "scrolling"}
         motion={{ idle: props.hideDelayMs ?? 1000, enter: 200, exit: 200 }}
         minThumbLength={props.minThumbSize ?? 32}
         class="absolute end-0 w-2.5 px-[3px] hover:px-[2px]"

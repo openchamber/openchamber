@@ -1,0 +1,12 @@
+[
+  { "id": "tracker-status-focus", "from": "tracker-linear", "steps": [{ "waitFor": "tracker-linear-status" }, { "focus": "tracker-linear-status" }] },
+  { "id": "tracker-status-hover", "from": "tracker-linear", "steps": [{ "waitFor": "tracker-linear-status" }, { "hover": "tracker-linear-status" }] },
+  { "id": "tracker-workflow-menu", "from": "tracker-linear", "steps": [{ "waitFor": "tracker-linear-status" }, { "focus": "tracker-linear-status" }, { "key": "Enter" }, { "waitFor": "tracker-linear-state-s-progress" }] },
+  { "id": "tracker-workflow-next", "from": "tracker-linear", "steps": [{ "press": "tracker-linear-status" }, { "waitFor": "tracker-linear-state-s-progress" }, { "key": "ArrowDown" }] },
+  { "id": "tracker-workflow-escape", "from": "tracker-linear", "steps": [{ "press": "tracker-linear-status" }, { "waitFor": "tracker-linear-state-s-progress" }, { "key": "Escape" }] },
+  { "id": "tracker-jira-done", "from": "tracker-jira", "steps": [{ "press": "tracker-jira-status" }, { "press": "tracker-jira-state-s-done" }] },
+  { "id": "tracker-pending-write", "from": "tracker-writing", "steps": [{ "press": "tracker-writing-status" }, { "press": "tracker-writing-state-s-done" }] },
+  { "id": "tracker-refusal-toast", "from": "tracker-refused", "steps": [{ "press": "tracker-refused-status" }, { "press": "tracker-refused-state-s-done" }] },
+  { "id": "tracker-error-toast", "from": "tracker-error", "steps": [{ "press": "tracker-error-status" }, { "press": "tracker-error-state-s-done" }] },
+  { "id": "tracker-status-uk", "from": "tracker-rtl", "steps": [{ "press": "tracker-uk" }, { "press": "tracker-rtl-status" }] }
+]

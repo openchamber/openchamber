@@ -1,0 +1,27 @@
+[
+  {
+    "id": "model-multi-select-empty-open",
+    "from": "model-multi-select-empty",
+    "steps": [{ "press": "model-multi-select-empty-add" }, { "waitFor": "model-multi-select-empty-popup" }]
+  },
+  {
+    "id": "model-multi-select-chips-open",
+    "from": "model-multi-select-chips",
+    "steps": [{ "press": "model-multi-select-chips-add" }, { "waitFor": "model-multi-select-chips-popup" }]
+  },
+  {
+    "id": "model-multi-select-chips-escape",
+    "from": "model-multi-select-chips",
+    "steps": [{ "press": "model-multi-select-chips-add" }, { "waitFor": "model-multi-select-chips-popup" }, { "key": "Escape" }]
+  },
+  {
+    "id": "model-multi-select-tooltip-hover",
+    "from": "model-multi-select-tooltip",
+    "steps": [{ "hover": "model-multi-select-tooltip-add" }, { "waitFor": "model-multi-select-tooltip-add-tooltip" }]
+  },
+  {
+    "id": "model-multi-select-chips-variant-open",
+    "from": "model-multi-select-chips",
+    "steps": [{ "press": "model-multi-select-chips-variant-0" }]
+  }
+]

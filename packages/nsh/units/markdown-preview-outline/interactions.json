@@ -1,0 +1,107 @@
+[
+  {
+    "id": "markdown-preview-outline-open-filtered",
+    "from": "markdown-preview-outline-open",
+    "steps": [{ "key": "f" }, { "waitFor": "markdown-preview-outline-open-command-1" }]
+  },
+  {
+    "id": "markdown-preview-outline-open-no-matches",
+    "from": "markdown-preview-outline-open",
+    "steps": [{ "key": "z" }, { "waitFor": "markdown-preview-outline-open-command-empty" }, { "key": "Enter" }]
+  },
+  {
+    "id": "markdown-preview-outline-open-arrow-down",
+    "from": "markdown-preview-outline-open",
+    "steps": [{ "key": "ArrowDown" }]
+  },
+  {
+    "id": "markdown-preview-outline-open-arrow-up-loops",
+    "from": "markdown-preview-outline-open",
+    "steps": [{ "key": "ArrowUp" }]
+  },
+  {
+    "id": "markdown-preview-outline-open-arrow-down-loops",
+    "from": "markdown-preview-outline-open",
+    "steps": [{ "key": "End" }, { "key": "ArrowDown" }]
+  },
+  {
+    "id": "markdown-preview-outline-open-home",
+    "from": "markdown-preview-outline-open",
+    "steps": [{ "key": "End" }, { "key": "Home" }]
+  },
+  {
+    "id": "markdown-preview-outline-open-ctrl-next",
+    "from": "markdown-preview-outline-open",
+    "steps": [{ "key": "Control+n" }, { "key": "Control+j" }]
+  },
+  {
+    "id": "markdown-preview-outline-open-ctrl-previous",
+    "from": "markdown-preview-outline-open",
+    "steps": [{ "key": "Control+p" }, { "key": "Control+k" }]
+  },
+  {
+    "id": "markdown-preview-outline-open-alt-arrows",
+    "from": "markdown-preview-outline-open",
+    "steps": [{ "key": "Alt+ArrowDown" }, { "key": "Alt+ArrowUp" }]
+  },
+  {
+    "id": "markdown-preview-outline-open-meta-arrows",
+    "from": "markdown-preview-outline-open",
+    "steps": [{ "key": "Meta+ArrowDown" }, { "key": "Meta+ArrowUp" }]
+  },
+  {
+    "id": "markdown-preview-outline-open-row-hover",
+    "from": "markdown-preview-outline-open",
+    "steps": [{ "hover": "markdown-preview-outline-open-command-3" }]
+  },
+  {
+    "id": "markdown-preview-outline-open-pointer-choice",
+    "from": "markdown-preview-outline-open",
+    "steps": [{ "press": "markdown-preview-outline-open-command-1" }]
+  },
+  {
+    "id": "markdown-preview-outline-open-keyboard-choice",
+    "from": "markdown-preview-outline-open",
+    "steps": [{ "key": "ArrowDown" }, { "key": "Enter" }]
+  },
+  {
+    "id": "markdown-preview-outline-open-escape",
+    "from": "markdown-preview-outline-open",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "markdown-preview-outline-open-escape-with-query",
+    "from": "markdown-preview-outline-open",
+    "steps": [{ "key": "z" }, { "waitFor": "markdown-preview-outline-open-command-empty" }, { "key": "Escape" }]
+  },
+  {
+    "id": "markdown-preview-outline-open-tab",
+    "from": "markdown-preview-outline-open",
+    "steps": [{ "key": "Tab" }, { "key": "Escape" }]
+  },
+  {
+    "id": "markdown-preview-outline-open-outside-press",
+    "from": "markdown-preview-outline-open",
+    "steps": [{ "press": "markdown-preview-outline-open-outside" }]
+  },
+  {
+    "id": "markdown-preview-outline-open-toggle",
+    "from": "markdown-preview-outline-open",
+    "steps": [
+      { "press": "markdown-preview-outline-open-toggle" },
+      { "press": "markdown-preview-outline-open-toggle" },
+      { "waitFor": "markdown-preview-outline-open-command-0" },
+      { "key": "ArrowDown" }
+    ]
+  },
+  {
+    "id": "markdown-preview-outline-hebrew",
+    "from": "markdown-preview-outline-rtl",
+    "steps": [{ "press": "markdown-preview-outline-rtl-locale-en" }, { "waitFor": "markdown-preview-outline-rtl-locale-he" }]
+  },
+  {
+    "id": "markdown-preview-outline-late-windowed",
+    "from": "markdown-preview-outline-late",
+    "steps": [{ "press": "markdown-preview-outline-late-arrive" }, { "waitFor": "markdown-preview-outline-late-command-1" }]
+  }
+]

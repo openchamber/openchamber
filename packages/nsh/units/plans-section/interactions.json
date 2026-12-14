@@ -1,0 +1,16 @@
+[
+  { "id": "plans-focus-row", "from": "plans-main", "steps": [{ "focus": "plans-main-row-first-open" }] },
+  { "id": "plans-open-with-keyboard", "from": "plans-main", "steps": [{ "focus": "plans-main-row-first-open" }, { "key": "Enter" }] },
+  { "id": "plans-reveal-actions", "from": "plans-main", "steps": [{ "hover": "plans-main-row-first-open" }] },
+  { "id": "plans-unpin", "from": "plans-main", "steps": [{ "focus": "plans-main-row-first-pin" }, { "key": "Space" }] },
+  { "id": "plans-context-menu", "from": "plans-main", "steps": [{ "focus": "plans-main-row-first-open" }, { "key": "Shift+F10" }] },
+  { "id": "plans-touch-menu", "from": "plans-main", "steps": [{ "press": "plans-set-mobile" }, { "press": "plans-main-row-shared-more" }] },
+  { "id": "plans-new-title", "from": "plans-main", "steps": [{ "type": "plans-main-composer-input", "text": "Prepare the release" }] },
+  { "id": "plans-created", "from": "plans-main", "steps": [{ "type": "plans-main-composer-input", "text": "Prepare the release" }, { "key": "Enter" }] },
+  { "id": "plans-create-refused", "from": "plans-main", "steps": [{ "type": "plans-main-composer-input", "text": "Refused plan" }, { "key": "Enter" }] },
+  { "id": "plans-import-complete", "from": "plans-main", "steps": [{ "press": "plans-main-import" }] },
+  { "id": "plans-import-empty", "from": "plans-empty", "steps": [{ "press": "plans-empty-import" }] },
+  { "id": "plans-import-failed", "from": "plans-no-results", "steps": [{ "press": "plans-no-results-import" }] },
+  { "id": "plans-import-pending", "from": "plans-narrow", "steps": [{ "press": "plans-narrow-import" }] },
+  { "id": "plans-arabic", "from": "plans-rtl", "steps": [{ "press": "plans-set-ar" }] }
+]

@@ -1,0 +1,85 @@
+[
+  {
+    "id": "search-in-menu-open",
+    "from": "search-in-menu-base",
+    "steps": [{"press": "search-in-menu-base"}, {"waitFor": "search-in-menu-base-everything"}]
+  },
+  {
+    "id": "search-in-menu-select-user",
+    "from": "search-in-menu-titles",
+    "steps": [{"press": "search-in-menu-titles"}, {"waitFor": "search-in-menu-titles-user"}, {"press": "search-in-menu-titles-user"}]
+  },
+  {
+    "id": "search-in-menu-scopes-and-actions",
+    "from": "search-in-menu-titles",
+    "steps": [{"press": "search-in-menu-titles"}, {"waitFor": "search-in-menu-titles-action"}]
+  },
+  {
+    "id": "search-in-menu-hover-tooltip",
+    "from": "search-in-menu-base",
+    "steps": [{"hover": "search-in-menu-base"}, {"waitFor": "search-in-menu-base-tooltip"}]
+  },
+  {
+    "id": "search-in-menu-keyboard-highlight",
+    "from": "search-in-menu-base",
+    "steps": [{"key": "Tab"}, {"key": "ArrowDown"}, {"waitFor": "search-in-menu-base-everything"}, {"key": "ArrowDown"}]
+  },
+  {
+    "id": "search-in-menu-keyboard-select",
+    "from": "search-in-menu-base",
+    "steps": [{"key": "Tab"}, {"key": "ArrowDown"}, {"waitFor": "search-in-menu-base-everything"}, {"key": "ArrowDown"}, {"key": "Enter"}]
+  },
+  {
+    "id": "search-in-menu-escape",
+    "from": "search-in-menu-base",
+    "steps": [{"key": "Tab"}, {"key": "Enter"}, {"waitFor": "search-in-menu-base-everything"}, {"key": "Escape"}]
+  },
+  {
+    "id": "search-in-menu-mobile-open",
+    "from": "search-in-menu-mobile",
+    "steps": [{"press": "search-in-menu-mobile"}, {"waitFor": "search-in-menu-mobile-user"}]
+  },
+  {
+    "id": "search-in-menu-narrow-disabled-action",
+    "from": "search-in-menu-narrow",
+    "steps": [{"press": "search-in-menu-narrow"}, {"waitFor": "search-in-menu-narrow-action"}]
+  },
+  {
+    "id": "search-in-menu-fallback-open",
+    "from": "search-in-menu-fallback",
+    "steps": [{"press": "search-in-menu-fallback"}, {"waitFor": "search-in-menu-fallback-everything"}]
+  },
+  {
+    "id": "search-in-menu-actions-only",
+    "from": "search-in-menu-titles",
+    "steps": [{"press": "search-in-menu-availability"}, {"press": "search-in-menu-titles"}, {"waitFor": "search-in-menu-titles-action"}]
+  },
+  {
+    "id": "search-in-menu-no-actions-or-scopes",
+    "from": "search-in-menu-base",
+    "steps": [{"press": "search-in-menu-availability"}]
+  },
+  {
+    "id": "search-in-menu-restore-scopes",
+    "from": "search-in-menu-titles",
+    "steps": [
+      {"press": "search-in-menu-titles"},
+      {"waitFor": "search-in-menu-titles-user"},
+      {"press": "search-in-menu-titles-user"},
+      {"press": "search-in-menu-availability"},
+      {"press": "search-in-menu-availability"},
+      {"press": "search-in-menu-titles"},
+      {"waitFor": "search-in-menu-titles-user"}
+    ]
+  },
+  {
+    "id": "search-in-menu-rtl-translated-open",
+    "from": "search-in-menu-rtl",
+    "steps": [{"press": "search-in-menu-arabic"}, {"waitFor": "search-in-menu-arabic-ready"}, {"press": "search-in-menu-rtl"}, {"waitFor": "search-in-menu-rtl-everything"}]
+  },
+  {
+    "id": "search-in-menu-rtl-translated-tooltip",
+    "from": "search-in-menu-rtl",
+    "steps": [{"press": "search-in-menu-arabic"}, {"waitFor": "search-in-menu-arabic-ready"}, {"hover": "search-in-menu-rtl"}, {"waitFor": "search-in-menu-rtl-tooltip"}]
+  }
+]

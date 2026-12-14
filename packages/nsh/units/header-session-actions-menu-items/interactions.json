@@ -1,0 +1,7 @@
+[
+  { "id": "header-session-archive-pressed", "from": "active", "steps": [{ "press": "header-session-action-archive" }] },
+  { "id": "header-session-archive-hover", "from": "current", "steps": [{ "hover": "header-session-action-archive" }] },
+  { "id": "header-session-archive-key", "from": "current", "steps": [{ "focus": "header-session-action-archive" }, { "key": "Enter" }] },
+  { "id": "header-session-restore-pressed", "from": "archived", "steps": [{ "press": "header-session-action-restore" }] },
+  { "id": "header-session-restore-failed", "from": "restore-failure", "steps": [{ "press": "header-session-action-restore" }] }
+]

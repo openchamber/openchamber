@@ -1,0 +1,9 @@
+[
+  {
+    "id": "provider-auth-method-cards-oauth-opened",
+    "from": "provider-auth-method-cards-accounts",
+    "steps": [
+      { "press": "provider-auth-method-cards-accounts-oauth" }
+    ]
+  }
+]

@@ -1,0 +1,67 @@
+[
+  {
+    "id": "session-goal-row-hover-pause",
+    "from": "session-goal-row-evaluating",
+    "steps": [
+      { "hover": "session-goal-row-evaluating-tooltip-trigger" },
+      { "waitFor": "session-goal-row-evaluating-tooltip" }
+    ]
+  },
+  {
+    "id": "session-goal-row-hover-resume",
+    "from": "session-goal-row-paused",
+    "steps": [
+      { "hover": "session-goal-row-paused-tooltip-trigger" },
+      { "waitFor": "session-goal-row-paused-tooltip" }
+    ]
+  },
+  {
+    "id": "session-goal-row-pause-pressed",
+    "from": "session-goal-row-evaluating",
+    "steps": [
+      { "press": "session-goal-row-evaluating-action" },
+      { "waitFor": "session-goal-row-evaluating-status-paused" }
+    ]
+  },
+  {
+    "id": "session-goal-row-resume-pressed",
+    "from": "session-goal-row-paused",
+    "steps": [
+      { "press": "session-goal-row-paused-action" },
+      { "waitFor": "session-goal-row-paused-status-active" }
+    ]
+  },
+  {
+    "id": "session-goal-row-resume-failed",
+    "from": "session-goal-row-failure",
+    "steps": [
+      { "press": "session-goal-row-failure-action" },
+      { "waitFor": "session-goal-row-action-failed" }
+    ]
+  },
+  {
+    "id": "session-goal-row-focus-action",
+    "from": "session-goal-row-evaluating",
+    "steps": [
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "session-goal-row-keyboard-pause",
+    "from": "session-goal-row-evaluating",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "session-goal-row-evaluating-status-paused" }
+    ]
+  },
+  {
+    "id": "session-goal-row-space-pause",
+    "from": "session-goal-row-evaluating",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "session-goal-row-evaluating-status-paused" }
+    ]
+  }
+]

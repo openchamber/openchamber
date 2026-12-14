@@ -1,0 +1,4 @@
+[
+  { "id": "space-chat-placeholder-stopped-focus", "from": "space-chat-placeholder-stopped", "steps": [{ "focus": "space-chat-placeholder-stopped-start" }] },
+  { "id": "space-chat-placeholder-stopped-hover", "from": "space-chat-placeholder-stopped", "steps": [{ "hover": "space-chat-placeholder-stopped-start" }] }
+]

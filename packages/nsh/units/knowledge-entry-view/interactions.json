@@ -1,0 +1,96 @@
+[
+  {
+    "id": "knowledge-entry-view-hover",
+    "from": "knowledge-entry-view-base",
+    "steps": [
+      { "hover": "knowledge-entry-view-base-back" },
+      { "waitFor": "knowledge-entry-view-base-back-tooltip" }
+    ]
+  },
+  {
+    "id": "knowledge-entry-view-rtl-hover",
+    "from": "knowledge-entry-view-rtl",
+    "steps": [
+      { "hover": "knowledge-entry-view-rtl-back" },
+      { "waitFor": "knowledge-entry-view-rtl-back-tooltip" }
+    ]
+  },
+  {
+    "id": "knowledge-entry-view-keyboard-focus",
+    "from": "knowledge-entry-view-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "knowledge-entry-view-base-back-tooltip" }
+    ]
+  },
+  {
+    "id": "knowledge-entry-view-dismiss-tooltip",
+    "from": "knowledge-entry-view-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "knowledge-entry-view-base-back-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "knowledge-entry-view-back-press",
+    "from": "knowledge-entry-view-base",
+    "steps": [
+      { "press": "knowledge-entry-view-base-back" },
+      { "waitFor": "knowledge-entry-view-base-returned" }
+    ]
+  },
+  {
+    "id": "knowledge-entry-view-back-enter",
+    "from": "knowledge-entry-view-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "knowledge-entry-view-base-returned" }
+    ]
+  },
+  {
+    "id": "knowledge-entry-view-back-space",
+    "from": "knowledge-entry-view-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "knowledge-entry-view-base-returned" }
+    ]
+  },
+  {
+    "id": "knowledge-entry-view-action-press",
+    "from": "knowledge-entry-view-base",
+    "steps": [
+      { "press": "knowledge-entry-view-base-action" }
+    ]
+  },
+  {
+    "id": "knowledge-entry-view-action-then-escape",
+    "from": "knowledge-entry-view-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "key": "Escape" },
+      { "waitFor": "knowledge-entry-view-base-returned" }
+    ]
+  },
+  {
+    "id": "knowledge-entry-view-editor-escape",
+    "from": "knowledge-entry-view-hidden-back",
+    "steps": [
+      { "type": "knowledge-entry-view-hidden-back-editor", "text": "Draft" },
+      { "key": "Escape" },
+      { "waitFor": "knowledge-entry-view-hidden-back-returned" }
+    ]
+  },
+  {
+    "id": "knowledge-entry-view-standalone-press",
+    "from": "knowledge-entry-view-standalone",
+    "steps": [
+      { "press": "knowledge-entry-view-standalone" },
+      { "waitFor": "knowledge-entry-view-standalone-returned" }
+    ]
+  }
+]

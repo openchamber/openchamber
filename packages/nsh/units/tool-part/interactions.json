@@ -1,0 +1,4 @@
+[
+  { "id": "expand-row", "from": "tool-part-collapsed", "steps": [{ "press": "tool-part-collapsed-row" }] },
+  { "id": "expand-row-keyboard", "from": "tool-part-collapsed", "steps": [{ "focus": "tool-part-collapsed-row" }, { "key": "Enter" }] }
+]

@@ -1,0 +1,96 @@
+[
+  {
+    "id": "plan-conflict-dialog-opened",
+    "from": "plan-conflict-dialog-closed",
+    "steps": [{ "press": "plan-conflict-dialog-closed-open" }, { "waitFor": "plan-conflict-dialog-closed-local" }]
+  },
+  {
+    "id": "plan-conflict-dialog-hover",
+    "from": "plan-conflict-dialog",
+    "steps": [{ "waitFor": "plan-conflict-dialog-local" }, { "hover": "plan-conflict-dialog-local" }]
+  },
+  {
+    "id": "plan-conflict-dialog-local-selected",
+    "from": "plan-conflict-dialog",
+    "steps": [
+      { "waitFor": "plan-conflict-dialog-local" },
+      { "press": "plan-conflict-dialog-local" },
+      { "press": "plan-conflict-dialog-previous" }
+    ]
+  },
+  {
+    "id": "plan-conflict-dialog-remote-selected",
+    "from": "plan-conflict-dialog-single",
+    "steps": [{ "waitFor": "plan-conflict-dialog-single-remote" }, { "press": "plan-conflict-dialog-single-remote" }]
+  },
+  {
+    "id": "plan-conflict-dialog-both-selected",
+    "from": "plan-conflict-dialog-single",
+    "steps": [{ "waitFor": "plan-conflict-dialog-single-both" }, { "press": "plan-conflict-dialog-single-both" }]
+  },
+  {
+    "id": "plan-conflict-dialog-next-part",
+    "from": "plan-conflict-dialog",
+    "steps": [{ "waitFor": "plan-conflict-dialog-next" }, { "press": "plan-conflict-dialog-next" }]
+  },
+  {
+    "id": "plan-conflict-dialog-keyboard-choice",
+    "from": "plan-conflict-dialog-single",
+    "steps": [{ "waitFor": "plan-conflict-dialog-single-local" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "plan-conflict-dialog-escaped",
+    "from": "plan-conflict-dialog",
+    "steps": [{ "waitFor": "plan-conflict-dialog-local" }, { "key": "Escape" }, { "waitFor": "plan-conflict-dialog-open" }]
+  },
+  {
+    "id": "plan-conflict-dialog-cancelled",
+    "from": "plan-conflict-dialog",
+    "steps": [{ "press": "plan-conflict-dialog-cancel" }, { "waitFor": "plan-conflict-dialog-open" }]
+  },
+  {
+    "id": "plan-conflict-dialog-closed-by-cross",
+    "from": "plan-conflict-dialog",
+    "steps": [{ "press": "plan-conflict-dialog-close" }, { "waitFor": "plan-conflict-dialog-open" }]
+  },
+  {
+    "id": "plan-conflict-dialog-saving",
+    "from": "plan-conflict-dialog-pending",
+    "steps": [
+      { "waitFor": "plan-conflict-dialog-pending-local" },
+      { "press": "plan-conflict-dialog-pending-local" },
+      { "press": "plan-conflict-dialog-pending-resolve" }
+    ]
+  },
+  {
+    "id": "plan-conflict-dialog-saved",
+    "from": "plan-conflict-dialog",
+    "steps": [
+      { "waitFor": "plan-conflict-dialog-local" },
+      { "press": "plan-conflict-dialog-local" },
+      { "press": "plan-conflict-dialog-both" },
+      { "press": "plan-conflict-dialog-resolve" },
+      { "waitFor": "plan-conflict-dialog-notice" }
+    ]
+  },
+  {
+    "id": "plan-conflict-dialog-save-changed",
+    "from": "plan-conflict-dialog-changed",
+    "steps": [
+      { "waitFor": "plan-conflict-dialog-changed-remote" },
+      { "press": "plan-conflict-dialog-changed-remote" },
+      { "press": "plan-conflict-dialog-changed-resolve" },
+      { "waitFor": "plan-conflict-dialog-changed-notice" }
+    ]
+  },
+  {
+    "id": "plan-conflict-dialog-save-failed",
+    "from": "plan-conflict-dialog-failed",
+    "steps": [
+      { "waitFor": "plan-conflict-dialog-failed-remote" },
+      { "press": "plan-conflict-dialog-failed-remote" },
+      { "press": "plan-conflict-dialog-failed-resolve" },
+      { "waitFor": "plan-conflict-dialog-failed-notice" }
+    ]
+  }
+]

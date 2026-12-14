@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const RULES = ['gatekeeper-standard-library', 'host-seam-imports', 'nsh-platform-font', 'nsh-scrollbar-thumb-id', 'no-app-imports-in-opencode', 'no-module-mocks-in-tests', 'no-real-waits-in-tests', 'no-source-text-in-tests', 'no-comments', 'no-cross-runtime-imports', 'no-effects-in-components', 'no-raw-fetch', 'no-timers', 'no-wire-client-imports', 'no-valueof-type-escape', 'origin-check-awaited'];
+const RULES = ['gatekeeper-standard-library', 'host-seam-imports', 'nsh-button-bare-icon-image', 'nsh-lone-spread-props', 'nsh-platform-font', 'nsh-scroll-child-full-height', 'nsh-scrollbar-thumb-id', 'no-app-imports-in-opencode', 'no-module-mocks-in-tests', 'no-real-waits-in-tests', 'no-source-text-in-tests', 'no-comments', 'no-cross-runtime-imports', 'no-effects-in-components', 'no-raw-fetch', 'no-timers', 'no-wire-client-imports', 'no-valueof-type-escape', 'origin-check-awaited'];
 
 const FILES = {
   'packages/web/server/lib/type-escape.ts': [
@@ -216,6 +216,58 @@ const FILES = {
     'export const d = <Scrollbar thumbTestID="thumb" />;',
     'export const e = platform.os === "macos" && { fontFamily: "Menlo" };',
   ],
+  'packages/nsh/src/ui/spread.tsx': [
+    'type Box = { title?: string };',
+    'type Props = { pinList?: Box; view: { stash: Box }; folderTarget?: Box; settings?: { git?: Box } };',
+    'declare const Card: (props: Box) => unknown, props: Props, mobile: () => boolean;',
+    'const { folderTarget } = props;',
+    'export const a = <Card {...props.pinList} />;',
+    'export const b = <Card {...props.settings?.git} />;',
+    'export const c = <Card {...folderTarget} />;',
+    'export const d = props.pinList ? <Card {...props.pinList} /> : null;',
+    'export const e = mobile() && props.pinList ? <Card {...props.pinList} /> : null;',
+    'export const f = <Card {...(props.pinList ?? {})} />;',
+    'export const g = <Card {...props.view.stash} />;',
+    'export const h = <Card {...props.pinList} title="x" />;',
+    'export const i = <Card {...props.pinList}>x</Card>;',
+    'export const j = props.settings?.git && <Card {...props.settings.git} />;',
+    'export const k = <Card {...props.pinList} {...props.view.stash} />;',
+  ],
+  'packages/nsh/src/ui/button-icon.tsx': [
+    'import { Image, Text } from "nsh";',
+    'import { Button } from "./button";',
+    'declare const Icon: (props: { name: string }) => unknown, icons: Record<string, string>, busy: boolean, logo: string;',
+    'export const a = <Button><Image src={icons["add"]} /><Text>Add</Text></Button>;',
+    'export const b = <Button>{busy ? <Image src={icons[busy ? "loader-4" : "check"]} /> : null}</Button>;',
+    'export const c = <Button><Image src={icons.add} /></Button>;',
+    'export const d = <Button><Icon name="add" /></Button>;',
+    'export const e = <Button><Image src={logo} /></Button>;',
+    'export const f = <Button><Text><Image src={icons["add"]} /></Text></Button>;',
+  ],
+  'packages/nsh/src/app/diff/button-alias.tsx': [
+    'import { Image } from "nsh";',
+    'import { Button as AppButton } from "../../ui/button";',
+    'import { Button } from "nsh/base";',
+    'declare const icons: Record<string, string>;',
+    'export const a = <AppButton><Image src={icons.close} /></AppButton>;',
+    'export const b = <Button><Image src={icons.close} /></Button>;',
+  ],
+  'packages/nsh/src/ui/scroll-fill.tsx': [
+    'import { Scroll, View } from "nsh";',
+    'declare const ScrollableOverlay: (props: { contentClass?: string; outerClass?: string; children?: unknown }) => unknown, ScrollShadow: (props: { orientation?: string; children?: unknown }) => unknown;',
+    'declare const ErrorBoundary: (props: { children?: unknown }) => unknown, Clearance: { Provider: (props: { value: number; children?: unknown }) => unknown }, props: { children?: unknown }, page: () => unknown, fills: string, open: boolean;',
+    'export const a = <ScrollableOverlay outerClass="flex-1 min-h-0"><ErrorBoundary>{props.children}</ErrorBoundary></ScrollableOverlay>;',
+    'export const b = <ScrollableOverlay outerClass="min-h-0 flex-1"><Clearance.Provider value={8}><ErrorBoundary>{page()}</ErrorBoundary></Clearance.Provider></ScrollableOverlay>;',
+    'export const c = <Scroll><View class="h-full flex-col" /></Scroll>;',
+    'export const d = <ScrollShadow>{open ? <View class={`p-3 ${open ? "h-[100%]" : ""}`} /> : null}</ScrollShadow>;',
+    'export const e = <ScrollableOverlay contentClass="grow"><ErrorBoundary>{props.children}</ErrorBoundary></ScrollableOverlay>;',
+    'export const f = <ScrollableOverlay contentClass={fills}><View class="h-full" /></ScrollableOverlay>;',
+    'export const g = <Scroll contentClass="grow p-4"><View class="h-full" /></Scroll>;',
+    'export const h = <Scroll horizontal><View class="h-full flex-row" /></Scroll>;',
+    'export const i = <ScrollShadow orientation="horizontal"><View class="h-full" /></ScrollShadow>;',
+    'export const j = <Scroll><View class="min-h-full max-h-full" /><View><View class="h-full" /></View></Scroll>;',
+    'export const k = <ScrollableOverlay><ErrorBoundary><View class="p-2" /></ErrorBoundary>{props.children}</ScrollableOverlay>;',
+  ],
   'scripts/tool.mjs': ['// a script comment', 'setTimeout(() => {}, 0);'],
   'packages/ui/src/lib/i18n/messages/panel.i18n.ts': ['// Shown under the panel title.', "export const panel = { title: 'Panel' };"],
 };
@@ -266,6 +318,19 @@ test('a product component takes no effect, timer, bare fetch, wire type or runti
 test('the native port picks no font family by platform and names the scrollbar thumb, not its track', () => {
   assert.deepEqual(linesOf('packages/nsh/src/ui/badge.tsx', 'nsh-platform-font'), [3, 7]);
   assert.deepEqual(linesOf('packages/nsh/src/ui/badge.tsx', 'nsh-scrollbar-thumb-id'), [5]);
+});
+
+test('the native port spreads an optional props object alone into a component only once it is known to exist', () => {
+  assert.deepEqual(linesOf('packages/nsh/src/ui/spread.tsx', 'nsh-lone-spread-props'), [5, 6, 7]);
+});
+
+test('a native Button draws its icon with Icon, so it narrows its padding like React', () => {
+  assert.deepEqual(linesOf('packages/nsh/src/ui/button-icon.tsx', 'nsh-button-bare-icon-image'), [4, 5, 6]);
+  assert.deepEqual(linesOf('packages/nsh/src/app/diff/button-alias.tsx', 'nsh-button-bare-icon-image'), [5]);
+});
+
+test('the native port puts no full-height child into a scroll whose content view does not grow', () => {
+  assert.deepEqual(linesOf('packages/nsh/src/ui/scroll-fill.tsx', 'nsh-scroll-child-full-height'), [4, 5, 6, 7]);
 });
 
 test('the host seams are imported through the alias the native shell replaces', () => {

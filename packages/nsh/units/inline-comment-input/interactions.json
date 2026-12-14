@@ -1,0 +1,98 @@
+[
+  {
+    "id": "inline-comment-input-line-typed",
+    "from": "inline-comment-input-line",
+    "steps": [
+      {
+        "type": "inline-comment-input-line-text-field",
+        "text": "Rename this variable."
+      }
+    ]
+  },
+  {
+    "id": "inline-comment-input-floating-typed",
+    "from": "inline-comment-input-floating",
+    "steps": [
+      {
+        "type": "inline-comment-input-floating-text-field",
+        "text": "Looks good."
+      }
+    ]
+  },
+  {
+    "id": "inline-comment-input-cancel-hover",
+    "from": "inline-comment-input-lines",
+    "steps": [
+      {
+        "hover": "inline-comment-input-lines-cancel"
+      }
+    ]
+  },
+  {
+    "id": "inline-comment-input-save-hover",
+    "from": "inline-comment-input-lines",
+    "steps": [
+      {
+        "hover": "inline-comment-input-lines-save"
+      }
+    ]
+  },
+  {
+    "id": "inline-comment-input-suggested",
+    "from": "inline-comment-input-review",
+    "steps": [
+      {
+        "press": "inline-comment-input-review-suggest"
+      }
+    ]
+  },
+  {
+    "id": "inline-comment-input-review-adding-pressed",
+    "from": "inline-comment-input-review-adding",
+    "steps": [
+      {
+        "press": "inline-comment-input-review-adding-add-to-review"
+      }
+    ]
+  },
+  {
+    "id": "inline-comment-input-line-typed-cleared",
+    "from": "inline-comment-input-line",
+    "steps": [
+      {
+        "type": "inline-comment-input-line-text-field",
+        "text": "x"
+      },
+      {
+        "key": "Backspace"
+      }
+    ]
+  },
+  {
+    "id": "inline-comment-input-lines-save-focused",
+    "from": "inline-comment-input-lines",
+    "steps": [
+      {
+        "focus": "inline-comment-input-lines-save"
+      }
+    ]
+  },
+  {
+    "id": "inline-comment-input-floating-text-cancel-focused",
+    "from": "inline-comment-input-floating-text",
+    "steps": [
+      {
+        "focus": "inline-comment-input-floating-text-cancel"
+      }
+    ]
+  },
+  {
+    "id": "inline-comment-input-review-suggest-hover",
+    "from": "inline-comment-input-review",
+    "steps": [
+      {
+        "hover": "inline-comment-input-review-suggest"
+      }
+    ]
+  }
+]

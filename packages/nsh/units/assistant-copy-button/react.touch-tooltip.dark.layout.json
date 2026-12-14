@@ -1,0 +1,157 @@
+{
+  "source": "react",
+  "unit": "assistant-copy-button",
+  "scheme": "dark",
+  "scale": 2,
+  "root": {
+    "width": 192,
+    "height": 112,
+    "background": "#120f0eff",
+    "color": "#ebe7dcff"
+  },
+  "nodes": [
+    {
+      "testID": "assistant-copy-touch-tooltip-button",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 84,
+        "y": 44,
+        "width": 24,
+        "height": 24
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 13.5,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "assistant-copy-touch-tooltip-icon",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 88,
+        "y": 48,
+        "width": 16,
+        "height": 16
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 13.5,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "assistant-copy-touch-tooltip-tooltip",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 45.5,
+        "y": 6,
+        "width": 101.296875,
+        "height": 32
+      },
+      "background": "#1b1917a3",
+      "color": "#ebe7dcff",
+      "border": {
+        "width": 1,
+        "color": "#24222286"
+      },
+      "opacity": 1,
+      "radius": 12,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": "Copy answer",
+      "textBounds": {
+        "x": 58.5,
+        "y": 13,
+        "width": 75.296875,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#1b1917a3",
+          "color": "#ebe7dcff",
+          "border": {
+            "width": 1,
+            "color": "#24222286"
+          },
+          "opacity": 1
+        },
+        "active": {
+          "background": "#1b1917a3",
+          "color": "#ebe7dcff",
+          "border": {
+            "width": 1,
+            "color": "#24222286"
+          },
+          "opacity": 1
+        }
+      }
+    }
+  ]
+}

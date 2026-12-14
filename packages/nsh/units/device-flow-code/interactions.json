@@ -1,0 +1,52 @@
+[
+  {
+    "id": "device-flow-code-open-press",
+    "from": "device-flow-code-base",
+    "steps": [{ "press": "device-flow-code-base-open" }]
+  },
+  {
+    "id": "device-flow-code-cancel-press",
+    "from": "device-flow-code-base",
+    "steps": [{ "press": "device-flow-code-base-cancel" }]
+  },
+  {
+    "id": "device-flow-code-disabled-open-press",
+    "from": "device-flow-code-disabled",
+    "steps": [{ "press": "device-flow-code-disabled-open" }]
+  },
+  {
+    "id": "device-flow-code-open-hover",
+    "from": "device-flow-code-base",
+    "steps": [{ "hover": "device-flow-code-base-open" }]
+  },
+  {
+    "id": "device-flow-code-cancel-hover",
+    "from": "device-flow-code-base",
+    "steps": [{ "hover": "device-flow-code-base-cancel" }]
+  },
+  {
+    "id": "device-flow-code-open-keyboard",
+    "from": "device-flow-code-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "device-flow-code-cancel-keyboard",
+    "from": "device-flow-code-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "device-flow-code-open-focus",
+    "from": "device-flow-code-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "device-flow-code-cancel-focus",
+    "from": "device-flow-code-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }]
+  },
+  {
+    "id": "device-flow-code-skip-disabled-cancel",
+    "from": "device-flow-code-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  }
+]

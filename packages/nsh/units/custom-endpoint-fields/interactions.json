@@ -1,0 +1,162 @@
+[
+  {
+    "id": "custom-endpoint-fields-draft",
+    "from": "custom-endpoint-fields-empty",
+    "steps": [
+      { "press": "custom-endpoint-fields-empty-decisions" },
+      { "type": "custom-endpoint-fields-empty-url", "text": "https://gateway.example.com/v1/decisions" },
+      { "type": "custom-endpoint-fields-empty-model", "text": "openai/gpt-5-mini" },
+      { "type": "custom-endpoint-fields-empty-key", "text": " fixture-only " }
+    ]
+  },
+  {
+    "id": "custom-endpoint-fields-enter-save",
+    "from": "custom-endpoint-fields-empty",
+    "steps": [
+      { "type": "custom-endpoint-fields-empty-url", "text": "https://jev.example.com/v1/systemone" },
+      { "type": "custom-endpoint-fields-empty-model", "text": "  jev-latest  " },
+      { "type": "custom-endpoint-fields-empty-key", "text": " fixture-only " },
+      { "key": "Enter" },
+      { "waitFor": "custom-endpoint-fields-empty-remove" }
+    ]
+  },
+  {
+    "id": "custom-endpoint-fields-keyboard-format",
+    "from": "custom-endpoint-fields-empty",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "custom-endpoint-fields-hover-field",
+    "from": "custom-endpoint-fields-empty",
+    "steps": [{ "hover": "custom-endpoint-fields-empty-url" }]
+  },
+  {
+    "id": "custom-endpoint-fields-focus-field",
+    "from": "custom-endpoint-fields-empty",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "custom-endpoint-fields-section-hint",
+    "from": "custom-endpoint-fields-empty",
+    "steps": [
+      { "press": "custom-endpoint-fields-empty-section-info" },
+      { "waitFor": "custom-endpoint-fields-empty-section-info-popup" }
+    ]
+  },
+  {
+    "id": "custom-endpoint-fields-keyboard-hint",
+    "from": "custom-endpoint-fields-empty",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "custom-endpoint-fields-empty-section-info-popup" }
+    ]
+  },
+  {
+    "id": "custom-endpoint-fields-format-hint",
+    "from": "custom-endpoint-fields-empty",
+    "steps": [
+      { "hover": "custom-endpoint-fields-empty-format-info" },
+      { "waitFor": "custom-endpoint-fields-empty-format-info-popup" }
+    ]
+  },
+  {
+    "id": "custom-endpoint-fields-url-hint-closed",
+    "from": "custom-endpoint-fields-empty",
+    "steps": [
+      { "press": "custom-endpoint-fields-empty-url-info" },
+      { "waitFor": "custom-endpoint-fields-empty-url-info-popup" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "custom-endpoint-fields-key-hint",
+    "from": "custom-endpoint-fields-empty",
+    "steps": [
+      { "press": "custom-endpoint-fields-empty-key-info" },
+      { "waitFor": "custom-endpoint-fields-empty-key-info-popup" }
+    ]
+  },
+  {
+    "id": "custom-endpoint-fields-saved-test",
+    "from": "custom-endpoint-fields-redacted",
+    "steps": [{ "press": "custom-endpoint-fields-redacted-test" }]
+  },
+  {
+    "id": "custom-endpoint-fields-redacted-edited",
+    "from": "custom-endpoint-fields-redacted",
+    "steps": [{ "press": "custom-endpoint-fields-redacted-systemone" }]
+  },
+  {
+    "id": "custom-endpoint-fields-busy",
+    "from": "custom-endpoint-fields-redacted",
+    "steps": [{ "press": "custom-endpoint-fields-redacted-remove" }]
+  },
+  {
+    "id": "custom-endpoint-fields-error",
+    "from": "custom-endpoint-fields-redacted",
+    "steps": [
+      { "type": "custom-endpoint-fields-redacted-url", "text": "https://replacement.example.com/v1/decisions" },
+      { "press": "custom-endpoint-fields-redacted-save" },
+      { "waitFor": "custom-endpoint-fields-redacted-error" }
+    ]
+  },
+  {
+    "id": "custom-endpoint-fields-removed",
+    "from": "custom-endpoint-fields-decisions",
+    "steps": [{ "press": "custom-endpoint-fields-decisions-remove" }]
+  },
+  {
+    "id": "custom-endpoint-fields-keyboard-save",
+    "from": "custom-endpoint-fields-decisions",
+    "steps": [
+      { "type": "custom-endpoint-fields-decisions-key", "text": " fixture-only " },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "custom-endpoint-fields-keyboard-remove",
+    "from": "custom-endpoint-fields-decisions",
+    "steps": [
+      { "type": "custom-endpoint-fields-decisions-key", "text": " " },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "custom-endpoint-fields-keyboard-test",
+    "from": "custom-endpoint-fields-decisions",
+    "steps": [
+      { "type": "custom-endpoint-fields-decisions-key", "text": " " },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "custom-endpoint-fields-translated-rtl",
+    "from": "custom-endpoint-fields-rtl",
+    "steps": [
+      { "press": "custom-endpoint-fields-arabic" },
+      { "waitFor": "custom-endpoint-fields-arabic-ready" }
+    ]
+  }
+]

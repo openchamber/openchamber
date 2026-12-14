@@ -1,0 +1,63 @@
+[
+  {
+    "id": "nested-repo-picker-press-open",
+    "from": "nested-repo-picker-base",
+    "steps": [
+      { "press": "nested-repo-picker-base" },
+      { "waitFor": "nested-repo-picker-base-item-/projects/workspace/services/api" }
+    ]
+  },
+  {
+    "id": "nested-repo-picker-open-unselected",
+    "from": "nested-repo-picker-unselected",
+    "steps": [
+      { "press": "nested-repo-picker-unselected" },
+      { "waitFor": "nested-repo-picker-unselected-item-/projects/workspace/services/api" }
+    ]
+  },
+  {
+    "id": "nested-repo-picker-hover-option",
+    "from": "nested-repo-picker-base",
+    "steps": [
+      { "press": "nested-repo-picker-base" },
+      { "waitFor": "nested-repo-picker-base-item-/projects/workspace/services/api" },
+      { "hover": "nested-repo-picker-base-item-/projects/workspace/services/api" }
+    ]
+  },
+  {
+    "id": "nested-repo-picker-press-option",
+    "from": "nested-repo-picker-base",
+    "steps": [
+      { "press": "nested-repo-picker-base" },
+      { "waitFor": "nested-repo-picker-base-item-/projects/workspace/services/api" },
+      { "press": "nested-repo-picker-base-item-/projects/workspace/services/api" }
+    ]
+  },
+  {
+    "id": "nested-repo-picker-keyboard",
+    "from": "nested-repo-picker-base",
+    "steps": [
+      { "press": "nested-repo-picker-base" },
+      { "waitFor": "nested-repo-picker-base-item-/projects/workspace/services/api" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "nested-repo-picker-escape",
+    "from": "nested-repo-picker-base",
+    "steps": [
+      { "press": "nested-repo-picker-base" },
+      { "waitFor": "nested-repo-picker-base-item-/projects/workspace/services/api" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "nested-repo-picker-hover-tooltip",
+    "from": "nested-repo-picker-rtl",
+    "steps": [
+      { "hover": "nested-repo-picker-rtl" },
+      { "waitFor": "nested-repo-picker-rtl-tooltip" }
+    ]
+  }
+]

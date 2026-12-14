@@ -1,0 +1,68 @@
+[
+  {
+    "id": "project-config-error-toast-retrying",
+    "from": "project-config-error-toast-base",
+    "steps": [
+      { "press": "project-config-error-toast-base-action" },
+      { "waitFor": "project-config-error-toast-base-fix" },
+      { "press": "project-config-error-toast-base-action" }
+    ]
+  },
+  {
+    "id": "project-config-error-toast-retry-failed",
+    "from": "project-config-error-toast-base",
+    "steps": [
+      { "press": "project-config-error-toast-base-action" },
+      { "waitFor": "project-config-error-toast-base-fail" },
+      { "press": "project-config-error-toast-base-fail" }
+    ]
+  },
+  {
+    "id": "project-config-error-toast-retry-succeeded",
+    "from": "project-config-error-toast-base",
+    "steps": [
+      { "press": "project-config-error-toast-base-action" },
+      { "waitFor": "project-config-error-toast-base-fix" },
+      { "press": "project-config-error-toast-base-fix" }
+    ]
+  },
+  {
+    "id": "project-config-error-toast-healthy-project",
+    "from": "project-config-error-toast-base",
+    "steps": [{ "press": "project-config-error-toast-base-switch" }]
+  },
+  {
+    "id": "project-config-error-toast-back-to-broken-project",
+    "from": "project-config-error-toast-base",
+    "steps": [
+      { "press": "project-config-error-toast-base-switch" },
+      { "press": "project-config-error-toast-base-switch" },
+      { "waitFor": "project-config-error-toast-base-action" }
+    ]
+  },
+  {
+    "id": "project-config-error-toast-hover-close",
+    "from": "project-config-error-toast-base",
+    "steps": [{ "hover": "project-config-error-toast-base-close" }]
+  },
+  {
+    "id": "project-config-error-toast-close",
+    "from": "project-config-error-toast-base",
+    "steps": [{ "press": "project-config-error-toast-base-close" }]
+  },
+  {
+    "id": "project-config-error-toast-keyboard-close",
+    "from": "project-config-error-toast-base",
+    "steps": [{ "key": "Tab" }, { "key": "Escape" }, { "key": "Enter" }]
+  },
+  {
+    "id": "project-config-error-toast-keyboard-retry",
+    "from": "project-config-error-toast-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "project-config-error-toast-base-fix" }
+    ]
+  }
+]

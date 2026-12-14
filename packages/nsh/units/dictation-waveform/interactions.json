@@ -1,0 +1,4 @@
+[
+  { "id": "dictation-waveform-stopped", "from": "dictation-waveform-restart", "steps": [{ "press": "dictation-waveform-toggle" }] },
+  { "id": "dictation-waveform-restarted", "from": "dictation-waveform-restart", "steps": [{ "press": "dictation-waveform-toggle" }, { "press": "dictation-waveform-toggle" }, { "waitFor": "dictation-waveform-restart" }] }
+]

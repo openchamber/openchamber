@@ -1,0 +1,115 @@
+[
+  {
+    "id": "file-operation-dialogs-open",
+    "from": "file-operation-dialogs-closed",
+    "steps": [
+      { "press": "file-operation-dialogs-closed-trigger" },
+      { "waitFor": "file-operation-dialogs-closed-input" }
+    ]
+  },
+  {
+    "id": "file-operation-dialogs-keyboard-open",
+    "from": "file-operation-dialogs-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "file-operation-dialogs-closed-input" }
+    ]
+  },
+  {
+    "id": "file-operation-dialogs-edited",
+    "from": "file-operation-dialogs-empty",
+    "steps": [
+      { "type": "file-operation-dialogs-empty-input", "text": "a" }
+    ]
+  },
+  {
+    "id": "file-operation-dialogs-enter-submit",
+    "from": "file-operation-dialogs-base",
+    "steps": [
+      { "key": "Enter" },
+      { "waitFor": "file-operation-dialogs-base-closed" }
+    ]
+  },
+  {
+    "id": "file-operation-dialogs-empty-enter",
+    "from": "file-operation-dialogs-empty",
+    "steps": [
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "file-operation-dialogs-confirmed",
+    "from": "file-operation-dialogs-folder",
+    "steps": [
+      { "press": "file-operation-dialogs-folder-confirm" },
+      { "waitFor": "file-operation-dialogs-folder-closed" }
+    ]
+  },
+  {
+    "id": "file-operation-dialogs-delete-confirmed",
+    "from": "file-operation-dialogs-delete",
+    "steps": [
+      { "press": "file-operation-dialogs-delete-confirm" },
+      { "waitFor": "file-operation-dialogs-delete-closed" }
+    ]
+  },
+  {
+    "id": "file-operation-dialogs-canceled",
+    "from": "file-operation-dialogs-rename",
+    "steps": [
+      { "press": "file-operation-dialogs-rename-cancel" },
+      { "waitFor": "file-operation-dialogs-rename-closed" }
+    ]
+  },
+  {
+    "id": "file-operation-dialogs-keyboard-cancel",
+    "from": "file-operation-dialogs-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "file-operation-dialogs-base-closed" }
+    ]
+  },
+  {
+    "id": "file-operation-dialogs-keyboard-confirm",
+    "from": "file-operation-dialogs-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "file-operation-dialogs-base-closed" }
+    ]
+  },
+  {
+    "id": "file-operation-dialogs-keyboard-close",
+    "from": "file-operation-dialogs-submitting",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "file-operation-dialogs-submitting-closed" }
+    ]
+  },
+  {
+    "id": "file-operation-dialogs-escaped",
+    "from": "file-operation-dialogs-submitting",
+    "steps": [
+      { "key": "Escape" },
+      { "waitFor": "file-operation-dialogs-submitting-closed" }
+    ]
+  },
+  {
+    "id": "file-operation-dialogs-confirm-hovered",
+    "from": "file-operation-dialogs-base",
+    "steps": [
+      { "hover": "file-operation-dialogs-base-confirm" }
+    ]
+  },
+  {
+    "id": "file-operation-dialogs-cancel-hovered",
+    "from": "file-operation-dialogs-base",
+    "steps": [
+      { "hover": "file-operation-dialogs-base-cancel" }
+    ]
+  }
+]

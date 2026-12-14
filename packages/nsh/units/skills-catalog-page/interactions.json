@@ -1,0 +1,9 @@
+[
+  { "id": "skills-catalog-page-search-results", "from": "skills-catalog-page-base", "steps": [{ "type": "skills-catalog-page-base-search", "text": "release" }] },
+  { "id": "skills-catalog-page-search-clear", "from": "skills-catalog-page-base", "steps": [{ "type": "skills-catalog-page-base-search", "text": "release" }, { "press": "skills-catalog-page-base-clear" }] },
+  { "id": "skills-catalog-page-search-focus", "from": "skills-catalog-page-base", "steps": [{ "key": "Ctrl+k" }] },
+  { "id": "skills-catalog-page-add-dialog", "from": "skills-catalog-page-base", "steps": [{ "press": "skills-catalog-page-base-add" }] },
+  { "id": "skills-catalog-page-remove-dialog", "from": "skills-catalog-page-custom", "steps": [{ "press": "skills-catalog-page-custom-remove" }] },
+  { "id": "skills-catalog-page-remove-cancel", "from": "skills-catalog-page-custom", "steps": [{ "press": "skills-catalog-page-custom-remove" }, { "key": "Escape" }] },
+  { "id": "skills-catalog-page-refresh-hover", "from": "skills-catalog-page-base", "steps": [{ "hover": "skills-catalog-page-base-refresh" }] }
+]

@@ -1,0 +1,7 @@
+[
+  {
+    "id": "guest-picker-ready-escape",
+    "from": "guest-picker-ready",
+    "steps": [{ "key": "Escape" }]
+  }
+]

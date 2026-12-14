@@ -1,0 +1,145 @@
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -510,6 +510,8 @@
+     pub id: SharedString,
+     /// What screen readers say for it (default: its id).
+     pub label: Option<SharedString>,
++    /// What screen readers say while the built-in copy action shows its check.
++    pub confirmed_label: Option<SharedString>,
+ }
+ 
+ impl TextViewCodeAction {
+@@ -518,6 +520,7 @@
+         Self {
+             id: id.into(),
+             label: None,
++            confirmed_label: None,
+         }
+     }
+ 
+@@ -526,6 +529,12 @@
+         self.label = Some(label.into());
+         self
+     }
++
++    /// With label `label` for screen readers after copying.
++    pub fn with_confirmed_label(mut self, label: impl Into<SharedString>) -> Self {
++        self.confirmed_label = Some(label.into());
++        self
++    }
+ }
+ 
+ /// A press on a link of a [`TextView`] (`onLinkPress`).
+@@ -2602,6 +2611,9 @@
+         let scope = self.scope;
+         let copy = action.id.as_ref() == "copy";
+         let label = action.label.clone().unwrap_or_else(|| action.id.clone());
++        let confirmed_label = action.confirmed_label.clone();
++        let copied = signal(false);
++        let reset = stored(None::<Spawned<()>>);
+         // 0: the action's icon, 1: the check a copy shows for a moment.
+         let done = animated_value(0.0);
+         let icon = if copy {
+@@ -2630,7 +2642,13 @@
+             .active(|s| s.bg(pressed));
+         self.part(button, Part::CodeBlockAction)
+             .role(AccessibilityRole::Button)
+-            .label(label)
++            .label(move || {
++                confirmed_label
++                    .as_ref()
++                    .filter(|_| copied.get())
++                    .unwrap_or(&label)
++                    .clone()
++            })
+             .on_press(move || {
+                 // The block as it is now: a streamed one grows after its
+                 // actions are made.
+@@ -2639,17 +2657,28 @@
+                     code: code(),
+                 };
+                 if copy {
+-                    drop(set_clipboard_text(event.code.code.clone()));
+-                    let _ = done.spring(
+-                        1.0,
+-                        Spring {
+-                            stiffness: 320.0,
+-                            damping: 18.0,
+-                            ..Spring::default()
+-                        },
+-                    );
+-                    set_timeout(std::time::Duration::from_millis(1600), move || {
+-                        let _ = done.timing(0.0, 180.0, Easing::EaseOut);
++                    let write = set_clipboard_text(event.code.code.clone());
++                    spawn(async move {
++                        if write.await == ClipboardWrite::Failed {
++                            return;
++                        }
++                        if let Some(timer) = reset.replace(None) {
++                            timer.cancel();
++                        }
++                        copied.set(true);
++                        let _ = done.spring(
++                            1.0,
++                            Spring {
++                                stiffness: 320.0,
++                                damping: 18.0,
++                                ..Spring::default()
++                            },
++                        );
++                        let timer = set_timeout(std::time::Duration::from_secs(2), move || {
++                            copied.set(false);
++                            let _ = done.timing(0.0, 180.0, Easing::EaseOut);
++                        });
++                        reset.replace(Some(timer));
+                     });
+                 }
+                 scope.emit(TextViewEvent::CodeBlockAction(event));
+diff --git a/crates/nsh-base/tests/base/text_view.rs b/crates/nsh-base/tests/base/text_view.rs
+--- a/crates/nsh-base/tests/base/text_view.rs
++++ b/crates/nsh-base/tests/base/text_view.rs
+@@ -81,7 +81,43 @@
+         .unwrap();
+ }
+ 
++#[component]
++fn CopyCode() -> impl IntoElement {
++    text_view()
++        .markdown("```text\nhello\n```")
++        .code_block_header(true)
++        .code_block_actions(vec![
++            nsh_base::TextViewCodeAction::new("copy")
++                .with_label("Copier le code")
++                .with_confirmed_label("Copié"),
++        ])
++}
++
+ #[test]
++fn copy_code_label_confirms_for_two_seconds_after_the_latest_copy() {
++    use std::time::Duration;
++
++    let mut app = Headless::start(EngineConfig {
++        clock: nsh_engine::Clock::manual(std::time::SystemTime::UNIX_EPOCH),
++        ..EngineConfig::new(nsh_testing::windowed_root::<CopyCode>())
++    })
++    .unwrap();
++    app.wait_for("label:Copier le code").unwrap();
++    app.pause_clock().unwrap();
++    app.press("label:Copier le code").unwrap();
++    assert_eq!(app.screen().clipboard().map(str::trim_end), Some("hello"));
++    assert!(app.screen().matches("role:button[Copié]").unwrap());
++
++    app.fast_forward(Duration::from_millis(1900)).unwrap();
++    app.press("label:Copié").unwrap();
++    app.fast_forward(Duration::from_millis(1900)).unwrap();
++    assert!(app.screen().matches("role:button[Copié]").unwrap());
++    app.fast_forward(Duration::from_millis(101)).unwrap();
++    assert!(app.screen().matches("role:button[Copier le code]").unwrap());
++    assert!(!app.screen().matches("role:button[Copié]").unwrap());
++}
++
++#[test]
+ fn code_content_that_does_not_spell_the_code_is_ignored() {
+     let mut app = Headless::start(EngineConfig::new(
+         nsh_testing::windowed_root::<AnnotatedCode>(),

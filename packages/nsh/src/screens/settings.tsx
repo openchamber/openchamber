@@ -1,12 +1,14 @@
 import { Scroll, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
 
+import { DIALOG_BACKDROP } from "../ui/dialog/dialog";
 import { Edge, TopLight } from "../ui/edge";
 import { Icon } from "../ui/icon";
 import type { IconName } from "../ui/icon";
 import { SearchField } from "../ui/search-field";
 import { SelectTrigger } from "../ui/select-trigger";
 import { Switch } from "../ui/switch";
+import { WINDOW_CORNERS, WINDOW_RADIUS } from "../ui/window-corners";
 import { HomeScreen } from "./app-shell";
 import { settingsNav, toolGroups } from "./fixture";
 import type { ToolSetting } from "./fixture";
@@ -106,8 +108,6 @@ function ToolsPage() {
   );
 }
 
-const BACKDROP = { maskImage: "linear-gradient(#000, #000)" };
-
 export function SettingsScreen() {
   return (
     <View class="h-[900px] w-[1440px]">
@@ -118,19 +118,18 @@ export function SettingsScreen() {
         open
         animation="none"
         accessibilityDescription="OpenChamber settings window."
-        backdropClass="bg-settings-backdrop backdrop-blur-[4px]"
-        backdropStyle={BACKDROP}
-        class="absolute left-[120px] top-[67.5px] h-[765px] w-[1200px] rounded-[20px] bg-background antialiased shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.08),0_4px_10px_-2px_rgba(0,0,0,0.11),0_14px_28px_-6px_rgba(0,0,0,0.12)] dark:shadow-[0_8px_16px_0_rgba(0,0,0,0.25),0_4px_8px_0_rgba(0,0,0,0.25)]"
+        backdropClass={DIALOG_BACKDROP}
+        class={`absolute left-[120px] top-[67.5px] h-[765px] w-[1200px] ${WINDOW_CORNERS} bg-surface-background antialiased shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.08),0_4px_10px_-2px_rgba(0,0,0,0.11),0_14px_28px_-6px_rgba(0,0,0,0.12)] dark:shadow-[0_8px_16px_0_rgba(0,0,0,0.25),0_4px_8px_0_rgba(0,0,0,0.25)]`}
       >
-        <View class="flex-1 flex-row overflow-hidden rounded-[20px]">
+        <View class={`flex-1 flex-row overflow-hidden ${WINDOW_CORNERS}`}>
           <Nav />
-          <View class="flex-1 bg-background">
+          <View class="flex-1 bg-surface-background">
             <ToolsPage />
           </View>
         </View>
-        <TopLight radius={20} class="bg-white/70 dark:bg-white/4" />
-        <Edge radius={20} outside class="border-black/14 dark:border-black/55" />
-        <Edge radius={20} class="border-transparent dark:border-white/8" />
+        <TopLight radius={WINDOW_RADIUS} class="bg-white/70 dark:bg-white/4" />
+        <Edge radius={WINDOW_RADIUS} outside class="border-black/14 dark:border-black/55 corner-squircle" />
+        <Edge radius={WINDOW_RADIUS} class="border-transparent dark:border-white/8 corner-squircle" />
         <View role="button" accessibilityLabel="Close settings" class="absolute right-0.5 top-0.5 size-7 items-center justify-center rounded-[7px] text-muted-foreground hover:bg-interactive-hover">
           <Icon name="close" />
         </View>

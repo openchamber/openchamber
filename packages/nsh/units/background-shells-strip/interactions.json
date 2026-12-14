@@ -1,0 +1,130 @@
+[
+  {
+    "id": "background-shells-strip-pointer-expanded",
+    "from": "background-shells-strip-collapsed",
+    "steps": [
+      { "press": "background-shells-strip-collapsed-toggle" },
+      { "waitFor": "background-shells-strip-collapsed-list" }
+    ]
+  },
+  {
+    "id": "background-shells-strip-pointer-collapsed",
+    "from": "background-shells-strip-expanded",
+    "steps": [
+      { "press": "background-shells-strip-expanded-toggle" }
+    ]
+  },
+  {
+    "id": "background-shells-strip-keyboard-expanded",
+    "from": "background-shells-strip-collapsed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "background-shells-strip-collapsed-list" }
+    ]
+  },
+  {
+    "id": "background-shells-strip-keyboard-collapsed",
+    "from": "background-shells-strip-collapsed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "background-shells-strip-collapsed-list" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "background-shells-strip-images-disclosed",
+    "from": "background-shells-strip-images",
+    "steps": [
+      { "press": "background-shells-strip-images-toggle" },
+      { "waitFor": "background-shells-strip-images-list" }
+    ]
+  },
+  {
+    "id": "background-shells-strip-show-hint",
+    "from": "background-shells-strip-collapsed",
+    "steps": [
+      { "hover": "background-shells-strip-collapsed-toggle" },
+      { "waitFor": "background-shells-strip-collapsed-toggle-tooltip" }
+    ]
+  },
+  {
+    "id": "background-shells-strip-keyboard-hint",
+    "from": "background-shells-strip-collapsed",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "background-shells-strip-collapsed-toggle-tooltip" }
+    ]
+  },
+  {
+    "id": "background-shells-strip-hide-hint",
+    "from": "background-shells-strip-expanded",
+    "steps": [
+      { "hover": "background-shells-strip-expanded-toggle" },
+      { "waitFor": "background-shells-strip-expanded-toggle-tooltip" }
+    ]
+  },
+  {
+    "id": "background-shells-strip-command-details",
+    "from": "background-shells-strip-narrow",
+    "steps": [
+      { "hover": "background-shells-strip-narrow-shell-background-shells-strip-narrow-1-command" },
+      { "waitFor": "background-shells-strip-narrow-shell-background-shells-strip-narrow-1-command-tooltip" }
+    ]
+  },
+  {
+    "id": "background-shells-strip-command-details-dismissed",
+    "from": "background-shells-strip-narrow",
+    "steps": [
+      { "hover": "background-shells-strip-narrow-shell-background-shells-strip-narrow-1-command" },
+      { "waitFor": "background-shells-strip-narrow-shell-background-shells-strip-narrow-1-command-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "background-shells-strip-image-details",
+    "from": "background-shells-strip-image",
+    "steps": [
+      { "hover": "background-shells-strip-image-job-image_background-shells-strip-image-1-image" },
+      { "waitFor": "background-shells-strip-image-job-image_background-shells-strip-image-1-image-tooltip" }
+    ]
+  },
+  {
+    "id": "background-shells-strip-stop-hint",
+    "from": "background-shells-strip-single",
+    "steps": [
+      { "hover": "background-shells-strip-single-shell-background-shells-strip-single-1-stop" },
+      { "waitFor": "background-shells-strip-single-shell-background-shells-strip-single-1-stop-tooltip" }
+    ]
+  },
+  {
+    "id": "background-shells-strip-stop-all-hint",
+    "from": "background-shells-strip-collapsed",
+    "steps": [
+      { "hover": "background-shells-strip-collapsed-stop-all" },
+      { "waitFor": "background-shells-strip-collapsed-stop-all-tooltip" }
+    ]
+  },
+  {
+    "id": "background-shells-strip-stopped-one",
+    "from": "background-shells-strip-single",
+    "steps": [
+      { "press": "background-shells-strip-single-shell-background-shells-strip-single-1-stop" }
+    ]
+  },
+  {
+    "id": "background-shells-strip-stopped-all",
+    "from": "background-shells-strip-collapsed",
+    "steps": [
+      { "press": "background-shells-strip-collapsed-stop-all" }
+    ]
+  },
+  {
+    "id": "background-shells-strip-stopped-mixed",
+    "from": "background-shells-strip-mixed",
+    "steps": [
+      { "press": "background-shells-strip-mixed-stop-all" }
+    ]
+  }
+]

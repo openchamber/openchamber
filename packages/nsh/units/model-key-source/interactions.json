@@ -1,0 +1,78 @@
+[
+  {
+    "id": "model-key-source-trigger-hovered",
+    "from": "model-key-source-env",
+    "steps": [{ "hover": "model-key-source-env-select" }]
+  },
+  {
+    "id": "model-key-source-options-hovered",
+    "from": "model-key-source-all-options",
+    "steps": [
+      { "press": "model-key-source-all-options-select" },
+      { "waitFor": "model-key-source-all-options-select-item-typed" },
+      { "hover": "model-key-source-all-options-select-item-stored" }
+    ]
+  },
+  {
+    "id": "model-key-source-typed-by-press",
+    "from": "model-key-source-env",
+    "steps": [
+      { "press": "model-key-source-env-select" },
+      { "waitFor": "model-key-source-env-select-item-typed" },
+      { "press": "model-key-source-env-select-item-typed" },
+      { "waitFor": "model-key-source-env-key" }
+    ]
+  },
+  {
+    "id": "model-key-source-typed-by-keyboard",
+    "from": "model-key-source-env",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "model-key-source-env-select-item-env" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" },
+      { "waitFor": "model-key-source-env-key" }
+    ]
+  },
+  {
+    "id": "model-key-source-dismissed",
+    "from": "model-key-source-env",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "model-key-source-env-select-item-typed" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "model-key-source-env-edited",
+    "from": "model-key-source-env",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "a" }
+    ]
+  },
+  {
+    "id": "model-key-source-secret-edited",
+    "from": "model-key-source-typed",
+    "steps": [{ "type": "model-key-source-typed-key", "text": "X" }]
+  },
+  {
+    "id": "model-key-source-policy-applied",
+    "from": "model-key-source-signed-in",
+    "steps": [
+      { "press": "model-key-source-fixture-policy" },
+      { "waitFor": "model-key-source-locked-stored-login" }
+    ]
+  },
+  {
+    "id": "model-key-source-locale-applied",
+    "from": "model-key-source-rtl",
+    "steps": [
+      { "press": "model-key-source-fixture-locale" },
+      { "waitFor": "model-key-source-translated-source-note" }
+    ]
+  }
+]

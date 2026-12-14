@@ -1,0 +1,65 @@
+[
+  {
+    "id": "session-activity-indicator-animated",
+    "from": "session-activity-indicator-running",
+    "steps": [
+      { "press": "session-activity-indicator-toggle-animation" },
+      { "waitFor": "session-activity-indicator-running-spinner" }
+    ]
+  },
+  {
+    "id": "session-activity-indicator-animation-restored",
+    "from": "session-activity-indicator-running",
+    "steps": [
+      { "press": "session-activity-indicator-toggle-animation" },
+      { "waitFor": "session-activity-indicator-running-spinner" },
+      { "press": "session-activity-indicator-toggle-animation" },
+      { "waitFor": "session-activity-indicator-running-circle" }
+    ]
+  },
+  {
+    "id": "session-activity-indicator-keyboard-animation",
+    "from": "session-activity-indicator-running",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "session-activity-indicator-running-spinner" }
+    ]
+  },
+  {
+    "id": "session-activity-indicator-long-tooltip",
+    "from": "session-activity-indicator-narrow",
+    "steps": [
+      { "hover": "session-activity-indicator-narrow" },
+      { "waitFor": "session-activity-indicator-narrow-tooltip" }
+    ]
+  },
+  {
+    "id": "session-activity-indicator-tooltip-escape",
+    "from": "session-activity-indicator-narrow",
+    "steps": [
+      { "hover": "session-activity-indicator-narrow" },
+      { "waitFor": "session-activity-indicator-narrow-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "session-activity-indicator-tooltip-press",
+    "from": "session-activity-indicator-narrow",
+    "steps": [
+      { "hover": "session-activity-indicator-narrow" },
+      { "waitFor": "session-activity-indicator-narrow-tooltip" },
+      { "press": "session-activity-indicator-narrow" }
+    ]
+  },
+  {
+    "id": "session-activity-indicator-rtl-tooltip",
+    "from": "session-activity-indicator-rtl",
+    "steps": [
+      { "press": "session-activity-indicator-change-language" },
+      { "waitFor": "session-activity-indicator-language-ar" },
+      { "hover": "session-activity-indicator-rtl" },
+      { "waitFor": "session-activity-indicator-rtl-tooltip" }
+    ]
+  }
+]

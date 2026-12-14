@@ -1,0 +1,29 @@
+[
+  {
+    "id": "project-action-editor-icon-menu",
+    "from": "project-action-editor-dialog-new",
+    "steps": [{ "press": "project-action-editor-icon" }, { "waitFor": "project-action-editor-icon-rocket" }]
+  },
+  {
+    "id": "project-action-editor-icon-chosen",
+    "from": "project-action-editor-dialog-new",
+    "steps": [
+      { "press": "project-action-editor-icon" },
+      { "waitFor": "project-action-editor-icon-rocket" },
+      { "press": "project-action-editor-icon-rocket" }
+    ]
+  },
+  {
+    "id": "project-action-editor-filled",
+    "from": "project-action-editor-dialog-new",
+    "steps": [
+      { "type": "project-action-editor-name", "text": "Dev server" },
+      { "type": "project-action-editor-command", "text": "bun run dev" }
+    ]
+  },
+  {
+    "id": "project-action-editor-platform-toggled",
+    "from": "project-action-editor-dialog-new",
+    "steps": [{ "press": "project-action-editor-platform-linux" }]
+  }
+]

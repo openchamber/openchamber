@@ -1,0 +1,140 @@
+[
+  {
+    "id": "session-goal-dialog-open-from-closed",
+    "from": "session-goal-dialog-closed",
+    "steps": [
+      { "press": "session-goal-dialog-closed-open" },
+      { "waitFor": "session-goal-dialog-closed-objective-field" }
+    ]
+  },
+  {
+    "id": "session-goal-dialog-budget-stepped",
+    "from": "session-goal-dialog",
+    "steps": [
+      { "press": "session-goal-dialog-budget" },
+      { "waitFor": "session-goal-dialog-amount-field" },
+      { "press": "session-goal-dialog-amount-increase" },
+      { "press": "session-goal-dialog-amount-decrease" }
+    ]
+  },
+  {
+    "id": "session-goal-dialog-checkbox-toggled",
+    "from": "session-goal-dialog",
+    "steps": [
+      { "press": "session-goal-dialog-checkbox" },
+      { "waitFor": "session-goal-dialog-amount-field" }
+    ]
+  },
+  {
+    "id": "session-goal-dialog-keyboard-budget",
+    "from": "session-goal-dialog",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "session-goal-dialog-amount-field" }
+    ]
+  },
+  {
+    "id": "session-goal-dialog-space-budget",
+    "from": "session-goal-dialog",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "session-goal-dialog-amount-field" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "session-goal-dialog-created",
+    "from": "session-goal-dialog",
+    "steps": [
+      { "type": "session-goal-dialog-objective-field", "text": "  Verify the release  " },
+      { "press": "session-goal-dialog-save" },
+      { "waitFor": "session-goal-dialog-open" }
+    ]
+  },
+  {
+    "id": "session-goal-dialog-edited",
+    "from": "session-goal-dialog-active",
+    "steps": [
+      { "press": "session-goal-dialog-active-checkbox" },
+      { "press": "session-goal-dialog-active-amount-increase" },
+      { "press": "session-goal-dialog-active-save" },
+      { "waitFor": "session-goal-dialog-active-open" }
+    ]
+  },
+  {
+    "id": "session-goal-dialog-removed",
+    "from": "session-goal-dialog-complete",
+    "steps": [
+      { "hover": "session-goal-dialog-complete-clear" },
+      { "press": "session-goal-dialog-complete-clear" },
+      { "waitFor": "session-goal-dialog-complete-open" }
+    ]
+  },
+  {
+    "id": "session-goal-dialog-cancelled",
+    "from": "session-goal-dialog-active",
+    "steps": [
+      { "press": "session-goal-dialog-active-cancel" },
+      { "waitFor": "session-goal-dialog-active-open" }
+    ]
+  },
+  {
+    "id": "session-goal-dialog-escaped",
+    "from": "session-goal-dialog",
+    "steps": [
+      { "key": "Escape" },
+      { "waitFor": "session-goal-dialog-open" }
+    ]
+  },
+  {
+    "id": "session-goal-dialog-mobile-budget",
+    "from": "session-goal-dialog-mobile",
+    "steps": [
+      { "press": "session-goal-dialog-mobile-budget" },
+      { "waitFor": "session-goal-dialog-mobile-amount-value" },
+      { "press": "session-goal-dialog-mobile-amount-increase" }
+    ]
+  },
+  {
+    "id": "session-goal-dialog-mobile-dismissed",
+    "from": "session-goal-dialog-mobile",
+    "steps": [
+      { "press": "panel-close" },
+      { "waitFor": "session-goal-dialog-mobile-open" }
+    ]
+  },
+  {
+    "id": "session-goal-dialog-waiting-for-save",
+    "from": "session-goal-dialog-pending",
+    "steps": [
+      { "press": "session-goal-dialog-pending-checkbox" },
+      { "press": "session-goal-dialog-pending-save" }
+    ]
+  },
+  {
+    "id": "session-goal-dialog-save-failed",
+    "from": "session-goal-dialog-error",
+    "steps": [
+      { "press": "session-goal-dialog-error-checkbox" },
+      { "press": "session-goal-dialog-error-save" },
+      { "waitFor": "session-goal-dialog-error-toast" }
+    ]
+  },
+  {
+    "id": "session-goal-dialog-live-usage",
+    "from": "session-goal-dialog-active",
+    "steps": [{ "key": "alt+shift+u" }]
+  },
+  {
+    "id": "session-goal-dialog-goal-replaced",
+    "from": "session-goal-dialog-active",
+    "steps": [{ "key": "alt+shift+r" }]
+  },
+  {
+    "id": "session-goal-dialog-file-arrived",
+    "from": "session-goal-dialog-file-loading",
+    "steps": [{ "key": "alt+shift+f" }]
+  }
+]

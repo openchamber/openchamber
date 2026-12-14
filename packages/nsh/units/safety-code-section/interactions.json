@@ -1,0 +1,54 @@
+[
+  {
+    "id": "copy-hover",
+    "from": "safety-code-section-base",
+    "steps": [{ "hover": "safety-code-section-base-copy" }]
+  },
+  {
+    "id": "copy-focus",
+    "from": "safety-code-section-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "copy-press",
+    "from": "safety-code-section-base",
+    "steps": [
+      { "press": "safety-code-section-base-copy" },
+      { "waitFor": "safety-code-section-copy-feedback-title" }
+    ]
+  },
+  {
+    "id": "copy-enter",
+    "from": "safety-code-section-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "safety-code-section-copy-feedback-title" }
+    ]
+  },
+  {
+    "id": "copy-space",
+    "from": "safety-code-section-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "safety-code-section-copy-feedback-title" }
+    ]
+  },
+  {
+    "id": "copy-empty",
+    "from": "safety-code-section-empty-code",
+    "steps": [
+      { "press": "safety-code-section-empty-code-copy" },
+      { "waitFor": "safety-code-section-copy-feedback-title" }
+    ]
+  },
+  {
+    "id": "copy-error",
+    "from": "safety-code-section-qr-error",
+    "steps": [
+      { "press": "safety-code-section-qr-error-copy" },
+      { "waitFor": "safety-code-section-copy-feedback-title" }
+    ]
+  }
+]

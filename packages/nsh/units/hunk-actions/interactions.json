@@ -1,0 +1,60 @@
+[
+  {
+    "id": "hunk-actions-open-stage-tooltip",
+    "from": "hunk-actions-base",
+    "steps": [
+      { "hover": "hunk-actions-base-stage-hint" },
+      { "waitFor": "hunk-actions-base-stage-tooltip" }
+    ]
+  },
+  {
+    "id": "hunk-actions-open-narrow-tooltip",
+    "from": "hunk-actions-narrow",
+    "steps": [
+      { "hover": "hunk-actions-narrow-stage-hint" },
+      { "waitFor": "hunk-actions-narrow-stage-tooltip" }
+    ]
+  },
+  {
+    "id": "hunk-actions-open-unstage-tooltip",
+    "from": "hunk-actions-staged",
+    "steps": [
+      { "hover": "hunk-actions-staged-unstage-hint" },
+      { "waitFor": "hunk-actions-staged-unstage-tooltip" }
+    ]
+  },
+  {
+    "id": "hunk-actions-open-disabled-discard-tooltip",
+    "from": "hunk-actions-disabled",
+    "steps": [
+      { "hover": "hunk-actions-disabled-discard-hint" },
+      { "waitFor": "hunk-actions-disabled-discard-tooltip" }
+    ]
+  },
+  {
+    "id": "hunk-actions-keyboard-discard-and-stage",
+    "from": "hunk-actions-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "hunk-actions-press-stage",
+    "from": "hunk-actions-revealed",
+    "steps": [{ "press": "hunk-actions-revealed-stage" }]
+  },
+  {
+    "id": "hunk-actions-press-discard",
+    "from": "hunk-actions-rtl",
+    "steps": [{ "press": "hunk-actions-rtl-discard" }]
+  },
+  {
+    "id": "hunk-actions-press-unstage",
+    "from": "hunk-actions-staged",
+    "steps": [{ "press": "hunk-actions-staged-unstage" }]
+  }
+]

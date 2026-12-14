@@ -1,0 +1,5 @@
+[
+  { "id": "select-browser-tab", "from": "context-panel-browser", "steps": [{ "press": "context-panel-browser-tabs-browser-two" }] },
+  { "id": "close-browser-panel", "from": "context-panel-browser", "steps": [{ "press": "context-panel-browser-close" }] },
+  { "id": "close-by-keyboard", "from": "context-panel-browser", "steps": [{ "focus": "context-panel-browser-close" }, { "key": "Enter" }] }
+]

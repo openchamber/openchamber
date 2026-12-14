@@ -1,0 +1,32 @@
+[
+  {
+    "id": "hand-to-lead-menu-open-press",
+    "from": "hand-to-lead-menu-closed",
+    "steps": [{ "press": "hand-to-lead-menu-closed" }, { "waitFor": "hand-to-lead-menu-closed-lead-ses-lead-1" }]
+  },
+  {
+    "id": "hand-to-lead-menu-open-hover",
+    "from": "hand-to-lead-menu-closed",
+    "steps": [{ "hover": "hand-to-lead-menu-closed" }, { "waitFor": "hand-to-lead-menu-closed-lead-ses-lead-1" }]
+  },
+  {
+    "id": "hand-to-lead-menu-hint",
+    "from": "hand-to-lead-menu-closed",
+    "steps": [{ "hover": "hand-to-lead-menu-closed" }]
+  },
+  {
+    "id": "hand-to-lead-menu-open-keyboard",
+    "from": "hand-to-lead-menu-closed",
+    "steps": [{ "focus": "hand-to-lead-menu-closed" }, { "key": "ArrowRight" }, { "waitFor": "hand-to-lead-menu-closed-lead-ses-lead-1" }]
+  },
+  {
+    "id": "hand-to-lead-menu-highlight",
+    "from": "hand-to-lead-menu-open",
+    "steps": [{ "focus": "hand-to-lead-menu-open-lead-ses-lead-1" }, { "key": "ArrowDown" }]
+  },
+  {
+    "id": "hand-to-lead-menu-close",
+    "from": "hand-to-lead-menu-open",
+    "steps": [{ "focus": "hand-to-lead-menu-open-lead-ses-lead-1" }, { "key": "Escape" }]
+  }
+]

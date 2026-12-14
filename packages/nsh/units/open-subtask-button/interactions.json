@@ -1,0 +1,104 @@
+[
+  {
+    "id": "open-subtask-button-hover",
+    "from": "open-subtask-button-base",
+    "steps": [
+      { "hover": "open-subtask-button-base" },
+      { "waitFor": "open-subtask-button-base-tooltip" }
+    ]
+  },
+  {
+    "id": "open-subtask-button-long-tooltip",
+    "from": "open-subtask-button-narrow",
+    "steps": [
+      { "hover": "open-subtask-button-narrow" },
+      { "waitFor": "open-subtask-button-narrow-tooltip" }
+    ]
+  },
+  {
+    "id": "open-subtask-button-rtl-tooltip",
+    "from": "open-subtask-button-rtl",
+    "steps": [
+      { "hover": "open-subtask-button-rtl" },
+      { "waitFor": "open-subtask-button-rtl-tooltip" }
+    ]
+  },
+  {
+    "id": "open-subtask-button-pressed",
+    "from": "open-subtask-button-base",
+    "steps": [
+      { "hover": "open-subtask-button-base" },
+      { "waitFor": "open-subtask-button-base-tooltip" },
+      { "press": "open-subtask-button-base" },
+      { "waitFor": "open-subtask-button-base-opened" }
+    ]
+  },
+  {
+    "id": "open-subtask-button-keyboard-focus",
+    "from": "open-subtask-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "open-subtask-button-base-tooltip" }
+    ]
+  },
+  {
+    "id": "open-subtask-button-keyboard-blur",
+    "from": "open-subtask-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "open-subtask-button-base-tooltip" },
+      { "key": "Tab" },
+      { "waitFor": "open-subtask-button-default-agent-tooltip" }
+    ]
+  },
+  {
+    "id": "open-subtask-button-escape",
+    "from": "open-subtask-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "open-subtask-button-base-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "open-subtask-button-enter",
+    "from": "open-subtask-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "open-subtask-button-base-opened" }
+    ]
+  },
+  {
+    "id": "open-subtask-button-space",
+    "from": "open-subtask-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "open-subtask-button-base-opened" }
+    ]
+  },
+  {
+    "id": "open-subtask-button-mobile-pressed",
+    "from": "open-subtask-button-mobile",
+    "steps": [
+      { "press": "open-subtask-button-mobile" },
+      { "waitFor": "open-subtask-button-mobile-opened" }
+    ]
+  },
+  {
+    "id": "open-subtask-button-pinned-pressed",
+    "from": "open-subtask-button-pinned",
+    "steps": [
+      { "press": "open-subtask-button-pinned" },
+      { "waitFor": "open-subtask-button-pinned-opened" }
+    ]
+  },
+  {
+    "id": "open-subtask-button-no-directory-pressed",
+    "from": "open-subtask-button-no-directory",
+    "steps": [
+      { "press": "open-subtask-button-no-directory" }
+    ]
+  }
+]

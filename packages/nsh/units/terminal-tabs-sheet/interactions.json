@@ -1,0 +1,125 @@
+[
+  {
+    "id": "terminal-tabs-sheet-selected",
+    "from": "terminal-tabs-sheet-base",
+    "steps": [
+      { "press": "terminal-tabs-sheet-base-select-shell" },
+      { "waitFor": "terminal-tabs-sheet-base" }
+    ]
+  },
+  {
+    "id": "terminal-tabs-sheet-renamed",
+    "from": "terminal-tabs-sheet-base",
+    "steps": [
+      { "press": "terminal-tabs-sheet-base-rename-shell" },
+      { "waitFor": "terminal-tabs-sheet-base" }
+    ]
+  },
+  {
+    "id": "terminal-tabs-sheet-created",
+    "from": "terminal-tabs-sheet-base",
+    "steps": [
+      { "press": "terminal-tabs-sheet-base-create" },
+      { "waitFor": "terminal-tabs-sheet-base" }
+    ]
+  },
+  {
+    "id": "terminal-tabs-sheet-closed-active",
+    "from": "terminal-tabs-sheet-base",
+    "steps": [
+      { "press": "terminal-tabs-sheet-base-close-build" },
+      { "waitFor": "terminal-tabs-sheet-base-select-shell" }
+    ]
+  },
+  {
+    "id": "terminal-tabs-sheet-closed-last",
+    "from": "terminal-tabs-sheet-single",
+    "steps": [
+      { "press": "panel-close" },
+      { "press": "terminal-tabs-sheet-single" },
+      { "waitFor": "terminal-tabs-sheet-single-close-shell" },
+      { "press": "terminal-tabs-sheet-single-close-shell" }
+    ]
+  },
+  {
+    "id": "terminal-tabs-sheet-pressed-empty",
+    "from": "terminal-tabs-sheet-empty",
+    "steps": [
+      { "press": "panel-close" },
+      { "press": "terminal-tabs-sheet-empty" }
+    ]
+  },
+  {
+    "id": "terminal-tabs-sheet-backdrop-dismissed",
+    "from": "terminal-tabs-sheet-base",
+    "steps": [{ "press": "panel-overlay" }]
+  },
+  {
+    "id": "terminal-tabs-sheet-header-dismissed",
+    "from": "terminal-tabs-sheet-base",
+    "steps": [{ "press": "panel-close" }]
+  },
+  {
+    "id": "terminal-tabs-sheet-escape-dismissed",
+    "from": "terminal-tabs-sheet-base",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "terminal-tabs-sheet-keyboard-open",
+    "from": "terminal-tabs-sheet-base",
+    "steps": [
+      { "key": "Escape" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "terminal-tabs-sheet-base-select-build" },
+      { "key": "ArrowDown" }
+    ]
+  },
+  {
+    "id": "terminal-tabs-sheet-space-open",
+    "from": "terminal-tabs-sheet-base",
+    "steps": [
+      { "key": "Escape" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "terminal-tabs-sheet-base-select-build" }
+    ]
+  },
+  {
+    "id": "terminal-tabs-sheet-keyboard-focus",
+    "from": "terminal-tabs-sheet-base",
+    "steps": [{ "key": "Escape" }, { "key": "Tab" }]
+  },
+  {
+    "id": "terminal-tabs-sheet-action-hovered",
+    "from": "terminal-tabs-sheet-base",
+    "steps": [{ "hover": "terminal-tabs-sheet-base-rename-shell" }]
+  },
+  {
+    "id": "terminal-tabs-sheet-rtl-open",
+    "from": "terminal-tabs-sheet-rtl",
+    "steps": [
+      { "press": "panel-close" },
+      { "press": "terminal-tabs-sheet-rtl" },
+      { "waitFor": "terminal-tabs-sheet-rtl-select-shell" }
+    ]
+  },
+  {
+    "id": "terminal-tabs-sheet-fallback-open",
+    "from": "terminal-tabs-sheet-fallback",
+    "steps": [
+      { "press": "panel-close" },
+      { "press": "terminal-tabs-sheet-fallback" },
+      { "waitFor": "terminal-tabs-sheet-fallback-select-shell" }
+    ]
+  },
+  {
+    "id": "terminal-tabs-sheet-narrow-open",
+    "from": "terminal-tabs-sheet-narrow",
+    "steps": [
+      { "press": "panel-close" },
+      { "press": "terminal-tabs-sheet-narrow" },
+      { "waitFor": "terminal-tabs-sheet-narrow-select-long" }
+    ]
+  }
+]

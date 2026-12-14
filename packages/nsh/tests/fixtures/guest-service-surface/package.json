@@ -1,0 +1,21 @@
+{
+  "name": "openchamber-nsh-guest-surface-proof",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "openchamber": {
+    "apiVersion": 1,
+    "contributes": {
+      "panel": {
+        "id": "guest-surface-proof",
+        "name": "Guest service proof",
+        "icon": "task"
+      },
+      "service": {
+        "entry": "service.js",
+        "runtime": "host",
+        "surface": true
+      }
+    }
+  }
+}

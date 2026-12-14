@@ -1,0 +1,32 @@
+[
+  {
+    "id": "binary-artifact-download-pressed",
+    "from": "binary-artifact-base",
+    "steps": [{ "press": "binary-artifact-base-download" }]
+  },
+  {
+    "id": "binary-artifact-download-hovered",
+    "from": "binary-artifact-base",
+    "steps": [{ "hover": "binary-artifact-base-download" }]
+  },
+  {
+    "id": "binary-artifact-download-focused",
+    "from": "binary-artifact-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "binary-artifact-download-enter",
+    "from": "binary-artifact-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "binary-artifact-open-pressed",
+    "from": "binary-artifact-disabled",
+    "steps": [{ "press": "binary-artifact-disabled-open" }]
+  },
+  {
+    "id": "binary-artifact-open-skips-disabled-download",
+    "from": "binary-artifact-disabled",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+  }
+]

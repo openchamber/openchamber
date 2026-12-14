@@ -1,0 +1,824 @@
+diff --git a/crates/nsh-base/src/editor/controller.rs b/crates/nsh-base/src/editor/controller.rs
+index f927701..70be335 100644
+--- a/crates/nsh-base/src/editor/controller.rs
++++ b/crates/nsh-base/src/editor/controller.rs
+@@ -10,15 +10,15 @@ use std::{
+ use nsh_core::{element::Os, keymap::When, prelude::*};
+ 
+ use super::{
+-    EditorCommand, EditorContextMenuEvent, EditorEvent, EditorFoldRange, EditorPosition,
+-    EditorProps, EditorSelection,
++    EditorCommand, EditorContextMenuEvent, EditorEvent, EditorFoldRange, EditorLineNumberPhase,
++    EditorLineNumberRange, EditorLineNumberSelection, EditorPosition, EditorProps, EditorSelection,
+     commands::{Case, Command, EditOptions, Outcome},
+     diagnostics,
+     fold::FoldRange,
+     highlight::{GUESS_CONTEXT, GUESS_DISTANCE, Highlighter, LOOKAHEAD, SLICE, off_thread},
+     keymap,
+     layout::{self, AutoScroll},
+-    search,
++    line_numbers, search,
+     select::{ExpandStack, SelectionHistory},
+     state::{Composing, Font, State},
+     types::{Selection, Selections},
+@@ -60,6 +60,15 @@ struct Drag {
+     block: Option<Point<Points>>,
+ }
+ 
++#[derive(Debug, Clone, Copy)]
++struct LineNumberDrag {
++    anchor: u32,
++    last_line: u32,
++    range: EditorLineNumberRange,
++    viewport_top: Points,
++    grew: bool,
++}
++
+ /// A reveal asked for before the first layout (`Ed::reveal_offset`).
+ #[derive(Debug, Clone, Copy)]
+ struct PendingReveal {
+@@ -135,6 +144,7 @@ pub(crate) struct Ed {
+     pub(crate) sink_value: Signal<String>,
+     sink: Rc<RefCell<Sink>>,
+     drag: Rc<Cell<Option<Drag>>>,
++    line_number_drag: Rc<Cell<Option<LineNumberDrag>>>,
+     /// The last text copied from carets (whole lines), to paste it as
+     /// lines again.
+     line_copy: Rc<RefCell<Option<String>>>,
+@@ -239,6 +249,7 @@ impl Ed {
+             rows_left: signal(px(0.0)),
+             content_height: signal(px(0.0)),
+             autoscroll: Rc::default(),
++            line_number_drag: Rc::default(),
+             touch: super::touch::Touch::new(),
+             rows_window: Default::default(),
+             completion: super::completion::Completion::new(),
+@@ -1314,6 +1325,94 @@ impl Ed {
+         self.cx.emit(EditorEvent::LineNumberPress(line as u32));
+     }
+ 
++    /// A visible line number under `y` in the gutter's rows.
++    pub(crate) fn line_number_at(&self, y: Points) -> Option<u32> {
++        let st = self.st.borrow();
++        if y < px(0.0) || y >= st.display.rows_height() || st.display.in_block_room(y) {
++            return None;
++        }
++        let row = st.display.row(st.display.row_at_y(y));
++        row.first.then_some((row.line + 1) as u32)
++    }
++
++    pub(crate) fn select_line_number(
++        &self,
++        line: u32,
++        shift: bool,
++        drag: Option<(Points, Points)>,
++    ) {
++        let EditorLineNumberSelection::Range(previous) =
++            self.props.line_number_selection.get_untracked()
++        else {
++            return;
++        };
++        let range = line_numbers::pressed(previous, line, shift, drag.is_none());
++        let phase = match (range, drag) {
++            (None, _) => EditorLineNumberPhase::Clear,
++            (Some(range), Some((page, local))) => {
++                let viewport_top =
++                    page - local + self.scroll_y.get_untracked() - self.rows_top.get_untracked();
++                self.line_number_drag.set(Some(LineNumberDrag {
++                    anchor: line,
++                    last_line: line,
++                    range,
++                    viewport_top,
++                    grew: false,
++                }));
++                EditorLineNumberPhase::Start
++            }
++            (Some(_), None) => EditorLineNumberPhase::End,
++        };
++        self.cx
++            .emit(EditorEvent::LineNumberSelectionChange(range, phase));
++    }
++
++    pub(crate) fn drag_line_numbers(&self, page: Point<Points>) {
++        let Some(mut drag) = self.line_number_drag.get() else {
++            return;
++        };
++        if !self.props.line_numbers.get_untracked()
++            || self.props.line_number_selection.get_untracked()
++                == EditorLineNumberSelection::Disabled
++        {
++            self.finish_line_number_drag();
++            return;
++        }
++        let y = page.y - drag.viewport_top;
++        let height = self.viewport.get_untracked().height;
++        let at = y.max(px(0.0)).min((height - px(1.0)).max(px(0.0)))
++            + self.scroll_y.get_untracked()
++            - self.rows_top.get_untracked();
++        let line = {
++            let st = self.st.borrow();
++            (st.display.row(st.display.row_at_y(at)).line + 1) as u32
++        };
++        if line != drag.last_line {
++            drag.last_line = line;
++            drag.grew = true;
++            drag.range = EditorLineNumberRange::between(drag.anchor, line);
++            self.line_number_drag.set(Some(drag));
++            self.cx.emit(EditorEvent::LineNumberSelectionChange(
++                Some(drag.range),
++                EditorLineNumberPhase::Drag,
++            ));
++        }
++        self.set_drag_scroll(
++            page,
++            Point::new(px(0.0), line_numbers::edge_step(y, height, drag.grew)),
++        );
++    }
++
++    pub(crate) fn finish_line_number_drag(&self) {
++        if let Some(drag) = self.line_number_drag.take() {
++            self.autoscroll.borrow_mut().stop();
++            self.cx.emit(EditorEvent::LineNumberSelectionChange(
++                Some(drag.range),
++                EditorLineNumberPhase::End,
++            ));
++        }
++    }
++
+     // Focus.
+ 
+     pub(crate) fn focus(&self) {
+@@ -2009,13 +2108,17 @@ impl Ed {
+             let x = at.x + self.rows_left.get_untracked() - self.scroll_x.get_untracked();
+             layout::edge_speed(x, self.text_width.get_untracked(), px(0.0))
+         };
++        self.set_drag_scroll(page, Point::new(dx, dy));
++    }
++
++    fn set_drag_scroll(&self, page: Point<Points>, speed: Point<Points>) {
+         let mut auto = self.autoscroll.borrow_mut();
+         auto.page = page;
+-        if dx.0 == 0.0 && dy.0 == 0.0 {
++        if speed == Point::new(px(0.0), px(0.0)) {
+             auto.stop();
+             return;
+         }
+-        auto.speed = Point::new(dx, dy);
++        auto.speed = speed;
+         if auto.task.is_none() {
+             let ed = self.clone();
+             let period = Duration::from_millis(layout::AUTOSCROLL_PERIOD_MS);
+@@ -2026,7 +2129,8 @@ impl Ed {
+     /// A period of scrolling while dragging: the scroll views move by the
+     /// speed (within their content) and the selection follows the pointer.
+     fn autoscroll_tick(&self) {
+-        if self.drag.get().is_none() {
++        let line_numbers = self.line_number_drag.get().is_some();
++        if self.drag.get().is_none() && !line_numbers {
+             self.autoscroll.borrow_mut().stop();
+             return;
+         }
+@@ -2058,7 +2162,13 @@ impl Ed {
+                 moved = true;
+             }
+         }
+-        if moved {
++        if line_numbers {
++            if moved {
++                self.drag_line_numbers(page);
++            } else {
++                self.autoscroll.borrow_mut().stop();
++            }
++        } else if moved {
+             self.drag_to(page);
+         }
+     }
+diff --git a/crates/nsh-base/src/editor/line_numbers.rs b/crates/nsh-base/src/editor/line_numbers.rs
+new file mode 100644
+index 0000000..0280857
+--- /dev/null
++++ b/crates/nsh-base/src/editor/line_numbers.rs
+@@ -0,0 +1,98 @@
++//! The app's line range is separate from the editor's text selection.
++
++use nsh_core::{
++    element::{JsHost, JsIn, JsOwned, JsValue, PropError, TsTypes},
++    prelude::*,
++};
++
++/// An inclusive range of numbered lines.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, JsObject)]
++pub struct EditorLineNumberRange {
++    /// The first line, from 1.
++    pub start: u32,
++    /// The last line, from 1.
++    pub end: u32,
++}
++
++impl EditorLineNumberRange {
++    pub(super) fn between(a: u32, b: u32) -> Self {
++        Self {
++            start: a.min(b),
++            end: a.max(b),
++        }
++    }
++
++    pub(super) fn include(self, line: u32) -> Self {
++        Self {
++            start: self.start.min(self.end).min(line),
++            end: self.start.max(self.end).max(line),
++        }
++    }
++}
++
++/// The line number gesture's phase.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
++pub enum EditorLineNumberPhase {
++    /// A pointer press began a range.
++    Start,
++    /// The pointer moved to another line.
++    Drag,
++    /// The drag ended or a touch tapped a line.
++    End,
++    /// The only selected line was pressed again.
++    Clear,
++}
++
++/// The line number gutter's opt-in state and selected range.
++#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
++pub enum EditorLineNumberSelection {
++    /// The editor reports ordinary number presses.
++    #[default]
++    Disabled,
++    /// The editor reports selection changes. `None` is an empty selection.
++    Range(Option<EditorLineNumberRange>),
++}
++
++impl JsValue for EditorLineNumberSelection {
++    fn ts_type(types: &mut TsTypes) -> String {
++        Option::<EditorLineNumberRange>::ts_type(types)
++    }
++
++    fn from_js(value: JsIn<'_>) -> Result<Self, PropError> {
++        Option::<EditorLineNumberRange>::from_js(value).map(Self::Range)
++    }
++
++    fn to_js<'a>(&self, host: &'a dyn JsHost) -> Result<JsOwned<'a>, PropError> {
++        match self {
++            Self::Disabled => Ok(JsOwned::new(host, host.undefined())),
++            Self::Range(range) => range.to_js(host),
++        }
++    }
++}
++
++/// The initial range follows press modifiers and the input device.
++pub(super) fn pressed(
++    previous: Option<EditorLineNumberRange>,
++    line: u32,
++    shift: bool,
++    tap: bool,
++) -> Option<EditorLineNumberRange> {
++    let single = EditorLineNumberRange::between(line, line);
++    match previous {
++        Some(range) if range == single && !shift => None,
++        Some(range) if shift || tap => Some(range.include(line)),
++        _ => Some(single),
++    }
++}
++
++/// The scroll delta on one frame, in a zone eight points from either edge.
++pub(super) fn edge_step(y: Points, height: Points, grew: bool) -> Points {
++    if height <= px(0.0) || (!grew && y >= px(0.0) && y < height) {
++        return px(0.0);
++    }
++    if y < px(8.0) {
++        -(px(8.0) - y).min(px(24.0))
++    } else {
++        (y - (height - px(8.0))).max(px(0.0)).min(px(24.0))
++    }
++}
+diff --git a/crates/nsh-base/src/editor/mod.rs b/crates/nsh-base/src/editor/mod.rs
+index c859862..ef8c9cb 100644
+--- a/crates/nsh-base/src/editor/mod.rs
++++ b/crates/nsh-base/src/editor/mod.rs
+@@ -31,6 +31,7 @@ pub(crate) mod language;
+ pub(crate) mod languages;
+ pub(crate) mod layout;
+ pub(crate) mod line_break;
++mod line_numbers;
+ mod movement;
+ mod parts;
+ mod search;
+@@ -59,6 +60,7 @@ pub use highlighter::{
+ pub use hooks::{EditorBounds, EditorHoverEvent, EditorTextPressEvent};
+ pub use languages::{EditorLanguage, register_highlighter, register_language};
+ pub use layout::EditorScrollBeyond;
++pub use line_numbers::{EditorLineNumberPhase, EditorLineNumberRange, EditorLineNumberSelection};
+ use nsh_core::prelude::*;
+ pub use parts::{EditorClasses, EditorPart, EditorStyles};
+ pub use touch::EditorRect;
+@@ -100,6 +102,11 @@ pub struct EditorProps {
+     /// digits need more room. Without a minimum it fits at least two
+     /// digits and adds no padding inside the column.
+     pub line_number_min_width: Prop<Option<Points>>,
++    /// The app's inclusive, 1-based range selected in the line number gutter.
++    /// Pass `null` to enable gutter selection with no range selected. Omit
++    /// for the ordinary line number press event.
++    #[prop(default)]
++    pub line_number_selection: Prop<EditorLineNumberSelection>,
+     /// Long lines wrap at the editor's width, rather than scrolling
+     /// sideways.
+     #[prop(default)]
+@@ -255,6 +262,10 @@ pub enum EditorEvent {
+     /// A line number was pressed (a breakpoint's place): the line, from 0.
+     #[args(line)]
+     LineNumberPress(u32),
++    /// The gutter selection started, moved, ended or cleared. It does not
++    /// change the editor's caret or text selection.
++    #[args(range, phase)]
++    LineNumberSelectionChange(Option<EditorLineNumberRange>, EditorLineNumberPhase),
+     /// The secondary button was pressed over the text (a right click,
+     /// Control-click on Apple platforms), or a touch selected text (with
+     /// `selection`): where, in the text and in the root view, to open a
+diff --git a/crates/nsh-base/src/editor/view.rs b/crates/nsh-base/src/editor/view.rs
+index 90fa44f..8db75bb 100644
+--- a/crates/nsh-base/src/editor/view.rs
++++ b/crates/nsh-base/src/editor/view.rs
+@@ -15,12 +15,14 @@
+ //! scroll.
+ 
+ use nsh_core::{
++    PointerType, TouchEvent, TouchPhase,
+     element::{ContextMenuEvent, Cursor, EventKind, EventPayload, Style},
+     prelude::*,
+ };
+ 
+ use super::{
+-    EditorBlock, EditorDecoration, EditorDiagnosticSeverity, EditorPart, EditorProps,
++    EditorBlock, EditorDecoration, EditorDiagnosticSeverity, EditorLineNumberSelection, EditorPart,
++    EditorProps,
+     controller::Ed,
+     state::{
+         GutterMark, GutterPlace, RowContent, RulerMark, ShownBlock, SpanFont, SpanLabel, SpanTags,
+@@ -220,6 +222,17 @@ fn gutter(ed: Ed, pointer: GutterPointer) -> impl IntoElement {
+         let row_ed = ed.clone();
+         let paint_ed = ed.clone();
+         let press_ed = ed.clone();
++        let claim_ed = ed.clone();
++        let start_ed = ed.clone();
++        let move_ed = ed.clone();
++        let finish_ed = ed.clone();
++        let hit = element_ref();
++        let desktop = is_desktop();
++        let number_mouse = signal(false);
++        let in_number_lane = move |at: Point<Points>| {
++            let x = at.x - strip_width();
++            props.line_numbers.get_untracked() && x >= px(0.0) && x < number_width()
++        };
+         // What shows, over the markers that take the pointer.
+         let painted = view()
+             .absolute()
+@@ -247,10 +260,64 @@ fn gutter(ed: Ed, pointer: GutterPointer) -> impl IntoElement {
+             .w(move || Length::from(strip_width() + number_width() + fold_width()))
+             .h(move || Length::from(height()))
+             .focusable(false)
++            .element_ref(&hit)
++            .on_touch(move |e: &TouchEvent| {
++                if e.phase == TouchPhase::Start {
++                    number_mouse.set(
++                        desktop
++                            && e.points.iter().any(|p| {
++                                p.changed
++                                    && matches!(
++                                        p.pointer_type,
++                                        PointerType::Mouse | PointerType::Pen
++                                    )
++                            }),
++                    );
++                }
++            })
++            .claim_touches(TouchClaim::on_start().ask(move |request: &ClaimRequest| {
++                let at = request.event.location;
++                if number_mouse.get_untracked()
++                    && props.line_number_selection.get_untracked()
++                        != EditorLineNumberSelection::Disabled
++                    && in_number_lane(at)
++                    && claim_ed.line_number_at(at.y).is_some()
++                {
++                    request.claim();
++                }
++            }))
++            .keep_touches(true)
++            .on_responder_grant(move |e: &ResponderEvent| {
++                if let Some(line) = start_ed.line_number_at(e.location.y) {
++                    start_ed.select_line_number(
++                        line,
++                        e.modifiers.shift,
++                        Some((e.page.y, e.location.y)),
++                    );
++                }
++            })
++            .on_responder_move(move |e: &ResponderEvent| move_ed.drag_line_numbers(e.page))
++            .on_responder_release(move |_: &ResponderEvent| {
++                hit.cancel_press();
++                finish_ed.finish_line_number_drag();
++            })
++            .on_responder_terminate({
++                let ed = ed.clone();
++                move |_: &ResponderEvent| ed.finish_line_number_drag()
++            })
+             .on(EventKind::Press, move |p: &EventPayload| {
+                 let EventPayload::Press(e) = p else { return };
+-                let x = e.position.x - strip_width();
+-                if !props.line_numbers.get_untracked() || x < px(0.0) || x >= number_width() {
++                if !in_number_lane(e.position) {
++                    return;
++                }
++                if props.line_number_selection.get_untracked()
++                    != EditorLineNumberSelection::Disabled
++                {
++                    if !number_mouse.get_untracked()
++                        && let Some(line) = press_ed.line_number_at(e.position.y)
++                    {
++                        press_ed.select_line_number(line, e.modifiers.shift, None);
++                    }
+                     return;
+                 }
+                 let row = {
+diff --git a/crates/nsh-base/tests/base/editor.rs b/crates/nsh-base/tests/base/editor.rs
+index b689a0a..49af7dc 100644
+--- a/crates/nsh-base/tests/base/editor.rs
++++ b/crates/nsh-base/tests/base/editor.rs
+@@ -455,6 +455,204 @@ fn a_default_value_shows_its_rows_and_line_numbers() {
+     assert_eq!(count_numbers(&app), 3);
+ }
+ 
++#[component]
++fn LineNumberSelectionHarness() -> impl IntoElement {
++    use nsh_base::editor::EditorLineNumberSelection as Mode;
++    let mode = signal(Mode::Range(None));
++    let events = signal(String::new());
++    let legacy = signal(0);
++    let selection = signal(String::new());
++    view()
++        .child(
++            view()
++                .w(px(20.0))
++                .h(px(20.0))
++                .test_id("disable")
++                .on_press(move || mode.set(Mode::Disabled)),
++        )
++        .child(
++            view().w(px(600.0)).h(px(120.0)).child(
++                editor()
++                    .default_value("header\n    body\nthird\nfourth\nfifth\nsixth\nseventh")
++                    .line_height(px(20.0))
++                    .line_number_min_width(px(42.0))
++                    .fold_gutter_width(px(14.0))
++                    .line_number_selection(move || mode.get())
++                    .on_line_number_selection_change(move |event: &EditorEvent| {
++                        let EditorEvent::LineNumberSelectionChange(range, phase) = event else {
++                            return;
++                        };
++                        mode.set(Mode::Range(*range));
++                        events.update(|log| {
++                            if let Some(range) = range {
++                                log.push_str(&format!(" {phase:?}:{}-{}", range.start, range.end));
++                            } else {
++                                log.push_str(&format!(" {phase:?}"));
++                            }
++                        });
++                    })
++                    .on_line_number_press(move |_: &u32| legacy.update(|n| *n += 1))
++                    .on_selection_change(move |all: &Vec<EditorSelection>| {
++                        selection.set(selections_text(all))
++                    })
++                    .size_full(),
++            ),
++        )
++        .child(text(move || format!("Events{}", events.get())))
++        .child(text(move || format!("Legacy {}", legacy.get())))
++        .child(text(move || format!("Caret {}", selection.get())))
++}
++
++fn number_gutter(app: &Headless) -> NodeId {
++    let number = app.screen().id("text:1").unwrap();
++    let nodes = app.screen().layout_nodes();
++    let parent = |id| nodes.iter().find(|n| n.id == id).unwrap().parent;
++    // The number is in a painted row over the gutter's hit target.
++    parent(parent(parent(number)))
++}
++
++#[test]
++fn line_number_mouse_gestures_keep_the_text_selection_and_consume_release() {
++    let mut app = start_component::<LineNumberSelectionHarness>("header");
++    app.press("text:header").unwrap();
++    app.press_key("shift+right").unwrap();
++    let caret = app
++        .screen()
++        .texts()
++        .into_iter()
++        .find(|s| s.starts_with("Caret "))
++        .unwrap()
++        .to_owned();
++    assert!(caret.contains('-'));
++    use nsh_core::{
++        EventKind, EventPayload, PointerType, ROOT_ID, TouchEvent, TouchPhase, TouchPoint,
++    };
++    let id = number_gutter(&app);
++    let gutter = format!("view:{id}");
++    let origin = app.screen().layout(&gutter).unwrap().unwrap().bounds.origin;
++    let mouse = |app: &mut Headless, phase, x, y, shift| {
++        let location = point(px(x), px(y));
++        app.engine().control().dispatch_event(
++            ROOT_ID,
++            EventKind::Touch,
++            EventPayload::Touch(Box::new(TouchEvent {
++                phase,
++                timestamp: 0.0,
++                activated: None,
++                points: vec![TouchPoint {
++                    id: 1,
++                    target: id,
++                    path: if phase == TouchPhase::Start {
++                        vec![id]
++                    } else {
++                        vec![]
++                    },
++                    location,
++                    page: origin + location,
++                    changed: true,
++                    pointer_type: PointerType::Mouse,
++                    pressure: TouchPoint::default_pressure(phase, true),
++                    tilt_x: 0.0,
++                    tilt_y: 0.0,
++                    coalesced: Vec::new(),
++                    eraser: false,
++                    barrel: false,
++                }],
++                modifiers: nsh_core::keymap::Modifiers {
++                    shift,
++                    ..Default::default()
++                },
++            })),
++        );
++        app.wait(Duration::from_millis(1)).unwrap();
++    };
++    let drag = |app: &mut Headless, rows: &[f32], shift| {
++        mouse(app, TouchPhase::Start, 10.0, 70.0, shift);
++        for &y in rows {
++            mouse(app, TouchPhase::Move, 90.0, y, shift);
++        }
++        mouse(
++            app,
++            TouchPhase::End,
++            90.0,
++            *rows.last().unwrap_or(&70.0),
++            shift,
++        );
++    };
++    drag(&mut app, &[], false);
++    see(&mut app, "Events Start:4-4 End:4-4");
++    drag(&mut app, &[], false);
++    see(&mut app, "Events Start:4-4 End:4-4 Clear");
++    drag(&mut app, &[90.0, 110.0], false);
++    see(
++        &mut app,
++        "Events Start:4-4 End:4-4 Clear Start:4-4 Drag:4-5 Drag:4-6 End:4-6",
++    );
++    drag(&mut app, &[50.0, 30.0], false);
++    see(
++        &mut app,
++        "Events Start:4-4 End:4-4 Clear Start:4-4 Drag:4-5 Drag:4-6 End:4-6 Start:4-4 Drag:3-4 Drag:2-4 End:2-4",
++    );
++    drag(&mut app, &[], true);
++    assert!(
++        app.screen()
++            .texts()
++            .iter()
++            .any(|s| s.ends_with(" Start:2-4 End:2-4"))
++    );
++    assert!(app.shows(&caret));
++    assert!(app.shows("Legacy 0"));
++    mouse(&mut app, TouchPhase::Start, 10.0, 70.0, false);
++    mouse(&mut app, TouchPhase::Move, 90.0, 150.0, false);
++    app.wait(Duration::from_millis(80)).unwrap();
++    assert!(
++        app.screen()
++            .texts()
++            .iter()
++            .any(|s| s.ends_with(" Drag:4-7"))
++    );
++    mouse(&mut app, TouchPhase::End, 90.0, 150.0, false);
++    assert!(app.screen().texts().iter().any(|s| s.ends_with(" End:4-7")));
++    app.press("id:disable").unwrap();
++    app.press_at(&gutter, point(px(10.0), px(30.0))).unwrap();
++    see(&mut app, "Legacy 1");
++}
++
++#[test]
++fn line_number_touch_taps_extend_and_clear_but_the_fold_lane_still_folds() {
++    let mut config = EngineConfig {
++        viewport: Size::new(px(800.0), px(900.0)),
++        ..EngineConfig::new(nsh_testing::windowed_root::<LineNumberSelectionHarness>())
++    };
++    config.environment.os = Os::Ios;
++    config.environment.idiom = Idiom::Phone;
++    let mut app = Headless::start(config).unwrap();
++    see(&mut app, "header");
++    let id = number_gutter(&app);
++    let gutter = format!("view:{id}");
++    let tap = |app: &mut Headless, y| app.press_at(&gutter, point(px(10.0), px(y))).unwrap();
++    tap(&mut app, 50.0);
++    tap(&mut app, 50.0);
++    tap(&mut app, 70.0);
++    tap(&mut app, 30.0);
++    see(&mut app, "Events End:3-3 Clear End:4-4 End:2-4");
++    let nodes = app.screen().layout_nodes();
++    let gutter_box = nodes.iter().find(|n| n.id == id).unwrap().bounds;
++    let fold = nodes
++        .into_iter()
++        .find(|n| {
++            n.parent == id
++                && n.bounds.origin.x == gutter_box.origin.x + px(42.0)
++                && n.bounds.size.width == px(14.0)
++        })
++        .expect("fold hit box");
++    app.press(&format!("view:{}", fold.id)).unwrap();
++    app.wait_for_gone("text:body", Duration::from_secs(5))
++        .unwrap();
++    assert!(app.shows("Events End:3-3 Clear End:4-4 End:2-4"));
++    assert!(app.shows("Legacy 0"));
++}
++
+ #[test]
+ fn line_number_columns_respect_the_minimum_and_grow_with_the_document() {
+     #[component]
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index 703dd2d..9240c3c 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -3924,6 +3924,9 @@ impl<M: TextEngine> Core<M> {
+             } => {
+                 self.key(id)?;
+                 self.cancel_press(id);
++                if cfg!(target_arch = "wasm32") {
++                    self.commands.push((id, Command::CancelPress));
++                }
+                 Ok(())
+             }
+             Op::Command {
+diff --git a/crates/nsh-platform-web/src/encode.rs b/crates/nsh-platform-web/src/encode.rs
+index fc1f111..aa79d00 100644
+--- a/crates/nsh-platform-web/src/encode.rs
++++ b/crates/nsh-platform-web/src/encode.rs
+@@ -1630,6 +1630,7 @@ fn encode_command(out: &mut Out, id: u32, command: &Command) {
+     match command {
+         Command::Focus => out.item("cmd").num(id).str("focus").end(),
+         Command::Blur => out.item("cmd").num(id).str("blur").end(),
++        Command::CancelPress => out.item("cmd").num(id).str("cancelPress").end(),
+         Command::ClearSelection => out.item("cmd").num(id).str("clearSelection").end(),
+         Command::SelectAll => out.item("cmd").num(id).str("selectAll").end(),
+         Command::ScrollTo { x, y, animated } => {
+diff --git a/crates/nsh-platform-web/web/click-browser.test.mjs b/crates/nsh-platform-web/web/click-browser.test.mjs
+index d5bd402..e9b9263 100644
+--- a/crates/nsh-platform-web/web/click-browser.test.mjs
++++ b/crates/nsh-platform-web/web/click-browser.test.mjs
+@@ -48,6 +48,20 @@ test('a click with no pointer presses the view it lands on; the click of a press
+         button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+         check(heard.join() === '', 'the click of a press: ' + heard);
+ 
++        // A gutter responder cancels the ongoing press from pointerup.
++        // The browser click must not reach an outside-press listener.
++        let outsideClicks = 0;
++        document.addEventListener('click', () => { outsideClicks++; });
++        p.touchEvent = (phase) => {
++          if (phase === 2) p.op_cmd(['cmd', 2, 'cancelPress']);
++        };
++        p.pointers.set(7, { touchPath: [2], states: [] });
++        window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 7 }));
++        button.dispatchEvent(new PointerEvent('click', { pointerId: 7, bubbles: true, detail: 1 }));
++        check(outsideClicks === 0, 'the release click reached the document');
++        button.click();
++        check(outsideClicks === 1 && heard.join() === '2 onPress', 'ordinary click was swallowed');
++
+         // An alert's button answers its click() itself and takes the alert off the page before the click reaches
+         // the root: the root, though it listens to presses, hears the answer only.
+         p.op_e(['e', 1, ['onPress']]);
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index d83bfd8..9d76f86 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -10099,6 +10099,13 @@ class Player {
+       case "zoomTo": if (el) this.zoomCommand(el, ...args); break;
+       case "setResponder": this.responderBlocks = !!args[0]; break;
+       case "clearResponder": this.responderBlocks = false; break;
++      case "cancelPress":
++        if (el) {
++          for (const p of this.pointers.values()) {
++            if (p.touchPath?.includes(id) || (p.press && el.contains(p.press))) p.cancelClick = true;
++          }
++        }
++        break;
+       case "dialog":
+         this.dialog(args[0], args[1], args[2], args[3], args[4] ?? [], args[5] ?? true, args[6] ?? false,
+           args[7] ?? null, args[8] ?? null, args[9] ?? false, args[10] ?? false);
+@@ -11811,6 +11818,16 @@ class Player {
+     root.addEventListener("pointerdown", () => this.inputWith(1), true);
+     window.addEventListener("keydown", (e) => MODALITY_KEYS_SKIPPED.has(e.key) || this.inputWith(0), true);
+     root.addEventListener("pointerdown", (e) => this.pointerDown(e));
++    // A cancelled press must not turn into a DOM click on whatever the
++    // pointer ended over. Keyboard and programmatic clicks are separate.
++    window.addEventListener("click", (e) => {
++      const release = this.cancelledClick;
++      if (release === undefined || e.detail === 0 || e.button !== 0) return;
++      if (e.pointerId !== undefined && release !== e.pointerId) return;
++      this.cancelledClick = undefined;
++      e.preventDefault();
++      e.stopImmediatePropagation();
++    }, true);
+     // A responder that blocks native scrolling (`setResponder`, a
+     // `TouchClaim`'s `block_native`) keeps its touches: the browser would
+     // scroll the scroll view around it and cancel them. One the browser
+@@ -13486,6 +13503,7 @@ class Player {
+   }
+ 
+   pointerDown(e) {
++    this.cancelledClick = undefined;
+     this.lastPointer = e.pointerType;
+     // The field this press makes the app focus, if any (`mouseDown`).
+     this.pressFocus = null;
+@@ -13951,6 +13969,13 @@ class Player {
+     p.pressure = 0;
+     if (p.touchPath.length) this.touchEvent(cancelled ? 3 : 2, e.pointerId);
+     this.pointers.delete(e.pointerId);
++    if (!cancelled && p.cancelClick) {
++      const release = e.pointerId;
++      this.cancelledClick = release;
++      setTimeout(() => {
++        if (this.cancelledClick === release) this.cancelledClick = undefined;
++      }, 0);
++    }
+     if (this.twoFinger) {
+       this.endTwoFinger();
+       return;
+@@ -13981,7 +14006,7 @@ class Player {
+       const z = slop.some((v) => v > 0) && p.press instanceof Element ? this.cssZoom(p.press) : 1;
+       const [top, right, bottom, left] = slop.map((v) => Math.max(0, v) * z + 8);
+       const inside = e.clientX >= rect.left - left && e.clientX <= rect.right + right && e.clientY >= rect.top - top && e.clientY <= rect.bottom + bottom;
+-      this.pressOut(p, inside && !cancelled);
++      this.pressOut(p, inside && !cancelled && !p.cancelClick);
+     }
+   }
+ 
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+index a068aa9..537def0 100644
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -8822,6 +8822,46 @@ test("a web view's relative URL is the site's where the page names its base", ()
+   }
+ });
+ 
++test("cancelling a press consumes its release click before outside handlers", () => {
++  const savedWindow = globalThis.window;
++  const savedDocument = globalThis.document;
++  let captureClick;
++  globalThis.window = {
++    addEventListener(type, listener, capture) {
++      if (type === "click" && capture) captureClick = listener;
++    },
++  };
++  globalThis.document = { addEventListener() {}, createElement: fakeElement };
++  try {
++    const { player } = fakePlayer();
++    player.root = fakeElement("div");
++    player.installFileDrop = () => {};
++    player.installInput();
++    player.view = () => player.root;
++    player.pointers = new Map([[7, { touchPath: [21], states: [] }]]);
++    player.touchEvent = () => player.op_cmd(["cmd", 21, "cancelPress"]);
++    player.pointerUp({ pointerId: 7, buttons: 0 }, false);
++    const click = (pointerId, detail) => {
++      let stopped = false;
++      captureClick({
++        pointerId, detail, button: 0,
++        preventDefault() {},
++        stopImmediatePropagation() { stopped = true; },
++      });
++      return stopped;
++    };
++    assert.equal(click(9, 1), false);
++    assert.equal(click(7, 0), false);
++    assert.equal(click(7, 1), true);
++    assert.equal(click(7, 1), false);
++  } finally {
++    if (savedWindow === undefined) delete globalThis.window;
++    else globalThis.window = savedWindow;
++    if (savedDocument === undefined) delete globalThis.document;
++    else globalThis.document = savedDocument;
++  }
++});
++
+ test("window blur resets hoverButtons and cancels all active pointers", () => {
+   const windowListeners = new Map();
+   const savedWindow = globalThis.window;

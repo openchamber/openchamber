@@ -1,0 +1,11 @@
+[
+  { "id": "titlebar-sidebar-pressed", "from": "titlebar", "steps": [{ "press": "titlebar-sidebar" }] },
+  { "id": "titlebar-narrow-sidebar-pressed", "from": "titlebar-narrow", "steps": [{ "press": "titlebar-narrow-sidebar" }] },
+  { "id": "titlebar-rtl-sidebar-pressed", "from": "titlebar-rtl", "steps": [{ "press": "titlebar-rtl-sidebar" }] },
+  { "id": "titlebar-sidebar-hover", "from": "titlebar", "steps": [{ "hover": "titlebar-sidebar" }] },
+  { "id": "titlebar-new-session-hover", "from": "titlebar", "steps": [{ "hover": "titlebar-new-session" }] },
+  { "id": "titlebar-sidebar-focus", "from": "titlebar", "steps": [{ "focus": "titlebar-sidebar" }] },
+  { "id": "titlebar-sidebar-enter", "from": "titlebar", "steps": [{ "focus": "titlebar-sidebar" }, { "key": "Enter" }] },
+  { "id": "titlebar-sidebar-space", "from": "titlebar", "steps": [{ "focus": "titlebar-sidebar" }, { "key": " " }] },
+  { "id": "titlebar-new-session-focus", "from": "titlebar", "steps": [{ "focus": "titlebar-new-session" }] }
+]

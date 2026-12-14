@@ -1,0 +1,68 @@
+[
+  {
+    "id": "share-plan-comment-open",
+    "from": "share-plan",
+    "steps": [
+      {
+        "press": "share-plan-step-s1-add"
+      }
+    ]
+  },
+  {
+    "id": "share-message-typed",
+    "from": "share-message",
+    "steps": [
+      {
+        "type": "share-message-field",
+        "text": "Sushi, at noon"
+      }
+    ]
+  },
+  {
+    "id": "share-message-failed",
+    "from": "share-message-failing",
+    "steps": [
+      {
+        "type": "share-message-failing-field",
+        "text": "Sushi"
+      },
+      {
+        "press": "share-message-failing-send"
+      }
+    ]
+  },
+  {
+    "id": "share-plan-sending",
+    "from": "share-plan-pending",
+    "steps": [
+      {
+        "press": "share-plan-pending-send"
+      }
+    ]
+  },
+  {
+    "id": "share-plan-send-focused",
+    "from": "share-plan",
+    "steps": [
+      {
+        "focus": "share-plan-send"
+      }
+    ]
+  },
+  {
+    "id": "share-plan-feedback",
+    "from": "share-plan",
+    "steps": [
+      {
+        "press": "share-plan-step-db-add"
+      },
+      {
+        "waitFor": "share-plan-step-db-comment"
+      },
+      {
+        "type": "share-plan-step-db-comment",
+        "text": "Not before Friday"
+      }
+    ]
+  }
+]

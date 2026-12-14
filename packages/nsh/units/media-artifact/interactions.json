@@ -1,0 +1,22 @@
+[
+  {
+    "id": "media-artifact-download-hover",
+    "from": "media-artifact-rtl",
+    "steps": [{ "waitFor": "media-artifact-rtl-download" }, { "hover": "media-artifact-rtl-download" }]
+  },
+  {
+    "id": "media-artifact-download-press",
+    "from": "media-artifact-rtl",
+    "steps": [{ "waitFor": "media-artifact-rtl-download" }, { "press": "media-artifact-rtl-download" }]
+  },
+  {
+    "id": "media-artifact-download-enter",
+    "from": "media-artifact-rtl",
+    "steps": [{ "focus": "media-artifact-rtl-download" }, { "key": "Enter" }]
+  },
+  {
+    "id": "media-artifact-download-space",
+    "from": "media-artifact-rtl",
+    "steps": [{ "focus": "media-artifact-rtl-download" }, { "key": "Space" }]
+  }
+]

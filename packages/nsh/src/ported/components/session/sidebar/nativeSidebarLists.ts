@@ -35,6 +35,7 @@ export type NativeHome = { home: string; roots: ChatRoots } | null;
 
 export type NativeSidebarSource = {
   sessions: Accessor<{ entries: readonly NativeDirectorySessions[] }>;
+  seed?: (loaded: ReadonlySet<string>) => readonly Session[];
   git?: Accessor<{ entries: readonly NativeDirectoryGit[] }>;
   home?: Accessor<NativeHome>;
   partitionWorktrees?: (
@@ -144,9 +145,20 @@ const lists = computed<NativeSidebarLists>(() => {
   if (!source) return EMPTY_LISTS;
   const entries = source.sessions().entries;
   const git = source.git?.().entries ?? [];
+  // The runtime-scoped snapshot supplies rows, never proof a directory loaded.
+  // An authoritative empty directory must also replace its cached rows.
+  const loadedDirectories = new Set(entries.flatMap((entry) => normalizePath(entry.directory) ?? []));
+  const sessions = activeSessionsOf(entries);
+  const ids = new Set(sessions.map((session) => session.id));
+  for (const session of source.seed?.(loadedDirectories) ?? []) {
+    const directory = normalizePath(session.directory);
+    if (!directory || loadedDirectories.has(directory) || ids.has(session.id) || session.time.archived != null) continue;
+    sessions.push(session);
+    ids.add(session.id);
+  }
   return {
-    loadedDirectories: new Set(entries.flatMap((entry) => normalizePath(entry.directory) ?? [])),
-    sessions: activeSessionsOf(entries),
+    loadedDirectories,
+    sessions,
     worktreesByProject: worktreesOf(git),
     branches: branchesOf(git),
   };

@@ -1,0 +1,71 @@
+import { describe, expect, open, test } from "nsh/test";
+
+import { probeCount } from "../helpers/open-unit";
+import { t } from "../../src/lib/i18n";
+
+const openApp = () => open("./live-selection-app.tsx", { platform: "macos", width: 1280, height: 800 });
+const FENCED = "```md\nthe quoted words\n```";
+
+describe("the text selection menu on a live answer", () => {
+  test("a settled selection shows React's menu, and clearing it hides the menu", async () => {
+    const app = await openApp();
+    await app.press("id:select");
+    await app.waitFor("id:menu-pill");
+    expect(app.texts()).toContain(t("chat.textSelection.actions.comment"));
+    expect(app.texts()).toContain(t("chat.textSelection.actions.askOpenChamber"));
+
+    await app.press("id:deselect");
+    await app.waitUntil(() => app.count("id:menu-pill") === 0);
+  });
+
+  test("Comment attaches the selection as a chat quote to the composer on screen", async () => {
+    const app = await openApp();
+    await app.press("id:select");
+    await app.press("id:menu-comment");
+    await app.waitFor("id:menu-input-attach");
+    await app.press("id:menu-input-attach");
+
+    await app.waitUntil(() => app.texts().includes("quotes chat-quote:msg_answer:the quoted words"));
+    expect(app.count("id:menu-input")).toBe(0);
+  });
+
+  test("the Add to chat shortcut appends the selection to the composer as a fenced quote, once", async () => {
+    const app = await openApp();
+    await app.press("id:shortcut");
+    expect(probeCount(app, "nothing")).toBe(1);
+
+    await app.press("id:select");
+    await app.waitFor("id:menu-pill");
+    await app.press("id:shortcut");
+    expect(probeCount(app, "added")).toBe(1);
+    await app.waitUntil(() => app.texts().includes(`pending ${FENCED}`));
+    await app.waitUntil(() => app.count("id:menu-pill") === 0);
+
+    await app.press("id:shortcut");
+    expect(probeCount(app, "nothing")).toBe(2);
+  });
+
+  test("Add to notes saves the selection as a note of the session's project, then closes the menu", async () => {
+    const app = await openApp();
+    await app.press("id:select");
+    await app.waitFor("id:menu-notes");
+    await app.press("id:menu-notes");
+    await app.waitUntil(() => probeCount(app, "note:proj_app:selection:ses_1:the quoted words") === 1);
+    await app.waitUntil(() => app.count("id:menu-pill") === 0);
+  });
+
+  test("Escape dismisses the menu while it shows", async () => {
+    const app = await openApp();
+    await app.press("id:select");
+    await app.waitFor("id:menu-pill");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => app.count("id:menu-pill") === 0);
+  });
+
+  test("Ask opens the btw composer with the selection as a fenced quote", async () => {
+    const app = await openApp();
+    await app.press("id:select");
+    await app.press("id:menu-ask");
+    await app.waitUntil(() => app.texts().includes(`btw ${FENCED}`));
+  });
+});

@@ -1,0 +1,86 @@
+[
+  {
+    "id": "outbound-proxy-settings-after-save",
+    "from": "outbound-proxy-settings-dirty",
+    "steps": [{ "press": "outbound-proxy-settings-dirty-save" }]
+  },
+  {
+    "id": "outbound-proxy-settings-input-enter",
+    "from": "outbound-proxy-settings-dirty",
+    "steps": [
+      { "press": "outbound-proxy-settings-dirty-label" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "outbound-proxy-settings-button-enter",
+    "from": "outbound-proxy-settings-dirty",
+    "steps": [
+      { "press": "outbound-proxy-settings-dirty-label" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "outbound-proxy-settings-button-space",
+    "from": "outbound-proxy-settings-dirty",
+    "steps": [
+      { "press": "outbound-proxy-settings-dirty-label" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "outbound-proxy-settings-after-clear",
+    "from": "outbound-proxy-settings-clear",
+    "steps": [{ "press": "outbound-proxy-settings-clear-save" }]
+  },
+  {
+    "id": "outbound-proxy-settings-type-invalid",
+    "from": "outbound-proxy-settings-empty",
+    "steps": [
+      { "type": "outbound-proxy-settings-empty-input", "text": "https://proxy.example/path" },
+      { "key": "Enter" },
+      { "waitFor": "outbound-proxy-settings-empty-status" }
+    ]
+  },
+  {
+    "id": "outbound-proxy-settings-edit-invalid",
+    "from": "outbound-proxy-settings-invalid",
+    "steps": [{ "type": "outbound-proxy-settings-invalid-input", "text": "x" }]
+  },
+  {
+    "id": "outbound-proxy-settings-retry-save",
+    "from": "outbound-proxy-settings-save-failed",
+    "steps": [
+      { "press": "outbound-proxy-settings-save-failed-save" },
+      { "waitFor": "outbound-proxy-settings-save-failed-status" }
+    ]
+  },
+  {
+    "id": "outbound-proxy-settings-begin-saving",
+    "from": "outbound-proxy-settings-empty",
+    "steps": [
+      { "type": "outbound-proxy-settings-empty-input", "text": "https://pending.example:8443" },
+      { "press": "outbound-proxy-settings-empty-save" }
+    ]
+  },
+  {
+    "id": "outbound-proxy-settings-input-hover",
+    "from": "outbound-proxy-settings-dirty",
+    "steps": [{ "hover": "outbound-proxy-settings-dirty-input" }]
+  },
+  {
+    "id": "outbound-proxy-settings-save-hover",
+    "from": "outbound-proxy-settings-dirty",
+    "steps": [{ "hover": "outbound-proxy-settings-dirty-save" }]
+  },
+  {
+    "id": "outbound-proxy-settings-save-focus",
+    "from": "outbound-proxy-settings-dirty",
+    "steps": [
+      { "press": "outbound-proxy-settings-dirty-label" },
+      { "key": "Tab" }
+    ]
+  }
+]

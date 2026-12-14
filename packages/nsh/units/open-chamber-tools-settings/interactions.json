@@ -1,0 +1,44 @@
+[
+  {
+    "id": "open-chamber-tools-settings-web-off",
+    "from": "open-chamber-tools-settings-base",
+    "steps": [
+      { "press": "open-chamber-tools-settings-base-agent-web-tool-switch" }
+    ]
+  },
+  {
+    "id": "open-chamber-tools-settings-image-off",
+    "from": "open-chamber-tools-settings-base",
+    "steps": [
+      { "press": "open-chamber-tools-settings-base-agent-image-tool-switch" }
+    ]
+  },
+  {
+    "id": "open-chamber-tools-settings-workflow-off",
+    "from": "open-chamber-tools-settings-base",
+    "steps": [
+      { "press": "open-chamber-tools-settings-base-agent-workflow-tool-switch" }
+    ]
+  },
+  {
+    "id": "open-chamber-tools-settings-dreaming-off",
+    "from": "open-chamber-tools-settings-base",
+    "steps": [
+      { "press": "open-chamber-tools-settings-base-agent-memory-dreaming-label" }
+    ]
+  },
+  {
+    "id": "open-chamber-tools-settings-memory-off",
+    "from": "open-chamber-tools-settings-base",
+    "steps": [
+      { "press": "open-chamber-tools-settings-base-agent-memory-tool-switch" }
+    ]
+  },
+  {
+    "id": "open-chamber-tools-settings-switch-focus",
+    "from": "open-chamber-tools-settings-base",
+    "steps": [
+      { "focus": "open-chamber-tools-settings-base-agent-control-tool-switch" }
+    ]
+  }
+]

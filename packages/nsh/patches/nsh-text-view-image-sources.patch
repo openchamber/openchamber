@@ -1,0 +1,167 @@
+diff --git a/crates/nsh-base/src/text_view/document.rs b/crates/nsh-base/src/text_view/document.rs
+--- a/crates/nsh-base/src/text_view/document.rs
++++ b/crates/nsh-base/src/text_view/document.rs
+@@ -583,8 +583,40 @@
+     /// with no width, the width follows its aspect ratio.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub height: Option<ImageLength>,
++    /// Its candidates for other widths and densities (`<img srcset>`), as
++    /// written: the app picks one for the screen.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub srcset: Option<String>,
++    /// The width it takes in the layout for `srcset`'s width candidates
++    /// (`<img sizes>`), as written.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub sizes: Option<String>,
++    /// The sources of the `<picture>` it is the image of, in order (the
++    /// first whose `media` and `type` match is the one a browser shows),
++    /// with `src` and `srcset` the fallback.
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    pub sources: Vec<ImageSource>,
+ }
+ 
++/// A `<source>` of a `<picture>` ([`Image::sources`]), its attributes as
++/// written.
++#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
++#[serde(rename_all = "camelCase")]
++#[non_exhaustive]
++pub struct ImageSource {
++    /// Its candidates (`srcset`).
++    pub srcset: String,
++    /// The media query it is for (`media`: `(prefers-color-scheme: dark)`).
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub media: Option<String>,
++    /// Its MIME type (`type`: `image/avif`).
++    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
++    pub mime_type: Option<String>,
++    /// The width it takes for its width candidates (`sizes`).
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub sizes: Option<String>,
++}
++
+ impl Image {
+     /// An image of `src`.
+     pub fn new(src: impl Into<String>) -> Self {
+@@ -787,7 +819,10 @@
+ /// Declares the document's types in `types`; returns `name`'s.
+ fn declare(types: &mut TsTypes, name: &'static str) -> String {
+     types.declare("TextViewInline", |types| {
+-        types.declare("TextViewImage", |_| IMAGE.into());
++        types.declare("TextViewImage", |types| {
++            types.declare("TextViewImageSource", |_| IMAGE_SOURCE.into());
++            IMAGE.into()
++        });
+         types.declare("TextViewCustomNode", |_| CUSTOM.into());
+         INLINE.into()
+     });
+@@ -900,6 +935,24 @@
+   width?: number | `${number}%`;
+   /** The height it is shown at, as `width`; with no width, the width follows its aspect ratio. */
+   height?: number | `${number}%`;
++  /** Its candidates for other widths and densities (`<img srcset>`), as written: the app picks one for the screen. */
++  srcset?: string;
++  /** The width it takes in the layout for `srcset`'s width candidates (`<img sizes>`), as written. */
++  sizes?: string;
++  /** The `<source>`s of the `<picture>` it is the image of, in order, with `src` and `srcset` the fallback. */
++  sources?: TextViewImageSource[];
++}";
++
++const IMAGE_SOURCE: &str = "/** A `<source>` of a `<picture>` (`TextViewImage.sources`), its attributes as written. */
++export interface TextViewImageSource {
++  /** Its candidates (`srcset`). */
++  srcset: string;
++  /** The media query it is for (`media`). */
++  media?: string;
++  /** Its MIME type (`type`). */
++  type?: string;
++  /** The width it takes for its width candidates (`sizes`). */
++  sizes?: string;
+ }";
+ 
+ const CUSTOM: &str = "/** A node an extension or the app made: shown by the app's `renderCustom`, else as its content. */
+diff --git a/crates/nsh-base/src/text_view/html/mod.rs b/crates/nsh-base/src/text_view/html/mod.rs
+--- a/crates/nsh-base/src/text_view/html/mod.rs
++++ b/crates/nsh-base/src/text_view/html/mod.rs
+@@ -21,8 +21,8 @@
+     Document, Parser,
+     common::{Slugger, apply_patterns},
+     document::{
+-        Alert, Block, CodeBlock, ColumnAlign, CustomNode, Image, ImageLength, Inline, ListItem,
+-        Table, TableCell, inline_text,
++        Alert, Block, CodeBlock, ColumnAlign, CustomNode, Image, ImageLength, ImageSource, Inline,
++        ListItem, Table, TableCell, inline_text,
+     },
+ };
+ 
+@@ -806,12 +806,16 @@
+             "img" => match attr(node, "src").filter(|s| !s.trim().is_empty()) {
+                 Some(src) => {
+                     let (width, height) = image_size(node);
++                    let filled = |name: &str| attr(node, name).filter(|v| !v.trim().is_empty());
+                     Inline::Image(Image {
+                         src: src.trim().to_owned(),
+                         alt: attr(node, "alt").unwrap_or_default(),
+                         title: attr(node, "title"),
+                         width,
+                         height,
++                        srcset: filled("srcset"),
++                        sizes: filled("sizes"),
++                        sources: picture_sources(node),
+                     })
+                 }
+                 None => match attr(node, "alt") {
+@@ -1097,6 +1101,42 @@
+         .iter()
+         .find(|a| &*a.name.local == name)
+         .map(|a| a.value.to_string())
++}
++
++/// The `<source>`s before image `node` in the `<picture>` it is in, in
++/// order (those with no `srcset` left out); none outside a picture.
++fn picture_sources(node: &Handle) -> Vec<ImageSource> {
++    let Some(parent) = node.parent.take() else {
++        return Vec::new();
++    };
++    let parent = parent.upgrade();
++    // `parent` is a `Cell<Option<Weak>>`: taken to read it, put back.
++    node.parent.set(parent.as_ref().map(Rc::downgrade));
++    let Some(parent) = parent else {
++        return Vec::new();
++    };
++    let is = |n: &Handle, tag: &str| {
++        matches!(&n.data, NodeData::Element { name, .. } if &*name.local == tag)
++    };
++    if !is(&parent, "picture") {
++        return Vec::new();
++    }
++    let filled = |n: &Handle, name: &str| attr(n, name).filter(|v| !v.trim().is_empty());
++    parent
++        .children
++        .borrow()
++        .iter()
++        .take_while(|child| !Rc::ptr_eq(child, node))
++        .filter(|child| is(child, "source"))
++        .filter_map(|source| {
++            Some(ImageSource {
++                srcset: filled(source, "srcset")?,
++                media: filled(source, "media"),
++                mime_type: filled(source, "type"),
++                sizes: filled(source, "sizes"),
++            })
++        })
++        .collect()
+ }
+ 
+ fn attributes(node: &Handle) -> BTreeMap<String, String> {
+diff --git a/crates/nsh-base/src/text_view/mod.rs b/crates/nsh-base/src/text_view/mod.rs
+--- a/crates/nsh-base/src/text_view/mod.rs
++++ b/crates/nsh-base/src/text_view/mod.rs
+@@ -26,7 +26,7 @@
+ pub use self::{
+     document::{
+         Alert, Block, CodeBlock, ColumnAlign, CustomNode, Document, Footnote, Image, ImageLength,
+-        Inline, ListItem, Table, TableCell,
++        ImageSource, Inline, ListItem, Table, TableCell,
+     },
+     extension::{
+         ConversionId, MarkdownExtension, MarkdownOptions, MarkdownPlugin, MarkdownPlugins,

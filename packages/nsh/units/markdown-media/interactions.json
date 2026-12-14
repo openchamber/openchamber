@@ -1,0 +1,32 @@
+[
+  {
+    "id": "markdown-media-external-pressed",
+    "from": "markdown-media-external",
+    "steps": [{ "press": "markdown-media-external-label" }, { "waitFor": "markdown-media-external-opened" }]
+  },
+  {
+    "id": "markdown-media-external-enter",
+    "from": "markdown-media-external",
+    "steps": [{ "focus": "markdown-media-external-label" }, { "key": "Space" }, { "key": "Enter" }, { "waitFor": "markdown-media-external-opened" }]
+  },
+  {
+    "id": "markdown-media-gallery-pressed",
+    "from": "markdown-media-gallery",
+    "steps": [{ "waitFor": "markdown-media-gallery-gallery" }, { "press": "markdown-media-gallery-gallery" }, { "waitFor": "markdown-media-gallery-opened" }]
+  },
+  {
+    "id": "markdown-media-gallery-enter",
+    "from": "markdown-media-gallery",
+    "steps": [{ "waitFor": "markdown-media-gallery-gallery" }, { "focus": "markdown-media-gallery-gallery" }, { "key": "Enter" }, { "waitFor": "markdown-media-gallery-opened" }]
+  },
+  {
+    "id": "markdown-media-gallery-space",
+    "from": "markdown-media-gallery",
+    "steps": [{ "waitFor": "markdown-media-gallery-gallery" }, { "focus": "markdown-media-gallery-gallery" }, { "key": "Space" }, { "waitFor": "markdown-media-gallery-opened" }]
+  },
+  {
+    "id": "markdown-media-gallery-hover",
+    "from": "markdown-media-gallery",
+    "steps": [{ "waitFor": "markdown-media-gallery-gallery" }, { "hover": "markdown-media-gallery-gallery" }]
+  }
+]

@@ -1,0 +1,65 @@
+[
+  {
+    "id": "use-theme-package-installer-link-cancelled",
+    "from": "use-theme-package-installer",
+    "steps": [{ "press": "use-theme-package-installer-link-decline" }]
+  },
+  {
+    "id": "use-theme-package-installer-link-escaped",
+    "from": "use-theme-package-installer",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "use-theme-package-installer-next-link",
+    "from": "use-theme-package-installer-link-queued",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "use-theme-package-installer-autofocus-cancelled",
+    "from": "use-theme-package-installer",
+    "steps": [{ "key": "Enter" }]
+  },
+  {
+    "id": "use-theme-package-installer-link-hover",
+    "from": "use-theme-package-installer",
+    "steps": [{ "hover": "use-theme-package-installer-link-action" }]
+  },
+  {
+    "id": "use-theme-package-installer-link-to-replace",
+    "from": "use-theme-package-installer",
+    "steps": [
+      { "press": "use-theme-package-installer-link-action" },
+      { "waitFor": "use-theme-package-installer-replace-popup" }
+    ]
+  },
+  {
+    "id": "use-theme-package-installer-link-keyboard-install",
+    "from": "use-theme-package-installer",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "use-theme-package-installer-replace-popup" }
+    ]
+  },
+  {
+    "id": "use-theme-package-installer-kept",
+    "from": "use-theme-package-installer-replace",
+    "steps": [{ "press": "use-theme-package-installer-replace-decline" }]
+  },
+  {
+    "id": "use-theme-package-installer-replaced",
+    "from": "use-theme-package-installer-replace",
+    "steps": [
+      { "press": "use-theme-package-installer-replace-action" },
+      { "waitFor": "use-theme-package-installer-notification" }
+    ]
+  },
+  {
+    "id": "use-theme-package-installer-fresh-installed",
+    "from": "use-theme-package-installer-idle",
+    "steps": [
+      { "press": "use-theme-package-installer-start" },
+      { "waitFor": "use-theme-package-installer-notification" }
+    ]
+  }
+]

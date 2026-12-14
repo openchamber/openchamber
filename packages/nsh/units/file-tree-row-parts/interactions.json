@@ -1,0 +1,12 @@
+[
+  {
+    "id": "file-tree-row-parts-modified-title",
+    "from": "file-tree-row-parts-modified",
+    "steps": [{ "hover": "file-tree-row-parts-modified-markers-status" }]
+  },
+  {
+    "id": "file-tree-row-parts-renamed-title",
+    "from": "file-tree-row-parts-status",
+    "steps": [{ "hover": "file-tree-row-parts-status-status" }]
+  }
+]

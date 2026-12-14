@@ -1,0 +1,14 @@
+[
+  { "id": "sortable-items-repo-toggle", "from": "sortable-items-repo", "steps": [{ "press": "sortable-items-repo-toggle" }] },
+  { "id": "sortable-items-repo-actions-visible", "from": "sortable-items-repo", "steps": [{ "hover": "sortable-items-repo-header" }] },
+  { "id": "sortable-items-always-worktree", "from": "sortable-items-always", "steps": [{ "press": "sortable-items-always-new-worktree" }] },
+  { "id": "sortable-items-always-session", "from": "sortable-items-always", "steps": [{ "press": "sortable-items-always-new-session" }] },
+  { "id": "sortable-items-edit", "from": "sortable-items-always", "steps": [{ "press": "sortable-items-always-menu-button" }, { "waitFor": "sortable-items-always-menu-edit" }, { "press": "sortable-items-always-menu-edit" }] },
+  { "id": "sortable-items-copy-path", "from": "sortable-items-menu-open", "steps": [{ "press": "sortable-items-menu-open-menu-copy-path" }] },
+  { "id": "sortable-items-pick", "from": "sortable-items-picker", "steps": [{ "press": "sortable-items-picker-toggle" }, { "waitFor": "sortable-items-picker-option-proj-site" }, { "press": "sortable-items-picker-option-proj-site" }] },
+  { "id": "sortable-items-reveal-finder", "from": "sortable-items-always", "steps": [{ "press": "sortable-items-always-menu-button" }, { "waitFor": "sortable-items-always-menu-reveal" }] },
+  { "id": "sortable-items-reveal-explorer", "from": "sortable-items-missing-folder", "steps": [{ "press": "sortable-items-missing-folder-menu-button" }, { "waitFor": "sortable-items-missing-folder-menu-reveal" }] },
+  { "id": "sortable-items-reveal-other", "from": "sortable-items-generic-reveal", "steps": [{ "press": "sortable-items-generic-reveal-menu-button" }, { "waitFor": "sortable-items-generic-reveal-menu-reveal" }] },
+  { "id": "sortable-items-source-board", "from": "sortable-items-always", "steps": [{ "press": "sortable-items-always-menu-button" }, { "waitFor": "sortable-items-always-menu-source-board" }, { "press": "sortable-items-always-menu-source-board" }] },
+  { "id": "sortable-items-no-reveal", "from": "sortable-items-rtl", "steps": [{ "press": "sortable-items-rtl-menu-button" }, { "waitFor": "sortable-items-rtl-menu-copy-path" }] }
+]

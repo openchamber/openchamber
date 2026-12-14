@@ -1,0 +1,7 @@
+[
+  { "id": "about-settings-check-started", "from": "about-settings-base", "steps": [{ "press": "about-settings-base-check" }] },
+  { "id": "about-settings-check-focus", "from": "about-settings-base", "steps": [{ "focus": "about-settings-base-check" }] },
+  { "id": "about-settings-copy-focus", "from": "about-settings-service-manager", "steps": [{ "focus": "about-settings-service-manager-copy-command" }] },
+  { "id": "about-settings-dialog-closed", "from": "about-settings-dialog", "steps": [{ "key": "Escape" }] },
+  { "id": "about-settings-github-hover", "from": "about-settings-base", "steps": [{ "hover": "about-settings-base-github" }] }
+]

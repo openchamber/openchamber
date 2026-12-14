@@ -1,0 +1,69 @@
+[
+  {
+    "id": "read-only-prompt-banner-tooltip-open",
+    "from": "read-only-prompt-banner-enabled",
+    "steps": [
+      { "hover": "read-only-prompt-banner-enabled-stop" },
+      { "waitFor": "read-only-prompt-banner-enabled-tooltip" }
+    ]
+  },
+  {
+    "id": "read-only-prompt-banner-tooltip-focused",
+    "from": "read-only-prompt-banner-enabled",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "read-only-prompt-banner-enabled-tooltip" }
+    ]
+  },
+  {
+    "id": "read-only-prompt-banner-tooltip-dismissed",
+    "from": "read-only-prompt-banner-enabled",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "read-only-prompt-banner-enabled-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "read-only-prompt-banner-stopped",
+    "from": "read-only-prompt-banner-enabled",
+    "steps": [
+      { "press": "read-only-prompt-banner-enabled-stop" }
+    ]
+  },
+  {
+    "id": "read-only-prompt-banner-stopped-with-space",
+    "from": "read-only-prompt-banner-enabled",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "read-only-prompt-banner-stopped-with-keyboard",
+    "from": "read-only-prompt-banner-enabled",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "read-only-prompt-banner-action-taken",
+    "from": "read-only-prompt-banner-action",
+    "steps": [
+      { "press": "read-only-prompt-banner-action-action" }
+    ]
+  },
+  {
+    "id": "read-only-prompt-banner-offline-transition",
+    "from": "read-only-prompt-banner-enabled",
+    "steps": [
+      { "press": "read-only-prompt-banner-connection-toggle" },
+      { "waitFor": "read-only-prompt-banner-offline-reconnect" }
+    ]
+  }
+]

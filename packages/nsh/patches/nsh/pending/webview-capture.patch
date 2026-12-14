@@ -1,0 +1,67 @@
+diff --git a/crates/nsh-platform-macos/src/lib.rs b/crates/nsh-platform-macos/src/lib.rs
+--- a/crates/nsh-platform-macos/src/lib.rs
++++ b/crates/nsh-platform-macos/src/lib.rs
+@@ -90,7 +90,7 @@
+         set_components, set_ui_sets,
+     },
+     image::AssetBase,
+-    native::{ComponentContext, ComponentFactory, Components, NativeComponent},
++    native::{ComponentContext, ComponentFactory, Components, NativeComponent, capture_web_view},
+     presenting::{native_view, presenting_view},
+     text::CoreTextEngine,
+ };
+diff --git a/crates/nsh-platform-macos/src/native.rs b/crates/nsh-platform-macos/src/native.rs
+--- a/crates/nsh-platform-macos/src/native.rs
++++ b/crates/nsh-platform-macos/src/native.rs
+@@ -913,6 +913,51 @@
+             }
+         }
+     }
++}
++
++/// The page web view `node` shows, rendered by WebKit itself
++/// (`takeSnapshotWithConfiguration:`): the page's visible viewport whatever
++/// covers the view, as Electron's `capturePage` of a guest. `complete`
++/// hears the JPEG and its pixel size once. No Screen Recording permission:
++/// WebKit draws its own content. Main thread.
++pub fn capture_web_view(
++    node: NodeId,
++    complete: impl FnOnce(Result<(Vec<u8>, isize, isize), String>) + 'static,
++) -> Result<(), String> {
++    let (web, _) = mounted_web_view(node)?;
++    let complete = RefCell::new(Some(complete));
++    let done = RcBlock::new(move |image: *mut AnyObject, _error: *mut AnyObject| {
++        let result = (|| {
++            // SAFETY: WebKit hands an NSImage or nil; AppKit's documented
++            // NSImage and NSBitmapImageRep API.
++            unsafe {
++                let image = image.as_ref().ok_or("WebKit could not picture the page")?;
++                let tiff: Option<Retained<objc2_foundation::NSData>> = msg_send![image, TIFFRepresentation];
++                let tiff = tiff.ok_or("WebKit returned no picture")?;
++                let rep: Option<Retained<AnyObject>> = msg_send![class(c"NSBitmapImageRep").ok_or("AppKit is missing")?, imageRepWithData: &*tiff];
++                let rep = rep.ok_or("WebKit returned an unreadable picture")?;
++                let width: isize = msg_send![&*rep, pixelsWide];
++                let height: isize = msg_send![&*rep, pixelsHigh];
++                if width <= 0 || height <= 0 || (width as f64) * (height as f64) > 16_000_000.0 {
++                    return Err("The page picture has an unsupported size".to_owned());
++                }
++                let properties = objc2_foundation::NSDictionary::<NSString, AnyObject>::new();
++                // NSBitmapImageFileTypeJPEG = 3.
++                let data: Option<Retained<objc2_foundation::NSData>> =
++                    msg_send![&*rep, representationUsingType: 3usize, properties: &*properties];
++                Ok((data.ok_or("The page picture could not be encoded")?.to_vec(), width, height))
++            }
++        })();
++        if let Some(complete) = complete.borrow_mut().take() {
++            complete(result);
++        }
++    });
++    // SAFETY: WebKit's documented WKWebView API (macOS 10.13); a nil
++    // configuration pictures the visible bounds.
++    unsafe {
++        let _: () = msg_send![&*web, takeSnapshotWithConfiguration: std::ptr::null::<AnyObject>(), completionHandler: &*done];
++    }
++    Ok(())
+ }
+ 
+ /// Whether `native` is a web view whose page does not scroll

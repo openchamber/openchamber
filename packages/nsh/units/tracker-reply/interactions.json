@@ -1,0 +1,46 @@
+[
+  {
+    "id": "tracker-reply-hover",
+    "from": "tracker-reply-ready",
+    "steps": [
+      { "hover": "tracker-reply-ready-trigger" },
+      { "waitFor": "tracker-reply-ready-tooltip" }
+    ]
+  },
+  {
+    "id": "tracker-reply-posting",
+    "from": "tracker-reply-ready",
+    "steps": [
+      { "press": "tracker-reply-ready-submit" },
+      { "waitFor": "tracker-reply-ready-posting" }
+    ]
+  },
+  {
+    "id": "tracker-reply-posted",
+    "from": "tracker-reply-empty",
+    "steps": [
+      { "type": "tracker-reply-empty-textarea-field", "text": "  Fixed in the next build.  " },
+      { "press": "tracker-reply-empty-submit" },
+      { "waitFor": "tracker-reply-toast" }
+    ]
+  },
+  {
+    "id": "tracker-reply-keyboard-posted",
+    "from": "tracker-reply-empty",
+    "steps": [
+      { "type": "tracker-reply-empty-textarea-field", "text": "First line" },
+      { "key": "Enter" },
+      { "type": "tracker-reply-empty-textarea-field", "text": "Second line" },
+      { "key": "Control+Enter" },
+      { "waitFor": "tracker-reply-toast" }
+    ]
+  },
+  {
+    "id": "tracker-reply-refused",
+    "from": "tracker-reply-error",
+    "steps": [
+      { "press": "tracker-reply-error-submit" },
+      { "waitFor": "tracker-reply-toast" }
+    ]
+  }
+]

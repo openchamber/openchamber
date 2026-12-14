@@ -1,0 +1,22 @@
+[
+  {"id":"contents-open-stop","from":"ready","steps":[{"press":"mobile-walkthrough-toc-stop-client"},{"waitFor":"mobile-walkthrough-stream"}]},
+  {"id":"contents-keyboard","from":"ready","steps":[{"focus":"mobile-walkthrough-toc-stop-client"},{"key":"Enter"},{"waitFor":"mobile-walkthrough-stream"}]},
+  {"id":"reading-next","from":"ready","steps":[{"press":"mobile-walkthrough-toc-stop-client"},{"focus":"mobile-walkthrough-next"},{"key":"Enter"}]},
+  {"id":"reading-previous","from":"ready","steps":[{"press":"mobile-walkthrough-toc-stop-server"},{"focus":"mobile-walkthrough-previous"},{"key":"Space"}]},
+  {"id":"reading-step-menu","from":"ready","steps":[{"press":"mobile-walkthrough-toc-stop-client"},{"press":"mobile-walkthrough-step"}]},
+  {"id":"reading-back","from":"ready","steps":[{"press":"mobile-walkthrough-toc-stop-client"},{"press":"mobile-walkthrough-back"},{"waitFor":"mobile-walkthrough-toc"}]},
+  {"id":"back-to-changes","from":"ready","steps":[{"focus":"mobile-walkthrough-back"},{"key":"Enter"},{"waitFor":"mobile-walkthrough-result"}]},
+  {"id":"filter-hover","from":"ready","steps":[{"hover":"mobile-walkthrough-filter"}]},
+  {"id":"reading-unreviewed","from":"ready","steps":[{"press":"mobile-walkthrough-filter"},{"press":"mobile-walkthrough-toc-stop-client"},{"waitFor":"mobile-walkthrough-stream"}]},
+  {"id":"reading-replaced-result","from":"ready","steps":[{"press":"mobile-walkthrough-toc-stop-server"},{"press":"mobile-walkthrough-state-regenerated"},{"waitFor":"mobile-walkthrough-toc"}]},
+  {"id":"options","from":"ready","steps":[{"focus":"mobile-walkthrough-more"},{"key":"Enter"},{"waitFor":"mobile-walkthrough-panel"}]},
+  {"id":"options-escape","from":"ready","steps":[{"press":"mobile-walkthrough-more"},{"waitFor":"mobile-walkthrough-panel"},{"key":"Escape"}]},
+  {"id":"options-collapse","from":"ready","steps":[{"press":"mobile-walkthrough-more"},{"waitFor":"mobile-walkthrough-options-collapse"},{"press":"mobile-walkthrough-options-collapse"}]},
+  {"id":"empty","from":"ready","steps":[{"press":"mobile-walkthrough-state-empty"},{"waitFor":"mobile-walkthrough-empty"}]},
+  {"id":"loading","from":"ready","steps":[{"press":"mobile-walkthrough-state-loading"},{"waitFor":"mobile-walkthrough-empty"}]},
+  {"id":"blocked","from":"ready","steps":[{"press":"mobile-walkthrough-state-blocked"},{"waitFor":"mobile-walkthrough-blocked"}]},
+  {"id":"blocked-retry","from":"ready","steps":[{"press":"mobile-walkthrough-state-blocked"},{"press":"mobile-walkthrough-blocked-retry"},{"waitFor":"mobile-walkthrough-result"}]},
+  {"id":"generating","from":"ready","steps":[{"press":"mobile-walkthrough-state-empty"},{"press":"mobile-walkthrough-state-stages"},{"waitFor":"mobile-walkthrough-stages"}]},
+  {"id":"stale","from":"ready","steps":[{"press":"mobile-walkthrough-state-stale"},{"waitFor":"mobile-walkthrough-toc"}]},
+  {"id":"rtl","from":"ready","steps":[{"press":"mobile-walkthrough-state-rtl"},{"waitFor":"mobile-walkthrough-frame-rtl"}]}
+]

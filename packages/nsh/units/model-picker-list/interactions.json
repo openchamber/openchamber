@@ -1,0 +1,23 @@
+[
+  { "id": "model-picker-list-base-select-haiku", "from": "model-picker-list-base", "steps": [{ "press": "model-picker-list-base-row-provider-anthropic-claude-haiku" }] },
+  { "id": "model-picker-list-base-collapse-openai", "from": "model-picker-list-base", "steps": [{ "press": "model-picker-list-base-header-provider-openai" }] },
+  { "id": "model-picker-list-collapsed-open-openai", "from": "model-picker-list-collapsed", "steps": [{ "press": "model-picker-list-collapsed-header-provider-openai" }] },
+  { "id": "model-picker-list-base-type", "from": "model-picker-list-base", "steps": [{ "type": "model-picker-list-base-search", "text": "son" }] },
+  {
+    "id": "model-picker-list-base-arrow-enter",
+    "from": "model-picker-list-base",
+    "steps": [{ "focus": "model-picker-list-base-search" }, { "key": "ArrowDown" }, { "key": "Enter" }]
+  },
+  {
+    "id": "model-picker-list-base-arrow-wrap",
+    "from": "model-picker-list-base",
+    "steps": [{ "focus": "model-picker-list-base-search" }, { "key": "ArrowDown" }, { "key": "ArrowDown" }]
+  },
+  { "id": "model-picker-list-base-hover-row", "from": "model-picker-list-base", "steps": [{ "hover": "model-picker-list-base-row-provider-anthropic-claude-sonnet" }, { "hover": "model-picker-list-base-row-provider-anthropic-claude-haiku" }] },
+  {
+    "id": "model-picker-list-favorites-toggle",
+    "from": "model-picker-list-favorites",
+    "steps": [{ "hover": "model-picker-list-favorites-row-provider-anthropic-claude-haiku" }, { "press": "model-picker-list-favorites-row-provider-anthropic-claude-haiku-favorite" }]
+  },
+  { "id": "model-picker-list-not-selected-none", "from": "model-picker-list-not-selected", "steps": [{ "press": "model-picker-list-not-selected-row-provider-openai-gpt-6" }, { "press": "model-picker-list-not-selected-not-selected" }] }
+]

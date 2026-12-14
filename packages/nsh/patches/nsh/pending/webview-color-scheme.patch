@@ -1,0 +1,124 @@
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -2985,6 +2985,8 @@
+     GoForward,
+     /// Stop loading a web view.
+     StopLoading,
++    /// Override the appearance of this web view.
++    SetWebAppearance(crate::platform::Appearance),
+     /// Run JavaScript in a web view's page.
+     InjectJavaScript(String),
+     /// Run a script in a web view's page for its result
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -4940,6 +4940,10 @@
+                         continue;
+                     }
+                 }
++                Command::SetWebAppearance(_) if !self.access.allows_webviews() => {
++                    self.deny("web views are not granted".into());
++                    continue;
++                }
+                 Command::SendInput(_) if !self.access.allows_web_input() => {
+                     self.deny("trusted web view input is not granted: add `\"input\": true` to capabilities.webview in nsh.json".into());
+                     continue;
+diff --git a/crates/nsh-js/src/protocol.rs b/crates/nsh-js/src/protocol.rs
+--- a/crates/nsh-js/src/protocol.rs
++++ b/crates/nsh-js/src/protocol.rs
+@@ -172,6 +172,12 @@
+         "goBack" => Command::GoBack,
+         "goForward" => Command::GoForward,
+         "stopLoading" => Command::StopLoading,
++        "setColorScheme" => Command::SetWebAppearance(match string(&arg)?.as_str() {
++            "light" => nsh_core::platform::Appearance::Light,
++            "dark" => nsh_core::platform::Appearance::Dark,
++            "system" => nsh_core::platform::Appearance::System,
++            _ => return Ok(None),
++        }),
+         "injectJavaScript" => Command::InjectJavaScript(string(&arg)?),
+         "postMessage" => Command::PostMessage(string(&arg)?),
+         "insertText" => Command::InsertText(string(&arg)?),
+diff --git a/crates/nsh-js/src/dom.rs b/crates/nsh-js/src/dom.rs
+--- a/crates/nsh-js/src/dom.rs
++++ b/crates/nsh-js/src/dom.rs
+@@ -654,6 +654,12 @@
+         decl!("`WebView`: goes forward in its history."),
+     ),
+     (
++        "setColorScheme",
++        1,
++        decl!("(scheme: \"system\" | \"light\" | \"dark\"): void"),
++        decl!("`WebView`: sets the page's appearance on macOS."),
++    ),
++    (
+         "stopLoading",
+         0,
+         decl!("(): void"),
+diff --git a/crates/nsh-js/src/declarations.rs b/crates/nsh-js/src/declarations.rs
+--- a/crates/nsh-js/src/declarations.rs
++++ b/crates/nsh-js/src/declarations.rs
+@@ -324,6 +324,7 @@
+             "goBack",
+             "goForward",
+             "stopLoading",
++            "setColorScheme",
+             "injectJavaScript",
+             "evaluate",
+             "postMessage",
+diff --git a/crates/nsh-platform-macos/src/mount.rs b/crates/nsh-platform-macos/src/mount.rs
+--- a/crates/nsh-platform-macos/src/mount.rs
++++ b/crates/nsh-platform-macos/src/mount.rs
+@@ -969,6 +969,7 @@
+             | Command::GoBack
+             | Command::GoForward
+             | Command::StopLoading
++            | Command::SetWebAppearance(_)
+             | Command::InjectJavaScript(_)
+             | Command::PostMessage(_)
+             | Command::SendInput(_)
+diff --git a/crates/nsh-platform-macos/src/native.rs b/crates/nsh-platform-macos/src/native.rs
+--- a/crates/nsh-platform-macos/src/native.rs
++++ b/crates/nsh-platform-macos/src/native.rs
+@@ -68,7 +68,10 @@
+     rc::{Allocated, Retained},
+     runtime::{AnyClass, AnyObject, Bool, ProtocolObject},
+ };
+-use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow};
++use objc2_app_kit::{
++    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
++    NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow,
++};
+ use objc2_core_foundation::CGSize;
+ use objc2_foundation::{
+     NSArray, NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol, NSOperationQueue,
+@@ -2869,6 +2872,17 @@
+             (Command::StopLoading, _) => {
+                 let _: () = msg_send![web, stopLoading];
+             }
++            (Command::SetWebAppearance(scheme), _) => {
++                use nsh_core::platform::Appearance;
++                let appearance = match scheme {
++                    Appearance::Light => NSAppearance::appearanceNamed(NSAppearanceNameAqua),
++                    Appearance::Dark => NSAppearance::appearanceNamed(NSAppearanceNameDarkAqua),
++                    Appearance::System => None,
++                };
++                if let Some(view) = web.downcast_ref::<NSView>() {
++                    view.setAppearance(appearance.as_deref());
++                }
++            }
+             (Command::Load(load), _) => web_load(web, load),
+             _ => {}
+         }
+diff --git a/crates/nsh-platform-android/src/encode.rs b/crates/nsh-platform-android/src/encode.rs
+--- a/crates/nsh-platform-android/src/encode.rs
++++ b/crates/nsh-platform-android/src/encode.rs
+@@ -927,6 +927,7 @@
+                         canvas(&mut e, &drawing);
+                     }
+                     // Trusted web view input is macOS's for now.
+                     | Command::SendInput(_)
++                    | Command::SetWebAppearance(_)
+                     // No performance monitor on Android yet.
+                     | Command::PerfMonitor(_)

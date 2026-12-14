@@ -1,0 +1,52 @@
+[
+  {
+    "id": "work-status-warming-toggle-press-on",
+    "from": "work-status-warming-toggle-off",
+    "steps": [{ "press": "work-status-warming-toggle-off" }]
+  },
+  {
+    "id": "work-status-warming-toggle-press-off",
+    "from": "work-status-warming-toggle-waiting",
+    "steps": [{ "press": "work-status-warming-toggle-waiting" }]
+  },
+  {
+    "id": "work-status-warming-toggle-hover-narrow",
+    "from": "work-status-warming-toggle-narrow",
+    "steps": [{ "hover": "work-status-warming-toggle-narrow" }, { "waitFor": "work-status-warming-toggle-narrow-tooltip" }]
+  },
+  {
+    "id": "work-status-warming-toggle-hover-waiting",
+    "from": "work-status-warming-toggle-waiting",
+    "steps": [{ "hover": "work-status-warming-toggle-waiting" }, { "waitFor": "work-status-warming-toggle-waiting-tooltip" }]
+  },
+  {
+    "id": "work-status-warming-toggle-hover-remaining",
+    "from": "work-status-warming-toggle-remaining",
+    "steps": [{ "hover": "work-status-warming-toggle-remaining" }, { "waitFor": "work-status-warming-toggle-remaining-tooltip" }]
+  },
+  {
+    "id": "work-status-warming-toggle-hover-expired",
+    "from": "work-status-warming-toggle-expired",
+    "steps": [{ "hover": "work-status-warming-toggle-expired" }, { "waitFor": "work-status-warming-toggle-expired-tooltip" }]
+  },
+  {
+    "id": "work-status-warming-toggle-tab",
+    "from": "work-status-warming-toggle-off",
+    "steps": [{ "key": "Tab" }, { "waitFor": "work-status-warming-toggle-off-tooltip" }]
+  },
+  {
+    "id": "work-status-warming-toggle-escape",
+    "from": "work-status-warming-toggle-off",
+    "steps": [{ "key": "Tab" }, { "waitFor": "work-status-warming-toggle-off-tooltip" }, { "key": "Escape" }]
+  },
+  {
+    "id": "work-status-warming-toggle-enter",
+    "from": "work-status-warming-toggle-off",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "work-status-warming-toggle-space",
+    "from": "work-status-warming-toggle-off",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  }
+]

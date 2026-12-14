@@ -1,0 +1,115 @@
+[
+  {
+    "id": "skill-use-field-draft-select-manual",
+    "from": "skill-use-field-draft",
+    "steps": [{ "press": "skill-use-field-draft-auto" }, { "press": "skill-use-field-draft-manual" }]
+  },
+  {
+    "id": "skill-use-field-select-auto-with-space",
+    "from": "skill-use-field-manual",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "ArrowRight" }, { "key": "Space" }]
+  },
+  {
+    "id": "skill-use-field-switch-off",
+    "from": "skill-use-field-manual",
+    "steps": [{ "press": "skill-use-field-manual-off" }]
+  },
+  {
+    "id": "skill-use-field-enable-manual-with-enter",
+    "from": "skill-use-field-off",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "skill-use-field-enable-same-mode",
+    "from": "skill-use-field-off-manual",
+    "steps": [{ "press": "skill-use-field-off-manual-manual" }]
+  },
+  {
+    "id": "skill-use-field-enable-auto-from-manual",
+    "from": "skill-use-field-off-manual",
+    "steps": [{ "press": "skill-use-field-off-manual-auto" }]
+  },
+  {
+    "id": "skill-use-field-auto-hint-hover",
+    "from": "skill-use-field-auto",
+    "steps": [{ "hover": "skill-use-field-auto-auto" }, { "waitFor": "skill-use-field-auto-auto-tooltip" }]
+  },
+  {
+    "id": "skill-use-field-manual-hint-keyboard",
+    "from": "skill-use-field-auto",
+    "steps": [
+      { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "waitFor": "skill-use-field-auto-manual-tooltip" }
+    ]
+  },
+  {
+    "id": "skill-use-field-off-hint-hover",
+    "from": "skill-use-field-auto",
+    "steps": [{ "hover": "skill-use-field-auto-off" }, { "waitFor": "skill-use-field-auto-off-tooltip" }]
+  },
+  {
+    "id": "skill-use-field-locked-hint-press",
+    "from": "skill-use-field-auto-locked",
+    "steps": [
+      { "press": "skill-use-field-auto-locked-manual-hint-trigger" }, { "waitFor": "skill-use-field-auto-locked-manual-tooltip" }
+    ]
+  },
+  {
+    "id": "skill-use-field-locked-hint-outside-press",
+    "from": "skill-use-field-auto-locked",
+    "steps": [
+      { "press": "skill-use-field-auto-locked-manual-hint-trigger" },
+      { "waitFor": "skill-use-field-auto-locked-manual-tooltip" },
+      { "press": "skill-use-field-auto-locked-auto" }
+    ]
+  },
+  {
+    "id": "skill-use-field-unknown-hint-keyboard",
+    "from": "skill-use-field-unknown",
+    "steps": [
+      { "key": "Tab" }, { "key": "Tab" }, { "waitFor": "skill-use-field-unknown-auto-tooltip" }
+    ]
+  },
+  {
+    "id": "skill-use-field-info-hover",
+    "from": "skill-use-field-auto",
+    "steps": [{ "hover": "skill-use-field-auto-info" }, { "waitFor": "skill-use-field-auto-info-tooltip" }]
+  },
+  {
+    "id": "skill-use-field-info-press",
+    "from": "skill-use-field-rtl",
+    "steps": [{ "press": "skill-use-field-rtl-info" }, { "waitFor": "skill-use-field-rtl-info-tooltip" }]
+  },
+  {
+    "id": "skill-use-field-info-toggle-closed",
+    "from": "skill-use-field-auto",
+    "steps": [
+      { "press": "skill-use-field-auto-info" }, { "waitFor": "skill-use-field-auto-info-tooltip" }, { "press": "skill-use-field-auto-info" }
+    ]
+  },
+  {
+    "id": "skill-use-field-info-escape",
+    "from": "skill-use-field-auto",
+    "steps": [
+      { "key": "Tab" }, { "waitFor": "skill-use-field-auto-info-tooltip" }, { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "skill-use-field-info-outside-press",
+    "from": "skill-use-field-auto",
+    "steps": [
+      { "press": "skill-use-field-auto-info" },
+      { "waitFor": "skill-use-field-auto-info-tooltip" },
+      { "press": "skill-use-field-auto-auto" }
+    ]
+  },
+  {
+    "id": "skill-use-field-saving",
+    "from": "skill-use-field-before-save",
+    "steps": [{ "press": "skill-use-field-before-save-off" }]
+  },
+  {
+    "id": "skill-use-field-error",
+    "from": "skill-use-field-before-error",
+    "steps": [{ "press": "skill-use-field-before-error-manual" }, { "waitFor": "skill-use-field-error-toast" }]
+  }
+]

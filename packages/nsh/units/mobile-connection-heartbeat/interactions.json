@@ -1,0 +1,56 @@
+[
+  {
+    "id": "mobile-connection-heartbeat-answer",
+    "from": "mobile-connection-heartbeat-lifecycle",
+    "steps": [
+      {
+        "focus": "heartbeat-answer"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "heartbeat-live-digit-0"
+      }
+    ]
+  },
+  {
+    "id": "mobile-connection-heartbeat-failed",
+    "from": "mobile-connection-heartbeat-lifecycle",
+    "steps": [
+      {
+        "press": "heartbeat-fail"
+      },
+      {
+        "waitFor": "heartbeat-live-no-answer"
+      }
+    ]
+  },
+  {
+    "id": "mobile-connection-heartbeat-inactive",
+    "from": "mobile-connection-heartbeat-lifecycle",
+    "steps": [
+      {
+        "press": "heartbeat-answer"
+      },
+      {
+        "waitFor": "heartbeat-live-digit-0"
+      },
+      {
+        "press": "heartbeat-toggle-foreground"
+      }
+    ]
+  },
+  {
+    "id": "mobile-connection-heartbeat-unmount",
+    "from": "mobile-connection-heartbeat-lifecycle",
+    "steps": [
+      {
+        "press": "heartbeat-late-answer"
+      },
+      {
+        "press": "heartbeat-unmount"
+      }
+    ]
+  }
+]

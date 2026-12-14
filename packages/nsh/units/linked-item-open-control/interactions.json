@@ -1,0 +1,57 @@
+[
+  {
+    "id": "linked-item-open-control-web-press",
+    "from": "linked-item-open-control-web",
+    "steps": [{ "press": "linked-item-open-control-web" }]
+  },
+  {
+    "id": "linked-item-open-control-app-press",
+    "from": "linked-item-open-control-app",
+    "steps": [{ "press": "linked-item-open-control-app" }]
+  },
+  {
+    "id": "linked-item-open-control-web-hover",
+    "from": "linked-item-open-control-web",
+    "steps": [{ "hover": "linked-item-open-control-web" }]
+  },
+  {
+    "id": "linked-item-open-control-app-hover",
+    "from": "linked-item-open-control-app",
+    "steps": [{ "hover": "linked-item-open-control-app" }]
+  },
+  {
+    "id": "linked-item-open-control-web-keyboard-focus",
+    "from": "linked-item-open-control-web",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "linked-item-open-control-web-enter",
+    "from": "linked-item-open-control-web",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "linked-item-open-control-web-space",
+    "from": "linked-item-open-control-web",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "linked-item-open-control-web-shift-space",
+    "from": "linked-item-open-control-web",
+    "steps": [{ "key": "Tab" }, { "key": "Shift+Space" }]
+  },
+  {
+    "id": "linked-item-open-control-app-keyboard-focus",
+    "from": "linked-item-open-control-app",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }]
+  },
+  {
+    "id": "linked-item-open-control-app-enter",
+    "from": "linked-item-open-control-app",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "linked-item-open-control-app-space",
+    "from": "linked-item-open-control-app",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+  }
+]

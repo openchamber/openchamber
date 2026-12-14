@@ -1,0 +1,81 @@
+[
+  {
+    "id": "copy-message-link-button-hovered",
+    "from": "copy-message-link-button-base",
+    "steps": [
+      { "hover": "copy-message-link-button-base" },
+      { "waitFor": "copy-message-link-button-base-tooltip" }
+    ]
+  },
+  {
+    "id": "copy-message-link-button-hover-dismissed",
+    "from": "copy-message-link-button-base",
+    "steps": [
+      { "hover": "copy-message-link-button-base" },
+      { "waitFor": "copy-message-link-button-base-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "copy-message-link-button-pressed",
+    "from": "copy-message-link-button-base",
+    "steps": [
+      { "hover": "copy-message-link-button-base" },
+      { "waitFor": "copy-message-link-button-base-tooltip" },
+      { "press": "copy-message-link-button-base" }
+    ]
+  },
+  {
+    "id": "copy-message-link-button-keyboard-focused",
+    "from": "copy-message-link-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "copy-message-link-button-base-tooltip" }
+    ]
+  },
+  {
+    "id": "copy-message-link-button-keyboard-dismissed",
+    "from": "copy-message-link-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "copy-message-link-button-base-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "copy-message-link-button-enter",
+    "from": "copy-message-link-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "copy-message-link-button-base-tooltip" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "copy-message-link-button-space",
+    "from": "copy-message-link-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "copy-message-link-button-base-tooltip" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "copy-message-link-button-narrow-focused",
+    "from": "copy-message-link-button-narrow",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "copy-message-link-button-base-tooltip" },
+      { "key": "Tab" },
+      { "waitFor": "copy-message-link-button-narrow-tooltip" }
+    ]
+  },
+  {
+    "id": "copy-message-link-button-rtl-hovered",
+    "from": "copy-message-link-button-rtl",
+    "steps": [
+      { "hover": "copy-message-link-button-rtl" },
+      { "waitFor": "copy-message-link-button-rtl-tooltip" }
+    ]
+  }
+]

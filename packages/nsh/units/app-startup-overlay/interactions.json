@@ -1,0 +1,18 @@
+[
+  {
+    "id": "app-startup-overlay-shows-slow-hint",
+    "from": "app-startup-overlay-loading",
+    "steps": [
+      { "waitFor": "app-startup-overlay-loading-slow" }
+    ]
+  },
+  {
+    "id": "app-startup-overlay-ready-passes-press",
+    "from": "app-startup-overlay-loading",
+    "steps": [
+      { "key": "r" },
+      { "press": "app-startup-overlay-underlay" },
+      { "waitFor": "app-startup-overlay-underlay-pressed" }
+    ]
+  }
+]

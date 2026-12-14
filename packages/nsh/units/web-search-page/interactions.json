@@ -1,0 +1,337 @@
+[
+  {
+    "id": "web-search-page-providers",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-state-providers"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-pending",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-state-pending"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-failed",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-state-failed"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-needs-update",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-state-needs-update"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-empty",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-state-empty"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-unknown-keys",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-state-unknown-keys"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-random",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-state-random"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-off",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-state-off"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-in-use",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-state-in-use"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-missing",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-state-missing"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-project-override",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-state-project-override"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-enterprise",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-state-enterprise"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-machine",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-state-machine"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-narrow-rtl",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-state-narrow-rtl"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-detail-basic",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-provider-basic"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-detail-saved",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-provider-saved"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-detail-key",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-provider-key"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-detail-env",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-provider-env"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-detail-form",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-provider-form"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-detail-no-key",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-provider-no-key"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-back",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-provider-basic"
+      },
+      {
+        "focus": "web-search-page-back"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-provider-focus",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "focus": "web-search-page-provider-basic"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-provider-hover",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "hover": "web-search-page-provider-basic"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-choose-provider",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-provider-basic"
+      },
+      {
+        "focus": "web-search-page-use"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-random-keyboard",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "focus": "web-search-page-mode-random"
+      },
+      {
+        "key": "Space"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-retry",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-state-failed"
+      },
+      {
+        "focus": "web-search-page-retry"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-credential-enter",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-provider-key"
+      },
+      {
+        "type": "web-search-page-key",
+        "text": "fixture-key-only"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-remove-key",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-provider-saved"
+      },
+      {
+        "focus": "web-search-page-remove"
+      },
+      {
+        "key": "Space"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-form-required",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-provider-form"
+      },
+      {
+        "type": "web-search-page-field-url",
+        "text": "https://search.example.test"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-enterprise-detail",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-state-enterprise"
+      },
+      {
+        "press": "web-search-page-provider-key"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-machine-detail",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-state-machine"
+      },
+      {
+        "press": "web-search-page-provider-key"
+      }
+    ]
+  },
+  {
+    "id": "web-search-page-translated",
+    "from": "web-search-page",
+    "steps": [
+      {
+        "press": "web-search-page-state-narrow-rtl"
+      },
+      {
+        "press": "web-search-page-arabic"
+      }
+    ]
+  }
+]

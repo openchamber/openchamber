@@ -1,0 +1,50 @@
+[
+  { "id": "desktop-host-switcher-row-hover", "from": "desktop-host-switcher-embedded", "steps": [{ "hover": "desktop-host-switcher-embedded-host-studio" }] },
+  { "id": "desktop-host-switcher-default-tooltip", "from": "desktop-host-switcher-embedded", "steps": [{ "hover": "desktop-host-switcher-embedded-default-studio" }] },
+  { "id": "desktop-host-switcher-default-current-tooltip", "from": "desktop-host-switcher-embedded", "steps": [{ "hover": "desktop-host-switcher-embedded-default-local" }] },
+  { "id": "desktop-host-switcher-window-tooltip", "from": "desktop-host-switcher-embedded", "steps": [{ "hover": "desktop-host-switcher-embedded-window-studio" }] },
+  { "id": "desktop-host-switcher-window-blocked-tooltip", "from": "desktop-host-switcher-embedded", "steps": [{ "hover": "desktop-host-switcher-embedded-window-laptop" }] },
+  { "id": "desktop-host-switcher-focus-refresh", "from": "desktop-host-switcher-embedded", "steps": [{ "focus": "desktop-host-switcher-embedded-refresh" }] },
+  { "id": "desktop-host-switcher-focus-switch", "from": "desktop-host-switcher-embedded", "steps": [{ "focus": "desktop-host-switcher-embedded-switch-studio" }] },
+  {
+    "id": "desktop-host-switcher-connecting-ssh",
+    "from": "desktop-host-switcher-embedded",
+    "steps": [{ "press": "desktop-host-switcher-embedded-connect-build-box" }]
+  },
+  {
+    "id": "desktop-host-switcher-switch-unreachable",
+    "from": "desktop-host-switcher-embedded",
+    "steps": [
+      { "press": "desktop-host-switcher-embedded-switch-laptop" },
+      { "waitFor": "desktop-host-switcher-embedded-retry" }
+    ]
+  },
+  {
+    "id": "desktop-host-switcher-switch-unreachable-retry",
+    "from": "desktop-host-switcher-embedded",
+    "steps": [
+      { "press": "desktop-host-switcher-embedded-switch-laptop" },
+      { "waitFor": "desktop-host-switcher-embedded-retry" },
+      { "press": "desktop-host-switcher-embedded-retry" },
+      { "waitFor": "desktop-host-switcher-embedded-retry" }
+    ]
+  },
+  {
+    "id": "desktop-host-switcher-switch-unreachable-escape",
+    "from": "desktop-host-switcher-embedded",
+    "steps": [
+      { "press": "desktop-host-switcher-embedded-switch-laptop" },
+      { "waitFor": "desktop-host-switcher-embedded-retry" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "desktop-host-switcher-switch-unreachable-enter-keyboard",
+    "from": "desktop-host-switcher-embedded",
+    "steps": [
+      { "focus": "desktop-host-switcher-embedded-switch-laptop" },
+      { "key": "Enter" },
+      { "waitFor": "desktop-host-switcher-embedded-retry" }
+    ]
+  }
+]

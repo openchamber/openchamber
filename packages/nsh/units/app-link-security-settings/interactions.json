@@ -1,0 +1,37 @@
+[
+  {
+    "id": "app-link-security-settings-hover",
+    "from": "app-link-security-settings-base",
+    "steps": [{ "hover": "app-link-security-settings-base-remove-obsidian" }]
+  },
+  {
+    "id": "app-link-security-settings-keyboard-focus",
+    "from": "app-link-security-settings-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "app-link-security-settings-remove-with-enter",
+    "from": "app-link-security-settings-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "app-link-security-settings-remove-with-space",
+    "from": "app-link-security-settings-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "app-link-security-settings-remove-in-rtl",
+    "from": "app-link-security-settings-rtl",
+    "steps": [{ "press": "app-link-security-settings-rtl-remove-obsidian" }]
+  },
+  {
+    "id": "app-link-security-settings-remove-all",
+    "from": "app-link-security-settings-base",
+    "steps": [
+      { "press": "app-link-security-settings-base-remove-obsidian" },
+      { "press": "app-link-security-settings-base-remove-linear" },
+      { "press": "app-link-security-settings-base-remove-example-long-application-link-protocol" },
+      { "waitFor": "app-link-security-settings-base-empty" }
+    ]
+  }
+]

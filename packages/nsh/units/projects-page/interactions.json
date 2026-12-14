@@ -1,0 +1,9 @@
+[
+  { "id": "projects-page-close-hover", "from": "projects-page", "steps": [{ "waitFor": "projects-page-panel-close" }, { "hover": "projects-page-panel-close" }] },
+  { "id": "projects-page-close-dialog", "from": "projects-page", "steps": [{ "waitFor": "projects-page-panel-close" }, { "focus": "projects-page-panel-close" }, { "key": "Enter" }, { "waitFor": "projects-page-close-popup" }] },
+  { "id": "projects-page-close-cancelled", "from": "projects-page", "steps": [{ "press": "projects-page-panel-close" }, { "waitFor": "projects-page-close-decline" }, { "press": "projects-page-close-decline" }] },
+  { "id": "projects-page-close-escaped", "from": "projects-page", "steps": [{ "press": "projects-page-panel-close" }, { "waitFor": "projects-page-close-popup" }, { "key": "Escape" }] },
+  { "id": "projects-page-close-confirmed", "from": "projects-page", "steps": [{ "press": "projects-page-panel-close" }, { "waitFor": "projects-page-close-action" }, { "press": "projects-page-close-action" }] },
+  { "id": "projects-page-open-worktrees", "from": "projects-page-worktrees", "steps": [{ "waitFor": "projects-page-worktrees-panel-open-worktrees" }, { "press": "projects-page-worktrees-panel-open-worktrees" }] },
+  { "id": "projects-page-revisit-setup", "from": "projects-page-worktrees", "steps": [{ "waitFor": "projects-page-worktrees-panel-setup-0" }, { "focus": "projects-page-worktrees-panel-setup-0" }, { "key": "End" }, { "type": "projects-page-worktrees-panel-setup-0", "text": "-edited" }, { "key": "Tab" }, { "press": "projects-page-worktrees-beta" }, { "press": "projects-page-worktrees-finish" }, { "waitFor": "projects-page-worktrees-panel-setup-1" }] }
+]

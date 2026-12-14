@@ -1,0 +1,104 @@
+[
+  {
+    "id": "row-hover",
+    "from": "archived-worktree-row-base",
+    "steps": [{ "hover": "archived-worktree-row-base-restore" }]
+  },
+  {
+    "id": "delete-hover",
+    "from": "archived-worktree-row-base",
+    "steps": [
+      { "hover": "archived-worktree-row-base-delete" },
+      { "waitFor": "archived-worktree-row-base-delete-tooltip" }
+    ]
+  },
+  {
+    "id": "delete-hover-exit",
+    "from": "archived-worktree-row-base",
+    "steps": [
+      { "hover": "archived-worktree-row-base-delete" },
+      { "waitFor": "archived-worktree-row-base-delete-tooltip" },
+      { "hover": "archived-worktree-row-touch-restore" }
+    ]
+  },
+  {
+    "id": "delete-keyboard",
+    "from": "archived-worktree-row-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "archived-worktree-row-base-delete-tooltip" }
+    ]
+  },
+  {
+    "id": "delete-escape",
+    "from": "archived-worktree-row-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "archived-worktree-row-base-delete-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "restore-enter",
+    "from": "archived-worktree-row-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "delete-space",
+    "from": "archived-worktree-row-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "archived-worktree-row-base-delete-tooltip" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "restore-press",
+    "from": "archived-worktree-row-base",
+    "steps": [{ "press": "archived-worktree-row-base-restore" }]
+  },
+  {
+    "id": "delete-press",
+    "from": "archived-worktree-row-base",
+    "steps": [
+      { "hover": "archived-worktree-row-base-delete" },
+      { "waitFor": "archived-worktree-row-base-delete-tooltip" },
+      { "press": "archived-worktree-row-base-delete" }
+    ]
+  },
+  {
+    "id": "touch-restore-press",
+    "from": "archived-worktree-row-touch",
+    "steps": [{ "press": "archived-worktree-row-touch-restore" }]
+  },
+  {
+    "id": "touch-delete-press",
+    "from": "archived-worktree-row-touch",
+    "steps": [{ "press": "archived-worktree-row-touch-delete" }]
+  },
+  {
+    "id": "tab-past-disabled",
+    "from": "archived-worktree-row-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "archived-worktree-row-base-delete-tooltip" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "touch-delete-keyboard",
+    "from": "archived-worktree-row-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  }
+]

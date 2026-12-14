@@ -1,0 +1,9 @@
+<!doctype html>
+<title>Fixture chart</title>
+<script>
+  addEventListener("message", function resize(event) {
+    if (event.source !== parent || event.data?.channel !== "openchamber.sdk" || event.data?.type !== "ready") return;
+    removeEventListener("message", resize);
+    parent.postMessage({ channel: "openchamber.sdk", v: 1, type: "resize", id: "fixture-resize", payload: { height: 72 } }, event.origin);
+  });
+</script>

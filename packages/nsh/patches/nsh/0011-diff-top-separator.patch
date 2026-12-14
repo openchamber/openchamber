@@ -1,0 +1,117 @@
+diff --git a/crates/nsh-base/src/diff/controller.rs b/crates/nsh-base/src/diff/controller.rs
+index 76f6e52..3db07cd 100644
+--- a/crates/nsh-base/src/diff/controller.rs
++++ b/crates/nsh-base/src/diff/controller.rs
+@@ -313,7 +313,8 @@ impl State {
+         self.rows = if self.files.any() {
+             let headers =
+                 self.files.count() > 1 || props.render_file_header.get_untracked().is_some();
+-            self.files.rows(options.layout, headers)
++            self.files
++                .rows(options.layout, headers, props.top_separator.get_untracked())
+         } else {
+             layout::rows(
+                 &self.model,
+diff --git a/crates/nsh-base/src/diff/files.rs b/crates/nsh-base/src/diff/files.rs
+index 41655bb..6e0a509 100644
+--- a/crates/nsh-base/src/diff/files.rs
++++ b/crates/nsh-base/src/diff/files.rs
+@@ -175,6 +175,9 @@ pub(crate) struct FileSection {
+     new_at: usize,
+     /// The index of its first hunk header among all the files'.
+     header_at: usize,
++    /// Its first hunk starts at the file's first line on both sides: no
++    /// line is hidden above it.
++    at_top: bool,
+ }
+ 
+ /// A patch's files joined into two texts.
+@@ -212,8 +215,12 @@ pub(crate) fn join(text: &str, language: Option<&str>, ignore_whitespace: bool)
+         let (old, new, firsts) = file.texts();
+         let model = DiffModel::compute_with(&old, &new, ignore_whitespace);
+         let mut headers = Vec::with_capacity(file.hunks.len());
++        let mut at_top = false;
+         let places = file.hunks.iter().zip(firsts).zip(file.text_starts());
+         for ((hunk, (old_first, new_first)), (old_line, new_line)) in places {
++            if headers.is_empty() {
++                at_top = old_first == 0 && new_first == 0;
++            }
+             headers.push(Header {
+                 old: old_line,
+                 new: new_line,
+@@ -264,6 +271,7 @@ pub(crate) fn join(text: &str, language: Option<&str>, ignore_whitespace: bool)
+             old_at,
+             new_at,
+             header_at,
++            at_top,
+             model,
+             old,
+             new,
+@@ -327,8 +335,9 @@ impl Files {
+     }
+ 
+     /// The rows: each file's (its header first when `headers`), unless it
+-    /// is collapsed, moved into the joined texts.
+-    pub(crate) fn rows(&self, layout: Layout, headers: bool) -> Vec<Row> {
++    /// is collapsed, moved into the joined texts. Without `top_separator`,
++    /// a first hunk at the file's first line has no separator above it.
++    pub(crate) fn rows(&self, layout: Layout, headers: bool, top_separator: bool) -> Vec<Row> {
+         let mut rows = Vec::new();
+         for (i, f) in self.sections.iter().enumerate() {
+             if headers {
+@@ -346,7 +355,12 @@ impl Files {
+             let first_hunk = f.file.first_hunk as usize;
+             let file_rows =
+                 layout::rows(&f.model, &f.old, &f.new, &options, &Expansions::default());
+-            rows.extend(file_rows.into_iter().map(|row| match row {
++            let hidden = |row: &Row| {
++                !top_separator
++                    && f.at_top
++                    && matches!(row, Row::Separator { gap: 0, lines: 0, header: Some(_), .. })
++            };
++            rows.extend(file_rows.into_iter().filter(|row| !hidden(row)).map(|row| match row {
+                 Row::Line {
+                     old,
+                     new,
+@@ -626,7 +640,7 @@ Binary files a/logo.png and b/logo.png differ
+         let joined = join(PATCH, None, false);
+         let mut files = Files::default();
+         files.set(joined.sections);
+-        let rows = files.rows(Layout::Unified, true);
++        let rows = files.rows(Layout::Unified, true, true);
+         assert_eq!(rows[0], Row::File { file: 0 });
+         assert_eq!(file_row(&rows, 1), Some(10));
+         assert_eq!(file_row(&rows, 2), Some(14));
+@@ -657,14 +671,14 @@ Binary files a/logo.png and b/logo.png differ
+         assert_eq!(files.set_collapsed("a.rs", Some(true)), None);
+         assert_eq!(files.collapsed_file_of_hunk(1).as_deref(), Some("a.rs"));
+         assert_eq!(files.collapsed_file_of_hunk(2), None);
+-        let rows = files.rows(Layout::Unified, true);
++        let rows = files.rows(Layout::Unified, true, true);
+         assert_eq!(&rows[..2], &[Row::File { file: 0 }, Row::File { file: 1 }]);
+         assert_eq!(rows.len(), 6);
+         // Without headers there is no header row.
+         files.set_collapsed("a.rs", Some(false));
+         assert!(
+             !files
+-                .rows(Layout::Split, false)
++                .rows(Layout::Split, false, true)
+                 .contains(&Row::File { file: 0 })
+         );
+         assert_eq!(files.set_collapsed("missing", None), None);
+diff --git a/crates/nsh-base/src/diff/mod.rs b/crates/nsh-base/src/diff/mod.rs
+index 317950d..6988948 100644
+--- a/crates/nsh-base/src/diff/mod.rs
++++ b/crates/nsh-base/src/diff/mod.rs
+@@ -297,6 +297,11 @@ pub struct DiffViewProps {
+     /// Every unchanged line shows: nothing is collapsed.
+     #[prop(default)]
+     pub expand_all: Prop<bool>,
++    /// A patch's first hunk that starts at the file's first line has a
++    /// separator (its header) above it (default true). It hides no lines:
++    /// a view whose separators only stand for hidden lines turns it off.
++    #[prop(default = true)]
++    pub top_separator: Prop<bool>,
+     /// The line numbers (default true).
+     #[prop(default = true)]
+     pub line_numbers: Prop<bool>,

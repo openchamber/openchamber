@@ -1,0 +1,9 @@
+[
+  { "id": "overflow-rename", "from": "overflow", "steps": [{ "press": "row-menu-rename" }, { "waitFor": "row-rename-input" }] },
+  { "id": "context-rename", "from": "context", "steps": [{ "press": "row-menu-rename" }, { "waitFor": "row-rename-input" }] },
+  { "id": "legacy-context-rename", "from": "legacy-context", "steps": [{ "press": "row-menu-rename" }, { "waitFor": "row-rename-input" }] },
+  { "id": "overflow-reopen", "from": "overflow", "steps": [{ "key": "Escape" }, { "focus": "row-overflow-trigger" }, { "key": "Enter" }] },
+  { "id": "archive", "from": "active-bucket", "steps": [{ "press": "row-menu-archive" }] },
+  { "id": "restore", "from": "archived", "steps": [{ "press": "row-menu-restore" }] },
+  { "id": "hard-delete", "from": "archived", "steps": [{ "press": "row-menu-delete" }] }
+]

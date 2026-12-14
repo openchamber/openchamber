@@ -1,0 +1,111 @@
+diff --git a/crates/opencode-kit/src/model/attachment.rs b/crates/opencode-kit/src/model/attachment.rs
+--- a/crates/opencode-kit/src/model/attachment.rs
++++ b/crates/opencode-kit/src/model/attachment.rs
+@@ -104,11 +104,32 @@
+ /// media attachment is `@`-mentioned multiple times (`deduplicateAttached`,
+ /// `packages/session-ui/src/components/message-file.ts`, `opencode#68157`).
+ pub fn parse_user_attachments(list: &Value) -> Vec<Attachment> {
++    parse_user_files(list, false)
++}
++
++/// Includes names of prompt path references for transcript display only.
++pub(super) fn parse_transcript_user_files(list: &Value) -> Vec<Attachment> {
++    parse_user_files(list, true)
++}
++
++fn parse_user_files(list: &Value, include_path_labels: bool) -> Vec<Attachment> {
+     use std::collections::HashSet;
+     let mut seen: HashSet<(&str, &str, &str, &str, &str)> = HashSet::new();
+     let mut out = Vec::new();
+     for item in list.as_array().into_iter().flatten().filter(|c| c["type"].as_str().is_none_or(|t| t == "file")) {
+-        let Some(att) = parse_attachment(item) else { continue };
++        let att = if include_path_labels
++            && item["source"]["uri"].as_str().is_some_and(|uri| uri.starts_with("file://"))
++            && item["data"].as_str().is_none_or(str::is_empty)
++        {
++            let Some(name) = item["name"].as_str().and_then(|name| name.rsplit(['/', '\\']).next())
++                .map(str::trim).filter(|name| !matches!(*name, "" | "." | "..") && !name.contains(':'))
++            else { continue };
++            // Never promote a source URI or payload to an openable attachment.
++            Attachment { name: name.to_owned(), mime: "application/octet-stream".into(), ..Default::default() }
++        } else {
++            let Some(att) = parse_attachment(item) else { continue };
++            att
++        };
+         if let Some(mention_text) = item["mention"]["text"].as_str().filter(|t| !t.is_empty()) {
+             let mime = item["mime"].as_str().unwrap_or_else(|| {
+                 item["uri"]
+@@ -131,6 +152,20 @@
+     }
+     out.shrink_to_fit();
+     out
++}
++
++#[test]
++fn transcript_path_references_carry_labels_only() {
++    let entries = serde_json::json!([
++        {"type":"file","name":"/private/README.md","mime":"text/plain","data":"","source":{"uri":"file:///project/README.md"}},
++        {"type":"file","name":"C:\\private\\retry.ts","mime":"text/plain","source":{"uri":"file:///project/retry.ts"}},
++        {"type":"file","name":"external","uri":"https://example.com/file"},
++        {"type":"file","name":"payload","mime":"image/png","data":"YQ==","source":{"uri":"file:///project/image.png"}}
++    ]);
++    assert!(parse_user_attachments(&entries).is_empty());
++    let files = parse_transcript_user_files(&entries);
++    assert_eq!(files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), ["README.md", "retry.ts"]);
++    assert!(files.iter().all(|file| file.bytes.is_empty() && file.media.is_none()));
+ }
+ 
+ /// Explicit two-sweep grace phase for active-sweep `USER_FILES` retention so entries written by
+diff --git a/crates/opencode-kit/src/model/parse/mod.rs b/crates/opencode-kit/src/model/parse/mod.rs
+--- a/crates/opencode-kit/src/model/parse/mod.rs
++++ b/crates/opencode-kit/src/model/parse/mod.rs
+@@ -12,7 +12,7 @@
+     PackedTokens, Part, Project, Retry, SessionCold, SessionInfo, SessionMetadata, SessionOutcome,
+     SharedStr, StepError, TextPhase, Tokens, ToolPayload, ToolStatus, i, inbox, intern_agent,
+     intern_agent_opt, intern_directory, intern_model_opt, intern_project, model_of, notice,
+-    parse_attachments, parse_user_attachments, s, set_user_comments, set_user_created,
++    parse_attachments, s, set_user_comments, set_user_created,
+     set_user_files, shrink_string_slack, strings, tool,
+ };
+ 
+@@ -102,7 +102,7 @@
+     Some(match m["type"].as_str()? {
+         "user" => {
+             inbox::forget_inbox_payload(&id);
+-            let files = parse_user_attachments(&m["files"]);
++            let files = super::attachment::parse_transcript_user_files(&m["files"]);
+             if !files.is_empty() {
+                 set_user_files(&id, files);
+             }
+diff --git a/crates/opencode-kit/src/model/transcript.rs b/crates/opencode-kit/src/model/transcript.rs
+--- a/crates/opencode-kit/src/model/transcript.rs
++++ b/crates/opencode-kit/src/model/transcript.rs
+@@ -289,14 +289,19 @@
+                 let id = s(&d["messageID"]);
+                 if id.is_empty() || self.contains_id(&id) { return None; }
+-                if super::user_files(&id).is_empty() {
+-                    let mut files = super::parse_user_attachments(&d["files"]);
+-                    if files.is_empty()
+-                        && let Some(payload) = super::inbox::inbox_payload(&id)
+-                    {
+-                        files = super::parse_user_attachments(&payload["files"]);
+-                    }
+-                    if !files.is_empty() {
+-                        super::set_user_files(&id, files);
++                let existing = super::user_files(&id);
++                let mut files = if existing.is_empty() {
++                    super::attachment::parse_transcript_user_files(&d["files"])
++                } else {
++                    existing.to_vec()
++                };
++                // Steering may already have cached the media but not the path labels.
++                let payload = super::inbox::inbox_payload(&id);
++                for list in [(!existing.is_empty()).then_some(&d["files"]), payload.as_ref().map(|p| &p["files"])].into_iter().flatten() {
++                    let needs_media = !files.iter().any(|f| f.media.is_some() || !f.bytes.is_empty());
++                    for file in super::attachment::parse_transcript_user_files(list) {
++                        if !needs_media && (file.media.is_some() || !file.bytes.is_empty()) { continue; }
++                        if !files.contains(&file) { files.push(file); }
+                     }
+                 }
++                if !files.is_empty() { super::set_user_files(&id, files); }
+                 super::inbox::forget_inbox_payload(&id);

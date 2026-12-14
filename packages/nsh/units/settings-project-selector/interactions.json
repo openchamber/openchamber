@@ -1,0 +1,214 @@
+[
+  {
+    "id": "settings-project-selector-global",
+    "from": "settings-project-selector",
+    "steps": [
+      {
+        "press": "settings-project-selector-state-global"
+      }
+    ]
+  },
+  {
+    "id": "settings-project-selector-none",
+    "from": "settings-project-selector",
+    "steps": [
+      {
+        "press": "settings-project-selector-state-none"
+      }
+    ]
+  },
+  {
+    "id": "settings-project-selector-vscode",
+    "from": "settings-project-selector",
+    "steps": [
+      {
+        "press": "settings-project-selector-state-vscode"
+      }
+    ]
+  },
+  {
+    "id": "settings-project-selector-paired",
+    "from": "settings-project-selector",
+    "steps": [
+      {
+        "press": "settings-project-selector-state-paired"
+      }
+    ]
+  },
+  {
+    "id": "settings-project-selector-unlisted",
+    "from": "settings-project-selector",
+    "steps": [
+      {
+        "press": "settings-project-selector-state-unlisted"
+      }
+    ]
+  },
+  {
+    "id": "settings-project-selector-narrow-rtl",
+    "from": "settings-project-selector",
+    "steps": [
+      {
+        "press": "settings-project-selector-state-narrow-rtl"
+      }
+    ]
+  },
+  {
+    "id": "settings-project-selector-mobile",
+    "from": "settings-project-selector",
+    "steps": [
+      {
+        "press": "settings-project-selector-state-mobile"
+      }
+    ]
+  },
+  {
+    "id": "settings-project-selector-desktop-hover",
+    "from": "settings-project-selector",
+    "steps": [
+      {
+        "hover": "settings-project-selector"
+      }
+    ]
+  },
+  {
+    "id": "settings-project-selector-desktop-focus",
+    "from": "settings-project-selector",
+    "steps": [
+      {
+        "focus": "settings-project-selector"
+      }
+    ]
+  },
+  {
+    "id": "settings-project-selector-desktop-open",
+    "from": "settings-project-selector",
+    "steps": [
+      {
+        "focus": "settings-project-selector"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "settings-project-selector-desktop-choice",
+    "from": "settings-project-selector",
+    "steps": [
+      {
+        "press": "settings-project-selector"
+      },
+      {
+        "press": "settings-project-selector-item-project-1"
+      }
+    ]
+  },
+  {
+    "id": "settings-project-selector-desktop-escape",
+    "from": "settings-project-selector",
+    "steps": [
+      {
+        "focus": "settings-project-selector"
+      },
+      {
+        "key": "Space"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "settings-project-selector-translated",
+    "from": "settings-project-selector",
+    "steps": [
+      {
+        "press": "settings-project-selector-state-narrow-rtl"
+      },
+      {
+        "press": "settings-project-selector-arabic"
+      }
+    ]
+  },
+  {
+    "id": "settings-project-selector-mobile-sheet",
+    "from": "settings-project-selector",
+    "steps": [
+      {
+        "press": "settings-project-selector-state-mobile"
+      },
+      {
+        "focus": "settings-project-selector"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "settings-project-selector-mobile-search",
+    "from": "settings-project-selector",
+    "steps": [
+      {
+        "press": "settings-project-selector-state-mobile"
+      },
+      {
+        "press": "settings-project-selector"
+      },
+      {
+        "type": "settings-project-selector-search",
+        "text": "Project 54"
+      }
+    ]
+  },
+  {
+    "id": "settings-project-selector-mobile-picked",
+    "from": "settings-project-selector",
+    "steps": [
+      {
+        "press": "settings-project-selector-state-mobile"
+      },
+      {
+        "press": "settings-project-selector"
+      },
+      {
+        "type": "settings-project-selector-search",
+        "text": "Project 54"
+      },
+      {
+        "press": "settings-project-selector-item-project-54"
+      }
+    ]
+  },
+  {
+    "id": "settings-project-selector-mobile-dismissed",
+    "from": "settings-project-selector",
+    "steps": [
+      {
+        "press": "settings-project-selector-state-mobile"
+      },
+      {
+        "press": "settings-project-selector"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "settings-project-selector-paired-global",
+    "from": "settings-project-selector",
+    "steps": [
+      {
+        "press": "settings-project-selector-state-paired"
+      },
+      {
+        "press": "settings-project-selector"
+      },
+      {
+        "press": "settings-project-selector-item-machine-only"
+      }
+    ]
+  }
+]

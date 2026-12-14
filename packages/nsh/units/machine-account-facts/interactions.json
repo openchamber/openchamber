@@ -1,0 +1,81 @@
+[
+  {
+    "id": "machine-account-facts-setup-hover",
+    "from": "machine-account-facts-setup",
+    "steps": [{ "hover": "machine-account-facts-setup-setup" }]
+  },
+  {
+    "id": "machine-account-facts-setup-press",
+    "from": "machine-account-facts-setup",
+    "steps": [{ "press": "machine-account-facts-setup-setup" }]
+  },
+  {
+    "id": "machine-account-facts-setup-keyboard",
+    "from": "machine-account-facts-setup",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "machine-account-facts-menu-opened",
+    "from": "machine-account-facts-menu-closed",
+    "steps": [
+      { "press": "machine-account-facts-menu-closed-trigger" },
+      { "waitFor": "machine-account-facts-menu-closed-remove" }
+    ]
+  },
+  {
+    "id": "machine-account-facts-menu-hover",
+    "from": "machine-account-facts-menu-closed",
+    "steps": [
+      { "press": "machine-account-facts-menu-closed-trigger" },
+      { "waitFor": "machine-account-facts-menu-closed-remove" },
+      { "hover": "machine-account-facts-menu-closed-remove" }
+    ]
+  },
+  {
+    "id": "machine-account-facts-menu-highlighted",
+    "from": "machine-account-facts-menu-closed",
+    "steps": [
+      { "press": "machine-account-facts-menu-closed-trigger" },
+      { "waitFor": "machine-account-facts-menu-closed-remove" },
+      { "key": "ArrowDown" }
+    ]
+  },
+  {
+    "id": "machine-account-facts-menu-remove-press",
+    "from": "machine-account-facts-menu-closed",
+    "steps": [
+      { "press": "machine-account-facts-menu-closed-trigger" },
+      { "waitFor": "machine-account-facts-menu-closed-remove" },
+      { "press": "machine-account-facts-menu-closed-remove" }
+    ]
+  },
+  {
+    "id": "machine-account-facts-menu-remove-keyboard",
+    "from": "machine-account-facts-menu-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "machine-account-facts-menu-closed-remove" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "machine-account-facts-menu-dismissed",
+    "from": "machine-account-facts-menu-closed",
+    "steps": [
+      { "press": "machine-account-facts-menu-closed-trigger" },
+      { "waitFor": "machine-account-facts-menu-closed-remove" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "machine-account-facts-menu-http-port",
+    "from": "machine-account-facts-menu-account-path",
+    "steps": [{ "press": "machine-account-facts-menu-account-path-remove" }]
+  },
+  {
+    "id": "machine-account-facts-menu-non-http",
+    "from": "machine-account-facts-menu-blocked-url",
+    "steps": [{ "press": "machine-account-facts-menu-blocked-url-remove" }]
+  }
+]

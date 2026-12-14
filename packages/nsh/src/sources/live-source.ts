@@ -3,8 +3,18 @@ import type { PromptAttachment } from "openchamber-native";
 
 import type { Attachment } from "../ui/composer/attachments";
 import type { TranscriptSource } from "./transcript-source";
+import type { Picks } from "../testbuild/choices";
 
-async function promptAttachment(attachment: Attachment): Promise<PromptAttachment> {
+export async function promptAttachment(attachment: Attachment): Promise<PromptAttachment> {
+  if (attachment.restoredFile) {
+    return {
+      filename: attachment.restoredFile.filename,
+      mime: attachment.mimeType,
+      size: attachment.size,
+      bytes: new Uint8Array(),
+      restoredUrl: attachment.restoredFile.url,
+    };
+  }
   if (attachment.text !== undefined) {
     return {
       filename: attachment.filename,
@@ -24,14 +34,16 @@ async function promptAttachment(attachment: Attachment): Promise<PromptAttachmen
   throw new Error(`${attachment.filename} has no bytes`);
 }
 
-export function liveSource(): TranscriptSource {
+export function liveSource(picks?: () => Picks): TranscriptSource {
   return {
     open: () => Transcript.openLive(),
     messages: () => Transcript.messages(),
+    promptTexts: () => Transcript.promptTexts(),
     subscribe: (listener) => Transcript.subscribe(listener),
     send: async (session, message) => {
       const attachments = await Promise.all(message.attachments.map(promptAttachment));
-      await Data.prompt(session, message.text, attachments);
+      const chosen = picks?.();
+      await Data.prompt(session, message.text, attachments, chosen?.agent ?? null, chosen?.model ?? null, chosen?.variant ?? null);
     },
   };
 }

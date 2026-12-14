@@ -1,0 +1,42 @@
+[
+  { "id": "settings-view-windowed", "from": "settings-view", "steps": [{ "press": "settings-case-windowed" }] },
+  { "id": "settings-view-mobile", "from": "settings-view", "steps": [{ "press": "settings-case-mobile" }] },
+  { "id": "settings-view-desktop-split", "from": "settings-view", "steps": [{ "press": "settings-case-split" }] },
+  { "id": "settings-view-narrow", "from": "settings-view", "steps": [{ "press": "settings-case-narrow" }] },
+  { "id": "settings-view-rtl", "from": "settings-view", "steps": [{ "press": "settings-case-rtl" }] },
+  {
+    "id": "settings-view-mobile-sidebar",
+    "from": "settings-view",
+    "steps": [{ "press": "settings-case-mobile" }, { "focus": "settings-view-nav-projects" }, { "key": "Enter" }]
+  },
+  {
+    "id": "settings-view-mobile-back",
+    "from": "settings-view",
+    "steps": [{ "press": "settings-case-detail" }, { "focus": "settings-view-back" }, { "key": "Enter" }]
+  },
+  {
+    "id": "settings-view-search-empty",
+    "from": "settings-view",
+    "steps": [{ "focus": "settings-view-search" }, { "type": "settings-view-search", "text": "nothing will match this" }]
+  },
+  {
+    "id": "settings-view-search-cancelled",
+    "from": "settings-view",
+    "steps": [{ "type": "settings-view-search", "text": "nothing will match this" }, { "key": "Escape" }]
+  },
+  {
+    "id": "settings-view-voice-highlight",
+    "from": "settings-view",
+    "steps": [{ "press": "settings-case-voice-web" }, { "type": "settings-view-search", "text": "endpoint path" }, { "key": "ArrowDown" }]
+  },
+  {
+    "id": "settings-view-voice-updates",
+    "from": "settings-view",
+    "steps": [{ "press": "settings-case-voice-desktop" }, { "type": "settings-view-search", "text": "endpoint path" }, { "press": "settings-voice-stt" }]
+  },
+  {
+    "id": "settings-view-mcp-create",
+    "from": "settings-view",
+    "steps": [{ "press": "settings-case-mcp" }, { "type": "settings-view-search", "text": "add server" }, { "waitFor": "settings-view-result-mcp.create" }, { "press": "settings-view-result-mcp.create" }]
+  }
+]

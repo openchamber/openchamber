@@ -1,0 +1,61 @@
+[
+  {
+    "id": "account-consent-prompt-press-allow",
+    "from": "account-consent-prompt-base",
+    "contract": "Allow is an enabled button. A press or keyboard activation approves the current request ID once. While it sends, both buttons are disabled and only Allow shows the spinner.",
+    "steps": [
+      { "press": "account-consent-prompt-base-allow" },
+      { "waitFor": "account-consent-prompt-base-allow-spinner" }
+    ]
+  },
+  {
+    "id": "account-consent-prompt-press-decline",
+    "from": "account-consent-prompt-base",
+    "contract": "Decline is an enabled button. A press or keyboard activation rejects the current request ID once. While it sends, both buttons are disabled and only Decline shows the spinner.",
+    "steps": [
+      { "press": "account-consent-prompt-base-decline" },
+      { "waitFor": "account-consent-prompt-base-decline-spinner" }
+    ]
+  },
+  {
+    "id": "account-consent-prompt-keyboard-allow",
+    "from": "account-consent-prompt-base",
+    "contract": "Focus starts at the dialog so it does not preselect consent. The second Tab reaches Allow; Enter submits only that choice.",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "account-consent-prompt-base-allow-spinner" }
+    ]
+  },
+  {
+    "id": "account-consent-prompt-keyboard-decline",
+    "from": "account-consent-prompt-base",
+    "contract": "The first Tab reaches Decline. Space submits only the negative choice.",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "account-consent-prompt-base-decline-spinner" }
+    ]
+  },
+  {
+    "id": "account-consent-prompt-escape",
+    "from": "account-consent-prompt-base",
+    "contract": "Escape leaves the consent dialog open and submits no choice.",
+    "steps": [
+      { "key": "Escape" },
+      { "waitFor": "account-consent-prompt-base" }
+    ]
+  },
+  {
+    "id": "account-consent-prompt-hover-allow",
+    "from": "account-consent-prompt-base",
+    "steps": [{ "hover": "account-consent-prompt-base-allow" }]
+  },
+  {
+    "id": "account-consent-prompt-retry",
+    "from": "account-consent-prompt-failed",
+    "contract": "After a failed answer the dialog announces the error and enables both actions. Retrying Allow sends the same request ID and closes only on success.",
+    "steps": [{ "press": "account-consent-prompt-failed-allow" }]
+  }
+]

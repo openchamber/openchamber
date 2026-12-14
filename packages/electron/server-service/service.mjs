@@ -21,6 +21,7 @@ startIdleHeapTrim();
 
 const settingsRootSchema = z.looseObject({});
 const launch = readServiceLaunch(process.env);
+const initialAttach = launch.bootstrapAfterMainAttach ? Promise.withResolvers() : null;
 const log = {
   info: (...args) => console.log(...args),
   warn: (...args) => console.warn(...args),
@@ -96,6 +97,7 @@ const stop = (reason) => {
   if (stopping) return stopping;
   log.info(`[service] stopping: ${reason}`);
   state = 'stopping';
+  initialAttach?.resolve();
   publishState();
   stopping = (async () => {
     try {
@@ -158,7 +160,9 @@ const stopWithoutMainLater = () => {
   leaseTimer = setTimeout(() => {
     if (control?.hasMain()) return;
     void keepsRunningWithoutWindow().then((keep) => {
-      if (!keep && !control?.hasMain()) void stop('no desktop app is attached');
+      if (control?.hasMain()) return;
+      if (keep) initialAttach?.resolve();
+      else void stop('no desktop app is attached');
     });
   }, launch.leaseGraceMs);
 };
@@ -174,6 +178,7 @@ try {
     getInfo: info,
     handlers,
     onMainAttached: () => clearTimeout(leaseTimer),
+    onMainWelcomed: initialAttach?.resolve,
     onMainDetached,
     log,
   });
@@ -186,12 +191,14 @@ try {
 }
 
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => void stop(signal));
-stopWithoutMainLater();
+if (!control.hasMain()) stopWithoutMainLater();
 
 const desktopUpdaterUnavailable = { available: false, installBlocked: 'desktop-host' };
 const askMain = (method) => (control.hasMain() ? control.requestMain(method, null, { timeoutMs: 10 * 60_000 }) : Promise.resolve(desktopUpdaterUnavailable));
 
 try {
+  if (initialAttach) await initialAttach.promise;
+  if (stopping) await stopping;
   const warning = lanBlockedWarning(config.lanBlockedReason);
   if (warning) log.warn(warning);
   applyLocalServerEnv(process.env, config, {

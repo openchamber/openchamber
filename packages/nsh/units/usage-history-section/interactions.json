@@ -1,0 +1,4 @@
+[
+  { "id": "history-all-bar-hover", "from": "history-all", "steps": [{ "hover": "history-all-chart-bar-3" }, { "waitFor": "history-all-chart-tooltip" }] },
+  { "id": "history-all-bars-focus", "from": "history-all", "steps": [{ "focus": "history-all-chart-bars" }, { "waitFor": "history-all-chart-tooltip" }, { "key": "ArrowLeft" }] }
+]

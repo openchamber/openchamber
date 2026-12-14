@@ -1,0 +1,10 @@
+[
+  {"id":"file-toolbar-preview","from":"use-file-toolbar-source","steps":[{"focus":"use-file-toolbar-source-mode"},{"key":"Enter"}]},
+  {"id":"file-toolbar-comment","from":"use-file-toolbar-source","steps":[{"hover":"use-file-toolbar-source-comment-on-file"},{"focus":"use-file-toolbar-source-comment-on-file"},{"key":"Enter"}]},
+  {"id":"file-toolbar-annotating","from":"use-file-toolbar-html-annotate-available","steps":[{"focus":"use-file-toolbar-html-annotate-available-annotate"},{"key":"Enter"}]},
+  {"id":"file-toolbar-annotation-load","from":"use-file-toolbar-html-annotate-load","steps":[{"press":"use-file-toolbar-html-annotate-load-annotate"}]},
+  {"id":"file-toolbar-search","from":"use-file-toolbar-markdown","steps":[{"focus":"use-file-toolbar-markdown-search"},{"key":"Enter"}]},
+  {"id":"file-toolbar-outline","from":"use-file-toolbar-markdown","steps":[{"focus":"use-file-toolbar-markdown-outline"},{"key":"Enter"}]},
+  {"id":"file-toolbar-more-open","from":"use-file-toolbar-source","steps":[{"focus":"toolbar-more"},{"key":"Enter"}]},
+  {"id":"file-toolbar-more-dismissed","from":"use-file-toolbar-source","steps":[{"focus":"toolbar-more"},{"key":"Enter"},{"key":"Escape"}]}
+]

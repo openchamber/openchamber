@@ -1,0 +1,3127 @@
+{
+  "source": "react",
+  "unit": "lead-question-card",
+  "scheme": "dark",
+  "scale": 2,
+  "root": {
+    "width": 1032,
+    "height": 692,
+    "background": "#120f0eff",
+    "color": "#ebe7dcff"
+  },
+  "nodes": [
+    {
+      "testID": "lead-question-card:first-list",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 24,
+        "y": 24,
+        "width": 480,
+        "height": 644
+      },
+      "background": "#1b191985",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 12,
+      "padding": {
+        "left": 4,
+        "right": 4
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "rgba(255, 255, 255, 0.04) 0px 1px 0px 0px inset, rgba(255, 255, 255, 0.08) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.55) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.25) 0px 8px 16px 0px, rgba(0, 0, 0, 0.25) 0px 4px 8px 0px",
+      "states": {
+        "hover": {
+          "background": "#1b191985",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#1b191985",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:full:card",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 44,
+        "y": 40,
+        "width": 440,
+        "height": 158
+      },
+      "background": "#dfdfdf08",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 12,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#dfdfdf08",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#dfdfdf08",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:full:title-toggle",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 56,
+        "y": 50,
+        "width": 416,
+        "height": 18
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:full:title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 56,
+        "y": 50,
+        "width": 396,
+        "height": 18
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Old relay endpoint",
+      "textBounds": {
+        "x": 56,
+        "y": 50,
+        "width": 108.9375,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:full:chevron",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 456,
+        "y": 50,
+        "width": 16,
+        "height": 16
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:full:meta",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 56,
+        "y": 70,
+        "width": 416,
+        "height": 17
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "From Relay cleanup · 5min ago",
+      "textBounds": {
+        "x": 56,
+        "y": 70,
+        "width": 172.96875,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:full:question",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 56,
+        "y": 95,
+        "width": 416,
+        "height": 23
+      },
+      "background": null,
+      "color": "#e1ddd2ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Keep it for one more release?",
+      "textBounds": {
+        "x": 56,
+        "y": 97,
+        "width": 198.578125,
+        "height": 19
+      },
+      "font": {
+        "size": 14,
+        "weight": 400,
+        "lineHeight": 23,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:full:option:keep",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 56,
+        "y": 126,
+        "width": 194.328125,
+        "height": 28
+      },
+      "background": "#dd85512c",
+      "color": "#e2996fff",
+      "border": {
+        "width": 1,
+        "color": "#dc7d4633"
+      },
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 10,
+        "right": 10
+      },
+      "text": "Keep until 2.5 Recommended",
+      "textBounds": {
+        "x": 67,
+        "y": 131,
+        "width": 172.328125,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.015) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.28) 0px 1px 1px 0px, rgba(0, 0, 0, 0.2) 0px 2px 3px -2px",
+      "states": {
+        "hover": {
+          "background": "#dd82523a",
+          "color": "#e2996fff",
+          "border": {
+            "width": 1,
+            "color": "#dc7d4633"
+          },
+          "opacity": 1
+        },
+        "active": {
+          "background": "#db7b464d",
+          "color": "#e2996fff",
+          "border": {
+            "width": 1,
+            "color": "#dc7d4633"
+          },
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:full:option:drop",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 256.328125,
+        "y": 126,
+        "width": 88.390625,
+        "height": 28
+      },
+      "background": "#1e1c1bff",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 10,
+        "right": 10
+      },
+      "text": "Drop it now",
+      "textBounds": {
+        "x": 266.328125,
+        "y": 131,
+        "width": 68.390625,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.08) 0px 0.5px 0px 0px inset, color(srgb 0.921569 0.905882 0.862745 / 0.14) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.4) 0px 1px 2px 0px",
+      "states": {
+        "hover": {
+          "background": "#282726ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#323030ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:full:option:ask",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 56,
+        "y": 160,
+        "width": 140.390625,
+        "height": 28
+      },
+      "background": "#282726ff",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 10,
+        "right": 10
+      },
+      "text": "Ask the mobile team",
+      "textBounds": {
+        "x": 66,
+        "y": 165,
+        "width": 120.390625,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.08) 0px 0.5px 0px 0px inset, color(srgb 0.921569 0.905882 0.862745 / 0.14) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.4) 0px 1px 2px 0px",
+      "states": {
+        "hover": {
+          "background": "#282726ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#323030ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:full:note-toggle",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 202.390625,
+        "y": 160,
+        "width": 28,
+        "height": 28
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 13.5,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:noted:card",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 44,
+        "y": 206,
+        "width": 440,
+        "height": 236
+      },
+      "background": "#dfdfdf08",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 12,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#dfdfdf08",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#dfdfdf08",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:noted:title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 56,
+        "y": 216,
+        "width": 416,
+        "height": 18
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Docs site migration",
+      "textBounds": {
+        "x": 56,
+        "y": 216,
+        "width": 113.515625,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:noted:meta",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 56,
+        "y": 236,
+        "width": 416,
+        "height": 17
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "42min ago",
+      "textBounds": {
+        "x": 56,
+        "y": 236,
+        "width": 59.953125,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:noted:question",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 56,
+        "y": 261,
+        "width": 416,
+        "height": 23
+      },
+      "background": null,
+      "color": "#e1ddd2ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Move the docs to the new site generator now?",
+      "textBounds": {
+        "x": 56,
+        "y": 263,
+        "width": 302.71875,
+        "height": 19
+      },
+      "font": {
+        "size": 14,
+        "weight": 400,
+        "lineHeight": 23,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:noted:note-field",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 56,
+        "y": 292,
+        "width": 416,
+        "height": 70
+      },
+      "background": "#161413ff",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 12,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.08) 0px 0.5px 0px 0px inset, color(srgb 0.921569 0.905882 0.862745 / 0.14) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.4) 0px 1px 2px 0px",
+      "states": {
+        "hover": {
+          "background": "#282726ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#282726ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:noted:note",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 56,
+        "y": 292,
+        "width": 416,
+        "height": 40
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 12,
+        "right": 10
+      },
+      "text": "After the release notes are out",
+      "textBounds": null,
+      "font": {
+        "size": 14,
+        "weight": 400,
+        "lineHeight": 21,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:noted:option:migrate",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 56,
+        "y": 370,
+        "width": 188.09375,
+        "height": 28
+      },
+      "background": "#dd85512c",
+      "color": "#e2996fff",
+      "border": {
+        "width": 1,
+        "color": "#dc7d4633"
+      },
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 10,
+        "right": 10
+      },
+      "text": "Migrate now Recommended",
+      "textBounds": {
+        "x": 67,
+        "y": 375,
+        "width": 166.09375,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.015) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.28) 0px 1px 1px 0px, rgba(0, 0, 0, 0.2) 0px 2px 3px -2px",
+      "states": {
+        "hover": {
+          "background": "#dd82523a",
+          "color": "#e2996fff",
+          "border": {
+            "width": 1,
+            "color": "#dc7d4633"
+          },
+          "opacity": 1
+        },
+        "active": {
+          "background": "#db7b464d",
+          "color": "#e2996fff",
+          "border": {
+            "width": 1,
+            "color": "#dc7d4633"
+          },
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:noted:option:wait",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 250.09375,
+        "y": 370,
+        "width": 143.515625,
+        "height": 28
+      },
+      "background": "#1e1c1bff",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 10,
+        "right": 10
+      },
+      "text": "Wait for the redesign",
+      "textBounds": {
+        "x": 260.09375,
+        "y": 375,
+        "width": 123.515625,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.08) 0px 0.5px 0px 0px inset, color(srgb 0.921569 0.905882 0.862745 / 0.14) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.4) 0px 1px 2px 0px",
+      "states": {
+        "hover": {
+          "background": "#282726ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#323030ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:noted:note-only",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 56,
+        "y": 404,
+        "width": 173.0625,
+        "height": 28
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 10,
+        "right": 10
+      },
+      "text": "Answer with the note only",
+      "textBounds": {
+        "x": 66,
+        "y": 409,
+        "width": 153.0625,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:disabled:card",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 44,
+        "y": 450,
+        "width": 440,
+        "height": 202
+      },
+      "background": "#dfdfdf08",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 12,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#dfdfdf08",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#dfdfdf08",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:disabled:title-toggle",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 56,
+        "y": 460,
+        "width": 416,
+        "height": 18
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:disabled:title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 56,
+        "y": 460,
+        "width": 396,
+        "height": 18
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Usage export format",
+      "textBounds": {
+        "x": 56,
+        "y": 460,
+        "width": 121.953125,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:disabled:chevron",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 456,
+        "y": 460,
+        "width": 16,
+        "height": 16
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:disabled:meta",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 56,
+        "y": 480,
+        "width": 416,
+        "height": 17
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "From Billing reports · 2h ago",
+      "textBounds": {
+        "x": 56,
+        "y": 480,
+        "width": 160.046875,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:disabled:question",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 56,
+        "y": 505,
+        "width": 416,
+        "height": 23
+      },
+      "background": null,
+      "color": "#e1ddd2ff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Which format should the export use?",
+      "textBounds": {
+        "x": 56,
+        "y": 507,
+        "width": 242.5,
+        "height": 19
+      },
+      "font": {
+        "size": 14,
+        "weight": 400,
+        "lineHeight": 23,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:disabled:note-field",
+      "effectiveOpacity": 0.5,
+      "kind": "view",
+      "bounds": {
+        "x": 56,
+        "y": 536,
+        "width": 416,
+        "height": 70
+      },
+      "background": "#161413ff",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 0.5,
+      "radius": 12,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.08) 0px 0.5px 0px 0px inset, color(srgb 0.921569 0.905882 0.862745 / 0.14) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.4) 0px 1px 2px 0px",
+      "states": {
+        "hover": {
+          "background": "#282726ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 0.5
+        },
+        "active": {
+          "background": "#282726ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 0.5
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:disabled:note",
+      "effectiveOpacity": 0.5,
+      "kind": "view",
+      "bounds": {
+        "x": 56,
+        "y": 536,
+        "width": 416,
+        "height": 40
+      },
+      "background": null,
+      "color": "#99988e99",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 12,
+        "right": 10
+      },
+      "text": "Finance asked for CSV last time",
+      "textBounds": null,
+      "font": {
+        "size": 14,
+        "weight": 400,
+        "lineHeight": 21,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#99988e99",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#99988e99",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:disabled:option:csv",
+      "effectiveOpacity": 0.5,
+      "kind": "view",
+      "bounds": {
+        "x": 56,
+        "y": 614,
+        "width": 136.5,
+        "height": 28
+      },
+      "background": "#dd85512c",
+      "color": "#e2996fff",
+      "border": {
+        "width": 1,
+        "color": "#dc7d4633"
+      },
+      "opacity": 0.5,
+      "radius": 7,
+      "padding": {
+        "left": 10,
+        "right": 10
+      },
+      "text": "CSV Recommended",
+      "textBounds": {
+        "x": 67,
+        "y": 619,
+        "width": 114.5,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.015) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.28) 0px 1px 1px 0px, rgba(0, 0, 0, 0.2) 0px 2px 3px -2px",
+      "states": {
+        "hover": {
+          "background": "#dd82523a",
+          "color": "#e2996fff",
+          "border": {
+            "width": 1,
+            "color": "#dc7d4633"
+          },
+          "opacity": 0.5
+        },
+        "active": {
+          "background": "#db7b464d",
+          "color": "#e2996fff",
+          "border": {
+            "width": 1,
+            "color": "#dc7d4633"
+          },
+          "opacity": 0.5
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:disabled:option:json",
+      "effectiveOpacity": 0.5,
+      "kind": "view",
+      "bounds": {
+        "x": 198.5,
+        "y": 614,
+        "width": 49.546875,
+        "height": 28
+      },
+      "background": "#1e1c1bff",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 0.5,
+      "radius": 7,
+      "padding": {
+        "left": 10,
+        "right": 10
+      },
+      "text": "JSON",
+      "textBounds": {
+        "x": 208.5,
+        "y": 619,
+        "width": 29.546875,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.08) 0px 0.5px 0px 0px inset, color(srgb 0.921569 0.905882 0.862745 / 0.14) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.4) 0px 1px 2px 0px",
+      "states": {
+        "hover": {
+          "background": "#282726ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 0.5
+        },
+        "active": {
+          "background": "#323030ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 0.5
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:disabled:note-only",
+      "effectiveOpacity": 0.5,
+      "kind": "view",
+      "bounds": {
+        "x": 254.046875,
+        "y": 614,
+        "width": 173.0625,
+        "height": 28
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 0.5,
+      "radius": 7,
+      "padding": {
+        "left": 10,
+        "right": 10
+      },
+      "text": "Answer with the note only",
+      "textBounds": {
+        "x": 264.046875,
+        "y": 619,
+        "width": 153.0625,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 0.5
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 0.5
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:second-list",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 528,
+        "y": 24,
+        "width": 480,
+        "height": 453
+      },
+      "background": "#1b191985",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 12,
+      "padding": {
+        "left": 4,
+        "right": 4
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "rgba(255, 255, 255, 0.04) 0px 1px 0px 0px inset, rgba(255, 255, 255, 0.08) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.55) 0px 0px 0px 0.5px, rgba(0, 0, 0, 0.25) 0px 8px 16px 0px, rgba(0, 0, 0, 0.25) 0px 4px 8px 0px",
+      "states": {
+        "hover": {
+          "background": "#1b191985",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#1b191985",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:plain:card",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 548,
+        "y": 40,
+        "width": 440,
+        "height": 93
+      },
+      "background": "#dfdfdf08",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 12,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#dfdfdf08",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#dfdfdf08",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:plain:title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 560,
+        "y": 50,
+        "width": 416,
+        "height": 18
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Lint rule for empty catch blocks",
+      "textBounds": {
+        "x": 560,
+        "y": 50,
+        "width": 184.15625,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:plain:meta",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 560,
+        "y": 70,
+        "width": 416,
+        "height": 17
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Just now",
+      "textBounds": {
+        "x": 560,
+        "y": 70,
+        "width": 47.765625,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:plain:option:add",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 560,
+        "y": 95,
+        "width": 92.328125,
+        "height": 28
+      },
+      "background": "#1e1c1bff",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 10,
+        "right": 10
+      },
+      "text": "Add the rule",
+      "textBounds": {
+        "x": 570,
+        "y": 100,
+        "width": 72.328125,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.08) 0px 0.5px 0px 0px inset, color(srgb 0.921569 0.905882 0.862745 / 0.14) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.4) 0px 1px 2px 0px",
+      "states": {
+        "hover": {
+          "background": "#282726ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#323030ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:plain:option:skip",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 658.328125,
+        "y": 95,
+        "width": 55.453125,
+        "height": 28
+      },
+      "background": "#1e1c1bff",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 10,
+        "right": 10
+      },
+      "text": "Skip it",
+      "textBounds": {
+        "x": 668.328125,
+        "y": 100,
+        "width": 35.453125,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": "color(srgb 0.921569 0.905882 0.862745 / 0.08) 0px 0.5px 0px 0px inset, color(srgb 0.921569 0.905882 0.862745 / 0.14) 0px 0px 0px 0.5px inset, rgba(0, 0, 0, 0.4) 0px 1px 2px 0px",
+      "states": {
+        "hover": {
+          "background": "#282726ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#323030ff",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:plain:note-toggle",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 719.78125,
+        "y": 95,
+        "width": 28,
+        "height": 28
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 7,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 13.5,
+        "weight": 500,
+        "lineHeight": 20,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:staged:card",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 548,
+        "y": 141,
+        "width": 440,
+        "height": 64
+      },
+      "background": "#dfdfdf08",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 12,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#dfdfdf08",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#dfdfdf08",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:staged:title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 560,
+        "y": 154,
+        "width": 274.53125,
+        "height": 18
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Cache size limit",
+      "textBounds": {
+        "x": 560,
+        "y": 154,
+        "width": 90.203125,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:staged:check",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 842.53125,
+        "y": 156,
+        "width": 14,
+        "height": 14
+      },
+      "background": null,
+      "color": "#76ad4fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#76ad4fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#76ad4fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:staged:answer-pick",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 864.53125,
+        "y": 154,
+        "width": 44.171875,
+        "height": 18
+      },
+      "background": null,
+      "color": "#e2996fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "512 MB",
+      "textBounds": {
+        "x": 864.53125,
+        "y": 154,
+        "width": 44.171875,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:staged:change",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 916.703125,
+        "y": 151,
+        "width": 59.296875,
+        "height": 24
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": "Change",
+      "textBounds": {
+        "x": 924.703125,
+        "y": 154.5,
+        "width": 43.296875,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:staged:answer-note",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 560,
+        "y": 177,
+        "width": 416,
+        "height": 18
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Revisit after the perf series",
+      "textBounds": {
+        "x": 560,
+        "y": 177,
+        "width": 156.875,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:staged-note:card",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 548,
+        "y": 213,
+        "width": 440,
+        "height": 64
+      },
+      "background": "#dfdfdf08",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 12,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#dfdfdf08",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#dfdfdf08",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:staged-note:title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 560,
+        "y": 226,
+        "width": 290.0625,
+        "height": 18
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Default theme for new users",
+      "textBounds": {
+        "x": 560,
+        "y": 226,
+        "width": 167.265625,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:staged-note:check",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 858.0625,
+        "y": 228,
+        "width": 14,
+        "height": 14
+      },
+      "background": null,
+      "color": "#76ad4fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#76ad4fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#76ad4fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:staged-note:answer-pick",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 880.0625,
+        "y": 226,
+        "width": 28.640625,
+        "height": 18
+      },
+      "background": null,
+      "color": "#e2996fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Note",
+      "textBounds": {
+        "x": 880.0625,
+        "y": 226,
+        "width": 28.640625,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:staged-note:change",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 916.703125,
+        "y": 223,
+        "width": 59.296875,
+        "height": 24
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 5,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": "Change",
+      "textBounds": {
+        "x": 924.703125,
+        "y": 226.5,
+        "width": 43.296875,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:staged-note:answer-note",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 560,
+        "y": 249,
+        "width": 416,
+        "height": 18
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Follow the system setting",
+      "textBounds": {
+        "x": 560,
+        "y": 249,
+        "width": 148.984375,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:staged-disabled:card",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 548,
+        "y": 285,
+        "width": 440,
+        "height": 44
+      },
+      "background": "#dfdfdf08",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 12,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#dfdfdf08",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#dfdfdf08",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:staged-disabled:title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 560,
+        "y": 298,
+        "width": 110.703125,
+        "height": 18
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Retry policy for failed uploads when the server answers with 503",
+      "textBounds": {
+        "x": 560,
+        "y": 298,
+        "width": 110.703125,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:staged-disabled:check",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 678.703125,
+        "y": 300,
+        "width": 14,
+        "height": 14
+      },
+      "background": null,
+      "color": "#76ad4fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#76ad4fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#76ad4fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:staged-disabled:answer-pick",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 700.703125,
+        "y": 298,
+        "width": 208,
+        "height": 18
+      },
+      "background": null,
+      "color": "#e2996fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Retry three times with exponential backoff",
+      "textBounds": {
+        "x": 700.703125,
+        "y": 298,
+        "width": 208,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:staged-disabled:change",
+      "effectiveOpacity": 0.5,
+      "kind": "view",
+      "bounds": {
+        "x": 916.703125,
+        "y": 295,
+        "width": 59.296875,
+        "height": 24
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 0.5,
+      "radius": 5,
+      "padding": {
+        "left": 8,
+        "right": 8
+      },
+      "text": "Change",
+      "textBounds": {
+        "x": 924.703125,
+        "y": 298.5,
+        "width": 43.296875,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 500,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 0.5
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 0.5
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:sent:card",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 548,
+        "y": 337,
+        "width": 440,
+        "height": 58
+      },
+      "background": "#dfdfdf08",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 12,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#dfdfdf08",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#dfdfdf08",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:sent:title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 560,
+        "y": 347,
+        "width": 316.53125,
+        "height": 18
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Icon set for the sidebar",
+      "textBounds": {
+        "x": 560,
+        "y": 347,
+        "width": 136.203125,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:sent:check",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 884.53125,
+        "y": 349,
+        "width": 14,
+        "height": 14
+      },
+      "background": null,
+      "color": "#76ad4fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#76ad4fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#76ad4fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:sent:answer-pick",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 906.53125,
+        "y": 347,
+        "width": 36.359375,
+        "height": 18
+      },
+      "background": null,
+      "color": "#e2996fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Remix",
+      "textBounds": {
+        "x": 906.53125,
+        "y": 347,
+        "width": 36.359375,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:sent:sent-label",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 950.890625,
+        "y": 347.5,
+        "width": 25.109375,
+        "height": 17
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Sent",
+      "textBounds": {
+        "x": 950.890625,
+        "y": 347.5,
+        "width": 25.109375,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:sent:answer-note",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 560,
+        "y": 367,
+        "width": 416,
+        "height": 18
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Matches the rest of the app",
+      "textBounds": {
+        "x": 560,
+        "y": 367,
+        "width": 161.171875,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:sent-note:card",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 548,
+        "y": 403,
+        "width": 440,
+        "height": 58
+      },
+      "background": "#dfdfdf08",
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 12,
+      "padding": {
+        "left": 12,
+        "right": 12
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": "#dfdfdf08",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": "#dfdfdf08",
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:sent-note:title",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 560,
+        "y": 413,
+        "width": 324.25,
+        "height": 18
+      },
+      "background": null,
+      "color": "#ebe7dcff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Onboarding checklist",
+      "textBounds": {
+        "x": 560,
+        "y": 413,
+        "width": 124.640625,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#ebe7dcff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:sent-note:check",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 892.25,
+        "y": 415,
+        "width": 14,
+        "height": 14
+      },
+      "background": null,
+      "color": "#76ad4fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": null,
+      "textBounds": null,
+      "font": {
+        "size": 16,
+        "weight": 400,
+        "lineHeight": 24,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#76ad4fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#76ad4fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:sent-note:answer-pick",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 914.25,
+        "y": 413,
+        "width": 28.640625,
+        "height": 18
+      },
+      "background": null,
+      "color": "#e2996fff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Note",
+      "textBounds": {
+        "x": 914.25,
+        "y": 413,
+        "width": 28.640625,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 500,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#e2996fff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:sent-note:sent-label",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 950.890625,
+        "y": 413.5,
+        "width": 25.109375,
+        "height": 17
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Sent",
+      "textBounds": {
+        "x": 950.890625,
+        "y": 413.5,
+        "width": 25.109375,
+        "height": 17
+      },
+      "font": {
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 17,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    },
+    {
+      "testID": "lead-question-card:sent-note:answer-note",
+      "effectiveOpacity": 1,
+      "kind": "view",
+      "bounds": {
+        "x": 560,
+        "y": 433,
+        "width": 416,
+        "height": 18
+      },
+      "background": null,
+      "color": "#9a978dff",
+      "border": null,
+      "opacity": 1,
+      "radius": 0,
+      "padding": {
+        "left": 0,
+        "right": 0
+      },
+      "text": "Only for the first project",
+      "textBounds": {
+        "x": 560,
+        "y": 433,
+        "width": 140.546875,
+        "height": 17
+      },
+      "font": {
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 18,
+        "family": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", system-ui, sans-serif"
+      },
+      "shadow": null,
+      "states": {
+        "hover": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        },
+        "active": {
+          "background": null,
+          "color": "#9a978dff",
+          "border": null,
+          "opacity": 1
+        }
+      }
+    }
+  ]
+}

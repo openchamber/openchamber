@@ -1,0 +1,39 @@
+[
+  {
+    "id": "external-open-code-plugin-banner-add-then-remove",
+    "from": "external-open-code-plugin-banner-base",
+    "steps": [
+      { "press": "external-open-code-plugin-banner-base-add" },
+      { "waitFor": "external-open-code-plugin-banner-base-remove" },
+      { "press": "external-open-code-plugin-banner-base-remove" },
+      { "waitFor": "external-open-code-plugin-banner-base-add" }
+    ]
+  },
+  {
+    "id": "external-open-code-plugin-banner-keyboard-add",
+    "from": "external-open-code-plugin-banner-base",
+    "steps": [
+      { "waitFor": "external-open-code-plugin-banner-base-add" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "external-open-code-plugin-banner-base-remove" }
+    ]
+  },
+  {
+    "id": "external-open-code-plugin-banner-keyboard-copy",
+    "from": "external-open-code-plugin-banner-base",
+    "steps": [
+      { "waitFor": "external-open-code-plugin-banner-base-copy" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "external-open-code-plugin-banner-copy-hover",
+    "from": "external-open-code-plugin-banner-base",
+    "steps": [
+      { "hover": "external-open-code-plugin-banner-base-copy" }
+    ]
+  }
+]

@@ -1,0 +1,150 @@
+[
+  {
+    "id": "commands-sidebar-search-filter",
+    "from": "commands-sidebar",
+    "steps": [
+      {
+        "type": "commands-sidebar-search",
+        "text": "current edits"
+      }
+    ]
+  },
+  {
+    "id": "commands-sidebar-search-no-match",
+    "from": "commands-sidebar",
+    "steps": [
+      {
+        "type": "commands-sidebar-search",
+        "text": "does not exist"
+      }
+    ]
+  },
+  {
+    "id": "commands-sidebar-search-clear",
+    "from": "commands-sidebar",
+    "steps": [
+      {
+        "type": "commands-sidebar-search",
+        "text": "current edits"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "commands-sidebar-select-keyboard",
+    "from": "commands-sidebar",
+    "steps": [
+      {
+        "focus": "commands-sidebar-z-check-select"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "commands-sidebar-create-draft",
+    "from": "commands-sidebar",
+    "steps": [
+      {
+        "press": "commands-sidebar-create"
+      }
+    ]
+  },
+  {
+    "id": "commands-sidebar-mobile-menu",
+    "from": "commands-sidebar-mobile",
+    "steps": [
+      {
+        "press": "commands-sidebar-release-more"
+      }
+    ]
+  },
+  {
+    "id": "commands-sidebar-rename-open",
+    "from": "commands-sidebar-mobile",
+    "steps": [
+      {
+        "press": "commands-sidebar-release-more"
+      },
+      {
+        "press": "commands-sidebar-release-menu-rename"
+      }
+    ]
+  },
+  {
+    "id": "commands-sidebar-rename-cancel",
+    "from": "commands-sidebar-mobile",
+    "steps": [
+      {
+        "press": "commands-sidebar-release-more"
+      },
+      {
+        "press": "commands-sidebar-release-menu-rename"
+      },
+      {
+        "press": "commands-sidebar-rename-cancel"
+      }
+    ]
+  },
+  {
+    "id": "commands-sidebar-rename-apply",
+    "from": "commands-sidebar-mobile",
+    "steps": [
+      {
+        "press": "commands-sidebar-release-more"
+      },
+      {
+        "press": "commands-sidebar-release-menu-rename"
+      },
+      {
+        "type": "commands-sidebar-rename-field",
+        "text": "deploy staging"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "commands-sidebar-delete-confirm",
+    "from": "commands-sidebar-mobile",
+    "steps": [
+      {
+        "press": "commands-sidebar-release-more"
+      },
+      {
+        "press": "commands-sidebar-release-menu-delete"
+      }
+    ]
+  },
+  {
+    "id": "commands-sidebar-reset-confirm",
+    "from": "commands-sidebar-mobile",
+    "steps": [
+      {
+        "press": "commands-sidebar-review-more"
+      },
+      {
+        "press": "commands-sidebar-review-menu-reset"
+      }
+    ]
+  },
+  {
+    "id": "commands-sidebar-delete-pending",
+    "from": "commands-sidebar-pending",
+    "steps": [
+      {
+        "press": "commands-sidebar-release-more"
+      },
+      {
+        "press": "commands-sidebar-release-menu-delete"
+      },
+      {
+        "press": "commands-sidebar-confirm-action"
+      }
+    ]
+  }
+]

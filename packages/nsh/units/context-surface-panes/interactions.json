@@ -1,0 +1,107 @@
+[
+  {
+    "id": "context-surface-panes-switch-terminal",
+    "from": "context-surface-panes-terminal",
+    "steps": [
+      {
+        "press": "context-surface-panes-second"
+      }
+    ]
+  },
+  {
+    "id": "context-surface-panes-reopen-terminal",
+    "from": "context-surface-panes-terminal",
+    "steps": [
+      {
+        "press": "context-surface-panes-second"
+      },
+      {
+        "press": "context-surface-panes-first"
+      }
+    ]
+  },
+  {
+    "id": "context-surface-panes-switch-plugin",
+    "from": "context-surface-panes-plugin",
+    "steps": [
+      {
+        "press": "context-surface-panes-second"
+      }
+    ]
+  },
+  {
+    "id": "context-surface-panes-reopen-plugin",
+    "from": "context-surface-panes-plugin",
+    "steps": [
+      {
+        "press": "context-surface-panes-second"
+      },
+      {
+        "press": "context-surface-panes-first"
+      }
+    ]
+  },
+  {
+    "id": "context-surface-panes-switch-plugin-surface",
+    "from": "context-surface-panes-plugin-surface",
+    "steps": [
+      {
+        "press": "context-surface-panes-second"
+      }
+    ]
+  },
+  {
+    "id": "context-surface-panes-reopen-plugin-surface",
+    "from": "context-surface-panes-plugin-surface",
+    "steps": [
+      {
+        "press": "context-surface-panes-second"
+      },
+      {
+        "press": "context-surface-panes-first"
+      }
+    ]
+  },
+  {
+    "id": "context-surface-panes-switch-page",
+    "from": "context-surface-panes-page",
+    "steps": [
+      {
+        "press": "context-surface-panes-second"
+      }
+    ]
+  },
+  {
+    "id": "context-surface-panes-reopen-page",
+    "from": "context-surface-panes-page",
+    "steps": [
+      {
+        "press": "context-surface-panes-second"
+      },
+      {
+        "press": "context-surface-panes-first"
+      }
+    ]
+  },
+  {
+    "id": "context-surface-panes-switch-browser",
+    "from": "context-surface-panes-browser",
+    "steps": [
+      {
+        "press": "context-surface-panes-second"
+      }
+    ]
+  },
+  {
+    "id": "context-surface-panes-reopen-browser",
+    "from": "context-surface-panes-browser",
+    "steps": [
+      {
+        "press": "context-surface-panes-second"
+      },
+      {
+        "press": "context-surface-panes-first"
+      }
+    ]
+  }
+]

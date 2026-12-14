@@ -1,0 +1,83 @@
+[
+  {
+    "id": "received-page-frame-confirm",
+    "from": "received-page-frame-open",
+    "steps": [
+      { "press": "received-page-frame-open-unverified" },
+      { "waitFor": "received-page-frame-open-confirm-popup" }
+    ]
+  },
+  {
+    "id": "received-page-frame-confirm-cancel",
+    "from": "received-page-frame-open",
+    "steps": [
+      { "press": "received-page-frame-open-unverified" },
+      { "waitFor": "received-page-frame-open-confirm-decline" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "received-page-frame-confirm-escape",
+    "from": "received-page-frame-open",
+    "steps": [
+      { "press": "received-page-frame-open-unverified" },
+      { "waitFor": "received-page-frame-open-confirm-popup" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "received-page-frame-confirm-send",
+    "from": "received-page-frame-open",
+    "steps": [
+      { "press": "received-page-frame-open-unverified" },
+      { "waitFor": "received-page-frame-open-confirm-action" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "received-page-frame-send-verified",
+    "from": "received-page-frame-open",
+    "steps": [
+      { "press": "received-page-frame-open-verified" }
+    ]
+  },
+  {
+    "id": "received-page-frame-send-draft",
+    "from": "received-page-frame-narrow",
+    "steps": [
+      { "waitFor": "received-page-frame-narrow-send" },
+      { "hover": "received-page-frame-narrow-send" },
+      { "focus": "received-page-frame-narrow-send" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "received-page-frame-edit-draft",
+    "from": "received-page-frame-narrow",
+    "steps": [
+      { "waitFor": "received-page-frame-narrow-send" },
+      { "focus": "received-page-frame-narrow-send" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "received-page-frame-form-posting",
+    "from": "received-page-frame-form",
+    "steps": [
+      { "waitFor": "received-page-frame-form-send" },
+      { "press": "received-page-frame-form-send" },
+      { "waitFor": "received-page-frame-form-posting" }
+    ]
+  },
+  {
+    "id": "received-page-frame-invalid-edit",
+    "from": "received-page-frame-invalid",
+    "steps": [
+      { "waitFor": "received-page-frame-invalid-send" },
+      { "focus": "received-page-frame-invalid-edit" },
+      { "key": "Enter" }
+    ]
+  }
+]

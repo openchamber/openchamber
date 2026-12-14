@@ -1,0 +1,63 @@
+diff --git a/crates/nsh-base/src/editor/view.rs b/crates/nsh-base/src/editor/view.rs
+index 8db75bb..8d5bf1f 100644
+--- a/crates/nsh-base/src/editor/view.rs
++++ b/crates/nsh-base/src/editor/view.rs
+@@ -217,6 +217,7 @@ fn gutter(ed: Ed, pointer: GutterPointer) -> impl IntoElement {
+     };
+     let rows = visible_rows(ed.clone());
+     let top = ed.rows_top;
++    let viewport = ed.viewport;
+     when(shown, move || {
+         let height = height.clone();
+         let row_ed = ed.clone();
+@@ -348,7 +349,15 @@ fn gutter(ed: Ed, pointer: GutterPointer) -> impl IntoElement {
+             ))
+             .child(painted);
+         part(
+-            view().flex_none().pl(px(12.0)).pr(px(4.0)),
++            view().flex_none().pl(px(12.0)).pr(px(4.0)).min_h(move || {
++                // An auto-growing editor measures the natural content
++                // height to determine how much room its padding takes.
++                if props.min_rows.get().is_some() || props.max_rows.get().is_some() {
++                    Length::Auto
++                } else {
++                    Length::from(viewport.get().height)
++                }
++            }),
+             props,
+             EditorPart::Gutter,
+         )
+diff --git a/crates/nsh-base/tests/base/editor.rs b/crates/nsh-base/tests/base/editor.rs
+index 1f3acd9..c33e64e 100644
+--- a/crates/nsh-base/tests/base/editor.rs
++++ b/crates/nsh-base/tests/base/editor.rs
+@@ -527,6 +527,29 @@ fn number_gutter(app: &Headless) -> NodeId {
+     parent(parent(parent(number)))
+ }
+ 
++#[test]
++fn line_number_gutter_fills_a_fixed_viewport_with_short_content() {
++    #[component]
++    fn ShortEditor() -> impl IntoElement {
++        view().test_id("editor").w(px(400.0)).h(px(240.0)).child(
++            editor()
++                .default_value("one\n    two")
++                .line_height(px(20.0))
++                .scroll_beyond_last_line(false)
++                .size_full(),
++        )
++    }
++    let app = start_component::<ShortEditor>("one");
++    let hit = number_gutter(&app);
++    let nodes = app.screen().layout_nodes();
++    let node = |id| nodes.iter().find(|node| node.id == id).unwrap();
++    let gutter = node(node(hit).parent);
++    let editor = node(app.screen().id("id:editor").unwrap());
++    assert_eq!(gutter.bounds.origin.y, editor.bounds.origin.y);
++    assert_eq!(gutter.bounds.size.height, editor.bounds.size.height);
++    assert!(node(hit).bounds.size.height < gutter.bounds.size.height);
++}
++
+ fn gutter_mouse(
+     app: &Headless,
+ ) -> impl Fn(&mut Headless, nsh_core::TouchPhase, f32, f32, bool) + use<> {

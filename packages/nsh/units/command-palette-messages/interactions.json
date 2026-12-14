@@ -1,0 +1,97 @@
+[
+  {
+    "id": "command-palette-messages-hover-agent",
+    "from": "command-palette-messages-message:user:base",
+    "steps": [{ "hover": "command-palette-messages-message:assistant:archived" }]
+  },
+  {
+    "id": "command-palette-messages-press-user",
+    "from": "command-palette-messages-message:user:base",
+    "steps": [
+      { "press": "command-palette-messages-message:user:base" },
+      { "waitFor": "command-palette-messages-message:user:base-chosen" }
+    ]
+  },
+  {
+    "id": "command-palette-messages-press-agent",
+    "from": "command-palette-messages-message:user:base",
+    "steps": [
+      { "press": "command-palette-messages-message:assistant:archived" },
+      { "waitFor": "command-palette-messages-message:assistant:archived-chosen" }
+    ]
+  },
+  {
+    "id": "command-palette-messages-press-no-snippet",
+    "from": "command-palette-messages-message:user:empty",
+    "steps": [
+      { "press": "command-palette-messages-message:user:empty" },
+      { "waitFor": "command-palette-messages-message:user:empty-chosen" }
+    ]
+  },
+  {
+    "id": "command-palette-messages-press-narrow",
+    "from": "command-palette-messages-narrow-message:assistant:long",
+    "steps": [
+      { "press": "command-palette-messages-narrow-message:assistant:long" },
+      { "waitFor": "command-palette-messages-narrow-message:assistant:long-chosen" }
+    ]
+  },
+  {
+    "id": "command-palette-messages-press-rtl",
+    "from": "command-palette-messages-rtl-message:user:rtl",
+    "steps": [
+      { "press": "command-palette-messages-rtl-message:user:rtl" },
+      { "waitFor": "command-palette-messages-rtl-message:user:rtl-chosen" }
+    ]
+  },
+  {
+    "id": "command-palette-messages-key-down-enter",
+    "from": "command-palette-messages-message:user:base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" },
+      { "waitFor": "command-palette-messages-message:assistant:archived-chosen" }
+    ]
+  },
+  {
+    "id": "command-palette-messages-key-up-wrap-enter",
+    "from": "command-palette-messages-message:user:base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowUp" },
+      { "key": "Enter" },
+      { "waitFor": "command-palette-messages-message:user:empty-chosen" }
+    ]
+  },
+  {
+    "id": "command-palette-messages-key-end-enter",
+    "from": "command-palette-messages-message:user:base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "End" },
+      { "key": "Enter" },
+      { "waitFor": "command-palette-messages-message:user:empty-chosen" }
+    ]
+  },
+  {
+    "id": "command-palette-messages-key-end-home-enter",
+    "from": "command-palette-messages-message:user:base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "End" },
+      { "key": "Home" },
+      { "key": "Enter" },
+      { "waitFor": "command-palette-messages-message:user:base-chosen" }
+    ]
+  },
+  {
+    "id": "command-palette-messages-key-escape",
+    "from": "command-palette-messages-message:user:base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Escape" },
+      { "waitFor": "command-palette-messages-cancelled" }
+    ]
+  }
+]

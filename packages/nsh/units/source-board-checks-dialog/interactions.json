@@ -1,0 +1,8 @@
+[
+  { "id": "source-board-checks-dialog-pending-passes", "from": "source-board-checks-dialog-running", "steps": [{ "key": "F9" }] },
+  { "id": "source-board-checks-dialog-temporarily-incomplete", "from": "source-board-checks-dialog-partial-then-success", "steps": [{ "key": "F9" }] },
+  { "id": "source-board-checks-dialog-incomplete-passes", "from": "source-board-checks-dialog-partial-then-success", "steps": [{ "key": "F9" }, { "key": "F9" }] },
+  { "id": "source-board-checks-dialog-attach-hover", "from": "source-board-checks-dialog-failure", "steps": [{ "hover": "source-board-checks-dialog-failure-attach" }] },
+  { "id": "source-board-checks-dialog-attach-keyboard", "from": "source-board-checks-dialog-failure", "steps": [{ "focus": "source-board-checks-dialog-failure-attach" }, { "key": "Enter" }] },
+  { "id": "source-board-checks-dialog-dismissed", "from": "source-board-checks-dialog-base", "steps": [{ "key": "Escape" }] }
+]

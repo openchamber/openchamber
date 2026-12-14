@@ -1,0 +1,7 @@
+[
+  { "id": "files-expanded", "from": "files-collapsed", "steps": [{ "press": "files-collapsed-row-/repo/src-button" }, { "waitFor": "files-collapsed-row-/repo/src/index.ts-button" }] },
+  { "id": "files-collapsed-by-key", "from": "files-tree", "steps": [{ "focus": "files-tree-row-/repo/src-button" }, { "key": "Enter" }] },
+  { "id": "files-folder-hover", "from": "files-tree", "steps": [{ "hover": "files-tree-row-/repo/src-button" }] },
+  { "id": "files-search-empty", "from": "files-tree", "steps": [{ "type": "files-tree-search-input", "text": "no-matching-file" }, { "waitFor": "files-tree-fallback-empty" }] },
+  { "id": "files-space-ready", "from": "files-preparing", "steps": [{ "key": "Control+r" }, { "waitFor": "files-preparing-row-/spaces/a1b2c3d4e5f6/repo/logo.png-button" }] }
+]

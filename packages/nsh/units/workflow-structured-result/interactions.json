@@ -1,0 +1,16 @@
+[
+  {
+    "id": "workflow-structured-result-row-open",
+    "from": "workflow-structured-result-record",
+    "steps": [
+      { "press": "workflow-structured-result-record-table-findings-row-0-toggle" }
+    ]
+  },
+  {
+    "id": "workflow-structured-result-row-hover",
+    "from": "workflow-structured-result-record",
+    "steps": [
+      { "hover": "workflow-structured-result-record-table-findings-row-0" }
+    ]
+  }
+]

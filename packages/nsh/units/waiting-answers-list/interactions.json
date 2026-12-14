@@ -1,0 +1,4 @@
+[
+  { "id": "waiting-answers-open-hover", "from": "waiting-answers", "steps": [{ "hover": "waiting-answers-page-call-1-open" }] },
+  { "id": "waiting-answers-open-focus", "from": "waiting-answers", "steps": [{ "focus": "waiting-answers-page-call-1-open" }] }
+]

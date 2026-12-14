@@ -1,0 +1,61 @@
+[
+  { "id": "behavior-page-missing", "from": "behavior-page-base", "steps": [{ "press": "case-behavior-page-missing" }] },
+  { "id": "behavior-page-long-path", "from": "behavior-page-base", "steps": [{ "press": "case-behavior-page-long-path" }] },
+  { "id": "behavior-page-loading", "from": "behavior-page-base", "steps": [{ "press": "case-behavior-page-loading" }] },
+  { "id": "behavior-page-failed", "from": "behavior-page-base", "steps": [{ "press": "case-behavior-page-failed" }] },
+  { "id": "behavior-page-narrow", "from": "behavior-page-base", "steps": [{ "press": "case-behavior-page-narrow" }] },
+  { "id": "behavior-page-rtl", "from": "behavior-page-base", "steps": [{ "press": "case-behavior-page-rtl" }] },
+  { "id": "behavior-page-disabled", "from": "behavior-page-base", "steps": [{ "press": "case-behavior-page-disabled" }] },
+  { "id": "behavior-page-custom", "from": "behavior-page-base", "steps": [{ "press": "case-behavior-page-custom" }] },
+  { "id": "behavior-page-legacy", "from": "behavior-page-base", "steps": [{ "press": "case-behavior-page-legacy" }] },
+  { "id": "behavior-page-authoritative", "from": "behavior-page-base", "steps": [{ "press": "case-behavior-page-authoritative" }] },
+  { "id": "behavior-page-invalid-preset", "from": "behavior-page-base", "steps": [{ "press": "case-behavior-page-invalid-preset" }] },
+  {
+    "id": "behavior-page-retry-succeeded",
+    "from": "behavior-page-base",
+    "steps": [{ "press": "case-behavior-page-retry" }, { "waitFor": "behavior-page-retry-retry" }, { "focus": "behavior-page-retry-retry" }, { "key": "Enter" }]
+  },
+  {
+    "id": "behavior-page-enable-with-keyboard",
+    "from": "behavior-page-base",
+    "steps": [{ "press": "case-behavior-page-disabled" }, { "focus": "behavior-page-disabled-enabled" }, { "key": "Space" }]
+  },
+  {
+    "id": "behavior-page-open-preset-menu",
+    "from": "behavior-page-base",
+    "steps": [{ "focus": "behavior-page-base-preset" }, { "key": "Enter" }]
+  },
+  {
+    "id": "behavior-page-preset-keyboard-choice",
+    "from": "behavior-page-base",
+    "steps": [{ "focus": "behavior-page-base-preset" }, { "key": "Enter" }, { "key": "ArrowDown" }, { "key": "Enter" }]
+  },
+  {
+    "id": "behavior-page-preset-dismissed",
+    "from": "behavior-page-base",
+    "steps": [{ "focus": "behavior-page-base-preset" }, { "key": "Enter" }, { "key": "Escape" }]
+  },
+  {
+    "id": "behavior-page-custom-edited",
+    "from": "behavior-page-base",
+    "steps": [{ "press": "case-behavior-page-custom" }, { "focus": "behavior-page-custom-style-field" }, { "type": "behavior-page-custom-style-field", "text": " Без зайвих вступів." }, { "key": "Tab" }]
+  },
+  {
+    "id": "behavior-page-newer-draft",
+    "from": "behavior-page-base",
+    "steps": [
+      { "press": "case-behavior-page-slow" }, { "type": "behavior-page-slow-prompt-field", "text": " older" }, { "key": "Tab" },
+      { "type": "behavior-page-slow-prompt-field", "text": " newer" }, { "key": "Tab" }, { "press": "behavior-finish-write" }
+    ]
+  },
+  {
+    "id": "behavior-page-external-focus",
+    "from": "behavior-page-base",
+    "steps": [{ "press": "case-behavior-page-slow" }, { "press": "behavior-external-edit" }]
+  },
+  {
+    "id": "behavior-page-conflicted-write",
+    "from": "behavior-page-base",
+    "steps": [{ "press": "case-behavior-page-conflict" }, { "type": "behavior-page-conflict-prompt-field", "text": " changed" }, { "key": "Tab" }]
+  }
+]

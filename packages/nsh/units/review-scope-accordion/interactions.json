@@ -1,0 +1,8 @@
+[
+  { "id": "review-scope-keyboard-open", "from": "review-scope-accordion", "steps": [{ "focus": "review-scope-accordion-packages/nsh/src/ui/review-scope-accordion.tsx-header" }, { "key": "Enter" }] },
+  { "id": "review-scope-keyboard-close", "from": "review-scope-accordion", "steps": [{ "focus": "review-scope-accordion-packages/ui/src/components/views/git/ReviewScopeAccordion.tsx-header" }, { "key": "Space" }] },
+  { "id": "review-scope-unpinned", "from": "review-scope-windowed", "steps": [{ "press": "review-pin" }] },
+  { "id": "review-scope-repinned", "from": "review-scope-windowed", "steps": [{ "press": "review-pin" }, { "press": "review-pin" }] },
+  { "id": "review-scope-replaced", "from": "review-scope-accordion", "steps": [{ "press": "review-list-key" }] },
+  { "id": "review-scope-translated", "from": "review-scope-windowed", "steps": [{ "press": "review-language" }] }
+]

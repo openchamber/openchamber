@@ -1,0 +1,18 @@
+[
+  { "id": "switcher-pointer-open", "from": "switcher-closed", "steps": [{ "press": "switcher-closed-trigger" }, { "waitFor": "switcher-closed-new-session" }] },
+  { "id": "switcher-keyboard-open", "from": "switcher-closed", "steps": [{ "key": "Tab" }, { "key": "ArrowDown" }, { "waitFor": "switcher-closed-new-session" }] },
+  { "id": "switcher-disabled-trigger-press", "from": "switcher-disabled", "steps": [{ "press": "switcher-disabled-trigger" }] },
+  { "id": "switcher-disabled-trigger-key", "from": "switcher-disabled", "steps": [{ "key": "Tab" }, { "key": "Enter" }] },
+  { "id": "switcher-default-expanded", "from": "switcher-default", "steps": [{ "press": "switcher-default-ses_parent-expand" }, { "waitFor": "switcher-default-ses_child" }] },
+  { "id": "switcher-default-collapsed", "from": "switcher-default", "steps": [{ "press": "switcher-default-ses_parent-expand" }, { "waitFor": "switcher-default-ses_child" }, { "press": "switcher-default-ses_parent-expand" }] },
+  { "id": "switcher-compact-expanded", "from": "switcher-compact", "steps": [{ "press": "switcher-compact-ses_parent-expand" }, { "waitFor": "switcher-compact-ses_child" }] },
+  { "id": "switcher-default-hovered", "from": "switcher-default", "steps": [{ "hover": "switcher-default-ses_other" }] },
+  { "id": "switcher-keyboard-row", "from": "switcher-closed", "steps": [{ "focus": "switcher-closed-trigger" }, { "key": "ArrowDown" }, { "waitFor": "switcher-closed-new-session" }, { "key": "ArrowDown" }, { "key": "Control+n" }, { "key": "Control+p" }, { "key": "ArrowUp" }] },
+  { "id": "switcher-keyboard-select", "from": "switcher-closed", "steps": [{ "focus": "switcher-closed-trigger" }, { "key": "ArrowDown" }, { "waitFor": "switcher-closed-new-session" }, { "key": "End" }, { "key": "Enter" }] },
+  { "id": "switcher-current-select", "from": "switcher-active", "steps": [{ "press": "switcher-active-ses_other" }] },
+  { "id": "switcher-escape-restores-trigger", "from": "switcher-closed", "steps": [{ "focus": "switcher-closed-trigger" }, { "key": "ArrowDown" }, { "waitFor": "switcher-closed-new-session" }, { "key": "Escape" }, { "key": "Enter" }, { "waitFor": "switcher-closed-new-session" }] },
+  { "id": "switcher-outside-dismiss", "from": "switcher-default", "steps": [{ "press": "switcher-default-outside" }] },
+  { "id": "switcher-parent-of-current", "from": "switcher-descendant", "steps": [{ "waitFor": "switcher-descendant-ses_leaf" }, { "key": "Control+p" }] },
+  { "id": "switcher-current-draft-space", "from": "switcher-draft", "steps": [{ "waitFor": "switcher-draft-new-session" }, { "key": "Space" }] },
+  { "id": "switcher-new-draft", "from": "switcher-empty", "steps": [{ "press": "switcher-empty-new-session" }] }
+]

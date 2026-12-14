@@ -25,6 +25,10 @@ Reference-picker reads cover searched lists, an item's detail, and listed change
 
 ## Decisions
 
+### Why a download sink receives a deferred read
+
+NSH desktop supplies a save sink because its window cannot delegate the browser's download link. The file API captures the directory and outside-file grant when the download is requested, then lets the sink choose when to start the authenticated runtime request. A canceled Save dialog does not contact the server. NSH web supplies browser delivery for the shared download pipeline's authenticated response. Its connection applies the credential at the request boundary, so the browser saves a Blob from the checked response bytes. The React web entrypoint still chooses between a scoped browser URL, a save picker and a Blob; Electron and Capacitor keep their own save adapters. NSH native mobile supplies neither sink.
+
 ### Why the settings surface is a query parameter and not a header
 
 The server resolves per-surface profile fields from the surface kind. A query parameter needs no CORS preflight; the packaged desktop shell and the phone app are cross-origin, and an older instance refuses an unknown header.

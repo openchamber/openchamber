@@ -1,0 +1,62 @@
+[
+  {
+    "id": "open-code-trust-dialog-skip-pressed",
+    "from": "open-code-trust-dialog-base",
+    "steps": [{ "press": "open-code-trust-dialog-base-skip" }]
+  },
+  {
+    "id": "open-code-trust-dialog-trust-pressed",
+    "from": "open-code-trust-dialog-base",
+    "steps": [{ "press": "open-code-trust-dialog-base-trust" }]
+  },
+  {
+    "id": "open-code-trust-dialog-escape",
+    "from": "open-code-trust-dialog-base",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "open-code-trust-dialog-focused-skip",
+    "from": "open-code-trust-dialog-base",
+    "steps": [{ "key": "Enter" }]
+  },
+  {
+    "id": "open-code-trust-dialog-tab-to-trust",
+    "from": "open-code-trust-dialog-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "open-code-trust-dialog-tab-to-close",
+    "from": "open-code-trust-dialog-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "open-code-trust-dialog-rtl-close",
+    "from": "open-code-trust-dialog-rtl",
+    "steps": [{ "press": "open-code-trust-dialog-rtl-close" }]
+  },
+  {
+    "id": "open-code-trust-dialog-hover-skip",
+    "from": "open-code-trust-dialog-base",
+    "steps": [{ "hover": "open-code-trust-dialog-base-skip" }]
+  },
+  {
+    "id": "open-code-trust-dialog-hover-trust",
+    "from": "open-code-trust-dialog-base",
+    "steps": [{ "hover": "open-code-trust-dialog-base-trust" }]
+  },
+  {
+    "id": "open-code-trust-dialog-saving",
+    "from": "open-code-trust-dialog-pending",
+    "steps": [{ "press": "open-code-trust-dialog-pending-trust" }, { "key": "Escape" }]
+  },
+  {
+    "id": "open-code-trust-dialog-save-failed",
+    "from": "open-code-trust-dialog-failure",
+    "steps": [{ "press": "open-code-trust-dialog-failure-trust" }, { "waitFor": "open-code-trust-dialog-failure-error" }]
+  },
+  {
+    "id": "open-code-trust-dialog-request-changed",
+    "from": "open-code-trust-dialog-changes",
+    "steps": [{ "press": "open-code-trust-dialog-changes-trust" }, { "waitFor": "open-code-trust-dialog-changes-values-2" }]
+  }
+]

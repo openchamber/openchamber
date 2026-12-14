@@ -1,0 +1,32 @@
+[
+  {
+    "id": "gitignored-toggle-button-after-press",
+    "from": "gitignored-toggle-button-base",
+    "steps": [{ "press": "gitignored-toggle-button-base" }]
+  },
+  {
+    "id": "gitignored-toggle-button-after-press-again",
+    "from": "gitignored-toggle-button-on",
+    "steps": [{ "press": "gitignored-toggle-button-on" }]
+  },
+  {
+    "id": "gitignored-toggle-button-after-enter",
+    "from": "gitignored-toggle-button-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "gitignored-toggle-button-after-space",
+    "from": "gitignored-toggle-button-on",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "gitignored-toggle-button-hover",
+    "from": "gitignored-toggle-button-base",
+    "steps": [{ "hover": "gitignored-toggle-button-base" }]
+  },
+  {
+    "id": "gitignored-toggle-button-rtl-hover",
+    "from": "gitignored-toggle-button-rtl",
+    "steps": [{ "hover": "gitignored-toggle-button-rtl" }]
+  }
+]

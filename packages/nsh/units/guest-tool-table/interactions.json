@@ -1,0 +1,19 @@
+[
+  {
+    "id": "guest-tool-table-narrow-hover",
+    "from": "guest-tool-table-narrow",
+    "steps": [
+      { "hover": "guest-tool-table-narrow-viewport" },
+      { "waitFor": "guest-tool-table-narrow-thumb" }
+    ]
+  },
+  {
+    "id": "guest-tool-table-narrow-keyboard",
+    "from": "guest-tool-table-narrow",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowRight" },
+      { "waitFor": "guest-tool-table-narrow-thumb" }
+    ]
+  }
+]

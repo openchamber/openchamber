@@ -1,0 +1,72 @@
+[
+  {
+    "id": "new-pin-list-dialog-opened",
+    "from": "new-pin-list-dialog-closed",
+    "steps": [{ "press": "new-pin-list-dialog-closed-open" }, { "waitFor": "new-pin-list-dialog-closed-name" }]
+  },
+  {
+    "id": "new-pin-list-dialog-whitespace",
+    "from": "new-pin-list-dialog-empty",
+    "steps": [{ "type": "new-pin-list-dialog-empty-name", "text": "   " }, { "key": "Enter" }]
+  },
+  {
+    "id": "new-pin-list-dialog-long-name",
+    "from": "new-pin-list-dialog-rtl",
+    "steps": [{ "type": "new-pin-list-dialog-rtl-name", "text": "مشاريع الإصدار والمراجعات والتوثيق للفرق المشتركة والمتابعة الأسبوعية" }]
+  },
+  {
+    "id": "new-pin-list-dialog-cancel-hover",
+    "from": "new-pin-list-dialog-empty",
+    "steps": [{ "hover": "new-pin-list-dialog-empty-cancel" }]
+  },
+  {
+    "id": "new-pin-list-dialog-cancel-focus",
+    "from": "new-pin-list-dialog-empty",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "new-pin-list-dialog-create-hover",
+    "from": "new-pin-list-dialog-empty",
+    "steps": [{ "type": "new-pin-list-dialog-empty-name", "text": "Release" }, { "hover": "new-pin-list-dialog-empty-create" }]
+  },
+  {
+    "id": "new-pin-list-dialog-cancelled",
+    "from": "new-pin-list-dialog-empty",
+    "steps": [{ "type": "new-pin-list-dialog-empty-name", "text": "Draft" }, { "press": "new-pin-list-dialog-empty-cancel" }, { "waitFor": "new-pin-list-dialog-empty-open" }]
+  },
+  {
+    "id": "new-pin-list-dialog-escape",
+    "from": "new-pin-list-dialog-empty",
+    "steps": [{ "key": "Escape" }, { "waitFor": "new-pin-list-dialog-empty-open" }]
+  },
+  {
+    "id": "new-pin-list-dialog-keyboard-close",
+    "from": "new-pin-list-dialog-empty",
+    "steps": [{ "key": "Shift+Tab" }, { "key": "Enter" }, { "waitFor": "new-pin-list-dialog-empty-open" }]
+  },
+  {
+    "id": "new-pin-list-dialog-created",
+    "from": "new-pin-list-dialog-empty",
+    "steps": [{ "type": "new-pin-list-dialog-empty-name", "text": "  Release  " }, { "press": "new-pin-list-dialog-empty-create" }, { "waitFor": "new-pin-list-dialog-empty-open" }]
+  },
+  {
+    "id": "new-pin-list-dialog-enter",
+    "from": "new-pin-list-dialog-empty",
+    "steps": [{ "type": "new-pin-list-dialog-empty-name", "text": "  Follow-up  " }, { "key": "Enter" }, { "waitFor": "new-pin-list-dialog-empty-open" }]
+  },
+  {
+    "id": "new-pin-list-dialog-keyboard-create",
+    "from": "new-pin-list-dialog-empty",
+    "steps": [{ "type": "new-pin-list-dialog-empty-name", "text": "Docs" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }, { "waitFor": "new-pin-list-dialog-empty-open" }]
+  },
+  {
+    "id": "new-pin-list-dialog-refused",
+    "from": "new-pin-list-dialog-at-capacity",
+    "steps": [{ "type": "new-pin-list-dialog-at-capacity-name", "text": "Release" }, { "press": "new-pin-list-dialog-at-capacity-create" }, { "waitFor": "new-pin-list-dialog-at-capacity-open" }]
+  },
+  {
+    "id": "new-pin-list-dialog-reopened",
+    "from": "new-pin-list-dialog-empty",
+    "steps": [{ "type": "new-pin-list-dialog-empty-name", "text": "Draft" }, { "key": "Escape" }, { "waitFor": "new-pin-list-dialog-empty-open" }, { "press": "new-pin-list-dialog-empty-open" }, { "waitFor": "new-pin-list-dialog-empty-name" }]
+  }
+]

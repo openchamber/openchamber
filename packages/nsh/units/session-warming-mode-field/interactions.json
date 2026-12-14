@@ -1,0 +1,6 @@
+[
+  { "id": "session-warming-mode-field-chosen", "from": "session-warming-mode-field", "steps": [{ "press": "session-warming-mode-field-session" }, { "press": "session-warming-mode-field-duration" }] },
+  { "id": "session-warming-mode-field-duration-esc", "from": "session-warming-mode-field-session", "steps": [{ "focus": "session-warming-mode-field-duration" }, { "key": "Enter" }, { "key": "Escape" }] },
+  { "id": "session-warming-mode-field-duration-hover", "from": "session-warming-mode-field-session", "steps": [{ "hover": "session-warming-mode-field-duration" }] },
+  { "id": "session-warming-mode-field-duration-global", "from": "session-warming-mode-field-placeholder", "steps": [{ "press": "session-warming-mode-field-duration" }, { "press": "session-warming-mode-field-duration-item-180" }] }
+]

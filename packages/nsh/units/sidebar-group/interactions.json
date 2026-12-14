@@ -1,0 +1,32 @@
+[
+  {
+    "id": "sidebar-group-hovered",
+    "from": "sidebar-group-closed",
+    "steps": [{ "hover": "sidebar-group-closed-trigger" }]
+  },
+  {
+    "id": "sidebar-group-keyboard-focused",
+    "from": "sidebar-group-closed",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "sidebar-group-pressed-open",
+    "from": "sidebar-group-closed",
+    "steps": [{ "press": "sidebar-group-closed-trigger" }, { "waitFor": "sidebar-group-closed-row-0" }]
+  },
+  {
+    "id": "sidebar-group-pressed-closed",
+    "from": "sidebar-group-open",
+    "steps": [{ "press": "sidebar-group-open-trigger" }]
+  },
+  {
+    "id": "sidebar-group-enter-open",
+    "from": "sidebar-group-closed",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "sidebar-group-closed-row-0" }]
+  },
+  {
+    "id": "sidebar-group-space-closed",
+    "from": "sidebar-group-closed",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "key": "Space" }]
+  }
+]

@@ -1,0 +1,6 @@
+[
+  { "id": "copy-tool-output-button-copied", "from": "copy-tool-output-button", "steps": [{ "press": "copy-tool-output-button" }] },
+  { "id": "copy-tool-output-button-hover", "from": "copy-tool-output-button", "steps": [{ "hover": "copy-tool-output-button" }] },
+  { "id": "copy-tool-output-button-focus", "from": "copy-tool-output-button", "steps": [{ "focus": "copy-tool-output-button" }] },
+  { "id": "copy-tool-output-button-failed", "from": "copy-tool-output-button-failing", "steps": [{ "press": "copy-tool-output-button-failing" }] }
+]

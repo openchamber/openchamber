@@ -1,0 +1,70 @@
+[
+  {
+    "id": "chat-search-bar-typed-short",
+    "from": "chat-search-bar-empty",
+    "steps": [
+      { "type": "chat-search-bar-empty-query", "text": "ab" },
+      { "waitFor": "chat-search-bar-empty-status" }
+    ]
+  },
+  {
+    "id": "chat-search-bar-pressed-previous",
+    "from": "chat-search-bar-matches",
+    "steps": [{ "press": "chat-search-bar-matches-previous" }]
+  },
+  {
+    "id": "chat-search-bar-pressed-next",
+    "from": "chat-search-bar-matches",
+    "steps": [{ "press": "chat-search-bar-matches-next" }]
+  },
+  {
+    "id": "chat-search-bar-pressed-close",
+    "from": "chat-search-bar-empty",
+    "steps": [{ "press": "chat-search-bar-empty-close" }]
+  },
+  {
+    "id": "chat-search-bar-enter",
+    "from": "chat-search-bar-matches",
+    "steps": [{ "focus": "chat-search-bar-matches-query" }, { "key": "Enter" }]
+  },
+  {
+    "id": "chat-search-bar-shift-enter",
+    "from": "chat-search-bar-matches",
+    "steps": [{ "focus": "chat-search-bar-matches-query" }, { "key": "Shift+Enter" }]
+  },
+  {
+    "id": "chat-search-bar-escape",
+    "from": "chat-search-bar-empty",
+    "steps": [{ "focus": "chat-search-bar-empty-query" }, { "key": "Escape" }]
+  },
+  {
+    "id": "chat-search-bar-tab-to-previous",
+    "from": "chat-search-bar-matches",
+    "steps": [{ "focus": "chat-search-bar-matches-query" }, { "key": "Tab" }]
+  },
+  {
+    "id": "chat-search-bar-tab-past-disabled",
+    "from": "chat-search-bar-empty",
+    "steps": [{ "focus": "chat-search-bar-empty-query" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "chat-search-bar-hover-previous",
+    "from": "chat-search-bar-matches",
+    "steps": [{ "hover": "chat-search-bar-matches-previous" }, { "waitFor": "chat-search-bar-matches-previous-tooltip" }]
+  },
+  {
+    "id": "chat-search-bar-hover-next",
+    "from": "chat-search-bar-matches",
+    "steps": [{ "hover": "chat-search-bar-matches-next" }, { "waitFor": "chat-search-bar-matches-next-tooltip" }]
+  },
+  {
+    "id": "chat-search-bar-hover-close",
+    "from": "chat-search-bar-empty",
+    "steps": [{ "hover": "chat-search-bar-empty-close" }, { "waitFor": "chat-search-bar-empty-close-tooltip" }]
+  },
+  {
+    "id": "chat-search-bar-hover-disabled",
+    "from": "chat-search-bar-empty",
+    "steps": [{ "hover": "chat-search-bar-empty-next" }, { "waitFor": "chat-search-bar-empty-next-tooltip" }]
+  }
+]

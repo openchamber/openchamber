@@ -1,0 +1,442 @@
+diff --git a/crates/nsh-base/src/text_view/highlight.rs b/crates/nsh-base/src/text_view/highlight.rs
+index 15d38d5..0b72138 100644
+--- a/crates/nsh-base/src/text_view/highlight.rs
++++ b/crates/nsh-base/src/text_view/highlight.rs
+@@ -105,11 +105,10 @@ pub(super) fn spans(code: &str, tokens: &[(Range<usize>, Token)]) -> Vec<AnyElem
+     out
+ }
+ 
+-/// The runs a streamed code block's lines are shown in ([`CodeParts`]), by
+-/// the number of lines each ends at a whole multiple of: the first run's
+-/// spans are made again every 256 lines, the second's every 16, and the
+-/// last's, the lines still being written, with every token.
+-const PART_LINES: [usize; 2] = [256, 16];
++/// How many lines each chunk of a streamed code block holds
++/// ([`CodeParts`]): every chunk but the last is a run of this many lines,
++/// the last the lines still being written.
++const CHUNK_LINES: usize = 16;
+ 
+ /// Lines of a streamed code block and their tokens (byte ranges in those
+ /// lines), compared by pointer: their spans are made again only for a new
+@@ -146,8 +145,8 @@ impl CodePart {
+         spans(&self.0.0, &self.0.1)
+     }
+ 
+-    #[cfg(test)]
+-    fn text(&self) -> &str {
++    /// Its lines.
++    pub(super) fn text(&self) -> &str {
+         &self.0.0
+     }
+ 
+@@ -157,31 +156,38 @@ impl CodePart {
+     }
+ }
+ 
+-/// A streamed code block's lines in the runs [`PART_LINES`] cuts them in,
+-/// kept from one version of its code to the next (`Cx::streaming_code`). A
+-/// part is the one made before while it and every line before it read the
+-/// same: its tokens are then the same too, as the parser reads a line from
+-/// the state the lines before it leave.
++/// A streamed code block's lines in chunks of [`CHUNK_LINES`], kept from
++/// one version of its code to the next (`Cx::streaming_code`), each shown
++/// as a text of its own. A chunk is the one made before while it and every
++/// line before it read the same: its tokens are then the same too, as the
++/// parser reads a line from the state the lines before it leave. A chunk
++/// only grows: lines never move from one chunk to another, so what a text
++/// shows (a selection's offsets in it) stays where it was. A chunk before
++/// the last leaves out the line break that ends it: the next chunk starts
++/// the next line.
+ #[derive(Default)]
+ pub(super) struct CodeParts(Vec<(Range<usize>, CodePart)>);
+ 
+ impl CodeParts {
+-    /// How many parts a block's lines are in.
+-    pub(super) const COUNT: usize = PART_LINES.len() + 1;
+-
+-    /// The parts of `code`, whose tokens are `tokens`.
++    /// The chunks of `code`, whose tokens are `tokens`: at least one (the
++    /// last may be empty, the line after the code's last line break).
+     pub(super) fn update(&mut self, code: &str, tokens: &[(Range<usize>, Token)]) -> Vec<CodePart> {
+-        let [first, second] = part_ends(code);
+-        let ranges = [0..first, first..second, second..code.len()];
++        let ranges = chunk_ranges(code);
++        let last = ranges.len() - 1;
++        self.0.truncate(ranges.len());
+         let mut same = true;
+         for (i, range) in ranges.into_iter().enumerate() {
++            let shown = match i < last {
++                true => range.start..range.end - 1,
++                false => range.clone(),
++            };
+             same = same
+                 && self
+                     .0
+                     .get(i)
+-                    .is_some_and(|(kept, part)| *kept == range && part.0.0 == code[range.clone()]);
++                    .is_some_and(|(kept, part)| *kept == range && part.0.0 == code[shown.clone()]);
+             if !same {
+-                let part = (range.clone(), CodePart::new(code, range, tokens));
++                let part = (range.clone(), CodePart::new(code, shown, tokens));
+                 match self.0.get_mut(i) {
+                     Some(kept) => *kept = part,
+                     None => self.0.push(part),
+@@ -191,25 +197,25 @@ impl CodeParts {
+         self.current()
+     }
+ 
+-    /// The parts made last.
++    /// The chunks made last.
+     pub(super) fn current(&self) -> Vec<CodePart> {
+         self.0.iter().map(|(_, part)| part.clone()).collect()
+     }
+ }
+ 
+-/// Where the parts of `code` before its last end: after the last line whose
+-/// number is a whole multiple of each of [`PART_LINES`] (0 before there is
+-/// one).
+-fn part_ends(code: &str) -> [usize; 2] {
+-    let mut ends = [0; 2];
++/// The byte ranges of `code`'s chunks: each run of [`CHUNK_LINES`] lines with
++/// the line break ending it, then the rest (empty after a whole run).
++fn chunk_ranges(code: &str) -> Vec<Range<usize>> {
++    let mut out = Vec::new();
++    let mut start = 0;
+     for (line, (at, _)) in code.match_indices('\n').enumerate() {
+-        for (end, lines) in ends.iter_mut().zip(PART_LINES) {
+-            if (line + 1) % lines == 0 {
+-                *end = at + 1;
+-            }
++        if (line + 1) % CHUNK_LINES == 0 {
++            out.push(start..at + 1);
++            start = at + 1;
+         }
+     }
+-    ends
++    out.push(start..code.len());
++    out
+ }
+ 
+ #[cfg(feature = "highlight")]
+@@ -902,58 +908,58 @@ mod part_tests {
+     }
+ 
+     #[test]
+-    fn parts_end_after_whole_runs_of_lines() {
++    fn chunks_end_after_whole_runs_of_lines() {
+         let code = program(600);
+         let after = |n: usize| {
+             code.match_indices('\n')
+                 .nth(n - 1)
+                 .map_or(0, |(i, _)| i + 1)
+         };
+-        assert_eq!(part_ends(""), [0, 0]);
+-        assert_eq!(part_ends(&code[..after(15)]), [0, 0]);
+-        assert_eq!(part_ends(&code[..after(16)]), [0, after(16)]);
+-        assert_eq!(part_ends(&code[..after(16) + 3]), [0, after(16)]);
+-        assert_eq!(part_ends(&code[..after(255)]), [0, after(240)]);
+-        assert_eq!(part_ends(&code[..after(256)]), [after(256), after(256)]);
+-        assert_eq!(part_ends(&code[..after(300)]), [after(256), after(288)]);
+-    }
+-
+-    /// A block streamed a few bytes at a time: its parts spell it, each
+-    /// byte with its token, and a part whose lines did not move is the one
+-    /// made before.
++        assert_eq!(chunk_ranges(""), vec![0..0]);
++        assert_eq!(chunk_ranges(&code[..after(15)]), vec![0..after(15)]);
++        assert_eq!(chunk_ranges(&code[..after(16)]), vec![0..after(16), after(16)..after(16)]);
++        assert_eq!(
++            chunk_ranges(&code[..after(33) + 3]),
++            vec![0..after(16), after(16)..after(32), after(32)..after(33) + 3]
++        );
++    }
++
++    /// A block streamed a few bytes at a time: its chunks spell it with
++    /// a line break between them, each byte with its token; a chunk whose
++    /// lines did not change is the one made before, and a chunk's text only
++    /// grows (past the line break it loses when the next chunk starts).
+     #[test]
+     fn streamed_parts_spell_the_code_and_keep_settled_lines() {
+         let code = program(600);
+         let mut parts = CodeParts::default();
+         let mut before: Vec<CodePart> = Vec::new();
+-        let mut ends_before = [0; 2];
++        let unbroken = |text: &str, tokens: &[(Range<usize>, Token)]| -> Vec<Option<Token>> {
++            styled(text, tokens)
++                .into_iter()
++                .zip(text.bytes())
++                .filter(|(_, byte)| *byte != b'\n')
++                .map(|(token, _)| token)
++                .collect()
++        };
+         for end in (1..code.len()).step_by(7).chain([code.len()]) {
+             let shown = &code[..end];
+             let tokens = tokens(shown);
+             let now = parts.update(shown, &tokens);
+-            assert_eq!(now.len(), CodeParts::COUNT);
+-            let text: String = now.iter().map(|part| part.text()).collect();
+-            assert_eq!(text, shown);
++            let texts: Vec<&str> = now.iter().map(|part| part.text()).collect();
++            assert_eq!(texts.join("\n"), shown, "at {end}");
+             let bytes: Vec<Option<Token>> = now
+                 .iter()
+-                .flat_map(|part| styled(part.text(), part.tokens()))
++                .flat_map(|part| unbroken(part.text(), part.tokens()))
+                 .collect();
+-            assert_eq!(bytes, styled(shown, &tokens), "at {end}");
+-            let ends = part_ends(shown);
+-            if !before.is_empty() {
+-                assert_eq!(
+-                    now[0] == before[0],
+-                    ends[0] == ends_before[0],
+-                    "first part at {end}"
+-                );
+-                assert_eq!(
+-                    now[1] == before[1],
+-                    ends == ends_before,
+-                    "second part at {end}"
+-                );
++            assert_eq!(bytes, unbroken(shown, &tokens), "at {end}");
++            for (i, (old, new)) in before.iter().zip(&now).enumerate() {
++                let kept = old.text().trim_end_matches('\n');
++                assert!(new.text().starts_with(kept), "chunk {i} at {end}");
++                if i + 1 < before.len() {
++                    assert!(old == new, "settled chunk {i} at {end}");
++                }
+             }
+             before = now;
+-            ends_before = ends;
+         }
+         // An edit before the parts' lines makes them all again.
+         let edited = format!("x{}", &code[1..]);
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index 034381d..a4ed4f5 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -633,6 +633,7 @@ pub fn TextView(props: TextViewProps, cx: Scope<TextViewEvent>) -> impl IntoElem
+                         return cx.streaming_grid(row, width, align);
+                     }
+                     if let Some(code) = streamed_code
++                        && cx.caret.is_none()
+                         && let Some(shape) = code_shape.and_then(|shape| shape.get())
+                     {
+                         return cx.streaming_code(row, code, shape);
+@@ -1716,10 +1717,7 @@ impl Cx {
+                 }
+             })
+         });
+-        let body = text("").children((0..super::highlight::CodeParts::COUNT).map(|i| {
+-            let part = computed(move || parts.with(|p| p.get(i).cloned()));
+-            dynamic(move || part.with(|p| p.as_ref().map(|p| p.spans()).unwrap_or_default()))
+-        }));
++        let body = CodeBody::Chunks(parts);
+         let key = row.with_untracked(|r| r.index.to_string());
+         let block = move || {
+             row.with_untracked(|r| match &*r.block {
+@@ -1736,7 +1734,7 @@ impl Cx {
+     /// it wraps.
+     fn code_frame(
+         &self,
+-        body: Text,
++        body: impl Into<CodeBody>,
+         wrap: bool,
+         key: &str,
+         tail: bool,
+@@ -1790,43 +1788,107 @@ impl Cx {
+         // Where each line starts, from the code's own layout: a number sits
+         // beside the first row of its line, wrapped or not.
+         let starts: Signal<Vec<(usize, f32, f32)>> = signal(Vec::new());
+-        let body = if self.code_line_numbers {
+-            let code = code.clone();
+-            body.on_text_layout(move |geometry: &nsh_core::TextGeometry| {
+-                // The UTF-16 offsets lines start at in the code as it is now
+-                // (a streamed block grows).
+-                let text = code().code;
+-                let mut line_starts = vec![0u32];
+-                let mut at = 0u32;
+-                for c in text.chars() {
+-                    at += c.len_utf16() as u32;
+-                    if c == '\n' {
+-                        line_starts.push(at);
+-                    }
++        let numbered = self.code_line_numbers;
++        let body: AnyElement = match body.into() {
++            CodeBody::One(body) => {
++                let body = if numbered {
++                    let code = code.clone();
++                    body.on_text_layout(move |geometry: &nsh_core::TextGeometry| {
++                        // The UTF-16 offsets lines start at in the code as it is now
++                        // (a streamed block grows).
++                        let rows = code_rows(&code().code, geometry);
++                        let out: Vec<_> = rows.into_iter().enumerate().map(|(n, (y, h))| (n + 1, y, h)).collect();
++                        if starts.with_untracked(|s| *s != out) {
++                            starts.set(out);
++                        }
++                    })
++                } else {
++                    body
++                };
++                // The padding is the code's, inside the scroll view: the code
++                // scrolls to the edges, and the scroll bar sits in the bottom
++                // padding rather than over the last line.
++                let body = self.caret_after(
++                    body.font_family(mono_font)
++                        .px(px(16.0))
++                        .py(px(14.0))
++                        .when(self.selectable, |t| t.select_text()),
++                    tail,
++                );
++                let body = self.part(body, Part::CodeBlockCode);
++                match wrap {
++                    true => body.w_full().min_w_0().into_element(),
++                    false => body.into_element(),
+                 }
+-                let mut out = Vec::new();
+-                for line in geometry.lines() {
+-                    if line_starts.binary_search(&line.start).is_ok() && out.len() < line_starts.len() {
+-                        out.push((out.len() + 1, line.y.0, line.height.0));
+-                    }
++            }
++            CodeBody::Chunks(chunks) => {
++                // A text per chunk, kept by its place: a delta lays out only
++                // the chunk it lands in. Each chunk's code lines (their top
++                // and height) and its height, from its own layout; the
++                // numbers are theirs in order, each chunk below the ones
++                // before it.
++                let measured: Signal<Vec<(Vec<(f32, f32)>, f32)>> = signal(Vec::new());
++                if numbered {
++                    effect(move || {
++                        let count = chunks.with(Vec::len);
++                        let mut out = Vec::new();
++                        let mut top = 0.0;
++                        measured.with(|measured| {
++                            for (lines, height) in measured.iter().take(count) {
++                                for (y, h) in lines {
++                                    out.push((out.len() + 1, top + y, *h));
++                                }
++                                top += height;
++                            }
++                        });
++                        if starts.with_untracked(|s| *s != out) {
++                            starts.set(out);
++                        }
++                    });
+                 }
+-                if starts.with_untracked(|s| *s != out) {
+-                    starts.set(out);
++                let indexed = computed(move || {
++                    chunks.with(|chunks| chunks.iter().cloned().enumerate().collect::<Vec<_>>())
++                });
++                let selectable = self.selectable;
++                let texts = each(
++                    indexed,
++                    |(i, _): &(usize, super::highlight::CodePart)| *i,
++                    move |item, _| {
++                        let i = item.with_untracked(|(i, _)| *i);
++                        let body = text("").child(dynamic(move || item.with(|(_, chunk)| chunk.spans())));
++                        let body = if numbered {
++                            body.on_text_layout(move |geometry: &nsh_core::TextGeometry| {
++                                let lines = item.with_untracked(|(_, chunk)| code_rows(chunk.text(), geometry));
++                                let height = geometry.lines().last().map_or(0.0, |row| row.y.0 + row.height.0);
++                                let stale = measured.with_untracked(|m| m.get(i) != Some(&(lines.clone(), height)));
++                                if stale {
++                                    let mut next = measured.get_untracked();
++                                    if next.len() <= i {
++                                        next.resize(i + 1, (Vec::new(), 0.0));
++                                    }
++                                    next[i] = (lines, height);
++                                    measured.set(next);
++                                }
++                            })
++                        } else {
++                            body
++                        };
++                        body.when(selectable, |t| t.select_text())
++                    },
++                );
++                let column = view()
++                    .flex_col()
++                    .font_family(mono_font)
++                    .px(px(16.0))
++                    .py(px(14.0))
++                    .child(texts);
++                let column = self.part(column, Part::CodeBlockCode);
++                match wrap {
++                    true => column.w_full().min_w_0().into_element(),
++                    false => column.into_element(),
+                 }
+-            })
+-        } else {
+-            body
++            }
+         };
+-        // The padding is the code's, inside the scroll view: the code
+-        // scrolls to the edges, and the scroll bar sits in the bottom
+-        // padding rather than over the last line.
+-        let body = self.caret_after(
+-            body.font_family(mono_font)
+-                .px(px(16.0))
+-                .py(px(14.0))
+-                .when(self.selectable, |t| t.select_text()),
+-            tail,
+-        );
+         let block = view()
+             .flex_col()
+             .when(hover, |b| b.group())
+@@ -1836,7 +1898,6 @@ impl Cx {
+             .bg(move || theme().muted)
+             .text_size(px(CODE_SIZE))
+             .line_height(px(CODE_SIZE * CODE_LINE));
+-        let body = self.part(body, Part::CodeBlockCode);
+         // The numbers' column: as tall as the code, each number at its
+         // line's top (the code's top padding is the column's, by its part).
+         let numbers = self.code_line_numbers.then(|| {
+@@ -1870,7 +1931,7 @@ impl Cx {
+             )
+         });
+         let content = if wrap {
+-            body.w_full().min_w_0().into_element()
++            body
+         } else {
+             self.part(
+                 scroll().horizontal().scrollbar(self.code_scroll_indicator),
+@@ -3778,6 +3839,39 @@ impl StreamedCode {
+     }
+ }
+ 
++/// A code block's code as [`Cx::code_frame`] lays it out: one text, or a
++/// streamed block's chunks, a text each ([`super::highlight::CodeParts`]).
++enum CodeBody {
++    One(Text),
++    Chunks(Memo<Vec<super::highlight::CodePart>>),
++}
++
++impl From<Text> for CodeBody {
++    fn from(body: Text) -> Self {
++        Self::One(body)
++    }
++}
++
++/// The top and height of each row of `geometry` (the layout of `code`) that
++/// starts one of its lines: a number goes beside it.
++fn code_rows(code: &str, geometry: &nsh_core::TextGeometry) -> Vec<(f32, f32)> {
++    let mut line_starts = vec![0u32];
++    let mut at = 0u32;
++    for c in code.chars() {
++        at += c.len_utf16() as u32;
++        if c == '\n' {
++            line_starts.push(at);
++        }
++    }
++    let mut out = Vec::new();
++    for row in geometry.lines() {
++        if line_starts.binary_search(&row.start).is_ok() && out.len() < line_starts.len() {
++            out.push((row.y.0, row.height.0));
++        }
++    }
++    out
++}
++
+ /// A code block's annotated `content`, when it has one whose plain text is
+ /// its `code` (what copying takes): other content would show one text and
+ /// copy another, so it is ignored with a warning.

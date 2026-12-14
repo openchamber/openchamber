@@ -1,0 +1,12 @@
+[
+  {
+    "id": "chat-quote-highlight-layer-open-from-mark",
+    "from": "chat-quote-highlight-layer-marked",
+    "steps": [{ "hover": "chat-quote-highlight-layer-marked-quote" }]
+  },
+  {
+    "id": "chat-quote-highlight-layer-open-from-page",
+    "from": "chat-quote-highlight-layer-ui-page",
+    "steps": [{ "hover": "chat-quote-highlight-layer-ui-page-quote" }]
+  }
+]

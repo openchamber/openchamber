@@ -1,0 +1,95 @@
+[
+  {
+    "id": "pdf-artifact-zoomed-in",
+    "from": "pdf-artifact-pages",
+    "steps": [
+      {
+        "waitFor": "pdf-artifact-pages-page-0"
+      },
+      {
+        "press": "pdf-artifact-pages-zoom-in"
+      }
+    ]
+  },
+  {
+    "id": "pdf-artifact-actual-size",
+    "from": "pdf-artifact-pages",
+    "steps": [
+      {
+        "waitFor": "pdf-artifact-pages-page-0"
+      },
+      {
+        "press": "pdf-artifact-pages-actual"
+      }
+    ]
+  },
+  {
+    "id": "pdf-artifact-back-to-fit",
+    "from": "pdf-artifact-pages",
+    "steps": [
+      {
+        "waitFor": "pdf-artifact-pages-page-0"
+      },
+      {
+        "press": "pdf-artifact-pages-zoom-in"
+      },
+      {
+        "press": "pdf-artifact-pages-fit"
+      }
+    ]
+  },
+  {
+    "id": "pdf-artifact-zoom-tooltip",
+    "from": "pdf-artifact-pages",
+    "steps": [
+      {
+        "waitFor": "pdf-artifact-pages-page-0"
+      },
+      {
+        "hover": "pdf-artifact-pages-zoom-in"
+      }
+    ]
+  },
+  {
+    "id": "pdf-artifact-zoom-in-by-key",
+    "from": "pdf-artifact-pages",
+    "steps": [
+      {
+        "waitFor": "pdf-artifact-pages-page-0"
+      },
+      {
+        "focus": "pdf-artifact-pages-zoom-in"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "pdf-artifact-fit-focused",
+    "from": "pdf-artifact-pages",
+    "steps": [
+      {
+        "waitFor": "pdf-artifact-pages-page-0"
+      },
+      {
+        "focus": "pdf-artifact-pages-fit"
+      }
+    ]
+  },
+  {
+    "id": "pdf-artifact-zoomed-out-again",
+    "from": "pdf-artifact-pages",
+    "steps": [
+      {
+        "waitFor": "pdf-artifact-pages-page-0"
+      },
+      {
+        "press": "pdf-artifact-pages-zoom-in"
+      },
+      {
+        "press": "pdf-artifact-pages-zoom-out"
+      }
+    ]
+  }
+]

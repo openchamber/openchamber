@@ -1,0 +1,18 @@
+[
+  {
+    "id": "provider-api-key-form-missing-field",
+    "from": "provider-api-key-form-fields",
+    "steps": [
+      { "type": "provider-api-key-form-fields-key", "text": "cfut_TEST" },
+      { "press": "provider-api-key-form-fields-save" },
+      { "waitFor": "provider-api-key-form-fields-error" }
+    ]
+  },
+  {
+    "id": "provider-api-key-form-save-hover",
+    "from": "provider-api-key-form-bare",
+    "steps": [
+      { "hover": "provider-api-key-form-bare-save" }
+    ]
+  }
+]

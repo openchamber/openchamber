@@ -1,0 +1,83 @@
+[
+  {
+    "id": "account-export-section-selected",
+    "from": "account-export-section-base",
+    "steps": [{ "press": "account-export-section-base-secrets-row" }]
+  },
+  {
+    "id": "account-export-section-check-box-press",
+    "from": "account-export-section-base",
+    "steps": [{ "press": "account-export-section-base-secrets-box" }]
+  },
+  {
+    "id": "account-export-section-keyboard-row",
+    "from": "account-export-section-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "key": "Space" }]
+  },
+  {
+    "id": "account-export-section-keyboard-box",
+    "from": "account-export-section-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }, { "key": "Space" }]
+  },
+  {
+    "id": "account-export-section-export-hover",
+    "from": "account-export-section-base",
+    "steps": [{ "hover": "account-export-section-base-action" }]
+  },
+  {
+    "id": "account-export-section-export-focus",
+    "from": "account-export-section-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }]
+  },
+  {
+    "id": "account-export-section-success",
+    "from": "account-export-section-base",
+    "steps": [
+      { "press": "account-export-section-base-secrets-row" },
+      { "press": "account-export-section-base-action" },
+      { "waitFor": "toast-1" }
+    ]
+  },
+  {
+    "id": "account-export-section-keyboard-export",
+    "from": "account-export-section-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "toast-1" }
+    ]
+  },
+  {
+    "id": "account-export-section-keyboard-space-export",
+    "from": "account-export-section-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "toast-1" }
+    ]
+  },
+  {
+    "id": "account-export-section-busy",
+    "from": "account-export-section-pending",
+    "steps": [{ "press": "account-export-section-pending-action" }]
+  },
+  {
+    "id": "account-export-section-export-failed",
+    "from": "account-export-section-failed",
+    "steps": [{ "press": "account-export-section-failed-action" }, { "waitFor": "toast-1" }]
+  },
+  {
+    "id": "account-export-section-export-sync-off",
+    "from": "account-export-section-sync-off",
+    "steps": [{ "press": "account-export-section-sync-off-action" }, { "waitFor": "toast-1" }]
+  },
+  {
+    "id": "account-export-section-export-no-secrets",
+    "from": "account-export-section-no-secrets",
+    "steps": [{ "press": "account-export-section-no-secrets-action" }, { "waitFor": "toast-1" }]
+  }
+]

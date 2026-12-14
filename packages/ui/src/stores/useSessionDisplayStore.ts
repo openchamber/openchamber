@@ -131,7 +131,8 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
       setSidebarGrouping: (grouping) => set({ sidebarGrouping: grouping }),
       keepWorkInPlace: false,
       setKeepWorkInPlace: (keep) => set({ keepWorkInPlace: keep }),
-      keepPinnedInPlace: true,
+      // React's shipped sidebar keeps pinned rows in place off by default.
+      keepPinnedInPlace: false,
       setKeepPinnedInPlace: (keep) => set({ keepPinnedInPlace: keep }),
       pinnedInWork: false,
       sessionBatchSize: null,
@@ -139,7 +140,8 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
       showChatsSection: true,
       showWorkSection: true,
       showPinnedSection: true,
-      detailedZoneRows: getSettingsSurface() === 'mobile',
+      // React's shipped sidebar ships one-line rows; the per-surface profile stays the user switch.
+      detailedZoneRows: false,
       showSubagentSessions: true,
       worktreeNameByBranch: false,
       sections: [...DEFAULT_SIDEBAR_SECTIONS],

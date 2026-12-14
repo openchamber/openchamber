@@ -1,0 +1,71 @@
+[
+  {
+    "id": "queued-strip-expanded",
+    "from": "queued-strip-several",
+    "steps": [
+      {
+        "press": "queued-strip-several-header"
+      },
+      {
+        "waitFor": "queued-strip-several-row-q1"
+      }
+    ]
+  },
+  {
+    "id": "queued-strip-collapsed",
+    "from": "queued-strip-expanded",
+    "steps": [
+      {
+        "press": "queued-strip-several-header"
+      }
+    ]
+  },
+  {
+    "id": "queued-strip-offline",
+    "from": "queued-strip-single",
+    "steps": [
+      {
+        "press": "queued-fixture-offline"
+      }
+    ]
+  },
+  {
+    "id": "queued-strip-header-by-key",
+    "from": "queued-strip-several",
+    "steps": [
+      {
+        "focus": "queued-strip-several-header"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "queued-strip-header-focused",
+    "from": "queued-strip-several",
+    "steps": [
+      {
+        "focus": "queued-strip-several-header"
+      }
+    ]
+  },
+  {
+    "id": "queued-strip-agent-tooltip",
+    "from": "queued-strip-single-agent",
+    "steps": [
+      {
+        "hover": "queued-strip-single-agent-row-q1-agent"
+      }
+    ]
+  },
+  {
+    "id": "queued-strip-send-tooltip",
+    "from": "queued-strip-single",
+    "steps": [
+      {
+        "hover": "queued-strip-single-row-q1-send"
+      }
+    ]
+  }
+]

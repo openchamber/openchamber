@@ -6,27 +6,29 @@ pub mod model;
 pub mod source;
 pub mod store;
 pub mod stream_commit;
+pub mod tool_diff;
+pub mod ui_blocks;
 pub mod view;
 
 use std::path::PathBuf;
 
 use nsh_core::prelude::*;
 
-pub use store::{MessageShell, PartShell, SessionShell, TranscriptChange};
-pub use view::{PartImage, PartText, ToolDiff, ToolOutput};
+pub use store::{MessageShell, PartShell, PromptText, SessionShell, TranscriptChange};
+pub use tool_diff::ToolDiff;
+pub use ui_blocks::PartUiBlock;
+pub use view::{PartImage, PartText, ToolOutput};
 
-use source::{FixtureSource, LiveSource};
-use store::store;
+use source::{FixtureSource, LiveSource, SideSource};
+use store::{Slot, store, store_of};
 
 /// Where the recorded fixtures are when `openFixture` names none:
 /// `$OPENCHAMBER_NSH_FIXTURES`, else `~/.openchamber-nsh/fixtures/transcript`.
-/// None, the bundled `transcript-small`, where the app has no such folder to
-/// read: on iOS, Android and the web.
 fn default_fixture_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("OPENCHAMBER_NSH_FIXTURES") {
         return Some(PathBuf::from(dir));
     }
-    if cfg!(any(target_os = "android", target_os = "ios", target_arch = "wasm32")) {
+    if cfg!(any(target_os = "android", target_os = "ios")) {
         return None;
     }
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
@@ -50,6 +52,37 @@ impl Transcript {
         store.session().ok_or_else(|| "no session".to_owned())
     }
 
+    /// Opens the side session the data layer follows (`Data.followSide`)
+    /// in the side store, with its history; later changes arrive from the
+    /// engine. The open session's store is untouched.
+    pub fn open_side() -> Result<SessionShell, String> {
+        let store = store_of(Slot::Side);
+        let mut store = store.borrow_mut();
+        store.open(&SideSource)?;
+        store.session().ok_or_else(|| "no session".to_owned())
+    }
+
+    /// Every message of the side session, in order, without part bodies.
+    pub fn side_messages() -> Vec<MessageShell> {
+        store_of(Slot::Side).borrow().messages()
+    }
+
+    /// Whether the side session is working.
+    pub fn side_busy() -> bool {
+        store_of(Slot::Side).borrow().busy()
+    }
+
+    /// `subscribe` for the side session's store.
+    pub fn subscribe_side(#[args(changes)] listener: Callback<Vec<TranscriptChange>>) -> Stop {
+        let id = store_of(Slot::Side).borrow_mut().listen(listener);
+        Stop::new(move || store_of(Slot::Side).borrow_mut().unlisten(id))
+    }
+
+    /// Empties the side store.
+    pub fn close_side() {
+        store_of(Slot::Side).borrow_mut().close();
+    }
+
     /// Opens the recorded fixtures in `dir` (the default fixtures when left
     /// out): the session, with its history in the store.
     pub fn open_fixture(dir: Option<String>) -> Result<SessionShell, String> {
@@ -64,6 +97,60 @@ impl Transcript {
     /// Every message of the open session, in order, without part bodies.
     pub fn messages() -> Vec<MessageShell> {
         store().borrow().messages()
+    }
+
+    /// The whole text of every shown prompt of the open session, in order.
+    pub fn prompt_texts() -> Vec<PromptText> {
+        store().borrow().prompt_texts()
+    }
+
+    /// The inline code of a settled text part, each once, in reading order,
+    /// outside links and code blocks: the code TSX checks for file names.
+    /// None while the part streams.
+    pub fn inline_codes(part_id: SharedString) -> Vec<String> {
+        view::inline_codes(&part_id)
+    }
+
+    /// How many matches of a search's `terms` the text part shows, drawn
+    /// or not.
+    pub fn count_matches(part_id: SharedString, terms: Vec<SharedString>) -> u32 {
+        view::count_matches(&part_id, terms)
+    }
+
+    /// A tool part's call as the server sent it, `{"callID": …, "status": …,
+    /// "input": …, "metadata": …}` as JSON, for the activity summary
+    /// packages/ui computes from them (changed files, renames, whether a diff
+    /// is complete, an execute's script calls) and for answers that name the
+    /// call (a rendered page's); `None` for a part that is not a tool or not
+    /// in the store.
+    pub fn tool_state(part_id: SharedString) -> Option<String> {
+        let tool = store::part(&part_id)?.tool?;
+        Some(serde_json::json!({ "callID": tool.call_id, "status": tool.status.name(), "input": tool.input, "metadata": tool.metadata }).to_string())
+    }
+
+    /// The full command for an expanded shell row, including multiple lines.
+    pub fn shell_command(part_id: SharedString) -> Option<String> {
+        store::with_part(&part_id, |part| {
+            part.tool.as_ref()?.input.get("command")?.as_str().map(str::to_owned)
+        }).flatten()
+    }
+
+    /// Copy is available only for settled tool output with something to copy.
+    pub fn has_copyable_tool_output(part_id: SharedString) -> bool {
+        store::with_part(&part_id, |part| part.tool.is_some() && !part.live && !part.text.trim().is_empty())
+            .unwrap_or_default()
+    }
+
+    /// Read the current output on Copy, keeping it out of the JS row state.
+    pub fn copyable_tool_output(part_id: SharedString) -> Option<String> {
+        store::with_part(&part_id, |part| {
+            (part.tool.is_some() && !part.live && !part.text.trim().is_empty()).then(|| part.text.clone())
+        }).flatten()
+    }
+
+    /// File targets for an expanded Apply Patch body. Patch text stays in Rust.
+    pub fn diff_files(part_id: SharedString) -> Vec<tool_diff::ToolDiffFile> {
+        tool_diff::diff_files(&part_id)
     }
 
     /// Whether the session is working.

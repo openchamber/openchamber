@@ -1,0 +1,107 @@
+[
+  {
+    "id": "use-mobile-working-changes-clean-open",
+    "from": "use-mobile-working-changes",
+    "steps": [
+      {
+        "press": "use-mobile-working-changes-clean-and-unread-end-clean-toggle"
+      }
+    ]
+  },
+  {
+    "id": "use-mobile-working-changes-clean-closed-again",
+    "from": "use-mobile-working-changes",
+    "steps": [
+      {
+        "press": "use-mobile-working-changes-clean-and-unread-end-clean-toggle"
+      },
+      {
+        "press": "use-mobile-working-changes-clean-and-unread-end-clean-toggle"
+      }
+    ]
+  },
+  {
+    "id": "use-mobile-working-changes-clean-keyboard",
+    "from": "use-mobile-working-changes",
+    "steps": [
+      {
+        "focus": "use-mobile-working-changes-clean-and-unread-end-clean-toggle"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "use-mobile-working-changes-retry-discovery",
+    "from": "use-mobile-working-changes",
+    "steps": [
+      {
+        "press": "use-mobile-working-changes-discovery-failed-end-retry-discovery"
+      }
+    ]
+  },
+  {
+    "id": "use-mobile-working-changes-retry-repository",
+    "from": "use-mobile-working-changes",
+    "steps": [
+      {
+        "press": "use-mobile-working-changes-clean-and-unread-end-broken-retry"
+      }
+    ]
+  },
+  {
+    "id": "use-mobile-working-changes-activate-repository",
+    "from": "use-mobile-working-changes",
+    "steps": [
+      {
+        "press": "use-mobile-working-changes-several-repository-api"
+      }
+    ]
+  },
+  {
+    "id": "use-mobile-working-changes-open-diff",
+    "from": "use-mobile-working-changes",
+    "steps": [
+      {
+        "press": "use-mobile-working-changes-several-file-2-0-view"
+      }
+    ]
+  },
+  {
+    "id": "use-mobile-working-changes-stage-file",
+    "from": "use-mobile-working-changes",
+    "steps": [
+      {
+        "press": "use-mobile-working-changes-several-file-2-0-action"
+      }
+    ]
+  },
+  {
+    "id": "use-mobile-working-changes-unstage-file",
+    "from": "use-mobile-working-changes",
+    "steps": [
+      {
+        "press": "use-mobile-working-changes-several-file-0-0-action"
+      }
+    ]
+  },
+  {
+    "id": "use-mobile-working-changes-discard-file",
+    "from": "use-mobile-working-changes",
+    "steps": [
+      {
+        "press": "use-mobile-working-changes-several-file-2-0-revert"
+      }
+    ]
+  },
+  {
+    "id": "use-mobile-working-changes-revert-all",
+    "from": "use-mobile-working-changes",
+    "steps": [
+      {
+        "press": "use-mobile-working-changes-single-revert-all"
+      }
+    ]
+  }
+]

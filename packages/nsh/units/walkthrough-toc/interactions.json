@@ -1,0 +1,27 @@
+[
+  {
+    "id": "walkthrough-toc-rail-select",
+    "from": "walkthrough-toc-rail",
+    "steps": [{ "press": "walkthrough-toc-rail-stop-s4" }]
+  },
+  {
+    "id": "walkthrough-toc-rail-hover",
+    "from": "walkthrough-toc-rail",
+    "steps": [{ "hover": "walkthrough-toc-rail-stop-s2" }]
+  },
+  {
+    "id": "walkthrough-toc-keyboard-select",
+    "from": "walkthrough-toc-rail",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "walkthrough-toc-space-select",
+    "from": "walkthrough-toc-rail",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "walkthrough-toc-external-reveal",
+    "from": "walkthrough-toc-scroll",
+    "steps": [{ "press": "walkthrough-toc-jump" }]
+  }
+]

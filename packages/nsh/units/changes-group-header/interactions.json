@@ -1,0 +1,43 @@
+[
+  {
+    "id": "changes-group-header-toggle-press",
+    "from": "changes-group-header-base",
+    "steps": [{ "press": "changes-group-header-base-toggle" }]
+  },
+  {
+    "id": "changes-group-header-keyboard",
+    "from": "changes-group-header-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "changes-group-header-hover",
+    "from": "changes-group-header-base",
+    "steps": [
+      { "hover": "changes-group-header-base-action" },
+      { "waitFor": "changes-group-header-base-tooltip" }
+    ]
+  },
+  {
+    "id": "changes-group-header-keyboard-tooltip",
+    "from": "changes-group-header-base",
+    "steps": [{ "key": "Tab" }, { "waitFor": "changes-group-header-base-tooltip" }]
+  },
+  {
+    "id": "changes-group-header-tooltip-dismissed",
+    "from": "changes-group-header-base",
+    "steps": [
+      { "hover": "changes-group-header-base-action" },
+      { "waitFor": "changes-group-header-base-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "changes-group-header-action-press",
+    "from": "changes-group-header-base",
+    "steps": [
+      { "hover": "changes-group-header-base-action" },
+      { "waitFor": "changes-group-header-base-tooltip" },
+      { "press": "changes-group-header-base-action" }
+    ]
+  }
+]

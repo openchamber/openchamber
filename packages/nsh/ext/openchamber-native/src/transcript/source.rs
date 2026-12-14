@@ -22,6 +22,8 @@ pub struct SessionInfo {
 pub struct Snapshot {
     pub session: SessionInfo,
     pub messages: Vec<(Message, Vec<Part>)>,
+    pub revert: Option<String>,
+    pub revert_cut: Option<String>,
 }
 
 /// Delivers changes until dropped.
@@ -62,6 +64,22 @@ impl TranscriptSource for LiveSource {
 
     fn load(&self) -> Result<Snapshot, String> {
         crate::sync::live::snapshot()
+    }
+
+    fn follow(&self, _sink: Rc<dyn Fn(Vec<Event>)>) -> Following {
+        Following::idle()
+    }
+}
+
+/// The side session the data layer follows beside the open one
+/// (`Data.followSide`), mirrored into the side store by the engine.
+pub struct SideSource;
+
+impl TranscriptSource for SideSource {
+    fn mirrors_live_session(&self) -> bool { true }
+
+    fn load(&self) -> Result<Snapshot, String> {
+        crate::sync::live::side_snapshot()
     }
 
     fn follow(&self, _sink: Rc<dyn Fn(Vec<Event>)>) -> Following {
@@ -145,7 +163,12 @@ pub fn snapshot_from_json(value: &Value) -> Result<Snapshot, String> {
             .unwrap_or_default();
         messages.push((message, parts));
     }
-    Ok(Snapshot { session: SessionInfo { id: field("id"), title: field("title"), directory: field("directory") }, messages })
+    Ok(Snapshot {
+        session: SessionInfo { id: field("id"), title: field("title"), directory: field("directory") },
+        messages,
+        revert: session.pointer("/revert/messageID").and_then(Value::as_str).map(str::to_owned),
+        revert_cut: None,
+    })
 }
 
 impl TranscriptSource for FixtureSource {

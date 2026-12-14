@@ -1,0 +1,14 @@
+[
+  {"id":"list-select","from":"diff-nav-list","steps":[{"press":"diff-nav-list-file-src/b.ts"},{"waitFor":"diff-nav-list-action"}]},
+  {"id":"list-keyboard","from":"diff-nav-list","steps":[{"focus":"diff-nav-list-file-src/a.ts"},{"key":"Enter"},{"waitFor":"diff-nav-list-action"}]},
+  {"id":"list-path-hover","from":"diff-nav-list-rtl","steps":[{"hover":"diff-nav-list-rtl-file-src/a.ts"}]},
+  {"id":"tree-file-select","from":"diff-nav-tree","steps":[{"focus":"diff-nav-tree-file-src/a.ts"},{"key":"Space"},{"waitFor":"diff-nav-tree-action"}]},
+  {"id":"tree-collapse","from":"diff-nav-tree","steps":[{"focus":"diff-nav-tree-directory-src"},{"key":"Enter"}]},
+  {"id":"tree-nested-collapse","from":"diff-nav-tree","steps":[{"press":"diff-nav-tree-directory-src/deep/assets"}]},
+  {"id":"tree-reopened-by-selection","from":"diff-nav-tree","steps":[{"press":"diff-nav-tree-directory-src"},{"press":"diff-nav-tree-pick"},{"waitFor":"diff-nav-tree-file-src/b.ts"}]},
+  {"id":"tree-review-hover","from":"diff-nav-tree","steps":[{"hover":"diff-nav-tree-file-src/a.ts"}]},
+  {"id":"tree-review-focus","from":"diff-nav-tree","steps":[{"focus":"diff-nav-tree-review-src/a.ts"}]},
+  {"id":"tree-mark","from":"diff-nav-tree","steps":[{"hover":"diff-nav-tree-file-src/a.ts"},{"press":"diff-nav-tree-review-src/a.ts"},{"waitFor":"diff-nav-tree-action"}]},
+  {"id":"tree-unmark-keyboard","from":"diff-nav-tree","steps":[{"focus":"diff-nav-tree-review-src/b.ts"},{"key":"Space"},{"waitFor":"diff-nav-tree-action"}]},
+  {"id":"rtl-tree-collapse","from":"diff-nav-tree-rtl","steps":[{"press":"diff-nav-tree-rtl-directory-src/deep/assets"}]}
+]

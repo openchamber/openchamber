@@ -1,0 +1,43 @@
+[
+  {
+    "id": "session-row-rename-typed",
+    "from": "session-row-rename-tree-nested",
+    "steps": [
+      { "type": "session-row-rename-tree-nested-input", "text": "New title" }
+    ]
+  },
+  {
+    "id": "session-row-rename-saved",
+    "from": "session-row-rename-tree",
+    "steps": [{ "press": "session-row-rename-tree-save" }]
+  },
+  {
+    "id": "session-row-rename-keyboard-saved",
+    "from": "session-row-rename-tree-nested",
+    "steps": [{ "type": "session-row-rename-tree-nested-input", "text": "Renamed" }, { "key": "Enter" }]
+  },
+  {
+    "id": "session-row-rename-cancelled",
+    "from": "session-row-rename-tree",
+    "steps": [{ "press": "session-row-rename-tree-cancel" }]
+  },
+  {
+    "id": "session-row-rename-keyboard-cancelled",
+    "from": "session-row-rename-tree-nested",
+    "steps": [{ "type": "session-row-rename-tree-nested-input", "text": "Draft" }, { "key": "Escape" }]
+  },
+  {
+    "id": "session-row-rename-save-hover",
+    "from": "session-row-rename-tree",
+    "steps": [
+      { "hover": "session-row-rename-tree-save" }
+    ]
+  },
+  {
+    "id": "session-row-rename-cancel-hover",
+    "from": "session-row-rename-tree",
+    "steps": [
+      { "hover": "session-row-rename-tree-cancel" }
+    ]
+  }
+]

@@ -1,0 +1,9 @@
+[
+  {"id":"row-mark-tooltip-base-hover","from":"row-mark-tooltip-base","steps":[{"waitFor":"row-mark-tooltip-base"},{"hover":"row-mark-tooltip-base"},{"waitFor":"row-mark-tooltip-base-popup"}]},
+  {"id":"row-mark-tooltip-question-hover","from":"row-mark-tooltip-question","steps":[{"waitFor":"row-mark-tooltip-question"},{"hover":"row-mark-tooltip-question"},{"waitFor":"row-mark-tooltip-question-popup"}]},
+  {"id":"row-mark-tooltip-long-hover","from":"row-mark-tooltip-long","steps":[{"waitFor":"row-mark-tooltip-long"},{"hover":"row-mark-tooltip-long"},{"waitFor":"row-mark-tooltip-long-popup"}]},
+  {"id":"row-mark-tooltip-narrow-hover","from":"row-mark-tooltip-narrow","steps":[{"waitFor":"row-mark-tooltip-narrow"},{"hover":"row-mark-tooltip-narrow"},{"waitFor":"row-mark-tooltip-narrow-popup"}]},
+  {"id":"row-mark-tooltip-translated-hover","from":"row-mark-tooltip-translated","steps":[{"waitFor":"row-mark-tooltip-translated"},{"hover":"row-mark-tooltip-translated"},{"waitFor":"row-mark-tooltip-translated-popup"}]},
+  {"id":"row-mark-tooltip-rtl-hover","from":"row-mark-tooltip-rtl","steps":[{"waitFor":"row-mark-tooltip-rtl"},{"hover":"row-mark-tooltip-rtl"},{"waitFor":"row-mark-tooltip-rtl-popup"}]},
+  {"id":"row-mark-tooltip-base-hover-away","from":"row-mark-tooltip-base","steps":[{"waitFor":"row-mark-tooltip-base"},{"hover":"row-mark-tooltip-base"},{"waitFor":"row-mark-tooltip-base-popup"},{"hover":"row-mark-tooltip-base-frame"}]}
+]

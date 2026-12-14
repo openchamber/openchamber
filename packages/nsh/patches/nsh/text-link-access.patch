@@ -1,0 +1,3155 @@
+diff --git a/crates/nsh-core/src/lib.rs b/crates/nsh-core/src/lib.rs
+index 0debd2c..0611dda 100644
+--- a/crates/nsh-core/src/lib.rs
++++ b/crates/nsh-core/src/lib.rs
+@@ -185,6 +185,7 @@ pub use crate::{
+         AttributedText, BackgroundBox, FontExtent, LinePiece, LinkHref, ResolvedTextStyle,
+         SpanTestId, TextAttachment, TextBackground, TextEngine, TextGeometry, TextLayout, TextLine,
+         TextLink, TextOptions, TextPosition, TextSpan, font_data, font_family, keep_font,
++        text_link_stops, text_press_links,
+     },
+     transform::{
+         Decomposed, MAX_TRANSFORMS, Matrix, Transform, TransformKind, TransformOp, translation,
+diff --git a/crates/nsh-core/src/text.rs b/crates/nsh-core/src/text.rs
+index f07061d..89840a2 100644
+--- a/crates/nsh-core/src/text.rs
++++ b/crates/nsh-core/src/text.rs
+@@ -702,6 +702,72 @@ pub struct TextLink {
+     pub focus_stop: bool,
+ }
+ 
++/// The links of `text` that are stops of Tab, in the order Tab reaches
++/// them after their text view: each as its index in
++/// [`AttributedText::links`] and its span's node.
++///
++/// A stop is a link that takes presses and is a
++/// [`focus_stop`](TextLink::focus_stop), and owns characters of its own:
++/// where links nest, the innermost one holds each character (as
++/// [`AttributedText::link_at`] picks it, the first of equal lengths), so a
++/// link whose every character is in a link inside it is none. They come in
++/// text order of the first character each holds, as the web's elements of a
++/// link come in its document (its first element is the stop). Every
++/// platform walks the same list: the web's elements, the headless model's
++/// Tab, the desktops' accessibility objects of links.
++pub fn text_link_stops(text: &AttributedText) -> Vec<(usize, NodeId)> {
++    owned_links(text, |l| l.focus_stop && crate::input::has_press(l.events))
++}
++
++/// The links of `text` that take presses and own characters, in the order
++/// of [`text_link_stops`], stops of Tab or not (`focusable={false}`): the
++/// links assistive technologies read as links of the text. Hidden: the
++/// headless model and the desktops' accessibility read it.
++#[doc(hidden)]
++pub fn text_press_links(text: &AttributedText) -> Vec<(usize, NodeId)> {
++    owned_links(text, |l| crate::input::has_press(l.events))
++}
++
++/// The links of `text` that `stop` takes and that own characters, in text
++/// order of the first character each owns ([`text_link_stops`]).
++fn owned_links(text: &AttributedText, stop: impl Fn(&TextLink) -> bool) -> Vec<(usize, NodeId)> {
++    let links = &text.links;
++    if !links.iter().any(&stop) {
++        return Vec::new();
++    }
++    let mut cuts: Vec<u32> = links
++        .iter()
++        .filter(|l| l.start < l.end)
++        .flat_map(|l| [l.start, l.end])
++        .collect();
++    cuts.sort_unstable();
++    cuts.dedup();
++    // The first character each link holds as the innermost one there.
++    let mut first: Vec<Option<u32>> = vec![None; links.len()];
++    for pair in cuts.windows(2) {
++        let from = pair[0];
++        let owner = links
++            .iter()
++            .enumerate()
++            .filter(|(_, l)| l.start <= from && from < l.end)
++            .min_by_key(|(_, l)| l.end - l.start)
++            .map(|(i, _)| i);
++        if let Some(i) = owner
++            && first[i].is_none()
++        {
++            first[i] = Some(from);
++        }
++    }
++    let mut stops: Vec<(u32, usize)> = first
++        .iter()
++        .enumerate()
++        .filter(|&(i, _)| stop(&links[i]))
++        .filter_map(|(i, at)| Some(((*at)?, i)))
++        .collect();
++    stops.sort_unstable();
++    stops.into_iter().map(|(_, i)| (i, links[i].node)).collect()
++}
++
+ /// A nested `<Text>` span with a `testID` ([`AttributedText::test_ids`]).
+ #[derive(Debug, Clone, PartialEq, Default)]
+ #[non_exhaustive]
+@@ -2548,6 +2614,70 @@ fn font_name(font: &skrifa::FontRef<'_>, id: skrifa::raw::types::NameId) -> Opti
+ mod tests {
+     use super::*;
+ 
++    fn link(start: u32, end: u32, node: NodeId, press: bool, focus_stop: bool) -> TextLink {
++        let mut events = EventMask::default();
++        if press {
++            events.set(crate::ops::EventKind::Press, true);
++        } else {
++            events.set(crate::ops::EventKind::MouseEnter, true);
++            events.set(crate::ops::EventKind::MouseLeave, true);
++        }
++        TextLink {
++            start,
++            end,
++            node,
++            events,
++            focus_stop,
++        }
++    }
++
++    fn linked(text: &str, links: Vec<TextLink>) -> AttributedText {
++        let mut t = AttributedText::default();
++        t.push(text, ResolvedTextStyle::default());
++        t.links = links;
++        t
++    }
++
++    #[test]
++    fn link_stops_are_the_pressable_stops_in_text_order() {
++        // Core pushes links as their spans end: a later link may come first.
++        let t = linked(
++            "see one and two and hint and off",
++            vec![
++                link(12, 15, 3, true, true),
++                link(4, 7, 2, true, true),
++                link(20, 24, 4, false, false),
++                link(29, 32, 5, true, false),
++            ],
++        );
++        assert_eq!(text_link_stops(&t), vec![(1, 2), (0, 3)]);
++        // A link taking presses with `focusable={false}` is read as a link,
++        // no stop of Tab.
++        assert_eq!(text_press_links(&t), vec![(1, 2), (0, 3), (3, 5)]);
++        assert!(text_link_stops(&linked("plain", Vec::new())).is_empty());
++    }
++
++    #[test]
++    fn the_innermost_link_holds_nested_characters() {
++        // "[a [b] c]": the outer link keeps "a " and " c", so both are
++        // stops, the outer first; inner links come first in `links`.
++        let t = linked("a b c", vec![link(2, 3, 7, true, true), link(0, 5, 6, true, true)]);
++        assert_eq!(text_link_stops(&t), vec![(1, 6), (0, 7)]);
++        // "[[b] c]": the inner link's characters come first.
++        let t = linked("b c", vec![link(0, 1, 7, true, true), link(0, 3, 6, true, true)]);
++        assert_eq!(text_link_stops(&t), vec![(0, 7), (1, 6)]);
++        // "[[b]]": the outer link holds no character of its own.
++        let t = linked("b", vec![link(0, 1, 7, true, true), link(0, 1, 6, true, true)]);
++        assert_eq!(text_link_stops(&t), vec![(0, 7)]);
++        // A hint-only link inside a pressable one takes its characters
++        // from it, as `link_at` picks it.
++        let t = linked("abc", vec![link(1, 2, 8, false, false), link(0, 3, 6, true, true)]);
++        assert_eq!(text_link_stops(&t), vec![(1, 6)]);
++        // An empty link holds nothing.
++        let t = linked("abc", vec![link(1, 1, 9, true, true)]);
++        assert!(text_link_stops(&t).is_empty());
++    }
++
+     #[test]
+     fn push_merges_and_counts_utf16() {
+         let mut t = AttributedText::default();
+diff --git a/crates/nsh-dev/src/protocol.rs b/crates/nsh-dev/src/protocol.rs
+index 838f2a7..b1e3097 100644
+--- a/crates/nsh-dev/src/protocol.rs
++++ b/crates/nsh-dev/src/protocol.rs
+@@ -544,7 +544,12 @@ pub struct AccessibilityNode {
+     pub level: Option<u32>,
+     /// Its `accessibilityDescription`.
+     pub description: Option<String>,
+-    /// The nodes inside it, in tree order.
++    /// Where a link of a text goes (its span's `href`); absent for views
++    /// and links without one.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub href: Option<String>,
++    /// The nodes inside it, in tree order, then a text view's links in
++    /// text order.
+     pub children: Vec<AccessibilityNode>,
+ }
+ 
+diff --git a/crates/nsh-platform-linux/src/access.rs b/crates/nsh-platform-linux/src/access.rs
+index 2b51ba1..8aaada6 100644
+--- a/crates/nsh-platform-linux/src/access.rs
++++ b/crates/nsh-platform-linux/src/access.rs
+@@ -20,6 +20,10 @@
+ //! - press handlers and app-drawn window controls as the parameterless `nsh.activate`
+ //!   action, exposed by GTK through AT-SPI's Action interface.
+ //!
++//! The links of a text view's text are widgets of their own inside it,
++//! read as links and pressed through the same action
++//! ([`crate::text_links`]).
++//!
+ //! Not yet supported: `accessible={true}` grouping (children stay
+ //! separate elements; buttons still read the text inside them),
+ //! `accessibilityActions` and live regions, which are
+@@ -232,15 +236,25 @@ gtk::glib::wrapper! {
+ 
+ impl ActivationGroup {
+     fn new(surface: &Rc<Surface>, view: &NshView) -> Self {
++        Self::with_target(activation_group::Target::View(
++            Rc::downgrade(surface),
++            view.downgrade(),
++        ))
++    }
++
++    /// The action of a link of a text ([`crate::text_links`]): it presses
++    /// the link's span.
++    pub(crate) fn for_link(surface: &Rc<Surface>, link: &crate::text_links::LinkProxy) -> Self {
++        Self::with_target(activation_group::Target::Link(
++            Rc::downgrade(surface),
++            link.downgrade(),
++        ))
++    }
++
++    fn with_target(target: activation_group::Target) -> Self {
+         use gtk::glib::subclass::prelude::*;
+         let group: Self = gtk::glib::Object::new();
+-        assert!(
+-            group
+-                .imp()
+-                .target
+-                .set((Rc::downgrade(surface), view.downgrade()))
+-                .is_ok()
+-        );
++        assert!(group.imp().target.set(target).is_ok());
+         group
+     }
+ }
+@@ -252,10 +266,25 @@ mod activation_group {
+     use gtk::{gio, glib};
+ 
+     use super::*;
++    use crate::text_links::LinkProxy;
++
++    /// What the action presses.
++    pub(crate) enum Target {
++        /// A view that takes presses, or an app-drawn window control.
++        View(Weak<Surface>, glib::WeakRef<NshView>),
++        /// A link of a text.
++        Link(Weak<Surface>, glib::WeakRef<LinkProxy>),
++    }
++
++    /// A live [`Target`].
++    enum Live {
++        View(Rc<Surface>, NshView),
++        Link(Rc<Surface>, LinkProxy),
++    }
+ 
+     #[derive(Default)]
+     pub(crate) struct Group {
+-        pub(super) target: OnceCell<(Weak<Surface>, glib::WeakRef<NshView>)>,
++        pub(super) target: OnceCell<Target>,
+     }
+ 
+     #[glib::object_subclass]
+@@ -268,14 +297,19 @@ mod activation_group {
+     impl ObjectImpl for Group {}
+ 
+     impl Group {
+-        fn target(&self) -> Option<(Rc<Surface>, NshView)> {
+-            let (surface, view) = self.target.get()?;
+-            Some((surface.upgrade()?, view.upgrade()?))
++        fn target(&self) -> Option<Live> {
++            Some(match self.target.get()? {
++                Target::View(surface, view) => Live::View(surface.upgrade()?, view.upgrade()?),
++                Target::Link(surface, link) => Live::Link(surface.upgrade()?, link.upgrade()?),
++            })
+         }
+ 
+         fn enabled(&self) -> bool {
+-            self.target()
+-                .is_some_and(|(surface, view)| can_activate(&surface, &view))
++            match self.target() {
++                Some(Live::View(surface, view)) => can_activate(&surface, &view),
++                Some(Live::Link(surface, link)) => crate::text_links::can_press(&surface, &link),
++                None => false,
++            }
+         }
+     }
+ 
+@@ -301,11 +335,17 @@ mod activation_group {
+         }
+         fn change_action_state(&self, _: &str, _: &glib::Variant) {}
+         fn activate_action(&self, name: &str, parameter: Option<&glib::Variant>) {
+-            if name == "activate"
+-                && parameter.is_none()
+-                && let Some((surface, view)) = self.target()
+-            {
+-                activate(&surface, &view);
++            if name != "activate" || parameter.is_some() {
++                return;
++            }
++            match self.target() {
++                Some(Live::View(surface, view)) => activate(&surface, &view),
++                Some(Live::Link(surface, link)) => {
++                    if crate::text_links::can_press(&surface, &link) {
++                        crate::text_links::press(&surface, &link);
++                    }
++                }
++                None => {}
+             }
+         }
+     }
+@@ -426,12 +466,22 @@ pub(crate) fn events_changed(surface: &Rc<Surface>, view: &NshView) {
+ }
+ 
+ fn can_activate(surface: &Surface, view: &NshView) -> bool {
++    let pressable = view
++        .try_state()
++        .is_ok_and(|s| s.events.contains(EventKind::Press) || s.props.window_control.is_some());
++    pressable && admits(surface, view)
++}
++
++/// Whether an assistive technology's press may reach `view` now, whatever
++/// it listens to: enabled, mounted, shown and targetable with every view
++/// around it, outside what a dialog or modal keeps it from. A link of its
++/// text is pressed through it ([`crate::text_links::can_press`]).
++pub(crate) fn admits(surface: &Surface, view: &NshView) -> bool {
+     let (Ok(mounter), Ok(state)) = (surface.mounter.try_borrow(), view.try_state()) else {
+         return false;
+     };
+     let a = &state.props.accessibility;
+-    if !(state.events.contains(EventKind::Press) || state.props.window_control.is_some())
+-        || a.state.disabled
++    if a.state.disabled
+         || a.accessible == Some(false)
+         || !view.is_sensitive()
+         || !view.is_mapped()
+@@ -695,7 +745,12 @@ fn update(view: &NshView) -> bool {
+         apply(view.upcast_ref(), old, &spec);
+     }
+     let label_changed = old.is_some_and(|o| o.label != spec.label);
++    let hidden_changed = old.is_none_or(|o| o.hidden != spec.hidden);
+     let is_text = view.state().text.is_some();
++    if hidden_changed && is_text {
++        // Its links go with it ([`crate::text_links`]).
++        crate::text_links::visibility_changed(view);
++    }
+     if label_changed
+         && live != LiveRegion::None
+         && !is_text
+diff --git a/crates/nsh-platform-linux/src/key_focus.rs b/crates/nsh-platform-linux/src/key_focus.rs
+index fda17c8..0343c93 100644
+--- a/crates/nsh-platform-linux/src/key_focus.rs
++++ b/crates/nsh-platform-linux/src/key_focus.rs
+@@ -241,7 +241,7 @@ pub(crate) fn watch(surface: &Rc<Surface>, window: &gtk::Window) {
+         });
+     });
+     let weak = Rc::downgrade(surface);
+-    let current = RefCell::new(None::<NshView>);
++    let current = RefCell::new(None::<gtk::Widget>);
+     window.connect_focus_widget_notify(move |window| {
+         if let Some(surface) = weak.upgrade() {
+             // The screen reader follows the keyboard focus again.
+@@ -264,7 +264,15 @@ fn focused_stop(surface: &Surface, focus: Option<gtk::Widget>) -> Option<NshView
+ /// no focused view any more.
+ pub(crate) fn focused_view(surface: &Surface, window: &gtk::Window) -> Option<NshView> {
+     let focus = GtkWindowExt::focus(window);
+-    focused_stop(surface, focus.clone()).or_else(|| unfocused_root(surface, window, focus.as_ref()))
++    focused_stop(surface, focus.clone())
++        .or_else(|| focused_link_view(surface, focus.clone()))
++        .or_else(|| unfocused_root(surface, window, focus.as_ref()))
++}
++
++/// The text view of the focused link of a text, when `focus` is one
++/// ([`crate::text_links`]): the view its keys go to and bubble from.
++fn focused_link_view(surface: &Surface, focus: Option<gtk::Widget>) -> Option<NshView> {
++    crate::text_links::focused(surface, focus).and_then(|link| link.text_view())
+ }
+ 
+ /// The root view of `window` when nothing in it has the keyboard focus
+@@ -369,21 +377,34 @@ fn host(widget: Option<&gtk::Widget>) -> Option<gtk::Window> {
+     None
+ }
+ 
+-/// The window's focus moved: the stop it left and the one it reached say so.
+-fn moved(surface: &Surface, window: &gtk::Window, current: &RefCell<Option<NshView>>) {
+-    let next = focused_stop(surface, GtkWindowExt::focus(window));
++/// The window's focus moved: the stop it left and the one it reached say
++/// so, a view or a link of a text ([`crate::text_links`]).
++fn moved(surface: &Surface, window: &gtk::Window, current: &RefCell<Option<gtk::Widget>>) {
++    let focus = GtkWindowExt::focus(window);
++    let next: Option<gtk::Widget> = match focused_stop(surface, focus.clone()) {
++        Some(view) => Some(view.upcast()),
++        None => crate::text_links::focused(surface, focus).map(|link| link.upcast()),
++    };
+     if *current.borrow() == next {
+         return;
+     }
+     let previous = current.replace(next.clone());
+-    if let Some(view) = previous {
+-        view.set_focusable(false);
+-        crate::input::set_state(surface, &view, state::FOCUSED, false);
+-        surface.event(view.id(), EventKind::Blur, EventPayload::None);
++    if let Some(widget) = previous {
++        if let Some(view) = widget.downcast_ref::<NshView>() {
++            view.set_focusable(false);
++            crate::input::set_state(surface, view, state::FOCUSED, false);
++            surface.event(view.id(), EventKind::Blur, EventPayload::None);
++        } else if let Some(link) = widget.downcast_ref::<crate::text_links::LinkProxy>() {
++            crate::text_links::focus_changed(surface, link, false);
++        }
+     }
+-    if let Some(view) = next {
+-        crate::input::set_state(surface, &view, state::FOCUSED, true);
+-        surface.event(view.id(), EventKind::Focus, EventPayload::None);
++    if let Some(widget) = next {
++        if let Some(view) = widget.downcast_ref::<NshView>() {
++            crate::input::set_state(surface, view, state::FOCUSED, true);
++            surface.event(view.id(), EventKind::Focus, EventPayload::None);
++        } else if let Some(link) = widget.downcast_ref::<crate::text_links::LinkProxy>() {
++            crate::text_links::focus_changed(surface, link, true);
++        }
+     }
+ }
+ 
+@@ -444,10 +465,20 @@ pub(crate) fn press(
+         (Some(event), Some(widget)) => crate::chrome::menu_shortcut(surface, widget, event),
+         _ => false,
+     };
++    // A focused link of a text: its text view hears the raw keys, and the
++    // link's defaults apply (`link_defaults`).
++    let link = crate::text_links::focused(surface, focus.clone());
++    // The defaults of what has the focus.
++    let focus_defaults = |view: &NshView| match &link {
++        Some(link) => link_defaults(surface, view, link, keyval, modifiers, repeat),
++        None => defaults(surface, view, keyval, modifiers, repeat),
++    };
+     // No focus at all: the window's root hears the raw keys (a browser's
+     // `document.body`), with no default of a focused stop. A native field
+     // keeps its keys.
+-    let target = match focused_stop(surface, focus.clone()) {
++    let target = match focused_stop(surface, focus.clone())
++        .or_else(|| link.as_ref().and_then(|link| link.text_view()))
++    {
+         Some(view) => Some((view, false)),
+         None => window
+             .as_ref()
+@@ -491,7 +522,7 @@ pub(crate) fn press(
+         if menu_shortcut() {
+             return true;
+         }
+-        return defaults(surface, &view, keyval, modifiers, repeat);
++        return focus_defaults(&view);
+     }
+     // A raw view runs the app's bindings itself, once, before it is
+     // notified: a pass-through binding reports and the key goes on, a
+@@ -555,7 +586,7 @@ pub(crate) fn press(
+     }
+     // Tab's traversal is a default too: it is armed here, then GTK moves the
+     // focus right after this, in the same dispatch.
+-    defaults(surface, &view, keyval, modifiers, repeat)
++    focus_defaults(&view)
+ }
+ 
+ /// Whether a key types text into an input (`captureKeys="text"`): a
+@@ -622,13 +653,49 @@ fn defaults(
+     presses(surface, view, pressing, held, repeat)
+ }
+ 
++/// The defaults of a focused link of a text (`link`, in text view `view`),
++/// as of a focused stop ([`defaults`]): Tab's traversal, its context menu
++/// (the span's when it listens, else the nearest view's from its text
++/// view outwards), and Return and Space pressing it.
++fn link_defaults(
++    surface: &Rc<Surface>,
++    view: &NshView,
++    link: &crate::text_links::LinkProxy,
++    keyval: gdk::Key,
++    modifiers: gdk::ModifierType,
++    repeat: bool,
++) -> bool {
++    if is_tab(keyval) {
++        arm_tab();
++        return false;
++    }
++    let held = crate::input::modifiers(modifiers);
++    let function = (keyval == gdk::Key::F10).then_some(Key::F(10));
++    if core_input::opens_context_menu(keyval == gdk::Key::Menu, function, held) {
++        let rtl = surface.mounter.try_borrow().is_ok_and(|m| m.rtl);
++        return crate::text_links::context_menu(surface, link, rtl)
++            || show_context_menu(surface, view);
++    }
++    let pressing = match keyval {
++        gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => Key::Enter,
++        gdk::Key::space => Key::Char(' '),
++        _ => return false,
++    };
++    if !core_input::presses_focused_control(pressing, held) {
++        return false;
++    }
++    // A repeat is consumed without pressing again, as a view's is.
++    repeat || crate::text_links::press(surface, link)
++}
++
+ /// Whether `focus` (a window's focus widget) is a stop that Return and
+-/// Space press: one of the surface's views that takes presses. The app's
+-/// bindings of those keys then give way to it, but for the focus' own
+-/// (`Keymap::find_at`).
++/// Space press: one of the surface's views that takes presses, or a link
++/// of a text. The app's bindings of those keys then give way to it, but
++/// for the focus' own (`Keymap::find_at`).
+ pub(crate) fn is_control(surface: &Surface, focus: &gtk::Widget) -> bool {
+     focused_stop(surface, Some(focus.clone()))
+         .is_some_and(|view| view.state().events.contains(EventKind::Press))
++        || crate::text_links::focused(surface, Some(focus.clone())).is_some()
+ }
+ 
+ /// Return and Space press the focused stop `view` when it takes presses
+@@ -660,6 +727,10 @@ fn presses(
+ #[cfg(feature = "dev")]
+ pub(crate) fn press_key(surface: &Surface, stroke: nsh_core::keymap::Keystroke) -> bool {
+     let focus = crate::window::key_window(surface).and_then(|w| GtkWindowExt::focus(&w));
++    if let Some(link) = crate::text_links::focused(surface, focus.clone()) {
++        return core_input::presses_focused_control(stroke.key, stroke.modifiers)
++            && crate::text_links::press(surface, &link);
++    }
+     focused_stop(surface, focus)
+         .is_some_and(|view| presses(surface, &view, stroke.key, stroke.modifiers, false))
+ }
+@@ -1086,6 +1157,176 @@ mod tests {
+         });
+     }
+ 
++    /// What the links of [`TextLinkStops`] and the view after them heard.
++    #[derive(Clone)]
++    struct LinkLog(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
++
++    /// A paragraph with two links, then a view that takes presses.
++    #[nsh_core::element::component]
++    fn TextLinkStops() -> impl nsh_core::element::IntoElement {
++        use nsh_core::prelude::*;
++
++        let log = engine_context::<LinkLog>().unwrap().0.clone();
++        let link = |name: &'static str| {
++            let (press, focus, blur) = (log.clone(), log.clone(), log.clone());
++            text(name)
++                .on_press(move || press.lock().unwrap().push(format!("press {name}")))
++                .on(EventKind::Focus, move |_: &EventPayload| {
++                    focus.lock().unwrap().push(format!("focus {name}"));
++                })
++                .on(EventKind::Blur, move |_: &EventPayload| {
++                    blur.lock().unwrap().push(format!("blur {name}"));
++                })
++        };
++        let after = log.clone();
++        view()
++            .child(
++                text("Read ")
++                    .test_id("linked")
++                    .w(px(190.0))
++                    .child(link("Terms"))
++                    .child(" or ")
++                    .child(link("Help")),
++            )
++            .child(
++                view()
++                    .test_id("after")
++                    .w(px(100.0))
++                    .h(px(40.0))
++                    .on_press(move || after.lock().unwrap().push("press after".into())),
++            )
++    }
++
++    /// The links of a text are links to assistive technologies, over their
++    /// characters, and stops of Tab after their text, in text order, that
++    /// Return, Space and AT-SPI's action press.
++    #[test]
++    fn links_of_a_text_are_read_and_reached_by_tab() {
++        run(|| {
++            let surface = surface();
++            let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
++            let mut config =
++                nsh_engine::EngineConfig::new(nsh_engine::Root::of::<TextLinkStops>());
++            config.context = config.context.with(LinkLog(log.clone()));
++            surface.start(config);
++            let window = show(&surface);
++            let find = |name| {
++                surface
++                    .mounter
++                    .borrow()
++                    .views
++                    .values()
++                    .find(|view| view.state().props.test_id.as_deref() == Some(name))
++                    .filter(|view| view.is_mapped())
++                    .cloned()
++            };
++            assert!(wait_until(|| {
++                find("linked").is_some_and(|text| {
++                    let links = crate::text_links::proxies(&text);
++                    links.len() == 2 && links.iter().all(|l| l.width() > 0)
++                }) && find("after").is_some()
++            }));
++            let text = find("linked").unwrap();
++            let after = find("after").unwrap();
++            let links = crate::text_links::proxies(&text);
++            let (terms, help) = (links[0].clone(), links[1].clone());
++            // Read as links named by their characters, inside their text,
++            // the first before the second; the paragraph keeps its text.
++            assert_eq!(text.accessible_role(), gtk::AccessibleRole::Label);
++            for (link, name) in [(&terms, "Terms"), (&help, "Help")] {
++                assert_eq!(link.accessible_role(), gtk::AccessibleRole::Link);
++                assert_eq!(link.link_name(), name);
++                let b = link.compute_bounds(&text).expect("placed in its text");
++                assert!(
++                    b.x() >= 0.0
++                        && b.y() >= 0.0
++                        && b.x() + b.width() <= text.width() as f32 + 1.0
++                        && b.y() + b.height() <= text.height() as f32 + 1.0,
++                    "{name} at {b:?} in {}x{}",
++                    text.width(),
++                    text.height()
++                );
++            }
++            let (t, h) = (
++                terms.compute_bounds(&text).unwrap(),
++                help.compute_bounds(&text).unwrap(),
++            );
++            assert!(t.x() < h.x() || t.y() < h.y(), "Terms comes first");
++            assert_eq!(
++                text.first_accessible_child()
++                    .and_downcast::<crate::text_links::LinkProxy>()
++                    .as_ref(),
++                Some(&terms)
++            );
++            let flush = || {
++                let (sent, received) = std::sync::mpsc::channel();
++                surface.control(|control| {
++                    control.flush(move |done| {
++                        let _ = sent.send(done);
++                    });
++                });
++                assert!(wait_until(|| received.try_recv() == Ok(true)));
++            };
++            let key = |k: gdk::Key| {
++                press(
++                    &surface,
++                    Some(window.upcast_ref()),
++                    None,
++                    k,
++                    keycode(k),
++                    gdk::ModifierType::empty(),
++                    0,
++                )
++            };
++            let release = |k: gdk::Key| {
++                crate::keyboard::released(
++                    &surface,
++                    Some(&window),
++                    focused_view(&surface, &window).as_ref(),
++                    k,
++                    keycode(k),
++                    gdk::ModifierType::empty(),
++                    0,
++                    None,
++                );
++            };
++            // Tab: the first link, then the second, then the view after.
++            tab(&window);
++            assert!(terms.is_focus());
++            assert!(is_control(&surface, terms.upcast_ref()));
++            assert!(key(gdk::Key::Return), "Return presses the link");
++            release(gdk::Key::Return);
++            flush();
++            tab(&window);
++            assert!(help.is_focus());
++            assert!(!terms.is_focusable(), "unfocusable again once left");
++            assert!(key(gdk::Key::space), "Space presses the link");
++            release(gdk::Key::space);
++            flush();
++            tab(&window);
++            assert!(after.is_focus());
++            flush();
++            assert_eq!(
++                *log.lock().unwrap(),
++                [
++                    "focus Terms",
++                    "press Terms",
++                    "blur Terms",
++                    "focus Help",
++                    "press Help",
++                    "blur Help",
++                ]
++            );
++            // AT-SPI's Action presses a link without moving the focus.
++            log.lock().unwrap().clear();
++            terms.activate_action("nsh.activate", None).unwrap();
++            flush();
++            assert_eq!(*log.lock().unwrap(), ["press Terms"]);
++            assert!(after.is_focus());
++            window.destroy();
++        });
++    }
++
+     #[test]
+     fn a_held_return_presses_a_stop_once() {
+         repeated_return(false);
+diff --git a/crates/nsh-platform-linux/src/keymap.rs b/crates/nsh-platform-linux/src/keymap.rs
+index 69a3af5..3c33964 100644
+--- a/crates/nsh-platform-linux/src/keymap.rs
++++ b/crates/nsh-platform-linux/src/keymap.rs
+@@ -384,7 +384,7 @@ pub(crate) fn typed(surface: &Surface, event: &gtk::gdk::Event, repeat: bool) ->
+     focus.editing = root
+         .root()
+         .and_then(|r| r.focus())
+-        .is_some_and(|focus| !focus.is::<NshView>());
++        .is_some_and(|focus| !is_key_stop(&focus));
+     let modifiers = typed_modifiers(key.modifier_state(), key.consumed_modifiers());
+     match keymap.find_typed(root.id(), &text, modifiers, focus, repeat, false) {
+         KeyMatch::Fire(id) => {
+@@ -484,6 +484,12 @@ fn controller_acts(state: &KeymapState) -> bool {
+     !state.raw_fired.get()
+ }
+ 
++/// Whether the focus widget `focus` is a view or a link of a text
++/// ([`crate::text_links`]), not a field editing text (or a hosted widget).
++fn is_key_stop(focus: &gtk::Widget) -> bool {
++    focus.is::<NshView>() || focus.is::<crate::text_links::LinkProxy>()
++}
++
+ fn event_root(surface: &Surface, event: &gtk::gdk::Event) -> NshView {
+     event
+         .surface()
+@@ -498,7 +504,7 @@ fn fires<'a>(surface: &'a Surface, root: &NshView) -> impl Fn(&KeyBinding) -> bo
+     let in_window = focus
+         .as_ref()
+         .is_none_or(|focus| focus.is_ancestor(root) || focus == root.upcast_ref::<gtk::Widget>());
+-    let editing = focus.as_ref().is_some_and(|focus| !focus.is::<NshView>());
++    let editing = focus.as_ref().is_some_and(|focus| !is_key_stop(focus));
+     let control = in_window
+         && !editing
+         && focus
+diff --git a/crates/nsh-platform-linux/src/lib.rs b/crates/nsh-platform-linux/src/lib.rs
+index 7e798f3..2d6ea6f 100644
+--- a/crates/nsh-platform-linux/src/lib.rs
++++ b/crates/nsh-platform-linux/src/lib.rs
+@@ -65,6 +65,7 @@ mod synth;
+ mod system;
+ mod text;
+ mod text_input;
++mod text_links;
+ mod transition;
+ mod tray;
+ mod view;
+diff --git a/crates/nsh-platform-linux/src/mount.rs b/crates/nsh-platform-linux/src/mount.rs
+index 59d1ade..5a0f498 100644
+--- a/crates/nsh-platform-linux/src/mount.rs
++++ b/crates/nsh-platform-linux/src/mount.rs
+@@ -276,6 +276,7 @@ impl Mounter {
+                     }
+                     crate::selectable_view::touched(surface, view);
+                     crate::access::text_changed(view);
++                    crate::text_links::sync(surface, view);
+                 }
+             }
+             MountItem::Events { id, events } => {
+@@ -500,7 +501,12 @@ impl Mounter {
+             Command::Focus => match view {
+                 Some(view) if view.kind() == ViewKind::Input => crate::text_input::focus(view),
+                 Some(view) => crate::key_focus::focus(view),
+-                None => {}
++                // A link of a text ([`crate::text_links`]).
++                None => {
++                    if let Some(link) = crate::text_links::find(self.views.values(), id) {
++                        crate::text_links::focus(&link);
++                    }
++                }
+             },
+             // A view that is not an input lets go of its own focus only: an
+             // input editing elsewhere keeps it. The root (`dismiss_keyboard`)
+@@ -509,6 +515,11 @@ impl Mounter {
+                 Some(view) if view.kind() == ViewKind::Input => crate::text_input::blur(view),
+                 Some(view) if id != ROOT_ID => crate::key_focus::blur(view),
+                 _ if id == ROOT_ID => crate::text_input::blur_all(surface),
++                None => {
++                    if let Some(link) = crate::text_links::find(self.views.values(), id) {
++                        crate::text_links::blur(&link);
++                    }
++                }
+                 _ => {}
+             },
+             Command::SetSelection { start, end } => {
+diff --git a/crates/nsh-platform-linux/src/scroll.rs b/crates/nsh-platform-linux/src/scroll.rs
+index 890f0b5..aeca56c 100644
+--- a/crates/nsh-platform-linux/src/scroll.rs
++++ b/crates/nsh-platform-linux/src/scroll.rs
+@@ -688,7 +688,9 @@ fn key_pressed(
+ /// Whether `widget` belongs to a hosted widget (a web view, a video's
+ /// controls), which handles the keyboard itself.
+ fn native_owner(widget: &gtk::Widget) -> bool {
+-    !widget.is::<NshView>() && widget.ancestor(NshView::static_type()).is_some()
++    !widget.is::<NshView>()
++        && !widget.is::<crate::text_links::LinkProxy>()
++        && widget.ancestor(NshView::static_type()).is_some()
+ }
+ 
+ /// `widget` if it is a view, or the view it is hosted in.
+diff --git a/crates/nsh-platform-linux/src/text.rs b/crates/nsh-platform-linux/src/text.rs
+index 14c94db..c7d24c1 100644
+--- a/crates/nsh-platform-linux/src/text.rs
++++ b/crates/nsh-platform-linux/src/text.rs
+@@ -2706,6 +2706,24 @@ pub(crate) fn lines(state: &ViewState, ox: f32, oy: f32) -> Option<Vec<nsh_testi
+     )
+ }
+ 
++/// The rectangles (view coordinates) of the characters `start..end` of
++/// the text the view draws, one a line ([`LinuxLayout::range_rects`]):
++/// where a link of the text is ([`crate::text_links`]).
++pub(crate) fn range_rects(state: &ViewState, start: u32, end: u32) -> Vec<Bounds<Points>> {
++    let Some(drawn) = state.text.as_ref() else {
++        return Vec::new();
++    };
++    let Some(layout) = drawn.layout.downcast::<LinuxLayout>() else {
++        return Vec::new();
++    };
++    let mut out = Vec::new();
++    layout.range_rects(start..end, &mut out);
++    for rect in &mut out {
++        rect.origin = rect.origin + drawn.content.origin;
++    }
++    out
++}
++
+ /// The UTF-16 offset of the character at `(x, y)` (view coordinates), for
+ /// presses on nested text links.
+ pub(crate) fn char_at(state: &ViewState, x: f32, y: f32) -> Option<u32> {
+diff --git a/crates/nsh-platform-linux/src/text_links.rs b/crates/nsh-platform-linux/src/text_links.rs
+new file mode 100644
+index 0000000..7589ed8
+--- /dev/null
++++ b/crates/nsh-platform-linux/src/text_links.rs
+@@ -0,0 +1,538 @@
++//! The links of a text view's text as widgets of their own.
++//!
++//! A link of a text (a nested `<Text onPress>`, a `TextView`'s Markdown
++//! link) is a span of its paragraph, not a view: the core sends it in the
++//! text's [`nsh_core::TextLink`]s. GTK 4.14 gives an accessible object
++//! that is not a widget no AT-SPI Action and no focus events, so each link
++//! that takes presses and owns characters ([`nsh_core::text_press_links`])
++//! gets a [`LinkProxy`]: a widget inside its text view's [`NshView`] that
++//! draws nothing and takes no pointer (presses on the characters stay the
++//! text view's, [`crate::input`]), read as a link named by its characters,
++//! placed over them (the union of its lines' rectangles).
++//!
++//! A link that is a stop of Tab ([`nsh_core::text_link_stops`]) is one in
++//! GTK's focus chain, after its text view and in text order, as NSH's key
++//! stops are ([`crate::key_focus`]): only while Tab moves the focus or
++//! `focus()` asks. Focused, it reports `FOCUSED`, `onFocus` and `onBlur`
++//! for its span's node, Return and Space press it, and its text view draws
++//! the focus ring over its characters. AT-SPI's Action presses it through
++//! `nsh.activate` ([`crate::access::ActivationGroup`]).
++//!
++//! `Text` items come again on every relayout: proxies are kept by their
++//! link's node and updated, and go with their links. GTK 4.14 has no URL
++//! property for a link: its `href` is not given.
++
++use std::{cell::RefCell, rc::Rc};
++
++use gtk4::{self as gtk, accessible, glib, graphene, gsk, prelude::*, subclass::prelude::*};
++use nsh_core::{
++    Bounds, EventKind, EventMask, EventPayload, NodeId, Points,
++    geometry::{bounds, point, size},
++    tailwind::state,
++};
++
++use crate::{surface::Surface, view::NshView};
++
++/// What a [`LinkProxy`] stands for.
++#[derive(Debug, Clone, Default, PartialEq)]
++pub(crate) struct Link {
++    /// The span's node.
++    node: NodeId,
++    /// Its listeners.
++    events: EventMask,
++    /// A stop of Tab ([`nsh_core::text_link_stops`]).
++    stop: bool,
++    /// Its characters, its accessible name.
++    name: String,
++    /// Where its characters are, a rectangle a line (its text view's
++    /// coordinates).
++    rects: Vec<Bounds<Points>>,
++}
++
++impl Link {
++    /// The rectangle around all its lines; `None` when none of its
++    /// characters is laid out (cut by `numberOfLines`).
++    fn bounds(&self) -> Option<Bounds<Points>> {
++        let first = self.rects.first()?;
++        let (mut x0, mut y0) = (first.origin.x.0, first.origin.y.0);
++        let (mut x1, mut y1) = (x0 + first.size.width.0, y0 + first.size.height.0);
++        for r in &self.rects[1..] {
++            x0 = x0.min(r.origin.x.0);
++            y0 = y0.min(r.origin.y.0);
++            x1 = x1.max(r.origin.x.0 + r.size.width.0);
++            y1 = y1.max(r.origin.y.0 + r.size.height.0);
++        }
++        Some(bounds(
++            point(Points(x0), Points(y0)),
++            size(Points(x1 - x0), Points(y1 - y0)),
++        ))
++    }
++}
++
++mod imp {
++    use super::*;
++
++    #[derive(Default)]
++    pub(crate) struct LinkProxy {
++        pub(super) link: RefCell<Link>,
++    }
++
++    #[glib::object_subclass]
++    impl ObjectSubclass for LinkProxy {
++        const NAME: &'static str = "NshTextLink";
++        type Type = super::LinkProxy;
++        type ParentType = gtk::Widget;
++
++        fn class_init(klass: &mut Self::Class) {
++            klass.set_accessible_role(gtk::AccessibleRole::Link);
++        }
++    }
++
++    impl ObjectImpl for LinkProxy {}
++
++    impl WidgetImpl for LinkProxy {
++        fn focus(&self, direction: gtk::DirectionType) -> bool {
++            // A stop only while Tab moves the focus, as views are
++            // (`key_focus::offer`).
++            let obj = self.obj();
++            let tabbing = crate::key_focus::tabbing();
++            if tabbing {
++                obj.set_focusable(obj.is_stop());
++            }
++            let moved = self.parent_focus(direction);
++            if tabbing && !obj.is_focus() {
++                obj.set_focusable(false);
++            }
++            moved
++        }
++
++        fn measure(&self, _orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
++            // Its text view places it over its characters.
++            (0, 0, -1, -1)
++        }
++
++        fn snapshot(&self, _snapshot: &gtk::Snapshot) {
++            // Its text view draws its characters and its focus ring.
++        }
++    }
++}
++
++glib::wrapper! {
++    /// A link of a text view's text, as assistive technologies and the
++    /// keyboard reach it.
++    pub(crate) struct LinkProxy(ObjectSubclass<imp::LinkProxy>)
++        @extends gtk::Widget,
++        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
++}
++
++impl LinkProxy {
++    fn new(surface: &Rc<Surface>, link: Link) -> Self {
++        let proxy: LinkProxy = glib::Object::new();
++        // The text view takes the pointer: presses on the characters are
++        // routed to the link there.
++        proxy.set_can_target(false);
++        proxy.set_focusable(false);
++        let group = crate::access::ActivationGroup::for_link(surface, &proxy);
++        proxy.insert_action_group("nsh", Some(&group));
++        proxy.set_name(&link.name);
++        proxy.set_child_visible(!link.rects.is_empty());
++        *proxy.imp().link.borrow_mut() = link;
++        proxy
++    }
++
++    /// Its span's node.
++    pub(crate) fn node(&self) -> NodeId {
++        self.imp().link.borrow().node
++    }
++
++    /// Its accessible name: its characters.
++    #[cfg(test)]
++    pub(crate) fn link_name(&self) -> String {
++        self.imp().link.borrow().name.clone()
++    }
++
++    /// The text view it is a link of.
++    pub(crate) fn text_view(&self) -> Option<NshView> {
++        self.parent().and_downcast()
++    }
++
++    /// Where it goes in its text view: around its characters.
++    pub(crate) fn rect(&self) -> Bounds<Points> {
++        self.imp().link.borrow().bounds().unwrap_or_default()
++    }
++
++    fn set_name(&self, name: &str) {
++        self.update_property(&[accessible::Property::Label(name)]);
++    }
++
++    /// Takes `link`, its link as the text has it now.
++    fn update(&self, link: Link) {
++        let (renamed, shown) = {
++            let old = self.imp().link.borrow();
++            if *old == link {
++                return;
++            }
++            (old.name != link.name, !link.rects.is_empty())
++        };
++        if renamed {
++            self.set_name(&link.name);
++        }
++        *self.imp().link.borrow_mut() = link;
++        if self.is_child_visible() != shown {
++            if !shown {
++                let_go(self);
++            }
++            self.set_child_visible(shown);
++        }
++    }
++
++    /// Whether Tab stops at it (and it may keep the focus): a stop of its
++    /// text, laid out, in a text view the keyboard and the pointer reach
++    /// (as [`crate::key_focus::is_stop`] has a view).
++    pub(crate) fn is_stop(&self) -> bool {
++        if !self.imp().link.borrow().stop || !self.is_visible() || !self.is_child_visible() {
++            return false;
++        }
++        let Some(view) = self.text_view() else {
++            return false;
++        };
++        {
++            let Ok(s) = view.try_state() else {
++                return false;
++            };
++            if s.style.hidden || s.props.accessibility.state.disabled {
++                return false;
++            }
++        }
++        view.can_target() && view.is_visible()
++    }
++
++    /// Whether it takes presses.
++    fn presses(&self) -> bool {
++        self.imp()
++            .link
++            .try_borrow()
++            .is_ok_and(|l| nsh_core::input::has_press(l.events))
++    }
++}
++
++/// The link proxies of text view `view`, in text order.
++pub(crate) fn proxies(view: &NshView) -> Vec<LinkProxy> {
++    let mut out = Vec::new();
++    let mut child = view.first_child();
++    while let Some(widget) = child {
++        child = widget.next_sibling();
++        if let Ok(proxy) = widget.downcast::<LinkProxy>() {
++            out.push(proxy);
++        }
++    }
++    out
++}
++
++/// The links `view`'s text has now, in text order.
++fn wanted(view: &NshView) -> Vec<Link> {
++    let s = view.state();
++    let Some(drawn) = &s.text else {
++        return Vec::new();
++    };
++    let text = &drawn.text;
++    if text.links.is_empty() {
++        return Vec::new();
++    }
++    let stops: Vec<NodeId> = nsh_core::text_link_stops(text)
++        .into_iter()
++        .map(|(_, node)| node)
++        .collect();
++    nsh_core::text_press_links(text)
++        .into_iter()
++        .map(|(i, node)| {
++            let l = &text.links[i];
++            Link {
++                node,
++                events: l.events,
++                stop: stops.contains(&node),
++                name: characters(&text.text, l.start, l.end),
++                rects: crate::text::range_rects(&s, l.start, l.end),
++            }
++        })
++        .collect()
++}
++
++/// The characters of `text` from UTF-16 offset `start` to `end`, without
++/// the placeholders of attachments, trimmed.
++fn characters(text: &str, start: u32, end: u32) -> String {
++    let mut at = 0;
++    let out: String = text
++        .chars()
++        .filter(|c| {
++            let here = at;
++            at += c.len_utf16() as u32;
++            here >= start && at <= end && *c != nsh_core::ATTACHMENT_CHAR
++        })
++        .collect();
++    out.trim().to_owned()
++}
++
++/// Whether assistive technologies and the keyboard leave `view`'s links
++/// out: it is hidden, or hides its subtree from assistive technologies.
++fn hidden(view: &NshView) -> bool {
++    let s = view.state();
++    s.style.hidden || s.props.accessibility.hidden
++}
++
++/// Text view `view` got its text: its link proxies follow its links.
++pub(crate) fn sync(surface: &Rc<Surface>, view: &NshView) {
++    let wanted = wanted(view);
++    let existing = proxies(view);
++    if wanted.is_empty() && existing.is_empty() {
++        return;
++    }
++    let was_draw_extra = view.uses_draw_extra();
++    for proxy in &existing {
++        if !wanted.iter().any(|l| l.node == proxy.node()) {
++            let_go(proxy);
++            proxy.unparent();
++        }
++    }
++    let hidden = hidden(view);
++    let mut kept = Vec::with_capacity(wanted.len());
++    for link in wanted {
++        let proxy = match existing.iter().find(|p| p.node() == link.node) {
++            Some(proxy) => {
++                proxy.update(link);
++                proxy.clone()
++            }
++            None => LinkProxy::new(surface, link),
++        };
++        if hidden {
++            let_go(&proxy);
++        }
++        proxy.set_visible(!hidden);
++        kept.push(proxy);
++    }
++    // In text order, after the text's attachments: the order assistive
++    // technologies read them in.
++    if proxies(view) != kept {
++        for proxy in &kept {
++            proxy.insert_before(view, None::<&gtk::Widget>);
++        }
++    }
++    for proxy in &kept {
++        if proxy.is_focus() && !proxy.is_stop() {
++            let_go(proxy);
++        }
++    }
++    if was_draw_extra != view.uses_draw_extra() {
++        view.sync_overflow();
++        view.moved();
++    }
++    view.queue_allocate();
++}
++
++/// Text view `view` was hidden or shown, to assistive technologies or on
++/// screen: its links follow.
++pub(crate) fn visibility_changed(view: &NshView) {
++    let hidden = hidden(view);
++    for proxy in proxies(view) {
++        if hidden {
++            let_go(&proxy);
++        }
++        proxy.set_visible(!hidden);
++    }
++}
++
++/// The proxy of the link of node `node`, among the texts of `views`.
++pub(crate) fn find<'a>(
++    views: impl IntoIterator<Item = &'a NshView>,
++    node: NodeId,
++) -> Option<LinkProxy> {
++    views
++        .into_iter()
++        .filter(|view| {
++            view.try_state().is_ok_and(|s| {
++                s.text
++                    .as_ref()
++                    .is_some_and(|t| t.text.links.iter().any(|l| l.node == node))
++            })
++        })
++        .find_map(|view| proxies(view).into_iter().find(|p| p.node() == node))
++}
++
++/// `focus()` on a link: the focus moves to it as Tab moves it there, if
++/// it is a stop (as [`crate::key_focus::focus`] moves it to a view).
++pub(crate) fn focus(proxy: &LinkProxy) {
++    if !proxy.is_stop() || proxy.is_focus() {
++        return;
++    }
++    proxy.set_focusable(true);
++    if !proxy.grab_focus() {
++        proxy.set_focusable(false);
++    }
++}
++
++/// `blur()` on a link, when it has the focus.
++pub(crate) fn blur(proxy: &LinkProxy) {
++    let_go(proxy);
++}
++
++/// The focus leaves `proxy` (its window's watcher reports the blur).
++fn let_go(proxy: &LinkProxy) {
++    if proxy.is_focus()
++        && let Some(root) = proxy.root()
++    {
++        root.set_focus(None::<&gtk::Widget>);
++    }
++}
++
++/// The link proxy `focus` (a window's focus widget) is, when it is one of
++/// `surface`'s and a stop.
++pub(crate) fn focused(surface: &Surface, focus: Option<gtk::Widget>) -> Option<LinkProxy> {
++    let proxy = focus.and_downcast::<LinkProxy>()?;
++    let view = proxy.text_view()?;
++    (crate::window::holds(surface, &view) && proxy.is_stop()).then_some(proxy)
++}
++
++/// The keyboard focus came to `proxy` (`on`) or left it: its span is
++/// `focus:` and hears `onFocus`, or no longer and hears `onBlur`, as the
++/// web reports a link's focus; its text view draws the ring or takes it
++/// off.
++pub(crate) fn focus_changed(surface: &Surface, proxy: &LinkProxy, on: bool) {
++    let node = proxy.node();
++    if !on {
++        proxy.set_focusable(false);
++    }
++    surface.control(|c| c.set_states(node, if on { state::FOCUSED } else { 0 }));
++    let kind = if on { EventKind::Focus } else { EventKind::Blur };
++    surface.event(node, kind, EventPayload::None);
++    if let Some(view) = proxy.text_view() {
++        view.redraw();
++    }
++}
++
++/// Presses `proxy`'s link without a pointer (Return, Space): its span
++/// hears `onPressDown`, `onPressUp` and `onPress`, as a view does
++/// ([`crate::input::activate`]). Whether it takes presses.
++pub(crate) fn press(surface: &Surface, proxy: &LinkProxy) -> bool {
++    let (node, events) = {
++        let link = proxy.imp().link.borrow();
++        (link.node, link.events)
++    };
++    if !nsh_core::input::has_press(events) {
++        return false;
++    }
++    for kind in [EventKind::PressDown, EventKind::PressUp, EventKind::Press] {
++        if events.contains(kind) {
++            surface.event(node, kind, EventPayload::None);
++        }
++    }
++    true
++}
++
++/// Whether an assistive technology may press `proxy` now: it takes
++/// presses, and its text view is one a press may reach
++/// ([`crate::access::admits`]).
++pub(crate) fn can_press(surface: &Surface, proxy: &LinkProxy) -> bool {
++    proxy.presses()
++        && proxy.is_visible()
++        && proxy.is_child_visible()
++        && proxy
++            .text_view()
++            .is_some_and(|view| crate::access::admits(surface, &view))
++}
++
++/// Shift+F10 or the Menu key on focused `proxy`: its span hears
++/// `onContextMenu` at the bottom-start corner of its first line, when it
++/// listens. Whether it did.
++pub(crate) fn context_menu(surface: &Surface, proxy: &LinkProxy, rtl: bool) -> bool {
++    let (node, listens, first) = {
++        let link = proxy.imp().link.borrow();
++        (
++            link.node,
++            link.events.contains(EventKind::ContextMenu),
++            link.rects.first().copied(),
++        )
++    };
++    let (Some(first), Some(view)) = (first, proxy.text_view()) else {
++        return false;
++    };
++    if !listens {
++        return false;
++    }
++    // In the text view, at its first line's bottom-start corner.
++    let anchor = nsh_core::input::context_menu_anchor(first.size, rtl);
++    let position = first.origin + anchor;
++    let (x, y) = view
++        .compute_point(
++            &crate::window::root_of(surface, &view),
++            &graphene::Point::new(position.x.0, position.y.0),
++        )
++        .map_or((position.x.0, position.y.0), |p| (p.x(), p.y()));
++    let event = nsh_core::ContextMenuEvent::new(
++        position,
++        point(Points(x), Points(y)),
++        Default::default(),
++        None,
++    );
++    surface.event(node, EventKind::ContextMenu, EventPayload::ContextMenu(event));
++    true
++}
++
++/// The width of the focus ring around a link's characters (points).
++const RING_WIDTH: f32 = 2.0;
++
++/// Draws the focus ring of text view `view`'s focused link, if one has the
++/// keyboard focus: GTK's ring (two points of the accent blue at half
++/// strength, rounded) around each of its lines, as the web outlines each
++/// element of a link. It reaches one point beyond the characters, inside
++/// the margin text widens its damage by.
++pub(crate) fn draw_focus(snapshot: &gtk::Snapshot, view: &NshView) {
++    let mut child = view.first_child();
++    while let Some(widget) = child {
++        child = widget.next_sibling();
++        let Some(proxy) = widget.downcast_ref::<LinkProxy>() else {
++            continue;
++        };
++        if !proxy.is_focus() {
++            continue;
++        }
++        let color = gtk::gdk::RGBA::new(0.208, 0.518, 0.894, 0.5);
++        for r in &proxy.imp().link.borrow().rects {
++            let reach = RING_WIDTH / 2.0;
++            let rect = graphene::Rect::new(
++                r.origin.x.0 - reach,
++                r.origin.y.0 - reach,
++                r.size.width.0 + 2.0 * reach,
++                r.size.height.0 + 2.0 * reach,
++            );
++            snapshot.append_border(
++                &gsk::RoundedRect::from_rect(rect, 3.0),
++                &[RING_WIDTH; 4],
++                &[color; 4],
++            );
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_link_is_named_by_its_characters() {
++        assert_eq!(characters("Agree to the Terms 🙂 now", 13, 21), "Terms 🙂");
++        assert_eq!(characters("a \u{FFFC} b", 0, 5), "a  b");
++    }
++
++    #[test]
++    fn a_links_bounds_hold_all_its_lines() {
++        let rect = |x: f32, y: f32, w: f32, h: f32| {
++            bounds(point(Points(x), Points(y)), size(Points(w), Points(h)))
++        };
++        let link = Link {
++            rects: vec![rect(120.0, 0.0, 80.0, 20.0), rect(0.0, 20.0, 40.0, 20.0)],
++            ..Default::default()
++        };
++        assert_eq!(link.bounds(), Some(rect(0.0, 0.0, 200.0, 40.0)));
++        assert_eq!(Link::default().bounds(), None);
++    }
++}
+diff --git a/crates/nsh-platform-linux/src/view.rs b/crates/nsh-platform-linux/src/view.rs
+index e011993..6103d37 100644
+--- a/crates/nsh-platform-linux/src/view.rs
++++ b/crates/nsh-platform-linux/src/view.rs
+@@ -758,6 +758,9 @@ mod imp {
+             crate::shader::draw(snapshot, &state);
+             crate::gpu::draw(snapshot, &state);
+             crate::text::draw(snapshot, &state);
++            if state.text.is_some() {
++                crate::text_links::draw_focus(snapshot, &obj);
++            }
+             // The surface's own scale, fractional ones included.
+             let scale = surface_scale(&*obj) as f64;
+             crate::image::draw(snapshot, &state, scale as f32);
+@@ -915,6 +918,20 @@ mod imp {
+                     );
+                     continue;
+                 }
++                // A link of its text, over the link's characters
++                // ([`crate::text_links`]).
++                if let Some(link) = widget.downcast_ref::<crate::text_links::LinkProxy>() {
++                    let rect = link.rect();
++                    let t = placement(rect.origin.x.0, rect.origin.y.0, None, scale);
++                    widget.measure(gtk::Orientation::Horizontal, -1);
++                    widget.allocate(
++                        rect.size.width.0.ceil().max(0.0) as i32,
++                        rect.size.height.0.ceil().max(0.0) as i32,
++                        -1,
++                        Some(t),
++                    );
++                    continue;
++                }
+                 // Popovers (context menus) size and place themselves, on
+                 // their parent's allocation.
+                 if let Some(popover) = widget.downcast_ref::<gtk::Popover>() {
+diff --git a/crates/nsh-platform-macos/src/access/text_spans.rs b/crates/nsh-platform-macos/src/access/text_spans.rs
+index 39f245a..e5d0d96 100644
+--- a/crates/nsh-platform-macos/src/access/text_spans.rs
++++ b/crates/nsh-platform-macos/src/access/text_spans.rs
+@@ -1,5 +1,8 @@
+ //! Drawn text's inline links as native accessibility elements. Plain stretches
+ //! stay between links in document order; a press targets the span's core node.
++//! A link reads its span's `href` as its `AXURL`, opens its context menu on
++//! `AXShowMenu`, and is the focused element while it has the keyboard focus
++//! ([`crate::text_links`]).
+ 
+ use std::{collections::BTreeMap, ops::Range, rc::Rc, sync::Arc};
+ 
+@@ -12,10 +15,11 @@ use objc2::{
+     sel,
+ };
+ use objc2_app_kit::{
+-    NSAccessibility, NSAccessibilityElement, NSAccessibilityLinkRole,
+-    NSAccessibilityStaticTextRole, NSView,
++    NSAccessibility, NSAccessibilityElement, NSAccessibilityFocusedUIElementChangedNotification,
++    NSAccessibilityLinkRole, NSAccessibilityPostNotification, NSAccessibilityStaticTextRole,
++    NSView,
+ };
+-use objc2_foundation::{NSArray, NSRange, NSRect, NSString};
++use objc2_foundation::{NSArray, NSRange, NSRect, NSString, NSURL};
+ 
+ use crate::view::NshView;
+ 
+@@ -99,10 +103,44 @@ define_class!(
+                 view.surface().is_some_and(|surface| crate::input::accessibility_span_press(&surface, &view, node)))
+         }
+ 
++        // Where the link goes (`AXURL`), when its span has an `href`.
++        #[unsafe(method_id(accessibilityURL))]
++        fn url(&self) -> Option<Retained<NSURL>> {
++            self.ivars().identity.0.zip(self.resolve()).and_then(|(node, (_, snapshot, _))| {
++                href(&snapshot.text, node).and_then(|href| NSURL::URLWithString(&NSString::from_str(href)))
++            })
++        }
++
++        // The link that has the keyboard focus ([`crate::text_links`]):
++        // its first element, where a link is split by one inside it.
++        #[unsafe(method(isAccessibilityFocused))]
++        fn is_focused(&self) -> bool {
++            match self.ivars().identity {
++                (Some(node), 0) => self
++                    .ivars()
++                    .view
++                    .load()
++                    .and_then(|native| NshView::from_ns(&native))
++                    .is_some_and(|view| crate::text_links::focused(&view) == Some(node)),
++                _ => false,
++            }
++        }
++
++        // `AXShowMenu`: the link's context menu, as a view's
++        // (`input::accessibility_span_show_menu`).
++        #[unsafe(method(accessibilityPerformShowMenu))]
++        fn show_menu(&self) -> bool {
++            self.ivars().identity.0.zip(self.resolve()).is_some_and(|(node, (view, _, _))|
++                view.surface().is_some_and(|surface| crate::input::accessibility_span_show_menu(&surface, &view, node)))
++        }
++
+         #[unsafe(method(isAccessibilitySelectorAllowed:))]
+         fn allowed(&self, selector: Sel) -> bool {
+             if selector == sel!(accessibilityPerformPress) {
+                 self.press_events().is_some()
++            } else if selector == sel!(accessibilityPerformShowMenu) {
++                self.ivars().identity.0.zip(self.resolve()).is_some_and(|(node, (view, _, _))|
++                    view.surface().is_some_and(|surface| crate::input::takes_accessibility_span_show_menu(&surface, &view, node)))
+             } else if selection_selector(selector) {
+                 self.resolve().is_some_and(|(view, _, _)| selectable(&view))
+             } else {
+@@ -360,6 +398,38 @@ pub(crate) fn children(
+     Some(NSArray::from_retained_slice(&elements))
+ }
+ 
++/// Where the link of span `node` goes: its `href`, kept by the link's
++/// index in `text.links` (the order the core pushed them in, as their
++/// spans end, not text order).
++fn href(text: &AttributedText, node: NodeId) -> Option<&str> {
++    let index = text.links.iter().position(|link| link.node == node)?;
++    text.link_href(index)
++}
++
++/// The accessibility element of the link of span `node` in `view`'s text:
++/// its first, where a link inside it splits it.
++pub(crate) fn link_element(view: &NshView, node: NodeId) -> Option<Retained<AnyObject>> {
++    let snapshot = snapshot(view)?;
++    let index = *snapshot.identities.get(&(Some(node), 0))?;
++    snapshot.elements.iter().nth(index)
++}
++
++/// The keyboard focus moved within text view `view`
++/// ([`crate::text_links`]): to the link of span `node`, or to the view
++/// itself. VoiceOver follows it there.
++pub(crate) fn focus_moved(view: &NshView, node: Option<NodeId>) {
++    let link = node.and_then(|node| link_element(view, node));
++    let element: &AnyObject = match &link {
++        Some(element) => &**element,
++        None => AsRef::<AnyObject>::as_ref(view.ns()),
++    };
++    // SAFETY: an immutable AppKit notification constant, posted for a live
++    // element on the main thread.
++    unsafe {
++        NSAccessibilityPostNotification(element, NSAccessibilityFocusedUIElementChangedNotification)
++    };
++}
++
+ pub(crate) fn is_static(element: &AnyObject) -> bool {
+     element
+         .downcast_ref::<TextSpan>()
+@@ -377,6 +447,30 @@ mod tests {
+ 
+     use super::*;
+ 
++    #[test]
++    fn a_link_goes_where_its_own_href_says() {
++        let link = |start, end, node| {
++            let mut events = nsh_core::EventMask::default();
++            events.set(nsh_core::EventKind::Press, true);
++            nsh_core::TextLink {
++                start,
++                end,
++                node,
++                events,
++                focus_stop: true,
++            }
++        };
++        let mut text = AttributedText::default();
++        text.push("Read the docs or the guide", ResolvedTextStyle::default());
++        // The core pushes links as their spans end: the later one first
++        // here, and its `href` is kept by that index.
++        text.links = vec![link(17, 26, 7), link(5, 13, 6)];
++        text.link_hrefs = vec![nsh_core::LinkHref::new(1, "https://example.com/docs")];
++        assert_eq!(href(&text, 6), Some("https://example.com/docs"));
++        assert_eq!(href(&text, 7), None);
++        assert_eq!(href(&text, 8), None);
++    }
++
+     #[test]
+     fn selecting_a_label_skips_the_attachment_and_snaps_surrogates() {
+         let mut text = AttributedText::default();
+diff --git a/crates/nsh-platform-macos/src/input.rs b/crates/nsh-platform-macos/src/input.rs
+index 192784d..49aeebe 100644
+--- a/crates/nsh-platform-macos/src/input.rs
++++ b/crates/nsh-platform-macos/src/input.rs
+@@ -434,7 +434,10 @@ pub(crate) fn removed(surface: &Surface, view: &NshView) {
+         .downcast_ref::<ViewObj>()
+         .and_then(|obj| NshView::from_ns(obj))
+     {
+-        Some(focused) => set_state(surface, &focused, FOCUSED, false),
++        Some(focused) => {
++            set_state(surface, &focused, FOCUSED, false);
++            crate::text_links::dropped(surface, &focused);
++        }
+         None => crate::text_input::taken_out(&window),
+     }
+     crate::popup::make_first_responder(&window, None);
+@@ -521,6 +524,11 @@ pub(crate) fn props_changed(surface: &Rc<Surface>, view: &NshView, old: &nsh_cor
+ }
+ 
+ fn release_invalid_control_focus(surface: &Surface, view: &NshView) {
++    // A link of its text that has the focus keeps it while it is a stop.
++    if crate::text_links::focused(view).is_some() {
++        crate::text_links::revalidate(view);
++        return;
++    }
+     if view.kind() == ViewKind::Input || is_key_stop(view) {
+         return;
+     }
+@@ -571,11 +579,15 @@ pub(crate) fn release_hidden_focus(surface: &Surface) {
+                 None => break None,
+             }
+         };
+-        if let Some(view) = view
+-            && view != root
+-            && !view.seen_by_keys()
+-        {
++        let Some(view) = view.filter(|view| *view != root) else {
++            continue;
++        };
++        if !view.seen_by_keys() {
+             crate::popup::make_first_responder(&window, Some(root.ns()));
++        } else if crate::text_links::focused(&view).is_some() {
++            // A focused link of a text that is no stop any more (a view
++            // around was disabled, the link went out of reach).
++            crate::text_links::revalidate(&view);
+         }
+     }
+ }
+@@ -1448,6 +1460,17 @@ pub(crate) fn key(surface: &Rc<Surface>, event: &NSEvent, down: bool) -> bool {
+     if down {
+         surface.control(|c| c.set_input_modality(InputModality::Keyboard));
+     }
++    if let Some((view, node)) = link_activation_target(surface, event) {
++        // Pressed as `AXPress` presses it; a repeat is consumed without
++        // pressing again, as a control's is.
++        if down
++            && !event.isARepeat()
++            && let Some(events) = accessibility_span_events(surface, &view, node)
++        {
++            activate(surface, node, events, "keyboard");
++        }
++        return true;
++    }
+     if let Some(view) = control_activation_target(surface, event) {
+         if down && !event.isARepeat() {
+             activate(surface, view.id(), view.state().events, "keyboard");
+@@ -1585,7 +1608,7 @@ pub(crate) fn blur_control(surface: &Surface, view: &NshView) {
+ }
+ 
+ /// Whether `view` itself is its window's first responder.
+-fn has_key_focus(view: &NshView) -> bool {
++pub(crate) fn has_key_focus(view: &NshView) -> bool {
+     view.key_window()
+         .and_then(|window| crate::popup::focus_window(&window).firstResponder())
+         .is_some_and(|responder| {
+@@ -1600,6 +1623,27 @@ fn has_key_focus(view: &NshView) -> bool {
+ /// the focus itself (`Keymap::find_at`), so a global Enter binding cannot
+ /// activate an unrelated control underneath keyboard focus.
+ pub(crate) fn control_activation_target(surface: &Surface, event: &NSEvent) -> Option<NshView> {
++    focused_for_activation(surface, event)
++        .filter(|view| crate::text_links::focused(view).is_none())
++        .filter(is_key_control)
++}
++
++/// Enter or Space addressed to a focused link of a text
++/// ([`crate::text_links`]) inside the current modal: its text view and the
++/// link's span. They press the link, as [`control_activation_target`]'s
++/// keys press a control.
++pub(crate) fn link_activation_target(
++    surface: &Surface,
++    event: &NSEvent,
++) -> Option<(NshView, nsh_core::NodeId)> {
++    let view = focused_for_activation(surface, event)?;
++    let node = crate::text_links::focused(&view)?;
++    Some((view, node))
++}
++
++/// The view of ours that is the first responder inside the current modal,
++/// when `event` is a bare Enter or Space.
++fn focused_for_activation(surface: &Surface, event: &NSEvent) -> Option<NshView> {
+     if !matches!(event.keyCode(), 36 | 49 | 76)
+         || event.modifierFlags().intersects(
+             NSEventModifierFlags::Command
+@@ -1615,7 +1659,7 @@ pub(crate) fn control_activation_target(surface: &Surface, event: &NSEvent) -> O
+     if !crate::view::is_descendant(native, &crate::navigation::focus_scope(surface)) {
+         return None;
+     }
+-    NshView::from_ns(native).filter(is_key_control)
++    NshView::from_ns(native)
+ }
+ 
+ /// Whether the keyboard focus is on a view of the window the newest modal
+@@ -1738,6 +1782,92 @@ pub(crate) fn accessibility_span_press(
+     true
+ }
+ 
++/// The link of span `node` in `view`'s text when `AXShowMenu` opens its
++/// context menu: it listens to `onContextMenu`, and its text view is one
++/// a press of the link may reach ([`accessibility_span_events`]).
++fn context_menu_link(
++    surface: &Surface,
++    view: &NshView,
++    node: nsh_core::NodeId,
++) -> Option<nsh_core::TextLink> {
++    accessibility_span_events(surface, view, node)?;
++    let state = view.try_state()?;
++    state
++        .text
++        .as_ref()?
++        .text
++        .links
++        .iter()
++        .find(|link| link.node == node && link.events.contains(EventKind::ContextMenu))
++        .copied()
++}
++
++/// Whether `AXShowMenu` on the element of link `node` of `view`'s text
++/// opens its context menu.
++pub(crate) fn takes_accessibility_span_show_menu(
++    surface: &Surface,
++    view: &NshView,
++    node: nsh_core::NodeId,
++) -> bool {
++    context_menu_link(surface, view, node).is_some()
++}
++
++/// `AXShowMenu` on the element of link `node` of `view`'s text (VoiceOver's
++/// VO-Shift-M; on a Mac, the keyboard's way to a context menu, as Shift+F10
++/// is a focused link's on Linux): its span hears `onContextMenu` at the
++/// bottom-start corner of its first line. Whether it did.
++pub(crate) fn accessibility_span_show_menu(
++    surface: &Surface,
++    view: &NshView,
++    node: nsh_core::NodeId,
++) -> bool {
++    let Some(link) = context_menu_link(surface, view, node) else {
++        return false;
++    };
++    let first = {
++        let state = view.state();
++        crate::text::range_rects(&state, link.start, link.end)
++            .into_iter()
++            .next()
++    };
++    let Some(first) = first else {
++        return false;
++    };
++    let rtl = surface.mounter.try_borrow().is_ok_and(|m| m.rtl);
++    let anchor = nsh_core::input::context_menu_anchor(
++        nsh_core::geometry::size(
++            Points(first.size.width as f32),
++            Points(first.size.height as f32),
++        ),
++        rtl,
++    );
++    let position = point(
++        Points(first.origin.x as f32 + anchor.x.0),
++        Points(first.origin.y as f32 + anchor.y.0),
++    );
++    let root = view
++        .ns()
++        .window()
++        .map_or_else(|| surface.root.clone(), |window| root_in(surface, &window));
++    let page = view.ns().convertPoint_toView(
++        objc2_foundation::NSPoint::new(f64::from(position.x.0), f64::from(position.y.0)),
++        Some(root.ns()),
++    );
++    let event = nsh_core::ContextMenuEvent::new(
++        position,
++        point(Points(page.x as f32), Points(page.y as f32)),
++        Default::default(),
++        None,
++    );
++    log::debug!(target: "nsh::input", "onContextMenu on {node} (accessibility)");
++    surface.event(
++        node,
++        EventKind::ContextMenu,
++        EventPayload::ContextMenu(event),
++    );
++    true
++}
++
+ /// Whether an assistive technology's "show menu" (`AXShowMenu`, VoiceOver's
+ /// VO-Shift-M) opens a context menu on `view`: it listens to
+ /// `onContextMenu` and is inside the newest modal. Other views do not
+@@ -1802,7 +1932,11 @@ fn tab(surface: &Surface, event: &NSEvent) -> bool {
+     let from = responder
+         .as_ref()
+         .and_then(|responder| responder.downcast_ref::<objc2_app_kit::NSView>())
+-        .filter(|view| NshView::from_ns(view).is_some_and(|view| is_key_stop(&view)))
++        .filter(|view| {
++            NshView::from_ns(view).is_some_and(|view| {
++                is_key_stop(&view) || crate::text_links::focused(&view).is_some()
++            })
++        })
+         .unwrap_or(root.ns());
+     crate::text_input::tab(surface, from, flags.contains(NSEventModifierFlags::Shift));
+     true
+diff --git a/crates/nsh-platform-macos/src/keymap.rs b/crates/nsh-platform-macos/src/keymap.rs
+index 248fd53..446e620 100644
+--- a/crates/nsh-platform-macos/src/keymap.rs
++++ b/crates/nsh-platform-macos/src/keymap.rs
+@@ -78,7 +78,12 @@ pub(crate) fn pressed(surface: &Rc<Surface>, event: &NSEvent) -> bool {
+     };
+     // Before a binding acts: the focus it moves shows (`focus-visible:`).
+     surface.control(|c| c.set_input_modality(nsh_core::platform::InputModality::Keyboard));
+-    let control = || crate::input::control_activation_target(surface, event).is_some();
++    // A focused control, or a focused link of a text, takes Return and
++    // Space.
++    let control = || {
++        crate::input::control_activation_target(surface, event).is_some()
++            || crate::input::link_activation_target(surface, event).is_some()
++    };
+     let Some((window_root, focus)) = focus_in(surface, &window, root, control) else {
+         return false;
+     };
+diff --git a/crates/nsh-platform-macos/src/lib.rs b/crates/nsh-platform-macos/src/lib.rs
+index 8b186d9..ad30905 100644
+--- a/crates/nsh-platform-macos/src/lib.rs
++++ b/crates/nsh-platform-macos/src/lib.rs
+@@ -68,6 +68,7 @@ mod system;
+ mod text;
+ mod text_decorations;
+ mod text_input;
++mod text_links;
+ mod transition;
+ mod tray;
+ mod view;
+diff --git a/crates/nsh-platform-macos/src/mount.rs b/crates/nsh-platform-macos/src/mount.rs
+index 1addd49..61db830 100644
+--- a/crates/nsh-platform-macos/src/mount.rs
++++ b/crates/nsh-platform-macos/src/mount.rs
+@@ -669,6 +669,13 @@ impl Mounter {
+                         self.draw_when_shown(view, damage);
+                     }
+                     crate::access::text_changed(view);
++                    // A text whose links are stops of Tab needs a view of
++                    // its own, and keeps a focused link while it is one
++                    // ([`crate::text_links`]).
++                    if crate::text_links::has_stops(text) {
++                        view.settle_leaf();
++                    }
++                    crate::text_links::revalidate(view);
+                 }
+             }
+             MountItem::Events { id, events } => {
+@@ -894,6 +901,8 @@ impl Mounter {
+             Command::Focus => match view {
+                 Some(view) if view.kind() == ViewKind::Input => crate::text_input::focus(view),
+                 Some(view) if id != ROOT_ID => crate::input::focus_control(surface, view),
++                // A link of a text ([`crate::text_links`]).
++                None => crate::text_links::focus_node(self.views.values(), id),
+                 _ => {}
+             },
+             // A view that is not an input lets go of its own focus only: an
+@@ -904,6 +913,8 @@ impl Mounter {
+                 Some(view) if view.kind() == ViewKind::Input => crate::text_input::blur(view),
+                 Some(view) if id != ROOT_ID => crate::input::blur_control(surface, view),
+                 _ if id == ROOT_ID => crate::text_input::blur_all(surface),
++                // A link of a text ([`crate::text_links`]).
++                None => crate::text_links::blur_node(self.views.values(), id),
+                 _ => {}
+             },
+             Command::SetSelection { start, end } => {
+diff --git a/crates/nsh-platform-macos/src/text_input.rs b/crates/nsh-platform-macos/src/text_input.rs
+index 24a4124..dd4d8db 100644
+--- a/crates/nsh-platform-macos/src/text_input.rs
++++ b/crates/nsh-platform-macos/src/text_input.rs
+@@ -1250,6 +1250,11 @@ pub(crate) fn tab(surface: &Surface, from: &NSView, backward: bool) -> bool {
+     let Some(window) = from.window() else {
+         return false;
+     };
++    // A text view whose links are stops: Tab goes through them, in text
++    // order, before it leaves the text ([`crate::text_links`]).
++    if crate::text_links::step(from, backward) {
++        return true;
++    }
+     let scope = crate::navigation::focus_scope(surface);
+     // A window that recalculates its loop does so only in its own
+     // `selectNextKeyView:`: the views' links are empty until then.
+@@ -1280,7 +1285,8 @@ pub(crate) fn tab(surface: &Surface, from: &NSView, backward: bool) -> bool {
+             return false;
+         };
+         if next == start || &*next == from {
+-            return false;
++            // Round to where it began: the links of a text there wrap.
++            return crate::text_links::wrap(from, backward);
+         }
+         if raised_input(&next).is_some() {
+             at = next;
+@@ -1292,8 +1298,19 @@ pub(crate) fn tab(surface: &Surface, from: &NSView, backward: bool) -> bool {
+                 (editor, stop)
+             }
+             None if crate::view::is_ours(&next) => {
+-                let stop =
+-                    NshView::from_ns(&next).is_some_and(|view| crate::input::is_key_stop(&view));
++                let view = NshView::from_ns(&next);
++                // A text whose links are stops: its first link (Shift+Tab:
++                // its last) takes the focus, unless the text view itself
++                // is a stop and comes first.
++                if let Some(view) = &view
++                    && next.isDescendantOf(&scope)
++                    && !from.isDescendantOf(&next)
++                    && !start.isDescendantOf(&next)
++                    && crate::text_links::reached(view, backward)
++                {
++                    return true;
++                }
++                let stop = view.is_some_and(|view| crate::input::is_key_stop(&view));
+                 (next.clone(), stop)
+             }
+             None => {
+diff --git a/crates/nsh-platform-macos/src/text_links.rs b/crates/nsh-platform-macos/src/text_links.rs
+new file mode 100644
+index 0000000..2a04384
+--- /dev/null
++++ b/crates/nsh-platform-macos/src/text_links.rs
+@@ -0,0 +1,528 @@
++//! The keyboard focus on the links of a text view's text.
++//!
++//! A link of a text (a nested `<Text onPress>`, a `TextView`'s Markdown
++//! link) is a span of its paragraph, not a view: no `NSView` of its own
++//! can be AppKit's first responder. Its text view takes the focus for it
++//! and keeps a cursor on the link (as the Linux backend's link proxies and
++//! the web's elements of a link are focused): the links that are stops of
++//! Tab ([`nsh_core::text_link_stops`]) come after their text view, in text
++//! order, Shift+Tab backwards ([`crate::text_input::tab`] walks them before
++//! it leaves the text). While a link has the focus:
++//!
++//! - its span is `focus:` and hears `onFocus` / `onBlur` as a view does
++//!   ([`enter`], [`leave`]); its text view itself is not focused;
++//! - Return and Space press it, as `AXPress` does
++//!   ([`crate::input::link_activation_target`]);
++//! - its text view draws the system's focus ring color around its
++//!   characters, a ring a line ([`draw_ring`]);
++//! - VoiceOver follows it: its accessibility element
++//!   ([`crate::access::text_spans`]) is the focused one.
++//!
++//! The cursor is the text view's: it goes when the text view resigns the
++//! first responder (the span hears `onBlur`), when the text no longer has
++//! the link as a stop (its text changed, its view was disabled or hidden),
++//! and silently when the text view leaves the tree ([`dropped`]). A link
++//! is kept by its span's node, so a relayout of the text (every `Text`
++//! item) keeps it focused, its ring moved to its characters.
++//!
++//! AppKit has no context-menu key (Shift+F10 and the Menu key are
++//! Windows' and GTK's): a link's context menu opens through `AXShowMenu`
++//! on its element, as a view's does.
++
++use std::cell::RefCell;
++
++use nsh_core::{AttributedText, EventKind, EventPayload, NodeId, tailwind::state::FOCUSED};
++use objc2::rc::{Retained, Weak};
++use objc2_app_kit::{NSColor, NSView};
++use objc2_core_foundation::{CGFloat, CGPoint, CGRect, CGSize};
++use objc2_quartz_core::CALayer;
++
++use crate::{surface::Surface, view::NshView};
++
++/// A text view's focused link.
++struct Focused {
++    /// The text view.
++    view: Weak<NSView>,
++    /// The link's span.
++    node: NodeId,
++    /// Its focus ring, a layer in the text view's.
++    ring: Option<Retained<CALayer>>,
++}
++
++thread_local! {
++    /// The focused links, one at most per text view (one per window
++    /// that has a text view as its first responder).
++    static FOCUSED_LINKS: RefCell<Vec<Focused>> = const { RefCell::new(Vec::new()) };
++    /// The link a text view becomes the first responder for, while
++    /// [`take_focus`] makes it so: its `becomeFirstResponder` focuses the
++    /// link ([`became`]), not the view.
++    static ARMED: RefCell<Option<(Weak<NSView>, NodeId)>> = const { RefCell::new(None) };
++}
++
++/// How wide the focus ring is (points).
++const RING_WIDTH: CGFloat = 2.0;
++/// How far it reaches past the characters (points): half its width.
++const RING_REACH: CGFloat = RING_WIDTH / 2.0;
++/// Its corners' radius (points).
++const RING_RADIUS: CGFloat = 3.0;
++/// Its place in the text view's layer: over the text and the view's
++/// decorations, where CSS draws an outline.
++const RING_Z: CGFloat = 2048.0;
++
++fn is(weak: &Weak<NSView>, view: &NSView) -> bool {
++    weak.load().is_some_and(|v| std::ptr::eq(&*v, view))
++}
++
++/// Whether `text` has a link that is a stop of Tab, laid out or not: a
++/// text view that has one is an `NSView` of its own, never a leaf
++/// (#2066), so the key view loop reaches it.
++pub(crate) fn has_stops(text: &AttributedText) -> bool {
++    text.links
++        .iter()
++        .any(|l| l.focus_stop && nsh_core::input::has_press(l.events))
++}
++
++/// The links of `view`'s text Tab stops at now, in text order: the
++/// stops of its text ([`nsh_core::text_link_stops`]) some character of
++/// which is laid out (`numberOfLines` cuts the rest), in a text view that
++/// is enabled, shown, read by assistive technologies and reachable by the
++/// pointer (as [`crate::input::is_key_stop`] has a view).
++pub(crate) fn stops(view: &NshView) -> Vec<NodeId> {
++    let out: Vec<NodeId> = {
++        let Some(s) = view.try_state() else {
++            return Vec::new();
++        };
++        let Some(drawn) = s.text.as_ref() else {
++            return Vec::new();
++        };
++        let text = &drawn.text;
++        if !has_stops(text) {
++            return Vec::new();
++        }
++        let a = &s.props().accessibility;
++        if a.state.disabled || a.hidden || s.style().hidden {
++            return Vec::new();
++        }
++        nsh_core::text_link_stops(text)
++            .into_iter()
++            .filter(|&(i, _)| {
++                let l = &text.links[i];
++                !crate::text::range_rects(&s, l.start, l.end).is_empty()
++            })
++            .map(|(_, node)| node)
++            .collect()
++    };
++    if out.is_empty()
++        || !view.can_target()
++        || view.ns().isHiddenOrHasHiddenAncestor()
++        || !view.seen_by_keys()
++    {
++        return Vec::new();
++    }
++    out
++}
++
++/// The link of `view`'s text that has the keyboard focus.
++pub(crate) fn focused(view: &NshView) -> Option<NodeId> {
++    FOCUSED_LINKS.with_borrow(|f| f.iter().find(|e| is(&e.view, view.ns())).map(|e| e.node))
++}
++
++/// Whether `view` takes the first responder for a link of its text: one
++/// [`take_focus`] arms, or the one it has.
++pub(crate) fn accepts(view: &NshView) -> bool {
++    ARMED.with_borrow(|a| a.as_ref().is_some_and(|(w, _)| is(w, view.ns())))
++        || focused(view).is_some()
++}
++
++/// `view` became its window's first responder: for a link of its text
++/// when [`take_focus`] armed one, which then has the focus. Whether it
++/// did (the view itself is not focused then).
++pub(crate) fn became(surface: &Surface, view: &NshView) -> bool {
++    let armed = ARMED.with_borrow_mut(|a| {
++        if a.as_ref().is_some_and(|(w, _)| is(w, view.ns())) {
++            a.take().map(|(_, node)| node)
++        } else {
++            None
++        }
++    });
++    let Some(node) = armed else {
++        return false;
++    };
++    enter(surface, view, node);
++    true
++}
++
++/// `view` resigned its window's first responder: the link of its text
++/// that had the focus hears `onBlur`. Whether one had it.
++pub(crate) fn resigned(surface: &Surface, view: &NshView) -> bool {
++    match take(view) {
++        Some(focus) => {
++            leave(surface, focus, true);
++            true
++        }
++        None => false,
++    }
++}
++
++/// `view` leaves the tree with the focus on a link of its text: the
++/// link's state is cleared without a blur, as a removed DOM element's.
++pub(crate) fn dropped(surface: &Surface, view: &NshView) {
++    if let Some(focus) = take(view) {
++        leave(surface, focus, false);
++    }
++}
++
++/// Tab (`backward`: Shift+Tab) with `from` the first responder: the focus
++/// moves within its text view when it can, from the view itself to its
++/// first link, or from link to link. Whether it moved.
++pub(crate) fn step(from: &NSView, backward: bool) -> bool {
++    let Some(view) = NshView::from_ns(from) else {
++        return false;
++    };
++    let stops = stops(&view);
++    if stops.is_empty() {
++        return false;
++    }
++    let own = crate::input::is_key_stop(&view);
++    let at = match focused(&view) {
++        Some(node) => match stops.iter().position(|&s| s == node) {
++            Some(i) => Some(i),
++            // No stop any more: the walk goes on from the text view.
++            None => return false,
++        },
++        None if own => None,
++        None => return false,
++    };
++    let to = match (at, backward) {
++        (None, false) => Some(stops[0]),
++        (None, true) => return false,
++        (Some(i), false) if i + 1 < stops.len() => Some(stops[i + 1]),
++        (Some(_), false) => return false,
++        (Some(0), true) if own => None,
++        (Some(0), true) => return false,
++        (Some(i), true) => Some(stops[i - 1]),
++    };
++    move_within(&view, to);
++    true
++}
++
++/// Tab came round to `from` again, the only stop of its window's loop: the
++/// focus wraps within its text view, to the view itself (or its first
++/// link) forwards, to its last link backwards. Whether it moved.
++pub(crate) fn wrap(from: &NSView, backward: bool) -> bool {
++    let Some(view) = NshView::from_ns(from) else {
++        return false;
++    };
++    let stops = stops(&view);
++    let (Some(&first), Some(&last)) = (stops.first(), stops.last()) else {
++        return false;
++    };
++    let own = crate::input::is_key_stop(&view);
++    let to = if backward {
++        Some(last)
++    } else if own {
++        None
++    } else {
++        Some(first)
++    };
++    let now = focused(&view);
++    if now == to || (now.is_none() && !own) {
++        return false;
++    }
++    move_within(&view, to);
++    true
++}
++
++/// The walk of Tab reached `view`, a text view outside the focus: the
++/// focus goes to its first link (`backward`: its last), unless the view
++/// itself is a stop and comes first. Whether it took the focus.
++pub(crate) fn reached(view: &NshView, backward: bool) -> bool {
++    let stops = stops(view);
++    let (Some(&first), Some(&last)) = (stops.first(), stops.last()) else {
++        return false;
++    };
++    if !backward && crate::input::is_key_stop(view) {
++        // The walk focuses the view, then Tab its links.
++        return false;
++    }
++    take_focus(view, if backward { last } else { first })
++}
++
++/// `focus()` on the span `node`: the keyboard focus moves to it as Tab
++/// moves it there, if it is a stop of a text among `views`.
++pub(crate) fn focus_node<'a>(views: impl IntoIterator<Item = &'a NshView>, node: NodeId) {
++    let Some(view) = text_of(views, node) else {
++        return;
++    };
++    if !stops(&view).contains(&node) || focused(&view) == Some(node) {
++        return;
++    }
++    if crate::input::has_key_focus(&view) {
++        move_within(&view, Some(node));
++    } else {
++        take_focus(&view, node);
++    }
++}
++
++/// `blur()` on the span `node`, when it has the focus: the root of its
++/// window takes it, as when a view is blurred.
++pub(crate) fn blur_node<'a>(views: impl IntoIterator<Item = &'a NshView>, node: NodeId) {
++    let Some(view) = text_of(views, node) else {
++        return;
++    };
++    if focused(&view) == Some(node) {
++        release(&view);
++    }
++}
++
++/// The text view among `views` whose text has the link of span `node`.
++fn text_of<'a>(views: impl IntoIterator<Item = &'a NshView>, node: NodeId) -> Option<NshView> {
++    views
++        .into_iter()
++        .find(|view| {
++            view.try_state().is_some_and(|s| {
++                s.text
++                    .as_ref()
++                    .is_some_and(|t| t.text.links.iter().any(|l| l.node == node))
++            })
++        })
++        .cloned()
++}
++
++/// `view`'s text, props or style changed: a focused link of its text that
++/// is no stop any more lets the focus go (the span hears `onBlur`), one
++/// that still is has its ring moved to its characters.
++pub(crate) fn revalidate(view: &NshView) {
++    let Some(node) = focused(view) else {
++        return;
++    };
++    if stops(view).contains(&node) {
++        FOCUSED_LINKS.with_borrow(|f| {
++            if let Some(ring) = f
++                .iter()
++                .find(|e| is(&e.view, view.ns()))
++                .and_then(|e| e.ring.as_ref())
++            {
++                draw_ring(view, node, ring);
++            }
++        });
++        return;
++    }
++    release(view);
++}
++
++/// The focus leaves `view`'s link: the root of its window takes it (its
++/// resign reports the blur), or, when `view` is no first responder, the
++/// link's focus goes with its blur.
++fn release(view: &NshView) {
++    if crate::input::has_key_focus(view)
++        && let (Some(surface), Some(window)) = (view.surface(), view.key_window())
++    {
++        let root = crate::input::root_in(&surface, &window);
++        crate::popup::make_first_responder(&window, Some(root.ns()));
++    }
++    if let Some(focus) = take(view)
++        && let Some(surface) = view.surface()
++    {
++        leave(&surface, focus, true);
++    }
++}
++
++/// Makes `view` its window's first responder for link `node`.
++fn take_focus(view: &NshView, node: NodeId) -> bool {
++    let (Some(surface), Some(window)) = (view.surface(), view.key_window()) else {
++        return false;
++    };
++    // A field that edits keeps the focus while a click is handled (the
++    // view refuses it then): the window takes it first, as `focus()` on a
++    // view does.
++    if crate::text_input::editing_in(&crate::input::root_in(&surface, &window)) {
++        crate::popup::make_first_responder(&window, None);
++    }
++    ARMED.set(Some((Weak::new(view.ns()), node)));
++    let moved = crate::popup::make_first_responder(&window, Some(view.ns()));
++    // Not taken (or taken without `becomeFirstResponder`): nothing stays
++    // armed.
++    ARMED.set(None);
++    moved && focused(view) == Some(node)
++}
++
++/// Moves the focus within `view`, its window's first responder: to link
++/// `to`, or to the view itself. What had it hears its blur, then `to` its
++/// focus.
++fn move_within(view: &NshView, to: Option<NodeId>) {
++    let Some(surface) = view.surface() else {
++        return;
++    };
++    match take(view) {
++        Some(focus) => leave(&surface, focus, true),
++        None => {
++            crate::input::set_state(&surface, view, FOCUSED, false);
++            surface.event(view.id(), EventKind::Blur, EventPayload::None);
++        }
++    }
++    match to {
++        Some(node) => enter(&surface, view, node),
++        None => {
++            crate::input::set_state(&surface, view, FOCUSED, true);
++            surface.event(view.id(), EventKind::Focus, EventPayload::None);
++            crate::access::text_spans::focus_moved(view, None);
++        }
++    }
++}
++
++/// Link `node` of `view`'s text takes the focus: its span is `focus:` and
++/// hears `onFocus`, its ring shows, it scrolls into view and VoiceOver
++/// moves to it.
++fn enter(surface: &Surface, view: &NshView, node: NodeId) {
++    let ring = ring_layer(view);
++    if let Some(ring) = &ring {
++        draw_ring(view, node, ring);
++    }
++    FOCUSED_LINKS.with_borrow_mut(|f| {
++        f.retain(|e| e.view.load().is_some() && !is(&e.view, view.ns()));
++        f.push(Focused {
++            view: Weak::new(view.ns()),
++            node,
++            ring,
++        });
++    });
++    surface.control(|c| c.set_states(node, FOCUSED));
++    surface.event(node, EventKind::Focus, EventPayload::None);
++    // The text view scrolls into view, as a stop the keyboard focuses.
++    if let Some(surface) = view.surface() {
++        crate::scroll::reveal(&surface, view);
++    }
++    crate::access::text_spans::focus_moved(view, Some(node));
++}
++
++/// The focus left `focus`'s link: its state is cleared and its ring goes;
++/// it hears `onBlur` when `report`.
++fn leave(surface: &Surface, focus: Focused, report: bool) {
++    if let Some(ring) = &focus.ring {
++        crate::surface::quiet(|| ring.removeFromSuperlayer());
++    }
++    surface.control(|c| c.set_states(focus.node, 0));
++    if report {
++        surface.event(focus.node, EventKind::Blur, EventPayload::None);
++    }
++}
++
++/// Takes `view`'s focused link out of the list.
++fn take(view: &NshView) -> Option<Focused> {
++    FOCUSED_LINKS.with_borrow_mut(|f| {
++        f.retain(|e| e.view.load().is_some());
++        let i = f.iter().position(|e| is(&e.view, view.ns()))?;
++        Some(f.swap_remove(i))
++    })
++}
++
++/// A new layer for a focus ring in `view`'s, over its text.
++fn ring_layer(view: &NshView) -> Option<Retained<CALayer>> {
++    let host = view.with_body(NSView::layer)?;
++    let ring = CALayer::new();
++    ring.setAnchorPoint(CGPoint::new(0.0, 0.0));
++    ring.setZPosition(RING_Z);
++    crate::surface::quiet(|| host.addSublayer(&ring));
++    Some(ring)
++}
++
++/// Draws the focus ring of link `node` in `ring`: the system's focus
++/// indicator color around each line of its characters, as the web
++/// outlines each line of a link.
++fn draw_ring(view: &NshView, node: NodeId, ring: &CALayer) {
++    let rects = {
++        let Some(s) = view.try_state() else {
++            return;
++        };
++        let Some(link) = s
++            .text
++            .as_ref()
++            .and_then(|t| t.text.links.iter().find(|l| l.node == node).copied())
++        else {
++            return;
++        };
++        crate::text::range_rects(&s, link.start, link.end)
++    };
++    let color = NSColor::keyboardFocusIndicatorColor().CGColor();
++    crate::surface::quiet(|| {
++        // SAFETY: replacing a layer's sublayers with none, on the main
++        // thread.
++        unsafe { ring.setSublayers(None) };
++        for rect in ring_rects(&rects) {
++            let line = CALayer::new();
++            line.setFrame(rect);
++            line.setBorderWidth(RING_WIDTH);
++            line.setBorderColor(Some(&color));
++            line.setCornerRadius(RING_RADIUS);
++            ring.addSublayer(&line);
++        }
++    });
++}
++
++/// The rectangles of a focus ring around the lines `rects` of a link's
++/// characters: each grown by [`RING_REACH`] on every side; empty lines
++/// (a line break's) draw none.
++fn ring_rects(rects: &[CGRect]) -> Vec<CGRect> {
++    rects
++        .iter()
++        .filter(|r| r.size.width > 0.0 && r.size.height > 0.0)
++        .map(|r| {
++            CGRect::new(
++                CGPoint::new(r.origin.x - RING_REACH, r.origin.y - RING_REACH),
++                CGSize::new(
++                    r.size.width + 2.0 * RING_REACH,
++                    r.size.height + 2.0 * RING_REACH,
++                ),
++            )
++        })
++        .collect()
++}
++
++#[cfg(test)]
++mod tests {
++    use nsh_core::{EventMask, ResolvedTextStyle, TextLink};
++
++    use super::*;
++
++    fn link(start: u32, end: u32, node: NodeId, focus_stop: bool) -> TextLink {
++        let mut events = EventMask::default();
++        events.set(EventKind::Press, true);
++        TextLink {
++            start,
++            end,
++            node,
++            events,
++            focus_stop,
++        }
++    }
++
++    #[test]
++    fn a_text_with_a_link_stop_is_never_a_leaf() {
++        let mut text = AttributedText::default();
++        text.push("Read the Terms or Help", ResolvedTextStyle::default());
++        assert!(!has_stops(&text));
++        // `focusable={false}`: read as a link, no stop of Tab.
++        text.links = vec![link(9, 14, 2, false)];
++        assert!(!has_stops(&text));
++        text.links.push(link(18, 22, 3, true));
++        assert!(has_stops(&text));
++    }
++
++    #[test]
++    fn a_ring_goes_round_each_line_of_a_link() {
++        let rect = |x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat| {
++            CGRect::new(CGPoint::new(x, y), CGSize::new(w, h))
++        };
++        // A link over three lines, the middle one a line break's.
++        let lines = [
++            rect(120.0, 0.0, 80.0, 20.0),
++            rect(0.0, 20.0, 0.0, 20.0),
++            rect(0.0, 40.0, 40.0, 20.0),
++        ];
++        assert_eq!(
++            ring_rects(&lines),
++            vec![rect(119.0, -1.0, 82.0, 22.0), rect(-1.0, 39.0, 42.0, 22.0)]
++        );
++    }
++}
+diff --git a/crates/nsh-platform-macos/src/view.rs b/crates/nsh-platform-macos/src/view.rs
+index e582581..11669ea 100644
+--- a/crates/nsh-platform-macos/src/view.rs
++++ b/crates/nsh-platform-macos/src/view.rs
+@@ -1026,7 +1026,11 @@ define_class!(
+             // while a field edits: `input::down` decides where the press
+             // leaves the focus (a selection keeps it in the field).
+             let view = NshView(self.retain());
+-            (view.id() == ROOT_ID || crate::input::is_key_stop(&view))
++            // A text view takes it for a link of its text that Tab or
++            // `focus()` moves it to ([`crate::text_links`]).
++            (view.id() == ROOT_ID
++                || crate::input::is_key_stop(&view)
++                || crate::text_links::accepts(&view))
+                 && self.keyboard_surface().is_some_and(|s| {
+                     !(crate::text_input::editing(&s) && clicking(self.mtm()))
+                 })
+@@ -1038,15 +1042,19 @@ define_class!(
+             let accepted: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
+             if accepted && let Some(surface) = self.keyboard_surface() {
+                 let view = NshView(self.retain());
+-                crate::input::set_state(&surface, &view, nsh_core::tailwind::state::FOCUSED, true);
+-                // The stops Tab reaches report it, as inputs do.
+-                if view.id() != ROOT_ID && !crate::popup::refocusing() {
+-                    surface.event(view.id(), nsh_core::EventKind::Focus, nsh_core::EventPayload::None);
+-                    // A stop the keyboard or the app focuses scrolls into
+-                    // view, as a field does; one a click focuses is
+-                    // where the pointer is already, and stays.
+-                    if !pressing(self.mtm()) {
+-                        crate::scroll::reveal(&surface, &view);
++                // For a link of its text: the link is focused, not the
++                // view ([`crate::text_links`]).
++                if !crate::text_links::became(&surface, &view) {
++                    crate::input::set_state(&surface, &view, nsh_core::tailwind::state::FOCUSED, true);
++                    // The stops Tab reaches report it, as inputs do.
++                    if view.id() != ROOT_ID && !crate::popup::refocusing() {
++                        surface.event(view.id(), nsh_core::EventKind::Focus, nsh_core::EventPayload::None);
++                        // A stop the keyboard or the app focuses scrolls into
++                        // view, as a field does; one a click focuses is
++                        // where the pointer is already, and stays.
++                        if !pressing(self.mtm()) {
++                            crate::scroll::reveal(&surface, &view);
++                        }
+                     }
+                 }
+             }
+@@ -1059,6 +1067,9 @@ define_class!(
+             let accepted: bool = unsafe { msg_send![super(self), resignFirstResponder] };
+             if accepted && let Some(surface) = self.keyboard_surface() {
+                 let view = NshView(self.retain());
++                // A focused link of its text hears its blur
++                // ([`crate::text_links`]).
++                crate::text_links::resigned(&surface, &view);
+                 // Not when leaving the tree: its focus went unannounced
+                 // (`input::removed`).
+                 let focused = view.state().states & nsh_core::tailwind::state::FOCUSED != 0;
+@@ -1483,6 +1494,21 @@ define_class!(
+             }
+         }
+ 
++        // The first responder answers which element has the keyboard
++        // focus: a text view with a focused link, the link's element
++        // ([`crate::text_links`]).
++        #[unsafe(method_id(accessibilityFocusedUIElement))]
++        fn accessibility_focused_ui_element(&self) -> Option<Retained<AnyObject>> {
++            let view = NshView(self.retain());
++            let link = crate::text_links::focused(&view)
++                .and_then(|node| crate::access::text_spans::link_element(&view, node));
++            match link {
++                Some(element) => Some(element),
++                // SAFETY: NSView's own answer.
++                None => unsafe { msg_send![super(self), accessibilityFocusedUIElement] },
++            }
++        }
++
+         // A leaf (#2066) has no superview: its parent is the view it is in.
+         #[unsafe(method_id(accessibilityParent))]
+         fn accessibility_parent(&self) -> Option<Retained<AnyObject>> {
+@@ -4556,12 +4582,18 @@ impl NshView {
+         }
+         let s = self.state();
+         // Shown by its content layer alone, it has no layer to decorate.
++        // A text whose links are stops of Tab is a view, in the key view
++        // loop ([`crate::text_links`]).
+         crate::decor::bare(&s)
+             && s.events == Default::default()
+             && (s.props.is_none() || *s.props() == *ViewState::default_props())
+             && s.tracked == 0
+             && s.natives().is_empty()
+             && s.input_count == 0
++            && !s
++                .text
++                .as_ref()
++                .is_some_and(|t| crate::text_links::has_stops(&t.text))
+     }
+ 
+     /// The window whose first responder it is when it has the keyboard
+diff --git a/crates/nsh-platform-macos/tests/native/main.rs b/crates/nsh-platform-macos/tests/native/main.rs
+index fccb2ca..8c4257c 100644
+--- a/crates/nsh-platform-macos/tests/native/main.rs
++++ b/crates/nsh-platform-macos/tests/native/main.rs
+@@ -143,6 +143,8 @@ mod sticky_lookup;
+ #[cfg(target_os = "macos")]
+ mod tap_feedback;
+ #[cfg(target_os = "macos")]
++mod text_link_tab;
++#[cfg(target_os = "macos")]
+ mod text_view_selection;
+ #[cfg(target_os = "macos")]
+ mod title_bar;
+@@ -293,6 +295,8 @@ fn main() {
+                 input_tab_stops::run();
+             } else if std::env::var_os("NSH_DISABLED_REGION_TAB_CHECK_ONLY").is_some() {
+                 disabled_region_tab::run();
++            } else if std::env::var_os("NSH_TEXT_LINK_TAB_CHECK_ONLY").is_some() {
++                text_link_tab::run();
+             } else if std::env::var_os("NSH_RAISED_INPUT_TAB_CHECK_ONLY").is_some() {
+                 raised_input_tab::run();
+             } else if std::env::var_os("NSH_FITTING_INPUT_CHECK_ONLY").is_some() {
+@@ -425,6 +429,7 @@ fn main() {
+                 input_hidden::run();
+                 input_tab_stops::run();
+                 disabled_region_tab::run();
++                text_link_tab::run();
+                 raised_input_tab::run();
+                 input_clip::run();
+                 image_filter_transition::run();
+diff --git a/crates/nsh-platform-macos/tests/native/text_link_tab.rs b/crates/nsh-platform-macos/tests/native/text_link_tab.rs
+new file mode 100644
+index 0000000..ede38b8
+--- /dev/null
++++ b/crates/nsh-platform-macos/tests/native/text_link_tab.rs
+@@ -0,0 +1,320 @@
++//! The links of a text are stops of Tab after their text view, in text
++//! order, as on the web and the other desktops: a field, a paragraph with
++//! two links ("Terms" going somewhere, "Help" nowhere), then a stop. Tab
++//! from the field reaches "Terms", then "Help", then the stop; Shift+Tab
++//! comes back the same way. A focused link's span hears `onFocus` and
++//! `onBlur`, Return presses it, and VoiceOver reads it as the focused
++//! element, its target as its `AXURL`. Read from the window's first
++//! responder in a real `AppView`, keys sent as AppKit sends them.
++//!
++//! `NSH_TEXT_LINK_TAB_CHECK_ONLY=1` runs this check alone.
++use std::{
++    sync::Mutex,
++    time::{Duration, Instant},
++};
++
++use nsh_core::prelude::*;
++use nsh_platform_macos::{
++    self as platform,
++    objc2::{
++        MainThreadMarker, MainThreadOnly, Message, msg_send, rc::Retained, runtime::AnyObject, sel,
++    },
++    objc2_app_kit::{
++        NSAccessibility, NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags,
++        NSEventType, NSTextField, NSView, NSWindow, NSWindowStyleMask,
++    },
++    objc2_foundation::{
++        NSDate, NSPoint, NSProcessInfo, NSRect, NSRunLoop, NSSize, NSString, NSURL,
++    },
++};
++
++/// What the links and the stop heard, in order.
++static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
++
++fn record(what: String) {
++    LOG.lock().unwrap().push(what);
++}
++
++fn heard(what: &str) -> bool {
++    LOG.lock().unwrap().iter().any(|w| w == what)
++}
++
++#[component]
++fn Page() -> impl IntoElement {
++    let link = |name: &'static str, href: Option<&'static str>| {
++        text(name)
++            .on_press(move || record(format!("press {name}")))
++            .on(EventKind::Focus, move |_: &EventPayload| {
++                record(format!("focus {name}"));
++            })
++            .on(EventKind::Blur, move |_: &EventPayload| {
++                record(format!("blur {name}"));
++            })
++            .__link_href(move || href.map(SharedString::from))
++    };
++    view()
++        .size_full()
++        .p(px(12.0))
++        .gap(px(6.0))
++        .child(
++            nsh_base::input()
++                .test_id("first")
++                .w(px(200.0))
++                .h(px(28.0))
++                .p(px(6.0)),
++        )
++        .child(
++            text("Read the ")
++                .test_id("linked")
++                .w(px(280.0))
++                .child(link("Terms", Some("https://example.com/terms")))
++                .child(" or ")
++                .child(link("Help", None)),
++        )
++        .child(
++            view()
++                .test_id("after")
++                .w(px(120.0))
++                .h(px(28.0))
++                .on_press(|| record("press after".into()))
++                .child(text("after")),
++        )
++}
++
++fn find(view: &NSView, id: &str) -> Option<Retained<NSView>> {
++    if view
++        .accessibilityIdentifier()
++        .is_some_and(|v| v.to_string() == id)
++    {
++        return Some(view.retain());
++    }
++    view.subviews().iter().find_map(|v| find(&v, id))
++}
++
++/// The input's field.
++fn field(root: &NSView) -> Option<Retained<NSTextField>> {
++    fn first(view: &NSView) -> Option<Retained<NSTextField>> {
++        if let Some(field) = view.downcast_ref::<NSTextField>()
++            && !view.isHiddenOrHasHiddenAncestor()
++        {
++            return Some(field.retain());
++        }
++        view.subviews().iter().find_map(|v| first(&v))
++    }
++    let view = find(root, "first")?;
++    first(&view)
++}
++
++/// The test id of the view holding the first responder (a field's editor
++/// is inside its field), `None` for the root or the window.
++fn focused(window: &NSWindow) -> Option<String> {
++    let mut at = window
++        .firstResponder()
++        .and_then(|r| r.downcast::<NSView>().ok());
++    while let Some(view) = at {
++        if let Some(id) = view.accessibilityIdentifier().map(|s| s.to_string())
++            && ["first", "linked", "after"].contains(&id.as_str())
++        {
++            return Some(id);
++        }
++        // SAFETY: a plain getter of the view tree, on the main thread.
++        at = unsafe { view.superview() };
++    }
++    None
++}
++
++/// A key down and up, sent to the window as AppKit sends it.
++fn key(window: &NSWindow, code: u16, chars: &str, flags: NSEventModifierFlags) {
++    let chars = NSString::from_str(chars);
++    for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
++        let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
++            kind,
++            NSPoint::new(0.0, 0.0),
++            flags,
++            NSProcessInfo::processInfo().systemUptime(),
++            window.windowNumber(),
++            None,
++            &chars,
++            &chars,
++            false,
++            code,
++        )
++        .expect("a key event");
++        window.sendEvent(&event);
++    }
++}
++
++/// Tab (or Shift+Tab).
++fn tab(window: &NSWindow, backward: bool) {
++    if backward {
++        key(window, 48, "\u{19}", NSEventModifierFlags::Shift);
++    } else {
++        key(window, 48, "\t", NSEventModifierFlags::empty());
++    }
++}
++
++fn pump(ms: u64) {
++    NSRunLoop::currentRunLoop()
++        .runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(ms as f64 / 1000.0));
++}
++
++fn until(what: &str, mut done: impl FnMut() -> bool) {
++    let deadline = Instant::now() + Duration::from_secs(5);
++    while !done() {
++        assert!(
++            Instant::now() < deadline,
++            "{what} never happened (heard {:?})",
++            LOG.lock().unwrap()
++        );
++        pump(5);
++    }
++}
++
++/// The link elements of `text`, as VoiceOver walks them.
++fn links(text: &NSView) -> Vec<Retained<AnyObject>> {
++    text.accessibilityChildren()
++        .map(|children| {
++            children
++                .iter()
++                .filter(|element| {
++                    // SAFETY: an accessibility element's role getter.
++                    let role: Option<Retained<NSString>> =
++                        unsafe { msg_send![&**element, accessibilityRole] };
++                    role.is_some_and(|r| r.to_string() == "AXLink")
++                })
++                .collect()
++        })
++        .unwrap_or_default()
++}
++
++/// `element`'s label.
++fn label(element: &AnyObject) -> String {
++    // SAFETY: an accessibility element's label getter.
++    let label: Option<Retained<NSString>> = unsafe { msg_send![element, accessibilityLabel] };
++    label.map(|l| l.to_string()).unwrap_or_default()
++}
++
++/// `element`'s `AXURL`.
++fn url(element: &AnyObject) -> Option<String> {
++    // SAFETY: an accessibility element's URL getter.
++    let url: Option<Retained<NSURL>> = unsafe { msg_send![element, accessibilityURL] };
++    url.and_then(|u| u.absoluteString()).map(|s| s.to_string())
++}
++
++/// The element VoiceOver reads as focused in `window`: its first
++/// responder's answer.
++fn focused_element(window: &NSWindow) -> Option<Retained<AnyObject>> {
++    let responder = window.firstResponder()?;
++    // SAFETY: NSResponder's accessibility focus getter, on the main thread.
++    unsafe { msg_send![&*responder, accessibilityFocusedUIElement] }
++}
++
++pub(super) fn run() {
++    let mtm = MainThreadMarker::new().expect("the checks run on the main thread");
++    let app = NSApplication::sharedApplication(mtm);
++    app.finishLaunching();
++    // SAFETY: a plain titled window, released by its owner.
++    let window = unsafe {
++        NSWindow::initWithContentRect_styleMask_backing_defer(
++            NSWindow::alloc(mtm),
++            NSRect::new(NSPoint::new(100.0, 100.0), NSSize::new(320.0, 240.0)),
++            NSWindowStyleMask::Titled,
++            NSBackingStoreType::Buffered,
++            false,
++        )
++    };
++    // SAFETY: the retained window owns its lifetime after close.
++    unsafe { window.setReleasedWhenClosed(false) };
++    let view = platform::AppView::new(
++        mtm,
++        platform::AppOptions {
++            size: (320, 240),
++            ..Default::default()
++        },
++    );
++    let root = view.view();
++    window.setContentView(Some(&root));
++    LOG.lock().unwrap().clear();
++    view.load(platform::App::Rust(platform::Root::of::<Page>()));
++    window.makeKeyAndOrderFront(None);
++    until("the page mounts", || {
++        find(&root, "after").is_some()
++            && field(&root).is_some()
++            && find(&root, "linked").is_some_and(|t| links(&t).len() == 2)
++    });
++    pump(100);
++
++    // Read as links named by their characters, in text order; "Terms"
++    // goes where its `href` says, "Help" nowhere.
++    let text = find(&root, "linked").unwrap();
++    let elements = links(&text);
++    let names: Vec<String> = elements.iter().map(|e| label(e)).collect();
++    assert_eq!(names, ["Terms", "Help"]);
++    assert_eq!(
++        url(&elements[0]).as_deref(),
++        Some("https://example.com/terms")
++    );
++    assert_eq!(url(&elements[1]), None);
++
++    let first = field(&root).unwrap();
++    assert!(window.makeFirstResponder(Some(&first)));
++    until("the field edits", || {
++        focused(&window).as_deref() == Some("first")
++    });
++
++    // The field editor's Tab reaches the first link; the text view holds
++    // the focus for it, and VoiceOver reads the link as focused.
++    let responder = window.firstResponder().expect("a field edits");
++    // SAFETY: the first responder is the field editor, an NSTextView.
++    unsafe {
++        let _: () = msg_send![&*responder, doCommandBySelector: sel!(insertTab:)];
++    }
++    until("Tab reaches Terms", || {
++        heard("focus Terms") && focused(&window).as_deref() == Some("linked")
++    });
++    let terms = focused_element(&window).expect("an element has the focus");
++    assert_eq!(label(&terms), "Terms");
++    // SAFETY: an accessibility element's focus getter.
++    let terms_focused: bool = unsafe { msg_send![&*terms, isAccessibilityFocused] };
++    assert!(terms_focused);
++
++    // Tab moves to the next link inside the same text.
++    tab(&window, false);
++    until("Tab reaches Help", || {
++        heard("blur Terms") && heard("focus Help")
++    });
++    assert_eq!(focused(&window).as_deref(), Some("linked"));
++    assert_eq!(
++        focused_element(&window).map(|e| label(&e)).as_deref(),
++        Some("Help")
++    );
++
++    // Return presses the focused link, not the text or the next stop.
++    key(&window, 36, "\r", NSEventModifierFlags::empty());
++    until("Return presses Help", || heard("press Help"));
++    assert!(!heard("press after") && !heard("press Terms"));
++
++    // Past the last link, the next stop.
++    tab(&window, false);
++    until("Tab leaves the text", || {
++        heard("blur Help") && focused(&window).as_deref() == Some("after")
++    });
++
++    // Shift+Tab comes back through the links, the last first.
++    LOG.lock().unwrap().clear();
++    tab(&window, true);
++    until("Shift+Tab reaches Help", || {
++        heard("focus Help") && focused(&window).as_deref() == Some("linked")
++    });
++    tab(&window, true);
++    until("Shift+Tab reaches Terms", || {
++        heard("blur Help") && heard("focus Terms")
++    });
++    tab(&window, true);
++    until("Shift+Tab reaches the field", || {
++        heard("blur Terms") && focused(&window).as_deref() == Some("first")
++    });
++
++    window.close();
++    println!("text link tab: ok");
++}
+diff --git a/crates/nsh-testing/src/headless/mod.rs b/crates/nsh-testing/src/headless/mod.rs
+index 8878089..68a2fb4 100644
+--- a/crates/nsh-testing/src/headless/mod.rs
++++ b/crates/nsh-testing/src/headless/mod.rs
+@@ -6012,6 +6012,97 @@ mod tests {
+             .unwrap();
+     }
+ 
++    /// A paragraph with two links that go somewhere and a button after it;
++    /// each press on screen.
++    #[component]
++    fn TextLinks() -> impl IntoElement {
++        let pressed = signal(Vec::<&'static str>::new());
++        let press = move |name: &'static str| move || pressed.update(|p| p.push(name));
++        view()
++            .child(
++                text("")
++                    .test_id("paragraph")
++                    .child(text("Agree to the "))
++                    .child(
++                        text("Terms")
++                            .__link_href("https://example.com/terms")
++                            .on_press(press("terms")),
++                    )
++                    .child(text(" and "))
++                    .child(
++                        text("Privacy")
++                            .__link_href("/privacy")
++                            .on_press(press("privacy")),
++                    )
++                    .child(text(".")),
++            )
++            .child(
++                view()
++                    .test_id("after")
++                    .on_press(press("after"))
++                    .child(text("After")),
++            )
++            .child(text(move || format!("Pressed: {}", pressed.get().join(" "))))
++    }
++
++    #[test]
++    fn links_of_a_text_are_read_as_links_and_are_stops_of_tab() {
++        let mut config = EngineConfig::new(crate::windowed_root::<TextLinks>());
++        config.environment.os = Os::Linux;
++        config.environment.idiom = nsh_core::platform::Idiom::Desktop;
++        let mut app = Headless::start(config).unwrap();
++        app.first_render().unwrap();
++        let id = |app: &Headless, s: &str| match app.screen().view(&Selector::parse(s).unwrap()) {
++            crate::screen::Pick::One(id) => id,
++            other => panic!("{s}: {other:?}"),
++        };
++        // The paragraph's node holds its links, in text order, each read
++        // by its characters with where it goes.
++        let paragraph = app
++            .screen()
++            .accessibility(Some("id:paragraph"))
++            .unwrap()
++            .expect("the paragraph is read");
++        let links: Vec<_> = paragraph
++            .children
++            .iter()
++            .map(|n| (n.role, n.name.as_str(), n.href.as_deref()))
++            .collect();
++        assert_eq!(
++            links,
++            [
++                (
++                    Some(AccessibilityRole::Link),
++                    "Terms",
++                    Some("https://example.com/terms")
++                ),
++                (Some(AccessibilityRole::Link), "Privacy", Some("/privacy")),
++            ]
++        );
++        // A link is found by its role and name, and pressed there.
++        let (terms, privacy, after) = (
++            id(&app, "role:link[Terms]"),
++            id(&app, "role:link[Privacy]"),
++            id(&app, "id:after"),
++        );
++        app.press("role:link[Privacy]").unwrap();
++        app.wait_for("Pressed: privacy").unwrap();
++        // Tab reaches each link after its text, in text order, then the
++        // button; Return and Space press the link with the focus.
++        app.press_key("tab").unwrap();
++        assert_eq!(app.screen().key_focus(), Some(terms));
++        app.press_key("enter").unwrap();
++        app.wait_for("Pressed: privacy terms").unwrap();
++        app.press_key("tab").unwrap();
++        assert_eq!(app.screen().key_focus(), Some(privacy));
++        app.press_key("space").unwrap();
++        app.wait_for("Pressed: privacy terms privacy").unwrap();
++        app.press_key("tab").unwrap();
++        assert_eq!(app.screen().key_focus(), Some(after));
++        app.press_key("shift+tab").unwrap();
++        assert_eq!(app.screen().key_focus(), Some(privacy));
++    }
++
+     /// A dialog whose Return allows (a global binding, outside text
+     /// fields), Mod+Return too, with an input and two buttons.
+     #[component]
+diff --git a/crates/nsh-testing/src/module.rs b/crates/nsh-testing/src/module.rs
+index 19d78c7..70f2350 100644
+--- a/crates/nsh-testing/src/module.rs
++++ b/crates/nsh-testing/src/module.rs
+@@ -1516,7 +1516,11 @@ pub struct AccessibilityNode {
+     /// Its `accessibilityDescription`.
+     #[prop(skip_none)]
+     pub description: Option<String>,
+-    /// The views inside it with a role or a label, in tree order.
++    /// Where a link of a text goes (its span's `href`).
++    #[prop(skip_none)]
++    pub href: Option<String>,
++    /// The views inside it with a role or a label, in tree order, then a
++    /// text view's links in text order.
+     pub children: Vec<AccessibilityNode>,
+ }
+ 
+@@ -1535,6 +1539,7 @@ impl From<nsh_dev::protocol::AccessibilityNode> for AccessibilityNode {
+             value: n.value,
+             level: n.level,
+             description: n.description,
++            href: n.href,
+             children: n.children.into_iter().map(Self::from).collect(),
+         }
+     }
+diff --git a/crates/nsh-testing/src/screen.rs b/crates/nsh-testing/src/screen.rs
+index c6c5f97..d60811f 100644
+--- a/crates/nsh-testing/src/screen.rs
++++ b/crates/nsh-testing/src/screen.rs
+@@ -461,7 +461,12 @@ pub struct AccessibilityNode {
+     pub level: Option<u32>,
+     /// Its `accessibilityDescription`.
+     pub description: Option<String>,
+-    /// The views inside it that have a role or a label, in tree order.
++    /// Where a link of a text goes: its span's `href` (a `TextView`'s
++    /// link); `None` for views and links without one.
++    pub href: Option<String>,
++    /// The views inside it that have a role or a label, in tree order,
++    /// then a text view's links (the spans that take presses), in text
++    /// order.
+     pub children: Vec<AccessibilityNode>,
+ }
+ 
+@@ -1056,6 +1061,12 @@ impl Screen {
+     /// around it), as a platform finds the one under a finger.
+     fn set_spans(&mut self, id: NodeId, text: &nsh_core::AttributedText) {
+         self.drop_spans(id);
++        // Tab stops at a link that owns characters of its own, as every
++        // platform does (`nsh_core::text_link_stops`).
++        let stops: HashSet<NodeId> = nsh_core::text_link_stops(text)
++            .into_iter()
++            .map(|(_, node)| node)
++            .collect();
+         let mut links = text.links.clone();
+         // Outer spans first, so each finds the one around it made.
+         links.sort_by_key(|l| (l.start, std::cmp::Reverse(l.end)));
+@@ -1071,7 +1082,14 @@ impl Screen {
+                 View {
+                     parent: Some(parent),
+                     events: link.events,
+-                    focusable: Some(link.focus_stop),
++                    focusable: Some(stops.contains(&link.node)),
++                    // Read as a link, as the platforms read a span that
++                    // takes presses (`nsh_core::text_press_links`).
++                    role: if nsh_core::input::has_press(link.events) {
++                        AccessibilityRole::Link
++                    } else {
++                        AccessibilityRole::None
++                    },
+                     span: Some(Span {
+                         view: id,
+                         text: utf16_slice(&text.text, link.start, link.end),
+@@ -1273,7 +1291,9 @@ impl Screen {
+                     .resolve(&parsed)
+                     .into_iter()
+                     .filter(|&id| {
+-                        nodes.iter().any(|n| n.id == id) && !self.is_accessibility_hidden(id)
++                        // A link of a text is where its text view is.
++                        let at = self.span(id).map_or(id, |(view, ..)| view);
++                        nodes.iter().any(|n| n.id == at) && !self.is_accessibility_hidden(id)
+                     })
+                     .collect();
+                 match visible[..] {
+@@ -1326,13 +1346,31 @@ impl Screen {
+                 multiline: v.input.as_ref().is_some_and(|i| i.config.multiline),
+                 level: v.level,
+                 description: v.description.as_deref().map(str::to_owned),
++                href: self.link_href(id),
+                 children: Vec::new(),
+             },
+             None => AccessibilityNode::default(),
+         };
+-        let mut stack: Vec<NodeId> = children.get(&id).cloned().unwrap_or_default();
+-        stack.reverse();
+-        while let Some(c) = stack.pop() {
++        // A view to read (`false`), or one whose text's links come now,
++        // after what is inside it (`true`).
++        let mut stack: Vec<(NodeId, bool)> = vec![(id, true)];
++        stack.extend(
++            children
++                .get(&id)
++                .into_iter()
++                .flatten()
++                .rev()
++                .map(|&c| (c, false)),
++        );
++        while let Some((c, links)) = stack.pop() {
++            if links {
++                node.children.extend(
++                    self.text_links(c)
++                        .into_iter()
++                        .map(|link| self.accessibility_node(link, children)),
++                );
++                continue;
++            }
+             let Some(v) = self.nodes.get(&c) else {
+                 continue;
+             };
+@@ -1341,13 +1379,44 @@ impl Screen {
+             }
+             if v.role != AccessibilityRole::None || v.label.is_some() {
+                 node.children.push(self.accessibility_node(c, children));
+-            } else if let Some(inner) = children.get(&c) {
+-                stack.extend(inner.iter().rev());
++            } else {
++                // A text view without a role still has its links read.
++                stack.push((c, true));
++                if let Some(inner) = children.get(&c) {
++                    stack.extend(inner.iter().rev().map(|&c| (c, false)));
++                }
+             }
+         }
+         node
+     }
+ 
++    /// The links of text view `id` that assistive technologies read as
++    /// links of its text, in text order (`nsh_core::text_press_links`):
++    /// none for other views, nor for a text view's link, whose nested
++    /// links are its text view's.
++    fn text_links(&self, id: NodeId) -> Vec<NodeId> {
++        let Some(v) = self.nodes.get(&id).filter(|v| v.span.is_none()) else {
++            return Vec::new();
++        };
++        let Some(text) = v.attributed.as_ref().filter(|_| !v.spans.is_empty()) else {
++            return Vec::new();
++        };
++        nsh_core::text_press_links(text)
++            .into_iter()
++            .map(|(_, node)| node)
++            .filter(|node| v.spans.contains(node))
++            .collect()
++    }
++
++    /// Where link `id` of a text goes (its span's `href`); `None` for a
++    /// view.
++    fn link_href(&self, id: NodeId) -> Option<String> {
++        let span = self.nodes.get(&id)?.span.as_ref()?;
++        let text = self.nodes.get(&span.view)?.attributed.as_ref()?;
++        let index = text.links.iter().position(|l| l.node == id)?;
++        text.link_href(index).map(str::to_owned)
++    }
++
+     /// View `id` leaves the tree with what it holds: none of it is under
+     /// the mouse or has the focus any more, and it hears no leave or blur
+     /// for that, as a removed DOM element does not. A removed view may live
+@@ -3016,6 +3085,14 @@ impl Screen {
+             if cur != id && self.nodes.get(&cur).is_some_and(|v| v.accessibility_hidden) {
+                 continue;
+             }
++            // A link of a text reads its own characters; inside its text
++            // view (or a link around it) they are already in the text.
++            if let Some(span) = self.nodes.get(&cur).and_then(|v| v.span.as_ref()) {
++                if cur == id {
++                    texts.push(span.text.trim());
++                }
++                continue;
++            }
+             if let Some(text) = self.nodes.get(&cur).and_then(|v| v.text.as_deref()) {
+                 texts.push(text.trim());
+             }
+@@ -3861,6 +3938,7 @@ pub(crate) fn protocol_accessibility(n: AccessibilityNode) -> nsh_dev::protocol:
+     out.value = n.value;
+     out.level = n.level;
+     out.description = n.description;
++    out.href = n.href;
+     out.children = n.children.into_iter().map(protocol_accessibility).collect();
+     out
+ }

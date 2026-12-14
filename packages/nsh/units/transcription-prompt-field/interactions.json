@@ -1,0 +1,78 @@
+[
+  {
+    "id": "transcription-prompt-field-edited",
+    "from": "transcription-prompt-field-base",
+    "steps": [
+      { "type": "transcription-prompt-field-base-field", "text": "é" },
+      { "key": "Enter" },
+      { "type": "transcription-prompt-field-base-field", "text": "東京" }
+    ]
+  },
+  {
+    "id": "transcription-prompt-field-field-hover",
+    "from": "transcription-prompt-field-base",
+    "steps": [{ "hover": "transcription-prompt-field-base-field" }]
+  },
+  {
+    "id": "transcription-prompt-field-field-focus",
+    "from": "transcription-prompt-field-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }]
+  },
+  {
+    "id": "transcription-prompt-field-hint-press",
+    "from": "transcription-prompt-field-base",
+    "steps": [
+      { "press": "transcription-prompt-field-base-section-info" },
+      { "waitFor": "transcription-prompt-field-base-section-info-tooltip" }
+    ]
+  },
+  {
+    "id": "transcription-prompt-field-hint-toggle",
+    "from": "transcription-prompt-field-base",
+    "steps": [
+      { "press": "transcription-prompt-field-base-section-info" },
+      { "waitFor": "transcription-prompt-field-base-section-info-tooltip" },
+      { "press": "transcription-prompt-field-base-section-info" }
+    ]
+  },
+  {
+    "id": "transcription-prompt-field-hint-hover",
+    "from": "transcription-prompt-field-base",
+    "steps": [
+      { "hover": "transcription-prompt-field-base-section-info" },
+      { "waitFor": "transcription-prompt-field-base-section-info-tooltip" }
+    ]
+  },
+  {
+    "id": "transcription-prompt-field-hint-outside",
+    "from": "transcription-prompt-field-base",
+    "steps": [
+      { "press": "transcription-prompt-field-base-section-info" },
+      { "waitFor": "transcription-prompt-field-base-section-info-tooltip" },
+      { "press": "transcription-prompt-field-narrow-section-info" },
+      { "waitFor": "transcription-prompt-field-narrow-section-info-tooltip" }
+    ]
+  },
+  {
+    "id": "transcription-prompt-field-hint-keyboard",
+    "from": "transcription-prompt-field-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "transcription-prompt-field-base-section-info-tooltip" },
+      { "key": "Escape" },
+      { "key": "Enter" },
+      { "waitFor": "transcription-prompt-field-base-section-info-tooltip" }
+    ]
+  },
+  {
+    "id": "transcription-prompt-field-hint-dismiss",
+    "from": "transcription-prompt-field-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "transcription-prompt-field-base-section-info-tooltip" },
+      { "key": "Escape" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  }
+]

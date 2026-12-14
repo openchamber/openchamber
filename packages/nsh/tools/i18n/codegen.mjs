@@ -57,6 +57,8 @@ function generated(catalog) {
     const out = {};
     for (const key of Object.keys(dict).sort()) out[key] = encode(dict[key]);
     files.set(localeFile(locale), `${JSON.stringify(out, null, 0)}\n`);
+    // Shared UI reads one flat, unencoded React dictionary per locale.
+    files.set(path.join(CATALOGS_DIR, `${locale}.dictionary.js`), `export const dict = ${JSON.stringify(dict)};\n`);
   }
   files.set(TYPES_FILE, typesSource(catalog));
   return files;
@@ -69,7 +71,7 @@ function write(catalog) {
   for (const dir of [LOCALES_DIR, CATALOGS_DIR]) {
     for (const entry of readdirSync(dir)) {
       const file = path.join(dir, entry);
-      if (entry.endsWith('.json') && !files.has(file)) rmSync(file);
+      if ((entry.endsWith('.json') || entry.endsWith('.dictionary.js')) && !files.has(file)) rmSync(file);
     }
   }
   for (const [file, content] of files) {
@@ -112,7 +114,13 @@ function check(catalog) {
       }
     }
   }
-  const types = generated(catalog).get(TYPES_FILE);
+  const files = generated(catalog);
+  for (const [file, source] of files) {
+    if (file.endsWith('.dictionary.js') && (!existsSync(file) || readFileSync(file, 'utf8') !== source)) {
+      problems.push(`${path.relative(PACKAGE_DIR, file)} is out of date`);
+    }
+  }
+  const types = files.get(TYPES_FILE);
   if (!existsSync(TYPES_FILE) || readFileSync(TYPES_FILE, 'utf8') !== types) {
     problems.push('src/lib/i18n/catalog.generated.ts is out of date');
   }

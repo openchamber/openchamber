@@ -1,0 +1,128 @@
+[
+  {
+    "id": "commands-agent-selector-trigger-hover",
+    "from": "commands-agent-selector-base",
+    "steps": [{ "hover": "commands-agent-selector-base" }]
+  },
+  {
+    "id": "commands-agent-selector-pointer-open",
+    "from": "commands-agent-selector-base",
+    "steps": [{ "press": "commands-agent-selector-base" }, { "waitFor": "commands-agent-selector-base-none" }]
+  },
+  {
+    "id": "commands-agent-selector-pointer-highlight",
+    "from": "commands-agent-selector-base",
+    "steps": [
+      { "press": "commands-agent-selector-base" },
+      { "waitFor": "commands-agent-selector-base-agent-plan" },
+      { "hover": "commands-agent-selector-base-agent-plan" }
+    ]
+  },
+  {
+    "id": "commands-agent-selector-pointer-choose",
+    "from": "commands-agent-selector-base",
+    "steps": [
+      { "press": "commands-agent-selector-base" },
+      { "waitFor": "commands-agent-selector-base-agent-plan" },
+      { "press": "commands-agent-selector-base-agent-plan" }
+    ]
+  },
+  {
+    "id": "commands-agent-selector-pointer-clear",
+    "from": "commands-agent-selector-base",
+    "steps": [
+      { "press": "commands-agent-selector-base" },
+      { "waitFor": "commands-agent-selector-base-none" },
+      { "press": "commands-agent-selector-base-none" }
+    ]
+  },
+  {
+    "id": "commands-agent-selector-keyboard-highlight",
+    "from": "commands-agent-selector-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "commands-agent-selector-base-agent-build" },
+      { "key": "ArrowDown" }
+    ]
+  },
+  {
+    "id": "commands-agent-selector-keyboard-choose",
+    "from": "commands-agent-selector-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "commands-agent-selector-base-agent-plan" },
+      { "key": "ArrowDown" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "commands-agent-selector-keyboard-dismiss",
+    "from": "commands-agent-selector-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "commands-agent-selector-base-none" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "commands-agent-selector-empty-menu",
+    "from": "commands-agent-selector-empty",
+    "steps": [{ "press": "commands-agent-selector-empty" }, { "waitFor": "commands-agent-selector-empty-none" }]
+  },
+  {
+    "id": "commands-agent-selector-filtered-menu",
+    "from": "commands-agent-selector-filtered",
+    "steps": [
+      { "press": "commands-agent-selector-filtered" },
+      { "waitFor": "commands-agent-selector-filtered-agent-build" }
+    ]
+  },
+  {
+    "id": "commands-agent-selector-rtl-menu",
+    "from": "commands-agent-selector-rtl",
+    "steps": [{ "press": "commands-agent-selector-rtl" }, { "waitFor": "commands-agent-selector-rtl-agent-build" }]
+  },
+  {
+    "id": "commands-agent-selector-mobile-press-open",
+    "from": "commands-agent-selector-base",
+    "steps": [
+      { "press": "commands-agent-selector-device" },
+      { "press": "commands-agent-selector-mobile-base" },
+      { "waitFor": "commands-agent-selector-mobile-base-agent-build" }
+    ]
+  },
+  {
+    "id": "commands-agent-selector-mobile-choose",
+    "from": "commands-agent-selector-base",
+    "steps": [
+      { "press": "commands-agent-selector-device" },
+      { "press": "commands-agent-selector-mobile-base" },
+      { "waitFor": "commands-agent-selector-mobile-base-agent-plan" },
+      { "press": "commands-agent-selector-mobile-base-agent-plan" }
+    ]
+  },
+  {
+    "id": "commands-agent-selector-mobile-clear",
+    "from": "commands-agent-selector-base",
+    "steps": [
+      { "press": "commands-agent-selector-device" },
+      { "press": "commands-agent-selector-mobile-base" },
+      { "waitFor": "commands-agent-selector-mobile-base-none" },
+      { "press": "commands-agent-selector-mobile-base-none" }
+    ]
+  },
+  {
+    "id": "commands-agent-selector-mobile-dismiss",
+    "from": "commands-agent-selector-base",
+    "steps": [
+      { "press": "commands-agent-selector-device" },
+      { "press": "commands-agent-selector-mobile-base" },
+      { "waitFor": "panel-close" },
+      { "press": "panel-close" }
+    ]
+  }
+]

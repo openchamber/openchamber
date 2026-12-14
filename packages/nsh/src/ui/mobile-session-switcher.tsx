@@ -1,4 +1,4 @@
-import { effect, Overlay, safeAreaInsets, Scroll, signal, Text, View, windowSize } from "nsh";
+import { effect, Overlay, safeAreaInsets, signal, Text, View, windowSize } from "nsh";
 import type { Accessor, Point, Size, ViewRef } from "nsh";
 import type { SwitcherItem } from "@/components/session/sidebar/shell/useSwitcherItems";
 import type { Session } from "@/lib/opencode/model";
@@ -8,6 +8,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { t } from "../lib/i18n";
 import { cx } from "./class-names";
+import { OverlayScroll } from "./overlay-scrollbar/overlay-scrollbar";
 import { SessionActivityDuration } from "./session-activity-duration";
 import { SessionActivityIndicator } from "./session-activity-indicator";
 
@@ -179,7 +180,7 @@ export function MobileSessionSwitcher(props: MobileSessionSwitcherProps) {
           )}
           style={{ maxHeight: Math.max(0, Math.min(windowSize().height * 0.72, windowSize().height - top() - 16)) }}
         >
-          <Scroll class="min-h-0 flex-1" contentClass="gap-0.5">
+          <OverlayScroll fitContent class="min-h-0 shrink" scrollClass="w-full" contentClass="flex-col gap-0.5">
             {items.length === 0 ? (
               <Text testID={id("empty")} class="px-3 py-6 text-center text-muted-foreground">
                 {t("sessions.switcher.empty")}
@@ -204,7 +205,7 @@ export function MobileSessionSwitcher(props: MobileSessionSwitcherProps) {
                 );
               })
             )}
-          </Scroll>
+          </OverlayScroll>
         </View>
       </Overlay>
     );

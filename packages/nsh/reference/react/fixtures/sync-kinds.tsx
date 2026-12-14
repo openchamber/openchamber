@@ -1,0 +1,46 @@
+import { SyncKinds } from "@/components/sections/account/storage/SyncKinds";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { I18nProvider } from "@/lib/i18n";
+import { SYNC_KIND_GROUPS } from "@/lib/account/syncKinds";
+
+import { syncKindsStates } from "../../../src/ui/sync-kinds.states";
+import { PortalsInFixture } from "./portals";
+import { Tagger } from "./tag";
+
+const noop = () => undefined;
+
+function tag(root: HTMLElement) {
+  for (const state of syncKindsStates) {
+    const frame = root.querySelector(`[data-testid="${state.id}-frame"]`);
+    const list = frame?.firstElementChild;
+    if (!list) continue;
+    list.setAttribute("data-testid", state.id);
+    const present = new Set(Object.keys(state.sync.kinds));
+    const groups = SYNC_KIND_GROUPS.map((group) => ({ title: group.title, kinds: group.kinds.filter((kind) => present.has(kind)) })).filter((group) => group.kinds.length > 0);
+    const blocks = [...list.children].slice(1);
+    groups.forEach((group, index) => {
+      const block = blocks[index];
+      block?.setAttribute("data-testid", `${state.id}-group-${group.title}`);
+      const rows = block?.querySelectorAll('[role="button"][aria-pressed]');
+      group.kinds.forEach((kind, at) => rows?.[at]?.setAttribute("data-testid", `${state.id}-${kind}`));
+    });
+  }
+}
+
+export function SyncKindsFixture() {
+  return (
+    <I18nProvider>
+      <TooltipProvider>
+        <PortalsInFixture />
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 12, padding: 16 }}>
+          {syncKindsStates.map((state) => (
+            <div key={state.id} dir={state.direction} data-testid={`${state.id}-frame`} className="@container" style={{ width: state.width }}>
+              <SyncKinds sync={state.sync} busy={state.busy} actions={{ onToggle: noop, onConfirmDeletes: noop, onRetire: noop, onResolve: noop }} />
+            </div>
+          ))}
+        </div>
+        <Tagger apply={tag} />
+      </TooltipProvider>
+    </I18nProvider>
+  );
+}

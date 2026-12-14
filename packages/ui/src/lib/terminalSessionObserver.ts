@@ -12,6 +12,11 @@ type Listener = (result: AuthorityResult) => void;
 type Scope = { listeners: Set<Listener>; capture: RevisionCapture };
 type Observation = { scopes: Map<string, Scope>; refresh: () => void; close: () => void };
 const observations = new WeakMap<TerminalAPI, Map<string, Observation>>();
+const listingFor = (key: string) => traitsOf(key).ownServer ? key : '';
+
+export const refreshTerminalSessionObservation = (terminal: TerminalAPI, directory: string): void => {
+  observations.get(terminal)?.get(listingFor(normalizeTerminalDirectory(directory)))?.refresh();
+};
 
 export const observeTerminalSessions = (
   terminal: TerminalAPI,
@@ -21,7 +26,7 @@ export const observeTerminalSessions = (
 ): (() => void) => {
   if (!terminal.listSessions) return () => {};
   const key = normalizeTerminalDirectory(directory);
-  const listing = traitsOf(key).ownServer ? key : '';
+  const listing = listingFor(key);
   let listings = observations.get(terminal);
   if (!listings) {
     listings = new Map();

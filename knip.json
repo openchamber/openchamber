@@ -8,12 +8,20 @@
   ],
   "workspaces": {
     ".": {
+      "paths": {
+        "@/lib/terminalApi": ["./packages/ui/src/lib/terminalApi.ts"],
+        "@/lib/theme/themePackage": ["./packages/ui/src/lib/theme/themePackage.ts"],
+        "@web/api": ["./packages/web/src/api/runtime.ts"]
+      },
       "entry": [
         "fix-deprecation.js",
         "oxlint.config.ts",
         "oxlint.anti-slop.config.ts",
         "postcss.config.js",
-        "scripts/**/*.{js,cjs,mjs,ts}"
+        "scripts/**/*.{js,cjs,mjs,ts}",
+        "packages/nsh/src/state/runtime-apis-bridge.ts",
+        "packages/nsh/src/ui/theme-import-button.tsx",
+        "packages/nsh/src/ui/theme-appearance-picker.tsx"
       ],
       "project": [
         "*.{js,cjs,mjs,ts}",

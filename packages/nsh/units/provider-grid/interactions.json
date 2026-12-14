@@ -1,0 +1,46 @@
+[
+  {
+    "id": "provider-grid-search-openai",
+    "from": "provider-grid-catalog",
+    "steps": [
+      { "focus": "provider-grid-catalog-search" },
+      { "type": "provider-grid-catalog-search", "text": "OpenAI" },
+      { "waitFor": "provider-grid-catalog-provider-openai" }
+    ]
+  },
+  {
+    "id": "provider-grid-no-matches",
+    "from": "provider-grid-catalog",
+    "steps": [{ "type": "provider-grid-catalog-search", "text": "nonexistent" }]
+  },
+  {
+    "id": "provider-grid-show-policy",
+    "from": "provider-grid-catalog",
+    "steps": [{ "press": "provider-grid-mode-enterprise" }]
+  },
+  {
+    "id": "provider-grid-show-unreadable-policy",
+    "from": "provider-grid-catalog",
+    "steps": [{ "press": "provider-grid-mode-policy-unreadable" }]
+  },
+  {
+    "id": "provider-grid-show-missing-policy",
+    "from": "provider-grid-catalog",
+    "steps": [{ "press": "provider-grid-mode-policy-missing" }]
+  },
+  {
+    "id": "provider-grid-show-classifier-ready",
+    "from": "provider-grid-catalog",
+    "steps": [{ "press": "provider-grid-mode-classifier-ready" }]
+  },
+  {
+    "id": "provider-grid-show-classifier-off",
+    "from": "provider-grid-catalog",
+    "steps": [{ "press": "provider-grid-mode-classifier-off" }]
+  },
+  {
+    "id": "provider-grid-enable",
+    "from": "provider-grid-disabled",
+    "steps": [{ "focus": "provider-grid-disabled-disabled-fixture-disabled-enable" }, { "key": "Enter" }]
+  }
+]

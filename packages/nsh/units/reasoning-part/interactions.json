@@ -1,0 +1,4 @@
+[
+  { "id": "reasoning-part-done-expanded", "from": "reasoning-part-done", "steps": [{ "press": "reasoning-part-done-block-toggle" }] },
+  { "id": "reasoning-part-done-hover", "from": "reasoning-part-done", "steps": [{ "hover": "reasoning-part-done-block-toggle" }] }
+]

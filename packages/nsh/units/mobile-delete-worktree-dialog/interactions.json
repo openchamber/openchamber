@@ -1,0 +1,75 @@
+[
+  {
+    "id": "mobile-delete-worktree-dialog-opened",
+    "from": "mobile-delete-worktree-dialog-closed",
+    "steps": [
+      { "press": "mobile-delete-worktree-dialog-closed-open" },
+      { "waitFor": "mobile-delete-worktree-dialog-closed-remote" }
+    ]
+  },
+  {
+    "id": "mobile-delete-worktree-dialog-opened-by-keyboard",
+    "from": "mobile-delete-worktree-dialog-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "mobile-delete-worktree-dialog-closed-remote" }
+    ]
+  },
+  {
+    "id": "mobile-delete-worktree-dialog-keep-selected",
+    "from": "mobile-delete-worktree-dialog-base",
+    "steps": [
+      { "waitFor": "mobile-delete-worktree-dialog-base-keep" },
+      { "press": "mobile-delete-worktree-dialog-base-keep-row" }
+    ]
+  },
+  {
+    "id": "mobile-delete-worktree-dialog-branches-selected",
+    "from": "mobile-delete-worktree-dialog-base",
+    "steps": [
+      { "waitFor": "mobile-delete-worktree-dialog-base-remote" },
+      { "press": "mobile-delete-worktree-dialog-base-local" },
+      { "press": "mobile-delete-worktree-dialog-base-remote" }
+    ]
+  },
+  {
+    "id": "mobile-delete-worktree-dialog-cancel-hovered",
+    "from": "mobile-delete-worktree-dialog-base",
+    "steps": [
+      { "hover": "mobile-delete-worktree-dialog-base-cancel" }
+    ]
+  },
+  {
+    "id": "mobile-delete-worktree-dialog-cancelled",
+    "from": "mobile-delete-worktree-dialog-base",
+    "steps": [
+      { "press": "mobile-delete-worktree-dialog-base-cancel" },
+      { "waitFor": "mobile-delete-worktree-dialog-base-open" }
+    ]
+  },
+  {
+    "id": "mobile-delete-worktree-dialog-dismissed-by-escape",
+    "from": "mobile-delete-worktree-dialog-base",
+    "steps": [
+      { "key": "Escape" },
+      { "waitFor": "mobile-delete-worktree-dialog-base-open" }
+    ]
+  },
+  {
+    "id": "mobile-delete-worktree-dialog-dismissed-by-close",
+    "from": "mobile-delete-worktree-dialog-base",
+    "steps": [
+      { "press": "panel-close" },
+      { "waitFor": "mobile-delete-worktree-dialog-base-open" }
+    ]
+  },
+  {
+    "id": "mobile-delete-worktree-dialog-confirmed",
+    "from": "mobile-delete-worktree-dialog-plain",
+    "steps": [
+      { "press": "mobile-delete-worktree-dialog-plain-confirm" },
+      { "waitFor": "mobile-delete-worktree-dialog-plain-open" }
+    ]
+  }
+]

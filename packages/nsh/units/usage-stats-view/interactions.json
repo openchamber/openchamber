@@ -1,0 +1,17 @@
+[
+  {"id": "usage-view-loading", "from": "usage-view", "steps": [{"press": "usage-fixture-loading"}]},
+  {"id": "usage-view-error", "from": "usage-view", "steps": [{"press": "usage-fixture-error"}]},
+  {"id": "usage-view-empty", "from": "usage-view", "steps": [{"press": "usage-fixture-empty"}]},
+  {"id": "usage-view-today", "from": "usage-view", "steps": [{"press": "usage-fixture-today"}]},
+  {"id": "usage-view-updated", "from": "usage-view", "steps": [{"press": "usage-fixture-updated"}]},
+  {"id": "usage-view-refresh-failed", "from": "usage-view", "steps": [{"press": "usage-fixture-refresh-failed"}]},
+  {"id": "usage-view-tools-detail", "from": "usage-view", "steps": [{"press": "usage-fixture-tools-detail"}]},
+  {"id": "usage-view-tools-loading", "from": "usage-view", "steps": [{"press": "usage-fixture-tools-loading"}]},
+  {"id": "usage-view-tools-error", "from": "usage-view", "steps": [{"press": "usage-fixture-tools-error"}]},
+  {"id": "usage-view-models-empty", "from": "usage-view", "steps": [{"press": "usage-fixture-models-empty"}]},
+  {"id": "usage-view-custom-range-open", "from": "usage-view", "steps": [{"press": "usage-view-custom-range"}]},
+  {"id": "usage-view-custom-range-escape", "from": "usage-view", "steps": [{"press": "usage-view-custom-range"}, {"key": "Escape"}]},
+  {"id": "usage-view-scope-open", "from": "usage-view", "steps": [{"press": "usage-view-scope"}]},
+  {"id": "usage-view-refresh-tooltip", "from": "usage-view", "steps": [{"hover": "usage-view-refresh"}]},
+  {"id": "usage-view-refresh-focused", "from": "usage-view", "steps": [{"focus": "usage-view-refresh"}]}
+]

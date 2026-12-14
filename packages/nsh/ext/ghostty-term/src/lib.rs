@@ -7,6 +7,11 @@ mod backend;
 #[cfg(ghostty)]
 mod ffi;
 
+/// The backend the registered factory tries first on this build.
+pub fn preferred_emulator() -> &'static str {
+    if cfg!(ghostty) { "Ghostty" } else { "VtEmulator" }
+}
+
 /// The process-wide terminal factory registered by OpenChamber's native module.
 pub fn emulator(size: TerminalSize, scrollback: usize) -> Box<dyn TerminalEmulator> {
     let size = TerminalSize::new(size.cols.min(4096), size.rows.min(4096));

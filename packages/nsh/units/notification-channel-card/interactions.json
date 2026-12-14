@@ -1,0 +1,117 @@
+[
+  {
+    "id": "notification-channel-card-fixed-open",
+    "from": "notification-channel-card-fixed",
+    "steps": [
+      {
+        "press": "notification-channel-card-fixed-trigger"
+      },
+      {
+        "waitFor": "notification-channel-card-fixed-connect"
+      }
+    ]
+  },
+  {
+    "id": "notification-channel-card-user-instance-open",
+    "from": "notification-channel-card-user-instance",
+    "steps": [
+      {
+        "press": "notification-channel-card-user-instance-trigger"
+      },
+      {
+        "waitFor": "notification-channel-card-user-instance-connect"
+      }
+    ]
+  },
+  {
+    "id": "notification-channel-card-username-open",
+    "from": "notification-channel-card-username",
+    "steps": [
+      {
+        "press": "notification-channel-card-username-trigger"
+      },
+      {
+        "waitFor": "notification-channel-card-username-connect"
+      }
+    ]
+  },
+  {
+    "id": "notification-channel-card-connected-open",
+    "from": "notification-channel-card-connected",
+    "steps": [
+      {
+        "press": "notification-channel-card-connected-trigger"
+      },
+      {
+        "waitFor": "notification-channel-card-connected-connect"
+      }
+    ]
+  },
+  {
+    "id": "notification-channel-card-invalid-open",
+    "from": "notification-channel-card-invalid",
+    "steps": [
+      {
+        "press": "notification-channel-card-invalid-trigger"
+      },
+      {
+        "waitFor": "notification-channel-card-invalid-connect"
+      }
+    ]
+  },
+  {
+    "id": "notification-channel-card-moved-open",
+    "from": "notification-channel-card-moved",
+    "steps": [
+      {
+        "press": "notification-channel-card-moved-trigger"
+      },
+      {
+        "waitFor": "notification-channel-card-moved-connect"
+      }
+    ]
+  },
+  {
+    "id": "notification-channel-card-narrow-open",
+    "from": "notification-channel-card-narrow",
+    "steps": [
+      {
+        "press": "notification-channel-card-narrow-trigger"
+      },
+      {
+        "waitFor": "notification-channel-card-narrow-connect"
+      }
+    ]
+  },
+  {
+    "id": "notification-channel-card-rtl-open",
+    "from": "notification-channel-card-rtl",
+    "steps": [
+      {
+        "press": "notification-channel-card-rtl-trigger"
+      },
+      {
+        "waitFor": "notification-channel-card-rtl-connect"
+      }
+    ]
+  },
+  {
+    "id": "notification-channel-card-user-instance-typed",
+    "from": "notification-channel-card-user-instance",
+    "steps": [
+      {
+        "press": "notification-channel-card-user-instance-trigger"
+      },
+      {
+        "waitFor": "notification-channel-card-user-instance-instance"
+      },
+      {
+        "type": "notification-channel-card-user-instance-instance",
+        "text": "https://matrix.example.org"
+      },
+      {
+        "waitFor": "notification-channel-card-user-instance-create-token"
+      }
+    ]
+  }
+]

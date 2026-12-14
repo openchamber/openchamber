@@ -1,0 +1,7 @@
+[
+  { "id": "mobile-session-metadata-open", "from": "mobile-session-metadata-closed", "steps": [{ "press": "mobile-session-metadata-closed-trigger" }, { "waitFor": "mobile-session-metadata-closed-panel" }] },
+  { "id": "mobile-session-metadata-hover", "from": "mobile-session-metadata-closed", "steps": [{ "hover": "mobile-session-metadata-closed-trigger" }] },
+  { "id": "mobile-session-metadata-enter", "from": "mobile-session-metadata-closed", "steps": [{ "focus": "mobile-session-metadata-closed-trigger" }, { "key": "Enter" }, { "waitFor": "mobile-session-metadata-closed-panel" }] },
+  { "id": "mobile-session-metadata-dismiss", "from": "mobile-session-metadata-closed", "steps": [{ "press": "mobile-session-metadata-closed-trigger" }, { "waitFor": "mobile-session-metadata-closed-panel" }, { "key": "Escape" }] },
+  { "id": "mobile-session-metadata-toggle-closed", "from": "mobile-session-metadata-closed", "steps": [{ "press": "mobile-session-metadata-closed-trigger" }, { "waitFor": "mobile-session-metadata-closed-panel" }, { "press": "mobile-session-metadata-closed-trigger" }] }
+]

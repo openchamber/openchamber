@@ -1,0 +1,59 @@
+[
+  {
+    "id": "thinking-level-menu-pointer-open",
+    "from": "thinking-level-menu-base",
+    "steps": [
+      { "press": "thinking-level-menu-base" },
+      { "waitFor": "thinking-level-menu-base-option-0" },
+      { "hover": "thinking-level-menu-base-option-2" }
+    ]
+  },
+  {
+    "id": "thinking-level-menu-pointer-select",
+    "from": "thinking-level-menu-base",
+    "steps": [
+      { "press": "thinking-level-menu-base" },
+      { "waitFor": "thinking-level-menu-base-option-2" },
+      { "press": "thinking-level-menu-base-option-2" }
+    ]
+  },
+  {
+    "id": "thinking-level-menu-keyboard-select",
+    "from": "thinking-level-menu-base",
+    "steps": [
+      { "focus": "thinking-level-menu-base" },
+      { "key": "Enter" },
+      { "waitFor": "thinking-level-menu-base-option-0" },
+      { "key": "ArrowDown" },
+      { "key": "ArrowDown" },
+      { "key": "ArrowUp" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "thinking-level-menu-keyboard-dismiss",
+    "from": "thinking-level-menu-base",
+    "steps": [
+      { "focus": "thinking-level-menu-base" },
+      { "key": "ArrowDown" },
+      { "waitFor": "thinking-level-menu-base-option-0" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "thinking-level-menu-tooltip-hover",
+    "from": "thinking-level-menu-composer",
+    "steps": [
+      { "hover": "thinking-level-menu-composer" },
+      { "waitFor": "thinking-level-menu-composer-tooltip" }
+    ]
+  },
+  {
+    "id": "thinking-level-menu-composer-open",
+    "from": "thinking-level-menu-composer",
+    "steps": [
+      { "press": "thinking-level-menu-composer" },
+      { "waitFor": "thinking-level-menu-composer-check-2" }
+    ]
+  }
+]

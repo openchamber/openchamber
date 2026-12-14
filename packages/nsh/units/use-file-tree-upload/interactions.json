@@ -1,0 +1,91 @@
+[
+  {
+    "id": "use-file-tree-upload-opened",
+    "from": "use-file-tree-upload-idle",
+    "steps": [
+      { "press": "use-file-tree-upload-idle-choose" },
+      { "waitFor": "use-file-tree-upload-idle-popup" }
+    ]
+  },
+  {
+    "id": "use-file-tree-upload-cancel-hover",
+    "from": "use-file-tree-upload",
+    "steps": [
+      { "waitFor": "use-file-tree-upload-popup" },
+      { "hover": "use-file-tree-upload-cancel" }
+    ]
+  },
+  {
+    "id": "use-file-tree-upload-replace-hover",
+    "from": "use-file-tree-upload",
+    "steps": [
+      { "waitFor": "use-file-tree-upload-popup" },
+      { "hover": "use-file-tree-upload-replace" }
+    ]
+  },
+  {
+    "id": "use-file-tree-upload-cancelled",
+    "from": "use-file-tree-upload",
+    "steps": [
+      { "waitFor": "use-file-tree-upload-popup" },
+      { "press": "use-file-tree-upload-cancel" }
+    ]
+  },
+  {
+    "id": "use-file-tree-upload-replaced",
+    "from": "use-file-tree-upload",
+    "steps": [
+      { "waitFor": "use-file-tree-upload-popup" },
+      { "press": "use-file-tree-upload-replace" },
+      { "waitFor": "use-file-tree-upload-notice-title" }
+    ]
+  },
+  {
+    "id": "use-file-tree-upload-escaped",
+    "from": "use-file-tree-upload",
+    "steps": [
+      { "waitFor": "use-file-tree-upload-popup" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "use-file-tree-upload-keyboard-cancelled",
+    "from": "use-file-tree-upload",
+    "steps": [
+      { "waitFor": "use-file-tree-upload-popup" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "use-file-tree-upload-keyboard-replaced",
+    "from": "use-file-tree-upload",
+    "steps": [
+      { "waitFor": "use-file-tree-upload-popup" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "use-file-tree-upload-notice-title" }
+    ]
+  },
+  {
+    "id": "use-file-tree-upload-keyboard-closed",
+    "from": "use-file-tree-upload",
+    "steps": [
+      { "waitFor": "use-file-tree-upload-popup" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "use-file-tree-upload-disabled-pressed",
+    "from": "use-file-tree-upload-disabled",
+    "steps": [
+      { "waitFor": "use-file-tree-upload-disabled-popup" },
+      { "press": "use-file-tree-upload-disabled-cancel" },
+      { "press": "use-file-tree-upload-disabled-replace" }
+    ]
+  }
+]

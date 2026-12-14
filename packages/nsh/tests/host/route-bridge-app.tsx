@@ -21,6 +21,12 @@ async function exercise() {
     const response = await fetch("/api/binary");
     return new Uint8Array(await response.arrayBuffer()).join(",");
   });
+  for (const path of ["download", "incomplete"]) {
+    await step(path, async () => {
+      const response = await fetch(`/api/fs/raw?path=${path}&download=true`, { headers: { "x-opencode-directory": "/repo" } });
+      return `${response.headers.get("content-length")} ${new Uint8Array(await response.arrayBuffer()).join(",")}`;
+    });
+  }
   await step("missing", async () => {
     const response = await fetch("/api/missing");
     return `${response.status} ${response.ok}`;
@@ -59,7 +65,7 @@ async function exercise() {
   await Storage.setItem("done", "yes");
 }
 
-function RouteBridgeApp() {
+export function RouteBridgeApp() {
   void exercise();
   return (
     <View testID="fixture">

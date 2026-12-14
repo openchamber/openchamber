@@ -1,0 +1,3 @@
+[
+  { "id": "knowledge-note-typed", "from": "knowledge-note", "steps": [{ "type": "knowledge-note-field", "text": "Check the lockfile" }] }
+]

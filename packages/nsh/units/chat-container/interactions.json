@@ -1,0 +1,17 @@
+[
+  {
+    "id": "chat-container-retrying",
+    "from": "chat-container-load-error",
+    "steps": [{ "focus": "chat-container-load-error-retry" }, { "key": "Enter" }]
+  },
+  {
+    "id": "chat-container-reauthenticating",
+    "from": "chat-container-auth-error",
+    "steps": [{ "focus": "chat-container-auth-error-login" }, { "key": "Enter" }]
+  },
+  {
+    "id": "chat-container-timeline-closed",
+    "from": "chat-container-timeline",
+    "steps": [{ "key": "Escape" }]
+  }
+]

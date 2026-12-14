@@ -1,0 +1,119 @@
+[
+  {
+    "id": "comments-thread-shown",
+    "from": "comments-threads",
+    "steps": [
+      {
+        "press": "comments-threads-t2-thread-show"
+      },
+      {
+        "waitFor": "comments-threads-t2-thread-replies"
+      }
+    ]
+  },
+  {
+    "id": "comments-row-hover",
+    "from": "comments-actions",
+    "steps": [
+      {
+        "hover": "comments-actions-c1"
+      }
+    ]
+  },
+  {
+    "id": "comments-thread-reply-open",
+    "from": "comments-actions",
+    "steps": [
+      {
+        "press": "comments-actions-t1-thread-reply"
+      },
+      {
+        "waitFor": "comments-actions-t1-thread-reply-editor"
+      }
+    ]
+  },
+  {
+    "id": "comments-thread-reply-escape",
+    "from": "comments-actions",
+    "steps": [
+      {
+        "press": "comments-actions-t1-thread-reply"
+      },
+      {
+        "waitFor": "comments-actions-t1-thread-reply-editor"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "comments-thread-resolved-collapsed",
+    "from": "comments-actions",
+    "steps": [
+      {
+        "press": "comments-actions-t2-thread-show"
+      },
+      {
+        "waitFor": "comments-actions-t2-thread-collapse"
+      },
+      {
+        "press": "comments-actions-t2-thread-collapse"
+      },
+      {
+        "waitFor": "comments-actions-t2-thread-show"
+      }
+    ]
+  },
+  {
+    "id": "comments-variants-no-reply-shown",
+    "from": "comments-variants",
+    "steps": [
+      {
+        "press": "comments-variants-v3-thread-show"
+      },
+      {
+        "waitFor": "comments-variants-v3-thread-collapse"
+      }
+    ]
+  },
+  {
+    "id": "comments-variants-one-reply-shown",
+    "from": "comments-variants",
+    "steps": [
+      {
+        "press": "comments-variants-v4-thread-show"
+      },
+      {
+        "waitFor": "comments-variants-v4-thread-replies"
+      }
+    ]
+  },
+  {
+    "id": "comments-thread-reply-hover",
+    "from": "comments-actions",
+    "steps": [
+      {
+        "hover": "comments-actions-t1-thread-reply"
+      }
+    ]
+  },
+  {
+    "id": "comments-menu-trigger-focus",
+    "from": "comments-actions",
+    "steps": [
+      {
+        "focus": "comments-actions-c1-menu-trigger"
+      }
+    ]
+  },
+  {
+    "id": "comments-chip-hover",
+    "from": "comments-conversation",
+    "steps": [
+      {
+        "hover": "comments-conversation-ref-1-chip"
+      }
+    ]
+  }
+]

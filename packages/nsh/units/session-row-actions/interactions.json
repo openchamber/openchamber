@@ -1,0 +1,11 @@
+[
+  {
+    "id": "session-row-actions-hover-hovered",
+    "from": "session-row-actions-hover",
+    "steps": [
+      {
+        "hover": "session-row-actions-hover-row"
+      }
+    ]
+  }
+]

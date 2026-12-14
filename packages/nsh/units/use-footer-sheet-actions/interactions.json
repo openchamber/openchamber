@@ -1,0 +1,79 @@
+[
+  {
+    "id": "use-footer-sheet-actions-base-activated",
+    "from": "use-footer-sheet-actions-base",
+    "steps": [
+      { "press": "use-footer-sheet-actions-base-copy" },
+      { "press": "use-footer-sheet-actions-base-copy-link" },
+      { "press": "use-footer-sheet-actions-base-review-transfer" },
+      { "press": "use-footer-sheet-actions-base-share-image" },
+      { "press": "use-footer-sheet-actions-base-select-messages" },
+      { "press": "use-footer-sheet-actions-base-save-as-plan" },
+      { "press": "use-footer-sheet-actions-base-pin-context" },
+      { "press": "use-footer-sheet-actions-base-fork-from-here" },
+      { "press": "use-footer-sheet-actions-base-fork" },
+      { "press": "use-footer-sheet-actions-base-extra" },
+      { "press": "use-footer-sheet-actions-base-extra-second" }
+    ]
+  },
+  {
+    "id": "use-footer-sheet-actions-started",
+    "from": "use-footer-sheet-actions-base",
+    "steps": [{ "press": "use-footer-sheet-actions-base-tts" }]
+  },
+  {
+    "id": "use-footer-sheet-actions-stopped",
+    "from": "use-footer-sheet-actions-playing",
+    "steps": [{ "press": "use-footer-sheet-actions-playing-tts" }]
+  },
+  {
+    "id": "use-footer-sheet-actions-unpinned",
+    "from": "use-footer-sheet-actions-playing",
+    "steps": [{ "press": "use-footer-sheet-actions-playing-pin-context" }]
+  },
+  {
+    "id": "use-footer-sheet-actions-blank-unchanged",
+    "from": "use-footer-sheet-actions-blank-speech",
+    "steps": [{ "press": "use-footer-sheet-actions-blank-speech-tts" }]
+  },
+  {
+    "id": "use-footer-sheet-actions-copy-returned-false",
+    "from": "use-footer-sheet-actions-copy-declined",
+    "steps": [{ "press": "use-footer-sheet-actions-copy-declined-copy" }]
+  },
+  {
+    "id": "use-footer-sheet-actions-copy-returned-void",
+    "from": "use-footer-sheet-actions-copy-void",
+    "steps": [{ "press": "use-footer-sheet-actions-copy-void-copy" }]
+  },
+  {
+    "id": "use-footer-sheet-actions-keyboard-activated",
+    "from": "use-footer-sheet-actions-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "use-footer-sheet-actions-keyboard-skipped-disabled",
+    "from": "use-footer-sheet-actions-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  }
+]

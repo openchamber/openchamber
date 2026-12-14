@@ -961,6 +961,225 @@ const VERIFY_TURNS = [
   },
 ]
 
+/**
+ * Extra scratch files written into `relay-desk` only when `STAND_EXTRA=1`
+ * (excluded via `.git/info/exclude` so git status keeps the 3 uncommitted files).
+ */
+export const EXTRA_PROJECT_FILES = {
+  "arrival.md": "Arrival starts at dawn.\n",
+  "departure.md": "Departure leaves at dusk.\n",
+  "notes/verify-notes.md": "# Verify notes\n\nfirst-note-line\nsecond-note-line\n",
+  "notes/patch-one.md": "patch-one-line\n",
+  "notes/patch-two.md": "patch-two-line\n",
+}
+
+/** Files for the second non-Git scratch project (`sidebar-extra`) under `STAND_EXTRA=1`. */
+export const EXTRA_SECOND_PROJECT_FILES = {
+  "README.md": "# Sidebar Extra\n\nNon-Git scratch project for multi-project parity actions.\n",
+  ".hidden/note.txt": "Hidden directory fixture for Show hidden toggle.\n",
+}
+
+/** Linked Git worktrees created under `tmp/ui-shots/worktrees/` when `STAND_EXTRA=1`. */
+export const EXTRA_WORKTREES = [
+  { name: "parity-checkout", branch: "parity-checkout", title: "parity-checkout" },
+  { name: "sidebar-worktree", branch: "sidebar-worktree", title: "Sidebar worktree" },
+]
+
+/** Session folders created in `relay-desk` through `PATCH /api/session-folders` when `STAND_EXTRA=1`. */
+export const EXTRA_FOLDERS = [
+  { id: "folder_parity_inbox", name: "Parity Inbox", sessionKeys: ["folder-filed"] },
+  { id: "folder_parity_followup", name: "Parity Follow-up", sessionKeys: [] },
+]
+
+/**
+ * Additional stand sessions seeded only when `STAND_EXTRA=1`. Every entry has
+ * `ageMinutes` strictly older than `DESIGN_SESSIONS` (oldest is 15 days), so
+ * they sit below the 15 baseline sessions and never shift their order or titles.
+ */
+export const EXTRA_STAND_SESSIONS = [
+  {
+    key: "verify-tools",
+    title: "Verify tools showcase",
+    ageMinutes: 20 * 24 * 60,
+    spanMinutes: 8,
+    turns: [
+      { prompt: "Print the verify banner in the shell." },
+      { prompt: "Write the verify notes file." },
+      { prompt: "Plan the verify work as a task list." },
+      { prompt: "Edit the verify marker that is not in retry.ts." },
+      { prompt: "Return the verify owners as JSON." },
+      { prompt: "Save the verify note to the project knowledge." },
+      { prompt: "Print the long verify report from a script." },
+      { prompt: "Read the two verification notes." },
+    ],
+  },
+  {
+    key: "verify-subagent",
+    title: "Verify subagent showcase",
+    ageMinutes: 21 * 24 * 60,
+    spanMinutes: 4,
+    turns: [
+      { prompt: "Ask a subagent about the TypeScript bump." },
+    ],
+  },
+  {
+    key: "verify-ui-blocks",
+    title: "Verify decision cards",
+    ageMinutes: 22 * 24 * 60,
+    spanMinutes: 2,
+    turns: [
+      { prompt: "Show the verification decision cards." },
+    ],
+  },
+  {
+    key: "verify-patch",
+    title: "Verify apply patch",
+    ageMinutes: 23 * 24 * 60,
+    spanMinutes: 2,
+    model: "perf/gpt-5-scripted",
+    turns: [
+      { prompt: "Add the two verify patch notes." },
+    ],
+  },
+  {
+    key: "verify-live",
+    title: "Verify live prompts",
+    ageMinutes: 24 * 24 * 60,
+    spanMinutes: 2,
+    turns: [
+      {
+        prompt: "Prepare the live prompt sandbox session.",
+        answer: "Sandbox session is ready for live fixture prompts.\n",
+      },
+    ],
+  },
+  {
+    key: "wt-parity-1",
+    title: "Worktree checkout session",
+    ageMinutes: 25 * 24 * 60,
+    spanMinutes: 2,
+    worktree: "parity-checkout",
+    // In work is what puts the linked worktree's task row in the sidebar, labelled by
+    // its branch description ("parity-checkout", writeProject below).
+    inWork: true,
+    turns: [
+      {
+        prompt: "Check the parity-checkout worktree status.",
+        answer: "The parity-checkout worktree is clean and on its own branch.\n",
+      },
+    ],
+  },
+  {
+    key: "wt-parity-2",
+    title: "Worktree follow-up check",
+    ageMinutes: 25 * 24 * 60 + 60,
+    spanMinutes: 2,
+    worktree: "parity-checkout",
+    turns: [
+      {
+        prompt: "Verify the second session inside parity-checkout.",
+        answer: "Second worktree session is ready.\n",
+      },
+    ],
+  },
+  {
+    key: "wt-sidebar-1",
+    title: "Sidebar worktree session",
+    ageMinutes: 26 * 24 * 60,
+    spanMinutes: 2,
+    worktree: "sidebar-worktree",
+    turns: [
+      {
+        prompt: "Check the Sidebar worktree task status.",
+        answer: "Sidebar worktree task is ready.\n",
+      },
+    ],
+  },
+  {
+    key: "extra-proj-active",
+    title: "Extra project session",
+    ageMinutes: 26 * 24 * 60 + 30,
+    spanMinutes: 2,
+    project: "sidebar-extra",
+    turns: [
+      {
+        prompt: "Summarize the sidebar-extra scratch folder.",
+        answer: "sidebar-extra is a non-Git scratch directory with README.md.\n",
+      },
+    ],
+  },
+  {
+    key: "archived-palette",
+    title: "Archived command palette notes",
+    ageMinutes: 27 * 24 * 60,
+    spanMinutes: 4,
+    archived: true,
+    turns: [
+      {
+        prompt: "Check how Cmd+K opens the archived command palette.",
+        answer: "Cmd+K opens the command palette when focus is outside the editor.\n",
+      },
+      {
+        prompt: "Does Cmd+K also work after archiving?",
+        answer: "Yes, Cmd+K stays bound globally even while browsing archived sessions.\n",
+      },
+    ],
+  },
+  {
+    key: "archived-retry",
+    title: "Archived retry cleanup",
+    ageMinutes: 28 * 24 * 60,
+    spanMinutes: 2,
+    archived: true,
+    turns: [
+      {
+        prompt: "Archive the old retry cleanup notes.",
+        answer: "Old retry cleanup notes are ready for the archive.\n",
+      },
+    ],
+  },
+  {
+    key: "extra-proj-archived",
+    title: "Archived extra project notes",
+    ageMinutes: 28 * 24 * 60 + 30,
+    spanMinutes: 2,
+    project: "sidebar-extra",
+    archived: true,
+    turns: [
+      {
+        prompt: "Archive the sidebar-extra notes.",
+        answer: "Archived notes for sidebar-extra are saved.\n",
+      },
+    ],
+  },
+  {
+    key: "folder-filed",
+    title: "Filed folder parity session",
+    ageMinutes: 29 * 24 * 60,
+    spanMinutes: 2,
+    folder: "Parity Inbox",
+    turns: [
+      {
+        prompt: "File this session in Parity Inbox.",
+        answer: "This session lives inside the Parity Inbox folder.\n",
+      },
+    ],
+  },
+  {
+    key: "unread-extra",
+    title: "Unread parity session",
+    ageMinutes: 30 * 24 * 60,
+    spanMinutes: 2,
+    unread: true,
+    turns: [
+      {
+        prompt: "Leave an unread update on this parity session.",
+        answer: "Marked unread for sidebar and header read-state actions.\n",
+      },
+    ],
+  },
+]
+
 const TURNS = [
   {
     id: "verify_reply_decisions_received",
@@ -980,6 +1199,7 @@ const TURNS = [
   },
   ...DESIGN_SESSIONS.flatMap((session) => session.turns.map((turn, index) => ({ ...turn, id: `${session.key}_${index + 1}` }))),
   ...VERIFY_TURNS,
+  ...EXTRA_STAND_SESSIONS.flatMap((session) => session.turns.filter((turn) => turn.answer !== undefined || turn.steps !== undefined).map((turn, index) => ({ ...turn, id: `extra_${session.key}_${index + 1}` }))),
 ]
 
 /**

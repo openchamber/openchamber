@@ -1,0 +1,69 @@
+[
+  { "id": "install-skill-dialog-destination-open", "from": "install-skill-dialog", "steps": [
+    { "press": "install-skill-dialog-destination" }, { "waitFor": "install-skill-dialog-destination-item-project-agents" }
+  ] },
+  { "id": "install-skill-dialog-destination-dismissed", "from": "install-skill-dialog", "steps": [
+    { "key": "Tab" }, { "key": "Enter" }, { "waitFor": "install-skill-dialog-destination-item-user-opencode" }, { "key": "Escape" }
+  ] },
+  { "id": "install-skill-dialog-user-agents", "from": "install-skill-dialog", "steps": [
+    { "press": "install-skill-dialog-destination" }, { "press": "install-skill-dialog-destination-item-user-agents" }
+  ] },
+  { "id": "install-skill-dialog-project-picker", "from": "install-skill-dialog-active-project", "steps": [
+    { "press": "install-skill-dialog-destination" }, { "press": "install-skill-dialog-destination-item-project-opencode" },
+    { "waitFor": "install-skill-dialog-project" }, { "press": "install-skill-dialog-project" },
+    { "waitFor": "install-skill-dialog-project-item-proj-app" }
+  ] },
+  { "id": "install-skill-dialog-project-chosen", "from": "install-skill-dialog", "steps": [
+    { "press": "install-skill-dialog-destination" }, { "press": "install-skill-dialog-destination-item-project-agents" },
+    { "press": "install-skill-dialog-project" }, { "press": "install-skill-dialog-project-item-proj-docs" }
+  ] },
+  { "id": "install-skill-dialog-project-empty", "from": "install-skill-dialog-no-projects", "steps": [
+    { "press": "install-skill-dialog-destination" }, { "press": "install-skill-dialog-destination-item-project-opencode" }
+  ] },
+  { "id": "install-skill-dialog-project-single", "from": "install-skill-dialog-one-project", "steps": [
+    { "press": "install-skill-dialog-destination" }, { "press": "install-skill-dialog-destination-item-project-opencode" },
+    { "key": "Tab" }
+  ] },
+  { "id": "install-skill-dialog-project-checkout", "from": "install-skill-dialog-checkout", "steps": [
+    { "press": "install-skill-dialog-destination" }, { "press": "install-skill-dialog-destination-item-project-opencode" }
+  ] },
+  { "id": "install-skill-dialog-project-no-checkout", "from": "install-skill-dialog-no-checkout", "steps": [
+    { "press": "install-skill-dialog-destination" }, { "press": "install-skill-dialog-destination-item-project-agents" },
+    { "key": "Tab" }, { "key": "Tab" }
+  ] },
+  { "id": "install-skill-dialog-hotkeys", "from": "install-skill-dialog", "steps": [
+    { "key": "Tab" }, { "key": "ArrowDown" }, { "waitFor": "install-skill-dialog-destination-item-user-opencode" },
+    { "key": "Control+n" }, { "key": "Control+p" }, { "key": "ArrowDown" }, { "key": "Enter" }
+  ] },
+  { "id": "install-skill-dialog-cancelled", "from": "install-skill-dialog", "steps": [
+    { "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }
+  ] },
+  { "id": "install-skill-dialog-closed-with-button", "from": "install-skill-dialog", "steps": [
+    { "hover": "install-skill-dialog-close" }, { "press": "install-skill-dialog-close" }
+  ] },
+  { "id": "install-skill-dialog-escaped", "from": "install-skill-dialog", "steps": [{ "key": "Escape" }] },
+  { "id": "install-skill-dialog-disabled-focus", "from": "install-skill-dialog-installing", "steps": [
+    { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }
+  ] },
+  { "id": "install-skill-dialog-installed", "from": "install-skill-dialog", "steps": [
+    { "press": "install-skill-dialog-install" }, { "waitFor": "toast-1" }
+  ] },
+  { "id": "install-skill-dialog-skipped-toast", "from": "install-skill-dialog-skipped", "steps": [
+    { "press": "install-skill-dialog-install" }, { "waitFor": "toast-1" }
+  ] },
+  { "id": "install-skill-dialog-auth-toast", "from": "install-skill-dialog-auth", "steps": [
+    { "press": "install-skill-dialog-install" }, { "waitFor": "toast-1" }
+  ] },
+  { "id": "install-skill-dialog-auth-detail", "from": "install-skill-dialog-auth-message", "steps": [
+    { "press": "install-skill-dialog-install" }, { "waitFor": "toast-1" }
+  ] },
+  { "id": "install-skill-dialog-failed-toast", "from": "install-skill-dialog-failed", "steps": [
+    { "press": "install-skill-dialog-install" }, { "waitFor": "toast-1" }
+  ] },
+  { "id": "install-skill-dialog-failed-detail", "from": "install-skill-dialog-failed-message", "steps": [
+    { "press": "install-skill-dialog-install" }, { "waitFor": "toast-1" }
+  ] },
+  { "id": "install-skill-dialog-conflict-prompt", "from": "install-skill-dialog-conflicts", "steps": [
+    { "press": "install-skill-dialog-install" }
+  ] }
+]

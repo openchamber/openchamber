@@ -1,0 +1,124 @@
+[
+  {
+    "id": "environment-variables-editor-invalid-name",
+    "from": "environment-variables-editor-base",
+    "steps": [
+      { "type": "environment-variables-editor-base-name", "text": "1BAD-NAME" },
+      { "waitFor": "environment-variables-editor-base-invalid" }
+    ]
+  },
+  {
+    "id": "environment-variables-editor-invalid-name-rtl",
+    "from": "environment-variables-editor-rtl",
+    "steps": [
+      { "type": "environment-variables-editor-rtl-name", "text": "1BAD-NAME" },
+      { "waitFor": "environment-variables-editor-rtl-invalid" }
+    ]
+  },
+  {
+    "id": "environment-variables-editor-valid-name",
+    "from": "environment-variables-editor-base",
+    "steps": [
+      { "type": "environment-variables-editor-base-name", "text": "OPENAI_API_KEY" }
+    ]
+  },
+  {
+    "id": "environment-variables-editor-added-by-enter",
+    "from": "environment-variables-editor-base",
+    "steps": [
+      { "type": "environment-variables-editor-base-name", "text": "OPENAI_API_KEY" },
+      { "type": "environment-variables-editor-base-value", "text": "sk-test" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "environment-variables-editor-name-focus",
+    "from": "environment-variables-editor-base",
+    "steps": [
+      { "focus": "environment-variables-editor-base-name" }
+    ]
+  },
+  {
+    "id": "environment-variables-editor-tab-to-value",
+    "from": "environment-variables-editor-base",
+    "steps": [
+      { "focus": "environment-variables-editor-base-name" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "environment-variables-editor-replacing",
+    "from": "environment-variables-editor-base",
+    "steps": [
+      { "press": "environment-variables-editor-base-row-GITHUB_TOKEN-replace" },
+      { "waitFor": "environment-variables-editor-base-row-GITHUB_TOKEN-new-value" }
+    ]
+  },
+  {
+    "id": "environment-variables-editor-replacing-narrow",
+    "from": "environment-variables-editor-narrow",
+    "steps": [
+      { "press": "environment-variables-editor-narrow-row-GITHUB_TOKEN-replace" },
+      { "waitFor": "environment-variables-editor-narrow-row-GITHUB_TOKEN-new-value" }
+    ]
+  },
+  {
+    "id": "environment-variables-editor-replacing-rtl",
+    "from": "environment-variables-editor-rtl",
+    "steps": [
+      { "press": "environment-variables-editor-rtl-row-GITHUB_TOKEN-replace" },
+      { "waitFor": "environment-variables-editor-rtl-row-GITHUB_TOKEN-new-value" }
+    ]
+  },
+  {
+    "id": "environment-variables-editor-replace-enter-saves",
+    "from": "environment-variables-editor-base",
+    "steps": [
+      { "press": "environment-variables-editor-base-row-GITHUB_TOKEN-replace" },
+      { "waitFor": "environment-variables-editor-base-row-GITHUB_TOKEN-new-value" },
+      { "key": "Enter" },
+      { "waitFor": "environment-variables-editor-base-row-GITHUB_TOKEN-replace" }
+    ]
+  },
+  {
+    "id": "environment-variables-editor-replace-cancelled",
+    "from": "environment-variables-editor-base",
+    "steps": [
+      { "press": "environment-variables-editor-base-row-GITHUB_TOKEN-replace" },
+      { "waitFor": "environment-variables-editor-base-row-GITHUB_TOKEN-cancel" },
+      { "press": "environment-variables-editor-base-row-GITHUB_TOKEN-cancel" },
+      { "waitFor": "environment-variables-editor-base-row-GITHUB_TOKEN-replace" }
+    ]
+  },
+  {
+    "id": "environment-variables-editor-busy",
+    "from": "environment-variables-editor-pending",
+    "steps": [
+      { "press": "environment-variables-editor-pending-row-GITHUB_TOKEN-remove" }
+    ]
+  },
+  {
+    "id": "environment-variables-editor-busy-replacing",
+    "from": "environment-variables-editor-pending",
+    "steps": [
+      { "press": "environment-variables-editor-pending-row-GITHUB_TOKEN-replace" },
+      { "waitFor": "environment-variables-editor-pending-row-GITHUB_TOKEN-save" },
+      { "press": "environment-variables-editor-pending-row-GITHUB_TOKEN-save" }
+    ]
+  },
+  {
+    "id": "environment-variables-editor-remove-hover",
+    "from": "environment-variables-editor-base",
+    "steps": [
+      { "hover": "environment-variables-editor-base-row-GITHUB_TOKEN-remove" }
+    ]
+  },
+  {
+    "id": "environment-variables-editor-add-hover",
+    "from": "environment-variables-editor-base",
+    "steps": [
+      { "type": "environment-variables-editor-base-name", "text": "OPENAI_API_KEY" },
+      { "hover": "environment-variables-editor-base-add" }
+    ]
+  }
+]

@@ -1,0 +1,9 @@
+[
+  { "id": "mini-chat-prime-abort", "from": "electron-mini-chat-app", "steps": [{ "waitFor": "mini-composer" }, { "type": "mini-composer", "text": "a draft typed during the run" }, { "key": "Escape" }] },
+  { "id": "mini-chat-stop-preserve-draft", "from": "electron-mini-chat-app", "steps": [{ "waitFor": "mini-composer" }, { "type": "mini-composer", "text": "a draft typed during the run" }, { "key": "Escape" }, { "key": "Escape" }] },
+  { "id": "mini-chat-idle-escape", "from": "electron-mini-chat-app", "steps": [{ "press": "mini-busy" }, { "focus": "mini-composer" }, { "key": "Escape" }, { "key": "Escape" }] },
+  { "id": "mini-chat-missing-session", "from": "electron-mini-chat-app", "steps": [{ "press": "mini-missing" }, { "waitFor": "mini-unavailable" }] },
+  { "id": "mini-chat-new-draft", "from": "electron-mini-chat-app", "steps": [{ "press": "mini-draft" }, { "waitFor": "mini-composer" }] },
+  { "id": "mini-chat-project-draft", "from": "electron-mini-chat-app", "steps": [{ "press": "mini-project-draft" }, { "waitFor": "mini-composer" }] },
+  { "id": "mini-chat-narrow-rtl", "from": "electron-mini-chat-app", "steps": [{ "press": "mini-rtl" }] }
+]

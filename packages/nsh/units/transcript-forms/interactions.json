@@ -1,0 +1,11 @@
+[
+  {
+    "id": "transcript-forms-dismiss-recovered",
+    "from": "transcript-forms-recovered",
+    "steps": [
+      { "focus": "transcript-forms-recovered-recovered/earlier-1-card-cancel" },
+      { "key": "Enter" },
+      { "waitFor": "transcript-forms-recovered-recovered/earlier-2" }
+    ]
+  }
+]

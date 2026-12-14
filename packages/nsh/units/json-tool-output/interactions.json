@@ -1,0 +1,5 @@
+[
+  { "id": "json-tool-output-formatted", "from": "json-tool-output-object", "steps": [{ "press": "json-tool-output-object-formatted" }] },
+  { "id": "json-tool-output-raw", "from": "json-tool-output-object", "steps": [{ "press": "json-tool-output-object-raw" }] },
+  { "id": "json-tool-output-raw-hover", "from": "json-tool-output-object", "steps": [{ "hover": "json-tool-output-object-raw" }] }
+]

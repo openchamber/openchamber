@@ -418,6 +418,7 @@ export function BranchSelector(props: BranchSelectorProps) {
               autoFocus={!showCreate()}
               listClass={`flex-none max-h-[${listLimit()}px] pt-[${4 + (props.switchBlockedNotice || showCreate() ? pinnedHeight() : 0)}px]`}
               renderItem={renderEntry}
+              itemClass={item => props.currentBranch !== null && item.id === `local-${props.currentBranch}` ? "bg-interactive-selection" : undefined}
             />
           </View>
           {props.switchBlockedNotice || showCreate() ? (

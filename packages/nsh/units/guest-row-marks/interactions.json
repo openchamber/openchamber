@@ -1,0 +1,71 @@
+[
+  {
+    "id": "hover-action",
+    "from": "guest-row-marks-actions",
+    "steps": [
+      { "hover": "guest-row-marks-actions-ci" },
+      { "waitFor": "guest-row-marks-actions-ci-tooltip" }
+    ]
+  },
+  {
+    "id": "hover-static",
+    "from": "guest-row-marks-static",
+    "steps": [
+      { "hover": "guest-row-marks-static-review" },
+      { "waitFor": "guest-row-marks-static-review-tooltip" }
+    ]
+  },
+  {
+    "id": "press-panel",
+    "from": "guest-row-marks-actions",
+    "steps": [
+      { "press": "guest-row-marks-actions-ci" },
+      { "waitFor": "guest-row-marks-actions-opened-ci" }
+    ]
+  },
+  {
+    "id": "press-link",
+    "from": "guest-row-marks-actions",
+    "steps": [
+      { "press": "guest-row-marks-actions-deploy" },
+      { "waitFor": "guest-row-marks-actions-opened-deploy" }
+    ]
+  },
+  {
+    "id": "press-static",
+    "from": "guest-row-marks-static",
+    "steps": [
+      { "press": "guest-row-marks-static-review" }
+    ]
+  },
+  {
+    "id": "keyboard-focus",
+    "from": "guest-row-marks-actions",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "guest-row-marks-actions-ci-tooltip" }
+    ]
+  },
+  {
+    "id": "keyboard-panel",
+    "from": "guest-row-marks-actions",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "guest-row-marks-actions-ci-tooltip" },
+      { "key": "Enter" },
+      { "waitFor": "guest-row-marks-actions-opened-ci" }
+    ]
+  },
+  {
+    "id": "keyboard-link",
+    "from": "guest-row-marks-actions",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "guest-row-marks-actions-ci-tooltip" },
+      { "key": "Tab" },
+      { "waitFor": "guest-row-marks-actions-deploy-tooltip" },
+      { "key": "Space" },
+      { "waitFor": "guest-row-marks-actions-opened-deploy" }
+    ]
+  }
+]

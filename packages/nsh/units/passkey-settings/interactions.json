@@ -1,0 +1,176 @@
+[
+  {
+    "id": "passkey-settings-rename-open",
+    "from": "passkey-settings-base",
+    "steps": [
+      { "press": "passkey-settings-base-key-desktop-rename" },
+      { "waitFor": "passkey-settings-base-key-desktop-edit" }
+    ]
+  },
+  {
+    "id": "passkey-settings-rename-keyboard",
+    "from": "passkey-settings-base",
+    "steps": [
+      { "press": "passkey-settings-base-key-desktop-rename" },
+      { "key": "Shift+Tab" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "passkey-settings-base-key-desktop-edit" }
+    ]
+  },
+  {
+    "id": "passkey-settings-rename-enter",
+    "from": "passkey-settings-base",
+    "steps": [
+      { "press": "passkey-settings-base-key-desktop-rename" },
+      { "type": "passkey-settings-base-key-desktop-edit", "text": "Desk key" },
+      { "key": "Enter" },
+      { "waitFor": "passkey-settings-base-key-desktop-name" }
+    ]
+  },
+  {
+    "id": "passkey-settings-rename-tab",
+    "from": "passkey-settings-base",
+    "steps": [
+      { "press": "passkey-settings-base-key-desktop-rename" },
+      { "type": "passkey-settings-base-key-desktop-edit", "text": "Desk key" },
+      { "key": "Tab" },
+      { "waitFor": "passkey-settings-base-key-desktop-name" }
+    ]
+  },
+  {
+    "id": "passkey-settings-rename-escape",
+    "from": "passkey-settings-base",
+    "steps": [
+      { "press": "passkey-settings-base-key-desktop-rename" },
+      { "type": "passkey-settings-base-key-desktop-edit", "text": "Desk key" },
+      { "key": "Escape" },
+      { "waitFor": "passkey-settings-base-key-desktop-name" }
+    ]
+  },
+  {
+    "id": "passkey-settings-rename-unchanged",
+    "from": "passkey-settings-base",
+    "steps": [
+      { "press": "passkey-settings-base-key-phone-rename" },
+      { "key": "Enter" },
+      { "waitFor": "passkey-settings-base-key-phone-name" }
+    ]
+  },
+  {
+    "id": "passkey-settings-deleted",
+    "from": "passkey-settings-base",
+    "steps": [
+      { "press": "passkey-settings-base-key-desktop-delete" },
+      { "waitFor": "passkey-settings-base-key-phone-name" }
+    ]
+  },
+  {
+    "id": "passkey-settings-delete-refresh-failed",
+    "from": "passkey-settings-base",
+    "steps": [
+      { "press": "passkey-settings-base-key-phone-delete" },
+      { "waitFor": "passkey-settings-base-error" }
+    ]
+  },
+  {
+    "id": "passkey-settings-delete-keyboard",
+    "from": "passkey-settings-base",
+    "steps": [
+      { "press": "passkey-settings-base-key-desktop-rename" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "passkey-settings-base-key-phone-name" }
+    ]
+  },
+  {
+    "id": "passkey-settings-start-setup",
+    "from": "passkey-settings-empty",
+    "steps": [
+      { "press": "passkey-settings-empty-add" },
+      { "waitFor": "passkey-settings-empty-cancel-setup" }
+    ]
+  },
+  {
+    "id": "passkey-settings-cancel-setup",
+    "from": "passkey-settings-empty",
+    "steps": [
+      { "press": "passkey-settings-empty-add" },
+      { "waitFor": "passkey-settings-empty-cancel-setup" },
+      { "press": "passkey-settings-empty-cancel-setup" },
+      { "waitFor": "passkey-settings-empty-add" }
+    ]
+  },
+  {
+    "id": "passkey-settings-setup-keyboard",
+    "from": "passkey-settings-base",
+    "steps": [
+      { "press": "passkey-settings-base-key-desktop-rename" },
+      { "key": "Shift+Tab" },
+      { "key": "Shift+Tab" },
+      { "key": "Enter" },
+      { "waitFor": "passkey-settings-base-cancel-setup" },
+      { "key": "Space" },
+      { "waitFor": "passkey-settings-base-add" }
+    ]
+  },
+  {
+    "id": "passkey-settings-reset-failed",
+    "from": "passkey-settings-base",
+    "steps": [
+      { "press": "passkey-settings-base-reset" },
+      { "waitFor": "passkey-settings-base-error" }
+    ]
+  },
+  {
+    "id": "passkey-settings-reset-keyboard",
+    "from": "passkey-settings-base",
+    "steps": [
+      { "press": "passkey-settings-base-key-desktop-rename" },
+      { "key": "Shift+Tab" },
+      { "key": "Space" },
+      { "waitFor": "passkey-settings-base-error" }
+    ]
+  },
+  {
+    "id": "passkey-settings-password-warning",
+    "from": "passkey-settings-password",
+    "steps": [
+      { "press": "passkey-settings-password-add" },
+      { "waitFor": "passkey-settings-password-error" }
+    ]
+  },
+  {
+    "id": "passkey-settings-focus-delete",
+    "from": "passkey-settings-base",
+    "steps": [
+      { "press": "passkey-settings-base-key-desktop-rename" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "passkey-settings-hover-add",
+    "from": "passkey-settings-base",
+    "steps": [{ "hover": "passkey-settings-base-add" }]
+  },
+  {
+    "id": "passkey-settings-hover-cancel",
+    "from": "passkey-settings-registering",
+    "steps": [{ "hover": "passkey-settings-registering-cancel-setup" }]
+  },
+  {
+    "id": "passkey-settings-hover-reset",
+    "from": "passkey-settings-base",
+    "steps": [{ "hover": "passkey-settings-base-reset" }]
+  },
+  {
+    "id": "passkey-settings-hover-rename",
+    "from": "passkey-settings-base",
+    "steps": [{ "hover": "passkey-settings-base-key-desktop-rename" }]
+  },
+  {
+    "id": "passkey-settings-hover-delete",
+    "from": "passkey-settings-base",
+    "steps": [{ "hover": "passkey-settings-base-key-desktop-delete" }]
+  }
+]

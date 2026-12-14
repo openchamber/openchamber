@@ -1,0 +1,63 @@
+[
+  {
+    "id": "file-tree-crud-dialog-opened",
+    "from": "file-tree-crud-dialog-closed",
+    "steps": [
+      { "press": "file-tree-crud-dialog-closed-open" },
+      { "waitFor": "file-tree-crud-dialog-closed-name" }
+    ]
+  },
+  {
+    "id": "file-tree-crud-dialog-name-entered",
+    "from": "file-tree-crud-dialog-base",
+    "steps": [{ "key": "x" }]
+  },
+  {
+    "id": "file-tree-crud-dialog-enter-submitted",
+    "from": "file-tree-crud-dialog-base",
+    "steps": [
+      { "key": "x" },
+      { "key": "Enter" },
+      { "waitFor": "file-tree-crud-dialog-base-spinner" }
+    ]
+  },
+  {
+    "id": "file-tree-crud-dialog-tab-cancelled",
+    "from": "file-tree-crud-dialog-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "file-tree-crud-dialog-escape-dismissed",
+    "from": "file-tree-crud-dialog-base",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "file-tree-crud-dialog-cancelled",
+    "from": "file-tree-crud-dialog-rename",
+    "steps": [{ "press": "file-tree-crud-dialog-rename-cancel" }]
+  },
+  {
+    "id": "file-tree-crud-dialog-confirmed",
+    "from": "file-tree-crud-dialog-create-folder",
+    "steps": [
+      { "press": "file-tree-crud-dialog-create-folder-submit" },
+      { "waitFor": "file-tree-crud-dialog-create-folder-spinner" }
+    ]
+  },
+  {
+    "id": "file-tree-crud-dialog-delete-confirmed",
+    "from": "file-tree-crud-dialog-delete",
+    "steps": [
+      { "press": "file-tree-crud-dialog-delete-submit" },
+      { "waitFor": "file-tree-crud-dialog-delete-spinner" }
+    ]
+  },
+  {
+    "id": "file-tree-crud-dialog-cancel-hovered",
+    "from": "file-tree-crud-dialog-base",
+    "steps": [{ "hover": "file-tree-crud-dialog-base-cancel" }]
+  }
+]

@@ -38,7 +38,8 @@ const tagAccessibility = async (client) => {
 }
 
 /** The in-page walk over what the window shows. */
-const collectExpression = () => `(() => {
+const collectExpression = (wholePage) => `(() => {
+  const bottom = ${wholePage ? 'Math.max(innerHeight, document.documentElement.scrollHeight)' : 'innerHeight'}
   const ax = globalThis.__ocRefAx ?? new Map()
   const round = (value) => Math.round(value * 100) / 100
   const box = (rect) => [round(rect.x), round(rect.y), round(rect.width), round(rect.height)]
@@ -70,9 +71,8 @@ const collectExpression = () => `(() => {
   host.append(probe)
   document.body.append(host)
   const rootStyle = getComputedStyle(document.documentElement)
-  for (let index = 0; index < rootStyle.length; index += 1) {
-    const name = rootStyle[index]
-    if (!name.startsWith("--")) continue
+  const customProperties = Array.from(rootStyle).filter((name) => name.startsWith("--")).sort()
+  for (const name of customProperties) {
     probe.style.color = "var(" + name + ")"
     const resolved = getComputedStyle(probe).color
     if (resolved === "rgb(1, 2, 3)" && rootStyle.getPropertyValue(name).trim() !== "rgb(1, 2, 3)") continue
@@ -130,7 +130,7 @@ const collectExpression = () => `(() => {
   const INLINE = new Set(["SPAN", "B", "I", "EM", "STRONG", "CODE", "A", "SMALL", "SUB", "SUP", "MARK", "KBD", "ABBR", "S", "U", "BR", "WBR"])
   const SKIP = new Set(["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "HEAD", "META", "LINK", "TITLE"])
   const px = (value) => { const number = parseFloat(value); return Number.isFinite(number) ? round(number) : 0 }
-  const visible = (element, rect) => rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth
+  const visible = (element, rect) => rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < bottom && rect.left < innerWidth
     && element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
   // A text leaf holds only text and inline elements that paint nothing of their own.
   const textLeaf = (element) => {
@@ -374,19 +374,21 @@ export const ownerMap = (tree) => {
 
 /**
  * Reads the page into `dir`: `shot.png` at the page's device pixel ratio,
- * `tree.json` and `owners.json`. Returns how long each read took.
+ * `tree.json` and `owners.json`. Returns how long each read took. With
+ * `wholePage`, what lies below the viewport is read and shot too, so a unit
+ * fixture taller than the window is compared whole, as NSH's dump measures it.
  */
-export const readPage = async (page, dir, { repoRoot, scriptUrls, meta }) => {
+export const readPage = async (page, dir, { repoRoot, scriptUrls, meta, wholePage = false }) => {
   const timings = {}
   let started = Date.now()
-  const { data } = await page.client.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false }, { timeoutMs: 30_000 })
+  const { data } = await page.client.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: wholePage }, { timeoutMs: 30_000 })
   writeFileSync(join(dir, "shot.png"), Buffer.from(data, "base64"))
   timings.screenshot = Date.now() - started
   started = Date.now()
   const axNodes = await tagAccessibility(page.client)
   timings.accessibility = Date.now() - started
   started = Date.now()
-  const collected = await page.evaluate(collectExpression())
+  const collected = await page.evaluate(collectExpression(wholePage))
   timings.collect = Date.now() - started
   started = Date.now()
   const tree = attachOwnerFiles({ format: LAYOUT_FORMAT, source: "react", ...meta, ...collected }, await resolveOwnerFiles(page.client, scriptUrls, repoRoot))

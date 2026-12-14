@@ -123,9 +123,13 @@ pub(crate) async fn send(
 /// answer's JSON, `Value::Null` for an empty one; an error status, or an
 /// answer that is not JSON, is an error in opencode-kit's words.
 pub(crate) async fn json(server: &Server, method: &'static str, path: &str, body: Option<Vec<u8>>, timeout: Duration) -> Result<serde_json::Value, String> {
-    use opencode_kit::wire_error::{WireError, WireKind};
     let typed = [("Content-Type".to_owned(), "application/json".to_owned())];
     let headers = if body.is_some() { &typed[..] } else { &[] };
+    json_with_headers(server, method, path, body, timeout, headers).await
+}
+
+pub(crate) async fn json_with_headers(server: &Server, method: &'static str, path: &str, body: Option<Vec<u8>>, timeout: Duration, headers: &[(String, String)]) -> Result<serde_json::Value, String> {
+    use opencode_kit::wire_error::{WireError, WireKind};
     let answer = send(server, method, &format!("{}{path}", server.base), headers, body.as_deref(), timeout, 64 << 20).await?;
     let value = if answer.body.iter().all(u8::is_ascii_whitespace) {
         Ok(serde_json::Value::Null)
@@ -147,4 +151,104 @@ pub(crate) async fn json(server: &Server, method: &'static str, path: &str, body
         return Err(not_opencode());
     }
     value.map_err(|_| not_opencode())
+}
+
+/// A streamed answer from the hub, as the control stream is read in a page:
+/// its status and content type, and its body chunk by chunk as the browser
+/// hands it over. Dropping it aborts the request.
+pub(crate) struct PageStream {
+    pub status: u16,
+    pub content_type: String,
+    pub content_length: Option<u64>,
+    reader: Option<JsValue>,
+    abort: PageStreamAbort,
+}
+
+fn js_get(target: &JsValue, key: &str, failed: &impl Fn(&str) -> String) -> Result<JsValue, String> {
+    Reflect::get(target, &key.into()).map_err(|_| failed(key))
+}
+
+fn js_call(target: &JsValue, key: &str, args: &Array, failed: &impl Fn(&str) -> String) -> Result<JsValue, String> {
+    let method: Function = js_get(target, key, failed)?.unchecked_into();
+    method.apply(target, args).map_err(|_| failed(key))
+}
+
+/// Opens a GET of `path` on the hub `server` connects to, with `headers` (an
+/// `Authorization` among them is dropped: the connection's goes). Redirects
+/// are not followed; one is an error, as is a transport failure.
+pub(crate) async fn stream(server: &Server, path: &str, headers: &[(String, String)]) -> Result<PageStream, String> {
+    stream_with_abort(server, path, headers, PageStreamAbort::new()?).await
+}
+
+#[derive(Clone)]
+pub(crate) struct PageStreamAbort(JsValue);
+
+impl PageStreamAbort {
+    pub(crate) fn new() -> Result<Self, String> {
+        let failed = |_: &str| "The browser cannot cancel file reads".to_owned();
+        let constructor = js_get(&js_sys::global(), "AbortController", &failed)?.unchecked_into::<Function>();
+        let abort = Reflect::construct(&constructor, &Array::new()).map_err(|_| failed("AbortController"))?;
+        Ok(Self(abort))
+    }
+
+    pub(crate) fn cancel(&self) {
+        let _ = js_call(&self.0, "abort", &Array::new(), &|what: &str| what.to_owned());
+    }
+}
+
+pub(crate) async fn stream_with_abort(server: &Server, path: &str, headers: &[(String, String)], abort: PageStreamAbort) -> Result<PageStream, String> {
+    let failed = |what: &str| format!("GET {path}: {what}");
+    let global = js_sys::global();
+    let set = |target: &Object, key: &str, value: &JsValue| Reflect::set(target, &key.into(), value).map(|_| ()).map_err(|_| failed(key));
+    let sent = Object::new();
+    for (name, value) in headers.iter().filter(|(name, _)| !name.eq_ignore_ascii_case("authorization")) {
+        set(&sent, name, &value.as_str().into())?;
+    }
+    if let Some(auth) = server.auth_header() {
+        set(&sent, "Authorization", &auth.into())?;
+    }
+    let init = Object::new();
+    set(&init, "method", &"GET".into())?;
+    set(&init, "headers", &sent)?;
+    set(&init, "redirect", &"manual".into())?;
+    set(&init, "cache", &"no-store".into())?;
+    set(&init, "signal", &js_get(&abort.0, "signal", &failed)?)?;
+    let url = format!("{}{path}", server.base.trim_end_matches('/'));
+    let promise: Promise = js_call(&global, "fetch", &Array::of2(&url.into(), &init), &failed)?.unchecked_into();
+    let response = JsFuture::from(promise).await.map_err(|_| failed("the browser couldn't reach the server"))?;
+    if js_get(&response, "type", &failed)?.as_string().as_deref() == Some("opaqueredirect") {
+        return Err(failed("the server answered with a redirect"));
+    }
+    let status = js_get(&response, "status", &failed)?.as_f64().unwrap_or(0.0) as u16;
+    let answer_headers = js_get(&response, "headers", &failed)?;
+    let header = |name: &str| js_call(&answer_headers, "get", &Array::of1(&name.into()), &failed).map(|value| value.as_string());
+    let content_type = header("content-type")?.unwrap_or_default();
+    let content_length = if header("content-encoding")?.is_none_or(|encoding| encoding.trim().eq_ignore_ascii_case("identity")) {
+        header("content-length")?.and_then(|length| length.parse().ok())
+    } else {
+        None
+    };
+    let body = js_get(&response, "body", &failed)?;
+    let reader = if body.is_null() || body.is_undefined() { None } else { Some(js_call(&body, "getReader", &Array::new(), &failed)?) };
+    Ok(PageStream { status, content_type, content_length, reader, abort })
+}
+
+impl PageStream {
+    /// The next chunk of the body; `None` once it ended.
+    pub(crate) async fn next(&mut self) -> Result<Option<Vec<u8>>, String> {
+        let failed = |what: &str| format!("the stream broke off ({what})");
+        let Some(reader) = &self.reader else { return Ok(None) };
+        let promise: Promise = js_call(reader, "read", &Array::new(), &failed)?.unchecked_into();
+        let chunk = JsFuture::from(promise).await.map_err(|_| failed("read"))?;
+        if js_get(&chunk, "done", &failed)?.as_bool().unwrap_or(true) {
+            return Ok(None);
+        }
+        Ok(Some(Uint8Array::new(&js_get(&chunk, "value", &failed)?).to_vec()))
+    }
+}
+
+impl Drop for PageStream {
+    fn drop(&mut self) {
+        self.abort.cancel();
+    }
 }

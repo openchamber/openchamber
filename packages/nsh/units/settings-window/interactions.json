@@ -1,0 +1,20 @@
+[
+  {
+    "id": "close-settings-keyboard",
+    "from": "open",
+    "contract": "Cmd/Ctrl+W closes the active Settings dialog through its covering target. On close, the target unregisters and the previous surface takes the shortcut.",
+    "steps": [{ "focus": "settings-search" }, { "key": "Mod+w" }]
+  },
+  {
+    "id": "close-settings-button",
+    "from": "open",
+    "contract": "Close settings is an enabled button. Press, Enter or Space closes Settings and restores focus to the previous surface.",
+    "steps": [{ "focus": "settings-close" }, { "key": "Enter" }]
+  },
+  {
+    "id": "leave-one-shot-overlay",
+    "from": "overlay",
+    "contract": "Escape closes the top Settings dialog. The temporary overlay location is cleared after dismissal, so opening it again uses the default layer.",
+    "steps": [{ "key": "Escape" }, { "press": "open-settings" }, { "waitFor": "settings-window" }]
+  }
+]

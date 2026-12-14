@@ -1,0 +1,43 @@
+[
+  {
+    "id": "diff-sticky-scrollbar-column-scrolled",
+    "from": "diff-sticky-scrollbar-unified",
+    "steps": [
+      { "press": "diff-sticky-scrollbar-unified-scroll" },
+      { "waitFor": "diff-sticky-scrollbar-unified-offset" }
+    ]
+  },
+  {
+    "id": "diff-sticky-scrollbar-columns-rebuilt",
+    "from": "diff-sticky-scrollbar-unified",
+    "steps": [
+      { "press": "diff-sticky-scrollbar-unified-scroll" },
+      { "waitFor": "diff-sticky-scrollbar-unified-offset" },
+      { "press": "diff-sticky-scrollbar-unified-split" },
+      { "waitFor": "diff-sticky-scrollbar-unified-additions" }
+    ]
+  },
+  {
+    "id": "diff-sticky-scrollbar-tracks-removed",
+    "from": "diff-sticky-scrollbar-unified",
+    "steps": [
+      { "press": "diff-sticky-scrollbar-unified-split" },
+      { "waitFor": "diff-sticky-scrollbar-unified-additions" },
+      { "press": "diff-sticky-scrollbar-unified-wrap" }
+    ]
+  },
+  {
+    "id": "diff-sticky-scrollbar-track-hovered",
+    "from": "diff-sticky-scrollbar-unified",
+    "steps": [{ "hover": "diff-sticky-scrollbar-unified-unified" }]
+  },
+  {
+    "id": "diff-sticky-scrollbar-track-skipped-by-tab",
+    "from": "diff-sticky-scrollbar-unified",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "diff-sticky-scrollbar-unified-offset" }
+    ]
+  }
+]

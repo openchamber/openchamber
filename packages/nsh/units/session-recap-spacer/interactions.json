@@ -1,0 +1,4 @@
+[
+  {"id":"recap-preference-off","from":"session-recap-spacer-base","steps":[{"focus":"recap-enabled"},{"key":"Space"}]},
+  {"id":"recap-preference-restored","from":"session-recap-spacer-base","steps":[{"press":"recap-enabled"},{"press":"recap-enabled"},{"waitFor":"session-recap-spacer-base"}]}
+]

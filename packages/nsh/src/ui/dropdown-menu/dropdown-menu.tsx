@@ -6,6 +6,7 @@ import type { Align, MenuProps, OpenChangeReason, Placement } from "nsh/base";
 import { FLOATING_SHADOW } from "../elevation";
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
+import { Input, type InputProps } from "../input/input";
 import { DROPDOWN_NAVIGATION_KEYS, nextNavigableItem } from "./dropdown-navigation";
 import type { DropdownNavigationKey } from "./dropdown-navigation";
 import { useMenuDisabledReason } from "./menu-availability";
@@ -76,6 +77,22 @@ export const MainCollisionBoundary = context<(() => ViewRef | null) | null>(null
 const BASE_UI_COLLISION_PADDING = 5;
 const MenuLevel = context<number>(0);
 
+export function DropdownMenuSearchInput(props: InputProps) {
+  const registry = MenuRegistry();
+  const level = MenuLevel();
+  const focused = signal(false);
+  effect(() => {
+    if (!focused() || !registry) return;
+    return keymap.bind("down", () => { registry.focusFirst(level); }, {
+      when: "always", forFocus: true, overFocused: true,
+    });
+  });
+  return <Input {...props}
+    value={props.value}
+    onFocus={() => { focused.set(true); props.onFocus?.(); }}
+    onBlur={() => { focused.set(false); props.onBlur?.(); }} />;
+}
+
 function useEntry(disabled: () => boolean) {
   const registry = MenuRegistry();
   const entry: Entry = { level: MenuLevel(), disabled, node: null, row: null };
@@ -113,7 +130,7 @@ const ORIGIN = {
   left: { start: "origin-top-right", center: "origin-right", end: "origin-bottom-right" },
 } satisfies Record<Placement, Record<Align, string>>;
 
-const ROW = "relative flex-row gap-2 rounded-[9px] text-[13.5px] leading-[20px] hover:bg-interactive-hover focus-visible:bg-interactive-hover";
+const ROW = "relative flex-row gap-2 rounded-[9px] text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] hover:bg-interactive-hover focus-visible:bg-interactive-hover";
 
 export const DROPDOWN_MENU_ITEM_CLASS = `group ${ROW} items-center px-2 py-1 disabled:bg-transparent disabled:opacity-50 data-destructive:text-destructive data-destructive:hover:bg-dropdown-item-destructive-hover data-destructive:focus-visible:bg-dropdown-item-destructive-hover`;
 
@@ -234,6 +251,8 @@ export type DropdownMenuItemProps = {
   accessibilityLabel?: string;
   testID?: string;
   class?: string;
+  /** The item's own view, for a menu that moves the focus into its list. */
+  itemRef?: (node: ViewRef) => void;
 };
 
 export function DropdownMenuItem(props: DropdownMenuItemProps) {
@@ -243,13 +262,19 @@ export function DropdownMenuItem(props: DropdownMenuItemProps) {
   return (
     <View ref={tracked.rowRef} onFocusIn={tracked.onFocusIn} onFocusOut={tracked.onFocusOut}>
       <MenuItem
-        ref={tracked.ref}
+        ref={(node) => {
+          tracked.ref(node);
+          props.itemRef?.(node);
+        }}
         testID={props.testID}
         disabled={disabled()}
         destructive={props.variant === "destructive"}
         closeOnSelect={props.closeOnSelect}
         onSelect={props.onSelect}
         accessibilityLabel={props.accessibilityLabel ?? props.label}
+        // React's Base UI marks the highlighted row with `data-highlighted`; NSH's highlight is the
+        // row's focus, so the focused item reports itself as the selected one for assistive tech.
+        accessibilityState={{ selected: tracked.hasFocus() }}
         class={[DROPDOWN_MENU_ITEM_CLASS, props.inset ? "ps-8" : "", props.class].filter(Boolean).join(" ")}
       >
         {props.icon ? <Icon name={props.icon} class="size-3.5 text-muted-foreground group-data-destructive:text-destructive" /> : null}
@@ -270,6 +295,8 @@ function CheckMark() {
 type CheckableProps = {
   label: string;
   description?: string;
+  /** A leading icon, as React's DropdownMenuCheckboxItem children carry (the diff view options row). */
+  icon?: IconName;
   disabled?: boolean;
   closeOnSelect?: boolean;
   testID?: string;
@@ -292,6 +319,7 @@ function CheckableItem(props: CheckableProps & { role: "menuitemcheckbox" | "men
         onSelect={props.onSelect}
         class={[CHECKABLE_ITEM_CLASS, props.class].filter(Boolean).join(" ")}
       >
+        {props.icon ? <Icon name={props.icon} class="size-4" /> : null}
         {props.description === undefined ? <Text>{props.label}</Text> : (
           <View>
             <Text>{props.label}</Text>

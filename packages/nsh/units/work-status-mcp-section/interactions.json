@@ -1,0 +1,8 @@
+[
+  { "id": "mcp-signin-pill", "from": "base", "steps": [{ "press": "mcp-section-docs-signin" }] },
+  { "id": "mcp-signin-switch", "from": "base", "steps": [{ "press": "mcp-section-docs-switch" }] },
+  { "id": "mcp-signin-keyboard", "from": "base", "steps": [{ "focus": "mcp-section-docs-signin" }, { "key": "Enter" }] },
+  { "id": "mcp-signin-folded", "from": "base", "steps": [{ "press": "mcp-section-docs-signin" }, { "press": "mcp-section-trigger" }, { "press": "mcp-section-trigger" }] },
+  { "id": "mcp-retry", "from": "base", "steps": [{ "press": "mcp-section-reports-retry" }] },
+  { "id": "mcp-auth-methods", "from": "oauth-multiple", "steps": [{ "press": "mcp-section-docs-signin" }] }
+]

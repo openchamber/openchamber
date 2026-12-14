@@ -1,0 +1,64 @@
+import { openUrl, Text, View } from "nsh";
+
+import type { TrackerItemEvent } from "@/components/sourceBoard/openTrackerItem";
+import type { ReferenceLinkChip } from "@/lib/messages/referenceLinkChip";
+
+import { FOCUS_FILL } from "./focus";
+import { Icon } from "./icon";
+import { icons } from "./icons";
+
+export type ReferenceLinkChipButtonProps = {
+  chip: ReferenceLinkChip;
+  url: string;
+  effectiveDirectory?: string;
+  openTrackerItem?: (url: string, directory: string | undefined, event: TrackerItemEvent) => void;
+  testID?: string;
+};
+
+function isRegisteredIcon(name: string): name is keyof typeof icons {
+  return Object.hasOwn(icons, name);
+}
+
+export function ReferenceLinkChipButton(props: ReferenceLinkChipButtonProps) {
+  const label = () => props.chip.label;
+  const title = () => props.chip.title;
+  const tooltip = () => title() ? (
+    <View class="rounded-md border border-oc-edge bg-popover px-2 py-1 text-[12px] leading-[17px] text-popover-foreground">
+      <Text>{title()}</Text>
+    </View>
+  ) : undefined;
+
+  return (
+    <View
+      testID={props.testID}
+      role="button"
+      accessible
+      accessibilityLabel={label().trim() || title()}
+      accessibilityDescription={label().trim() ? title() || undefined : undefined}
+      style={{ direction: "ltr", verticalAlign: "middle" }}
+      class={`mx-px -my-[2.45px] h-[15.925px] min-h-0 min-w-0 max-w-full shrink flex-row items-center gap-1 whitespace-nowrap rounded-[7px] border border-oc-edge bg-background/50 px-1.5 text-[12.25px] leading-none text-foreground cursor-pointer transition-colors hover:border-foreground/40 ${FOCUS_FILL}`}
+      tooltip={tooltip()}
+      onPress={({ modifiers }) => {
+        if (props.openTrackerItem) {
+          props.openTrackerItem(props.url, props.effectiveDirectory, {
+            metaKey: modifiers.platform,
+            ctrlKey: modifiers.control,
+            shiftKey: modifiers.shift,
+            altKey: modifiers.alt,
+          });
+        } else {
+          const target = URL.parse(props.url.trim());
+          if (target?.protocol === "https:" || target?.protocol === "http:") void openUrl(target.href);
+        }
+      }}
+    >
+      {(() => {
+        const name = props.chip.icon;
+        return isRegisteredIcon(name) ? <Icon name={name} class="size-[13.475px]" /> : null;
+      })()}
+      <Text class="min-w-0 shrink truncate leading-[18px]" style={{ writingDirection: "ltr" }}>
+        {label()}
+      </Text>
+    </View>
+  );
+}

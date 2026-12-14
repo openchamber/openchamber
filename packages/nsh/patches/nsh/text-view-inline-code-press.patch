@@ -1,0 +1,212 @@
+diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+index 81f1522..e3deb1d 100644
+--- a/crates/nsh-base/src/lib.rs
++++ b/crates/nsh-base/src/lib.rs
+@@ -264,7 +264,7 @@ pub use crate::{
+     text_view::{
+         CodeHighlighter, MarkdownExtension, MarkdownOptions, MarkdownPlugin, MarkdownPlugins,
+         TextSelectionFormat, TextSelectionOptions, TextView, TextViewApi, TextViewClasses,
+-        TextViewCodeAction, TextViewCodeActionEvent, TextViewContextMenuSelectEvent,
++        TextViewCodeAction, TextViewCodeActionEvent, TextViewCodePressEvent, TextViewContextMenuSelectEvent,
+         TextViewElement, TextViewEvent, TextViewImageContext, TextViewImageLink,
+         TextViewLinkPressEvent, TextViewLinks, TextViewMath, TextViewMenuItem, TextViewPart,
+         TextViewParts, TextViewProps, TextViewSearch, TextViewSearchMatch, TextViewSelectionEvent,
+diff --git a/crates/nsh-base/src/text_view/mod.rs b/crates/nsh-base/src/text_view/mod.rs
+index 93d902c..d9797cb 100644
+--- a/crates/nsh-base/src/text_view/mod.rs
++++ b/crates/nsh-base/src/text_view/mod.rs
+@@ -24,6 +24,7 @@ mod view;
+ #[doc(hidden)]
+ pub use self::formula::install as install_math;
+ pub(crate) use self::parts::{merge_styles, state_part_style};
++pub use self::view::TextViewCodePressEvent;
+ pub use self::{
+     document::{
+         Alert, Block, CodeBlock, ColumnAlign, CustomNode, Document, Footnote, Image, ImageLength,
+diff --git a/crates/nsh-base/src/text_view/parts.rs b/crates/nsh-base/src/text_view/parts.rs
+index ebae518..9f3d6cc 100644
+--- a/crates/nsh-base/src/text_view/parts.rs
++++ b/crates/nsh-base/src/text_view/parts.rs
+@@ -149,6 +149,8 @@ parts! {
+     code_block_code => CodeBlockCode,
+     /// Code in text (monospace).
+     code => Code,
++    /// Code in text that takes presses (`pressableCodes`), in place of `code`.
++    code_link => CodeLink,
+     /// Keys (`<kbd>`, monospace).
+     keyboard => Keyboard,
+     /// Strong text (semibold).
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index 769be2c..ccf2996 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -73,6 +73,15 @@ pub struct TextViewProps {
+     /// it), while anchors in the document (`#…`) are only reported.
+     #[prop(default)]
+     pub links: Prop<TextViewLinks>,
++    /// Code in text that takes presses: a span of code whose text is one
++    /// of these, outside links, reads as a link to screen readers, shows
++    /// the pointing hand, is drawn as the `codeLink` part, and reports its
++    /// presses (`onCodePress`), for the app to open the path or the symbol
++    /// it names once it knows there is one (`ref.inlineCodes()` lists the
++    /// document's code to check). Code inside a link stays the link's;
++    /// other code takes no presses.
++    #[prop(default)]
++    pub pressable_codes: Prop<Vec<SharedString>>,
+     /// The items of the menu a right click opens on the desktops, in
+     /// order. Built in: `{ id: "openLink" }` (does what a press on the link
+     /// does) and `{ id: "copyLink" }` (copies its URL), shown over a link;
+@@ -287,6 +296,10 @@ pub enum TextViewEvent {
+     /// unless `links` is `"open"`: the app decides.
+     #[args(event)]
+     LinkPress(TextViewLinkPressEvent),
++    /// Code in text that is one of `pressableCodes` was pressed: its code
++    /// and the modifier keys held, for the app to open what it names.
++    #[args(event)]
++    CodePress(TextViewCodePressEvent),
+     /// An image that is not in a link was pressed: the image (its `src`,
+     /// `alt`, `title`, size), for the app to show it larger (a zoomable
+     /// viewer of its own).
+@@ -351,6 +364,75 @@ impl TextViewApi {
+         self.document
+             .with_untracked(|doc| selected(&doc.document(), &source, &reported, format))
+     }
++
++    /// The code in the document's text (`` `…` ``, `<code>`), each once,
++    /// in reading order (its footnotes' after its blocks'): what the app
++    /// checks before it makes some of it pressable (`pressableCodes`).
++    /// Code in links and code blocks is not in it.
++    pub fn inline_codes(&self) -> Vec<String> {
++        let mut out = Vec::new();
++        self.document.with_untracked(|doc| {
++            let doc = doc.document();
++            let notes = doc.footnotes.iter().flat_map(|f| f.children.iter());
++            for block in doc.blocks.iter().chain(notes) {
++                block_codes(block, &mut out);
++            }
++        });
++        out
++    }
++}
++
++/// Adds the code in `block`'s text, outside links, to `out` once each.
++fn block_codes(block: &Block, out: &mut Vec<String>) {
++    match block {
++        Block::Paragraph { content, .. } | Block::Heading { content, .. } => {
++            inline_codes(content, out)
++        }
++        Block::Blockquote { children, .. } => children.iter().for_each(|b| block_codes(b, out)),
++        Block::Details {
++            summary, children, ..
++        } => {
++            inline_codes(summary, out);
++            children.iter().for_each(|b| block_codes(b, out));
++        }
++        Block::List { items, .. } => items
++            .iter()
++            .flat_map(|item| item.children.iter())
++            .for_each(|b| block_codes(b, out)),
++        Block::Table(table) => table
++            .all_rows()
++            .flatten()
++            .for_each(|cell| inline_codes(&cell.content, out)),
++        Block::Custom(node) => {
++            inline_codes(&node.content, out);
++            node.children.iter().for_each(|b| block_codes(b, out));
++        }
++        Block::CodeBlock(_) | Block::Math { .. } | Block::Rule => {}
++    }
++}
++
++/// Adds the code in `inlines`, outside links, to `out` once each.
++fn inline_codes(inlines: &[Inline], out: &mut Vec<String>) {
++    for inline in inlines {
++        match inline {
++            Inline::Code { code } => {
++                if !code.is_empty() && !out.contains(code) {
++                    out.push(code.clone());
++                }
++            }
++            Inline::Strong { content }
++            | Inline::Emphasis { content }
++            | Inline::Strikethrough { content }
++            | Inline::Underline { content }
++            | Inline::Highlight { content, .. }
++            | Inline::TextStyle { content, .. }
++            | Inline::Superscript { content }
++            | Inline::Subscript { content }
++            | Inline::Small { content } => inline_codes(content, out),
++            Inline::Custom(node) => inline_codes(&node.content, out),
++            _ => {}
++        }
++    }
+ }
+ 
+ /// The selection of a [`TextView`] changed (`onSelectionChange`).
+@@ -412,6 +494,17 @@ pub struct TextViewLinkPressEvent {
+     pub modifiers: Modifiers,
+ }
+ 
++/// A press on code in text of a [`TextView`] (`onCodePress`).
++#[derive(Debug, Clone, Default, PartialEq, JsObject)]
++#[non_exhaustive]
++pub struct TextViewCodePressEvent {
++    /// The code, as written between its backticks.
++    pub code: SharedString,
++    /// The modifier keys held when the press began: none when the
++    /// keyboard or an assistive technology pressed it.
++    pub modifiers: Modifiers,
++}
++
+ /// A press on a task item's box of a [`TextView`] (`onTaskPress`).
+ #[derive(Debug, Clone, Default, PartialEq, JsObject)]
+ #[non_exhaustive]
+@@ -894,6 +987,8 @@ struct Cx {
+     /// highlighting may take a code block for one that grew.
+     streaming: bool,
+     links: TextViewLinks,
++    // Read only by rows with inline code.
++    pressable_codes: Prop<Vec<SharedString>>,
+     context_menu: Vec<TextViewMenuItem>,
+     scope: Scope<TextViewEvent>,
+     /// What the view's search marks (`search`), none in a terminal.
+@@ -959,6 +1054,7 @@ impl Cx {
+             line: std::cell::Cell::new(BODY_SIZE * BODY_LINE),
+             link: std::cell::RefCell::new(None),
+             links: props.links.get(),
++            pressable_codes: props.pressable_codes,
+             context_menu: props.context_menu.get(),
+             scope,
+             search: props
+@@ -2933,7 +3029,30 @@ impl Cx {
+                     None if whole => text("").children(unbroken(code)),
+                     None => text(code.clone()),
+                 };
+-                self.part(code_span(span), Part::Code).into_element()
++                if self.link.borrow().is_none()
++                    && self.pressable_codes.with(|codes| codes.iter().any(|c| c.as_ref() == code))
++                {
++                    let scope = self.scope;
++                    let pressed = SharedString::from(code.clone());
++                    let span = span
++                        .font_family(mono_font)
++                        .text_size(px(CODE_SIZE))
++                        .text_color(move || theme().primary)
++                        .underline()
++                        .text_decoration_color(move || theme().primary.opacity(0.4))
++                        .text_decoration_thickness(px(1.0))
++                        .role(AccessibilityRole::Link)
++                        .cursor_pointer()
++                        .on_press(move |press: &PressEvent| {
++                            scope.emit(TextViewEvent::CodePress(TextViewCodePressEvent {
++                                code: pressed.clone(),
++                                modifiers: press.modifiers,
++                            }))
++                        });
++                    self.part(span, Part::CodeLink).into_element()
++                } else {
++                    self.part(code_span(span), Part::Code).into_element()
++                }
+             }
+             Inline::Keyboard { text: keys } => self
+                 .part(code_span(self.marked_text(keys)), Part::Keyboard)

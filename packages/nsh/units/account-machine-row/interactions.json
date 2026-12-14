@@ -1,0 +1,4 @@
+[
+  { "id": "account-machine-row-menu-open", "from": "account-machine-row-no-route", "steps": [{ "press": "account-machine-row-no-route-actions" }] },
+  { "id": "account-machine-row-connect-hovered", "from": "account-machine-row-not-connected", "steps": [{ "hover": "account-machine-row-not-connected-connect" }] }
+]

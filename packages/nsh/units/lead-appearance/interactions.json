@@ -1,0 +1,16 @@
+[
+  { "id": "lead-appearance-symbol-hover", "from": "lead-appearance-popover", "steps": [{ "hover": "lead-appearance-popover-picker-symbol-cat" }, { "waitFor": "lead-appearance-popover-picker-tooltip-cat" }] },
+  { "id": "lead-appearance-symbol-picked", "from": "lead-appearance-popover", "steps": [{ "press": "lead-appearance-popover-picker-symbol-wizard" }, { "press": "lead-appearance-popover-picker-symbol-cat" }] },
+  { "id": "lead-appearance-symbol-keyboard", "from": "lead-appearance-popover", "steps": [{ "focus": "lead-appearance-popover-picker-color-hex" }, { "key": "Tab" }, { "key": "Tab" }, { "waitFor": "lead-appearance-popover-picker-tooltip-antenna" }, { "key": "Enter" }, { "key": "Tab" }, { "waitFor": "lead-appearance-popover-picker-tooltip-wizard" }, { "key": "Space" }] },
+  { "id": "lead-appearance-shuffled", "from": "lead-appearance-popover", "steps": [{ "press": "lead-appearance-popover-picker-shuffle" }] },
+  { "id": "lead-appearance-color-cleared", "from": "lead-appearance-popover", "steps": [{ "press": "lead-appearance-popover-picker-color-preset-keyword" }, { "press": "lead-appearance-popover-picker-color-preset-string" }, { "press": "lead-appearance-popover-picker-color-empty" }] },
+  { "id": "lead-appearance-hex-enter", "from": "lead-appearance-popover", "steps": [{ "type": "lead-appearance-popover-picker-color-hex", "text": "#ABCDEF" }, { "key": "Enter" }] },
+  { "id": "lead-appearance-hex-blur", "from": "lead-appearance-popover", "steps": [{ "type": "lead-appearance-popover-picker-color-hex", "text": "#654321" }, { "key": "Tab" }] },
+  { "id": "lead-appearance-hex-invalid", "from": "lead-appearance-popover", "steps": [{ "type": "lead-appearance-popover-picker-color-hex", "text": "#ABC" }, { "key": "Enter" }, { "key": "Tab" }] },
+  { "id": "lead-appearance-escape", "from": "lead-appearance-popover", "steps": [{ "focus": "lead-appearance-popover-picker-color-hex" }, { "key": "Escape" }] },
+  { "id": "lead-appearance-outside-press", "from": "lead-appearance-popover", "steps": [{ "press": "lead-appearance-popover-anchor" }] },
+  { "id": "lead-appearance-sheet-close", "from": "lead-appearance-sheet", "steps": [{ "press": "panel-close" }] },
+  { "id": "lead-appearance-sheet-escape", "from": "lead-appearance-sheet", "steps": [{ "waitFor": "lead-appearance-sheet-picker" }, { "key": "Escape" }] },
+  { "id": "lead-appearance-unanchored-close", "from": "lead-appearance-unanchored", "steps": [{ "press": "panel-close" }] },
+  { "id": "lead-appearance-failed-pick", "from": "lead-appearance-save-error", "steps": [{ "press": "lead-appearance-save-error-picker-symbol-cat" }, { "waitFor": "lead-appearance-error-toast" }] }
+]

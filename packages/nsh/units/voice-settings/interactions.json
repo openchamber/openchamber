@@ -1,0 +1,7 @@
+[
+  { "id": "voice-settings-url-edit", "from": "voice-settings-custom", "steps": [{ "type": "voice-settings-custom-tts-url", "text": "/new" }] },
+  { "id": "voice-settings-url-commit", "from": "voice-settings-custom", "steps": [{ "type": "voice-settings-custom-tts-url", "text": "/new" }, { "key": "Enter" }] },
+  { "id": "voice-settings-preview-focus", "from": "voice-settings-custom", "steps": [{ "focus": "voice-settings-custom-preview" }] },
+  { "id": "voice-settings-preview-disabled", "from": "voice-settings-custom-empty", "steps": [{ "hover": "voice-settings-custom-empty-preview" }] },
+  { "id": "voice-settings-number-key", "from": "voice-settings-browser", "steps": [{ "focus": "voice-settings-browser-speech-rate" }, { "key": "ArrowRight" }] }
+]

@@ -1,0 +1,86 @@
+import { expect, test } from "nsh/test";
+
+import { t } from "../../src/lib/i18n";
+import reactDark from "../../units/settings-view/react.dark.layout.json";
+import reactLight from "../../units/settings-view/react.light.layout.json";
+import { openUnit, probeCount } from "../helpers/open-unit";
+
+const open = (only: string) => openUnit("settings-view", {}, { only });
+const input = "id:settings-view-search";
+const result = (id: string) => `id:settings-view-result-${id}`;
+
+for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDark]] as const) {
+  test(`the Settings frame matches React in ${colorScheme}`, async () => {
+    const app = await openUnit("settings-view", { colorScheme });
+    const node = reference.nodes.find((item: { testID: string | null }) => item.testID === "settings-view-frame");
+    expect(!!node).toBe(true);
+    expect(app.layout("id:settings-view-frame")?.height).toBe(node?.bounds.height);
+    expect(app.viewStyle("id:settings-view-frame")?.backgroundColor ?? null).toBe(node?.background ?? null);
+    const label = t("settings.page.about.title");
+    expect(reference.nodes.some((item: { text?: string }) => item.text === label)).toBe(true);
+    expect(app.texts()).toContain(label);
+  });
+}
+
+for (const runtime of ["web", "desktop"]) {
+  test(`voice search keeps the query while availability changes on ${runtime}`, async () => {
+    const app = await open(`voice-${runtime}`);
+    const tts = result("voice.tts-endpoint-path");
+    const stt = result("voice.stt-endpoint-path");
+    await app.type(input, "endpoint path");
+    expect([app.count(tts), app.count(stt)]).toEqual([1, 1]);
+    for (const [state, counts] of [
+      ["stt", [0, 1]], ["auto", [1, 1]], ["local", [0, 1]], ["none", [0, 0]], ["dictation", [0, 1]], ["restore", [1, 1]],
+    ] as const) {
+      await app.press(`id:settings-voice-${state}`);
+      expect([app.count(tts), app.count(stt)]).toEqual(counts);
+      expect(app.accessibility(input)?.value).toBe("endpoint path");
+    }
+  });
+}
+
+test("search keyboard navigation opens the highlighted target and Escape clears the query", async () => {
+  const app = await open("voice-web");
+  await app.type(input, "endpoint path");
+  await app.keyboard.press("down");
+  await app.keyboard.press("enter");
+  expect(probeCount(app, "settings-view:target:voice:voice.stt-endpoint-path")).toBe(1);
+  expect(probeCount(app, "settings-view:reveal:voice.stt-endpoint-path")).toBe(1);
+  expect(probeCount(app, "settings-view:page:voice")).toBe(1);
+  await app.keyboard.press("escape");
+  expect(app.count(result("voice.stt-endpoint-path"))).toBe(0);
+  expect(app.accessibility(input)?.value ?? "").toBe("");
+});
+
+test("adding an MCP server from search requests automatic protocol negotiation", async () => {
+  const app = await open("mcp");
+  await app.type(input, "add server");
+  const add = result("mcp.create");
+  expect(app.accessibility(add)?.role).toBe("button");
+  await app.press(add);
+  expect(probeCount(app, "settings-view:mcp-protocol:auto")).toBe(1);
+  expect(probeCount(app, "settings-view:page:mcp")).toBe(1);
+  expect(probeCount(app, "settings-view:reveal:mcp.server")).toBe(1);
+});
+
+test("Back from a split detail first goes to the page sidebar, then to Settings", async () => {
+  const app = await open("detail");
+  const back = "id:settings-view-back";
+  expect(app.accessibility(back)).toMatchObject({ role: "button", name: t("settings.view.actions.back") });
+  await app.press(back);
+  expect(app.accessibility(back)?.name).toBe(t("settings.view.actions.backToSettings"));
+  await app.press(back);
+  expect(app.count(back)).toBe(0);
+  expect(app.count(input)).toBe(1);
+  await app.press("id:settings-view-nav-projects");
+  expect(probeCount(app, "settings-view:page:projects")).toBe(1);
+  expect(app.accessibility(back)?.name).toBe(t("settings.view.actions.backToSettings"));
+});
+
+test("Close settings is an accessible button and calls its action once", async () => {
+  const app = await open("mobile");
+  const close = "id:settings-view-close";
+  expect(app.accessibility(close)).toMatchObject({ role: "button", name: t("settings.view.actions.closeSettings") });
+  await app.press(close);
+  expect(probeCount(app, "settings-view:close")).toBe(1);
+});

@@ -1,7 +1,10 @@
 import { computed, effect, signal, Text } from "nsh";
 
 import { formatSessionActivityDuration } from "@/components/session/sessionActivityDurationFormat";
+import { getRecordedTurnDurationMs } from "@/lib/sessionTurnMetadata";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 
+import { select } from "../state/bind";
 import { t, translate } from "../lib/i18n";
 import { cx } from "./class-names";
 import { ClockPaused, clockStep } from "./clock";
@@ -27,8 +30,11 @@ export function SessionActivityDuration(props: SessionActivityDurationProps) {
     now.set(Date.now());
   });
 
+  // React's row also reads the turn duration the host recorded in the session metadata
+  // (getRecordedTurnDurationMs), which is the only source once a turn has settled.
+  const recorded = select(useGlobalSessionsStore, (state) => getRecordedTurnDurationMs(state.entityById.get(props.sessionId)));
   const durationMs = computed(() => {
-    if (!props.running) return props.settledMs;
+    if (!props.running) return props.settledMs ?? recorded();
     const startedAt = props.startedAt;
     return startedAt === undefined ? undefined : Math.max(0, now() - startedAt);
   });

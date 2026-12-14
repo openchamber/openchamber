@@ -1,0 +1,38 @@
+[
+  {
+    "id": "settings-split-stage-open-by-press",
+    "from": "settings-split-stage-sidebar",
+    "steps": [
+      { "press": "settings-split-stage-sidebar-open" },
+      { "waitFor": "settings-split-stage-sidebar-back" }
+    ]
+  },
+  {
+    "id": "settings-split-stage-return-by-press",
+    "from": "settings-split-stage-sidebar",
+    "steps": [
+      { "press": "settings-split-stage-sidebar-open" },
+      { "waitFor": "settings-split-stage-sidebar-back" },
+      { "press": "settings-split-stage-sidebar-back" },
+      { "waitFor": "settings-split-stage-sidebar-open" }
+    ]
+  },
+  {
+    "id": "settings-split-stage-open-by-enter",
+    "from": "settings-split-stage-sidebar",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "settings-split-stage-sidebar-back" }
+    ]
+  },
+  {
+    "id": "settings-split-stage-open-by-space",
+    "from": "settings-split-stage-sidebar",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "settings-split-stage-sidebar-back" }
+    ]
+  }
+]

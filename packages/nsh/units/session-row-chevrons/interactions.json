@@ -1,0 +1,6 @@
+[
+  { "id": "session-row-chevrons-slot-hovered", "from": "session-row-chevrons-slot-chevron", "steps": [{ "hover": "session-row-chevrons-slot-chevron" }] },
+  { "id": "session-row-chevrons-tree-hovered", "from": "session-row-chevrons-base", "steps": [{ "hover": "session-row-chevrons-base-control" }] },
+  { "id": "session-row-chevrons-tree-focused", "from": "session-row-chevrons-base", "steps": [{ "focus": "session-row-chevrons-base-control" }] },
+  { "id": "session-row-chevrons-toggle-focused", "from": "session-row-chevrons-toggle", "steps": [{ "focus": "session-row-chevrons-toggle-control" }] }
+]

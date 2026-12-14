@@ -1,0 +1,26 @@
+[
+  {
+    "id": "repository-binding-editors-auxiliary-open",
+    "from": "repository-binding-editors-auxiliary",
+    "steps": [
+      {
+        "press": "repository-binding-editors-auxiliary-trigger"
+      },
+      {
+        "waitFor": "repository-binding-editors-auxiliary-retry"
+      }
+    ]
+  },
+  {
+    "id": "repository-binding-editors-auxiliary-rtl-open",
+    "from": "repository-binding-editors-auxiliary-rtl",
+    "steps": [
+      {
+        "press": "repository-binding-editors-auxiliary-rtl-trigger"
+      },
+      {
+        "waitFor": "repository-binding-editors-auxiliary-rtl-retry"
+      }
+    ]
+  }
+]

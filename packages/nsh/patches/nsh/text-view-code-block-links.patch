@@ -1,0 +1,534 @@
+diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+index e3deb1d..7b04a2f 100644
+--- a/crates/nsh-base/src/lib.rs
++++ b/crates/nsh-base/src/lib.rs
+@@ -264,7 +264,8 @@ pub use crate::{
+     text_view::{
+         CodeHighlighter, MarkdownExtension, MarkdownOptions, MarkdownPlugin, MarkdownPlugins,
+         TextSelectionFormat, TextSelectionOptions, TextView, TextViewApi, TextViewClasses,
+-        TextViewCodeAction, TextViewCodeActionEvent, TextViewCodePressEvent, TextViewContextMenuSelectEvent,
++        TextViewCodeAction, TextViewCodeActionEvent, TextViewCodeBlockLinks, TextViewCodePressEvent,
++        TextViewCodeRange, TextViewContextMenuSelectEvent,
+         TextViewElement, TextViewEvent, TextViewImageContext, TextViewImageLink,
+         TextViewLinkPressEvent, TextViewLinks, TextViewMath, TextViewMenuItem, TextViewPart,
+         TextViewParts, TextViewProps, TextViewSearch, TextViewSearchMatch, TextViewSelectionEvent,
+diff --git a/crates/nsh-base/src/text_view/highlight.rs b/crates/nsh-base/src/text_view/highlight.rs
+index 6943415..21df1e6 100644
+--- a/crates/nsh-base/src/text_view/highlight.rs
++++ b/crates/nsh-base/src/text_view/highlight.rs
+@@ -27,7 +27,7 @@
+ 
+ use std::{ops::Range, rc::Rc};
+ 
+-use nsh_core::element::AnyElement;
++use nsh_core::{element::AnyElement, keymap::Modifiers};
+ 
+ #[cfg(feature = "highlight")]
+ pub(super) use self::syntect_highlighter::{built_in, highlighted_now};
+@@ -64,9 +64,10 @@ pub(super) fn built_in(
+     code: &super::CodeBlock,
+     streaming: bool,
+     marks: Option<super::search::CodeMarks>,
++    links: Option<CodeLinks>,
+ ) -> Option<Vec<nsh_core::element::AnyElement>> {
+     if let Some(tokens) = app(code, streaming) {
+-        return Some(styled(&code.code, &tokens, marks.as_ref()));
++        return Some(styled(&code.code, &tokens, marks.as_ref(), links.as_ref()));
+     }
+     crate::syntax::warn_no_highlight();
+     None
+@@ -109,12 +110,31 @@ pub(super) fn spans(code: &str, tokens: &[(Range<usize>, Token)]) -> Vec<AnyElem
+     out
+ }
+ 
++/// The validated byte ranges that take presses and the handler for each range.
++#[derive(Clone)]
++pub(super) struct CodeLinks {
++    pub(super) ranges: Rc<[Range<usize>]>,
++    pub(super) press: Rc<dyn Fn(&str, Modifiers)>,
++}
++
+ /// `code` in spans styled by its `tokens`, the runs of `marks` marked
+ /// ([`super::search::marked_spans`]).
+ pub(super) fn styled(
+     code: &str,
+     tokens: &[(Range<usize>, Token)],
+     marks: Option<&super::search::CodeMarks>,
++    links: Option<&CodeLinks>,
++) -> Vec<AnyElement> {
++    match links {
++        Some(links) => linked_spans(code, tokens, marks, links),
++        None => styled_spans(code, tokens, marks),
++    }
++}
++
++fn styled_spans(
++    code: &str,
++    tokens: &[(Range<usize>, Token)],
++    marks: Option<&super::search::CodeMarks>,
+ ) -> Vec<AnyElement> {
+     use nsh_core::prelude::{IntoElement, Styled, text};
+     match marks {
+@@ -129,6 +149,67 @@ pub(super) fn styled(
+     }
+ }
+ 
++/// Keep the token and search styles inside each link. A range is one
++/// accessibility node and keyboard stop even when it spans several tokens.
++fn linked_spans(
++    code: &str,
++    tokens: &[(Range<usize>, Token)],
++    marks: Option<&super::search::CodeMarks>,
++    links: &CodeLinks,
++) -> Vec<AnyElement> {
++    use nsh_core::prelude::{
++        AccessibilityRole, Accessible, Interactive, IntoElement, ParentElement, PressEvent, Styled,
++        px, text,
++    };
++    use super::search::CodeMarks;
++
++    let style_range = |range: Range<usize>| {
++        let tokens = local_ranges(tokens, &range);
++        let marks = marks.map(|marks| CodeMarks {
++            runs: local_ranges(&marks.runs, &range).into(),
++            mark: marks.mark.clone(),
++        });
++        styled_spans(&code[range], &tokens, marks.as_ref())
++    };
++    let mut out = Vec::new();
++    let mut at = 0;
++    for range in links.ranges.iter() {
++        if at < range.start {
++            out.extend(style_range(at..range.start));
++        }
++        let press = links.press.clone();
++        let pressed = code[range.clone()].to_owned();
++        out.push(
++            text("")
++                .children(style_range(range.clone()))
++                .underline()
++                .text_decoration_thickness(px(1.0))
++                .role(AccessibilityRole::Link)
++                .cursor_pointer()
++                .on_press(move |event: &PressEvent| press(&pressed, event.modifiers))
++                .into_element(),
++        );
++        at = range.end;
++    }
++    if at < code.len() {
++        out.extend(style_range(at..code.len()));
++    }
++    out
++}
++
++fn local_ranges<S: Copy>(styles: &[(Range<usize>, S)], region: &Range<usize>) -> Vec<(Range<usize>, S)> {
++    let from = styles.partition_point(|(range, _)| range.end <= region.start);
++    styles[from..]
++        .iter()
++        .take_while(|(range, _)| range.start < region.end)
++        .map(|(range, style)| {
++            let start = range.start.max(region.start) - region.start;
++            let end = range.end.min(region.end) - region.start;
++            (start..end, *style)
++        })
++        .collect()
++}
++
+ /// How many lines each chunk of a streamed code block holds
+ /// ([`CodeParts`]): every chunk but the last is a run of this many lines,
+ /// the last the lines still being written.
+@@ -257,7 +338,7 @@ mod syntect_highlighter {
+ 
+     #[cfg(test)]
+     use super::spans;
+-    use super::{SharedTokens, styled};
++    use super::{CodeLinks, SharedTokens, styled};
+     use crate::{
+         syntax::{Parse, find_syntax, loaded, plain, scope_token, syntaxes},
+         text_view::{CodeBlock, search::CodeMarks},
+@@ -281,9 +362,10 @@ mod syntect_highlighter {
+         code: &CodeBlock,
+         streaming: bool,
+         marks: Option<CodeMarks>,
++        links: Option<CodeLinks>,
+     ) -> Option<Vec<AnyElement>> {
+         if let Some(tokens) = super::app(code, streaming) {
+-            return Some(styled(&code.code, &tokens, marks.as_ref()));
++            return Some(styled(&code.code, &tokens, marks.as_ref(), links.as_ref()));
+         }
+         let language = code.language.as_deref()?.trim();
+         if plain(language) {
+@@ -291,7 +373,7 @@ mod syntect_highlighter {
+         }
+         let partial = if loaded() {
+             match now(find_syntax(language)?, &code.code) {
+-                Ok(tokens) => return Some(styled(&code.code, &tokens, marks.as_ref())),
++                Ok(tokens) => return Some(styled(&code.code, &tokens, marks.as_ref(), links.as_ref())),
+                 Err(partial) => partial,
+             }
+         } else {
+@@ -301,7 +383,7 @@ mod syntect_highlighter {
+         let highlighted = signal(SharedTokens::from(partial));
+         later(language.to_owned(), source.clone(), highlighted);
+         Some(vec![dynamic(move || {
+-            highlighted.with(|tokens| styled(&source, tokens, marks.as_ref()))
++            highlighted.with(|tokens| styled(&source, tokens, marks.as_ref(), links.as_ref()))
+         })])
+     }
+ 
+diff --git a/crates/nsh-base/src/text_view/mod.rs b/crates/nsh-base/src/text_view/mod.rs
+index d9797cb..094cfab 100644
+--- a/crates/nsh-base/src/text_view/mod.rs
++++ b/crates/nsh-base/src/text_view/mod.rs
+@@ -24,7 +24,7 @@ mod view;
+ #[doc(hidden)]
+ pub use self::formula::install as install_math;
+ pub(crate) use self::parts::{merge_styles, state_part_style};
+-pub use self::view::TextViewCodePressEvent;
++pub use self::view::{TextViewCodeBlockLinks, TextViewCodePressEvent, TextViewCodeRange};
+ pub use self::{
+     document::{
+         Alert, Block, CodeBlock, ColumnAlign, CustomNode, Document, Footnote, Image, ImageLength,
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index ccf2996..473951c 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -82,6 +82,16 @@ pub struct TextViewProps {
+     /// other code takes no presses.
+     #[prop(default)]
+     pub pressable_codes: Prop<Vec<SharedString>>,
++    /// Ranges of code blocks' code that take presses: each entry names a
++    /// block by its code (`ref.codeBlocks()` lists them) and the ranges of
++    /// it (UTF-16 offsets, as JS strings count) that read as links to
++    /// screen readers, show the pointing hand, are underlined over their
++    /// highlighting, and report their presses (`onCodePress`, with the
++    /// range's text), for the app to open the path a range names once it
++    /// knows there is one. A block's highlighting stays as it is; other
++    /// code in it takes no presses.
++    #[prop(default)]
++    pub code_block_links: Prop<Vec<TextViewCodeBlockLinks>>,
+     /// The items of the menu a right click opens on the desktops, in
+     /// order. Built in: `{ id: "openLink" }` (does what a press on the link
+     /// does) and `{ id: "copyLink" }` (copies its URL), shown over a link;
+@@ -296,8 +306,7 @@ pub enum TextViewEvent {
+     /// unless `links` is `"open"`: the app decides.
+     #[args(event)]
+     LinkPress(TextViewLinkPressEvent),
+-    /// Code in text that is one of `pressableCodes` was pressed: its code
+-    /// and the modifier keys held, for the app to open what it names.
++    /// A pressable inline code span or code block range was pressed.
+     #[args(event)]
+     CodePress(TextViewCodePressEvent),
+     /// An image that is not in a link was pressed: the image (its `src`,
+@@ -380,6 +389,43 @@ impl TextViewApi {
+         });
+         out
+     }
++
++    /// The code of the document's code blocks, each once, in reading order
++    /// (its footnotes' after its blocks'), nested ones (in lists, quotes and
++    /// disclosures) included: what the app checks
++    /// before it makes ranges of some pressable (`codeBlockLinks`). Fences
++    /// an extension made custom nodes of are not in it.
++    pub fn code_blocks(&self) -> Vec<String> {
++        let mut out = Vec::new();
++        self.document.with_untracked(|doc| {
++            let doc = doc.document();
++            let notes = doc.footnotes.iter().flat_map(|f| f.children.iter());
++            for block in doc.blocks.iter().chain(notes) {
++                block_code_blocks(block, &mut out);
++            }
++        });
++        out
++    }
++}
++
++/// Adds the code of the code blocks in `block` to `out` once each.
++fn block_code_blocks(block: &Block, out: &mut Vec<String>) {
++    match block {
++        Block::CodeBlock(code) => {
++            if !code.code.is_empty() && !out.contains(&code.code) {
++                out.push(code.code.clone());
++            }
++        }
++        Block::Blockquote { children, .. } | Block::Details { children, .. } => {
++            children.iter().for_each(|b| block_code_blocks(b, out))
++        }
++        Block::List { items, .. } => items
++            .iter()
++            .flat_map(|item| item.children.iter())
++            .for_each(|b| block_code_blocks(b, out)),
++        Block::Custom(node) => node.children.iter().for_each(|b| block_code_blocks(b, out)),
++        _ => {}
++    }
+ }
+ 
+ /// Adds the code in `block`'s text, outside links, to `out` once each.
+@@ -494,17 +540,40 @@ pub struct TextViewLinkPressEvent {
+     pub modifiers: Modifiers,
+ }
+ 
+-/// A press on code in text of a [`TextView`] (`onCodePress`).
++/// A press on code in a [`TextView`] (`onCodePress`).
+ #[derive(Debug, Clone, Default, PartialEq, JsObject)]
+ #[non_exhaustive]
+ pub struct TextViewCodePressEvent {
+-    /// The code, as written between its backticks.
++    /// The inline code or the text of the entire pressed code block range.
+     pub code: SharedString,
+     /// The modifier keys held when the press began: none when the
+     /// keyboard or an assistive technology pressed it.
+     pub modifiers: Modifiers,
+ }
+ 
++/// The ranges of one code block's code that take presses
++/// (`codeBlockLinks`).
++#[derive(Debug, Clone, Default, PartialEq, JsObject)]
++#[non_exhaustive]
++pub struct TextViewCodeBlockLinks {
++    /// The block's code, as `ref.codeBlocks()` gives it: every block of
++    /// the document with this code takes the ranges.
++    pub code: SharedString,
++    /// The ranges, in UTF-16 offsets of `code`; ranges out of order,
++    /// overlapping or off a character boundary are skipped.
++    pub ranges: Vec<TextViewCodeRange>,
++}
++
++/// A range of a code block's code, in UTF-16 offsets (`codeBlockLinks`).
++#[derive(Debug, Clone, Copy, Default, PartialEq, JsObject)]
++#[non_exhaustive]
++pub struct TextViewCodeRange {
++    /// Where it starts.
++    pub start: u32,
++    /// Where it ends (past its last unit).
++    pub end: u32,
++}
++
+ /// A press on a task item's box of a [`TextView`] (`onTaskPress`).
+ #[derive(Debug, Clone, Default, PartialEq, JsObject)]
+ #[non_exhaustive]
+@@ -989,6 +1058,8 @@ struct Cx {
+     links: TextViewLinks,
+     // Read only by rows with inline code.
+     pressable_codes: Prop<Vec<SharedString>>,
++    // Read only by rows rendered with the engine's code block highlighter.
++    code_block_links: Prop<Vec<TextViewCodeBlockLinks>>,
+     context_menu: Vec<TextViewMenuItem>,
+     scope: Scope<TextViewEvent>,
+     /// What the view's search marks (`search`), none in a terminal.
+@@ -1055,6 +1126,7 @@ impl Cx {
+             link: std::cell::RefCell::new(None),
+             links: props.links.get(),
+             pressable_codes: props.pressable_codes,
++            code_block_links: props.code_block_links,
+             context_menu: props.context_menu.get(),
+             scope,
+             search: props
+@@ -2045,18 +2117,19 @@ impl Cx {
+                 let marks = self.code_marks(&code.code);
+                 match &self.highlighter {
+                     Some(h) => text("").children(h.spans(code, marks.as_ref())),
+-                    None => match super::highlight::built_in(code, self.streaming, marks.clone()) {
+-                        Some(spans) => text("").children(spans),
+-                        None => match marks {
+-                            Some(marks) => text("").children(marked_spans(
++                    None => {
++                        let links = self.code_links(code);
++                        match super::highlight::built_in(code, self.streaming, marks.clone(), links.clone()) {
++                            Some(spans) => text("").children(spans),
++                            None if marks.is_none() && links.is_none() => text(code.code.clone()),
++                            None => text("").children(super::highlight::styled(
+                                 &code.code,
+-                                &[] as &[(std::ops::Range<usize>, ())],
+-                                &marks,
+-                                |piece, _| text(piece.to_owned()).into_element(),
++                                &[],
++                                marks.as_ref(),
++                                links.as_ref(),
+                             )),
+-                            None => text(code.code.clone()),
+-                        },
+-                    },
++                        }
++                    }
+                 }
+             }
+         });
+@@ -2065,6 +2138,28 @@ impl Cx {
+         self.code_frame(body, code.wrap, key, tail, move || block.clone())
+     }
+ 
++    /// The ranges of `code` the app made pressable (`codeBlockLinks`), as
++    /// byte ranges in order, and what a press on one reports; `None` when
++    /// it made none.
++    fn code_links(&self, code: &CodeBlock) -> Option<super::highlight::CodeLinks> {
++        let source = code.code.as_str();
++        let ranges = self.code_block_links.with(|entries| {
++            let entry = entries.iter().find(|entry| entry.code.as_ref() == source)?;
++            let ranges = link_byte_ranges(source, &entry.ranges);
++            (!ranges.is_empty()).then_some(ranges)
++        })?;
++        let scope = self.scope;
++        Some(super::highlight::CodeLinks {
++            ranges: ranges.into(),
++            press: Rc::new(move |pressed: &str, modifiers: Modifiers| {
++                scope.emit(TextViewEvent::CodePress(TextViewCodePressEvent {
++                    code: SharedString::from(pressed.to_owned()),
++                    modifiers,
++                }))
++            }),
++        })
++    }
++
+     /// A top-level code block of a streaming view whose tokens the built-in
+     /// highlighter has at once: its frame is made once, and its code is one
+     /// text of runs of spans each made again on its own
+@@ -2335,7 +2430,7 @@ impl Cx {
+     fn terminal_code_block(&self, code: &CodeBlock, tail: bool) -> AnyElement {
+         let body = match &self.highlighter {
+             Some(h) => text("").children(h.spans(code, None)),
+-            None => match super::highlight::built_in(code, self.streaming, None) {
++            None => match super::highlight::built_in(code, self.streaming, None, None) {
+                 Some(spans) => text("").children(spans),
+                 None => text(code.code.clone()),
+             },
+@@ -4349,6 +4444,41 @@ fn code_rows(code: &str, geometry: &nsh_core::TextGeometry) -> Vec<(f32, f32)> {
+     out
+ }
+ 
++/// Convert well-ordered, non-overlapping UTF-16 ranges to UTF-8 byte ranges.
++fn link_byte_ranges(source: &str, ranges: &[TextViewCodeRange]) -> Vec<std::ops::Range<usize>> {
++    // Continue from the last accepted range. A bad offset must not consume
++    // characters that a later, valid range may still need.
++    let mut boundary = source
++        .char_indices()
++        .map(|(byte, ch)| (byte, ch.len_utf16()))
++        .chain(std::iter::once((source.len(), 0)))
++        .peekable();
++    let mut unit = 0;
++    let mut out = Vec::new();
++    for range in ranges {
++        let start = range.start as usize;
++        let end = range.end as usize;
++        if start < unit || start >= end {
++            continue;
++        }
++        let mut probe = boundary.clone();
++        let mut offset = unit;
++        let mut byte_at = |target| {
++            while offset < target {
++                offset += probe.next()?.1;
++            }
++            let &(byte, _) = probe.peek()?;
++            (offset == target).then_some(byte)
++        };
++        if let (Some(start), Some(end)) = (byte_at(start), byte_at(end)) {
++            out.push(start..end);
++            boundary = probe;
++            unit = offset;
++        }
++    }
++    out
++}
++
+ /// A code block's annotated `content`, when it has one whose plain text is
+ /// its `code` (what copying takes): other content would show one text and
+ /// copy another, so it is ignored with a warning.
+@@ -4372,6 +4502,18 @@ mod tests {
+ 
+     use super::*;
+ 
++    #[test]
++    fn code_block_link_ranges_follow_javascript_offsets() {
++        let ranges = [(2, 4), (3, 8), (4, 8), (7, 12), (10, 999), (10, 14), (14, 15)]
++            .map(|(start, end)| TextViewCodeRange { start, end });
++        let source = "é🦀a.ts b.txt!";
++        let links: Vec<_> = link_byte_ranges(source, &ranges)
++            .into_iter()
++            .map(|range| &source[range])
++            .collect();
++        assert_eq!(links, ["a.ts ", "txt!"]);
++    }
++
+     #[test]
+     fn streaming_table_retains_completed_cells_and_restores_column_floors() {
+         let cell =
+diff --git a/crates/nsh-base/tests/base/text_view.rs b/crates/nsh-base/tests/base/text_view.rs
+index 95631a3..51c6970 100644
+--- a/crates/nsh-base/tests/base/text_view.rs
++++ b/crates/nsh-base/tests/base/text_view.rs
+@@ -580,6 +580,74 @@ fn a_link_press_reports_the_modifier_keys_held() {
+     .unwrap();
+ }
+ 
++#[component]
++fn CodeLinks() -> impl IntoElement {
++    use nsh_base::{TextView, TextViewApi, TextViewCodeBlockLinks, TextViewCodePressEvent, TextViewCodeRange};
++
++    let doc = component_ref::<TextView>();
++    let pressed = signal(Vec::<String>::new());
++    let listed = signal(String::new());
++    let source = "é🦀 src/api/retry.ts:3";
++    let mut range = TextViewCodeRange::default();
++    range.start = 4;
++    range.end = source.encode_utf16().count() as u32;
++    let mut links = TextViewCodeBlockLinks::default();
++    links.code = source.into();
++    links.ranges = vec![range];
++
++    view()
++        .child(
++            text_view()
++                .component_ref(&doc)
++                .markdown(format!(
++                    "`src/api/retry.ts` [`src/api/retry.ts`](#notes) `missing.ts`\n\n```\n{source}\n```"
++                ))
++                .selectable(true)
++                .unbroken_code(99)
++                .pressable_codes(vec![SharedString::from("src/api/retry.ts")])
++                .code_block_links(vec![links])
++                .on_code_press(move |event: &TextViewCodePressEvent| {
++                    let held = if event.modifiers.cmd { "cmd" } else { "plain" };
++                    pressed.update(|items| items.push(format!("{} {held}", event.code)));
++                })
++                .on_link_press(move |event: &TextViewLinkPressEvent| {
++                    pressed.update(|items| items.push(event.url.to_string()));
++                }),
++        )
++        .child(
++            view().focusable(true).on_press(move || {
++                let api = doc.api::<TextViewApi>().unwrap();
++                listed.set(format!("{:?} {:?}", api.inline_codes(), api.code_blocks()));
++            })
++            .child(text("List code")),
++        )
++        .child(text(move || format!("Pressed: {}", pressed.get().join(", "))))
++        .child(text(move || listed.get()))
++}
++
++#[test]
++fn code_links_report_original_text_and_preserve_markdown_link_priority() {
++    let mut config = EngineConfig::new(nsh_testing::windowed_root::<CodeLinks>());
++    config.environment.os = Os::MacOs;
++    config.environment.idiom = Idiom::Desktop;
++    let mut app = Headless::start(config).unwrap();
++    app.wait_for("List code").unwrap();
++    // Keyboard traversal reaches only the allowlisted code, the regular
++    // Markdown link, then the code block link.
++    app.press_key("tab").unwrap();
++    app.press_key("enter").unwrap();
++    app.wait_for("Pressed: src/api/retry.ts plain").unwrap();
++    app.press_key("tab").unwrap();
++    app.press_key("enter").unwrap();
++    app.wait_for("Pressed: src/api/retry.ts plain, #notes").unwrap();
++    app.hold_keys("mod", true).unwrap();
++    app.press("text:src/api/retry.ts:3").unwrap();
++    app.hold_keys("mod", false).unwrap();
++    app.wait_for("Pressed: src/api/retry.ts plain, #notes, src/api/retry.ts:3 cmd").unwrap();
++    app.press("List code").unwrap();
++    app.wait_for(r#"["src/api/retry.ts", "missing.ts"] ["é🦀 src/api/retry.ts:3"]"#).unwrap();
++}
++
+ /// A paragraph with a link to a page, one to a heading of the document and
+ /// one around emphasis, to a path of the app's.
+ #[component]

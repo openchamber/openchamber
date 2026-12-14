@@ -1,0 +1,74 @@
+[
+  {
+    "id": "provider-page-actions-edit-hover",
+    "from": "provider-page-actions-base",
+    "steps": [{ "hover": "provider-page-actions-base-edit" }]
+  },
+  {
+    "id": "provider-page-actions-edit-keyboard",
+    "from": "provider-page-actions-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "provider-page-actions-edit-press",
+    "from": "provider-page-actions-base",
+    "steps": [{ "press": "provider-page-actions-base-edit" }]
+  },
+  {
+    "id": "provider-page-actions-disable-press",
+    "from": "provider-page-actions-base",
+    "steps": [{ "press": "provider-page-actions-base-disable" }]
+  },
+  {
+    "id": "provider-page-actions-checkout-confirmation",
+    "from": "provider-page-actions-base",
+    "steps": [{ "press": "provider-page-actions-base-remove" }, { "waitFor": "provider-page-actions-base-confirm-popup" }]
+  },
+  {
+    "id": "provider-page-actions-long-confirmation",
+    "from": "provider-page-actions-narrow",
+    "steps": [{ "press": "provider-page-actions-narrow-remove" }, { "waitFor": "provider-page-actions-narrow-confirm-popup" }]
+  },
+  {
+    "id": "provider-page-actions-cancel",
+    "from": "provider-page-actions-base",
+    "steps": [
+      { "press": "provider-page-actions-base-remove" },
+      { "waitFor": "provider-page-actions-base-confirm-popup" },
+      { "press": "provider-page-actions-base-confirm-decline" }
+    ]
+  },
+  {
+    "id": "provider-page-actions-escape",
+    "from": "provider-page-actions-base",
+    "steps": [
+      { "press": "provider-page-actions-base-remove" },
+      { "waitFor": "provider-page-actions-base-confirm-popup" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "provider-page-actions-return-cancels",
+    "from": "provider-page-actions-base",
+    "steps": [
+      { "press": "provider-page-actions-base-remove" },
+      { "waitFor": "provider-page-actions-base-confirm-popup" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "provider-page-actions-removing",
+    "from": "provider-page-actions-busy",
+    "steps": [
+      { "press": "provider-page-actions-busy-remove" },
+      { "waitFor": "provider-page-actions-busy-confirm-popup" },
+      { "press": "provider-page-actions-busy-confirm-action" },
+      { "waitFor": "provider-page-actions-busy-remove" }
+    ]
+  },
+  {
+    "id": "provider-page-actions-arabic",
+    "from": "provider-page-actions-rtl",
+    "steps": [{ "press": "provider-page-actions-translate" }, { "waitFor": "provider-page-actions-translated" }]
+  }
+]

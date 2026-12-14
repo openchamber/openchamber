@@ -1,0 +1,46 @@
+[
+  {
+    "id": "files-view-search",
+    "from": "files-view-mobile-tree",
+    "steps": [
+      {
+        "type": "files-view-tree-search",
+        "text": "README"
+      }
+    ]
+  },
+  {
+    "id": "files-view-search-then-open",
+    "from": "files-view-mobile-tree",
+    "steps": [
+      {
+        "type": "files-view-tree-search",
+        "text": "README"
+      },
+      {
+        "waitFor": "files-view-tree-result-0"
+      },
+      {
+        "focus": "files-view-tree-result-0"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "files-view-retry-tree",
+    "from": "files-view-mobile-tree-error",
+    "steps": [
+      {
+        "waitFor": "files-view-tree-retry"
+      },
+      {
+        "press": "files-view-tree-retry"
+      },
+      {
+        "waitFor": "files-view-tree-row-/workspace/native-files-fixture/README.txt"
+      }
+    ]
+  }
+]

@@ -1,0 +1,33 @@
+[
+  {
+    "id": "preview-refresh-button-hover",
+    "from": "preview-refresh-button-narrow",
+    "steps": [
+      { "hover": "preview-refresh-button-narrow-trigger" },
+      { "waitFor": "preview-refresh-button-narrow-tooltip" }
+    ]
+  },
+  {
+    "id": "preview-refresh-button-refreshing",
+    "from": "preview-refresh-button-base",
+    "steps": [
+      { "press": "preview-refresh-button-base" }
+    ]
+  },
+  {
+    "id": "preview-refresh-button-focused",
+    "from": "preview-refresh-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "preview-refresh-button-base-tooltip" }
+    ]
+  },
+  {
+    "id": "preview-refresh-button-keyboard-refresh",
+    "from": "preview-refresh-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  }
+]

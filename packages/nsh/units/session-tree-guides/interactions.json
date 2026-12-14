@@ -1,0 +1,7 @@
+[
+  { "id": "line-hover", "from": "guides-line", "steps": [{ "hover": "guides-line-row" }] },
+  { "id": "line-focus", "from": "guides-line", "steps": [{ "focus": "guides-line-disclosure" }] },
+  { "id": "line-click", "from": "guides-line", "steps": [{ "press": "guides-line-disclosure" }] },
+  { "id": "line-key-enter", "from": "guides-line", "steps": [{ "focus": "guides-line-disclosure" }, { "key": "Enter" }] },
+  { "id": "line-row-click", "from": "guides-line", "steps": [{ "press": "guides-line-row" }] }
+]

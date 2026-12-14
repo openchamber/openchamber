@@ -1,0 +1,438 @@
+import { computed, effect, keymap, List, Scroll, signal, Text, View } from "nsh";
+import type { ListRef, ViewRef } from "nsh";
+import { Input as BaseInput } from "nsh/base";
+
+import type { MachineTargetOption, MachineWorktreeOption } from "@/components/chat/composer/state/machineTargetOptions";
+import { matchesRankQuery, rankByQuery } from "@/lib/search/fuzzySearch";
+
+import { t } from "../lib/i18n";
+import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
+import { cx } from "./class-names";
+import { DROPDOWN_MENU_POPUP_CLASS, MenuPopover } from "./dropdown-menu/dropdown-menu";
+import { dropdownTriggerVariants } from "./dropdown-trigger/dropdown-trigger";
+import { Icon } from "./icon";
+import { WorktreeCreateActions, type CreateMachineWorktree } from "./machine-target-items";
+import { TooltipContent } from "./tooltip";
+
+const ACTION_CLASS = "w-full flex-row items-center gap-2 rounded-md px-2 py-1.5 text-[13.5px] leading-[20px] hover:bg-interactive-hover focus-visible:bg-interactive-hover";
+const META = "text-[12.5px] leading-[18px]";
+const ROW_HEIGHT = 32;
+const MAX_LIST_HEIGHT = 600;
+
+export interface DraftBranchOption {
+  value: string;
+  label: string;
+  pending?: boolean;
+}
+
+type Section = "root" | "worktrees" | "unknown" | "spaces";
+
+type Row = { value: string; label: string; section: Section; pending?: boolean; note?: string };
+
+type ListItem = { kind: "heading"; key: string; label: string } | { kind: "row"; key: string; row: Row };
+
+export interface DraftRemoteBranches {
+  root: string | null;
+  target: MachineTargetOption | null;
+  machineLabel: string;
+  unavailable?: boolean;
+  worktrees: readonly MachineWorktreeOption[];
+  onCreateWorktree?: CreateMachineWorktree;
+}
+
+export interface DraftBranchPickerProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  triggerRef?: (node: ViewRef | null) => void;
+  getComposerInput?: () => ViewRef | null | undefined;
+  selectedValue: string;
+  selectedDirectory: string | null;
+  selectedBranchLabel: string | null;
+  selectedBranchIsKnown: boolean;
+  selectedIsSpace: boolean;
+  selectedIsWorktree: boolean;
+  hasUncommittedChanges: boolean;
+  labelFolded: boolean;
+  labelClass: string;
+  shortcut: string;
+  projectRootBranchOption: DraftBranchOption | null;
+  worktreeBranchOptions: readonly DraftBranchOption[];
+  spaceBranchOptions: readonly DraftBranchOption[];
+  remote: DraftRemoteBranches | null;
+  onSelect: (directory: string) => void;
+  onRefresh?: () => void;
+  onCreateQuickWorktree: () => void;
+  onCreateCustomWorktree?: () => void;
+  onCreateSpace?: () => void;
+  isIntegrateCheckout?: (directory: string) => boolean;
+  testID?: string;
+}
+
+export function DraftBranchPicker(props: DraftBranchPickerProps) {
+  const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
+  const searchAtBottom = signal(false);
+  let trigger: ViewRef | null = null;
+  let returnFocus = false;
+
+  const change = (next: boolean, reason?: string) => {
+    if (next) {
+      returnFocus = false;
+      props.onRefresh?.();
+    } else {
+      returnFocus = reason === "cancel";
+    }
+    props.onOpenChange(next);
+  };
+  const close = (focusComposer: boolean) => {
+    returnFocus = focusComposer;
+    props.onOpenChange(false);
+  };
+
+  return () => {
+    const label = props.selectedBranchLabel ?? t("chat.chatInput.branch");
+    return (
+      <View
+        class="shrink-0 flex-row"
+        tooltip={(
+          <TooltipContent showArrow side="top" sideOffset={8} class="max-w-72">
+            <View class="gap-1">
+              <TooltipLabelWithShortcut label={label} shortcut={props.shortcut} />
+              {props.hasUncommittedChanges ? <Text>{t("chat.draftDirtyNotice.tooltip")}</Text> : null}
+            </View>
+          </TooltipContent>
+        )}
+      >
+        <MenuPopover
+          open={props.open}
+          onOpenChange={({ open, reason }) => change(open, reason)}
+          onClose={() => {
+            if (!returnFocus) return;
+            returnFocus = false;
+            (props.getComposerInput?.() ?? trigger)?.focus();
+          }}
+          onPosition={({ placement }) => searchAtBottom.set(placement === "top")}
+          placement="bottom"
+          align="start"
+          offset={4}
+          popupClass={`${DROPDOWN_MENU_POPUP_CLASS} w-72 p-0`}
+          trigger={(
+            <View
+              ref={(node: ViewRef) => {
+                trigger = node;
+                props.triggerRef?.(node);
+              }}
+              testID={props.testID}
+              role="button"
+              focusable
+              accessibilityLabel={label}
+              accessibilityState={{ expanded: props.open }}
+              class={cx(dropdownTriggerVariants(), "h-7 shrink-0 overflow-hidden bg-transparent px-1.5 shadow-none")}
+            >
+              {props.selectedIsSpace || props.labelFolded ? (
+                <View
+                  role={props.selectedIsSpace ? "image" : undefined}
+                  accessibilityLabel={props.selectedIsSpace ? t("sessions.sidebar.group.space") : undefined}
+                  class="flex-row"
+                >
+                  <Icon
+                    name={props.selectedIsSpace ? "instance" : props.selectedIsWorktree ? "worktree" : "git-branch"}
+                    class="size-3.5 shrink-0 text-muted-foreground"
+                  />
+                </View>
+              ) : null}
+              <Text class={cx("min-w-0 flex-1 truncate", props.labelClass)}>{label}</Text>
+              {props.hasUncommittedChanges ? (
+                <View
+                  testID={part("dirty")}
+                  role="image"
+                  accessibilityLabel={t("chat.draftDirtyNotice.label")}
+                  class="size-1.5 shrink-0 rounded-full bg-status-warning"
+                />
+              ) : null}
+              <Icon name="arrow-down-s" class="size-4 shrink-0 opacity-50" />
+            </View>
+          )}
+        >
+          {props.open ? <BranchPickerPanel
+            testID={part("panel")}
+            searchAtBottom={searchAtBottom()}
+            selectedValue={props.selectedValue}
+            selectedDirectory={props.selectedDirectory}
+            selectedBranchLabel={props.selectedBranchLabel}
+            selectedBranchIsKnown={props.selectedBranchIsKnown}
+            projectRootBranchOption={props.projectRootBranchOption}
+            worktreeBranchOptions={props.worktreeBranchOptions}
+            spaceBranchOptions={props.spaceBranchOptions}
+            remote={props.remote}
+            isIntegrateCheckout={props.isIntegrateCheckout}
+            onPick={(value) => {
+              props.onSelect(value);
+              close(true);
+            }}
+            onAction={(action) => {
+              close(false);
+              action();
+            }}
+            onCreateQuickWorktree={props.onCreateQuickWorktree}
+            onCreateCustomWorktree={props.onCreateCustomWorktree}
+            onCreateSpace={props.onCreateSpace}
+          /> : null}
+        </MenuPopover>
+      </View>
+    );
+  };
+}
+
+type BranchPickerPanelProps = {
+  testID?: string;
+  searchAtBottom: boolean;
+  selectedValue: string;
+  selectedDirectory: string | null;
+  selectedBranchLabel: string | null;
+  selectedBranchIsKnown: boolean;
+  projectRootBranchOption: DraftBranchOption | null;
+  worktreeBranchOptions: readonly DraftBranchOption[];
+  spaceBranchOptions: readonly DraftBranchOption[];
+  remote: DraftRemoteBranches | null;
+  isIntegrateCheckout?: (directory: string) => boolean;
+  onPick: (value: string) => void;
+  onAction: (action: () => void) => void;
+  onCreateQuickWorktree: () => void;
+  onCreateCustomWorktree?: () => void;
+  onCreateSpace?: () => void;
+};
+
+const headingOf = (section: Section) => {
+  if (section === "root") return t("chat.chatInput.projectRoot");
+  if (section === "worktrees") return t("chat.chatInput.worktrees");
+  if (section === "spaces") return t("spaces.picker.section");
+  return null;
+};
+
+function BranchPickerPanel(props: BranchPickerPanelProps) {
+  const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
+  const query = signal("");
+  const activeValue = signal<string | null>(props.selectedValue);
+  const searchFocused = signal(false);
+  const composing = signal(false);
+  let virtualList: ListRef | undefined;
+
+  const rows = computed((): Row[] => {
+    const q = query();
+    const matches = (label: string) => matchesRankQuery([label], q);
+    const ranked = (options: readonly DraftBranchOption[], section: Section): Row[] =>
+      rankByQuery(options, q, (option) => [option.label]).map((option) => ({ ...option, section }));
+    const remote = props.remote;
+    if (remote) {
+      const rootLabel = remote.target?.label ?? remote.machineLabel;
+      const root: Row[] = remote.root && matches(rootLabel) ? [{
+        value: remote.root,
+        label: rootLabel,
+        section: "root",
+        note: remote.target?.startsInWorktree ? t("chat.chatInput.machines.startsInWorktree", { machine: remote.machineLabel }) : undefined,
+      }] : [];
+      return [...root, ...ranked(remote.worktrees, "worktrees")];
+    }
+    const unknownLabel = props.selectedBranchLabel ?? "";
+    const directory = props.selectedDirectory;
+    const showUnknown = directory !== null && !props.selectedBranchIsKnown && !props.isIntegrateCheckout?.(directory) && matches(unknownLabel);
+    const root = props.projectRootBranchOption;
+    return [
+      ...(root && matches(root.label) ? [{ ...root, section: "root" as const }] : []),
+      ...ranked(props.worktreeBranchOptions, "worktrees"),
+      ...(showUnknown && directory ? [{ value: directory, label: unknownLabel, section: "unknown" as const }] : []),
+      ...ranked(props.spaceBranchOptions, "spaces"),
+    ];
+  });
+
+  const items = computed((): ListItem[] => {
+    const result: ListItem[] = [];
+    let section: Section | null = null;
+    for (const row of rows()) {
+      if (row.section !== section) {
+        section = row.section;
+        const heading = headingOf(section);
+        if (heading) result.push({ kind: "heading", key: `heading:${section}`, label: heading });
+      }
+      result.push({ kind: "row", key: `row:${row.value}`, row });
+    }
+    return result;
+  });
+
+  const activeRow = () => {
+    const current = activeValue();
+    const list = rows();
+    return (current !== null && list.some((row) => row.value === current) ? current : list[0]?.value) ?? null;
+  };
+  const indexOf = (value: string | null) => items().findIndex((item) => item.kind === "row" && item.row.value === value);
+  const virtual = () => items().length * ROW_HEIGHT > MAX_LIST_HEIGHT;
+
+  const move = (delta: 1 | -1) => {
+    const list = rows();
+    if (list.length === 0) return;
+    const index = list.findIndex((row) => row.value === activeRow());
+    const next = list[Math.max(0, Math.min(list.length - 1, index + delta))];
+    if (!next) return;
+    activeValue.set(next.value);
+    const rowIndex = indexOf(next.value);
+    if (virtual() && rowIndex >= 0) virtualList?.scrollToIndex({ index: rowIndex, animated: false, viewPosition: 0.5 });
+  };
+
+  effect(() => searchFocused() && !composing() ? keymap.bind({
+    down: () => move(1),
+    up: () => move(-1),
+    "ctrl+n": () => move(1),
+    "ctrl+p": () => move(-1),
+    enter: () => {
+      const value = activeRow();
+      if (value !== null) props.onPick(value);
+    },
+  }, { when: "always", forFocus: true, overFocused: true }) : undefined);
+
+  const runAction = (action: () => void) => () => props.onAction(action);
+  const renderItem = (item: ListItem, index: number) => item.kind === "heading" ? (
+    <View testID={part(`heading-${index}`)} class="px-2 py-1.5">
+      <Text class={cx(META, "font-medium text-muted-foreground")}>{item.label}</Text>
+    </View>
+  ) : (
+    <BranchRow
+      testID={part(`row-${index}`)}
+      row={item.row}
+      remote={props.remote !== null}
+      active={item.row.value === activeRow()}
+      current={item.row.value === props.selectedValue}
+      onHover={() => activeValue.set(item.row.value)}
+      onPick={() => props.onPick(item.row.value)}
+    />
+  );
+
+  return () => {
+    const remote = props.remote;
+    const remoteRoot = remote?.root ?? null;
+    const createOnMachine = remote && remoteRoot && remote.onCreateWorktree && !remote.unavailable ? remote.onCreateWorktree : null;
+    const list = items();
+    const search = (
+      <View class={cx("h-8 flex-row items-center gap-2 px-3", props.searchAtBottom ? "border-t border-border" : "border-b border-border")}>
+        <Icon name="search" class="size-4 shrink-0 opacity-50" />
+        <BaseInput
+          testID={part("search")}
+          role="combobox"
+          autoFocus
+          onFocus={() => searchFocused.set(true)}
+          onBlur={() => { searchFocused.set(false); composing.set(false); }}
+          onCompositionChange={({ composing: next }) => composing.set(next)}
+          accessibilityLabel={t("chat.chatInput.draftPicker.searchBranches")}
+          placeholder={t("chat.chatInput.draftPicker.searchBranches")}
+          value={query()}
+          onChange={({ value }) => {
+            query.set(value);
+            activeValue.set(null);
+            if (virtual()) virtualList?.scrollToIndex({ index: 0, animated: false });
+          }}
+          class={cx("h-8 min-w-0 flex-1 bg-transparent py-2 placeholder:text-muted-foreground", META)}
+        />
+      </View>
+    );
+    const actions = !remote || createOnMachine ? (
+      <View class="px-1 pt-1">
+        {remote && createOnMachine && remoteRoot ? (
+          <WorktreeCreateActions
+            className={ACTION_CLASS}
+            machine={remote.machineLabel}
+            onQuick={runAction(() => createOnMachine(remoteRoot, "quick"))}
+            onCustom={runAction(() => createOnMachine(remoteRoot, "custom"))}
+          />
+        ) : (
+          <WorktreeCreateActions
+            className={ACTION_CLASS}
+            onQuick={runAction(props.onCreateQuickWorktree)}
+            onCustom={props.onCreateCustomWorktree ? runAction(props.onCreateCustomWorktree) : undefined}
+          />
+        )}
+      </View>
+    ) : null;
+    const listView = virtual() ? (
+      <List
+        ref={(node) => { virtualList = node; }}
+        each={list}
+        testID={part("list")}
+        role="listbox"
+        accessibilityLabel={t("chat.chatInput.branch")}
+        estimatedItemSize={ROW_HEIGHT}
+        initialScrollIndex={Math.max(0, indexOf(activeRow()))}
+        keyExtractor={(item) => item.key}
+        class="h-[600px] min-h-0"
+        contentClass="p-1"
+      >
+        {(item, index) => renderItem(item(), index())}
+      </List>
+    ) : (
+      <Scroll testID={part("list")} role="listbox" accessibilityLabel={t("chat.chatInput.branch")} class="max-h-[600px] min-h-0 p-1">
+        {list.length === 0 ? (
+          <View testID={part("empty")} accessibilityLiveRegion="polite" class="px-3 py-6">
+            <Text class="text-center text-[13.5px] leading-[20px] text-muted-foreground">{t("chat.chatInput.draftPicker.noBranchesFound")}</Text>
+          </View>
+        ) : list.map(renderItem)}
+      </Scroll>
+    );
+    const onCreateSpace = props.onCreateSpace;
+    const space = !remote && onCreateSpace ? (
+      <View class="px-1 pb-1">
+        <View testID={part("new-space")} role="button" focusable onPress={runAction(onCreateSpace)} class={ACTION_CLASS}>
+          <Icon name="add" class="size-4 shrink-0 text-muted-foreground" />
+          <Text>{t("spaces.picker.new")}</Text>
+        </View>
+      </View>
+    ) : null;
+    return (
+      <View
+        testID={props.testID}
+        role="dialog"
+        accessibilityLabel={t("chat.chatInput.branch")}
+        class="min-h-0 w-full flex-1 flex-col overflow-hidden rounded-xl text-surface-elevated-foreground"
+      >
+        {props.searchAtBottom ? null : search}
+        {actions}
+        {listView}
+        {space}
+        {props.searchAtBottom ? search : null}
+      </View>
+    );
+  };
+}
+
+function BranchRow(props: {
+  testID?: string;
+  row: Row;
+  remote: boolean;
+  active: boolean;
+  current: boolean;
+  onHover: () => void;
+  onPick: () => void;
+}) {
+  return () => {
+    const { row } = props;
+    const icon = row.section === "spaces" ? "instance" : props.remote && row.section === "worktrees" ? "worktree" : null;
+    return (
+      <View
+        testID={props.testID}
+        role="option"
+        accessibilityState={{ selected: props.active }}
+        onMouseEnter={props.active ? undefined : props.onHover}
+        onPress={props.onPick}
+        class={cx(
+          "relative max-w-full flex-row items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-interactive-hover",
+          META,
+          props.active && "bg-interactive-selection text-interactive-selection-foreground",
+        )}
+      >
+        {icon ? <Icon name={icon} class="size-3.5 shrink-0 text-muted-foreground" /> : null}
+        <View class="min-w-0 flex-1 flex-col">
+          <Text class="truncate" style={{ writingDirection: "auto" }}>{`${row.pending ? "⏳ " : ""}${row.label}`}</Text>
+          {row.note ? <Text class="truncate text-[12px] leading-[17px] text-muted-foreground">{row.note}</Text> : null}
+        </View>
+        {props.current ? <Icon name="check" class="size-4 shrink-0 text-muted-foreground" /> : null}
+      </View>
+    );
+  };
+}

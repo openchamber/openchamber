@@ -1,0 +1,140 @@
+[
+  {
+    "id": "composer-context-rows-base-diff-open",
+    "from": "composer-context-rows-base",
+    "steps": [
+      {
+        "press": "composer-context-rows-base-row-diff"
+      },
+      {
+        "waitFor": "composer-context-rows-base-row-diff-header"
+      }
+    ]
+  },
+  {
+    "id": "composer-context-rows-base-terminal-open",
+    "from": "composer-context-rows-base",
+    "steps": [
+      {
+        "press": "composer-context-rows-base-row-terminal"
+      },
+      {
+        "waitFor": "composer-context-rows-base-row-terminal-quote"
+      }
+    ]
+  },
+  {
+    "id": "composer-context-rows-base-chat-open",
+    "from": "composer-context-rows-base",
+    "steps": [
+      {
+        "press": "composer-context-rows-base-row-chat"
+      },
+      {
+        "waitFor": "composer-context-rows-base-row-chat-quote"
+      }
+    ]
+  },
+  {
+    "id": "composer-context-rows-base-row-hover",
+    "from": "composer-context-rows-base",
+    "steps": [
+      {
+        "hover": "composer-context-rows-base-row-quote"
+      }
+    ]
+  },
+  {
+    "id": "composer-context-rows-base-quote-removed",
+    "from": "composer-context-rows-base",
+    "steps": [
+      {
+        "hover": "composer-context-rows-base-row-quote"
+      },
+      {
+        "press": "composer-context-rows-base-row-quote-remove"
+      }
+    ]
+  },
+  {
+    "id": "composer-context-rows-folded-all",
+    "from": "composer-context-rows-folded",
+    "steps": [
+      {
+        "press": "composer-context-rows-folded-more"
+      },
+      {
+        "waitFor": "composer-context-rows-folded-row-pr-check"
+      }
+    ]
+  },
+  {
+    "id": "composer-context-rows-screenshot-open",
+    "from": "composer-context-rows-screenshot",
+    "steps": [
+      {
+        "press": "composer-context-rows-screenshot-row-annotation"
+      },
+      {
+        "waitFor": "composer-context-rows-screenshot-row-annotation-screenshot-chip"
+      }
+    ]
+  },
+  {
+    "id": "composer-context-rows-rtl-diff-open",
+    "from": "composer-context-rows-rtl",
+    "steps": [
+      {
+        "press": "composer-context-rows-rtl-row-diff"
+      },
+      {
+        "waitFor": "composer-context-rows-rtl-row-diff-header"
+      }
+    ]
+  },
+  {
+    "id": "composer-context-rows-base-diff-focused",
+    "from": "composer-context-rows-base",
+    "steps": [
+      {
+        "focus": "composer-context-rows-base-row-diff"
+      }
+    ]
+  },
+  {
+    "id": "composer-context-rows-base-diff-open-by-keyboard",
+    "from": "composer-context-rows-base",
+    "steps": [
+      {
+        "focus": "composer-context-rows-base-row-diff"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "composer-context-rows-base-row-diff-header"
+      }
+    ]
+  },
+  {
+    "id": "composer-context-rows-sources-plan-open",
+    "from": "composer-context-rows-sources",
+    "steps": [
+      {
+        "press": "composer-context-rows-sources-row-plan"
+      },
+      {
+        "waitFor": "composer-context-rows-sources-row-plan-header"
+      }
+    ]
+  },
+  {
+    "id": "composer-context-rows-base-remove-hover",
+    "from": "composer-context-rows-base",
+    "steps": [
+      {
+        "hover": "composer-context-rows-base-row-diff-remove"
+      }
+    ]
+  }
+]

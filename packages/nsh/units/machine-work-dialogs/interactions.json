@@ -1,0 +1,47 @@
+[
+  {
+    "id": "machine-work-dialogs-open-project-by-press",
+    "from": "machine-work-dialogs-closed",
+    "steps": [
+      { "press": "machine-work-dialogs-open-project" },
+      { "waitFor": "machine-work-dialogs-frame" }
+    ]
+  },
+  {
+    "id": "machine-work-dialogs-open-move-by-press",
+    "from": "machine-work-dialogs-closed",
+    "steps": [
+      { "press": "machine-work-dialogs-open-move" },
+      { "waitFor": "machine-work-dialogs-frame" }
+    ]
+  },
+  {
+    "id": "machine-work-dialogs-open-project-by-keyboard",
+    "from": "machine-work-dialogs-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "machine-work-dialogs-frame" }
+    ]
+  },
+  {
+    "id": "machine-work-dialogs-dismiss-project-by-escape",
+    "from": "machine-work-dialogs-closed",
+    "steps": [
+      { "press": "machine-work-dialogs-open-project" },
+      { "waitFor": "machine-work-dialogs-frame" },
+      { "key": "Escape" },
+      { "waitFor": "machine-work-dialogs-idle" }
+    ]
+  },
+  {
+    "id": "machine-work-dialogs-dismiss-move-by-escape",
+    "from": "machine-work-dialogs-closed",
+    "steps": [
+      { "press": "machine-work-dialogs-open-move" },
+      { "waitFor": "machine-work-dialogs-frame" },
+      { "key": "Escape" },
+      { "waitFor": "machine-work-dialogs-idle" }
+    ]
+  }
+]

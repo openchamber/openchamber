@@ -1,0 +1,13 @@
+[
+  {"id": "model-controls-agent-menu", "from": "model-controls-store", "steps": [{"press": "model-controls-store-agent-trigger"}]},
+  {"id": "model-controls-model-menu", "from": "model-controls-store", "steps": [{"press": "model-controls-store-model-trigger"}]},
+  {"id": "model-controls-variant-menu", "from": "model-controls-store", "steps": [{"press": "model-controls-store-variant-trigger"}]},
+  {"id": "model-controls-model-tooltip", "from": "model-controls-store", "steps": [{"hover": "model-controls-store-model-trigger"}]},
+  {"id": "model-controls-agent-tooltip", "from": "model-controls-selection", "steps": [{"hover": "model-controls-selection-agent-trigger"}]},
+  {"id": "model-controls-agent-menu-escape", "from": "model-controls-agent-menu", "steps": [{"key": "Escape"}]},
+  {"id": "model-controls-agent-missing-tooltip", "from": "model-controls-agent-missing", "steps": [{"hover": "model-controls-agent-missing-agent-trigger"}]},
+  {"id": "model-controls-model-missing-tooltip", "from": "model-controls-model-missing", "steps": [{"hover": "model-controls-model-missing-model-trigger"}]},
+  {"id": "model-controls-agent-trigger-focused", "from": "model-controls-store", "steps": [{"focus": "model-controls-store-agent-trigger"}]},
+  {"id": "model-controls-agent-menu-by-key", "from": "model-controls-store", "steps": [{"focus": "model-controls-store-agent-trigger"}, {"key": "Enter"}]},
+  {"id": "model-controls-model-menu-escape", "from": "model-controls-store", "steps": [{"press": "model-controls-store-model-trigger"}, {"key": "Escape"}]}
+]

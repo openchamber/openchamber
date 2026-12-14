@@ -1,0 +1,47 @@
+[
+  {
+    "id": "add-device-fallback-option-box-press",
+    "from": "add-device-fallback-option-lan-off",
+    "steps": [
+      { "press": "add-device-fallback-option-lan-off-checkbox" },
+      { "waitFor": "add-device-fallback-option-lan-off-checkbox-mark" }
+    ]
+  },
+  {
+    "id": "add-device-fallback-option-label-press",
+    "from": "add-device-fallback-option-lan-on",
+    "steps": [
+      { "press": "add-device-fallback-option-lan-on-label" },
+      { "waitFor": "add-device-fallback-option-lan-on-hint" }
+    ]
+  },
+  {
+    "id": "add-device-fallback-option-keyboard",
+    "from": "add-device-fallback-option-lan-off",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "key": "Space" },
+      { "waitFor": "add-device-fallback-option-lan-off-checkbox-mark" }
+    ]
+  },
+  {
+    "id": "add-device-fallback-option-relay-hover",
+    "from": "add-device-fallback-option-relay-off",
+    "steps": [
+      { "hover": "add-device-fallback-option-relay-off-checkbox" }
+    ]
+  },
+  {
+    "id": "add-device-fallback-option-relay-availability",
+    "from": "add-device-fallback-option-change-availability",
+    "steps": [
+      { "press": "add-device-fallback-option-relay-only-toggle-lan" },
+      { "waitFor": "add-device-fallback-option-relay-only-checkbox-mark" },
+      { "press": "add-device-fallback-option-relay-only-checkbox" },
+      { "press": "add-device-fallback-option-relay-only-toggle-lan" },
+      { "press": "add-device-fallback-option-relay-only-toggle-lan" },
+      { "waitFor": "add-device-fallback-option-relay-only-checkbox" }
+    ]
+  }
+]

@@ -3,28 +3,15 @@
     "Colors the React app computes in component classes and design-system.css rules rather than in theme variables.",
     "Each entry repeats the React expression it mirrors, so the codegen resolves it in Chromium against every theme.",
     "A value is a CSS color, { \"over\": [top, under] } for a color painted over another (a background-image gradient over a background-color),",
-    "or { \"light\": ..., \"dark\": ... } when the React rule differs by appearance (`dark:` classes, `.dark` rules)."
+    "or { \"light\": ..., \"dark\": ... } when the React rule differs by appearance (`dark:` classes, `.dark` rules).",
+    "The diff-* tokens read Pierre's diff variables (--diffs-bg, --diffs-fg, --diffs-addition-base, --diffs-deletion-base), which the token page sets from the theme's resolved code theme as useDiffThemeVars does; light and dark are Pierre's light-dark() steps (pierreDiffTint.ts and Pierre's own CSS)."
   ],
   "tokens": {
-    "field-bg": {
-      "light": "var(--surface-elevated)",
-      "dark": { "over": ["color-mix(in srgb, var(--surface-background) 50%, transparent)", "var(--surface-elevated)"] }
-    },
-    "field-bg-hover": { "over": ["var(--interactive-hover)", "var(--surface-elevated)"] },
+    "edge-muted": "var(--oc-edge-muted)",
+    "edge": "var(--oc-edge)",
+    "edge-strong": "var(--oc-edge-strong)",
     "field-text-disabled": "color-mix(in srgb, var(--muted-foreground) 60%, transparent)",
     "resize-grip-hover": "color-mix(in srgb, var(--interactive-border) 80%, transparent)",
-    "dropdown-trigger-bg": {
-      "light": "var(--surface-background)",
-      "dark": { "over": ["color-mix(in srgb, var(--foreground) 1%, transparent)", "var(--surface-elevated)"] }
-    },
-    "dropdown-trigger-bg-hover": {
-      "light": { "over": ["var(--interactive-hover)", "var(--surface-background)"] },
-      "dark": { "over": ["var(--interactive-hover)", "var(--surface-elevated)"] }
-    },
-    "dropdown-trigger-bg-open": {
-      "light": { "over": ["var(--interactive-active)", "var(--surface-background)"] },
-      "dark": { "over": ["var(--interactive-active)", "var(--surface-elevated)"] }
-    },
     "oc-glass-tooltip": "color-mix(in srgb, var(--surface-elevated) var(--oc-glass-tooltip-opacity), transparent)",
     "oc-glass-popover": "color-mix(in srgb, var(--surface-elevated) var(--oc-glass-popover-opacity), transparent)",
     "btn-default-bg": {
@@ -193,14 +180,19 @@
     "choice-border": "color-mix(in srgb, var(--foreground) 40%, var(--interactive-border))",
     "choice-border-on": "color-mix(in srgb, var(--foreground) 60%, var(--interactive-border))",
     "oc-title-rest": "color-mix(in oklab, var(--foreground) 50%, var(--muted-foreground))",
+    "oc-group-label": "color-mix(in oklab, var(--foreground) 75%, var(--muted-foreground))",
+    "oc-selected": {
+      "over": [
+        "var(--interactive-selection)",
+        "var(--oc-chat-background)"
+      ]
+    },
     "oc-quiet-icon": "color-mix(in oklab, var(--muted-foreground) 60%, var(--background))",
     "chat-user-message-border": "color-mix(in oklab, var(--primary) 5%, transparent)",
     "markdown-prose": "color-mix(in oklab, var(--foreground) 88%, var(--muted-foreground))",
-    "markdown-inline-code-chip": {
-      "over": [
-        "color-mix(in srgb, var(--foreground) 4%, transparent)",
-        "color-mix(in srgb, var(--markdown-inline-code-bg) 50%, transparent)"
-      ]
+    "oc-surface-floating": {
+      "light": "var(--surface-elevated)",
+      "dark": "color-mix(in oklab, var(--surface-elevated) 40%, var(--surface-background))"
     },
     "oc-composer-background": {
       "light": "var(--surface-background)",
@@ -321,6 +313,56 @@
     "debug-session-bg": "color-mix(in srgb, var(--surface-muted) 35%, transparent)",
     "debug-session-current-bg": "color-mix(in srgb, var(--interactive-selection) 22%, transparent)",
     "debug-entry-bg": "color-mix(in srgb, var(--surface-elevated) 88%, transparent)",
-    "debug-chart-fill": "color-mix(in srgb, var(--status-info) 18%, transparent)"
+    "debug-chart-fill": "color-mix(in srgb, var(--status-info) 18%, transparent)",
+    "markdown-inline-code-chip": {
+      "over": [
+        "color-mix(in srgb, var(--foreground) 4%, transparent)",
+        "color-mix(in srgb, var(--markdown-inline-code-bg, var(--surface-subtle)) 50%, transparent)"
+      ]
+    },
+    "markdown-table-cell": "color-mix(in srgb, var(--foreground) 90%, transparent)",
+    "markdown-code-line-number": "color-mix(in srgb, var(--muted-foreground) 45%, transparent)",
+    "markdown-code-rule": "color-mix(in srgb, var(--border) 50%, transparent)",
+    "diff-bg": "var(--diffs-bg)",
+    "diff-fg-number": "color-mix(in lab, var(--diffs-fg) 65%, var(--diffs-bg))",
+    "diff-addition": "var(--diffs-addition-base)",
+    "diff-deletion": "var(--diffs-deletion-base)",
+    "diff-line-added-bg": {
+      "light": "color-mix(in lab, var(--diffs-bg) 91%, var(--diffs-addition-base))",
+      "dark": "color-mix(in lab, var(--diffs-bg) 90%, var(--diffs-addition-base))"
+    },
+    "diff-line-deleted-bg": {
+      "light": "color-mix(in lab, var(--diffs-bg) 94%, var(--diffs-deletion-base))",
+      "dark": "color-mix(in lab, var(--diffs-bg) 91.5%, var(--diffs-deletion-base))"
+    },
+    "diff-gutter-added-bg": {
+      "light": "color-mix(in lab, var(--diffs-bg) 88%, var(--diffs-addition-base))",
+      "dark": "color-mix(in lab, var(--diffs-bg) 87%, var(--diffs-addition-base))"
+    },
+    "diff-gutter-deleted-bg": {
+      "light": "color-mix(in lab, var(--diffs-bg) 92%, var(--diffs-deletion-base))",
+      "dark": "color-mix(in lab, var(--diffs-bg) 89%, var(--diffs-deletion-base))"
+    },
+    "diff-word-added-bg": {
+      "light": "rgb(from var(--diffs-addition-base) r g b / 0.1)",
+      "dark": "rgb(from var(--diffs-addition-base) r g b / 0.14)"
+    },
+    "diff-word-deleted-bg": {
+      "light": "rgb(from var(--diffs-deletion-base) r g b / 0.1)",
+      "dark": "rgb(from var(--diffs-deletion-base) r g b / 0.14)"
+    },
+    "review-flow-info": "color-mix(in srgb, var(--status-info) 10%, var(--surface-background))",
+    "review-flow-info-border": "color-mix(in srgb, var(--status-info) 35%, var(--interactive-border))",
+    "tool-diff-bg": "color-mix(in srgb, var(--surface-foreground) var(--oc-tile-tone), var(--oc-chat-background))",
+    "window-control-traffic-close": "#ff5f57",
+    "window-control-traffic-minimize": "#febc2e",
+    "window-control-traffic-maximize": "#28c940",
+    "window-control-traffic-edge": "rgba(0, 0, 0, 0.28)",
+    "window-control-traffic-glyph": "rgba(0, 0, 0, 0.7)",
+    "machine-capability-bg": { "light": "#ffffff", "dark": "#3b3b3b" },
+    "machine-capability-border": { "light": "#767676", "dark": "#858585" },
+    "machine-capability-border-hover": { "light": "#4f4f4f", "dark": "#cecece" },
+    "machine-capability-accent": { "light": "#0075ff", "dark": "#99c8ff" },
+    "machine-capability-mark": { "light": "#ffffff", "dark": "#3b3b3b" }
   }
 }

@@ -1,0 +1,32 @@
+[
+  {
+    "id": "nested-repo-resolution-states-retry-hover",
+    "from": "nested-repo-resolution-states-failed",
+    "steps": [{ "hover": "nested-repo-resolution-states-failed-retry" }]
+  },
+  {
+    "id": "nested-repo-resolution-states-retry-keyboard-focus",
+    "from": "nested-repo-resolution-states-failed",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "nested-repo-resolution-states-retry-pressed",
+    "from": "nested-repo-resolution-states-failed",
+    "steps": [{ "press": "nested-repo-resolution-states-failed-retry" }]
+  },
+  {
+    "id": "nested-repo-resolution-states-retry-enter",
+    "from": "nested-repo-resolution-states-failed",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "nested-repo-resolution-states-retry-space",
+    "from": "nested-repo-resolution-states-failed",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "nested-repo-resolution-states-retry-rtl-pressed",
+    "from": "nested-repo-resolution-states-rtl",
+    "steps": [{ "press": "nested-repo-resolution-states-rtl-retry" }]
+  }
+]

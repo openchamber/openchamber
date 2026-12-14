@@ -1,0 +1,168 @@
+import { Text, View } from "nsh";
+
+import type { GuestAttachItem } from "@/hooks/useGuestSurfaces";
+import { unknownProviderDescriptor } from "@/lib/source-control/providers/descriptor";
+import type { SourceControlProviderDescriptor } from "@/lib/source-control/providers/descriptor";
+
+import { t } from "../lib/i18n";
+import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
+import { GuestIcon } from "./guest-rail-icon";
+import { Icon } from "./icon";
+import type { IconName } from "./icon";
+import { ProviderIcon } from "./provider-icon";
+import { select } from "../state/bind";
+import { useSourceControlProviderRegistry } from "@/lib/source-control/providers/registry";
+import { Tooltip } from "./tooltip";
+
+export type ComposerTrackerPicker = { provider: string; icon: IconName; label: string; open: () => void };
+
+export type ComposerAttachmentControlsProps = {
+  isVSCode: boolean;
+  footerIconButtonClass: string;
+  iconSizeClass: string;
+  handlePickLocalFiles: () => void;
+  openGitHubPicker: () => void;
+  repositoryProvider?: string | null;
+  trackerPickers?: readonly ComposerTrackerPicker[];
+  onOpenSettings?: () => void;
+  onMenuOpenChange?: (open: boolean) => void;
+  onOpenMobileSheet?: () => void;
+  attachGuests?: readonly GuestAttachItem[];
+  onOpenGuestAttach?: (guestId: string) => void;
+  filesOnly?: boolean;
+  sourceControlProvider?: (id: string) => SourceControlProviderDescriptor | undefined;
+  testID?: string;
+};
+
+const part = (testID: string | undefined, suffix: string) => (testID ? `${testID}-${suffix}` : undefined);
+
+const later = (run: () => void) => {
+  requestAnimationFrame(() => run());
+};
+
+export function ComposerAttachmentControls(props: ComposerAttachmentControlsProps) {
+  const registeredProviders = select(useSourceControlProviderRegistry, (state) => state.byId);
+  const repositoryDescriptor = () => {
+    const id = props.repositoryProvider ?? "github";
+    const registered = props.sourceControlProvider?.(id) ?? registeredProviders().get(id);
+    if (registered) return registered;
+    const fallback = unknownProviderDescriptor(id);
+    return id === "github" ? { ...fallback, label: "GitHub", icon: { sprite: "github" } } : fallback;
+  };
+  const filesOnly = () => props.filesOnly === true;
+  const iconClass = () => `${props.iconSizeClass} text-current`;
+  // React's label inside an HTML button collapses the double space an unknown (empty) provider
+  // name leaves; an NSH text keeps it, so the label collapses it itself.
+  const linkLabel = () => composedLinkLabel().replace(/\s+/g, " ").trim();
+  const composedLinkLabel = () => {
+    const descriptor = repositoryDescriptor();
+    const provider = descriptor.label;
+    switch (descriptor.terminology.changeRequest) {
+      case "mergeRequest":
+        return t("chat.chatInput.actions.linkRepositoryItem.mergeRequest", { provider });
+      case "change":
+        return t("chat.chatInput.actions.linkRepositoryItem.change", { provider });
+      default:
+        return t("chat.chatInput.actions.linkRepositoryItem.pullRequest", { provider });
+    }
+  };
+
+  return (
+    <View testID={props.testID} class="flex items-center gap-x-1.5">
+      <View class="relative flex-row">
+        {props.onOpenMobileSheet && !filesOnly() ? (
+          <View
+            testID={part(props.testID, "add")}
+            role="button"
+            accessibilityLabel={t("chat.chatInput.actions.addAttachment")}
+            onPress={() => props.onOpenMobileSheet?.()}
+            class={props.footerIconButtonClass}
+          >
+            <Icon name="add-circle" class={iconClass()} />
+          </View>
+        ) : props.isVSCode || filesOnly() ? (
+          <Tooltip side="top" sideOffset={8} content={<Text>{t("chat.chatInput.actions.attachFiles")}</Text>}>
+            <View
+              testID={part(props.testID, "attach-files")}
+              role="button"
+              accessibilityLabel={t("chat.chatInput.actions.attachFiles")}
+              onPress={() => props.handlePickLocalFiles()}
+              class={props.footerIconButtonClass}
+            >
+              <Icon name="attachment-2" class={iconClass()} />
+            </View>
+          </Tooltip>
+        ) : (
+          <DropdownMenu
+            testID={part(props.testID, "menu")}
+            side="top"
+            align="start"
+            onOpenChange={(open) => props.onMenuOpenChange?.(open)}
+            trigger={
+              <Tooltip testID={part(props.testID, "add-tooltip")} side="top" sideOffset={8} content={<Text>{t("chat.chatInput.actions.addAttachment")}</Text>}>
+                <View
+                  testID={part(props.testID, "add")}
+                  accessibilityLabel={t("chat.chatInput.actions.addAttachment")}
+                  class={props.footerIconButtonClass}
+                >
+                  <Icon name="add-circle" class={iconClass()} />
+                </View>
+              </Tooltip>
+            }
+          >
+            <DropdownMenuItem
+              testID={part(props.testID, "item-files")}
+              accessibilityLabel={t("chat.chatInput.actions.attachFiles")}
+              onSelect={() => later(props.handlePickLocalFiles)}
+            >
+              <Icon name="attachment-2" class="size-3.5 text-muted-foreground" />
+              <Text>{t("chat.chatInput.actions.attachFiles")}</Text>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              testID={part(props.testID, "item-repository")}
+              accessibilityLabel={linkLabel()}
+              onSelect={() => later(props.openGitHubPicker)}
+            >
+              <ProviderIcon descriptor={repositoryDescriptor()} className="size-3.5 text-muted-foreground" />
+              <Text>{linkLabel()}</Text>
+            </DropdownMenuItem>
+            {(props.trackerPickers ?? []).map((picker) => (
+              <DropdownMenuItem
+                testID={part(props.testID, `item-tracker-${picker.provider}`)}
+                accessibilityLabel={picker.label}
+                onSelect={() => later(picker.open)}
+              >
+                <Icon name={picker.icon} />
+                <Text>{picker.label}</Text>
+              </DropdownMenuItem>
+            ))}
+            {(props.attachGuests ?? []).map((guest) => (
+              <DropdownMenuItem
+                testID={part(props.testID, `item-guest-${guest.id}`)}
+                accessibilityLabel={guest.name}
+                onSelect={() => later(() => props.onOpenGuestAttach?.(guest.id))}
+              >
+                <GuestIcon icon={guest.icon} iconSrc={guest.iconSrc} class="size-4" />
+                <Text>{guest.name}</Text>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenu>
+        )}
+      </View>
+
+      {props.onOpenSettings ? (
+        <Tooltip side="top" sideOffset={8} content={<Text>{t("chat.chatInput.actions.modelAgentSettings")}</Text>}>
+          <View
+            testID={part(props.testID, "settings")}
+            role="button"
+            accessibilityLabel={t("chat.chatInput.actions.modelAgentSettings")}
+            onPress={() => props.onOpenSettings?.()}
+            class={props.footerIconButtonClass}
+          >
+            <Icon name="ai-agent" class={iconClass()} />
+          </View>
+        </Tooltip>
+      ) : null}
+    </View>
+  );
+}

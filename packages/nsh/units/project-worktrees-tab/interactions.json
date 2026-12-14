@@ -1,0 +1,4 @@
+[
+  { "id": "project-worktrees-tab-empty-adding", "from": "project-worktrees-tab-empty", "steps": [{ "press": "project-worktrees-tab-empty-setup-commands-add" }] },
+  { "id": "project-worktrees-tab-commands-menu", "from": "project-worktrees-tab-commands", "steps": [{ "press": "project-worktrees-tab-commands-setup-commands-command-1-menu" }] }
+]

@@ -1,0 +1,154 @@
+import { describe, expect, open, test } from "nsh/test";
+import type { App } from "nsh/test";
+
+import { UNREAD_REPLY_TOP_GAP } from "../../src/chat/open-position";
+import { TURNS, type OpenCase } from "./chat-open-keys";
+
+const TAIL_RESERVE = 208;
+
+const openChat = (scenario: OpenCase, column: "kept" | "rebuild" = "kept") =>
+  open("./chat-open-app.tsx", { platform: "macos", width: 1280, height: 800, host: { params: { case: scenario, column } } });
+
+const rowId = (key: string) => `id:transcript-row-${key}`;
+
+const topOf = (app: App, key: string): number => {
+  const row = app.layout(rowId(key));
+  const list = app.layout("id:transcript");
+  if (!row || !list) throw new Error(`no layout for ${key}`);
+  return row.y - list.y;
+};
+
+const lastFooter = (session: string) => `f:${session}-a${TURNS}`;
+
+const settled = async (app: App, session: string) => {
+  await app.waitFor(rowId(`u:${session}-u${TURNS}`), { timeout: 5000 });
+  await app.wait(300);
+};
+
+const promptInView = (app: App, session: string): string => {
+  const list = app.layout("id:transcript");
+  const probe = Array.from({ length: TURNS }, (_, at) => `u:${session}-u${at + 1}`).find((key) => {
+    const row = app.layout(rowId(key));
+    return row !== null && list !== null && row.y > list.y + 100 && row.y < list.y + list.height - TAIL_RESERVE;
+  });
+  if (!probe) throw new Error("no prompt in view after scrolling");
+  return probe;
+};
+
+const atBottom = (app: App, session: string): boolean => {
+  const row = app.layout(rowId(lastFooter(session)));
+  const list = app.layout("id:transcript");
+  if (!row || !list) return false;
+  return Math.abs(row.y + row.height - (list.y + list.height - TAIL_RESERVE)) <= 2;
+};
+
+describe("where the chat opens", () => {
+  test("a read session opens at the bottom", async () => {
+    const app = await openChat("read");
+    await settled(app, "main");
+    expect(atBottom(app, "main")).toBe(true);
+  });
+
+  test("an unread reply taller than the viewport opens at its start, below the top fade", async () => {
+    const app = await openChat("unread-tall");
+    await settled(app, "main");
+    expect(Math.abs(topOf(app, "fold:main-u4") - UNREAD_REPLY_TOP_GAP)).toBeLessThanOrEqual(2);
+    expect(atBottom(app, "main")).toBe(false);
+  });
+
+  test("an unread reply that fits the viewport opens at the bottom", async () => {
+    const app = await openChat("unread-short");
+    await settled(app, "main");
+    expect(atBottom(app, "main")).toBe(true);
+  });
+
+  test("a tall unread last turn opens at its start while the session is idle", async () => {
+    const app = await openChat("last-idle");
+    await app.waitFor(rowId(`t:main-s${TURNS}-0:text:0`), { timeout: 5000 });
+    await app.wait(300);
+    expect(Math.abs(topOf(app, `t:main-s${TURNS}-0:text:0`) - UNREAD_REPLY_TOP_GAP)).toBeLessThanOrEqual(2);
+  });
+
+  test("the unread last turn of a session still running opens at the bottom", async () => {
+    const app = await openChat("last-running");
+    await app.waitFor(rowId(`t:main-a${TURNS}:text:1`), { timeout: 5000 });
+    await app.wait(300);
+    const last = app.layout(rowId(`t:main-a${TURNS}:text:1`));
+    const list = app.layout("id:transcript");
+    expect(last && list ? Math.abs(last.y + last.height - (list.y + list.height - TAIL_RESERVE)) : Infinity).toBeLessThanOrEqual(2);
+  });
+
+  test("after reading an unread session, coming back opens at the remembered position, not the unread reply", async () => {
+    const app = await openChat("unread-tall");
+    await settled(app, "main");
+    expect(Math.abs(topOf(app, "fold:main-u4") - UNREAD_REPLY_TOP_GAP)).toBeLessThanOrEqual(2);
+    await app.scroll("id:transcript", 400);
+    await app.wait(300);
+    const probe = promptInView(app, "main");
+    const before = topOf(app, probe);
+
+    await app.press("id:open-other");
+    await settled(app, "other");
+    await app.press("id:open-main");
+    await settled(app, "main");
+    expect(Math.abs(topOf(app, probe) - before)).toBeLessThanOrEqual(2);
+    const fold = app.layout(rowId("fold:main-u4"));
+    expect(fold === null || Math.abs(topOf(app, "fold:main-u4") - UNREAD_REPLY_TOP_GAP) > 2).toBe(true);
+  });
+
+  test("leaving scrolled up and coming back restores the position; leaving at the bottom returns to the bottom", async () => {
+    const app = await openChat("read");
+    await settled(app, "main");
+    await app.scroll("id:transcript", -700);
+    await app.wait(300);
+    expect(atBottom(app, "main")).toBe(false);
+    const probe = promptInView(app, "main");
+    const before = topOf(app, probe);
+
+    await app.press("id:open-other");
+    await settled(app, "other");
+    await app.press("id:open-main");
+    await settled(app, "main");
+    expect(Math.abs(topOf(app, probe) - before)).toBeLessThanOrEqual(2);
+
+    await app.scroll("id:transcript", 5000);
+    await app.wait(300);
+    expect(atBottom(app, "main")).toBe(true);
+    await app.press("id:open-other");
+    await settled(app, "other");
+    await app.press("id:open-main");
+    await settled(app, "main");
+    expect(atBottom(app, "main")).toBe(true);
+  });
+
+  test("a column made anew for each session, with rows that arrive after it mounts, returns to the remembered row", async () => {
+    const app = await openChat("read", "rebuild");
+    await settled(app, "main");
+    expect(atBottom(app, "main")).toBe(true);
+    await app.scroll("id:transcript", -700);
+    await app.wait(300);
+    const probe = promptInView(app, "main");
+    const before = topOf(app, probe);
+
+    await app.press("id:open-other");
+    await settled(app, "other");
+    await app.press("id:open-main");
+    await settled(app, "main");
+    expect(Math.abs(topOf(app, probe) - before)).toBeLessThanOrEqual(2);
+    expect(atBottom(app, "main")).toBe(false);
+  });
+
+  test("the same session id in another directory has no remembered position and opens at the bottom", async () => {
+    const app = await openChat("read", "rebuild");
+    await settled(app, "main");
+    await app.scroll("id:transcript", -700);
+    await app.wait(300);
+    expect(atBottom(app, "main")).toBe(false);
+
+    await app.press("id:open-other");
+    await settled(app, "other");
+    await app.press("id:open-main-elsewhere");
+    await settled(app, "main");
+    expect(atBottom(app, "main")).toBe(true);
+  });
+});

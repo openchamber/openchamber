@@ -1,0 +1,75 @@
+[
+  {
+    "id": "shared-page-card-dialog-opened",
+    "from": "shared-page-card-dialog-closed",
+    "steps": [
+      { "press": "shared-page-card-dialog-closed-open" },
+      { "waitFor": "shared-page-card-dialog-closed" }
+    ]
+  },
+  {
+    "id": "shared-page-card-dialog-hovered",
+    "from": "shared-page-card-dialog-base",
+    "steps": [
+      { "waitFor": "shared-page-card-dialog-base-close" },
+      { "hover": "shared-page-card-dialog-base-close" }
+    ]
+  },
+  {
+    "id": "shared-page-card-dialog-dismissed-by-press",
+    "from": "shared-page-card-dialog-base",
+    "steps": [
+      { "press": "shared-page-card-dialog-base-close" }
+    ]
+  },
+  {
+    "id": "shared-page-card-dialog-dismissed-by-escape",
+    "from": "shared-page-card-dialog-base",
+    "steps": [
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "shared-page-card-dialog-dismissed-by-backdrop",
+    "from": "shared-page-card-dialog-sheet",
+    "steps": [
+      { "press": "shared-page-card-dialog-sheet-backdrop" }
+    ]
+  },
+  {
+    "id": "shared-page-card-dialog-close-focused",
+    "from": "shared-page-card-dialog-base",
+    "steps": [
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "shared-page-card-dialog-dismissed-by-enter",
+    "from": "shared-page-card-dialog-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "shared-page-card-dialog-dismissed-by-space",
+    "from": "shared-page-card-dialog-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "shared-page-card-dialog-reopened-with-restored-focus",
+    "from": "shared-page-card-dialog-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "shared-page-card-dialog-closed" },
+      { "key": "Escape" },
+      { "waitFor": "shared-page-card-dialog-closed-trigger-focused" },
+      { "key": "Enter" },
+      { "waitFor": "shared-page-card-dialog-closed" }
+    ]
+  }
+]

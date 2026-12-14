@@ -1,0 +1,82 @@
+import { describe, expect, test } from "nsh/test";
+
+import { t } from "../../src/lib/i18n";
+import { scheduledTaskEditorDialogStates } from "../../src/ui/scheduled-task-editor-dialog.states";
+import reactDark from "../../units/scheduled-task-editor-dialog/react.dark.layout.json";
+import reactLight from "../../units/scheduled-task-editor-dialog/react.light.layout.json";
+import { openUnit, probeCount } from "../helpers/open-unit";
+
+const PARTS = ["", "-title", "-name", "-prompt", "-footer", "-auto-accept", "-cancel", "-save"];
+
+const open = (state: string) => openUnit("scheduled-task-editor-dialog", {}, { state });
+
+describe("ScheduledTaskEditorDialog", () => {
+  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+    test(`the default state is drawn where React draws it, with React's height and fill, ${scheme}`, async () => {
+      const app = await openUnit("scheduled-task-editor-dialog", { colorScheme: scheme });
+      for (const part of PARTS) {
+        const id = `sched-daily${part}`;
+        const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
+        if (!expected) {
+          expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
+          continue;
+        }
+        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+          id, height: expected.bounds.height, fill: expected.background,
+        });
+      }
+    });
+  }
+
+  test("shows React's texts", async () => {
+    const app = await openUnit("scheduled-task-editor-dialog");
+    const texts = app.texts();
+    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+  });
+
+  test("every state opens with the edit title", async () => {
+    for (const state of scheduledTaskEditorDialogStates) {
+      const app = await open(state.id);
+      expect(app.texts()).toContain(t("sessions.scheduledTasks.editor.title.edit"));
+    }
+  });
+
+  test("the goal toggle shows the token budget, and a set budget keeps its value", async () => {
+    const app = await open("sched-daily");
+    expect(app.count("id:sched-daily-goal-budget")).toBe(0);
+    await app.press("id:sched-daily-goal");
+    expect(app.accessibility("id:sched-daily-goal")?.pressed).toBe("true");
+    expect(app.count("id:sched-daily-goal-budget")).toBe(1);
+    const goal = await open("sched-goal");
+    expect(goal.count("id:sched-goal-goal-budget-value")).toBe(1);
+    expect(goal.accessibility("id:sched-goal-auto-accept")?.pressed).toBe("true");
+  });
+
+  test("an existing-session task hides the auto-accept and goal toggles and shows the project picker", async () => {
+    const app = await open("sched-existing");
+    expect(app.count("id:sched-existing-auto-accept")).toBe(0);
+    expect(app.count("id:sched-existing-goal")).toBe(0);
+    expect(app.count("id:sched-existing-project")).toBe(1);
+  });
+
+  test("weekly shows the weekdays, once hides the times, cron flags an invalid expression", async () => {
+    expect((await open("sched-weekly")).count("id:sched-weekly-weekdays")).toBe(1);
+    expect((await open("sched-once")).count("id:sched-once-add-time")).toBe(0);
+    expect((await open("sched-cron")).count("id:sched-cron-cron-invalid")).toBe(1);
+  });
+
+  test("using defaults replaces the model fields with the hint", async () => {
+    const app = await open("sched-once");
+    expect(app.texts()).toContain(t("sessions.scheduledTasks.editor.useDefaults.hint"));
+  });
+
+  test("save runs once and closes; cancel closes", async () => {
+    const app = await open("sched-daily");
+    await app.press("id:sched-daily-save");
+    await app.waitUntil(() => probeCount(app, "sched-daily-saved") === 1);
+    expect(probeCount(app, "sched-daily-closed")).toBe(1);
+    const other = await open("sched-rtl");
+    await other.press("id:sched-rtl-cancel");
+    expect(probeCount(other, "sched-rtl-closed")).toBe(1);
+  });
+});

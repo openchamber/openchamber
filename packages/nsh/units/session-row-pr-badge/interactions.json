@@ -1,0 +1,7 @@
+[
+  { "id": "session-row-pr-badge-more-hover", "from": "session-row-pr-badge-more", "steps": [{ "hover": "session-row-pr-badge-more" }, { "waitFor": "session-row-pr-badge-more-tooltip" }] },
+  { "id": "session-row-pr-badge-open-hover", "from": "session-row-pr-badge-open", "steps": [{ "hover": "session-row-pr-badge-open" }, { "waitFor": "session-row-pr-badge-open-tooltip" }] },
+  { "id": "session-row-pr-badge-open-focus", "from": "session-row-pr-badge-open", "steps": [{ "focus": "session-row-pr-badge-open" }] },
+  { "id": "session-row-pr-badge-open-enter", "from": "session-row-pr-badge-open", "steps": [{ "focus": "session-row-pr-badge-open" }, { "key": "Enter" }] },
+  { "id": "session-row-pr-badge-rtl-hover", "from": "session-row-pr-badge-rtl", "steps": [{ "hover": "session-row-pr-badge-rtl" }, { "waitFor": "session-row-pr-badge-rtl-tooltip" }] }
+]

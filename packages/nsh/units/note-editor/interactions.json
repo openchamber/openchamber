@@ -1,0 +1,38 @@
+[
+  {
+    "id": "note-editor-live-focused",
+    "from": "note-editor-live",
+    "control": { "role": "textbox", "name": "Note text", "disabled": false },
+    "steps": [{ "focus": "note-editor-live-editor" }]
+  },
+  {
+    "id": "note-editor-live-active-line",
+    "from": "note-editor-live",
+    "steps": [{ "focus": "note-editor-live-editor" }, { "key": "ArrowDown" }]
+  },
+  {
+    "id": "note-editor-live-tab-away",
+    "from": "note-editor-live",
+    "steps": [
+      { "focus": "note-editor-live-editor" },
+      { "key": "ArrowDown" },
+      { "key": "Tab" },
+      { "waitFor": "note-editor-limited-editor" }
+    ]
+  },
+  {
+    "id": "note-editor-live-typed",
+    "from": "note-editor-live",
+    "steps": [{ "type": "note-editor-live-editor", "text": "\n- announce" }]
+  },
+  {
+    "id": "note-editor-limited-rejected",
+    "from": "note-editor-limited",
+    "steps": [{ "type": "note-editor-limited-editor", "text": "x" }]
+  },
+  {
+    "id": "note-editor-empty-enter",
+    "from": "note-editor-empty",
+    "steps": [{ "press": "note-editor-empty-editor" }, { "key": "Enter" }]
+  }
+]

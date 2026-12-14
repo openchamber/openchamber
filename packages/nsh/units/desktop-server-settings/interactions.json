@@ -1,0 +1,22 @@
+[
+  {
+    "id": "desktop-server-settings-running-restart-failed",
+      "from": "desktop-server-settings-running",
+    "steps": [{ "press": "desktop-server-settings-running-restart" }, { "waitFor": "desktop-server-settings-running-error" }]
+  },
+  {
+    "id": "desktop-server-settings-restart-pending",
+    "from": "desktop-server-settings-restarting",
+    "steps": [{ "focus": "desktop-server-settings-running-restart" }, { "key": "Enter" }]
+  },
+  {
+    "id": "desktop-server-settings-restart-resolved",
+    "from": "desktop-server-settings-restarting",
+    "steps": [{ "press": "desktop-server-settings-running-restart" }, { "press": "desktop-server-settings-running-resolve" }]
+  },
+  {
+    "id": "desktop-server-settings-keep-working-failed",
+    "from": "desktop-server-settings-running",
+    "steps": [{ "focus": "desktop-server-settings-running-keep-working" }, { "key": "Space" }, { "waitFor": "desktop-server-settings-running-error" }]
+  }
+]

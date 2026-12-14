@@ -1,0 +1,102 @@
+[
+  {
+    "id": "source-board-across-note-trigger-hovered",
+    "from": "source-board-across-note-reasons",
+    "steps": [
+      { "waitFor": "source-board-across-note-reasons-label" },
+      { "key": "Escape" },
+      { "hover": "source-board-across-note-single" }
+    ]
+  },
+  {
+    "id": "source-board-across-note-narrow-opened",
+    "from": "source-board-across-note-reasons",
+    "steps": [
+      { "waitFor": "source-board-across-note-reasons-label" },
+      { "key": "Escape" },
+      { "press": "source-board-across-note-narrow" },
+      { "waitFor": "source-board-across-note-narrow-row-0" }
+    ]
+  },
+  {
+    "id": "source-board-across-note-rtl-opened",
+    "from": "source-board-across-note-reasons",
+    "steps": [
+      { "waitFor": "source-board-across-note-reasons-label" },
+      { "key": "Escape" },
+      { "press": "source-board-across-note-rtl" },
+      { "waitFor": "source-board-across-note-rtl-row-0" }
+    ]
+  },
+  {
+    "id": "source-board-across-note-reopened-with-enter",
+    "from": "source-board-across-note-reasons",
+    "steps": [
+      { "waitFor": "source-board-across-note-reasons-label" },
+      { "key": "Escape" },
+      { "press": "source-board-across-note-single" },
+      { "waitFor": "source-board-across-note-single-row-0" },
+      { "key": "Escape" },
+      { "key": "Enter" },
+      { "waitFor": "source-board-across-note-single-row-0" }
+    ]
+  },
+  {
+    "id": "source-board-across-note-tab-focused",
+    "from": "source-board-across-note-reasons",
+    "steps": [
+      { "waitFor": "source-board-across-note-reasons-label" },
+      { "key": "Escape" },
+      { "press": "source-board-across-note-rtl" },
+      { "waitFor": "source-board-across-note-rtl-row-0" },
+      { "key": "Escape" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "source-board-across-note-opened-with-space",
+    "from": "source-board-across-note-reasons",
+    "steps": [
+      { "waitFor": "source-board-across-note-reasons-label" },
+      { "key": "Escape" },
+      { "press": "source-board-across-note-single" },
+      { "waitFor": "source-board-across-note-single-row-0" },
+      { "key": "Escape" },
+      { "key": "Space" },
+      { "waitFor": "source-board-across-note-single-row-0" }
+    ]
+  },
+  {
+    "id": "source-board-across-note-arrow-navigation",
+    "from": "source-board-across-note-reasons",
+    "steps": [
+      { "waitFor": "source-board-across-note-reasons-label" },
+      { "key": "Escape" },
+      { "press": "source-board-across-note-single" },
+      { "waitFor": "source-board-across-note-single-row-0" },
+      { "key": "Escape" },
+      { "key": "ArrowDown" },
+      { "waitFor": "source-board-across-note-single-row-0" },
+      { "key": "ArrowUp" }
+    ]
+  },
+  {
+    "id": "source-board-across-note-closed-by-trigger",
+    "from": "source-board-across-note-reasons",
+    "steps": [
+      { "waitFor": "source-board-across-note-reasons-label" },
+      { "key": "Escape" },
+      { "press": "source-board-across-note-single" },
+      { "waitFor": "source-board-across-note-single-row-0" },
+      { "press": "source-board-across-note-single" }
+    ]
+  },
+  {
+    "id": "source-board-across-note-closed-from-outside",
+    "from": "source-board-across-note-reasons",
+    "steps": [
+      { "waitFor": "source-board-across-note-reasons-label" },
+      { "press": "source-board-across-note-empty-frame" }
+    ]
+  }
+]

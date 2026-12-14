@@ -1,0 +1,4 @@
+[
+  { "id": "mobile-pill-composer-send-hovered", "from": "mobile-pill-composer-draft", "steps": [{ "hover": "mobile-pill-composer-draft-send" }] },
+  { "id": "mobile-pill-composer-dictation-hovered", "from": "mobile-pill-composer-empty", "steps": [{ "hover": "mobile-pill-composer-empty-dictation" }] }
+]

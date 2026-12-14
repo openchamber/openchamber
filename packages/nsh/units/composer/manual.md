@@ -24,6 +24,6 @@ attachments.
 4. **Clipboard and Finder.** Paste a screenshot (Control+Shift+Command+4, then Command+V) and a file copied in
    Finder: each becomes an inline chip. Copy the line into TextEdit and check that the chip copies as `[name]`.
    Drag a file from Finder onto the composer: the box
-   outlines while the file is over it. Paste 40 lines of text: "Attach as file" turns them into `pasted-text.txt`.
+   outlines while the file is over it. Paste 40 lines of text: "Attach as file" turns them into `pasted-context-1.txt`.
 5. **VoiceOver.** The field reads its placeholder; with `@` typed, the list's rows read as options. Move across a
    picked mention and an attachment and check what VoiceOver announces.

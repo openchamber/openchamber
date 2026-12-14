@@ -1,0 +1,8 @@
+[
+  { "id": "use-inline-picker-open", "from": "use-inline-picker-field", "steps": [{ "type": "use-inline-picker-field", "text": ":ap" }, { "waitFor": "use-inline-picker-field-list" }] },
+  { "id": "use-inline-picker-next", "from": "use-inline-picker-field", "steps": [{ "type": "use-inline-picker-field", "text": ":ap" }, { "waitFor": "use-inline-picker-field-list" }, { "key": "ArrowDown" }] },
+  { "id": "use-inline-picker-written", "from": "use-inline-picker-field", "steps": [{ "type": "use-inline-picker-field", "text": ":ap" }, { "waitFor": "use-inline-picker-field-list" }, { "key": "ArrowDown" }, { "key": "Enter" }] },
+  { "id": "use-inline-picker-escape", "from": "use-inline-picker-field", "steps": [{ "type": "use-inline-picker-field", "text": ":ap" }, { "waitFor": "use-inline-picker-field-list" }, { "key": "Escape" }] },
+  { "id": "use-inline-picker-empty", "from": "use-inline-picker-field", "steps": [{ "type": "use-inline-picker-field", "text": ":zz" }, { "waitFor": "use-inline-picker-field-empty" }] },
+  { "id": "use-inline-picker-rtl-open", "from": "use-inline-picker-field-rtl", "steps": [{ "type": "use-inline-picker-field-rtl", "text": ":b" }, { "waitFor": "use-inline-picker-field-rtl-list" }] }
+]

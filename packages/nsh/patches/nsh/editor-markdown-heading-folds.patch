@@ -1,0 +1,125 @@
+diff --git a/crates/nsh-base/src/editor/fold.rs b/crates/nsh-base/src/editor/fold.rs
+index 90a1979..00efd69 100644
+--- a/crates/nsh-base/src/editor/fold.rs
++++ b/crates/nsh-base/src/editor/fold.rs
+@@ -5,6 +5,7 @@
+ //! (a closing bracket, `end`, `else:`) stays visible.
+ 
+ use super::buffer::Buffer;
++use markdown::mdast::Node;
+ 
+ /// A range of lines that can fold: line `start` stays visible (it shows the
+ /// fold), lines `start + 1..=end` hide.
+@@ -62,6 +63,57 @@ pub(crate) fn fold_ranges(buffer: &Buffer, tab_size: u32) -> Vec<FoldRange> {
+     ranges
+ }
+ 
++/// A heading folds its section up to the next sibling heading of the same
++/// or higher rank. Parsing also keeps fence contents from becoming headings.
++pub(crate) fn markdown_ranges(buffer: &Buffer) -> Vec<FoldRange> {
++    let Ok(root) = markdown::to_mdast(&buffer.text(), &markdown::ParseOptions::gfm()) else {
++        return Vec::new();
++    };
++    let mut ranges = Vec::new();
++    let mut containers = vec![&root];
++    while let Some(container) = containers.pop() {
++        let Some(children) = container.children() else {
++            continue;
++        };
++        let mut open: Vec<(u8, usize)> = Vec::new();
++        let mut end = None;
++        for child in children {
++            let Some(position) = child.position() else {
++                continue;
++            };
++            if let Node::Heading(heading) = child {
++                while open
++                    .last()
++                    .is_some_and(|&(depth, _)| depth >= heading.depth)
++                {
++                    let (_, start) = open.pop().unwrap();
++                    push(&mut ranges, start, end);
++                }
++                // Leave the title and underline of Setext headings visible.
++                open.push((heading.depth, buffer.line_of(position.end.offset)));
++            }
++            end = Some(buffer.line_of(position.end.offset.saturating_sub(1)));
++            if matches!(child, Node::Code(_)) {
++                // Like CodeMirror, keep the opening line visible.
++                push(&mut ranges, buffer.line_of(position.start.offset), end);
++            }
++            if matches!(
++                child,
++                Node::Blockquote(_) | Node::List(_) | Node::ListItem(_)
++            ) {
++                containers.push(child);
++            }
++        }
++        for (_, start) in open {
++            push(&mut ranges, start, end);
++        }
++    }
++    crate::sort::sort_by_key(&mut ranges, |range| {
++        (range.start, std::cmp::Reverse(range.end))
++    });
++    ranges
++}
++
+ /// The innermost fold of `ranges` (as [`fold_ranges`] sorts them) that
+ /// `line` is on, its first line included: what folding at a caret folds.
+ #[cfg(test)]
+diff --git a/crates/nsh-base/src/editor/state.rs b/crates/nsh-base/src/editor/state.rs
+index a2ae841..c5ac9ed 100644
+--- a/crates/nsh-base/src/editor/state.rs
++++ b/crates/nsh-base/src/editor/state.rs
+@@ -677,6 +677,9 @@ impl State {
+         if std::ptr::eq(self.language, language) && self.syntax.same(&syntax) {
+             return;
+         }
++        if self.language != language {
++            self.fold_candidates = None;
++        }
+         self.language = language;
+         self.syntax = syntax;
+         self.highlighter = (self.highlighting && self.syntax.ready())
+@@ -741,6 +744,8 @@ impl State {
+                 Vec::new()
+             } else if let Some(ranges) = &self.app_folds {
+                 ranges.clone()
++            } else if self.language.syntax_hint == "md" {
++                fold::markdown_ranges(&self.buffer)
+             } else {
+                 fold::fold_ranges(&self.buffer, self.options.tab_size)
+             };
+diff --git a/crates/nsh-base/tests/base/editor.rs b/crates/nsh-base/tests/base/editor.rs
+index 3a52a70..67e9ed2 100644
+--- a/crates/nsh-base/tests/base/editor.rs
++++ b/crates/nsh-base/tests/base/editor.rs
+@@ -1374,6 +1374,27 @@ fn folding_through_the_ref_hides_the_rows_under_a_line() {
+     see(&mut app, "2");
+ }
+ 
++#[test]
++fn markdown_heading_folds_hide_the_section_through_nested_headings() {
++    let mut config =
++        props("# First\nbody\n\n```md\n# fake\n```\n\n## Nested\nnested body\n\n# Next\nnext body");
++    config.language = Some("markdown".into());
++    let mut app = start(config);
++    app.press("id:fold-3").unwrap();
++    app.wait_for_gone("text:# fake", Duration::from_secs(5))
++        .unwrap();
++    app.press("id:unfold-3").unwrap();
++    see(&mut app, "# fake");
++    see(&mut app, "nested body");
++    app.press("id:fold-0").unwrap();
++    app.wait_for_gone("text:nested body", Duration::from_secs(5))
++        .unwrap();
++    assert!(!app.shows("# fake"));
++    see(&mut app, "next body");
++    app.press("id:unfold-0").unwrap();
++    see(&mut app, "nested body");
++}
++
+ #[test]
+ fn a_fold_lane_reserves_its_width_beside_the_numbers() {
+     use nsh_base::{editor::EditorStyles, text_view::PartStyle};

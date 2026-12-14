@@ -1,0 +1,12 @@
+[
+  {
+    "id": "editor-tree-column-hover-right-grip",
+    "from": "editor-tree-column-right",
+    "steps": [{ "hover": "editor-tree-column-right-grip" }]
+  },
+  {
+    "id": "editor-tree-column-hover-rtl-grip",
+    "from": "editor-tree-column-rtl",
+    "steps": [{ "hover": "editor-tree-column-rtl-grip" }]
+  }
+]

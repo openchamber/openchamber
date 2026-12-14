@@ -1,0 +1,52 @@
+[
+  {
+    "id": "received-pages-list-open-by-press",
+    "from": "received-pages-list-populated",
+    "steps": [{ "press": "received-pages-list-populated-unopened" }]
+  },
+  {
+    "id": "received-pages-list-row-hover",
+    "from": "received-pages-list-populated",
+    "steps": [{ "hover": "received-pages-list-populated-unopened" }]
+  },
+  {
+    "id": "received-pages-list-row-focus",
+    "from": "received-pages-list-populated",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }]
+  },
+  {
+    "id": "received-pages-list-open-by-enter",
+    "from": "received-pages-list-populated",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "received-pages-list-open-by-space",
+    "from": "received-pages-list-populated",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "received-pages-list-retry-hover",
+    "from": "received-pages-list-error",
+    "steps": [{ "hover": "received-pages-list-error-retry" }]
+  },
+  {
+    "id": "received-pages-list-retry-focus",
+    "from": "received-pages-list-error",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "received-pages-list-retry-by-press",
+    "from": "received-pages-list-error",
+    "steps": [{ "press": "received-pages-list-error-retry" }, { "waitFor": "received-pages-list-error-recovered" }]
+  },
+  {
+    "id": "received-pages-list-retry-by-enter",
+    "from": "received-pages-list-error",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "received-pages-list-error-recovered" }]
+  },
+  {
+    "id": "received-pages-list-retry-by-space",
+    "from": "received-pages-list-error",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }, { "waitFor": "received-pages-list-error-recovered" }]
+  }
+]

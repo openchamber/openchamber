@@ -1,0 +1,6 @@
+[
+  { "id": "work-status-sections-dialog-shown-all", "from": "work-status-sections-dialog", "steps": [{ "press": "work-status-sections-dialog-show-all" }] },
+  { "id": "work-status-sections-dialog-handle-hover", "from": "work-status-sections-dialog", "steps": [{ "hover": "work-status-sections-dialog-handle-session" }] },
+  { "id": "work-status-sections-dialog-keyboard-moved", "from": "work-status-sections-dialog", "steps": [{ "key": "Tab" }, { "key": " " }, { "key": "ArrowDown" }, { "key": " " }] },
+  { "id": "work-status-sections-dialog-keyboard-cancelled", "from": "work-status-sections-dialog", "steps": [{ "key": "Tab" }, { "key": " " }, { "key": "ArrowDown" }, { "key": "Escape" }] }
+]

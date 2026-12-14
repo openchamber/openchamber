@@ -1,0 +1,4 @@
+[
+  { "id": "reference-browser-search-clear-hover", "from": "reference-browser-search-query", "steps": [{ "hover": "reference-browser-search-query-clear" }] },
+  { "id": "reference-browser-search-focused", "from": "reference-browser-search", "steps": [{ "focus": "reference-browser-search-input" }] }
+]

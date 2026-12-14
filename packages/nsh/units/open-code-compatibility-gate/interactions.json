@@ -1,0 +1,344 @@
+[
+  {
+    "id": "open-code-compatibility-gate-managed",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-managed"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-installable",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-installable"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-external",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-external"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-bundled",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-bundled"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-no-version",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-no-version"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-outdated",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-outdated"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-outdated-external",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-outdated-external"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-narrow-rtl",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-narrow-rtl"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-compatible",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-compatible"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-disabled",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-disabled"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-pending",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-pending"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-read-failed",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-read-failed"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-unavailable",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-unavailable"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-prefetched",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-prefetched"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-prefetch-failed",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-prefetch-failed"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-install-failed",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-install-failed"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-check-unavailable",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-check-unavailable"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-reconnect-pending",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-reconnect-pending"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-restart-pending",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-restart-pending"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-desktop-ready",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-desktop-ready"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-desktop-incompatible",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-desktop-incompatible"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-desktop-old-bridge",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-desktop-old-bridge"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-desktop-switch-pending",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-desktop-switch-pending"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-check-hover",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "hover": "open-code-compatibility-gate-check"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-check-focus",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "focus": "open-code-compatibility-gate-check"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-check-keyboard",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "focus": "open-code-compatibility-gate-check"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "open-code-compatibility-gate-install"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-install-pending",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-installable"
+      },
+      {
+        "focus": "open-code-compatibility-gate-install"
+      },
+      {
+        "key": "Space"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-install-error",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-install-failed"
+      },
+      {
+        "press": "open-code-compatibility-gate-install"
+      },
+      {
+        "waitFor": "open-code-compatibility-gate-error"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-reconnecting",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-reconnect-pending"
+      },
+      {
+        "press": "open-code-compatibility-gate-check"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-switch-stale",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-reconnect-pending"
+      },
+      {
+        "press": "open-code-compatibility-gate-check"
+      },
+      {
+        "press": "open-code-compatibility-gate-switch-runtime"
+      },
+      {
+        "press": "open-code-compatibility-gate-complete-stale-recovery"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-guide-focus",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "focus": "open-code-compatibility-gate-guide"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-guide-hover",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "hover": "open-code-compatibility-gate-guide"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-desktop-switch-focus",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-desktop-incompatible"
+      },
+      {
+        "focus": "open-code-compatibility-gate-switch-machine"
+      }
+    ]
+  },
+  {
+    "id": "open-code-compatibility-gate-translated",
+    "from": "open-code-compatibility-gate",
+    "steps": [
+      {
+        "press": "open-code-compatibility-gate-state-narrow-rtl"
+      },
+      {
+        "press": "open-code-compatibility-gate-arabic"
+      }
+    ]
+  }
+]

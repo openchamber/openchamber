@@ -1,0 +1,263 @@
+diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -2798,6 +2798,7 @@
+ 			this.mirrors = new WeakMap();
+ 			this.mirrorRefs = [];
+ 			this.nextMirrorRefs = [];
++			this.activeMirrorBuckets = [];
+ 			this.mirrorCount = 0;
+ 			this.collectEpoch = 0;
+ 			this.edges = new Uint32Array(256);
+@@ -2854,10 +2855,16 @@
+ 		}
+ 		get(id) {
+ 			const slot = this.slot(id);
+-			const value = slot.weak ? slot.weak.deref() : slot.value;
+-			if (slot.weak && value === void 0) throw new ReferenceError("a browser value was collected");
++			if (slot.value !== undefined || !slot.weak) return slot.value;
++			const value = slot.weak.deref();
++			if (value === undefined) throw new ReferenceError("a browser value was collected");
+ 			return value;
+ 		}
++		// All Wasm entries, including pumps and finalizers, use this boundary.
++		// Temporarily promote before Rust can clone a callback into a task;
++		// only demote after conservative reference accounting, outside every
++		// entry: once for all the calls a task makes, at most every COLLECT_MS.
++		// Until then promoted values stay strong, which only keeps them longer.
+ 		boundary(body, trace) {
+ 			if (this.closed) return body();
+ 			this.trace ??= trace;
+@@ -2933,30 +2940,40 @@
+ 				this.lastCollectCost = pageNow() - this.lastCollect;
+ 			}
+ 		}
+-		// A bucket is strongly reachable only through its WeakMap key (the peer).
+-		// The sweep vectors hold weak references so they do not keep callbacks alive.
++		// Sweep records carry an epoch and weak references only. That lets the sweep
++		// skip live buckets without dereferencing them, and never roots a callback.
+ 		updateMirrors(epoch) {
+ 			const previous = this.mirrorRefs, next = this.nextMirrorRefs;
++			const active = this.activeMirrorBuckets;
+ 			const edges = this.edges;
+ 			let used = 0;
++			let lastKind = -1, lastOwner, lastGeneration, peerRef, peer;
+ 			try {
+ 				for (let i = 0; i < this.edgeEnd; i += 4) {
+ 					const kind = edges[i], owner = edges[i + 1], generation = edges[i + 2];
+-					const peer = (kind === 0 ? this.classPeers.get(owner) : kind === 2 ? this.nodes.get(owner) : this.accessors.get(this.accessorKey(owner, generation)))?.deref();
++					if (kind !== lastKind || owner !== lastOwner || generation !== lastGeneration) {
++						lastKind = kind;
++						lastOwner = owner;
++						lastGeneration = generation;
++						peerRef = kind === 0 ? this.classPeers.get(owner) : kind === 2 ? this.nodes.get(owner) : this.accessors.get(this.accessorKey(owner, generation));
++						peer = peerRef?.deref();
++					}
+ 					if (!peer) continue;
+ 					const slot = this.slot(edges[i + 3]);
+ 					const value = slot.value;
+ 					if ((typeof value !== "object" || value === null) && typeof value !== "function") continue;
+ 					let bucket = this.mirrors.get(peer);
+ 					if (!bucket) {
+-						bucket = { values: [], used: 0, epoch: 0, ref: null, peer: new WeakRef(peer) };
+-						bucket.ref = new WeakRef(bucket);
++						bucket = { values: [], used: 0, record: null };
++						bucket.record = { epoch: 0, bucket: new WeakRef(bucket), peer: peerRef };
+ 						this.mirrors.set(peer, bucket);
+ 					}
+-					if (bucket.epoch !== epoch) {
+-						bucket.epoch = epoch;
++					const record = bucket.record;
++					if (record.epoch !== epoch) {
++						record.epoch = epoch;
+ 						bucket.used = 0;
+-						next[used++] = bucket.ref;
++						next[used] = record;
++						active[used++] = bucket;
+ 					}
+ 					bucket.values[bucket.used++] = value;
+ 					if (slot.traceEpoch !== epoch) {
+@@ -2967,18 +2984,22 @@
+ 				}
+ 			} finally {
+ 				for (let i = 0; i < this.mirrorCount; i++) {
+-					const bucket = previous[i].deref();
+-					if (bucket && bucket.epoch !== epoch) {
+-						const peer = bucket.peer.deref();
+-						if (peer) this.mirrors.delete(peer);
+-						for (let j = 0; j < bucket.used; j++) bucket.values[j] = undefined;
+-						bucket.used = 0;
++					const record = previous[i];
++					if (record.epoch !== epoch) {
++						const oldPeer = record.peer.deref();
++						if (oldPeer) this.mirrors.delete(oldPeer);
++						const bucket = record.bucket.deref();
++						if (bucket) {
++							for (let j = 0; j < bucket.used; j++) bucket.values[j] = undefined;
++							bucket.used = 0;
++						}
+ 					}
+ 					previous[i] = undefined;
+ 				}
+ 				for (let i = 0; i < used; i++) {
+-					const bucket = next[i].deref();
+-					if (bucket) for (let j = bucket.used; j < bucket.values.length; j++) bucket.values[j] = undefined;
++					const bucket = active[i];
++					for (let j = bucket.used; j < bucket.values.length; j++) bucket.values[j] = undefined;
++					active[i] = undefined;
+ 				}
+ 				this.mirrorRefs = next;
+ 				this.nextMirrorRefs = previous;
+@@ -3082,6 +3103,7 @@
+ 			this.mirrors = new WeakMap();
+ 			this.mirrorRefs.length = 0;
+ 			this.nextMirrorRefs.length = 0;
++			this.activeMirrorBuckets.length = 0;
+ 			this.temporaryHandles.length = 0;
+ 			this.edges = null;
+ 			this.nodeIds = new WeakMap();
+diff --git a/crates/nsh-platform-web/web/browser/values.js b/crates/nsh-platform-web/web/browser/values.js
+--- a/crates/nsh-platform-web/web/browser/values.js
++++ b/crates/nsh-platform-web/web/browser/values.js
+@@ -160,6 +160,7 @@
+     this.mirrors = new WeakMap();
+     this.mirrorRefs = [];
+     this.nextMirrorRefs = [];
++    this.activeMirrorBuckets = [];
+     this.mirrorCount = 0;
+     this.collectEpoch = 0;
+     this.edges = new Uint32Array(256);
+@@ -218,8 +219,9 @@
+   }
+   get(id) {
+     const slot = this.slot(id);
+-    const value = slot.weak ? slot.weak.deref() : slot.value;
+-    if (slot.weak && value === undefined) throw new ReferenceError("a browser value was collected");
++    if (slot.value !== undefined || !slot.weak) return slot.value;
++    const value = slot.weak.deref();
++    if (value === undefined) throw new ReferenceError("a browser value was collected");
+     return value;
+   }
+   // All Wasm entries, including pumps and finalizers, use this boundary.
+@@ -307,30 +309,40 @@
+       this.lastCollectCost = pageNow() - this.lastCollect;
+     }
+   }
+-  // A bucket is strongly reachable only through its WeakMap key (the peer).
+-  // The sweep vectors hold weak references so they do not keep callbacks alive.
++  // Sweep records carry an epoch and weak references only. That lets the sweep
++  // skip live buckets without dereferencing them, and never roots a callback.
+   updateMirrors(epoch) {
+     const previous = this.mirrorRefs, next = this.nextMirrorRefs;
++    const active = this.activeMirrorBuckets;
+     const edges = this.edges;
+     let used = 0;
++    let lastKind = -1, lastOwner, lastGeneration, peerRef, peer;
+     try {
+       for (let i = 0; i < this.edgeEnd; i += 4) {
+         const kind = edges[i], owner = edges[i + 1], generation = edges[i + 2];
+-        const peer = (kind === 0 ? this.classPeers.get(owner) : kind === 2 ? this.nodes.get(owner) : this.accessors.get(this.accessorKey(owner, generation)))?.deref();
++        if (kind !== lastKind || owner !== lastOwner || generation !== lastGeneration) {
++          lastKind = kind;
++          lastOwner = owner;
++          lastGeneration = generation;
++          peerRef = kind === 0 ? this.classPeers.get(owner) : kind === 2 ? this.nodes.get(owner) : this.accessors.get(this.accessorKey(owner, generation));
++          peer = peerRef?.deref();
++        }
+         if (!peer) continue;
+         const slot = this.slot(edges[i + 3]);
+         const value = slot.value;
+         if ((typeof value !== "object" || value === null) && typeof value !== "function") continue;
+         let bucket = this.mirrors.get(peer);
+         if (!bucket) {
+-          bucket = { values: [], used: 0, epoch: 0, ref: null, peer: new WeakRef(peer) };
+-          bucket.ref = new WeakRef(bucket);
++          bucket = { values: [], used: 0, record: null };
++          bucket.record = { epoch: 0, bucket: new WeakRef(bucket), peer: peerRef };
+           this.mirrors.set(peer, bucket);
+         }
+-        if (bucket.epoch !== epoch) {
+-          bucket.epoch = epoch;
++        const record = bucket.record;
++        if (record.epoch !== epoch) {
++          record.epoch = epoch;
+           bucket.used = 0;
+-          next[used++] = bucket.ref;
++          next[used] = record;
++          active[used++] = bucket;
+         }
+         bucket.values[bucket.used++] = value;
+         if (slot.traceEpoch !== epoch) {
+@@ -341,18 +353,22 @@
+       }
+     } finally {
+       for (let i = 0; i < this.mirrorCount; i++) {
+-        const bucket = previous[i].deref();
+-        if (bucket && bucket.epoch !== epoch) {
+-          const peer = bucket.peer.deref();
+-          if (peer) this.mirrors.delete(peer);
+-          for (let j = 0; j < bucket.used; j++) bucket.values[j] = undefined;
+-          bucket.used = 0;
++        const record = previous[i];
++        if (record.epoch !== epoch) {
++          const oldPeer = record.peer.deref();
++          if (oldPeer) this.mirrors.delete(oldPeer);
++          const bucket = record.bucket.deref();
++          if (bucket) {
++            for (let j = 0; j < bucket.used; j++) bucket.values[j] = undefined;
++            bucket.used = 0;
++          }
+         }
+         previous[i] = undefined;
+       }
+       for (let i = 0; i < used; i++) {
+-        const bucket = next[i].deref();
+-        if (bucket) for (let j = bucket.used; j < bucket.values.length; j++) bucket.values[j] = undefined;
++        const bucket = active[i];
++        for (let j = bucket.used; j < bucket.values.length; j++) bucket.values[j] = undefined;
++        active[i] = undefined;
+       }
+       this.mirrorRefs = next;
+       this.nextMirrorRefs = previous;
+@@ -455,6 +471,7 @@
+     this.mirrors = new WeakMap();
+     this.mirrorRefs.length = 0;
+     this.nextMirrorRefs.length = 0;
++    this.activeMirrorBuckets.length = 0;
+     this.temporaryHandles.length = 0;
+     this.edges = null;
+     this.nodeIds = new WeakMap();
+diff --git a/crates/nsh-platform-web/web/browser/values.test.mjs b/crates/nsh-platform-web/web/browser/values.test.mjs
+--- a/crates/nsh-platform-web/web/browser/values.test.mjs
++++ b/crates/nsh-platform-web/web/browser/values.test.mjs
+@@ -81,6 +81,30 @@
+   assert.equal(values.get(slot), owned);
+ });
+ 
++test("accounting resolves adjacent edges once and drops removed values from a live peer", () => {
++  const values = new Values();
++  const peer = {}, first = {}, second = {};
++  const a = values.put(first), b = values.put(second);
++  const { trace_edge } = values.imports(() => undefined);
++  let resolutions = 0;
++  values.classPeers.set(9, { deref() { resolutions++; return peer; } });
++  values.collect(() => {
++    trace_edge(0, 9, 0, a);
++    trace_edge(0, 9, 0, b);
++  });
++  const bucket = values.mirrors.get(peer);
++  assert.equal(resolutions, 1);
++  assert.deepEqual(bucket.values, [first, second]);
++
++  values.collect(() => trace_edge(0, 9, 0, a));
++  assert.equal(resolutions, 2);
++  assert.equal(values.mirrors.get(peer), bucket);
++  assert.deepEqual(bucket.values, [first, undefined]);
++  assert.equal(values.slot(b).weak, undefined);
++  assert.equal(values.get(b), second);
++  assert.ok(values.activeMirrorBuckets.every(value => value === undefined));
++});
++
+ test("getters preserve thrown errors across the Wasm boundary", () => {
+   const values = new Values();
+   const memory = new WebAssembly.Memory({ initial: 1 });

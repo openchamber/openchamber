@@ -1,0 +1,107 @@
+[
+  {
+    "id": "view-file-row-file-hover",
+    "from": "view-file-row-file",
+    "steps": [
+      {
+        "hover": "view-file-row-file-row"
+      }
+    ]
+  },
+  {
+    "id": "view-file-row-folder-hover",
+    "from": "view-file-row-folder",
+    "steps": [
+      {
+        "hover": "view-file-row-folder-row"
+      }
+    ]
+  },
+  {
+    "id": "view-file-row-file-focus",
+    "from": "view-file-row-file",
+    "steps": [
+      {
+        "focus": "view-file-row-file-row"
+      }
+    ]
+  },
+  {
+    "id": "view-file-row-folder-pressed",
+    "from": "view-file-row-folder",
+    "steps": [
+      {
+        "press": "view-file-row-folder-row"
+      }
+    ]
+  },
+  {
+    "id": "view-file-row-folder-open-pressed",
+    "from": "view-file-row-folder-open",
+    "steps": [
+      {
+        "press": "view-file-row-folder-open-row"
+      }
+    ]
+  },
+  {
+    "id": "view-file-row-file-pressed",
+    "from": "view-file-row-file",
+    "steps": [
+      {
+        "press": "view-file-row-file-row"
+      }
+    ]
+  },
+  {
+    "id": "view-file-row-file-enter",
+    "from": "view-file-row-file",
+    "steps": [
+      {
+        "focus": "view-file-row-file-row"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "view-file-row-folder-space",
+    "from": "view-file-row-folder",
+    "steps": [
+      {
+        "focus": "view-file-row-folder-row"
+      },
+      {
+        "key": "Space"
+      }
+    ]
+  },
+  {
+    "id": "view-file-row-active-hover",
+    "from": "view-file-row-active",
+    "steps": [
+      {
+        "hover": "view-file-row-active-row"
+      }
+    ]
+  },
+  {
+    "id": "view-file-row-rtl-pressed",
+    "from": "view-file-row-rtl",
+    "steps": [
+      {
+        "press": "view-file-row-rtl-row"
+      }
+    ]
+  },
+  {
+    "id": "view-file-row-mobile-pressed",
+    "from": "view-file-row-mobile",
+    "steps": [
+      {
+        "press": "view-file-row-mobile-row"
+      }
+    ]
+  }
+]

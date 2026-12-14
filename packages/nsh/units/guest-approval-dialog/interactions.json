@@ -1,0 +1,75 @@
+[
+  {
+    "id": "guest-approval-dialog-opened",
+    "from": "guest-approval-dialog-closed",
+    "steps": [
+      { "press": "guest-approval-dialog-closed-trigger" },
+      { "waitFor": "guest-approval-dialog-closed-approve" }
+    ]
+  },
+  {
+    "id": "guest-approval-dialog-approve-hover",
+    "from": "guest-approval-dialog-base",
+    "steps": [
+      { "hover": "guest-approval-dialog-base-approve" }
+    ]
+  },
+  {
+    "id": "guest-approval-dialog-approved",
+    "from": "guest-approval-dialog-base",
+    "steps": [
+      { "press": "guest-approval-dialog-base-approve" },
+      { "waitFor": "guest-approval-dialog-base-trigger" }
+    ]
+  },
+  {
+    "id": "guest-approval-dialog-declined",
+    "from": "guest-approval-dialog-base",
+    "steps": [
+      { "press": "guest-approval-dialog-base-decline" },
+      { "waitFor": "guest-approval-dialog-base-trigger" }
+    ]
+  },
+  {
+    "id": "guest-approval-dialog-deferred",
+    "from": "guest-approval-dialog-base",
+    "steps": [
+      { "press": "guest-approval-dialog-base-later" },
+      { "waitFor": "guest-approval-dialog-base-trigger" }
+    ]
+  },
+  {
+    "id": "guest-approval-dialog-closed-by-button",
+    "from": "guest-approval-dialog-base",
+    "steps": [
+      { "press": "guest-approval-dialog-base-close" },
+      { "waitFor": "guest-approval-dialog-base-trigger" }
+    ]
+  },
+  {
+    "id": "guest-approval-dialog-closed-by-escape",
+    "from": "guest-approval-dialog-base",
+    "steps": [
+      { "key": "Escape" },
+      { "waitFor": "guest-approval-dialog-base-trigger" }
+    ]
+  },
+  {
+    "id": "guest-approval-dialog-declined-by-keyboard",
+    "from": "guest-approval-dialog-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "guest-approval-dialog-base-trigger" }
+    ]
+  },
+  {
+    "id": "guest-approval-dialog-busy-stays-open",
+    "from": "guest-approval-dialog-busy",
+    "steps": [
+      { "press": "guest-approval-dialog-busy-close" },
+      { "key": "Escape" },
+      { "waitFor": "guest-approval-dialog-busy-approve" }
+    ]
+  }
+]

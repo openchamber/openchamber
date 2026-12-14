@@ -6,28 +6,50 @@
 use nsh_core::prelude::*;
 
 mod code_fence;
-mod collation;
+ mod collation;
 mod composer_language;
 mod compression;
+mod browser_native;
+mod desktop;
+mod download;
+mod web_context_window;
+mod dev_tunnel;
 mod emoji;
 mod file_icons;
 mod files;
+pub mod highlight;
 pub mod idb_files;
+mod hosts;
+mod keep_awake;
+mod server_service;
+mod open_in;
+mod ssh;
 pub mod perf;
 pub mod routes;
+pub mod secure_store;
 mod sync;
 mod text_probe;
 pub mod transcript;
+mod web_file_download;
 
 pub use collation::Collation;
 pub use composer_language::{Chip, ComposerLanguage, LanguageContext, Reading, Segment, SessionLink};
 pub use compression::{Compression, CompressionCodec};
+pub use desktop::{DesktopCapabilities, DesktopNative, PathFilter, PickPaths};
 pub use emoji::{Emoji, EmojiMatch};
 pub use file_icons::FileIcons;
 pub use idb_files::{IdbFiles, IdbPosition};
-pub use files::{DroppedFile, DroppedFiles, FileDropEvent, FileDropZone};
+pub use files::{DroppedFile, DroppedFiles, FileDropEvent, FileDropZone, PastedFiles};
+pub use hosts::DesktopHosts;
+pub use ssh::DesktopSsh;
+pub use server_service::DesktopServer;
+pub use browser_native::BrowserNative;
+pub use dev_tunnel::{DevTunnel, RelayEvent};
+pub use open_in::DesktopOpenIn;
+pub use keep_awake::{KeepAwake, KeepAwakeState};
 pub use perf::Perf;
-pub use sync::{Data, MessageText, Workspace};
+pub use secure_store::SecureStore;
+pub use sync::{Data, Machines, MessageText, Workspace};
 pub use text_probe::{ImeStep, KeyTiming, TextProbe};
 pub use transcript::{PartImage, PartText, ToolDiff, ToolOutput, Transcript};
 
@@ -35,17 +57,36 @@ pub use transcript::{PartImage, PartText, ToolDiff, ToolOutput, Transcript};
 #[native_module("openchamber-native")]
 fn native(registry: &mut Registry) {
     collation::register();
+    highlight::install();
     nsh_base::set_default_terminal_emulator(ghostty_term::emulator);
+    if Native::terminal_trace_enabled() {
+        static REGISTERED: std::sync::Once = std::sync::Once::new();
+        REGISTERED.call_once(|| {
+            let info = serde_json::json!({ "registered": ghostty_term::preferred_emulator(), "at": "startup" });
+            eprintln!("[trace terminal] emulator +0ms {info}");
+        });
+    }
     registry
         .module::<Native>()
         .module::<Collation>()
+        .module::<DesktopNative>()
+        .module::<KeepAwake>()
+        .module::<DesktopHosts>()
+        .module::<DesktopSsh>()
+        .module::<DesktopServer>()
+        .module::<BrowserNative>()
+        .module::<DevTunnel>()
+        .module::<DesktopOpenIn>()
         .module::<Data>()
         .module::<Workspace>()
+        .module::<Machines>()
         .module::<TextProbe>()
         .module::<ComposerLanguage>()
         .module::<Emoji>()
         .module::<FileIcons>()
+        .module::<web_file_download::WebFileDownload>()
         .register::<FileDropZone>()
+        .module::<PastedFiles>()
         .module::<Perf>()
         .module::<Transcript>()
         .register::<MessageText>()
@@ -54,9 +95,12 @@ fn native(registry: &mut Registry) {
         .register::<ToolDiff>()
         .register::<ToolOutput>();
     registry.module::<routes::Pairing>().class::<routes::PairedHub>();
+    registry.class::<download::DesktopDownload>();
     registry.module::<routes::Routes>();
+    registry.module::<SecureStore>();
     registry.module::<Compression>().class::<CompressionCodec>();
     registry.module::<IdbFiles>();
+    registry.module::<web_context_window::WebContextWindow>();
 }
 
 /// Facts about the native half of the app.
@@ -65,6 +109,12 @@ pub struct Native;
 
 #[module]
 impl Native {
+    /// A release compiled without the test flag cannot enable terminal tracing at runtime.
+    pub fn terminal_trace_enabled() -> bool {
+        option_env!("OPENCHAMBER_NSH_TEST_BUILD") == Some("1")
+            && std::env::var("OPENCHAMBER_NSH_TEST_BUILD").is_ok_and(|value| value == "1")
+    }
+
     /// The version of this crate, so the TSX side can show which native build it runs on.
     pub fn version() -> String {
         env!("CARGO_PKG_VERSION").to_owned()

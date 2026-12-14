@@ -1,0 +1,113 @@
+diff --git a/crates/nsh-base/src/diff/layout.rs b/crates/nsh-base/src/diff/layout.rs
+index c019283..1226c31 100644
+--- a/crates/nsh-base/src/diff/layout.rs
++++ b/crates/nsh-base/src/diff/layout.rs
+@@ -161,7 +161,9 @@ impl Expansions {
+ /// `expansions` (a gap that would hide one line shows whole). Split: a
+ /// hunk's pairs (`DiffModel::pairs`) as rows, paired lines side by side
+ /// (`Modified`), the rest with an empty filler on the other side; unified:
+-/// the hunk's deleted lines, then its added lines. With patch headers
++/// between the lines a hunk deletes and adds back unchanged ([`same_lines`]),
++/// the deleted lines, then the added ones, and each such line deleted then
++/// added, as a web diff view orders them. With patch headers
+ /// (`options.headers`), every line shows and each header is a separator
+ /// before its hunk's first row.
+ pub(crate) fn rows(
+@@ -229,11 +231,33 @@ pub(crate) fn rows(
+                 }
+             }
+             Layout::Unified => {
+-                for line in hunk.old.clone() {
+-                    out.line(Some(line), None, Kind::Deleted, Some(gap));
+-                }
+-                for line in hunk.new.clone() {
+-                    out.line(None, Some(line), Kind::Added, Some(gap));
++                let a: Vec<&str> = hunk
++                    .old
++                    .clone()
++                    .map(|line| model.old_line(old, line))
++                    .collect();
++                let b: Vec<&str> = hunk
++                    .new
++                    .clone()
++                    .map(|line| model.new_line(new, line))
++                    .collect();
++                let (mut i, mut j) = (0, 0);
++                let ends = same_lines(&a, &b)
++                    .into_iter()
++                    .map(|(x, y)| (x, y, true))
++                    .chain([(a.len(), b.len(), false)]);
++                for (x, y, same) in ends {
++                    for line in i..x {
++                        out.line(Some(hunk.old.start + line), None, Kind::Deleted, Some(gap));
++                    }
++                    for line in j..y {
++                        out.line(None, Some(hunk.new.start + line), Kind::Added, Some(gap));
++                    }
++                    if same {
++                        out.line(Some(hunk.old.start + x), None, Kind::Deleted, Some(gap));
++                        out.line(None, Some(hunk.new.start + y), Kind::Added, Some(gap));
++                    }
++                    (i, j) = (x + 1, y + 1);
+                 }
+             }
+         }
+@@ -247,6 +271,39 @@ pub(crate) fn rows(
+     out.rows
+ }
+ 
++/// The lines `a` and `b` have in common, as (index in `a`, index in `b`) in
++/// order: their longest common subsequence of equal lines. Hunks of more than
++/// 64 lines on a side have none, the quadratic table being their only cost.
++fn same_lines(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
++    if a.is_empty() || b.is_empty() || a.len() > 64 || b.len() > 64 {
++        return Vec::new();
++    }
++    let mut table = vec![vec![0u16; b.len() + 1]; a.len() + 1];
++    for i in (0..a.len()).rev() {
++        for j in (0..b.len()).rev() {
++            table[i][j] = if a[i] == b[j] {
++                table[i + 1][j + 1] + 1
++            } else {
++                table[i + 1][j].max(table[i][j + 1])
++            };
++        }
++    }
++    let (mut i, mut j) = (0, 0);
++    let mut out = Vec::new();
++    while i < a.len() && j < b.len() {
++        if a[i] == b[j] {
++            out.push((i, j));
++            i += 1;
++            j += 1;
++        } else if table[i + 1][j] >= table[i][j + 1] {
++            i += 1;
++        } else {
++            j += 1;
++        }
++    }
++    out
++}
++
+ /// The first row of hunk `index` in `rows` (navigation).
+ pub(crate) fn hunk_row(rows: &[Row], index: usize) -> Option<usize> {
+     rows.iter()
+@@ -444,6 +501,18 @@ mod tests {
+         assert_eq!(hunk_row(&rows, 1), None);
+     }
+ 
++    #[test]
++    fn lines_deleted_and_added_back_anchor_the_unified_order() {
++        let a = ["        let previous = insert();"];
++        let b = [
++            "        self.bytes += len;",
++            "        let previous = insert();",
++            "        if let Some(old) = &previous {",
++        ];
++        assert_eq!(same_lines(&a, &b), vec![(0, 1)]);
++        assert!(same_lines(&["x"], &["y"]).is_empty());
++    }
++
+     #[test]
+     fn modified_pair_split_and_unified() {
+         let old = text(&["fn main() {", "    let value = 1;", "}"]);

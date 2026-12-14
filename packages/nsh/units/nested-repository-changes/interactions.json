@@ -1,0 +1,8 @@
+[
+  { "id": "nested-repository-changes-show-file", "from": "nested-repository-changes-base", "steps": [{ "press": "nested-repository-changes-base-file-src/very-long-project-name/feature-огляд.ts" }] },
+  { "id": "nested-repository-changes-close-file", "from": "nested-repository-changes-base", "steps": [{ "press": "nested-repository-changes-base-file-src/very-long-project-name/feature-огляд.ts" }, { "press": "nested-repository-changes-base-file-src/very-long-project-name/feature-огляд.ts" }] },
+  { "id": "nested-repository-changes-retry", "from": "nested-repository-changes-error", "steps": [{ "waitFor": "nested-repository-changes-error-retry" }, { "press": "nested-repository-changes-error-retry" }] },
+  { "id": "nested-repository-changes-large-expanded", "from": "nested-repository-changes-large", "steps": [{ "waitFor": "nested-repository-changes-large-file-src/very-long-project-name/feature-огляд.ts-render-anyway" }, { "press": "nested-repository-changes-large-file-src/very-long-project-name/feature-огляд.ts-render-anyway" }] },
+  { "id": "nested-repository-changes-project-hint", "from": "nested-repository-changes-base", "steps": [{ "hover": "nested-repository-changes-base-open-project" }] },
+  { "id": "nested-repository-changes-project-focus", "from": "nested-repository-changes-base", "steps": [{ "focus": "nested-repository-changes-base-open-project" }] }
+]

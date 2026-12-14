@@ -1,0 +1,63 @@
+[
+  {
+    "id": "project-settings-panel-switch-actions",
+    "from": "project-settings-panel",
+    "steps": [
+      {
+        "press": "project-settings-panel-tabs-actions"
+      }
+    ]
+  },
+  {
+    "id": "project-settings-panel-switch-worktrees",
+    "from": "project-settings-panel",
+    "steps": [
+      {
+        "press": "project-settings-panel-tabs-worktrees"
+      }
+    ]
+  },
+  {
+    "id": "project-settings-panel-switch-environment",
+    "from": "project-settings-panel",
+    "steps": [
+      {
+        "press": "project-settings-panel-tabs-environment"
+      }
+    ]
+  },
+  {
+    "id": "project-settings-panel-keyboard-actions",
+    "from": "project-settings-panel",
+    "steps": [
+      {
+        "focus": "project-settings-panel-tabs-actions"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "project-settings-panel-keyboard-close",
+    "from": "project-settings-panel",
+    "steps": [
+      {
+        "focus": "project-settings-panel-close"
+      },
+      {
+        "key": "Space"
+      }
+    ]
+  },
+  {
+    "id": "project-settings-panel-name-edited",
+    "from": "project-settings-panel",
+    "steps": [
+      {
+        "type": "project-settings-panel-header-name",
+        "text": "Revised name"
+      }
+    ]
+  }
+]

@@ -1,0 +1,102 @@
+[
+  {
+    "id": "usage-limit-reset-button-hover",
+    "from": "usage-limit-reset-button-base",
+    "steps": [{"hover": "usage-limit-reset-button-base"}, {"waitFor": "usage-limit-reset-button-base-tooltip"}]
+  },
+  {
+    "id": "usage-limit-reset-button-dated-tooltip",
+    "from": "usage-limit-reset-button-weekly",
+    "steps": [{"hover": "usage-limit-reset-button-weekly"}, {"waitFor": "usage-limit-reset-button-weekly-tooltip"}]
+  },
+  {
+    "id": "usage-limit-reset-button-disabled-tooltip",
+    "from": "usage-limit-reset-button-disabled",
+    "steps": [{"hover": "usage-limit-reset-button-disabled"}, {"waitFor": "usage-limit-reset-button-disabled-tooltip"}]
+  },
+  {
+    "id": "usage-limit-reset-button-vscode-tooltip",
+    "from": "usage-limit-reset-button-base",
+    "steps": [{"press": "usage-limit-reset-button-vscode"}, {"hover": "usage-limit-reset-button-base"}, {"waitFor": "usage-limit-reset-button-base-tooltip"}]
+  },
+  {
+    "id": "usage-limit-reset-button-session-dialog",
+    "from": "usage-limit-reset-button-base",
+    "steps": [{"press": "usage-limit-reset-button-base"}, {"waitFor": "usage-limit-reset-button-base-dialog"}]
+  },
+  {
+    "id": "usage-limit-reset-button-weekly-dialog",
+    "from": "usage-limit-reset-button-weekly",
+    "steps": [{"press": "usage-limit-reset-button-weekly"}, {"waitFor": "usage-limit-reset-button-weekly-dialog"}]
+  },
+  {
+    "id": "usage-limit-reset-button-general-dialog",
+    "from": "usage-limit-reset-button-general",
+    "steps": [{"press": "usage-limit-reset-button-general"}, {"waitFor": "usage-limit-reset-button-general-dialog"}]
+  },
+  {
+    "id": "usage-limit-reset-button-model-dialog",
+    "from": "usage-limit-reset-button-model",
+    "steps": [{"press": "usage-limit-reset-button-model"}, {"waitFor": "usage-limit-reset-button-model-dialog"}]
+  },
+  {
+    "id": "usage-limit-reset-button-empty-model-dialog",
+    "from": "usage-limit-reset-button-empty-model",
+    "steps": [{"press": "usage-limit-reset-button-empty-model"}, {"waitFor": "usage-limit-reset-button-empty-model-dialog"}]
+  },
+  {
+    "id": "usage-limit-reset-button-narrow-dialog",
+    "from": "usage-limit-reset-button-narrow",
+    "steps": [{"press": "usage-limit-reset-button-narrow"}, {"waitFor": "usage-limit-reset-button-narrow-dialog"}]
+  },
+  {
+    "id": "usage-limit-reset-button-translated-dialog",
+    "from": "usage-limit-reset-button-rtl",
+    "steps": [{"press": "usage-limit-reset-button-language"}, {"waitFor": "usage-limit-reset-button-language-ready"}, {"press": "usage-limit-reset-button-rtl"}, {"waitFor": "usage-limit-reset-button-rtl-dialog"}]
+  },
+  {
+    "id": "usage-limit-reset-button-keyboard-focus",
+    "from": "usage-limit-reset-button-base",
+    "steps": [{"key": "Tab"}]
+  },
+  {
+    "id": "usage-limit-reset-button-escape",
+    "from": "usage-limit-reset-button-base",
+    "steps": [{"key": "Tab"}, {"key": "Enter"}, {"waitFor": "usage-limit-reset-button-base-dialog"}, {"key": "Escape"}]
+  },
+  {
+    "id": "usage-limit-reset-button-keyboard-cancel",
+    "from": "usage-limit-reset-button-base",
+    "steps": [{"key": "Tab"}, {"key": "Space"}, {"waitFor": "usage-limit-reset-button-base-dialog"}, {"key": "Enter"}]
+  },
+  {
+    "id": "usage-limit-reset-button-cancelled",
+    "from": "usage-limit-reset-button-base",
+    "steps": [{"press": "usage-limit-reset-button-base"}, {"waitFor": "usage-limit-reset-button-base-dialog"}, {"press": "usage-limit-reset-button-base-cancel"}]
+  },
+  {
+    "id": "usage-limit-reset-button-close-control",
+    "from": "usage-limit-reset-button-base",
+    "steps": [{"press": "usage-limit-reset-button-base"}, {"waitFor": "usage-limit-reset-button-base-dialog"}, {"key": "Tab"}, {"key": "Tab"}, {"key": "Enter"}]
+  },
+  {
+    "id": "usage-limit-reset-button-pending",
+    "from": "usage-limit-reset-button-pending-request",
+    "steps": [{"press": "usage-limit-reset-button-pending-request"}, {"waitFor": "usage-limit-reset-button-pending-request-dialog"}, {"press": "usage-limit-reset-button-pending-request-confirm"}, {"waitFor": "usage-limit-reset-button-release"}]
+  },
+  {
+    "id": "usage-limit-reset-button-used",
+    "from": "usage-limit-reset-button-weekly",
+    "steps": [{"press": "usage-limit-reset-button-weekly"}, {"waitFor": "usage-limit-reset-button-weekly-dialog"}, {"key": "Tab"}, {"key": "Enter"}, {"waitFor": "usage-limit-reset-button-toast"}]
+  },
+  {
+    "id": "usage-limit-reset-button-failed",
+    "from": "usage-limit-reset-button-failed-request",
+    "steps": [{"press": "usage-limit-reset-button-failed-request"}, {"waitFor": "usage-limit-reset-button-failed-request-dialog"}, {"press": "usage-limit-reset-button-failed-request-confirm"}, {"waitFor": "usage-limit-reset-button-toast"}]
+  },
+  {
+    "id": "usage-limit-reset-button-unconfirmed",
+    "from": "usage-limit-reset-button-unconfirmed-request",
+    "steps": [{"press": "usage-limit-reset-button-unconfirmed-request"}, {"waitFor": "usage-limit-reset-button-unconfirmed-request-dialog"}, {"press": "usage-limit-reset-button-unconfirmed-request-confirm"}, {"waitFor": "usage-limit-reset-button-toast"}]
+  }
+]

@@ -1,0 +1,25 @@
+[
+  {
+    "id": "worktree-work-row-hover",
+    "from": "worktree-work-row",
+    "steps": [
+      { "hover": "worktree-work-row-tree-open" }
+    ]
+  },
+  {
+    "id": "worktree-work-row-expandable-hover",
+    "from": "worktree-work-row",
+    "steps": [
+      { "hover": "worktree-work-row-tree-expandable-open" }
+    ]
+  },
+  { "id": "worktree-work-row-keyboard-open", "from": "worktree-work-row", "steps": [{ "focus": "worktree-work-row-tree-open" }, { "key": "Enter" }] },
+  { "id": "worktree-work-row-keyboard-collapse", "from": "worktree-work-row", "steps": [{ "focus": "worktree-work-row-tree-expandable-toggle" }, { "key": "Space" }] },
+  { "id": "worktree-work-row-add-chat", "from": "worktree-work-row", "steps": [{ "press": "worktree-work-row-mobile-new-chat" }] },
+  { "id": "worktree-work-row-show-menu", "from": "worktree-work-row", "steps": [{ "press": "worktree-work-row-mobile-menu-trigger" }, { "waitFor": "worktree-work-row-mobile-menu-rename" }] },
+  { "id": "worktree-work-row-rename-start", "from": "worktree-work-row", "steps": [{ "press": "worktree-work-row-mobile-menu-trigger" }, { "press": "worktree-work-row-mobile-menu-rename" }, { "waitFor": "worktree-work-row-mobile-rename-input" }] },
+  { "id": "worktree-work-row-rename-submit", "from": "worktree-work-row", "steps": [{ "press": "worktree-work-row-mobile-menu-trigger" }, { "press": "worktree-work-row-mobile-menu-rename" }, { "type": "worktree-work-row-mobile-rename-input", "text": "New title" }, { "key": "Enter" }] },
+  { "id": "worktree-work-row-rename-cancel", "from": "worktree-work-row", "steps": [{ "press": "worktree-work-row-mobile-menu-trigger" }, { "press": "worktree-work-row-mobile-menu-rename" }, { "type": "worktree-work-row-mobile-rename-input", "text": "Discard this" }, { "key": "Escape" }] },
+  { "id": "worktree-work-row-marks-hidden", "from": "worktree-work-row-marks-scoped", "steps": [{ "press": "worktree-work-row-marks-scoped-change-scope" }] },
+  { "id": "worktree-work-row-machine-tooltip", "from": "worktree-work-row-machine", "steps": [{ "hover": "worktree-work-row-machine-open" }] }
+]

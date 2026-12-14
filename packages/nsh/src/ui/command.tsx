@@ -22,6 +22,7 @@ export type CommandProps = {
   items: CommandListItem[];
   placeholder?: string;
   empty?: string;
+  emptyClass?: string;
   query?: string;
   defaultQuery?: string;
   onQueryChange?: (query: string) => void;
@@ -37,6 +38,8 @@ export type CommandProps = {
   itemClass?: (item: CommandListItem) => string | undefined;
   accessibilityLabel?: string;
   class?: string;
+  searchBarClass?: string;
+  searchClass?: string;
   listClass?: string;
   separatorClass?: string;
   groupClass?: string;
@@ -44,6 +47,7 @@ export type CommandProps = {
   separator?: boolean;
   renderGroup?: (heading: string) => JSX.Element;
   searchAtBottom?: boolean;
+  fitContent?: boolean;
   testID?: string;
   ref?: (ref: CommandRef) => void;
 };
@@ -87,7 +91,7 @@ export function Command(props: CommandProps) {
   };
   const rowID = (id: string) => (props.testID ? `${props.testID}-${id}` : undefined);
   return (
-    <View class="w-full h-full min-h-0 flex-1" onFocusIn={bind} onFocusOut={release}>
+    <View class={props.fitContent ? "w-full min-h-0" : "w-full h-full min-h-0 flex-1"} onFocusIn={bind} onFocusOut={release}>
     <BaseCommand
       ref={node => { host = node; registerField(node); props.ref?.(node); }}
       testID={props.testID ? `${props.testID}-root` : undefined}
@@ -113,12 +117,12 @@ export function Command(props: CommandProps) {
         props.onHighlightChange?.(highlighted);
       }}
       onCancel={() => props.onCancel?.()}
-      class={`h-full w-full flex-1 ${props.searchAtBottom ? "flex-col-reverse" : "flex-col"} overflow-hidden rounded-[12px] text-surface-elevated-foreground ${props.class ?? ""}`}
-      searchBarClass={`h-8 flex-row items-center gap-2 ${props.searchAtBottom ? "border-t" : "border-b"} border-border px-3`}
+      class={`w-full ${props.fitContent ? "" : "h-full flex-1"} ${props.searchAtBottom ? "flex-col-reverse" : "flex-col"} overflow-hidden rounded-[12px] text-surface-elevated-foreground ${props.class ?? ""}`}
+      searchBarClass={`${props.searchBarClass ?? "h-8"} flex-row items-center gap-2 ${props.searchAtBottom ? "border-t" : "border-b"} border-border px-3`}
       searchPrefix={props.leading ?? <Icon name="search" class="size-4 opacity-50" />}
       searchSuffix={props.trailing}
-      searchClass="h-8 min-w-0 flex-1 rounded-[9px] bg-transparent py-2 text-[12.5px] leading-[18px] placeholder:text-muted-foreground disabled:opacity-50"
-      listClass={`${shown().length === 0 ? "h-0" : shown().some((item) => item.group) ? "flex-1 pl-1 pr-2.5 pb-1" : "flex-1 pr-1.5"} min-h-0 ${props.listClass ?? ""}`}
+      searchClass={`min-w-0 flex-1 rounded-[9px] bg-transparent placeholder:text-muted-foreground disabled:opacity-50 ${props.searchClass ?? "h-8 py-2 text-[12.5px] leading-[18px]"}`}
+      listClass={`${shown().length === 0 ? "h-0" : props.fitContent ? "" : shown().some((item) => item.group) ? "flex-1 pl-1 pr-2.5 pb-1" : "flex-1 pr-1.5"} min-h-0 ${props.listClass ?? ""}`}
       groupClass={props.groupClass ?? "mt-1"}
       separator={props.separator}
       renderGroup={(group) => props.renderGroup ? props.renderGroup(group.heading) : (
@@ -134,7 +138,7 @@ export function Command(props: CommandProps) {
       empty={
         <Text
           testID={props.testID ? `${props.testID}-empty` : undefined}
-          class="mr-1.5 py-6 text-center text-[13.5px] leading-[20px]"
+          class={`mr-1.5 py-6 text-center text-[13.5px] leading-[20px]${props.emptyClass ? ` ${props.emptyClass}` : ""}`}
         >
           {props.empty ?? ""}
         </Text>

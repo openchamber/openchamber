@@ -1,0 +1,67 @@
+[
+  {
+    "id": "scheduled-tasks-dialog-scope-hover",
+    "from": "scheduled-tasks-dialog-base",
+    "steps": [{ "hover": "scheduled-tasks-dialog-base-scope-empty" }]
+  },
+  {
+    "id": "scheduled-tasks-dialog-scope-keyboard",
+    "from": "scheduled-tasks-dialog-base",
+    "steps": [{ "focus": "scheduled-tasks-dialog-base-scope-empty" }, { "key": "Enter" }, { "waitFor": "scheduled-tasks-dialog-base-empty" }]
+  },
+  {
+    "id": "scheduled-tasks-dialog-mobile-options",
+    "from": "scheduled-tasks-dialog-narrow",
+    "steps": [{ "focus": "scheduled-tasks-dialog-narrow-project" }, { "key": "ArrowDown" }, { "waitFor": "scheduled-tasks-dialog-narrow-project-item-empty" }]
+  },
+  {
+    "id": "scheduled-tasks-dialog-mobile-options-dismissed",
+    "from": "scheduled-tasks-dialog-narrow",
+    "steps": [{ "press": "scheduled-tasks-dialog-narrow-project" }, { "waitFor": "scheduled-tasks-dialog-narrow-project-item-empty" }, { "key": "Escape" }]
+  },
+  {
+    "id": "scheduled-tasks-dialog-mobile-project-selected",
+    "from": "scheduled-tasks-dialog-narrow",
+    "steps": [{ "press": "scheduled-tasks-dialog-narrow-project" }, { "press": "scheduled-tasks-dialog-narrow-project-item-empty" }, { "waitFor": "scheduled-tasks-dialog-narrow-empty" }]
+  },
+  {
+    "id": "scheduled-tasks-dialog-paused",
+    "from": "scheduled-tasks-dialog-base",
+    "steps": [{ "waitFor": "scheduled-tasks-dialog-base-task-digest-enabled" }, { "focus": "scheduled-tasks-dialog-base-task-digest-enabled" }, { "key": "Space" }]
+  },
+  {
+    "id": "scheduled-tasks-dialog-loop-enabled",
+    "from": "scheduled-tasks-dialog-base",
+    "steps": [{ "waitFor": "scheduled-tasks-dialog-base-task-loop-toggle-label" }, { "press": "scheduled-tasks-dialog-base-task-loop-toggle-label" }]
+  },
+  {
+    "id": "scheduled-tasks-dialog-new-editor",
+    "from": "scheduled-tasks-dialog-base",
+    "steps": [{ "focus": "scheduled-tasks-dialog-base-new" }, { "key": "Enter" }]
+  },
+  {
+    "id": "scheduled-tasks-dialog-edit-editor",
+    "from": "scheduled-tasks-dialog-base",
+    "steps": [{ "waitFor": "scheduled-tasks-dialog-base-task-digest-edit" }, { "press": "scheduled-tasks-dialog-base-task-digest-edit" }]
+  },
+  {
+    "id": "scheduled-tasks-dialog-edited-loop-file",
+    "from": "scheduled-tasks-dialog-base",
+    "steps": [{ "waitFor": "scheduled-tasks-dialog-base-task-loop-edit" }, { "press": "scheduled-tasks-dialog-base-task-loop-edit" }]
+  },
+  {
+    "id": "scheduled-tasks-dialog-running-request",
+    "from": "scheduled-tasks-dialog-base",
+    "steps": [{ "waitFor": "scheduled-tasks-dialog-base-task-digest-run" }, { "press": "scheduled-tasks-dialog-base-task-digest-run" }]
+  },
+  {
+    "id": "scheduled-tasks-dialog-session-opened",
+    "from": "scheduled-tasks-dialog-base",
+    "steps": [{ "waitFor": "scheduled-tasks-dialog-base-task-digest-open" }, { "press": "scheduled-tasks-dialog-base-task-digest-open" }]
+  },
+  {
+    "id": "scheduled-tasks-dialog-task-deleted",
+    "from": "scheduled-tasks-dialog-base",
+    "steps": [{ "waitFor": "scheduled-tasks-dialog-base-task-digest-delete" }, { "press": "scheduled-tasks-dialog-base-task-digest-delete" }]
+  }
+]

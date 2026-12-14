@@ -1,0 +1,6 @@
+[
+  { "id": "primary-branch-hover", "from": "primary-repository", "steps": [{ "hover": "primary-repository-branch" }] },
+  { "id": "primary-space-hover", "from": "primary-space", "steps": [{ "hover": "primary-space-space" }, { "waitFor": "primary-space-space" }] },
+  { "id": "primary-machine-focus", "from": "primary-machine", "steps": [{ "focus": "primary-machine-machine" }] },
+  { "id": "primary-cache-hit-hover", "from": "primary-session", "steps": [{ "hover": "primary-session-cache-hit" }] }
+]

@@ -1,0 +1,10 @@
+[
+  { "id": "markdown-code-unwrapped", "from": "markdown-code-long", "steps": [{ "press": "markdown-code-long-wrap" }] },
+  { "id": "markdown-code-copied", "from": "markdown-code-base", "steps": [{ "press": "markdown-code-base-copy" }] },
+  { "id": "markdown-code-keyboard-wrap", "from": "markdown-code-base", "steps": [{ "focus": "markdown-code-base-wrap" }, { "key": "Space" }] },
+  { "id": "markdown-code-keyboard-copy", "from": "markdown-code-base", "steps": [{ "focus": "markdown-code-base-copy" }, { "key": "Enter" }] },
+  { "id": "markdown-code-refused-copy", "from": "markdown-code-copy-failed", "steps": [{ "press": "markdown-code-copy-failed-copy" }] },
+  { "id": "markdown-code-copy-after-disposal", "from": "markdown-code-copy-deferred", "steps": [{ "press": "markdown-code-copy-deferred-copy" }, { "press": "markdown-code-copy-deferred-unmount" }, { "press": "markdown-code-copy-deferred-resolve" }, { "press": "markdown-code-copy-deferred-unmount" }, { "waitFor": "markdown-code-copy-deferred-copy" }] },
+  { "id": "markdown-code-copy-tooltip", "from": "markdown-code-base", "steps": [{ "hover": "markdown-code-base-copy" }] },
+  { "id": "markdown-code-wrap-tooltip", "from": "markdown-code-base", "steps": [{ "hover": "markdown-code-base-wrap" }] }
+]

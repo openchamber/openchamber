@@ -1,0 +1,7 @@
+[
+  {"id":"assistant-message-body-expanded-error","from":"assistant-message-body-long-error","steps":[{"focus":"assistant-message-body-long-error-long-error-toggle"},{"key":"Enter"}]},
+  {"id":"assistant-message-body-response-open","from":"assistant-message-body-error-details","steps":[{"focus":"assistant-message-body-error-details-details-trigger"},{"key":"Enter"}]},
+  {"id":"assistant-message-body-response-collapsed","from":"assistant-message-body-error-details","steps":[{"press":"assistant-message-body-error-details-details-trigger"},{"press":"assistant-message-body-error-details-details-trigger"}]},
+  {"id":"assistant-message-body-footer-sheet","from":"assistant-message-body-touch-footer","steps":[{"focus":"assistant-message-body-touch-footer-footer-more"},{"key":"Enter"}]},
+  {"id":"assistant-message-body-footer-copied","from":"assistant-message-body-touch-footer","steps":[{"press":"assistant-message-body-touch-footer-footer-more"},{"waitFor":"assistant-message-body-touch-footer-footer-sheet-copy"},{"press":"assistant-message-body-touch-footer-footer-sheet-copy"}]}
+]

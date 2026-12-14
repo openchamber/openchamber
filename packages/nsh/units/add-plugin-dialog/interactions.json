@@ -1,0 +1,149 @@
+[
+  {
+    "id": "add-plugin-dialog-opened",
+    "from": "add-plugin-dialog-closed",
+    "steps": [
+      { "press": "add-plugin-dialog-trigger" },
+      { "waitFor": "add-plugin-dialog-spec" }
+    ]
+  },
+  {
+    "id": "add-plugin-dialog-path",
+    "from": "add-plugin-dialog",
+    "steps": [
+      { "press": "add-plugin-dialog-tabs-path" },
+      { "type": "add-plugin-dialog-spec", "text": "/work/plugin.ts" }
+    ]
+  },
+  {
+    "id": "add-plugin-dialog-file",
+    "from": "add-plugin-dialog",
+    "steps": [
+      { "press": "add-plugin-dialog-tabs-file" },
+      { "waitFor": "add-plugin-dialog-content-field" }
+    ]
+  },
+  {
+    "id": "add-plugin-dialog-configured",
+    "from": "add-plugin-dialog",
+    "steps": [
+      { "type": "add-plugin-dialog-spec", "text": "  example-plugin@1.2.3  " },
+      { "type": "add-plugin-dialog-options-field", "text": "{\"enabled\":true}" },
+      { "press": "add-plugin-dialog-radio-project" }
+    ]
+  },
+  {
+    "id": "add-plugin-dialog-options-invalid",
+    "from": "add-plugin-dialog",
+    "steps": [
+      { "type": "add-plugin-dialog-spec", "text": "example-plugin" },
+      { "type": "add-plugin-dialog-options-field", "text": "[]" },
+      { "waitFor": "add-plugin-dialog-options-invalid" }
+    ]
+  },
+  {
+    "id": "add-plugin-dialog-filename-invalid",
+    "from": "add-plugin-dialog",
+    "steps": [
+      { "press": "add-plugin-dialog-tabs-file" },
+      { "type": "add-plugin-dialog-filename", "text": "invalid-name.json" },
+      { "type": "add-plugin-dialog-content-field", "text": "export {};" },
+      { "waitFor": "add-plugin-dialog-filename-invalid" }
+    ]
+  },
+  {
+    "id": "add-plugin-dialog-file-ready",
+    "from": "add-plugin-dialog",
+    "steps": [
+      { "press": "add-plugin-dialog-tabs-file" },
+      { "type": "add-plugin-dialog-filename", "text": "  custom-plugin.ts  " },
+      { "type": "add-plugin-dialog-content-field", "text": "export {};\n" },
+      { "press": "add-plugin-dialog-scope-project" }
+    ]
+  },
+  {
+    "id": "add-plugin-dialog-rtl-long",
+    "from": "add-plugin-dialog-rtl",
+    "steps": [
+      { "type": "add-plugin-dialog-spec", "text": "@example-organization/a-very-long-plugin-package-name-that-does-not-fit-inside-the-dialog-text-field@1.2.3" },
+      { "type": "add-plugin-dialog-options-field", "text": "{\"label\":\"مثال على نص طويل لإعدادات المكوّن الإضافي\"}" }
+    ]
+  },
+  {
+    "id": "add-plugin-dialog-rejected",
+    "from": "add-plugin-dialog-rejects",
+    "steps": [
+      { "type": "add-plugin-dialog-spec", "text": "unknown-plugin" },
+      { "press": "add-plugin-dialog-submit" },
+      { "waitFor": "add-plugin-dialog-spec-rejected" }
+    ]
+  },
+  {
+    "id": "add-plugin-dialog-submitting",
+    "from": "add-plugin-dialog-slow",
+    "steps": [
+      { "type": "add-plugin-dialog-spec", "text": "example-plugin" },
+      { "press": "add-plugin-dialog-submit" },
+      { "waitFor": "add-plugin-dialog-loading" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "add-plugin-dialog-canceled",
+    "from": "add-plugin-dialog",
+    "steps": [
+      { "press": "add-plugin-dialog-cancel" },
+      { "waitFor": "add-plugin-dialog-trigger" }
+    ]
+  },
+  {
+    "id": "add-plugin-dialog-options-focused",
+    "from": "add-plugin-dialog",
+    "steps": [
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "add-plugin-dialog-escaped",
+    "from": "add-plugin-dialog",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Escape" },
+      { "waitFor": "add-plugin-dialog-trigger" }
+    ]
+  },
+  {
+    "id": "add-plugin-dialog-submit-hover",
+    "from": "add-plugin-dialog",
+    "steps": [
+      { "type": "add-plugin-dialog-spec", "text": "example-plugin" },
+      { "hover": "add-plugin-dialog-submit" }
+    ]
+  },
+  {
+    "id": "add-plugin-dialog-created",
+    "from": "add-plugin-dialog",
+    "steps": [
+      { "type": "add-plugin-dialog-spec", "text": "example-plugin" },
+      { "press": "add-plugin-dialog-submit" },
+      { "waitFor": "add-plugin-dialog-trigger" }
+    ]
+  },
+  {
+    "id": "add-plugin-dialog-restart-required",
+    "from": "add-plugin-dialog-reload-fails",
+    "steps": [
+      { "type": "add-plugin-dialog-spec", "text": "example-plugin" },
+      { "press": "add-plugin-dialog-submit" },
+      { "waitFor": "add-plugin-dialog-trigger" }
+    ]
+  },
+  {
+    "id": "add-plugin-dialog-create-error",
+    "from": "add-plugin-dialog-fails",
+    "steps": [
+      { "type": "add-plugin-dialog-spec", "text": "example-plugin" },
+      { "press": "add-plugin-dialog-submit" }
+    ]
+  }
+]

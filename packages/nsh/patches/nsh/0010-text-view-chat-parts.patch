@@ -1,0 +1,318 @@
+diff --git a/crates/nsh-base/src/text_view/parts.rs b/crates/nsh-base/src/text_view/parts.rs
+index 012c767..69b1c10 100644
+--- a/crates/nsh-base/src/text_view/parts.rs
++++ b/crates/nsh-base/src/text_view/parts.rs
+@@ -112,6 +112,10 @@ parts! {
+     unordered_list => UnorderedList,
+     /// Every item (a row: its marker, then its blocks).
+     list_item => ListItem,
++    /// The items of numbered lists, after `listItem`.
++    ordered_list_item => OrderedListItem,
++    /// The items of bulleted lists, after `listItem`.
++    unordered_list_item => UnorderedListItem,
+     /// The marker of an item (`•`, `◦`, `▪` by depth, or `1.`): placed
+     /// over the indent, right-aligned against the item's content.
+     list_marker => ListMarker,
+@@ -128,6 +132,8 @@ parts! {
+     /// over its top right corner (only with actions); with
+     /// `codeBlockHeader`, a row across the block's top with its language.
+     code_block_header => CodeBlockHeader,
++    /// Each action of a code block (a ghost button around its icon).
++    code_block_action => CodeBlockAction,
+     /// The language named in a code block's header (`codeBlockHeader`).
+     code_block_language => CodeBlockLanguage,
+     /// The column of a code block's line numbers (`codeBlockLineNumbers`),
+@@ -147,6 +153,8 @@ parts! {
+     keyboard => Keyboard,
+     /// Strong text (semibold).
+     strong => Strong,
++    /// Strong text in a quotation, after `strong`.
++    blockquote_strong => BlockquoteStrong,
+     /// Emphasized text (italic).
+     emphasis => Emphasis,
+     /// Struck-through text.
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index 5f2256e..6f21359 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -114,6 +114,11 @@ pub struct TextViewProps {
+     /// wider than the view scrolls sideways.
+     #[prop(default = true)]
+     pub table_cell_wrap: Prop<bool>,
++    /// Whether a wrapping table's columns shrink no further than their
++    /// widest word, as a browser's automatic table layout does (default
++    /// false: about half their content, at least 10 rems).
++    #[prop(default)]
++    pub table_word_floor: Prop<bool>,
+     /// Shown inline at the end of the last block (a streaming reply's
+     /// caret).
+     pub streaming_caret: Prop<Option<Slot>>,
+@@ -749,6 +754,7 @@ struct Cx {
+     code_wrap: bool,
+     table_scrollbar: bool,
+     table_cell_wrap: bool,
++    table_word_floor: bool,
+     caret: Option<Slot>,
+     render_custom: Option<Renderer<CustomNode>>,
+     render_code_block: Option<Renderer<CodeBlock>>,
+@@ -769,6 +775,9 @@ struct Cx {
+     /// Inside a checked task item's content: its muted, struck-through
+     /// style is inherited, so the items nested in it reset it.
+     in_done: std::cell::Cell<bool>,
++    /// Inside a quotation's blocks: its strong text takes
++    /// `blockquoteStrong` too.
++    in_quote: std::cell::Cell<bool>,
+     /// Which task item of the document the next one made is (a copy keeps
+     /// its place, for content made later).
+     task: std::cell::Cell<u32>,
+@@ -802,6 +811,7 @@ impl Cx {
+             code_wrap: props.code_block_wrap.get(),
+             table_scrollbar: props.table_scrollbar.get(),
+             table_cell_wrap: props.table_cell_wrap.get(),
++            table_word_floor: props.table_word_floor.get(),
+             caret: props.streaming_caret.get(),
+             render_custom: props.render_custom.get(),
+             render_code_block: props.render_code_block.get(),
+@@ -823,6 +833,7 @@ impl Cx {
+             caret_placed: Rc::default(),
+             list_depth: std::cell::Cell::new(0),
+             in_done: std::cell::Cell::new(false),
++            in_quote: std::cell::Cell::new(false),
+             task: std::cell::Cell::new(0),
+             line: std::cell::Cell::new(BODY_SIZE * BODY_LINE),
+             link: std::cell::RefCell::new(None),
+@@ -1060,16 +1071,21 @@ impl Cx {
+                         key,
+                         tail,
+                     )),
+-                    false => self.blocks(
+-                        column
+-                            .text_color(move || theme().foreground.opacity(0.8))
+-                            .border_l(px(2.0))
+-                            .border_color(strong_border)
+-                            .ps(px(BODY_SIZE * 0.9)),
+-                        children,
+-                        key,
+-                        tail,
+-                    ),
++                    false => {
++                        let in_quote = self.in_quote.replace(true);
++                        let quote = self.blocks(
++                            column
++                                .text_color(move || theme().foreground.opacity(0.8))
++                                .border_l(px(2.0))
++                                .border_color(strong_border)
++                                .ps(px(BODY_SIZE * 0.9)),
++                            children,
++                            key,
++                            tail,
++                        );
++                        self.in_quote.set(in_quote);
++                        quote
++                    }
+                 };
+                 self.part(quote, Part::Blockquote).into_element()
+             }
+@@ -1412,7 +1428,18 @@ impl Cx {
+             let in_done = self.in_done.replace(done);
+             let content = self.blocks(content, &item.children, &key, tail && i + 1 == n);
+             self.in_done.set(in_done);
+-            self.part(row, Part::ListItem)
++            // An item whose text starts in a right-to-left script is laid
++            // out from the right (its indent and marker on the right), as a
++            // browser lays out an item of `dir="auto"`.
++            let row = row.when(!terminal && item_rtl(&item.children), |v| {
++                v.direction(LayoutDirection::Rtl)
++            });
++            let kind = if ordered {
++                Part::OrderedListItem
++            } else {
++                Part::UnorderedListItem
++            };
++            self.parts(row, &[Part::ListItem, kind])
+                 .child(before)
+                 .child(self.part(content, Part::ListItemContent))
+         });
+@@ -2051,7 +2078,7 @@ impl Cx {
+         let id = action.id.clone();
+         let hovered = theme().foreground.opacity(0.08);
+         let pressed = theme().foreground.opacity(0.14);
+-        view()
++        let button = view()
+             .min_w(px(24.0))
+             .h(px(24.0))
+             .px(px(5.0))
+@@ -2059,7 +2086,8 @@ impl Cx {
+             .items_center()
+             .justify_center()
+             .hover(|s| s.bg(hovered))
+-            .active(|s| s.bg(pressed))
++            .active(|s| s.bg(pressed));
++        self.part(button, Part::CodeBlockAction)
+             .role(AccessibilityRole::Button)
+             .label(label)
+             .on_press(move || {
+@@ -2108,11 +2136,11 @@ impl Cx {
+             }
+             None
+         };
+-        let wrap = self.table_cell_wrap;
++        let (wrap, word) = (self.table_cell_wrap, self.table_word_floor);
+         let floors: Vec<f32> = (0..columns)
+             .map(|c| {
+                 let cells = std::iter::once(&table.head).chain(&table.rows);
+-                column_floor(cells.filter_map(|row| at(row, c).map(|i| &row[i])), wrap)
++                column_floor(cells.filter_map(|row| at(row, c).map(|i| &row[i])), wrap, word)
+             })
+             .collect();
+         let tracks = grid_tracks(&floors);
+@@ -2169,13 +2197,13 @@ impl Cx {
+         align: Vec<ColumnAlign>,
+     ) -> AnyElement {
+         let cache = std::cell::RefCell::new(GridRowCache::default());
+-        let wrap = self.table_cell_wrap;
++        let (wrap, word) = (self.table_cell_wrap, self.table_word_floor);
+         let projection = computed(move || {
+             row.with(|r| {
+                 let Block::Table(table) = &*r.block else {
+                     return Vec::new();
+                 };
+-                cache.borrow_mut().update(table, columns, wrap)
++                cache.borrow_mut().update(table, columns, wrap, word)
+             })
+         });
+         let floors = computed(move || {
+@@ -2430,12 +2458,18 @@ impl Cx {
+     fn inline(&self, inline: &Inline, key: &str) -> AnyElement {
+         match inline {
+             Inline::Text { text: t } => text(t.clone()).into_element(),
+-            Inline::Strong { content } => self
+-                .part(
++            Inline::Strong { content } => {
++                let parts: &[Part] = if self.in_quote.get() {
++                    &[Part::Strong, Part::BlockquoteStrong]
++                } else {
++                    &[Part::Strong]
++                };
++                self.parts(
+                     self.span(content, key).font_weight(FontWeight::SEMIBOLD),
+-                    Part::Strong,
++                    parts,
+                 )
+-                .into_element(),
++                .into_element()
++            }
+             Inline::Emphasis { content } => self
+                 .part(self.span(content, key).italic(), Part::Emphasis)
+                 .into_element(),
+@@ -3045,6 +3079,22 @@ fn strong_border() -> AdaptiveColor {
+     theme().foreground.opacity(0.15)
+ }
+ 
++/// Whether an item's text starts in a right-to-left script: its first
++/// strong character (a letter) is Hebrew, Arabic, Syriac, Thaana, N'Ko,
++/// Samaritan, Mandaic or one of their presentation forms.
++fn item_rtl(children: &[Block]) -> bool {
++    let Some(Block::Paragraph { content, .. }) = children.first() else {
++        return false;
++    };
++    let mut text = String::new();
++    super::document::inline_text(content, &mut text);
++    text.chars()
++        .find(|c| c.is_alphabetic())
++        .is_some_and(|c| {
++            matches!(c as u32, 0x0590..=0x08ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff | 0x10800..=0x10fff | 0x1e800..=0x1efff)
++        })
++}
++
+ /// Code in text: monospace, smaller, on a rounded background (the text's
+ /// color, faint, so it shows on any surface).
+ fn code_span(span: Text) -> Text {
+@@ -3259,7 +3309,7 @@ struct GridRow {
+ struct GridRowCache(Vec<GridRow>);
+ 
+ impl GridRowCache {
+-    fn update(&mut self, table: &Table, columns: usize, wrap: bool) -> Vec<GridRow> {
++    fn update(&mut self, table: &Table, columns: usize, wrap: bool, word: bool) -> Vec<GridRow> {
+         let rows = std::iter::once(&table.head).chain(&table.rows);
+         let same = self
+             .0
+@@ -3274,7 +3324,7 @@ impl GridRowCache {
+                 .last()
+                 .map_or_else(|| vec![0.0; columns], |r| r.floors.to_vec());
+             for (floor, cell) in floors.iter_mut().zip(cells) {
+-                *floor = floor.max(column_floor(std::iter::once(cell), wrap));
++                *floor = floor.max(column_floor(std::iter::once(cell), wrap, word));
+             }
+             self.0.push(GridRow {
+                 index,
+@@ -3507,8 +3557,14 @@ impl Heading {
+ /// plus room for the cells' padding, so it never wraps. The content is
+ /// estimated from the cells' text, as text is measured on the platforms.
+ /// When cells don't `wrap`, the floor is the content width plus the
+-/// padding, unclamped: the column never wraps and the table scrolls.
+-fn column_floor<'a>(cells: impl Iterator<Item = &'a super::TableCell>, wrap: bool) -> f32 {
++/// padding, unclamped: the column never wraps and the table scrolls. With
++/// a `word` floor, a wrapping column stops at its widest word plus the
++/// padding (a browser's minimum content width).
++fn column_floor<'a>(
++    cells: impl Iterator<Item = &'a super::TableCell>,
++    wrap: bool,
++    word: bool,
++) -> f32 {
+     const MIN: f32 = 10.0;
+     const MAX: f32 = 30.0;
+     const PADDING: f32 = 2.0;
+@@ -3516,10 +3572,15 @@ fn column_floor<'a>(cells: impl Iterator<Item = &'a super::TableCell>, wrap: boo
+         .map(|cell| {
+             let mut text = String::new();
+             super::document::inline_text(&cell.content, &mut text);
+-            text.lines().map(text_width).fold(0.0, f32::max)
++            let units: Box<dyn Iterator<Item = &str>> = if wrap && word {
++                Box::new(text.split_whitespace())
++            } else {
++                Box::new(text.lines())
++            };
++            units.map(text_width).fold(0.0, f32::max)
+         })
+         .fold(0.0, f32::max);
+-    if !wrap {
++    if !wrap || word {
+         return content + PADDING;
+     }
+     (content + PADDING).min((content / 2.0).clamp(MIN, MAX))
+@@ -3710,17 +3771,17 @@ mod tests {
+             ..Default::default()
+         };
+         let mut cache = GridRowCache::default();
+-        let initial = cache.update(&table, 1, true);
++        let initial = cache.update(&table, 1, true, false);
+         table.rows.push(vec![cell(&"宽".repeat(40))]);
+-        let wider = cache.update(&table, 1, true);
++        let wider = cache.update(&table, 1, true, false);
+         assert!(Rc::ptr_eq(&initial[1].cells, &wider[1].cells));
+         assert!(wider[2].floors[0] > initial[1].floors[0]);
+         table.rows[1] = vec![cell("")];
+-        let narrower = cache.update(&table, 1, true);
++        let narrower = cache.update(&table, 1, true, false);
+         assert!(Rc::ptr_eq(&initial[1].cells, &narrower[1].cells));
+         assert_eq!(narrower[2].floors, initial[1].floors);
+         table.rows.clear();
+-        let truncated = cache.update(&table, 1, true);
++        let truncated = cache.update(&table, 1, true, false);
+         assert_eq!(truncated.len(), 1);
+         assert!(Rc::ptr_eq(&initial[0].cells, &truncated[0].cells));
+     }
+@@ -3731,8 +3792,10 @@ mod tests {
+             |text: &str| super::super::TableCell::new(vec![Inline::Text { text: text.into() }]);
+         let long = "x".repeat(200);
+         let cells = [cell(&long), cell("short\nlines")];
+-        let wrapped = column_floor(cells.iter(), true);
+-        let unwrapped = column_floor(cells.iter(), false);
++        let wrapped = column_floor(cells.iter(), true, false);
++        let unwrapped = column_floor(cells.iter(), false, false);
++        let words = column_floor([cell("a widest word")].iter(), true, true);
++        assert!((words - (text_width("widest") + 2.0)).abs() < 0.001);
+         assert!(wrapped <= 30.0);
+         assert!((unwrapped - (text_width(&long) + 2.0)).abs() < 0.001);
+     }

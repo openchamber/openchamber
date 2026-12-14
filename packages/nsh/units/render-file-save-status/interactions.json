@@ -1,0 +1,10 @@
+[
+  { "id": "save-auto-hover", "from": "save-auto-dirty", "steps": [{ "hover": "save-auto-dirty" }] },
+  { "id": "save-manual-keyboard", "from": "save-manual-dirty", "steps": [{ "focus": "save-manual-dirty" }, { "key": "Enter" }] },
+  { "id": "save-canvas-pressed", "from": "save-canvas", "steps": [{ "press": "save-canvas" }] },
+  { "id": "save-canvas-done-keyboard", "from": "save-canvas-done", "steps": [{ "focus": "save-canvas-done" }, { "key": "Space" }] },
+  { "id": "save-diagram-pressed", "from": "save-diagram", "steps": [{ "press": "save-diagram" }] },
+  { "id": "save-diagram-done-hover", "from": "save-diagram-done", "steps": [{ "hover": "save-diagram-done" }] },
+  { "id": "save-source-canvas-pressed", "from": "save-canvas-source", "steps": [{ "press": "save-canvas-source" }] },
+  { "id": "save-source-diagram-pressed", "from": "save-diagram-source", "steps": [{ "press": "save-diagram-source" }] }
+]

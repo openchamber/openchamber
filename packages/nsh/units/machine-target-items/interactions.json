@@ -1,0 +1,27 @@
+[
+  {
+    "id": "machine-target-items-remote-press",
+    "from": "machine-target-items-machine-long",
+    "steps": [
+      { "press": "machine-target-items-machine-long-quick" },
+      { "press": "machine-target-items-machine-long-custom" }
+    ]
+  },
+  {
+    "id": "machine-target-items-rtl-hover",
+    "from": "machine-target-items-rtl",
+    "steps": [
+      { "hover": "machine-target-items-rtl-quick" }
+    ]
+  },
+  {
+    "id": "machine-target-items-local-keyboard",
+    "from": "machine-target-items-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  }
+]

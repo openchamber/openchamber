@@ -1,0 +1,8 @@
+[
+  { "id": "tool-result-parts-quiet-action-hovered", "from": "tool-result-parts-quiet-action-base", "steps": [{ "hover": "tool-result-parts-quiet-action-base" }] },
+  { "id": "tool-result-parts-quiet-action-focused", "from": "tool-result-parts-quiet-action-base", "steps": [{ "focus": "tool-result-parts-quiet-action-base" }] },
+  { "id": "tool-result-parts-actions-raw-hovered", "from": "tool-result-parts-actions-base", "steps": [{ "hover": "tool-result-parts-actions-base-raw" }] },
+  { "id": "tool-result-parts-web-link-row-hovered", "from": "tool-result-parts-web-link-row-base", "steps": [{ "hover": "tool-result-parts-web-link-row-base" }] },
+  { "id": "tool-result-parts-session-link-row-hovered", "from": "tool-result-parts-session-link-row-base", "steps": [{ "hover": "tool-result-parts-session-link-row-base" }] },
+  { "id": "tool-result-parts-session-link-row-disabled-hovered", "from": "tool-result-parts-session-link-row-disabled", "steps": [{ "hover": "tool-result-parts-session-link-row-disabled" }] }
+]

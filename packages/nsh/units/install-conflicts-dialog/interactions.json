@@ -1,0 +1,106 @@
+[
+  {
+    "id": "install-conflicts-dialog-picker-open",
+    "from": "install-conflicts-dialog-base",
+    "steps": [
+      { "press": "install-conflicts-dialog-base-row-1-decision" },
+      { "waitFor": "install-conflicts-dialog-base-row-1-decision-item-skip" },
+      { "hover": "install-conflicts-dialog-base-row-1-decision-item-skip" }
+    ]
+  },
+  {
+    "id": "install-conflicts-dialog-overwrite-picker-open",
+    "from": "install-conflicts-dialog-base",
+    "steps": [
+      { "press": "install-conflicts-dialog-base-overwrite-all" },
+      { "press": "install-conflicts-dialog-base-row-1-decision" },
+      { "waitFor": "install-conflicts-dialog-base-row-1-decision-item-overwrite" },
+      { "hover": "install-conflicts-dialog-base-row-1-decision-item-overwrite" }
+    ]
+  },
+  {
+    "id": "install-conflicts-dialog-mixed",
+    "from": "install-conflicts-dialog-base",
+    "steps": [
+      { "press": "install-conflicts-dialog-base-row-1-decision" },
+      { "waitFor": "install-conflicts-dialog-base-row-1-decision-item-overwrite" },
+      { "press": "install-conflicts-dialog-base-row-1-decision-item-overwrite" },
+      { "press": "install-conflicts-dialog-base-continue" }
+    ]
+  },
+  {
+    "id": "install-conflicts-dialog-second-picker",
+    "from": "install-conflicts-dialog-base",
+    "steps": [
+      { "press": "install-conflicts-dialog-base-row-1-decision" },
+      { "waitFor": "install-conflicts-dialog-base-row-1-decision-item-skip" },
+      { "key": "Escape" },
+      { "press": "install-conflicts-dialog-base-row-2-decision" },
+      { "waitFor": "install-conflicts-dialog-base-row-2-decision-item-overwrite" },
+      { "press": "install-conflicts-dialog-base-row-2-decision-item-overwrite" },
+      { "press": "install-conflicts-dialog-base-continue" }
+    ]
+  },
+  {
+    "id": "install-conflicts-dialog-overwrite-all",
+    "from": "install-conflicts-dialog-base",
+    "steps": [
+      { "press": "install-conflicts-dialog-base-overwrite-all" },
+      { "press": "install-conflicts-dialog-base-continue" }
+    ]
+  },
+  {
+    "id": "install-conflicts-dialog-skip-all",
+    "from": "install-conflicts-dialog-base",
+    "steps": [
+      { "press": "install-conflicts-dialog-base-overwrite-all" },
+      { "press": "install-conflicts-dialog-base-skip-all" },
+      { "press": "install-conflicts-dialog-base-continue" }
+    ]
+  },
+  {
+    "id": "install-conflicts-dialog-picker-keyboard",
+    "from": "install-conflicts-dialog-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "install-conflicts-dialog-base-row-1-decision-item-skip" },
+      { "key": "Escape" },
+      { "key": "ArrowDown" },
+      { "waitFor": "install-conflicts-dialog-base-row-1-decision-item-skip" },
+      { "key": "End" },
+      { "key": "Enter" },
+      { "press": "install-conflicts-dialog-base-continue" }
+    ]
+  },
+  {
+    "id": "install-conflicts-dialog-cancel-reopen",
+    "from": "install-conflicts-dialog-base",
+    "steps": [
+      { "press": "install-conflicts-dialog-base-overwrite-all" },
+      { "press": "install-conflicts-dialog-base-cancel" },
+      { "waitFor": "install-conflicts-dialog-base-open" },
+      { "press": "install-conflicts-dialog-base-open" },
+      { "waitFor": "install-conflicts-dialog-base-continue" },
+      { "press": "install-conflicts-dialog-base-continue" }
+    ]
+  },
+  {
+    "id": "install-conflicts-dialog-escape",
+    "from": "install-conflicts-dialog-base",
+    "steps": [
+      { "key": "Escape" },
+      { "waitFor": "install-conflicts-dialog-base-open" }
+    ]
+  },
+  {
+    "id": "install-conflicts-dialog-open-from-closed",
+    "from": "install-conflicts-dialog-closed",
+    "steps": [
+      { "press": "install-conflicts-dialog-closed-open" },
+      { "waitFor": "install-conflicts-dialog-closed-continue" }
+    ]
+  }
+]

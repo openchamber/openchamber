@@ -1,0 +1,7 @@
+[
+  { "id": "machines-section-open-add", "from": "machines-section-base", "steps": [{ "press": "machines-section-base-others-add" }] },
+  { "id": "machines-section-keyboard-add", "from": "machines-section-base", "steps": [{ "focus": "machines-section-base-others-add" }, { "key": "Enter" }] },
+  { "id": "machines-section-close-add", "from": "machines-section-base", "steps": [{ "press": "machines-section-base-others-add" }, { "key": "Escape" }] },
+  { "id": "machines-section-toggle-local", "from": "machines-section-base", "steps": [{ "press": "machines-section-base-local-auto" }] },
+  { "id": "machines-section-toggle-access", "from": "machines-section-base", "steps": [{ "press": "machines-section-base-access" }] }
+]

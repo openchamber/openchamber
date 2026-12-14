@@ -1,0 +1,9 @@
+[
+  { "id": "long-voice-picker-open", "from": "long-voice-picker-base", "steps": [{ "press": "long-voice-picker-base-trigger" }, { "waitFor": "long-voice-picker-base-custom" }] },
+  { "id": "long-voice-picker-open-custom", "from": "long-voice-picker-custom", "steps": [{ "press": "long-voice-picker-custom-trigger" }, { "waitFor": "long-voice-picker-custom-custom" }] },
+  { "id": "long-voice-picker-filtered", "from": "long-voice-picker-open", "steps": [{ "type": "long-voice-picker-base-list-root", "text": "bf_" }] },
+  { "id": "long-voice-picker-no-matches", "from": "long-voice-picker-open", "steps": [{ "type": "long-voice-picker-base-list-root", "text": "zzz" }, { "waitFor": "long-voice-picker-base-list-empty" }] },
+  { "id": "long-voice-picker-highlighted", "from": "long-voice-picker-open", "steps": [{ "key": "ArrowDown" }] },
+  { "id": "long-voice-picker-closed", "from": "long-voice-picker-open", "steps": [{ "key": "Escape" }] },
+  { "id": "long-voice-picker-trigger-hover", "from": "long-voice-picker-base", "steps": [{ "hover": "long-voice-picker-base-trigger" }] }
+]

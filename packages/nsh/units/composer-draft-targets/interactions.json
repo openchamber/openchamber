@@ -1,0 +1,5 @@
+[
+  { "id": "mobile-machine-picker", "from": "base", "steps": [{ "press": "mobile-mobile-machine" }] },
+  { "id": "mobile-project-picker", "from": "base", "steps": [{ "focus": "mobile-mobile-project" }, { "key": "Enter" }] },
+  { "id": "mobile-branch-picker", "from": "base", "steps": [{ "focus": "mobile-mobile-branch" }, { "key": "Space" }] }
+]

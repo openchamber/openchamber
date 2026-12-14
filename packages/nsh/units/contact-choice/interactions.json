@@ -1,0 +1,47 @@
+[
+  {
+    "id": "contact-choice-use-link-hovered",
+    "from": "contact-choice-no-account",
+    "steps": [{ "hover": "contact-choice-no-account-use-link" }]
+  },
+  {
+    "id": "contact-choice-use-link-focused",
+    "from": "contact-choice-no-account",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "contact-choice-use-link-pressed",
+    "from": "contact-choice-no-account",
+    "steps": [{ "press": "contact-choice-no-account-use-link" }]
+  },
+  {
+    "id": "contact-choice-confirm-pressed-pending",
+    "from": "contact-choice-confirm",
+    "steps": [{ "press": "contact-choice-confirm-use-link" }, { "waitFor": "contact-choice-confirm-spinner" }]
+  },
+  {
+    "id": "contact-choice-confirm-enter-pending",
+    "from": "contact-choice-confirm",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }, { "waitFor": "contact-choice-confirm-spinner" }]
+  },
+  {
+    "id": "contact-choice-confirm-space-pending",
+    "from": "contact-choice-confirm",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }, { "waitFor": "contact-choice-confirm-spinner" }]
+  },
+  {
+    "id": "contact-choice-skip-busy",
+    "from": "contact-choice-busy",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }]
+  },
+  {
+    "id": "contact-choice-request-error",
+    "from": "contact-choice-rtl",
+    "steps": [{ "press": "contact-choice-rtl-use-link" }, { "waitFor": "contact-choice-error-toast" }]
+  },
+  {
+    "id": "contact-choice-request-turned-off",
+    "from": "contact-choice-turned-off",
+    "steps": [{ "press": "contact-choice-turned-off-use-link" }]
+  }
+]

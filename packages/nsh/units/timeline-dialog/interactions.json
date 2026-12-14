@@ -1,0 +1,122 @@
+[
+  {
+    "id": "timeline-dialog-opened",
+    "from": "timeline-dialog-closed",
+    "steps": [{ "press": "timeline-dialog-closed-trigger" }, { "waitFor": "timeline-dialog-closed-search" }]
+  },
+  {
+    "id": "timeline-dialog-filtered",
+    "from": "timeline-dialog-open",
+    "steps": [{ "type": "timeline-dialog-open-search", "text": "REVIEW" }, { "waitFor": "timeline-dialog-open-row-first" }]
+  },
+  {
+    "id": "timeline-dialog-search-empty",
+    "from": "timeline-dialog-open",
+    "steps": [{ "type": "timeline-dialog-open-search", "text": "unmatched" }, { "key": "Enter" }, { "waitFor": "timeline-dialog-open-empty" }]
+  },
+  {
+    "id": "timeline-dialog-highlight-wrapped",
+    "from": "timeline-dialog-open",
+    "steps": [{ "key": "ArrowDown" }]
+  },
+  {
+    "id": "timeline-dialog-keyboard-navigation",
+    "from": "timeline-dialog-open",
+    "steps": [{ "key": "ArrowDown" }, { "key": "ArrowUp" }, { "key": "Enter" }, { "waitFor": "timeline-dialog-open-trigger" }]
+  },
+  {
+    "id": "timeline-dialog-escape",
+    "from": "timeline-dialog-open",
+    "steps": [{ "key": "Escape" }, { "waitFor": "timeline-dialog-open-trigger" }]
+  },
+  {
+    "id": "timeline-dialog-close-button",
+    "from": "timeline-dialog-open",
+    "steps": [{ "press": "timeline-dialog-open-close" }, { "waitFor": "timeline-dialog-open-trigger" }]
+  },
+  {
+    "id": "timeline-dialog-hovered",
+    "from": "timeline-dialog-open",
+    "steps": [{ "hover": "timeline-dialog-open-row-first" }, { "waitFor": "timeline-dialog-open-row-first-revert" }]
+  },
+  {
+    "id": "timeline-dialog-tooltip",
+    "from": "timeline-dialog-open",
+    "steps": [
+      { "hover": "timeline-dialog-open-row-first" },
+      { "hover": "timeline-dialog-open-row-first-revert" },
+      { "waitFor": "timeline-dialog-open-row-first-revert-tooltip" }
+    ]
+  },
+  {
+    "id": "timeline-dialog-row-click",
+    "from": "timeline-dialog-open",
+    "steps": [{ "press": "timeline-dialog-open-row-first" }, { "waitFor": "timeline-dialog-open-trigger" }]
+  },
+  {
+    "id": "timeline-dialog-row-declined",
+    "from": "timeline-dialog-navigation-fails",
+    "steps": [{ "press": "timeline-dialog-navigation-fails-row-first" }, { "waitFor": "timeline-dialog-navigation-fails-search" }]
+  },
+  {
+    "id": "timeline-dialog-keyboard-navigation-refused",
+    "from": "timeline-dialog-navigation-fails",
+    "steps": [{ "key": "Enter" }, { "key": "ArrowDown" }, { "key": "Enter" }, { "waitFor": "timeline-dialog-navigation-fails-search" }]
+  },
+  {
+    "id": "timeline-dialog-older-loaded",
+    "from": "timeline-dialog-load",
+    "steps": [{ "press": "timeline-dialog-load-load" }, { "waitFor": "timeline-dialog-load-row-first" }]
+  },
+  {
+    "id": "timeline-dialog-tab-load",
+    "from": "timeline-dialog-load",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "timeline-dialog-load-row-first" }]
+  },
+  {
+    "id": "timeline-dialog-previous-turn",
+    "from": "timeline-dialog-open",
+    "steps": [{ "press": "timeline-dialog-open-previous" }, { "waitFor": "timeline-dialog-open-trigger" }]
+  },
+  {
+    "id": "timeline-dialog-latest-turn",
+    "from": "timeline-dialog-open",
+    "steps": [{ "press": "timeline-dialog-open-latest" }, { "waitFor": "timeline-dialog-open-trigger" }]
+  },
+  {
+    "id": "timeline-dialog-reverted",
+    "from": "timeline-dialog-open",
+    "steps": [
+      { "hover": "timeline-dialog-open-row-first" },
+      { "press": "timeline-dialog-open-row-first-revert" },
+      { "waitFor": "timeline-dialog-open-trigger" }
+    ]
+  },
+  {
+    "id": "timeline-dialog-revert-failed",
+    "from": "timeline-dialog-action-fails",
+    "steps": [
+      { "hover": "timeline-dialog-action-fails-row-first" },
+      { "press": "timeline-dialog-action-fails-row-first-revert" },
+      { "waitFor": "timeline-dialog-action-fails-search" }
+    ]
+  },
+  {
+    "id": "timeline-dialog-forked",
+    "from": "timeline-dialog-open",
+    "steps": [
+      { "hover": "timeline-dialog-open-row-first" },
+      { "press": "timeline-dialog-open-row-first-fork" },
+      { "waitFor": "timeline-dialog-open-trigger" }
+    ]
+  },
+  {
+    "id": "timeline-dialog-forking",
+    "from": "timeline-dialog-fork-pending",
+    "steps": [
+      { "hover": "timeline-dialog-fork-pending-row-first" },
+      { "press": "timeline-dialog-fork-pending-row-first-fork" },
+      { "waitFor": "timeline-dialog-fork-pending-row-first-fork-spinner" }
+    ]
+  }
+]

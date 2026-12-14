@@ -1,0 +1,4 @@
+[
+  { "id": "account-keys-panel-setup-hovered", "from": "account-keys-panel-setup", "steps": [{ "waitFor": "account-keys-panel-setup-setup" }, { "hover": "account-keys-panel-setup-setup" }] },
+  { "id": "account-keys-panel-setup-keyboard", "from": "account-keys-panel-setup", "steps": [{ "waitFor": "account-keys-panel-setup-setup" }, { "focus": "account-keys-panel-setup-setup" }, { "key": "Enter" }] }
+]

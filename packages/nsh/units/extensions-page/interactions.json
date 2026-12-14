@@ -1,0 +1,23 @@
+[
+  {
+    "id": "extensions-page-detail",
+    "from": "extensions-page",
+    "steps": [
+      {
+        "press": "extensions-page-card-jira-bridge"
+      },
+      {
+        "waitFor": "extensions-page-detail"
+      }
+    ]
+  },
+  {
+    "id": "extensions-page-add-open",
+    "from": "extensions-page",
+    "steps": [
+      {
+        "press": "extensions-page-add"
+      }
+    ]
+  }
+]

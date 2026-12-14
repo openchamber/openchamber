@@ -1,4 +1,4 @@
-import { Image, signal, Text, untracked, View } from "nsh";
+import { computed, Image, signal, Text, untracked, View } from "nsh";
 import type { JSX, TextStyle, ViewStyle } from "nsh";
 
 import { rowPlaceIcon, type RowPlaceMark } from "@/components/session/sidebar/sessions/rowPlace";
@@ -224,152 +224,205 @@ export function SessionTimelineRowBody(props: SessionTimelineRowBodyProps) {
     const width = bounds.size.width;
     if (width !== untracked(lineWidth)) lineWidth.set(width);
   };
-  return () => {
-    const compact = props.compact ?? false;
-    const project = props.project;
-    const placeMark = props.placeMark ?? null;
-    const metaLineLead = present(props.metaLineLead) ? props.metaLineLead : null;
-    const leadToggle = present(props.leadToggle) ? props.leadToggle : null;
-    const goal = present(props.goal) ? props.goal : null;
-    const marks = present(props.marks) ? props.marks : null;
-    const zombieOrPr = props.zombieIndicator ?? props.prBadge;
-    const badges = present(props.badges) ? props.badges : null;
-    const endBadges = present(props.endBadges) ? props.endBadges : null;
-    const titleMark = present(props.titleMark) ? props.titleMark : null;
-    const branchLabel = props.branchLabel;
+  // React keeps a row's body element while the row's session updates (its status, its metadata, the
+  // pinned mark arrive and change after the rows first draw) and while the pointer moves. So the body
+  // and its lines are built once, and each changing value sits in its own computed, prop or child
+  // expression: a render function around the whole tree rebuilt every row's body on each update.
+  // A slot that places a small mark reads its value in its own expression and rebuilds only that mark.
+  const shown = (read: () => JSX.Element) => computed((): JSX.Element => {
+    const node = read();
+    return present(node) ? node : null;
+  });
+  const compact = computed(() => props.compact ?? false);
+  const project = computed(() => props.project);
+  const hasProject = computed(() => Boolean(props.project));
+  const placeMark = computed(() => props.placeMark ?? null);
+  const metaLineLead = shown(() => props.metaLineLead);
+  const leadToggle = shown(() => props.leadToggle);
+  const goal = shown(() => props.goal);
+  const marks = shown(() => props.marks);
+  const zombie = computed(() => props.zombieIndicator);
+  const prBadge = computed(() => props.prBadge);
+  const zombieOrPr = () => zombie() ?? prBadge();
+  const badges = shown(() => props.badges);
+  const endBadges = shown(() => props.endBadges);
+  const hasEndBadges = computed(() => Boolean(endBadges()));
+  const titleMark = shown(() => props.titleMark);
+  const hasTitleMark = computed(() => Boolean(titleMark()));
+  const timeSlot = shown(() => props.timeSlot);
+  const hasTimeSlot = computed(() => present(timeSlot()));
+  const timeSlotIsText = computed(() => isPrimitive(timeSlot()));
+  const hasBranchLabel = computed(() => Boolean(props.branchLabel));
+  const title = computed(() => props.title);
+  const titleIsText = computed(() => isPrimitive(title()));
 
-    const meta = (withMarks: boolean, padded: boolean, actionsRoomClass?: string) => (
-      <View
-        testID={props.testID ? `${props.testID}-meta` : undefined}
-        class={cx(
-          "ms-auto flex-row shrink-0 items-center gap-1",
-          padded && props.metaPaddingClass,
-          actionsRoomClass,
-          props.hideMetaOnHoverClass,
-        )}
-      >
-        {props.doneHint}
-        {compact ? goal : null}
-        {compact ? zombieOrPr : null}
-        {withMarks ? marks : null}
-        {compact ? badges : null}
-        {props.directoryIndicator}
-        {props.pinnedMarker}
-        {props.statusDot}
-        {present(props.timeSlot) ? (
-          isPrimitive(props.timeSlot)
-            ? <Text class="text-[12px] leading-[12px] text-muted-foreground tabular-nums">{props.timeSlot}</Text>
-            : <View class="flex-row items-center text-[12px] leading-[12px] text-muted-foreground tabular-nums">{props.timeSlot}</View>
-        ) : null}
-      </View>
-    );
-
-    const spaceIcon = () => (placeMark ? <PlaceIcon mark={placeMark} class="h-3 w-3 shrink-0" /> : null);
-    const machineMark = project && placeMark?.place === "machine" ? placeMark : null;
-    const machineLead = !project && !metaLineLead && placeMark?.place === "machine" ? placeMark : null;
-    const projectNamed = (props.projectNamesShown ?? false) && Boolean(project);
-    const leadIconOverride = present(props.leadIcon) ? props.leadIcon : null;
-    const leadIcon: JSX.Element = project
-      ? (
+  const machineMark = computed(() => {
+    const mark = placeMark();
+    return hasProject() && mark?.place === "machine" ? mark : null;
+  });
+  const machineLead = computed(() => {
+    const mark = placeMark();
+    return !hasProject() && !metaLineLead() && mark?.place === "machine" ? mark : null;
+  });
+  const projectNamed = computed(() => (props.projectNamesShown ?? false) && hasProject());
+  const placeBeforeBranch = computed(() => Boolean(hasProject() && !machineMark() && placeMark()));
+  const hasBranchLine = computed(() => Boolean(metaLineLead()) || hasBranchLabel());
+  const leadIconOverride = shown(() => props.leadIcon);
+  const spaceIcon = () => {
+    const mark = placeMark();
+    return mark ? <PlaceIcon mark={mark} class="h-3 w-3 shrink-0" /> : null;
+  };
+  const leadIcon = computed((): JSX.Element => {
+    const current = project();
+    if (current) {
+      return (
         <TimelineProjectIcon
-          project={project}
-          label={projectNamed ? null : props.projectLabel}
+          project={current}
+          label={projectNamed() ? null : props.projectLabel}
           iconName={props.projectIconName}
           iconColor={props.projectIconColor}
           iconImageSrc={props.projectIconImageSrc}
         />
-      )
-      : leadIconOverride ?? (machineLead
-        ? <PlaceTooltipSlot mark={machineLead} class="size-3 shrink-0 flex-row items-center justify-center" />
-        : !metaLineLead && branchLabel ? spaceIcon() : null);
-    const branchText = () => (
-      <Text class="min-w-0 truncate text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground" style={{ writingDirection: "auto" }}>
-        {branchLabel}
-      </Text>
-    );
-    const placeBeforeBranch = Boolean(project && !machineMark && placeMark);
-    const hasBranchLine = Boolean(metaLineLead) || Boolean(branchLabel);
-    const branchLine = () => metaLineLead ?? (branchLabel ? <>{placeBeforeBranch ? spaceIcon() : null}{branchText()}</> : null);
-    const leadSlot = () => leadToggle ? (
-      <View class="relative size-3 shrink-0 flex-row items-center justify-center">
-        {present(leadIcon) ? <View class={cx("flex-row", props.leadIconClassName)}>{leadIcon}</View> : null}
-        {leadToggle}
-      </View>
-    ) : leadIcon;
-
-    const reserve = parseReservePx(props.actionsReserveClass);
-    const maskOn = reserve > 0 && isActionsMaskActive(props.actionsMaskClass, props.actionsHovered === true, props.actionsFocused === true);
-    const uiDir = direction();
-    const textDir = isPrimitive(props.title) ? (firstStrongDirection(String(props.title)) ?? uiDir) : uiDir;
-    const maskStyle = (): ViewStyle | undefined => {
-      if (!maskOn) return undefined;
-      if (textDir !== uiDir) return { paddingStart: reserve };
-      const width = lineWidth();
-      if (width <= 0) return undefined;
-      const inset = titleMark && !compact ? ACTIONS_INSET_PX : 0;
-      const edge = width - (inset + reserve);
-      const fadeStart = Math.max(0, edge - ACTIONS_FADE_START_PX);
-      const fadeEnd = Math.max(0, edge - ACTIONS_FADE_END_PX);
-      const toInlineEnd = uiDir === "rtl" ? "to left" : "to right";
-      return { maskImage: `linear-gradient(${toInlineEnd}, #000 ${fadeStart}px, transparent ${fadeEnd}px)` };
-    };
-    const titleMaskStyle = maskStyle();
-    const titleClass = cx(
-      "min-w-0 flex-1 truncate text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-normal",
-      props.titleClassName,
-    );
-    const textStyle: TextStyle = titleMaskStyle ? { ...startAlign(), ...titleMaskStyle } : startAlign();
-    const titleLine = isPrimitive(props.title)
-      ? <Text class={titleClass} style={textStyle}>{props.title}</Text>
-      : <View class={cx("flex-row items-center overflow-hidden", titleClass)} style={titleMaskStyle}>{props.title}</View>;
-
-    if (compact) {
-      return (
-        <View testID={props.testID} onLayout={measureLine} class="relative w-full min-w-0 flex-row items-center gap-1">
-          {titleLine}
-          {meta(true, !endBadges, props.metaActionsRoomClass)}
-          {endBadges ? <View class={cx("flex-row shrink-0 items-center gap-1", props.metaPaddingClass)}>{endBadges}</View> : null}
-        </View>
       );
     }
+    const override = leadIconOverride();
+    if (override) return override;
+    const lead = machineLead();
+    if (lead) return <PlaceTooltipSlot mark={lead} class="size-3 shrink-0 flex-row items-center justify-center" />;
+    return !metaLineLead() && hasBranchLabel() ? spaceIcon() : null;
+  });
+  const hasLeadIcon = computed(() => present(leadIcon()));
+  const hasLeadToggle = computed(() => Boolean(leadToggle()));
+  const secondLine = computed(() => Boolean(hasLeadToggle() || hasLeadIcon() || hasBranchLine() || goal() || zombie() || prBadge() || badges()));
 
-    const secondLine = Boolean(leadToggle || present(leadIcon) || hasBranchLine || goal || props.zombieIndicator || props.prBadge || badges);
-    return (
-      <View testID={props.testID} class="w-full min-w-0 flex-col gap-px">
-        <View
-          testID={props.testID ? `${props.testID}-first-line` : undefined}
-          onLayout={measureLine}
-          class="relative h-5 w-full min-w-0 flex-row items-center gap-1"
-        >
-          {titleMark ? <View class="size-3 shrink-0 flex-row items-center justify-center">{titleMark}</View> : null}
-          {titleLine}
-          {meta(!secondLine, true)}
-        </View>
-        {secondLine ? (
-          <View
-            testID={props.testID ? `${props.testID}-second-line` : undefined}
-            class="relative h-4 w-full min-w-0 flex-row items-center gap-1"
-          >
-            {machineMark ? <PlaceTooltipSlot mark={machineMark} class="size-3 shrink-0 flex-row items-center justify-center" /> : null}
-            {leadSlot()}
-            {project && projectNamed ? (
-              <TimelineProjectName
-                project={project}
-                fallback={props.projectLabel}
-                directoryName={props.projectDirectoryName}
-                separated={hasBranchLine && !metaLineLead && !placeBeforeBranch}
-              />
-            ) : null}
-            {project ? branchLine() : metaLineLead ?? (branchLabel ? branchText() : null)}
-            <View class="ms-auto flex-row shrink-0 items-center gap-1">
-              {goal}
-              {zombieOrPr}
-              {marks}
-              {badges}
-            </View>
-          </View>
-        ) : null}
-      </View>
-    );
+  const reserve = computed(() => parseReservePx(props.actionsReserveClass));
+  const maskOn = computed(() => reserve() > 0 && isActionsMaskActive(props.actionsMaskClass, props.actionsHovered === true, props.actionsFocused === true));
+  const maskStyle = computed((): ViewStyle | undefined => {
+    if (!maskOn()) return undefined;
+    const uiDir = direction();
+    const text = title();
+    const textDir = isPrimitive(text) ? (firstStrongDirection(String(text)) ?? uiDir) : uiDir;
+    if (textDir !== uiDir) return { paddingStart: reserve() };
+    const width = lineWidth();
+    if (width <= 0) return undefined;
+    const inset = hasTitleMark() && !compact() ? ACTIONS_INSET_PX : 0;
+    const edge = width - (inset + reserve());
+    const fadeStart = Math.max(0, edge - ACTIONS_FADE_START_PX);
+    const fadeEnd = Math.max(0, edge - ACTIONS_FADE_END_PX);
+    const toInlineEnd = uiDir === "rtl" ? "to left" : "to right";
+    return { maskImage: `linear-gradient(${toInlineEnd}, #000 ${fadeStart}px, transparent ${fadeEnd}px)` };
+  });
+  const titleClass = () => cx(
+    "min-w-0 flex-1 truncate text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-normal",
+    props.titleClassName,
+  );
+  const textStyle = (): TextStyle => {
+    const mask = maskStyle();
+    return mask ? { ...startAlign(), ...mask } : startAlign();
   };
+  const titleLine = () => titleIsText()
+    ? <Text class={titleClass()} style={textStyle()}>{title()}</Text>
+    : <View class={cx("flex-row items-center overflow-hidden", titleClass())} style={maskStyle()}>{title()}</View>;
+
+  const meta = (withMarks: () => boolean, padded: () => boolean, actionsRoomClass: () => string | undefined) => (
+    <View
+      testID={props.testID ? `${props.testID}-meta` : undefined}
+      class={cx(
+        "ms-auto flex-row shrink-0 items-center gap-1",
+        padded() && props.metaPaddingClass,
+        actionsRoomClass(),
+        props.hideMetaOnHoverClass,
+      )}
+    >
+      {props.doneHint}
+      {compact() ? goal() : null}
+      {compact() ? zombieOrPr() : null}
+      {withMarks() ? marks() : null}
+      {compact() ? badges() : null}
+      {props.directoryIndicator}
+      {props.pinnedMarker}
+      {props.statusDot}
+      {hasTimeSlot() ? (
+        timeSlotIsText()
+          ? <Text class="text-[12px] leading-[12px] text-muted-foreground tabular-nums">{timeSlot()}</Text>
+          : <View class="flex-row items-center text-[12px] leading-[12px] text-muted-foreground tabular-nums">{timeSlot()}</View>
+      ) : null}
+    </View>
+  );
+
+  const branchText = () => (
+    <Text class="min-w-0 truncate text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground" style={{ writingDirection: "auto" }}>
+      {props.branchLabel}
+    </Text>
+  );
+  const branchLine = () => metaLineLead() ?? (hasBranchLabel() ? <>{placeBeforeBranch() ? spaceIcon() : null}{branchText()}</> : null);
+  const leadSlot = () => hasLeadToggle() ? (
+    <View class="relative size-3 shrink-0 flex-row items-center justify-center">
+      {hasLeadIcon() ? <View class={cx("flex-row", props.leadIconClassName)}>{leadIcon()}</View> : null}
+      {leadToggle()}
+    </View>
+  ) : leadIcon();
+  const machineMarkSlot = () => {
+    const mark = machineMark();
+    return mark ? <PlaceTooltipSlot mark={mark} class="size-3 shrink-0 flex-row items-center justify-center" /> : null;
+  };
+  const projectNameSlot = () => {
+    const current = project();
+    return current && projectNamed() ? (
+      <TimelineProjectName
+        project={current}
+        fallback={props.projectLabel}
+        directoryName={props.projectDirectoryName}
+        separated={hasBranchLine() && !metaLineLead() && !placeBeforeBranch()}
+      />
+    ) : null;
+  };
+
+  const compactLine = () => (
+    <>
+      {titleLine()}
+      {meta(() => true, () => !hasEndBadges(), () => props.metaActionsRoomClass)}
+      {hasEndBadges() ? <View class={cx("flex-row shrink-0 items-center gap-1", props.metaPaddingClass)}>{endBadges()}</View> : null}
+    </>
+  );
+  const detailedLines = () => (
+    <>
+      <View
+        testID={props.testID ? `${props.testID}-first-line` : undefined}
+        class="relative h-5 w-full min-w-0 flex-row items-center gap-1"
+      >
+        {hasTitleMark() ? <View class="size-3 shrink-0 flex-row items-center justify-center">{titleMark()}</View> : null}
+        {titleLine()}
+        {meta(() => !secondLine(), () => true, () => undefined)}
+      </View>
+      {secondLine() ? (
+        <View
+          testID={props.testID ? `${props.testID}-second-line` : undefined}
+          class="relative h-4 w-full min-w-0 flex-row items-center gap-1"
+        >
+          {machineMarkSlot()}
+          {leadSlot()}
+          {projectNameSlot()}
+          {hasProject() ? branchLine() : metaLineLead() ?? (hasBranchLabel() ? branchText() : null)}
+          <View class="ms-auto flex-row shrink-0 items-center gap-1">
+            {goal()}
+            {zombieOrPr()}
+            {marks()}
+            {badges()}
+          </View>
+        </View>
+      ) : null}
+    </>
+  );
+
+  // The first line spans the body, so the body's width is the line the title mask is measured on.
+  return (
+    <View
+      testID={props.testID}
+      onLayout={measureLine}
+      class={compact() ? "relative w-full min-w-0 flex-row items-center gap-1" : "w-full min-w-0 flex-col gap-px"}
+    >
+      {compact() ? compactLine() : detailedLines()}
+    </View>
+  );
 }

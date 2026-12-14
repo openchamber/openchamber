@@ -1,0 +1,67 @@
+[
+  {
+    "id": "file-tree-move-dialog-box-pressed",
+    "from": "file-tree-move-dialog",
+    "steps": [{ "press": "file-tree-move-dialog-checkbox" }, { "waitFor": "file-tree-move-dialog-checkbox-mark" }]
+  },
+  {
+    "id": "file-tree-move-dialog-label-pressed",
+    "from": "file-tree-move-dialog",
+    "steps": [{ "press": "file-tree-move-dialog-preference" }, { "waitFor": "file-tree-move-dialog-checkbox-mark" }]
+  },
+  {
+    "id": "file-tree-move-dialog-box-cleared",
+    "from": "file-tree-move-dialog-checked",
+    "steps": [{ "press": "file-tree-move-dialog-checked-checkbox" }]
+  },
+  {
+    "id": "file-tree-move-dialog-box-hovered",
+    "from": "file-tree-move-dialog",
+    "steps": [{ "hover": "file-tree-move-dialog-checkbox" }]
+  },
+  {
+    "id": "file-tree-move-dialog-cancel-hovered",
+    "from": "file-tree-move-dialog",
+    "steps": [{ "hover": "file-tree-move-dialog-cancel" }]
+  },
+  {
+    "id": "file-tree-move-dialog-confirm-hovered",
+    "from": "file-tree-move-dialog",
+    "steps": [{ "hover": "file-tree-move-dialog-confirm" }]
+  },
+  {
+    "id": "file-tree-move-dialog-box-focused",
+    "from": "file-tree-move-dialog",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "file-tree-move-dialog-keyboard-checked",
+    "from": "file-tree-move-dialog",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "key": "Space" }, { "waitFor": "file-tree-move-dialog-checkbox-mark" }]
+  },
+  {
+    "id": "file-tree-move-dialog-cancelled",
+    "from": "file-tree-move-dialog",
+    "steps": [{ "press": "file-tree-move-dialog-cancel" }]
+  },
+  {
+    "id": "file-tree-move-dialog-confirmed",
+    "from": "file-tree-move-dialog",
+    "steps": [{ "press": "file-tree-move-dialog-confirm" }]
+  },
+  {
+    "id": "file-tree-move-dialog-escaped",
+    "from": "file-tree-move-dialog",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "file-tree-move-dialog-keyboard-cancelled",
+    "from": "file-tree-move-dialog",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "file-tree-move-dialog-keyboard-confirmed",
+    "from": "file-tree-move-dialog",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  }
+]

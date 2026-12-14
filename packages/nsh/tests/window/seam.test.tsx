@@ -7,8 +7,16 @@ type Record = { runs: { [name: string]: number }; log: string[] };
 
 const HOSTS = ["attention", "debounce", "device", "returns", "tablet"];
 
+// The native secret store is stubbed as a platform without one, so no seam test reaches the
+// machine's keychain.
+const noKeychain = {
+  "SecureStore.get": () => {
+    throw Object.assign(new Error("stub: no secret store"), { code: "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM" });
+  },
+};
+
 const openApp = async (platform: "macos" | "ios" = "macos") => {
-  const app = await open("./seam-app.tsx", { platform, width: 1280, height: 800, clock: {} });
+  const app = await open("./seam-app.tsx", { platform, width: 1280, height: 800, clock: {}, modules: { "openchamber-native": noKeychain } });
   await app.clock?.runFor(300);
   return app;
 };
@@ -39,7 +47,7 @@ describe("packages/ui code on NSH's window seam", () => {
     expect(text(app, "device")).toMatch(/^mobile:\d+:touch$/);
   });
 
-  test("phone account opt-in is mobile-only and the missing native keychain rejects", async () => {
+  test("phone account opt-in is mobile-only and a platform without a secret store rejects", async () => {
     const phone = await openApp("ios");
     await phone.press("id:probe-phone-account");
     await phone.waitUntil(() => read(phone).log.includes("keychain:UNAVAILABLE"));

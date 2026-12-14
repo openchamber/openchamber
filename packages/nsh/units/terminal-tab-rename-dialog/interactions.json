@@ -1,0 +1,86 @@
+[
+  {
+    "id": "terminal-tab-rename-dialog-opened",
+    "from": "terminal-tab-rename-dialog-closed",
+    "steps": [
+      { "press": "terminal-tab-rename-dialog-closed-trigger" },
+      { "waitFor": "terminal-tab-rename-dialog-closed-field" }
+    ]
+  },
+  {
+    "id": "terminal-tab-rename-dialog-typed",
+    "from": "terminal-tab-rename-dialog-empty",
+    "steps": [
+      { "focus": "terminal-tab-rename-dialog-empty-field" },
+      { "type": "terminal-tab-rename-dialog-empty-field", "text": "  Release  " }
+    ]
+  },
+  {
+    "id": "terminal-tab-rename-dialog-save-hover",
+    "from": "terminal-tab-rename-dialog-base",
+    "steps": [{ "hover": "terminal-tab-rename-dialog-base-save" }]
+  },
+  {
+    "id": "terminal-tab-rename-dialog-saved",
+    "from": "terminal-tab-rename-dialog-padded",
+    "steps": [{ "press": "terminal-tab-rename-dialog-padded-save" }]
+  },
+  {
+    "id": "terminal-tab-rename-dialog-disabled-press",
+    "from": "terminal-tab-rename-dialog-empty",
+    "steps": [{ "press": "terminal-tab-rename-dialog-empty-save" }]
+  },
+  {
+    "id": "terminal-tab-rename-dialog-enter-saved",
+    "from": "terminal-tab-rename-dialog-empty",
+    "steps": [
+      { "type": "terminal-tab-rename-dialog-empty-field", "text": "  Release  " },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "terminal-tab-rename-dialog-enter-blank",
+    "from": "terminal-tab-rename-dialog-whitespace",
+    "steps": [{ "key": "Enter" }]
+  },
+  {
+    "id": "terminal-tab-rename-dialog-cancelled",
+    "from": "terminal-tab-rename-dialog-base",
+    "steps": [{ "press": "terminal-tab-rename-dialog-base-cancel" }]
+  },
+  {
+    "id": "terminal-tab-rename-dialog-cancel-focus",
+    "from": "terminal-tab-rename-dialog-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "terminal-tab-rename-dialog-keyboard-cancel",
+    "from": "terminal-tab-rename-dialog-base",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "terminal-tab-rename-dialog-keyboard-close",
+    "from": "terminal-tab-rename-dialog-whitespace",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "terminal-tab-rename-dialog-close-pressed",
+    "from": "terminal-tab-rename-dialog-base",
+    "steps": [{ "press": "terminal-tab-rename-dialog-base-close" }]
+  },
+  {
+    "id": "terminal-tab-rename-dialog-escaped",
+    "from": "terminal-tab-rename-dialog-base",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "terminal-tab-rename-dialog-reopened",
+    "from": "terminal-tab-rename-dialog-empty",
+    "steps": [
+      { "type": "terminal-tab-rename-dialog-empty-field", "text": "Draft" },
+      { "press": "terminal-tab-rename-dialog-empty-cancel" },
+      { "press": "terminal-tab-rename-dialog-empty-trigger" },
+      { "waitFor": "terminal-tab-rename-dialog-empty-field" }
+    ]
+  }
+]

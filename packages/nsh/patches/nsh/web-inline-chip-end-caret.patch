@@ -1,0 +1,58 @@
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -1959,6 +1959,23 @@
+       : d.start >= to ? [{ ...d, start: d.start + delta, end: d.end + delta }] : []);
+     this.list = moved(this.list);
+     if (this.pending) this.pending = moved(this.pending);
++  }
++
++  anchorAfterChip(offset) {
++    const { leaves } = this.layout();
++    const index = leaves.findIndex((leaf) => leaf.widget && leaf.end === offset);
++    if (index === -1) return;
++    const { child } = leaves[index];
++    const next = child.nextSibling;
++    // The browser can normalize the parent boundary into the chip's hidden
++    // source. Give the native edit a text node outside the chip, even at EOF.
++    const anchor = next?.nodeType === 3 ? next : this.field.ownerDocument.createTextNode("");
++    if (anchor !== next) {
++      child.after(anchor);
++      this.mapping = null;
++    }
++    child.contentEditable = "false";
++    this.field.ownerDocument.getSelection().collapse(anchor, 0);
+   }
+ 
+   replace(from, to, insert, type) {
+@@ -1973,6 +1990,9 @@
+       if (type === "command" && this.undo.length && this.nativeEdit("undo")) this.nativeEdit("redo");
+       const [a, b] = this.selected();
+       if (Math.min(a, b) !== from || Math.max(a, b) !== to) this.select(from, to);
++      if (from === to && insert && type !== "insertLineBreak" && type !== "insertParagraph") {
++        this.anchorAfterChip(from);
++      }
+       // Give the browser an editing transaction too, so its Edit menu
+       // can dispatch history input even on the first edit of a restored
+       // draft. The model still owns the canonical result of the edit.
+@@ -2046,6 +2066,8 @@
+       }
+     }
+     const [start, end] = this.expand(a, b);
++    const atChipEnd = type === "insertText" && from === to && a === b
++      && this.layout().leaves.some((leaf) => leaf.widget && leaf.end === from);
+     if (this.lineBreak && (this.list.length || this.field._maxLength != null)) {
+       e.preventDefault();
+       this.replace(from, to, "\n", type);
+@@ -2054,9 +2076,9 @@
+       e.preventDefault();
+       this.replace(start, end, "", "atomic");
+     } else if (type.startsWith("insert") && e.data != null
+-        && (start !== a || end !== b || this.field._maxLength != null)) {
++        && (atChipEnd || start !== a || end !== b || this.field._maxLength != null)) {
+       e.preventDefault();
+-      this.replace(start, end, e.data, type);
++      this.replace(atChipEnd ? from : start, atChipEnd ? to : end, e.data, type);
+     }
+   }
+ 

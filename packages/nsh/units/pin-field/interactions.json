@@ -1,0 +1,81 @@
+[
+  {
+    "id": "pin-field-hover",
+    "from": "pin-field-base",
+    "steps": [{ "hover": "pin-field-base-digit-1" }]
+  },
+  {
+    "id": "pin-field-keyboard-focus",
+    "from": "pin-field-base",
+    "steps": [
+      { "focus": "pin-field-base-digit-1" },
+      { "key": "Tab" },
+      { "key": "8" },
+      { "key": "Shift+Tab" },
+      { "key": "7" }
+    ]
+  },
+  {
+    "id": "pin-field-disabled-press",
+    "from": "pin-field-disabled",
+    "steps": [
+      { "press": "pin-field-disabled-digit-1" }
+    ]
+  },
+  {
+    "id": "pin-field-partial-edit",
+    "from": "pin-field-invalid",
+    "steps": [
+      { "press": "pin-field-invalid-digit-1" },
+      { "type": "pin-field-invalid-digit-1", "text": "4" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "pin-field-backspace",
+    "from": "pin-field-base",
+    "steps": [
+      { "type": "pin-field-base-digit-1", "text": "1" },
+      { "key": "2" },
+      { "key": "Backspace" },
+      { "key": "9" }
+    ]
+  },
+  {
+    "id": "pin-field-complete",
+    "from": "pin-field-rtl",
+    "steps": [
+      { "type": "pin-field-rtl-digit-1", "text": "0" },
+      { "key": "1" },
+      { "key": "2" },
+      { "key": "3" },
+      { "key": "4" },
+      { "key": "5" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "pin-field-filled-disabled",
+    "from": "pin-field-submitting",
+    "steps": [
+      { "type": "pin-field-submitting-digit-1", "text": "0" },
+      { "key": "1" },
+      { "key": "2" },
+      { "key": "3" },
+      { "key": "4" },
+      { "key": "5" }
+    ]
+  },
+  {
+    "id": "pin-field-rejected",
+    "from": "pin-field-reset",
+    "steps": [
+      { "type": "pin-field-reset-digit-1", "text": "0" },
+      { "key": "1" },
+      { "key": "2" },
+      { "key": "3" },
+      { "key": "4" },
+      { "key": "5" }
+    ]
+  }
+]

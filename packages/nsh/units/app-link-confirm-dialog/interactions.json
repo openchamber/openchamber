@@ -1,0 +1,84 @@
+[
+  {
+    "id": "app-link-confirm-dialog-requested",
+    "from": "app-link-confirm-dialog-closed",
+    "steps": [
+      { "press": "app-link-confirm-dialog-closed-trigger" },
+      { "waitFor": "app-link-confirm-dialog-closed-cancel" }
+    ]
+  },
+  {
+    "id": "app-link-confirm-dialog-cancelled",
+    "from": "app-link-confirm-dialog",
+    "steps": [
+      { "press": "app-link-confirm-dialog-cancel" },
+      { "waitFor": "app-link-confirm-dialog-trigger" }
+    ]
+  },
+  {
+    "id": "app-link-confirm-dialog-trusted",
+    "from": "app-link-confirm-dialog",
+    "steps": [
+      { "press": "app-link-confirm-dialog-trust" },
+      { "waitFor": "app-link-confirm-dialog-trigger" }
+    ]
+  },
+  {
+    "id": "app-link-confirm-dialog-opened",
+    "from": "app-link-confirm-dialog",
+    "steps": [
+      { "press": "app-link-confirm-dialog-open" },
+      { "waitFor": "app-link-confirm-dialog-trigger" }
+    ]
+  },
+  {
+    "id": "app-link-confirm-dialog-dismissed-by-close",
+    "from": "app-link-confirm-dialog",
+    "steps": [
+      { "press": "app-link-confirm-dialog-close" },
+      { "waitFor": "app-link-confirm-dialog-trigger" }
+    ]
+  },
+  {
+    "id": "app-link-confirm-dialog-dismissed-by-escape",
+    "from": "app-link-confirm-dialog",
+    "steps": [
+      { "key": "Escape" },
+      { "waitFor": "app-link-confirm-dialog-trigger" }
+    ]
+  },
+  {
+    "id": "app-link-confirm-dialog-dismissed-by-enter",
+    "from": "app-link-confirm-dialog",
+    "steps": [
+      { "key": "Enter" },
+      { "waitFor": "app-link-confirm-dialog-trigger" }
+    ]
+  },
+  {
+    "id": "app-link-confirm-dialog-trusted-by-keyboard",
+    "from": "app-link-confirm-dialog",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "app-link-confirm-dialog-trigger" }
+    ]
+  },
+  {
+    "id": "app-link-confirm-dialog-opened-by-keyboard",
+    "from": "app-link-confirm-dialog",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "app-link-confirm-dialog-trigger" }
+    ]
+  },
+  {
+    "id": "app-link-confirm-dialog-open-hovered",
+    "from": "app-link-confirm-dialog",
+    "steps": [
+      { "hover": "app-link-confirm-dialog-open" }
+    ]
+  }
+]

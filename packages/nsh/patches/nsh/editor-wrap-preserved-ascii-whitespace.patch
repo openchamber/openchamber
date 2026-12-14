@@ -1,0 +1,74 @@
+--- a/crates/nsh-base/src/editor/display.rs
++++ b/crates/nsh-base/src/editor/display.rs
+@@ -1513,8 +1513,8 @@
+ /// so code wraps between its tokens and an operator (`->`, `!=`) or a path
+ /// stays whole; next to any other char it is Unicode's (UAX #14), so rows
+ /// break between CJK characters, but not before closing punctuation or
+-/// after opening punctuation. Whitespace never wraps (it hangs past the
+-/// edge), a row never ends inside a grapheme, and a replaced range never
++/// after opening punctuation. On ASCII lines, preserved spaces and tabs
++/// count against the row width. A row never ends inside a grapheme, and a replaced range never
+ /// splits (its label is one unit, broken around as an object replacement
+ /// character, [`last_break`]). Continuation rows start at the content edge.
+ fn wrap_line(fonts: &Fonts, width: Points, line: usize, start: usize, text: &str, out: &mut Laid) {
+@@ -1558,11 +1558,13 @@
+     let mut break_at: Option<(usize, f32)> = None;
+     for (at, unit, label) in Units::new(text, ascii, start, &fonts.replaced) {
+         let blank = label.is_none() && unit.chars().all(char::is_whitespace);
+-        let advance = match label {
++        let mut advance = match label {
+             Some(label) => label.width,
+             None => faced.advance(start + at, unit, x),
+         };
+-        while !blank && at > row_start && x + advance > width {
++        let tab = label.is_none() && unit == "\t";
++        let wraps_whitespace = ascii && (tab || (label.is_none() && unit == " "));
++        while (!blank || wraps_whitespace) && at > row_start && x + advance > width {
+             let found = if ascii {
+                 break_at.filter(|&(offset, _)| offset > row_start)
+             } else {
+@@ -1580,6 +1582,9 @@
+             };
+             row_start = end;
+             break_at = None;
++            if tab {
++                advance = faced.advance(start + at, unit, x);
++            }
+         }
+         x += advance;
+         // The indentation is no place to break: a row of only it is no use.
+@@ -2292,6 +2297,25 @@
+     }
+
+     #[test]
++    fn a_space_past_the_edge_wraps_with_its_word() {
++        let line = "A small support inbox: conversations from email and chat in one list, with drafts that survive a reload.";
++        let buffer = Buffer::new(line);
++        let map = map(&buffer, Some(470.0), vec![]);
++        assert_eq!(ranges(&map), vec![0..42, 42..87, 87..line.len()]);
++        assert_eq!(map.x_of(&buffer, 42), Points::ZERO);
++        assert_eq!(map.offset_at(&buffer, 1, px(20.0)), 44);
++    }
++
++    #[test]
++    fn an_overflowing_tab_uses_the_new_rows_tab_stop() {
++        let buffer = Buffer::new("ab cd\te");
++        let map = map(&buffer, Some(50.0), vec![]);
++        assert_eq!(ranges(&map), vec![0..3, 3..7]);
++        assert_eq!(map.x_of(&buffer, 6), px(40.0));
++        assert_eq!(map.offset_at(&buffer, 1, px(40.0)), 6);
++    }
++
++    #[test]
+     fn a_long_word_wraps_between_chars() {
+         let buffer = Buffer::new("abcdefghij");
+         let map = map(&buffer, Some(30.0), vec![]);
+@@ -2301,7 +2325,7 @@
+     #[test]
+     fn continuation_rows_start_at_the_content_edge() {
+         let buffer = Buffer::new("    aaaa bbbb");
+-        let map = map(&buffer, Some(80.0), vec![]);
++        let map = map(&buffer, Some(90.0), vec![]);
+         assert_eq!(ranges(&map), vec![0..9, 9..13]);
+         assert_eq!(map.row(0).indent, Points::ZERO);
+         assert_eq!(map.row(1).indent, Points::ZERO);

@@ -1,0 +1,20 @@
+[
+  {
+    "id": "collapsed-body-expanded",
+    "from": "collapsed-body-long",
+    "steps": [
+      { "press": "collapsed-body-long-expand" },
+      { "waitFor": "collapsed-body-long-collapse" }
+    ]
+  },
+  {
+    "id": "collapsed-body-collapsed-again",
+    "from": "collapsed-body-long",
+    "steps": [
+      { "press": "collapsed-body-long-expand" },
+      { "waitFor": "collapsed-body-long-collapse" },
+      { "press": "collapsed-body-long-collapse" },
+      { "waitFor": "collapsed-body-long-expand" }
+    ]
+  }
+]

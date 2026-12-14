@@ -1,0 +1,251 @@
+# Sidebar screen
+
+`SidebarScreen` is the NSH counterpart of React's `SessionSidebar` with its
+`SessionProjectCollection`. It reads the native session and git lists
+(`native-source.ts`) and the shared stores, builds the sidebar's row model with
+packages/ui's `buildSessionSidebarRowModel`, and hands it to the
+`session-sidebar` unit.
+
+On session deep links, the connected project preview starts alongside session
+admission; the sidebar shares an in-flight preview. Initial Git and grouped
+roots wait until the preview has a visible row and a display frame, or until
+the bounded fallback releases the load for an empty or hidden sidebar.
+
+- `collection.ts` builds the project tree: ownership, grouping, the row model,
+  and the visibility actions (section and Projects headers fold, Show more and
+  Show fewer) that React's scroller runs itself.
+- `SessionProjectScroller` keeps the scroll view and keyed list mounted as
+  the row model changes. Its callers pass reactive getters one prop at a time
+  so evaluating a spread cannot rebuild the collection or scroller. Drag
+  previews and folder confirmation own their updates independently.
+- A reused list cell reads its item reactively after a splice. Desktop session
+  rows keep their own owner for the same row key; their props read the current
+  item and group state so a collection write does not remount the session row.
+- The browser sidebar reads the first native directory snapshot immediately,
+  then coalesces cumulative snapshots for at most 100 ms. Reading the latest
+  snapshot at flush includes every directory that landed. Cancel pending
+  timers on disposal and flush immediately on source changes or in a hidden
+  document.
+- The native lists load per connection. Every native load answers "not
+  connected" until the server is open, so `collection.ts` makes its loads
+  (sessions, Git, archived sessions, children, folder checks, OpenCode
+  projects) once the native source's `connection` is open, keeps what it asked
+  per connection, and asks again after a reconnect or a failed session load.
+  Git topology comes from registered project roots. Both session lists
+  (active and archived) load for every checkout Git discovers because
+  OpenCode's directory filter only returns sessions in the requested
+  directory. Git reads settle before the first sidebar list batch so checkout
+  discovery does not trigger a list write for every project. The native
+  workspace loads the selected directory's first page while Git discovers
+  worktrees and publishes those active rows immediately. The six-slot bulk
+  read continues from that page's cursor and publishes the remaining active
+  rows and archive snapshots together. The child index supplies disclosure markers;
+  opening a parent loads its child records. When the index is unavailable,
+  and for upstreams outside its coverage, the directory read includes
+  children instead.
+  Folders read the zones' chat group through a signal set once the zones
+  exist, because the zones also read the folders.
+- `zones.ts` builds the sections above the projects as React's collection does:
+  the sections the user keeps (`resolveVisibleSidebarSections`), Pages, Chats,
+  Pinned, In work and custom sections, with the sessions they take out of the
+  project tree. Custom sections read live facts, plan sessions and multi-run
+  membership (`useSidebarLiveFacts`, `useSidebarPlanSessions`,
+  `buildMultiRunIndex`), with an hourly clock for activity filters.
+  The editor counts the draft's full membership from the same result as the
+  preview rows, before the sidebar's "Show more" limit.
+- `header.tsx` gives the header the display settings and their setters and
+  the sections manager, as React's `SidebarHeader` reads them from the stores.
+  The sections popover anchors to the sidebar header even when its trigger
+  sits in the title bar. Its scroll area sizes to the content until the panel
+  reaches its viewport limit.
+- Spaces and other machines' checkouts and sessions come from
+  `useSidebarRemoteWorks`, as in React: they own sessions, group them in their
+  project, name them on In work and Pinned rows, and the folder store's remote
+  sessions list under their folders.
+- Saved drafts sit in their project or worktree group, a worktree with a draft
+  or an open draft counts as begun work in In work, and a worktree being removed
+  keeps its In work place until it goes, as in React. Grouping by time lists
+  the works on a timeline (`buildTimelineEntries`) with a daily clock.
+- `folders.ts` gives the tree the shared folder store: folder rows, their
+  fold state, create, rename, delete, dropping a session on a folder and the
+  folder authority each owner has. A scope is incomplete until its directory
+  is loaded: the child store manager's bootstrap state is complete (as React
+  reads it), or the native list has read it, which is how NSH's sync bridge
+  fills that directory's child store without a bootstrap run.
+  Custom sections and the sections manager read the same folders. Archived
+  sessions are filed into their project's archived folders as React does
+  (`useArchivedAutoFolders`), once the session lists are authoritative.
+- `session-actions.ts` gives session rows React's archive and delete
+  (`useSessionActions`): the row's subtree from its children and the session
+  lineage, then `runSessionSubtreeAction` with its toasts and Undo.
+  `collection.ts` also saves a dragged section or a project dragged inside a
+  custom section (`saveSidebarSections`), as React's scroller does on drop.
+- `worktree-work.tsx` draws worktree, Space and machine works as React's
+  `WorktreeWorkRow`, with `useWorktreeWork`, the tracker opener and the
+  project's folders; `index.tsx` mounts the New folder dialog its menu asks
+  for (`requestNewFolder`). Delete worktree goes through
+  `sessionEvents.requestDelete` as in React, which the shell's session dialogs
+  host answers (`app/shell/session-dialogs-host.tsx`). Not wired: guest marks
+  and the Shift-held variants.
+- `pages.ts` lists the Pages section's built-in pages from the UI store and the
+  active guests' pages (`useGuestPages`), in the stored order and without
+  hidden pages.
+- `search.ts` runs React's sidebar search: `useSidebarConversationSearch`
+  over the native, chat and archived sessions (title and content matches,
+  active and archived pages, the search-in scope through `searchScopeQuery`),
+  with result locations and projects, revealed sections and the status and
+  total count the header shows. The scope and metadata come from
+  `ported/.../sidebarConversationSearch.ts`, a copy of React's pure functions
+  that leaves out `sync/session-children-window` (its top level installs the
+  parent resolver); child results are dropped by the native rows' parent, not
+  the windowed child-link index. `search-rows.ts` gives each result row
+  React's open (`openSessionLink` after `requestReasoningReveal(null)`), age,
+  excerpt and other matches (`useMessageSearch` for as long as the list
+  shows); each other match's line is 16/24 px, as React's hit button sets no
+  type class and takes the page's. The open_session_list shortcut focuses the search through
+  `search-request.ts` and the ported `useSessionSearchEffects`.
+- A native row's metadata follows the server: OpenChamber metadata lives in
+  the server's own store and moves no OpenCode revision, so the native
+  control-stream follower (`ext/openchamber-native/src/sync/control_sync.rs`;
+  in a page it reads the stream through the browser's own `fetch`,
+  `sync/page_fetch.rs`, the desktop on a blocking worker) writes the whole metadata each `openchamber:session-metadata` event carries
+  into every loaded row of that session, as React's event pipeline patches its
+  store; an event without a session id or an object as metadata is dropped,
+  as React drops it. Each change gets a revision (`SessionMetadataChanges` in
+  `sync/workspace.rs`); a session load records the revision it started at and,
+  when it lands, keeps every later change over what it read, so a load never
+  writes older metadata over a newer announcement. Track as in work, Mark done
+  and pins reach the row and its menu without a reload, from any client, and
+  the global session store takes the same changes (`src/state/session-metadata-bridge.ts`).
+- Pinned sessions are the shared pinned store's ids plus the native sessions
+  whose metadata is pinned, as React's pinned store derives them from the
+  global session list. They lead their project's list, and sessions follow the
+  shared ordering store's ranks while the sidebar shows, as in React.
+- The session actions menu (`ui/session-actions-menu-items.tsx`, the sidebar
+  row's and the chat header's) reads the shared stores where React's
+  `SessionActionsMenuItems` reads them: lead, take over, hand to lead
+  (`useProjectLeads` plus the native sidebar's active sessions), keep warm, open in side panel or run overview, custom pin
+  lists, read state and AI rename; its props only override them for unit
+  fixtures, which pass them so no hook needing the i18n or sync runtime
+  context runs in the harness (AI rename mounts its hook only without
+  `aiRenameAction`; packages/ui callbacks get `translateUi`, not `useI18n`).
+  Hand to a lead resolves native leads against the same project boundary as
+  React. A loaded native record takes precedence over its shared-list copy,
+  so a lead visible in the sidebar can be a target before the shared list
+  loads, and a stale shared copy cannot override the native record's role.
+  The header's menu derives pinned and work state as React's
+  `HeaderSessionActionsMenuItems` does, from the shell's placement.
+  The menu builds Move to folder itself, as React's `renderFolderMenu`, from
+  the placement's folder owner and the folder store; New folder files the
+  session into a folder made inline on a project row, or through the New folder
+  dialog `index.tsx` mounts (`requestNewFolder`) from zone rows and the header.
+  `SidebarScreen` mounts the new pin list
+  dialog and the lead appearance host on the shared request stores; the host
+  opens unanchored (as a sheet), since the request carries no view to anchor
+  to. Mini chat is not offered: the test build has no mini chat window.
+- `row-bindings.ts` gives each session row what React's `SessionNodeItem`
+  reads through `useSessionRowPlace`, `useSessionRowLiveState` and
+  `useSessionRowWork` (one `useHook` per row, made once by the tree item), and
+  the tree item's folder create and parent unfold. The place carries the folder
+  authority the row menu's Move to folder needs; the work carries Track, Mark
+  done and the pinned-out-of-work item. `useSessionRowContext` is not bound
+  yet: the row keeps its secondary meta for project, branch and place marks.
+  NSH's sync bridge never feeds the global session status store, so a row
+  whose store activity is empty takes the native rows' busy flag (its parents
+  as "subagent"), as the session switcher does (`switcher-status.ts`), and
+  derives streaming, the status dot and work's streaming from it with React's
+  formulas. The turn duration reads React's timing stores
+  (`useSessionActivityStartedAt`, `useSessionFinishedTurnDurationMs`): a
+  finished turn's recorded length shows; a running turn's start has no NSH
+  source unless the host status seed ran, so its duration stays hidden rather
+  than counting from when NSH noticed it. The row's hover actions follow React's
+  `resolveSessionRowActionLayout` (Track only when the row can track work,
+  moved clear of end badges, meta hidden while the menu is open), with its
+  actions reserve and title mask.
+
+- The space between sections is React's `sectionSpacingAfter`, passed to `SessionSidebarRows` by the scroller and the phone list: without it every section heading sits flush under the row above. A session row inside that list has React's 1 pt margin (its `[&_[data-session-row-box]]:my-px`), read from `ListedSessionRow`, since NSH has no descendant selector; outside the list it keeps 2 pt.
+- Sticky headers use the native list's `stickyHeaderIndices`. Its cells are separate native views, so raising a view inside the Pages cell cannot put it above the Archive cell. The first visible row in the list's natural coordinates selects the one cell to pin. Keeping only that index stops the native list from pushing the header away before the next one reaches the top. An inert copy of the old header fades over the newly pinned cell for 150 ms, except under reduced motion.
+- Session previews keep the native tooltip delay. The row owns the desktop tooltip's open state, clears it on leave, and rejects late open requests once the row has lost hover and focus.
+
+## Unadmitted modules used
+
+- `components/session/sidebar/folders/useArchivedAutoFolders.ts`
+- `components/session/sidebar/list/timelineEntries.ts`
+- `components/session/sidebar/utils.tsx`
+- `lib/worktrees/worktreeRemovalState.ts`
+- `stores/useSessionDraftsStore.ts`
+- `components/session/sidebar/list/useSidebarRemoteWorks.ts`
+- `components/session/sidebar/sections/useSidebarLiveFacts.ts`
+- `lib/multirun/runs.ts`
+- `components/session/sidebar/folders/sessionFolderDrop.ts`
+- `components/session/sidebar/sessions/sessionFolderIdentity.ts`
+- `stores/useSessionFoldersStore.ts`
+- `hooks/useGuestSurfaces.ts`
+- `lib/runtime-url.ts`
+- `components/session/sidebar/list/projectSort.ts`
+- `components/session/sidebar/sessionSidebarRowModel.ts`
+- `components/session/sidebar/sessionSidebarVirtualization.ts`
+- `components/session/sidebar/sessions/sessionOwnership.ts`
+- `components/session/sidebar/recent/sessionLocation.ts`
+- `components/session/sidebar/sections/sectionActions.ts`
+- `components/session/sidebar/sections/workFacts.ts`
+- `components/session/sidebar/works/sidebarWorks.ts`
+- `lib/pinnedInWork.ts`
+- `lib/utils.ts`
+- `lib/sessionPins.ts`
+- `stores/useEnterprisePolicyStore.ts`
+- `stores/useSessionDisplayStore.ts`
+- `stores/useSessionPinnedStore.ts`
+- `sync/notification-store.ts`
+- `sync/session-ordering.ts`
+- `sync/session-unread.ts`
+- `components/session/sidebar/sessions/sessionSubtreeActions.ts`
+- `stores/childSessionsWindow.ts`
+- `lib/i18n/useI18n.ts`
+- `components/session/sidebar/works/useWorktreeWork.ts`
+- `components/session/sidebar/sessions/useZoneProjectNames.ts`
+- `components/session/sidebar/folders/newFolderRequest.ts`
+- `components/sourceBoard/openTrackerItem.ts`
+- `components/session/sidebar/useSidebarConversationSearch.ts`
+- `hooks/useConversationSearch.ts`
+- `hooks/useMessageSearch.ts`
+- `lib/messageSearch.ts`
+- `components/search/searchScopes.ts`
+- `lib/router/openSessionFromRoute.ts`
+- `components/chat/search/reasoningReveal.ts`
+- `sync/lead-avatar-picks.ts`, `sync/session-lead.ts` (lead appearance host)
+- Session actions menu: `components/session/sessionReadActions.ts`,
+  `components/session/sessionSidePanel.ts`,
+  `components/session/useSessionAiRenameAction.ts`,
+  `components/session/sidebar/sessions/useProjectLeads.ts`,
+  `components/session/sidebar/sessions/sessionMenuPlacement.ts`,
+  `components/session/sidebar/sessions/sessionWorkToggle.ts`,
+  `lib/chatDirectories.ts`, `lib/i18n/useI18n.ts`, `lib/locations/traits.ts`,
+  `lib/multirun/useMultiRuns.ts`, `stores/useSessionWarmingStore.ts`,
+  `sync/session-pins.ts`, `sync/session-take-over.ts`,
+  `components/session/sidebar/list/machineProjects.ts` (folder menu scopes)
+- Row bindings (`row-bindings.ts`):
+  `components/session/sidebar/sessions/useSessionRowPlace.ts`,
+  `components/session/sidebar/sessions/useSessionRowLiveState.ts`,
+  `components/session/sidebar/sessions/useSessionRowWork.ts`,
+  `sync/viewport-store.ts`, `sync/session-turn-duration.ts`,
+  `sync/session-activity-timing.ts`,
+  `components/session/sidebar/sessions/sessionRowLayout.ts`,
+  `lib/worktrees/sessionWorktreeMove.ts`
+
+## Hot-path reaches
+
+- `folders.ts` → `sync/sync-runtime-context.ts` (admitted) → `sync/child-store.ts` → `sync/eviction.ts`, and →
+  `sync/session-message-loader.ts` → `sync/optimistic.ts`, `sync/message-ordering.ts`, `sync/session-cache.ts`
+  (folder authority reads the child store manager's bootstrap state).
+- `zones.ts` → `sections/useSidebarLiveFacts.ts` → `lib/openchamberEvents.ts` → `stores/messageQueueStore.ts` → … →
+  `sync/optimistic.ts` (custom sections' live facts).
+- `header.tsx` → `sync/notification-store.ts` → `lib/nativeNotifications.ts` → … →
+  `components/chat/lib/timelineRoles.ts` → `sync/optimistic.ts` (Mark all as read).
+- `pages.ts` → `hooks/useGuestSurfaces.ts` → `lib/guests/actions.ts` → `lib/messages/contextParts.ts` → … →
+  `sync/optimistic.ts` (guest pages).
+- `session-actions.ts` → `sessions/sessionSubtreeActions.ts` → `sync/session-children-window.ts` → `sync/session-actions.ts` →
+  `sync/optimistic.ts`, `sync/session-cache.ts`, `sync/message-ordering.ts`, and → `stores/globalSessions.ts` → `sync/sanitize.ts`,
+  and → `list/sessionCollection.ts` → `sync/sync-context.tsx` → `sync/event-reducer.ts`, `sync/child-store.ts` (archive and delete).
+- `worktree-work.tsx` → `works/useWorktreeWork.ts` → `works/workActions.ts` → `sync/session-actions.ts` → the same sync modules,
+  and `sourceBoard/openTrackerItem.ts` → `hooks/useEffectiveDirectory.ts` → `sync/sync-context.tsx` (work rows).

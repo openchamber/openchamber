@@ -1,0 +1,20 @@
+[
+  {
+    "id": "expand-and-collapse",
+    "from": "working",
+    "contract": "Expand all and Collapse all are names of the same enabled button. Keyboard activation retains focus; Space, Enter and tapping toggle the whole visible stack.",
+    "steps": [{ "focus": "working-expand-all" }, { "key": "Enter" }, { "key": "Space" }]
+  },
+  {
+    "id": "toggle-unreviewed",
+    "from": "reviewed",
+    "contract": "The enabled Unreviewed files only toggle keeps focus and changes the list without editing any review mark.",
+    "steps": [{ "focus": "reviewed-unreviewed" }, { "key": "Space" }, { "waitFor": "reviewed-state" }]
+  },
+  {
+    "id": "retry-branch",
+    "from": "branch-error",
+    "contract": "The enabled Retry button invokes the branch comparison refresh. The button remains in the current view until refreshed data arrives.",
+    "steps": [{ "focus": "branch-error-retry" }, { "key": "Enter" }]
+  }
+]

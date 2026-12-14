@@ -1,0 +1,187 @@
+import { computed, effect, platform, signal, untracked, UrlScheme, View } from "nsh";
+import { Data } from "openchamber-native";
+
+import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
+import { useRoutingSync } from "@/hooks/useRoutingSync";
+import { useDraftRemoteTarget } from "@/lib/locations/useDraftRemoteTarget";
+import { panelContentDirectory } from "@/lib/spaces/space-creation-requests";
+import { useSessionUIStore } from "@/sync/session-ui-store";
+import { draftSessionMetadata } from "@/sync/draft-session-metadata";
+
+import { isLinkIdentifier, requestMessageFocus } from "../../chat/message-focus";
+import { parseDeepLink, sessionDeepLinkTarget } from "../../desktop/links";
+import { sessions as listed, status, transcript as live } from "../../sources/desktop-data";
+import { followFilesystemHome } from "../../sources/filesystem-home";
+import { bridgePackagesUi } from "../../state/app-bridges";
+import { select } from "../../state/bind";
+import { useHook } from "../../state/hooks/use-hook";
+import { subscribeRuntimeEndpointChanged } from "../../state/runtime-switch";
+import { MobileToaster } from "../../ui/mobile-toaster";
+import { SharedTrustConfirmHost } from "../../ui/shared-trust-confirm-dialog";
+import { SpacePreparing } from "../../ui/space-preparing";
+import { bootLikeReact } from "../boot";
+import { ChatScreen } from "../chat/ChatScreen";
+import { ComposerHost } from "../composer/ComposerHost";
+import { DraftScreen } from "../draft/DraftScreen";
+import { BoundEditor } from "../files";
+import { installPluginPaneHost } from "../guests";
+import { lastSessionRestore } from "../last-session-restore";
+import { SETTINGS_PAGE_REGISTRY } from "../settings-pages/pages";
+import { SpaceAccessDialogHost } from "../spaces/space-access-dialog-host";
+import { connectSpacesJourney } from "../spaces/spaces-journey";
+import { TerminalScreen } from "../terminal/TerminalScreen";
+import { useAgentMemorySync } from "@/hooks/useAgentMemorySync";
+import { useDirectoryStore } from "@/stores/useDirectoryStore";
+import { syncSessionList } from "../session-list-sync";
+import { watchWebSessionRoute } from "../web-session-route";
+import { MobileShellView } from "./MobileShellView";
+import { syncOpenSession } from "./session-sync";
+import { MobileWorkspaceGit } from "./workspace-git";
+
+export { MobileShellView } from "./MobileShellView";
+export type { MobileShellCenterInput, MobileShellViewProps } from "./MobileShellView";
+
+export type MobileShellProps = {
+  testID?: string;
+};
+
+const draftMetadataJson = (): string | null => {
+  const metadata = draftSessionMetadata(useSessionUIStore.getState().newSessionDraft);
+  return metadata ? JSON.stringify(metadata) : null;
+};
+
+export function MobileShell(props: MobileShellProps) {
+  bridgePackagesUi();
+  bootLikeReact();
+  installPluginPaneHost();
+  followFilesystemHome();
+  useHook(() => useRoutingSync());
+  connectSpacesJourney();
+  syncSessionList(() => status().state === "open");
+  useHook(() => useAgentMemorySync(useDirectoryStore((state) => state.currentDirectory) || null));
+  const restore = lastSessionRestore();
+  let firstConnect = true;
+  effect(() => subscribeRuntimeEndpointChanged(() => queueMicrotask(() => {
+    if (!firstConnect) return;
+    firstConnect = false;
+    restore.begin();
+  })));
+
+  const draftState = select(useSessionUIStore, (state) => state.newSessionDraft);
+  const draft = () => Boolean(draftState()?.open);
+  // Both native signals notify on every write with a fresh object (the session list on each refresh),
+  // so the values everything below reads are held here and pass on only when they change.
+  const sessionId = computed(() => live().session || null);
+  const sessionRow = () => listed().items.find((item) => item.id === live().session);
+  const sessionDirectory = computed(() => sessionRow()?.directory ?? status().project);
+  const draftDir = () => draftState()?.directoryOverride || sessionDirectory() || status().project;
+  const directory = computed(() => (draft() ? draftDir() : sessionDirectory()) || null);
+  const draftSpace = useHook(() => useDraftRemoteTarget());
+  const workspaceDirectory = computed(() => panelContentDirectory(draftSpace(), directory()));
+  const liveTitle = () => {
+    const row = sessionRow();
+    return row ? row.title?.trim() ?? "" : null;
+  };
+
+  const openSession = (id: string) => {
+    if (untracked(draft)) useSessionUIStore.getState().closeNewSessionDraft();
+    if (live().session !== id) Data.openSession(id);
+  };
+  const openDraft = () => useSessionUIStore.getState().openNewSessionDraft();
+  const setDraftDir = (dir: string) => {
+    useSessionUIStore.setState((state) => ({ newSessionDraft: { ...state.newSessionDraft, directoryOverride: dir } }));
+  };
+
+  syncOpenSession({ nativeSession: sessionId, nativeDirectory: () => sessionDirectory() || null, openNative: openSession });
+  const sessionsDrawerVisible = signal(false);
+  effect(() => {
+    if (platform.os === "web") return watchWebSessionRoute(sessionsDrawerVisible);
+    return UrlScheme.on("open", ({ url }) => {
+      const link = parseDeepLink(url);
+      if (link?.type !== "session") return;
+      const target = sessionDeepLinkTarget(link);
+      if (!target.runtimeKey && isLinkIdentifier(target.sessionId) && target.messageId && isLinkIdentifier(target.messageId)) {
+        requestMessageFocus(target.sessionId, target.messageId);
+        openSession(target.sessionId);
+      }
+    });
+  });
+  effect(() => {
+    if (!sessionId() && !untracked(draft)) untracked(openDraft);
+  });
+
+  // The session opens where it was created (a Chats draft starts in its own new folder).
+  const started = (id: string, directory?: string | null) => void useSessionUIStore.getState().setCurrentSession(id, directory || draftDir() || null, { transition: "submitted-draft" });
+  const showsDraft = computed(() => draft() || !sessionId());
+  const draftKey = computed(() => draftState()?.draftId);
+  // The shell's own directory: the draft is seeded from it only when it changes.
+  const shellDir = () => sessionDirectory() || status().project;
+
+  return (
+    <View class="flex-1 bg-background">
+      <MobileShellView
+        testID={props.testID}
+        sessionId={draft() ? null : sessionId()}
+        directory={directory()}
+        workspaceDirectory={workspaceDirectory()}
+        workspaceDraftSpace={draftSpace()}
+        workspaceFiles={getRegisteredRuntimeAPIs()?.files}
+        renderWorkspaceChanges={(panel) => <MobileWorkspaceGit
+          rootDirectory={panel.rootDirectory} sessionId={draft() ? null : sessionId()}
+          visible={panel.visible} closing={panel.closing} initialDiff={panel.initialDiff}
+          initialCommit={panel.initialCommit} onNavigatedToChat={panel.onNavigatedToChat}
+          spacePreparing={draftSpace()?.kind === "preparing"} />}
+        renderWorkspaceEditor={(editor) => <BoundEditor {...editor} />}
+        renderWorkspaceTerminal={(visible) => <>{() => draftSpace()?.kind === "preparing"
+          ? <SpacePreparing />
+          : <TerminalScreen directory={workspaceDirectory()} visible={visible()} mobile />}</>}
+        liveSessionTitle={draft() ? null : liveTitle()}
+        onSessionsDrawerVisibilityChange={platform.os === "web" ? sessionsDrawerVisible.set : undefined}
+        onSelectSession={openSession}
+        onProjectChange={(_id, path) => Data.switchProject(path || null)}
+        settingsPages={SETTINGS_PAGE_REGISTRY}
+        // Made again only when it switches between the draft and the chat, and the draft screen only
+        // for a new draft: as in the test build's AppRoot, rebuilding on every draft or transcript
+        // write re-seeded a picked Chat and overwrote the remembered scroll position.
+        center={(input) =>
+          showsDraft() ? (
+            <View class="flex-1">{() => {
+              void draftKey();
+              return untracked(() => (<View class="flex-1">
+              <DraftScreen
+                directory={shellDir()}
+                onStartSession={(request) => {
+                  void Data.start(request.text, [], request.directory ?? draftDir() ?? null, null, null, null, draftMetadataJson()).then(started);
+                }}
+                onDirectoryChange={(dir) => dir && setDraftDir(dir)}
+              />
+              <ComposerHost
+                sessionId={null}
+                // The phone composer does not seed the draft; it sends to this directory, the draft's.
+                directory={draftDir()}
+                draft
+                onSent={(result) => {
+                  if (result.started) started(result.sessionId, result.directory);
+                }}
+              />
+            </View>));
+            }}</View>
+          ) : untracked(() => (
+            <ChatScreen
+              sessionId={sessionId()}
+              directory={sessionDirectory() || null}
+              openSession={(id) => openSession(id)}
+              onAutoOpenDraft={openDraft}
+              registerParentSessionBack={input.registerParentSessionBack}
+              renderComposer={(composer) => <ComposerHost sessionId={composer.sessionId()} directory={composer.directory() ?? ""} draft={false} btw
+                scrollToBottomOnSend={composer.scrollToBottomOnSend} onFloatingPanelClearance={composer.onFloatingPanelClearance} />}
+            />
+          ))
+        }
+      />
+      <SpaceAccessDialogHost />
+      <SharedTrustConfirmHost sheet />
+      <MobileToaster />
+    </View>
+  );
+}

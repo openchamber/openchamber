@@ -1,0 +1,5 @@
+[
+  { "id": "tool-scrollable-text-output-auto-json-raw-click", "from": "tool-scrollable-text-output-auto-json", "steps": [{ "press": "tool-scrollable-text-output-auto-json-raw" }] },
+  { "id": "tool-scrollable-text-output-auto-json-raw-key", "from": "tool-scrollable-text-output-auto-json", "steps": [{ "focus": "tool-scrollable-text-output-auto-json-raw" }, { "key": "Enter" }] },
+  { "id": "tool-scrollable-text-output-auto-json-formatted-hover", "from": "tool-scrollable-text-output-auto-json", "steps": [{ "hover": "tool-scrollable-text-output-auto-json-formatted" }] }
+]

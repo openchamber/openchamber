@@ -1,0 +1,73 @@
+[
+  {
+    "id": "mark",
+    "from": "file-reviewed-button-base",
+    "steps": [{ "press": "file-reviewed-button-base" }]
+  },
+  {
+    "id": "unmark",
+    "from": "file-reviewed-button-reviewed",
+    "steps": [{ "press": "file-reviewed-button-reviewed" }]
+  },
+  {
+    "id": "hover-long-shortcut",
+    "from": "file-reviewed-button-shortcut-long",
+    "steps": [
+      { "hover": "file-reviewed-button-shortcut-long" },
+      { "waitFor": "file-reviewed-button-shortcut-long-tooltip" }
+    ]
+  },
+  {
+    "id": "hover-reviewed",
+    "from": "file-reviewed-button-reviewed",
+    "steps": [
+      { "hover": "file-reviewed-button-reviewed" },
+      { "waitFor": "file-reviewed-button-reviewed-tooltip" }
+    ]
+  },
+  {
+    "id": "hover-row",
+    "from": "file-reviewed-button-row",
+    "steps": [
+      { "hover": "file-reviewed-button-row" },
+      { "waitFor": "file-reviewed-button-row-tooltip" }
+    ]
+  },
+  {
+    "id": "hover-row-then-mark",
+    "from": "file-reviewed-button-row",
+    "steps": [
+      { "hover": "file-reviewed-button-row" },
+      { "waitFor": "file-reviewed-button-row-tooltip" },
+      { "press": "file-reviewed-button-row" }
+    ]
+  },
+  {
+    "id": "hover-rtl",
+    "from": "file-reviewed-button-rtl",
+    "steps": [
+      { "hover": "file-reviewed-button-rtl" },
+      { "waitFor": "file-reviewed-button-rtl-tooltip" }
+    ]
+  },
+  {
+    "id": "keyboard-focus",
+    "from": "file-reviewed-button-base",
+    "steps": [{ "key": "Tab" }, { "waitFor": "file-reviewed-button-base-tooltip" }]
+  },
+  {
+    "id": "keyboard-dismiss",
+    "from": "file-reviewed-button-base",
+    "steps": [{ "key": "Tab" }, { "waitFor": "file-reviewed-button-base-tooltip" }, { "key": "Escape" }]
+  },
+  {
+    "id": "keyboard-enter",
+    "from": "file-reviewed-button-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "keyboard-space",
+    "from": "file-reviewed-button-base",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  }
+]

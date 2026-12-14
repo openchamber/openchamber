@@ -1,0 +1,8 @@
+[
+  {"id": "fork-session-dialog-goal", "from": "fork-session-dialog", "steps": [{"press": "fork-session-dialog-goal"}]},
+  {"id": "fork-session-dialog-send-hover", "from": "fork-session-dialog", "steps": [{"hover": "fork-session-dialog-send"}]},
+  {"id": "fork-session-dialog-worktree", "from": "fork-session-dialog", "steps": [{"press": "fork-session-dialog-worktree-label"}]},
+  {"id": "fork-session-dialog-goal-by-label", "from": "fork-session-dialog", "steps": [{"press": "fork-session-dialog-goal-label"}]},
+  {"id": "fork-session-dialog-send-focused", "from": "fork-session-dialog", "steps": [{"focus": "fork-session-dialog-send"}]},
+  {"id": "fork-session-dialog-goal-by-key", "from": "fork-session-dialog", "steps": [{"focus": "fork-session-dialog-goal"}, {"key": "Space"}]}
+]

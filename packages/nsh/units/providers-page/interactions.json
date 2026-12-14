@@ -1,0 +1,27 @@
+[
+  {
+    "id": "providers-page-grid-open-picker",
+    "from": "providers-page-grid",
+    "steps": [
+      { "focus": "providers-page-grid-grid-connect" },
+      { "key": "Enter" },
+      { "waitFor": "providers-page-grid-picker" }
+    ]
+  },
+  {
+    "id": "providers-page-picker-back",
+    "from": "providers-page-picker",
+    "steps": [
+      { "press": "providers-page-picker-back" },
+      { "waitFor": "providers-page-picker-grid-connect" }
+    ]
+  },
+  {
+    "id": "providers-page-detail-hide-models",
+    "from": "providers-page-detail",
+    "steps": [
+      { "press": "providers-page-detail-hide-all" },
+      { "waitFor": "providers-page-detail-model-sonnet" }
+    ]
+  }
+]

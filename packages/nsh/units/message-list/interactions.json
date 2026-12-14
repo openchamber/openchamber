@@ -1,0 +1,7 @@
+[
+  {"id":"message-list-long-jumped","from":"message-list-long","steps":[{"press":"message-list-long-jump-first"},{"waitFor":"message-list-long-away"}]},
+  {"id":"message-list-long-back-to-end","from":"message-list-long","steps":[{"press":"message-list-long-jump-first"},{"waitFor":"message-list-long-away"},{"press":"message-list-long-jump-end"},{"waitFor":"message-list-long-at-end"}]},
+  {"id":"message-list-long-missing-target","from":"message-list-long","steps":[{"press":"message-list-long-jump-missing"},{"waitFor":"message-list-long-at-end"}]},
+  {"id":"message-list-long-focused","from":"message-list-long","steps":[{"focus":"message-list-long"}]},
+  {"id":"message-list-released-jumped","from":"message-list-released","steps":[{"press":"message-list-released-jump-first"},{"waitFor":"message-list-released-away"}]}
+]

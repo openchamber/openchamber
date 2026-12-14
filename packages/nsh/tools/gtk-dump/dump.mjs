@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import { displayOffsets, displayText, nativeRange, spanSelector } from "./native-text.mjs";
+import { nestedSpan, ownSpan, pieceText, runsOf } from "./runs.mjs";
 
 const args = (() => {
   const out = { scheme: "both", width: 1280, height: 800 };
@@ -126,6 +128,11 @@ async function play({ step }) {
   }
 }
 
+const rustString = (literal) => JSON.parse(literal.replace(/(?<!\\)((?:\\\\)*)\\u\{([0-9a-fA-F]+)\}/g, (_, escapes, hex) => `${escapes}\\u${hex.padStart(4, "0")}`.replace(/\\u([0-9a-fA-F]{5,6})$/, (__, wide) => {
+  const code = Number.parseInt(wide, 16) - 0x10000;
+  return `\\u${(0xd800 + (code >> 10)).toString(16)}\\u${(0xdc00 + (code & 0x3ff)).toString(16)}`;
+})));
+
 function treeOf(trace) {
   const tree = new Map();
   for (const raw of trace) {
@@ -140,7 +147,7 @@ function treeOf(trace) {
     }
     if ((match = line.match(/^ViewProps \{ id: (\d+),.*?test_id: Some\(("(?:[^"\\]|\\.)*")\)/))) {
       const node = tree.get(Number(match[1]));
-      if (node) node.testID = JSON.parse(match[2]);
+      if (node) node.testID = rustString(match[2]);
     }
     if ((match = line.match(/^ViewStyle \{ id: (\d+),/))) {
       const radius = line.match(/corner_radius: Corners \{ top_left: Some\((?:Points\()?([\d.]+)/) ??
@@ -150,7 +157,7 @@ function treeOf(trace) {
     }
     if ((match = line.match(/^Text \{ id: (\d+), text: ("(?:[^"\\]|\\.)*")/))) {
       const node = tree.get(Number(match[1]));
-      if (node) node.content = JSON.parse(match[2]);
+      if (node) node.content = rustString(match[2]);
     }
     if ((match = line.match(/^Delete \{ id: (\d+)/))) tree.delete(Number(match[1]));
   }
@@ -223,6 +230,25 @@ async function widen(step, id, start, end, content, line) {
 
 const extentOf = (lines) => lines.reduce((box, line) => union(box, line.box), null);
 
+async function displayBox(step, node, start, end, inline = false) {
+  if (node.joinedParts) {
+    let box = null;
+    let offset = 0;
+    for (const part of node.joinedParts) {
+      const length = part.text.text.length;
+      const from = Math.max(start, offset);
+      const to = Math.min(end, offset + length);
+      if (from < to) box = union(box, await displayBox(step, part, from - offset, to - offset, inline));
+      offset += length;
+    }
+    return box;
+  }
+  const native = node.nativeText ?? node.text.text;
+  const [from, to] = nativeRange(displayOffsets(native), start, end);
+  const box = extentOf(await rangeLines(step, node.id, from, to, native, node.textLines));
+  return box && inline ? inlineBox(box, node.textLines, from, to) : box;
+}
+
 const contentArea = (font) => {
   const ascent = Math.round(font.ascent);
   let descent = Math.round(font.descent);
@@ -251,7 +277,7 @@ function inlineBox(box, lines, start, end) {
 }
 
 async function fragments(step, reference, measured) {
-  if (!reference) return [];
+  if (!reference || reference.format === "oc-layout/1") return [];
   const present = new Set(measured.map((node) => node.testID).filter(Boolean));
   const wanted = reference.nodes.filter((node) => node.text && !present.has(node.testID));
   const cursors = new Map();
@@ -265,13 +291,11 @@ async function fragments(step, reference, measured) {
       const at = node.text.text.indexOf(target, from);
       if (at < 0 || node.text.text === target) continue;
       cursors.set(node.id, at + target.length);
-      const ranges = await rangeLines(step, node.id, at, at + target.length, node.text.text, node.textLines);
-      const extent = extentOf(ranges);
-      if (!extent) break;
-      const box = inlineBox(extent, node.textLines, at, at + target.length);
+      const box = await displayBox(step, node, at, at + target.length, true);
+      if (!box) break;
       found.push({ id: `${node.id}:${at}`, parent: node.id, kind: "Fragment", testID: fragment.testID, bounds: box, textBounds: box,
         hidden: false, background: null, opacity: 1, effectiveOpacity: node.effectiveOpacity, radius: 0,
-        text: { ...node.text, text: target } });
+        text: pieceText(node, at, at + target.length, target, false) });
       break;
     }
   }
@@ -279,7 +303,7 @@ async function fragments(step, reference, measured) {
 }
 
 function aggregates(reference, nodes) {
-  if (!reference) return;
+  if (!reference || reference.format === "oc-layout/1") return;
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const holderOf = (node) => {
     for (let at = byId.get(node.parent); at; at = byId.get(at.parent)) {
@@ -306,9 +330,189 @@ function aggregates(reference, nodes) {
   }
 }
 
+function joinWrappedLines(reference, nodes) {
+  if (reference?.format !== "oc-layout/1") return [];
+  const joined = [];
+  const byParent = new Map();
+  for (const node of nodes) {
+    if (node.kind !== "Text" || !node.text || node.hidden || !node.textLines?.length) continue;
+    if (!byParent.has(node.parent)) byParent.set(node.parent, []);
+    byParent.get(node.parent).push(node);
+  }
+  const parents = new Map(nodes.map((node) => [node.id, node]));
+  for (const [parentId, texts] of byParent) {
+    const parent = parents.get(parentId);
+    if (!parent || texts.length < 2) continue;
+    texts.sort((a, b) => a.bounds.y - b.bounds.y);
+    const right = parent.bounds.x + parent.bounds.width;
+    const follows = (a, b) => a.textLines.length === 1 && Math.abs(b.bounds.x - a.bounds.x) <= 1
+      && Math.abs(b.bounds.y - (a.bounds.y + a.bounds.height)) <= 1
+      && a.bounds.x + a.bounds.width >= right - 2 * (a.text.fontSize || 12);
+    if (!texts.every((text, index) => index === 0 || follows(texts[index - 1], text))) continue;
+    let offset = 0;
+    const textLines = texts.flatMap((text) => {
+      const lines = text.textLines.map((line) => ({ ...line, start: line.start + offset, end: line.end + offset,
+        runs: line.runs.map((run) => ({ ...run, text_start: run.text_start + offset, text_end: run.text_end + offset })) }));
+      offset += (text.nativeText ?? text.text.text).length;
+      return lines;
+    });
+    const content = texts.map((text) => text.text.text).join("");
+    const native = texts.map((text) => text.nativeText ?? text.text.text).join("");
+    const node = { ...texts[0], id: `${parentId}:joined`, text: { ...texts[0].text, text: content }, textLines,
+      nativeText: native === content ? undefined : native,
+      bounds: texts.reduce((box, text) => union(box, text.bounds), null),
+      textBounds: texts.reduce((box, text) => union(box, text.textBounds ?? text.bounds), null),
+      textParts: texts.map((text) => text.id),
+      joinedParts: texts.map((text) => ({ id: text.id, text: text.text, nativeText: text.nativeText, textLines: text.textLines })) };
+    const runs = runsOf(native, textLines, node.text);
+    if (runs.length > 1) node.text.runs = runs; else delete node.text.runs;
+    for (const text of texts) {
+      text.aggregated = text.text.text;
+      delete text.text;
+      delete text.textBounds;
+    }
+    joined.push(node);
+  }
+  return joined;
+}
+
 async function emptyBounds(step, node) {
   const drawn = asBox(await step("scene", { query: { query: "bounds", id: node.id } }));
   return drawn && drawn.width === 0 && drawn.height === 0 ? { ...drawn, hidden: false, clipped: false, empty: true } : null;
+}
+
+const flatten = (node, out = []) => {
+  if (!node) return out;
+  out.push(node);
+  for (const child of node.children ?? []) flatten(child, out);
+  return out;
+};
+
+const ARIA_ROLE = { header: "heading" };
+
+async function roles(step, nodes) {
+  for (const node of nodes) {
+    if (node.kind === "Fragment") continue;
+    const own = await step("accessibility", { selector: `view:${node.id}` }).catch(() => null);
+    if (own?.role) {
+      node.role = ARIA_ROLE[own.role] ?? own.role;
+      node.name = own.name;
+    }
+  }
+}
+
+async function namedSpans(step, reference, nodes, capture) {
+  if (reference?.format !== "oc-layout/1") return [];
+  const tree = await step("accessibility", {}).catch(() => null);
+  if (capture) fs.writeFileSync(path.join(capture, "accessibility.json"), JSON.stringify(tree));
+  const exposed = new Set(flatten(tree).filter((node) => node.role && node.name).map((node) => `${ARIA_ROLE[node.role] ?? node.role}[${node.name}]`));
+  const present = new Set(nodes.filter((node) => node.role && node.name).map((node) => `${node.role}[${node.name}]`));
+  const texts = nodes.filter((node) => node.text && !node.hidden && node.kind !== "Fragment");
+  const found = [];
+  const used = new Set();
+  for (const wanted of reference.nodes) {
+    const key = wanted.role && wanted.name ? `${String(wanted.role).toLowerCase()}[${wanted.name}]` : null;
+    if (!key || wanted.testID || present.has(key) || !exposed.has(key)) continue;
+    let best = null;
+    for (const node of texts) {
+      for (let at = node.text.text.indexOf(wanted.name); at >= 0; at = node.text.text.indexOf(wanted.name, at + 1)) {
+        if (used.has(`${node.id}:${at}`)) continue;
+        const box = await displayBox(step, node, at, at + wanted.name.length, true);
+        if (!box) continue;
+        const distance = Math.hypot(box.x - wanted.bounds[0], box.y - wanted.bounds[1]);
+        if (!best || distance < best.distance) best = { node, at, box, distance };
+      }
+    }
+    if (!best) continue;
+    used.add(`${best.node.id}:${best.at}`);
+    found.push({ id: `${best.node.id}:${best.at}:span`, parent: best.node.id, kind: "Span", role: String(wanted.role).toLowerCase(), name: wanted.name,
+      bounds: best.box, hidden: false, background: null, opacity: 1, effectiveOpacity: best.node.effectiveOpacity, radius: 0 });
+  }
+  return found;
+}
+
+const squashText = (text) => text.replace(/\s+/g, " ").trim();
+
+async function inlinePieces(step, reference, nodes) {
+  if (reference?.format !== "oc-layout/1") return [];
+  const texts = nodes.filter((node) => node.text && !node.hidden && node.kind !== "Fragment" && node.kind !== "Span");
+  const whole = new Set(texts.map((node) => squashText(node.text.text)));
+  const byId = new Map(reference.nodes.map((node) => [node.id, node]));
+  const childrenOf = (id) => reference.nodes.filter((node) => node.text && byId.get(node.parent) && (node.parent === id || isInside(node, id)));
+  const isInside = (node, id) => {
+    for (let at = byId.get(node.parent); at; at = byId.get(at.parent)) if (at.id === id) return true;
+    return false;
+  };
+  const found = [];
+  const cursor = new Map();
+  const range = async (node, at, length, content, partial) => {
+    const box = await displayBox(step, node, at, at + length);
+    if (!box) return;
+    found.push({ id: `${node.id}:${at}:piece`, parent: node.id, kind: "Fragment", testID: null, bounds: box, textBounds: box,
+      hidden: false, background: null, opacity: 1, effectiveOpacity: node.effectiveOpacity, radius: 0,
+      text: pieceText(node, at, at + length, content, partial) });
+  };
+  const referenceWhole = new Set(reference.nodes.filter((node) => node.text?.content && !node.text.partial).map((node) => squashText(node.text.content)));
+  const depth = (node) => {
+    let n = 0;
+    for (let at = byId.get(node.parent); at; at = byId.get(at.parent)) n += 1;
+    return n;
+  };
+  const nearest = (wanted, candidates) => {
+    const box = wanted.text.box ?? wanted.bounds;
+    const middle = box ? box[1] + box[3] / 2 : 0;
+    const distance = (node) => {
+      const b = node.bounds;
+      return Math.abs(b.y + b.height / 2 - middle);
+    };
+    return [...candidates].sort((a, b) => distance(a) - distance(b));
+  };
+  const cuttable = texts.filter((node) => !referenceWhole.has(squashText(node.text.text)));
+  const wholeNear = (wanted) => {
+    const box = wanted.text.box ?? wanted.bounds;
+    const middle = box[1] + box[3] / 2;
+    return texts.some((node) => squashText(node.text.text) === squashText(wanted.text.content)
+      && Math.abs(node.bounds.y + node.bounds.height / 2 - middle) <= Math.max(box[3], node.bounds.height));
+  };
+  for (const wanted of reference.nodes) {
+    if (!wanted.text?.content) continue;
+    const content = wanted.text.content;
+    if (whole.has(squashText(content)) && wholeNear(wanted)) continue;
+    if (wanted.text.partial) {
+      const inner = childrenOf(wanted.id).sort((a, b) => depth(b) - depth(a)).map((node) => node.text.content);
+      let placed = false;
+      for (const node of cuttable) {
+        let rest = squashText(node.text.text);
+        for (const piece of inner) rest = squashText(rest.replace(squashText(piece), " "));
+        if (rest !== squashText(content)) continue;
+        const inOrder = childrenOf(wanted.id).filter((child) => !childrenOf(wanted.id).some((outer) => outer !== child && isInside(child, outer.id)))
+          .sort((a, b) => (a.text.box ?? a.bounds)[1] - (b.text.box ?? b.bounds)[1] || (a.text.box ?? a.bounds)[0] - (b.text.box ?? b.bounds)[0]).map((child) => child.text.content);
+        const span = ownSpan(node.text.text, inOrder);
+        if (!span) break;
+        await range(node, span[0], span[1] - span[0], content, true);
+        placed = true;
+        break;
+      }
+      if (!placed) {
+        for (const node of nearest(wanted, cuttable.filter((node) => inner.every((piece) => node.text.text.includes(piece))))) {
+          const span = nestedSpan(node.text.text, content, inner);
+          if (!span) continue;
+          await range(node, span[0], span[1] - span[0], content, true);
+          break;
+        }
+      }
+      continue;
+    }
+    for (const node of nearest(wanted, cuttable.filter((node) => node.text.text.includes(content)))) {
+      const from = cursor.get(node.id) ?? 0;
+      const at = node.text.text.indexOf(content, from) >= 0 ? node.text.text.indexOf(content, from) : node.text.text.indexOf(content);
+      if (at < 0 || node.text.text === content) continue;
+      cursor.set(node.id, at + content.length);
+      await range(node, at, content.length, content, false);
+      break;
+    }
+  }
+  return found;
 }
 
 async function dump(scheme) {
@@ -338,16 +542,21 @@ async function dump(scheme) {
         const placed = drawn ? { ...bounds, x: drawn.x, y: drawn.y, width: drawn.width, height: drawn.height } : bounds;
         const result = { ...entry, bounds: placed, laidOut: bounds, hidden: bounds.hidden, background: rgba(style?.background_color),
           opacity: style?.opacity, effectiveOpacity: style?.effective_opacity };
-        if (content !== undefined) {
-          const span = await step("span_style", { selector: `view:${node.id} >> text:/^${content.replaceAll(/[.*+?^${}()|[\]\\/]/g, "\\$&")}$/` });
+        const shown = content === undefined ? "" : displayText(content);
+        if (shown !== "") {
+          const span = await step("span_style", { selector: spanSelector(node.id, content) });
           if (!span) throw new Error("no native span style");
-          result.text = { text: content, color: rgba(span.color), fontSize: span.font_size,
+          if (shown !== content) result.nativeText = content;
+          result.text = { text: shown, color: rgba(span.color), fontSize: span.font_size,
             fontWeight: span.font_weight, lineHeight: span.line_height };
-          const length = [...content].reduce((units, character) => units + character.length, 0);
-          if (!bounds.hidden && content.trim()) {
+          if (!bounds.hidden && shown.trim()) {
             const laid = await textLines(step, node.id);
-            if (laid) result.textLines = laid;
-            const extent = extentOf(await rangeLines(step, node.id, 0, length, content, laid));
+            if (laid) {
+              result.textLines = laid;
+              const runs = runsOf(content, laid, result.text);
+              if (runs.length > 1) result.text.runs = runs;
+            }
+            const extent = await displayBox(step, result, 0, shown.length);
             if (extent) result.textBounds = extent;
           }
         }
@@ -357,7 +566,19 @@ async function dump(scheme) {
       }
     }
     const reference = args.reference ? JSON.parse(fs.readFileSync(args.reference.replace("{scheme}", scheme), "utf8")) : null;
+    await roles(step, nodes);
+    nodes.push(...joinWrappedLines(reference, nodes));
     aggregates(reference, nodes);
+    nodes.push(...await namedSpans(step, reference, nodes, run.capture));
+    const pieces = await inlinePieces(step, reference, nodes);
+    const cut = new Set(pieces.map((piece) => piece.parent));
+    for (const node of nodes) {
+      if (!cut.has(node.id) || !node.text) continue;
+      node.fragmented = node.text.text;
+      delete node.text;
+      delete node.textBounds;
+    }
+    nodes.push(...pieces);
     const split = await fragments(step, reference, nodes);
     const holders = new Set(split.map((fragment) => fragment.parent));
     for (const node of nodes) {
@@ -368,7 +589,7 @@ async function dump(scheme) {
     }
     nodes.push(...split);
     fs.writeFileSync(path.join(run.capture, "gtk.png"), Buffer.from(await step("screenshot"), "base64"));
-    const expected = Object.values(texts).sort();
+    const expected = Object.values(texts).filter((text) => text !== "").sort();
     const actual = nodes.flatMap((node) => {
       if (node.fragmented) return [node.fragmented];
       if (node.aggregated) return [node.aggregated];

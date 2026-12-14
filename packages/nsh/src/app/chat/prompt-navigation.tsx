@@ -1,0 +1,90 @@
+// React's useColumnTurnNavigation and usePromptRail for the desktop ChatColumn: the prompt
+// navigator rail over the transcript, and the prompts and turn steps the Conversation Timeline
+// reads. The prompts come from the transcript store (chat/prompt-previews.ts says what text they
+// carry); the active turn is the turn at the top of the view, which the Transcript reports as the
+// reader scrolls.
+import { effect, platform, signal } from "nsh";
+
+import { useUIStore } from "@/stores/useUIStore";
+
+import type { PromptContext } from "../../chat/message-contexts";
+import { filterPromptEntries, getMessagePreview } from "../../chat/prompt-preview-text";
+import { promptEntriesOf, promptRailOf, railActiveTurnId, timelinePromptOf } from "../../chat/prompt-previews";
+import { MESSAGE_COLUMN_WIDTH } from "../../chat/Transcript";
+import { translateUi } from "../../lib/i18n/ui-translate";
+import { memo, select } from "../../state/bind";
+import type { TranscriptStore } from "../../stores/transcript";
+import { PromptRailSlot } from "../../ui/chat-viewport";
+
+const noop = () => undefined;
+
+// The rail draws and searches as React's: getMessagePreview's labelled summaries, the whole text's match.
+const RAIL_PROPS = {
+  getMessagePreview: (parts: Parameters<typeof getMessagePreview>[0], maxLength: number) => getMessagePreview(parts, maxLength, translateUi),
+  filterPromptEntries,
+  // React ends the rail at the message column (.oc-prompt-navigator); this column's rows are 768 wide.
+  messageColumnWidth: MESSAGE_COLUMN_WIDTH,
+};
+
+export function createPromptNavigation(options: {
+  transcript: TranscriptStore;
+  sessionId: () => string | null;
+  directory: () => string | null;
+  /** The column shows its transcript (no placeholder over it). */
+  transcriptShown: () => boolean;
+  /** The comments folded into each prompt (chat/message-contexts.ts), as React's attachSyntheticContext folds them. */
+  contextsOf: (messageId: string) => readonly PromptContext[];
+  testID?: string;
+}) {
+  const { transcript } = options;
+  const enabled = select(useUIStore, (state) => state.promptNavigatorEnabled);
+  const topTurn = signal<string | null>(null);
+  // React's showPromptNavigator: not on phones, not in mini chat (another column), with the
+  // setting on and at least two turns.
+  const showPromptNavigator = memo(() => platform.idiom !== "phone" && enabled() && transcript.prompts().length >= 2);
+  const entries = () => promptEntriesOf(options.sessionId() ?? "", transcript.promptPreviews(), transcript.promptTexts(), options.contextsOf);
+  // The whole texts are read only while the rail can show.
+  const rail = memo(() => promptRailOf(showPromptNavigator() ? entries() : []));
+  const activeTurn = memo(() => {
+    const { promptPreviewsByTurnId } = rail();
+    return railActiveTurnId(topTurn(), transcript.turnIds(), (turnId) => promptPreviewsByTurnId.has(turnId));
+  });
+  effect(() => {
+    if (!showPromptNavigator()) useUIStore.getState().setPromptNavigatorPanelOpen(false);
+  });
+  effect(() => {
+    options.sessionId();
+    topTurn.set(null);
+  });
+
+  const selectTurn = (turnId: string) => {
+    transcript.revealMessage(turnId);
+  };
+
+  return {
+    onTopTurn: (turnId: string | null) => topTurn.set(turnId),
+    timelinePrompts: () => entries().map(timelinePromptOf),
+    /** React's scrollByTurnOffset over the prompts: from the active turn, or past the last one. */
+    scrollByTurnOffset: (offset: number) => {
+      const ids = entries().map((entry) => entry.id);
+      const active = activeTurn();
+      const from = active === null ? ids.length : ids.indexOf(active);
+      const target = ids[Math.max(0, Math.min(ids.length - 1, from + offset))];
+      if (target) selectTurn(target);
+    },
+    rail: () => (
+      <PromptRailSlot
+        testID={options.testID}
+        shown={options.transcriptShown() && showPromptNavigator()}
+        rail={{ ...rail(), railActiveTurnId: activeTurn() }}
+        railProps={RAIL_PROPS}
+        sessionId={options.sessionId() ?? ""}
+        directory={options.directory() ?? undefined}
+        onSelectTurn={selectTurn}
+        canLoadEarlier={false}
+        isLoadingOlder={false}
+        onLoadEarlier={noop}
+      />
+    ),
+  };
+}

@@ -1,0 +1,51 @@
+[
+  {
+    "id": "settings-color-field-choose-preset",
+    "from": "settings-color-field-base",
+    "steps": [{ "press": "settings-color-field-base-preset-0" }]
+  },
+  {
+    "id": "settings-color-field-clear",
+    "from": "settings-color-field-preset",
+    "steps": [{ "press": "settings-color-field-preset-empty" }]
+  },
+  {
+    "id": "settings-color-field-keyboard-preset",
+    "from": "settings-color-field-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "settings-color-field-picker-dismissed",
+    "from": "settings-color-field-base",
+    "steps": [{ "press": "settings-color-field-base-custom" }, { "key": "Escape" }]
+  },
+  {
+    "id": "settings-color-field-hover-custom",
+    "from": "settings-color-field-base",
+    "steps": [{ "hover": "settings-color-field-base-custom" }]
+  },
+  {
+    "id": "settings-color-field-hex-enter",
+    "from": "settings-color-field-hex-always",
+    "steps": [
+      { "type": "settings-color-field-hex-always-hex", "text": " #12ABCD " },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "settings-color-field-hex-blur",
+    "from": "settings-color-field-hex-always",
+    "steps": [
+      { "type": "settings-color-field-hex-always-hex", "text": "#2143AB" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "settings-color-field-hex-invalid",
+    "from": "settings-color-field-hex-always",
+    "steps": [
+      { "type": "settings-color-field-hex-always-hex", "text": "#123" },
+      { "key": "Enter" }
+    ]
+  }
+]

@@ -1,0 +1,123 @@
+[
+  {
+    "id": "browser-device-bar-menu-press",
+    "from": "browser-device-bar-fill",
+    "steps": [
+      { "press": "browser-device-bar-fill-preset" },
+      { "waitFor": "browser-device-bar-fill-preset-item-iphone-se" }
+    ]
+  },
+  {
+    "id": "browser-device-bar-choose-device",
+    "from": "browser-device-bar-fill",
+    "steps": [
+      { "press": "browser-device-bar-fill-preset" },
+      { "waitFor": "browser-device-bar-fill-preset-item-iphone-14" },
+      { "press": "browser-device-bar-fill-preset-item-iphone-14" }
+    ]
+  },
+  {
+    "id": "browser-device-bar-choose-fill",
+    "from": "browser-device-bar-preset",
+    "steps": [
+      { "press": "browser-device-bar-preset-preset" },
+      { "waitFor": "browser-device-bar-preset-preset-item-responsive" },
+      { "press": "browser-device-bar-preset-preset-item-responsive" }
+    ]
+  },
+  {
+    "id": "browser-device-bar-menu-escape",
+    "from": "browser-device-bar-fill",
+    "steps": [
+      { "press": "browser-device-bar-fill-preset" },
+      { "waitFor": "browser-device-bar-fill-preset-item-iphone-se" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "browser-device-bar-menu-keyboard",
+    "from": "browser-device-bar-fill",
+    "steps": [
+      { "focus": "browser-device-bar-fill-preset" },
+      { "key": "ArrowDown" },
+      { "waitFor": "browser-device-bar-fill-preset-item-iphone-se" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "browser-device-bar-focus-width",
+    "from": "browser-device-bar-fill",
+    "steps": [
+      { "focus": "browser-device-bar-fill-width" }
+    ]
+  },
+  {
+    "id": "browser-device-bar-edit-width",
+    "from": "browser-device-bar-fill",
+    "steps": [
+      { "type": "browser-device-bar-fill-width", "text": "5" }
+    ]
+  },
+  {
+    "id": "browser-device-bar-edit-height",
+    "from": "browser-device-bar-fill",
+    "steps": [
+      { "type": "browser-device-bar-fill-height", "text": "6" }
+    ]
+  },
+  {
+    "id": "browser-device-bar-ignore-invalid-width",
+    "from": "browser-device-bar-fill",
+    "steps": [
+      { "type": "browser-device-bar-fill-width", "text": "x" }
+    ]
+  },
+  {
+    "id": "browser-device-bar-rotate-preset",
+    "from": "browser-device-bar-preset",
+    "steps": [
+      { "press": "browser-device-bar-preset-rotate" }
+    ]
+  },
+  {
+    "id": "browser-device-bar-choose-dark",
+    "from": "browser-device-bar-fill",
+    "steps": [
+      { "press": "browser-device-bar-fill-dark" }
+    ]
+  },
+  {
+    "id": "browser-device-bar-choose-light",
+    "from": "browser-device-bar-fill",
+    "steps": [
+      { "press": "browser-device-bar-fill-light" }
+    ]
+  },
+  {
+    "id": "browser-device-bar-choose-system",
+    "from": "browser-device-bar-custom",
+    "steps": [
+      { "press": "browser-device-bar-custom-system" }
+    ]
+  },
+  {
+    "id": "browser-device-bar-scheme-keyboard",
+    "from": "browser-device-bar-fill",
+    "steps": [
+      { "focus": "browser-device-bar-fill-width" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "browser-device-bar-hover-scheme",
+    "from": "browser-device-bar-fill",
+    "steps": [
+      { "hover": "browser-device-bar-fill-dark" },
+      { "waitFor": "browser-device-bar-fill-dark-tooltip" }
+    ]
+  }
+]

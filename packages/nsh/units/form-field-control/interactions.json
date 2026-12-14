@@ -1,0 +1,10 @@
+[
+  { "id": "form-field-control-options-pick", "from": "form-field-control-options", "steps": [{ "press": "form-field-control-options-option-1" }] },
+  { "id": "form-field-control-options-key", "from": "form-field-control-options", "steps": [{ "focus": "form-field-control-options-option-0" }, { "key": "Enter" }] },
+  { "id": "form-field-control-options-focus", "from": "form-field-control-options", "steps": [{ "focus": "form-field-control-options-option-0" }] },
+  { "id": "form-field-control-boolean-toggle", "from": "form-field-control-boolean", "steps": [{ "press": "form-field-control-boolean" }] },
+  { "id": "form-field-control-multiselect-toggle", "from": "form-field-control-multiselect", "steps": [{ "press": "form-field-control-multiselect-option-1" }] },
+  { "id": "form-field-control-multiselect-other", "from": "form-field-control-multiselect", "steps": [{ "press": "form-field-control-multiselect-other" }] },
+  { "id": "form-field-control-text-long", "from": "form-field-control-text", "steps": [{ "type": "form-field-control-text-text", "text": "Long answer\nLong answer\nLong answer\nLong answer\nLong answer\nLong answer\nLong answer\nLong answer\nLong answer\nLong answer\nLong answer\nLong answer" }] },
+  { "id": "form-field-control-options-hover", "from": "form-field-control-options", "steps": [{ "hover": "form-field-control-options-option-1" }] }
+]

@@ -1,0 +1,19 @@
+[
+  {
+    "id": "chat-view-switch-pin-by-press",
+    "from": "chat-view-error",
+    "steps": [
+      { "press": "chat-view-switch" },
+      { "waitFor": "chat-view-recovered" }
+    ]
+  },
+  {
+    "id": "chat-view-switch-pin-by-keyboard",
+    "from": "chat-view-error",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "chat-view-recovered" }
+    ]
+  }
+]

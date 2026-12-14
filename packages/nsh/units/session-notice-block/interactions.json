@@ -1,0 +1,14 @@
+[
+  { "id": "notice-pr-hover", "from": "notice-pr", "steps": [{ "hover": "notice-pr" }] },
+  { "id": "notice-pr-focus", "from": "notice-pr", "steps": [{ "focus": "notice-pr" }] },
+  { "id": "notice-pr-follow", "from": "notice-pr", "steps": [{ "focus": "notice-pr" }, { "key": "Enter" }] },
+  { "id": "notice-page-open", "from": "notice-page-answer", "steps": [{ "focus": "notice-page-answer-toggle" }, { "key": "Enter" }, { "waitFor": "notice-page-answer-body" }] },
+  { "id": "notice-page-close", "from": "notice-page-answer", "steps": [{ "press": "notice-page-answer-toggle" }, { "waitFor": "notice-page-answer-body" }, { "focus": "notice-page-answer-toggle" }, { "key": "Space" }] },
+  { "id": "notice-page-error-open", "from": "notice-page-error", "steps": [{ "press": "notice-page-error-toggle" }, { "waitFor": "notice-page-error-body" }] },
+  { "id": "notice-script-open", "from": "notice-code-done", "steps": [{ "press": "notice-code-done-toggle" }, { "waitFor": "notice-code-done-body" }] },
+  { "id": "notice-shell-uk", "from": "notice-code-signal", "steps": [{ "press": "notice-uk" }, { "press": "notice-code-signal-toggle" }, { "waitFor": "notice-code-signal-body" }] },
+  { "id": "notice-wait-open", "from": "notice-script-wait", "steps": [{ "press": "notice-script-wait-toggle" }, { "waitFor": "notice-script-wait-body" }] },
+  { "id": "notice-lead-open", "from": "notice-lead-multiple", "steps": [{ "press": "notice-lead-multiple-toggle" }, { "waitFor": "notice-lead-multiple-body" }] },
+  { "id": "notice-dispatched-open", "from": "report-decision", "steps": [{ "press": "report-decision-toggle" }, { "waitFor": "report-decision-open" }, { "focus": "report-decision-open" }] },
+  { "id": "notice-workflow-open", "from": "report-workflow-completed", "steps": [{ "press": "report-workflow-completed-toggle" }, { "waitFor": "report-workflow-completed-body" }] }
+]

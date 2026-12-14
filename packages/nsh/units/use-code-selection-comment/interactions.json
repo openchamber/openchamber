@@ -1,0 +1,149 @@
+[
+  {
+    "id": "use-code-selection-comment-hovered",
+    "from": "use-code-selection-comment-selected",
+    "steps": [
+      { "waitFor": "use-code-selection-comment-selected-comment" },
+      { "hover": "use-code-selection-comment-selected-comment" }
+    ]
+  },
+  {
+    "id": "use-code-selection-comment-field-focus",
+    "from": "use-code-selection-comment-selected",
+    "steps": [
+      { "press": "use-code-selection-comment-selected-comment" },
+      { "waitFor": "use-code-selection-comment-selected-input" },
+      { "key": "a" }
+    ]
+  },
+  {
+    "id": "use-code-selection-comment-typed",
+    "from": "use-code-selection-comment-selected",
+    "steps": [
+      { "press": "use-code-selection-comment-selected-comment" },
+      { "waitFor": "use-code-selection-comment-selected-input" },
+      { "type": "use-code-selection-comment-selected-input", "text": "why two?" },
+      { "waitFor": "use-code-selection-comment-selected-cancel" }
+    ]
+  },
+  {
+    "id": "use-code-selection-comment-attached",
+    "from": "use-code-selection-comment-selected",
+    "steps": [
+      { "press": "use-code-selection-comment-selected-comment" },
+      { "type": "use-code-selection-comment-selected-input", "text": "why two?" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "use-code-selection-comment-all-attached",
+    "from": "use-code-selection-comment-all",
+    "steps": [
+      { "press": "use-code-selection-comment-all-comment" },
+      { "type": "use-code-selection-comment-all-input", "text": "all of it" },
+      { "press": "use-code-selection-comment-all-attach" }
+    ]
+  },
+  {
+    "id": "use-code-selection-comment-refused-save",
+    "from": "use-code-selection-comment-refused",
+    "steps": [
+      { "press": "use-code-selection-comment-refused-attach" },
+      { "waitFor": "use-code-selection-comment-refused-input" }
+    ]
+  },
+  {
+    "id": "use-code-selection-comment-escape",
+    "from": "use-code-selection-comment-selected",
+    "steps": [
+      { "press": "use-code-selection-comment-selected-comment" },
+      { "type": "use-code-selection-comment-selected-input", "text": "discard me" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "use-code-selection-comment-scrollbar",
+    "from": "use-code-selection-comment-open",
+    "steps": [
+      { "press": "use-code-selection-comment-open-scrollbar" },
+      { "waitFor": "use-code-selection-comment-open-input" }
+    ]
+  },
+  {
+    "id": "use-code-selection-comment-outside-empty",
+    "from": "use-code-selection-comment-open",
+    "steps": [
+      { "press": "use-code-selection-comment-open-outside" }
+    ]
+  },
+  {
+    "id": "use-code-selection-comment-outside-written",
+    "from": "use-code-selection-comment-open",
+    "steps": [
+      { "type": "use-code-selection-comment-open-input", "text": "still here" },
+      { "press": "use-code-selection-comment-open-outside" },
+      { "waitFor": "use-code-selection-comment-open-cancel" }
+    ]
+  },
+  {
+    "id": "use-code-selection-comment-explicit-cancel",
+    "from": "use-code-selection-comment-open",
+    "steps": [
+      { "type": "use-code-selection-comment-open-input", "text": "discard me" },
+      { "press": "use-code-selection-comment-open-cancel" }
+    ]
+  },
+  {
+    "id": "use-code-selection-comment-new-scope",
+    "from": "use-code-selection-comment-open",
+    "steps": [
+      { "type": "use-code-selection-comment-open-input", "text": "old scope" },
+      { "press": "use-code-selection-comment-open-scope" }
+    ]
+  },
+  {
+    "id": "use-code-selection-comment-new-file",
+    "from": "use-code-selection-comment-open",
+    "steps": [
+      { "type": "use-code-selection-comment-open-input", "text": "old file" },
+      { "press": "use-code-selection-comment-open-file" }
+    ]
+  },
+  {
+    "id": "use-code-selection-comment-edited-document",
+    "from": "use-code-selection-comment-narrow",
+    "steps": [
+      { "type": "use-code-selection-comment-narrow-input", "text": "still here" },
+      { "press": "use-code-selection-comment-narrow-move" },
+      { "waitFor": "use-code-selection-comment-narrow-input" }
+    ]
+  },
+  {
+    "id": "use-code-selection-comment-refreshed-document",
+    "from": "use-code-selection-comment-narrow",
+    "steps": [
+      { "type": "use-code-selection-comment-narrow-input", "text": "still here" },
+      { "press": "use-code-selection-comment-narrow-refresh" },
+      { "press": "use-code-selection-comment-narrow-remove" },
+      { "waitFor": "use-code-selection-comment-narrow-input" }
+    ]
+  },
+  {
+    "id": "use-code-selection-comment-emoji",
+    "from": "use-code-selection-comment-selected",
+    "steps": [
+      { "press": "use-code-selection-comment-selected-comment" },
+      { "type": "use-code-selection-comment-selected-input", "text": "nice :smile" },
+      { "waitFor": "use-code-selection-comment-selected-suggestion" },
+      { "press": "use-code-selection-comment-selected-suggestion" }
+    ]
+  },
+  {
+    "id": "use-code-selection-comment-translated",
+    "from": "use-code-selection-comment-rtl",
+    "steps": [
+      { "press": "use-code-selection-comment-rtl-language" },
+      { "waitFor": "use-code-selection-comment-rtl-translated" }
+    ]
+  }
+]

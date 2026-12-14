@@ -1,0 +1,206 @@
+import { cleanup, signal, View, windowSize } from "nsh";
+import type { JSX, ViewProps, ViewRef } from "nsh";
+import type { ComponentProps } from "react";
+
+import type { ComposerSlot as ReactComposerSlot } from "@/components/chat/column/ComposerSlot";
+import { formatAgentStatus } from "@/lib/agentStatus";
+import type { useSlotComposerRecording } from "@/lib/dictation/composerRecording";
+import { getProviderModelDisplayName } from "@/lib/modelDisplay";
+import { useConfigStore } from "@/stores/useConfigStore";
+
+import { locale, t, translate } from "../lib/i18n";
+import { composerFooterClasses } from "./composer-footer.states";
+import { ConnectionNoticeHost } from "./connection-notice-host";
+import { DictationStatusControls } from "./dictation-status-controls";
+import { FormDock } from "./form-dock";
+import { MessageSelectionBar } from "./message-selection-bar";
+import type { MessageSelectionBarProps } from "./message-selection-bar";
+import { PermissionDock } from "./permission-dock";
+import { ReadOnlyPromptBanner } from "./read-only-prompt-banner";
+import ScrollToBottomButton from "./scroll-to-bottom-button";
+import { FolderGoneMoveButton } from "./session-folder-missing-row";
+import { StatusRowContainer } from "./status-row-container";
+
+type InputSlotProps = {
+  active: boolean;
+  scrollToBottom: () => void;
+  draftPresentationExiting: boolean;
+  promptReadOnly: boolean;
+};
+
+export type ComposerSlotProps = Omit<ComponentProps<typeof ReactComposerSlot>,
+  "attachComposerSlot" | "onStatusOverlayNode"
+> & {
+  attachComposerSlot?: (node: ViewRef | null) => void;
+  onStatusOverlayNode?: (node: ViewRef | null) => void;
+  onLayout?: ViewProps["onLayout"];
+  onStatusOverlayLayout?: ViewProps["onLayout"];
+  renderChatInput?: (props: InputSlotProps) => JSX.Element;
+  pinned?: boolean;
+  connectionUnavailable?: boolean;
+  floatingPanelClearance?: number;
+  draftBottomPadding?: number;
+  inputColumnStyle?: ViewProps["style"];
+  outsideFolder?: { name: string; missing: boolean; machine?: string };
+  operatorChild?: boolean;
+  onAbortOperation?: (sessionId: string) => void | Promise<void>;
+  recording?: ReturnType<typeof useSlotComposerRecording>;
+  hasRecording?: boolean;
+  waitingPageStatus?: { providerId: string | null; modelId: string | null } | null;
+  /** The model writing the answer in flight, for the status row while the turn streams. */
+  streamingModel?: { providerId: string; modelId: string } | null;
+  selectionBar?: Pick<MessageSelectionBarProps, "selectedCount" | "onEnd" | "exportSelection" | "copyOnly">;
+  testID?: string;
+};
+
+function ComposerRiders(props: ComposerSlotProps) {
+  cleanup(() => props.onStatusOverlayNode?.(null));
+  const shadowOffset = () => (props.floatingPanelClearance ?? 0) + 8;
+  const ridersWidth = signal(0);
+  const columnPadding = () => {
+    const viewport = windowSize().width;
+    return viewport >= 1024
+      ? Math.max(16, Math.min(24, ridersWidth() * 0.03))
+      : Math.max(12, Math.min(16, viewport * 0.025));
+  };
+  const pageModel = () => {
+    const page = props.waitingPageStatus;
+    return page?.providerId && page.modelId ? { providerId: page.providerId, modelId: page.modelId } : null;
+  };
+  // React's pill while a turn streams reads "<model> is composing"; the model is the one writing the
+  // answer in flight, so the label comes from the same formatter React uses.
+  const workingLabel = (): string | null => {
+    if (!props.sessionIsWorking) return null;
+    const model = props.streamingModel;
+    const name = model
+      ? useConfigStore(({ providers }) => {
+        const provider = providers.find(({ id }) => id === model.providerId);
+        return getProviderModelDisplayName(provider, model.modelId) || null;
+      })
+      : null;
+    return formatAgentStatus(translate, locale(), { key: "chat.agentStatus.composing" }, name);
+  };
+  return (
+    <View class="absolute inset-x-0 bottom-full" style={{ pointerEvents: "box-none" }} onLayout={({ bounds }) => ridersWidth.set(bounds.size.width)}>
+      <ScrollToBottomButton
+        visible={props.showScrollToBottom}
+        working={props.sessionIsWorking}
+        workingLabel={workingLabel()}
+        onClick={props.onResumeToLatest}
+        floatingPanelClearance={props.floatingPanelClearance}
+        testID={props.testID ? `${props.testID}-scroll` : undefined}
+      />
+      <View
+        class="absolute inset-x-0"
+        style={{ bottom: shadowOffset(), opacity: props.userOwnsScroll ? 0 : 1, pointerEvents: props.userOwnsScroll ? "none" : "box-none" }}
+        accessibilityElementsHidden={props.userOwnsScroll}
+      >
+        <View class="mx-auto w-full max-w-[768px]" style={props.inputColumnStyle ?? { paddingHorizontal: columnPadding() }}>
+          <View ref={(node) => props.onStatusOverlayNode?.(node)} onLayout={props.onStatusOverlayLayout}>
+            <StatusRowContainer
+              activeModel={pageModel() ?? (props.waitingPageStatus ? null : props.streamingModel ?? null)}
+              working={props.waitingPageStatus ? {
+                isWorking: true, status: { key: "chat.agentStatus.waitingAnswer" }, isGenericStatus: false,
+                isWaitingForPermission: false, abortActive: false, retryInfo: null, canBackground: false,
+              } : props.sessionIsWorking ? {
+                // React's status row during a streamed turn: "<model> is composing".
+                isWorking: true, status: { key: "chat.agentStatus.composing" }, isGenericStatus: false,
+                isWaitingForPermission: false, abortActive: false, retryInfo: null, canBackground: false,
+              } : undefined}
+            />
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function ReadOnlyComposer(props: ComposerSlotProps) {
+  const directoryText = () => {
+    const outside = props.outsideFolder;
+    if (!outside) {
+      return t(props.operatorChild ? "chat.container.readOnlyOperatorChildPromptBanner" : "chat.container.readOnlySubagentPromptBanner");
+    }
+    if (outside.missing && outside.machine !== undefined) {
+      return t("chat.container.readOnlyFolderMissingBannerOnMachine", { name: outside.name, machine: outside.machine || t("sessions.sidebar.group.machine") });
+    }
+    return t(outside.missing ? "chat.container.readOnlyFolderMissingBanner" : "chat.container.readOnlyFolderOutsideBanner", { name: outside.name });
+  };
+  const busy = () => props.sessionStatusType !== "idle";
+
+  return (
+    <>
+      <PermissionDock sessionId={props.currentSessionId} directory={props.directory} hidden={false} />
+      <FormDock sessionId={props.currentSessionId} directory={props.directory} hidden={props.permissionCount > 0} />
+      <ReadOnlyPromptBanner
+        testID={props.testID ? `${props.testID}-read-only` : undefined}
+        text={props.spaceArchiveName === null ? directoryText() : t("spaces.archive.readOnlyBanner", { name: props.spaceArchiveName })}
+        onStop={props.spaceArchiveName === null && props.currentSessionId && busy() && props.onAbortOperation
+          ? () => { if (props.currentSessionId) void props.onAbortOperation?.(props.currentSessionId); }
+          : undefined}
+        stopLabel={t("chat.chatInput.actions.stopGeneratingAria")}
+        {...{ offline: props.connectionUnavailable }}
+        action={props.spaceArchiveName === null && props.outsideFolder?.missing
+          ? <FolderGoneMoveButton sessionId={props.currentSessionId} directory={props.directory ?? props.outsideFolder.name} busy={busy()} />
+          : null}
+        leading={props.recording ? (
+          <DictationStatusControls
+            view={props.recording.view}
+            actions={props.recording.actions}
+            buttonClassName="-my-1.5 text-muted-foreground hover:text-foreground"
+          />
+        ) : null}
+      />
+    </>
+  );
+}
+
+export function ComposerSlot(props: ComposerSlotProps) {
+  cleanup(() => props.attachComposerSlot?.(null));
+  const draftCentered = () => !props.isDesktopExpandedInput && props.draftLayoutVisible && !props.useCompactDraftLayout;
+  const connectionHost = () => props.active && !props.pinned;
+  const selectionVisible = () => (props.promptReadOnly || Boolean(props.selectionBar)) && props.messageSelectionActive && props.currentSessionId !== null;
+  return (
+    <View
+      testID={props.testID}
+      ref={(node) => props.attachComposerSlot?.(node)}
+      onLayout={props.onLayout}
+      class={[
+        "z-10 min-h-0",
+        props.floatingComposer ? "absolute inset-x-0 bottom-0" : "relative",
+        // Expanded, the slot is a column that fills the chat surface (React's flex-1 min-h-0).
+        props.isDesktopExpandedInput ? "flex flex-col" : connectionHost() && props.connectionUnavailable ? "flex-col" : "flex-row",
+        props.isDesktopExpandedInput ? "flex-1" : "",
+        draftCentered() ? "flex-1 items-center justify-center" : "",
+      ].join(" ")}
+      style={draftCentered() ? { paddingBottom: props.draftBottomPadding ?? windowSize().height * 0.06 } : undefined}
+    >
+      {props.showRiders ? <ComposerRiders {...props} /> : null}
+      {connectionHost() ? <ConnectionNoticeHost /> : null}
+      {selectionVisible() && props.currentSessionId ? (
+        <View class="mx-auto w-full max-w-[768px] px-4 pb-4" style={props.inputColumnStyle}>
+          <MessageSelectionBar
+            selectedCount={props.selectionBar?.selectedCount}
+            copyOnly={props.selectionBar?.copyOnly}
+            onEnd={props.selectionBar?.onEnd}
+            exportSelection={props.selectionBar?.exportSelection}
+            sessionId={props.currentSessionId}
+            directory={props.directory ?? null}
+            isMobile={props.isMobile}
+            radius={(props.isMobile ? composerFooterClasses.mobile : composerFooterClasses.desktop).radius}
+          />
+        </View>
+      ) : props.promptReadOnly ? <ReadOnlyComposer {...props} /> : null}
+      {(!props.promptReadOnly || (props.hasRecording ?? props.recording != null)) && props.renderChatInput ? (
+        <View class={props.isDesktopExpandedInput ? "min-h-0 min-w-0 flex-1 flex-col" : "min-w-0 flex-1"} style={{ display: props.promptReadOnly || selectionVisible() ? "none" : "flex" }} accessibilityElementsHidden={props.promptReadOnly || selectionVisible()}>
+          {props.renderChatInput({
+            get active() { return props.active && !selectionVisible(); },
+            get scrollToBottom() { return props.scrollToBottomOnSend; },
+            get draftPresentationExiting() { return props.draftPresentationExiting; },
+            get promptReadOnly() { return props.promptReadOnly; },
+          })}
+        </View>
+      ) : null}
+    </View>
+  );
+}

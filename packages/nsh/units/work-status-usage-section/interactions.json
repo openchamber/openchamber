@@ -1,0 +1,9 @@
+[
+  {
+    "id": "work-status-usage-section-refresh-hover",
+    "from": "work-status-usage-section",
+    "steps": [
+      { "hover": "work-status-usage-section-refresh" }
+    ]
+  }
+]

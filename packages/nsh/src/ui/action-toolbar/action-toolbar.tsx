@@ -2,6 +2,7 @@ import { computed, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Button } from "../button";
 import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub } from "../dropdown-menu/dropdown-menu";
+import { FOCUS_FILL } from "../focus";
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
 import { Tooltip } from "../tooltip";
@@ -20,6 +21,8 @@ export type ToolbarAction = {
   pinned?: boolean;
   shortcut?: string;
   destructive?: boolean;
+  /** A hint on the button itself, for a toolbar button that is a menu trigger (React's tooltip on the trigger's button). */
+  tooltip?: JSX.Element;
 };
 
 export type ToolbarGroup = readonly (ToolbarAction | null | false | undefined)[];
@@ -27,8 +30,8 @@ const actions = (group: ToolbarGroup) => group.filter((item): item is ToolbarAct
 
 export function ToolbarButton(props: ToolbarAction) {
   return <Button size="xs" variant="ghost" accessibilityLabel={props.label} pressed={props.pressed} disabled={props.disabled}
-    testID={props.id} onPress={props.onSelect}
-    class={`w-6 px-0 ${props.pressed ? "bg-interactive-selection text-interactive-selection-foreground hover:bg-interactive-selection" : "text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:text-foreground"}`}>
+    testID={props.id} onPress={props.onSelect} tooltip={props.tooltip}
+    class={`w-6 px-0 ${props.pressed ? "bg-interactive-selection text-interactive-selection-foreground hover:bg-interactive-selection" : `text-muted-foreground hover:bg-transparent hover:text-foreground focus-visible:text-foreground ${FOCUS_FILL}`}`}>
     <Icon name={props.done ? "check" : props.icon} class={`size-3.5 ${props.done ? "text-status-success" : props.iconClass ?? ""}`} />
   </Button>;
 }

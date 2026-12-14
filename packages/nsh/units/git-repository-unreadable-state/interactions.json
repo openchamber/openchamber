@@ -1,0 +1,27 @@
+[
+  {
+    "id": "git-repository-unreadable-state-hover",
+    "from": "git-repository-unreadable-state-base",
+    "steps": [{ "hover": "git-repository-unreadable-state-base-retry" }]
+  },
+  {
+    "id": "git-repository-unreadable-state-press",
+    "from": "git-repository-unreadable-state-base",
+    "steps": [{ "press": "git-repository-unreadable-state-base-retry" }]
+  },
+  {
+    "id": "git-repository-unreadable-state-focus",
+    "from": "git-repository-unreadable-state-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "git-repository-unreadable-state-enter",
+    "from": "git-repository-unreadable-state-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "git-repository-unreadable-state-space",
+    "from": "git-repository-unreadable-state-base",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  }
+]

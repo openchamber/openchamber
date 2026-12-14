@@ -1,0 +1,32 @@
+[
+  {
+    "id": "pull-stack-rows-hover",
+    "from": "pull-stack-rows-base",
+    "steps": [{ "hover": "pull-stack-rows-base-105" }]
+  },
+  {
+    "id": "pull-stack-rows-keyboard-focus",
+    "from": "pull-stack-rows-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "pull-stack-rows-open-by-press",
+    "from": "pull-stack-rows-base",
+    "steps": [{ "press": "pull-stack-rows-base-102" }, { "waitFor": "pull-stack-rows-base-opened-102" }]
+  },
+  {
+    "id": "pull-stack-rows-open-by-enter",
+    "from": "pull-stack-rows-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "pull-stack-rows-base-opened-105" }]
+  },
+  {
+    "id": "pull-stack-rows-open-by-space",
+    "from": "pull-stack-rows-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }, { "waitFor": "pull-stack-rows-base-opened-103" }]
+  },
+  {
+    "id": "pull-stack-rows-open-previous-current",
+    "from": "pull-stack-rows-current-changes",
+    "steps": [{ "press": "pull-stack-rows-base-switch-current" }, { "press": "pull-stack-rows-base-104" }, { "waitFor": "pull-stack-rows-base-opened-104" }]
+  }
+]

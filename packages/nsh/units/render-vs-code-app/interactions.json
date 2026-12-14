@@ -1,0 +1,53 @@
+[
+  {
+    "id": "render-vs-code-app-connection-event",
+    "from": "render-vs-code-app-recheck",
+    "steps": [
+      {
+        "press": "render-vs-code-app-change"
+      },
+      {
+        "waitFor": "render-vs-code-app-compatibility-check"
+      }
+    ]
+  },
+  {
+    "id": "render-vs-code-app-retry-failure",
+    "from": "render-vs-code-app-recovery-failed",
+    "steps": [
+      {
+        "waitFor": "render-vs-code-app-compatibility-check"
+      },
+      {
+        "focus": "render-vs-code-app-compatibility-check"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "render-vs-code-app-retry-pending",
+    "from": "render-vs-code-app-recovery-pending",
+    "steps": [
+      {
+        "waitFor": "render-vs-code-app-compatibility-check"
+      },
+      {
+        "press": "render-vs-code-app-compatibility-check"
+      }
+    ]
+  },
+  {
+    "id": "render-vs-code-app-warm-options",
+    "from": "render-vs-code-app-warm-outage",
+    "steps": [
+      {
+        "waitFor": "render-vs-code-app-outage-options"
+      },
+      {
+        "press": "render-vs-code-app-outage-options"
+      }
+    ]
+  }
+]

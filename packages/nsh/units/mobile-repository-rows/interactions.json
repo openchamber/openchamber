@@ -1,0 +1,6 @@
+[
+  { "id": "mobile-repository-rows-end-collapsed-opened", "from": "mobile-repository-rows-end-collapsed", "steps": [{ "press": "mobile-repository-rows-end-collapsed-clean-toggle" }] },
+  { "id": "mobile-repository-rows-end-expanded-closed", "from": "mobile-repository-rows-end-expanded", "steps": [{ "press": "mobile-repository-rows-end-expanded-clean-toggle" }] },
+  { "id": "mobile-repository-rows-row-one-focus", "from": "mobile-repository-rows-row-one", "steps": [{ "focus": "mobile-repository-rows-row-one" }] },
+  { "id": "mobile-repository-rows-end-collapsed-keyboard", "from": "mobile-repository-rows-end-collapsed", "steps": [{ "focus": "mobile-repository-rows-end-collapsed-clean-toggle" }, { "key": "Enter" }] }
+]

@@ -1,0 +1,20 @@
+[
+  { "id": "session-search-input-empty-hover", "from": "session-search-input-empty", "steps": [{ "hover": "session-search-input-empty" }] },
+  { "id": "session-search-input-quiet-hover", "from": "session-search-input-quiet", "steps": [{ "hover": "session-search-input-quiet" }] },
+  { "id": "session-search-input-clear-hover", "from": "session-search-input-filled", "steps": [{ "hover": "session-search-input-filled-clear" }] },
+  { "id": "session-search-input-quiet-focused", "from": "session-search-input-quiet", "steps": [{ "focus": "session-search-input-quiet-input" }] },
+  { "id": "session-search-input-filled-focused", "from": "session-search-input-filled", "steps": [{ "focus": "session-search-input-filled-input" }] },
+  { "id": "session-search-input-filled-focused-hover", "from": "session-search-input-filled", "steps": [{ "focus": "session-search-input-filled-input" }, { "hover": "session-search-input-filled" }] },
+  { "id": "session-search-input-live-typed", "from": "session-search-input-live", "steps": [{ "type": "session-search-input-live-input", "text": "design" }, { "waitFor": "session-search-input-live-clear" }] },
+  { "id": "session-search-input-live-enter", "from": "session-search-input-live", "steps": [{ "type": "session-search-input-live-input", "text": "design" }, { "key": "Enter" }] },
+  { "id": "session-search-input-live-escaped", "from": "session-search-input-live", "steps": [{ "type": "session-search-input-live-input", "text": "design" }, { "key": "Escape" }, { "key": "Escape" }] },
+  { "id": "session-search-input-empty-escape-bubbles", "from": "session-search-input-empty", "steps": [{ "type": "session-search-input-empty-input", "text": "draft" }, { "key": "Escape" }, { "key": "Escape" }] },
+  { "id": "session-search-input-inactive-editable", "from": "session-search-input-inactive", "steps": [{ "type": "session-search-input-inactive-input", "text": " late" }, { "key": "Escape" }, { "key": "Enter" }, { "press": "session-search-input-inactive-clear" }] },
+  { "id": "session-search-input-clear-pressed", "from": "session-search-input-filled", "steps": [{ "press": "session-search-input-filled-clear" }] },
+  { "id": "session-search-input-mobile-clear-pressed", "from": "session-search-input-mobile-filled", "steps": [{ "press": "session-search-input-mobile-filled-clear" }] },
+  { "id": "session-search-input-clear-tab-enter", "from": "session-search-input-filled", "steps": [{ "focus": "session-search-input-filled-input" }, { "key": "Tab" }, { "key": "Enter" }] },
+  { "id": "session-search-input-clear-tab-space", "from": "session-search-input-filled", "steps": [{ "focus": "session-search-input-filled-input" }, { "key": "Tab" }, { "key": "Space" }] },
+  { "id": "session-search-input-live-external", "from": "session-search-input-live", "steps": [{ "type": "session-search-input-live-input", "text": "pending" }, { "key": "F2" }] },
+  { "id": "session-search-input-live-inactive", "from": "session-search-input-live", "steps": [{ "type": "session-search-input-live-input", "text": "pending" }, { "key": "F3" }] },
+  { "id": "session-search-input-live-unmounted", "from": "session-search-input-live", "steps": [{ "type": "session-search-input-live-input", "text": "pending" }, { "key": "F4" }] }
+]

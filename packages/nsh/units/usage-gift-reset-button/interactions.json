@@ -1,0 +1,85 @@
+[
+  {
+    "id": "usage-gift-reset-button-hovered",
+    "from": "usage-gift-reset-button-base",
+    "steps": [
+      { "hover": "usage-gift-reset-button-base-trigger" },
+      { "waitFor": "usage-gift-reset-button-base-tooltip" }
+    ]
+  },
+  {
+    "id": "usage-gift-reset-button-disabled-hovered",
+    "from": "usage-gift-reset-button-fresh",
+    "steps": [
+      { "hover": "usage-gift-reset-button-fresh-trigger" },
+      { "waitFor": "usage-gift-reset-button-fresh-tooltip" }
+    ]
+  },
+  {
+    "id": "usage-gift-reset-button-narrow-hovered",
+    "from": "usage-gift-reset-button-narrow",
+    "steps": [
+      { "hover": "usage-gift-reset-button-narrow-trigger" },
+      { "waitFor": "usage-gift-reset-button-narrow-tooltip" }
+    ]
+  },
+  {
+    "id": "usage-gift-reset-button-focused",
+    "from": "usage-gift-reset-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "usage-gift-reset-button-base-tooltip" }
+    ]
+  },
+  {
+    "id": "usage-gift-reset-button-dismissed",
+    "from": "usage-gift-reset-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "usage-gift-reset-button-base-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "usage-gift-reset-button-enter",
+    "from": "usage-gift-reset-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "usage-gift-reset-button-base-spinner" }
+    ]
+  },
+  {
+    "id": "usage-gift-reset-button-space",
+    "from": "usage-gift-reset-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "usage-gift-reset-button-base-spinner" }
+    ]
+  },
+  {
+    "id": "usage-gift-reset-button-press",
+    "from": "usage-gift-reset-button-base",
+    "steps": [
+      { "press": "usage-gift-reset-button-base" },
+      { "waitFor": "usage-gift-reset-button-base-spinner" }
+    ]
+  },
+  {
+    "id": "usage-gift-reset-button-succeeded",
+    "from": "usage-gift-reset-button-success",
+    "steps": [
+      { "press": "usage-gift-reset-button-success" },
+      { "waitFor": "usage-gift-reset-button-toast-success" }
+    ]
+  },
+  {
+    "id": "usage-gift-reset-button-failed",
+    "from": "usage-gift-reset-button-error",
+    "steps": [
+      { "press": "usage-gift-reset-button-error" },
+      { "waitFor": "usage-gift-reset-button-toast-error" }
+    ]
+  }
+]

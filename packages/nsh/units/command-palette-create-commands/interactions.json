@@ -1,0 +1,56 @@
+[
+  {
+    "id": "create-commands-press-new-session",
+    "from": "create-commands-standard",
+    "steps": [
+      { "press": "create-commands-standard-new-session" },
+      { "waitFor": "create-commands-standard-selected-new-session" }
+    ]
+  },
+  {
+    "id": "create-commands-press-quick-worktree",
+    "from": "create-commands-standard",
+    "steps": [
+      { "hover": "create-commands-standard-new-worktree" },
+      { "press": "create-commands-standard-new-worktree" },
+      { "waitFor": "create-commands-standard-selected-new-worktree" }
+    ]
+  },
+  {
+    "id": "create-commands-press-worktree-dialog",
+    "from": "create-commands-standard",
+    "steps": [
+      { "press": "create-commands-standard-new-worktree-dialog" },
+      { "waitFor": "create-commands-standard-selected-new-worktree-dialog" }
+    ]
+  },
+  {
+    "id": "create-commands-press-lead",
+    "from": "create-commands-standard",
+    "steps": [
+      { "press": "create-commands-standard-new-lead" },
+      { "waitFor": "create-commands-standard-selected-new-lead" }
+    ]
+  },
+  {
+    "id": "create-commands-keyboard",
+    "from": "create-commands-standard",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" },
+      { "waitFor": "create-commands-standard-selected-new-worktree" }
+    ]
+  },
+  {
+    "id": "create-commands-vscode-keyboard-wrap",
+    "from": "create-commands-vscode",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "ArrowUp" },
+      { "key": "Enter" },
+      { "waitFor": "create-commands-vscode-selected-new-worktree-dialog" }
+    ]
+  }
+]

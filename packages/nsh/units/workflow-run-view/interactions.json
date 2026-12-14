@@ -1,0 +1,8 @@
+[
+  { "id": "workflow-open-script", "from": "running", "steps": [{ "press": "run-view-script" }] },
+  { "id": "workflow-keyboard-result", "from": "running", "steps": [{ "focus": "run-view-result" }, { "key": "Enter" }] },
+  { "id": "workflow-hover-run", "from": "approval", "steps": [{ "hover": "run-view-approve" }] },
+  { "id": "workflow-run-pending", "from": "approval-pending", "steps": [{ "press": "run-view-approve" }] },
+  { "id": "workflow-delete-confirmation", "from": "completed-json", "steps": [{ "press": "run-view-more" }, { "press": "run-view-delete" }] },
+  { "id": "workflow-delete-cancel", "from": "completed-json", "steps": [{ "press": "run-view-more" }, { "press": "run-view-delete" }, { "key": "Escape" }] }
+]

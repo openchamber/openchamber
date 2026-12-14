@@ -1,0 +1,3 @@
+[
+  { "id": "message-body-long-expanded", "from": "message-body-long-user", "steps": [{ "press": "message-body-long-user-expand" }, { "waitFor": "message-body-long-user-collapse" }] }
+]

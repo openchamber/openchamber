@@ -1,0 +1,23 @@
+[
+  {
+    "id": "notification-settings-focused-on",
+    "from": "notification-settings-base",
+    "steps": [
+      { "press": "notification-settings-base-focused" }
+    ]
+  },
+  {
+    "id": "notification-settings-disabled",
+    "from": "notification-settings-base",
+    "steps": [
+      { "press": "notification-settings-base-enable" }
+    ]
+  },
+  {
+    "id": "notification-settings-template-typed",
+    "from": "notification-settings-base",
+    "steps": [
+      { "type": "notification-settings-base-template-error-title", "text": "Run failed" }
+    ]
+  }
+]

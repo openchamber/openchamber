@@ -1,0 +1,95 @@
+[
+  {
+    "id": "tracker-session-comments-press-on",
+    "from": "tracker-session-comments-off",
+    "steps": [{ "press": "tracker-session-comments-off-switch" }]
+  },
+  {
+    "id": "tracker-session-comments-press-off",
+    "from": "tracker-session-comments-on",
+    "steps": [{ "press": "tracker-session-comments-on-switch" }]
+  },
+  {
+    "id": "tracker-session-comments-switch-focus",
+    "from": "tracker-session-comments-off",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }]
+  },
+  {
+    "id": "tracker-session-comments-space",
+    "from": "tracker-session-comments-off",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "tracker-session-comments-enter",
+    "from": "tracker-session-comments-off",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "tracker-session-comments-hint-hover",
+    "from": "tracker-session-comments-off",
+    "steps": [{ "hover": "tracker-session-comments-off-info" }, { "waitFor": "tracker-session-comments-off-hint" }]
+  },
+  {
+    "id": "tracker-session-comments-hint-focus",
+    "from": "tracker-session-comments-off",
+    "steps": [{ "key": "Tab" }, { "waitFor": "tracker-session-comments-off-hint" }]
+  },
+  {
+    "id": "tracker-session-comments-hint-press",
+    "from": "tracker-session-comments-off",
+    "steps": [{ "press": "tracker-session-comments-off-info" }, { "waitFor": "tracker-session-comments-off-hint" }]
+  },
+  {
+    "id": "tracker-session-comments-hint-escape",
+    "from": "tracker-session-comments-off",
+    "steps": [{ "key": "Tab" }, { "waitFor": "tracker-session-comments-off-hint" }, { "key": "Escape" }]
+  },
+  {
+    "id": "tracker-session-comments-hint-toggle",
+    "from": "tracker-session-comments-off",
+    "steps": [
+      { "press": "tracker-session-comments-off-info" },
+      { "waitFor": "tracker-session-comments-off-hint" },
+      { "press": "tracker-session-comments-off-info" }
+    ]
+  },
+  {
+    "id": "tracker-session-comments-hint-enter",
+    "from": "tracker-session-comments-off",
+    "steps": [{ "key": "Tab" }, { "waitFor": "tracker-session-comments-off-hint" }, { "key": "Enter" }]
+  },
+  {
+    "id": "tracker-session-comments-hint-outside",
+    "from": "tracker-session-comments-off",
+    "steps": [
+      { "press": "tracker-session-comments-off-info" },
+      { "waitFor": "tracker-session-comments-off-hint" },
+      { "press": "tracker-session-comments-rtl-switch" }
+    ]
+  },
+  {
+    "id": "tracker-session-comments-loading-hover",
+    "from": "tracker-session-comments-loading",
+    "steps": [{ "hover": "tracker-session-comments-loading-switch" }]
+  },
+  {
+    "id": "tracker-session-comments-saving-on",
+    "from": "tracker-session-comments-save-on",
+    "steps": [{ "press": "tracker-session-comments-save-on-switch" }]
+  },
+  {
+    "id": "tracker-session-comments-saving-off",
+    "from": "tracker-session-comments-save-off",
+    "steps": [{ "press": "tracker-session-comments-save-off-switch" }]
+  },
+  {
+    "id": "tracker-session-comments-save-failed",
+    "from": "tracker-session-comments-rollback",
+    "steps": [{ "press": "tracker-session-comments-rollback-switch" }]
+  },
+  {
+    "id": "tracker-session-comments-save-authoritative",
+    "from": "tracker-session-comments-authoritative",
+    "steps": [{ "press": "tracker-session-comments-authoritative-switch" }]
+  }
+]

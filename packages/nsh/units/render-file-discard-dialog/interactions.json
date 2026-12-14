@@ -1,0 +1,120 @@
+[
+  {
+    "id": "render-file-discard-dialog-open",
+    "from": "render-file-discard-dialog-closed",
+    "steps": [
+      { "press": "render-file-discard-dialog-closed-trigger" },
+      { "waitFor": "render-file-discard-dialog-closed" }
+    ]
+  },
+  {
+    "id": "render-file-discard-dialog-canvas-save",
+    "from": "render-file-discard-dialog-canvas",
+    "steps": [
+      { "press": "render-file-discard-dialog-canvas-save" },
+      { "waitFor": "render-file-discard-dialog-canvas-trigger" }
+    ]
+  },
+  {
+    "id": "render-file-discard-dialog-canvas-discard",
+    "from": "render-file-discard-dialog-canvas",
+    "steps": [
+      { "press": "render-file-discard-dialog-canvas-discard" },
+      { "waitFor": "render-file-discard-dialog-canvas-trigger" }
+    ]
+  },
+  {
+    "id": "render-file-discard-dialog-drafts-save",
+    "from": "render-file-discard-dialog-drafts",
+    "steps": [
+      { "press": "render-file-discard-dialog-drafts-save" },
+      { "waitFor": "render-file-discard-dialog-drafts-trigger" }
+    ]
+  },
+  {
+    "id": "render-file-discard-dialog-drafts-discard",
+    "from": "render-file-discard-dialog-drafts",
+    "steps": [
+      { "press": "render-file-discard-dialog-drafts-discard" },
+      { "waitFor": "render-file-discard-dialog-drafts-trigger" }
+    ]
+  },
+  {
+    "id": "render-file-discard-dialog-canvas-escape",
+    "from": "render-file-discard-dialog-canvas",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Escape" },
+      { "waitFor": "render-file-discard-dialog-canvas" }
+    ]
+  },
+  {
+    "id": "render-file-discard-dialog-drafts-escape",
+    "from": "render-file-discard-dialog-drafts",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Escape" },
+      { "waitFor": "render-file-discard-dialog-drafts" }
+    ]
+  },
+  {
+    "id": "render-file-discard-dialog-tabs-wrap-to-save",
+    "from": "render-file-discard-dialog-drafts",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "render-file-discard-dialog-keyboard-save",
+    "from": "render-file-discard-dialog-drafts",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "render-file-discard-dialog-drafts-trigger" }
+    ]
+  },
+  {
+    "id": "render-file-discard-dialog-keyboard-discard",
+    "from": "render-file-discard-dialog-canvas-saving",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "render-file-discard-dialog-canvas-saving-trigger" }
+    ]
+  },
+  {
+    "id": "render-file-discard-dialog-reverse-tab-discard",
+    "from": "render-file-discard-dialog-drafts",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Shift+Tab" },
+      { "key": "Enter" },
+      { "waitFor": "render-file-discard-dialog-drafts-trigger" }
+    ]
+  },
+  {
+    "id": "render-file-discard-dialog-hover-save",
+    "from": "render-file-discard-dialog-drafts",
+    "steps": [{ "hover": "render-file-discard-dialog-drafts-save" }]
+  },
+  {
+    "id": "render-file-discard-dialog-hover-discard",
+    "from": "render-file-discard-dialog-drafts",
+    "steps": [{ "hover": "render-file-discard-dialog-drafts-discard" }]
+  },
+  {
+    "id": "render-file-discard-dialog-hover-file",
+    "from": "render-file-discard-dialog-drafts",
+    "steps": [{ "hover": "render-file-discard-dialog-drafts-path-1" }]
+  },
+  {
+    "id": "render-file-discard-dialog-save-can-retry",
+    "from": "render-file-discard-dialog-retry",
+    "steps": [
+      { "press": "render-file-discard-dialog-retry-save" },
+      { "waitFor": "render-file-discard-dialog-retry" }
+    ]
+  }
+]

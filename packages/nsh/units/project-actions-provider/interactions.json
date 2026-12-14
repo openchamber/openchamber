@@ -1,0 +1,6 @@
+[
+  { "id": "project-scope-local-actions", "from": "project-actions-provider-scope", "steps": [{ "press": "project-scope-local" }] },
+  { "id": "project-scope-preparing-actions", "from": "project-actions-provider-scope", "steps": [{ "press": "project-scope-local" }, { "press": "project-scope-preparing" }] },
+  { "id": "project-scope-ready-actions", "from": "project-actions-provider-scope", "steps": [{ "press": "project-scope-preparing" }, { "press": "project-scope-ready" }] },
+  { "id": "project-scope-ready-without-owner-actions", "from": "project-actions-provider-scope", "steps": [{ "press": "project-scope-ready-without-owner" }] }
+]

@@ -1,0 +1,52 @@
+[
+  {
+    "id": "operator-children-done-dialog-hover-finish",
+    "from": "operator-children-done-dialog-single",
+    "steps": [{ "hover": "operator-children-done-dialog-single-finish" }]
+  },
+  {
+    "id": "operator-children-done-dialog-hover-stop",
+    "from": "operator-children-done-dialog-single",
+    "steps": [{ "hover": "operator-children-done-dialog-single-stop" }]
+  },
+  {
+    "id": "operator-children-done-dialog-press-finish",
+    "from": "operator-children-done-dialog-single",
+    "steps": [{ "press": "operator-children-done-dialog-single-finish" }, { "waitFor": "operator-children-done-dialog-single-dismissed" }]
+  },
+  {
+    "id": "operator-children-done-dialog-press-stop",
+    "from": "operator-children-done-dialog-many",
+    "steps": [{ "press": "operator-children-done-dialog-many-stop" }, { "waitFor": "operator-children-done-dialog-many-dismissed" }]
+  },
+  {
+    "id": "operator-children-done-dialog-escape",
+    "from": "operator-children-done-dialog-single",
+    "steps": [{ "key": "Escape" }, { "waitFor": "operator-children-done-dialog-single-dismissed" }]
+  },
+  {
+    "id": "operator-children-done-dialog-enter",
+    "from": "operator-children-done-dialog-single",
+    "steps": [{ "key": "Enter" }, { "waitFor": "operator-children-done-dialog-single-dismissed" }]
+  },
+  {
+    "id": "operator-children-done-dialog-tab-to-stop",
+    "from": "operator-children-done-dialog-single",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "operator-children-done-dialog-keyboard-stop",
+    "from": "operator-children-done-dialog-single",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }, { "waitFor": "operator-children-done-dialog-single-dismissed" }]
+  },
+  {
+    "id": "operator-children-done-dialog-keyboard-close",
+    "from": "operator-children-done-dialog-single",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }, { "waitFor": "operator-children-done-dialog-single-dismissed" }]
+  },
+  {
+    "id": "operator-children-done-dialog-tab-wrap",
+    "from": "operator-children-done-dialog-single",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }, { "waitFor": "operator-children-done-dialog-single-dismissed" }]
+  }
+]

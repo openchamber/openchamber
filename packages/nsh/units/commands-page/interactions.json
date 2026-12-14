@@ -1,0 +1,8 @@
+[
+  { "id": "commands-page-empty", "from": "commands-page-base", "steps": [{ "press": "commands-page-show-empty" }] },
+  { "id": "commands-page-legacy", "from": "commands-page-base", "steps": [{ "press": "commands-page-show-legacy" }] },
+  { "id": "commands-page-new", "from": "commands-page-base", "steps": [{ "press": "commands-page-show-new" }, { "waitFor": "commands-page-base-create" }] },
+  { "id": "commands-page-new-named", "from": "commands-page-base", "steps": [{ "press": "commands-page-show-new" }, { "waitFor": "commands-page-base-template" }, { "type": "commands-page-base-template", "text": "Deploy $ARGUMENTS" }, { "press": "commands-page-load" }] },
+  { "id": "commands-page-new-cancelled", "from": "commands-page-base", "steps": [{ "press": "commands-page-show-new" }, { "waitFor": "commands-page-base-cancel" }, { "press": "commands-page-base-cancel" }] },
+  { "id": "commands-page-subagent-off", "from": "commands-page-base", "steps": [{ "press": "commands-page-base-subagent" }] }
+]

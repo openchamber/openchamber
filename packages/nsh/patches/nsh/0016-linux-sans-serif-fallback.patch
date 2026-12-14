@@ -1,0 +1,61 @@
+diff --git a/crates/nsh-platform-linux/src/text.rs b/crates/nsh-platform-linux/src/text.rs
+index 8dfa847..14c94db 100644
+--- a/crates/nsh-platform-linux/src/text.rs
++++ b/crates/nsh-platform-linux/src/text.rs
+@@ -151,6 +151,25 @@ pub(crate) fn main_font_description(style: &ResolvedTextStyle) -> pango::FontDes
+ /// The Pango family list of a `fontFamily` value: CSS generic and system
+ /// names map to fontconfig's, a comma-separated stack stays one (Pango
+ /// takes family lists).
++/// The family Fontconfig draws `family` with: the desktop's UI font can
++/// name one that is not installed (`Cantarell` on a desktop without it),
++/// and in a family list Pango then skips it for the next named family,
++/// where a browser takes the font Fontconfig substitutes.
++fn installed_family(context: &pango::Context, family: &str) -> Option<Arc<str>> {
++    use pango::prelude::FontExt;
++    let mut desc = pango::FontDescription::new();
++    desc.set_family(family);
++    desc.set_size(10 * pango::SCALE);
++    let font = context.load_font(&desc)?;
++    font.describe().family().filter(|f| !f.is_empty()).map(|f| f.as_str().into())
++}
++
++/// The family list Pango takes for a CSS `fontFamily`: the system families
++/// are the desktop's UI font (`ui`). The generic `sans-serif` also stands
++/// for Chromium's default sans-serif font on Linux, Arial (Liberation Sans
++/// where Fontconfig substitutes it), placed after the list: a character
++/// the UI font lacks (Hebrew, U+2212 in Noto Sans) comes from it, as in
++/// the browser, not from Fontconfig's first font that has it.
+ fn resolve_family(name: &str, ui: &str) -> String {
+     let mut out = String::with_capacity(name.len());
+     use nsh_core::FamilyName;
+@@ -172,6 +191,10 @@ fn resolve_family(name: &str, ui: &str) -> String {
+     if out.is_empty() {
+         out.push_str(ui);
+     }
++    // Unquoted only: a quoted "sans-serif" is a family's name.
++    if name.split(',').any(|f| f.trim() == "sans-serif") {
++        out.push_str(",Arial");
++    }
+     out
+ }
+ 
+@@ -930,6 +953,7 @@ impl PangoTextEngine {
+         ltr.set_base_dir(pango::Direction::Ltr);
+         let rtl = context(&font_map, rendering, false);
+         rtl.set_base_dir(pango::Direction::Rtl);
++        let ui_family = installed_family(&ltr, &ui_family).unwrap_or(ui_family);
+         PangoTextEngine {
+             font_map,
+             ltr,
+@@ -3644,6 +3668,11 @@ mod tests {
+         assert_eq!(resolve_family(r#"'A\\B', 'A\"B'"#, "X"), "A\\B,A\"B");
+         assert_eq!(resolve_family("Inter", "Adwaita Sans"), "Inter");
+         assert_eq!(resolve_family("system-ui", "Adwaita Sans"), "Adwaita Sans");
++        assert_eq!(
++            resolve_family("-apple-system, system-ui, sans-serif", "Noto Sans"),
++            "Noto Sans,Noto Sans,Noto Sans,Arial"
++        );
++        assert_eq!(resolve_family("Inter, 'sans-serif'", "X"), "Inter,sans-serif");
+         assert_eq!(resolve_family("ui-monospace", "X"), "monospace");
+         assert_eq!(
+             resolve_family("\"Fira Code\", ui-monospace, monospace", "X"),

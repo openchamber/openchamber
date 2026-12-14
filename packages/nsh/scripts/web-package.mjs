@@ -1,0 +1,36 @@
+// The web player resolves ImageAsset keys through #nsh-app. Give it the
+// drawings in the document, so tint, size and the native assets stay intact.
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { brotliCompressSync, gzipSync } from "node:zlib";
+
+const args = process.argv.slice(2);
+function option(...names) {
+  for (const [i, arg] of args.entries()) {
+    if (names.includes(arg)) return args[i + 1];
+    for (const name of names) {
+      if (arg.startsWith(`${name}=`)) return arg.slice(name.length + 1);
+      if (name === "-o" && arg.startsWith(name)) return arg.slice(2);
+    }
+  }
+}
+
+const name = option("--name") ?? JSON.parse(readFileSync("nsh.json", "utf8")).name;
+const site = resolve(option("--out", "-o") ?? ".nsh/out", name);
+const index = join(site, "index.html");
+const html = readFileSync(index, "utf8");
+const tag = /(<script[^>]* id="nsh-app"[^>]*>)([\s\S]*?)(<\/script>)/;
+const match = html.match(tag);
+if (!match) throw new Error(`Missing NSH web manifest in ${index}`);
+const app = JSON.parse(match[2]);
+for (const key of Object.keys(app.assets)) {
+  // File types and other feature artwork stay on demand.
+  if (!/^src\/ui\/(?:(?:icons|toast-icons|provider-logos)\/)?[\w.-]+\.svg$/.test(key)) continue;
+  const svg = readFileSync(key, "utf8");
+  app.assets[key] = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+const encoded = JSON.stringify(app).replaceAll("<", "\\u003c");
+const output = html.replace(tag, () => match[1] + encoded + match[3]);
+writeFileSync(index, output);
+if (existsSync(index + ".gz")) writeFileSync(index + ".gz", gzipSync(output));
+if (existsSync(index + ".br")) writeFileSync(index + ".br", brotliCompressSync(output));

@@ -1,0 +1,17 @@
+[
+  {
+    "id": "use-context-file-tab-drafts-close-deferred",
+    "from": "use-context-file-tab-drafts-base",
+    "steps": [{ "press": "use-context-file-tab-drafts-base-close" }]
+  },
+  {
+    "id": "use-context-file-tab-drafts-clean-closed",
+    "from": "use-context-file-tab-drafts-narrow",
+    "steps": [{ "press": "use-context-file-tab-drafts-narrow-close" }]
+  },
+  {
+    "id": "use-context-file-tab-drafts-saved-closed",
+    "from": "use-context-file-tab-drafts-rtl",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  }
+]

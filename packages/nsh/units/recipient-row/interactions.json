@@ -1,0 +1,6 @@
+[
+  { "id": "recipient-row-menu-open", "from": "recipient-row-base", "steps": [{ "press": "recipient-row-base-actions" }, { "waitFor": "recipient-row-base-resend" }] },
+  { "id": "recipient-row-menu-escaped", "from": "recipient-row-base", "steps": [{ "press": "recipient-row-base-actions" }, { "waitFor": "recipient-row-base-resend" }, { "key": "Escape" }] },
+  { "id": "recipient-row-expired-menu", "from": "recipient-row-expired", "steps": [{ "press": "recipient-row-expired-actions" }, { "waitFor": "recipient-row-expired-dismiss" }] },
+  { "id": "recipient-row-copy-hovered", "from": "recipient-row-base", "steps": [{ "hover": "recipient-row-base-copy-link" }] }
+]

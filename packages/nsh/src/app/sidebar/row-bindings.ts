@@ -1,0 +1,107 @@
+import type { Accessor } from "nsh";
+
+import { sessionExpansionKey } from "@/components/session/sidebar/sessionSidebarRowModel";
+import { useSessionRowContext } from "@/components/session/sidebar/sessions/useSessionRowContext";
+import { useSessionRowLiveState } from "@/components/session/sidebar/sessions/useSessionRowLiveState";
+import { useSessionRowPlace } from "@/components/session/sidebar/sessions/useSessionRowPlace";
+import { useSessionRowWork } from "@/components/session/sidebar/sessions/useSessionRowWork";
+import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
+import { useSessionFoldersStore } from "@/stores/useSessionFoldersStore";
+import { useSessionActivityStartedAt } from "@/sync/session-activity-timing";
+import { useHasSessionTurnDuration, useSessionFinishedTurnDurationMs } from "@/sync/session-turn-duration";
+
+import { useHook } from "../../state/hooks/use-hook";
+import type { SessionRowBindings, SessionTreeItemProps } from "../../ui/session-tree-item";
+
+type TreeItemFolders = Required<Pick<SessionTreeItemProps, "createFolder" | "expandParentFolder">>;
+type LiveState = ReturnType<typeof useSessionRowLiveState>;
+export type NativeTurnActivity = Accessor<(sessionId: string) => LiveState["turnActivity"]>;
+
+// React's SessionNodeItem reads a row's place, context, live state and work through its hooks; the NSH
+// row takes them as props. The place gives the row its directory and folder authority, which
+// the session menu's Move to folder needs; the work gives Track as in work, Mark done and the
+// pinned-out-of-work item.
+//
+// NSH's sync bridge never feeds the global session status store the live state reads, so a
+// running turn comes from the native rows' busy flag (with its parents as "subagent"), as the
+// session switcher reads it: the store's activity first, the native one when it has none. The
+// row then derives the rest of its live state from that activity with React's formulas.
+export function sidebarRowBindings(nativeActivity: NativeTurnActivity): (row: SessionTreeItemProps) => SessionRowBindings {
+  return (row) => {
+    const hooked = useHook(() => {
+      const node = row.node;
+      const sessionId = node.session.id;
+      const archivedBucket = row.archivedBucket ?? false;
+      const place = useSessionRowPlace({
+        session: node.session,
+        groupDirectory: row.groupDirectory,
+        projectId: row.projectId,
+        ownerProjectId: row.ownerProjectId,
+        selectionScopeKey: row.selectionScopeKey,
+        folderOwnerKey: row.folderOwnerKey,
+      });
+      const rowContext = useSessionRowContext({
+        node,
+        projectId: row.projectId,
+        secondaryMeta: row.secondaryMeta,
+        renderContext: row.renderContext ?? "project",
+        archivedBucket,
+        isVSCode: false,
+        sessionDirectory: place.sessionDirectory,
+        sessionProjectId: place.sessionProjectId,
+        projectRootDirectory: place.projectRootDirectory,
+      });
+      const showSubagentSessions = useSessionDisplayStore((state) => state.showSubagentSessions);
+      const isExpanded = row.expandedParents.has(sessionExpansionKey(row.renderContext ?? "project", archivedBucket, sessionId));
+      const stored = useSessionRowLiveState({
+        node,
+        sessionDirectory: place.sessionDirectory,
+        isExpanded,
+        showSubagentSessions,
+        isActive: place.isActive,
+        timelineBadgeSessionScopes: row.renderExtras?.blockingBadgeSessionScopes,
+      });
+      const turnActivity = stored.turnActivity ?? nativeActivity()(sessionId);
+      const isStreaming = turnActivity !== null;
+      const hasActivityDuration = useHasSessionTurnDuration(sessionId, isStreaming);
+      const startedAt = useSessionActivityStartedAt(sessionId);
+      const settledMs = useSessionFinishedTurnDurationMs(sessionId);
+      const liveState: LiveState = stored.turnActivity === turnActivity ? stored : {
+        ...stored,
+        turnActivity,
+        isStreaming,
+        isFailed: false,
+        showUnreadStatus: false,
+        showStatusMarker: true,
+        showActivityDuration: hasActivityDuration,
+      };
+      const work = useSessionRowWork({
+        node,
+        ownsWork: row.ownsWork ?? true,
+        archivedBucket,
+        groupDirectory: row.groupDirectory,
+        pinnedSessionIds: row.pinnedSessionIds,
+        sessionDirectory: place.sessionDirectory,
+        isStreaming,
+      });
+      return { place, rowContext, liveState, work, turnDuration: { startedAt, settledMs } };
+    });
+    return {
+      get place() { return hooked().place; },
+      get rowContext() { return hooked().rowContext; },
+      get liveState() { return hooked().liveState; },
+      get work() { return hooked().work; },
+      get turnDuration() { return hooked().turnDuration; },
+    };
+  };
+}
+
+// React's SessionTreeItem creates a row's inline folder with the folder store, unfolding the
+// parent folder first when it is folded.
+export const sessionTreeItemFolders: TreeItemFolders = {
+  createFolder: (scopeKey, title, parentId) => useSessionFoldersStore.getState().createFolder(scopeKey, title, parentId),
+  expandParentFolder: (parentId) => {
+    const folders = useSessionFoldersStore.getState();
+    if (folders.collapsedFolderIds.has(parentId)) folders.toggleFolderCollapse(parentId);
+  },
+};

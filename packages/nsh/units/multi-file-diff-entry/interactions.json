@@ -1,0 +1,47 @@
+[
+  {
+    "id": "multi-file-diff-entry-keyboard-expanded",
+    "from": "multi-file-diff-entry-collapsed",
+    "steps": [{ "focus": "multi-file-diff-entry-collapsed-header" }, { "key": "Enter" }]
+  },
+  {
+    "id": "multi-file-diff-entry-keyboard-collapsed",
+    "from": "multi-file-diff-entry-ready",
+    "steps": [{ "focus": "multi-file-diff-entry-ready-header" }, { "key": "Space" }]
+  },
+  {
+    "id": "multi-file-diff-entry-hover-actions",
+    "from": "multi-file-diff-entry-desktop-actions",
+    "steps": [{ "hover": "multi-file-diff-entry-desktop-actions-header" }, { "waitFor": "multi-file-diff-entry-desktop-actions-editor" }]
+  },
+  {
+    "id": "multi-file-diff-entry-editor-action",
+    "from": "multi-file-diff-entry-desktop-actions",
+    "steps": [{ "focus": "multi-file-diff-entry-desktop-actions-header" }, { "focus": "multi-file-diff-entry-desktop-actions-editor" }, { "key": "Enter" }]
+  },
+  {
+    "id": "multi-file-diff-entry-comparison-retried",
+    "from": "multi-file-diff-entry-comparison-error",
+    "steps": [{ "focus": "multi-file-diff-entry-comparison-error-retry" }, { "key": "Enter" }]
+  },
+  {
+    "id": "multi-file-diff-entry-local-retried",
+    "from": "multi-file-diff-entry-local-error",
+    "steps": [{ "press": "multi-file-diff-entry-local-error-retry" }, { "waitFor": "multi-file-diff-entry-local-error-retry" }]
+  },
+  {
+    "id": "multi-file-diff-entry-large-patch-approved",
+    "from": "multi-file-diff-entry-large",
+    "steps": [{ "focus": "multi-file-diff-entry-large-render-anyway" }, { "key": "Space" }]
+  },
+  {
+    "id": "multi-file-diff-entry-full-awaiting-approval",
+    "from": "multi-file-diff-entry-large-full",
+    "steps": [{ "press": "multi-file-diff-entry-large-full-render-anyway" }, { "waitFor": "multi-file-diff-entry-large-full-render-anyway" }]
+  },
+  {
+    "id": "multi-file-diff-entry-full-approved",
+    "from": "multi-file-diff-entry-large-full",
+    "steps": [{ "press": "multi-file-diff-entry-large-full-render-anyway" }, { "waitFor": "multi-file-diff-entry-large-full-render-anyway" }, { "press": "multi-file-diff-entry-large-full-render-anyway" }]
+  }
+]

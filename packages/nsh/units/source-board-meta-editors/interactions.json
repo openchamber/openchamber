@@ -1,0 +1,37 @@
+[
+  {
+    "id": "source-board-meta-editors-labels-picker-open",
+    "from": "source-board-meta-editors-labels",
+    "steps": [
+      { "press": "source-board-meta-editors-labels-picker" }
+    ]
+  },
+  {
+    "id": "source-board-meta-editors-assignees-picker-open",
+    "from": "source-board-meta-editors-assignees",
+    "steps": [
+      { "press": "source-board-meta-editors-assignees-picker" }
+    ]
+  },
+  {
+    "id": "source-board-meta-editors-reviewers-picker-open",
+    "from": "source-board-meta-editors-reviewers",
+    "steps": [
+      { "press": "source-board-meta-editors-reviewers" }
+    ]
+  },
+  {
+    "id": "source-board-meta-editors-base-picker-open",
+    "from": "source-board-meta-editors-base",
+    "steps": [
+      { "press": "source-board-meta-editors-base" }
+    ]
+  },
+  {
+    "id": "source-board-meta-editors-labels-picker-hover",
+    "from": "source-board-meta-editors-labels",
+    "steps": [
+      { "hover": "source-board-meta-editors-labels-picker" }
+    ]
+  }
+]

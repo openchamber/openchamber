@@ -1,0 +1,121 @@
+[
+  {
+    "id": "desktop-hover-tooltip",
+    "from": "drafts-here-picker-desktop",
+    "steps": [
+      { "hover": "drafts-here-picker-desktop" },
+      { "waitFor": "drafts-here-picker-desktop-tooltip" }
+    ]
+  },
+  {
+    "id": "desktop-press-opens-menu",
+    "from": "drafts-here-picker-desktop",
+    "steps": [
+      { "press": "drafts-here-picker-desktop" },
+      { "waitFor": "drafts-here-picker-desktop-row-newest" }
+    ]
+  },
+  {
+    "id": "desktop-keyboard-highlight",
+    "from": "drafts-here-picker-desktop",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "drafts-here-picker-desktop-row-newest-discard" },
+      { "key": "ArrowDown" },
+      { "waitFor": "drafts-here-picker-desktop-row-attachment-discard" }
+    ]
+  },
+  {
+    "id": "desktop-keyboard-selects-draft",
+    "from": "drafts-here-picker-desktop",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "drafts-here-picker-desktop-row-newest-discard" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "desktop-escape-closes-menu",
+    "from": "drafts-here-picker-desktop",
+    "steps": [
+      { "press": "drafts-here-picker-desktop" },
+      { "waitFor": "drafts-here-picker-desktop-heading" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "desktop-press-selects-draft",
+    "from": "drafts-here-picker-desktop",
+    "steps": [
+      { "press": "drafts-here-picker-desktop" },
+      { "waitFor": "drafts-here-picker-desktop-row-newest" },
+      { "press": "drafts-here-picker-desktop-row-newest" }
+    ]
+  },
+  {
+    "id": "desktop-discards-only-one-draft",
+    "from": "drafts-here-picker-desktop",
+    "steps": [
+      { "press": "drafts-here-picker-desktop" },
+      { "waitFor": "drafts-here-picker-desktop-row-newest" },
+      { "hover": "drafts-here-picker-desktop-row-newest" },
+      { "waitFor": "drafts-here-picker-desktop-row-newest-discard" },
+      { "press": "drafts-here-picker-desktop-row-newest-discard" },
+      { "waitFor": "drafts-here-picker-desktop-row-attachment" }
+    ]
+  },
+  {
+    "id": "narrow-press-opens-menu",
+    "from": "drafts-here-picker-narrow",
+    "steps": [
+      { "press": "drafts-here-picker-narrow" },
+      { "waitFor": "drafts-here-picker-narrow-row-newest" }
+    ]
+  },
+  {
+    "id": "mobile-press-opens-sheet",
+    "from": "drafts-here-picker-mobile",
+    "steps": [
+      { "press": "drafts-here-picker-mobile" },
+      { "waitFor": "drafts-here-picker-mobile-row-newest" }
+    ]
+  },
+  {
+    "id": "mobile-selects-draft-and-closes",
+    "from": "drafts-here-picker-mobile",
+    "steps": [
+      { "press": "drafts-here-picker-mobile" },
+      { "waitFor": "drafts-here-picker-mobile-row-newest" },
+      { "press": "drafts-here-picker-mobile-row-newest" }
+    ]
+  },
+  {
+    "id": "mobile-close-button",
+    "from": "drafts-here-picker-mobile",
+    "steps": [
+      { "press": "drafts-here-picker-mobile" },
+      { "waitFor": "panel-close" },
+      { "press": "panel-close" }
+    ]
+  },
+  {
+    "id": "mobile-escape-closes-sheet",
+    "from": "drafts-here-picker-mobile",
+    "steps": [
+      { "press": "drafts-here-picker-mobile" },
+      { "waitFor": "panel-close" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "mobile-backdrop-closes-sheet",
+    "from": "drafts-here-picker-mobile",
+    "steps": [
+      { "press": "drafts-here-picker-mobile" },
+      { "waitFor": "panel-close" },
+      { "press": "panel-overlay" }
+    ]
+  }
+]

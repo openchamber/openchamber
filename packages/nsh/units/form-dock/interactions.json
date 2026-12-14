@@ -1,0 +1,11 @@
+[
+  { "id": "dock-collapsed", "from": "dock-open", "steps": [{ "press": "dock-open-toggle" }] },
+  { "id": "dock-expanded", "from": "dock-reading", "steps": [{ "focus": "dock-reading-toggle" }, { "key": "Enter" }] },
+  { "id": "dock-next-empty", "from": "dock-open", "steps": [{ "press": "dock-open-next" }, { "waitFor": "dock-open-note-text" }] },
+  { "id": "dock-next-typed", "from": "dock-open", "steps": [{ "press": "dock-open-next" }, { "type": "dock-open-note-text", "text": "A note" }] },
+  { "id": "dock-first-step", "from": "dock-restored", "steps": [{ "press": "dock-restored-back" }] },
+  { "id": "dock-tab-activated", "from": "dock-open", "steps": [{ "focus": "dock-open-step-1" }, { "key": "Enter" }] },
+  { "id": "dock-copy-feedback", "from": "dock-open", "steps": [{ "hover": "dock-open-copy-markdown" }] },
+  { "id": "dock-json-tooltip", "from": "dock-open", "steps": [{ "hover": "dock-open-copy-json" }] },
+  { "id": "dock-pointer-tooltip", "from": "dock-pointer", "steps": [{ "hover": "dock-pointer-reveal" }] }
+]

@@ -1,0 +1,41 @@
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -46527,6 +46527,38 @@
+         MountItem::ScrollContent { id: i, size } if *i == id => Some(size.height.0),
+         _ => None,
+     })
++}
++
++#[test]
++fn retained_parent_list_realizes_middle_replacement_rows_without_scrolling() {
++    let mut c = core();
++    page(&mut c, 0.0, &[7]);
++    c.apply(style_op(2, &[("height", StyleValue::Number(701.0))])).unwrap();
++    c.apply(Op::SetProp { id: 4, prop: Prop::EstimatedItemSize(px(32.0)) }).unwrap();
++    let (mut next_id, mut cells) = (100, Vec::new());
++    c.commit();
++    render_binds(&mut c, &mut next_id, &mut cells, 32.0);
++    c.commit();
++    for splice in [Prop::Splice(6, 1, 1), Prop::Splice(7, 0, 5), Prop::Splice(11, 0, 2)] {
++        c.apply(Op::SetProp { id: 4, prop: splice }).unwrap();
++        c.commit();
++        render_binds(&mut c, &mut next_id, &mut cells, 32.0);
++        c.commit();
++    }
++    assert_eq!(bound_items(&c, 4), (0..14).collect::<Vec<_>>());
++    let head = cell_showing(&c, 4, 0);
++
++    c.apply(Op::SetProp { id: 4, prop: Prop::Splice(7, 6, 20) }).unwrap();
++    c.commit();
++    render_binds(&mut c, &mut next_id, &mut cells, 32.0);
++    c.commit();
++    let list = c.nodes[c.key(4).unwrap() as usize].list.as_ref().unwrap();
++    assert_eq!(list.count, 28);
++    assert_eq!(list.offset, 0.0);
++    let mut ready = list.slots.iter().filter_map(|slot| slot.ready()).collect::<Vec<_>>();
++    ready.sort_unstable();
++    assert!(ready.starts_with(&(0..21).collect::<Vec<_>>()), "{ready:?}");
++    assert_eq!(cell_showing(&c, 4, 0), head);
+ }
+
+ /// A list in its parent's viewport is a plain view: its props tell the

@@ -1,0 +1,133 @@
+[
+  {
+    "id": "sync-actions-menu-pointer",
+    "from": "sync-actions-tracked",
+    "steps": [
+      { "key": "Escape" },
+      { "press": "sync-actions-tracked-more" },
+      { "waitFor": "sync-actions-tracked-push" }
+    ]
+  },
+  {
+    "id": "sync-actions-menu-skip-disabled",
+    "from": "sync-actions-idle",
+    "steps": [
+      { "key": "Escape" },
+      { "press": "sync-actions-idle-more" },
+      { "waitFor": "sync-actions-idle-pull" },
+      { "key": "ArrowDown" }
+    ]
+  },
+  {
+    "id": "sync-actions-menu-keyboard-pull",
+    "from": "sync-actions-tracked",
+    "steps": [
+      { "key": "Escape" },
+      { "press": "sync-actions-tracked-more" },
+      { "waitFor": "sync-actions-tracked-pull" },
+      { "key": "ArrowDown" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "sync-actions-menu-dismiss",
+    "from": "sync-actions-tracked",
+    "steps": [
+      { "key": "Escape" },
+      { "press": "sync-actions-tracked-more" },
+      { "waitFor": "sync-actions-tracked-push" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "sync-actions-menu-removing",
+    "from": "sync-actions-menu",
+    "steps": [
+      { "press": "sync-actions-menu-remove-upstream" },
+      { "waitFor": "sync-actions-menu-remove-spinner-upstream" }
+    ]
+  },
+  {
+    "id": "sync-actions-dirty-menu",
+    "from": "sync-actions-dirty-behind",
+    "steps": [
+      { "key": "Escape" },
+      { "press": "sync-actions-dirty-behind-more" },
+      { "waitFor": "sync-actions-dirty-behind-pull" }
+    ]
+  },
+  {
+    "id": "sync-actions-publish-menu",
+    "from": "sync-actions-push-to",
+    "steps": [
+      { "key": "Escape" },
+      { "press": "sync-actions-push-to-more" },
+      { "waitFor": "sync-actions-push-to-push" }
+    ]
+  },
+  {
+    "id": "sync-actions-detached-menu",
+    "from": "sync-actions-detached",
+    "steps": [
+      { "key": "Escape" },
+      { "press": "sync-actions-detached-more" },
+      { "waitFor": "sync-actions-detached-push" }
+    ]
+  },
+  {
+    "id": "sync-actions-scrolled-menu",
+    "from": "sync-actions-scrolling",
+    "steps": [
+      { "key": "Escape" },
+      { "press": "sync-actions-scrolling-more" },
+      { "waitFor": "sync-actions-scrolling-fetch-origin" },
+      { "key": "End" },
+      { "waitFor": "sync-actions-scrolling-fetch-fork-9" }
+    ]
+  },
+  {
+    "id": "sync-actions-blocked-hint",
+    "from": "sync-actions-dirty-behind",
+    "steps": [
+      { "key": "Escape" },
+      { "hover": "sync-actions-dirty-behind-primary" },
+      { "waitFor": "sync-actions-dirty-behind-primary-tooltip" }
+    ]
+  },
+  {
+    "id": "sync-actions-detached-hint",
+    "from": "sync-actions-detached",
+    "steps": [
+      { "key": "Escape" },
+      { "hover": "sync-actions-detached-primary" },
+      { "waitFor": "sync-actions-detached-primary-tooltip" }
+    ]
+  },
+  {
+    "id": "sync-actions-missing-remote-hint",
+    "from": "sync-actions-missing-remote",
+    "steps": [
+      { "key": "Escape" },
+      { "hover": "sync-actions-missing-remote-primary" },
+      { "waitFor": "sync-actions-missing-remote-primary-tooltip" }
+    ]
+  },
+  {
+    "id": "sync-actions-more-hint",
+    "from": "sync-actions-tracked",
+    "steps": [
+      { "key": "Escape" },
+      { "hover": "sync-actions-tracked-more" },
+      { "waitFor": "sync-actions-tracked-more-tooltip" }
+    ]
+  },
+  {
+    "id": "sync-actions-remove-hint",
+    "from": "sync-actions-menu",
+    "steps": [
+      { "hover": "sync-actions-menu-remove-upstream" },
+      { "waitFor": "sync-actions-menu-remove-tooltip-upstream" }
+    ]
+  }
+]

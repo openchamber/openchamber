@@ -1,0 +1,39 @@
+[
+  {
+    "id": "movable-pane-draft-moved",
+    "from": "movable-pane-base",
+    "steps": [
+      { "type": "movable-pane-base-draft", "text": "unsaved" },
+      { "key": "Enter" },
+      { "key": "Enter" },
+      { "waitFor": "movable-pane-base-draft" }
+    ]
+  },
+  {
+    "id": "movable-pane-host-arrived",
+    "from": "movable-pane-base",
+    "steps": [
+      { "press": "movable-pane-toggle-host" },
+      { "type": "movable-pane-base-draft", "text": "unsaved" },
+      { "key": "Enter" },
+      { "press": "movable-pane-toggle-host" },
+      { "waitFor": "movable-pane-base-draft" }
+    ]
+  },
+  {
+    "id": "movable-pane-closed",
+    "from": "movable-pane-base",
+    "steps": [
+      { "press": "movable-pane-close" }
+    ]
+  },
+  {
+    "id": "movable-pane-initial-host-arrived",
+    "from": "movable-pane-initially-missing",
+    "steps": [
+      { "press": "movable-pane-toggle-host" },
+      { "waitFor": "movable-pane-base-draft" },
+      { "type": "movable-pane-base-draft", "text": "initial edit" }
+    ]
+  }
+]

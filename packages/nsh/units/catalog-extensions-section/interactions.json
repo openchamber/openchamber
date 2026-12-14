@@ -1,0 +1,137 @@
+[
+  {
+    "id": "catalog-excalidraw-open",
+    "from": "catalog-wide",
+    "steps": [
+      {
+        "press": "catalog-wide-excalidraw-trigger"
+      },
+      {
+        "waitFor": "catalog-wide-excalidraw-install"
+      }
+    ]
+  },
+  {
+    "id": "catalog-resource-monitor-open",
+    "from": "catalog-wide",
+    "steps": [
+      {
+        "press": "catalog-wide-resource-monitor-trigger"
+      },
+      {
+        "waitFor": "catalog-wide-resource-monitor-remove"
+      }
+    ]
+  },
+  {
+    "id": "catalog-excalidraw-installing",
+    "from": "catalog-wide",
+    "steps": [
+      {
+        "press": "catalog-wide-excalidraw-trigger"
+      },
+      {
+        "waitFor": "catalog-wide-excalidraw-install"
+      },
+      {
+        "press": "catalog-wide-excalidraw-install"
+      }
+    ]
+  },
+  {
+    "id": "catalog-remove-dialog",
+    "from": "catalog-wide",
+    "steps": [
+      {
+        "press": "catalog-wide-resource-monitor-trigger"
+      },
+      {
+        "waitFor": "catalog-wide-resource-monitor-remove"
+      },
+      {
+        "press": "catalog-wide-resource-monitor-remove"
+      },
+      {
+        "waitFor": "catalog-wide-remove-dialog"
+      }
+    ]
+  },
+  {
+    "id": "catalog-remove-cancelled",
+    "from": "catalog-wide",
+    "steps": [
+      {
+        "press": "catalog-wide-resource-monitor-trigger"
+      },
+      {
+        "waitFor": "catalog-wide-resource-monitor-remove"
+      },
+      {
+        "press": "catalog-wide-resource-monitor-remove"
+      },
+      {
+        "waitFor": "catalog-wide-remove-dialog"
+      },
+      {
+        "press": "catalog-wide-remove-cancel"
+      }
+    ]
+  },
+  {
+    "id": "catalog-remove-escape",
+    "from": "catalog-wide",
+    "steps": [
+      {
+        "press": "catalog-wide-resource-monitor-trigger"
+      },
+      {
+        "waitFor": "catalog-wide-resource-monitor-remove"
+      },
+      {
+        "press": "catalog-wide-resource-monitor-remove"
+      },
+      {
+        "waitFor": "catalog-wide-remove-dialog"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "catalog-card-keyboard",
+    "from": "catalog-wide",
+    "steps": [
+      {
+        "focus": "catalog-wide-excalidraw-trigger"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "catalog-wide-excalidraw-install"
+      }
+    ]
+  },
+  {
+    "id": "catalog-card-hover",
+    "from": "catalog-wide",
+    "steps": [
+      {
+        "hover": "catalog-wide-excalidraw-trigger"
+      }
+    ]
+  },
+  {
+    "id": "catalog-rtl-open",
+    "from": "catalog-rtl",
+    "steps": [
+      {
+        "press": "catalog-rtl-resource-monitor-trigger"
+      },
+      {
+        "waitFor": "catalog-rtl-resource-monitor-remove"
+      }
+    ]
+  }
+]

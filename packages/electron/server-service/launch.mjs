@@ -72,6 +72,7 @@ export const readServiceLaunch = (env) => {
     notifierPath: read('NOTIFIER'),
     appId: read('APP_ID') || 'OpenChamber',
     leaseGraceMs: Number(read('LEASE_GRACE_MS')) || DEFAULT_LEASE_GRACE_MS,
+    bootstrapAfterMainAttach: read('BOOTSTRAP_AFTER_MAIN_ATTACH') === '1',
   };
   if (!launch.userDataDir || !launch.settingsPath) throw new Error('The OpenChamber server was started without its launch settings');
   return launch;

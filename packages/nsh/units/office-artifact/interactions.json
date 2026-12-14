@@ -1,0 +1,7 @@
+[
+  { "id": "office-artifact-retry-succeeded", "from": "office-artifact-retry", "steps": [{ "press": "office-artifact-retry-retry" }, { "waitFor": "office-artifact-retry-page" }] },
+  { "id": "office-artifact-retry-keyboard", "from": "office-artifact-retry", "steps": [{ "focus": "office-artifact-retry-retry" }, { "key": "Enter" }, { "waitFor": "office-artifact-retry-page" }] },
+  { "id": "office-artifact-unreadable-download", "from": "office-artifact-parse-error", "steps": [{ "press": "office-artifact-parse-error-download" }] },
+  { "id": "office-artifact-sheet-pick", "from": "office-artifact-workbook", "steps": [{ "press": "office-artifact-workbook-workbook-sheet" }, { "key": "ArrowDown" }, { "key": "Enter" }, { "waitFor": "office-artifact-workbook-workbook-sheet" }] },
+  { "id": "office-artifact-sheet-layout-retry", "from": "office-artifact-sheet-error", "steps": [{ "press": "office-artifact-sheet-error-workbook-retry-layout" }, { "waitFor": "office-artifact-sheet-error-workbook-retry-layout" }] }
+]

@@ -1,0 +1,432 @@
+[
+  {
+    "id": "new-worktree-dialog-desktop",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-desktop"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-closed",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-closed"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-mobile",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-mobile"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-offline",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-offline"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-branches-loading",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-branches-loading"
+      },
+      {
+        "press": "new-worktree-dialog-existing-branch"
+      },
+      {
+        "press": "new-worktree-dialog-existing-picker"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-stacked",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-stacked"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-issue",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-issue"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-discussion",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-discussion"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-app-link",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-app-link"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-tracker",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-tracker"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-guest",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-guest"
+      },
+      {
+        "press": "new-worktree-dialog-from-item"
+      },
+      {
+        "press": "new-worktree-dialog-guest-fixture-board"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-change",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-change"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-change-in-use",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-change-in-use"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-command-running",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-command-running"
+      },
+      {
+        "press": "new-worktree-dialog-create"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-creating",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-creating"
+      },
+      {
+        "press": "new-worktree-dialog-create"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-validation-error",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-validation-error"
+      },
+      {
+        "focus": "new-worktree-dialog-folder"
+      },
+      {
+        "focus": "new-worktree-dialog-branch"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-create-error",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-create-error"
+      },
+      {
+        "press": "new-worktree-dialog-create"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-contributor-trust",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-contributor-trust"
+      },
+      {
+        "press": "new-worktree-dialog-create"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-narrow-rtl",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-narrow-rtl"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-field-enter",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "focus": "new-worktree-dialog-branch"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-folder-enter",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "focus": "new-worktree-dialog-folder"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-picker-keyboard",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "focus": "new-worktree-dialog-base-picker"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "key": "ArrowDown"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-mode-keyboard",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "focus": "new-worktree-dialog-existing-branch"
+      },
+      {
+        "key": "Space"
+      },
+      {
+        "focus": "new-worktree-dialog-fetch"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-reload-branches",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "press": "new-worktree-dialog-existing-branch"
+      },
+      {
+        "hover": "new-worktree-dialog-fetch"
+      },
+      {
+        "press": "new-worktree-dialog-fetch"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-reset-folder",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "type": "new-worktree-dialog-folder",
+        "text": "-edited"
+      },
+      {
+        "focus": "new-worktree-dialog-sync-folder"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-repository-picker",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "press": "new-worktree-dialog-from-item"
+      },
+      {
+        "focus": "new-worktree-dialog-repository"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-unlink",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-issue"
+      },
+      {
+        "hover": "new-worktree-dialog-unlink"
+      },
+      {
+        "focus": "new-worktree-dialog-unlink"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-app-link-confirm",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-app-link"
+      },
+      {
+        "press": "new-worktree-dialog-open-item"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-translated",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-arabic"
+      },
+      {
+        "press": "new-worktree-dialog-state-narrow-rtl"
+      }
+    ]
+  },
+  {
+    "id": "new-worktree-dialog-reopen",
+    "from": "new-worktree-dialog",
+    "steps": [
+      {
+        "key": "Escape"
+      },
+      {
+        "press": "new-worktree-dialog-state-closed"
+      },
+      {
+        "focus": "new-worktree-dialog-open"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  }
+]

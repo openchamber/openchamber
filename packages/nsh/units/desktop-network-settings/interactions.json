@@ -1,0 +1,56 @@
+[
+  {
+    "id": "desktop-network-settings-lan-turned-off",
+    "from": "desktop-network-settings-base",
+    "steps": [
+      { "waitFor": "desktop-network-settings-base-lan-url" },
+      { "press": "desktop-network-settings-base-lan-access" }
+    ]
+  },
+  {
+    "id": "desktop-network-settings-password-removed",
+    "from": "desktop-network-settings-base",
+    "steps": [
+      { "waitFor": "desktop-network-settings-base-remove-password" },
+      { "press": "desktop-network-settings-base-remove-password" }
+    ]
+  },
+  {
+    "id": "desktop-network-settings-password-required",
+    "from": "desktop-network-settings-base",
+    "steps": [
+      { "waitFor": "desktop-network-settings-base-remove-password" },
+      { "press": "desktop-network-settings-base-remove-password" },
+      { "press": "desktop-network-settings-base-lan-access" },
+      { "waitFor": "desktop-network-settings-base-password-required" }
+    ]
+  },
+  {
+    "id": "desktop-network-settings-password-typed",
+    "from": "desktop-network-settings-base",
+    "steps": [
+      { "waitFor": "desktop-network-settings-base-remove-password" },
+      { "type": "desktop-network-settings-base-password", "text": "fixture-password" }
+    ]
+  },
+  {
+    "id": "desktop-network-settings-saving",
+    "from": "desktop-network-settings-base",
+    "steps": [
+      { "waitFor": "desktop-network-settings-base-lan-url" },
+      { "press": "desktop-network-settings-base-lan-access" },
+      { "press": "desktop-network-settings-base-save" }
+    ]
+  },
+  {
+    "id": "desktop-network-settings-keyboard-save",
+    "from": "desktop-network-settings-base",
+    "steps": [
+      { "waitFor": "desktop-network-settings-base-lan-url" },
+      { "focus": "desktop-network-settings-base-lan-access" },
+      { "key": "Space" },
+      { "focus": "desktop-network-settings-base-save" },
+      { "key": "Enter" }
+    ]
+  }
+]

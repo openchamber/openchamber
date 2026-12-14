@@ -1,0 +1,10 @@
+[
+  { "id": "assistant-turn-footer-base-hover", "from": "assistant-turn-footer-base", "steps": [{ "hover": "assistant-turn-footer-base-facts" }] },
+  { "id": "assistant-turn-footer-base-timestamp", "from": "assistant-turn-footer-base", "steps": [{ "hover": "assistant-turn-footer-base-duration" }, { "waitFor": "assistant-turn-footer-base-timestamp-tooltip" }] },
+  { "id": "assistant-turn-footer-base-copy", "from": "assistant-turn-footer-base", "steps": [{ "hover": "assistant-turn-footer-base-facts" }, { "press": "assistant-turn-footer-base-action-copy" }] },
+  { "id": "assistant-turn-footer-touch-sheet", "from": "assistant-turn-footer-touch", "steps": [{ "press": "assistant-turn-footer-touch-more" }, { "waitFor": "assistant-turn-footer-touch-sheet-copy" }] },
+  { "id": "assistant-turn-footer-touch-copy", "from": "assistant-turn-footer-touch", "steps": [{ "press": "assistant-turn-footer-touch-more" }, { "waitFor": "assistant-turn-footer-touch-sheet-copy" }, { "press": "assistant-turn-footer-touch-sheet-copy" }] },
+  { "id": "assistant-turn-footer-touch-escape", "from": "assistant-turn-footer-touch", "steps": [{ "press": "assistant-turn-footer-touch-more" }, { "waitFor": "assistant-turn-footer-touch-sheet-copy" }, { "key": "Escape" }] },
+  { "id": "assistant-turn-footer-always-actions-open", "from": "assistant-turn-footer-always-actions", "steps": [{ "press": "assistant-turn-footer-always-actions-more" }, { "waitFor": "assistant-turn-footer-always-actions-sheet-copy" }] },
+  { "id": "assistant-turn-footer-changed-file", "from": "assistant-turn-footer-changes", "steps": [{ "press": "assistant-turn-footer-changes-changed-file-file-0" }] }
+]

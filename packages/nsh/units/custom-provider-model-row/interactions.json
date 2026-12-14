@@ -1,0 +1,11 @@
+[
+  { "id": "model-row-opened", "from": "model-row-collapsed", "steps": [{ "press": "model-row-collapsed-toggle" }, { "waitFor": "model-row-collapsed-editor" }] },
+  { "id": "model-row-closed", "from": "model-row-expanded", "steps": [{ "press": "model-row-expanded-toggle" }] },
+  { "id": "model-row-toggle-hover", "from": "model-row-collapsed", "steps": [{ "hover": "model-row-collapsed-toggle" }] },
+  { "id": "model-row-toggle-focus", "from": "model-row-collapsed", "steps": [{ "focus": "model-row-collapsed-toggle" }] },
+  { "id": "model-row-toggle-enter", "from": "model-row-collapsed", "steps": [{ "focus": "model-row-collapsed-toggle" }, { "key": "Enter" }] },
+  { "id": "model-row-toggle-space", "from": "model-row-collapsed", "steps": [{ "focus": "model-row-collapsed-toggle" }, { "key": "Space" }] },
+  { "id": "model-row-renamed", "from": "model-row-expanded", "steps": [{ "type": "model-row-expanded-input-name", "text": " Turbo" }] },
+  { "id": "model-row-capability-on", "from": "model-row-expanded", "steps": [{ "press": "model-row-expanded-inputCapabilities-audio" }] },
+  { "id": "model-row-tools-off-toggled", "from": "model-row-expanded", "steps": [{ "press": "model-row-expanded-tools" }] }
+]

@@ -1,0 +1,9 @@
+[
+  {
+    "id": "recovery-screen-retry-hover",
+    "from": "recovery-screen-remote-unreachable",
+    "steps": [
+      { "hover": "recovery-screen-remote-unreachable" }
+    ]
+  }
+]

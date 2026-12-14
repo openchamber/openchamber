@@ -1,3 +1,4 @@
+import { ChatRenderFixture } from "./fixtures/chat-render";
 import { Text, View, host, mount } from "nsh";
 import { AboutDialogFailureFixture, AboutDialogFixture } from "./fixtures/about-dialog";
 import { AboutLogoFixture } from "./fixtures/about-logo";
@@ -19,6 +20,7 @@ import { ContentStateFixture } from "./fixtures/content-state";
 import { ContextMenuFixture } from "./fixtures/context-menu";
 import { ContextUsageDisplayFixture } from "./fixtures/context-usage-display";
 import { DateTimeClockFixture, DateTimeFixture, DateTimeOpenFixture } from "./fixtures/date-time";
+import { DialogNestedFixture, DialogNestedSettingsFixture, DialogSiblingFixture } from "./fixtures/dialog-nested";
 import { DialogFixture, DialogFullFixture, DialogRtlFixture, DialogSheetFixture } from "./fixtures/dialog";
 import { DiffCountFixture } from "./fixtures/diff-count";
 import { DropdownMenuFixture, DropdownMenuKeyboardFixture, DropdownMenuLongFixture } from "./fixtures/dropdown-menu";
@@ -42,6 +44,7 @@ import { MobileHeaderFixture } from "./fixtures/mobile-header";
 import { MobileOverlayPanelFixture } from "./fixtures/mobile-overlay-panel";
 import { MobileSheetListFixture } from "./fixtures/mobile-sheet-list";
 import { NumberInputBehaviorFixture, NumberInputFixture, NumberInputMobileFixture } from "./fixtures/number-input";
+import { OpenChamberPageFixture } from "./fixtures/open-chamber-page";
 import { OpenChamberLogoFixture } from "./fixtures/openchamber-logo";
 import { HeapSnapshotFixture, HeapSnapshotLocalFixture, StatusDialogEmptyFixture, StatusDialogFixture } from "./fixtures/opencode-status";
 import { OverlayScrollbarFixture, OverlayScrollbarLiveFixture } from "./fixtures/overlay-scrollbar";
@@ -71,16 +74,151 @@ import { ToolBlockLineFixture } from "./fixtures/tool-block-line";
 import { ToolScrollableSectionFixture } from "./fixtures/tool-scrollable-section";
 import { TooltipFixture } from "./fixtures/tooltip";
 import { UpdateDialogFixture } from "./fixtures/update-dialog";
-import { ConflictDialogFixture } from "./fixtures/conflict-dialog";
-import { ArrowsMergeFixture } from "./fixtures/arrows-merge";
-import { SessionSidebarActivityHeaderFixture } from "./fixtures/session-sidebar-header-presentation";
 import { SidebarSearchEmptyStateFixture } from "./fixtures/sidebar-search-empty-state";
-import { ProviderIconFixture } from "./fixtures/provider-icon";
+import { OpenChamberBadgeFixture } from "./fixtures/account-badges";
+import { WaitingReceivedPagesBadgeFixture } from "./fixtures/waiting-received-pages-badge";
+import { SessionsTabTitleFixture } from "./fixtures/sessions-tab-title";
+import { ArrowsMergeFixture } from "./fixtures/arrows-merge";
+import { FusionIconFixture } from "./fixtures/fusion-icon";
+import { McpIconFixture } from "./fixtures/mcp-icon";
+import { StopIconFixture } from "./fixtures/stop-icon";
+import { MinDurationShineTextFixture } from "./fixtures/min-duration-shine-text";
+import { SectionFixture } from "./fixtures/usage-stats-section";
+import { AccountWindowNoticeFixture } from "./fixtures/account-window-notice";
+import { ChatQuoteBodyFixture } from "./fixtures/chat-quote-body";
+import { WorkflowAgentPlaceFixture } from "./fixtures/workflow-agent-place";
+import { AutocompleteLoadingRowFixture } from "./fixtures/autocomplete-row-parts";
+import { SessionMenuItemHintFixture } from "./fixtures/session-menu-item-hint";
+import { ArtifactMetaBarFixture } from "./fixtures/artifact-meta-bar";
+import { DeclinePageButtonFixture } from "./fixtures/decline-page-button";
+import { SpacePreparingFixture } from "./fixtures/space-preparing";
+import { DiffViewIconFixture } from "./fixtures/diff-icon";
+import { UnreviewedFilesToggleFixture } from "./fixtures/unreviewed-files-toggle";
+import { WalkthroughBlockerFixture } from "./fixtures/walkthrough-blocker";
+import { WalkthroughViewFixture } from "./fixtures/walkthrough-view";
+import { CommitComparisonSelectorFixture, commitComparisonSelectorFixtures } from "./fixtures/commit-comparison-selector";
+import { BranchIntegrationSectionFixture, branchIntegrationSectionOverlayFixtures } from "./fixtures/branch-integration-section";
+import { BranchComparisonSelectorFixture } from "./fixtures/branch-comparison-selector";
+import { IntegrateCommitsSectionFixture } from "./fixtures/integrate-commits-section";
+import { BranchSelectorFixture } from "./fixtures/git-branch-selector";
+import { IntegrateConflictCardFixture } from "./fixtures/integrate-conflict-card";
+import { CommitActionsDropdownFixture } from "./fixtures/commit-list-panel";
+import { CheckRunListFixture } from "./fixtures/check-run-list";
+import { SyncActionsFixture } from "./fixtures/sync-actions";
+import { HunkActionsFixture } from "./fixtures/hunk-actions";
+import { UseCommitActionsFixture } from "./fixtures/use-commit-actions";
+import { useCommitActionsStates } from "../src/ui/use-commit-actions.states";
+import { NestedRepoPickerFixture } from "./fixtures/nested-repo-picker";
+import { ConflictDialogFixture } from "./fixtures/conflict-dialog";
 import { conflictDialogStates } from "../src/ui/conflict-dialog.states";
+import { InitializeGitButtonFixture } from "./fixtures/initialize-git-button";
+import { GitRepositoryUnreadableStateFixture } from "./fixtures/git-repository-unreadable-state";
+import { GitDrillHeaderFixture } from "./fixtures/git-drill-header";
+import { DirtyBranchSwitchDialogFixture } from "./fixtures/dirty-branch-switch-dialog";
+import { CommitInputFixture } from "./fixtures/commit-input";
+import { WorktreeBranchDisplayFixture } from "./fixtures/worktree-branch-display";
+import { StashesDialogFixture } from "./fixtures/stashes-dialog";
+import { stashesDialogStates } from "../src/ui/stashes-dialog.states";
+import { InProgressOperationBannerFixture } from "./fixtures/in-progress-operation-banner";
+import { GitOperationStatusFixture } from "./fixtures/git-operation-status";
 import { contributorDestinationDialogFixtures } from "./fixtures/contributor-destination-dialog";
+import { ChangesGroupHeaderFixture } from "./fixtures/changes-group-header";
+import { ReviewPushFieldsFixture } from "./fixtures/review-push-fields";
+import { GitEmptyStateFixture } from "./fixtures/git-empty-state";
+import { ChangeRequestDiffUnavailableFixture } from "./fixtures/change-request-diff-unavailable";
+import { AIHighlightsBoxFixture } from "./fixtures/ai-highlights-box";
 import { stashDialogFixtures } from "./fixtures/stash-dialog";
+import { GitSidebarColumnFixture } from "./fixtures/git-sidebar-column";
+import { McpPageFixture } from "./fixtures/mcp-page";
+import { ScheduledTasksDialogFixture, ScheduledTasksDialogNoScopesFixture, ScheduledTasksDialogTranslatedFixture } from "./fixtures/scheduled-tasks-dialog";
+import { SpacePlacesSettingsFixture, spacePlacesSettingsFixtures } from "./fixtures/space-places-settings";
+import { MobileSwipeActionsRowFixture, mobileSessionSwipeFixtures } from "./fixtures/mobile-session-swipe";
+import { SessionMenuSlotsFixture } from "./fixtures/session-menu-slots";
+import { SessionSidebarActivityHeaderFixture } from "./fixtures/session-sidebar-header-presentation";
+import { SessionBulkActionsFixture } from "./fixtures/session-bulk-actions";
+import { SessionProjectCollectionFixture } from "./fixtures/session-project-collection";
+import { PlainTextLineDirectionFixture } from "./fixtures/plain-text-line-direction";
+import { FileDiscardDialogFixture, fileDiscardDialogStateFixtures } from "./fixtures/render-file-discard-dialog";
+import { RenderMarkdownForExportFixture } from "./fixtures/render-markdown-for-export";
+import { ActivityChartFixture } from "./fixtures/activity-chart";
+import { DiffDataFixture } from "./fixtures/diff-data";
+import { ModelControlsFixture } from "./fixtures/model-controls";
+import { MultiFileDiffEntryFixture } from "./fixtures/multi-file-diff-entry";
+import { NestedRepositoryChangesFixture } from "./fixtures/nested-repository-changes";
+import { NoteEditorFixture } from "./fixtures/note-editor";
+import { NotesSectionFixture } from "./fixtures/notes-section";
+import { ThemeImportButtonFixture } from "./fixtures/theme-import-button";
+import { WorkingChangeRowFixture } from "./fixtures/working-change-row";
+import { notesSectionStates } from "../src/ui/notes-section.states";
 
 const fixtures = new Map([
+  ["activity-chart", ActivityChartFixture],
+  ["diff-data", DiffDataFixture],
+  ["model-controls", ModelControlsFixture],
+  ["multi-file-diff-entry", MultiFileDiffEntryFixture],
+  ["nested-repository-changes", NestedRepositoryChangesFixture],
+  ["note-editor", NoteEditorFixture],
+  ...notesSectionStates.map(({ id }) => [id, NotesSectionFixture] as const),
+  ["theme-import-button", ThemeImportButtonFixture],
+  ["working-change-row", WorkingChangeRowFixture],
+  ["commit-comparison-selector", CommitComparisonSelectorFixture],
+  ...commitComparisonSelectorFixtures,
+  ["branch-integration-section", BranchIntegrationSectionFixture],
+  ...branchIntegrationSectionOverlayFixtures,
+  ["branch-comparison-selector", BranchComparisonSelectorFixture],
+  ["integrate-commits-section", IntegrateCommitsSectionFixture],
+  ["git-branch-selector", BranchSelectorFixture],
+  ["integrate-conflict-card", IntegrateConflictCardFixture],
+  ["commit-list-panel", CommitActionsDropdownFixture],
+  ["check-run-list", CheckRunListFixture],
+  ["sync-actions", SyncActionsFixture],
+  ["hunk-actions", HunkActionsFixture],
+  ["use-commit-actions", UseCommitActionsFixture],
+  ...useCommitActionsStates.map(({ id }) => [id, UseCommitActionsFixture] as const),
+  ["nested-repo-picker", NestedRepoPickerFixture],
+  ["conflict-dialog", ConflictDialogFixture],
+  ...conflictDialogStates.map(({ id }) => [id, ConflictDialogFixture] as const),
+  ["initialize-git-button", InitializeGitButtonFixture],
+  ["git-repository-unreadable-state", GitRepositoryUnreadableStateFixture],
+  ["git-drill-header", GitDrillHeaderFixture],
+  ["dirty-branch-switch-dialog", DirtyBranchSwitchDialogFixture],
+  ["commit-input", CommitInputFixture],
+  ["worktree-branch-display", WorktreeBranchDisplayFixture],
+  ["stashes-dialog", StashesDialogFixture],
+  ...stashesDialogStates.map(({ id }) => [id, StashesDialogFixture] as const),
+  ["in-progress-operation-banner", InProgressOperationBannerFixture],
+  ["git-operation-status", GitOperationStatusFixture],
+  ...contributorDestinationDialogFixtures,
+  ["changes-group-header", ChangesGroupHeaderFixture],
+  ["review-push-fields", ReviewPushFieldsFixture],
+  ["git-empty-state", GitEmptyStateFixture],
+  ["change-request-diff-unavailable", ChangeRequestDiffUnavailableFixture],
+  ["ai-highlights-box", AIHighlightsBoxFixture],
+  ...stashDialogFixtures,
+  ["git-sidebar-column", GitSidebarColumnFixture],
+  ["account-badges", OpenChamberBadgeFixture],
+  ["account-window-notice", AccountWindowNoticeFixture],
+  ["arrows-merge", ArrowsMergeFixture],
+  ["artifact-meta-bar", ArtifactMetaBarFixture],
+  ["autocomplete-row-parts", AutocompleteLoadingRowFixture],
+  ["chat-quote-body", ChatQuoteBodyFixture],
+  ["decline-page-button", DeclinePageButtonFixture],
+  ["diff-icon", DiffViewIconFixture],
+  ["fusion-icon", FusionIconFixture],
+  ["mcp-icon", McpIconFixture],
+  ["min-duration-shine-text", MinDurationShineTextFixture],
+  ["session-menu-item-hint", SessionMenuItemHintFixture],
+  ["sessions-tab-title", SessionsTabTitleFixture],
+  ["sidebar-search-empty-state", SidebarSearchEmptyStateFixture],
+  ["space-preparing", SpacePreparingFixture],
+  ["stop-icon", StopIconFixture],
+  ["unreviewed-files-toggle", UnreviewedFilesToggleFixture],
+  ["walkthrough-blocker", WalkthroughBlockerFixture],
+  ["walkthrough-view", WalkthroughViewFixture],
+  ["usage-stats-section", SectionFixture],
+  ["waiting-received-pages-badge", WaitingReceivedPagesBadgeFixture],
+  ["workflow-agent-place", WorkflowAgentPlaceFixture],
+  ["chat-render", ChatRenderFixture],
   ...fireworksFixtures,
   ["about-dialog", AboutDialogFixture],
   ["about-dialog-unavailable", AboutDialogFailureFixture],
@@ -109,6 +247,9 @@ const fixtures = new Map([
   ["dialog", DialogFixture],
   ["dialog-full", DialogFullFixture],
   ["dialog-rtl", DialogRtlFixture],
+  ["dialog-nested", DialogNestedFixture],
+  ["dialog-nested-settings", DialogNestedSettingsFixture],
+  ["dialog-sibling", DialogSiblingFixture],
   ["dialog-sheet", DialogSheetFixture],
   ["diff-count", DiffCountFixture],
   ["dropdown-menu", DropdownMenuFixture],
@@ -152,6 +293,7 @@ const fixtures = new Map([
   ["pause-clock", PauseClockFixture],
   ["plain-diff-fallback", PlainDiffFallbackFixture],
   ["provider-logo", ProviderLogoFixture],
+  ["open-chamber-page", OpenChamberPageFixture],
   ["radio", RadioFixture],
   ["resizable-sidebar-column", ResizableSidebarColumnFixture],
   ["row-tooltip", RowTooltipFixture],
@@ -177,14 +319,19 @@ const fixtures = new Map([
   ["tool-scrollable-section", ToolScrollableSectionFixture],
   ["tooltip", TooltipFixture],
   ["update-dialog", UpdateDialogFixture],
-  ["conflict-dialog", ConflictDialogFixture],
-  ["arrows-merge", ArrowsMergeFixture],
+  ["mcp-page", McpPageFixture],
+  ["space-places-settings", SpacePlacesSettingsFixture],
+  ["mobile-session-swipe", MobileSwipeActionsRowFixture],
+  ["session-menu-slots", SessionMenuSlotsFixture],
   ["session-sidebar-header-presentation", SessionSidebarActivityHeaderFixture],
-  ["sidebar-search-empty-state", SidebarSearchEmptyStateFixture],
-  ["provider-icon", ProviderIconFixture],
-  ...conflictDialogStates.map(({ id }) => [id, ConflictDialogFixture] as const),
-  ...contributorDestinationDialogFixtures,
-  ...stashDialogFixtures,
+  ["session-bulk-actions", SessionBulkActionsFixture],
+  ["session-project-collection-wiring", SessionProjectCollectionFixture],
+  ["plain-text-line-direction", PlainTextLineDirectionFixture],
+  ["render-file-discard-dialog", FileDiscardDialogFixture],
+  ["render-markdown-for-export", RenderMarkdownForExportFixture],
+  ...fileDiscardDialogStateFixtures,
+  ...mobileSessionSwipeFixtures,
+  ...spacePlacesSettingsFixtures,
 ]);
 
 function Harness() {

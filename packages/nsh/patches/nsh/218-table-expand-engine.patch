@@ -1,0 +1,181 @@
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -132,6 +132,20 @@
+     /// view (default true).
+     #[prop(default = true)]
+     pub table_scrollbar: Prop<bool>,
++    /// Enable fitted and expanded presentation for top-level tables.
++    #[prop(default)]
++    pub table_expand: Prop<bool>,
++    /// Width available to a top-level table expanded outside the prose column.
++    /// Zero keeps tables at the document width.
++    #[prop(default)]
++    pub table_expand_width: Prop<f32>,
++    /// Expanded table keys, owned by the caller for this document.
++    #[prop(default)]
++    pub expanded_table_keys: Prop<Vec<SharedString>>,
++    #[prop(default)]
++    pub table_expand_label: Prop<SharedString>,
++    #[prop(default)]
++    pub table_fit_label: Prop<SharedString>,
+     /// Whether a settled table shares the view's available width among
+     /// wrapping columns (default true). Off, each column sizes independently
+     /// up to the view's width and the table can scroll sideways. Provisional
+@@ -301,6 +315,9 @@
+ /// The events of a [`TextView`].
+ #[derive(Debug, Clone, PartialEq, Event)]
+ pub enum TextViewEvent {
++    /// Toggle this table's expansion in the caller's document state.
++    #[args(key, expanded)]
++    TableExpansionChange(SharedString, bool),
+     /// A link was pressed: its URL (`#anchor` for a heading of the
+     /// document, `#footnote-<label>` for a footnote). Nothing opens it
+     /// unless `links` is `"open"`: the app decides.
+@@ -1028,6 +1045,11 @@
+     code_line_numbers: bool,
+     code_wrap: bool,
+     table_scrollbar: bool,
++    table_expand: bool,
++    table_expand_width: Prop<f32>,
++    expanded_table_keys: Prop<Vec<SharedString>>,
++    table_expand_label: Prop<SharedString>,
++    table_fit_label: Prop<SharedString>,
+     table_cell_wrap: bool,
+     table_word_floor: bool,
+     unbroken_code: u32,
+@@ -1108,6 +1130,11 @@
+             code_line_numbers: props.code_block_line_numbers.get(),
+             code_wrap: props.code_block_wrap.get(),
+             table_scrollbar: props.table_scrollbar.get(),
++            table_expand: props.table_expand.get(),
++            table_expand_width: props.table_expand_width.clone(),
++            expanded_table_keys: props.expanded_table_keys.clone(),
++            table_expand_label: props.table_expand_label.clone(),
++            table_fit_label: props.table_fit_label.clone(),
+             table_cell_wrap: props.table_cell_wrap.get(),
+             table_word_floor: props.table_word_floor.get(),
+             unbroken_code: props.unbroken_code.get(),
+@@ -2756,6 +2783,16 @@
+             })
+             .collect();
+         let tracks = grid_tracks(&floors);
++        let natural_width = (self.table_expand && !self.streaming && fit && self.list_depth.get() == 0 && !self.in_quote.get())
++            .then(|| {
++                (0..columns)
++                    .map(|column| {
++                        let cells = std::iter::once(&table.head).chain(&table.rows);
++                        let cells = cells.filter_map(|row| at(row, column).map(|index| &row[index]));
++                        column_floor(cells, false, false) * TABLE_SIZE
++                    })
++                    .sum::<f32>()
++            });
+         let mut grid = Vec::with_capacity((columns + 1) * (last_row + 1));
+         // Row 0 is the header's, when there is one.
+         let headless = usize::from(table.head.is_empty());
+@@ -2798,6 +2835,7 @@
+             actions,
+             grid,
+             fit,
++            natural_width.map(|width| (SharedString::from(key.to_owned()), width)),
+         )
+     }
+ 
+@@ -2872,6 +2910,7 @@
+             None,
+             vec![rows],
+             true,
++            None,
+         )
+     }
+ 
+@@ -2965,6 +3004,7 @@
+         actions: Option<View>,
+         grid: Vec<AnyElement>,
+         fit: bool,
++        expansion: Option<(SharedString, f32)>,
+     ) -> AnyElement {
+         // As wide as the view, never narrower than the floors: past them,
+         // the scroll view moves it.
+@@ -2984,13 +3024,75 @@
+             .flex_col()
+             .text_size(px(TABLE_SIZE))
+             .line_height(px(TABLE_SIZE * TABLE_LINE));
+-        let table = self.part(table, Part::Table).child(actions).child(
+-            self.part(
+-                scroll().horizontal().scrollbar(self.table_scrollbar),
+-                Part::TableScroll,
+-            )
+-            .child(grid),
++        let mut scroll = self.part(
++            scroll().horizontal().scrollbar(self.table_scrollbar),
++            Part::TableScroll,
+         );
++        let reads = reads.into_reactive();
++        let actions = if let Some((key, natural_width)) = expansion {
++            let measured = signal(0.0f32);
++            let expanded_tables = self.expanded_table_keys.clone();
++            let expanded = {
++                let key = key.clone();
++                computed(move || expanded_tables.with(|tables| tables.contains(&key)))
++            };
++            let width = self.table_expand_width.clone();
++            let can_expand = computed(move || {
++                let fitted = measured.get();
++                fitted > 0.0 && width.get() > fitted + 48.0 && natural_width > fitted + 1.0
++            });
++            let shown = computed(move || can_expand.get() && expanded.get());
++            let width = self.table_expand_width.clone();
++            let chosen_width = computed(move || if shown.get() { width.get() } else { measured.get() });
++            let left_to_right = reads.clone();
++            scroll = scroll
++                .w(move || {
++                    let chosen = chosen_width.get();
++                    if chosen > 0.0 {
++                        Length::from(px(chosen))
++                    } else {
++                        Length::Auto
++                    }
++                })
++                .translate_x(move || {
++                    let direction = if left_to_right.get() == LayoutDirection::Rtl { -1.0 } else { 1.0 };
++                    DefiniteLength::from(px(direction * (measured.get() - chosen_width.get()).min(0.0) / 2.0))
++                });
++            let expand_label = self.table_expand_label.clone();
++            let fit_label = self.table_fit_label.clone();
++            let scope = self.scope;
++            let toggle = dynamic(move || can_expand.get().then(|| {
++                let expand_label = expand_label.clone();
++                let fit_label = fit_label.clone();
++                let key = key.clone();
++                view()
++                    .role(AccessibilityRole::Button)
++                    .label(move || if shown.get() { fit_label.get() } else { expand_label.get() })
++                    .accessibility_state(move || AccessibilityState {
++                        pressed: Some(if shown.get() { nsh_core::Checked::True } else { nsh_core::Checked::False }),
++                        ..AccessibilityState::default()
++                    })
++                    .on_press(move || {
++                        scope.emit(TextViewEvent::TableExpansionChange(key.clone(), !shown.get()));
++                    })
++                    .w(px(24.0))
++                    .h(px(24.0))
++                    .items_center()
++                    .justify_center()
++                    .rounded(px(5.0))
++                    .hover(|s| s.bg(theme().foreground.opacity(0.08)))
++                    .child(text("↔").text_size(px(16.0)).text_color(move || theme().foreground))
++            }));
++            Some(view().w_full().flex_row().items_center().justify_end().gap(px(4.0))
++                .child(toggle)
++                .child(actions.map(|actions| actions.w(Length::Auto)))
++                .on_layout(move |bounds: &Bounds<Points>| measured.set(bounds.size.width.0)))
++        } else {
++            actions
++        };
++        let table = self.part(table, Part::Table);
++        let table = if self.table_expand { table.w_full().min_w(px(0.0)) } else { table };
++        let table = table.child(actions).child(scroll.child(grid));
+         // A table narrower than the view is at the side it reads from.
+         view()
+             .flex_col()

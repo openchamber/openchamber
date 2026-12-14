@@ -2,12 +2,19 @@ import { cleanup, Scroll, signal, View } from "nsh";
 import type { Bounds, JSX, ScrollRef } from "nsh";
 import { Scrollbar } from "nsh/base";
 
+import { useUIStore } from "@/stores/useUIStore";
+
+import { select } from "../../state/bind";
+
 export const TRACK_INSET = 8;
 export const USER_INTENT_DURATION_MS = 1000;
 
 const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
-export const alwaysShowScrollbars = signal(false);
+// React's OverlayScrollbar reads useUIStore.alwaysShowScrollbars directly, so the persisted
+// value and every later toggle reach its scrollbars. Read the same store here instead of a
+// signal nothing wrote, which left Settings → General's switch without an effect on NSH.
+export const alwaysShowScrollbars = select(useUIStore, (state) => state.alwaysShowScrollbars === true);
 
 export type ScrollTargetBindings = {
   ref: (node: ScrollRef) => void;

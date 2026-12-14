@@ -1,0 +1,57 @@
+[
+  {
+    "id": "machine-account-dialog-started",
+    "from": "machine-account-dialog-idle",
+    "steps": [{ "press": "machine-account-dialog-idle-start" }, { "waitFor": "machine-account-dialog-idle-consent" }]
+  },
+  {
+    "id": "machine-account-dialog-retried",
+    "from": "machine-account-dialog-declined",
+    "steps": [{ "press": "machine-account-dialog-declined-start" }, { "waitFor": "machine-account-dialog-declined-consent" }]
+  },
+  {
+    "id": "machine-account-dialog-approval-opened",
+    "from": "machine-account-dialog-sign-in-code",
+    "steps": [{ "press": "machine-account-dialog-sign-in-code-approval" }]
+  },
+  {
+    "id": "machine-account-dialog-match-confirmed",
+    "from": "machine-account-dialog-keys-match",
+    "steps": [{ "press": "machine-account-dialog-keys-match-match" }, { "waitFor": "machine-account-dialog-keys-match-syncing-label" }]
+  },
+  {
+    "id": "machine-account-dialog-match-rejected",
+    "from": "machine-account-dialog-match-error",
+    "steps": [{ "press": "machine-account-dialog-match-error-match" }, { "waitFor": "machine-account-dialog-match-error-request-error" }]
+  },
+  {
+    "id": "machine-account-dialog-cancel-closed",
+    "from": "machine-account-dialog-consent",
+    "steps": [{ "press": "machine-account-dialog-consent-cancel" }, { "waitFor": "machine-account-dialog-consent-closed" }]
+  },
+  {
+    "id": "machine-account-dialog-close-button-dismissed",
+    "from": "machine-account-dialog-consent",
+    "steps": [{ "press": "machine-account-dialog-consent-close" }, { "waitFor": "machine-account-dialog-consent-closed" }]
+  },
+  {
+    "id": "machine-account-dialog-escape-dismissed",
+    "from": "machine-account-dialog-consent",
+    "steps": [{ "key": "Escape" }, { "waitFor": "machine-account-dialog-consent-closed" }]
+  },
+  {
+    "id": "machine-account-dialog-keyboard-started",
+    "from": "machine-account-dialog-idle",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }, { "waitFor": "machine-account-dialog-idle-consent" }]
+  },
+  {
+    "id": "machine-account-dialog-done-dismissed",
+    "from": "machine-account-dialog-done",
+    "steps": [{ "press": "machine-account-dialog-done-done" }, { "waitFor": "machine-account-dialog-done-closed" }]
+  },
+  {
+    "id": "machine-account-dialog-approval-hover",
+    "from": "machine-account-dialog-sign-in-code",
+    "steps": [{ "hover": "machine-account-dialog-sign-in-code-approval" }]
+  }
+]

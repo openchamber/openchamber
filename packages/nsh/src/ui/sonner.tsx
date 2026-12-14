@@ -75,7 +75,7 @@ function Countdown(props: { content: ToastContent; paused: boolean; large: boole
         const scale = canvas.width / 24;
         cx.clearRect(0, 0, canvas.width, canvas.height);
         cx.lineWidth = 1.5 * scale;
-        cx.strokeStyle = String(token("muted-foreground"));
+        cx.strokeStyle = String(token("foreground"));
         cx.beginPath();
         cx.arc(canvas.width / 2, canvas.height / 2, 10.5 * scale, -Math.PI / 2, end);
         cx.stroke();
@@ -87,7 +87,7 @@ function Countdown(props: { content: ToastContent; paused: boolean; large: boole
 
 function CloseMark(props: { content: ToastContent; paused: boolean; large: boolean }) {
   return (
-    <View class={`relative items-center justify-center rounded-full bg-surface-background dark:bg-surface-elevated ${props.large ? "size-6" : "size-5"}`}>
+    <View class={`relative items-center justify-center rounded-full bg-surface-background text-foreground dark:bg-surface-elevated ${props.large ? "size-6" : "size-5"}`}>
       <Edge radius={props.large ? 12 : 10} class="border-foreground/16 dark:border-foreground/14" />
       {props.content.timed ? <Countdown content={props.content} paused={props.paused} large={props.large} /> : null}
       <Image src={closeGlyph} class={`tint-current ${props.large ? "size-6" : "size-5"}`} />
@@ -216,6 +216,7 @@ export function Toaster(props: ToasterProps) {
   const offset = () => props.offset ?? OFFSET;
   return (
     <Overlay
+      layer="top"
       style={{
         pointerEvents: "box-none",
         left: offset(),

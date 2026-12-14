@@ -1,0 +1,16 @@
+{
+  "name": "openchamber-nsh-guest-webview-proof",
+  "version": "1.0.0",
+  "private": true,
+  "openchamber": {
+    "apiVersion": 1,
+    "contributes": {
+      "panel": {
+        "id": "guest-webview-proof",
+        "name": "Guest WebView proof",
+        "icon": "task",
+        "entry": "index.html"
+      }
+    }
+  }
+}

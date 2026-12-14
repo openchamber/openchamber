@@ -1,0 +1,74 @@
+[
+  { "id": "opened", "from": "ask-other-models-dialog-closed", "steps": [
+    { "press": "ask-other-models-dialog-closed-open" },
+    { "waitFor": "ask-other-models-dialog-closed-picker-add" }
+  ] },
+  { "id": "cancelled", "from": "ask-other-models-dialog", "steps": [
+    { "press": "ask-other-models-dialog-cancel" },
+    { "waitFor": "ask-other-models-dialog-open" }
+  ] },
+  { "id": "closed-with-cross", "from": "ask-other-models-dialog", "steps": [
+    { "hover": "ask-other-models-dialog-close" },
+    { "press": "ask-other-models-dialog-close" }
+  ] },
+  { "id": "escaped", "from": "ask-other-models-dialog", "steps": [
+    { "key": "Escape" }
+  ] },
+  { "id": "keyboard-cancel", "from": "ask-other-models-dialog-checking", "steps": [
+    { "key": "Tab" },
+    { "key": "Enter" }
+  ] },
+  { "id": "keyboard-close", "from": "ask-other-models-dialog-checking", "steps": [
+    { "key": "Tab" },
+    { "key": "Tab" },
+    { "key": "Space" }
+  ] },
+  { "id": "cancel-hovered", "from": "ask-other-models-dialog", "steps": [
+    { "hover": "ask-other-models-dialog-cancel" }
+  ] },
+  { "id": "start-hovered", "from": "ask-other-models-dialog-one", "steps": [
+    { "hover": "ask-other-models-dialog-one-start" }
+  ] },
+  { "id": "picker-opened", "from": "ask-other-models-dialog", "steps": [
+    { "press": "ask-other-models-dialog-picker-add" },
+    { "waitFor": "ask-other-models-dialog-picker-search" }
+  ] },
+  { "id": "picker-keyboard-selected", "from": "ask-other-models-dialog", "steps": [
+    { "press": "ask-other-models-dialog-picker-add" },
+    { "waitFor": "ask-other-models-dialog-picker-search" },
+    { "type": "ask-other-models-dialog-picker-search", "text": "worktree" },
+    { "waitFor": "ask-other-models-dialog-picker-option-0" },
+    { "key": "ArrowDown" },
+    { "key": "Enter" },
+    { "waitFor": "ask-other-models-dialog-picker-chip-0" },
+    { "press": "ask-other-models-dialog-picker-add" }
+  ] },
+  { "id": "picker-escaped", "from": "ask-other-models-dialog", "steps": [
+    { "press": "ask-other-models-dialog-picker-add" },
+    { "waitFor": "ask-other-models-dialog-picker-search" },
+    { "key": "Escape" }
+  ] },
+  { "id": "model-removed", "from": "ask-other-models-dialog-one", "steps": [
+    { "press": "ask-other-models-dialog-one-picker-remove-0" }
+  ] },
+  { "id": "model-variant-updated", "from": "ask-other-models-dialog-one", "steps": [
+    { "press": "ask-other-models-dialog-one-picker-variant-0" },
+    { "waitFor": "ask-other-models-dialog-one-picker-variant-0-high" },
+    { "press": "ask-other-models-dialog-one-picker-variant-0-high" }
+  ] },
+  { "id": "launch-pending", "from": "ask-other-models-dialog-ready-to-start", "steps": [
+    { "press": "ask-other-models-dialog-ready-to-start-start" }
+  ] },
+  { "id": "launch-failed", "from": "ask-other-models-dialog-launch-error", "steps": [
+    { "press": "ask-other-models-dialog-launch-error-start" },
+    { "waitFor": "ask-other-models-dialog-launch-error-toast" }
+  ] },
+  { "id": "launch-no-longer-first", "from": "ask-other-models-dialog-launch-later", "steps": [
+    { "press": "ask-other-models-dialog-launch-later-start" },
+    { "waitFor": "ask-other-models-dialog-launch-later-toast" }
+  ] },
+  { "id": "launch-some-lanes-failed", "from": "ask-other-models-dialog-launch-partial", "steps": [
+    { "press": "ask-other-models-dialog-launch-partial-start" },
+    { "waitFor": "ask-other-models-dialog-launch-partial-toast" }
+  ] }
+]

@@ -1,0 +1,6 @@
+# Changes and Walkthrough tabs
+
+The context panel's Changes (`diff`) and Walkthrough tabs, wired as React's `ContextSurfacePanes` mounts `DiffView` and `WalkthroughView`.
+
+- `DiffScreen` runs, through the hooks layer (`useHook`), what React's `components/views/DiffView.tsx` container runs: the nested repository, the repository binding, Git status, `useDiffViewComparisons`, `useDiffReviewedFiles`, `useDiffViewEditor`, `useReviewFlowStart`, and the ported `useDiffViewRefresh` (no scroll anchor: the NSH list keeps its own position). It maps React's `renderContent` branches to `DiffView`'s `contentState`, its toolbar children to the unit's selector props, and each file to `entryProps` (layout as React's `getLayoutForFile`, comparison data, the turn's diff, reviewed state, the Git panel's local diff reader and hunk applier). A scope change rewrites the tab's `diffScope` in the UI store, as React's `handleDiffScopeChange` does.
+- `WalkthroughScreen` runs the hooks React's `WalkthroughView` container runs (`useNestedGitDirectory`, commit, branch and pull request comparisons, `useComparisonReview`, `useWalkthroughReview`, `useWalkthroughReviewedFiles`) with the inputs the unit reports through `onCompare` and `onReview`; an input equal to the last one is not stored again. Find in the walkthrough is not wired: React's `useWalkthroughFind` reads the page's DOM.

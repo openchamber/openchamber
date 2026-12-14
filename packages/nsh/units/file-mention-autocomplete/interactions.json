@@ -1,0 +1,78 @@
+[
+  {
+    "id": "file-mention-arrow-down",
+    "from": "file-mention-start",
+    "steps": [
+      {
+        "key": "ArrowDown"
+      },
+      {
+        "key": "ArrowDown"
+      }
+    ]
+  },
+  {
+    "id": "file-mention-arrow-up-wraps",
+    "from": "file-mention-start",
+    "steps": [
+      {
+        "key": "ArrowUp"
+      }
+    ]
+  },
+  {
+    "id": "file-mention-hover",
+    "from": "file-mention-start",
+    "steps": [
+      {
+        "hover": "file-mention-start-row-3"
+      }
+    ]
+  },
+  {
+    "id": "file-mention-typed-next-query",
+    "from": "file-mention-typed",
+    "steps": [
+      {
+        "type": "file-mention-typed-query",
+        "text": "x"
+      },
+      {
+        "waitFor": "file-mention-typed-empty"
+      }
+    ]
+  },
+  {
+    "id": "file-mention-arrow-to-files",
+    "from": "file-mention-start",
+    "steps": [
+      {
+        "key": "ArrowDown"
+      },
+      {
+        "key": "ArrowDown"
+      },
+      {
+        "key": "ArrowDown"
+      },
+      {
+        "key": "ArrowDown"
+      },
+      {
+        "key": "ArrowDown"
+      },
+      {
+        "key": "ArrowDown"
+      }
+    ]
+  },
+  {
+    "id": "file-mention-results-hover-file",
+    "from": "file-mention-results",
+    "steps": [
+      {
+        "hover": "file-mention-results-row-2"
+      }
+    ]
+  }
+]

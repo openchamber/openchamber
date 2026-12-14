@@ -1,0 +1,117 @@
+[
+  {
+    "id": "message-extra-action-buttons-hover-hint",
+    "from": "message-extra-action-buttons-base",
+    "steps": [
+      { "key": "Escape" },
+      { "hover": "message-extra-action-buttons-base" },
+      { "waitFor": "message-extra-action-buttons-base-tooltip" }
+    ]
+  },
+  {
+    "id": "message-extra-action-buttons-focus-hint",
+    "from": "message-extra-action-buttons-base",
+    "steps": [
+      { "key": "Escape" },
+      { "focus": "message-extra-action-buttons-base" },
+      { "waitFor": "message-extra-action-buttons-base-tooltip" }
+    ]
+  },
+  {
+    "id": "message-extra-action-buttons-dismiss-hint",
+    "from": "message-extra-action-buttons-base",
+    "steps": [
+      { "key": "Escape" },
+      { "hover": "message-extra-action-buttons-base" },
+      { "waitFor": "message-extra-action-buttons-base-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "message-extra-action-buttons-pointer-open",
+    "from": "message-extra-action-buttons-base",
+    "steps": [
+      { "key": "Escape" },
+      { "press": "message-extra-action-buttons-base" },
+      { "waitFor": "message-extra-action-buttons-base-action-review" }
+    ]
+  },
+  {
+    "id": "message-extra-action-buttons-select-review",
+    "from": "message-extra-action-buttons-base",
+    "steps": [
+      { "key": "Escape" },
+      { "press": "message-extra-action-buttons-base" },
+      { "waitFor": "message-extra-action-buttons-base-action-review" },
+      { "press": "message-extra-action-buttons-base-action-review" }
+    ]
+  },
+  {
+    "id": "message-extra-action-buttons-select-open",
+    "from": "message-extra-action-buttons-base",
+    "steps": [
+      { "key": "Escape" },
+      { "press": "message-extra-action-buttons-base" },
+      { "waitFor": "message-extra-action-buttons-base-action-open" },
+      { "hover": "message-extra-action-buttons-base-action-open" },
+      { "press": "message-extra-action-buttons-base-action-open" }
+    ]
+  },
+  {
+    "id": "message-extra-action-buttons-keyboard-navigate",
+    "from": "message-extra-action-buttons-base",
+    "steps": [
+      { "key": "Escape" },
+      { "focus": "message-extra-action-buttons-base" },
+      { "key": "ArrowDown" },
+      { "waitFor": "message-extra-action-buttons-base-action-review" },
+      { "key": "ArrowDown" },
+      { "key": "ArrowUp" },
+      { "key": "Control+n" }
+    ]
+  },
+  {
+    "id": "message-extra-action-buttons-keyboard-select",
+    "from": "message-extra-action-buttons-base",
+    "steps": [
+      { "key": "Escape" },
+      { "focus": "message-extra-action-buttons-base" },
+      { "key": "ArrowUp" },
+      { "waitFor": "message-extra-action-buttons-base-action-open" },
+      { "key": "Control+p" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "message-extra-action-buttons-keyboard-escape",
+    "from": "message-extra-action-buttons-base",
+    "steps": [
+      { "key": "Escape" },
+      { "focus": "message-extra-action-buttons-base" },
+      { "key": "Enter" },
+      { "waitFor": "message-extra-action-buttons-base-action-review" },
+      { "key": "Escape" },
+      { "key": " " },
+      { "waitFor": "message-extra-action-buttons-base-action-review" }
+    ]
+  },
+  {
+    "id": "message-extra-action-buttons-outside-dismiss",
+    "from": "message-extra-action-buttons-base",
+    "steps": [
+      { "key": "Escape" },
+      { "press": "message-extra-action-buttons-base" },
+      { "waitFor": "message-extra-action-buttons-base-action-review" },
+      { "press": "message-extra-action-buttons-empty-frame" }
+    ]
+  },
+  {
+    "id": "message-extra-action-buttons-narrow-open",
+    "from": "message-extra-action-buttons-narrow",
+    "steps": [
+      { "key": "Escape" },
+      { "press": "message-extra-action-buttons-narrow" },
+      { "waitFor": "message-extra-action-buttons-narrow-action-review" }
+    ]
+  }
+]

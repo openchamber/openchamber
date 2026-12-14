@@ -1,0 +1,8 @@
+[
+  { "id": "reference-markdown-editor-field-focused", "from": "reference-markdown-editor-field", "steps": [{ "focus": "reference-markdown-editor-field" }] },
+  { "id": "reference-markdown-editor-field-hovered", "from": "reference-markdown-editor-field", "steps": [{ "hover": "reference-markdown-editor-field" }] },
+  { "id": "reference-markdown-editor-typed", "from": "reference-markdown-editor-empty", "steps": [{ "type": "reference-markdown-editor-empty", "text": "Fixed in **main**\nand released" }] },
+  { "id": "reference-markdown-editor-emoji-open", "from": "reference-markdown-editor-empty", "steps": [{ "type": "reference-markdown-editor-empty", "text": "Ship it :rock" }] },
+  { "id": "reference-markdown-editor-emoji-closed", "from": "reference-markdown-editor-empty", "steps": [{ "type": "reference-markdown-editor-empty", "text": "Ship it :rock" }, { "key": "Escape" }] },
+  { "id": "reference-markdown-editor-escape", "from": "reference-markdown-editor-autofocus", "steps": [{ "key": "Escape" }] }
+]

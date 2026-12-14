@@ -1,0 +1,12 @@
+[
+  {
+    "id": "comment-text-editor-typed",
+    "from": "comment-text-editor-empty",
+    "steps": [{ "type": "comment-text-editor-empty-field", "text": "Looks right to me" }]
+  },
+  {
+    "id": "comment-text-editor-new-line",
+    "from": "comment-text-editor-long",
+    "steps": [{ "focus": "comment-text-editor-long-field" }, { "key": "Enter" }]
+  }
+]

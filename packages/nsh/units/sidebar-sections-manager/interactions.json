@@ -1,0 +1,22 @@
+[
+  {
+    "id": "sidebar-sections-manager-list-new-menu",
+    "from": "sidebar-sections-manager-list",
+    "steps": [{ "press": "sidebar-sections-manager-new" }]
+  },
+  {
+    "id": "sidebar-sections-manager-list-chip-hover",
+    "from": "sidebar-sections-manager-list",
+    "steps": [{ "hover": "sidebar-sections-manager-section-pinned-in-work" }]
+  },
+  {
+    "id": "sidebar-sections-manager-list-hide-chats",
+    "from": "sidebar-sections-manager-list",
+    "steps": [{ "press": "sidebar-sections-manager-section-chats-show" }]
+  },
+  {
+    "id": "sidebar-sections-manager-editor-new-named",
+    "from": "sidebar-sections-manager-editor-new",
+    "steps": [{ "type": "sidebar-sections-manager-name", "text": " for review" }]
+  }
+]

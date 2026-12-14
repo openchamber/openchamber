@@ -1,0 +1,17 @@
+[
+  {
+    "id": "mobile-connection-welcome-manual-keyboard-open",
+    "from": "mobile-connection-welcome-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "panel-title" }]
+  },
+  {
+    "id": "mobile-connection-welcome-manual-keyboard-close",
+    "from": "mobile-connection-welcome-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "panel-title" }, { "key": "Escape" }]
+  },
+  {
+    "id": "mobile-connection-welcome-manual-press-close",
+    "from": "mobile-connection-welcome-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "panel-title" }, { "press": "panel-close" }]
+  }
+]

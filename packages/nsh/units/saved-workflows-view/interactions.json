@@ -1,0 +1,18 @@
+[
+  { "id": "saved-workflows-view-confirm-open", "from": "saved-workflows-view-off", "steps": [{ "press": "saved-workflows-view-off-switch" }, { "waitFor": "saved-workflows-view-off-confirm-action" }] },
+  { "id": "saved-workflows-view-confirm-declined", "from": "saved-workflows-view-off", "steps": [{ "press": "saved-workflows-view-off-switch" }, { "waitFor": "saved-workflows-view-off-confirm-decline" }, { "press": "saved-workflows-view-off-confirm-decline" }] },
+  { "id": "saved-workflows-view-confirm-escaped", "from": "saved-workflows-view-off", "steps": [{ "press": "saved-workflows-view-off-switch" }, { "waitFor": "saved-workflows-view-off-confirm-action" }, { "key": "Escape" }] },
+  { "id": "saved-workflows-view-focus-switch", "from": "saved-workflows-view-base", "steps": [{ "key": "Tab" }, { "waitFor": "saved-workflows-view-base-switch-tip" }] },
+  { "id": "saved-workflows-view-keyboard-decline", "from": "saved-workflows-view-off", "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }, { "waitFor": "saved-workflows-view-off-confirm-decline" }, { "key": "Enter" }] },
+  { "id": "saved-workflows-view-keyboard-confirmed", "from": "saved-workflows-view-off", "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }, { "waitFor": "saved-workflows-view-off-confirm-action" }, { "key": "Tab" }, { "key": "Space" }] },
+  { "id": "saved-workflows-view-keyboard-close", "from": "saved-workflows-view-off", "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }, { "waitFor": "saved-workflows-view-off-confirm-decline" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }] },
+  { "id": "saved-workflows-view-keyboard-skip-disabled", "from": "saved-workflows-view-narrow", "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }] },
+  { "id": "saved-workflows-view-confirmed", "from": "saved-workflows-view-off", "steps": [{ "press": "saved-workflows-view-off-switch" }, { "waitFor": "saved-workflows-view-off-confirm-action" }, { "press": "saved-workflows-view-off-confirm-action" }] },
+  { "id": "saved-workflows-view-turned-off", "from": "saved-workflows-view-base", "steps": [{ "press": "saved-workflows-view-base-switch" }] },
+  { "id": "saved-workflows-view-writing", "from": "saved-workflows-view-pending", "steps": [{ "press": "saved-workflows-view-pending-switch" }, { "waitFor": "saved-workflows-view-pending-switch-spinner" }] },
+  { "id": "saved-workflows-view-writing-approval", "from": "saved-workflows-view-pending-enable", "steps": [{ "press": "saved-workflows-view-pending-enable-switch" }, { "waitFor": "saved-workflows-view-pending-enable-confirm-action" }, { "press": "saved-workflows-view-pending-enable-confirm-action" }, { "waitFor": "saved-workflows-view-pending-enable-switch-spinner" }] },
+  { "id": "saved-workflows-view-write-failed", "from": "saved-workflows-view-failure", "steps": [{ "press": "saved-workflows-view-failure-switch" }, { "waitFor": "saved-workflows-view-failed-toast-description" }] },
+  { "id": "saved-workflows-view-failure-dismissed", "from": "saved-workflows-view-failure", "steps": [{ "press": "saved-workflows-view-failure-switch" }, { "waitFor": "saved-workflows-view-failed-toast-close" }, { "press": "saved-workflows-view-failed-toast-close" }] },
+  { "id": "saved-workflows-view-switch-hovered", "from": "saved-workflows-view-base", "steps": [{ "hover": "saved-workflows-view-base-switch" }, { "waitFor": "saved-workflows-view-base-switch-tip" }] },
+  { "id": "saved-workflows-view-translated", "from": "saved-workflows-view-rtl", "steps": [{ "press": "saved-workflows-view-show-arabic" }, { "waitFor": "saved-workflows-view-arabic" }] }
+]

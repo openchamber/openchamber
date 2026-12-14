@@ -1,0 +1,9 @@
+[
+  { "id": "snippet-autocomplete-hover-row", "from": "snippet-autocomplete-all", "steps": [{ "hover": "snippet-autocomplete-all-snippet-2" }] },
+  { "id": "snippet-autocomplete-arrow-down", "from": "snippet-autocomplete-all", "steps": [{ "press": "snippet-autocomplete-all-key-ArrowDown" }] },
+  { "id": "snippet-autocomplete-arrow-up-wraps", "from": "snippet-autocomplete-all", "steps": [{ "press": "snippet-autocomplete-all-key-ArrowUp" }, { "press": "snippet-autocomplete-all-key-ArrowUp" }] },
+  { "id": "snippet-autocomplete-alias-enter", "from": "snippet-autocomplete-alias", "steps": [{ "press": "snippet-autocomplete-alias-key-Enter" }] },
+  { "id": "snippet-autocomplete-save-draft-enter", "from": "snippet-autocomplete-save-draft", "steps": [{ "press": "snippet-autocomplete-save-draft-key-Enter" }] },
+  { "id": "snippet-autocomplete-escape", "from": "snippet-autocomplete-all", "steps": [{ "press": "snippet-autocomplete-all-key-Escape" }] },
+  { "id": "snippet-autocomplete-press-row", "from": "snippet-autocomplete-filtered", "steps": [{ "press": "snippet-autocomplete-filtered-snippet-0" }] }
+]

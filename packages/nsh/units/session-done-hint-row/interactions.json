@@ -1,0 +1,42 @@
+[
+  {
+    "id": "session-done-hint-row-hover",
+    "from": "session-done-hint-row-base",
+    "steps": [
+      { "hover": "session-done-hint-row-base-trigger" },
+      { "waitFor": "session-done-hint-row-base-tooltip" }
+    ]
+  },
+  {
+    "id": "session-done-hint-row-dismiss-tooltip",
+    "from": "session-done-hint-row-base",
+    "steps": [
+      { "hover": "session-done-hint-row-base-trigger" },
+      { "waitFor": "session-done-hint-row-base-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "session-done-hint-row-press",
+    "from": "session-done-hint-row-base",
+    "steps": [{ "press": "session-done-hint-row-base-action" }]
+  },
+  {
+    "id": "session-done-hint-row-focus",
+    "from": "session-done-hint-row-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "session-done-hint-row-base-tooltip" }
+    ]
+  },
+  {
+    "id": "session-done-hint-row-enter",
+    "from": "session-done-hint-row-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "session-done-hint-row-space",
+    "from": "session-done-hint-row-base",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  }
+]

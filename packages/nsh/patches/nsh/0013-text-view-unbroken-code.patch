@@ -1,0 +1,80 @@
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index e69de6d..034381d 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -119,6 +119,11 @@ pub struct TextViewProps {
+     /// false: about half their content, at least 10 rems).
+     #[prop(default)]
+     pub table_word_floor: Prop<bool>,
++    /// Inline code of at most this many UTF-16 units keeps to one line,
++    /// moving to the next one whole, as a browser's inline block does
++    /// (default 0: inline code breaks where its text may).
++    #[prop(default)]
++    pub unbroken_code: Prop<u32>,
+     /// Shown inline at the end of the last block (a streaming reply's
+     /// caret).
+     pub streaming_caret: Prop<Option<Slot>>,
+@@ -755,6 +760,7 @@ struct Cx {
+     table_scrollbar: bool,
+     table_cell_wrap: bool,
+     table_word_floor: bool,
++    unbroken_code: u32,
+     caret: Option<Slot>,
+     render_custom: Option<Renderer<CustomNode>>,
+     render_code_block: Option<Renderer<CodeBlock>>,
+@@ -815,6 +821,7 @@ impl Cx {
+             table_scrollbar: props.table_scrollbar.get(),
+             table_cell_wrap: props.table_cell_wrap.get(),
+             table_word_floor: props.table_word_floor.get(),
++            unbroken_code: props.unbroken_code.get(),
+             caret: props.streaming_caret.get(),
+             render_custom: props.render_custom.get(),
+             render_code_block: props.render_code_block.get(),
+@@ -2526,9 +2533,15 @@ impl Cx {
+             Inline::Small { content } => self
+                 .part(self.span(content, key).text_size(px(13.0)), Part::Small)
+                 .into_element(),
+-            Inline::Code { code } => self
+-                .part(code_span(text(code.clone())), Part::Code)
+-                .into_element(),
++            Inline::Code { code } => {
++                let units = code.encode_utf16().count();
++                let span = if units > 0 && units <= self.unbroken_code as usize {
++                    text("").children(unbroken(code))
++                } else {
++                    text(code.clone())
++                };
++                self.part(code_span(span), Part::Code).into_element()
++            }
+             Inline::Keyboard { text: keys } => self
+                 .part(code_span(text(keys.clone())), Part::Keyboard)
+                 .into_element(),
+@@ -3099,6 +3112,28 @@ fn item_rtl(children: &[Block]) -> bool {
+         })
+ }
+ 
++/// `code` with a word joiner (U+2060) wherever a line could break in it,
++/// each in a span that is laid out but not shown (left out of copies and
++/// screen readers): the lines break around the code, not inside it.
++fn unbroken(code: &str) -> Vec<AnyElement> {
++    let mut out = Vec::new();
++    let mut piece = String::new();
++    let mut chars = code.chars().peekable();
++    while let Some(c) = chars.next() {
++        piece.push(c);
++        if let Some(&next) = chars.peek()
++            && !(c.is_ascii_alphanumeric() && next.is_ascii_alphanumeric())
++        {
++            out.push(text(std::mem::take(&mut piece)).into_element());
++            out.push(text("\u{2060}").invisible().into_element());
++        }
++    }
++    if !piece.is_empty() {
++        out.push(text(piece).into_element());
++    }
++    out
++}
++
+ /// Code in text: monospace, smaller, on a rounded background (the text's
+ /// color, faint, so it shows on any surface).
+ fn code_span(span: Text) -> Text {

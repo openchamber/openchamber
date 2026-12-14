@@ -1,0 +1,16 @@
+[
+  {
+    "id": "project-general-tab-notes-off",
+    "from": "project-general-tab-ready",
+    "steps": [
+      { "press": "project-general-tab-ready-notes-todos-repository" }
+    ]
+  },
+  {
+    "id": "project-general-tab-plans-typed",
+    "from": "project-general-tab-ready",
+    "steps": [
+      { "type": "project-general-tab-ready-plans-dir", "text": "/v2" }
+    ]
+  }
+]

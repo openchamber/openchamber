@@ -1,0 +1,12 @@
+[
+  { "id": "branch-picker-opened", "from": "branch-picker", "steps": [{ "press": "branch-picker" }, { "waitFor": "branch-picker-panel" }] },
+  { "id": "branch-picker-open-filtered", "from": "branch-picker-open", "steps": [{ "type": "branch-picker-open-panel-search", "text": "login" }] },
+  { "id": "branch-picker-open-empty", "from": "branch-picker-open", "steps": [{ "type": "branch-picker-open-panel-search", "text": "zzzz" }, { "waitFor": "branch-picker-open-panel-empty" }] },
+  { "id": "branch-picker-open-arrow", "from": "branch-picker-open", "steps": [{ "key": "ArrowDown" }, { "key": "ArrowDown" }] },
+  { "id": "branch-picker-hovered", "from": "branch-picker", "steps": [{ "hover": "branch-picker" }] },
+  { "id": "branch-picker-ctrl-navigation", "from": "branch-picker-open", "steps": [{ "key": "Control+n" }, { "key": "Control+p" }] },
+  { "id": "branch-picker-action-keyboard", "from": "branch-picker-open", "steps": [{ "focus": "branch-picker-open-panel-new-space" }, { "key": "Enter" }] },
+  { "id": "branch-picker-deep-row", "from": "branch-picker-deep", "steps": [{ "press": "branch-picker-deep" }, { "waitFor": "branch-picker-deep-panel-row-303" }] },
+  { "id": "branch-picker-remote-filtered", "from": "branch-picker-remote", "steps": [{ "press": "branch-picker-remote" }, { "type": "branch-picker-remote-panel-search", "text": "fix" }] },
+  { "id": "branch-picker-remote-unavailable", "from": "branch-picker-remote-unavailable", "steps": [{ "press": "branch-picker-remote-unavailable" }, { "waitFor": "branch-picker-remote-unavailable-panel-search" }] }
+]

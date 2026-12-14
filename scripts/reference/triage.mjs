@@ -94,12 +94,12 @@ const triage = () => {
       const decided = subVisible(entry)
       const listed = classes.find((item) => (!item.state || item.state === args.state) && (!item.scheme || item.scheme === scheme) && new RegExp(item.match).test(line))
       const verdict = decided ?? (listed ? `${listed.class}: ${listed.reason}` : "unclassified")
-      if (!verdict.startsWith("B") && !verdict.startsWith("C")) open += 1
+      if (!verdict.startsWith("B") && !verdict.startsWith("C") && !verdict.startsWith("T")) open += 1
       console.log(`| ${where} | ${escape(line)} | ${measurement(entry)} | ${escape(verdict)} | ${escape(listed?.evidence ?? (decided ? "the measurement" : ""))} |`)
     }
     console.log("")
   }
-  console.log(open ? `${open} hints are class A or unclassified: the unit is held.` : "Every hint is class B or C: the unit can land.")
+  console.log(open ? `${open} hints are class A or unclassified: the unit is held.` : "Every hint is class B, C or T: the unit can land.")
   return open ? 1 : 0
 }
 

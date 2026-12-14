@@ -1,0 +1,20 @@
+[
+  {
+    "id": "virtualized-code-block-virtual-end",
+    "from": "virtualized-code-block-virtual",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "End" },
+      { "waitFor": "virtualized-code-block-virtual-row-80" }
+    ]
+  },
+  {
+    "id": "virtualized-code-block-wide-line-scrolled",
+    "from": "virtualized-code-block-wide-line",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "ArrowRight" }
+    ]
+  }
+]

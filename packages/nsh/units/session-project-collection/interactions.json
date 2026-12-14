@@ -1,0 +1,9 @@
+[
+  {"id":"project-command","from":"visible","steps":[{"focus":"collection-project-fixture"},{"key":"Enter"}]},
+  {"id":"hidden-before-first-show","from":"visible","steps":[{"press":"collection-state-hidden"}]},
+  {"id":"show-retain","from":"visible","steps":[{"press":"collection-state-hidden"},{"press":"collection-state-visible"},{"waitFor":"collection-render-list"},{"press":"collection-state-retained"}]},
+  {"id":"recent-order-hold","from":"visible","steps":[{"press":"collection-state-recent"},{"hover":"collection-project-fixture"},{"hover":"collection-state-recent"}]},
+  {"id":"empty-search","from":"visible","steps":[{"press":"collection-state-search"}]},
+  {"id":"default-renderer","from":"visible","steps":[{"press":"collection-state-default"}]},
+  {"id":"narrow-rtl","from":"visible","steps":[{"press":"collection-state-rtl"},{"waitFor":"collection-project-fixture"}]}
+]

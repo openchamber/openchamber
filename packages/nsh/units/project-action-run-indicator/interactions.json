@@ -1,0 +1,15 @@
+[
+  {
+    "id": "project-action-run-indicator-agent-title-dismissed",
+    "from": "project-action-run-indicator-running-large",
+    "steps": [
+      { "hover": "project-action-run-indicator-running-large-badge" },
+      { "hover": "project-action-run-indicator-idle-frame" }
+    ]
+  },
+  {
+    "id": "project-action-run-indicator-agent-attribution-removed",
+    "from": "project-action-run-indicator-attribution-changed",
+    "steps": [{ "press": "project-action-run-indicator-source" }]
+  }
+]

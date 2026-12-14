@@ -1,0 +1,9 @@
+[
+  { "id": "assistant-expand-tool", "from": "assistant-all", "steps": [{ "focus": "assistant-all-edit-tool-header" }, { "key": "Enter" }] },
+  { "id": "assistant-collapse-tool", "from": "assistant-all", "steps": [{ "press": "assistant-all-edit-tool-header" }, { "press": "assistant-all-edit-tool-header" }] },
+  { "id": "assistant-reasoning-toggle", "from": "assistant-all", "steps": [{ "press": "assistant-reasoning" }] },
+  { "id": "assistant-reasoning-inline", "from": "assistant-all", "steps": [{ "press": "assistant-inline" }] },
+  { "id": "assistant-localized-notice", "from": "assistant-slice", "steps": [{ "press": "assistant-language" }] },
+  { "id": "assistant-standalone-action", "from": "assistant-all", "steps": [{ "focus": "assistant-all-copy" }, { "key": "Space" }] },
+  { "id": "assistant-selection-keyboard", "from": "assistant-all", "steps": [{ "press": "assistant-begin-selection" }, { "focus": "assistant-all-first-select" }, { "key": "Space" }] }
+]

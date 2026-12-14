@@ -1,0 +1,14 @@
+[
+  {"id":"file-tree-search-focus","from":"render-file-tree-panel-tree","steps":[{"focus":"render-file-tree-panel-tree-search"}]},
+  {"id":"file-tree-search-entered","from":"render-file-tree-panel-tree","steps":[{"type":"render-file-tree-panel-tree-search","text":"main"},{"waitFor":"render-file-tree-panel-tree-result-0"}]},
+  {"id":"file-tree-search-clear","from":"render-file-tree-panel-results","steps":[{"focus":"render-file-tree-panel-results-clear"},{"key":"Enter"},{"waitFor":"render-file-tree-panel-results-tree-child"}]},
+  {"id":"file-tree-new-file","from":"render-file-tree-panel-tree","steps":[{"focus":"render-file-tree-panel-tree-new-file"},{"key":"Enter"}]},
+  {"id":"file-tree-new-folder","from":"render-file-tree-panel-tree","steps":[{"hover":"render-file-tree-panel-tree-new-folder"},{"focus":"render-file-tree-panel-tree-new-folder"},{"key":"Enter"}]},
+  {"id":"file-tree-upload","from":"render-file-tree-panel-tree","steps":[{"focus":"render-file-tree-panel-tree-upload"},{"key":"Enter"}]},
+  {"id":"file-tree-upload-disabled","from":"render-file-tree-panel-upload-busy","steps":[{"focus":"render-file-tree-panel-upload-busy-new-folder"},{"key":"Tab"}]},
+  {"id":"file-tree-upload-missing-root","from":"render-file-tree-panel-upload-no-root","steps":[{"focus":"render-file-tree-panel-upload-no-root-new-folder"},{"key":"Tab"}]},
+  {"id":"file-tree-gitignored-toggled","from":"render-file-tree-panel-tree","steps":[{"focus":"render-file-tree-panel-tree-gitignored"},{"key":"Enter"}]},
+  {"id":"file-tree-refreshed","from":"render-file-tree-panel-tree","steps":[{"focus":"render-file-tree-panel-tree-refresh"},{"key":"Enter"}]},
+  {"id":"file-tree-result-selected","from":"render-file-tree-panel-results","steps":[{"focus":"render-file-tree-panel-results-result-1"},{"key":"Enter"}]},
+  {"id":"file-tree-load-error-retried","from":"render-file-tree-panel-error","steps":[{"hover":"render-file-tree-panel-error-retry"},{"focus":"render-file-tree-panel-error-retry"},{"key":"Enter"},{"waitFor":"render-file-tree-panel-error-tree-child"}]}
+]

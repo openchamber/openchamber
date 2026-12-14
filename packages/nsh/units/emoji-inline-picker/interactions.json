@@ -1,0 +1,3 @@
+[
+  { "id": "emoji-inline-picker-smile-hover", "from": "emoji-inline-picker-smile", "steps": [{ "hover": "emoji-inline-picker-smile-match" }] }
+]

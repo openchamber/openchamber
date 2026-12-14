@@ -1,0 +1,77 @@
+[
+  {
+    "id": "file-tree-toolbar-create-folder",
+    "from": "file-tree-toolbar-base",
+    "steps": [{ "press": "file-tree-toolbar-base-add" }, { "waitFor": "file-tree-toolbar-base-new-folder" }, { "press": "file-tree-toolbar-base-new-folder" }]
+  },
+  {
+    "id": "file-tree-toolbar-upload-file",
+    "from": "file-tree-toolbar-base",
+    "steps": [{ "press": "file-tree-toolbar-base-add" }, { "waitFor": "file-tree-toolbar-base-upload" }, { "press": "file-tree-toolbar-base-upload" }]
+  },
+  {
+    "id": "file-tree-toolbar-add-open",
+    "from": "file-tree-toolbar-base",
+    "steps": [{ "press": "file-tree-toolbar-base-add" }, { "waitFor": "file-tree-toolbar-base-upload" }]
+  },
+  {
+    "id": "file-tree-toolbar-file-only-open",
+    "from": "file-tree-toolbar-file-only",
+    "steps": [{ "press": "file-tree-toolbar-file-only-add" }, { "waitFor": "file-tree-toolbar-file-only-new-file" }]
+  },
+  {
+    "id": "file-tree-toolbar-folder-only-open",
+    "from": "file-tree-toolbar-folder-only",
+    "steps": [{ "press": "file-tree-toolbar-folder-only-add" }, { "waitFor": "file-tree-toolbar-folder-only-new-folder" }]
+  },
+  {
+    "id": "file-tree-toolbar-upload-only-open",
+    "from": "file-tree-toolbar-upload-only",
+    "steps": [{ "press": "file-tree-toolbar-upload-only-add" }, { "waitFor": "file-tree-toolbar-upload-only-upload" }]
+  },
+  {
+    "id": "file-tree-toolbar-no-root-open",
+    "from": "file-tree-toolbar-no-root",
+    "steps": [{ "press": "file-tree-toolbar-no-root-add" }, { "waitFor": "file-tree-toolbar-no-root-upload" }]
+  },
+  {
+    "id": "file-tree-toolbar-uploading-open",
+    "from": "file-tree-toolbar-uploading",
+    "steps": [{ "press": "file-tree-toolbar-uploading-add" }, { "waitFor": "file-tree-toolbar-uploading-upload" }]
+  },
+  {
+    "id": "file-tree-toolbar-rtl-open",
+    "from": "file-tree-toolbar-rtl",
+    "steps": [{ "press": "file-tree-toolbar-rtl-add" }, { "waitFor": "file-tree-toolbar-rtl-new-file" }]
+  },
+  {
+    "id": "file-tree-toolbar-add-keyboard",
+    "from": "file-tree-toolbar-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "file-tree-toolbar-base-new-file" }, { "key": "ArrowDown" }]
+  },
+  {
+    "id": "file-tree-toolbar-add-dismissed",
+    "from": "file-tree-toolbar-base",
+    "steps": [{ "press": "file-tree-toolbar-base-add" }, { "waitFor": "file-tree-toolbar-base-new-file" }, { "key": "Escape" }]
+  },
+  {
+    "id": "file-tree-toolbar-create-file",
+    "from": "file-tree-toolbar-base",
+    "steps": [{ "press": "file-tree-toolbar-base-add" }, { "waitFor": "file-tree-toolbar-base-new-file" }, { "press": "file-tree-toolbar-base-new-file" }]
+  },
+  {
+    "id": "file-tree-toolbar-more-open",
+    "from": "file-tree-toolbar-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "file-tree-toolbar-more-selected",
+    "from": "file-tree-toolbar-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }, { "key": "Home" }, { "key": "Enter" }, { "key": "Enter" }]
+  },
+  {
+    "id": "file-tree-toolbar-add-tooltip",
+    "from": "file-tree-toolbar-base",
+    "steps": [{ "hover": "file-tree-toolbar-base-add" }]
+  }
+]

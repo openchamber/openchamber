@@ -1,0 +1,6 @@
+[
+  { "id": "session-group-section-expand", "from": "session-group-section-collapsed", "steps": [{ "focus": "session-group-section-collapsed-toggle" }, { "key": "Enter" }, { "waitFor": "session-group-section-collapsed-body" }] },
+  { "id": "session-group-section-show-more", "from": "session-group-section-limited", "steps": [{ "press": "session-group-section-limited-more" }, { "waitFor": "session-group-section-limited-fewer" }] },
+  { "id": "session-group-section-rename-folder", "from": "session-group-section-rename", "steps": [{ "type": "session-group-section-rename-folder-fixture-folder-rename-input", "text": " draft" }, { "key": "Enter" }] },
+  { "id": "session-group-section-retry", "from": "session-group-section-failed", "steps": [{ "press": "session-group-section-failed-retry" }] }
+]

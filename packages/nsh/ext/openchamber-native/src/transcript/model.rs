@@ -37,6 +37,7 @@ pub struct Message {
     pub completed: Option<f64>,
     pub provider_id: Option<String>,
     pub model_id: Option<String>,
+    pub variant: Option<String>,
     pub agent: Option<String>,
     pub finish: Option<String>,
     pub error: Option<String>,
@@ -124,6 +125,8 @@ pub struct Part {
 /// A tool part's call.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolCall {
+    /// The call's id (`callID`), which answers to the call name it.
+    pub call_id: String,
     pub name: String,
     pub status: ToolStatus,
     pub input: Value,
@@ -132,7 +135,7 @@ pub struct ToolCall {
 
 impl ToolCall {
     /// The files a file tool changed (`metadata.files`).
-    fn files(&self) -> impl Iterator<Item = &Value> {
+    pub(super) fn files(&self) -> impl Iterator<Item = &Value> {
         self.metadata.get("files").and_then(Value::as_array).into_iter().flatten()
     }
 
@@ -220,15 +223,10 @@ pub fn message_from_json(info: &Value) -> Option<Message> {
         completed: number(info, &["time", "completed"]),
         provider_id: string(info, "providerID"),
         model_id: string(info, "modelID"),
+        variant: string(info, "variant"),
         agent: string(info, "agent"),
         finish: string(info, "finish"),
-        error: info.get("error").map(|error| {
-            error
-                .get("message")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .unwrap_or_else(|| error.to_string())
-        }),
+        error: info.get("error").map(Value::to_string),
         parts: Vec::new(),
     })
 }
@@ -280,6 +278,7 @@ pub fn part_from_json(part: &Value) -> Option<Part> {
             record.started = number(&state, &["time", "start"]);
             record.ended = number(&state, &["time", "end"]);
             record.tool = Some(ToolCall {
+                call_id: string(part, "callID").unwrap_or_else(|| record.id.clone()),
                 name: string(part, "tool").unwrap_or_default(),
                 status,
                 input: state.get("input").cloned().unwrap_or(Value::Null),
@@ -326,9 +325,7 @@ pub fn event_from_json(event: &Value) -> Option<Event> {
                 message_id: string(props, "messageID")?,
                 completed: number(patch, &["time", "completed"]),
                 finish: string(patch, "finish"),
-                error: patch.get("error").map(|error| {
-                    error.get("message").and_then(Value::as_str).map(str::to_owned).unwrap_or_else(|| error.to_string())
-                }),
+                error: patch.get("error").map(Value::to_string),
             }
         }
         "message.removed" => Event::MessageRemoved(string(props, "messageID")?),

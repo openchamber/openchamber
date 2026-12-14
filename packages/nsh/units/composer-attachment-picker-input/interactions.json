@@ -1,0 +1,18 @@
+[
+  {
+    "id": "composer-attachment-picker-input-camera-focused",
+    "from": "composer-attachment-picker-input-base",
+    "steps": [
+      { "focus": "composer-attachment-picker-input-base" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "composer-attachment-picker-input-callback-focused",
+    "from": "composer-attachment-picker-input-base",
+    "steps": [
+      { "focus": "composer-attachment-picker-input-replacement-draft" },
+      { "key": "Tab" }
+    ]
+  }
+]

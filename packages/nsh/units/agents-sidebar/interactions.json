@@ -1,0 +1,8 @@
+[
+  { "id": "agents-select-from-keyboard", "from": "agents-mixed", "steps": [{ "focus": "agents-mixed-agent-build-select" }, { "key": "Enter" }] },
+  { "id": "agents-search-no-match", "from": "agents-mixed", "steps": [{ "type": "agents-mixed-search-input", "text": "absent" }] },
+  { "id": "agents-search-cleared", "from": "agents-mixed", "steps": [{ "type": "agents-mixed-search-input", "text": "diff" }, { "key": "Escape" }] },
+  { "id": "agents-menu-open", "from": "agents-coarse", "steps": [{ "press": "agents-coarse-agent-review-menu" }] },
+  { "id": "agents-menu-closed", "from": "agents-coarse", "steps": [{ "press": "agents-coarse-agent-review-menu" }, { "key": "Escape" }] },
+  { "id": "agents-enable-keyboard", "from": "agents-mixed", "steps": [{ "focus": "agents-mixed-enable-older" }, { "key": "Space" }] }
+]

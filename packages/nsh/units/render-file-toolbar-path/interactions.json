@@ -1,0 +1,3 @@
+[
+  { "id": "render-file-toolbar-path-hover", "from": "render-file-toolbar-path-copies", "steps": [{ "hover": "render-file-toolbar-path-copies" }] }
+]

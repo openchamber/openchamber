@@ -1,0 +1,83 @@
+diff --git a/crates/nsh-engine/src/lib.rs b/crates/nsh-engine/src/lib.rs
+--- a/crates/nsh-engine/src/lib.rs
++++ b/crates/nsh-engine/src/lib.rs
+@@ -583,11 +583,12 @@
+     ///
+     /// # Safety
+     ///
+-    /// A `.nshc` file must be trusted as [`Bundle::bytecode`] requires (e.g.
+-    /// inside the app's own signed bundle).
++    /// The entry and its listed `.nshc` chunks must be trusted as
++    /// [`Bundle::bytecode`] requires (e.g. inside the app's own signed bundle).
+     pub unsafe fn read_trusted(path: &std::path::Path) -> io::Result<Bundle> {
+         let bytes = std::fs::read(path)?;
+-        let mut bundle = if path.extension().is_some_and(|e| e == "nshc") {
++        let bytecode = path.extension().is_some_and(|e| e == "nshc");
++        let mut bundle = if bytecode {
+             // SAFETY: guaranteed by the caller.
+             unsafe { Bundle::bytecode(bytes) }
+         } else {
+@@ -610,6 +611,29 @@
+             bundle.policy.declared = Some(parse_capabilities(&json).map_err(io::Error::other)?);
+         }
+         let info = read_app_json(&path.with_file_name("app.json"));
++        if bytecode && let Some(chunks) = info.as_ref().and_then(|info| info.get("chunks")) {
++            let ids = chunks
++                .as_array()
++                .ok_or_else(|| io::Error::other("app.json: chunks must be an array"))?;
++            let directory = path.with_file_name("chunks");
++            let mut loaded = Vec::with_capacity(ids.len());
++            for id in ids {
++                let Some((id, stem)) = id.as_str().and_then(|id| {
++                    let stem = id.strip_suffix(".js")?;
++                    (!stem.is_empty()
++                        && !stem.starts_with('.')
++                        && !stem.chars().any(|c| c.is_control() || "/\\:?#%".contains(c)))
++                        .then_some((id, stem))
++                }) else {
++                    return Err(io::Error::other("app.json: invalid chunk id"));
++                };
++                let bytes = std::fs::read(directory.join(format!("{stem}.nshc")))?;
++                // SAFETY: these files are part of the same trusted package as
++                // its entry. Source bundles cannot load packaged bytecode.
++                loaded.push(unsafe { Chunk::bytecode(id, bytes) });
++            }
++            bundle = bundle.with_chunks(loaded);
++        }
+         bundle.app_id = info
+             .as_ref()
+             .and_then(|info| info.get("id")?.as_str().map(str::to_owned));
+diff --git a/crates/nsh-js/src/chunks.rs b/crates/nsh-js/src/chunks.rs
+--- a/crates/nsh-js/src/chunks.rs
++++ b/crates/nsh-js/src/chunks.rs
+@@ -292,6 +292,30 @@
+     }
+ 
+     #[test]
++    fn a_missing_named_export_rejects_the_chunk_import_with_the_link_error() {
++        let host = Host::new().unwrap();
++        host.add_chunk_source("catalog.js", "export const present = 1;".into());
++        host.add_chunk_source(
++            "broken.js",
++            "import { absent } from './catalog.js'; export const value = absent;".into(),
++        );
++        host.eval_source(
++            r#"
++            globalThis.log = [];
++            __nsh_import("broken.js", ["catalog.js"]).then(
++              () => log.push("unexpected fulfillment"),
++              (error) => log.push(error instanceof SyntaxError, error.message)
++            );
++            "#,
++        )
++        .unwrap();
++        assert!(log_is(
++            &host,
++            "true|Could not find export 'absent' in module 'catalog.js'"
++        ));
++    }
++
++    #[test]
+     fn only_chunk_names_are_asked_for() {
+         let host = Host::new().unwrap();
+         host.eval_source(

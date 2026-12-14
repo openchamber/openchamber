@@ -1,0 +1,34 @@
+[
+  {
+    "id": "config-update-overlay-started",
+    "from": "config-update-overlay-idle",
+    "steps": [
+      { "key": "F9" },
+      { "waitFor": "config-update-overlay-base" }
+    ]
+  },
+  {
+    "id": "config-update-overlay-escape",
+    "from": "config-update-overlay-base",
+    "steps": [
+      { "key": "Escape" },
+      { "waitFor": "config-update-overlay-base" }
+    ]
+  },
+  {
+    "id": "config-update-overlay-still-updating",
+    "from": "config-update-overlay-base",
+    "steps": [
+      { "key": "F9" },
+      { "key": "F8" },
+      { "waitFor": "config-update-overlay-base" }
+    ]
+  },
+  {
+    "id": "config-update-overlay-finished",
+    "from": "config-update-overlay-base",
+    "steps": [
+      { "key": "F8" }
+    ]
+  }
+]

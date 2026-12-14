@@ -1,0 +1,42 @@
+[
+  {
+    "id": "outdated-server-notice-hover",
+    "from": "outdated-server-notice-base",
+    "steps": [{ "hover": "outdated-server-notice-base-check" }]
+  },
+  {
+    "id": "outdated-server-notice-keyboard-focus",
+    "from": "outdated-server-notice-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "outdated-server-notice-available",
+    "from": "outdated-server-notice-base",
+    "steps": [{ "press": "outdated-server-notice-base-check" }, { "waitFor": "update-dialog" }]
+  },
+  {
+    "id": "outdated-server-notice-dismiss-escape",
+    "from": "outdated-server-notice-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "update-dialog" }, { "key": "Escape" }]
+  },
+  {
+    "id": "outdated-server-notice-dismiss-close",
+    "from": "outdated-server-notice-base",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }, { "waitFor": "update-dialog" }, { "press": "update-close" }]
+  },
+  {
+    "id": "outdated-server-notice-install",
+    "from": "outdated-server-notice-base",
+    "steps": [{ "press": "outdated-server-notice-base-check" }, { "waitFor": "update-dialog" }, { "press": "update-now" }]
+  },
+  {
+    "id": "outdated-server-notice-while-checking",
+    "from": "outdated-server-notice-pending-press",
+    "steps": [{ "press": "outdated-server-notice-pending-press-check" }, { "waitFor": "outdated-server-notice-pending-press-checking-icon" }]
+  },
+  {
+    "id": "outdated-server-notice-manual-after-press",
+    "from": "outdated-server-notice-narrow",
+    "steps": [{ "press": "outdated-server-notice-narrow-check" }, { "waitFor": "outdated-server-notice-narrow-command" }]
+  }
+]

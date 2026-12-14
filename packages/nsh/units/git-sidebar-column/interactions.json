@@ -1,0 +1,57 @@
+[
+  {
+    "id": "git-sidebar-column-click",
+    "from": "git-sidebar-column-base",
+    "steps": [{ "press": "git-sidebar-column-base-grip" }]
+  },
+  {
+    "id": "git-sidebar-column-hover",
+    "from": "git-sidebar-column-base",
+    "steps": [{ "hover": "git-sidebar-column-base-grip" }]
+  },
+  {
+    "id": "git-sidebar-column-focus",
+    "from": "git-sidebar-column-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "git-sidebar-column-keyboard",
+    "from": "git-sidebar-column-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowRight" },
+      { "key": "Shift+ArrowLeft" }
+    ]
+  },
+  {
+    "id": "git-sidebar-column-keyboard-limits",
+    "from": "git-sidebar-column-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Home" },
+      { "key": "End" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "git-sidebar-column-narrow-keyboard",
+    "from": "git-sidebar-column-narrow",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "ArrowLeft" }
+    ]
+  },
+  {
+    "id": "git-sidebar-column-rtl-keyboard",
+    "from": "git-sidebar-column-rtl",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "ArrowLeft" }
+    ]
+  }
+]

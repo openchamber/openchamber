@@ -1,0 +1,5 @@
+# base: A streamed code block laid out chunk by chunk
+
+A code block of a streaming `TextView` was one text: every delta laid out that whole text again, every line and every highlighted run of it, and the line numbers were read from that whole layout. On a 240-line TypeScript block streamed one line at a time, highlighting added about 15 points of one core on Linux over the same block plain.
+
+The block's lines are now in chunks of 16 (`CodeParts`), each a text of its own in a column, with the code's padding and part (`codeBlockCode`) on the column. A delta lays out only the chunk it lands in. Chunks only grow: lines never move from one chunk's text to another's, so a selection keeps its place while the block streams. A chunk before the last leaves out the line break that ends it (the next chunk starts the next line); the last chunk, empty after a whole run, is the line after the code's last line break, as one text shows it. Line numbers come from each chunk's layout, each chunk below the ones before it. A block that is not streaming, or a view with a streaming caret, keeps one text.

@@ -1,0 +1,9 @@
+[
+  { "id": "working-refresh-counts", "from": "refresh", "steps": [{ "press": "refresh-fixture" }] },
+  { "id": "working-expand-refreshed", "from": "refresh", "steps": [{ "press": "refresh-fixture" }, { "focus": "changes-body-unstaged:15:/working-review:src/first.ts-header" }, { "key": "Enter" }] },
+  { "id": "working-stage-refreshed", "from": "refresh", "steps": [{ "press": "refresh-fixture" }, { "press": "changes-body-unstaged:15:/working-review:src/second.ts-stage" }] },
+  { "id": "working-focus-folded-review", "from": "focus", "steps": [{ "press": "changes-body-repo-1-toggle" }, { "press": "focus-fixture" }] },
+  { "id": "working-stage-nested", "from": "nested", "steps": [{ "focus": "changes-body-repo-1-stage-all" }, { "key": "Enter" }] },
+  { "id": "working-revert-confirmation", "from": "nested", "steps": [{ "press": "changes-body-revert-all" }] },
+  { "id": "working-revert-escape", "from": "nested", "steps": [{ "press": "changes-body-revert-all" }, { "key": "Escape" }] }
+]

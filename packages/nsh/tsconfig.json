@@ -9,7 +9,7 @@
       "@/*": ["../ui/.tsbuild/ui/src/*"],
       "@ui/*": ["../ui/.tsbuild/ui/src/*"],
       "@openchamber/ui/*": ["../ui/.tsbuild/ui/src/*"],
-      "@web/api": ["./.nsh/web-api/web/src/api/index.d.ts"],
+      "@web/api": ["./.nsh/web-api/web/src/api/runtime.d.ts"],
       "@openchamber/sdk": ["../ui/.tsbuild/sdk/src/index.d.ts"],
       "@openchamber/sdk/schemas": ["../ui/.tsbuild/sdk/src/schemas.d.ts"],
       "@capacitor/core": ["./src/host/capacitor/core.ts"],
@@ -27,6 +27,18 @@
       "*": ["./.nsh/types/*.d.ts"]
     }
   },
-  "include": ["**/*.ts", "**/*.tsx"],
-  "exclude": ["bench/**", "reference/**", "tools/**", "node_modules", ".nsh"]
+  "include": [
+    "**/*.ts",
+    "**/*.tsx"
+  ],
+  "exclude": [
+    "bench/**",
+    "reference/**",
+    "tools/**",
+    "node_modules",
+    ".nsh",
+    "tests/**",
+    "harness/**",
+    "snapshots/**"
+  ]
 }

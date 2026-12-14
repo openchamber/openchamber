@@ -65,6 +65,13 @@ export default defineConfig({
       "openchamber/nsh-scrollbar-thumb-id": "error",
     },
   }, {
+    files: ["packages/nsh/src/**/*.tsx", "packages/nsh/harness/**/*.tsx", "packages/nsh/tests/**/*.tsx"],
+    rules: {
+      "openchamber/nsh-button-bare-icon-image": "error",
+      "openchamber/nsh-lone-spread-props": "error",
+      "openchamber/nsh-scroll-child-full-height": "error",
+    },
+  }, {
     files: ["packages/web/server/**/*.ts", "packages/web/bin/**/*.ts"],
     rules: {
       "anti-slop/no-runtime-typeof": ["error", { allowInTypeGuards: true, allowInParsers: ["(?:^|/)packages/web/server/lib/shared/[^/]+\\.ts$"] }],

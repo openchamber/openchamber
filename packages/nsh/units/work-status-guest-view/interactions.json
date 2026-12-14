@@ -1,0 +1,33 @@
+[
+  {
+    "id": "guest-view-armed",
+    "from": "guest-view-full",
+    "steps": [{ "press": "guest-view-full-web-action-stop-web" }]
+  },
+  {
+    "id": "guest-view-destructive-armed",
+    "from": "guest-view-disabled",
+    "steps": [{ "press": "guest-view-disabled-db-action-reset-db" }]
+  },
+  {
+    "id": "guest-view-select-open",
+    "from": "guest-view-full",
+    "steps": [
+      { "press": "guest-view-full-db-action-db-env" },
+      { "waitFor": "guest-view-full-db-action-db-env-option-staging" }
+    ]
+  },
+  {
+    "id": "guest-view-select-closed",
+    "from": "guest-view-select-open",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "guest-view-disabled-press",
+    "from": "guest-view-disabled",
+    "steps": [
+      { "press": "guest-view-disabled-web-action-start-web" },
+      { "press": "guest-view-disabled-mode-content-option-dev" }
+    ]
+  }
+]

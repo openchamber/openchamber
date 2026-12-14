@@ -1,0 +1,41 @@
+[
+  {
+    "id": "draft-folder-target-renamed",
+    "from": "draft-folder-target-base",
+    "steps": [
+      { "press": "draft-folder-target-rename" },
+      { "waitFor": "draft-folder-target-base-text" }
+    ]
+  },
+  {
+    "id": "draft-folder-target-out-of-scope",
+    "from": "draft-folder-target-base",
+    "steps": [
+      { "press": "draft-folder-target-scope" }
+    ]
+  },
+  {
+    "id": "draft-folder-target-returned",
+    "from": "draft-folder-target-base",
+    "steps": [
+      { "press": "draft-folder-target-scope" },
+      { "press": "draft-folder-target-scope" },
+      { "waitFor": "draft-folder-target-base-text" }
+    ]
+  },
+  {
+    "id": "draft-folder-target-deleted",
+    "from": "draft-folder-target-base",
+    "steps": [
+      { "press": "draft-folder-target-delete" }
+    ]
+  },
+  {
+    "id": "draft-folder-target-after-hover",
+    "from": "draft-folder-target-narrow",
+    "steps": [
+      { "hover": "draft-folder-target-narrow" },
+      { "key": "Escape" }
+    ]
+  }
+]

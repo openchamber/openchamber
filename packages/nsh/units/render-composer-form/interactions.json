@@ -1,0 +1,8 @@
+[
+  { "id": "composer-form-mobile-expand", "from": "mobile-pill", "steps": [{ "press": "composer-form-pill-prompt" }, { "waitFor": "chat-input" }] },
+  { "id": "composer-form-mobile-expand-key", "from": "mobile-pill", "steps": [{ "focus": "composer-form-pill-prompt" }, { "key": "Enter" }] },
+  { "id": "composer-form-drop-browse", "from": "drop-files", "steps": [{ "press": "composer-form-attach-drop" }] },
+  { "id": "composer-form-drop-browse-key", "from": "drop-files", "steps": [{ "focus": "composer-form-attach-drop" }, { "key": "Enter" }] },
+  { "id": "composer-form-paste-escape", "from": "paste-text", "steps": [{ "key": "Escape" }] },
+  { "id": "composer-form-history-escape", "from": "history", "steps": [{ "key": "Escape" }] }
+]

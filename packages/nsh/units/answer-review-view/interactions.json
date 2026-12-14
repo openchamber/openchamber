@@ -1,0 +1,50 @@
+[
+  {
+    "id": "answer-review-view-pressed-open",
+    "from": "answer-review-view-form",
+    "steps": [
+      { "press": "answer-review-view-form-technical-trigger" },
+      { "waitFor": "answer-review-view-form-technical-body" }
+    ]
+  },
+  {
+    "id": "answer-review-view-pressed-closed",
+    "from": "answer-review-view-data-open",
+    "steps": [
+      { "press": "answer-review-view-data-open-technical-trigger" }
+    ]
+  },
+  {
+    "id": "answer-review-view-hover",
+    "from": "answer-review-view-form",
+    "steps": [
+      { "hover": "answer-review-view-form-technical-trigger" }
+    ]
+  },
+  {
+    "id": "answer-review-view-keyboard-focus",
+    "from": "answer-review-view-form",
+    "steps": [
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "answer-review-view-enter",
+    "from": "answer-review-view-form",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "answer-review-view-form-technical-body" }
+    ]
+  },
+  {
+    "id": "answer-review-view-space-toggle",
+    "from": "answer-review-view-form",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "answer-review-view-form-technical-body" },
+      { "key": "Space" }
+    ]
+  }
+]

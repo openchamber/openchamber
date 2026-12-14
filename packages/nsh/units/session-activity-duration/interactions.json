@@ -1,0 +1,12 @@
+[
+  {
+    "id": "session-activity-duration-running-hover",
+    "from": "session-activity-duration-running",
+    "steps": [{ "hover": "session-activity-duration-running" }]
+  },
+  {
+    "id": "session-activity-duration-settled-hover",
+    "from": "session-activity-duration-settled-recorded",
+    "steps": [{ "hover": "session-activity-duration-settled-recorded" }]
+  }
+]

@@ -1,0 +1,343 @@
+import { cleanup, Clipboard, effect, signal, untracked, View } from "nsh";
+import type { JSX } from "nsh";
+import { shallow } from "zustand/shallow";
+
+import { isBrowserClientRuntime } from "@/lib/desktop";
+import { closeFilesKeepingDrafts, fileDraftKey, useFileDraftsStore } from "@/lib/fileDrafts";
+import { useGuestsStore } from "@/lib/guests/store";
+import { isPluginContextPanelMode, type PluginContextPanelMode } from "@/lib/surfaces/modes";
+import { CONTEXT_SURFACES } from "@/lib/surfaces/registry";
+import type { ContextSurfaceDescriptor } from "@/lib/surfaces/registry";
+import { CLOSED_ZONE_VIEW, getZoneView, isZoneShown, resolveZoneActiveTab, zoneOfMode } from "@/lib/workspace/zones";
+import type { ContextZone } from "@/lib/workspace/zones";
+import type { ContextPanelTab } from "@/stores/ui/types";
+import { normalizeContextPanelDirectoryKey, resolveContextZoneReturnTarget, useUIStore } from "@/stores/useUIStore";
+import { getSessionIDFromDedupeKey, useSessionTitleMap } from "@/components/layout/contextPanelSessionTitles";
+import { useEffectiveDirectory } from "@/hooks/useEffectiveDirectory";
+import { useGuestSurfaces, useGuestTabsInScope } from "@/hooks/useGuestSurfaces";
+import { useRuntimeAPIs } from "@/hooks/useRuntimeAPIs";
+import { traitsOf } from "@/lib/locations/traits";
+import { subscribeRuntimeEndpointWillChange } from "@/lib/runtime-switch";
+import { useBrowserFaviconStore } from "@/stores/useBrowserFaviconStore";
+import { useGitStatus } from "@/stores/useGitStore";
+
+import { t } from "../../lib/i18n";
+import { WORK_STATUS_COLUMN_WIDTH } from "../../ported/components/chat/work-status/useWorkStatusVisibility";
+import { createWorkStatusHost, registerWorkStatusHost, useRightSlotStore } from "../../ported/components/layout/rightSlot";
+import { withLocalReveal } from "../../sources/server-locality";
+import { memo, select, snapshot, track } from "../../state/bind";
+import { useHook } from "../../state/hooks/use-hook";
+import { ContextPanel } from "../../ui/context-panel";
+import { DiffViewIcon } from "../../ui/diff-icon";
+import { FileTypeIcon } from "../../ui/file-type-icon";
+import { GuestModePane } from "../../ui/guest-mode-pane";
+import { Icon } from "../../ui/icon";
+import { toast } from "../../ui/toast";
+import { useContextFileTabDrafts } from "../../ui/use-context-file-tab-drafts";
+import { ReceivedPagesSurface, SubagentsSurface, WorkflowsSurface } from "../surfaces";
+import { guestTabsOf, keptGuestPanes, seenGuestTabs } from "./guest-panes";
+import { BrowserPanel } from "../browser";
+import { RegisterFileTabClose, type CloseFileTabs } from "../files/tab-close";
+import { modeLabel, modeTabs, tabTexts } from "./panel-state";
+import { ContextSurface, NotesSurface } from "./surfaces";
+import { BrowserTabIcon, browserFaviconFor, ChatTabIcon, GuestTabIcon, TrackerTabIcon } from "./tab-icons";
+
+export type ContextPanelScreenProps = {
+  zone?: ContextZone;
+  variant?: "center" | "side";
+  detached?: boolean;
+  onDetach?: () => void;
+  availableSize?: number;
+  git?: JSX.Element;
+  terminal?: JSX.Element;
+  files?: JSX.Element;
+  diff?: (input: { tab: () => ContextPanelTab; visible: () => boolean }) => JSX.Element;
+  walkthrough?: (input: { directory: () => string; visible: () => boolean }) => JSX.Element;
+  guestPane?: (props: { mode: PluginContextPanelMode; active: boolean }) => JSX.Element | null;
+  testID?: string;
+};
+
+const MULTI_INSTANCE_MODES = new Set(["file", "chat", "browser", "pr", "pages"]);
+const ICON_CLASS = "size-3.5";
+
+function surfaceIcon(tab: ContextPanelTab, look: { favicons: Record<string, string>; guestSurfaces: readonly ContextSurfaceDescriptor[]; active: boolean; visible: boolean }): JSX.Element | undefined {
+  if (tab.mode === "file") return tab.targetPath ? <FileTypeIcon filePath={tab.targetPath} class={ICON_CLASS} /> : undefined;
+  if (tab.mode === "diff") return <DiffViewIcon class={ICON_CLASS} />;
+  if (tab.mode === "pr") return <TrackerTabIcon url={tab.targetPath} active={look.active} visible={look.visible} />;
+  if (tab.mode === "notes") return <Icon name="sticky-note" class={ICON_CLASS} />;
+  if (tab.mode === "chat") {
+    const sessionId = getSessionIDFromDedupeKey(tab.dedupeKey);
+    return sessionId ? <ChatTabIcon sessionId={sessionId} /> : <Icon name="chat-4" class={ICON_CLASS} />;
+  }
+  if (isPluginContextPanelMode(tab.mode)) return <GuestTabIcon surface={look.guestSurfaces.find((surface) => surface.mode === tab.mode)} />;
+  if (tab.mode === "browser") return <BrowserTabIcon favicon={browserFaviconFor(tab.targetPath ?? "", look.favicons)} />;
+  const surface = CONTEXT_SURFACES.find((entry) => entry.mode === tab.mode);
+  return surface ? <Icon name={surface.icon} class={ICON_CLASS} /> : undefined;
+}
+
+export function ContextPanelScreen(props: ContextPanelScreenProps) {
+  const zone = (): ContextZone => props.zone ?? "right";
+
+  const directory = useHook(() => useEffectiveDirectory() ?? "");
+  const directoryKey = memo(() => normalizeContextPanelDirectoryKey(directory()));
+
+  const storedPanel = memo(() => {
+    const key = directoryKey();
+    return key ? track(useUIStore).contextPanelByDirectory[key] : undefined;
+  });
+  const panelState = useHook(() => useGuestTabsInScope(storedPanel()));
+  const placement = select(useUIStore, (state) => state.contextSurfaceZones);
+  const returnStack = memo(() => {
+    const key = directoryKey();
+    return key ? track(useUIStore).contextZoneReturnStack[key]?.[zone()] : undefined;
+  });
+  const treeVisible = select(useUIStore, (state) => state.contextEditorTreeVisible);
+  const editorVisible = select(useUIStore, (state) => state.contextEditorVisible);
+  const treeWidth = select(useUIStore, (state) => state.contextEditorTreeWidth);
+  const treeSide = select(useUIStore, (state) => state.fileTreeSide);
+  const zoneSize = memo(() => track(useUIStore).contextZoneSizes[zone()]);
+  const expandedChatManual = memo(() => track(useUIStore).contextZoneExpandedChatSizes[zone()]);
+  const sidebarWidth = select(useUIStore, (state) => state.sidebarWidth);
+  const guests = select(useGuestsStore, (state) => state.guests);
+  const guestSurfaces = useHook(() => useGuestSurfaces());
+  const guestLabels = memo(() => ({ guests: guests(), surfaces: guestSurfaces() }));
+  const favicons = select(useBrowserFaviconStore, (state) => state.byOrigin);
+  const runtimeAPIs = useHook(() => useRuntimeAPIs());
+
+  const workStatusReserved = select(useRightSlotStore, (state) => state.workStatusReserved);
+  const workStatusBeside = select(useRightSlotStore, (state) => state.workStatusBesidePanel);
+  const mainChatCovered = select(useRightSlotStore, (state) => state.chatCovered);
+  const chatCovered = () => !props.variant && mainChatCovered();
+
+  const tabs = () => panelState()?.tabs ?? [];
+  const storedActiveTab = memo(() => {
+    const panel = panelState();
+    return panel ? resolveZoneActiveTab(panel, placement(), zone()) : null;
+  });
+  const zoneView = memo(() => {
+    const panel = panelState();
+    return panel ? getZoneView(panel, zone()) : CLOSED_ZONE_VIEW;
+  });
+  const isOpen = () => Boolean(!props.detached && zoneView().isOpen && storedActiveTab()) && !(zone() === "bottom" && chatCovered());
+  let shownId: string | null = null;
+  const activeTab = memo(() => {
+    const tab = storedActiveTab();
+    const id = tab?.id ?? null;
+    if (isOpen()) {
+      shownId = id;
+      return tab;
+    }
+    return shownId === null || shownId === id ? tab : null;
+  });
+
+  const hasEditorFile = () => tabs().some((tab) => tab.mode === "file" && Boolean(tab.targetPath));
+  const showsEditor = () => hasEditorFile() && (editorVisible() || !treeVisible());
+
+  const chatSessionIds = memo(() => {
+    const ids: string[] = [];
+    if (!isOpen() || activeTab()?.mode !== "chat") return ids;
+    for (const tab of tabs()) {
+      const id = tab.mode === "chat" ? getSessionIDFromDedupeKey(tab.dedupeKey) : null;
+      if (id && !ids.includes(id)) ids.push(id);
+    }
+    return ids;
+  });
+  const titles = useHook(() => useSessionTitleMap(chatSessionIds()));
+  const trackerBranch = useHook(() => {
+    const key = directoryKey();
+    return useGitStatus(activeTab()?.mode === "pr" && key ? key : null)?.current ?? null;
+  });
+
+  let closeFromEditor: CloseFileTabs | undefined;
+  const registerFileTabClose = (handler: CloseFileTabs) => {
+    closeFromEditor = handler;
+    return () => { if (closeFromEditor === handler) closeFromEditor = undefined; };
+  };
+  const draftKeys = select(useFileDraftsStore, (state) => Object.keys(state.drafts), shallow);
+  const drafts = () => useContextFileTabDrafts(directoryKey(), tabs(), {
+    closeFilesKeepingDrafts: closeFromEditor ?? closeFilesKeepingDrafts,
+    hasFileDraft: (path) => draftKeys().includes(fileDraftKey(path)),
+  });
+  const closeTabs = (ids: string[]) => drafts().closeTabsKeepingDrafts(ids);
+
+  const panelTabs = memo(() => {
+    const active = activeTab();
+    const own = modeTabs(tabs(), active);
+    const texts = tabTexts(own, directory(), titles(), guestLabels(), trackerBranch());
+    const { unsavedMark } = drafts();
+    return own.map((tab, index) => {
+      const text = texts[index];
+      return {
+        tab,
+        item: {
+          ...text,
+          icon: surfaceIcon(tab, { favicons: favicons(), guestSurfaces: guestSurfaces(), active: tab.id === active?.id, visible: isOpen() }),
+          closeLabel: t("contextPanel.tab.closeTabAria", { label: text.label }),
+          accessory: unsavedMark(tab),
+        },
+      };
+    });
+  });
+
+  const returnTarget = memo(() => resolveContextZoneReturnTarget(panelState(), placement(), zone(), returnStack()));
+  const closeLabel = () => {
+    const target = returnTarget();
+    return target
+      ? t("contextPanel.actions.backToPanel", { panel: modeLabel(target.tab.mode, guestLabels()) })
+      : t("contextPanel.actions.closePanel");
+  };
+
+  const mode = () => activeTab()?.mode;
+  const pluginLabel = () => {
+    const current = mode();
+    return current && isPluginContextPanelMode(current) ? modeLabel(current, guestLabels()) : undefined;
+  };
+  const modeIcon = () => {
+    const tab = activeTab();
+    return tab && !MULTI_INSTANCE_MODES.has(tab.mode) ? surfaceIcon(tab, { favicons: favicons(), guestSurfaces: guestSurfaces(), active: true, visible: true }) : undefined;
+  };
+  const filesContent = <RegisterFileTabClose.Provider value={registerFileTabClose}>{props.files}</RegisterFileTabClose.Provider>;
+  const diffContent = (id: string, first: ContextPanelTab) => {
+    const render = props.diff;
+    if (!render) return undefined;
+    let last = first;
+    return untracked(() => render({
+      tab: () => {
+        last = tabs().find((tab) => tab.id === id) ?? last;
+        return last;
+      },
+      visible: () => isOpen() && activeTab()?.id === id,
+    }));
+  };
+  const walkthroughContent = () => {
+    const render = props.walkthrough;
+    if (!render) return undefined;
+    return untracked(() => render({
+      directory: () => tabs().find((tab) => tab.mode === "walkthrough")?.targetDirectory ?? directory(),
+      visible: () => isOpen() && activeTab()?.mode === "walkthrough",
+    }));
+  };
+  const retainedContent = () => {
+    const tab = activeTab();
+    switch (tab?.mode) {
+      case "diff": return diffContent(tab.id, tab);
+      case "walkthrough": return walkthroughContent();
+      case "git": return props.git;
+      case "terminal": return props.terminal;
+      case "file": return filesContent;
+      case "browser": return <BrowserPanel directory={directory()} tabId={tab.id} inContextWindow={Boolean(props.variant)} />;
+      case "context": return <ContextSurface visible={isOpen()} />;
+      case "notes": return <NotesSurface visible={isOpen()} />;
+      case "workflows": return <WorkflowsSurface directory={directory() || null} />;
+      case "subagents": return <SubagentsSurface directory={directory() || null} />;
+      case "pages": return <ReceivedPagesSurface directory={directory() || null} receivedId={tab.targetPath} />;
+      default: return undefined;
+    }
+  };
+
+  const guestTabs = memo(() => guestTabsOf(tabs(), (mode) => zoneOfMode(placement() ?? {}, mode) === zone()));
+  const shownGuestId = memo(() => (isOpen() ? storedActiveTab()?.id ?? null : null));
+  const seenGuests = signal<ReadonlySet<string>>(new Set());
+  const runtimeGeneration = signal(0);
+  effect(() => {
+    runtimeGeneration();
+    seenGuests.set(seenGuestTabs(untracked(seenGuests), guestTabs(), shownGuestId()));
+  });
+  cleanup(subscribeRuntimeEndpointWillChange(({ runtimeKey, previousRuntimeKey }) => {
+    if (runtimeKey === previousRuntimeKey) return;
+    seenGuests.set(new Set());
+    runtimeGeneration.update((count) => count + 1);
+  }));
+  const keptGuests = memo(() => keptGuestPanes(guestTabs(), seenGuests(), shownGuestId()));
+  const GuestPaneOfTab = props.guestPane ?? GuestModePane;
+  const keptContent = (
+    <Each of={keptGuests()} key={(pane) => `${untracked(runtimeGeneration)}:${pane.id}`}>
+      {(pane) => (
+        <View testID={props.testID ? `${props.testID}-guest-pane` : undefined} accessibilityElementsHidden={!pane().active} class={pane().active ? "absolute inset-0" : "invisible pointer-events-none absolute inset-0"}>
+          <GuestPaneOfTab mode={pane().mode} active={pane().active} />
+        </View>
+      )}
+    </Each>
+  );
+
+  const workStatusHost = createWorkStatusHost();
+  if (zone() === "right" && !props.variant) cleanup(registerWorkStatusHost(workStatusHost));
+  const workStatusContent = memo(() => {
+    const render = workStatusHost.content();
+    return render ? untracked(render) : undefined;
+  });
+  const workStatus = () => zone() === "right" && !props.variant
+    ? {
+      columnWidth: workStatusReserved() ? WORK_STATUS_COLUMN_WIDTH : 0,
+      beside: workStatusBeside(),
+      content: workStatusContent(),
+    }
+    : undefined;
+
+  const withKey = (run: (key: string) => void) => {
+    const key = directoryKey();
+    if (key) run(key);
+  };
+  const ui = () => snapshot(useUIStore);
+
+  return (
+    <ContextPanel
+      testID={props.testID}
+      zone={zone()}
+      variant={props.variant}
+      onDetach={props.onDetach}
+      activeTab={activeTab()}
+      tabs={panelTabs()}
+      open={isOpen()}
+      expanded={zoneView().expanded}
+      size={zoneSize()}
+      availableSize={props.availableSize}
+      expandedChatSize={Math.max(zone() === "bottom" ? 200 : 320, expandedChatManual() ?? (zone() === "bottom" ? 200 : sidebarWidth()))}
+      workStatus={workStatus()}
+      chatCovered={chatCovered()}
+      leftZoneShown={zone() === "bottom" && isZoneShown(panelState(), placement(), "left")}
+      rightSlotFilled={zone() === "bottom" && ((workStatusReserved() && !chatCovered()) || isZoneShown(panelState(), placement(), "right"))}
+      effectiveDirectory={directory()}
+      directoryKey={directoryKey()}
+      modeLabel={pluginLabel()}
+      modeIcon={modeIcon()}
+      retainedContent={retainedContent()}
+      keptContent={keptContent}
+      fileVisibility={{
+        tree: treeVisible(),
+        editor: showsEditor(),
+        treeSide: treeSide(),
+        treeWidth: treeWidth(),
+        hasEditorFile: hasEditorFile(),
+      }}
+      closeLabel={closeLabel()}
+      onClose={() => withKey((key) => {
+        const panel = panelState();
+        ui().closeContextZone(key, zone(), {
+          returnToPrevious: true,
+          eligibleTabIds: panel ? new Set(panel.tabs.map((tab) => tab.id)) : undefined,
+        });
+      })}
+      onToggleExpanded={() => withKey((key) => ui().toggleContextPanelExpanded(key, zone()))}
+      onToggleFileTree={() => ui().toggleContextEditorTree()}
+      onToggleFileEditor={() => ui().toggleContextEditor()}
+      onNewBrowserTab={() => withKey((key) => ui().openNewContextBrowserTab(key))}
+      onSelectTab={(id) => withKey((key) => ui().setActiveContextPanelTab(key, id))}
+      onCloseTabs={closeTabs}
+      onPinTab={(id) => withKey((key) => ui().pinContextPanelTab(key, id))}
+      onReorder={(id, overId) => withKey((key) => ui().reorderContextPanelTabs(key, id, overId))}
+      onCopyPath={(path, relative) => {
+        void Clipboard.writeText(path).catch(() => "failed" as const).then((result) => {
+          if (result === "failed") toast.error(t("sidebarFilesTree.toast.copyFailed"));
+          else toast.success(t(relative ? "filesView.toast.relativePathCopied" : "sidebarFilesTree.toast.pathCopied"));
+        });
+      }}
+      fileReveal={{ revealPath: withLocalReveal(runtimeAPIs().files)?.revealPath, isBrowserClient: isBrowserClientRuntime(runtimeAPIs().runtime.platform), foreignDisk: traitsOf(directory()).foreignDisk }}
+      onResizeEnd={(size, kind) => {
+        if (kind === "file-tree") ui().setContextEditorTreeWidth(size);
+        else if (kind === "expanded-chat") ui().setContextZoneExpandedChatSize(zone(), size);
+        else ui().setContextZoneSize(zone(), size);
+      }}
+    />
+  );
+}

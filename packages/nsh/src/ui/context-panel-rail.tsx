@@ -1,0 +1,301 @@
+import { computed, signal, Text, View, windowSize } from "nsh";
+
+import { changeRequestCopy } from "@/lib/source-control/changeRequestCopy";
+import type { SourceControlProviderDescriptor } from "@/lib/source-control/providers/descriptor";
+import { PROVIDER_FALLBACK_ICON, providerIconSrc, providerSpriteName } from "@/components/sourceControl/providerIconSprite";
+import {
+  contextSurfaceGroup,
+  getVisibleContextRailSurfaces,
+  type ContextSurfaceDescriptor,
+} from "@/lib/surfaces/registry";
+import { isPluginContextPanelMode, pluginIdFromMode, type ContextPanelMode } from "@/lib/surfaces/modes";
+import { railDockOf, shownContextModes, type ContextZonePlacement, type ZonedPanel } from "@/lib/workspace/zones";
+import { t, translate } from "../lib/i18n";
+import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
+import { cx } from "./class-names";
+import { ContextMenu } from "./context-menu";
+import { ContextRailSurfacesDialog } from "./context-rail-surfaces-dialog";
+import { ContextRailTooltipDetails } from "./context-rail-usage";
+import { GuestIcon } from "./guest-rail-icon";
+import { Icon } from "./icon";
+import { TooltipContent } from "./tooltip";
+import { WaitingReceivedPagesBadge } from "./waiting-received-pages-badge";
+import { ZoneMoveMenuItems } from "./zone-move-menu-items";
+
+const RAIL_TOOLTIP_DELAY_MS = 150;
+
+type RailTab = { id: string; mode: ContextPanelMode; touchedAt: number; targetPath?: string | null };
+
+export type ContextPanelRailProps = {
+  directoryKey?: string;
+  contextSurfaceZones?: ContextZonePlacement;
+  panelState?: ZonedPanel<RailTab>;
+  railOrder?: readonly string[];
+  hiddenSurfaces?: readonly string[];
+  isVSCode?: boolean;
+  sourceControlConnected?: boolean;
+  workflowsShown?: boolean;
+  receivedPagesShown?: boolean;
+  subagentsShown?: boolean;
+  guestSurfaces?: readonly ContextSurfaceDescriptor[];
+  trackerDescriptor?: SourceControlProviderDescriptor | null;
+  changedFilesCount?: number;
+  guestBadges?: Readonly<Partial<Record<string, number>>>;
+  guestListening?: Readonly<Partial<Record<string, number>>>;
+  waitingPagesCount?: number;
+  revealNumbers?: boolean;
+  surfaceShortcut?: (orderNumber: number) => string | undefined;
+  terminalShortcut?: string;
+  onOpenSurface?: (directoryKey: string, mode: ContextPanelMode) => void;
+  onClearGuestBadge?: (pluginId: string) => void;
+  detachAvailable?: boolean;
+  onDetach?: () => void;
+  inContextWindow?: boolean;
+  onReturnToOwner?: () => void;
+  testID?: string;
+};
+
+type RailIcon = { icon: ContextSurfaceDescriptor["icon"]; iconSrc?: string };
+
+const trackerRailIcon = (descriptor: SourceControlProviderDescriptor | null): RailIcon => {
+  if (!descriptor) return { icon: "ticket-2" };
+  const sprite = providerSpriteName(descriptor, "line");
+  return sprite ? { icon: sprite } : { icon: PROVIDER_FALLBACK_ICON, iconSrc: providerIconSrc(descriptor) };
+};
+
+const ICON_BUTTON = "flex h-7 w-7 items-center justify-center rounded-md transition-colors";
+const QUIET_ICON = "text-oc-quiet-icon hover:text-foreground";
+
+type RailItemProps = {
+  surface: ContextSurfaceDescriptor;
+  isActive: boolean;
+  label: string;
+  description: string;
+  badgeCount: number | null;
+  badgeAriaLabel: string | null;
+  badgeDescription: string | null;
+  listening: boolean;
+  orderNumber: number;
+  showOrderNumber: boolean;
+  tooltipSide: "left" | "top";
+  shortcut: string | undefined;
+  onSelect: (surface: ContextSurfaceDescriptor) => void;
+  testID?: string;
+};
+
+function ContextPanelRailItem(props: RailItemProps) {
+  const hasBadge = () => props.badgeCount != null && props.badgeCount > 0;
+  const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
+  const marker = () => {
+    if (props.showOrderNumber && props.orderNumber <= 10) return "number";
+    if (props.listening) return "listening";
+    if (hasBadge() && props.surface.id === "pages") return "pages";
+    if (hasBadge()) return "badge";
+    return null;
+  };
+  return (
+    <View class="relative">
+      <ContextMenu
+        trigger={
+          <View
+            testID={props.testID}
+            role="button"
+            onPress={() => props.onSelect(props.surface)}
+            accessibilityLabel={props.badgeAriaLabel ?? props.label}
+            accessibilityState={{ pressed: props.isActive }}
+            class={cx(ICON_BUTTON, "select-none", props.isActive ? "bg-oc-chat-background bg-linear-to-b from-interactive-selection to-interactive-selection text-interactive-selection-foreground" : QUIET_ICON)}
+            tooltip={(
+              <TooltipContent side={props.tooltipSide} sideOffset={8} delay={RAIL_TOOLTIP_DELAY_MS} class="max-w-72">
+                <View class="flex flex-col gap-0.5">
+                  <TooltipLabelWithShortcut label={props.label} shortcut={props.shortcut} />
+                  <Text class="text-[12px] leading-[17px] text-muted-foreground">{props.description}</Text>
+                  <If when={props.badgeDescription}>
+                    <Text class="text-[12px] leading-[17px] text-muted-foreground">{props.badgeDescription ?? ""}</Text>
+                  </If>
+                  <If when={props.surface.id === "context"}>
+                    <ContextRailTooltipDetails />
+                  </If>
+                </View>
+              </TooltipContent>
+            )}
+          >
+            <GuestIcon icon={props.surface.icon} iconSrc={props.surface.iconSrc} class="size-[17px]" />
+            <If when={marker() === "number"}>
+              <View
+                testID={part("number")}
+                accessibilityElementsHidden
+                class="absolute end-0 top-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-surface-muted px-1 text-[10px] font-medium leading-none text-muted-foreground"
+              >
+                <Text>{props.orderNumber === 10 ? "0" : String(props.orderNumber)}</Text>
+              </View>
+            </If>
+            <If when={marker() === "listening"}>
+              <View testID={part("listening")} accessibilityElementsHidden class="absolute end-1 top-1 h-1.5 w-1.5 rounded-full bg-status-error" />
+            </If>
+            <If when={marker() === "pages"}>
+              <WaitingReceivedPagesBadge testID={part("pages")} count={props.badgeCount ?? 0} class="end-0 top-0" />
+            </If>
+            <If when={marker() === "badge"}>
+              <View testID={part("badge")} accessibilityElementsHidden class="absolute end-1 top-1 h-1.5 w-1.5 rounded-full bg-status-info" />
+            </If>
+          </View>
+        }
+      >
+        <ZoneMoveMenuItems mode={props.surface.mode} />
+      </ContextMenu>
+    </View>
+  );
+}
+
+export function ContextPanelRail(props: ContextPanelRailProps) {
+  const id = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
+  const zones = () => props.contextSurfaceZones ?? {};
+  const horizontal = () => railDockOf(zones()) === "bottom";
+  const tooltipSide = () => (horizontal() ? "top" : "left");
+  const directoryKey = () => props.directoryKey ?? "";
+  const tracker = () => props.trackerDescriptor ?? null;
+  const changeRequestTerm = () => tracker()?.terminology.changeRequest ?? "pullRequest";
+  const isSurfacesDialogOpen = signal(false);
+
+  const shownModes = computed(() => shownContextModes(props.panelState, zones()));
+  const surfaces = computed(() =>
+    getVisibleContextRailSurfaces({
+      railOrder: props.railOrder ?? [],
+      hiddenSurfaces: props.hiddenSurfaces ?? [],
+      isVSCode: props.isVSCode ?? false,
+      screenWidth: windowSize().width,
+      tabs: props.panelState?.tabs ?? [],
+      sourceControlConnected: props.sourceControlConnected ?? false,
+      workflowsShown: props.workflowsShown ?? false,
+      receivedPagesShown: props.receivedPagesShown,
+      subagentsShown: props.subagentsShown,
+      extras: props.guestSurfaces ?? [],
+    }).map((surface) => (surface.id === "pr" ? { ...surface, ...trackerRailIcon(tracker()) } : surface)),
+  );
+  const groups = computed(() => {
+    const runs: ContextSurfaceDescriptor[][] = [];
+    for (const surface of surfaces()) {
+      const last = runs.at(-1);
+      if (last && contextSurfaceGroup(last[0]) === contextSurfaceGroup(surface)) last.push(surface);
+      else runs.push([surface]);
+    }
+    return runs;
+  });
+  const orderOf = (surface: ContextSurfaceDescriptor) => surfaces().findIndex((entry) => entry.id === surface.id) + 1;
+
+  const selectSurface = (selected: ContextSurfaceDescriptor) => {
+    if (isPluginContextPanelMode(selected.mode)) props.onClearGuestBadge?.(pluginIdFromMode(selected.mode));
+    props.onOpenSurface?.(directoryKey(), selected.mode);
+  };
+
+  const labelOf = (surface: ContextSurfaceDescriptor) => surface.label ?? translate(changeRequestCopy(surface.labelKey, changeRequestTerm()));
+
+  const renderItem = (surface: ContextSurfaceDescriptor) => {
+    const label = () => labelOf(surface);
+    const plugin = isPluginContextPanelMode(surface.mode) ? pluginIdFromMode(surface.mode) : null;
+    const gitChangedCount = () => surface.id === "git" ? props.changedFilesCount ?? 0 : 0;
+    const guestBadgeCount = () => plugin && !shownModes().has(surface.mode) ? props.guestBadges?.[plugin] ?? 0 : 0;
+    const pagesBadgeCount = () => surface.id === "pages" ? props.waitingPagesCount ?? 0 : 0;
+    const badgeCount = () => gitChangedCount() || guestBadgeCount() || pagesBadgeCount() || null;
+    const pagesBadgeDescription = () => pagesBadgeCount() > 0 ? t("chat.sharedPage.list.waitingCount", { count: pagesBadgeCount() }) : null;
+    const listening = () => plugin !== null && (props.guestListening?.[plugin] ?? 0) > 0;
+    const countKey = () => guestBadgeCount() > 0
+      ? (badgeCount() === 1 ? "contextRail.surface.plugin.badgeAriaSingle" : "contextRail.surface.plugin.badgeAriaPlural")
+      : (badgeCount() === 1 ? "contextRail.surface.git.changesCountAriaSingle" : "contextRail.surface.git.changesCountAriaPlural");
+    const tooltipKey = () => guestBadgeCount() > 0
+      ? (badgeCount() === 1 ? "contextRail.surface.plugin.badgeTooltipSingle" : "contextRail.surface.plugin.badgeTooltipPlural")
+      : (badgeCount() === 1 ? "contextRail.surface.git.changesCountTooltipSingle" : "contextRail.surface.git.changesCountTooltipPlural");
+    const badgeAriaLabel = () => {
+      if (listening()) return t("contextRail.surface.plugin.listeningAria", { label: label() });
+      const count = badgeCount();
+      const pages = pagesBadgeDescription();
+      if (pages) return `${label()} · ${pages}`;
+      return count === null ? null : translate(countKey(), { label: label(), count });
+    };
+    const badgeDescription = () => {
+      if (listening()) return t("contextRail.surface.plugin.listeningTooltip");
+      const count = badgeCount();
+      return pagesBadgeDescription() ?? (count === null ? null : translate(tooltipKey(), { count }));
+    };
+    const orderNumber = orderOf(surface);
+    return (
+      <ContextPanelRailItem
+        testID={id(`surface-${surface.id}`)}
+        surface={surface}
+        isActive={shownModes().has(surface.mode)}
+        label={label()}
+        description={translate(changeRequestCopy(surface.descriptionKey, changeRequestTerm()))}
+        badgeCount={badgeCount()}
+        listening={listening()}
+        badgeAriaLabel={badgeAriaLabel()}
+        badgeDescription={badgeDescription()}
+        orderNumber={orderNumber}
+        showOrderNumber={props.revealNumbers ?? false}
+        tooltipSide={tooltipSide()}
+        shortcut={surface.id === "terminal" ? props.terminalShortcut : orderNumber <= 10 ? props.surfaceShortcut?.(orderNumber) : undefined}
+        onSelect={selectSurface}
+      />
+    );
+  };
+
+  const windowLabel = () => (props.inContextWindow ? t("contextPanel.window.return") : t("contextPanel.window.open"));
+
+  return (
+    <If when={directoryKey()}>
+      <View
+        testID={props.testID}
+        role="navigation"
+        accessibilityLabel={t("contextRail.aria.rail")}
+        class={cx("flex shrink-0 items-center gap-2", horizontal() ? "h-11 w-full flex-row pe-2" : "h-full w-11 flex-col pb-2")}
+      >
+        <View class={cx("relative flex flex-1", horizontal() ? "h-full min-w-0 flex-row" : "min-h-0 w-full flex-col")}>
+          <View
+            testID={id("surfaces")}
+            class={cx(
+              "flex flex-1 items-center gap-2",
+              horizontal() ? "h-full min-w-0 flex-row ps-2" : "min-h-0 w-full flex-col pt-2",
+            )}
+          >
+            <Each of={groups()} key={(group) => contextSurfaceGroup(group[0])}>
+              {(group, groupIndex) => (
+                <>
+                  <If when={groupIndex() > 0}>
+                    <View accessibilityElementsHidden class={cx("shrink-0", horizontal() ? "w-1.5" : "h-1.5")} />
+                  </If>
+                  <View class={cx("flex items-center gap-2", horizontal() ? "flex-row" : "flex-col")}>
+                    <Each of={group()} key={(surface) => surface.id}>
+                      {(surface) => renderItem(surface())}
+                    </Each>
+                  </View>
+                </>
+              )}
+            </Each>
+          </View>
+        </View>
+        <If when={props.detachAvailable || props.inContextWindow}>
+          <View
+            testID={id("window")}
+            role="button"
+            accessibilityLabel={windowLabel()}
+            onPress={() => (props.inContextWindow ? props.onReturnToOwner?.() : props.onDetach?.())}
+            class={cx(ICON_BUTTON, QUIET_ICON)}
+            tooltip={<TooltipContent side={tooltipSide()} sideOffset={8} delay={RAIL_TOOLTIP_DELAY_MS}><Text>{windowLabel()}</Text></TooltipContent>}
+          >
+            <Icon name={props.inContextWindow ? "picture-in-picture-2" : "external-link"} class="size-[17px]" />
+          </View>
+        </If>
+        <View
+          testID={id("configure")}
+          role="button"
+          accessibilityLabel={t("contextRail.configure.open")}
+          onPress={() => isSurfacesDialogOpen.set(true)}
+          class={cx(ICON_BUTTON, QUIET_ICON)}
+          tooltip={<TooltipContent side={tooltipSide()} sideOffset={8} delay={RAIL_TOOLTIP_DELAY_MS}><Text>{t("contextRail.configure.open")}</Text></TooltipContent>}
+        >
+          <Icon name="list-settings" class="size-[17px]" />
+        </View>
+        <ContextRailSurfacesDialog open={isSurfacesDialogOpen()} onOpenChange={(open: boolean) => isSurfacesDialogOpen.set(open)} />
+      </View>
+    </If>
+  );
+}

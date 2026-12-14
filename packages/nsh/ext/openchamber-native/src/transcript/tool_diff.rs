@@ -1,0 +1,302 @@
+//! A file tool's change, as the React chat's tool row draws it with
+//! `@pierre/diffs`: [`ToolDiff`] and the geometry it takes from the patch.
+
+use nsh_base::{DiffIndicators, DiffLayout, DiffSeparator, DiffUnifiedNumbers, DiffViewStyles, diff_view, text_view::PartStyle, theme};
+use nsh_core::element::{Style, StyleRefinement};
+use nsh_core::prelude::*;
+use serde_json::Value;
+
+use super::store::{part_signals, with_part};
+use super::view::token;
+
+/// The props of [`ToolDiff`].
+#[derive(Debug, Clone, PartialEq, Props)]
+pub struct ToolBodyProps {
+    /// The tool part whose body to show.
+    pub part_id: Prop<SharedString>,
+}
+
+#[derive(Debug, Clone, PartialEq, Props)]
+pub struct ToolDiffProps {
+    pub part_id: Prop<SharedString>,
+    pub file_index: Prop<Option<u32>>,
+    #[prop(default = false)]
+    pub split: Prop<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct ToolDiffFile {
+    pub index: u32,
+    pub path: SharedString,
+    pub line: u32,
+    pub deleted: bool,
+}
+
+fn file_patch(file: &Value) -> Option<&str> {
+    ["patch", "diff"].into_iter().find_map(|key| {
+        let value = file.get(key)?;
+        value.as_str().or_else(|| value.get("patch")?.as_str()).filter(|patch| !patch.trim().is_empty())
+    })
+}
+
+pub(super) fn diff_files(part_id: &str) -> Vec<ToolDiffFile> {
+    with_part(part_id, |part| {
+        let Some(tool) = part.tool.as_ref() else {
+            return Vec::new();
+        };
+        tool.files().enumerate().filter_map(|(index, file)| {
+            let patch = file_patch(file)?;
+            let path = ["file", "movePath", "filePath", "relativePath"].into_iter()
+                .find_map(|key| file.get(key)?.as_str().filter(|path| !path.trim().is_empty()))
+                .unwrap_or_default();
+            Some(ToolDiffFile {
+                index: index as u32,
+                path: SharedString::from(path.to_owned()),
+                line: first_changed_line(patch),
+                deleted: file.get("status").and_then(Value::as_str) == Some("deleted")
+                    || file.get("type").and_then(Value::as_str) == Some("delete"),
+            })
+        }).collect()
+    }).unwrap_or_default()
+}
+
+fn first_changed_line(patch: &str) -> u32 {
+    let mut current = None;
+    let mut first = None;
+    for line in patch.lines() {
+        if let Some(header) = line.strip_prefix("@@ ") {
+            current = header.split_whitespace().nth(1)
+                .and_then(|range| range.strip_prefix('+'))
+                .and_then(|range| range.split(',').next()?.parse::<u32>().ok())
+                .map(|line| line.max(1));
+            first = first.or(current);
+        } else if let Some(number) = current {
+            match line.as_bytes().first() {
+                Some(b'+' | b'-') => return number,
+                Some(b' ') => current = Some(number.saturating_add(1)),
+                _ => {}
+            }
+        }
+    }
+    first.unwrap_or(1)
+}
+
+/// A hunk's header (`@@ -a,b +c,d @@`): its old start and length, its new
+/// start and length.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Hunk {
+    old_start: u32,
+    old_len: u32,
+    new_start: u32,
+    new_len: u32,
+}
+
+fn hunks(patch: &str) -> Vec<Hunk> {
+    let range = |part: &str| -> Option<(u32, u32)> {
+        let mut it = part[1..].splitn(2, ',');
+        let start = it.next()?.parse().ok()?;
+        let len = it.next().map_or(Some(1), |l| l.parse().ok())?;
+        Some((start, len))
+    };
+    patch
+        .lines()
+        .filter_map(|line| {
+            let rest = line.strip_prefix("@@ ")?;
+            let mut parts = rest.split_whitespace();
+            let (old_start, old_len) = range(parts.next()?)?;
+            let (new_start, new_len) = range(parts.next()?)?;
+            Some(Hunk { old_start, old_len, new_start, new_len })
+        })
+        .collect()
+}
+
+/// The lines a separator collapses, as the React row counts them from the
+/// patch alone: before the first hunk every line above it, between two the
+/// lines from the end of one to the start of the next; after the last none
+/// (the file's length is not in a patch).
+fn separator_lines(hunks: &[Hunk], separator: &DiffSeparator) -> u32 {
+    let gap = separator.gap as usize;
+    if separator.last && gap >= hunks.len() {
+        return 0;
+    }
+    match gap {
+        0 => hunks.first().map_or(0, |h| h.old_start.saturating_sub(1)),
+        g => match (hunks.get(g - 1), hunks.get(g)) {
+            (Some(prev), Some(next)) => next.old_start.saturating_sub(prev.old_start + prev.old_len),
+            _ => separator.lines,
+        },
+    }
+}
+
+/// The digits of a diff's largest line number (at least two, as the gutter
+/// counts them).
+fn number_digits(hunks: &[Hunk]) -> u32 {
+    let last = hunks
+        .iter()
+        .map(|h| (h.old_start + h.old_len).max(h.new_start + h.new_len).saturating_sub(1))
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    (last.ilog10() + 1).max(2)
+}
+
+/// A mono column at 12 pt: the advance of the fonts the React row and NSH
+/// draw code in (Menlo, DejaVu Sans Mono: 0.602 em).
+const COLUMN: f32 = 12.0 * 0.602_05;
+/// A diff's rows: 20 pt lines, 24 pt separators.
+const DIFF_LINE: f32 = 20.0;
+const DIFF_SEPARATOR: f32 = 24.0;
+/// The room above the first row and below the last (Pierre's code padding
+/// in the React row).
+const DIFF_TOP: f32 = 8.0;
+const DIFF_BOTTOM: f32 = 15.0;
+
+/// The height a diff of `patch` takes: its lines, a separator before each
+/// hunk, and the padding, at most 480 pt (the React row's `max-h-[60vh]`).
+fn diff_height(patch: &str, bottom: f32) -> f32 {
+    let lines = patch
+        .lines()
+        .filter(|line| {
+            !line.starts_with("---") && !line.starts_with("+++") && !line.starts_with("diff ") && !line.starts_with("index ") && !line.starts_with("@@")
+        })
+        .filter(|line| matches!(line.chars().next(), Some(' ' | '+' | '-')))
+        .count();
+    let hunks = hunks(patch);
+    let separators = hunks.len() - usize::from(hunks.first().is_some_and(starts_at_top));
+    (lines as f32 * DIFF_LINE + separators as f32 * DIFF_SEPARATOR + DIFF_TOP + bottom).min(480.0)
+}
+
+/// Whether a hunk starts at the file's first line on both sides: nothing
+/// is hidden above it, so the React row (`@pierre/diffs`) has no separator
+/// there.
+fn starts_at_top(hunk: &Hunk) -> bool {
+    hunk.old_start <= 1 && hunk.new_start <= 1
+}
+
+/// A collapsed run of unchanged lines, as `@pierre/diffs` names it in the
+/// React row (`hunkSeparators: "line-info-basic"`): the label in 12 pt sans
+/// (the theme's, not the diff's mono) in the line numbers' color, 8.8 pt
+/// past where the code starts, on the diff's background. Nothing for a run
+/// of none.
+fn separator_label(lines: u32, start: f32) -> AnyElement {
+    if lines == 0 {
+        return view().into_element();
+    }
+    view()
+        .flex_row()
+        .items_center()
+        .h_full()
+        .pl(px(start))
+        .bg(token("diff-bg"))
+        .child(
+            text(format!("{lines} unmodified {}", if lines == 1 { "line" } else { "lines" }))
+                .font_family(move || theme().font_sans.clone().unwrap_or_else(|| SharedString::from("sans-serif")))
+                .text_size(px(12.0))
+                .line_height(px(12.0))
+                .text_color(token("diff-fg-number")),
+        )
+        .into_element()
+}
+
+/// The diff's colors as the React row's Pierre CSS mixes them from the
+/// theme's diff colors (`theme/derived.json`): the gutter on the diff's
+/// background, an added or deleted line's row and its gutter cell each a
+/// step of the line's color, the changed words a wash of it, numbers in the
+/// line's color.
+fn diff_styles() -> DiffViewStyles {
+    let style = |f: fn(StyleRefinement) -> StyleRefinement| Some(PartStyle::from(Style::from(f(StyleRefinement::default()))));
+    let mut styles = DiffViewStyles::default();
+    styles.gutter = style(|s| s.bg(token("diff-bg")));
+    styles.line_number = style(|s| s.text_color(token("diff-fg-number")));
+    styles.line_number_added = style(|s| s.text_color(token("diff-addition")));
+    styles.line_number_deleted = style(|s| s.text_color(token("diff-deletion")));
+    styles.gutter_added = style(|s| s.bg(token("diff-gutter-added-bg")));
+    styles.gutter_deleted = style(|s| s.bg(token("diff-gutter-deleted-bg")));
+    styles.line_added = style(|s| s.bg(token("diff-line-added-bg")));
+    styles.line_deleted = style(|s| s.bg(token("diff-line-deleted-bg")));
+    styles.word_added = style(|s| s.bg(token("diff-word-added-bg")));
+    styles.word_deleted = style(|s| s.bg(token("diff-word-deleted-bg")));
+    styles
+}
+
+/// A file tool's change as the React row draws it with `@pierre/diffs`:
+/// unified, one number column padded 2ch before and 1ch + 2 after, code 1ch
+/// past the gutter, no change indicators, 12 pt mono rows of 20 pt that
+/// wrap, 24 pt separators only where lines are hidden, on the diff's
+/// background with a 6 pt radius, at most 480 pt tall with its own scroll
+/// (the React row's `max-h-[60vh]`), 6 pt short of the column's end (the
+/// React row's overlay scroll keeps that room for its thumb:
+/// `.overlay-scrollbar-wrapper`'s `padding-right`), so lines wrap where
+/// React's do.
+#[component]
+pub fn ToolDiff(props: ToolDiffProps) -> impl IntoElement {
+    let revision = computed(move || part_signals(&props.part_id.get()).map(|s| s.revision.get()));
+    let grouped = props.file_index.get_untracked().is_some();
+    let bottom = if grouped { DIFF_TOP } else { DIFF_BOTTOM };
+    let patch = computed(move || {
+        revision.get();
+        let index = props.file_index.get();
+        with_part(&props.part_id.get(), |part| {
+            let tool = part.tool.as_ref()?;
+            if let Some(index) = index {
+                let file = tool.files().nth(index as usize)?;
+                return file_patch(file).map(|patch| SharedString::from(patch.to_owned()));
+            }
+            tool.patch().map(SharedString::from)
+        }).flatten()
+    });
+    let parsed = computed(move || patch.get().map(|p| hunks(&p)).unwrap_or_default());
+    let height = move || px(patch.get().map(|p| diff_height(&p, bottom)).unwrap_or(0.0));
+    let number_end = COLUMN + 2.0;
+    diff_view()
+        .patch(move || patch.get())
+        .layout(move || if props.split.get() { DiffLayout::Split } else { DiffLayout::Unified })
+        .unified_numbers(DiffUnifiedNumbers::One)
+        .indicators(DiffIndicators::None)
+        .background(false)
+        .number_padding_start(Some(2.0 * COLUMN))
+        .number_padding_end(Some(number_end))
+        .text_padding(Some(COLUMN))
+        .separator_height(Some(DIFF_SEPARATOR))
+        .top_separator(false)
+        .content_inset(EdgeInsets { top: px(DIFF_TOP), bottom: px(bottom), ..Default::default() })
+        .soft_wrap(true)
+        .font_size(px(12.0))
+        .line_height(px(DIFF_LINE))
+        .styles(move || diff_styles())
+        .render_separator(move |separator: &DiffSeparator| {
+            let hunks = parsed.get_untracked();
+            let digits = number_digits(&hunks) as f32;
+            // The code starts after the gutter (2ch, the digits, 1ch + 2)
+            // and its own 1ch; the React row's label starts 8.83 pt past
+            // that (measured in both chat-render diff cases, 2 and 3 digits).
+            let start = (2.0 + digits) * COLUMN + number_end + COLUMN + 8.83;
+            separator_label(separator_lines(&hunks, separator), start)
+        })
+        .h(height)
+        .mr(px(if grouped { 0.0 } else { 6.0 }))
+        .rounded(px(6.0))
+        .bg(token("diff-bg"))
+        .overflow_hidden()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hunk_at_the_first_line_has_no_separator_above_it() {
+        let top = "@@ -1,2 +1,3 @@\n a\n+b\n c\n";
+        assert_eq!(diff_height(top, DIFF_BOTTOM), 3.0 * DIFF_LINE + DIFF_TOP + DIFF_BOTTOM);
+        let later = "@@ -5,2 +5,3 @@\n a\n+b\n c\n";
+        assert_eq!(diff_height(later, DIFF_BOTTOM), 3.0 * DIFF_LINE + DIFF_SEPARATOR + DIFF_TOP + DIFF_BOTTOM);
+        let both = "@@ -1,2 +1,2 @@\n a\n-b\n+c\n@@ -9,1 +9,1 @@\n-d\n+e\n";
+        assert_eq!(diff_height(both, DIFF_BOTTOM), 5.0 * DIFF_LINE + DIFF_SEPARATOR + DIFF_TOP + DIFF_BOTTOM);
+    }
+
+    #[test]
+    fn the_first_change_follows_leading_context_and_clamps_deleted_files() {
+        assert_eq!(first_changed_line("@@ -5,2 +5,2 @@\n same\n-old\n+new"), 6);
+        assert_eq!(first_changed_line("@@ -1 +0,0 @@\n-old"), 1);
+    }
+}

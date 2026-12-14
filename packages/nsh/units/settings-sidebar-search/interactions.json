@@ -1,0 +1,46 @@
+[
+  {
+    "id": "settings-sidebar-search-focused",
+    "from": "settings-sidebar-search-empty",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "settings-sidebar-search-hovered",
+    "from": "settings-sidebar-search-empty",
+    "steps": [{ "hover": "settings-sidebar-search-empty" }]
+  },
+  {
+    "id": "settings-sidebar-search-typed",
+    "from": "settings-sidebar-search-empty",
+    "steps": [
+      { "type": "settings-sidebar-search-empty", "text": "x" },
+      { "waitFor": "settings-sidebar-search-empty-message" }
+    ]
+  },
+  {
+    "id": "settings-sidebar-search-cleared",
+    "from": "settings-sidebar-search-empty",
+    "steps": [
+      { "type": "settings-sidebar-search-empty", "text": "x" },
+      { "waitFor": "settings-sidebar-search-empty-message" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "settings-sidebar-search-empty-escape",
+    "from": "settings-sidebar-search-empty",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "settings-sidebar-search-tab-next",
+    "from": "settings-sidebar-search-empty",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Escape" }
+    ]
+  }
+]

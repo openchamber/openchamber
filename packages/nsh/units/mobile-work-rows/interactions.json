@@ -1,0 +1,8 @@
+[
+  { "id": "open-work", "from": "mobile-work-rows-work", "steps": [{ "press": "mobile-work-rows-work-open" }] },
+  { "id": "toggle-work", "from": "mobile-work-rows-work", "steps": [{ "press": "mobile-work-rows-work-expand" }] },
+  { "id": "toggle-run", "from": "mobile-work-rows-run-single", "steps": [{ "press": "mobile-work-rows-run-single-expand" }] },
+  { "id": "cancel-run-rename", "from": "mobile-work-rows-run-rename", "steps": [{ "type": "mobile-work-rows-run-rename-rename-input", "text": " revised" }, { "key": "Escape" }] },
+  { "id": "dismiss-draft-actions", "from": "mobile-work-rows-draft-revealed", "steps": [{ "press": "mobile-work-rows-draft-revealed-open" }] },
+  { "id": "discard-draft", "from": "mobile-work-rows-draft-revealed", "steps": [{ "press": "mobile-work-rows-draft-revealed-swipe-discard" }] }
+]

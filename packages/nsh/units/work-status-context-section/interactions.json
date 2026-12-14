@@ -1,0 +1,15 @@
+[
+  {
+    "id": "context-linked-row-hovered",
+    "from": "context-linked",
+    "steps": [
+      { "hover": "context-linked-linked-0" },
+      { "waitFor": "context-linked-linked-0-copy" }
+    ]
+  },
+  {
+    "id": "context-linked-unlink-focused",
+    "from": "context-linked",
+    "steps": [{ "focus": "context-linked-linked-0-unlink" }]
+  }
+]

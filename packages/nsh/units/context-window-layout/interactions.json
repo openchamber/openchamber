@@ -1,0 +1,4 @@
+[
+  { "id": "context-window-return-press", "from": "base", "steps": [{ "press": "context-window-rail-window" }] },
+  { "id": "context-window-return-keyboard", "from": "base", "steps": [{ "focus": "context-window-rail-window" }, { "key": "Enter" }] }
+]

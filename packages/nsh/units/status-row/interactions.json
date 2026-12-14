@@ -1,0 +1,20 @@
+[
+  {
+    "id": "status-row-background-hover",
+    "from": "status-row-generic",
+    "steps": [
+      {
+        "hover": "status-row-generic-background"
+      }
+    ]
+  },
+  {
+    "id": "status-row-background-focused",
+    "from": "status-row-generic",
+    "steps": [
+      {
+        "focus": "status-row-generic-background"
+      }
+    ]
+  }
+]

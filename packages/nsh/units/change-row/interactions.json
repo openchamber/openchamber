@@ -1,0 +1,6 @@
+[
+  { "id": "change-row-modified-hover", "from": "change-row-modified", "steps": [{ "hover": "change-row-modified" }] },
+  { "id": "change-row-action-hover", "from": "change-row-modified", "steps": [{ "hover": "change-row-modified-action" }] },
+  { "id": "change-row-revert-hover", "from": "change-row-modified", "steps": [{ "hover": "change-row-modified-revert" }] },
+  { "id": "change-row-focused", "from": "change-row-modified", "steps": [{ "focus": "change-row-modified" }] }
+]

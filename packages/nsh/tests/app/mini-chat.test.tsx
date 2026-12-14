@@ -1,0 +1,74 @@
+import { describe, expect, open, test } from "nsh/test";
+
+import { probeCount } from "../helpers/open-unit";
+
+const openMiniChat = (scenario: string) =>
+  open("./mini-chat-app.tsx", { platform: "macos", width: 480, height: 640, host: { params: { case: scenario } } });
+
+describe("the mini chat screen", () => {
+  test("the header shows the session, its project and branch over the session's transcript", async () => {
+    const app = await openMiniChat("session");
+    await app.waitUntil(() => app.texts().some((text) => text.startsWith("Worked")), { timeout: 5000 });
+    expect(probeCount(app, "data.openSession:child")).toBe(1);
+    expect(app.count("id:transcript")).toBe(1);
+    expect(app.texts()).toContain("Child session");
+    expect(app.texts()).toContain("Seeded project");
+    expect(app.texts()).toContain("feature/mini");
+    expect(app.count("id:mini-unavailable")).toBe(0);
+  });
+
+  test("the composer slot sends to the shown session", async () => {
+    const app = await openMiniChat("session");
+    await app.waitFor("id:fake-composer");
+    expect(app.texts()).toContain("Send to child");
+    await app.press("id:fake-composer");
+    await app.waitUntil(() => probeCount(app, "source.send:child:hello") === 1);
+  });
+
+  test("returning to the parent opens it in the mini chat itself", async () => {
+    const app = await openMiniChat("session");
+    await app.waitFor("id:mini-chat-parent");
+    await app.press("id:mini-chat-parent");
+    await app.waitUntil(() => probeCount(app, "data.openSession:parent") === 1);
+    await app.waitUntil(() => app.texts().includes("Parent session"));
+  });
+
+  test("pin and open-in-main call the window actions", async () => {
+    const app = await openMiniChat("session");
+    await app.waitFor("id:mini-layout-pin");
+    await app.press("id:mini-layout-pin");
+    await app.waitUntil(() => probeCount(app, "window.pinned:false") === 1);
+    await app.press("id:mini-layout-main");
+    await app.waitUntil(() => probeCount(app, "window.focusMain:child:/work/app") === 1);
+    await app.waitUntil(() => probeCount(app, "window.close") === 1);
+  });
+
+  test("the chat sits in the layout's body under the header", async () => {
+    const app = await openMiniChat("session");
+    await app.waitFor("id:mini-chat");
+    const header = app.layout("id:mini-layout-header");
+    const chat = app.layout("id:mini-chat");
+    if (!header || !chat) throw new Error("header or chat missing");
+    expect(Math.abs(chat.y - (header.y + header.height)) <= 1).toBe(true);
+  });
+
+  test("the switcher lists the recent sessions and a pick opens in the mini window only", async () => {
+    const app = await openMiniChat("session");
+    await app.waitFor("id:mini-layout-switch-session");
+    await app.press("id:mini-layout-switch-session");
+    await app.waitFor("id:mini-layout-switcher-other");
+    expect(app.count("id:mini-layout-switcher-empty")).toBe(0);
+    await app.press("id:mini-layout-switcher-other");
+    await app.waitUntil(() => probeCount(app, "data.openSession:other") === 1);
+    await app.waitFor("id:mini-layout-switcher-other", { state: "gone" });
+    expect(probeCount(app, "store.setCurrentSession:other")).toBe(0);
+    await app.waitUntil(() => app.texts().includes("Other session"));
+  });
+
+  test("a session nothing lists turns unavailable after five seconds", async () => {
+    const app = await openMiniChat("missing");
+    expect(app.count("id:mini-unavailable")).toBe(0);
+    await app.waitFor("id:mini-unavailable", { timeout: 8000 });
+    expect(app.count("id:mini-chat")).toBe(0);
+  });
+});

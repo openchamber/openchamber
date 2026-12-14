@@ -1,0 +1,132 @@
+[
+  {
+    "id": "draft-machine-picker-pressed-open",
+    "from": "draft-machine-picker-base",
+    "steps": [
+      { "press": "draft-machine-picker-base" },
+      { "waitFor": "draft-machine-picker-base-item-studio" }
+    ]
+  },
+  {
+    "id": "draft-machine-picker-hover-label",
+    "from": "draft-machine-picker-base",
+    "steps": [
+      { "hover": "draft-machine-picker-base" },
+      { "waitFor": "draft-machine-picker-base-tooltip" }
+    ]
+  },
+  {
+    "id": "draft-machine-picker-pointer-select",
+    "from": "draft-machine-picker-base",
+    "steps": [
+      { "press": "draft-machine-picker-base" },
+      { "press": "draft-machine-picker-base-item-tower" }
+    ]
+  },
+  {
+    "id": "draft-machine-picker-keyboard-highlight",
+    "from": "draft-machine-picker-base",
+    "steps": [
+      { "press": "draft-machine-picker-base" },
+      { "key": "Home" },
+      { "key": "ArrowDown" }
+    ]
+  },
+  {
+    "id": "draft-machine-picker-keyboard-select",
+    "from": "draft-machine-picker-base",
+    "steps": [
+      { "press": "draft-machine-picker-base" },
+      { "key": "Home" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "draft-machine-picker-keyboard-dismiss",
+    "from": "draft-machine-picker-base",
+    "steps": [
+      { "press": "draft-machine-picker-base" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "draft-machine-picker-automatic-selection",
+    "from": "draft-machine-picker-base",
+    "steps": [
+      { "press": "draft-machine-picker-base" },
+      { "press": "draft-machine-picker-base-auto" }
+    ]
+  },
+  {
+    "id": "draft-machine-picker-rtl-menu",
+    "from": "draft-machine-picker-rtl",
+    "steps": [
+      { "press": "draft-machine-picker-rtl" },
+      { "waitFor": "draft-machine-picker-rtl-item-arabic" }
+    ]
+  },
+  {
+    "id": "draft-machine-picker-only-offline-menu",
+    "from": "draft-machine-picker-no-auto",
+    "steps": [
+      { "press": "draft-machine-picker-no-auto" },
+      { "waitFor": "draft-machine-picker-no-auto-item-tower" }
+    ]
+  },
+  {
+    "id": "draft-machine-picker-open-sheet",
+    "from": "draft-machine-picker-sheet",
+    "steps": [
+      { "press": "draft-machine-picker-sheet-launch" },
+      { "waitFor": "draft-machine-picker-sheet-item-tower" }
+    ]
+  },
+  {
+    "id": "draft-machine-picker-open-sheet-no-auto",
+    "from": "draft-machine-picker-sheet-no-auto",
+    "steps": [
+      { "press": "draft-machine-picker-sheet-no-auto-launch" },
+      { "waitFor": "draft-machine-picker-sheet-no-auto-item-tower" }
+    ]
+  },
+  {
+    "id": "draft-machine-picker-select-sheet",
+    "from": "draft-machine-picker-sheet",
+    "steps": [
+      { "press": "draft-machine-picker-sheet-launch" },
+      { "press": "draft-machine-picker-sheet-item-tower" }
+    ]
+  },
+  {
+    "id": "draft-machine-picker-auto-sheet",
+    "from": "draft-machine-picker-sheet",
+    "steps": [
+      { "press": "draft-machine-picker-sheet-launch" },
+      { "press": "draft-machine-picker-sheet-auto" }
+    ]
+  },
+  {
+    "id": "draft-machine-picker-close-sheet",
+    "from": "draft-machine-picker-sheet",
+    "steps": [
+      { "press": "draft-machine-picker-sheet-launch" },
+      { "press": "panel-close" }
+    ]
+  },
+  {
+    "id": "draft-machine-picker-create-quick",
+    "from": "draft-machine-picker-branches",
+    "steps": [{ "press": "draft-machine-picker-branches-quick" }]
+  },
+  {
+    "id": "draft-machine-picker-create-custom",
+    "from": "draft-machine-picker-branches",
+    "steps": [{ "press": "draft-machine-picker-branches-custom" }]
+  },
+  {
+    "id": "draft-machine-picker-select-branch",
+    "from": "draft-machine-picker-branches-query",
+    "steps": [{ "press": "draft-machine-picker-branches-query-branch-fix" }]
+  }
+]

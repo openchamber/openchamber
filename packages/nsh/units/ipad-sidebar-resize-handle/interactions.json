@@ -1,0 +1,20 @@
+[
+  {
+    "id": "ipad-sidebar-resize-handle-hover-and-keyboard",
+    "from": "ipad-sidebar-resize-handle-base",
+    "steps": [
+      { "hover": "ipad-sidebar-resize-handle-base" },
+      { "key": "Tab" },
+      { "key": "ArrowRight" }
+    ]
+  },
+  {
+    "id": "ipad-sidebar-resize-handle-right-rtl-ignores-keyboard",
+    "from": "ipad-sidebar-resize-handle-right-rtl",
+    "steps": [
+      { "hover": "ipad-sidebar-resize-handle-right-rtl" },
+      { "key": "Tab" },
+      { "key": "ArrowRight" }
+    ]
+  }
+]

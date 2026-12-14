@@ -1,0 +1,5 @@
+[
+  { "id": "session-project-scroller-show-more", "from": "session-project-scroller-show", "steps": [{ "press": "session-project-scroller-show-show-control-more" }, { "waitFor": "session-project-scroller-show-show-control-fewer" }] },
+  { "id": "session-project-scroller-show-fewer-keyboard", "from": "session-project-scroller-show", "steps": [{ "press": "session-project-scroller-show-show-control-more" }, { "focus": "session-project-scroller-show-show-control-fewer" }, { "key": "Enter" }] },
+  { "id": "session-project-scroller-show-more-hover", "from": "session-project-scroller-show", "steps": [{ "hover": "session-project-scroller-show-show-control-more" }] }
+]

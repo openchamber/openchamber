@@ -1,0 +1,6 @@
+packages/ui/src/components/chat/composer/editor/dom.ts	packages/nsh/tools/shared-ts/cases/components/chat/composer/editor/dom.cases.js
+packages/ui/src/components/chat/composer/linkedReferenceDrafts.ts	packages/ui/src/components/chat/composer/linkedReferenceDrafts.test.ts
+packages/ui/src/lib/contextWindow/layoutState.ts	packages/ui/src/lib/contextWindow/layoutState.test.ts
+packages/ui/src/lib/contextWindow/role.ts	packages/ui/src/lib/contextWindow/role.test.ts
+packages/ui/src/lib/contextWindow/store.ts	packages/nsh/tools/shared-ts/cases/lib/contextWindow/store.cases.js
+packages/ui/src/sync/input-store.ts	packages/ui/src/sync/input-store.test.ts

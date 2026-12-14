@@ -31,7 +31,7 @@ import { NestedRepoPicker } from "./nested-repo-picker";
 import { ProviderIcon } from "./provider-icon";
 import { SpaceApplyButton } from "./space-apply-button";
 import { SyncActions } from "./sync-actions";
-import { TooltipContent } from "./tooltip";
+import { TooltipContent, useWebHeaderTooltip } from "./tooltip";
 import { WorktreeBranchDisplay } from "./worktree-branch-display";
 
 type SyncAction = "fetch" | "pull" | "sync" | "publish" | null;
@@ -111,6 +111,7 @@ export type IdentityDropdownProps = {
   applicability?: (identity: GitIdentityProfile) => IdentityApplicability;
   describeApplicability?: (applicability: IdentityApplicability) => string;
   triggerClass?: string;
+  triggerClassName?: string;
   menuAlign?: "start" | "end";
   onOpen?: () => void;
   quiet?: boolean;
@@ -142,7 +143,7 @@ export function IdentityDropdown(props: IdentityDropdownProps) {
               class={cx(
                 "min-w-0 max-w-[15rem] justify-start gap-1.5 px-2 py-1 text-[13.5px] leading-[20px]",
                 !quiet && identityColorClass(active?.color),
-                props.triggerClass,
+                props.triggerClass ?? props.triggerClassName,
               )}
               disabled={disabled}
               accessibilityLabel={t("gitView.header.identityTooltip")}
@@ -159,7 +160,7 @@ export function IdentityDropdown(props: IdentityDropdownProps) {
                 />
               )}
               {!iconOnly ? (
-                <Text class="min-w-0 flex-1 truncate text-start">
+                <Text class="git-identity-label min-w-0 flex-1 truncate text-start">
                   {active ? identityDisplayName(active, t) : t("gitView.header.noIdentity")}
                 </Text>
               ) : null}
@@ -293,6 +294,7 @@ export type GitHeaderProps = {
 };
 
 export function GitHeader(props: GitHeaderProps) {
+  const reviewHint = useWebHeaderTooltip();
   const inPanelSlot = useInContextPanelHeader();
   const inPanelHeader = () => inPanelSlot;
   const repositoryMenuOpen = signal(false);
@@ -386,20 +388,21 @@ export function GitHeader(props: GitHeaderProps) {
     const inlineReviewButtons = inPanel && hasReviewItems ? (
       <>
         {props.onStartReview ? (
-          <View class="shrink-0 flex-row" tooltip={tip(t("contextTooltips.diff.review"), { side: "bottom", sideOffset: 6 })}>
-            <Button
-              testID={part("review")}
-              variant="outline"
-              size="sm"
-              onPress={props.onStartReview}
-              disabled={reviewSubmitting}
-              class={compactReviewActions() ? "size-7 shrink-0 px-0" : "h-7 shrink-0 gap-1.5 px-2"}
-              accessibilityLabel={t("diffView.actions.reviewAria")}
-            >
-              {reviewSubmitting ? <Icon name="loader-4" class="size-4 animate-spin" /> : <Icon name="search-eye" class="size-4 text-primary-text" />}
-              {compactReviewActions() ? null : <Text class="text-[13.5px] leading-[20px]">{t("chat.work.reviewHint.aiReview")}</Text>}
-            </Button>
-          </View>
+          <Button
+            testID={part("review")}
+            onFocus={reviewHint.events.onFocus}
+            onBlur={reviewHint.events.onBlur}
+            tooltip={<TooltipContent side="bottom" sideOffset={6} open={reviewHint.open() || undefined}><Text>{t("contextTooltips.diff.review")}</Text></TooltipContent>}
+            variant="outline"
+            size="sm"
+            onPress={props.onStartReview}
+            disabled={reviewSubmitting}
+            class={compactReviewActions() ? "size-7 shrink-0 px-0" : "h-7 shrink-0 gap-1.5 px-2"}
+            accessibilityLabel={t("diffView.actions.reviewAria")}
+          >
+            {reviewSubmitting ? <Icon name="loader-4" class="size-4 animate-spin" /> : <Icon name="search-eye" class="size-4 text-primary-text" />}
+            {compactReviewActions() ? null : <Text class="text-[13.5px] leading-[20px]">{t("chat.work.reviewHint.aiReview")}</Text>}
+          </Button>
         ) : null}
         {props.onOpenWalkthrough ? (
           <View class="shrink-0 flex-row" tooltip={tip(t("contextTooltips.diff.walkthrough"), { side: "bottom", sideOffset: 6 })}>

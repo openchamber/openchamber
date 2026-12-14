@@ -1,0 +1,9 @@
+[
+  { "id": "workflows-navigator-saved-hover", "from": "workflows-navigator-base", "steps": [{ "hover": "workflows-navigator-base-saved-audit-routes" }] },
+  { "id": "workflows-navigator-show-more", "from": "workflows-navigator-base", "steps": [{ "press": "workflows-navigator-base-group-audit-routes-more" }] },
+  { "id": "workflows-navigator-group-folded", "from": "workflows-navigator-base", "steps": [{ "press": "workflows-navigator-base-group-audit-routes" }] },
+  { "id": "workflows-navigator-group-folded-keyboard", "from": "workflows-navigator-base", "steps": [{ "focus": "workflows-navigator-base-group-audit-routes" }, { "key": "Space" }] },
+  { "id": "workflows-navigator-new-keyboard", "from": "workflows-navigator-base", "steps": [{ "focus": "workflows-navigator-base-new" }, { "key": "Enter" }] },
+  { "id": "workflows-navigator-search", "from": "workflows-navigator-base", "steps": [{ "type": "workflows-navigator-base-search", "text": "nightly" }] },
+  { "id": "workflows-navigator-no-matches", "from": "workflows-navigator-base", "steps": [{ "type": "workflows-navigator-base-search", "text": "zzz-nothing" }] }
+]

@@ -1,0 +1,266 @@
+[
+  {
+    "id": "mobile-app-fonts",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-fonts"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-native-fonts",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-native-fonts"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-web-waiting",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-web-waiting"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-web-recovery",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-web-recovery"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-native-waiting",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-native-waiting"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-native-recovery",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-native-recovery"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-auto-connect",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-auto-connect"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-welcome",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-welcome"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-welcome-unreachable",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-welcome-unreachable"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-phone",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-phone"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-reconnecting",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-reconnecting"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-native-chat",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-native-chat"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-restoring",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-restoring"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-updating",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-updating"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-spaces",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-spaces"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-tablet",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-tablet"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-one-panel",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-one-panel"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-two-panels",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-two-panels"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-narrow-rtl",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-narrow-rtl"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-cancel-recovery",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-native-recovery"
+      },
+      {
+        "waitFor": "mobile-app-cancel"
+      },
+      {
+        "focus": "mobile-app-cancel"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-sessions",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-phone"
+      },
+      {
+        "press": "mobile-app-sessions"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-workspace",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-phone"
+      },
+      {
+        "focus": "mobile-app-workspace"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-settings",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-phone"
+      },
+      {
+        "press": "mobile-app-settings"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-one-panel-swap",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-one-panel"
+      },
+      {
+        "press": "mobile-app-workspace"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-two-panels-open",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-state-two-panels"
+      },
+      {
+        "press": "mobile-app-workspace"
+      }
+    ]
+  },
+  {
+    "id": "mobile-app-translated",
+    "from": "mobile-app",
+    "steps": [
+      {
+        "press": "mobile-app-arabic"
+      },
+      {
+        "press": "mobile-app-state-narrow-rtl"
+      }
+    ]
+  }
+]

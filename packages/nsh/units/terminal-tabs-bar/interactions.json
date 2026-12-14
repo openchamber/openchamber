@@ -1,0 +1,12 @@
+[
+  {
+    "id": "terminal-tabs-bar-default-new-hover",
+    "from": "terminal-tabs-bar-default",
+    "steps": [{ "hover": "terminal-tabs-bar-default-new" }, { "waitFor": "terminal-tabs-bar-default-new-tooltip" }]
+  },
+  {
+    "id": "terminal-tabs-bar-default-select",
+    "from": "terminal-tabs-bar-default",
+    "steps": [{ "press": "terminal-tabs-bar-default-strip-t1" }]
+  }
+]

@@ -1,0 +1,17 @@
+[
+  {
+    "id": "browser-toolbar-focused",
+    "from": "browser-toolbar-base",
+    "steps": [{ "press": "browser-toolbar-base-address" }]
+  },
+  {
+    "id": "browser-toolbar-suggestion-active",
+    "from": "browser-toolbar-focused",
+    "steps": [{ "key": "ArrowDown" }]
+  },
+  {
+    "id": "browser-toolbar-suggestion-cleared",
+    "from": "browser-toolbar-suggestion-active",
+    "steps": [{ "key": "Escape" }]
+  }
+]

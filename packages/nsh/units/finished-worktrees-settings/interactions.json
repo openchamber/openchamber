@@ -1,0 +1,113 @@
+[
+  {
+    "id": "finished-worktrees-settings-press-done-row",
+    "from": "finished-worktrees-settings-base",
+    "steps": [{ "press": "sessions.worktree-archive-on-done" }]
+  },
+  {
+    "id": "finished-worktrees-settings-press-done-checkbox",
+    "from": "finished-worktrees-settings-base",
+    "steps": [{ "press": "sessions.worktree-archive-on-done-checkbox" }]
+  },
+  {
+    "id": "finished-worktrees-settings-press-merged-row",
+    "from": "finished-worktrees-settings-base",
+    "steps": [{ "press": "sessions.merged-worktree-cleanup" }]
+  },
+  {
+    "id": "finished-worktrees-settings-press-merged-checkbox",
+    "from": "finished-worktrees-settings-base",
+    "steps": [{ "press": "sessions.merged-worktree-cleanup-checkbox" }]
+  },
+  {
+    "id": "finished-worktrees-settings-press-both",
+    "from": "finished-worktrees-settings-base",
+    "steps": [
+      { "press": "sessions.worktree-archive-on-done" },
+      { "press": "sessions.merged-worktree-cleanup" }
+    ]
+  },
+  {
+    "id": "finished-worktrees-settings-keyboard-done-row",
+    "from": "finished-worktrees-settings-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }, { "key": "Space" }]
+  },
+  {
+    "id": "finished-worktrees-settings-keyboard-done-checkbox",
+    "from": "finished-worktrees-settings-base",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }, { "key": "Space" }]
+  },
+  {
+    "id": "finished-worktrees-settings-keyboard-merged-row",
+    "from": "finished-worktrees-settings-base",
+    "steps": [
+      { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" },
+      { "key": "Space" }, { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "finished-worktrees-settings-keyboard-merged-checkbox",
+    "from": "finished-worktrees-settings-base",
+    "steps": [
+      { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" },
+      { "key": "Enter" }, { "key": "Space" }
+    ]
+  },
+  {
+    "id": "finished-worktrees-settings-hint-hover",
+    "from": "finished-worktrees-settings-base",
+    "steps": [
+      { "hover": "sessions.finished-worktrees-section-info-trigger" },
+      { "waitFor": "sessions.finished-worktrees-section-info-content" }
+    ]
+  },
+  {
+    "id": "finished-worktrees-settings-hint-focus",
+    "from": "finished-worktrees-settings-base",
+    "steps": [{ "key": "Tab" }, { "waitFor": "sessions.finished-worktrees-section-info-content" }]
+  },
+  {
+    "id": "finished-worktrees-settings-hint-keyboard",
+    "from": "finished-worktrees-settings-base",
+    "steps": [
+      { "key": "Tab" }, { "waitFor": "sessions.finished-worktrees-section-info-content" },
+      { "key": "Escape" }, { "key": "Enter" },
+      { "waitFor": "sessions.finished-worktrees-section-info-content" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "finished-worktrees-settings-hint-toggle",
+    "from": "finished-worktrees-settings-base",
+    "steps": [
+      { "press": "sessions.finished-worktrees-section-info-trigger" },
+      { "waitFor": "sessions.finished-worktrees-section-info-content" },
+      { "press": "sessions.finished-worktrees-section-info-trigger" }
+    ]
+  },
+  {
+    "id": "finished-worktrees-settings-hint-outside",
+    "from": "finished-worktrees-settings-base",
+    "steps": [
+      { "press": "sessions.finished-worktrees-section-info-trigger" },
+      { "waitFor": "sessions.finished-worktrees-section-info-content" },
+      { "press": "sessions.worktree-archive-on-done" }
+    ]
+  },
+  {
+    "id": "finished-worktrees-settings-hint-narrow",
+    "from": "finished-worktrees-settings-narrow",
+    "steps": [
+      { "press": "sessions.finished-worktrees-section-info-trigger" },
+      { "waitFor": "sessions.finished-worktrees-section-info-content" }
+    ]
+  },
+  {
+    "id": "finished-worktrees-settings-hint-rtl",
+    "from": "finished-worktrees-settings-rtl",
+    "steps": [
+      { "press": "sessions.finished-worktrees-section-info-trigger" },
+      { "waitFor": "sessions.finished-worktrees-section-info-content" }
+    ]
+  }
+]

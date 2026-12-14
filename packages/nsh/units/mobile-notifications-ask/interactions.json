@@ -1,0 +1,55 @@
+[
+  {
+    "id": "mobile-notifications-ask-declined-by-button",
+    "from": "mobile-notifications-ask-base",
+    "steps": [{ "press": "mobile-notifications-ask-base-not-now" }]
+  },
+  {
+    "id": "mobile-notifications-ask-declined-by-close",
+    "from": "mobile-notifications-ask-base",
+    "steps": [{ "press": "panel-close" }]
+  },
+  {
+    "id": "mobile-notifications-ask-declined-by-backdrop",
+    "from": "mobile-notifications-ask-base",
+    "steps": [{ "press": "panel-overlay" }]
+  },
+  {
+    "id": "mobile-notifications-ask-declined-by-escape",
+    "from": "mobile-notifications-ask-base",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "mobile-notifications-ask-declined-by-keyboard",
+    "from": "mobile-notifications-ask-blocked",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "mobile-notifications-ask-denied",
+    "from": "mobile-notifications-ask-base",
+    "steps": [
+      { "press": "mobile-notifications-ask-base-turn-on" },
+      { "waitFor": "mobile-notifications-ask-base-warning" }
+    ]
+  },
+  {
+    "id": "mobile-notifications-ask-busy",
+    "from": "mobile-notifications-ask-pending",
+    "steps": [{ "press": "mobile-notifications-ask-pending-turn-on" }]
+  },
+  {
+    "id": "mobile-notifications-ask-enabled",
+    "from": "mobile-notifications-ask-granted",
+    "steps": [{ "press": "mobile-notifications-ask-granted-turn-on" }]
+  },
+  {
+    "id": "mobile-notifications-ask-unavailable",
+    "from": "mobile-notifications-ask-error",
+    "steps": [{ "press": "mobile-notifications-ask-error-turn-on" }]
+  },
+  {
+    "id": "mobile-notifications-ask-hover-not-now",
+    "from": "mobile-notifications-ask-base",
+    "steps": [{ "hover": "mobile-notifications-ask-base-not-now" }]
+  }
+]

@@ -1,0 +1,11 @@
+diff --git a/crates/nsh-testing/src/screen.rs b/crates/nsh-testing/src/screen.rs
+--- a/crates/nsh-testing/src/screen.rs
++++ b/crates/nsh-testing/src/screen.rs
+@@ -3132,7 +3132,6 @@
+ 
+     /// `id` and the views around it, innermost first: what a finger on it
+     /// lands on.
+-    #[cfg(not(target_arch = "wasm32"))]
+     pub(crate) fn chain(&self, id: NodeId) -> Vec<NodeId> {
+         let mut out = Vec::new();
+         let mut at = Some(id);

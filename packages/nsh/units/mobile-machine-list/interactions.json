@@ -1,0 +1,18 @@
+[
+  { "id": "machines-connect-pending", "from": "phone-machines", "steps": [{ "focus": "phone-machines-desktop" }, { "key": "Enter" }] },
+  { "id": "machines-browser-approval", "from": "phone-machines", "steps": [{ "press": "phone-machines-offline" }] },
+  { "id": "machines-hub-fallback", "from": "phone-machines", "steps": [{ "press": "phone-machines-fail" }] },
+  { "id": "machines-hub-pairing", "from": "phone-machines", "steps": [{ "press": "phone-machines-hub-pair" }] },
+  { "id": "machines-disabled", "from": "phone-machines", "steps": [{ "press": "mode-disabled" }] },
+  { "id": "machines-empty", "from": "phone-machines", "steps": [{ "press": "mode-empty" }, { "waitFor": "phone-machines-account-fixture-account" }] },
+  { "id": "machines-load-error", "from": "phone-machines", "steps": [{ "press": "mode-load-error" }, { "waitFor": "phone-machines-account-fixture-account" }] },
+  { "id": "machines-loading", "from": "phone-machines", "steps": [{ "press": "mode-loading" }] },
+  { "id": "machines-unavailable", "from": "phone-machines", "steps": [{ "press": "mode-unavailable" }] },
+  { "id": "machines-account-page", "from": "phone-machines", "steps": [{ "press": "mode-empty" }, { "press": "phone-machines-account-fixture-account" }] },
+  { "id": "machines-account-dismiss", "from": "phone-machines", "steps": [{ "press": "mode-empty" }, { "press": "phone-machines-account-fixture-account" }, { "key": "Escape" }] },
+  { "id": "machines-sign-in-code", "from": "phone-machines", "steps": [{ "press": "mode-signed-out" }, { "press": "phone-machines-sign-in" }, { "waitFor": "phone-machines-sign-in-code-open" }] },
+  { "id": "machines-sign-in-cancel", "from": "phone-machines", "steps": [{ "press": "mode-signed-out" }, { "press": "phone-machines-sign-in" }, { "press": "phone-machines-sign-in-code-cancel" }] },
+  { "id": "machines-sign-in-busy", "from": "phone-machines", "steps": [{ "press": "mode-sign-in-busy" }, { "press": "phone-machines-sign-in" }] },
+  { "id": "machines-sign-in-failure", "from": "phone-machines", "steps": [{ "press": "mode-sign-in-error" }, { "press": "phone-machines-sign-in" }] },
+  { "id": "machines-localized", "from": "phone-machines", "steps": [{ "press": "mode-arabic" }] }
+]

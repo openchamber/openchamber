@@ -1,0 +1,12 @@
+[
+  {"id":"select-with-enter","from":"plain","steps":[{"focus":"session-node-item-plain-main"},{"key":"Enter"}]},
+  {"id":"select-with-space","from":"plain","steps":[{"focus":"session-node-item-plain-main"},{"key":"Space"}]},
+  {"id":"row-tooltip","from":"plain","steps":[{"hover":"session-node-item-plain-main"}]},
+  {"id":"open-context-menu","from":"plain","steps":[{"focus":"session-node-item-plain-main"},{"key":"Shift+F10"}]},
+  {"id":"expand-parent","from":"parent","steps":[{"focus":"session-node-item-parent-expand"},{"key":"Enter"},{"waitFor":"session-node-item-parent-child"}]},
+  {"id":"collapse-detailed-parent","from":"detailed","steps":[{"press":"session-node-item-detailed-expand"}]},
+  {"id":"open-waiting-child","from":"waiting","steps":[{"press":"session-node-item-waiting-permission"}]},
+  {"id":"cancel-rename","from":"rename","steps":[{"focus":"session-node-item-rename-input"},{"key":"Escape"}]},
+  {"id":"submit-rename","from":"rename","steps":[{"focus":"session-node-item-rename-input"},{"type":"session-node-item-rename-input","text":"New title"},{"key":"Enter"}]},
+  {"id":"rtl-keyboard","from":"rtl","steps":[{"focus":"session-node-item-rtl-main"},{"key":"Enter"}]}
+]

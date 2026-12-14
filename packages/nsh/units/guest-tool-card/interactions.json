@@ -1,0 +1,6 @@
+[
+  { "id": "guest-card-opener-focus", "from": "guest-card-opener", "steps": [{ "focus": "guest-card-opener-open" }] },
+  { "id": "guest-card-open-key", "from": "guest-card-opener", "steps": [{ "focus": "guest-card-opener-open" }, { "key": "Enter" }] },
+  { "id": "guest-list-open-key", "from": "guest-list-opener", "steps": [{ "focus": "guest-list-opener-row-1-open" }, { "key": "Space" }] },
+  { "id": "guest-list-open-hover", "from": "guest-list-opener", "steps": [{ "hover": "guest-list-opener-row-1-open" }] }
+]

@@ -1,0 +1,104 @@
+[
+  {
+    "id": "git-identity-editor-dialog-edit-open",
+    "from": "git-identity-editor-dialog-edit",
+    "steps": [
+      {
+        "press": "git-identity-editor-dialog-edit-trigger"
+      },
+      {
+        "waitFor": "git-identity-editor-dialog-edit-dialog"
+      }
+    ]
+  },
+  {
+    "id": "git-identity-editor-dialog-new-open",
+    "from": "git-identity-editor-dialog-new",
+    "steps": [
+      {
+        "press": "git-identity-editor-dialog-new-trigger"
+      },
+      {
+        "waitFor": "git-identity-editor-dialog-new-dialog"
+      }
+    ]
+  },
+  {
+    "id": "git-identity-editor-dialog-global-open",
+    "from": "git-identity-editor-dialog-global",
+    "steps": [
+      {
+        "press": "git-identity-editor-dialog-global-trigger"
+      },
+      {
+        "waitFor": "git-identity-editor-dialog-global-dialog"
+      }
+    ]
+  },
+  {
+    "id": "git-identity-editor-dialog-signing-open",
+    "from": "git-identity-editor-dialog-signing",
+    "steps": [
+      {
+        "press": "git-identity-editor-dialog-signing-trigger"
+      },
+      {
+        "waitFor": "git-identity-editor-dialog-signing-dialog"
+      }
+    ]
+  },
+  {
+    "id": "git-identity-editor-dialog-rtl-open",
+    "from": "git-identity-editor-dialog-rtl",
+    "steps": [
+      {
+        "press": "git-identity-editor-dialog-rtl-trigger"
+      },
+      {
+        "waitFor": "git-identity-editor-dialog-rtl-dialog"
+      }
+    ]
+  },
+  {
+    "id": "git-identity-editor-dialog-edit-delete-open",
+    "from": "git-identity-editor-dialog-edit",
+    "steps": [
+      {
+        "press": "git-identity-editor-dialog-edit-trigger"
+      },
+      {
+        "waitFor": "git-identity-editor-dialog-edit-delete"
+      },
+      {
+        "press": "git-identity-editor-dialog-edit-delete"
+      },
+      {
+        "waitFor": "git-identity-editor-dialog-edit-delete-dialog"
+      }
+    ]
+  },
+  {
+    "id": "git-identity-editor-dialog-edit-keyboard-open",
+    "from": "git-identity-editor-dialog-edit",
+    "steps": [
+      { "focus": "git-identity-editor-dialog-edit-trigger" },
+      { "key": "Enter" },
+      { "waitFor": "git-identity-editor-dialog-edit-dialog" }
+    ]
+  },
+  {
+    "id": "git-identity-editor-dialog-edit-escape",
+    "from": "git-identity-editor-dialog-edit",
+    "steps": [
+      {
+        "press": "git-identity-editor-dialog-edit-trigger"
+      },
+      {
+        "waitFor": "git-identity-editor-dialog-edit-dialog"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  }
+]

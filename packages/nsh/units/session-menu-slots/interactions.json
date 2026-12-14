@@ -1,0 +1,58 @@
+[
+  {
+    "id": "session-menu-slots-dropdown-pointer-selection",
+    "from": "session-menu-slots-dropdown-closed",
+    "steps": [
+      { "press": "session-menu-slots-dropdown-closed-trigger" },
+      { "waitFor": "session-menu-slots-dropdown-closed-copy" },
+      { "press": "session-menu-slots-dropdown-closed-copy" },
+      { "waitFor": "session-menu-slots-dropdown-closed-rename" }
+    ]
+  },
+  {
+    "id": "session-menu-slots-dropdown-keyboard-submenu",
+    "from": "session-menu-slots-dropdown-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "session-menu-slots-dropdown-closed-rename" },
+      { "key": "ArrowDown" },
+      { "key": "ArrowDown" },
+      { "key": "ArrowRight" },
+      { "waitFor": "session-menu-slots-dropdown-closed-inner" },
+      { "key": "ArrowDown" },
+      { "key": "Control+n" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "session-menu-slots-dropdown-escape",
+    "from": "session-menu-slots-dropdown-closed",
+    "steps": [
+      { "press": "session-menu-slots-dropdown-closed-trigger" },
+      { "hover": "session-menu-slots-dropdown-closed-sub" },
+      { "waitFor": "session-menu-slots-dropdown-closed-inner" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "session-menu-slots-context-hover-selection",
+    "from": "session-menu-slots-context-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Shift+F10" },
+      { "waitFor": "session-menu-slots-context-closed-sub" },
+      { "hover": "session-menu-slots-context-closed-sub" },
+      { "waitFor": "session-menu-slots-context-closed-inner" },
+      { "press": "session-menu-slots-context-closed-inner" }
+    ]
+  },
+  {
+    "id": "session-menu-slots-disabled-hover",
+    "from": "session-menu-slots-dropdown-disabled",
+    "steps": [
+      { "hover": "session-menu-slots-dropdown-disabled-copy" },
+      { "hover": "session-menu-slots-dropdown-disabled-sub" }
+    ]
+  }
+]

@@ -1,0 +1,16 @@
+[
+  {
+    "id": "mobile-diff-detail-back-pressed",
+    "from": "mobile-diff-detail-error",
+    "steps": [
+      { "press": "mobile-diff-detail-error-back" }
+    ]
+  },
+  {
+    "id": "mobile-diff-detail-retry-hover",
+    "from": "mobile-diff-detail-error",
+    "steps": [
+      { "hover": "mobile-diff-detail-error-retry" }
+    ]
+  }
+]

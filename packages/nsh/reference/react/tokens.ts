@@ -1,6 +1,8 @@
 import "@/index.css";
+import { getMarkdownSyntaxVars } from "@/components/chat/markdown/markdownSyntaxVars";
 import { CSSVariableGenerator } from "@/lib/theme/cssGenerator";
 import { themes } from "@/lib/theme/themes";
+import { getResolvedShikiTheme } from "@/lib/shiki/appThemeRegistry";
 
 import derived from "../../theme/derived.json";
 
@@ -72,6 +74,17 @@ window.readTokens = (id) => {
   const theme = themes.find((candidate) => candidate.metadata.id === id);
   if (!theme) throw new Error(`no theme ${id}`);
   new CSSVariableGenerator().apply(theme);
+  const code = getResolvedShikiTheme(theme);
+  const diffVars = {
+    "--diffs-bg": "color-mix(in srgb, var(--surface-foreground) var(--oc-tile-tone), var(--oc-chat-background))",
+    "--diffs-fg": code.fg,
+    "--diffs-addition-base": code.colors?.["terminal.ansiGreen"],
+    "--diffs-deletion-base": code.colors?.["terminal.ansiRed"],
+  };
+  for (const [name, value] of Object.entries(diffVars)) {
+    if (value) document.documentElement.style.setProperty(name, value);
+    else document.documentElement.style.removeProperty(name);
+  }
   const root = getComputedStyle(document.documentElement);
   const tokens: Record<string, string> = {};
   for (const name of customProperties().sort()) {
@@ -83,6 +96,10 @@ window.readTokens = (id) => {
   for (const name of ["font-sans", "font-mono"]) {
     const value = root.getPropertyValue(`--${name}`).trim();
     if (value) tokens[name] = value;
+  }
+  const markdownSyntax = getMarkdownSyntaxVars(theme);
+  for (const name of ["md-syntax-inserted", "md-syntax-deleted"]) {
+    tokens[name] = hex(rgba(markdownSyntax[`--${name}`]));
   }
   for (const [name, value] of Object.entries(derivedTokens)) {
     if (name in tokens) throw new Error(`derived token ${name} shadows a theme variable`);

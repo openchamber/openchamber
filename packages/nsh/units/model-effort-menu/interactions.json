@@ -1,0 +1,106 @@
+[
+  {
+    "id": "model-effort-menu-open-by-press",
+    "from": "model-effort-menu-inline",
+    "steps": [
+      { "press": "model-effort-menu-inline" },
+      { "waitFor": "model-effort-menu-inline-option-0" }
+    ]
+  },
+  {
+    "id": "model-effort-menu-pick-high",
+    "from": "model-effort-menu-inline",
+    "steps": [
+      { "press": "model-effort-menu-inline" },
+      { "waitFor": "model-effort-menu-inline-option-2" },
+      { "press": "model-effort-menu-inline-option-2" }
+    ]
+  },
+  {
+    "id": "model-effort-menu-reset-default",
+    "from": "model-effort-menu-selected",
+    "steps": [
+      { "press": "model-effort-menu-selected" },
+      { "waitFor": "model-effort-menu-selected-option-0" },
+      { "press": "model-effort-menu-selected-option-0" }
+    ]
+  },
+  {
+    "id": "model-effort-menu-focused",
+    "from": "model-effort-menu-trigger",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "model-effort-menu-keyboard-pick",
+    "from": "model-effort-menu-trigger",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "model-effort-menu-trigger-option-0" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "model-effort-menu-control-navigation",
+    "from": "model-effort-menu-trigger",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "model-effort-menu-trigger-option-0" },
+      { "key": "ctrl+n" },
+      { "key": "ctrl+n" },
+      { "key": "ctrl+p" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "model-effort-menu-disabled-keyboard",
+    "from": "model-effort-menu-disabled",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "model-effort-menu-keyboard-dismiss",
+    "from": "model-effort-menu-trigger",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "model-effort-menu-trigger-option-0" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "model-effort-menu-hover-tooltip",
+    "from": "model-effort-menu-tooltip",
+    "steps": [
+      { "hover": "model-effort-menu-tooltip" },
+      { "waitFor": "model-effort-menu-tooltip-tooltip" }
+    ]
+  },
+  {
+    "id": "model-effort-menu-tooltip-then-menu",
+    "from": "model-effort-menu-tooltip",
+    "steps": [
+      { "hover": "model-effort-menu-tooltip" },
+      { "waitFor": "model-effort-menu-tooltip-tooltip" },
+      { "press": "model-effort-menu-tooltip" },
+      { "waitFor": "model-effort-menu-tooltip-option-0" }
+    ]
+  },
+  {
+    "id": "model-effort-menu-open-rtl",
+    "from": "model-effort-menu-rtl",
+    "steps": [
+      { "press": "model-effort-menu-rtl" },
+      { "waitFor": "model-effort-menu-rtl-check-1" }
+    ]
+  },
+  {
+    "id": "model-effort-menu-open-stale",
+    "from": "model-effort-menu-stale",
+    "steps": [
+      { "press": "model-effort-menu-stale" },
+      { "waitFor": "model-effort-menu-stale-option-2" }
+    ]
+  }
+]

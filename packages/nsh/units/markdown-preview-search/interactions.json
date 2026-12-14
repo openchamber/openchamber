@@ -1,0 +1,8 @@
+[
+  { "id": "markdown-preview-search-matches", "from": "markdown-preview-search-open", "steps": [{ "type": "markdown-preview-search-open-input", "text": "alpha" }, { "waitFor": "markdown-preview-search-open-count" }] },
+  { "id": "markdown-preview-search-next", "from": "markdown-preview-search-matches", "steps": [{ "press": "markdown-preview-search-open-next" }] },
+  { "id": "markdown-preview-search-enter", "from": "markdown-preview-search-matches", "steps": [{ "key": "Enter" }] },
+  { "id": "markdown-preview-search-no-matches", "from": "markdown-preview-search-open", "steps": [{ "type": "markdown-preview-search-open-input", "text": "zeta" }, { "waitFor": "markdown-preview-search-open-count" }] },
+  { "id": "markdown-preview-search-next-hover", "from": "markdown-preview-search-matches", "steps": [{ "hover": "markdown-preview-search-open-next" }] },
+  { "id": "markdown-preview-search-escaped", "from": "markdown-preview-search-open", "steps": [{ "focus": "markdown-preview-search-open-input" }, { "key": "Escape" }] }
+]

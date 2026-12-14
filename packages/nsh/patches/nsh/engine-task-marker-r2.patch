@@ -1,0 +1,62 @@
+--- a/crates/nsh-base/src/text_view/parts.rs
++++ b/crates/nsh-base/src/text_view/parts.rs
+@@ -123,6 +123,8 @@
+     task_marker => TaskMarker,
+     /// The marker of a done task item, after `taskMarker`.
+     task_marker_checked => TaskMarkerChecked,
++    /// A geometric check in a completed task box. Its two strokes use the border color.
++    task_checkmark => TaskCheckmark,
+     /// The column of an item's blocks.
+     list_item_content => ListItemContent,
+     /// Code blocks (the code, the actions floating over it).
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -1744,6 +1744,7 @@
+         let digits = (start as usize + n.saturating_sub(1)).to_string().len();
+         let rows = range.map(|i| {
+             let item = &items[i];
++            let styled_checkbox = !terminal && self.classes.get(Part::TaskCheckmark).is_some();
+             let key = format!("{key}.{i}");
+             let reads = direction::of_blocks(&item.children);
+             // A press on a task's box reports it; the item's first line
+@@ -1838,11 +1839,26 @@
+                             .bg(move || theme().primary)
+                             .border_color(move || theme().primary)
+                             .child(
+-                                text("✓")
+-                                    .text_size(px(11.0))
+-                                    .line_height(px(13.0))
+-                                    .font_weight(FontWeight::BOLD)
+-                                    .text_color(move || theme().primary_foreground),
++                                if styled_checkbox {
++                                    self.part(view()
++                                        .w(px(4.5))
++                                        .h(px(8.0))
++                                        .mb(px(1.5))
++                                        .border_r(px(1.5))
++                                        .border_b(px(1.5))
++                                        .border_color(AdaptiveColor::rgb(0, 0).opacity(0.75))
++                                        .rotate(nsh_core::geometry::radians(std::f32::consts::FRAC_PI_4)),
++                                        Part::TaskCheckmark,
++                                    )
++                                        .into_element()
++                                } else {
++                                    text("✓")
++                                        .text_size(px(11.0))
++                                        .line_height(px(13.0))
++                                        .font_weight(FontWeight::BOLD)
++                                        .text_color(move || theme().primary_foreground)
++                                        .into_element()
++                                },
+                             )
+                     } else {
+                         marker.border_color(move || theme().muted_foreground)
+@@ -1873,7 +1889,7 @@
+                 None => self.unordered_marker(unordered_depth, reads).into_element(),
+             };
+             let task = item.checked.is_some();
+-            let done = item.checked == Some(true);
++            let done = item.checked == Some(true) && !styled_checkbox;
+             let content = view()
+                 .flex_col()
+                 .flex_1()

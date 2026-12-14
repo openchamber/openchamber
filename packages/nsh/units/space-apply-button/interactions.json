@@ -1,0 +1,53 @@
+[
+  {
+    "id": "space-apply-button-tooltip-open",
+    "from": "space-apply-button-base",
+    "steps": [
+      { "hover": "space-apply-button-base" },
+      { "waitFor": "space-apply-button-base-tooltip" }
+    ]
+  },
+  {
+    "id": "space-apply-button-tooltip-dismissed",
+    "from": "space-apply-button-base",
+    "steps": [
+      { "hover": "space-apply-button-base" },
+      { "waitFor": "space-apply-button-base-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "space-apply-button-pointer-request",
+    "from": "space-apply-button-base",
+    "steps": [
+      { "hover": "space-apply-button-base" },
+      { "waitFor": "space-apply-button-base-tooltip" },
+      { "press": "space-apply-button-base" },
+      { "waitFor": "space-apply-button-base-requested" }
+    ]
+  },
+  {
+    "id": "space-apply-button-keyboard-focus",
+    "from": "space-apply-button-base",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "space-apply-button-enter-request",
+    "from": "space-apply-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "space-apply-button-base-requested" }
+    ]
+  },
+  {
+    "id": "space-apply-button-space-request",
+    "from": "space-apply-button-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "space-apply-button-narrow-requested" }
+    ]
+  }
+]

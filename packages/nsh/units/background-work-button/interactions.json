@@ -1,0 +1,149 @@
+[
+  {
+    "id": "background-work-button-hovered",
+    "from": "background-work-button-base",
+    "steps": [
+      {
+        "hover": "background-work-button-base"
+      },
+      {
+        "waitFor": "background-work-button-base-tooltip"
+      }
+    ]
+  },
+  {
+    "id": "background-work-button-narrow-hovered",
+    "from": "background-work-button-narrow",
+    "steps": [
+      {
+        "hover": "background-work-button-narrow"
+      },
+      {
+        "waitFor": "background-work-button-narrow-tooltip"
+      }
+    ]
+  },
+  {
+    "id": "background-work-button-unassigned-hovered",
+    "from": "background-work-button-unassigned",
+    "steps": [
+      {
+        "hover": "background-work-button-unassigned"
+      },
+      {
+        "waitFor": "background-work-button-unassigned-tooltip"
+      }
+    ]
+  },
+  {
+    "id": "background-work-button-dismissed",
+    "from": "background-work-button-open",
+    "steps": [
+      {
+        "waitFor": "background-work-button-open-tooltip"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "background-work-button-keyboard-focused",
+    "from": "background-work-button-base",
+    "steps": [
+      {
+        "key": "Tab"
+      },
+      {
+        "waitFor": "background-work-button-base-tooltip"
+      }
+    ]
+  },
+  {
+    "id": "background-work-button-clicked",
+    "from": "background-work-button-base",
+    "steps": [
+      {
+        "hover": "background-work-button-base"
+      },
+      {
+        "waitFor": "background-work-button-base-tooltip"
+      },
+      {
+        "press": "background-work-button-base"
+      },
+      {
+        "waitFor": "background-work-button-base-pressed"
+      }
+    ]
+  },
+  {
+    "id": "background-work-button-entered",
+    "from": "background-work-button-base",
+    "steps": [
+      {
+        "key": "Tab"
+      },
+      {
+        "waitFor": "background-work-button-base-tooltip"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "background-work-button-base-pressed"
+      }
+    ]
+  },
+  {
+    "id": "background-work-button-spaced",
+    "from": "background-work-button-base",
+    "steps": [
+      {
+        "key": "Tab"
+      },
+      {
+        "waitFor": "background-work-button-base-tooltip"
+      },
+      {
+        "key": "Space"
+      },
+      {
+        "waitFor": "background-work-button-base-pressed"
+      }
+    ]
+  },
+  {
+    "id": "background-work-button-rtl-hovered",
+    "from": "background-work-button-rtl-narrow",
+    "steps": [
+      {
+        "hover": "background-work-button-rtl-narrow"
+      },
+      {
+        "waitFor": "background-work-button-rtl-narrow-tooltip"
+      }
+    ]
+  },
+  {
+    "id": "background-work-button-override-hovered",
+    "from": "background-work-button-open",
+    "steps": [
+      {
+        "waitFor": "background-work-button-open-tooltip"
+      }
+    ]
+  },
+  {
+    "id": "background-work-button-disabled-hovered",
+    "from": "background-work-button-disabled",
+    "steps": [
+      {
+        "hover": "background-work-button-disabled"
+      },
+      {
+        "key": "Tab"
+      }
+    ]
+  }
+]

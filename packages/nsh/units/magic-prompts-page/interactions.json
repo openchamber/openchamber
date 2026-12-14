@@ -1,0 +1,143 @@
+[
+  {
+    "id": "magic-prompts-page-project-inherited",
+    "from": "magic-prompts-page-global-overrides",
+    "steps": [
+      {
+        "press": "magic-prompts-page-scope-project"
+      },
+      {
+        "waitFor": "magic-prompts-page-git.commit.generate.visible-field"
+      }
+    ]
+  },
+  {
+    "id": "magic-prompts-page-scope-keyboard",
+    "from": "magic-prompts-page-global-overrides",
+    "steps": [
+      {
+        "focus": "magic-prompts-page-scope-project"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "magic-prompts-page-git.commit.generate.visible-field"
+      }
+    ]
+  },
+  {
+    "id": "magic-prompts-page-project-error",
+    "from": "magic-prompts-page-project-invalid",
+    "steps": [
+      {
+        "press": "magic-prompts-page-scope-project"
+      },
+      {
+        "waitFor": "magic-prompts-page-error"
+      }
+    ]
+  },
+  {
+    "id": "magic-prompts-page-project-retry",
+    "from": "magic-prompts-page-project-invalid",
+    "steps": [
+      {
+        "press": "magic-prompts-page-scope-project"
+      },
+      {
+        "waitFor": "magic-prompts-page-retry"
+      },
+      {
+        "press": "magic-prompts-page-retry"
+      },
+      {
+        "waitFor": "magic-prompts-page-git.commit.generate.visible-field"
+      }
+    ]
+  },
+  {
+    "id": "magic-prompts-page-invalid-draft",
+    "from": "magic-prompts-page",
+    "steps": [
+      {
+        "waitFor": "magic-prompts-page-git.commit.generate.visible-field"
+      },
+      {
+        "type": "magic-prompts-page-git.commit.generate.visible-field",
+        "text": " "
+      }
+    ]
+  },
+  {
+    "id": "magic-prompts-page-save-in-flight",
+    "from": "magic-prompts-page-saving",
+    "steps": [
+      {
+        "waitFor": "magic-prompts-page-git.commit.generate.visible-field"
+      },
+      {
+        "type": "magic-prompts-page-git.commit.generate.visible-field",
+        "text": "First draft"
+      },
+      {
+        "press": "magic-prompts-page-git.commit.generate.visible-save"
+      }
+    ]
+  },
+  {
+    "id": "magic-prompts-page-reset-in-flight",
+    "from": "magic-prompts-page-resetting",
+    "steps": [
+      {
+        "waitFor": "magic-prompts-page-git.commit.generate.visible-field"
+      },
+      {
+        "press": "magic-prompts-page-git.commit.generate.visible-reset"
+      }
+    ]
+  },
+  {
+    "id": "magic-prompts-page-reset-all-in-flight",
+    "from": "magic-prompts-page-resetting",
+    "steps": [
+      {
+        "waitFor": "magic-prompts-page-git.commit.generate.visible-field"
+      },
+      {
+        "press": "magic-prompts-page-reset-all"
+      }
+    ]
+  },
+  {
+    "id": "magic-prompts-page-save-rejected",
+    "from": "magic-prompts-page-write-error",
+    "steps": [
+      {
+        "waitFor": "magic-prompts-page-git.commit.generate.visible-field"
+      },
+      {
+        "type": "magic-prompts-page-git.commit.generate.visible-field",
+        "text": "Keep this draft"
+      },
+      {
+        "press": "magic-prompts-page-git.commit.generate.visible-save"
+      }
+    ]
+  },
+  {
+    "id": "magic-prompts-page-remove-project-override",
+    "from": "magic-prompts-page-project-overrides",
+    "steps": [
+      {
+        "press": "magic-prompts-page-scope-project"
+      },
+      {
+        "waitFor": "magic-prompts-page-git.commit.generate.visible-field"
+      },
+      {
+        "press": "magic-prompts-page-git.commit.generate.visible-reset"
+      }
+    ]
+  }
+]

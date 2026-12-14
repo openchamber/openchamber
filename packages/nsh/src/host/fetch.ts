@@ -1,4 +1,8 @@
-import { getRuntimeApiBaseUrl, IN_APP_ORIGIN } from "../state/runtime-switch";
+import { platform } from "nsh";
+import { Routes } from "openchamber-native";
+
+import { getRuntimeApiBaseUrl, getRuntimeKey, IN_APP_ORIGIN } from "../state/runtime-switch";
+import { terminalTrace, terminalTraceRuntime, terminalTraceUrl } from "../testbuild/terminal-trace";
 import { acceptsEventStream, streamedRoute } from "./route-stream";
 
 const PARSE_BASE = "http://route.invalid";
@@ -14,6 +18,13 @@ type PageLocation = { location?: { origin?: string } };
 function pageOrigin(): string | undefined {
   // SAFETY: NSH declares no DOM; the host's window seam sets globalThis.location, with the runtime endpoint's origin, or leaves it unset.
   return (globalThis as PageLocation).location?.origin;
+}
+
+function routeOrigin(): string | undefined {
+  const origin = pageOrigin();
+  if (origin && origin !== "null") return origin;
+  const base = getRuntimeApiBaseUrl();
+  return URL.canParse(base) ? new URL(base).origin : origin;
 }
 
 function sameOriginPath(url: string, origin: string | undefined): string | null {
@@ -47,15 +58,12 @@ async function bridged(route: ServerRoute, input: FetchInput, init: RequestInit 
   const signal = initNamesSignal ? (init.signal ?? null) : input instanceof Request ? input.signal : null;
   if (signal?.aborted) throw aborted(signal);
   const method = request.method.toUpperCase();
-  const bytes = method === "GET" || method === "HEAD" ? null : new Uint8Array(await request.arrayBuffer());
   const headers: Array<{ name: string; value: string }> = [];
-  request.headers.forEach((value, name) => headers.push({ name, value }));
-  const { Routes } = await import("openchamber-native");
   const explicitBase = runtimeBase || (origin && origin !== IN_APP_ORIGIN ? origin : "");
   const expectedBase = explicitBase ? await Routes.connectedBase() : null;
   if (signal?.aborted) throw aborted(signal);
   const requestedBase = canonicalBase(explicitBase);
-  if (runtimeBase !== getRuntimeApiBaseUrl() || origin !== pageOrigin()
+  if (runtimeBase !== getRuntimeApiBaseUrl() || origin !== routeOrigin()
     || (explicitBase && (!expectedBase || !requestedBase || canonicalBase(expectedBase) !== requestedBase))) {
     throw new Error("The current runtime does not match the native connection");
   }
@@ -67,14 +75,40 @@ async function bridged(route: ServerRoute, input: FetchInput, init: RequestInit 
     }
     pathname = pathname.slice(prefix.length) || "/";
   }
-  if (method === "GET" && acceptsEventStream(request.headers)) return streamedRoute(`${pathname}${target.search}`, headers, expectedBase, signal);
+  const isolateSettings = platform.os === "macos" && pathname === "/api/config/settings";
+  request.headers.forEach((value, name) => {
+    if (!isolateSettings || name.toLowerCase() !== "content-length") headers.push({ name, value });
+  });
+  let bytes: Uint8Array | null = null;
+  if (isolateSettings && method === "PUT") {
+    const patch: unknown = await request.json();
+    if (!patch || typeof patch !== "object" || !("projects" in patch)) {
+      return Response.json({ error: "These preferences belong to this app's local profile." }, { status: 409 });
+    }
+    bytes = new TextEncoder().encode(JSON.stringify({ projects: patch.projects }));
+  } else if (method !== "GET" && method !== "HEAD") {
+    bytes = new Uint8Array(await request.arrayBuffer());
+  }
+  const fileDownload = pathname === "/api/fs/raw" && target.searchParams.get("download") === "true";
+  // The generated SDK subscribes without an Accept header. Buffering this never-ending response blocks the event reader.
+  const eventStream = pathname === "/api/event";
+  if (method === "GET" && eventStream && platform.os === "web") return hostFetch(input, init);
+  if (method === "GET" && (fileDownload || eventStream || acceptsEventStream(request.headers))) {
+    return streamedRoute(`${pathname}${target.search}`, headers, expectedBase, signal);
+  }
   const send = () => Routes.request(method, `${pathname}${target.search}`, headers, bytes && bytes.byteLength > 0 ? bytes : null, expectedBase);
   const answer = await sendUnlessAborted(send, signal);
   const responseHeaders = new Headers();
   for (const header of answer.headers) responseHeaders.append(header.name, header.value);
   const empty = method === "HEAD" || NO_BODY_STATUS.has(answer.status);
   const body = Array.isArray(answer.body) ? Uint8Array.from(answer.body) : answer.body;
-  return new Response(empty ? null : body, { status: answer.status, headers: responseHeaders });
+  const response = new Response(empty ? null : body, { status: answer.status, headers: responseHeaders });
+  if (!isolateSettings || !response.ok || empty) return response;
+  const settings: unknown = await response.json();
+  if (!settings || typeof settings !== "object") return Response.json({});
+  const fields = Object.fromEntries(Object.entries(settings).filter(([key]) =>
+    key === "projects" || key === "homeDirectory" || key === "opencodeBinary"));
+  return Response.json(fields, { status: response.status });
 }
 
 async function sendUnlessAborted<Answer>(send: () => Promise<Answer>, signal: AbortSignal | null): Promise<Answer> {
@@ -92,9 +126,54 @@ async function sendUnlessAborted<Answer>(send: () => Promise<Answer>, signal: Ab
 }
 
 export function bridgeFetch(input: FetchInput, init?: RequestInit): Promise<Response> {
-  const origin = pageOrigin();
+  const origin = routeOrigin();
   const route = serverRoute(input, origin);
-  return route === null ? hostFetch(input, init) : bridged(route, input, init, origin, getRuntimeApiBaseUrl());
+  const runtimeBase = route === null ? "" : getRuntimeApiBaseUrl();
+  const send = () => route === null ? hostFetch(input, init) : bridged(route, input, init, origin, runtimeBase);
+  const trace = terminalTrace();
+  if (!trace) return send();
+  const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+  if (method.toUpperCase() !== "POST") return send();
+  const url = input instanceof Request ? input.url : input instanceof URL ? input.href : input;
+  if (!URL.canParse(url, PARSE_BASE)) return send();
+  const requested = new URL(url, PARSE_BASE);
+  const step = requested.pathname.endsWith("/api/terminal/create") ? "create"
+    : /\/api\/terminal\/[^/]+\/resize$/.test(requested.pathname) ? "resize"
+    : requested.pathname.endsWith("/auth/url-token") ? "stream.auth"
+    : null;
+  if (!step) return send();
+  // The shared terminal API sends JSON text. Read only the diagnostic fields.
+  const { cwd, sessionId, cols, rows } = typeof init?.body === "string" && step !== "stream.auth"
+    ? readTerminalRequest(init.body) : {};
+  const details = {
+    url: terminalTraceUrl(url, runtimeBase || origin || PARSE_BASE),
+    runtime: terminalTraceRuntime(getRuntimeKey()),
+    transport: route ? "native-hub" : "host-fetch",
+    cwd, sessionId, cols, rows,
+  };
+  trace.log(`${step}.request`, details);
+  return send().then((response) => {
+    trace.log(`${step}.response`, { ...details, status: response.status });
+    return response;
+  }, (error: unknown) => {
+    trace.log(`${step}.response`, { ...details, status: null });
+    throw error;
+  });
+}
+
+function readTerminalRequest(text: string) {
+  try {
+    const body: unknown = JSON.parse(text);
+    if (!body || typeof body !== "object") return {};
+    return {
+      cwd: "cwd" in body && typeof body.cwd === "string" ? body.cwd : undefined,
+      sessionId: "sessionId" in body && typeof body.sessionId === "string" ? body.sessionId : undefined,
+      cols: "cols" in body && typeof body.cols === "number" ? body.cols : undefined,
+      rows: "rows" in body && typeof body.rows === "number" ? body.rows : undefined,
+    };
+  } catch {
+    return {};
+  }
 }
 
 globalThis.fetch = bridgeFetch;

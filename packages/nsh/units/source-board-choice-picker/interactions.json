@@ -1,0 +1,255 @@
+[
+  {
+    "id": "source-board-choice-picker-tooltip-shown",
+    "from": "source-board-choice-picker-base",
+    "steps": [
+      { "hover": "source-board-choice-picker-base" },
+      { "waitFor": "source-board-choice-picker-base-tooltip" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-pointer-highlight",
+    "from": "source-board-choice-picker-base",
+    "steps": [
+      { "press": "source-board-choice-picker-base" },
+      { "waitFor": "source-board-choice-picker-base-row-design" },
+      { "hover": "source-board-choice-picker-base-row-design" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-multi-draft",
+    "from": "source-board-choice-picker-base",
+    "steps": [
+      { "press": "source-board-choice-picker-base" },
+      { "waitFor": "source-board-choice-picker-base-row-design" },
+      { "press": "source-board-choice-picker-base-row-design" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-multi-committed",
+    "from": "source-board-choice-picker-base",
+    "steps": [
+      { "press": "source-board-choice-picker-base" },
+      { "waitFor": "source-board-choice-picker-base-row-design" },
+      { "press": "source-board-choice-picker-base-row-design" },
+      { "press": "source-board-choice-picker-base-row-build" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-outside-dismissed",
+    "from": "source-board-choice-picker-base",
+    "steps": [
+      { "press": "source-board-choice-picker-base" },
+      { "waitFor": "source-board-choice-picker-base-row-release" },
+      { "press": "source-board-choice-picker-base-row-release" },
+      { "press": "source-board-choice-picker-outside" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-keyboard-highlight",
+    "from": "source-board-choice-picker-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "source-board-choice-picker-base-row-archived" },
+      { "key": "ArrowDown" },
+      { "key": "ArrowDown" },
+      { "key": "ArrowUp" },
+      { "key": "Control+n" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-keyboard-picked",
+    "from": "source-board-choice-picker-single",
+    "steps": [
+      { "press": "source-board-choice-picker-single" },
+      { "waitFor": "source-board-choice-picker-single-row-release" },
+      { "key": "End" },
+      { "key": "Home" },
+      { "key": "Control+n" },
+      { "key": "Control+p" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-reopened-by-keyboard",
+    "from": "source-board-choice-picker-base",
+    "steps": [
+      { "press": "source-board-choice-picker-base" },
+      { "waitFor": "source-board-choice-picker-base-row-build" },
+      { "type": "source-board-choice-picker-base-search", "text": "des" },
+      { "waitFor": "source-board-choice-picker-base-row-design" },
+      { "key": "Escape" },
+      { "key": "Enter" },
+      { "waitFor": "source-board-choice-picker-base-row-build" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-tab-dismissed",
+    "from": "source-board-choice-picker-base",
+    "steps": [
+      { "press": "source-board-choice-picker-base" },
+      { "waitFor": "source-board-choice-picker-base-row-build" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-filtered",
+    "from": "source-board-choice-picker-base",
+    "steps": [
+      { "press": "source-board-choice-picker-base" },
+      { "waitFor": "source-board-choice-picker-base-row-archived" },
+      { "type": "source-board-choice-picker-base-search", "text": "desgn" },
+      { "waitFor": "source-board-choice-picker-base-row-design" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-no-matches",
+    "from": "source-board-choice-picker-base",
+    "steps": [
+      { "press": "source-board-choice-picker-base" },
+      { "waitFor": "source-board-choice-picker-base-row-build" },
+      { "type": "source-board-choice-picker-base-search", "text": "xyz" },
+      { "waitFor": "source-board-choice-picker-base-empty" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-merged",
+    "from": "source-board-choice-picker-concurrent",
+    "steps": [
+      { "press": "source-board-choice-picker-concurrent" },
+      { "waitFor": "source-board-choice-picker-concurrent-row-design" },
+      { "press": "source-board-choice-picker-concurrent-row-archived" },
+      { "press": "source-board-choice-picker-concurrent-row-design" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-end-revealed",
+    "from": "source-board-choice-picker-scroll",
+    "steps": [
+      { "press": "source-board-choice-picker-scroll" },
+      { "waitFor": "source-board-choice-picker-scroll-row-label-1" },
+      { "key": "End" },
+      { "waitFor": "source-board-choice-picker-scroll-row-label-20" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-sheet-filtered",
+    "from": "source-board-choice-picker-sheet",
+    "steps": [
+      { "press": "source-board-choice-picker-sheet" },
+      { "waitFor": "source-board-choice-picker-sheet-row-build" },
+      { "press": "source-board-choice-picker-sheet-search" },
+      { "key": "r" },
+      { "key": "e" },
+      { "key": "l" },
+      { "waitFor": "source-board-choice-picker-sheet-row-release" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-sheet-committed",
+    "from": "source-board-choice-picker-sheet",
+    "steps": [
+      { "press": "source-board-choice-picker-sheet" },
+      { "waitFor": "source-board-choice-picker-sheet-row-design" },
+      { "press": "source-board-choice-picker-sheet-row-design" },
+      { "press": "panel-close" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-sheet-single-committed",
+    "from": "source-board-choice-picker-sheet-single",
+    "steps": [
+      { "press": "source-board-choice-picker-sheet-single" },
+      { "waitFor": "source-board-choice-picker-sheet-single-row-release" },
+      { "press": "source-board-choice-picker-sheet-single-row-release" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-loading-visible",
+    "from": "source-board-choice-picker-loading",
+    "steps": [
+      { "press": "source-board-choice-picker-loading" },
+      { "waitFor": "source-board-choice-picker-loading-loading" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-error-visible",
+    "from": "source-board-choice-picker-error",
+    "steps": [
+      { "press": "source-board-choice-picker-error" },
+      { "waitFor": "source-board-choice-picker-error-error" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-empty-visible",
+    "from": "source-board-choice-picker-empty",
+    "steps": [
+      { "press": "source-board-choice-picker-empty" },
+      { "waitFor": "source-board-choice-picker-empty-empty" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-sheet-loading-visible",
+    "from": "source-board-choice-picker-sheet-loading",
+    "steps": [
+      { "press": "source-board-choice-picker-sheet-loading" },
+      { "waitFor": "source-board-choice-picker-sheet-loading-loading" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-sheet-error-visible",
+    "from": "source-board-choice-picker-sheet-error",
+    "steps": [
+      { "press": "source-board-choice-picker-sheet-error" },
+      { "waitFor": "source-board-choice-picker-sheet-error-error" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-sheet-empty-visible",
+    "from": "source-board-choice-picker-sheet-empty",
+    "steps": [
+      { "press": "source-board-choice-picker-sheet-empty" },
+      { "waitFor": "source-board-choice-picker-sheet-empty-empty" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-narrow-visible",
+    "from": "source-board-choice-picker-narrow",
+    "steps": [
+      { "press": "source-board-choice-picker-narrow" },
+      { "waitFor": "source-board-choice-picker-narrow-row-build" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-rtl-visible",
+    "from": "source-board-choice-picker-rtl",
+    "steps": [
+      { "press": "source-board-choice-picker-rtl" },
+      { "waitFor": "source-board-choice-picker-rtl-row-build" }
+    ]
+  },
+  {
+    "id": "source-board-choice-picker-disabled-press",
+    "from": "source-board-choice-picker-disabled",
+    "steps": [{ "press": "source-board-choice-picker-disabled" }]
+  },
+  {
+    "id": "source-board-choice-picker-busy-press",
+    "from": "source-board-choice-picker-busy",
+    "steps": [{ "press": "source-board-choice-picker-busy" }]
+  },
+  {
+    "id": "source-board-choice-picker-sheet-disabled-press",
+    "from": "source-board-choice-picker-sheet-disabled",
+    "steps": [{ "press": "source-board-choice-picker-sheet-disabled" }]
+  },
+  {
+    "id": "source-board-choice-picker-sheet-busy-press",
+    "from": "source-board-choice-picker-sheet-busy",
+    "steps": [{ "press": "source-board-choice-picker-sheet-busy" }]
+  }
+]

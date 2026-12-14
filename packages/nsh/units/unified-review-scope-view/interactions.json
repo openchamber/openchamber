@@ -1,0 +1,7 @@
+[
+  { "id": "branch-retry", "from": "branch-error", "steps": [{ "press": "review-scope-retry" }] },
+  { "id": "branch-review-disabled", "from": "branch-submitting", "steps": [{ "press": "review-scope-review" }] },
+  { "id": "branch-walkthrough", "from": "branch-narrow", "steps": [{ "focus": "review-scope-walkthrough" }, { "key": "Enter" }] },
+  { "id": "pr-keyboard-step", "from": "pr-stepping", "steps": [{ "press": "review-scope-pulls-pr-team/project#17" }, { "waitFor": "review-scope-accordion" }, { "key": "Alt+ArrowDown" }, { "key": "Alt+ArrowDown" }] },
+  { "id": "pr-keyboard-mark", "from": "pr-stepping", "steps": [{ "press": "review-scope-pulls-pr-team/project#17" }, { "waitFor": "review-scope-accordion" }, { "key": "Alt+ArrowDown" }, { "key": "Alt+ArrowDown" }, { "key": "Alt+Shift+ArrowDown" }] }
+]

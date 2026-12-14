@@ -1,0 +1,3 @@
+[
+  { "id": "web-search-consent-allow-hovered", "from": "web-search-consent-card-choice", "steps": [{ "hover": "web-search-consent-card-choice-option-allow" }] }
+]

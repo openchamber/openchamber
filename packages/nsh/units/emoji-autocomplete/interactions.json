@@ -1,0 +1,9 @@
+[
+  { "id": "emoji-autocomplete-hover-row", "from": "emoji-autocomplete-smile", "steps": [{ "hover": "emoji-autocomplete-smile-row-2" }] },
+  { "id": "emoji-autocomplete-arrow-down", "from": "emoji-autocomplete-smile", "steps": [{ "press": "emoji-autocomplete-smile-key-ArrowDown" }] },
+  { "id": "emoji-autocomplete-arrow-up-wraps", "from": "emoji-autocomplete-smile", "steps": [{ "press": "emoji-autocomplete-smile-key-ArrowUp" }] },
+  { "id": "emoji-autocomplete-enter-picks", "from": "emoji-autocomplete-smile", "steps": [{ "press": "emoji-autocomplete-smile-key-ArrowDown" }, { "press": "emoji-autocomplete-smile-key-Enter" }] },
+  { "id": "emoji-autocomplete-escape-closes", "from": "emoji-autocomplete-smile", "steps": [{ "press": "emoji-autocomplete-smile-key-Escape" }] },
+  { "id": "emoji-autocomplete-scrolls-to-selection", "from": "emoji-autocomplete-long", "steps": [{ "press": "emoji-autocomplete-long-key-ArrowUp" }] },
+  { "id": "emoji-autocomplete-press-row", "from": "emoji-autocomplete-one", "steps": [{ "press": "emoji-autocomplete-one-row-0" }] }
+]

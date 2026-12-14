@@ -1,0 +1,27 @@
+[
+  {
+    "id": "sortable-visibility-hover-handle",
+    "from": "sortable-visibility-base",
+    "steps": [{ "hover": "sortable-visibility-base-handle-git" }, { "waitFor": "sortable-visibility-base-tooltip-git" }]
+  },
+  {
+    "id": "sortable-visibility-keyboard-lifted",
+    "from": "sortable-visibility-base",
+    "steps": [{ "focus": "sortable-visibility-base-handle-git" }, { "key": "Enter" }, { "key": "ArrowDown" }]
+  },
+  {
+    "id": "sortable-visibility-keyboard-dropped",
+    "from": "sortable-visibility-base",
+    "steps": [{ "focus": "sortable-visibility-base-handle-git" }, { "key": "Enter" }, { "key": "ArrowDown" }, { "key": "Enter" }]
+  },
+  {
+    "id": "sortable-visibility-keyboard-cancelled",
+    "from": "sortable-visibility-base",
+    "steps": [{ "focus": "sortable-visibility-base-handle-git" }, { "key": "Enter" }, { "key": "ArrowDown" }, { "key": "Escape" }]
+  },
+  {
+    "id": "sortable-visibility-toggle",
+    "from": "sortable-visibility-base",
+    "steps": [{ "press": "sortable-visibility-base-check-terminal" }]
+  }
+]

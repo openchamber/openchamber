@@ -1,0 +1,12 @@
+[
+  { "id": "tool-diff-file-focus", "from": "tool-diff", "steps": [{ "focus": "tool-diff-diff-fallback-0-file" }] },
+  { "id": "tool-diff-file-hover", "from": "tool-diff", "steps": [{ "hover": "tool-diff-diff-fallback-0-file" }] },
+  { "id": "tool-diff-mode-change", "from": "tool-diff", "steps": [{ "focus": "tool-diff-diff-fallback-0-mode" }, { "key": "Space" }] },
+  { "id": "tool-diff-header-mode-change", "from": "tool-diff-header", "steps": [{ "press": "tool-diff-header-diff-fallback-0-mode" }] },
+  { "id": "tool-diff-changes-focus", "from": "tool-diff", "steps": [{ "focus": "tool-diff-diff-fallback-0-changes" }] },
+  { "id": "tool-opencode-raw", "from": "tool-opencode", "steps": [{ "focus": "tool-opencode-raw-toggle" }, { "key": "Enter" }] },
+  { "id": "tool-opencode-restored", "from": "tool-opencode", "steps": [{ "press": "tool-opencode-raw-toggle" }, { "press": "tool-opencode-raw-toggle" }] },
+  { "id": "tool-openchamber-raw", "from": "tool-openchamber-error", "steps": [{ "press": "tool-openchamber-error-raw-toggle" }] },
+  { "id": "tool-secret-raw", "from": "tool-secret-file", "steps": [{ "press": "tool-secret-file-raw-toggle" }] },
+  { "id": "tool-diagnostics-uk", "from": "tool-write-diagnostics", "steps": [{ "press": "tool-show-uk" }] }
+]

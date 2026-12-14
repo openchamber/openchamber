@@ -1,82 +1,178 @@
-import { assignFilenames } from "../ui/composer/attachments";
+import { getChatDraftIdentityKey, readChatDraftClaimingFolderDraft, subscribeChatDraftDeletion, writeChatDraft, type ChatDraftIdentity } from "@/lib/chatDraftPersistence";
+import { isMentionEntryInText } from "@/components/chat/composer/language/mentions";
+import { signal, untracked } from "nsh";
+
+import { assignFilenames, citationsIn } from "../ui/composer/attachments";
 import type { Attachment } from "../ui/composer/attachments";
 
-export type LiveDraft = { text: string; attachments: Attachment[] };
+export type LiveDraft = { text: string; confirmedMentions?: string[]; attachments: Attachment[] };
 
 const empty = (): LiveDraft => ({ text: "", attachments: [] });
 const key = (name: string) => name.trim().toLowerCase();
-const citations = (text: string) => new Set([...text.matchAll(/\[([^\]\n]+)\]/g)].map((match) => key(match[1])));
+const isEmpty = (draft: LiveDraft) => draft.text.trim().length === 0 && draft.attachments.length === 0;
+
+/**
+ * `kept` with `incoming` added: incoming attachments it lacks, renamed (and their citations in the
+ * incoming text) where a name is taken, and the incoming text after its own with a blank line
+ * between, unless the two are the same (React's `restoreDraft` in `useComposerDraft.ts`).
+ */
+function merge(kept: LiveDraft, incoming: LiveDraft): LiveDraft {
+  const keptFiles = citationsIn(kept.text, kept.attachments);
+  const incomingFiles = citationsIn(incoming.text, incoming.attachments);
+  if (isEmpty(kept)) return { ...incoming, attachments: incomingFiles };
+  if (isEmpty(incoming)) return { ...kept, attachments: keptFiles };
+  const present = new Set(keptFiles.map((attachment) => attachment.id));
+  const used = keptFiles.map((attachment) => attachment.filename);
+  const additions: Attachment[] = [];
+  const renamed = new Map<string, string>();
+  for (const attachment of incomingFiles) {
+    if (present.has(attachment.id)) continue;
+    const original = attachment.filename;
+    const filename = used.some((name) => key(name) === key(original))
+      ? assignFilenames([{ name: original }], used)[0]
+      : original;
+    if (filename !== original) renamed.set(key(original), filename);
+    used.push(filename);
+    additions.push({ ...attachment, filename });
+  }
+  // One pass, each citation by its own name: renaming one after another would rename a citation
+  // again when an earlier rename produced a name that is itself renamed.
+  const incomingText = incoming.text.replace(/\[([^\]\n]+)\]/g, (citation, name: string) => {
+    const filename = renamed.get(key(name));
+    return filename === undefined ? citation : `[${filename}]`;
+  });
+  const text = kept.text.trim().length > 0 && kept.text !== incomingText
+    ? [kept.text, incomingText].filter((part) => part.trim().length > 0).join("\n\n")
+    : incomingText;
+  return { text, confirmedMentions: [...new Set([...(kept.confirmedMentions ?? []), ...(incoming.confirmedMentions ?? [])])], attachments: [...keptFiles, ...additions] };
+}
 
 export function createLiveDrafts() {
   const drafts = new Map<string, LiveDraft>();
-  const errors = new Map<string, string>();
-  const sends = new Map<string, number>();
-  const sending = new Map<string, number>();
+  const identities = new Map<string, ChatDraftIdentity>();
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const persist = (session: string) => {
+    clearTimeout(timers.get(session));
+    timers.delete(session);
+    const identity = identities.get(session);
+    if (!identity) return;
+    const draft = drafts.get(session);
+    writeChatDraft(identity, draft?.text ?? "", draft?.confirmedMentions ?? []);
+  };
+  const flush = (session: string) => {
+    if (timers.has(session)) persist(session);
+  };
+  const bind = (session: string, identity: ChatDraftIdentity | null) => {
+    if (!identity || !session || identity.sessionId?.startsWith("btw-pending:")) return;
+    const previous = identities.get(session);
+    if (previous && getChatDraftIdentityKey(previous) === getChatDraftIdentityKey(identity)) return;
+    flush(session);
+    identities.set(session, identity);
+    const outgoing = drafts.get(session);
+    const saved = readChatDraftClaimingFolderDraft(identity);
+    if (saved.text) drafts.set(session, merge({
+      text: saved.text, confirmedMentions: [...saved.confirmedMentions], attachments: [],
+    }, outgoing ?? empty()));
+    if (outgoing) {
+      persist(session);
+      if (previous && outgoing.text) writeChatDraft(previous, "", []);
+    }
+  };
+  const deletions = new Set<(session: string) => void>();
+  subscribeChatDraftDeletion((deleted) => {
+    for (const [session, identity] of identities) {
+      if (getChatDraftIdentityKey(identity) !== getChatDraftIdentityKey(deleted)) continue;
+      clearTimeout(timers.get(session));
+      timers.delete(session);
+      drafts.delete(session);
+      for (const listener of deletions) listener(session);
+    }
+  });
+  const errors = signal<ReadonlyMap<string, string>>(new Map());
+  const sending = signal<ReadonlyMap<string, { token: number; scope: string; owner: string }>>(new Map());
+  let nextToken = 0;
+  const settled = (session: string, token: number): void => {
+    const pending = untracked(sending);
+    const send = pending.get(session);
+    if (send?.token !== token) return;
+    const next = new Map(pending);
+    next.delete(send.owner);
+    next.delete(send.scope);
+    sending.set(next);
+  };
+  const clearError = (session: string): void => {
+    const current = untracked(errors);
+    if (!current.has(session)) return;
+    const next = new Map(current);
+    next.delete(session);
+    errors.set(next);
+  };
+  const restore = (session: string, message: LiveDraft, token: number, owner = session): LiveDraft | null => {
+    if (untracked(sending).get(owner)?.token !== token) return null;
+    // As React restores a failed send: what was typed since, then the sent message.
+    const draft = merge(drafts.get(session) ?? empty(), message);
+    if (!isEmpty(draft)) drafts.set(session, draft);
+    persist(session);
+    return draft;
+  };
   return {
+    bind, flush,
+    onDelete(listener: (session: string) => void) {
+      deletions.add(listener);
+      return () => { deletions.delete(listener); };
+    },
     draft(session: string): LiveDraft {
       return drafts.get(session) ?? empty();
     },
-    edit(session: string, text: string, attachments: Attachment[]): void {
+    edit(session: string, text: string, attachments: Attachment[], entries = drafts.get(session)?.confirmedMentions ?? []): void {
       if (text.length === 0 && attachments.length === 0) drafts.delete(session);
-      else drafts.set(session, { text, attachments });
-      errors.delete(session);
+      else drafts.set(session, { text, attachments, confirmedMentions: entries.filter((entry) => isMentionEntryInText(entry, text)) });
+      clearTimeout(timers.get(session));
+      timers.set(session, setTimeout(() => persist(session), 500));
+      clearError(session);
     },
     move(from: string, to: string): void {
       if (from === to) return;
-      if (!drafts.has(to) && drafts.has(from)) drafts.set(to, drafts.get(from)!);
-      drafts.delete(from);
+      const moved = drafts.get(from);
+      if (moved) {
+        drafts.set(to, merge(drafts.get(to) ?? empty(), moved));
+        drafts.delete(from);
+        persist(to);
+        persist(from);
+      }
+      const current = untracked(errors);
+      const error = current.get(from);
+      if (error !== undefined) {
+        const next = new Map(current).set(to, error);
+        next.delete(from);
+        errors.set(next);
+      }
     },
-    sent(session: string): number | null {
-      if (sending.has(session)) return null;
-      const token = (sends.get(session) ?? 0) + 1;
-      sends.set(session, token);
-      sending.set(session, token);
+    isSending(session: string): boolean {
+      return sending().has(session);
+    },
+    sent(session: string, owner = session): number | null {
+      const pending = untracked(sending);
+      if (pending.has(owner) || pending.has(session)) return null;
+      const token = ++nextToken;
       drafts.delete(session);
-      errors.delete(session);
+      persist(session);
+      clearError(session);
+      const send = { token, scope: session, owner };
+      sending.set(new Map(pending).set(owner, send).set(session, send));
       return token;
     },
-    settled(session: string, token: number): void {
-      if (sending.get(session) === token) sending.delete(session);
-    },
-    failed(session: string, message: LiveDraft, error: string, token: number): LiveDraft | null {
-      if (sending.get(session) !== token) return null;
-      sending.delete(session);
-      const current = drafts.get(session) ?? empty();
-      if (current.text.trim().length === 0 && current.attachments.length === 0) {
-        drafts.set(session, message);
-        errors.set(session, error);
-        return message;
-      }
-      const present = new Set(current.attachments.map((attachment) => attachment.id));
-      const used = current.attachments.map((attachment) => attachment.filename);
-      const additions: Attachment[] = [];
-      let messageText = message.text;
-      for (const attachment of message.attachments) {
-        if (present.has(attachment.id)) continue;
-        const original = attachment.filename;
-        const filename = used.some((name) => key(name) === key(original))
-          ? assignFilenames([{ name: original }], used)[0]
-          : original;
-        if (filename !== original) messageText = messageText.replaceAll(`[${original}]`, `[${filename}]`);
-        used.push(filename);
-        additions.push({ ...attachment, filename });
-      }
-      let text = current.text.trim().length === 0 ? messageText : current.text;
-      const cited = citations(text);
-      for (const attachment of additions) {
-        if (cited.has(key(attachment.filename))) continue;
-        const lead = text.length > 0 && !/\s$/.test(text) ? " " : "";
-        text = `${text}${lead}[${attachment.filename}] `;
-        cited.add(key(attachment.filename));
-      }
-      if (text.length === 0 && additions.length === 0) return null;
-      const draft = { text, attachments: [...current.attachments, ...additions] };
-      drafts.set(session, draft);
-      errors.set(session, error);
+    settled,
+    restore,
+    failed(session: string, message: LiveDraft, error: string, token: number, owner = session): LiveDraft | null {
+      const draft = restore(session, message, token, owner);
+      if (!draft) return null;
+      errors.set(new Map(untracked(errors)).set(session, error));
+      settled(owner, token);
       return draft;
     },
     error(session: string): string | null {
-      return errors.get(session) ?? null;
+      return errors().get(session) ?? null;
     },
   };
 }

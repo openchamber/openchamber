@@ -1,0 +1,283 @@
+import { Text, effect, safeArea, signal, untracked, View } from "nsh";
+import type { JSX } from "nsh";
+
+import { subscribeMobilePlanRequests } from "@/apps/mobilePlanRequests";
+import type { MobilePlan } from "@/apps/mobilePlanRequests";
+import type { MobileChangesCommitRequest } from "@/apps/mobileChangesCommitRequest";
+import { connectMobileSettingsNavigation, MOBILE_SETTINGS_PAGES } from "@/apps/mobileSettingsNavigation";
+import type { MobileSettingsStage } from "@/apps/mobileSettingsNavigation";
+import { useOnMachineCheckoutReveal } from "@/hooks/useMachineCheckoutNavigation";
+import type { MobileChangesInitialDiff } from "@/hooks/useMobileChangesNavigation";
+import { connectMobileWorkspaceOpener, shownMobileWorkspaceTabs } from "@/lib/mobileWorkspaceTabs";
+import type { MobileWorkspaceTab } from "@/lib/mobileWorkspaceTabs";
+import { useGuestBadgeStore } from "@/lib/guests/badge-store";
+import type { DraftSpaceTarget } from "@/lib/spaces/space-creation-requests";
+import { isPluginContextPanelMode } from "@/lib/surfaces/modes";
+import { useUIStore } from "@/stores/useUIStore";
+import { selectWorkflowsSurfaceAvailable } from "@/lib/workflows/availability";
+import { useSessionUIStore } from "@/sync/session-ui-store";
+
+import { direction, translate } from "../../lib/i18n";
+import type { I18nKey } from "../../lib/i18n";
+import { bindParentSessionBack } from "../../mobile/native-chrome";
+import { memo, select, snapshot } from "../../state/bind";
+import { useHook } from "../../state/hooks/use-hook";
+import { ArchiveSessionsView } from "../../ui/archive-view";
+import { ErrorBoundary } from "../../ui/error-boundary/error-boundary";
+import { MobileAppScope } from "../../ui/mobile-app-scope";
+import type { MobileAppActions } from "../../ui/mobile-app-scope";
+import { MobileFullscreenSurface } from "../../ui/mobile-fullscreen-surface";
+import { MobileSessionsSheet } from "../../ui/mobile-sessions-sheet";
+import { MobileWorkspaceDrawer } from "../../ui/mobile-workspace-drawer";
+import type { MobileWorkspaceDrawerProps } from "../../ui/mobile-workspace-drawer";
+import type { MobileFilesAPI, MobileFilesSurfaceProps } from "../../ui/mobile-files-surface";
+import { NodePlanView } from "../../ui/node-plan-view";
+import { planSendHost } from "../../ui/plan-send";
+import { SavedPlanView } from "../../ui/saved-plan-view";
+import { useKnowledgeOwner } from "../context-panel/surfaces";
+import { ReceivedPagePanel } from "../../ui/received-page-panel";
+import { ScheduledTasksView } from "../../ui/scheduled-tasks-dialog";
+import { SourceBoardHost } from "../shell/source-board";
+import { UsageStatsView } from "../../ui/usage-stats-view";
+import { ThemeBackdrop } from "../../ui/theme-backdrop";
+import { MultirunScreen } from "../multirun/MultirunScreen";
+import { SettingsApp } from "../settings";
+import type { SettingsPageRegistry } from "../settings/registry";
+import { syncGuestScope } from "../shell/guest-scope";
+import { OverviewHost } from "../shell/overview";
+import type { DraftOptions } from "../sidebar/actions";
+import type { SidebarNative } from "../sidebar/native-source";
+import { edgeSwipe } from "./edge-swipe";
+import { phoneGuestTabs } from "./guest-tabs";
+import { MobileDeleteWorktreeHost } from "./delete-worktree";
+import { MobileShellHeader } from "./header";
+import { RUN_MODULES } from "./run-modules";
+import { mobileSessionsData } from "./sessions-sheet";
+
+type Surface = "archive" | "board" | "overview" | "scheduled" | "settings" | "usage";
+type Received = { receivedId: string; title: string };
+type ChangeRequest = { diff: MobileChangesInitialDiff } | { commit: MobileChangesCommitRequest };
+type ChangesOptions = Parameters<MobileAppActions["openChanges"]>[0];
+
+export type MobileShellCenterInput = {
+  registerParentSessionBack: (handler: (() => void) | null) => void;
+};
+
+export type MobileShellViewProps = {
+  center: (input: MobileShellCenterInput) => JSX.Element;
+  sessionId: string | null;
+  directory: string | null;
+  workspaceFiles?: MobileFilesAPI;
+  workspaceDirectory?: string | null;
+  workspaceDraftSpace?: DraftSpaceTarget | null;
+  renderWorkspaceChanges?: MobileWorkspaceDrawerProps["renderChanges"];
+  renderWorkspaceTerminal?: MobileWorkspaceDrawerProps["renderTerminal"];
+  renderWorkspaceEditor?: MobileFilesSurfaceProps["renderEditor"];
+  liveSessionTitle?: string | null;
+  onSessionsDrawerVisibilityChange?: (visible: boolean) => void;
+  onSelectSession: (sessionId: string) => void;
+  onNewSession?: (options: DraftOptions) => void;
+  onProjectChange?: (projectId: string, path: string) => void;
+  settingsPages?: SettingsPageRegistry;
+  native?: SidebarNative;
+  testID?: string;
+};
+
+const SURFACES = {
+  archive: "sessions.archivePage.title", board: "sourceBoard.title", overview: "overview.title", scheduled: "sessions.scheduledTasks.dialog.title", settings: "mobile.menu.settings", usage: "usageStats.title",
+} satisfies Record<Surface, I18nKey>;
+
+export function MobileShellView(props: MobileShellViewProps) {
+  const sessionsOpen = signal(false);
+  effect(() => { props.onSessionsDrawerVisibilityChange?.(sessionsOpen()); });
+  const workspaceOpen = signal(false);
+  const active = signal<Surface | null>(null);
+  const settingsStage = signal<MobileSettingsStage>("nav");
+  const plan = signal<MobilePlan | null>(null);
+  const received = signal<Received | null>(null);
+  const changes = signal<ChangeRequest | null>(null);
+  const order = select(useUIStore, (state) => state.mobileWorkspaceTabOrder);
+  const hidden = select(useUIStore, (state) => state.mobileWorkspaceHiddenTabs);
+  const runOverview = select(useUIStore, (state) => state.runOverviewKey);
+  const overviewAvailable = select(useUIStore, (state) => state.overviewFeatureAvailable);
+  // React's MobileWorkspaceDrawer: the Workflows tab shows once workflows exist for a directory.
+  const workflowsAvailable = select(useUIStore, selectWorkflowsSurfaceAvailable);
+  syncGuestScope();
+  const guestTabs = phoneGuestTabs();
+  const extensionTabs = memo(() => guestTabs().map((guest) => guest.mode));
+  const tabs = () => shownMobileWorkspaceTabs(order(), hidden(), extensionTabs());
+  const tab = signal<MobileWorkspaceTab>(tabs()[0] ?? "status");
+  const id = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
+  let previewBack: (() => boolean) | null = null;
+  let settingsBack: (() => boolean) | null = null;
+  let parentBack: (() => void) | null = null;
+
+  const sessions = mobileSessionsData({
+    native: props.native,
+    onSelectSession: (sessionId) => {
+      sessionsOpen.set(false);
+      props.onSelectSession(sessionId);
+    },
+    onNewSession: (options) => {
+      sessionsOpen.set(false);
+      props.onNewSession?.(options);
+    },
+    onProjectChange: props.onProjectChange,
+  });
+
+  const closeSurface = () => { active.set(null); plan.set(null); };
+  const openSettings = (stage: MobileSettingsStage) => { settingsStage.set(stage); active.set("settings"); };
+  const openWorkspace = () => {
+    const current = tab();
+    if (!tabs().some((entry) => entry === current) && current !== "workflows" && current !== "pages") tab.set(tabs()[0] ?? "status");
+    workspaceOpen.set(true);
+  };
+  const openFiles = () => { changes.set(null); tab.set("files"); workspaceOpen.set(true); };
+  const openChanges = (options: ChangesOptions = {}) => {
+    const { diffPath, staged, ...location } = options;
+    changes.set(diffPath ? { diff: { ...location, path: diffPath, staged: staged === true } } : null);
+    tab.set("changes");
+    workspaceOpen.set(true);
+  };
+  const showChat = () => {
+    received.set(null);
+    closeSurface();
+    workspaceOpen.set(false);
+    sessionsOpen.set(false);
+    snapshot(useUIStore).setRunOverviewKey(null);
+  };
+  const actions: MobileAppActions = {
+    showChat, openChanges, openFiles, openSourceBoard: () => active.set("board"), openPlan: plan.set, openReceivedPage: received.set,
+  };
+  const leave = () => { closeSurface(); sessionsOpen.set(false); };
+  const openSessionsFromEdge = () => sessionsOpen.set(true);
+  const swipe = edgeSwipe({
+    onLeftEdgeSwipe: () => (direction() === "rtl" ? openWorkspace() : openSessionsFromEdge()),
+    onRightEdgeSwipe: () => (direction() === "rtl" ? openSessionsFromEdge() : openWorkspace()),
+    enabled: () => !sessionsOpen() && !workspaceOpen() && active() === null,
+  });
+
+  const layerBack = (): boolean => {
+    if (received()) { received.set(null); return true; }
+    if (plan()) { plan.set(null); return true; }
+    if (active() === "settings" && settingsBack?.()) return true;
+    if (active()) { closeSurface(); return true; }
+    if (workspaceOpen()) {
+      if (tab() === "preview" && previewBack?.()) return true;
+      workspaceOpen.set(false);
+      return true;
+    }
+    if (sessionsOpen()) { sessionsOpen.set(false); return true; }
+    return false;
+  };
+  bindParentSessionBack({ onBack: layerBack, overviewOpen: () => runOverview() !== null, returnToParent: () => parentBack });
+
+  effect(() => connectMobileWorkspaceOpener((request) => {
+    if (request.tab === "changes" && request.commit) changes.set({ commit: { scope: "commit", directory: request.commit.directory } });
+    tab.set(request.tab);
+    workspaceOpen.set(true);
+  }));
+  effect(() => { if (runOverview()) sessionsOpen.set(false); });
+  effect(() => {
+    const current = tab();
+    if (isPluginContextPanelMode(current) && !extensionTabs().includes(current)) tab.set(untracked(tabs)[0] ?? "status");
+  });
+  effect(() => useSessionUIStore.subscribe((state, previous) => {
+    if (state.currentSessionId && state.currentSessionId !== previous.currentSessionId) snapshot(useUIStore).setRunOverviewKey(null);
+  }));
+  effect(() => subscribeMobilePlanRequests(plan.set));
+  effect(() => connectMobileSettingsNavigation(MOBILE_SETTINGS_PAGES, openSettings));
+  useHook(() => useOnMachineCheckoutReveal(() => { closeSurface(); sessionsOpen.set(true); }));
+  effect(() => { snapshot(useUIStore).setIsMobile(true); });
+
+  const footer = () => ({
+    instanceLabel: null,
+    onOpenSettings: () => openSettings("nav"),
+    onOpenUsage: () => active.set("usage"),
+    onOpenScheduled: () => active.set("scheduled"),
+    onOpenArchive: () => active.set("archive"),
+    onOpenOverview: overviewAvailable() ? () => active.set("overview") : undefined,
+    onOpenSourceBoard: actions.openSourceBoard,
+  });
+
+  const surface = (name: Surface) => {
+    switch (name) {
+      case "usage": return <UsageStatsView />;
+      case "scheduled": return <ScheduledTasksView layout="mobile" onLeave={(reason: string) => { leave(); if (reason === "file") openFiles(); }} />;
+      case "board": return <SourceBoardHost open mobile={{
+        sessionDirectory: props.sessionId ? (props.workspaceDirectory === undefined ? props.directory : props.workspaceDirectory) : null,
+        onLeave: leave,
+        onClose: closeSurface,
+      }} />;
+      case "settings": return <SettingsApp pages={props.settingsPages} testID={id("settings")} mobile={{
+        initialMobileStage: settingsStage(), registerBackHandler: (handler) => { settingsBack = handler; },
+        visiblePageSlugs: [...MOBILE_SETTINGS_PAGES], onClose: closeSurface,
+      }} />;
+      case "overview": return <OverviewHost mobile={{ onLeave: leave }} />;
+      case "archive": return <ArchiveSessionsView layout="mobile" onLeave={leave} />;
+    }
+  };
+  const openSurface = () => {
+    const name = active();
+    if (!name || (name === "overview" && !overviewAvailable())) return null;
+    const title = translate(SURFACES[name]);
+    const headerless = name === "board" || name === "settings";
+    return <MobileFullscreenSurface testID={id(`surface-${name}`)} open variant="fullscreen" dialogAlign="app" onClose={closeSurface}
+      ariaLabel={title} title={headerless ? undefined : name === "usage" ? (
+        <Text role="header" accessibilityLevel={2} class="truncate text-[16px] leading-[23px] font-medium text-foreground">{title}</Text>
+      ) : title} headerless={headerless}>
+      <ErrorBoundary>{surface(name)}</ErrorBoundary>
+    </MobileFullscreenSurface>;
+  };
+  const selectedPlan = (value: MobilePlan) => <MobileFullscreenSurface open variant="fullscreen" onClose={() => plan.set(null)} ariaLabel={value.title} title={value.title}>
+    <ErrorBoundary>{value.nodePlan ? <NodePlanView plan={value.nodePlan} /> : <SavedPlanView savedProjectPlan={{ projectRef: value.projectRef, planId: value.id }} {...planSendHost(value.projectRef, value.id)}
+      onClose={() => plan.set(null)} onNavigatedToChat={() => { closeSurface(); workspaceOpen.set(false); }} />}</ErrorBoundary>
+  </MobileFullscreenSurface>;
+  const selectedPage = (value: Received) => <MobileFullscreenSurface open variant="fullscreen" onClose={() => received.set(null)} ariaLabel={value.title} title={value.title}>
+    <ErrorBoundary><ReceivedPagePanel receivedId={value.receivedId} onAddedToChat={() => { received.set(null); workspaceOpen.set(false); }} /></ErrorBoundary>
+  </MobileFullscreenSurface>;
+
+  const knowledge = useKnowledgeOwner();
+  const drawer = () => {
+    const request = changes();
+    return <ErrorBoundary><MobileWorkspaceDrawer testID={id("workspace")} open={workspaceOpen()} onClose={() => workspaceOpen.set(false)}
+      tab={tab()} onTabChange={tab.set} registerPreviewBackHandler={(handler) => { previewBack = handler; }}
+      pendingChangesDiff={request && "diff" in request ? request.diff : null} pendingChangesCommit={request && "commit" in request ? request.commit : null}
+      onOpenPlan={plan.set} onOpenReceivedPage={received.set} variant="drawer" covered={Boolean(plan() || received() || active())}
+      tabOrder={order()} hiddenTabs={hidden()} setTabOrder={(next) => snapshot(useUIStore).setMobileWorkspaceTabOrder(next)}
+      workflowsShown={workflowsAvailable() && Boolean(props.workspaceDirectory === undefined ? props.directory : props.workspaceDirectory)}
+      directory={props.workspaceDirectory === undefined ? props.directory : props.workspaceDirectory} onOpenSession={props.onSelectSession}
+      filesProps={{ files: props.workspaceFiles, draftSpace: props.workspaceDraftSpace, renderEditor: props.renderWorkspaceEditor }}
+      renderChanges={props.renderWorkspaceChanges} renderTerminal={props.renderWorkspaceTerminal}
+      guestTabs={guestTabs()} clearGuestBadge={(guestId) => snapshot(useGuestBadgeStore).clearBadge(guestId)}
+      notesProps={knowledge()}
+      statusProps={{ sessionId: props.sessionId, directory: props.directory }} /></ErrorBoundary>;
+  };
+
+  return <MobileAppScope actions={actions}>
+    <View testID={props.testID} class="relative h-full flex-col bg-background text-foreground" style={{ direction: direction(), paddingLeft: safeArea().left, paddingRight: safeArea().right }}>
+      <ThemeBackdrop />
+      <MobileShellHeader testID={id("header")} onOpenSessions={() => sessionsOpen.set(true)} onOpenWorkspace={openWorkspace}
+        directory={props.directory} liveSessionTitle={props.liveSessionTitle ?? null} native={props.native} />
+      <View testID={id("chat")} class="relative min-h-0 flex-1 overflow-hidden" style={{ paddingBottom: "env(keyboard-inset-height)" }}
+        onTouchStart={swipe.onTouchStart} onTouchEnd={swipe.onTouchEnd} onTouchCancel={swipe.onTouchCancel}>
+        <ErrorBoundary>{() => props.center({ registerParentSessionBack: (handler) => { parentBack = handler; } })}</ErrorBoundary>
+        <ErrorBoundary><MultirunScreen modules={RUN_MODULES} testID={id("run")} /></ErrorBoundary>
+      </View>
+      <MobileSessionsSheet testID={id("sessions")} open={sessionsOpen()} onOpenChange={sessionsOpen.set} footer={footer()}
+        projects={sessions.projects()} reorderProjects={sessions.reorderProjects} sessionWorkEnabled={sessions.sessionWorkEnabled()}
+        settingsShortcut={sessions.settingsShortcut()} openNewSessionDraft={sessions.openNewSessionDraft}
+        manualProjects={sessions.manualProjects()} hasChats={sessions.hasChats()} attentionFocus={sessions.attentionFocus()}
+        clearAttentionFocus={sessions.clearAttentionFocus} settings={sessions.settings()} setSettings={sessions.setSettings}
+        customSections={sessions.customSections()} setSectionHidden={sessions.setSectionHidden}
+        canMarkAllRead={sessions.canMarkAllRead()} markAllRead={sessions.markAllRead} onSearchQueryChange={sessions.onSearchQueryChange}
+        onListActive={sessions.onListActive} subscribeDirectoryRequest={sessions.subscribeDirectoryRequest}
+        sidebarProps={sessions.sidebarProps()} listProps={sessions.listProps()}
+        renderDeleteWorktree={(target, onClose) => <MobileDeleteWorktreeHost testID={id("delete-worktree")} project={target.project} worktree={target.worktree} onClose={onClose} />} />
+      {drawer()}
+      {() => { const value = plan(); return value ? selectedPlan(value) : null; }}
+      {() => { const value = received(); return value ? selectedPage(value) : null; }}
+      {openSurface()}
+    </View>
+  </MobileAppScope>;
+}

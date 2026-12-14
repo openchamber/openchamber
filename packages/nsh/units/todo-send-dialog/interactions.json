@@ -1,0 +1,38 @@
+[
+  {
+    "id": "todo-send-dialog-session-goal",
+    "from": "todo-send-dialog-worktree-goal",
+    "steps": [
+      {
+        "press": "todo-send-dialog-worktree-goal-goal"
+      }
+    ]
+  },
+  {
+    "id": "todo-send-dialog-goal-by-label",
+    "from": "todo-send-dialog-worktree-goal",
+    "steps": [
+      {
+        "press": "todo-send-dialog-worktree-goal-goal-label"
+      }
+    ]
+  },
+  {
+    "id": "todo-send-dialog-cancel-focused",
+    "from": "todo-send-dialog-session",
+    "steps": [
+      {
+        "focus": "todo-send-dialog-session-cancel"
+      }
+    ]
+  },
+  {
+    "id": "todo-send-dialog-escaped",
+    "from": "todo-send-dialog-session",
+    "steps": [
+      {
+        "key": "Escape"
+      }
+    ]
+  }
+]

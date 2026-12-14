@@ -1,0 +1,27 @@
+[
+  {
+    "id": "glass-popup-motion-press-open",
+    "from": "glass-popup-motion-closed",
+    "steps": [
+      { "press": "glass-popup-motion-closed-toggle" },
+      { "waitFor": "glass-popup-motion-closed-glass" }
+    ]
+  },
+  {
+    "id": "glass-popup-motion-press-close",
+    "from": "glass-popup-motion-brief",
+    "steps": [
+      { "press": "glass-popup-motion-brief-close" },
+      { "waitFor": "glass-popup-motion-brief-exited" }
+    ]
+  },
+  {
+    "id": "glass-popup-motion-keyboard-open",
+    "from": "glass-popup-motion-closed",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "glass-popup-motion-closed-glass" }
+    ]
+  }
+]

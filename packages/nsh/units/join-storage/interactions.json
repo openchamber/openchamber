@@ -1,0 +1,22 @@
+[
+  {
+    "id": "join-storage-code-typed",
+    "from": "join-storage-code-waiting",
+    "steps": [{ "press": "join-storage-code-waiting-show-typed" }, { "waitFor": "join-storage-code-waiting-code" }]
+  },
+  {
+    "id": "join-storage-kit-open",
+    "from": "join-storage-base",
+    "steps": [{ "press": "join-storage-base-with-kit" }, { "waitFor": "join-storage-base-kit" }]
+  },
+  {
+    "id": "join-storage-kit-typed",
+    "from": "join-storage-kit-open",
+    "steps": [{ "type": "join-storage-base-kit", "text": "OCRK1-ABCD-EFGH-JKLM-NPQR" }]
+  },
+  {
+    "id": "join-storage-kit-closed",
+    "from": "join-storage-kit-open",
+    "steps": [{ "press": "join-storage-base-with-kit" }]
+  }
+]

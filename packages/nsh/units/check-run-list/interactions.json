@@ -1,0 +1,43 @@
+[
+  {
+    "id": "check-run-list-press-toggle",
+    "from": "check-run-list-base",
+    "steps": [
+      { "press": "check-run-list-base-run-0-trigger" },
+      { "waitFor": "check-run-list-base-run-0-step-1" },
+      { "press": "check-run-list-base-run-0-step-1" },
+      { "waitFor": "check-run-list-base-run-0-step-1-details" },
+      { "press": "check-run-list-base-run-0-trigger" },
+      { "press": "check-run-list-base-run-0-trigger" },
+      { "waitFor": "check-run-list-base-run-0-step-1-details" },
+      { "press": "check-run-list-base-run-0-step-1" }
+    ]
+  },
+  {
+    "id": "check-run-list-keyboard-expand",
+    "from": "check-run-list-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "check-run-list-base-run-0-link" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "check-run-list-base-run-0-step-1-details" }
+    ]
+  },
+  {
+    "id": "check-run-list-link-hover",
+    "from": "check-run-list-expanded",
+    "steps": [
+      { "hover": "check-run-list-expanded-run-0-link" }
+    ]
+  },
+  {
+    "id": "check-run-list-link-press",
+    "from": "check-run-list-expanded",
+    "steps": [
+      { "press": "check-run-list-expanded-run-0-link" }
+    ]
+  }
+]

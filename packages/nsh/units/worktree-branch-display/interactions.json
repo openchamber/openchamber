@@ -1,0 +1,106 @@
+[
+  {
+    "id": "rename-tooltip",
+    "from": "worktree-branch-display-base",
+    "steps": [
+      { "hover": "worktree-branch-display-base-edit" },
+      { "waitFor": "worktree-branch-display-base-edit-tooltip" }
+    ]
+  },
+  {
+    "id": "edit-branch",
+    "from": "worktree-branch-display-base",
+    "steps": [
+      { "press": "worktree-branch-display-base-edit" },
+      { "waitFor": "worktree-branch-display-base-input" }
+    ]
+  },
+  {
+    "id": "save-tooltip",
+    "from": "worktree-branch-display-editing",
+    "steps": [
+      { "hover": "worktree-branch-display-editing-save" },
+      { "waitFor": "worktree-branch-display-editing-save-tooltip" }
+    ]
+  },
+  {
+    "id": "cancel-tooltip",
+    "from": "worktree-branch-display-editing",
+    "steps": [
+      { "hover": "worktree-branch-display-editing-cancel" },
+      { "waitFor": "worktree-branch-display-editing-cancel-tooltip" }
+    ]
+  },
+  {
+    "id": "cancel-rename",
+    "from": "worktree-branch-display-base",
+    "steps": [
+      { "press": "worktree-branch-display-base-edit" },
+      { "type": "worktree-branch-display-base-input", "text": "-local" },
+      { "press": "worktree-branch-display-base-cancel" },
+      { "waitFor": "worktree-branch-display-base-edit" }
+    ]
+  },
+  {
+    "id": "escape-rename",
+    "from": "worktree-branch-display-base",
+    "steps": [
+      { "press": "worktree-branch-display-base-edit" },
+      { "waitFor": "worktree-branch-display-base-input" },
+      { "key": "Escape" },
+      { "waitFor": "worktree-branch-display-base-edit" }
+    ]
+  },
+  {
+    "id": "unchanged-rename",
+    "from": "worktree-branch-display-base",
+    "steps": [
+      { "press": "worktree-branch-display-base-edit" },
+      { "waitFor": "worktree-branch-display-base-input" },
+      { "key": "Enter" },
+      { "waitFor": "worktree-branch-display-base-edit" }
+    ]
+  },
+  {
+    "id": "empty-draft",
+    "from": "worktree-branch-display-invalid",
+    "steps": [
+      { "press": "worktree-branch-display-invalid-cancel" },
+      { "press": "worktree-branch-display-invalid-edit" },
+      { "waitFor": "worktree-branch-display-invalid-input" },
+      { "key": "End" },
+      { "key": "Backspace" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "save-rename",
+    "from": "worktree-branch-display-base",
+    "steps": [
+      { "press": "worktree-branch-display-base-edit" },
+      { "type": "worktree-branch-display-base-input", "text": " new?" },
+      { "press": "worktree-branch-display-base-save" },
+      { "waitFor": "worktree-branch-display-base-edit" }
+    ]
+  },
+  {
+    "id": "submit-rename",
+    "from": "worktree-branch-display-base",
+    "steps": [
+      { "press": "worktree-branch-display-base-edit" },
+      { "type": "worktree-branch-display-base-input", "text": "-updated" },
+      { "key": "Enter" },
+      { "waitFor": "worktree-branch-display-base-edit" }
+    ]
+  },
+  {
+    "id": "saving-rename",
+    "from": "worktree-branch-display-deferred",
+    "steps": [
+      { "press": "worktree-branch-display-deferred-edit" },
+      { "type": "worktree-branch-display-deferred-input", "text": "-updated" },
+      { "press": "worktree-branch-display-deferred-save" },
+      { "waitFor": "worktree-branch-display-deferred-saving-icon" }
+    ]
+  }
+]

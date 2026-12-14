@@ -1,0 +1,154 @@
+diff --git a/crates/nsh-platform-macos/src/lib.rs b/crates/nsh-platform-macos/src/lib.rs
+--- a/crates/nsh-platform-macos/src/lib.rs
++++ b/crates/nsh-platform-macos/src/lib.rs
+@@ -48,7 +48,7 @@
+ mod login_item;
+ mod mount;
+ mod native;
+-pub use native::clear_web_partition;
++pub use native::{clear_web_partition, restrict_web_partition, restrict_web_partitions_with_prefix};
+ mod navigation;
+ mod net;
+ mod panels;
+diff --git a/crates/nsh-platform-macos/src/native.rs b/crates/nsh-platform-macos/src/native.rs
+--- a/crates/nsh-platform-macos/src/native.rs
++++ b/crates/nsh-platform-macos/src/native.rs
+@@ -2509,6 +2509,112 @@
+     download as *const AnyObject as usize
+ }
+ 
++thread_local! {
++    /// Partition name prefixes whose web views load only what their rules
++    /// allow ([`restrict_web_partitions_with_prefix`]).
++    static RESTRICTED_PREFIXES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
++    /// Each restricted partition's compiled `WKContentRuleList`.
++    static PARTITION_RULES: RefCell<FxHashMap<String, Retained<AnyObject>>> = RefCell::default();
++    /// The content controllers of the restricted partitions' web views, on
++    /// every surface, while they live.
++    static PARTITION_CONTENT: RefCell<Vec<(String, objc2::rc::Weak<AnyObject>)>> = RefCell::default();
++}
++
++fn restricted(name: &str) -> bool {
++    RESTRICTED_PREFIXES.with(|p| p.borrow().iter().any(|prefix| name.starts_with(prefix.as_str())))
++}
++
++/// From now on, a web view whose `dataPartition` starts with `prefix` is
++/// made only once [`restrict_web_partition`] compiled its partition's
++/// rules, and loads nothing else. Main thread.
++pub fn restrict_web_partitions_with_prefix(prefix: &str) {
++    if prefix.is_empty() {
++        return;
++    }
++    RESTRICTED_PREFIXES.with(|p| {
++        let mut prefixes = p.borrow_mut();
++        if !prefixes.iter().any(|known| known == prefix) {
++            prefixes.push(prefix.to_owned());
++        }
++    });
++}
++
++/// The pages of partition `name` may load only `allowed` (absolute
++/// `http://host:port/` or `ws://host:port/` prefixes, each matched from the
++/// start of a URL),
++/// every request kind included (pages, subresources, fetches, WebSockets);
++/// everything else is blocked by a `WKContentRuleList`. Compiled, kept for
++/// the partition's web views made later, and applied to those shown now;
++/// `complete` hears when (or why not). Main thread.
++pub fn restrict_web_partition(
++    name: &str,
++    allowed: &[String],
++    complete: impl FnOnce(Result<(), String>) + 'static,
++) -> Result<(), String> {
++    if !restricted(name) {
++        return Err("This partition is not restricted".into());
++    }
++    let escape = |text: &str| {
++        text.chars()
++            .flat_map(|c| if ".*+?^$()[]{}|\\/".contains(c) { vec!['\\', c] } else { vec![c] })
++            .collect::<String>()
++    };
++    let mut rules = vec![serde_json::json!({ "trigger": { "url-filter": ".*" }, "action": { "type": "block" } })];
++    for prefix in allowed {
++        let valid = (prefix.starts_with("http://") || prefix.starts_with("ws://")) && prefix.ends_with('/') && !prefix.contains(['"', '\\', ' ']);
++        if !valid {
++            return Err("Allowed prefixes are http://host:port/ or ws://host:port/ URLs".into());
++        }
++        rules.push(serde_json::json!({
++            "trigger": { "url-filter": format!("^{}", escape(prefix)) },
++            "action": { "type": "ignore-previous-rules" },
++        }));
++    }
++    let encoded = NSString::from_str(&serde_json::Value::Array(rules).to_string());
++    let identifier = NSString::from_str(&format!("nsh-partition-{}", partition_uuid("", name)));
++    let store_class = class(c"WKContentRuleListStore").ok_or("WebKit has no content rules")?;
++    let name = name.to_owned();
++    let complete = RefCell::new(Some(complete));
++    let done = RcBlock::new(move |list: *mut AnyObject, error: *mut AnyObject| {
++        // SAFETY: WebKit hands a WKContentRuleList (retained here) or nil.
++        let list = unsafe { Retained::retain(list) };
++        let result = match list {
++            Some(list) => {
++                PARTITION_RULES.with(|r| r.borrow_mut().insert(name.clone(), list.clone()));
++                apply_partition_rules(&name, &list);
++                Ok(())
++            }
++            None => Err(if error.is_null() { "WebKit could not compile the rules".to_owned() } else { "WebKit refused the rules".to_owned() }),
++        };
++        if let Some(complete) = complete.borrow_mut().take() {
++            complete(result);
++        }
++    });
++    // SAFETY: WebKit's documented WKContentRuleListStore API (macOS 10.13).
++    unsafe {
++        let store: Retained<AnyObject> = msg_send![store_class, defaultStore];
++        let _: () = msg_send![&*store, compileContentRuleListForIdentifier: &*identifier, encodedContentRuleList: &*encoded, completionHandler: &*done];
++    }
++    Ok(())
++}
++
++/// Replaces the rules of every live web view of partition `name`, on any
++/// surface: the compile finishes after the task that asked for it.
++fn apply_partition_rules(name: &str, list: &AnyObject) {
++    let contents: Vec<Retained<AnyObject>> = PARTITION_CONTENT.with(|c| {
++        let mut contents = c.borrow_mut();
++        contents.retain(|(_, content)| content.load().is_some());
++        contents.iter().filter(|(partition, _)| partition == name).filter_map(|(_, content)| content.load()).collect()
++    });
++    for content in contents {
++        // SAFETY: WebKit's documented WKUserContentController API.
++        unsafe {
++            let _: () = msg_send![&content, removeAllContentRuleLists];
++            let _: () = msg_send![&content, addContentRuleList: list];
++        }
++    }
++}
++
+ /// `{ url, title, loading, canGoBack, canGoForward }` of a WKWebView.
+ fn navigation_state(web: &AnyObject, loading: bool) -> EventPayload {
+     // SAFETY: WKWebView getters.
+@@ -2823,6 +2929,25 @@
+                 } else if let Some(name) = &p.data_partition {
+                     let store = partition_store(name)?;
+                     let _: () = msg_send![&config, setWebsiteDataStore: &*store];
++                    // A restricted partition loads nothing until its rules
++                    // are compiled: no configuration, no web view.
++                    if restricted(name) {
++                        let rules = PARTITION_RULES.with(|r| r.borrow().get(&**name).cloned())?;
++                        // WebRTC opens sockets content rules never see: off,
++                        // or no web view.
++                        let preferences: Retained<AnyObject> = msg_send![&config, preferences];
++                        let peer: Bool = msg_send![&preferences, respondsToSelector: objc2::sel!(_setPeerConnectionEnabled:)];
++                        peer.as_bool().then_some(())?;
++                        let _: () = msg_send![&preferences, _setPeerConnectionEnabled: false];
++                        let prefetch: Bool = msg_send![&preferences, respondsToSelector: objc2::sel!(_setDNSPrefetchingEnabled:)];
++                        if prefetch.as_bool() {
++                            let _: () = msg_send![&preferences, _setDNSPrefetchingEnabled: false];
++                        }
++                        let content: Retained<AnyObject> = msg_send![&config, userContentController];
++                        let _: () = msg_send![&content, addContentRuleList: &*rules];
++                        let weak = objc2::rc::Weak::from_retained(&content);
++                        PARTITION_CONTENT.with(|c| c.borrow_mut().push((name.to_string(), weak)));
++                    }
+                 }
+                 // Made on first use; the `WKWebView` would otherwise.
+                 let _: Option<Retained<AnyObject>> = msg_send![&config, websiteDataStore];

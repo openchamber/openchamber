@@ -1,0 +1,32 @@
+[
+  {
+    "id": "mobile-account-keys-sheet-close-hover",
+    "from": "mobile-account-keys-sheet-setup",
+    "steps": [{ "waitFor": "panel-close" }, { "hover": "panel-close" }]
+  },
+  {
+    "id": "mobile-account-keys-sheet-close-press",
+    "from": "mobile-account-keys-sheet-setup",
+    "steps": [{ "waitFor": "panel-close" }, { "press": "panel-close" }]
+  },
+  {
+    "id": "mobile-account-keys-sheet-backdrop-press",
+    "from": "mobile-account-keys-sheet-setup",
+    "steps": [{ "waitFor": "panel-close" }, { "press": "panel-overlay" }]
+  },
+  {
+    "id": "mobile-account-keys-sheet-escape",
+    "from": "mobile-account-keys-sheet-enrolment",
+    "steps": [{ "waitFor": "panel-close" }, { "key": "Escape" }]
+  },
+  {
+    "id": "mobile-account-keys-sheet-close-enter",
+    "from": "mobile-account-keys-sheet-setup",
+    "steps": [{ "waitFor": "panel-close" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "mobile-account-keys-sheet-close-space",
+    "from": "mobile-account-keys-sheet-setup",
+    "steps": [{ "waitFor": "panel-close" }, { "key": "Tab" }, { "key": "Space" }]
+  }
+]

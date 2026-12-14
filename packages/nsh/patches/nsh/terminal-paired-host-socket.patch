@@ -1,0 +1,139 @@
+diff --git a/crates/nsh-core/src/runtime/websocket.rs b/crates/nsh-core/src/runtime/websocket.rs
+--- a/crates/nsh-core/src/runtime/websocket.rs
++++ b/crates/nsh-core/src/runtime/websocket.rs
+@@ -43,7 +43,7 @@
+         Held, JsError, JsHost, JsIn, JsOwned, JsValue, Later, PropError, System, TsTypes, class,
+         codes, module,
+     },
+-    websocket::{WebSocketData, WebSocketEvent, WebSocketRequest, WebSocketTask},
++    websocket::{WebSocketData, WebSocketEvent, WebSocketRequest, WebSocketTask, WebSocketTransport},
+ };
+ #[cfg(all(not(target_arch = "wasm32"), feature = "websocket"))]
+ mod native;
+@@ -288,6 +288,17 @@
+             )
+             .with_code(codes::UNAVAILABLE));
+         };
++        Ok(Later::new(Self::connect_host(
++            url, options, sys, transport,
++        )?))
++    }
++
++    fn connect_host(
++        url: String,
++        options: Option<ConnectOptions>,
++        sys: System,
++        transport: std::sync::Arc<dyn WebSocketTransport>,
++    ) -> Result<impl Future<Output = Result<WebSocketConnection, JsError>>, JsError> {
+         let parsed = crate::url_host::ParsedUrl::parse(&url)
+             .map_err(|error| JsError::Type(format!("invalid WebSocket URL: {error}")))?;
+         if !matches!(parsed.scheme(), "ws" | "wss")
+@@ -326,7 +337,7 @@
+             },
+             Box::new(move |event| HostState::event(&events, event)),
+         );
+-        Ok(Later::new(async move {
++        Ok(async move {
+             let task = task.map_err(JsError::Error)?;
+             let task = Rc::new(RefCell::new(Some(task)));
+             state.borrow_mut().task = Rc::downgrade(&task);
+@@ -352,7 +363,7 @@
+             Ok::<_, JsError>(WebSocketConnection {
+                 inner: Connection::Host(host),
+             })
+-        }))
++        })
+     }
+ }
+ 
+@@ -368,13 +379,21 @@
+     inner: Connection,
+ }
+ 
+-/// Opens a native socket for a Rust owner with a short-lived URL credential.
+-/// The native backend checks the VM's grant, connection policy and quota.
++/// Opens a paired socket for a Rust owner with a short-lived URL credential.
++/// The selected transport checks the VM's grant, connection policy and quota.
+ pub async fn open_paired_socket(
+     url: String,
+     origin: String,
+     sys: System,
+ ) -> Result<WebSocketConnection, JsError> {
++    if let Some(transport) = sys.websocket.clone() {
++        // The browser supplies its own Origin. Open in the player, outside
++        // the app's sandboxed realm, with the same host checks as JS callers.
++        let options = transport.supports_headers().then(|| ConnectOptions {
++            headers: vec![("Origin".into(), origin)],
++        });
++        return WebSocket::connect_host(url, options, sys, transport)?.await;
++    }
+     #[cfg(all(not(target_arch = "wasm32"), feature = "websocket"))]
+     if sys.websocket.is_none() {
+         // The backend's trace includes the entire upgrade request line.
+@@ -852,6 +871,7 @@
+             events: WebSocketEvents,
+         ) -> Result<Box<dyn WebSocketTask>, String> {
+             assert_eq!(request.url, "ws://example.com/");
++            assert!(request.headers.is_empty());
+             EVENTS.with(|slot| *slot.borrow_mut() = Some(events));
+             Ok(Box::new(Task { buffered: 0 }))
+         }
+@@ -962,6 +982,58 @@
+         assert_eq!(error.code(), Some("ERR_TEST_REFUSED"));
+         assert_eq!(error.message(), "[::1]:7: refused");
+         assert_eq!(native.quotas.held("net.sockets"), 0);
++    }
++
++    #[tokio::test]
++    async fn paired_host_socket_enforces_grant_and_releases_quota_on_close() {
++        let url = "ws://example.com";
++        let origin = "http://example.com";
++        let mut sys = system();
++        sys.access = Arc::new(Access {
++            declared: crate::access::Capabilities::default(),
++            granted: None,
++        });
++        let Err(error) = open_paired_socket(url.into(), origin.into(), sys.clone()).await else {
++            panic!("an ungranted paired socket connected");
++        };
++        assert_eq!(error.code(), Some(codes::ACCESS_DENIED));
++
++        sys.access = Arc::new(Access {
++            declared: crate::access::Capabilities::from_json(&serde_json::json!({
++                "network": { "http": [{
++                    "host": "example.com", "port": 80, "schemes": ["ws"],
++                    "methods": ["GET"], "paths": ["/"]
++                }] }
++            }))
++            .unwrap(),
++            granted: None,
++        });
++        let _other_sockets = sys
++            .quotas
++            .reserve(WEBSOCKETS, MAX_WEBSOCKETS - 1, MAX_WEBSOCKETS)
++            .unwrap();
++        let mut pending = std::pin::pin!(open_paired_socket(url.into(), origin.into(), sys.clone()));
++        assert!(poll(pending.as_mut()).is_pending());
++        assert_eq!(sys.quotas.held(WEBSOCKETS), MAX_WEBSOCKETS);
++        let Err(error) = open_paired_socket(url.into(), origin.into(), sys.clone()).await else {
++            panic!("the next paired socket exceeded the quota");
++        };
++        assert_eq!(error.code(), Some(codes::QUOTA_EXCEEDED));
++
++        emit(WebSocketEvent::Open {
++            protocol: String::new(),
++        });
++        let Poll::Ready(Ok(connection)) = poll(pending.as_mut()) else {
++            panic!("paired handshake did not complete");
++        };
++        emit(WebSocketEvent::Close {
++            code: 1000,
++            reason: String::new(),
++            was_clean: true,
++        });
++        assert_eq!(connection.close_code(), Some(1000));
++        assert_eq!(sys.quotas.held(WEBSOCKETS), MAX_WEBSOCKETS - 1);
++        EVENTS.with(|events| events.borrow_mut().take());
+     }
+ 
+     #[test]

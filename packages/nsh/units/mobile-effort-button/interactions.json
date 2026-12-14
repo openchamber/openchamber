@@ -1,0 +1,34 @@
+[
+  {
+    "id": "mobile-effort-button-tapped",
+    "from": "mobile-effort-button-base",
+    "steps": [{ "press": "mobile-effort-button-base" }]
+  },
+  {
+    "id": "mobile-effort-button-tapped-to-warning",
+    "from": "mobile-effort-button-base",
+    "steps": [
+      { "press": "mobile-effort-button-base" },
+      { "press": "mobile-effort-button-base" }
+    ]
+  },
+  {
+    "id": "mobile-effort-button-tapped-to-error",
+    "from": "mobile-effort-button-base",
+    "steps": [
+      { "press": "mobile-effort-button-base" },
+      { "press": "mobile-effort-button-base" },
+      { "press": "mobile-effort-button-base" }
+    ]
+  },
+  {
+    "id": "mobile-effort-button-hovered",
+    "from": "mobile-effort-button-base",
+    "steps": [{ "hover": "mobile-effort-button-base" }]
+  },
+  {
+    "id": "mobile-effort-button-keyboard",
+    "from": "mobile-effort-button-base",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "key": "Space" }]
+  }
+]

@@ -1,0 +1,79 @@
+import { expect, test } from "nsh/test";
+
+import { diffFileA, diffFileB, diffFileNavigationStates } from "../../src/ui/diff-file-navigation.states";
+import reactDark from "../../units/diff-file-navigation/react.dark.layout.json";
+import reactLight from "../../units/diff-file-navigation/react.light.layout.json";
+import { openUnit, probeCount } from "../helpers/open-unit";
+
+const tree = (target: string) => `id:diff-nav-tree-${target}`;
+const row = (path: string) => tree(`file-${path}`);
+const mark = (path: string) => tree(`review-${path}`);
+
+for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] as const) {
+  test(`all list and tree states match the React box and fill in ${scheme}`, async () => {
+    const app = await openUnit("diff-file-navigation", { colorScheme: scheme });
+    for (const state of diffFileNavigationStates) {
+      const frame = `${state.id}-frame`;
+      const expectedFrame = reference.nodes.find((node: { testID: string | null }) => node.testID === frame);
+      expect(expectedFrame).toBeDefined();
+      expect(app.count(`id:${frame}`)).toBe(1);
+      expect(app.layout(`id:${frame}`)?.height).toBe(expectedFrame?.bounds.height);
+      const expected = reference.nodes.find((node: { testID: string | null }) => node.testID === state.id);
+      if (state.kind === "list" && state.empty) {
+        expect(expected).toBeUndefined();
+        expect(app.count(`id:${state.id}`)).toBe(0);
+        continue;
+      }
+      expect(expected).toBeDefined();
+      expect(app.count(`id:${state.id}`)).toBe(1);
+      expect(app.layout(`id:${state.id}`)?.height).toBe(expected?.bounds.height);
+      expect(app.viewStyle(`id:${state.id}`)?.backgroundColor ?? null).toBe(expected?.background);
+    }
+    expect(app.texts()).toContain("deep/assets");
+    expect(app.texts()).toContain("קובץ בדיקה.ts");
+  });
+}
+
+test("marking or unmarking calls only review with the file path and no patch", async () => {
+  const app = await openUnit("diff-file-navigation");
+  expect(app.accessibility(mark(diffFileA))).toMatchObject({ role: "button", name: "Mark as reviewed", pressed: "false", disabled: false });
+  expect(app.accessibility(mark(diffFileB))).toMatchObject({ role: "button", name: "Unmark as reviewed", pressed: "true", disabled: false });
+  expect(app.accessibility(row(diffFileA))?.children.some((child) => child.role === "button")).toBe(false);
+  await app.hover(row(diffFileA));
+  await app.press(mark(diffFileA));
+  expect(app.accessibility(mark(diffFileA))?.pressed).toBe("true");
+  await app.press(mark(diffFileB));
+  expect(app.accessibility(mark(diffFileB))?.pressed).toBe("false");
+  expect(probeCount(app, `diff-nav-tree:review:${diffFileA}:null`)).toBe(1);
+  expect(probeCount(app, `diff-nav-tree:review:${diffFileB}:null`)).toBe(1);
+  expect(probeCount(app, `diff-nav-tree:select:${diffFileA}`)).toBe(0);
+  expect(probeCount(app, `diff-nav-tree:select:${diffFileB}`)).toBe(0);
+  await app.press(row(diffFileA));
+  expect(probeCount(app, `diff-nav-tree:select:${diffFileA}`)).toBe(1);
+  expect(probeCount(app, `diff-nav-tree:review:${diffFileA}:null`)).toBe(1);
+});
+
+test("a directory collapses only its descendants and external selection reopens it", async () => {
+  const app = await openUnit("diff-file-navigation");
+  const folder = tree("directory-src");
+  expect(app.accessibility(folder)).toMatchObject({ role: "button", expanded: true, disabled: false });
+  await app.press(folder);
+  expect(app.accessibility(folder)?.expanded).toBe(false);
+  expect(app.count(row(diffFileA))).toBe(0);
+  expect(app.count(row("README.md"))).toBe(1);
+  await app.press(tree("pick"));
+  expect(app.accessibility(folder)?.expanded).toBe(true);
+  expect(app.accessibility(row(diffFileB))?.selected).toBe(true);
+  expect(probeCount(app, `diff-nav-tree:select:${diffFileB}`)).toBe(0);
+});
+
+test("keyboard activation selects the next visible file in the flat list", async () => {
+  const app = await openUnit("diff-file-navigation");
+  expect(app.accessibility(`id:diff-nav-list-file-${diffFileA}`)).toMatchObject({ role: "button", name: diffFileA, disabled: false });
+  await app.keyboard.press("tab");
+  await app.keyboard.press("tab");
+  await app.keyboard.press("enter");
+  await app.waitFor("id:diff-nav-list-action");
+  expect(app.texts()).toContain(`Opened ${diffFileB}`);
+  expect(probeCount(app, `diff-nav-list:select:${diffFileB}`)).toBe(1);
+});

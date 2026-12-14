@@ -1,0 +1,127 @@
+[
+  {
+    "id": "dirty-branch-switch-dialog-opened",
+    "from": "dirty-branch-switch-dialog-closed",
+    "steps": [
+      { "press": "dirty-branch-switch-dialog-closed-open" },
+      { "waitFor": "dirty-branch-switch-dialog-closed-message" }
+    ]
+  },
+  {
+    "id": "dirty-branch-switch-dialog-generate-hint",
+    "from": "dirty-branch-switch-dialog-base",
+    "steps": [
+      { "hover": "dirty-branch-switch-dialog-base-generate" },
+      { "waitFor": "dirty-branch-switch-dialog-base-generate-tooltip" }
+    ]
+  },
+  {
+    "id": "dirty-branch-switch-dialog-edited",
+    "from": "dirty-branch-switch-dialog-base",
+    "steps": [{ "type": "dirty-branch-switch-dialog-base-message", "text": "Preserve the sidebar layout" }]
+  },
+  {
+    "id": "dirty-branch-switch-dialog-push-checked",
+    "from": "dirty-branch-switch-dialog-base",
+    "steps": [
+      { "press": "dirty-branch-switch-dialog-base-push" },
+      { "waitFor": "dirty-branch-switch-dialog-base-push-mark" }
+    ]
+  },
+  {
+    "id": "dirty-branch-switch-dialog-push-label-checked",
+    "from": "dirty-branch-switch-dialog-base",
+    "steps": [
+      { "press": "dirty-branch-switch-dialog-base-push-label" },
+      { "waitFor": "dirty-branch-switch-dialog-base-push-mark" }
+    ]
+  },
+  {
+    "id": "dirty-branch-switch-dialog-push-keyboard-checked",
+    "from": "dirty-branch-switch-dialog-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "dirty-branch-switch-dialog-base-push-mark" }
+    ]
+  },
+  {
+    "id": "dirty-branch-switch-dialog-message-generated",
+    "from": "dirty-branch-switch-dialog-base",
+    "steps": [{ "press": "dirty-branch-switch-dialog-base-generate" }]
+  },
+  {
+    "id": "dirty-branch-switch-dialog-generating",
+    "from": "dirty-branch-switch-dialog-deferred",
+    "steps": [
+      { "press": "dirty-branch-switch-dialog-deferred-generate" },
+      { "waitFor": "dirty-branch-switch-dialog-deferred-generate-spinner" }
+    ]
+  },
+  {
+    "id": "dirty-branch-switch-dialog-committing",
+    "from": "dirty-branch-switch-dialog-deferred",
+    "steps": [
+      { "type": "dirty-branch-switch-dialog-deferred-message", "text": "Preserve changes" },
+      { "press": "dirty-branch-switch-dialog-deferred-commit" },
+      { "waitFor": "dirty-branch-switch-dialog-deferred-commit-spinner" }
+    ]
+  },
+  {
+    "id": "dirty-branch-switch-dialog-generating-for-commit",
+    "from": "dirty-branch-switch-dialog-deferred",
+    "steps": [
+      { "key": "Enter" },
+      { "waitFor": "dirty-branch-switch-dialog-deferred-commit-spinner" }
+    ]
+  },
+  {
+    "id": "dirty-branch-switch-dialog-reverting",
+    "from": "dirty-branch-switch-dialog-deferred",
+    "steps": [
+      { "press": "dirty-branch-switch-dialog-deferred-revert" },
+      { "waitFor": "dirty-branch-switch-dialog-deferred-revert-spinner" }
+    ]
+  },
+  {
+    "id": "dirty-branch-switch-dialog-missing-message",
+    "from": "dirty-branch-switch-dialog-empty-generation",
+    "steps": [
+      { "press": "dirty-branch-switch-dialog-empty-generation-commit" },
+      { "waitFor": "toast-1" }
+    ]
+  },
+  {
+    "id": "dirty-branch-switch-dialog-action-failed",
+    "from": "dirty-branch-switch-dialog-rejected-action",
+    "steps": [
+      { "press": "dirty-branch-switch-dialog-rejected-action-revert" },
+      { "waitFor": "toast-1" }
+    ]
+  },
+  {
+    "id": "dirty-branch-switch-dialog-committed-by-enter",
+    "from": "dirty-branch-switch-dialog-base",
+    "steps": [
+      { "press": "dirty-branch-switch-dialog-base-push-label" },
+      { "type": "dirty-branch-switch-dialog-base-message", "text": "  Preserve changes  " },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "dirty-branch-switch-dialog-reverted",
+    "from": "dirty-branch-switch-dialog-base",
+    "steps": [{ "press": "dirty-branch-switch-dialog-base-revert" }]
+  },
+  {
+    "id": "dirty-branch-switch-dialog-closed-with-escape",
+    "from": "dirty-branch-switch-dialog-base",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "dirty-branch-switch-dialog-closed-with-button",
+    "from": "dirty-branch-switch-dialog-base",
+    "steps": [{ "press": "dirty-branch-switch-dialog-base-close" }]
+  }
+]

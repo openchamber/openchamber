@@ -1,0 +1,16 @@
+[
+  {
+    "id": "workflow-run-card-name-hovered",
+    "from": "workflow-run-card-running",
+    "steps": [
+      { "hover": "workflow-run-card-running-name" }
+    ]
+  },
+  {
+    "id": "workflow-run-card-approve-hovered",
+    "from": "workflow-run-card-awaiting-approval",
+    "steps": [
+      { "hover": "workflow-run-card-awaiting-approval-approve" }
+    ]
+  }
+]

@@ -1,0 +1,401 @@
+import { cleanup, effect, signal, untracked } from "nsh";
+import { Data } from "openchamber-native";
+import type { Choices } from "openchamber-native";
+
+import { shouldPreserveManualModelOverride } from "@/lib/messages/userModelChoice";
+import { listModelVariantIds } from "@/lib/modelVariants";
+import { opencodeClient } from "@/lib/opencode/client";
+import { isAutoModel } from "@/lib/routing/autoModel";
+import { selectIsModelMissingFromCatalog, useConfigStore } from "@/stores/useConfigStore";
+import { useSelectionStore } from "@/sync/selection-store";
+
+import { select } from "../../state/bind";
+import { captureRuntimeInstance } from "../../state/runtime-switch";
+import type { ModelControlsProps, ModelControlsReadiness } from "../../ui/model-controls";
+
+/** What a prompt goes out with; `null` keeps the session's own. */
+export type ComposerPicks = { agent: string | null; model: string | null; variant: string | null };
+
+/** What the server's session record names: its agent, and its model (`provider/model`) and effort. */
+export type SessionRecordChoice = { agent: string | null; model: string | null; variant: string | null };
+
+const EMPTY: Choices = { agents: [], models: [] };
+const LOADING: ModelControlsReadiness = { isReady: false, isLoaded: false, isUnavailable: false };
+const READY: ModelControlsReadiness = { isReady: true, isLoaded: true, isUnavailable: false };
+const UNAVAILABLE: ModelControlsReadiness = { isReady: false, isLoaded: true, isUnavailable: true };
+
+type StorePicks = { agent: string | null; model: string | null; variant: string | null };
+
+type Config = ReturnType<typeof useConfigStore.getState>;
+const SESSION_DEFAULTS: StorePicks = { agent: null, model: null, variant: null };
+
+/** The model, effort and agent the config store holds, as React's ModelControls shows them. */
+function storePicks(state = useConfigStore.getState()): StorePicks {
+  const selection = state.currentVariantSelection;
+  const variant = selection.override === null ? undefined : selection.override ?? state.currentVariant;
+  return {
+    agent: state.currentAgentName ?? null,
+    model: state.currentProviderId && state.currentModelId ? `${state.currentProviderId}/${state.currentModelId}` : null,
+    variant: variant ?? null,
+  };
+}
+
+function modelReady(state: Config): boolean {
+  const { currentProviderId: providerId, currentModelId: modelId } = state;
+  if (!state.providersLoaded || !providerId || !modelId) return false;
+  return isAutoModel(providerId, modelId)
+    || state.providers.some((provider) => provider.id === providerId && provider.models.some((model) => model.id === modelId));
+}
+
+function scopedWorktreePicks(directory: string): StorePicks {
+  const config = useConfigStore.getState();
+  if (config.activeDirectoryKey !== directory || !modelReady(config)) return SESSION_DEFAULTS;
+  const picks = storePicks(config);
+  if (config.agentsLoaded) return picks;
+  const variants = listModelVariantIds(config.getCurrentModel()?.variants);
+  return { ...picks, agent: null, variant: picks.variant && variants.includes(picks.variant) ? picks.variant : null };
+}
+
+export async function hydrateDraftDefaults(directory: string, ownsTarget: () => boolean): Promise<boolean> {
+  const isReady = () => {
+    const config = useConfigStore.getState();
+    return ownsTarget() && config.activeDirectoryKey === directory &&
+      config.providersLoaded && config.agentsLoaded && config.settingsDefaultsLoaded;
+  };
+  if (!isReady()) return false;
+  const sameRuntime = captureRuntimeInstance();
+  const config = await opencodeClient.getConfig(directory).catch(() => undefined);
+  if (!config || !sameRuntime() || !isReady()) return false;
+  useConfigStore.getState().applyOpenCodeConfigDefaults(directory, "nshComposerDraft", config);
+  return true;
+}
+
+export function explicitDraftPicks(): ComposerPicks {
+  const config = useConfigStore.getState();
+  const shown = storePicks(config);
+  const manualModel = config.selectionSource === "manual" || config.currentVariantSelection.override !== undefined;
+  return {
+    agent: config.agentSelectionSource === "manual" ? shown.agent : null,
+    model: manualModel ? shown.model : null,
+    variant: manualModel ? shown.variant : null,
+  };
+}
+
+/** A deferred send can use the target's picks while it still owns that composer. Otherwise the
+ *  session keeps the defaults OpenCode resolves at creation in the new directory. */
+export async function pendingWorktreePicks(directory: string, ownsTarget: () => boolean): Promise<StorePicks> {
+  if (!ownsTarget()) return SESSION_DEFAULTS;
+  const config = useConfigStore.getState();
+  const active = config.activeDirectoryKey === directory;
+  await Promise.all([
+    active && config.providersLoaded ? undefined : config.loadProviders({ directory }),
+    active && config.agentsLoaded ? undefined : config.loadAgents({ directory }),
+  ]);
+  const loaded = useConfigStore.getState();
+  if (ownsTarget() && loaded.activeDirectoryKey === directory && loaded.agentsLoaded &&
+      !await hydrateDraftDefaults(directory, ownsTarget)) {
+    return ownsTarget() && useConfigStore.getState().activeDirectoryKey === directory ? explicitDraftPicks() : SESSION_DEFAULTS;
+  }
+  return ownsTarget() ? scopedWorktreePicks(directory) : SESSION_DEFAULTS;
+}
+
+/**
+ * The composer's agent, model and effort for one directory and scope (a session, or the new-session
+ * draft, whose scope starts with `draft:`).
+ *
+ * The config store is the only source, as in React's main composer (the app boots it as React's
+ * does): `ModelControls` gets no selection and reads the store's current model, effort and agent,
+ * which the store resolves itself once providers and agents load (its default agent and model
+ * rules), and shows the loading label until then, as React's does; a prompt goes out with them. A session's prompt sends them only when a model, effort or
+ * agent was picked for it since its last send (returning to the original model counts as a pick);
+ * otherwise it sends none and the session keeps its own model, as React's submit keeps the server's
+ * model (keepSessionModel) without an unsent pick. The draft always sends the shown selection.
+ *
+ * `Data.choices(directory)` only fills the `@` agent completions until the store has its agents.
+ */
+// Picks made outside a footer's own controls (a shortcut cycling the model or the effort) still go
+// out with the next prompt: each composer counts them as its own for the session they name.
+const outsidePickListeners = new Set<(sessionId: string) => void>();
+
+/** A model or effort pick for `sessionId` made outside the composer footer. */
+export function markOutsideComposerPick(sessionId: string | null): void {
+  if (sessionId) for (const listener of outsidePickListeners) listener(sessionId);
+}
+
+export function createComposerChoices(
+  directory: () => string,
+  scope: () => string,
+  sessionRecord: () => SessionRecordChoice | null,
+  latestReply: () => SessionRecordChoice | null,
+  completedWorktree: () => string | null,
+) {
+  const choices = signal<Choices>(EMPTY);
+  const readiness = signal<ModelControlsReadiness>(LOADING);
+  let loadedFor: string | null = null;
+  let seq = 0;
+  const storeReady = select(useConfigStore, (state) => state.providersLoaded && state.agentsLoaded);
+  const modelMissing = select(useConfigStore, (state) => selectIsModelMissingFromCatalog(state, undefined, state.currentProviderId, state.currentModelId));
+  const storeAgents = select(useConfigStore, (state) => state.agents);
+
+  effect(() => {
+    const dir = directory();
+    if (dir === loadedFor) return;
+    loadedFor = dir;
+    const mine = ++seq;
+    readiness.set(LOADING);
+    void Data.choices(dir || null)
+      .then((next) => {
+        if (mine !== seq) return;
+        choices.set(next);
+        readiness.set(READY);
+      })
+      .catch(() => {
+        if (mine === seq) readiness.set(UNAVAILABLE);
+      });
+  });
+
+  // Loaded, the store is ModelControls' own state, as in React's main composer, and a pick is
+  // recorded for the shown session as React's ModelControls records it (tryApplyModelSelection,
+  // commitVariantSelectionForModel, pickSessionModel), so switching agents restores each agent's
+  // model in this session.
+  // Picks per session: a revision per pick, and the revision its last successful send carried.
+  const pickRevisions = new Map<string, number>();
+  const sentRevisions = new Map<string, number>();
+  const markPick = (sessionId: string | null) => {
+    if (sessionId) pickRevisions.set(sessionId, (pickRevisions.get(sessionId) ?? 0) + 1);
+  };
+  outsidePickListeners.add(markPick);
+  cleanup(() => outsidePickListeners.delete(markPick));
+  const settlements = new Map<string, () => void>();
+  const hasUnsentPick = (sessionId: string) => (pickRevisions.get(sessionId) ?? 0) > (sentRevisions.get(sessionId) ?? 0);
+
+  const controls = (currentSessionId: () => string | null) => ({
+    // React's useModelMissingFromCatalog: the warning mark and the "isn't available anymore" notice.
+    get modelUnavailable() { return modelMissing() ? "missing" : null; },
+    onSelectAgent: (agentName) => {
+      const sessionId = currentSessionId();
+      useConfigStore.getState().setAgent(agentName, { pick: true });
+      if (sessionId) {
+        const selections = useSelectionStore.getState();
+        selections.saveSessionAgentSelection(sessionId, agentName);
+        selections.pickSessionAgent(sessionId, agentName);
+      }
+      markPick(sessionId);
+    },
+    onSelectModel: (providerId, modelId, options) => {
+      const sessionId = currentSessionId();
+      markPick(sessionId);
+      const config = useConfigStore.getState();
+      const agentName = options.agentName ?? config.currentAgentName;
+      const selections = useSelectionStore.getState();
+      if (config.currentProviderId !== providerId || config.currentModelId !== modelId) {
+        config.setProvider(providerId);
+        config.setModel(modelId);
+        if (sessionId) {
+          selections.saveSessionModelSelection(sessionId, providerId, modelId);
+          if (agentName) selections.saveAgentModelForSession(sessionId, agentName, providerId, modelId);
+        }
+      } else if (!sessionId && config.selectionSource === "auto") {
+        config.setModel(modelId);
+      }
+      if (options.applyVariant) {
+        config.setCurrentVariant(options.variant);
+        if (sessionId && agentName) selections.saveAgentModelVariantForSession(sessionId, agentName, providerId, modelId, options.variant);
+      }
+      if (sessionId) selections.pickSessionModel(sessionId, providerId, modelId);
+    },
+    onSelectVariant: (variant) => {
+      const sessionId = currentSessionId();
+      markPick(sessionId);
+      const config = useConfigStore.getState();
+      config.setCurrentVariant(variant);
+      const agentName = config.currentAgentName;
+      if (sessionId && agentName && config.currentProviderId && config.currentModelId) {
+        useSelectionStore.getState().saveAgentModelVariantForSession(sessionId, agentName, config.currentProviderId, config.currentModelId, variant);
+      }
+    },
+  } satisfies Pick<ModelControlsProps, "modelUnavailable" | "onSelectAgent" | "onSelectModel" | "onSelectVariant">);
+
+  // When the composer's session changes, its own recorded selection comes back into the footer, as
+  // React's ModelControls restores the session's saved agent and model on a session switch.
+  let restoredFor: string | null = null;
+  effect(() => {
+    const current = scope();
+    if (!storeReady() || current === restoredFor) return;
+    restoredFor = current;
+    if (!current || current.startsWith("draft:")) return;
+    untracked(() => {
+      const selections = useSelectionStore.getState();
+      const agentName = selections.getSessionAgentSelection(current);
+      const saved = (agentName ? selections.getAgentModelForSession(current, agentName) : null) ?? selections.getSessionModelSelection(current);
+      const config = useConfigStore.getState();
+      if (agentName && config.currentAgentName !== agentName && config.agents.some((item) => item.name === agentName)) {
+        config.setAgent(agentName, { keepModel: true });
+      }
+      if (!saved || !config.providers.some((provider) => provider.id === saved.providerId)) return;
+      const after = useConfigStore.getState();
+      if (after.currentProviderId !== saved.providerId || after.currentModelId !== saved.modelId) {
+        after.setProvider(saved.providerId);
+        after.setModel(saved.modelId);
+      }
+      const variant = agentName ? selections.getAgentModelVariantForSession(current, agentName, saved.providerId, saved.modelId) : undefined;
+      if (variant !== undefined) useConfigStore.getState().setCurrentVariant(variant ?? undefined);
+    });
+  });
+
+  // The session record's agent and model come into the footer as React's ModelControls follows
+  // them (selectSessionRecordAgent, extractSessionRecordModelChoice, readSessionRecordModel): the
+  // agent once per record change, the model unless a manual pick of this session outranks it.
+  effect(() => {
+    const current = scope();
+    const agentName = sessionRecord()?.agent?.trim();
+    if (!storeReady() || !current || current.startsWith("draft:") || !agentName) return;
+    untracked(() => {
+      if (!useSelectionStore.getState().followSessionAgent(current, agentName)) return;
+      const config = useConfigStore.getState();
+      if (config.currentAgentName !== agentName) config.setAgent(agentName, { keepModel: true });
+    });
+  });
+  let followedChoice: string | null = null;
+  effect(() => {
+    const current = scope();
+    const record = sessionRecord();
+    const reply = latestReply();
+    if (!storeReady()) return;
+    if (!current || current.startsWith("draft:")) {
+      followedChoice = null;
+      return;
+    }
+    const fromRecord = Boolean(record?.model);
+    const candidate = fromRecord
+      ? { agent: null, model: record?.model ?? null, variant: record?.variant?.trim() || null }
+      : reply && { ...reply, agent: record?.agent?.trim() ? null : reply.agent };
+    const slash = candidate?.model?.indexOf("/") ?? -1;
+    if (!candidate?.model || slash <= 0) return;
+    const providerId = candidate.model.slice(0, slash);
+    const modelId = candidate.model.slice(slash + 1);
+    const key = [current, fromRecord ? "record" : "reply", candidate.agent ?? record?.agent ?? "", providerId, modelId, candidate.variant ?? ""].join("|");
+    if (followedChoice === key) return;
+    untracked(() => {
+      const config = useConfigStore.getState();
+      const model = config.providers.find((provider) => provider.id === providerId)?.models.find((item) => item.id === modelId);
+      if (!model) return;
+      followedChoice = key;
+      const selections = useSelectionStore.getState();
+      const recordKey = fromRecord ? `${providerId}/${modelId}#${candidate.variant ?? ""}` : null;
+      const switched = recordKey !== null && selections.isSessionModelSwitched(current, recordKey);
+      const pick = selections.getSessionModelPick(current);
+      const follow = () => {
+        if (!recordKey) return;
+        if (switched && pick) selections.captureSessionModelPickSettlement(current, pick.providerId, pick.modelId)();
+        selections.markSessionModelFollowed(current, recordKey);
+      };
+      const saved = selections.getSessionModelSelection(current);
+      if (saved && isAutoModel(saved.providerId, saved.modelId)) {
+        follow();
+        return;
+      }
+      const outranksSaved = recordKey !== null && (switched || !pick);
+      if (!outranksSaved && shouldPreserveManualModelOverride({
+        selectionSource: config.selectionSource,
+        savedSessionModel: saved,
+        sessionModelPick: pick,
+        candidate: { providerID: providerId, modelID: modelId },
+      })) {
+        follow();
+        return;
+      }
+      const agentName = candidate.agent || config.currentAgentName || null;
+      if (candidate.agent && config.currentAgentName !== candidate.agent) config.setAgent(candidate.agent);
+      const after = useConfigStore.getState();
+      if (after.currentProviderId !== providerId || after.currentModelId !== modelId) {
+        after.setProvider(providerId);
+        after.setModel(modelId);
+      }
+      const historical = candidate.variant && listModelVariantIds(model.variants).includes(candidate.variant) ? candidate.variant : undefined;
+      const savedVariant = agentName ? selections.getAgentModelVariantForSession(current, agentName, providerId, modelId) : undefined;
+      const variant = outranksSaved && historical ? historical : savedVariant !== undefined ? savedVariant : historical;
+      useConfigStore.getState().setCurrentVariant(variant ?? undefined);
+      if (candidate.agent) selections.saveSessionAgentSelection(current, candidate.agent);
+      selections.saveSessionModelSelection(current, providerId, modelId);
+      if (agentName) {
+        selections.saveAgentModelForSession(current, agentName, providerId, modelId);
+        selections.saveAgentModelVariantForSession(current, agentName, providerId, modelId, variant ?? null);
+      }
+      follow();
+    });
+  });
+
+  /** What a prompt to `sessionId` (`null`: the draft's start) goes out with, and the pick revision it carries. */
+  const picks = (sessionId: string | null): ComposerPicks & { revision: number } => {
+    const revision = sessionId ? pickRevisions.get(sessionId) ?? 0 : 0;
+    if (!sessionId) return { ...storePicks(), revision };
+    if (!hasUnsentPick(sessionId)) return { agent: null, model: null, variant: null, revision };
+    // Exactly what the footer resolved: the store holds the shown session's selection (restored on
+    // the switch above, then resolved by the store's own rules on an agent or model pick), and a
+    // prompt only ever goes to the shown session.
+    const shown = storePicks();
+    const slash = shown.model?.indexOf("/") ?? -1;
+    if (shown.model && slash > 0) {
+      settlements.set(`${sessionId}\n${revision}`, useSelectionStore.getState().captureSessionSelectionSentSettlement(
+        sessionId, shown.model.slice(0, slash), shown.model.slice(slash + 1), shown.agent ?? undefined, shown.variant,
+      ));
+    }
+    return { ...shown, revision };
+  };
+
+  /** A prompt carrying `revision` reached the server: picks up to it are sent, and the session
+   *  record's follow counts the sent selection as followed, as React's send settles it. */
+  const sent = (sessionId: string, revision: number) => {
+    sentRevisions.set(sessionId, Math.max(sentRevisions.get(sessionId) ?? 0, revision));
+    const key = `${sessionId}\n${revision}`;
+    settlements.get(key)?.();
+    settlements.delete(key);
+  };
+
+  /** The agents `@` completes: the store's once loaded, the stopgap's before. */
+  const agents = (): { name: string; description?: string }[] => storeReady()
+    ? storeAgents().filter((item) => !item.hidden).map((item) => ({ name: item.name, description: item.description ?? undefined }))
+    : choices().agents.map((item) => ({ name: item.name, description: item.description ?? undefined }));
+
+  /** React submits a draft another surface asked for only once the catalog and a model are known. */
+  /**
+   * A message can go out only with a model the loaded catalog holds, as React's submit refuses one
+   * without a provider and model (useComposerSubmission: "noModelSelected") and its external
+   * submits wait for the catalog (useComposerExternalSubmits). A persisted model the catalog no
+   * longer has is never sent: the composer waits for the store to resolve another.
+   */
+  const hasModel = select(useConfigStore, modelReady);
+  const activeCatalogDirectory = select(useConfigStore, (state) => state.activeDirectoryKey);
+  const agentsLoaded = select(useConfigStore, (state) => state.agentsLoaded);
+  const failedWorktreeAgents = signal<string | null>(null);
+  effect(() => {
+    const target = completedWorktree();
+    failedWorktreeAgents.set(null);
+    if (!target || activeCatalogDirectory() !== target || agentsLoaded()) return;
+    const sameRuntime = captureRuntimeInstance();
+    let current = true;
+    // Join activation's agent load if it is still running. A failed load leaves agentsLoaded false.
+    void Promise.resolve()
+      .then(() => current && sameRuntime() ? useConfigStore.getState().loadAgents({ directory: target }) : true)
+      .catch(() => false)
+      .then((loaded) => {
+        if (!loaded && current && sameRuntime()) failedWorktreeAgents.set(target);
+      });
+    return () => { current = false; };
+  });
+  const worktreeCatalog = (target: string) => {
+    if (activeCatalogDirectory() !== target || !hasModel()) return "waiting";
+    if (agentsLoaded()) return "ready";
+    return failedWorktreeAgents() === target ? "model-only" : "waiting";
+  };
+  const worktreePicks = (target: string) => worktreeCatalog(target) === "waiting" ? SESSION_DEFAULTS : scopedWorktreePicks(target);
+
+  /** Why nothing can be sent although the catalog loaded: no model, or one the catalog lost. */
+  const noSendableModel = select(useConfigStore, (state) => state.providersLoaded);
+  const sendBlockedReason = (): string | null => (noSendableModel() && !hasModel() ? "no-model" : null);
+
+  return { choices, readiness, controls, picks, sent, agents, modelReady: hasModel, worktreeCatalog, worktreePicks, sendBlockedReason };
+}
+
+export type ComposerChoices = ReturnType<typeof createComposerChoices>;

@@ -1,0 +1,64 @@
+[
+  {
+    "id": "file-tree-error-row-hover",
+    "from": "file-tree-error-row-base",
+    "steps": [
+      { "hover": "file-tree-error-row-base-retry" },
+      { "waitFor": "file-tree-error-row-base-tooltip" }
+    ]
+  },
+  {
+    "id": "file-tree-error-row-press",
+    "from": "file-tree-error-row-base",
+    "steps": [
+      { "hover": "file-tree-error-row-base-retry" },
+      { "waitFor": "file-tree-error-row-base-tooltip" },
+      { "press": "file-tree-error-row-base-retry" }
+    ]
+  },
+  {
+    "id": "file-tree-error-row-keyboard-focus",
+    "from": "file-tree-error-row-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "file-tree-error-row-base-tooltip" }
+    ]
+  },
+  {
+    "id": "file-tree-error-row-keyboard-blur",
+    "from": "file-tree-error-row-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "file-tree-error-row-base-tooltip" },
+      { "key": "Tab" },
+      { "waitFor": "file-tree-error-row-root-tooltip" }
+    ]
+  },
+  {
+    "id": "file-tree-error-row-escape",
+    "from": "file-tree-error-row-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "file-tree-error-row-base-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "file-tree-error-row-enter",
+    "from": "file-tree-error-row-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "file-tree-error-row-base-tooltip" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "file-tree-error-row-space",
+    "from": "file-tree-error-row-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "file-tree-error-row-base-tooltip" },
+      { "key": "Space" }
+    ]
+  }
+]

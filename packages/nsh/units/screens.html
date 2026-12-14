@@ -458,6 +458,13 @@ text &quot;Let agents ask you for an API key, toke…&quot; [ToolRow OpenChamber
   <div class="crops"><div class="crop-pair"><span>chat, dark</span><div class="crop" style="width:240px;height:160px;background-image:url('chat/react.dark.png');background-size:5760px 3600px;background-position:-0px -3440px"></div><div class="crop" style="width:240px;height:160px;background-image:url('chat/macos.dark.png');background-size:5760px 3600px;background-position:-0px -3440px"></div></div></div>
 </article>
 <article class="difference">
+  <h3>Inline code chip: its own 15 pt line box in React, the paragraph's line in NSH</h3>
+  <p>A short inline code chip in React is an inline block 18.2 pt tall (15 pt line plus 1.6 pt padding above and below) centered in the paragraph's 23 pt line. In NSH the chip is a span of the paragraph's text, so its background follows the text's line rather than a box of its own.</p>
+  <p class="cause"><b>Cause:</b> React's <code>[data-short]</code> rule makes the chip <code>display: inline-block; line-height: 1.25</code>. An NSH text span has no line box of its own: its padding and background are drawn on the run inside the paragraph's line (chat-render, triage.json).</p>
+  <p class="cause"><b>What removes it:</b> An inline element in NSH's text engine that lays out with its own line height, or an inline view in place of the padded span. Both are engine work, not the unit's.</p>
+  <div class="crops"><div class="crop-pair"><span>chat-render md-vm, light (React, NSH on GTK)</span><div class="crop" style="width:440px;height:180px;background-image:url('chat-render/react.md-vm.light.png');background-size:3008px 1088px;background-position:-600px -560px"></div><div class="crop" style="width:440px;height:180px;background-image:url('chat-render/linux.md-vm.light.png');background-size:5120px 3200px;background-position:-600px -560px"></div></div></div>
+</article>
+<article class="difference">
   <h3>MCP status bullet: a wider fallback glyph on Linux</h3>
   <p>The status dot of each MCP badge is about 3.2 pt wider in NSH on Linux, so each badge, compact or pill, is that much wider than React's. Its color and its place before the label match.</p>
   <p class="cause"><b>Cause:</b> U+25CF is not in Noto Sans, the primary font of both sides on the Linux comparison machine. Pango draws it from DejaVu Sans (10.47 pt advance at 12 pt); Chromium takes another fallback. The unit used to pick Liberation Sans on Linux only to pass the comparison; that per-platform font is gone (lint openchamber/nsh-platform-font).</p>

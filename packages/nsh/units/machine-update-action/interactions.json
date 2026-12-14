@@ -1,0 +1,65 @@
+[
+  {
+    "id": "machine-update-action-row-started",
+    "from": "machine-update-action-row",
+    "steps": [
+      { "press": "machine-update-action-row" },
+      { "waitFor": "machine-update-action-row-status" }
+    ]
+  },
+  {
+    "id": "machine-update-action-icon-hover",
+    "from": "machine-update-action-icon",
+    "steps": [
+      { "hover": "machine-update-action-icon" },
+      { "waitFor": "machine-update-action-icon-tooltip" }
+    ]
+  },
+  {
+    "id": "machine-update-action-named-focus",
+    "from": "machine-update-action-named",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "waitFor": "machine-update-action-named-tooltip" }
+    ]
+  },
+  {
+    "id": "machine-update-action-icon-confirmed",
+    "from": "machine-update-action-icon",
+    "steps": [
+      { "press": "machine-update-action-icon" },
+      { "waitFor": "machine-update-action-confirm" },
+      { "press": "machine-update-action-confirm-accept" },
+      { "waitFor": "machine-update-action-icon-status" }
+    ]
+  },
+  {
+    "id": "machine-update-action-named-escaped",
+    "from": "machine-update-action-named",
+    "steps": [
+      { "press": "machine-update-action-named" },
+      { "waitFor": "machine-update-action-confirm" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "machine-update-action-named-enter-cancelled",
+    "from": "machine-update-action-named",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "machine-update-action-confirm" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "machine-update-action-translated",
+    "from": "machine-update-action-locale",
+    "steps": [
+      { "press": "machine-update-action-locale" },
+      { "waitFor": "machine-update-action-locale-applied" }
+    ]
+  }
+]

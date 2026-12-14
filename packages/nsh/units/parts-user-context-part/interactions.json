@@ -1,0 +1,8 @@
+[
+  { "id": "parts-user-context-part-chat-quote-expanded", "from": "parts-user-context-part-chat-quote", "steps": [{ "press": "parts-user-context-part-chat-quote-quote" }] },
+  { "id": "parts-user-context-part-code-comment-expanded", "from": "parts-user-context-part-code-comment", "steps": [{ "press": "parts-user-context-part-code-comment-quote" }] },
+  { "id": "parts-user-context-part-collapsed-focus", "from": "parts-user-context-part-collapsed", "steps": [{ "focus": "parts-user-context-part-collapsed" }] },
+  { "id": "parts-user-context-part-code-comment-focus", "from": "parts-user-context-part-code-comment", "steps": [{ "focus": "parts-user-context-part-code-comment-quote" }] },
+  { "id": "parts-user-context-part-code-comment-keyboard", "from": "parts-user-context-part-code-comment", "steps": [{ "focus": "parts-user-context-part-code-comment-quote" }, { "key": "Enter" }] },
+  { "id": "parts-user-context-part-file-quote-lines-expanded", "from": "parts-user-context-part-file-quote-lines", "steps": [{ "press": "parts-user-context-part-file-quote-lines-quote" }] }
+]

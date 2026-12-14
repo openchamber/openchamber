@@ -1,0 +1,90 @@
+[
+  {
+    "id": "move-session-to-machine-dialog-click-choices",
+    "from": "move-session-to-machine-dialog-choices",
+    "steps": [
+      { "waitFor": "move-session-to-machine-dialog-choices-checkout-2" },
+      { "press": "move-session-to-machine-dialog-choices-checkout-2" },
+      { "press": "move-session-to-machine-dialog-choices-push" }
+    ]
+  },
+  {
+    "id": "move-session-to-machine-dialog-keyboard-choices",
+    "from": "move-session-to-machine-dialog-choices",
+    "steps": [
+      { "waitFor": "move-session-to-machine-dialog-choices-checkout-2" },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "move-session-to-machine-dialog-hover",
+    "from": "move-session-to-machine-dialog-base",
+    "steps": [
+      { "waitFor": "move-session-to-machine-dialog-base-branch" },
+      { "hover": "move-session-to-machine-dialog-base-submit" }
+    ]
+  },
+  {
+    "id": "move-session-to-machine-dialog-close-click",
+    "from": "move-session-to-machine-dialog-base",
+    "steps": [
+      { "press": "move-session-to-machine-dialog-base-close" },
+      { "waitFor": "move-session-to-machine-dialog-base-closed" }
+    ]
+  },
+  {
+    "id": "move-session-to-machine-dialog-close-escape",
+    "from": "move-session-to-machine-dialog-base",
+    "steps": [
+      { "waitFor": "move-session-to-machine-dialog-base-branch" },
+      { "key": "Escape" },
+      { "waitFor": "move-session-to-machine-dialog-base-closed" }
+    ]
+  },
+  {
+    "id": "move-session-to-machine-dialog-submit-choices",
+    "from": "move-session-to-machine-dialog-choices",
+    "steps": [
+      { "waitFor": "move-session-to-machine-dialog-choices-checkout-2" },
+      { "press": "move-session-to-machine-dialog-choices-checkout-2" },
+      { "press": "move-session-to-machine-dialog-choices-push" },
+      { "press": "move-session-to-machine-dialog-choices-submit" },
+      { "waitFor": "move-session-to-machine-dialog-choices-moved" }
+    ]
+  },
+  {
+    "id": "move-session-to-machine-dialog-busy",
+    "from": "move-session-to-machine-dialog-pending",
+    "steps": [
+      { "waitFor": "move-session-to-machine-dialog-pending-push" },
+      { "press": "move-session-to-machine-dialog-pending-push" },
+      { "press": "move-session-to-machine-dialog-pending-submit" },
+      { "waitFor": "move-session-to-machine-dialog-pending-moving" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "move-session-to-machine-dialog-failed-move",
+    "from": "move-session-to-machine-dialog-retry",
+    "steps": [
+      { "waitFor": "move-session-to-machine-dialog-retry-branch" },
+      { "press": "move-session-to-machine-dialog-retry-submit" },
+      { "waitFor": "move-session-to-machine-dialog-retry-failure" }
+    ]
+  },
+  {
+    "id": "move-session-to-machine-dialog-retry-success",
+    "from": "move-session-to-machine-dialog-retry",
+    "steps": [
+      { "waitFor": "move-session-to-machine-dialog-retry-branch" },
+      { "press": "move-session-to-machine-dialog-retry-submit" },
+      { "waitFor": "move-session-to-machine-dialog-retry-failure" },
+      { "press": "move-session-to-machine-dialog-retry-submit" },
+      { "waitFor": "move-session-to-machine-dialog-retry-moved" }
+    ]
+  }
+]

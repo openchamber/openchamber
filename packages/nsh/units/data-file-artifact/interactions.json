@@ -1,0 +1,11 @@
+[
+  {"id":"data-file-download-focused","from":"data-file-artifact-failed","steps":[{"focus":"data-file-artifact-failed-download"}]},
+  {"id":"data-file-query-opened","from":"data-file-artifact-sqlite-single","steps":[{"focus":"data-file-artifact-sqlite-single-query-toggle"},{"key":"Enter"},{"waitFor":"data-file-artifact-sqlite-single-query-field"}]},
+  {"id":"data-file-table-selected","from":"data-file-artifact-sqlite-multi","steps":[{"focus":"data-file-artifact-sqlite-multi-table-select"},{"key":"Enter"},{"key":"ArrowDown"},{"key":"Enter"}]},
+  {"id":"data-file-query-run","from":"data-file-artifact-query-open","steps":[{"type":"data-file-artifact-query-open-query-field","text":"SELECT name FROM orders ORDER BY amount DESC"},{"focus":"data-file-artifact-query-open-run"},{"key":"Enter"}]},
+  {"id":"data-file-query-error","from":"data-file-artifact-query-open","steps":[{"type":"data-file-artifact-query-open-query-field","text":"SELECT * FROM missing_table"},{"press":"data-file-artifact-query-open-run"}]},
+  {"id":"data-file-query-escape","from":"data-file-artifact-query-open","steps":[{"focus":"data-file-artifact-query-open-query-field"},{"key":"Escape"}]},
+  {"id":"data-file-query-cancel","from":"data-file-artifact-query-open","steps":[{"focus":"data-file-artifact-query-open-cancel"},{"key":"Enter"}]},
+  {"id":"data-file-query-empty","from":"data-file-artifact-query-open","steps":[{"focus":"data-file-artifact-query-open-query-field"},{"key":"Tab"}]},
+  {"id":"data-file-switched","from":"data-file-artifact-sqlite-single","steps":[{"press":"data-file-artifact-sqlite-single-replace"}]}
+]

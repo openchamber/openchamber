@@ -1,0 +1,10 @@
+# Native sidebar bulk actions
+
+`session-bulk-actions` should import `useSidebarBulkActions` from `packages/nsh/src/ported/components/session/sidebar/folders/useSidebarBulkActions.ts` and run it under `useHook`. The original four exports remain. It uses the shared selection store and records successes and failures separately.
+
+- Pass `rowOrderRegistry` as live getters for the sidebar's displayed sessions, lifecycle and work entries. Pass `getSelectAll` as the current row-order owner operation, including eligible descendants. `unavailable` is the existing runtime-specific availability message for the selected machine; default is local availability.
+- `registerSelectionKeys` registers the user's current `sessions_bulk_delete` and `sessions_select_all` bindings and Escape through the native keymap. It delegates only when text input is not active, and consumes the event only when a supplied handler returns `true`. The hook also checks inline rename and an open confirmation, and cleans up registrations when multi-select is off or unmounted.
+- When session lineage is windowed, supply `expandDestructiveSelection`: load lineage, return the deduplicated selected roots and eligible descendants, or `null` on load failure. Omit only for a complete selection. The confirmation rechecks the latest lifecycle and requires a new confirmation if its targets or archived bucket changed.
+- `describeFailure` supplies the runtime owner's formatted upstream error. A plain recorded error falls back to its own message. `notifyFinishWorkOutcome` supplies the work closure result toast; the native hook snapshots whole-work membership before the async write and awaits the finish operation even without a notification handler.
+
+The paired native tests port the React folder-scope and confirmation assertions and all Mark Done scenarios, including partial failure, stale results, and a work removed from the sidebar while its sessions are being updated. Native keymap, lineage hydration, and machine availability are owner adapters and still need caller integration proof.

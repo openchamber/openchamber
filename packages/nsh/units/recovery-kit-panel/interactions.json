@@ -1,0 +1,37 @@
+[
+  {
+    "id": "recovery-kit-panel-copied",
+    "from": "recovery-kit-panel-setup",
+    "steps": [{ "press": "recovery-kit-panel-setup-copy" }, { "waitFor": "recovery-kit-panel-copied" }]
+  },
+  {
+    "id": "recovery-kit-panel-copy-failed",
+    "from": "recovery-kit-panel-copy-unavailable",
+    "steps": [{ "press": "recovery-kit-panel-copy-unavailable-copy" }]
+  },
+  {
+    "id": "recovery-kit-panel-download",
+    "from": "recovery-kit-panel-setup",
+    "steps": [{ "press": "recovery-kit-panel-setup-download" }]
+  },
+  {
+    "id": "recovery-kit-panel-confirmed",
+    "from": "recovery-kit-panel-setup",
+    "steps": [{ "type": "recovery-kit-panel-setup-check", "text": " R4WA" }, { "press": "recovery-kit-panel-setup-confirm" }]
+  },
+  {
+    "id": "recovery-kit-panel-keyboard-confirmed",
+    "from": "recovery-kit-panel-new-kit",
+    "steps": [{ "type": "recovery-kit-panel-new-kit-check", "text": "R4WA" }, { "key": "Enter" }]
+  },
+  {
+    "id": "recovery-kit-panel-busy-submit",
+    "from": "recovery-kit-panel-busy",
+    "steps": [{ "type": "recovery-kit-panel-busy-check", "text": "R4WA" }, { "key": "Enter" }]
+  },
+  {
+    "id": "recovery-kit-panel-cancelled",
+    "from": "recovery-kit-panel-setup",
+    "steps": [{ "press": "recovery-kit-panel-setup-cancel" }]
+  }
+]

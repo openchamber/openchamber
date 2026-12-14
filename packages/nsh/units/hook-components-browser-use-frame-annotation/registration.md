@@ -1,0 +1,5 @@
+# Frame annotation
+
+Call `useFrameAnnotation` under `useHook` from `html-render-frame` and the Files HTML preview. Replace the iframe ref with a readiness check and a session factory scoped to the current preview instance. The composer owner supplies `canAnnotate`, equivalent to an unpinned panel or a pinned panel with a writable composer scope, and `attachAnnotation(result, directory, intro)`. Forward Escape (with composition state) from the active preview and consume it only when `handleEscape` returns true.
+
+The preview session adapter still needs the preview's isolated annotation bridge, focus, theme and overlay labels, and clipped screenshot capture where supported. It must validate the bridge's payload before returning it and keep all operations bound to that preview instance. `cancel()` initiates teardown before `dispose()` releases the bridge. No arbitrary page-evaluation capability is added by this hook. A late probe or result after cancellation cannot focus or attach to the old page.

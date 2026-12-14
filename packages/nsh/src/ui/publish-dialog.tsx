@@ -1,0 +1,248 @@
+import { signal, Text, View } from "nsh";
+
+import type { GitPublishContext, GitPublishTargets } from "@/lib/boundGitNetworkOperation";
+import { effectiveRepositoryBinding } from "@/lib/source-control/types";
+
+import { t } from "../lib/i18n";
+import { Button } from "./button";
+import { cx } from "./class-names";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./dialog/dialog";
+import { Input } from "./input/input";
+import { ScrollableOverlay } from "./scrollable-overlay";
+import { Select } from "./select";
+import { SETTINGS_FIELDS_STACK_CLASS, SETTINGS_HELPER_CLASS, SettingsControlGroup, SettingsStackedField } from "./settings-section";
+
+export type PublishDialogProps = {
+  context: GitPublishContext;
+  onSelect: (targets: GitPublishTargets | null) => void;
+  testID?: string;
+};
+
+const CONTROL_CLASS = "max-w-none";
+
+const sub = (testID: string | undefined, part: string) => (testID ? `${testID}-${part}` : undefined);
+
+function RawValue(props: { value: string; placeholder: string }) {
+  return (
+    <Text class={`min-w-0 shrink whitespace-nowrap ${props.value ? "text-foreground" : "text-muted-foreground"}`}>
+      {props.value || props.placeholder}
+    </Text>
+  );
+}
+
+export function PublishDialog(props: PublishDialogProps) {
+  const remotes = () => effectiveRepositoryBinding(props.context.bindingRead).remotes;
+  const initialRemotes = remotes();
+  const trackedRemote = initialRemotes.find((remote) => props.context.status.tracking?.startsWith(`${remote.name}/`));
+  const pushRemote = signal(trackedRemote?.name ?? (initialRemotes.length === 1 ? initialRemotes[0].name : ""));
+  const pushBranch = signal(props.context.status.current);
+  const fetchRemote = signal(trackedRemote?.name ?? "");
+  const fetchBranch = signal(trackedRemote ? props.context.status.tracking?.slice(trackedRemote.name.length + 1) ?? "" : "");
+  const isSync = () => props.context.action === "sync";
+  const remoteBranches = (name: string) => props.context.branches.all
+    .filter((ref) => ref.startsWith(`remotes/${name}/`))
+    .map((ref) => ref.slice(`remotes/${name}/`.length))
+    .filter((ref) => ref !== "HEAD");
+  const fetchBranches = () => remoteBranches(fetchRemote());
+  const canSubmit = () => Boolean(pushRemote() && pushBranch().trim() && pushBranch().trim() !== "HEAD"
+    && remotes().find((remote) => remote.name === pushRemote())?.mode !== "anonymous"
+    && (!isSync() || (fetchRemote() && fetchBranches().includes(fetchBranch()))));
+  const destinationBranches = () => remoteBranches(pushRemote());
+  const suggesting = signal(false);
+  const overSuggestions = signal(false);
+  const highlighted = signal(-1);
+  const suggestions = () => {
+    const typed = pushBranch().trim().toLowerCase();
+    return destinationBranches().filter((branch) => branch !== pushBranch() && branch.toLowerCase().includes(typed));
+  };
+  const closeSuggestions = () => {
+    suggesting.set(false);
+    overSuggestions.set(false);
+    highlighted.set(-1);
+  };
+  const pickSuggestion = (branch: string) => {
+    pushBranch.set(branch);
+    closeSuggestions();
+  };
+  const moveHighlight = (key: string) => {
+    const count = suggestions().length;
+    if (!count) return;
+    if (key === "ArrowDown") {
+      suggesting.set(true);
+      highlighted.set((highlighted() + 1) % count);
+    } else if (key === "ArrowUp") {
+      suggesting.set(true);
+      highlighted.set(highlighted() <= 0 ? count - 1 : highlighted() - 1);
+    } else if (key === "Escape") {
+      closeSuggestions();
+    }
+  };
+  const fetchUrl = () => remotes().find((remote) => remote.name === fetchRemote())?.fetch.displayUrl;
+  const pushUrl = () => remotes().find((remote) => remote.name === pushRemote())?.push.displayUrl;
+
+  const submit = () => {
+    if (!canSubmit()) return;
+    const targets: GitPublishTargets = {
+      push: { remoteName: pushRemote(), ref: `refs/heads/${pushBranch().trim()}` },
+    };
+    if (isSync()) targets.fetch = { remoteName: fetchRemote(), ref: `refs/heads/${fetchBranch()}` };
+    props.onSelect(targets);
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) props.onSelect(null);
+      }}
+    >
+      <DialogContent testID={sub(props.testID, "popup")} class="max-w-lg max-h-[85vh]" closeOnEscape={!(suggesting() && suggestions().length > 0)}>
+        <ScrollableOverlay testID={sub(props.testID, "scroll")} outerClass="min-h-0 shrink" class="gap-4" fillContainer={false} disableHorizontal>
+          <DialogHeader testID={sub(props.testID, "header")}>
+            <DialogTitle testID={sub(props.testID, "title")}>{t(isSync() ? "gitView.publish.syncTitle" : "gitView.publish.title")}</DialogTitle>
+            <DialogDescription testID={sub(props.testID, "description")}>
+              {t("gitView.publish.description", { branch: props.context.status.current })}
+            </DialogDescription>
+          </DialogHeader>
+          <View testID={sub(props.testID, "form")} class="flex-col gap-4">
+            {isSync() ? (
+              <SettingsControlGroup testID={sub(props.testID, "fetch")} title={t("gitView.publish.fetchSource")} contentClass={SETTINGS_FIELDS_STACK_CLASS}>
+                <SettingsStackedField
+                  label={t("settings.sourceControl.transport.remoteLabel")}
+                  description={fetchUrl()}
+                  descriptionPlacement="after"
+                  controlClass={CONTROL_CLASS}
+                >
+                  <Select
+                    testID={sub(props.testID, "fetch-remote")}
+                    label={t("gitView.publish.fetchSource")}
+                    options={remotes().map((remote) => ({ value: remote.name, title: remote.name }))}
+                    value={fetchRemote()}
+                    placeholder={t("gitView.publish.selectRemote")}
+                    onValueChange={(value) => {
+                      fetchRemote.set(value);
+                      fetchBranch.set("");
+                    }}
+                    triggerClass="w-full"
+                    renderValue={() => <RawValue value={fetchRemote()} placeholder={t("gitView.publish.selectRemote")} />}
+                  />
+                </SettingsStackedField>
+                <SettingsStackedField
+                  label={t("gitView.publish.sourceBranch")}
+                  description={fetchRemote() && !fetchBranches().length ? t("gitView.publish.fetchFirst") : undefined}
+                  descriptionPlacement="after"
+                  controlClass={CONTROL_CLASS}
+                >
+                  <Select
+                    testID={sub(props.testID, "fetch-branch")}
+                    label={t("gitView.publish.sourceBranch")}
+                    options={fetchBranches().map((branch) => ({ value: branch, title: branch }))}
+                    value={fetchBranch()}
+                    placeholder={t("gitView.publish.sourceBranch")}
+                    onValueChange={(value) => fetchBranch.set(value)}
+                    disabled={!fetchBranches().length}
+                    triggerClass="w-full"
+                    renderValue={() => <RawValue value={fetchBranch()} placeholder={t("gitView.publish.sourceBranch")} />}
+                  />
+                </SettingsStackedField>
+              </SettingsControlGroup>
+            ) : null}
+            <SettingsControlGroup
+              testID={sub(props.testID, "push")}
+              title={t("gitView.publish.pushDestination")}
+              class={isSync() ? "border-t border-oc-edge pt-4" : undefined}
+              contentClass={SETTINGS_FIELDS_STACK_CLASS}
+            >
+              <SettingsStackedField
+                label={t("settings.sourceControl.transport.remoteLabel")}
+                description={pushUrl()}
+                descriptionPlacement="after"
+                controlClass={CONTROL_CLASS}
+              >
+                <Select
+                  testID={sub(props.testID, "push-remote")}
+                  label={t("gitView.publish.pushDestination")}
+                  options={remotes().map((remote) => ({
+                    value: remote.name,
+                    title: remote.mode === "anonymous" ? `${remote.name} · ${t("settings.sourceControl.transport.anonymous")}` : remote.name,
+                    disabled: remote.mode === "anonymous",
+                  }))}
+                  value={pushRemote()}
+                  placeholder={t("gitView.publish.selectRemote")}
+                  onValueChange={(value) => pushRemote.set(value)}
+                  triggerClass="w-full"
+                  renderValue={() => <RawValue value={pushRemote()} placeholder={t("gitView.publish.selectRemote")} />}
+                />
+              </SettingsStackedField>
+              <SettingsStackedField label={t("gitView.publish.destinationBranch")} controlClass={CONTROL_CLASS}>
+                <View class="relative">
+                  <Input
+                    testID={sub(props.testID, "push-branch")}
+                    label={t("gitView.publish.destinationBranch")}
+                    class="h-8 rounded-md"
+                    value={pushBranch()}
+                    onChange={(next) => {
+                      pushBranch.set(next);
+                      highlighted.set(-1);
+                      suggesting.set(true);
+                    }}
+                    onFocus={() => suggesting.set(true)}
+                    onBlur={() => {
+                      if (!overSuggestions()) closeSuggestions();
+                    }}
+                    onKeyPress={({ key }) => moveHighlight(key)}
+                    onSubmit={() => {
+                      const branch = suggesting() ? suggestions()[highlighted()] : undefined;
+                      if (branch !== undefined) pickSuggestion(branch);
+                      else submit();
+                    }}
+                  />
+                  {suggesting() && suggestions().length ? (
+                    <View
+                      testID={sub(props.testID, "push-branch-suggestions")}
+                      role="listbox"
+                      accessibilityLabel={t("gitView.publish.destinationBranch")}
+                      onMouseEnter={() => overSuggestions.set(true)}
+                      onMouseLeave={() => overSuggestions.set(false)}
+                      class="absolute start-0 end-0 top-full z-10 mt-1 max-h-48 overflow-hidden rounded-md bg-surface-elevated p-1 shadow-md"
+                    >
+                      <Each of={suggestions()}>
+                        {(branch, index) => (
+                          <View
+                            testID={sub(props.testID, `push-branch-suggestion-${branch()}`)}
+                            role="option"
+                            accessibilityLabel={branch()}
+                            accessibilityState={{ selected: highlighted() === index() }}
+                            onPress={() => pickSuggestion(branch())}
+                            class={cx("rounded px-2 py-1 hover:bg-interactive-hover", highlighted() === index() && "bg-interactive-hover")}
+                          >
+                            <Text class="truncate text-[13px] leading-[18px] text-foreground" style={{ writingDirection: "ltr" }}>{branch()}</Text>
+                          </View>
+                        )}
+                      </Each>
+                    </View>
+                  ) : null}
+                </View>
+              </SettingsStackedField>
+            </SettingsControlGroup>
+            {!remotes().length ? (
+              <Text testID={sub(props.testID, "no-grants")} accessibilityLiveRegion="polite" class={cx(SETTINGS_HELPER_CLASS, "text-status-warning")}>
+                {t("gitView.publish.noGrants")}
+              </Text>
+            ) : null}
+            <DialogFooter testID={sub(props.testID, "footer")}>
+              <Button testID={sub(props.testID, "cancel")} size="sm" variant="ghost" onPress={() => props.onSelect(null)} label={t("gitView.common.cancel")} />
+              <Button
+                testID={sub(props.testID, "submit")}
+                size="sm"
+                disabled={!canSubmit()}
+                onPress={submit}
+                label={t(isSync() ? "gitView.sync.syncChanges" : "gitView.publish.title")}
+              />
+            </DialogFooter>
+          </View>
+        </ScrollableOverlay>
+      </DialogContent>
+    </Dialog>
+  );
+}

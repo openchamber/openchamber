@@ -1,0 +1,41 @@
+[
+  {
+    "id": "patch-files-hovered",
+    "from": "patch-files",
+    "steps": [
+      {
+        "hover": "patch-files-file-0"
+      }
+    ]
+  },
+  {
+    "id": "patch-files-focused",
+    "from": "patch-files",
+    "steps": [
+      {
+        "focus": "patch-files-file-1"
+      }
+    ]
+  },
+  {
+    "id": "patch-files-deleted-hovered",
+    "from": "patch-files",
+    "steps": [
+      {
+        "hover": "patch-files-file-2"
+      }
+    ]
+  },
+  {
+    "id": "patch-files-opened-by-keyboard",
+    "from": "patch-files",
+    "steps": [
+      {
+        "focus": "patch-files-file-0"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  }
+]

@@ -1,0 +1,95 @@
+[
+  {
+    "id": "auto-review-strip-press-expand",
+    "from": "auto-review-strip-disputed",
+    "steps": [
+      { "press": "auto-review-strip-disputed-disclosure" },
+      { "waitFor": "auto-review-strip-disputed-dispute" }
+    ]
+  },
+  {
+    "id": "auto-review-strip-press-collapse",
+    "from": "auto-review-strip-expanded",
+    "steps": [
+      { "press": "auto-review-strip-expanded-disclosure" }
+    ]
+  },
+  {
+    "id": "auto-review-strip-keyboard-expand",
+    "from": "auto-review-strip-disputed",
+    "steps": [
+      { "focus": "auto-review-strip-disputed-disclosure" },
+      { "key": "Enter" },
+      { "waitFor": "auto-review-strip-disputed-dispute" }
+    ]
+  },
+  {
+    "id": "auto-review-strip-hover-open",
+    "from": "auto-review-strip-review",
+    "steps": [
+      { "hover": "auto-review-strip-review-open" },
+      { "waitFor": "auto-review-strip-review-open-tooltip" }
+    ]
+  },
+  {
+    "id": "auto-review-strip-hover-stop",
+    "from": "auto-review-strip-review",
+    "steps": [
+      { "hover": "auto-review-strip-review-stop" },
+      { "waitFor": "auto-review-strip-review-stop-tooltip" }
+    ]
+  },
+  {
+    "id": "auto-review-strip-hover-dismiss",
+    "from": "auto-review-strip-clean",
+    "steps": [
+      { "hover": "auto-review-strip-clean-dismiss" },
+      { "waitFor": "auto-review-strip-clean-dismiss-tooltip" }
+    ]
+  },
+  {
+    "id": "auto-review-strip-hover-show",
+    "from": "auto-review-strip-disputed",
+    "steps": [
+      { "hover": "auto-review-strip-disputed-disclosure" },
+      { "waitFor": "auto-review-strip-disputed-disclosure-tooltip" }
+    ]
+  },
+  {
+    "id": "auto-review-strip-hover-hide",
+    "from": "auto-review-strip-expanded",
+    "steps": [
+      { "hover": "auto-review-strip-expanded-disclosure" },
+      { "waitFor": "auto-review-strip-expanded-disclosure-tooltip" }
+    ]
+  },
+  {
+    "id": "auto-review-strip-press-open",
+    "from": "auto-review-strip-review",
+    "steps": [
+      { "press": "auto-review-strip-review-open" }
+    ]
+  },
+  {
+    "id": "auto-review-strip-press-stop",
+    "from": "auto-review-strip-review",
+    "steps": [
+      { "press": "auto-review-strip-review-stop" }
+    ]
+  },
+  {
+    "id": "auto-review-strip-press-dismiss",
+    "from": "auto-review-strip-clean",
+    "steps": [
+      { "press": "auto-review-strip-clean-dismiss" }
+    ]
+  },
+  {
+    "id": "auto-review-strip-translated",
+    "from": "auto-review-strip-rtl",
+    "steps": [
+      { "press": "auto-review-strip-arabic" },
+      { "waitFor": "auto-review-strip-arabic-ready" }
+    ]
+  }
+]

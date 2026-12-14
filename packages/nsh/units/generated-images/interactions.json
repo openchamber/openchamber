@@ -1,0 +1,12 @@
+[
+  {
+    "id": "generated-images-hover",
+    "from": "generated-images-one",
+    "steps": [{ "hover": "generated-images-one-image-0" }]
+  },
+  {
+    "id": "generated-images-keyboard-focus",
+    "from": "generated-images-one",
+    "steps": [{ "key": "Tab" }]
+  }
+]

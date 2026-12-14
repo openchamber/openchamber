@@ -1,0 +1,20 @@
+[
+  {
+    "id": "header-place-mark-machine-hover",
+    "from": "header-place-mark-machine-branch",
+    "steps": [{ "hover": "header-place-mark-machine-branch-machine" }]
+  },
+  {
+    "id": "header-place-mark-space-hover",
+    "from": "header-place-mark-space",
+    "steps": [{ "hover": "header-place-mark-space-space" }]
+  },
+  {
+    "id": "header-place-mark-machine-hover-leave",
+    "from": "header-place-mark-machine-branch",
+    "steps": [
+      { "hover": "header-place-mark-machine-branch-machine" },
+      { "hover": "header-place-mark-machine-branch-branch" }
+    ]
+  }
+]

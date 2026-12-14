@@ -1,0 +1,118 @@
+[
+  {
+    "id": "new-folder-dialog-opened",
+    "from": "new-folder-dialog-closed",
+    "steps": [
+      { "press": "new-folder-dialog-closed-open" },
+      { "waitFor": "new-folder-dialog-closed-input" },
+      { "key": "r" }
+    ]
+  },
+  {
+    "id": "new-folder-dialog-whitespace",
+    "from": "new-folder-dialog-base",
+    "steps": [
+      { "type": "new-folder-dialog-base-input", "text": "   " },
+      { "key": "Enter" },
+      { "waitFor": "new-folder-dialog-base-input" }
+    ]
+  },
+  {
+    "id": "new-folder-dialog-ready",
+    "from": "new-folder-dialog-base",
+    "steps": [
+      { "type": "new-folder-dialog-base-input", "text": "  Release notes  " }
+    ]
+  },
+  {
+    "id": "new-folder-dialog-hover",
+    "from": "new-folder-dialog-base",
+    "steps": [
+      { "type": "new-folder-dialog-base-input", "text": "Release notes" },
+      { "hover": "new-folder-dialog-base-create" }
+    ]
+  },
+  {
+    "id": "new-folder-dialog-focus",
+    "from": "new-folder-dialog-base",
+    "steps": [
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "new-folder-dialog-create-press",
+    "from": "new-folder-dialog-base",
+    "steps": [
+      { "type": "new-folder-dialog-base-input", "text": "  Release notes  " },
+      { "press": "new-folder-dialog-base-create" },
+      { "waitFor": "new-folder-dialog-base-idle" }
+    ]
+  },
+  {
+    "id": "new-folder-dialog-create-enter",
+    "from": "new-folder-dialog-base",
+    "steps": [
+      { "type": "new-folder-dialog-base-input", "text": "  Release notes  " },
+      { "key": "Enter" },
+      { "waitFor": "new-folder-dialog-base-idle" }
+    ]
+  },
+  {
+    "id": "new-folder-dialog-create-keyboard-button",
+    "from": "new-folder-dialog-base",
+    "steps": [
+      { "type": "new-folder-dialog-base-input", "text": "  Release notes  " },
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "new-folder-dialog-base-idle" }
+    ]
+  },
+  {
+    "id": "new-folder-dialog-cancel-press",
+    "from": "new-folder-dialog-base",
+    "steps": [
+      { "press": "new-folder-dialog-base-cancel" },
+      { "waitFor": "new-folder-dialog-base-idle" }
+    ]
+  },
+  {
+    "id": "new-folder-dialog-cancel-keyboard",
+    "from": "new-folder-dialog-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "new-folder-dialog-base-idle" }
+    ]
+  },
+  {
+    "id": "new-folder-dialog-close-keyboard",
+    "from": "new-folder-dialog-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "new-folder-dialog-base-idle" }
+    ]
+  },
+  {
+    "id": "new-folder-dialog-escape",
+    "from": "new-folder-dialog-base",
+    "steps": [
+      { "type": "new-folder-dialog-base-input", "text": "Discard me" },
+      { "key": "Escape" },
+      { "waitFor": "new-folder-dialog-base-idle" }
+    ]
+  },
+  {
+    "id": "new-folder-dialog-reset",
+    "from": "new-folder-dialog-base",
+    "steps": [
+      { "type": "new-folder-dialog-base-input", "text": "Discard me" },
+      { "key": "Escape" },
+      { "waitFor": "new-folder-dialog-base-idle" },
+      { "press": "new-folder-dialog-base-open" },
+      { "waitFor": "new-folder-dialog-base-input" }
+    ]
+  }
+]

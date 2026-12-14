@@ -1,0 +1,10 @@
+[
+  { "id": "reference-comments-section-filter-open", "from": "reference-comments-section-activity", "steps": [{ "press": "reference-comments-section-activity-filter" }, { "waitFor": "reference-comments-section-activity-filter-resolved" }] },
+  { "id": "reference-comments-section-filter-resolved", "from": "reference-comments-section-activity", "steps": [{ "press": "reference-comments-section-activity-filter" }, { "waitFor": "reference-comments-section-activity-filter-resolved" }, { "press": "reference-comments-section-activity-filter-resolved" }] },
+  { "id": "reference-comments-section-filter-keyboard", "from": "reference-comments-section-activity", "steps": [{ "focus": "reference-comments-section-activity-filter" }, { "key": "Enter" }, { "key": "ArrowDown" }, { "key": "ArrowDown" }] },
+  { "id": "reference-comments-section-filter-escape", "from": "reference-comments-section-activity", "steps": [{ "press": "reference-comments-section-activity-filter" }, { "waitFor": "reference-comments-section-activity-filter-resolved" }, { "key": "Escape" }] },
+  { "id": "reference-comments-section-filter-empty", "from": "reference-comments-section-rtl", "steps": [{ "press": "reference-comments-section-rtl-filter" }, { "waitFor": "reference-comments-section-rtl-filter-unresolved" }, { "press": "reference-comments-section-rtl-filter-unresolved" }] },
+  { "id": "reference-comments-section-fallback-lost", "from": "reference-comments-section-fallback", "steps": [{ "press": "reference-comments-section-fallback-filter" }, { "waitFor": "reference-comments-section-fallback-filter-resolved" }, { "press": "reference-comments-section-fallback-filter-resolved" }, { "press": "reference-comments-section-fallback-toggle-threads" }] },
+  { "id": "reference-comments-section-attach-all-hovered", "from": "reference-comments-section-attachments", "steps": [{ "hover": "reference-comments-section-attachments-attach-all" }] },
+  { "id": "reference-comments-section-filter-focused", "from": "reference-comments-section-activity", "steps": [{ "focus": "reference-comments-section-activity-filter" }] }
+]

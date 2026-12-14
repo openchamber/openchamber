@@ -1,0 +1,31 @@
+[
+  { "id": "usage-page-empty", "from": "usage-page", "steps": [{ "press": "usage-case-empty" }] },
+  { "id": "usage-page-no-data", "from": "usage-page", "steps": [{ "press": "usage-case-no-data" }] },
+  { "id": "usage-page-loading", "from": "usage-page", "steps": [{ "press": "usage-case-loading" }] },
+  { "id": "usage-page-stale", "from": "usage-page", "steps": [{ "press": "usage-case-stale" }] },
+  { "id": "usage-page-error", "from": "usage-page", "steps": [{ "press": "usage-case-error" }] },
+  { "id": "usage-page-no-windows", "from": "usage-page", "steps": [{ "press": "usage-case-no-windows" }] },
+  { "id": "usage-page-unconfigured", "from": "usage-page", "steps": [{ "press": "usage-case-unconfigured" }] },
+  { "id": "usage-page-claude", "from": "usage-page", "steps": [{ "press": "usage-case-claude" }] },
+  { "id": "usage-page-credentials", "from": "usage-page", "steps": [{ "press": "usage-case-credentials" }] },
+  { "id": "usage-page-remote-credentials", "from": "usage-page", "steps": [{ "press": "usage-case-remote-credentials" }] },
+  { "id": "usage-page-remote-claude", "from": "usage-page", "steps": [{ "press": "usage-case-remote-claude" }] },
+  { "id": "usage-page-offline", "from": "usage-page", "steps": [{ "press": "usage-case-offline" }] },
+  { "id": "usage-page-outdated", "from": "usage-page", "steps": [{ "press": "usage-case-outdated" }] },
+  { "id": "usage-page-forbidden", "from": "usage-page", "steps": [{ "press": "usage-case-forbidden" }] },
+  { "id": "usage-page-checking", "from": "usage-page", "steps": [{ "press": "usage-case-checking" }] },
+  { "id": "usage-page-unavailable", "from": "usage-page", "steps": [{ "press": "usage-case-unavailable" }] },
+  { "id": "usage-page-narrow", "from": "usage-page", "steps": [{ "press": "usage-case-narrow" }] },
+  { "id": "usage-page-rtl", "from": "usage-page", "steps": [{ "press": "usage-case-rtl" }] },
+  { "id": "usage-page-zen-models", "from": "usage-page", "steps": [{ "press": "usage-case-zen-models" }] },
+  {
+    "id": "usage-page-work-status-off",
+    "from": "usage-page",
+    "steps": [{ "focus": "usage-page-work-status" }, { "key": "Space" }]
+  },
+  {
+    "id": "usage-page-models-collapsed",
+    "from": "usage-page",
+    "steps": [{ "press": "usage-case-models" }, { "focus": "usage-page-family-other" }, { "key": "Enter" }]
+  }
+]

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
-import { dict as enDict, type I18nKey } from './messages/en';
+import { dict as enDict, type I18nKey } from '@/lib/i18n/messages/en';
 import { DEFAULT_LOCALE, detectInitialLocale, type Locale, writeStoredLocale } from './runtime';
 import { formatTemplate, type I18nParams } from './format';
 
@@ -44,37 +44,37 @@ async function loadDictionary(locale: Locale): Promise<I18nDictionary> {
 
 async function importDictionary(locale: Locale): Promise<I18nDictionary> {
   const mod = locale === 'zh-CN'
-    ? await import('./messages/zh-CN') as { dict: I18nDictionary }
+    ? await import('@/lib/i18n/messages/zh-CN') as { dict: I18nDictionary }
     : locale === 'fr'
-      ? await import('./messages/fr') as { dict: I18nDictionary }
+      ? await import('@/lib/i18n/messages/fr') as { dict: I18nDictionary }
       : locale === 'nl'
-        ? await import('./messages/nl') as { dict: I18nDictionary }
+        ? await import('@/lib/i18n/messages/nl') as { dict: I18nDictionary }
     : locale === 'zh-TW'
-      ? await import('./messages/zh-TW') as { dict: I18nDictionary }
+      ? await import('@/lib/i18n/messages/zh-TW') as { dict: I18nDictionary }
       : locale === 'es'
-        ? await import('./messages/es') as { dict: I18nDictionary }
+        ? await import('@/lib/i18n/messages/es') as { dict: I18nDictionary }
         : locale === 'pt-BR'
-          ? await import('./messages/pt-BR') as { dict: I18nDictionary }
+          ? await import('@/lib/i18n/messages/pt-BR') as { dict: I18nDictionary }
           : locale === 'uk'
-            ? await import('./messages/uk') as { dict: I18nDictionary }
+            ? await import('@/lib/i18n/messages/uk') as { dict: I18nDictionary }
             : locale === 'ko'
-              ? await import('./messages/ko') as { dict: I18nDictionary }
+              ? await import('@/lib/i18n/messages/ko') as { dict: I18nDictionary }
               : locale === 'pl'
-                ? await import('./messages/pl') as { dict: I18nDictionary }
+                ? await import('@/lib/i18n/messages/pl') as { dict: I18nDictionary }
                 : locale === 'de'
-                  ? await import('./messages/de') as { dict: I18nDictionary }
+                  ? await import('@/lib/i18n/messages/de') as { dict: I18nDictionary }
                   : locale === 'ja'
-                    ? await import('./messages/ja') as { dict: I18nDictionary }
+                    ? await import('@/lib/i18n/messages/ja') as { dict: I18nDictionary }
                     : locale === 'tr'
-                      ? await import('./messages/tr') as { dict: I18nDictionary }
+                      ? await import('@/lib/i18n/messages/tr') as { dict: I18nDictionary }
                       : locale === 'ar'
-                        ? await import('./messages/ar')
+                        ? await import('@/lib/i18n/messages/ar')
                         : locale === 'he'
-                          ? await import('./messages/he')
+                          ? await import('@/lib/i18n/messages/he')
                           : locale === 'it'
-                            ? await import('./messages/it')
+                            ? await import('@/lib/i18n/messages/it')
                             : locale === 'gl'
-                              ? await import('./messages/gl')
+                              ? await import('@/lib/i18n/messages/gl')
                               : { dict: enDict };
   return mod.dict;
 }

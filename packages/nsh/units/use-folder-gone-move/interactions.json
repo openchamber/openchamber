@@ -1,0 +1,9 @@
+[
+  {"id":"local-hover","from":"local","steps":[{"hover":"folder-gone-local-action"}]},
+  {"id":"local-focus","from":"local","steps":[{"focus":"folder-gone-local-action"}]},
+  {"id":"local-dialog","from":"local","steps":[{"focus":"folder-gone-local-action"},{"key":"Enter"},{"waitFor":"folder-gone-local-dialog"}]},
+  {"id":"local-dialog-escape","from":"local","steps":[{"press":"folder-gone-local-action"},{"waitFor":"folder-gone-local-dialog"},{"key":"Escape"}]},
+  {"id":"machine-pending","from":"remote","steps":[{"focus":"folder-gone-remote-action"},{"key":"Space"}]},
+  {"id":"machine-missing-root","from":"remote-no-root","steps":[{"press":"folder-gone-remote-no-root-action"}]},
+  {"id":"machine-narrow-rtl","from":"rtl","steps":[{"focus":"folder-gone-rtl-action"}]}
+]

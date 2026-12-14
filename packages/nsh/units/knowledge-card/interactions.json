@@ -1,0 +1,4 @@
+[
+  { "id": "knowledge-card-hovered", "from": "knowledge-card-base", "steps": [{ "hover": "knowledge-card-base" }] },
+  { "id": "knowledge-card-focused", "from": "knowledge-card-base", "steps": [{ "focus": "knowledge-card-base" }] }
+]

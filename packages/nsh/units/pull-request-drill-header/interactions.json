@@ -1,0 +1,3 @@
+[
+  { "id": "pr-drill-refresh-hover", "from": "pr-drill-entry", "steps": [{ "hover": "pr-drill-entry-refresh" }] }
+]

@@ -1,0 +1,21 @@
+[
+  {
+    "id": "extension-block-frame-retried",
+    "from": "extension-block-frame-retry",
+    "steps": [
+      { "waitFor": "extension-block-frame-retry-button" },
+      { "press": "extension-block-frame-retry-button" },
+      { "waitFor": "extension-block-frame-retry-content" }
+    ]
+  },
+  {
+    "id": "extension-block-frame-retried-with-enter",
+    "from": "extension-block-frame-retry",
+    "steps": [
+      { "waitFor": "extension-block-frame-retry-button" },
+      { "focus": "extension-block-frame-retry-button" },
+      { "key": "Enter" },
+      { "waitFor": "extension-block-frame-retry-content" }
+    ]
+  }
+]

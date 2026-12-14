@@ -1,0 +1,16 @@
+[
+  { "id": "tool-shell-open", "from": "tool-shell", "steps": [{ "focus": "tool-shell-header" }, { "key": "Enter" }] },
+  { "id": "tool-shell-closed-again", "from": "tool-shell", "steps": [{ "focus": "tool-shell-header" }, { "key": "Enter" }, { "key": "Space" }] },
+  { "id": "tool-edit-glyph", "from": "tool-edit", "steps": [{ "hover": "tool-edit-header" }, { "press": "tool-edit-toggle" }] },
+  { "id": "tool-edit-editor", "from": "tool-edit", "steps": [{ "focus": "tool-edit-header" }, { "key": "Enter" }] },
+  { "id": "tool-edit-quick-open-tooltip", "from": "tool-edit", "steps": [{ "hover": "tool-edit-quick-open" }] },
+  { "id": "tool-edit-quick-open-action", "from": "tool-edit", "steps": [{ "focus": "tool-edit-quick-open" }, { "key": "Space" }] },
+  { "id": "tool-expanded-error", "from": "tool-error", "steps": [{ "press": "tool-error-header" }] },
+  { "id": "tool-background-stop-tooltip", "from": "tool-background", "steps": [{ "hover": "tool-background-stop" }] },
+  { "id": "tool-background-stop-action", "from": "tool-background", "steps": [{ "focus": "tool-background-stop" }, { "key": "Enter" }] },
+  { "id": "tool-patch-expanded", "from": "tool-patch", "steps": [{ "focus": "tool-patch-header" }, { "key": "Space" }] },
+  { "id": "tool-patch-open-file", "from": "tool-patch", "steps": [{ "focus": "tool-patch-patch-file-0" }, { "key": "Enter" }] },
+  { "id": "tool-content-missing", "from": "tool-missing", "steps": [{ "press": "tool-missing-header" }] },
+  { "id": "tool-read-no-file-icons", "from": "tool-read", "steps": [{ "press": "tool-icons" }] },
+  { "id": "tool-read-localized", "from": "tool-read", "steps": [{ "press": "tool-locale" }] }
+]

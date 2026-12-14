@@ -1,0 +1,9 @@
+[
+  { "id": "commit-section-collapsible-open-collapsed", "from": "commit-section-collapsible-open", "steps": [{ "press": "commit-section-collapsible-open-collapse" }] },
+  { "id": "commit-section-collapsed-opened", "from": "commit-section-collapsed", "steps": [{ "press": "commit-section-collapsed" }] },
+  { "id": "commit-section-collapsed-keyboard", "from": "commit-section-collapsed", "steps": [{ "focus": "commit-section-collapsed" }, { "key": "Enter" }] },
+  { "id": "commit-section-ready-commit-hover", "from": "commit-section-ready", "steps": [{ "hover": "commit-section-ready-commit" }] },
+  { "id": "commit-section-empty-commit-hover", "from": "commit-section-empty", "steps": [{ "hover": "commit-section-empty-commit" }] },
+  { "id": "commit-section-ready-push-focus", "from": "commit-section-ready", "steps": [{ "focus": "commit-section-ready-push" }] },
+  { "id": "commit-section-ready-generate-hover", "from": "commit-section-ready", "steps": [{ "hover": "commit-section-ready-generate" }] }
+]

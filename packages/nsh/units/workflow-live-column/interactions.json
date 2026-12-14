@@ -1,0 +1,6 @@
+[
+  { "id": "workflow-live-column-lane-focus", "from": "workflow-live-column-base", "steps": [{ "focus": "workflow-live-column-base-column-lane-review" }] },
+  { "id": "workflow-live-column-lane-open", "from": "workflow-live-column-base", "steps": [{ "press": "workflow-live-column-base-column-lane-review" }, { "waitFor": "workflow-live-column-base-column-back" }] },
+  { "id": "workflow-live-column-lane-back", "from": "workflow-live-column-focus", "steps": [{ "press": "workflow-live-column-focus-column-back" }, { "waitFor": "workflow-live-column-focus-column-lane-review" }] },
+  { "id": "workflow-live-column-permission-hint", "from": "workflow-live-column-permission", "steps": [{ "hover": "workflow-live-column-permission-column-lane-review" }] }
+]

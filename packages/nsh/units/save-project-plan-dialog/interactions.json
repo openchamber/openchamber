@@ -1,0 +1,93 @@
+[
+  {
+    "id": "save-project-plan-dialog-opened",
+    "from": "save-project-plan-dialog-closed",
+    "steps": [
+      { "press": "save-project-plan-dialog-closed-trigger" },
+      { "waitFor": "save-project-plan-dialog-closed-input" }
+    ]
+  },
+  {
+    "id": "save-project-plan-dialog-cancelled",
+    "from": "save-project-plan-dialog-open",
+    "steps": [{ "press": "save-project-plan-dialog-open-cancel" }]
+  },
+  {
+    "id": "save-project-plan-dialog-dismissed",
+    "from": "save-project-plan-dialog-open",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "save-project-plan-dialog-input-enter",
+    "from": "save-project-plan-dialog-open",
+    "steps": [{ "key": "Enter" }]
+  },
+  {
+    "id": "save-project-plan-dialog-typed",
+    "from": "save-project-plan-dialog-empty-title",
+    "steps": [{ "type": "save-project-plan-dialog-empty-title-input", "text": "  Release plan  " }]
+  },
+  {
+    "id": "save-project-plan-dialog-saved",
+    "from": "save-project-plan-dialog-empty-title",
+    "steps": [
+      { "type": "save-project-plan-dialog-empty-title-input", "text": "  Release plan  " },
+      { "press": "save-project-plan-dialog-empty-title-save" }
+    ]
+  },
+  {
+    "id": "save-project-plan-dialog-save-hovered",
+    "from": "save-project-plan-dialog-open",
+    "steps": [{ "hover": "save-project-plan-dialog-open-save" }]
+  },
+  {
+    "id": "save-project-plan-dialog-cancel-hovered",
+    "from": "save-project-plan-dialog-open",
+    "steps": [{ "hover": "save-project-plan-dialog-open-cancel" }]
+  },
+  {
+    "id": "save-project-plan-dialog-cancel-focused",
+    "from": "save-project-plan-dialog-open",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "save-project-plan-dialog-keyboard-cancelled",
+    "from": "save-project-plan-dialog-open",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "save-project-plan-dialog-keyboard-saved",
+    "from": "save-project-plan-dialog-open",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "save-project-plan-dialog-keyboard-closed",
+    "from": "save-project-plan-dialog-open",
+    "steps": [{ "key": "Shift+Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "save-project-plan-dialog-saving-escape",
+    "from": "save-project-plan-dialog-saving",
+    "steps": [{ "key": "Escape" }]
+  },
+  {
+    "id": "save-project-plan-dialog-saving-close-key",
+    "from": "save-project-plan-dialog-saving",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "save-project-plan-dialog-blank-title-skips-save",
+    "from": "save-project-plan-dialog-blank-title",
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "save-project-plan-dialog-reopened",
+    "from": "save-project-plan-dialog-open",
+    "steps": [
+      { "type": "save-project-plan-dialog-open-input", "text": " draft" },
+      { "key": "Escape" },
+      { "press": "save-project-plan-dialog-open-trigger" },
+      { "waitFor": "save-project-plan-dialog-open-input" }
+    ]
+  }
+]

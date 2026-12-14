@@ -1,0 +1,11 @@
+[
+  { "id": "model-selector-open", "from": "model-selector-base", "steps": [{ "press": "model-selector-base-trigger" }, { "waitFor": "model-selector-base-picker" }] },
+  { "id": "model-selector-open-closed-by-escape", "from": "model-selector-base", "steps": [{ "press": "model-selector-base-trigger" }, { "waitFor": "model-selector-base-picker" }, { "key": "Escape" }] },
+  { "id": "model-selector-open-by-keyboard", "from": "model-selector-base", "steps": [{ "focus": "model-selector-base-trigger" }, { "key": "Enter" }, { "waitFor": "model-selector-base-picker" }] },
+  { "id": "model-selector-open-not-selected", "from": "model-selector-not-selected", "steps": [{ "press": "model-selector-not-selected-trigger" }, { "waitFor": "model-selector-not-selected-picker" }] },
+  { "id": "model-selector-disabled-press", "from": "model-selector-disabled", "steps": [{ "press": "model-selector-disabled-trigger" }] },
+  { "id": "model-selector-variant-open", "from": "model-selector-variant", "steps": [{ "press": "model-selector-variant-variant" }] },
+  { "id": "model-selector-hover", "from": "model-selector-base", "steps": [{ "hover": "model-selector-base-trigger" }] },
+  { "id": "model-selector-tooltip-hover", "from": "model-selector-tooltip", "steps": [{ "hover": "model-selector-tooltip-trigger" }] },
+  { "id": "model-selector-focus", "from": "model-selector-base", "steps": [{ "focus": "model-selector-base-trigger" }] }
+]

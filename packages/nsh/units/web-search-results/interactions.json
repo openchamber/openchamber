@@ -1,0 +1,4 @@
+[
+  { "id": "web-search-results-hover-result", "from": "web-search-results-results", "steps": [{ "hover": "web-search-results-results-result-0" }] },
+  { "id": "web-search-results-focus-result", "from": "web-search-results-results", "steps": [{ "focus": "web-search-results-results-result-0" }] }
+]

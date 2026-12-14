@@ -1,0 +1,162 @@
+import { describe, expect, test } from "nsh/test";
+import type { App } from "nsh/test";
+
+import { PROBE_KEY } from "../../harness/probe";
+import { formFieldControlStates } from "../../src/ui/form-field-control.states";
+import reactDark from "../../units/form-field-control/react.dark.layout.json";
+import reactLight from "../../units/form-field-control/react.light.layout.json";
+import { openUnit } from "../helpers/open-unit";
+
+const calls = (app: App, prefix: string) => (app.storage()[PROBE_KEY] ?? "").split("\n").filter((call) => call.startsWith(prefix));
+const parts = ["", "-link", "-boolean", "-number", "-text", "-other", "-option-0", "-option-1", "-option-2"];
+
+describe("FormFieldControl", () => {
+  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+    test(`every state and control is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
+      const app = await openUnit("form-field-control", { colorScheme: scheme });
+      let compared = 0;
+      for (const { id: state } of formFieldControlStates) {
+        for (const suffix of parts) {
+          const id = `${state}${suffix}`;
+          const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
+          if (!expected) {
+            expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
+            continue;
+          }
+          compared += 1;
+          expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+            id, height: expected.bounds.height, fill: expected.background,
+          });
+        }
+      }
+      expect(compared).toBeGreaterThanOrEqual(formFieldControlStates.length);
+    });
+  }
+
+  test("shows React's texts", async () => {
+    const app = await openUnit("form-field-control");
+    const texts = app.texts();
+    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+  });
+
+  test("a required field says so, and a missing one turns its label to the error color", async () => {
+    const app = await openUnit("form-field-control");
+    expect(app.texts()).toContain("Required");
+    expect(app.spanStyle("id:form-field-control-missing >> text:Runtime").color).not.toBe(app.spanStyle("id:form-field-control-options >> text:Runtime").color);
+  });
+
+  test("a recommended option drops its marker and shows the badge", async () => {
+    const app = await openUnit("form-field-control");
+    expect(app.texts()).toContain("Bun");
+    expect(app.texts()).not.toContain("Bun (recommended)");
+    expect(app.texts()).toContain("recommended");
+  });
+
+  test("a single choice picks one option and clears a custom answer", async () => {
+    const app = await openUnit("form-field-control");
+    await app.press("id:form-field-control-options-option-1");
+    expect(calls(app, "form-field-control-options:updateValue:")).toEqual(['form-field-control-options:updateValue:runtime:{"selected":["node"],"custom":false}']);
+    expect(app.accessibility("id:form-field-control-options-option-1")?.checked).toBe("true");
+    expect(app.accessibility("id:form-field-control-options-option-0")?.checked).toBe("false");
+  });
+
+  test("a multiselect option toggles in and out of the selection", async () => {
+    const app = await openUnit("form-field-control");
+    await app.press("id:form-field-control-multiselect-option-1");
+    await app.press("id:form-field-control-multiselect-option-0");
+    expect(calls(app, "form-field-control-multiselect:updateValue:")).toEqual([
+      'form-field-control-multiselect:updateValue:targets:{"selected":["web","mobile","desktop"]}',
+      'form-field-control-multiselect:updateValue:targets:{"selected":["mobile","desktop"]}',
+    ]);
+    expect(app.accessibility("id:form-field-control-multiselect-option-0")?.role).toBe("checkbox");
+  });
+
+  test("Other keeps a multiselect's picks and opens a focused answer field", async () => {
+    const app = await openUnit("form-field-control");
+    expect(app.count("id:form-field-control-multiselect-text")).toBe(0);
+    await app.press("id:form-field-control-multiselect-other");
+    expect(calls(app, "form-field-control-multiselect:updateValue:")).toEqual(['form-field-control-multiselect:updateValue:targets:{"custom":true,"selected":["web","mobile"]}']);
+    expect(app.count("id:form-field-control-multiselect-text")).toBe(1);
+  });
+
+  test("a custom single answer shows its text and no option selected", async () => {
+    const app = await openUnit("form-field-control");
+    expect(app.value("id:form-field-control-custom-text")).toBe("Deno with the node compatibility flag");
+    expect(app.accessibility("id:form-field-control-custom-option-0")?.checked).toBe("false");
+    expect(app.accessibility("id:form-field-control-custom-other")?.checked).toBe("true");
+  });
+
+  test("the boolean row toggles its value", async () => {
+    const app = await openUnit("form-field-control");
+    await app.press("id:form-field-control-boolean");
+    await app.press("id:form-field-control-boolean");
+    expect(calls(app, "form-field-control-boolean:updateValue:")).toEqual([
+      'form-field-control-boolean:updateValue:confirm:{"boolean":true}',
+      'form-field-control-boolean:updateValue:confirm:{"boolean":false}',
+    ]);
+    expect(app.accessibility("id:form-field-control-boolean-on-boolean")?.checked).toBe("true");
+  });
+
+  test("a number field passes a parsed number, and null for text that is not one", async () => {
+    const app = await openUnit("form-field-control");
+    expect(app.value("id:form-field-control-number-number")).toBe("0.25");
+    await app.clear("id:form-field-control-integer-number");
+    await app.type("id:form-field-control-integer-number", "3");
+    expect(calls(app, "form-field-control-integer:updateValue:").at(-1)).toBe('form-field-control-integer:updateValue:retries:{"number":3}');
+    await app.type("id:form-field-control-integer-number", "x");
+    expect(calls(app, "form-field-control-integer:updateValue:").at(-1)).toBe('form-field-control-integer:updateValue:retries:{"number":null}');
+  });
+
+  test("a responding field takes no presses", async () => {
+    const app = await openUnit("form-field-control");
+    expect(app.enabled("id:form-field-control-responding-option-0")).toBe(false);
+    expect(calls(app, "form-field-control-responding:")).toEqual([]);
+  });
+
+  test("the external link is a link named Open link", async () => {
+    const app = await openUnit("form-field-control");
+    const link = app.accessibility("id:form-field-control-external-link");
+    expect({ role: link?.role, label: link?.label }).toEqual({ role: "link", label: "Open link" });
+    await app.press("id:form-field-control-external-link");
+    expect(app.openedUrls()).toEqual(["https://example.com/docs"]);
+  });
+
+  test("the text field placeholder is the field's own, else Your answer", async () => {
+    const app = await openUnit("form-field-control");
+    expect(app.accessibility("id:form-field-control-placeholder-text")?.label).toBe("feature/name");
+    expect(app.accessibility("id:form-field-control-text-text")?.label).toBe("Your answer");
+  });
+
+  test("keys in the answer field reach onTextKeyDown", async () => {
+    const app = await openUnit("form-field-control");
+    await app.press("id:form-field-control-text-text");
+    await app.keyboard.press("enter");
+    expect(calls(app, "form-field-control-text:onTextKeyDown:")).toEqual(["form-field-control-text:onTextKeyDown:Enter"]);
+  });
+
+  test("a mostly right-to-left field lays out right to left", async () => {
+    const app = await openUnit("form-field-control");
+    const frame = app.layout("id:form-field-control-rtl");
+    const label = app.layout("id:form-field-control-rtl >> text:اختر اللغة");
+    expect((label?.x ?? 0) + (label?.width ?? 0)).toBeGreaterThan((frame?.x ?? 0) + (frame?.width ?? 0) - 20);
+  });
+
+  for (const id of ["form-field-control-text", "form-field-control-custom"]) {
+    test(`a long answer grows to ten lines and scrolls, then shrinks back to two when cleared and typed again (${id})`, async () => {
+      const app = await openUnit("form-field-control");
+      const field = `id:${id}-text`;
+      await app.clear(field);
+      await app.type(field, "Long answer\n".repeat(20));
+      expect(app.layout(field)?.height).toBe(200);
+      await app.type(field, "x");
+      expect(app.layout(field)?.height).toBe(200);
+      await app.clear(field);
+      expect(app.value(field)).toBe("");
+      expect(app.layout(field)?.height).toBe(40);
+      await app.type(field, "A revised answer");
+      expect(app.value(field)).toBe("A revised answer");
+      expect(calls(app, `${id}:updateValue:`).at(-1)).toContain('{"text":"A revised answer"}');
+      expect(app.layout(field)?.height).toBe(40);
+    });
+  }
+});

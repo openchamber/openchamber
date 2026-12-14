@@ -1,0 +1,428 @@
+diff --git a/crates/nsh-base/src/text_view/parts.rs b/crates/nsh-base/src/text_view/parts.rs
+index 9f3d6cc..d86b8f2 100644
+--- a/crates/nsh-base/src/text_view/parts.rs
++++ b/crates/nsh-base/src/text_view/parts.rs
+@@ -116,8 +116,7 @@ parts! {
+     ordered_list_item => OrderedListItem,
+     /// The items of bulleted lists, after `listItem`.
+     unordered_list_item => UnorderedListItem,
+-    /// The marker of an item (`•`, `◦`, `▪` by depth, or `1.`): placed
+-    /// over the indent, right-aligned against the item's content.
++    /// A numbered or task marker, or a terminal list's marker.
+     list_marker => ListMarker,
+     /// The marker of a task item (a box drawn as a view, filled with a `✓`
+     /// when done), after `listMarker`.
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index 455e259..3a6839a 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -3,11 +3,11 @@
+ use std::rc::Rc;
+ 
+ use nsh_core::{
+-    ResizeMode,
++    Color, ListBullet, ResizeMode, StyleDecl,
+     color::Hsla,
+     desktop::MenuRole,
+     element::{
+-        InContext, Reactive, Renderer, StyleRefinement,
++        InContext, Reactive, Renderer, Style, StyleRefinement,
+         desktop::{MenuItem, popup_menu_at},
+     },
+     geometry::{DefiniteLength, Length},
+@@ -1045,6 +1045,7 @@ struct Cx {
+     /// How many lists the blocks being made are in (a copy keeps the depth
+     /// it was made at, for content made later).
+     list_depth: std::cell::Cell<u8>,
++    unordered_depth: std::cell::Cell<u8>,
+     /// Inside a checked task item's content: its muted, struck-through
+     /// style is inherited, so the items nested in it reset it.
+     in_done: std::cell::Cell<bool>,
+@@ -1128,6 +1129,7 @@ impl Cx {
+             streaming: props.options.with(|o| o.streaming),
+             caret_placed: Rc::default(),
+             list_depth: std::cell::Cell::new(0),
++            unordered_depth: std::cell::Cell::new(0),
+             in_done: std::cell::Cell::new(false),
+             in_quote: std::cell::Cell::new(false),
+             task: std::cell::Cell::new(0),
+@@ -1705,6 +1707,7 @@ impl Cx {
+     ) -> Vec<View> {
+         let n = items.len();
+         let depth = self.list_depth.get();
++        let unordered_depth = self.unordered_depth.get();
+         let terminal = is_terminal();
+         // A terminal's numbers right-aligned to the widest, so the items'
+         // content stays in line.
+@@ -1816,12 +1819,8 @@ impl Cx {
+                     };
+                     self.parts(pressable(marker), &parts).into_element()
+                 }
+-                None => {
+-                    let marker = if ordered {
+-                        format!("{}.", start as usize + i)
+-                    } else {
+-                        bullet(depth).to_owned()
+-                    };
++                None if ordered => {
++                    let marker = format!("{}.", start as usize + i);
+                     // In the indent before the content, its end against
+                     // it, as a browser places CSS `::marker`: wider numbers
+                     // reach further left and the content stays in line. Kept
+@@ -1841,6 +1840,7 @@ impl Cx {
+                         .text_color(move || theme().muted_foreground);
+                     self.part(marker, Part::ListMarker).into_element()
+                 }
++                None => self.unordered_marker(unordered_depth, reads).into_element(),
+             };
+             let task = item.checked.is_some();
+             let done = item.checked == Some(true);
+@@ -1896,11 +1896,42 @@ impl Cx {
+                 .child(self.part(content, Part::ListItemContent))
+         });
+         self.list_depth.set(depth.saturating_add(1));
++        if !ordered {
++            self.unordered_depth.set(unordered_depth.saturating_add(1));
++        }
+         let rows: Vec<_> = rows.collect();
+         self.list_depth.set(depth);
++        self.unordered_depth.set(unordered_depth);
+         rows
+     }
+ 
++    fn unordered_marker(&self, depth: u8, reads: Option<LayoutDirection>) -> View {
++        let shape = match depth {
++            0 => ListBullet::Disc,
++            1 => ListBullet::Circle,
++            _ => ListBullet::Square,
++        };
++        // The transparent text supplies the marker to selection and
++        // accessibility; the ordinary view above it is the painted shape.
++        let semantic = text(bullet(depth))
++            .when_some(reads, read_in)
++            .text_color(Color::TRANSPARENT)
++            .text_end()
++            .pe(px(6.0));
++        self.chrome(view())
++            .absolute()
++            .top(px(0.0))
++            .inset_end(relative(1.0))
++            .w(px(MARKER_BOX))
++            .pointer_events(PointerEvents::None)
++            .child(semantic)
++            .child(
++                view()
++                    .absolute()
++                    .inline_style(Style::from_decls([StyleDecl::ListBullet(shape)])),
++            )
++    }
++
+     fn deferred_list(&self, row: &Row, shown: &ShownRuns) -> Option<AnyElement> {
+         const RUN: usize = 16;
+         let Block::List {
+@@ -2010,7 +2041,11 @@ impl Cx {
+                         String::new()
+                     };
+                     text("")
+-                        .when(!marker.is_empty(), |t| t.child(text(marker)))
++                        .when(!marker.is_empty(), |t| {
++                            t.child(
++                                text(marker).when(!ordered, |t| t.text_color(Color::TRANSPARENT)),
++                            )
++                        })
+                         .children(cx.inlines(content, &format!("{key}.{}.0", from + i)))
+                         .when(cx.selectable, |t| t.select_text())
+                 });
+diff --git a/crates/nsh-base/tests/base/text_view.rs b/crates/nsh-base/tests/base/text_view.rs
+index f4dd6de..83f44f8 100644
+--- a/crates/nsh-base/tests/base/text_view.rs
++++ b/crates/nsh-base/tests/base/text_view.rs
+@@ -1568,10 +1568,74 @@ fn a_lists_markers_come_before_their_items_in_tree_order() {
+     // selection (`userSelect: "none"`).
+     assert_eq!(
+         app.screen().texts(),
+-        ["1.", "one", "2.", "two", "◦", "nested", "3.", "three"]
++        ["1.", "one", "2.", "two", "•", "nested", "3.", "three"]
+     );
+ }
+ 
++const MARKER_COLOR: Color = Color(0x4050_60ff);
++
++#[component]
++fn StyledListMarkers() -> impl IntoElement {
++    text_view()
++        .classes(TextViewClasses {
++            root: Some("text-[14px] leading-[23px] text-[#405060]".into()),
++            list_marker: Some("text-[#804060]".into()),
++            ..Default::default()
++        })
++        .markdown("- disc\n  - circle\n    - square\n\n7. number\n8. [x] done")
++}
++
++#[test]
++fn unordered_markers_paint_outside_the_content_in_its_text_color() {
++    let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, Size::new(px(400.), px(220.)));
++    core.mount_root(&nsh_core::element::Root::of::<StyledListMarkers>());
++    let batch = core.commit().expect("initial batch");
++    let styles = batch.items.iter().filter_map(|item| match item {
++        MountItem::ViewStyle { id, style }
++            if style.background_color == MARKER_COLOR
++                || style.borders.colors == [MARKER_COLOR; 4] =>
++        {
++            let frame = batch.items.iter().find_map(|item| match item {
++                MountItem::Frame { id: at, frame } if at == id => Some(*frame),
++                _ => None,
++            })?;
++            Some((frame, style))
++        }
++        _ => None,
++    });
++    let shapes: Vec<_> = styles.collect();
++    assert_eq!(shapes.len(), 3, "the three markers must each paint a shape");
++    // Frames are relative to the 45 px gutter, whose right edge is the
++    // start of the content. Chromium's 14px disc starts 17px before it.
++    for (frame, style) in shapes {
++        let circle = style.borders.is_visible();
++        let edge = if circle { 7.0 } else { 5.0 };
++        let x = if circle { 27.0 } else { 28.0 };
++        let y = if circle { 8.0 } else { 9.0 };
++        assert_eq!(
++            frame,
++            Bounds::new(point(px(x), px(y)), Size::new(px(edge), px(edge)))
++        );
++        assert!(style.border_radius == px(edge / 2.0) || style.border_radius == px(0.0));
++    }
++}
++
++#[test]
++fn list_numbers_and_tasks_keep_their_existing_markers() {
++    let mut app = Headless::start(EngineConfig::new(nsh_testing::windowed_root::<
++        StyledListMarkers,
++    >()))
++    .unwrap();
++    app.wait_for("number").unwrap();
++    assert_eq!(
++        app.screen().span_style("text:7.").unwrap().color,
++        Color(0x8040_60ff)
++    );
++    assert!(app.screen().matches("role:checkbox[done]").unwrap());
++    assert!(app.shows("✓"));
++    assert!(!app.shows("8."));
++}
++
+ const REPRO_LIST_QUOTE: &str = "\
+ - **不想辩论、礼貌结束话题版：**
+ 
+@@ -2239,7 +2303,7 @@ fn OverriddenMarker() -> impl IntoElement {
+     text_view()
+         .selectable(true)
+         .classes(classes)
+-        .markdown("- Item")
++        .markdown("1. Item")
+ }
+ 
+ #[test]
+@@ -2248,7 +2312,7 @@ fn app_part_classes_can_still_override_marker_user_select() {
+     core.mount_root(&nsh_core::element::Root::of::<OverriddenMarker>());
+     let batch = core.commit().expect("initial batch");
+     let marker = batch.items.iter().find_map(|item| match item {
+-        MountItem::Text { text, .. } if text.text == "•" => Some(text.selectable),
++        MountItem::Text { text, .. } if text.text == "1." => Some(text.selectable),
+         _ => None,
+     });
+     assert_eq!(marker, Some(Some(true)));
+diff --git a/crates/nsh-core/src/core/classes.rs b/crates/nsh-core/src/core/classes.rs
+index c04a098..810849e 100644
+--- a/crates/nsh-core/src/core/classes.rs
++++ b/crates/nsh-core/src/core/classes.rs
+@@ -2729,6 +2729,10 @@ impl<M: TextEngine> Core<M> {
+             })
+             .filter(|&fill| fill != style.view.background_color);
+         self.nodes[key as usize].set_rare(resting, |r| &mut r.resting_fill);
++        if let Some(bullet) = style.pending.list_bullet {
++            let font = self.inherited_text_style(key).inherit(&style.text);
++            bullet.apply(&mut style, font);
++        }
+         style.node_props(&mut props);
+         self.set_class_props(key, props);
+         let id = self.nodes[key as usize].id;
+@@ -2776,8 +2780,8 @@ impl<M: TextEngine> Core<M> {
+         self.ch_styled.clear();
+     }
+ 
+-    /// The nodes queued by [`Self::inherit`] are styled again where
+-    /// the text color they inherit is not the one they were styled with.
++    /// Restyle nodes queued by [`Self::inherit`] that use inherited color
++    /// or whose list bullet depends on inherited typography.
+     pub(super) fn sync_colors(&mut self) {
+         if self.color_changed.is_empty() {
+             return;
+@@ -2790,7 +2794,9 @@ impl<M: TextEngine> Core<M> {
+                 continue;
+             }
+             node.color_queued = false;
+-            if node.inherits.color != node.color_used {
++            if node.inherits.color != node.color_used
++                || node.rare().inline_style.reads_list_bullet_font()
++            {
+                 self.restyle(key);
+             }
+         }
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index 703dd2d..56a3b0e 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -12051,13 +12051,15 @@ impl<M: TextEngine> Core<M> {
+             // Styled again as the commit starts, where the color it was
+             // styled with is not the one it inherits then (a subtree built
+             // from the inside out passes through several).
+-            if old.color != new.color
+-                && !node.color_queued
+-                && (node.rare().inline_style.reads_current_color()
+-                    || node
+-                        .classes
+-                        .as_ref()
+-                        .is_some_and(|c| c.deps() & crate::tailwind::deps::CURRENT_COLOR != 0))
++            if !node.color_queued
++                && ((old.color != new.color
++                    && (node.rare().inline_style.reads_current_color()
++                        || node.classes.as_ref().is_some_and(|c| {
++                            c.deps() & crate::tailwind::deps::CURRENT_COLOR != 0
++                        })))
++                    || ((old.style.font_size != new.style.font_size
++                        || old.style.line_height != new.style.line_height)
++                        && node.rare().inline_style.reads_list_bullet_font()))
+             {
+                 node.color_queued = true;
+                 self.color_changed.push((k, node.id));
+diff --git a/crates/nsh-core/src/lib.rs b/crates/nsh-core/src/lib.rs
+index d52e6ba..a6b135c 100644
+--- a/crates/nsh-core/src/lib.rs
++++ b/crates/nsh-core/src/lib.rs
+@@ -176,10 +176,10 @@ pub use crate::{
+     style::{
+         BorderStyle, Borders, Color, CornerRadii, DecorationStyle, EllipsizeMode, EnvVar,
+         FamilyName, FontFamily, FontFeatureSettings, FontSmoothing, FontVariant, GridTemplateValue,
+-        LineHeight, ObjectPosition, PaintStyle, PositionAxis, PropertyValue, Style, StyleDecl,
+-        StyleError, StyleKey, StylePatch, StyleValue, SvgPaint, TextAlign, TextDecoration,
+-        TextShadow, TextStyle, TextTransform, TransformOrigin, TransformProperty, VerticalAlign,
+-        ViewStyle, css_font_families, font_families, for_each_font_family,
++        LineHeight, ListBullet, ObjectPosition, PaintStyle, PositionAxis, PropertyValue, Style,
++        StyleDecl, StyleError, StyleKey, StylePatch, StyleValue, SvgPaint, TextAlign,
++        TextDecoration, TextShadow, TextStyle, TextTransform, TransformOrigin, TransformProperty,
++        VerticalAlign, ViewStyle, css_font_families, font_families, for_each_font_family,
+     },
+     text::{
+         ATTACHMENT_CHAR, Affinity, ApproxTextEngine, AttachmentAlignments, AttachmentCopyText,
+diff --git a/crates/nsh-core/src/style.rs b/crates/nsh-core/src/style.rs
+index 75598d9..5bb192a 100644
+--- a/crates/nsh-core/src/style.rs
++++ b/crates/nsh-core/src/style.rs
+@@ -1608,6 +1608,8 @@ pub struct Style {
+ /// `animationName`.
+ #[derive(Clone, Default)]
+ pub(crate) struct Pending {
++    /// The marker view whose box depends on its resolved text style.
++    pub(crate) list_bullet: Option<ListBullet>,
+     /// `outlineWidth` as set.
+     outline_width: Points,
+     /// `outlineStyle: "none"` / `"hidden"`.
+@@ -2562,6 +2564,59 @@ impl std::hash::Hash for PropertyValue {
+     }
+ }
+ 
++/// The shape of an outside unordered list marker.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum ListBullet {
++    /// A filled disc.
++    Disc,
++    /// An outlined circle.
++    Circle,
++    /// A filled square.
++    Square,
++}
++
++impl ListBullet {
++    pub(crate) fn apply(self, style: &mut Style, font: crate::ResolvedTextStyle) {
++        // Blink sizes the symbol from the ascent, and positions it from
++        // the top of the font box. Use the measured system UI font ratios
++        // so the shape is independent of the platform's bullet glyph.
++        let size = font.font_size.0;
++        let ascent = (size * 1.06).round();
++        let descent = (size * 0.28).round();
++        let offset = (ascent * 2.0 / 3.0).floor();
++        let diameter = ((offset + 1.0) / 2.0).floor();
++        if diameter <= 0.0 {
++            return;
++        }
++        let line = if font.line_height > Points::ZERO {
++            font.line_height.0
++        } else {
++            ascent + descent
++        };
++        let stroke = if self == Self::Circle { 1.0 } else { 0.0 };
++        let edge = diameter + 2.0 * stroke;
++        let top = ((line - ascent - descent) / 2.0).floor()
++            + (3.0 * (ascent - offset) / 2.0).floor()
++            - stroke;
++        let gap = offset + 7.0 - diameter - stroke;
++        style.layout.size = taffy::Size {
++            width: Dimension::length(edge),
++            height: Dimension::length(edge),
++        };
++        style.layout.inset.top = LengthPercentageAuto::length(top);
++        style.logical.inset[1] = Some(LengthPercentageAuto::length(gap));
++        if self != Self::Square {
++            style.view.border_radius = px(edge / 2.0);
++        }
++        if self == Self::Circle {
++            style.set_border_width(&[0, 1, 2, 3], px(stroke));
++            style.set_border_color(&[0, 1, 2, 3], Some(font.color));
++        } else {
++            style.view.background_color = font.color;
++        }
++    }
++}
++
+ /// One declaration of a [`StylePatch`].
+ #[derive(Debug, Clone, PartialEq)]
+ pub enum StyleDecl {
+@@ -2588,6 +2643,9 @@ pub enum StyleDecl {
+     /// outline whose width the style sets. Applied before the classes, as
+     /// [`StyleDecl::Default`].
+     CurrentColor(StyleKey),
++    /// Lays out and paints a bullet from its resolved text style.
++    #[doc(hidden)]
++    ListBullet(ListBullet),
+ }
+ 
+ impl StyleDecl {
+@@ -2616,6 +2674,10 @@ impl StyleDecl {
+                 Ok(())
+             }
+             StyleDecl::Default(..) | StyleDecl::CurrentColor(_) => Ok(()),
++            StyleDecl::ListBullet(kind) => {
++                style.pending.list_bullet = Some(*kind);
++                Ok(())
++            }
+         }
+     }
+ }
+@@ -2797,10 +2859,17 @@ impl StylePatch {
+             StyleDecl::CurrentColor(k) => !set(*k),
+             // `currentColor` written out, or inside a value.
+             StyleDecl::Set(_, PropertyValue::CurrentColor | PropertyValue::Deferred(..)) => true,
++            StyleDecl::ListBullet(_) => true,
+             _ => false,
+         })
+     }
+ 
++    pub(crate) fn reads_list_bullet_font(&self) -> bool {
++        self.decls
++            .iter()
++            .any(|d| matches!(d, StyleDecl::ListBullet(_)))
++    }
++
+     /// Whether there are no declarations.
+     pub fn is_empty(&self) -> bool {
+         self.decls.is_empty()

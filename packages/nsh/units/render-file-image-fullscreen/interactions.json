@@ -1,0 +1,7 @@
+[
+  { "id": "fullscreen-enter", "from": "closed", "steps": [{ "press": "image-fullscreen-enter" }] },
+  { "id": "fullscreen-exit-button", "from": "loading", "steps": [{ "press": "image-fullscreen-exit" }] },
+  { "id": "fullscreen-exit-escape", "from": "closed", "steps": [{ "press": "image-fullscreen-enter" }, { "key": "Escape" }] },
+  { "id": "fullscreen-exit-keyboard", "from": "loading", "steps": [{ "focus": "image-fullscreen-exit" }, { "key": "Enter" }] },
+  { "id": "fullscreen-exit-tooltip", "from": "loading", "steps": [{ "hover": "image-fullscreen-exit" }] }
+]

@@ -1,0 +1,69 @@
+import { expect, test } from "nsh/test";
+
+import reactDark from "../../units/main-layout/react.dark.layout.json";
+import reactLight from "../../units/main-layout/react.light.layout.json";
+import { openUnit, probeCount } from "../helpers/open-unit";
+
+const open = (only: string) => openUnit("main-layout", { width: 1160, height: 740 }, { only });
+const chat = "id:main-layout-chat";
+const rail = "id:main-layout-rail";
+const row = "id:main-layout-row";
+
+for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDark]] as const) {
+  test(`the main view has the React layout height and background in ${colorScheme}`, async () => {
+    const app = await openUnit("main-layout", { colorScheme, width: 1160, height: 740 });
+    const node = reference.nodes.find((item: { testID: string | null }) => item.testID === "main-layout");
+    expect(!!node).toBe(true);
+    expect(app.layout("id:main-layout")?.height).toBe(node?.bounds.height);
+    expect(app.viewStyle("id:main-layout")?.backgroundColor).toBe(node?.background);
+    expect(reference.nodes.some((item: { text?: string }) => item.text === "Select session")).toBe(true);
+    expect(app.texts()).toContain("Select session");
+    expect(app.count("id:main-layout-main")).toBe(1);
+  });
+}
+
+test("the embedded and detached rail retain the configured dock", async () => {
+  for (const [state, edge] of [["base", "right"], ["detached", "right"], ["bottom", "bottom"], ["detached-bottom", "bottom"]] as const) {
+    const app = await open(state);
+    const workspace = app.layout(row);
+    const controls = app.layout(rail);
+    expect(!!workspace && !!controls).toBe(true);
+    if (edge === "bottom") expect(controls?.y).toBe((workspace?.y ?? 0) + (workspace?.height ?? 0));
+    else expect(controls?.x).toBe((workspace?.x ?? 0) + (workspace?.width ?? 0));
+  }
+});
+
+test("an open page hides chat and registers a close target at workspace priority", async () => {
+  const app = await open("usage");
+  expect(probeCount(app, "main-layout:covered:true")).toBe(1);
+  expect(probeCount(app, "main-layout:close-target:1")).toBe(1);
+  expect(app.shows(chat)).toBe(false);
+  expect(app.shows("id:main-layout-usage")).toBe(true);
+  const close = "id:main-layout-close-tab";
+  expect(app.accessibility(close)).toMatchObject({ role: "button", name: "Close tab" });
+  await app.press(close);
+  expect(probeCount(app, 'main-layout:closed:["usage"]')).toBe(1);
+  expect(probeCount(app, "main-layout:covered:false")).toBe(1);
+  expect(app.shows(chat)).toBe(true);
+  expect(app.shows("id:main-layout-usage")).toBe(false);
+  await app.press(close);
+  expect(probeCount(app, "main-layout:closed:[]")).toBe(0);
+});
+
+test("switching sessions or opening a draft uncovers the chat", async () => {
+  for (const control of ["select-session", "open-draft"]) {
+    const app = await open("archive");
+    expect(probeCount(app, "main-layout:covered:true")).toBe(1);
+    await app.press(`id:main-layout-${control}`);
+    expect(probeCount(app, 'main-layout:closed:["archive"]')).toBe(1);
+    expect(app.shows(chat)).toBe(true);
+  }
+});
+
+test("an unloaded guest cannot cover the chat and its selection is cleared", async () => {
+  const app = await open("missing-guest");
+  expect(probeCount(app, "main-layout:guest-cleared:uninstalled")).toBe(1);
+  expect(probeCount(app, "main-layout:covered:true")).toBe(0);
+  expect(app.shows(chat)).toBe(true);
+  expect(app.count("id:main-layout-guest")).toBe(0);
+});

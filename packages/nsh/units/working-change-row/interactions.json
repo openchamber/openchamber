@@ -1,0 +1,10 @@
+[
+  { "id": "working-placeholder-press", "from": "working-far", "steps": [{ "press": "git-file-header-unstaged-src/cold.ts" }, { "waitFor": "working-far-stage" }] },
+  { "id": "working-placeholder-keyboard", "from": "working-far", "steps": [{ "focus": "git-file-header-unstaged-src/cold.ts" }, { "waitFor": "working-far-stage" }, { "key": "Enter" }] },
+  { "id": "working-placeholder-collapse", "from": "working-far", "steps": [{ "press": "git-file-header-unstaged-src/cold.ts" }, { "waitFor": "working-far-stage" }, { "key": "Space" }] },
+  { "id": "working-nearby-header", "from": "working-far", "steps": [{ "press": "working-nearby" }, { "waitFor": "working-far-stage" }] },
+  { "id": "working-stage-tooltip", "from": "working-near", "steps": [{ "hover": "git-file-header-unstaged-src/working.ts" }, { "hover": "working-near-stage" }] },
+  { "id": "working-unstage-keyboard", "from": "working-staged", "steps": [{ "focus": "git-file-header-staged-src/staged.ts" }, { "focus": "working-staged-stage" }, { "key": "Enter" }] },
+  { "id": "working-revert-tooltip", "from": "working-near", "steps": [{ "hover": "git-file-header-unstaged-src/working.ts" }, { "hover": "working-near-revert" }] },
+  { "id": "working-translated", "from": "working-rtl", "steps": [{ "press": "working-locale" }, { "press": "git-file-header-unstaged-مجلد/ملفات-الإعدادات-التي-تحتاج-إلى-مراجعة.ts" }, { "waitFor": "working-rtl-stage" }] }
+]

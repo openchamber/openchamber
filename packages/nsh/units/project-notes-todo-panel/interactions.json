@@ -1,0 +1,8 @@
+[
+  { "id": "project-notes-todo-panel-search-open", "from": "project-notes-todo-panel-base", "steps": [{ "press": "project-notes-todo-panel-base-search" }] },
+  { "id": "project-notes-todo-panel-search-focus", "from": "project-notes-todo-panel-base", "steps": [{ "focus": "project-notes-todo-panel-base-search" }, { "key": "Enter" }] },
+  { "id": "project-notes-todo-panel-search-close", "from": "project-notes-todo-panel-base", "steps": [{ "press": "project-notes-todo-panel-base-search" }, { "press": "project-notes-todo-panel-base-search" }] },
+  { "id": "project-notes-todo-panel-todos-tab", "from": "project-notes-todo-panel-base", "steps": [{ "press": "project-notes-todo-panel-base-tab-todos" }] },
+  { "id": "project-notes-todo-panel-peer-refresh", "from": "project-notes-todo-panel-base", "steps": [{ "press": "project-notes-todo-panel-base-peer" }] },
+  { "id": "project-notes-todo-panel-tab-tooltip", "from": "project-notes-todo-panel-base", "steps": [{ "hover": "project-notes-todo-panel-base-tab-plans" }] }
+]

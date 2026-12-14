@@ -1,0 +1,56 @@
+[
+  {
+    "id": "extension-removals-kept",
+    "from": "extension-removals-ready",
+    "steps": [{ "hover": "extension-removals-ready-calendar-keep" }, { "press": "extension-removals-ready-calendar-keep" }]
+  },
+  {
+    "id": "extension-removals-removed",
+    "from": "extension-removals-ready",
+    "steps": [{ "hover": "extension-removals-ready-git-remove" }, { "press": "extension-removals-ready-git-remove" }]
+  },
+  {
+    "id": "extension-removals-cleared",
+    "from": "extension-removals-rtl",
+    "steps": [{ "press": "extension-removals-rtl-review-remove" }]
+  },
+  {
+    "id": "extension-removals-focus-keep",
+    "from": "extension-removals-ready",
+    "steps": [{ "waitFor": "extension-removals-ready-calendar-keep" }, { "key": "Tab" }]
+  },
+  {
+    "id": "extension-removals-focus-remove",
+    "from": "extension-removals-ready",
+    "steps": [{ "waitFor": "extension-removals-ready-calendar-keep" }, { "key": "Tab" }, { "key": "Tab" }]
+  },
+  {
+    "id": "extension-removals-kept-with-enter",
+    "from": "extension-removals-ready",
+    "steps": [{ "waitFor": "extension-removals-ready-calendar-keep" }, { "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "extension-removals-removed-with-space",
+    "from": "extension-removals-ready",
+    "steps": [{ "waitFor": "extension-removals-ready-calendar-keep" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "extension-removals-action-pending",
+    "from": "extension-removals-pending",
+    "steps": [{ "press": "extension-removals-pending-export-keep" }]
+  },
+  {
+    "id": "extension-removals-remove-error",
+    "from": "extension-removals-failure",
+    "steps": [{ "press": "extension-removals-failure-preview-remove" }, { "waitFor": "extension-removals-error" }]
+  },
+  {
+    "id": "extension-removals-keep-error-skips-disabled",
+    "from": "extension-removals-ready",
+    "steps": [
+      { "waitFor": "extension-removals-failure-preview-keep" },
+      { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" },
+      { "key": "Enter" }, { "waitFor": "extension-removals-error" }
+    ]
+  }
+]

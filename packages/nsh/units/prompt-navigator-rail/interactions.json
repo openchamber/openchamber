@@ -1,0 +1,85 @@
+[
+  {
+    "id": "prompt-navigator-rail-pressed-open",
+    "from": "prompt-navigator-rail-base",
+    "steps": [
+      { "press": "prompt-navigator-rail-base-indicator" },
+      { "waitFor": "prompt-navigator-rail-base-list" }
+    ]
+  },
+  {
+    "id": "prompt-navigator-rail-hover-open",
+    "from": "prompt-navigator-rail-base",
+    "steps": [
+      { "hover": "prompt-navigator-rail-base-indicator" },
+      { "waitFor": "prompt-navigator-rail-base-list" },
+      { "hover": "prompt-navigator-rail-base-row-base-t0" }
+    ]
+  },
+  {
+    "id": "prompt-navigator-rail-picked",
+    "from": "prompt-navigator-rail-base",
+    "steps": [
+      { "press": "prompt-navigator-rail-base-indicator" },
+      { "waitFor": "prompt-navigator-rail-base-row-base-t0" },
+      { "press": "prompt-navigator-rail-base-row-base-t0" },
+      { "waitFor": "prompt-navigator-rail-base-indicator" }
+    ]
+  },
+  {
+    "id": "prompt-navigator-rail-filtered",
+    "from": "prompt-navigator-rail-search",
+    "steps": [
+      { "type": "prompt-navigator-rail-search-search", "text": "needle" },
+      { "waitFor": "prompt-navigator-rail-search-row-search-t5" }
+    ]
+  },
+  {
+    "id": "prompt-navigator-rail-no-matches",
+    "from": "prompt-navigator-rail-search",
+    "steps": [
+      { "type": "prompt-navigator-rail-search-search", "text": "zzz-no-match" },
+      { "waitFor": "prompt-navigator-rail-search-empty-search" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "prompt-navigator-rail-keyboard-highlight",
+    "from": "prompt-navigator-rail-search",
+    "steps": [
+      { "type": "prompt-navigator-rail-search-search", "text": "prompt" },
+      { "key": "ArrowUp" },
+      { "key": "ArrowDown" },
+      { "waitFor": "prompt-navigator-rail-search-row-search-t1" }
+    ]
+  },
+  {
+    "id": "prompt-navigator-rail-keyboard-picked",
+    "from": "prompt-navigator-rail-search",
+    "steps": [
+      { "type": "prompt-navigator-rail-search-search", "text": "needle" },
+      { "key": "Enter" },
+      { "waitFor": "prompt-navigator-rail-search-indicator" }
+    ]
+  },
+  {
+    "id": "prompt-navigator-rail-escaped",
+    "from": "prompt-navigator-rail-search",
+    "steps": [
+      { "type": "prompt-navigator-rail-search-search", "text": "zzz-no-match" },
+      { "key": "Escape" },
+      { "waitFor": "prompt-navigator-rail-search-indicator" }
+    ]
+  },
+  {
+    "id": "prompt-navigator-rail-prepended",
+    "from": "prompt-navigator-rail-search",
+    "steps": [
+      { "type": "prompt-navigator-rail-search-search", "text": "prompt" },
+      { "key": "ArrowDown" },
+      { "press": "prompt-navigator-rail-search-load" },
+      { "waitFor": "prompt-navigator-rail-search-row-search-t1" }
+    ]
+  }
+]

@@ -1,0 +1,47 @@
+[
+  {
+    "id": "walkthrough-stream-toggle-step",
+    "from": "walkthrough-stream-base",
+    "steps": [{ "focus": "walkthrough-stream-base-walkthrough-stop-first-toggle" }, { "key": "Enter" }]
+  },
+  {
+    "id": "walkthrough-stream-toggle-a",
+    "from": "walkthrough-stream-base",
+    "steps": [{ "focus": "walkthrough-stream-base-walkthrough-stop-first-file-0-toggle" }, { "key": "Space" }]
+  },
+  {
+    "id": "walkthrough-stream-review-a",
+    "from": "walkthrough-stream-base",
+    "steps": [{ "focus": "walkthrough-stream-base-walkthrough-stop-first-file-0-review" }, { "key": "Enter" }]
+  },
+  {
+    "id": "walkthrough-stream-reveal-reviewed-a",
+    "from": "walkthrough-stream-base",
+    "steps": [
+      { "press": "walkthrough-stream-base-walkthrough-stop-first-file-0-review" },
+      { "press": "walkthrough-stream-base-walkthrough-stop-first-toggle" },
+      { "press": "walkthrough-stream-base-find" },
+      { "waitFor": "walkthrough-stream-base-walkthrough-stop-first-file-0-toggle" }
+    ]
+  },
+  {
+    "id": "walkthrough-stream-comment-on-a",
+    "from": "walkthrough-stream-base",
+    "steps": [{ "press": "walkthrough-stream-base-walkthrough-stop-first-file-0-comment" }]
+  },
+  {
+    "id": "walkthrough-stream-open-tail",
+    "from": "walkthrough-stream-stale",
+    "steps": [{ "press": "walkthrough-stream-stale-uncovered-toggle" }, { "waitFor": "walkthrough-stream-stale-uncovered-file-1-note" }]
+  },
+  {
+    "id": "walkthrough-stream-importance-tooltip",
+    "from": "walkthrough-stream-stale",
+    "steps": [{ "hover": "walkthrough-stream-stale-walkthrough-stop-first-importance" }]
+  },
+  {
+    "id": "walkthrough-stream-observation-tooltip",
+    "from": "walkthrough-stream-stale",
+    "steps": [{ "hover": "walkthrough-stream-stale-walkthrough-stop-first-observation-0-hint" }]
+  }
+]

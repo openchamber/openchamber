@@ -1,0 +1,8 @@
+[
+  {
+    "match": "^#search-popup: radius 11(\\.\\d+)?( 11(\\.\\d+)?){3} instead of 20 20 20 20$",
+    "class": "T",
+    "reason": "The React dump reads border-top-left-radius only, not corner-shape. .oc-window-corners is a 20 px corner-shape: squircle in Chromium, which draws as a ~11.2 pt circle (diagonal inset on 2x shots: Settings window tl/tr 11.15/11.25, New folder dialog tr 11.18). NSH draws the same corner as an 11 pt continuous curve (corner-squircle); its continuous curve keeps the nominal arc (20 nominal measured 20.2). Expected hint, written before an NSH dump of src/ui/window-corners.ts.",
+    "evidence": "packages/ui/src/styles/design-system.css .oc-window-corners; packages/nsh/DOCUMENTATION.md, Units, Window corners"
+  }
+]

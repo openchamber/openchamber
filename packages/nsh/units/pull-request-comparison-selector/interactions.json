@@ -1,0 +1,86 @@
+[
+  {
+    "id": "pull-request-comparison-selector-open",
+    "from": "pull-request-comparison-selector-base",
+    "steps": [
+      {
+        "press": "pull-request-comparison-selector-base-selector-trigger"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-comparison-selector-selected-open",
+    "from": "pull-request-comparison-selector-selected",
+    "steps": [
+      {
+        "press": "pull-request-comparison-selector-selected-selector-trigger"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-comparison-selector-loading-open",
+    "from": "pull-request-comparison-selector-loading",
+    "steps": [
+      {
+        "press": "pull-request-comparison-selector-loading-selector-trigger"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-comparison-selector-error-open",
+    "from": "pull-request-comparison-selector-error",
+    "steps": [
+      {
+        "press": "pull-request-comparison-selector-error-selector-trigger"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-comparison-selector-mobile-open",
+    "from": "pull-request-comparison-selector-mobile",
+    "steps": [
+      {
+        "press": "pull-request-comparison-selector-mobile-selector-trigger"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-comparison-selector-closed-by-escape",
+    "from": "pull-request-comparison-selector-base",
+    "steps": [
+      {
+        "press": "pull-request-comparison-selector-base-selector-trigger"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-comparison-selector-network-open",
+    "from": "pull-request-comparison-selector-network",
+    "steps": [
+      {
+        "press": "pull-request-comparison-selector-network-selector-trigger"
+      },
+      {
+        "waitFor": "pull-request-comparison-selector-network-selector-filter"
+      }
+    ]
+  },
+  {
+    "id": "pull-request-comparison-selector-network-filter-open",
+    "from": "pull-request-comparison-selector-network",
+    "steps": [
+      {
+        "press": "pull-request-comparison-selector-network-selector-trigger"
+      },
+      {
+        "waitFor": "pull-request-comparison-selector-network-selector-filter"
+      },
+      {
+        "press": "pull-request-comparison-selector-network-selector-filter"
+      }
+    ]
+  }
+]

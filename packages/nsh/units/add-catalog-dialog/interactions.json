@@ -1,0 +1,26 @@
+[
+  {
+    "id": "catalog-edit-duplicate",
+    "from": "catalog-edit",
+    "steps": [
+      { "type": "catalog-edit-subpath", "text": "x" }
+    ]
+  },
+  {
+    "id": "catalog-add-typed",
+    "from": "catalog-add",
+    "steps": [
+      { "type": "catalog-add-source", "text": "openchamber/docs-skills" },
+      { "waitFor": "catalog-add-duplicate" }
+    ]
+  },
+  {
+    "id": "catalog-add-scanned",
+    "from": "catalog-add",
+    "steps": [
+      { "type": "catalog-add-source", "text": "acme/new-skills" },
+      { "press": "catalog-add-scan" },
+      { "waitFor": "catalog-add-scan-result" }
+    ]
+  }
+]

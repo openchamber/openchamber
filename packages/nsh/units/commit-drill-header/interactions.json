@@ -1,0 +1,115 @@
+[
+  {
+    "id": "commit-drill-header-back-pressed",
+    "from": "commit-drill-header-base",
+    "steps": [{ "press": "commit-drill-header-base-back" }]
+  },
+  {
+    "id": "commit-drill-header-copy-pressed",
+    "from": "commit-drill-header-hash-only",
+    "steps": [{ "press": "commit-drill-header-hash-only-copy" }]
+  },
+  {
+    "id": "commit-drill-header-copy-hovered",
+    "from": "commit-drill-header-base",
+    "steps": [{ "hover": "commit-drill-header-base-copy" }]
+  },
+  {
+    "id": "commit-drill-header-back-tooltip",
+    "from": "commit-drill-header-base",
+    "steps": [
+      { "hover": "commit-drill-header-base-back" },
+      { "waitFor": "commit-drill-header-base-back-tooltip" }
+    ]
+  },
+  {
+    "id": "commit-drill-header-actions-tooltip",
+    "from": "commit-drill-header-base",
+    "steps": [
+      { "hover": "commit-drill-header-base-actions-trigger" },
+      { "waitFor": "commit-drill-header-base-actions-tooltip" }
+    ]
+  },
+  {
+    "id": "commit-drill-header-back-enter",
+    "from": "commit-drill-header-focused",
+    "steps": [{ "key": "Enter" }]
+  },
+  {
+    "id": "commit-drill-header-copy-focused",
+    "from": "commit-drill-header-focused",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "commit-drill-header-copy-space",
+    "from": "commit-drill-header-focused",
+    "steps": [{ "key": "Tab" }, { "key": "Space" }]
+  },
+  {
+    "id": "commit-drill-header-menu-open",
+    "from": "commit-drill-header-base",
+    "steps": [
+      { "press": "commit-drill-header-base-actions-trigger" },
+      { "waitFor": "commit-drill-header-base-actions-menu-copy-sha" }
+    ]
+  },
+  {
+    "id": "commit-drill-header-menu-readonly",
+    "from": "commit-drill-header-readonly",
+    "steps": [
+      { "press": "commit-drill-header-readonly-actions-trigger" },
+      { "waitFor": "commit-drill-header-readonly-actions-menu-copy-sha" }
+    ]
+  },
+  {
+    "id": "commit-drill-header-menu-busy",
+    "from": "commit-drill-header-busy",
+    "steps": [
+      { "press": "commit-drill-header-busy-actions-trigger" },
+      { "waitFor": "commit-drill-header-busy-actions-menu-checkout" }
+    ]
+  },
+  {
+    "id": "commit-drill-header-menu-closed-with-escape",
+    "from": "commit-drill-header-focused",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "commit-drill-header-focused-actions-menu-copy-sha" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "commit-drill-header-menu-copy-with-keyboard",
+    "from": "commit-drill-header-focused",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "commit-drill-header-focused-actions-menu-copy-sha" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "commit-drill-header-menu-highlight-checkout",
+    "from": "commit-drill-header-focused",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "commit-drill-header-focused-actions-menu-copy-sha" },
+      { "key": "ArrowDown" }
+    ]
+  },
+  {
+    "id": "commit-drill-header-reset-open",
+    "from": "commit-drill-header-reset-only",
+    "steps": [
+      { "press": "commit-drill-header-reset-only-actions-trigger" },
+      { "waitFor": "commit-drill-header-reset-only-actions-menu-reset" },
+      { "hover": "commit-drill-header-reset-only-actions-menu-reset" },
+      { "waitFor": "commit-drill-header-reset-only-actions-menu-sub-reset-soft" }
+    ]
+  }
+]

@@ -233,6 +233,28 @@ let heartbeatTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectAttempt = 0;
 let runtimeChangeUnsubscribe: (() => void) | null = null;
 const listeners = new Set<Listener>();
+type ControlEnvelope = { type: string; properties: unknown };
+let followsOwnerStream = false;
+const streamObservers = new Set<(envelope: ControlEnvelope) => void>();
+
+export const observeOpenchamberControlStream = (observe: (envelope: ControlEnvelope) => void): (() => void) => {
+  streamObservers.add(observe);
+  return () => { streamObservers.delete(observe); };
+};
+
+export const followOwnerOpenchamberControlStream = (): void => {
+  followsOwnerStream = true;
+  cleanupSource();
+};
+
+export const deliverOwnerOpenchamberControlEvent = (envelope: ControlEnvelope): void => {
+  if (followsOwnerStream) dispatchFromEnvelope(envelope);
+};
+
+const deliverControlStream = (envelope: ControlEnvelope): void => {
+  dispatchFromEnvelope(envelope);
+  for (const observe of streamObservers) observe(envelope);
+};
 let readyEvent: Extract<OpenChamberEvent, { type: 'event-stream-ready' }> | null = null;
 
 const MAX_RECONNECT_DELAY_MS = 30_000;
@@ -307,7 +329,7 @@ const connectFetchStream = (canControlBrowser: boolean) => {
       await readControlEvents(response.body, controller.signal, (data) => {
         resetHeartbeatTimer();
         const envelope = parseEnvelope(data);
-        if (envelope) dispatchFromEnvelope(envelope);
+        if (envelope) deliverControlStream(envelope);
       });
     } catch {
       // A failed or ended stream follows the same reconnect path as EventSource.
@@ -670,7 +692,7 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
 };
 
 const connect = () => {
-  if (typeof window === 'undefined' || listeners.size === 0) {
+  if (followsOwnerStream || typeof window === 'undefined' || listeners.size === 0) {
     return;
   }
   if (streamAbortController || (eventSource && eventSource.readyState !== EventSource.CLOSED)) {
@@ -700,7 +722,7 @@ const connect = () => {
     if (!envelope) {
       return;
     }
-    dispatchFromEnvelope(envelope);
+    deliverControlStream(envelope);
   };
 
   source.onerror = () => {

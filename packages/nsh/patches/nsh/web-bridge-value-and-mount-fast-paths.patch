@@ -1,0 +1,457 @@
+--- a/crates/nsh-platform-web/web/browser/values.js
++++ b/crates/nsh-platform-web/web/browser/values.js
+@@ -66,15 +66,23 @@
+     if (value === true) return 3;
+     const index = this.freeSlots.pop() ?? this.slots.length;
+     if (index >= INDEX_MASK) throw new RangeError("too many retained browser values");
+-    const generation = this.slots[index]?.generation ?? 0;
++    let slot = this.slots[index];
++    if (slot === undefined) {
++      slot = { value: undefined, refs: 0, generation: 0, symbol: undefined, node: 0, weak: undefined };
++      this.slots[index] = slot;
++    }
++    const type = typeof value;
+     let symbol;
+-    if (typeof value === "symbol") {
++    if (type === "symbol") {
+       symbol = this.symbols.get(value);
+       if (!symbol) { symbol = { id: this.nextIdentity++, refs: 0 }; this.symbols.set(value, symbol); }
+       symbol.refs++;
+     }
+-    this.slots[index] = { value, refs: 1, generation, symbol, node: this.nodeIds.get(value) ?? 0 };
+-    return ((generation << INDEX_BITS) | index) >>> 0;
++    slot.value = value;
++    slot.refs = 1;
++    slot.symbol = symbol;
++    slot.node = type === "object" || type === "function" ? this.nodeIds.get(value) ?? 0 : 0;
++    return ((slot.generation << INDEX_BITS) | index) >>> 0;
+   }
+   slot(id) {
+     if (this.closed) throw new Error("the app was disposed");
+@@ -203,6 +211,7 @@
+     slot.symbol = undefined;
+     slot.value = undefined;
+     slot.weak = undefined;
++    slot.node = 0;
+     if (slot.generation < MAX_GENERATION) {
+       slot.generation++;
+       this.freeSlots.push(id & INDEX_MASK);
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -2709,9 +2709,21 @@
+ 			if (value === true) return 3;
+ 			const index = this.freeSlots.pop() ?? this.slots.length;
+ 			if (index >= INDEX_MASK) throw new RangeError("too many retained browser values");
+-			const generation = this.slots[index]?.generation ?? 0;
++			let slot = this.slots[index];
++			if (slot === void 0) {
++				slot = {
++					value: void 0,
++					refs: 0,
++					generation: 0,
++					symbol: void 0,
++					node: 0,
++					weak: void 0
++				};
++				this.slots[index] = slot;
++			}
++			const type = typeof value;
+ 			let symbol;
+-			if (typeof value === "symbol") {
++			if (type === "symbol") {
+ 				symbol = this.symbols.get(value);
+ 				if (!symbol) {
+ 					symbol = {
+@@ -2722,14 +2734,11 @@
+ 				}
+ 				symbol.refs++;
+ 			}
+-			this.slots[index] = {
+-				value,
+-				refs: 1,
+-				generation,
+-				symbol,
+-				node: this.nodeIds.get(value) ?? 0
+-			};
+-			return (generation << INDEX_BITS | index) >>> 0;
++			slot.value = value;
++			slot.refs = 1;
++			slot.symbol = symbol;
++			slot.node = type === "object" || type === "function" ? this.nodeIds.get(value) ?? 0 : 0;
++			return (slot.generation << INDEX_BITS | index) >>> 0;
+ 		}
+ 		slot(id) {
+ 			if (this.closed) throw new Error("the app was disposed");
+@@ -2845,6 +2854,7 @@
+ 			slot.symbol = void 0;
+ 			slot.value = void 0;
+ 			slot.weak = void 0;
++			slot.node = 0;
+ 			if (slot.generation < MAX_GENERATION) {
+ 				slot.generation++;
+ 				this.freeSlots.push(id & INDEX_MASK);
+--- a/crates/nsh-platform-web/src/encode.rs
++++ b/crates/nsh-platform-web/src/encode.rs
+@@ -29,6 +29,8 @@
+ pub(crate) struct Out {
+     pub(crate) s: String,
+     first: bool,
++    items: u32,
++    frames: Option<Vec<u8>>,
+ }
+ 
+ impl Out {
+@@ -36,11 +38,24 @@
+         Out {
+             s: String::from("["),
+             first: true,
++            items: 0,
++            frames: None,
+         }
+     }
+ 
++    pub(crate) fn for_mount_flush(binary: bool) -> Self {
++        let mut out = Self::new();
++        if binary {
++            // Mount wire v1: magic, u32 frame byte length, frame records,
++            // then a JSON array of the other commands.
++            out.frames = Some(vec![0, b'N', b'S', 1, 0, 0, 0, 0]);
++        }
++        out
++    }
++
+     /// Starts item `op`.
+     fn item(&mut self, op: &str) -> &mut Self {
++        self.items += 1;
+         if !self.first {
+             self.s.push(',');
+         }
+@@ -97,9 +112,47 @@
+     }
+ 
+     pub(crate) fn is_empty(&self) -> bool {
+-        self.first
++        self.items == 0
+     }
+ 
++    fn frame(&mut self, id: u32, coordinates: [f32; 4]) {
++        if let Some(frames) = &mut self.frames {
++            frames.extend_from_slice(&self.items.to_le_bytes());
++            frames.extend_from_slice(&id.to_le_bytes());
++            for coordinate in coordinates {
++                let n = f64::from(coordinate);
++                // The JSON encoder rounds to millipoints and emits null
++                // for a non-finite value. The decoder maps NaN to null.
++                let n = if n.is_finite() {
++                    (n * 1000.0).round() / 1000.0
++                } else {
++                    f64::NAN
++                };
++                frames.extend_from_slice(&n.to_le_bytes());
++            }
++            self.items += 1;
++        } else {
++            self.item("f").num(id);
++            for coordinate in coordinates {
++                self.num(coordinate);
++            }
++            self.end();
++        }
++    }
++
++    pub(crate) fn submit_mount_flush(mut self) {
++        let frames = self.frames.take().filter(|frames| frames.len() > 8);
++        let json = self.finish();
++        if let Some(mut frames) = frames {
++            let len = (frames.len() - 8) as u32;
++            frames[4..8].copy_from_slice(&len.to_le_bytes());
++            frames.extend_from_slice(json.as_bytes());
++            crate::ffi::submit_mount_bytes(&frames);
++        } else {
++            crate::ffi::submit(&json);
++        }
++    }
++
+     /// An animation output: `["a", id, prop, value]`.
+     pub(crate) fn animation(&mut self, id: u32, prop: &str, value: &str) {
+         self.item("a").num(id).str(prop).str(value).end();
+@@ -1154,13 +1207,15 @@
+             out.item("d").num(*id).end();
+         }
+         MountItem::Frame { id, frame } => {
+-            out.item("f")
+-                .num(*id)
+-                .num(frame.origin.x.0)
+-                .num(frame.origin.y.0)
+-                .num(frame.size.width.0)
+-                .num(frame.size.height.0)
+-                .end();
++            out.frame(
++                *id,
++                [
++                    frame.origin.x.0,
++                    frame.origin.y.0,
++                    frame.size.width.0,
++                    frame.size.height.0,
++                ],
++            );
+         }
+         MountItem::ViewStyle { id, style } => {
+             let (css, border) = view_css(style);
+--- a/crates/nsh-platform-web/src/ffi.rs
++++ b/crates/nsh-platform-web/src/ffi.rs
+@@ -243,8 +243,13 @@
+ 
+ /// Hands one batch (JSON) to the DOM mounter.
+ pub(crate) fn submit(json: &str) {
++    submit_mount_bytes(json.as_bytes());
++}
++
++/// Hands an encoded batch to the DOM mounter in the same synchronous import.
++pub(crate) fn submit_mount_bytes(bytes: &[u8]) {
+     // SAFETY: the slice is valid for the call; JS copies it.
+-    unsafe { js_submit(json.as_ptr(), json.len()) }
++    unsafe { js_submit(bytes.as_ptr(), bytes.len()) }
+ }
+ 
+ /// Gives the page the bytes of the in-memory image `uri` (a `data:` URI's,
+--- a/crates/nsh-platform-web/src/lib.rs
++++ b/crates/nsh-platform-web/src/lib.rs
+@@ -80,6 +80,7 @@
+     /// Batches submitted during a pump, applied after it (the sink cannot
+     /// reach the running app while it pumps).
+     static BATCHES: RefCell<Vec<MountBatch>> = const { RefCell::new(Vec::new()) };
++    static BINARY_MOUNT: Cell<bool> = const { Cell::new(false) };
+     /// The bytes of the asset JS hands over in `read_asset`.
+     pub(crate) static ASSET: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
+     static FRAME_REQUESTED: Cell<bool> = const { Cell::new(false) };
+@@ -1461,7 +1462,7 @@
+     APP.with(|a| {
+         let mut app = a.borrow_mut();
+         let Some(app) = app.as_mut() else { return };
+-        let mut out = Out::new();
++        let mut out = Out::for_mount_flush(BINARY_MOUNT.with(Cell::get));
+         for batch in &batches {
+             for item in &batch.items {
+                 app.animation.apply(item);
+@@ -1500,11 +1501,18 @@
+         // newly bound, restyled, or re-inserted views emit outputs.
+         app.animation.outputs(&mut out, false);
+         if !out.is_empty() {
+-            ffi::submit(&out.finish());
++            out.submit_mount_flush();
+         }
+         finish_animations(app);
+     });
+     request_frames();
++}
++
++/// Enables mount wire v1 when the player can decode it. Older players
++/// keep receiving JSON on the same `nsh.submit` import.
++#[unsafe(no_mangle)]
++pub extern "C" fn nsh_enable_mount_wire_v1() {
++    BINARY_MOUNT.with(|enabled| enabled.set(true));
+ }
+ 
+ fn finish_animations(app: &mut Running) {
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -106,6 +106,35 @@
+  */
+ function heldModifier(e) {
+   return e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
++}
++
++/** Mount wire v1: ordered, 40-byte frame records followed by the remaining JSON items. */
++function decodeMountBatch(bytes) {
++  if (bytes[0] !== 0) return JSON.parse(decoder.decode(bytes));
++  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
++  if (bytes.length < 8 || view.getUint32(0, true) !== 0x01534e00) {
++    throw new Error("unknown mount batch format");
++  }
++  const frames = view.getUint32(4, true), stride = 40, end = 8 + frames;
++  if (frames % stride !== 0 || end >= bytes.length) throw new Error("invalid mount frame section");
++  const json = JSON.parse(decoder.decode(bytes.subarray(end)));
++  const batch = new Array(json.length + frames / stride);
++  let input = 0, next = 0;
++  const coordinate = at => {
++    const n = view.getFloat64(at, true);
++    return Number.isNaN(n) ? null : n;
++  };
++  for (let at = 8; at < end; at += stride) {
++    const index = view.getUint32(at, true);
++    if (index < next || index >= batch.length || index - next > json.length - input) {
++      throw new Error("invalid mount frame position");
++    }
++    while (next < index) batch[next++] = json[input++];
++    batch[next++] = ["f", view.getUint32(at + 4, true),
++      coordinate(at + 8), coordinate(at + 16), coordinate(at + 24), coordinate(at + 32)];
++  }
++  while (input < json.length) batch[next++] = json[input++];
++  return batch;
+ }
+ 
+ /**
+@@ -2392,7 +2421,7 @@
+           if (url) this.forgetInlineUrl(url);
+         },
+         submit: (p, l) => {
+-          const batch = JSON.parse(this.str(p, l));
++          const batch = decodeMountBatch(this.bytes(p, l));
+           this.apply(batch);
+         },
+         request_frame: () => this.requestFrame(),
+@@ -2530,6 +2559,7 @@
+     imports.__wbindgen_placeholder__ && (imports.__wbindgen_placeholder__.__wbindgen_describe = () => {});
+     const instance = await WebAssembly.instantiate(module, imports);
+     this.wasm = this.browserHost ? this.browserHost.bind(instance.exports) : instance.exports;
++    this.wasm.nsh_enable_mount_wire_v1?.();
+     // What side modules import (`main`): the instance's own exports.
+     this.mainExports = instance.exports;
+     this.sideLoads = new Map();
+--- a/crates/nsh-platform-web/src/browser/values.rs
++++ b/crates/nsh-platform-web/src/browser/values.rs
+@@ -21,13 +21,14 @@
+ pub(super) struct Value(pub u32);
+ impl Clone for Value {
+     fn clone(&self) -> Self {
+-        invoke(16, self.0, 0, 0, 0.0);
+-        Self(self.0)
++        Self::borrowed(self.0)
+     }
+ }
+ impl Drop for Value {
+     fn drop(&mut self) {
+-        invoke(17, self.0, 0, 0, 0.0);
++        if self.0 >= 4 {
++            invoke(17, self.0, 0, 0, 0.0);
++        }
+     }
+ }
+ impl Value {
+@@ -37,7 +38,11 @@
+         id
+     }
+     pub(super) fn borrowed(id: u32) -> Self {
+-        invoke(16, id, 0, 0, 0.0);
++        // IDs 0–3 are immortal in every browser host, so there is no
++        // reference count to update across the Wasm boundary.
++        if id >= 4 {
++            invoke(16, id, 0, 0, 0.0);
++        }
+         Self(id)
+     }
+     pub(super) fn checked(id: f64) -> Result<Self, PropError> {
+@@ -65,7 +70,11 @@
+         Ok((!n.is_nan()).then_some(n as usize))
+     }
+     pub(super) fn kind(&self) -> u32 {
+-        invoke(0, self.0, 0, 0, 0.0) as u32
++        match self.0 {
++            0 | 1 => self.0,
++            2 | 3 => 2,
++            _ => invoke(0, self.0, 0, 0, 0.0) as u32,
++        }
+     }
+     pub(super) fn number(n: f64) -> Self {
+         Self(invoke(18, 0, 0, 0, n) as u32)
+--- a/crates/nsh-platform-web/web/browser/values.js
++++ b/crates/nsh-platform-web/web/browser/values.js
+@@ -265,6 +265,23 @@
+     const decoder = new TextDecoder();
+     const bytes = (ptr, length) => new Uint8Array(memory().buffer, ptr >>> 0, length >>> 0);
+     const text = (ptr, length) => decoder.decode(bytes(ptr, length));
++    // Rust repeatedly reads the same short property keys. Cache the decoded
++    // strings, checking their bytes because a pointer can be reused.
++    const keys = new Array(64);
++    const propertyKey = (ptr, length) => {
++      const input = bytes(ptr, length);
++      if (length > 32) return decoder.decode(input);
++      const bucket = (ptr ^ (ptr >>> 6) ^ length) & 63;
++      const saved = keys[bucket];
++      if (saved?.ptr === ptr && saved.bytes.length === length) {
++        let i = 0;
++        while (i < length && input[i] === saved.bytes[i]) i++;
++        if (i === length) return saved.key;
++      }
++      const key = decoder.decode(input);
++      keys[bucket] = { ptr, bytes: input.slice(), key };
++      return key;
++    };
+     // Op 49 packs an array's items (or an object's fields) into `scratch`
+     // for one copy into Rust's buffer (`unpack` in values.rs reads it); a
+     // buffer too small gets the size asked for, and the packing is kept for
+@@ -339,7 +356,7 @@
+           case 6: bytes(b, c).set(this.get(a)); return 0;
+           case 7: return Array.isArray(this.get(a)) ? this.get(a).length : NaN;
+           case 8: return this.put(this.get(a)[b]);
+-          case 9: return this.put(this.get(a)?.[text(b, c)]);
++          case 9: return this.put(this.get(a)?.[propertyKey(b, c)]);
+           case 10: return this.put(Object.keys(this.get(a)));
+           case 11: { try { return Date.prototype.getTime.call(this.get(a)); } catch { return NaN; } }
+           case 12: return this.put(JSON.stringify(this.get(a)));
+--- a/crates/nsh-platform-web/web/browser/values.test.mjs
++++ b/crates/nsh-platform-web/web/browser/values.test.mjs
+@@ -45,6 +45,25 @@
+   assert.equal(values.retained, 0);
+ });
+ 
++test("short property keys follow reused pointers and grown Wasm memory", () => {
++  const values = new Values();
++  const memory = new WebAssembly.Memory({ initial: 1 });
++  const { value } = values.imports(() => memory);
++  const object = values.put({ name: "first", kind: "second" });
++  const writeKey = key => new TextEncoder().encodeInto(key, new Uint8Array(memory.buffer, 8, 4));
++  const readKey = () => values.result(value(9, object, 8, 4, 0));
++  writeKey("name");
++  assert.equal(readKey(), "first");
++  assert.equal(readKey(), "first");
++  writeKey("kind");
++  assert.equal(readKey(), "second");
++  memory.grow(1);
++  writeKey("name");
++  assert.equal(readKey(), "first");
++  values.release(object);
++  assert.equal(values.retained, 0);
++});
++
+ test("memory growth refreshes the view and property writes cannot change prototypes", () => {
+   const values = new Values();
+   const memory = new WebAssembly.Memory({ initial: 1 });
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -2916,6 +2916,25 @@
+ 			const decoder = new TextDecoder();
+ 			const bytes = (ptr, length) => new Uint8Array(memory().buffer, ptr >>> 0, length >>> 0);
+ 			const text = (ptr, length) => decoder.decode(bytes(ptr, length));
++			const keys = new Array(64);
++			const propertyKey = (ptr, length) => {
++				const input = bytes(ptr, length);
++				if (length > 32) return decoder.decode(input);
++				const bucket = (ptr ^ ptr >>> 6 ^ length) & 63;
++				const saved = keys[bucket];
++				if (saved?.ptr === ptr && saved.bytes.length === length) {
++					let i = 0;
++					while (i < length && input[i] === saved.bytes[i]) i++;
++					if (i === length) return saved.key;
++				}
++				const key = decoder.decode(input);
++				keys[bucket] = {
++					ptr,
++					bytes: input.slice(),
++					key
++				};
++				return key;
++			};
+ 			let scratch = /* @__PURE__ */ new Uint8Array(1024), view = new DataView(scratch.buffer);
+ 			let packed = -1, packedMode = 0, packedLength = 0, packing = false;
+ 			const room = (n) => {
+@@ -2998,7 +3017,7 @@
+ 							return 0;
+ 						case 7: return Array.isArray(this.get(a)) ? this.get(a).length : NaN;
+ 						case 8: return this.put(this.get(a)[b]);
+-						case 9: return this.put(this.get(a)?.[text(b, c)]);
++						case 9: return this.put(this.get(a)?.[propertyKey(b, c)]);
+ 						case 10: return this.put(Object.keys(this.get(a)));
+ 						case 11: try {
+ 							return Date.prototype.getTime.call(this.get(a));

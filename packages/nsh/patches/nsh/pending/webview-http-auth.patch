@@ -1,0 +1,228 @@
+diff --git a/crates/nsh-platform-macos/src/lib.rs b/crates/nsh-platform-macos/src/lib.rs
+--- a/crates/nsh-platform-macos/src/lib.rs
++++ b/crates/nsh-platform-macos/src/lib.rs
+@@ -74,6 +74,7 @@
+ mod window;
+ mod window_state;
+ 
++pub use native::{WebAuthChallenge, on_web_auth_challenge, respond_to_web_auth};
+ pub use nsh_core::platform::{Appearance, Locale};
+ pub use nsh_engine::{
+     App, Bundle, ByteSize, CacheLocation, CacheOptions, CachePolicy, Limits, Root, perf,
+diff --git a/crates/nsh-platform-macos/src/presenting.rs b/crates/nsh-platform-macos/src/presenting.rs
+--- a/crates/nsh-platform-macos/src/presenting.rs
++++ b/crates/nsh-platform-macos/src/presenting.rs
+@@ -74,6 +74,6 @@
+ }
+ 
+ /// The surface whose main-thread function runs now, while it lives.
+-fn current() -> Option<std::rc::Rc<Surface>> {
++pub(crate) fn current() -> Option<std::rc::Rc<Surface>> {
+     CURRENT.with_borrow(|current| current.as_ref()?.upgrade())
+ }
+diff --git a/crates/nsh-platform-macos/src/native.rs b/crates/nsh-platform-macos/src/native.rs
+--- a/crates/nsh-platform-macos/src/native.rs
++++ b/crates/nsh-platform-macos/src/native.rs
+@@ -1908,8 +1908,102 @@
+ /// Lets pages talk to the app: `window.nsh.postMessage(data)`.
+ const BRIDGE: &str = "window.nsh = window.nsh || { postMessage: function (data) { window.webkit.messageHandlers.nsh.postMessage(String(data)); } };";
+ 
++type AuthCompletion = RcBlock<dyn Fn(isize, *const AnyObject)>;
++
++/// What a page's server asked to sign in to (`WKWebView`'s
++/// `NSURLProtectionSpace`): the whole protection space, so the app's prompt
++/// can say exactly which site and realm the password goes to.
++pub struct WebAuthChallenge {
++    /// The challenge, answered with [`respond_to_web_auth`].
++    pub id: u64,
++    /// `http` or `https`.
++    pub protocol: String,
++    /// The protection space's host.
++    pub host: String,
++    /// The protection space's port.
++    pub port: u16,
++    /// The server's realm, `""` when it gives none.
++    pub realm: String,
++    /// `basic` or `digest`.
++    pub method: &'static str,
++    /// How many answers to this space were refused already.
++    pub previous_failures: isize,
++}
++
++type AuthListener = Rc<dyn Fn(WebAuthChallenge)>;
++
++/// A challenge WebKit waits on: answered once, cancelled when dropped
++/// (navigation, the view going, a newer challenge, an app that gave up).
++struct PendingAuth {
++    id: u64,
++    complete: Option<AuthCompletion>,
++}
++
++impl Drop for PendingAuth {
++    fn drop(&mut self) {
++        if let Some(complete) = self.complete.take() {
++            // NSURLSessionAuthChallengeCancelAuthenticationChallenge = 2.
++            complete.call((2, std::ptr::null()));
++        }
++    }
++}
++
++/// The mounted web view of `node` on the surface whose main-thread function
++/// runs now, and its handler; refused unless the app may show web views.
++fn mounted_web_view(node: NodeId) -> Result<(Retained<AnyObject>, Retained<WebHandler>), String> {
++    let surface = crate::presenting::current().ok_or("No app surface runs this call")?;
++    let hosts = surface.native.hosts.borrow();
++    match hosts.get(&node) {
++        Some(Host::Web(host)) if host.handler.ivars().access.as_ref().is_some_and(|a| a.allows_webviews()) => {
++            Ok((host.web.clone().ok_or("The web view is not ready")?, host.handler.clone()))
++        }
++        _ => Err("This node is not a web view the app may show".into()),
++    }
++}
++
++/// Sends the HTTP sign-in challenges of `node`'s pages to `listener`; until
++/// a listener is set, WebKit handles them as before (no prompt).
++pub fn on_web_auth_challenge(node: NodeId, listener: AuthListener) -> Result<(), String> {
++    let (_, handler) = mounted_web_view(node)?;
++    handler.ivars().auth_listener.replace(Some(listener));
++    Ok(())
++}
++
++/// Answers challenge `id` of `node`: with the credentials for this request
++/// only (never stored), or cancelled with `None`. `false` when that
++/// challenge is no longer waiting.
++pub fn respond_to_web_auth(node: NodeId, id: u64, credentials: Option<(&str, &str)>) -> Result<bool, String> {
++    let (_, handler) = mounted_web_view(node)?;
++    let pending = {
++        let mut waiting = handler.ivars().auth_pending.borrow_mut();
++        if waiting.as_ref().is_none_or(|waiting| waiting.id != id) {
++            return Ok(false);
++        }
++        waiting.take()
++    };
++    let Some(mut pending) = pending else { return Ok(false) };
++    if let Some((user, password)) = credentials {
++        let class = class(c"NSURLCredential").ok_or("URL credentials are unavailable")?;
++        // NSURLCredentialPersistenceNone = 0: for this request only.
++        // SAFETY: Foundation's documented NSURLCredential constructor.
++        let credential: Retained<AnyObject> = unsafe {
++            msg_send![class, credentialWithUser: &*NSString::from_str(user), password: &*NSString::from_str(password), persistence: 0isize]
++        };
++        if let Some(complete) = pending.complete.take() {
++            // NSURLSessionAuthChallengeUseCredential = 0.
++            complete.call((0, Retained::as_ptr(&credential)));
++        }
++    }
++    Ok(true)
++}
++
+ /// Ivars of [`WebHandler`].
+ struct WebIvars {
++    /// The app's listener for HTTP sign-in challenges.
++    auth_listener: RefCell<Option<AuthListener>>,
++    /// The challenge the page waits on.
++    auth_pending: RefCell<Option<PendingAuth>>,
++    auth_next_id: Cell<u64>,
+     emitter: Emitter,
+     /// What the app may show (its `webview` capability); `None`: nothing
+     /// is known about the app, so nothing is refused.
+@@ -2100,8 +2194,71 @@
+             self.ivars().download.adopt(download);
+         }
+ 
++        /// HTTP Basic and Digest sign-in of the page's server, to the
++        /// app's listener; everything else (TLS trust, client
++        /// certificates, proxies) keeps WebKit's own handling.
++        #[unsafe(method(webView:didReceiveAuthenticationChallenge:completionHandler:))]
++        fn did_receive_authentication_challenge(
++            &self,
++            _web: &AnyObject,
++            challenge: &AnyObject,
++            complete: &block2::Block<dyn Fn(isize, *const AnyObject)>,
++        ) {
++            // NSURLSessionAuthChallengePerformDefaultHandling = 1.
++            let listener = self.ivars().auth_listener.borrow().clone();
++            let Some(listener) = listener else {
++                complete.call((1, std::ptr::null()));
++                return;
++            };
++            // SAFETY: Foundation's documented NSURLAuthenticationChallenge
++            // and NSURLProtectionSpace getters.
++            let (method, proxy, protocol, host, port, realm, failures) = unsafe {
++                let space: Retained<AnyObject> = msg_send![challenge, protectionSpace];
++                let method: Retained<NSString> = msg_send![&*space, authenticationMethod];
++                let proxy: Bool = msg_send![&*space, isProxy];
++                let protocol: Option<Retained<NSString>> = msg_send![&*space, protocol];
++                let host: Retained<NSString> = msg_send![&*space, host];
++                let port: isize = msg_send![&*space, port];
++                let realm: Option<Retained<NSString>> = msg_send![&*space, realm];
++                let failures: isize = msg_send![challenge, previousFailureCount];
++                (method.to_string(), proxy.as_bool(), protocol.map(|p| p.to_string()), host.to_string(), port, realm, failures)
++            };
++            let method = match method.as_str() {
++                "NSURLAuthenticationMethodHTTPBasic" => "basic",
++                "NSURLAuthenticationMethodHTTPDigest" => "digest",
++                _ => {
++                    complete.call((1, std::ptr::null()));
++                    return;
++                }
++            };
++            let protocol = protocol.unwrap_or_default().to_ascii_lowercase();
++            let Ok(port) = u16::try_from(port) else {
++                complete.call((2, std::ptr::null()));
++                return;
++            };
++            if proxy || !matches!(protocol.as_str(), "http" | "https") {
++                complete.call((1, std::ptr::null()));
++                return;
++            }
++            let id = self.ivars().auth_next_id.get().wrapping_add(1);
++            self.ivars().auth_next_id.set(id);
++            let previous = self.ivars().auth_pending.replace(Some(PendingAuth { id, complete: Some(complete.copy()) }));
++            drop(previous);
++            listener(WebAuthChallenge {
++                id,
++                protocol,
++                host,
++                port,
++                realm: realm.map(|r| r.to_string()).unwrap_or_default(),
++                method,
++                previous_failures: failures,
++            });
++        }
++
+         #[unsafe(method(webView:didStartProvisionalNavigation:))]
+         fn did_start(&self, web: &AnyObject, navigation: Option<&AnyObject>) {
++            let pending = self.ivars().auth_pending.take();
++            drop(pending);
+             self.ivars().evaluations.navigated();
+             self.ivars().loading.set(true);
+             self.ivars().navigation.set(navigation.map(download_key));
+@@ -2113,6 +2270,8 @@
+ 
+         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
+         fn process_terminated(&self, _web: &AnyObject) {
++            let pending = self.ivars().auth_pending.take();
++            drop(pending);
+             self.ivars().evaluations.process_terminated();
+             self.ivars().loading.set(false);
+             // The app keeps running; the page comes back on its next reload.
+@@ -2169,6 +2328,9 @@
+         loading: Rc<Cell<bool>>,
+     ) -> Retained<Self> {
+         let this = Self::alloc(mtm).set_ivars(WebIvars {
++            auth_listener: RefCell::default(),
++            auth_pending: RefCell::default(),
++            auth_next_id: Cell::default(),
+             emitter,
+             access,
+             download,
+@@ -2756,6 +2918,8 @@
+         // A transfer still writing keeps the transport (and its events)
+         // alive until WebKit confirms it stopped, so the core can clean
+         // its staging directory afterwards.
++        let pending = self.handler.ivars().auth_pending.take();
++        drop(pending);
+         self.handler.cancel_downloads();
+         self.handler.ivars().evaluations.dispose();
+         // SAFETY: breaks the cycle web view → content controller → handler

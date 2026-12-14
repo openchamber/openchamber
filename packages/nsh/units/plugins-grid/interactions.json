@@ -1,0 +1,30 @@
+[
+  {
+    "id": "plugins-grid-filtered",
+    "from": "plugins-grid-base",
+    "steps": [
+      { "focus": "plugins-grid-base-search" },
+      { "type": "plugins-grid-base-search", "text": "memory" }
+    ]
+  },
+  {
+    "id": "plugins-grid-no-results",
+    "from": "plugins-grid-base",
+    "steps": [{ "type": "plugins-grid-base-search", "text": "lorem ipsum" }]
+  },
+  {
+    "id": "plugins-grid-refresh",
+    "from": "plugins-grid-base",
+    "steps": [{ "focus": "plugins-grid-base-refresh" }, { "key": "Enter" }]
+  },
+  {
+    "id": "plugins-grid-turn-on",
+    "from": "plugins-grid-narrow",
+    "steps": [{ "focus": "plugins-grid-narrow-off-switch" }, { "key": "Space" }]
+  },
+  {
+    "id": "plugins-grid-open-policy-reason",
+    "from": "plugins-grid-allow",
+    "steps": [{ "press": "plugins-grid-allow-stored-off-hint" }]
+  }
+]

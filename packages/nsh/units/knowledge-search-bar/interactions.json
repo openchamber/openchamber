@@ -1,0 +1,90 @@
+[
+  {
+    "id": "typed-no-results",
+    "from": "knowledge-search-bar-base",
+    "steps": [
+      { "type": "knowledge-search-bar-base-input", "text": "no matching entry" },
+      { "waitFor": "knowledge-search-bar-base-status" }
+    ]
+  },
+  {
+    "id": "hover-tooltip",
+    "from": "knowledge-search-bar-base",
+    "steps": [
+      { "hover": "knowledge-search-bar-base-close" },
+      { "waitFor": "knowledge-search-bar-base-tooltip" }
+    ]
+  },
+  {
+    "id": "keyboard-tooltip",
+    "from": "knowledge-search-bar-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "knowledge-search-bar-base-tooltip" }
+    ]
+  },
+  {
+    "id": "dismiss-keyboard-tooltip",
+    "from": "knowledge-search-bar-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "knowledge-search-bar-base-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "leave-keyboard-tooltip",
+    "from": "knowledge-search-bar-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "knowledge-search-bar-base-tooltip" },
+      { "key": "Shift+Tab" }
+    ]
+  },
+  {
+    "id": "press-close",
+    "from": "knowledge-search-bar-base",
+    "steps": [
+      { "type": "knowledge-search-bar-base-input", "text": "notes" },
+      { "press": "knowledge-search-bar-base-close" },
+      { "waitFor": "knowledge-search-bar-base-open" }
+    ]
+  },
+  {
+    "id": "escape-close",
+    "from": "knowledge-search-bar-base",
+    "steps": [
+      { "key": "Escape" },
+      { "waitFor": "knowledge-search-bar-base-open" }
+    ]
+  },
+  {
+    "id": "enter-close",
+    "from": "knowledge-search-bar-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "knowledge-search-bar-base-open" }
+    ]
+  },
+  {
+    "id": "space-close",
+    "from": "knowledge-search-bar-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "knowledge-search-bar-base-open" }
+    ]
+  },
+  {
+    "id": "reopen",
+    "from": "knowledge-search-bar-base",
+    "steps": [
+      { "type": "knowledge-search-bar-base-input", "text": "notes" },
+      { "key": "Escape" },
+      { "waitFor": "knowledge-search-bar-base-open" },
+      { "press": "knowledge-search-bar-base-open" },
+      { "waitFor": "knowledge-search-bar-base-input" }
+    ]
+  }
+]

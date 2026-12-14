@@ -1,0 +1,32 @@
+[
+  {
+    "id": "project-actions-dialog-down",
+    "from": "project-actions-dialog",
+    "steps": [
+      {
+        "waitFor": "project-actions-dialog-command-lint"
+      },
+      {
+        "key": "ArrowDown"
+      }
+    ]
+  },
+  {
+    "id": "project-actions-dialog-up-wraps",
+    "from": "project-actions-dialog",
+    "steps": [
+      {
+        "waitFor": "project-actions-dialog-command-lint"
+      },
+      {
+        "key": "ArrowUp"
+      },
+      {
+        "key": "ArrowUp"
+      },
+      {
+        "key": "ArrowUp"
+      }
+    ]
+  }
+]

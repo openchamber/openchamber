@@ -1,0 +1,52 @@
+[
+  {
+    "id": "whole-file-comment-button-hovered",
+    "from": "whole-file-comment-button",
+    "steps": [
+      { "waitFor": "whole-file-comment-button-base" },
+      { "hover": "whole-file-comment-button-base" }
+    ]
+  },
+  {
+    "id": "whole-file-comment-button-pressed",
+    "from": "whole-file-comment-button",
+    "steps": [
+      { "waitFor": "whole-file-comment-button-base" },
+      { "press": "whole-file-comment-button-base" }
+    ]
+  },
+  {
+    "id": "whole-file-comment-button-keyboard-focused",
+    "from": "whole-file-comment-button",
+    "steps": [
+      { "waitFor": "whole-file-comment-button-base" },
+      { "key": "Tab" }
+    ]
+  },
+  {
+    "id": "whole-file-comment-button-keyboard-pressed",
+    "from": "whole-file-comment-button",
+    "steps": [
+      { "waitFor": "whole-file-comment-button-base" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "whole-file-comment-button-space-pressed",
+    "from": "whole-file-comment-button",
+    "steps": [
+      { "waitFor": "whole-file-comment-button-base" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "whole-file-comment-button-toggled-off",
+    "from": "whole-file-comment-button",
+    "steps": [
+      { "waitFor": "whole-file-comment-button-active" },
+      { "press": "whole-file-comment-button-active" }
+    ]
+  }
+]

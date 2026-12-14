@@ -1,0 +1,7 @@
+[
+  { "id": "project-settings-header-symbol-picker-open", "from": "project-settings-header-symbol", "steps": [{ "press": "project-settings-header-symbol-appearance" }, { "waitFor": "project-settings-header-symbol-symbol-rocket" }] },
+  { "id": "project-settings-header-symbol-picker-closed", "from": "project-settings-header-symbol", "steps": [{ "press": "project-settings-header-symbol-appearance" }, { "waitFor": "project-settings-header-symbol-symbol-rocket" }, { "key": "Escape" }] },
+  { "id": "project-settings-header-symbol-picker-picked", "from": "project-settings-header-symbol", "steps": [{ "press": "project-settings-header-symbol-appearance" }, { "waitFor": "project-settings-header-symbol-symbol-rocket" }, { "press": "project-settings-header-symbol-symbol-bug" }] },
+  { "id": "project-settings-header-symbol-appearance-focus", "from": "project-settings-header-symbol", "steps": [{ "focus": "project-settings-header-symbol-appearance" }] },
+  { "id": "project-settings-header-symbol-symbol-hover", "from": "project-settings-header-symbol", "steps": [{ "press": "project-settings-header-symbol-appearance" }, { "waitFor": "project-settings-header-symbol-symbol-rocket" }, { "hover": "project-settings-header-symbol-symbol-leaf" }] }
+]

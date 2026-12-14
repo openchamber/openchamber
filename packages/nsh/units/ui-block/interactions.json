@@ -1,0 +1,5 @@
+[
+  { "id": "ui-block-invalid-source-open", "from": "ui-block-invalid", "steps": [{ "press": "ui-block-invalid-source" }] },
+  { "id": "ui-block-reply-chosen", "from": "ui-block-reply", "steps": [{ "press": "ui-block-reply-button-Fix now" }] },
+  { "id": "ui-block-form-typed", "from": "ui-block-form", "steps": [{ "type": "ui-block-form", "text": "Atlas" }] }
+]

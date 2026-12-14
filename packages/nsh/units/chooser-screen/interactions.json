@@ -1,0 +1,129 @@
+[
+  {
+    "id": "chooser-advanced-open",
+    "from": "chooser-local",
+    "steps": [
+      {
+        "press": "chooser-local-advanced-summary"
+      },
+      {
+        "waitFor": "chooser-local-binary"
+      }
+    ]
+  },
+  {
+    "id": "chooser-advanced-typed",
+    "from": "chooser-advanced-open",
+    "steps": [
+      {
+        "type": "chooser-local-binary",
+        "text": "/opt/opencode/bin/opencode"
+      }
+    ]
+  },
+  {
+    "id": "chooser-trouble-open",
+    "from": "chooser-local",
+    "steps": [
+      {
+        "press": "chooser-local-trouble-summary"
+      }
+    ]
+  },
+  {
+    "id": "chooser-desktop-remote-tab",
+    "from": "chooser-desktop",
+    "steps": [
+      {
+        "press": "chooser-desktop-tab-remote"
+      },
+      {
+        "waitFor": "chooser-desktop-remote"
+      }
+    ]
+  },
+  {
+    "id": "chooser-desktop-back-to-local",
+    "from": "chooser-desktop",
+    "steps": [
+      {
+        "press": "chooser-desktop-tab-remote"
+      },
+      {
+        "waitFor": "chooser-desktop-remote"
+      },
+      {
+        "press": "chooser-desktop-tab-local"
+      },
+      {
+        "waitFor": "chooser-desktop-local"
+      }
+    ]
+  },
+  {
+    "id": "chooser-desktop-advanced-open",
+    "from": "chooser-desktop",
+    "steps": [
+      {
+        "press": "chooser-desktop-advanced-summary"
+      },
+      {
+        "waitFor": "chooser-desktop-binary"
+      }
+    ]
+  },
+  {
+    "id": "chooser-windows-trouble-open",
+    "from": "chooser-windows",
+    "steps": [
+      {
+        "press": "chooser-windows-trouble-summary"
+      }
+    ]
+  },
+  {
+    "id": "chooser-linux-advanced-open",
+    "from": "chooser-linux",
+    "steps": [
+      {
+        "press": "chooser-linux-advanced-summary"
+      },
+      {
+        "waitFor": "chooser-linux-binary"
+      }
+    ]
+  },
+  {
+    "id": "chooser-copied",
+    "from": "chooser-local",
+    "steps": [
+      {
+        "press": "chooser-local-copy"
+      }
+    ]
+  },
+  {
+    "id": "chooser-check-now-hover",
+    "from": "chooser-local",
+    "steps": [
+      {
+        "hover": "chooser-local-check-now"
+      }
+    ]
+  },
+  {
+    "id": "chooser-advanced-keyboard",
+    "from": "chooser-local",
+    "steps": [
+      {
+        "focus": "chooser-local-advanced-summary"
+      },
+      {
+        "key": "Enter"
+      },
+      {
+        "waitFor": "chooser-local-binary"
+      }
+    ]
+  }
+]

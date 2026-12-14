@@ -1,0 +1,8 @@
+[
+  { "id": "source-board-reply-pull-approve-hover", "from": "source-board-reply-pull", "steps": [{ "hover": "source-board-reply-pull-approve" }] },
+  { "id": "source-board-reply-issue-comment-hover", "from": "source-board-reply-issue", "steps": [{ "hover": "source-board-reply-issue-comment" }] },
+  { "id": "source-board-reply-pull-typed", "from": "source-board-reply-pull", "steps": [{ "type": "source-board-reply-pull-editor", "text": "Needs a test for the paste path" }] },
+  { "id": "source-board-reply-pull-busy", "from": "source-board-reply-pull", "steps": [{ "type": "source-board-reply-pull-editor", "text": "Needs a test for the paste path" }, { "press": "source-board-reply-pull-request-changes" }] },
+  { "id": "source-board-reply-thread-busy", "from": "source-board-reply-thread", "steps": [{ "type": "source-board-reply-thread-editor", "text": "Starting a thread" }, { "press": "source-board-reply-thread-start-thread" }] },
+  { "id": "source-board-reply-issue-focus", "from": "source-board-reply-issue", "steps": [{ "focus": "source-board-reply-issue-editor" }] }
+]

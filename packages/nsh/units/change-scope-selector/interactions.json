@@ -1,0 +1,204 @@
+[
+  {
+    "id": "change-scope-selector-pointer-open",
+    "from": "change-scope-selector-base",
+    "steps": [
+      { "press": "change-scope-selector-base" },
+      { "waitFor": "change-scope-selector-base-pr" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-pointer-highlight",
+    "from": "change-scope-selector-base",
+    "steps": [
+      { "press": "change-scope-selector-base" },
+      { "waitFor": "change-scope-selector-base-branch" },
+      { "hover": "change-scope-selector-base-branch" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-pointer-toggle",
+    "from": "change-scope-selector-base",
+    "steps": [
+      { "press": "change-scope-selector-base" },
+      { "waitFor": "change-scope-selector-base-working" },
+      { "press": "change-scope-selector-base" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-outside-dismiss",
+    "from": "change-scope-selector-base",
+    "steps": [
+      { "press": "change-scope-selector-base" },
+      { "waitFor": "change-scope-selector-base-working" },
+      { "press": "change-scope-selector-outside" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-hover-help",
+    "from": "change-scope-selector-base",
+    "steps": [
+      { "hover": "change-scope-selector-base" },
+      { "waitFor": "change-scope-selector-base-tooltip" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-hover-press",
+    "from": "change-scope-selector-base",
+    "steps": [
+      { "hover": "change-scope-selector-base" },
+      { "waitFor": "change-scope-selector-base-tooltip" },
+      { "press": "change-scope-selector-base" },
+      { "waitFor": "change-scope-selector-base-working" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-keyboard-help",
+    "from": "change-scope-selector-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "change-scope-selector-base-tooltip" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-keyboard-dismiss",
+    "from": "change-scope-selector-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "change-scope-selector-base-turn" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-keyboard-select",
+    "from": "change-scope-selector-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "change-scope-selector-base-staged" },
+      { "key": "ArrowDown" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-keyboard-last",
+    "from": "change-scope-selector-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowUp" },
+      { "waitFor": "change-scope-selector-base-pr" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-ctrl-navigation",
+    "from": "change-scope-selector-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "change-scope-selector-base-working" },
+      { "key": "Control+n" },
+      { "key": "Control+n" },
+      { "key": "Control+p" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-typeahead",
+    "from": "change-scope-selector-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "change-scope-selector-base-branch" },
+      { "key": "b" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-same-scope",
+    "from": "change-scope-selector-base",
+    "steps": [
+      { "press": "change-scope-selector-base" },
+      { "waitFor": "change-scope-selector-base-working" },
+      { "press": "change-scope-selector-base-working" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-select-commit",
+    "from": "change-scope-selector-base",
+    "steps": [
+      { "press": "change-scope-selector-base" },
+      { "waitFor": "change-scope-selector-base-commit" },
+      { "press": "change-scope-selector-base-commit" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-select-branch",
+    "from": "change-scope-selector-base",
+    "steps": [
+      { "press": "change-scope-selector-base" },
+      { "waitFor": "change-scope-selector-base-branch" },
+      { "press": "change-scope-selector-base-branch" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-keep-historical",
+    "from": "change-scope-selector-historical",
+    "steps": [
+      { "press": "change-scope-selector-historical" },
+      { "waitFor": "change-scope-selector-historical-historical-turn" },
+      { "press": "change-scope-selector-historical-historical-turn" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-leave-historical",
+    "from": "change-scope-selector-historical",
+    "steps": [
+      { "press": "change-scope-selector-historical" },
+      { "waitFor": "change-scope-selector-historical-turn" },
+      { "press": "change-scope-selector-historical-turn" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-minimal-open",
+    "from": "change-scope-selector-minimal",
+    "steps": [
+      { "press": "change-scope-selector-minimal" },
+      { "waitFor": "change-scope-selector-minimal-working" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-branch-only-open",
+    "from": "change-scope-selector-branch-only",
+    "steps": [
+      { "press": "change-scope-selector-branch-only" },
+      { "waitFor": "change-scope-selector-branch-only-branch" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-hidden-selection-open",
+    "from": "change-scope-selector-hidden-selection",
+    "steps": [
+      { "press": "change-scope-selector-hidden-selection" },
+      { "waitFor": "change-scope-selector-hidden-selection-working" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-compact-open",
+    "from": "change-scope-selector-compact",
+    "steps": [
+      { "press": "change-scope-selector-compact" },
+      { "waitFor": "change-scope-selector-compact-staged" }
+    ]
+  },
+  {
+    "id": "change-scope-selector-rtl-menu",
+    "from": "change-scope-selector-rtl",
+    "steps": [
+      { "press": "change-scope-selector-rtl" },
+      { "waitFor": "change-scope-selector-rtl-pr" }
+    ]
+  }
+]

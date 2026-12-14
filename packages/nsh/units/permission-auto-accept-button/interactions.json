@@ -1,0 +1,91 @@
+[
+  {
+    "id": "permission-auto-accept-button-hover",
+    "from": "permission-auto-accept-button-safety",
+    "steps": [
+      { "key": "Escape" },
+      { "hover": "permission-auto-accept-button-safety" },
+      { "waitFor": "permission-auto-accept-button-safety-tooltip" }
+    ]
+  },
+  {
+    "id": "permission-auto-accept-button-hover-dismissed",
+    "from": "permission-auto-accept-button-safety",
+    "steps": [
+      { "key": "Escape" },
+      { "hover": "permission-auto-accept-button-safety" },
+      { "waitFor": "permission-auto-accept-button-safety-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "permission-auto-accept-button-pointer-cycle",
+    "from": "permission-auto-accept-button-safety",
+    "steps": [
+      { "key": "Escape" },
+      { "hover": "permission-auto-accept-button-safety" },
+      { "waitFor": "permission-auto-accept-button-safety-tooltip" },
+      { "press": "permission-auto-accept-button-safety" }
+    ]
+  },
+  {
+    "id": "permission-auto-accept-button-tab",
+    "from": "permission-auto-accept-button-plugin-missing",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "permission-auto-accept-button-ask-tooltip" }
+    ]
+  },
+  {
+    "id": "permission-auto-accept-button-next-tab",
+    "from": "permission-auto-accept-button-plugin-missing",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "permission-auto-accept-button-ask-tooltip" },
+      { "key": "Tab" },
+      { "waitFor": "permission-auto-accept-button-safety-tooltip" }
+    ]
+  },
+  {
+    "id": "permission-auto-accept-button-enter",
+    "from": "permission-auto-accept-button-plugin-missing",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "permission-auto-accept-button-ask-tooltip" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "permission-auto-accept-button-space",
+    "from": "permission-auto-accept-button-plugin-missing",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "permission-auto-accept-button-ask-tooltip" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "permission-auto-accept-button-inactive-press",
+    "from": "permission-auto-accept-button-inactive",
+    "steps": [
+      { "key": "Escape" },
+      { "press": "permission-auto-accept-button-inactive" }
+    ]
+  },
+  {
+    "id": "permission-auto-accept-button-lock-press",
+    "from": "permission-auto-accept-button-plugin-missing",
+    "steps": [
+      { "press": "permission-auto-accept-button-plugin-missing" }
+    ]
+  },
+  {
+    "id": "permission-auto-accept-button-rtl-hover",
+    "from": "permission-auto-accept-button-rtl",
+    "steps": [
+      { "key": "Escape" },
+      { "hover": "permission-auto-accept-button-rtl" },
+      { "waitFor": "permission-auto-accept-button-rtl-tooltip" }
+    ]
+  }
+]

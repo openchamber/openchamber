@@ -1,0 +1,106 @@
+[
+  {
+    "id": "document-symbols-panel-open-filtered",
+    "from": "document-symbols-panel-open",
+    "steps": [{ "type": "document-symbols-panel-open-command-input", "text": " PaRT " }]
+  },
+  {
+    "id": "document-symbols-panel-open-no-matches",
+    "from": "document-symbols-panel-open",
+    "steps": [
+      { "type": "document-symbols-panel-open-command-input", "text": "7" },
+      { "key": "Enter" },
+      { "waitFor": "document-symbols-panel-open-command-empty" }
+    ]
+  },
+  {
+    "id": "document-symbols-panel-open-row-press",
+    "from": "document-symbols-panel-open",
+    "steps": [{ "press": "document-symbols-panel-open-command-13" }]
+  },
+  {
+    "id": "document-symbols-panel-open-arrow-down",
+    "from": "document-symbols-panel-open",
+    "steps": [{ "focus": "document-symbols-panel-open-command-input" }, { "key": "ArrowDown" }]
+  },
+  {
+    "id": "document-symbols-panel-open-arrow-up-loops",
+    "from": "document-symbols-panel-open",
+    "steps": [{ "focus": "document-symbols-panel-open-command-input" }, { "key": "ArrowUp" }, { "key": "Enter" }]
+  },
+  {
+    "id": "document-symbols-panel-open-control-navigation",
+    "from": "document-symbols-panel-open",
+    "steps": [
+      { "focus": "document-symbols-panel-open-command-input" },
+      { "key": "Control+n" },
+      { "key": "Control+j" },
+      { "key": "Control+p" },
+      { "key": "Control+k" },
+      { "key": "Control+p" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "document-symbols-panel-open-edges",
+    "from": "document-symbols-panel-open",
+    "steps": [
+      { "focus": "document-symbols-panel-open-command-input" },
+      { "key": "End" },
+      { "key": "Home" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "document-symbols-panel-open-modified-arrows",
+    "from": "document-symbols-panel-open",
+    "steps": [
+      { "focus": "document-symbols-panel-open-command-input" },
+      { "key": "Meta+ArrowDown" },
+      { "key": "Meta+ArrowUp" },
+      { "key": "Alt+ArrowUp" },
+      { "key": "Alt+ArrowDown" },
+      { "key": "Alt+ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "document-symbols-panel-open-row-hover",
+    "from": "document-symbols-panel-open",
+    "steps": [{ "hover": "document-symbols-panel-open-command-13" }]
+  },
+  {
+    "id": "document-symbols-panel-open-tab",
+    "from": "document-symbols-panel-open",
+    "steps": [{ "focus": "document-symbols-panel-open-command-input" }, { "key": "Tab" }]
+  },
+  {
+    "id": "document-symbols-panel-open-escape",
+    "from": "document-symbols-panel-open",
+    "steps": [{ "type": "document-symbols-panel-open-command-input", "text": "part" }, { "key": "Escape" }]
+  },
+  {
+    "id": "document-symbols-panel-open-outside",
+    "from": "document-symbols-panel-open",
+    "steps": [{ "press": "document-symbols-panel-open-outside" }]
+  },
+  {
+    "id": "document-symbols-panel-open-reopened",
+    "from": "document-symbols-panel-open",
+    "steps": [
+      { "type": "document-symbols-panel-open-command-input", "text": "part" },
+      { "press": "document-symbols-panel-open-toggle" },
+      { "press": "document-symbols-panel-open-toggle" }
+    ]
+  },
+  {
+    "id": "document-symbols-panel-open-translated",
+    "from": "document-symbols-panel-open",
+    "steps": [
+      { "press": "document-symbols-panel-open-french" },
+      { "waitFor": "document-symbols-panel-open-french-ready" },
+      { "type": "document-symbols-panel-open-command-input", "text": "7" },
+      { "waitFor": "document-symbols-panel-open-command-empty" }
+    ]
+  }
+]

@@ -1,0 +1,24 @@
+[
+  {
+    "id": "satellite-projects-stop-hover",
+    "from": "satellite-projects-every-state",
+    "steps": [
+      { "hover": "satellite-projects-every-state-github.com/example/openchamber-stop" }
+    ]
+  },
+  {
+    "id": "satellite-projects-stop-and-remove",
+    "from": "satellite-projects-every-state",
+    "steps": [
+      { "focus": "satellite-projects-every-state-github.com/example/openchamber-stop" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "satellite-projects-stop-failed",
+    "from": "satellite-projects-unbind-error",
+    "steps": [
+      { "press": "satellite-projects-unbind-error-github.com/example/openchamber-stop" }
+    ]
+  }
+]

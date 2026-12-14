@@ -1,0 +1,48 @@
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index f7b1e56..9419fcc 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -10185,6 +10185,25 @@ fn borders_and_rings_without_a_color_are_the_inherited_text_color() {
+     );
+ }
+ 
++#[test]
++fn a_logical_border_width_in_a_style_keeps_the_class_border_color() {
++    // CSS: `border-inline-end-width` leaves the color `border-color` gave
++    // the side; only a side without one is the text color.
++    let mut c = core();
++    view_with_classes(&mut c, 2, "text-white border-red-500");
++    c.apply(style_op(2, &[("borderEndWidth", StyleValue::Number(1.0))]))
++        .unwrap();
++    view_with_classes(&mut c, 3, "text-white");
++    c.apply(style_op(3, &[("borderStartWidth", StyleValue::Number(1.0))]))
++        .unwrap();
++    let batch = c.commit().unwrap();
++    let v = view_style_of(&batch, 2).unwrap();
++    assert_eq!(v.borders.widths.to_array()[1], px(1.0));
++    assert_eq!(v.borders.colors[1], Color(0xfb2c_36ff));
++    let v = view_style_of(&batch, 3).unwrap();
++    assert_eq!(v.borders.colors[3], Color(0xffff_ffff));
++}
++
+ #[test]
+ fn shadow_layers_without_a_color_are_the_text_color() {
+     // CSS's `currentColor`: a layer that names no color takes the node's
+diff --git a/crates/nsh-core/src/style.rs b/crates/nsh-core/src/style.rs
+index fc3b16e..d00be58 100644
+--- a/crates/nsh-core/src/style.rs
++++ b/crates/nsh-core/src/style.rs
+@@ -2811,8 +2811,11 @@ impl StyleKey {
+             K::BorderRightWidth => K::BorderRightColor,
+             K::BorderBottomWidth => K::BorderBottomColor,
+             K::BorderLeftWidth => K::BorderLeftColor,
+-            K::BorderStartWidth => K::BorderStartColor,
+-            K::BorderEndWidth => K::BorderEndColor,
++            // A logical side's color resolves over the physical sides.
++            // (`apply_direction`), so a default there would hide a class's
++            // `borderColor`: the default goes to every side, as a class's
++            // `border-e` and an element's inline width put it.
++            K::BorderStartWidth | K::BorderEndWidth => K::BorderColor,
+             K::OutlineWidth => K::OutlineColor,
+             _ => return None,
+         })

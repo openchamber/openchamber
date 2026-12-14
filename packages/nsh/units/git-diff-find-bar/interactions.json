@@ -1,0 +1,106 @@
+[
+  {
+    "id": "git-diff-find-bar-opened",
+    "from": "git-diff-find-bar-closed",
+    "steps": [
+      { "press": "git-diff-find-bar-closed-open" },
+      { "waitFor": "git-diff-find-bar-closed-input" }
+    ]
+  },
+  {
+    "id": "git-diff-find-bar-typed",
+    "from": "git-diff-find-bar-empty",
+    "steps": [{ "type": "git-diff-find-bar-empty-input", "text": "x" }]
+  },
+  {
+    "id": "git-diff-find-bar-next-pressed",
+    "from": "git-diff-find-bar-base",
+    "steps": [{ "press": "git-diff-find-bar-base-next" }]
+  },
+  {
+    "id": "git-diff-find-bar-previous-pressed",
+    "from": "git-diff-find-bar-base",
+    "steps": [{ "press": "git-diff-find-bar-base-previous" }]
+  },
+  {
+    "id": "git-diff-find-bar-close-pressed",
+    "from": "git-diff-find-bar-base",
+    "steps": [{ "press": "git-diff-find-bar-base-close" }]
+  },
+  {
+    "id": "git-diff-find-bar-refocused-next",
+    "from": "git-diff-find-bar-base",
+    "steps": [
+      { "type": "git-diff-find-bar-empty-input", "text": "x" },
+      { "press": "git-diff-find-bar-base-open" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "git-diff-find-bar-keyboard-previous",
+    "from": "git-diff-find-bar-base",
+    "steps": [
+      { "focus": "git-diff-find-bar-base-input" },
+      { "key": "Shift+Enter" }
+    ]
+  },
+  {
+    "id": "git-diff-find-bar-escaped",
+    "from": "git-diff-find-bar-base",
+    "steps": [
+      { "focus": "git-diff-find-bar-base-input" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "git-diff-find-bar-keyboard-button",
+    "from": "git-diff-find-bar-base",
+    "steps": [
+      { "focus": "git-diff-find-bar-base-input" },
+      { "key": "Tab" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "git-diff-find-bar-disabled-navigation-keys",
+    "from": "git-diff-find-bar-closed",
+    "steps": [
+      { "press": "git-diff-find-bar-closed-open" },
+      { "key": "Enter" },
+      { "key": "Shift+Enter" }
+    ]
+  },
+  {
+    "id": "git-diff-find-bar-keyboard-skips-disabled",
+    "from": "git-diff-find-bar-closed",
+    "steps": [
+      { "press": "git-diff-find-bar-closed-open" },
+      { "key": "Tab" },
+      { "key": "Space" }
+    ]
+  },
+  {
+    "id": "git-diff-find-bar-previous-tooltip",
+    "from": "git-diff-find-bar-base",
+    "steps": [
+      { "hover": "git-diff-find-bar-base-previous" },
+      { "waitFor": "git-diff-find-bar-base-previous-tooltip" }
+    ]
+  },
+  {
+    "id": "git-diff-find-bar-next-tooltip",
+    "from": "git-diff-find-bar-base",
+    "steps": [
+      { "hover": "git-diff-find-bar-base-next" },
+      { "waitFor": "git-diff-find-bar-base-next-tooltip" }
+    ]
+  },
+  {
+    "id": "git-diff-find-bar-close-tooltip",
+    "from": "git-diff-find-bar-base",
+    "steps": [
+      { "hover": "git-diff-find-bar-base-close" },
+      { "waitFor": "git-diff-find-bar-base-close-tooltip" }
+    ]
+  }
+]

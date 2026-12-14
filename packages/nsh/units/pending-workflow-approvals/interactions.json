@@ -1,0 +1,62 @@
+[
+  {
+    "id": "pending-workflow-approvals-approve-first",
+    "from": "pending-workflow-approvals",
+    "steps": [
+      {
+        "press": "pending-workflow-approvals-first-approve"
+      }
+    ]
+  },
+  {
+    "id": "pending-workflow-approvals-decline-second",
+    "from": "pending-workflow-approvals",
+    "steps": [
+      {
+        "press": "pending-workflow-approvals-second-decline"
+      }
+    ]
+  },
+  {
+    "id": "pending-workflow-approvals-decline-keyboard",
+    "from": "pending-workflow-approvals",
+    "steps": [
+      {
+        "focus": "pending-workflow-approvals-second-decline"
+      },
+      {
+        "key": "Enter"
+      }
+    ]
+  },
+  {
+    "id": "pending-workflow-approvals-live-handoff",
+    "from": "pending-workflow-approvals-live-transition",
+    "steps": [
+      {
+        "press": "publish-live-proposal"
+      }
+    ]
+  },
+  {
+    "id": "pending-workflow-approvals-live-then-settled",
+    "from": "pending-workflow-approvals-live-transition",
+    "steps": [
+      {
+        "press": "publish-live-proposal"
+      },
+      {
+        "press": "settle-second-approval"
+      }
+    ]
+  },
+  {
+    "id": "pending-workflow-approvals-session-switched",
+    "from": "pending-workflow-approvals-live-transition",
+    "steps": [
+      {
+        "press": "switch-approval-session"
+      }
+    ]
+  }
+]

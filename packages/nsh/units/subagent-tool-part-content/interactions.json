@@ -1,0 +1,20 @@
+[
+  {
+    "id": "reveal-completed-result",
+    "from": "completed",
+    "contract": "The enabled row button toggles the result on press, Enter or Space and keeps row focus. The child link has its own focus and does not toggle the result.",
+    "steps": [{ "focus": "completed-header" }, { "key": "Enter" }]
+  },
+  {
+    "id": "stop-linked-child",
+    "from": "running-linked",
+    "contract": "Stop subagent is an enabled button. Enter, Space or a press stops the resolved child and removes the focused stop button while leaving the row as it was.",
+    "steps": [{ "focus": "running-linked-stop" }, { "key": "Space" }]
+  },
+  {
+    "id": "retry-stop",
+    "from": "stop-failure",
+    "contract": "A failed stop restores the enabled Stop subagent button; the action is ready to retry without toggling the row.",
+    "steps": [{ "press": "stop-failure-stop" }, { "waitFor": "stop-failure-stop" }]
+  }
+]

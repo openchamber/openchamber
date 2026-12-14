@@ -1,0 +1,74 @@
+[
+  {
+    "id": "parallel-shared-settings-open",
+    "from": "parallel-shared",
+    "steps": [
+      {
+        "press": "parallel-shared-settings"
+      },
+      {
+        "waitFor": "parallel-shared-dialog"
+      }
+    ]
+  },
+  {
+    "id": "parallel-variants-tab-hovered",
+    "from": "parallel-variants",
+    "steps": [
+      {
+        "hover": "parallel-variants-variant-0"
+      }
+    ]
+  },
+  {
+    "id": "parallel-variants-tab-focused",
+    "from": "parallel-variants",
+    "steps": [
+      {
+        "focus": "parallel-variants-variant-0-tab"
+      }
+    ]
+  },
+  {
+    "id": "parallel-variants-settings-open",
+    "from": "parallel-variants",
+    "steps": [
+      {
+        "press": "parallel-variants-settings"
+      },
+      {
+        "waitFor": "parallel-variants-dialog"
+      }
+    ]
+  },
+  {
+    "id": "parallel-shared-settings-closed",
+    "from": "parallel-shared",
+    "steps": [
+      {
+        "press": "parallel-shared-settings"
+      },
+      {
+        "waitFor": "parallel-shared-dialog"
+      },
+      {
+        "press": "parallel-shared-dialog-done"
+      }
+    ]
+  },
+  {
+    "id": "parallel-shared-settings-escaped",
+    "from": "parallel-shared",
+    "steps": [
+      {
+        "press": "parallel-shared-settings"
+      },
+      {
+        "waitFor": "parallel-shared-dialog"
+      },
+      {
+        "key": "Escape"
+      }
+    ]
+  }
+]

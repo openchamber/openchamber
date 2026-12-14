@@ -1,0 +1,4 @@
+[
+  {"id":"diagram-editor-updated-file","from":"diagram-editor-file-switch","steps":[{"focus":"diagram-editor-switch"},{"key":"Enter"},{"press":"diagram-editor-read"}]},
+  {"id":"diagram-editor-revoked","from":"diagram-editor-file-switch","steps":[{"waitFor":"diagram-editor-switched-canvas"},{"focus":"diagram-editor-revoke"},{"key":"Enter"}]}
+]

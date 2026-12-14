@@ -1,0 +1,4 @@
+[
+  { "id": "theme-import-button-hovered", "from": "theme-import-button-wide", "steps": [{ "hover": "theme-import-button-wide-button" }] },
+  { "id": "theme-import-button-focused", "from": "theme-import-button-base", "steps": [{ "focus": "theme-import-button-base-button" }] }
+]

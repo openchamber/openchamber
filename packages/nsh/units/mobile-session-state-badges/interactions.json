@@ -1,0 +1,37 @@
+[
+  {
+    "id": "mobile-session-state-badges-tap-permission",
+    "from": "mobile-session-state-badges-buttons-rtl",
+    "steps": [
+      { "press": "mobile-session-state-badges-buttons-rtl-permission" },
+      { "waitFor": "mobile-session-state-badges-buttons-rtl-opened-permission" }
+    ]
+  },
+  {
+    "id": "mobile-session-state-badges-tap-question",
+    "from": "mobile-session-state-badges-buttons-narrow",
+    "steps": [
+      { "press": "mobile-session-state-badges-buttons-narrow-form" },
+      { "waitFor": "mobile-session-state-badges-buttons-narrow-opened-form" }
+    ]
+  },
+  {
+    "id": "mobile-session-state-badges-enter-permission",
+    "from": "mobile-session-state-badges-buttons-rtl",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "mobile-session-state-badges-buttons-rtl-opened-permission" }
+    ]
+  },
+  {
+    "id": "mobile-session-state-badges-space-question",
+    "from": "mobile-session-state-badges-buttons-rtl",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "mobile-session-state-badges-buttons-rtl-opened-form" }
+    ]
+  }
+]

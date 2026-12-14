@@ -1,0 +1,69 @@
+[
+  {
+    "id": "copy-hover",
+    "from": "workflow-result-view-copy",
+    "steps": [
+      { "hover": "workflow-result-view-copy" },
+      { "waitFor": "workflow-result-view-copy-tooltip" }
+    ]
+  },
+  {
+    "id": "copy-keyboard-focus",
+    "from": "workflow-result-view-copy",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "workflow-result-view-copy-tooltip" }
+    ]
+  },
+  {
+    "id": "copy-dismiss-tooltip",
+    "from": "workflow-result-view-copy",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "workflow-result-view-copy-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "copy-press",
+    "from": "workflow-result-view-copy",
+    "steps": [
+      { "press": "workflow-result-view-copy" },
+      { "waitFor": "workflow-result-view-copy-success" }
+    ]
+  },
+  {
+    "id": "copy-enter",
+    "from": "workflow-result-view-copy",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "workflow-result-view-copy-success" }
+    ]
+  },
+  {
+    "id": "copy-space",
+    "from": "workflow-result-view-copy",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "workflow-result-view-copy-success" }
+    ]
+  },
+  {
+    "id": "copy-denied",
+    "from": "workflow-result-view-copy-denied",
+    "steps": [
+      { "press": "workflow-result-view-copy-denied" },
+      { "waitFor": "workflow-result-view-copy-failure" }
+    ]
+  },
+  {
+    "id": "copy-rtl-hover",
+    "from": "workflow-result-view-copy-rtl",
+    "steps": [
+      { "hover": "workflow-result-view-copy-rtl" },
+      { "waitFor": "workflow-result-view-copy-rtl-tooltip" }
+    ]
+  }
+]

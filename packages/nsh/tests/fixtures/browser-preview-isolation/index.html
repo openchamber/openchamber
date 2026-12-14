@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Browser preview isolation fixture</title>
+<output id="results">pending</output>
+<script>
+  const markerKey = "oc-preview-isolation-marker";
+  const appMarker = "fixture-app";
+  const previewMarker = "fixture-preview";
+
+  function storageStatus() {
+    try {
+      const previous = localStorage.getItem(markerKey);
+      if (previous === appMarker) return "app-marker";
+      localStorage.setItem(markerKey, previewMarker);
+      if (localStorage.getItem(markerKey) !== previewMarker) return "unavailable";
+      return previous === previewMarker ? "preview-marker-retained" : "preview-marker-created";
+    } catch {
+      return "unavailable";
+    }
+  }
+
+  function hasAppCookie() {
+    try {
+      return document.cookie.split(";").some((cookie) => cookie.trim() === `${markerKey}=${appMarker}`);
+    } catch {
+      return false;
+    }
+  }
+
+  document.querySelector("#results").textContent = JSON.stringify({
+    storage: storageStatus(),
+    cookie: hasAppCookie(),
+    nativeBridge: typeof window.nsh !== "undefined"
+      || typeof window.webkit?.messageHandlers?.nsh !== "undefined"
+      || typeof window.webkit?.messageHandlers?.bridge !== "undefined"
+      || typeof window.androidBridge !== "undefined"
+      || typeof window.Capacitor?.nativePromise === "function"
+      || typeof window.__OPENCHAMBER_DESKTOP__ !== "undefined",
+    appCredentialGlobal: typeof window.__OPENCHAMBER_CLIENT_TOKEN__ !== "undefined",
+  });
+</script>

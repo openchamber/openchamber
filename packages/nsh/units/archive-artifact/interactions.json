@@ -1,0 +1,6 @@
+[
+  { "id": "archive-artifact-text-open", "from": "archive-artifact-base", "steps": [{ "press": "archive-artifact-base-entry-1" }, { "waitFor": "archive-artifact-base-text" }] },
+  { "id": "archive-artifact-binary-open", "from": "archive-artifact-base", "steps": [{ "press": "archive-artifact-base-entry-0" }, { "waitFor": "archive-artifact-base-back" }] },
+  { "id": "archive-artifact-back", "from": "archive-artifact-base", "steps": [{ "press": "archive-artifact-base-entry-1" }, { "waitFor": "archive-artifact-base-back" }, { "press": "archive-artifact-base-back" }, { "waitFor": "archive-artifact-base-entry-0" }] },
+  { "id": "archive-artifact-entry-hovered", "from": "archive-artifact-base", "steps": [{ "hover": "archive-artifact-base-entry-2" }] }
+]

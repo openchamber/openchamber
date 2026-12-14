@@ -16,6 +16,7 @@ import { IconButton } from "../ui/icon-button";
 import { Composer } from "../ui/composer/Composer";
 import type { ComposerApi } from "../ui/composer/Composer";
 import { fixtureCommands, fixtureFiles } from "../ui/composer/composer.states";
+import { createMobileComposerShell } from "./composer-shell";
 import { connect, parsePairingLink } from "./connect";
 import type { ConnectStep, Pairing } from "./connect";
 import { mobileMarks } from "./marks";
@@ -112,6 +113,7 @@ export function MobileChat(props: { replaySource?: TranscriptSource }) {
   const modelSheet = signal(false);
   const modelInfo = signal(false);
   let composer: ComposerApi | undefined;
+  const composerExpanded = signal(false);
   const connectSheet = signal(false);
   const serverUrl = signal("");
   const connectSteps = signal<ConnectStep[]>([]);
@@ -119,6 +121,16 @@ export function MobileChat(props: { replaySource?: TranscriptSource }) {
   const route = signal<string | null>(null);
   const connected = signal("");
   const sending = signal(false);
+  const composerShell = createMobileComposerShell({
+    alwaysExpanded: () => true,
+    draftKey: () => transcript.session()?.id ?? "",
+    overlayOpen: () => modelSheet() || modelInfo(),
+    holdOpen: () => false,
+    focusEditor: () => {
+      if (!drawerOpen() && !connectSheet()) composer?.focus();
+    },
+    exitFullscreen: () => composer?.collapseFullscreen(),
+  });
 
   const runConnect = (url: string, pairing?: Pairing) => {
     if (connecting() || connected()) return;
@@ -155,7 +167,10 @@ export function MobileChat(props: { replaySource?: TranscriptSource }) {
 
   const settle = (open: boolean) => {
     drawerOpen.set(open);
-    if (open) Keyboard.dismiss();
+    if (open) {
+      composerShell.cancelOverlayCloseRestore();
+      Keyboard.dismiss();
+    }
     const started = Date.now();
     void offset.timing(open ? 0 : -width(), { duration: DRAWER_MS, easing: DRAWER_EASING }).then(({ finished }) => {
       if (finished) marks.log(`drawer ${open ? "open" : "closed"} ${Date.now() - started}ms`);
@@ -210,7 +225,7 @@ export function MobileChat(props: { replaySource?: TranscriptSource }) {
   return (
     <View
       testID="mobile-chat"
-      class="flex-1 bg-background"
+      class="flex-1 bg-background antialiased"
       style={{ paddingBottom: "env(keyboard-inset-height)", paddingLeft: insets().left, paddingRight: insets().right }}
       onLayout={() => marks.log("layout")}
     >
@@ -226,16 +241,24 @@ export function MobileChat(props: { replaySource?: TranscriptSource }) {
           <IconButton icon="pencil-ruler-2" label="Open workspace" class={HEADER_BUTTON} iconClass="size-5" />
         </View>
       </View>
-      <View class="flex-1">
-        <Transcript store={transcript} topInset={12} tailReserve={40} gutter="px-3" />
+      <View
+        class={composerExpanded() ? "h-0 overflow-hidden" : "min-h-0 flex-1"}
+        accessibilityElementsHidden={composerExpanded()}
+      >
+        <Transcript store={transcript} topInset={12} tailReserve={40} gutter="px-3" phone />
       </View>
-      <View class="bg-background px-2" style={{ paddingBottom: keyboardUp() ? 12 : Math.max(16, insets().bottom * 0.5) }}>
+      <View
+        class={`bg-background px-2 ${composerExpanded() ? "min-h-0 flex-1" : ""}`}
+        style={{ paddingBottom: keyboardUp() ? 12 : Math.max(16, insets().bottom * 0.5) }}
+      >
         <Composer
           placeholder="Plan, build, or ask"
           files={replay ? fixtureFiles : undefined}
           commands={replay ? fixtureCommands : undefined}
           sendDisabled={!replay && (!live().loaded || live().session !== transcript.session()?.id || transcript.busy() || sending())}
           onReady={(api) => (composer = api)}
+          onExpandedChange={(expanded) => composerExpanded.set(expanded)}
+          onFocusChange={composerShell.onFocusChange}
           onSend={(message) => {
             const id = transcript.session()?.id ?? "";
             if (!replay && (!id || live().session !== id || sending())) return;

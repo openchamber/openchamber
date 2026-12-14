@@ -1,0 +1,16 @@
+[
+  {
+    "id": "context-panel-rail-files-hover",
+    "from": "rail",
+    "steps": [
+      { "hover": "rail-surface-files" }
+    ]
+  },
+  {
+    "id": "context-panel-rail-configure-hover",
+    "from": "rail",
+    "steps": [
+      { "hover": "rail-configure" }
+    ]
+  }
+]

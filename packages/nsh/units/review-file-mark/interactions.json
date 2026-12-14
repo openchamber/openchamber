@@ -1,0 +1,18 @@
+[
+  {
+    "id": "review-file-mark-warning-title",
+    "from": "review-file-mark-warning",
+    "steps": [
+      { "hover": "review-file-mark-warning" },
+      { "hover": "review-file-mark-stale-empty-frame" }
+    ]
+  },
+  {
+    "id": "review-file-mark-count-title",
+    "from": "review-file-mark-capped",
+    "steps": [
+      { "hover": "review-file-mark-capped" },
+      { "hover": "review-file-mark-stale-empty-frame" }
+    ]
+  }
+]

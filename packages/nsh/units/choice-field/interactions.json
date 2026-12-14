@@ -1,0 +1,32 @@
+[
+  {
+    "id": "choice-field-single-picked",
+    "from": "choice-field-single",
+    "steps": [
+      { "press": "choice-field-single-option-2" }
+    ]
+  },
+  {
+    "id": "choice-field-multiple-toggled",
+    "from": "choice-field-multiple",
+    "steps": [
+      { "press": "choice-field-multiple-option-0" },
+      { "press": "choice-field-multiple-option-1" }
+    ]
+  },
+  {
+    "id": "choice-field-note-opened",
+    "from": "choice-field-single",
+    "steps": [
+      { "press": "choice-field-single-note-toggle" },
+      { "waitFor": "choice-field-single-note" }
+    ]
+  },
+  {
+    "id": "choice-field-disabled-pressed",
+    "from": "choice-field-disabled",
+    "steps": [
+      { "press": "choice-field-disabled-option-0" }
+    ]
+  }
+]

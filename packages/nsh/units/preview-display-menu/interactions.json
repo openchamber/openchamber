@@ -1,0 +1,99 @@
+[
+  {
+    "id": "preview-display-menu-pointer-open",
+    "from": "preview-display-menu-base",
+    "steps": [
+      { "press": "preview-display-menu-base" },
+      { "waitFor": "preview-display-menu-base-newest-first" }
+    ]
+  },
+  {
+    "id": "preview-display-menu-pointer-newest",
+    "from": "preview-display-menu-base",
+    "steps": [
+      { "press": "preview-display-menu-base" },
+      { "waitFor": "preview-display-menu-base-newest-first" },
+      { "press": "preview-display-menu-base-newest-first" }
+    ]
+  },
+  {
+    "id": "preview-display-menu-pointer-both",
+    "from": "preview-display-menu-base",
+    "steps": [
+      { "press": "preview-display-menu-base" },
+      { "waitFor": "preview-display-menu-base-newest-first" },
+      { "press": "preview-display-menu-base-newest-first" },
+      { "press": "preview-display-menu-base-collapse-description" }
+    ]
+  },
+  {
+    "id": "preview-display-menu-keyboard-collapse",
+    "from": "preview-display-menu-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "preview-display-menu-base-newest-first" },
+      { "key": "ArrowDown" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "preview-display-menu-control-keys",
+    "from": "preview-display-menu-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "preview-display-menu-base-newest-first" },
+      { "key": "Ctrl+n" },
+      { "key": "Enter" },
+      { "key": "Ctrl+p" },
+      { "key": "Enter" }
+    ]
+  },
+  {
+    "id": "preview-display-menu-keyboard-reopen",
+    "from": "preview-display-menu-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "preview-display-menu-base-newest-first" },
+      { "key": "Escape" },
+      { "key": "ArrowDown" },
+      { "waitFor": "preview-display-menu-base-newest-first" }
+    ]
+  },
+  {
+    "id": "preview-display-menu-keyboard-dismiss",
+    "from": "preview-display-menu-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "ArrowDown" },
+      { "waitFor": "preview-display-menu-base-newest-first" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "preview-display-menu-hover-tooltip",
+    "from": "preview-display-menu-base",
+    "steps": [
+      { "hover": "preview-display-menu-base" },
+      { "waitFor": "preview-display-menu-base-tooltip" }
+    ]
+  },
+  {
+    "id": "preview-display-menu-narrow-pointer-open",
+    "from": "preview-display-menu-narrow",
+    "steps": [
+      { "press": "preview-display-menu-narrow" },
+      { "waitFor": "preview-display-menu-narrow-newest-first" }
+    ]
+  },
+  {
+    "id": "preview-display-menu-rtl-pointer-open",
+    "from": "preview-display-menu-rtl",
+    "steps": [
+      { "press": "preview-display-menu-rtl" },
+      { "waitFor": "preview-display-menu-rtl-newest-first" }
+    ]
+  }
+]

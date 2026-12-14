@@ -1,0 +1,20 @@
+[
+  { "id": "mini-chat-layout-ready-draft", "from": "mini-chat-layout", "steps": [{ "press": "mini-chat-case-ready-draft" }] },
+  { "id": "mini-chat-layout-project-draft", "from": "mini-chat-layout", "steps": [{ "press": "mini-chat-case-project-draft" }] },
+  { "id": "mini-chat-layout-chat-draft", "from": "mini-chat-layout", "steps": [{ "press": "mini-chat-case-chat-draft" }] },
+  { "id": "mini-chat-layout-session", "from": "mini-chat-layout", "steps": [{ "press": "mini-chat-case-session" }] },
+  { "id": "mini-chat-layout-compacted", "from": "mini-chat-layout", "steps": [{ "press": "mini-chat-case-compacted" }] },
+  { "id": "mini-chat-layout-blank-title", "from": "mini-chat-layout", "steps": [{ "press": "mini-chat-case-blank-title" }] },
+  { "id": "mini-chat-layout-narrow", "from": "mini-chat-layout", "steps": [{ "press": "mini-chat-case-narrow" }] },
+  { "id": "mini-chat-layout-mac15", "from": "mini-chat-layout", "steps": [{ "press": "mini-chat-case-mac15" }] },
+  { "id": "mini-chat-layout-mac26", "from": "mini-chat-layout", "steps": [{ "press": "mini-chat-case-mac26" }] },
+  { "id": "mini-chat-layout-linux", "from": "mini-chat-layout", "steps": [{ "press": "mini-chat-case-linux" }] },
+  { "id": "mini-chat-layout-windows-start", "from": "mini-chat-layout", "steps": [{ "press": "mini-chat-case-windows-start" }] },
+  { "id": "mini-chat-layout-windows-end", "from": "mini-chat-layout", "steps": [{ "press": "mini-chat-case-windows-end" }] },
+  { "id": "mini-chat-layout-rtl", "from": "mini-chat-layout", "steps": [{ "press": "mini-chat-case-rtl" }] },
+  { "id": "mini-chat-layout-unpin", "from": "mini-chat-layout", "steps": [{ "focus": "mini-chat-layout-pin" }, { "key": "Enter" }] },
+  { "id": "mini-chat-layout-pin-failure", "from": "mini-chat-layout", "steps": [{ "press": "mini-chat-case-pin-failure" }, { "press": "mini-chat-layout-pin" }] },
+  { "id": "mini-chat-layout-focus-main", "from": "mini-chat-layout", "steps": [{ "focus": "mini-chat-layout-main" }, { "key": "Enter" }] },
+  { "id": "mini-chat-layout-switcher", "from": "mini-chat-layout", "steps": [{ "focus": "mini-chat-layout-switch-session" }, { "key": "Enter" }] },
+  { "id": "mini-chat-layout-switcher-dismissed", "from": "mini-chat-layout", "steps": [{ "press": "mini-chat-layout-switch-session" }, { "key": "Escape" }] }
+]

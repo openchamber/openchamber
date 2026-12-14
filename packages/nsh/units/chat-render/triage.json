@@ -1,0 +1,22 @@
+[
+ {
+  "match": "^text \"[^\"]*\": line height 23 instead of 15$",
+  "class": "C",
+  "reason": "React draws a short inline code chip as an inline block with its own line box (`.markdown-content code[data-streamdown=\"inline-code\"][data-short]`: `display: inline-block; line-height: 1.25`, 15 pt at 12 pt), so its chip is 18.2 pt tall inside the paragraph's 23 pt line. NSH draws inline code as a styled span of the paragraph's text: a span has no line box of its own, so the chip's text reports the paragraph's 23 pt line. The chip's font, color, padding and place on the line are the unit's and are compared separately.",
+  "evidence": "units/screens.html, inline code chip line box crops"
+ },
+ {
+  "state": "md-vm-table",
+  "match": "^#chat-render: (y -10\\.39 px|h \\+10\\.\\d+ px)$",
+  "class": "T",
+  "reason": "Fixture wrapper artifact. The answer starts with a code block whose 10.39 pt top margin collapses through React's unpainted #chat-render wrapper (CSS margin collapsing), so the wrapper's box starts 10.39 pt lower and is that much shorter; NSH's layout has no margin collapsing, so its wrapper starts at the padding and holds the margin inside. The content is in the same place on both sides (the first code block's header at y 27.39 in React, 27 in NSH) and the wrapper paints nothing.",
+  "evidence": "gtk.layout.json and react.tree.json of the 3e78536391 run: code block header boxes"
+ },
+ {
+  "state": "md-vm-table-live",
+  "match": "^#chat-render: (y -10\\.39 px|h \\+10\\.\\d+ px)$",
+  "class": "T",
+  "reason": "Fixture wrapper artifact. The answer starts with a code block whose 10.39 pt top margin collapses through React's unpainted #chat-render wrapper (CSS margin collapsing), so the wrapper's box starts 10.39 pt lower and is that much shorter; NSH's layout has no margin collapsing, so its wrapper starts at the padding and holds the margin inside. The content is in the same place on both sides (the first code block's header at y 27.39 in React, 27 in NSH) and the wrapper paints nothing.",
+  "evidence": "gtk.layout.json and react.tree.json of the 3e78536391 run: code block header boxes"
+ }
+]

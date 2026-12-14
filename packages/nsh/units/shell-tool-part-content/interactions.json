@@ -1,0 +1,7 @@
+[
+  {"id":"shell-tool-part-content-open","from":"shell-tool-part-content-collapsed","steps":[{"focus":"shell-tool-part-content-collapsed-header"},{"key":"Enter"}]},
+  {"id":"shell-tool-part-content-stop-pending","from":"shell-tool-part-content-collapsed","steps":[{"hover":"shell-tool-part-content-collapsed-stop"},{"focus":"shell-tool-part-content-collapsed-stop"},{"key":"Enter"}]},
+  {"id":"shell-tool-part-content-stop-settled","from":"shell-tool-part-content-collapsed","steps":[{"press":"shell-tool-part-content-collapsed-stop"},{"press":"shell-tool-part-content-collapsed-settle"}]},
+  {"id":"shell-tool-part-content-stop-retry","from":"shell-tool-part-content-move-fails","steps":[{"press":"shell-tool-part-content-move-fails-stop"},{"waitFor":"shell-tool-part-content-move-fails-stop"}]},
+  {"id":"shell-tool-part-content-live-finished","from":"shell-tool-part-content-live","steps":[{"press":"shell-tool-part-content-live-complete"}]}
+]

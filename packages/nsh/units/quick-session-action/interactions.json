@@ -1,0 +1,80 @@
+[
+  {
+    "id": "quick-session-action-hover",
+    "from": "quick-session-action-base",
+    "steps": [
+      { "hover": "quick-session-action-base" },
+      { "waitFor": "quick-session-action-base-tooltip" }
+    ]
+  },
+  {
+    "id": "quick-session-action-hover-no-shortcut",
+    "from": "quick-session-action-no-shortcut",
+    "steps": [
+      { "hover": "quick-session-action-no-shortcut" },
+      { "waitFor": "quick-session-action-no-shortcut-tooltip" }
+    ]
+  },
+  {
+    "id": "quick-session-action-hover-rtl",
+    "from": "quick-session-action-rtl",
+    "steps": [
+      { "hover": "quick-session-action-rtl" },
+      { "waitFor": "quick-session-action-rtl-tooltip" }
+    ]
+  },
+  {
+    "id": "quick-session-action-keyboard-focus",
+    "from": "quick-session-action-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "quick-session-action-base-tooltip" }
+    ]
+  },
+  {
+    "id": "quick-session-action-escape",
+    "from": "quick-session-action-base",
+    "steps": [
+      { "key": "Tab" },
+      { "waitFor": "quick-session-action-base-tooltip" },
+      { "key": "Escape" }
+    ]
+  },
+  {
+    "id": "quick-session-action-press",
+    "from": "quick-session-action-base",
+    "steps": [
+      { "hover": "quick-session-action-base" },
+      { "waitFor": "quick-session-action-base-tooltip" },
+      { "press": "quick-session-action-base" },
+      { "waitFor": "quick-session-action-base-archive-called" }
+    ]
+  },
+  {
+    "id": "quick-session-action-enter",
+    "from": "quick-session-action-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Enter" },
+      { "waitFor": "quick-session-action-base-archive-called" }
+    ]
+  },
+  {
+    "id": "quick-session-action-space",
+    "from": "quick-session-action-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "quick-session-action-base-archive-called" }
+    ]
+  },
+  {
+    "id": "quick-session-action-shift-enter",
+    "from": "quick-session-action-base",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Shift+Enter" },
+      { "waitFor": "quick-session-action-base-delete-called" }
+    ]
+  }
+]

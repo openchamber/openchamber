@@ -1,0 +1,9 @@
+[
+  { "id": "mobile-session-list-activity-hover", "from": "mobile-session-list-base", "steps": [{ "waitFor": "mobile-session-list-base-activity-control-0" }, { "hover": "mobile-session-list-base-activity-control-0" }] },
+  { "id": "mobile-session-list-activity-collapsed", "from": "mobile-session-list-base", "steps": [{ "waitFor": "mobile-session-list-base-activity-control-0" }, { "focus": "mobile-session-list-base-activity-control-0" }, { "key": "Enter" }] },
+  { "id": "mobile-session-list-projects-collapsed", "from": "mobile-session-list-base", "steps": [{ "waitFor": "mobile-session-list-base-projects-control-0" }, { "press": "mobile-session-list-base-projects-control-0" }] },
+  { "id": "mobile-session-list-project-collapsed", "from": "mobile-session-list-base", "steps": [{ "waitFor": "mobile-session-list-base-project-control-0" }, { "press": "mobile-session-list-base-project-control-0" }] },
+  { "id": "mobile-session-list-project-new-session", "from": "mobile-session-list-base", "steps": [{ "waitFor": "mobile-session-list-base-project-control-2" }, { "press": "mobile-session-list-base-project-control-2" }] },
+  { "id": "mobile-session-list-search-paged", "from": "mobile-session-list-search", "steps": [{ "waitFor": "mobile-session-list-search-search-more-control-0" }, { "press": "mobile-session-list-search-search-more-control-0" }] },
+  { "id": "mobile-session-list-search-revealed", "from": "mobile-session-list-search", "steps": [{ "waitFor": "mobile-session-list-search-search-show-control-0" }, { "press": "mobile-session-list-search-search-show-control-0" }] }
+]

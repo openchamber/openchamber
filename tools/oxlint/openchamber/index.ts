@@ -3,7 +3,10 @@ import { gatekeeperStandardLibraryRule } from "./rules/gatekeeper-standard-libra
 import { hostSeamImportsRule } from "./rules/host-seam-imports.ts";
 
 import { noAppImportsInOpencodeRule } from "./rules/no-app-imports-in-opencode.ts";
+import { nshLoneSpreadPropsRule } from "./rules/nsh-lone-spread-props.ts";
 import { nshPlatformFontRule } from "./rules/nsh-platform-font.ts";
+import { nshButtonBareIconImageRule } from "./rules/nsh-button-bare-icon-image.ts";
+import { nshScrollChildFullHeightRule } from "./rules/nsh-scroll-child-full-height.ts";
 import { nshScrollbarThumbIdRule } from "./rules/nsh-scrollbar-thumb-id.ts";
 import { noCommentsRule } from "./rules/no-comments.ts";
 import { noCrossRuntimeImportsRule } from "./rules/no-cross-runtime-imports.ts";
@@ -37,7 +40,10 @@ const openchamberPlugin = eslintCompatPlugin({
     "host-seam-imports": hostSeamImportsRule,
     "no-app-imports-in-opencode": noAppImportsInOpencodeRule,
     "no-comments": noCommentsRule,
+    "nsh-lone-spread-props": nshLoneSpreadPropsRule,
     "nsh-platform-font": nshPlatformFontRule,
+    "nsh-button-bare-icon-image": nshButtonBareIconImageRule,
+    "nsh-scroll-child-full-height": nshScrollChildFullHeightRule,
     "nsh-scrollbar-thumb-id": nshScrollbarThumbIdRule,
     "no-cross-runtime-imports": noCrossRuntimeImportsRule,
     "no-direct-simple-git": noDirectSimpleGitRule,

@@ -1,0 +1,284 @@
+--- a/crates/nsh-core/src/text.rs
++++ b/crates/nsh-core/src/text.rs
+@@ -1500,6 +1500,8 @@
+     /// margin), so a value that is not positive is no indent, as
+     /// [`Self::indent`] keeps it.
+     pub indent: Option<Points>,
++    /// Score soft line breaks across the paragraph when the engine supports it.
++    pub balance: bool,
+ }
+ 
+ impl TextOptions {
+@@ -1526,6 +1528,11 @@
+     /// (e.g. a `CTFramesetter`).
+     type Prepared;
+ 
++    /// Whether balance uses this engine's line-break scoring at the given width.
++    fn scores_balanced_lines(&self) -> bool {
++        false
++    }
++
+     /// Prepares `text` for measuring and layout.
+     fn prepare(&self, text: &AttributedText) -> Self::Prepared;
+ 
+@@ -1707,6 +1714,10 @@
+         (**self).breaks_lines_greedily()
+     }
+ 
++    fn scores_balanced_lines(&self) -> bool {
++        (**self).scores_balanced_lines()
++    }
++
+     fn draws_colors_from_text(&self) -> bool {
+         (**self).draws_colors_from_text()
+     }
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -12261,10 +12261,11 @@
+             ..AttributedText::default()
+         };
+         let multiplier = node.rare().paragraph.font_multiplier(self.font_scale);
+-        let options = crate::TextOptions::default().indent(
++        let mut options = crate::TextOptions::default().indent(
+             self.inherited_text_indent(key)
+                 .map(|indent| indent * multiplier),
+         );
++        options.balance = wrap == WrapStyle::Balance && self.text_engine.scores_balanced_lines();
+         let inserted = self.update_attachments(key);
+         let baselines = self.attachment_baselines(key);
+         let mut parts = TextAttachments {
+@@ -16348,6 +16349,9 @@
+     cx: &mut TextContext<M::Prepared>,
+     width: Points,
+ ) -> Points {
++    if cx.options.balance {
++        return width;
++    }
+     let Some(p) = cx.line_wrap.as_deref() else {
+         return width;
+     };
+@@ -16678,6 +16682,7 @@
+     let mut h = std::collections::hash_map::DefaultHasher::new();
+     alignments.layout_hash(text).hash(&mut h);
+     options.indent.map(|indent| indent.0.to_bits()).hash(&mut h);
++    options.balance.hash(&mut h);
+     h.finish()
+ }
+ 
+--- a/crates/nsh-platform-web/src/text.rs
++++ b/crates/nsh-platform-web/src/text.rs
+@@ -325,6 +325,7 @@
+     max_lines: u32,
+     ellipsize: EllipsizeMode,
+     no_wrap: bool,
++    balance: bool,
+     rtl: bool,
+     /// `textIndent`: how far the first line of each paragraph starts in.
+     indent: f32,
+@@ -1088,6 +1089,16 @@
+         let atoms = &p.atoms[..];
+         // An empty text has no paragraph whose first line could start in.
+         let indent = if atoms.is_empty() { 0.0 } else { p.indent };
++        if p.balance && let Some(max) = max {
++            let greedy = wrap::fill_from(atoms, Some(max), indent, 0, |_| false);
++            let unclamped = p.max_lines == 0 || greedy.lines.len() <= p.max_lines as usize;
++            let balanced = if unclamped {
++                wrap::balance(atoms, max, indent, &greedy)
++            } else {
++                None
++            };
++            return Self::line_boxes(p, atoms, balanced.as_ref().unwrap_or(&greedy));
++        }
+         let old = p.base.as_ref().and_then(|base| {
+             let lines = base.lines.borrow();
+             let old = lines.iter().find(|b| b.key == key && b.split.is_none())?;
+@@ -1250,6 +1261,7 @@
+         text: &AttributedText,
+         alignments: &nsh_core::AttachmentAlignments,
+         indent: f32,
++        balance: bool,
+     ) -> Prepared {
+         let mut styles: Vec<RunStyle> = Vec::with_capacity(text.spans.len());
+         // UTF-16 offset -> attachment: width, top above the baseline,
+@@ -1302,7 +1314,11 @@
+                 descent,
+             });
+         }
+-        let edit = self.edit_of_recent(&units, text, &attachments, &styles, indent);
++        let edit = if balance {
++            None
++        } else {
++            self.edit_of_recent(&units, text, &attachments, &styles, indent)
++        };
+         let (atoms, base) = match edit {
+             Some(edit) => edit,
+             None => {
+@@ -1320,7 +1336,7 @@
+             }
+         };
+         let lines = LinesCache::default();
+-        if units.len() >= RECENT_MIN_UNITS {
++        if !balance && units.len() >= RECENT_MIN_UNITS {
+             let mut recent = self.recent.borrow_mut();
+             if recent.len() >= RECENT {
+                 recent.remove(0);
+@@ -1359,6 +1375,7 @@
+             max_lines: text.max_lines,
+             ellipsize: text.ellipsize,
+             no_wrap: text.no_wrap,
++            balance,
+             rtl: text.writing_direction.unwrap_or(text.rtl),
+             indent,
+             links: text.links.iter().map(|l| (l.start, l.end)).collect(),
+@@ -1368,9 +1385,13 @@
+ 
+ impl TextEngine for WebTextEngine {
+     type Prepared = Prepared;
++
++    fn scores_balanced_lines(&self) -> bool {
++        true
++    }
+ 
+     fn prepare(&self, text: &AttributedText) -> Prepared {
+-        self.prepare_options(text, &nsh_core::AttachmentAlignments::default(), 0.0)
++        self.prepare_options(text, &nsh_core::AttachmentAlignments::default(), 0.0, false)
+     }
+ 
+     fn prepare_aligned(
+@@ -1378,7 +1399,7 @@
+         text: &AttributedText,
+         alignments: &nsh_core::AttachmentAlignments,
+     ) -> Prepared {
+-        self.prepare_options(text, alignments, 0.0)
++        self.prepare_options(text, alignments, 0.0, false)
+     }
+ 
+     fn prepare_with(
+@@ -1391,6 +1412,7 @@
+             text,
+             alignments,
+             options.indent.map_or(0.0, |indent| indent.0),
++            options.balance,
+         )
+     }
+ 
+--- a/crates/nsh-platform-web/src/text/wrap.rs
++++ b/crates/nsh-platform-web/src/text/wrap.rs
+@@ -307,6 +307,76 @@
+     pub(crate) stopped: Option<usize>,
+ }
+ 
++/// Choose breaks that minimize squared unused width while keeping the
++/// greedy line count. Bound the search to short paragraphs and leave
++/// forced breaks and emergency word splitting to the regular line breaker.
++pub(crate) fn balance(items: &[impl Item], max: f32, indent: f32, greedy: &Filled) -> Option<Filled> {
++    let count = greedy.lines.len();
++    if !(2..=6).contains(&count)
++        || items.iter().any(|item| item.piece() == Piece::Newline || item.in_wide_word())
++    {
++        return None;
++    }
++    let mut breaks = vec![(0, 0.0, 0.0)];
++    let mut advance = 0.0;
++    let mut content = 0.0;
++    for (index, item) in items.iter().enumerate() {
++        advance += item.width();
++        if item.piece() != Piece::Space {
++            content = advance;
++        }
++        if items.get(index + 1).is_none_or(|after| breaks_between(item, after)) {
++            breaks.push((index + 1, advance, content));
++            if breaks.len() > 128 {
++                return None;
++            }
++        }
++    }
++    let size = breaks.len();
++    let mut previous = vec![f32::INFINITY; size];
++    previous[0] = 0.0;
++    let mut parents = vec![vec![usize::MAX; size]; count];
++    for (line, parent) in parents.iter_mut().enumerate() {
++        let room = if line == 0 { max - indent } else { max };
++        let mut scores = vec![f32::INFINITY; size];
++        for end in 1..size {
++            for start in (0..end).rev() {
++                let unused = room - (breaks[end].2 - breaks[start].1);
++                if unused < -0.01 {
++                    break;
++                }
++                let score = previous[start] + unused * unused;
++                if score < scores[end] {
++                    scores[end] = score;
++                    parent[end] = start;
++                }
++            }
++        }
++        previous = scores;
++    }
++    if !previous[size - 1].is_finite() {
++        return None;
++    }
++    let mut lines = Vec::with_capacity(count);
++    let mut end = size - 1;
++    for (line, parent) in parents.iter().enumerate().rev() {
++        let start = parent[end];
++        lines.push(Line {
++            start: breaks[start].0,
++            end: breaks[end].0,
++            width: breaks[end].2 - breaks[start].1,
++            indent: if line == 0 { indent } else { 0.0 },
++        });
++        end = start;
++    }
++    lines.reverse();
++    Some(Filled {
++        lines,
++        next: vec![items.len(); count],
++        stopped: None,
++    })
++}
++
+ /// [`fill`] from the line starting at item `from`, until a line would start
+ /// at an item `stop` accepts. Filling holds nothing over from one line to
+ /// the next, so the lines from any line's start are the same as the ones
+@@ -430,3 +500,40 @@
+         .map_or(0, |last| last + 1);
+     items[..end].iter().map(Item::width).sum()
+ }
++
++#[cfg(test)]
++mod balance_tests {
++    use super::*;
++
++    struct Token(Piece, f32);
++
++    impl Item for Token {
++        fn piece(&self) -> Piece {
++            self.0
++        }
++        fn width(&self) -> f32 {
++            self.1
++        }
++        fn text(&self) -> &str {
++            "word"
++        }
++    }
++
++    #[test]
++    fn balance_scores_all_lines_without_changing_the_count() {
++        let words = [4.0, 4.0, 3.0, 3.0, 3.0, 3.0];
++        let items: Vec<_> = words
++            .into_iter()
++            .enumerate()
++            .flat_map(|(index, width)| {
++                let space = (index > 0).then_some(Token(Piece::Space, 1.0));
++                space.into_iter().chain([Token(Piece::Text, width)])
++            })
++            .collect();
++        let greedy = fill_from(&items, Some(11.0), 0.0, 0, |_| false);
++        let balanced = balance(&items, 11.0, 0.0, &greedy).expect("short paragraph balances");
++        let widths = |filled: &Filled| filled.lines.iter().map(|line| line.width).collect::<Vec<_>>();
++        assert_eq!(widths(&greedy), [9.0, 11.0, 3.0]);
++        assert_eq!(widths(&balanced), [9.0, 7.0, 7.0]);
++    }
++}

@@ -1,0 +1,6 @@
+[
+  { "id": "overview-view-page-row-hover", "from": "overview-view-page", "steps": [{ "hover": "overview-view-page-row-done-a" }] },
+  { "id": "overview-view-page-bulk-open", "from": "overview-view-page", "steps": [{ "press": "overview-view-page-done-all" }, { "waitFor": "overview-view-page-bulk" }] },
+  { "id": "overview-view-page-bulk-escape", "from": "overview-view-page", "steps": [{ "press": "overview-view-page-done-all" }, { "waitFor": "overview-view-page-bulk" }, { "key": "Escape" }] },
+  { "id": "overview-view-page-row-focus", "from": "overview-view-page", "steps": [{ "focus": "overview-view-page-row-asking-open" }] }
+]

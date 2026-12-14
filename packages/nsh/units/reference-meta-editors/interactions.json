@@ -1,0 +1,39 @@
+[
+  {
+    "id": "reference-meta-editors-control-hovered",
+    "from": "reference-meta-editors-control",
+    "steps": [{ "hover": "reference-meta-editors-control-checkbox" }]
+  },
+  {
+    "id": "reference-meta-editors-control-focused",
+    "from": "reference-meta-editors-control",
+    "steps": [{ "key": "Tab" }]
+  },
+  {
+    "id": "reference-meta-editors-control-pressed",
+    "from": "reference-meta-editors-control",
+    "steps": [
+      { "press": "reference-meta-editors-control-checkbox" },
+      { "waitFor": "reference-meta-editors-control-checkbox-mark" }
+    ]
+  },
+  {
+    "id": "reference-meta-editors-control-unchecked",
+    "from": "reference-meta-editors-control-selected",
+    "steps": [{ "press": "reference-meta-editors-control-selected-checkbox" }]
+  },
+  {
+    "id": "reference-meta-editors-control-enter",
+    "from": "reference-meta-editors-control",
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
+  },
+  {
+    "id": "reference-meta-editors-control-space",
+    "from": "reference-meta-editors-control",
+    "steps": [
+      { "key": "Tab" },
+      { "key": "Space" },
+      { "waitFor": "reference-meta-editors-control-checkbox-mark" }
+    ]
+  }
+]
