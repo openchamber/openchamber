@@ -1,7 +1,7 @@
 import { cleanup, createAnimatedValue, effect, Keyboard, keyboardFrame, safeAreaInsets, signal, Text, UrlScheme, View, windowSize } from "nsh";
 import type { JSX } from "nsh";
 import { Input, Sheet } from "nsh/base";
-import { BackHandler, Haptics } from "nsh/mobile";
+import { BackHandler, Haptics, isAvailable as mobileAvailable } from "nsh/mobile";
 import { Data } from "openchamber-native";
 
 import { Transcript } from "../chat/Transcript";
@@ -168,7 +168,7 @@ export function MobileChat(props: { replaySource?: TranscriptSource }) {
   };
 
   effect(() => {
-    if (!drawerOpen()) return;
+    if (!mobileAvailable || !drawerOpen()) return;
     return BackHandler.on("press", () => {
       settle(false);
       return true;
