@@ -20,11 +20,13 @@ use store::store;
 
 /// Where the recorded fixtures are when `openFixture` names none:
 /// `$OPENCHAMBER_NSH_FIXTURES`, else `~/.openchamber-nsh/fixtures/transcript`.
+/// None, the bundled `transcript-small`, where the app has no such folder to
+/// read: on iOS, Android and the web.
 fn default_fixture_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("OPENCHAMBER_NSH_FIXTURES") {
         return Some(PathBuf::from(dir));
     }
-    if cfg!(any(target_os = "android", target_os = "ios")) {
+    if cfg!(any(target_os = "android", target_os = "ios", target_arch = "wasm32")) {
         return None;
     }
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();

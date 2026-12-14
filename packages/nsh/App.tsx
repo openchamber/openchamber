@@ -1,5 +1,5 @@
 import "./src/host/install";
-import { host, mount, platform, Storage, Text, View } from "nsh";
+import { host, mount, platform, Storage, Text, UrlScheme, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Data, Native, Perf } from "openchamber-native";
 
@@ -18,7 +18,10 @@ const replay = fixtures !== undefined || perf.marks || perf.scrollLog || perf.au
 const diagnostics = host.params.dataDiagnostics === "true";
 const onSelection = host.params.selectionProbe ? (text: string) => void Storage.setItem(SELECTION_KEY, text) : undefined;
 
-if (!phone && !replay) Data.connect();
+// On the web the page's address names the server and the project (`?server=<origin>&project=<dir>`),
+// the server defaulting to the one that served the page; natively the environment does.
+const address = platform.os === "web" ? new URL(UrlScheme.url() ?? "http://localhost/") : null;
+if (!phone && !replay) Data.connect(address ? address.searchParams.get("server") ?? address.origin : undefined, address?.searchParams.get("project") ?? undefined);
 void initializeLocale();
 
 function Shell() {
