@@ -78,6 +78,17 @@ const bodyField = <Body>(body: Body, key: string) => (hasProperties(body) ? body
 
 
 const STATUS_CACHE_TTL_MS = 90_000;
+const STATUS_CACHE_PENDING_TTL_MS = 5_000;
+
+interface PendingChecksStatus {
+  ci?: { summary?: { state?: unknown } } | null;
+  checks?: { state?: unknown } | null;
+}
+
+const hasPendingChecks = (status: ChangeRequestStatus): boolean => {
+  const candidate = status as PendingChecksStatus;
+  return candidate.ci?.summary?.state === 'pending' || candidate.checks?.state === 'pending';
+};
 
 function errorStatus<Kind>(kind: Kind) {
   return kind === 'temporarily-unavailable' ? 503 : kind === 'unreachable' ? 502 : 500;
@@ -245,7 +256,11 @@ export function registerProviderRoutes(app: Router, {
   const statusCacheFor = (id: string) => {
     let cache = statusCaches.get(id);
     if (!cache) {
-      cache = createChangeRequestStatusCache<ChangeRequestStatus>({ ttlMs: STATUS_CACHE_TTL_MS });
+      cache = createChangeRequestStatusCache<ChangeRequestStatus>({
+        ttlMs: STATUS_CACHE_TTL_MS,
+        pendingTtlMs: STATUS_CACHE_PENDING_TTL_MS,
+        isPending: hasPendingChecks,
+      });
       statusCaches.set(id, cache);
     }
     return cache;
@@ -651,7 +666,10 @@ export function registerProviderRoutes(app: Router, {
         instance, accountId: session.accountId, credentialRevision: session.credentialRevision,
         repositoryId: trustedContext.repositoryId, bindingRevision: trustedContext.bindingRevision,
         directory, branch, remote,
-        localTip: descriptor.capabilities.createVia === 'push' ? await readBranchTip(directory, branch) : null,
+        // The tip belongs to the key for every provider: a commit or push moves
+        // it, so the next read misses the cache instead of serving the previous
+        // tip's checks for the rest of the TTL window.
+        localTip: await readBranchTip(directory, branch),
       };
       if (!force) {
         const fresh = statusCache.fresh(cacheContext);

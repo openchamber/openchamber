@@ -18,6 +18,24 @@ describe('createChangeRequestStatusCache', () => {
     expect(cache.last(context())).toEqual({ branch: 'feature', fetchedAt: 1_000 });
   });
 
+  it('expires a pending-checks status after the pending TTL, long before the terminal TTL', () => {
+    let clock = 1_000;
+    const cache = createChangeRequestStatusCache({
+      ttlMs: 100,
+      pendingTtlMs: 5,
+      isPending: (status) => status.ci?.summary?.state === 'pending',
+      now: () => clock,
+    });
+    cache.store(context(), { ci: { summary: { state: 'pending' } } });
+    cache.store(context({ branch: 'done' }), { ci: { summary: { state: 'success' } } });
+    clock = 1_003;
+    expect(cache.fresh(context())).not.toBeNull();
+    clock = 1_006;
+    expect(cache.fresh(context())).toBeNull();
+    expect(cache.fresh(context({ branch: 'done' }))).not.toBeNull();
+    expect(cache.last(context())).not.toBeNull();
+  });
+
   it('never answers a different credential revision or binding revision', () => {
     const cache = createChangeRequestStatusCache({ ttlMs: 100 });
     cache.store(context(), { branch: 'feature' });

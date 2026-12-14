@@ -814,8 +814,13 @@ describe("GitHub PR status stale terminal associations", () => {
     }
     expect(requestCount).toBe(1)
     expect(useGitHubPrStatusStore.getState().entries[key]?.status?.pr?.number).toBe(12)
-    // Nothing polls a watched entry any more.
-    expect(intervalCallbacks).toHaveLength(0)
+    // A watched entry holds one interval, but it stays idle while nothing is pending.
+    expect(intervalCallbacks).toHaveLength(1)
+    intervalCallbacks[0]!()
+    for (let i = 0; i < 50; i += 1) {
+      await Promise.resolve()
+    }
+    expect(requestCount).toBe(1)
 
     // Coming back to the window rediscovers a branch whose answer aged past the floor.
     ageEntry(key)
@@ -861,6 +866,52 @@ describe("GitHub PR status stale terminal associations", () => {
 
     expect(requestCount).toBe(2)
     expect(useGitHubPrStatusStore.getState().entries[key]?.status?.pr).toBeNull()
+  })
+
+  test("watcher polls a pending-checks entry until its checks settle, then stops fetching", async () => {
+    const pending = loadedStatus({
+      branch: "feature",
+      fetchedAt: 2_000,
+      changeRequest: changeRequest({ number: 15, title: "new", url: "u15", state: "open" }),
+      ci: { summary: { state: "pending", total: 1, success: 0, failure: 0, pending: 1 } },
+    })
+    const done = loadedStatus({
+      branch: "feature",
+      fetchedAt: 3_000,
+      changeRequest: changeRequest({ number: 15, title: "new", url: "u15", state: "open" }),
+      ci: { summary: { state: "success", total: 1, success: 1, failure: 0, pending: 0 } },
+    })
+    const responses = [pending, done]
+    let requestCount = 0
+    const loadStatus = async () => {
+      requestCount += 1
+      return responses.shift()!
+    }
+    const key = getGitHubPrStatusKey("/repo", "feature", "origin")
+    useGitHubPrStatusStore.getState().ensureEntry(key)
+    useGitHubPrStatusStore.getState().setParams(key, params(loadStatus, "feature"))
+    useGitHubPrStatusStore.getState().startWatching(key)
+
+    for (let i = 0; i < 50 && useGitHubPrStatusStore.getState().entries[key]?.status?.checks?.state !== "pending"; i += 1) {
+      await Promise.resolve()
+    }
+    expect(requestCount).toBe(1)
+    expect(useGitHubPrStatusStore.getState().entries[key]?.status?.checks?.state).toBe("pending")
+    expect(intervalCallbacks).toHaveLength(1)
+
+    intervalCallbacks[0]!()
+    for (let i = 0; i < 50 && useGitHubPrStatusStore.getState().entries[key]?.status?.checks?.state !== "success"; i += 1) {
+      await Promise.resolve()
+    }
+    expect(requestCount).toBe(2)
+    expect(useGitHubPrStatusStore.getState().entries[key]?.status?.checks?.state).toBe("success")
+
+    intervalCallbacks[0]!()
+    for (let i = 0; i < 50; i += 1) {
+      await Promise.resolve()
+    }
+    expect(requestCount).toBe(2)
+    useGitHubPrStatusStore.getState().stopWatching(key)
   })
 
   test("seeds sibling entries from a closed PR without freezing discovery", () => {

@@ -23,6 +23,7 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { trackedItemKey, type TrackedItemState, type TrackedThread } from '@/lib/trackedItems/model';
 
 const PR_REVALIDATE_TTL_MS = 90_000;
+const PR_PENDING_POLL_MS = 5_000;
 const PR_BOOTSTRAP_RETRY_DELAYS_MS = [2_000, 5_000] as const;
 const PR_STATUS_REFRESH_CONCURRENCY = 4;
 const PR_PERSIST_TTL_MS = 12 * 60 * 60_000;
@@ -91,6 +92,12 @@ const withStatusAliases = (status: ChangeRequestStatus): SourceControlStatus => 
 });
 
 const isTerminalPrState = (state: string | null | undefined): boolean => state === 'closed' || state === 'merged';
+
+const hasPendingChecks = (status: SourceControlStatus | null | undefined): boolean => {
+  if (!status) return false;
+  const candidate = status as { checks?: { state?: string } | null; ci?: { summary?: { state?: string } } | null };
+  return candidate.checks?.state === 'pending' || candidate.ci?.summary?.state === 'pending';
+};
 export const getGitHubPrStatusKey = (directory: string, branch: string, remoteName?: string | null): string =>
   JSON.stringify([getRuntimeKey(), GITHUB_IDENTITY.provider, GITHUB_IDENTITY.instance, directory, branch, remoteName ?? 'auto']);
 
@@ -1031,7 +1038,22 @@ export const useGitHubPrStatusStore = create<SourceControlStatusStore>()(
         void get().refresh(key, { force: true, silent: true, markInitialResolved: true });
         PR_BOOTSTRAP_RETRY_DELAYS_MS.forEach((delay) => runBootstrapRefresh(delay));
 
-        timers.set(key, 0);
+        // One pending cadence for every watched entry: while its checks are
+        // still running, re-read the status on the same cadence the server
+        // cache expires pending answers (5s). Discovery before a PR exists
+        // stays with the bootstrap retries above; settled entries stay idle
+        // until branch activity or window return revalidates them, as before.
+        const intervalId = window.setInterval(() => {
+          if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+            return;
+          }
+          const entry = get().entries[key];
+          if (!entry || entry.watchers <= 0 || !hasPendingChecks(entry.status)) {
+            return;
+          }
+          void get().refresh(key, { force: true, silent: true, markInitialResolved: true });
+        }, PR_PENDING_POLL_MS);
+        timers.set(key, intervalId);
       },
 
       noteBranchActivity: (directory) => {

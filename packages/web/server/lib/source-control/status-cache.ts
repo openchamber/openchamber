@@ -12,8 +12,10 @@ export interface StatusCacheContext {
   remote: string;
   localTip?: string | null;
 }
-export interface StatusCacheOptions {
+export interface StatusCacheOptions<Status = SourceControlJsonObject> {
   ttlMs: number;
+  pendingTtlMs?: number;
+  isPending?: (status: Status) => boolean;
   maxEntries?: number;
   now?: () => number;
 }
@@ -36,7 +38,7 @@ interface StatusCacheEntry<Status> {
   branch: string;
 }
 
-export const createChangeRequestStatusCache = <Status extends { fetchedAt?: unknown } = SourceControlJsonObject>({ ttlMs, maxEntries = 500, now = Date.now }: StatusCacheOptions) => {
+export const createChangeRequestStatusCache = <Status extends { fetchedAt?: unknown } = SourceControlJsonObject>({ ttlMs, pendingTtlMs, isPending, maxEntries = 500, now = Date.now }: StatusCacheOptions<Status>) => {
   const entries = new Map<string, StatusCacheEntry<Status>>();
   let epoch = 0;
 
@@ -48,7 +50,9 @@ export const createChangeRequestStatusCache = <Status extends { fetchedAt?: unkn
   return Object.freeze({
     fresh: (context: StatusCacheContext) => {
       const entry = entries.get(keyOf(context));
-      return entry && now() - entry.fetchedAt < ttlMs ? entry.data : null;
+      if (!entry) return null;
+      const effectiveTtl = pendingTtlMs !== undefined && isPending?.(entry.data) ? pendingTtlMs : ttlMs;
+      return now() - entry.fetchedAt < effectiveTtl ? entry.data : null;
     },
     last: (context: StatusCacheContext) => entries.get(keyOf(context))?.data ?? null,
     begin: () => epoch,
