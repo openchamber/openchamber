@@ -259,7 +259,7 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
             }
             if (!placedActions && input.actions?.parentNode === content) input.actions.remove();
             patchChildren(content, motions.keepPlace(content, answer), end);
-            motions.settle(answer.filter((node) => node !== input.actions));
+            motions.settle();
             textRef.current = lastText;
             return lastTextIndex;
         },

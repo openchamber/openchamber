@@ -73,6 +73,15 @@ describe('HeightMotion', () => {
         expect(height()).toBe(0);
     });
 
+    test('a box taller than the viewport still moves when it grows by less than one', () => {
+        const small = stand({ open: true, from: 1200, natural: 1260, top: 0 });
+        small.frame();
+        expect(small.moving()).toBe(true);
+        const large = stand({ open: true, from: 0, natural: 1200, top: 0 });
+        large.frame();
+        expect(large.moving()).toBe(false);
+    });
+
     test('a fold taller than the travel it may show lands at once', () => {
         const { frame, rests, moving } = stand({ open: true, from: 0, natural: 1600, fold: true, top: -400 });
         frame();

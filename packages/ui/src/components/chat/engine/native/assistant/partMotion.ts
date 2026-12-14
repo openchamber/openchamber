@@ -1,4 +1,4 @@
-import { GROW_DURATION_S, HeightMotion, endsTranscript, prefersReducedMotion, revealDown } from '../../heightMotion';
+import { GROW_DURATION_S, HeightMotion, prefersReducedMotion } from '../../heightMotion';
 
 type View = { node: ChildNode; dispose(): void };
 
@@ -77,12 +77,8 @@ export const createPartMotions = <V extends View>() => {
             }
             return placed;
         },
-        settle(order: readonly ChildNode[]): void {
-            const last = order[order.length - 1];
-            for (const node of arrived) {
-                if (node === last && endsTranscript(node)) revealDown(node);
-                else track(node, true);
-            }
+        settle(): void {
+            for (const node of arrived) track(node, true);
             arrived = [];
             shown = true;
         },

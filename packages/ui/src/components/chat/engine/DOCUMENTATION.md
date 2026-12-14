@@ -126,21 +126,20 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   in a live turn while the list is shown grows from 0 to its height on a
   critically damped spring (0.32 s), and a part that arrives in a message row
   after that row was first drawn does the same (`native/assistant/partMotion.ts`).
-  A row or part that arrives at the very end of the transcript, with no row
-  below it, does not grow: it takes its height at once and is revealed top to
-  bottom by a mask animated with WAAPI on the same spring's sampled curve
-  (`revealDown`), so its frames do no layout and the end follow glides to it.
-  Rows that leave the tail in the same change shrink out on that spring. The
-  list reports the height its leaving rows still have to lose
-  (`departingSize`), and the end follow aims that much short of the current
-  end: when a group preview takes a new row at the bottom and drops an old one
-  above it, the end grows at once and shrinks back over 0.32 s, and following
-  the momentary end moved the transcript up and back by about 9 px. A fold
+  That holds at the very end of the transcript too: the end follow pins the
+  scroll to the end in the frame the height changes, so a row growing in at
+  the end lifts the transcript above it (see *Why the follow pins and the
+  content moves* in `lib/scroll/DOCUMENTATION.md`). Rows that leave the tail
+  in the same change shrink out on that spring, so a group preview that takes
+  a new row at the bottom and drops an old one above it keeps the end where it
+  is. A fold
   the reader toggles, and a fold that closes by itself, springs the height of
   the region below its header (0.20 s). Only the one box that moves gets a
   height: the row's carrier when one row moves, a `[data-row-motion]` wrapper
   around the carriers when several do. Its content is clipped, and its bottom
-  edge is feathered over 24 px while it moves. Leaving rows stay mounted, and
+  edge is feathered over 24 px while it moves; an opening box's feather
+  narrows to the distance it has left, so it is gone as the spring's slow
+  tail lands and the last line never sharpens in one frame. Leaving rows stay mounted, and
   out of the list's data, until their height lands, at most twice the
   duration; a row whose key comes back meanwhile is revived, and the spring
   reverses from where it is with its speed. At rest the height goes back to

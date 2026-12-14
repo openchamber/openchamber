@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import type { ReasoningPart, TextPart } from '@/lib/opencode/model';
 import { isInvisibleText } from '@/lib/invisibleText';
-import { afterDelay } from '@/lib/timing/afterDelay';
+import { onNextFrame } from '@/lib/timing/onNextFrame';
 import { cn } from '@/lib/utils';
+import { GROW_DURATION_S, HeightMotion, prefersReducedMotion } from '../../heightMotion';
 import { getStreamingThrottleText } from '../../../hooks/useStreamingTextThrottle';
 import { GeneratedJsonResultCard } from '../../../message/parts/GeneratedJsonResultCard';
 import { parseGeneratedJsonResult } from '../../../message/parts/generatedJsonResult';
@@ -21,8 +22,6 @@ type TextPartInput = {
     end: number | undefined;
 };
 
-const REPLY_REVEAL_INTERVAL_MS = 400;
-
 const legacyText = z.string();
 
 function partText(part: TextPart | ReasoningPart): string {
@@ -34,6 +33,12 @@ function partText(part: TextPart | ReasoningPart): string {
     return value.length > text.length ? value : text;
 }
 
+const holdsSelection = (element: HTMLElement): boolean => {
+    const selection = element.ownerDocument.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) return false;
+    return selection.getRangeAt(0).intersectsNode(element);
+};
+
 export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: ToolPopupContent) => void) {
     const element = el('div');
     let input: TextPartInput | undefined;
@@ -43,12 +48,30 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
     let display: string | undefined;
     let streaming = false;
     let finalized = false;
-    let lastEmitAt = 0;
     let cancelReveal: (() => void) | undefined;
     let markdown: NativeMarkdownView | undefined;
     let resultCard: IslandHandle | undefined;
     let markdownDirectory: string | undefined;
     let markdownLinks: NonNullable<NativeContext['assistant']>['guestLinks'] | null | undefined;
+    let growth: HeightMotion | null = null;
+
+    function paintGrowing(force = false) {
+        const shown = !growth && element.isConnected && display !== undefined && !isInvisibleText(display) && !prefersReducedMotion();
+        const before = shown ? element.getBoundingClientRect().height : 0;
+        const shownBefore = display;
+        paint(force);
+        if (!shown || before <= 0 || display === shownBefore || !element.isConnected) return;
+        growth = new HeightMotion({
+            element,
+            from: before,
+            open: true,
+            durationS: GROW_DURATION_S,
+            fold: false,
+            natural: () => element.scrollHeight,
+            viewport: () => element.closest('[data-transcript]')?.getBoundingClientRect() ?? null,
+            onRest: () => { growth = null; },
+        });
+    }
 
     function clearTimer() {
         cancelReveal?.();
@@ -149,25 +172,32 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
                     clearContent();
                 }
                 revealed = getStreamingThrottleText(revealed, source, streaming && Boolean(previous) && !changedRange, false);
-                lastEmitAt = Date.now();
-                paint(true);
+                if (previous && !changedRange) paintGrowing(true);
+                else paint(true);
                 return;
             }
             if (force) paint(true);
             if (revealed === source || cancelReveal) return;
             const emit = () => {
+                const pending = cancelReveal;
                 cancelReveal = undefined;
-                lastEmitAt = Date.now();
+                pending?.();
+                if (holdsSelection(element)) {
+                    const owner = element.ownerDocument;
+                    const retry = () => { if (!holdsSelection(element)) emit(); };
+                    owner.addEventListener('selectionchange', retry);
+                    cancelReveal = () => owner.removeEventListener('selectionchange', retry);
+                    return;
+                }
                 revealed = getStreamingThrottleText(revealed, source, streaming, false);
-                paint();
+                paintGrowing();
                 context.islands.requestCommit?.();
             };
-            const shown = display !== undefined && !isInvisibleText(display);
-            const delay = shown ? REPLY_REVEAL_INTERVAL_MS - (Date.now() - lastEmitAt) : 0;
-            if (delay > 0) cancelReveal = afterDelay(delay, emit);
+            if (display !== undefined && !isInvisibleText(display)) cancelReveal = onNextFrame(emit);
             else emit();
         },
         dispose() {
+            growth?.finish();
             clearTimer();
             clearContent();
             element.remove();

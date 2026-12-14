@@ -1,4 +1,3 @@
-import { springCss } from '@/lib/motion/springs';
 import { frameLoop, springAtRest, springOmega, stepCriticalSpring, type FrameLoop, type FrameTask, type SpringState } from '@/lib/motion/springLoop';
 
 export const GROW_DURATION_S = 0.32;
@@ -9,7 +8,7 @@ const CLOSE_HOLD_DURATIONS = 2;
 const OPEN_HOLD_DURATIONS = 3;
 const MOVING_ATTRIBUTE = 'data-height-motion';
 const FIRST_FRAME_MS = 1000 / 60;
-const FEATHER = `linear-gradient(to bottom, #000 calc(100% - ${FEATHER_PX}px), transparent)`;
+const featherOf = (size: number): string => `linear-gradient(to bottom, #000 calc(100% - ${size}px), transparent)`;
 
 export type MotionViewport = { readonly top: number; readonly bottom: number };
 
@@ -29,9 +28,10 @@ export const prefersReducedMotion = (): boolean => (
     typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
 );
 
-const setFeather = (element: HTMLElement, on: boolean): void => {
-    element.style.setProperty('mask-image', on ? FEATHER : '');
-    element.style.setProperty('-webkit-mask-image', on ? FEATHER : '');
+const setFeather = (element: HTMLElement, size: number): void => {
+    const mask = size >= 0.5 ? featherOf(size) : '';
+    element.style.setProperty('mask-image', mask);
+    element.style.setProperty('-webkit-mask-image', mask);
 };
 
 export class HeightMotion {
@@ -60,8 +60,7 @@ export class HeightMotion {
         const { style } = options.element;
         if (options.from !== null) style.height = `${options.from}px`;
         style.overflow = 'clip';
-        stopReveal(options.element);
-        setFeather(options.element, true);
+        setFeather(options.element, FEATHER_PX);
         options.element.setAttribute(MOVING_ATTRIBUTE, '');
         this.schedule();
     }
@@ -72,10 +71,6 @@ export class HeightMotion {
 
     get height(): number {
         return this.state.value;
-    }
-
-    get closingHeight(): number {
-        return this.done || this.opening ? 0 : Math.max(0, this.state.value);
     }
 
     show(): void {
@@ -136,7 +131,11 @@ export class HeightMotion {
         const margin = this.options.fold ? 0 : viewport.bottom - viewport.top;
         const visible = viewport.bottom + margin - top;
         if (visible <= 0) return false;
-        if (!this.options.fold) return this.options.natural() <= margin && top + this.state.value + this.options.natural() >= viewport.top - margin;
+        if (!this.options.fold) {
+            const natural = this.options.natural();
+            const travel = this.opening ? natural - this.state.value : this.state.value;
+            return travel <= margin && top + this.state.value + natural >= viewport.top - margin;
+        }
         if (this.opening) {
             const travel = Math.min(this.options.natural(), visible);
             this.cap = travel;
@@ -154,13 +153,14 @@ export class HeightMotion {
             return;
         }
         this.options.element.style.height = `${Math.max(0, this.state.value)}px`;
+        setFeather(this.options.element, this.opening ? Math.min(FEATHER_PX, Math.max(0, this.target - this.state.value)) : FEATHER_PX);
         this.schedule();
     }
 
     private land(): void {
         this.done = true;
         const { element } = this.options;
-        setFeather(element, false);
+        setFeather(element, 0);
         element.removeAttribute(MOVING_ATTRIBUTE);
         if (this.opening) {
             element.style.height = '';
@@ -171,46 +171,3 @@ export class HeightMotion {
         this.options.onRest(this.opening);
     }
 }
-
-const REVEAL_MASK = `linear-gradient(to bottom, #000 50%, transparent calc(50% + ${FEATHER_PX}px))`;
-const REVEAL_STYLES: readonly (readonly [string, string])[] = [
-    ['mask-image', REVEAL_MASK], ['-webkit-mask-image', REVEAL_MASK],
-    ['mask-size', '100% 200%'], ['-webkit-mask-size', '100% 200%'],
-    ['mask-repeat', 'no-repeat'], ['-webkit-mask-repeat', 'no-repeat'],
-];
-const HIDDEN_POSITION = `0 calc(100% - ${FEATHER_PX}px)`;
-
-const reveals = new WeakMap<HTMLElement, () => void>();
-
-function stopReveal(element: HTMLElement): void {
-    reveals.get(element)?.();
-}
-
-export const revealDown = (element: HTMLElement): void => {
-    if (typeof element.animate !== 'function' || prefersReducedMotion() || element.hasAttribute(MOVING_ATTRIBUTE)) return;
-    stopReveal(element);
-    const { durationMs, easing } = springCss({ duration: GROW_DURATION_S, bounce: 0 });
-    for (const [property, value] of REVEAL_STYLES) element.style.setProperty(property, value);
-    const animation = element.animate([
-        { maskPosition: HIDDEN_POSITION, webkitMaskPosition: HIDDEN_POSITION },
-        { maskPosition: '0 0', webkitMaskPosition: '0 0' },
-    ], { duration: durationMs, easing });
-    const stop = () => {
-        if (reveals.get(element) !== stop) return;
-        reveals.delete(element);
-        animation.removeEventListener('finish', stop);
-        animation.cancel();
-        for (const [property] of REVEAL_STYLES) element.style.removeProperty(property);
-    };
-    reveals.set(element, stop);
-    animation.addEventListener('finish', stop);
-};
-
-export const endsTranscript = (element: HTMLElement): boolean => {
-    let current: HTMLElement | null = element.closest<HTMLElement>('.oc-transcript-row');
-    while (current && !current.classList.contains('oc-transcript-list')) {
-        if (current.nextElementSibling) return false;
-        current = current.parentElement;
-    }
-    return current !== null;
-};

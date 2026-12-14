@@ -1,18 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
-    resolveFollowGlideTarget,
     resolveFollowStop,
     resolvePageRevealTarget,
 } from './followScroll';
-
-describe('resolveFollowGlideTarget', () => {
-    test('glides to the true end whenever any of it is hidden', () => {
-        expect(resolveFollowGlideTarget(5000, 5000)).toBeNull();
-        expect(resolveFollowGlideTarget(5001, 5000)).toBeNull();
-        expect(resolveFollowGlideTarget(5010, 5000)).toBe(5010);
-    });
-});
 
 describe('resolveFollowStop', () => {
     const tallReply = { limit: 900, bottom: 1700 };

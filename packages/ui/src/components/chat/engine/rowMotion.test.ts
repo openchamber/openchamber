@@ -9,12 +9,10 @@ type TurnEntry = Extract<TimelineEntry, { kind: 'turn' }>;
 
 let dom: TestDom;
 let motionModule: typeof import('./rowMotion');
-let heightModule: typeof import('./heightMotion');
 
 beforeAll(async () => {
     dom = installDom();
     motionModule = await import('./rowMotion');
-    heightModule = await import('./heightMotion');
 });
 
 afterAll(async () => {
@@ -65,46 +63,28 @@ const change = (previous: TestSlot[], next: TestSlot[], live = true, revived: Te
 const moving = (item: TestSlot) => item.carrier.hasAttribute('data-height-motion');
 
 describe('RowMotions', () => {
-    test('a row that arrives at the end keeps its height and is revealed, one with rows below it grows', () => {
+    test('a row that arrives grows from nothing, at the end as well as with rows below it', () => {
         const { motions } = planner();
         const [head, step, middle, end] = [slot('head', 'turn-head'), slot('a'), slot('m'), slot('b')];
         motions.plan(change([head, step], [head, step, end]));
-        expect(moving(end)).toBe(false);
-        expect(end.carrier.style.height).toBe('');
-        expect(motions.holds(end)).toBe(false);
+        expect(moving(end)).toBe(true);
+        expect(end.carrier.style.height).toBe('0px');
+        expect(motions.holds(end)).toBe(true);
+        motions.finishAll();
         motions.plan(change([head, step, end], [head, step, middle, end]));
         expect(moving(middle)).toBe(true);
         expect(middle.carrier.style.height).toBe('0px');
         expect(motions.holds(middle)).toBe(true);
     });
 
-    test('a row leaving as another arrives at the end reports the height still to go, so the follow can aim past it', () => {
+    test('a row leaving as another arrives at the end shrinks while the new one grows, so the end holds still', () => {
         const { motions } = planner();
         const [head, old, kept, arrived] = [slot('head', 'turn-head'), slot('old'), slot('kept'), slot('arrived')];
-        expect(motions.departingHeight()).toBe(0);
         motions.plan(change([head, old, kept], [head, kept, arrived]));
         expect(moving(old)).toBe(true);
-        expect(motions.departingHeight()).toBe(30);
-        motions.finishAll();
-        expect(motions.departingHeight()).toBe(0);
-    });
-
-    test('only the last row of the transcript ends it', () => {
-        const list = document.createElement('div');
-        list.className = 'oc-transcript-list';
-        const group = document.createElement('div');
-        const rows = [0, 1].map(() => {
-            const carrier = document.createElement('div');
-            carrier.className = 'oc-transcript-row';
-            const part = document.createElement('div');
-            carrier.append(part);
-            group.append(carrier);
-            return part;
-        });
-        list.append(group);
-        expect(heightModule.endsTranscript(rows[1])).toBe(true);
-        expect(heightModule.endsTranscript(rows[0])).toBe(false);
-        expect(heightModule.endsTranscript(document.createElement('div'))).toBe(false);
+        expect(old.carrier.style.height).toBe('30px');
+        expect(moving(arrived)).toBe(true);
+        expect(arrived.carrier.style.height).toBe('0px');
     });
 
     test('a prepend, a list not shown, a line and the turn header click do not move', () => {

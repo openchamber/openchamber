@@ -605,8 +605,8 @@ scroller made the GPU recomposite the whole transcript every frame). It reads
 `--chat-composer-inset` (plus the floating-panel clearance and, while the
 session works, the status row's height) through
 `--scroll-shadow-end-inset`, so a row that
-does reach the composer, as the newest lines of a live reply do while the
-follow glide is still catching up, dissolves above the box instead of being
+does reach the composer, as the newest lines of a live reply do while they
+grow in, dissolves above the box instead of being
 cut in half by its top edge. That inset applies only while a reply streams or the session retries,
 and the view follows it (`data-live-tail` on the chat column, set by
 `ChatContainer` from the session status and the timeline's `isFollowingProgrammatically`: no

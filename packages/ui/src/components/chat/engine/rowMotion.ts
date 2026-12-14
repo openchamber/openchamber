@@ -1,5 +1,5 @@
 import type { TimelineRow } from '../lib/turns/timelineRows';
-import { FOLD_DURATION_S, GROW_DURATION_S, HeightMotion, prefersReducedMotion, revealDown, type MotionViewport } from './heightMotion';
+import { FOLD_DURATION_S, GROW_DURATION_S, HeightMotion, prefersReducedMotion, type MotionViewport } from './heightMotion';
 import { placeChildren } from './placeChildren';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
 
@@ -93,12 +93,6 @@ export class RowMotions<S extends MotionSlot> {
         return this.regionOf.size > 0;
     }
 
-    departingHeight(): number {
-        let total = 0;
-        for (const region of new Set(this.regionOf.values())) total += region.motion?.closingHeight ?? 0;
-        return total;
-    }
-
     holds(slot: S): boolean {
         return this.regionOf.has(slot);
     }
@@ -130,6 +124,7 @@ export class RowMotions<S extends MotionSlot> {
         const intents = this.intents;
         this.intents = [];
         const kept = new Set<S>();
+        const cut = new Set<S>();
         const listed = new Set(change.next);
         const removed = new Set(change.removed);
         this.reverseRevived(listed);
@@ -139,6 +134,7 @@ export class RowMotions<S extends MotionSlot> {
             if (!region) continue;
             if (still || region.slots.some((member) => listed.has(member))) {
                 region.motion?.finish();
+                cut.add(slot);
                 continue;
             }
             this.close(region, change.previous, listed);
@@ -150,16 +146,10 @@ export class RowMotions<S extends MotionSlot> {
             if (intent.kind === 'fold') this.fold(intent, change, { listed, removed, claimed, kept });
         }
         const firstOld = change.next.findIndex((slot) => !change.fresh.has(slot));
-        const grown = new Set<string | null>();
         const growing = (slot: S, index: number) => firstOld >= 0 && index > firstOld && change.fresh.has(slot) && !claimed.has(slot) && slot.built && growsIn(slot.row);
-        const tail = change.next[change.next.length - 1];
-        for (const run of runs(change.next, growing)) {
-            grown.add(turnOf(run[0].row));
-            if (run.includes(tail)) for (const slot of run) revealDown(slot.carrier);
-            else this.start(run, true, false, null, this.handedOver(change.next, run));
-        }
-        const shrinking = (slot: S) => removed.has(slot) && !claimed.has(slot) && !this.regionOf.has(slot) && grown.has(turnOf(slot.row)) && growsIn(slot.row);
-        for (const run of runs(change.previous, shrinking)) this.startClosing(run, false, change.previous, listed, kept);
+        for (const run of runs(change.next, growing)) this.start(run, true, false, null, this.handedOver(change.next, run));
+        const shrinking = (slot: S) => removed.has(slot) && !claimed.has(slot) && !this.regionOf.has(slot) && growsIn(slot.row);
+        for (const run of runs(change.previous, shrinking)) this.startClosing(run, false, change.previous, listed, kept, run.some((slot) => cut.has(slot)));
         return kept;
     }
 
@@ -210,10 +200,10 @@ export class RowMotions<S extends MotionSlot> {
         region.motion?.hide();
     }
 
-    private startClosing(slots: S[], fold: boolean, previous: readonly S[], listed: ReadonlySet<S>, kept: Set<S>): void {
+    private startClosing(slots: S[], fold: boolean, previous: readonly S[], listed: ReadonlySet<S>, kept: Set<S>, measure = false): void {
         const before = previous[previous.indexOf(slots[0]) - 1];
         if (!before || !listed.has(before)) return;
-        const region = this.start(slots, false, fold, before.key);
+        const region = this.start(slots, false, fold, before.key, 0, measure);
         this.closingAfter.set(before.key, [...(this.closingAfter.get(before.key) ?? []), region]);
         for (const slot of slots) {
             this.departing.add(slot);
@@ -229,7 +219,7 @@ export class RowMotions<S extends MotionSlot> {
         return wrapper ? Number.parseFloat(getComputedStyle(wrapper).paddingBottom) || 0 : 0;
     }
 
-    private start(slots: readonly S[], open: boolean, fold: boolean, afterKey: string | null, gap = 0): Region<S> {
+    private start(slots: readonly S[], open: boolean, fold: boolean, afterKey: string | null, gap = 0, measure = false): Region<S> {
         for (const slot of slots) this.regionOf.get(slot)?.motion?.finish();
         const wrapper = slots.length > 1;
         const element = wrapper ? document.createElement('div') : slots[0].carrier;
@@ -241,7 +231,7 @@ export class RowMotions<S extends MotionSlot> {
             : () => slots[0].node.offsetHeight;
         region.motion = new HeightMotion({
             element,
-            from: open ? gap : slots.reduce((total, slot) => total + Math.max(0, slot.height), 0),
+            from: open ? gap : measure ? null : slots.reduce((total, slot) => total + Math.max(0, slot.height), 0),
             open,
             durationS: fold ? FOLD_DURATION_S : GROW_DURATION_S,
             fold,
