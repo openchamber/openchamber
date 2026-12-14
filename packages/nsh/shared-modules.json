@@ -1359,6 +1359,12 @@
       ],
       "cases": 7
     },
+    "components/session/sidebar/list/projectSort.ts": {
+      "tests": [
+        "components/session/sidebar/list/projectSort.test.ts"
+      ],
+      "cases": 8
+    },
     "components/session/sidebar/list/registeredContextDirectories.ts": {
       "tests": [
         "components/session/sidebar/list/registeredContextDirectories.test.ts",
@@ -1450,6 +1456,14 @@
         "../../nsh/tools/shared-ts/cases/components/session/sidebar/sessions/rowPlace.cases.js"
       ],
       "cases": 6
+    },
+    "components/session/sidebar/sessions/sessionOwnership.ts": {
+      "tests": [
+        "components/session/sidebar/sessionSidebarRowModel.folders.test.ts",
+        "components/session/sidebar/sessions/sessionOwnership.test.ts",
+        "lib/locations/machineProjectResolver.test.ts"
+      ],
+      "cases": 43
     },
     "components/session/sidebar/sessions/sessionPrSummaries.ts": {
       "tests": [
@@ -4493,6 +4507,16 @@
         "../../nsh/tools/shared-ts/cases/sync/session-opening-inbox.cases.js"
       ],
       "cases": 10
+    },
+    "sync/session-ordering.ts": {
+      "tests": [
+        "lib/sessionListOrder.test.ts",
+        "sync/global-blocking-requests.test.ts",
+        "sync/global-session-status.test.ts",
+        "sync/host-session-status-seed.test.ts",
+        "sync/session-ordering.test.ts"
+      ],
+      "cases": 87
     },
     "sync/session-record-intern.ts": {
       "tests": [
