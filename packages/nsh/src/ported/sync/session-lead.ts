@@ -1,10 +1,31 @@
 import { z } from "zod";
 
+import type { Session } from "@/lib/opencode/model";
+import { getRuntimeKey } from "@/lib/runtime-switch";
 import { runtimeFetch } from "@/lib/runtime-fetch";
+import { withSessionLead } from "@/lib/sessionLead";
+import { syncSessionKnowledge } from "@/lib/sessionKnowledgeApi";
 
-// packages/ui's sync/session-lead handSessionToLead. Its module also writes
-// session metadata through sync/session-actions, which carries the per-event
-// sync layer NSH runs in Rust (shared-modules.json "hot").
+import { patchSessionMetadata } from "./session-metadata";
+
+// packages/ui's sync/session-lead, the two actions the session menus take,
+// written over ./session-metadata instead of sync/session-actions (hot).
+
+export async function setSessionLead(
+  sessionId: string,
+  directory: string | null | undefined,
+  lead: boolean,
+): Promise<Session | null> {
+  const runtimeKeyAtClick = getRuntimeKey();
+  try {
+    const updated = await patchSessionMetadata(sessionId, directory, (metadata) => withSessionLead(metadata, lead, Date.now()), runtimeKeyAtClick);
+    await syncSessionKnowledge(updated.directory || directory, sessionId, undefined, runtimeKeyAtClick);
+    return updated;
+  } catch (error) {
+    if (getRuntimeKey() !== runtimeKeyAtClick) return null;
+    throw error;
+  }
+}
 
 const controlErrorSchema = z.object({ error: z.string() });
 
