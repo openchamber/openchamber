@@ -56,7 +56,7 @@
     "@octokit/rest": "^22.0.1",
     "@openchamber/sdk": "workspace:*",
     "@opencode/client": "2.5.1",
-    "@opencode/pty": "0.6.0",
+    "@opencode/pty": "0.6.1",
     "@opencode/schema": "2.5.1",
     "@parcel/watcher": "2.5.1",
     "@simplewebauthn/server": "13.3.3",
