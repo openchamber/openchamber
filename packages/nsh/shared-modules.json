@@ -1451,6 +1451,12 @@
       ],
       "cases": 8
     },
+    "components/session/sidebar/sessions/collapsedActivityState.ts": {
+      "tests": [
+        "components/session/sidebar/sessions/collapsedActivityIndicator.test.ts"
+      ],
+      "cases": 3
+    },
     "components/session/sidebar/sessions/rowPlace.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/session/sidebar/sessions/rowPlace.cases.js"
@@ -3416,6 +3422,12 @@
       ],
       "cases": 10
     },
+    "lib/sessionPins.ts": {
+      "tests": [
+        "stores/useSessionPinnedStore.test.ts"
+      ],
+      "cases": 4
+    },
     "lib/sessionProjectResolution.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/sessionProjectResolution.cases.js"
@@ -4222,6 +4234,13 @@
         "../../nsh/tools/shared-ts/cases/stores/useRoutingStore.cases.js"
       ],
       "cases": 6
+    },
+    "stores/useSessionDisplayStore.ts": {
+      "tests": [
+        "components/session/sidebar/projects/SessionProjectScroller.test.ts",
+        "stores/useSessionDisplayStore.sections.test.ts"
+      ],
+      "cases": 7
     },
     "stores/useSessionGoalArmStore.ts": {
       "tests": [
