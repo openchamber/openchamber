@@ -820,6 +820,18 @@ test('copy, copy turn and copy link use the same clipboard payloads as the React
         expect(native.querySelector('button[data-visible="true"] use')?.getAttribute('href')).toBe('#oc-check');
     } finally { write.mockRestore(); }
 });
+test('copy prefers answer text over a stop or error notice', async () => {
+    const write = spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    try {
+        const stopped = {
+            ...assistant([text('Partial answer.')], { finish: 'error', error: { type: 'MessageAbortedError', message: 'aborted' } }),
+            turnGroupingContext: { ...turn, earlierAssistantText: ['Earlier step.'] },
+        };
+        const { react, native } = await draw(stopped);
+        for (const side of [react, native]) await act(async () => { errorButton(side, '[data-message-footer] button[aria-label="Copy message text"]').click(); });
+        expect(write.mock.calls).toEqual([['Earlier step.\n\nPartial answer.'], ['Earlier step.\n\nPartial answer.']]);
+    } finally { write.mockRestore(); }
+});
 test('the branch trigger opens at either end of the menu and does not steal outside focus', async () => {
     const { native, hub } = await draw(assistant());
     const branch = errorButton(native, 'button[aria-haspopup="menu"]');
