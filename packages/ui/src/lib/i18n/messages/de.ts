@@ -1,6 +1,7 @@
 import { settingsDict } from './de.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
 import { machineWorkI18n } from './machine-work.i18n';
+import { nativeAppUnavailableI18n } from './native-app-unavailable.i18n';
 import { referencePickerI18n } from './reference-picker.i18n';
 import { repositoryDiscussionsI18n } from './repository-discussions.i18n';
 import { sessionMenuHintsI18n } from './session-menu-hints.i18n';
@@ -238,6 +239,7 @@ export const dict = {
   'gitView.publish.succeeded': 'Gepusht',
   ...linearIssuePickerI18n.de,
   ...machineWorkI18n.de,
+  ...nativeAppUnavailableI18n.de,
   ...referencePickerI18n.de,
   ...repositoryDiscussionsI18n.de,
   ...sessionMenuHintsI18n.de,

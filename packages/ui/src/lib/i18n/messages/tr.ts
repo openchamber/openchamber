@@ -1,6 +1,7 @@
 import { settingsDict } from './tr.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
 import { machineWorkI18n } from './machine-work.i18n';
+import { nativeAppUnavailableI18n } from './native-app-unavailable.i18n';
 import { referencePickerI18n } from './reference-picker.i18n';
 import { repositoryDiscussionsI18n } from './repository-discussions.i18n';
 import { sessionMenuHintsI18n } from './session-menu-hints.i18n';
@@ -177,6 +178,7 @@ export const dict = {
   ...selectionApprovalI18n.tr,
   ...linearIssuePickerI18n.tr,
   ...machineWorkI18n.tr,
+  ...nativeAppUnavailableI18n.tr,
   ...referencePickerI18n.tr,
   ...repositoryDiscussionsI18n.tr,
   ...sessionMenuHintsI18n.tr,

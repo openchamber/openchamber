@@ -2,6 +2,7 @@ import type { LocaleDictionary } from './en';
 import { settingsDict } from './nl.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
 import { machineWorkI18n } from './machine-work.i18n';
+import { nativeAppUnavailableI18n } from './native-app-unavailable.i18n';
 import { referencePickerI18n } from './reference-picker.i18n';
 import { repositoryDiscussionsI18n } from './repository-discussions.i18n';
 import { sessionMenuHintsI18n } from './session-menu-hints.i18n';
@@ -239,6 +240,7 @@ export const dict: LocaleDictionary = {
   ...selectionApprovalI18n.nl,
   ...linearIssuePickerI18n.nl,
   ...machineWorkI18n.nl,
+  ...nativeAppUnavailableI18n.nl,
   ...referencePickerI18n.nl,
   ...repositoryDiscussionsI18n.nl,
   ...sessionMenuHintsI18n.nl,

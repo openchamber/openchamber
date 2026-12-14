@@ -2,6 +2,7 @@ import type { LocaleDictionary } from './en';
 import { settingsDict } from './gl.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
 import { machineWorkI18n } from './machine-work.i18n';
+import { nativeAppUnavailableI18n } from './native-app-unavailable.i18n';
 import { referencePickerI18n } from './reference-picker.i18n';
 import { repositoryDiscussionsI18n } from './repository-discussions.i18n';
 import { sessionMenuHintsI18n } from './session-menu-hints.i18n';
@@ -248,6 +249,7 @@ export const dict: LocaleDictionary = {
   "gitView.publish.succeeded": "Push feito",
   ...linearIssuePickerI18n.gl,
   ...machineWorkI18n.gl,
+  ...nativeAppUnavailableI18n.gl,
   ...referencePickerI18n.gl,
   ...repositoryDiscussionsI18n.gl,
   ...sessionMenuHintsI18n.gl,
