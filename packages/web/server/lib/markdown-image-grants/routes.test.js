@@ -174,6 +174,17 @@ describe('session image assets', () => {
     ]);
   });
 
+  it('matches a Markdown image with non-ASCII letters that the chat sends percent-encoded', async () => {
+    const fixture = await createFixture({ sources: [], markdown: '![](.tmp/测试图片.png)' });
+    await fs.mkdir(path.join(fixture.directory, '.tmp'));
+    await fs.writeFile(path.join(fixture.directory, '.tmp', '测试图片.png'), PNG);
+
+    const encoded = encodeURI('.tmp/测试图片.png');
+    const response = await prepare(fixture.app, fixture.directory, [encoded]);
+
+    expect(response.body.results).toEqual([expect.objectContaining({ source: encoded, status: 'ready' })]);
+  });
+
   it('authorizes reference-style image syntax using its resolved destination', async () => {
     const source = 'reference.png';
     const fixture = await createFixture({
