@@ -238,7 +238,7 @@ export const LeadDigestRow: React.FC<{ sessionId: string | null; directory: stri
           <Popover.Popup
             ref={popupRef}
             initialFocus={popupRef}
-            className={cn(dropdownMenuPopupClass, 'data-[starting-style]:scale-[0.98] data-[ending-style]:scale-[0.98] [&:not([data-ending-style])]:duration-150 flex max-h-[min(60vh,var(--available-height))] w-[calc(var(--anchor-width)-1.5rem)] flex-col focus-visible:outline-none')}
+            className={cn(dropdownMenuPopupClass, 'oc-lead-digest-popover data-[starting-style]:scale-[0.98] data-[ending-style]:scale-[0.98] [&:not([data-ending-style])]:duration-150 flex max-h-[min(60vh,var(--available-height))] w-[calc(var(--anchor-width)-1.5rem)] flex-col focus-visible:outline-none')}
           >
             <div className="min-h-0 space-y-3 overflow-y-auto px-4 py-3">
               {openQuestions.length + sentCards.length > 0 ? (

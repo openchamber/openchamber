@@ -448,6 +448,19 @@
   --oc-glass-color: var(--surface-muted);
 }
 
+/* iOS WebKit can skip a glass popover's backdrop blur. The lead digest is a
+   form to read and answer, so about half of the transcript behind it then
+   shows through the fill and the two texts collide (#7712). On iOS this one
+   surface stays opaque; menus and the other popovers keep their glass, and
+   the transcript stays hidden whether the blur paints or not. */
+@supports (-webkit-touch-callout: none) {
+  .oc-lead-digest-popover {
+    background-color: var(--surface-elevated);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
 /* Surfaces that are always on screen over the moving transcript: the
    composer and the status and scroll-to-bottom pills. They are opaque: a blur
    under them is redrawn on every streamed frame, and in a headed streaming run
