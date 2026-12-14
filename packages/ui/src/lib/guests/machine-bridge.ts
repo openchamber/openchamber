@@ -10,7 +10,7 @@ type MachineFrame = {
   nodeId: string;
   guestId: string;
   maySeeSessions: () => boolean;
-  clicked: () => boolean;
+  clicked: boolean;
   isOpen: () => boolean;
   showChat?: () => void;
   subscriptions: ReturnType<typeof createGuestFrameSubscriptions>;
@@ -43,7 +43,7 @@ export const answerMachineGuest = async (message: GuestMessage, frame: MachineFr
         return okResult(message.id);
       case 'open-session':
         requireSessions();
-        if (!frame.clicked()) return errorResult(message.id, 'A page opens a session only after a click.');
+        if (!frame.clicked) return errorResult(message.id, 'A page opens a session only after a click.');
         if (!machineSessionOf(nodeId, message.payload.sessionId)) return errorResult(message.id, 'Session is not available.', 'NO_SESSION');
         await openGuestSessionFromFrame(message.payload.sessionId, message.payload.messageId, frame.showChat);
         return okResult(message.id);

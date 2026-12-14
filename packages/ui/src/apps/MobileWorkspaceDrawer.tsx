@@ -385,6 +385,7 @@ export const MobileWorkspaceDrawer: React.FC<{
                     sharedSurface={guestHasSharedSurface(guest)}
                     docking={guestSurfaceDocking(guest)}
                     surfaceMounted={open && tab === mode}
+                    machinePageShown={(variant === 'panel' ? open : visible) && !covered && tab === mode}
                   />
                 </React.Suspense>
               </ErrorBoundary>
