@@ -6,6 +6,7 @@ import { Data, Native, Perf } from "openchamber-native";
 import { ChatScreen } from "./src/chat/ChatScreen";
 import { LiveChatScreen } from "./src/chat/LiveChatScreen";
 import { direction, initializeLocale } from "./src/lib/i18n";
+import { resolveWebConnection } from "./src/lib/web-connection";
 import { MobileChat } from "./src/mobile/MobileChat";
 import { SELECTION_KEY } from "./src/perf/selection-probe";
 import { DataScreen } from "./src/session/session-screen";
@@ -22,9 +23,8 @@ const onSelection = host.params.selectionProbe ? (text: string) => void Storage.
 // the server defaulting to the one that served the page; natively the environment does.
 if (!phone && !replay) {
   if (platform.os === "web") {
-    const pageUrl = UrlScheme.url();
-    const address = new URL(pageUrl && URL.canParse(pageUrl) ? pageUrl : "http://localhost/");
-    Data.connect(address.searchParams.get("server") || address.origin, address.searchParams.get("project") ?? undefined);
+    const { server, project } = resolveWebConnection(UrlScheme.url() ?? null);
+    Data.connect(server, project);
   } else {
     Data.connect();
   }
