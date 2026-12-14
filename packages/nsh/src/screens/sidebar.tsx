@@ -10,8 +10,9 @@ import { project, sidebarPages } from "./fixture";
 export type SidebarProps = {
   sessions: string[];
   selected?: string;
+  selectedIndex?: number;
   width?: number;
-  onSelectSession?: (title: string) => void;
+  onSelectSession?: (title: string, index: number) => void;
   onSessionAction?: (title: string, action: string) => void;
   onNewSession?: () => void;
 };
@@ -145,11 +146,11 @@ export function Sidebar(props: SidebarProps) {
       {props.sessions.length > 0 ? (
         <View class="mt-4">
           <SectionHeader label="In work" collapse="In work" />
-          {props.sessions.map((title) => (
+          {props.sessions.map((title, index) => (
             <SessionRow
               title={title}
-              selected={title === props.selected}
-              onPress={props.onSelectSession ? () => props.onSelectSession?.(title) : undefined}
+              selected={props.selectedIndex === undefined ? title === props.selected : index === props.selectedIndex}
+              onPress={props.onSelectSession ? () => props.onSelectSession?.(title, index) : undefined}
               onAction={props.onSessionAction ? (action) => props.onSessionAction?.(title, action) : undefined}
             />
           ))}

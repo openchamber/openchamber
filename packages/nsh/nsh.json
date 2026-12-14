@@ -62,6 +62,9 @@
     "windows": true
   },
   "schemes": ["openchamber"],
+  "android": {
+    "usesCleartextTraffic": true
+  },
   "ios": {
     "infoPlist": {
       "NSAppTransportSecurity": {

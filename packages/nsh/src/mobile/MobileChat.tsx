@@ -2,10 +2,13 @@ import { cleanup, createAnimatedValue, effect, Keyboard, keyboardFrame, safeArea
 import type { JSX } from "nsh";
 import { Input, Sheet } from "nsh/base";
 import { BackHandler, Haptics } from "nsh/mobile";
+import { Data } from "openchamber-native";
 
 import { Transcript } from "../chat/Transcript";
 import { Sidebar } from "../screens/sidebar";
 import type { TranscriptSource } from "../sources/transcript-source";
+import { sessions as listed, status, transcript as live } from "../sources/desktop-data";
+import { liveSource } from "../sources/live-source";
 import { createSessionsStore } from "../stores/sessions";
 import { createTranscriptStore } from "../stores/transcript";
 import { Icon } from "../ui/icon";
@@ -74,19 +77,31 @@ function OverlayPanel(props: { open: boolean; title: string; onClose: () => void
   );
 }
 
-export function MobileChat(props: { source: TranscriptSource }) {
+export function MobileChat(props: { replaySource?: TranscriptSource }) {
   const marks = mobileMarks();
-  const transcript = createTranscriptStore(props.source);
+  const replay = props.replaySource;
+  const transcript = createTranscriptStore(replay ?? liveSource());
   const sessions = createSessionsStore();
-  const now = Date.now();
-  transcript.load();
-  for (const turnId of transcript.turnIds().slice(-2)) transcript.openTurn(turnId);
-  const session = transcript.session();
-  if (session) sessions.show(session, now);
-  effect(() => {
-    const id = transcript.session()?.id;
-    if (id) sessions.setBusy(id, transcript.busy());
-  });
+  if (replay) {
+    transcript.load();
+    for (const turnId of transcript.turnIds().slice(-2)) transcript.openTurn(turnId);
+    const session = transcript.session();
+    if (session) sessions.show(session, Date.now());
+    effect(() => {
+      const id = transcript.session()?.id;
+      if (id) sessions.setBusy(id, transcript.busy());
+    });
+  } else {
+    transcript.follow();
+    let loaded = "";
+    effect(() => {
+      const id = live().session;
+      if (!id || id === loaded) return;
+      loaded = id;
+      transcript.open();
+      transcript.scrollToEnd();
+    });
+  }
   cleanup(() => transcript.dispose());
 
   const insets = safeAreaInsets();
@@ -102,15 +117,22 @@ export function MobileChat(props: { source: TranscriptSource }) {
   const connectSteps = signal<ConnectStep[]>([]);
   const connecting = signal(false);
   const route = signal<string | null>(null);
+  const connected = signal("");
+  const sending = signal(false);
 
   const runConnect = (url: string, pairing?: Pairing) => {
+    if (connecting() || connected()) return;
     serverUrl.set(url);
     connecting.set(true);
     connectSteps.set([]);
-    void connect(url, pairing).then((steps) => {
+    void connect(url, pairing).then(({ steps, token }) => {
       connectSteps.set(steps);
       connecting.set(false);
       for (const step of steps) marks.log(`connect ${step.step} ${step.ok ? "ok" : "fail"} ${step.ms}ms ${step.detail}`);
+      if (replay || steps.some((step) => !step.ok)) return;
+      Data.connect(url.trim().replace(/\/+$/, ""), undefined, token ?? undefined);
+      connected.set(url);
+      connectSheet.set(false);
     });
   };
 
@@ -153,7 +175,8 @@ export function MobileChat(props: { source: TranscriptSource }) {
     });
   });
 
-  const titles = () => sessions.sessions().map((entry) => entry.title);
+  const titles = () => (replay ? sessions.sessions() : listed().items).map((entry) => entry.title);
+  const selectedIndex = () => replay ? undefined : listed().items.findIndex((entry) => entry.id === live().session);
   const panelX = offset.interpolate({ inputRange: [-width(), 0], outputRange: [-width(), 0] });
   const keyboardUp = () => keyboardFrame().height > 0;
 
@@ -161,7 +184,7 @@ export function MobileChat(props: { source: TranscriptSource }) {
   marks.log(`mounted rows=${transcript.rows().length}`);
   if (marks.enabled) effect(() => marks.log(transcript.busy() ? "busy" : "idle"));
   marks.onCommand((command) => {
-    if (command === "send") transcript.send(transcript.session()?.id ?? "", { text: STREAM_PROMPT, attachments: [] });
+    if (command === "send" && replay) void transcript.send(transcript.session()?.id ?? "", { text: STREAM_PROMPT, attachments: [] });
     else if (command === "end") transcript.scrollToEnd();
     else if (command === "drawer") settle(true);
     else if (command === "close") {
@@ -194,7 +217,7 @@ export function MobileChat(props: { source: TranscriptSource }) {
       <View class="bg-background" style={{ paddingTop: insets().top }}>
         <View class="flex-row items-center gap-1 px-2" style={{ height: HEADER_HEIGHT }}>
           <IconButton icon="list-unordered" label="Open sessions" class={HEADER_BUTTON} iconClass="size-5" onPress={() => settle(true)} />
-          <View role="button" accessibilityLabel="Switch session" class="min-w-0 flex-1 flex-row items-center gap-1 rounded-lg px-2 py-1.5">
+          <View role="button" accessibilityLabel="Switch session" onPress={() => settle(true)} class="min-w-0 flex-1 flex-row items-center gap-1 rounded-lg px-2 py-1.5">
             <Text class="min-w-0 shrink truncate text-[15px] font-medium leading-[20px] text-foreground">
               {transcript.session()?.title ?? ""}
             </Text>
@@ -209,15 +232,25 @@ export function MobileChat(props: { source: TranscriptSource }) {
       <View class="bg-background px-2" style={{ paddingBottom: keyboardUp() ? 12 : Math.max(16, insets().bottom * 0.5) }}>
         <Composer
           placeholder="Plan, build, or ask"
-          files={fixtureFiles}
-          commands={fixtureCommands}
+          files={replay ? fixtureFiles : undefined}
+          commands={replay ? fixtureCommands : undefined}
+          sendDisabled={!replay && (!live().loaded || live().session !== transcript.session()?.id || transcript.busy() || sending())}
           onReady={(api) => (composer = api)}
           onSend={(message) => {
-            transcript.send(transcript.session()?.id ?? "", message);
+            const id = transcript.session()?.id ?? "";
+            if (!replay && (!id || live().session !== id || sending())) return;
+            sending.set(true);
+            void transcript.send(id, message)
+              .catch((error: unknown) => {
+                if (transcript.session()?.id !== id) return;
+                if (!composer?.text()) composer?.setDraft(message);
+                composer?.setNotice(`Message not sent: ${String(error)}`);
+              })
+              .finally(() => sending.set(false));
             Haptics.impact("light");
           }}
         />
-        <View class="flex-row items-center justify-between gap-x-2 px-3.5 pt-2">
+        {replay ? <View class="flex-row items-center justify-between gap-x-2 px-3.5 pt-2">
           <View
             testID="model-chip"
             role="button"
@@ -237,7 +270,7 @@ export function MobileChat(props: { source: TranscriptSource }) {
             <Icon name="arrow-down-s" class="size-4 text-muted-foreground" />
           </View>
           <Text class="text-[13px] font-medium text-muted-foreground">Build</Text>
-        </View>
+        </View> : null}
       </View>
 
       <View
@@ -256,9 +289,14 @@ export function MobileChat(props: { source: TranscriptSource }) {
           <Sidebar
             sessions={titles()}
             selected={transcript.session()?.title}
+            selectedIndex={selectedIndex()}
             width={width()}
-            onSelectSession={() => settle(false)}
-            onSessionAction={() => Haptics.selection()}
+            onSelectSession={(_, index) => {
+              const session = listed().items[index];
+              if (!replay && session) Data.openSession(session.id);
+              settle(false);
+            }}
+            onSessionAction={replay ? () => Haptics.selection() : undefined}
           />
         </View>
         <View class="flex-row items-center justify-between gap-2 border-t border-border px-3 pt-1.5">
@@ -270,7 +308,7 @@ export function MobileChat(props: { source: TranscriptSource }) {
             class="h-9 flex-row items-center gap-1.5 rounded-full bg-muted px-3"
           >
             <Icon name="server" class="size-4 text-muted-foreground" />
-            <Text class="text-[13px] font-medium text-foreground">{serverUrl() || "Local fixtures"}</Text>
+            <Text class="text-[13px] font-medium text-foreground">{connected() || (replay ? "Local fixtures" : "Connect to a server")}</Text>
           </View>
           {route() ? <Text class="shrink truncate text-[12px] text-muted-foreground">{route() ?? ""}</Text> : null}
           <IconButton icon="settings-3" label="Settings" class={HEADER_BUTTON} iconClass="size-5" />
@@ -326,7 +364,7 @@ export function MobileChat(props: { source: TranscriptSource }) {
             testID="connect"
             role="button"
             accessibilityLabel="Connect"
-            disabled={connecting() || !serverUrl()}
+            disabled={connecting() || Boolean(connected()) || !serverUrl()}
             onPress={() => runConnect(serverUrl())}
             class="h-10 items-center justify-center rounded-lg bg-primary"
           >
@@ -337,6 +375,7 @@ export function MobileChat(props: { source: TranscriptSource }) {
               {`${step.ok ? "✓" : "✗"} ${step.step} · ${step.ms} ms · ${step.detail}`}
             </Text>
           ))}
+          {status().error ? <Text class="text-destructive">{status().error}</Text> : null}
         </View>
       </OverlayPanel>
       <OverlayPanel open={modelInfo()} title={model().label} onClose={() => modelInfo.set(false)}>

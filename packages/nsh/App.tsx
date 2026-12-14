@@ -46,7 +46,7 @@ function Shell() {
 mount(() => (
   <Window id="main" title="OpenChamber">
     {() => phone ? (
-      <MobileChat source={fixtureSource({ dir: fixtures })} />
+      <MobileChat replaySource={replay ? fixtureSource({ dir: fixtures }) : undefined} />
     ) : replay ? (
       <View style={{ direction: direction() }} class="flex-1">
         <ChatScreen source={fixtureSource({ dir: fixtures })} onSelection={onSelection} />

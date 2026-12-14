@@ -184,7 +184,7 @@ impl Data {
     /// of `project` (a directory); either defaults to the environment's
     /// `OPENCHAMBER_NSH_SERVER` and `OPENCHAMBER_NSH_PROJECT`. A second call
     /// does nothing.
-    pub fn connect(server: Option<String>, project: Option<String>, _cx: &mut ModuleCx) {
+    pub fn connect(server: Option<String>, project: Option<String>, token: Option<String>, _cx: &mut ModuleCx) {
         if with_store(|_| ()).is_some() {
             return;
         }
@@ -196,7 +196,10 @@ impl Data {
             return;
         }
         status.set(Status { state: "connecting".into(), server: server.clone(), project: project.clone(), error: String::new() });
-        let client = Server::new(&server);
+        let client = match token.as_deref().filter(|token| !token.is_empty()) {
+            Some(token) => Server::new(&server).with_authorization(&format!("Bearer {token}")),
+            None => Server::new(&server),
+        };
         let notify = Arc::new(Notify::new());
         // opencode-kit's `Waker` (rune-core's), called from its threads.
         let wake: Arc<dyn Fn() + Send + Sync> = {

@@ -40,8 +40,8 @@ export function parsePairingLink(link: string): (Pairing & { candidates: string[
   return { pairingId, secret, candidates };
 }
 
-export async function connect(base: string, pairing?: Pairing): Promise<ConnectStep[]> {
-  const url = trimSlash(base);
+export async function connect(base: string, pairing?: Pairing): Promise<{ steps: ConnectStep[]; token: string | null }> {
+  const url = trimSlash(base.trim());
   const steps: ConnectStep[] = [];
   let token: string | null = null;
   steps.push(
@@ -86,5 +86,5 @@ export async function connect(base: string, pairing?: Pairing): Promise<ConnectS
       return { ok: response.ok && Array.isArray(list), detail: `${response.status} sessions=${Array.isArray(list) ? list.length : "unknown"}` };
     }),
   );
-  return steps;
+  return { steps, token };
 }
