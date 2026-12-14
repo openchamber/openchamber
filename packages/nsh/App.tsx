@@ -20,8 +20,15 @@ const onSelection = host.params.selectionProbe ? (text: string) => void Storage.
 
 // On the web the page's address names the server and the project (`?server=<origin>&project=<dir>`),
 // the server defaulting to the one that served the page; natively the environment does.
-const address = platform.os === "web" ? new URL(UrlScheme.url() ?? "http://localhost/") : null;
-if (!phone && !replay) Data.connect(address ? address.searchParams.get("server") ?? address.origin : undefined, address?.searchParams.get("project") ?? undefined);
+if (!phone && !replay) {
+  if (platform.os === "web") {
+    const pageUrl = UrlScheme.url();
+    const address = new URL(pageUrl && URL.canParse(pageUrl) ? pageUrl : "http://localhost/");
+    Data.connect(address.searchParams.get("server") || address.origin, address.searchParams.get("project") ?? undefined);
+  } else {
+    Data.connect();
+  }
+}
 void initializeLocale();
 
 function Shell() {
