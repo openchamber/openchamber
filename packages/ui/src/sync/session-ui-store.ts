@@ -1012,6 +1012,20 @@ const deletePreparedChatDirectory = async (
   await cleanup?.(directory)
 }
 
+// A new draft drops the previous draft's prepared directory only when no
+// session lives in it, as lib/unconfirmedSends.ts removes an orphan one.
+const deleteAbandonedChatDirectory = async (directory: string): Promise<void> => {
+  const isCurrent = captureRuntimeInstance()
+  const sessions = useGlobalSessionsStore.getState()
+  if (!sessions.hasLoaded) await sessions.loadSessions()
+  const loaded = useGlobalSessionsStore.getState()
+  if (!loaded.hasLoaded) return
+  const normalized = normalizePath(directory)
+  if ([...loaded.activeSessions, ...loaded.archivedSessions].some((session) => resolveGlobalSessionDirectory(session) === normalized)) return
+  if (!isCurrent()) return
+  await deleteChatDirectory(directory)
+}
+
 export async function materializeOpenDraftSession(
   selection: DraftSessionSelection,
   draftOverride?: NewSessionDraftState,
@@ -1444,7 +1458,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     }
     const previousDirectory = get().newSessionDraft.preparedChatDirectory
     if (previousDirectory) {
-      void deleteChatDirectory(previousDirectory).catch(() => undefined)
+      void deleteAbandonedChatDirectory(previousDirectory).catch(() => undefined)
     }
     setActiveSession("", "")
     set({

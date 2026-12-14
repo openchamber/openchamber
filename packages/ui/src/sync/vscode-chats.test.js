@@ -70,10 +70,12 @@ describe('VS Code without a workspace', () => {
     expect(first.startsWith(`${chatsRoot}/`)).toBe(true);
     expect(concurrent).toBe(first);
     expect(await prepare()).toBe(first);
+    useGlobalSessionsStore.setState({ hasLoaded: true, activeSessions: [], archivedSessions: [] });
     useSessionUIStore.getState().openNewSessionDraft();
     const second = await prepare();
     expect(second).not.toBe(first);
     expect(mkdir.mock.calls.map(([path]) => path)).toEqual([first, second]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(deleted).toEqual([first]);
   });
 

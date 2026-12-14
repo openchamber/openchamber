@@ -6,7 +6,7 @@
     "lib/i18n/runtime.ts": "LOCALES and getLocaleDirection, for the context value src/state/i18n-bridge.ts provides",
     "lib/i18n/store.ts": "useI18nStore and formatMessage: src/state/i18n-bridge.ts writes NSH's locale and dictionary into the store and formats t() as packages/ui's provider does",
     "lib/messages/messageMarkdown.ts": "Pure message and context formatting used for session Markdown export. Its context parser is already admitted and the desktop and React dependencies in that graph run through the NSH host adapters.",
-    "lib/locations/traits.ts": "Already used by NSH session revert and worktree actions; the shared descendant reader uses the same routing decision for export.",
+    "lib/locations/traits.ts": "Imported by src/state/read-session-descendants.ts, the shared descendant reader for session Markdown export, which uses the same routing decision as packages/ui.",
     "lib/opencode/client.ts": "packages/ui's OpenCode client, whose requests the route bridge carries: src/state/sync-bridge.ts hands it to the SessionMessageLoader and as the sync runtime's sdk, as React's SyncProvider does",
     "sync/child-store.ts": "packages/ui's per-directory sync stores, which src/state/sync-bridge.ts fills from the native session lists",
     "sync/session-message-loader.ts": "packages/ui's message page loader, part of the sync runtime src/state/sync-bridge.ts provides",
