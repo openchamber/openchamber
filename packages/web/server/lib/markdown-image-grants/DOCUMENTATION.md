@@ -17,7 +17,9 @@ the UI is on a different machine.
   local images of a message part in one request, with no count limit; the
   256 KB body limit bounds how many paths fit, enough for a page of several
   hundred images. The server fetches the assistant
-  message once and verifies every exact image source before reading files.
+  message once and verifies every image source before reading files. Sources
+  are compared percent-decoded, because the chat sends a Markdown destination
+  with its non-ASCII letters encoded while the message holds them raw.
 - Authorization recognizes the same common inline and reference-style image
   destinations collected by the UI, including balanced parentheses, while
   excluding fenced and inline code.
@@ -89,8 +91,15 @@ message ID is enough to read the response as a message record; it does not prove
 any part or tool input has the expected shape. Each reader checks the fields it
 uses so one malformed part does not discard references from other parts.
 
-When comparing a tool result path, a failed percent decode leaves the literal
-path intact. A filename can contain a stray `%`.
+When comparing a path, a failed percent decode leaves the literal path intact.
+A filename can contain a stray `%`. Markdown sources are only decoded, without
+the slash and `file://` folding tool result paths get: on macOS and Linux a
+backslash is a filename letter, so folding it would match a request for
+`a/b.png` against a message that names the file `a\b.png`. A message that
+writes a separator or the scheme percent-encoded (`%3F`, `%23`, `%5C` inside a
+`file://` address, `%66ile:`) still matches a request that reads another file.
+That stays unguarded, because whoever makes the message say that can make it
+name the other file directly.
 
 ### Why a weight budget per page and not a count
 

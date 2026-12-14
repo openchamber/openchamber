@@ -337,9 +337,9 @@ export const registerMarkdownImageGrantRoutes = (app: Application, dependencies:
           const checked = new Map(images.map((image) => [image.source, image]));
           check = (source) => checked.get(source) ?? { status: 'error' };
         } else {
-          const referenced = new Set([...markdownImageSources(message), ...renderPageSources(message)]);
+          const referenced = new Set([...markdownImageSources(message), ...renderPageSources(message)].map(decodeComparablePath));
           const generated = toolResultImageSources(message);
-          check = (source) => (referenced.has(source) || generated.has(comparablePath(source)) ? inspect(source) : { status: 'error' });
+          check = (source) => (referenced.has(decodeComparablePath(source)) || generated.has(comparablePath(source)) ? inspect(source) : { status: 'error' });
         }
         const results = [];
         for (const source of sources) {
