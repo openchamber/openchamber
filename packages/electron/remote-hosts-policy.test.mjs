@@ -12,6 +12,7 @@ const fakeWindow = ({ runtimeKey = 'local', runtimeConfig = { apiBaseUrl: LOCAL 
   __ocRuntimeConfig: runtimeConfig,
   closed: false,
   close() { this.closed = true; },
+  destroy() { this.closed = true; },
   isDestroyed: () => false,
   webContents: { getURL: () => url },
 });
@@ -132,6 +133,15 @@ test('when the policy turns other machines off, windows on another machine retur
   assert.equal(localWindow.closed, false);
 });
 
+test('when the policy turns other machines off, an existing proxy browser window closes', () => {
+  const proxyWindow = fakeWindow();
+  proxyWindow.__ocProxyHostId = 'box';
+  const { policy } = setup({ blocked: false, windows: [proxyWindow] });
+  policy.blocked = true;
+  policy.onChange();
+  assert.equal(proxyWindow.closed, true);
+});
+
 test('a window that switches to another machine in the page goes back to this computer', async () => {
   const window = fakeWindow({ url: 'openchamber-ui://app/index.html' });
   const { remoteHosts, calls, main } = setup({ windows: [window] });
@@ -181,4 +191,13 @@ test('without a local server to fall back to, OPENCHAMBER_SERVER_URL to another 
   assert.equal(calls.dialogs.length, 1);
   assert.equal(calls.exited, 1);
   assert.equal(settled, false);
+});
+
+test('the policy exposes proxy-browser eligibility for the saved host dispatch', () => {
+  const { remoteHosts } = setup({ blocked: false });
+  assert.equal(remoteHosts.isProxyBrowserEligible({ proxyBrowser: true, url: REMOTE }), true);
+  assert.equal(remoteHosts.isProxyBrowserEligible({ proxyBrowser: true, url: 'http://box.example.test' }), false);
+  assert.equal(remoteHosts.isProxyBrowserEligible({ proxyBrowser: true, url: REMOTE, relay: {} }), false);
+  assert.equal(remoteHosts.isProxyBrowserEligible({ proxyBrowser: true, url: REMOTE, sshForwarded: true }), false);
+  assert.equal(remoteHosts.isProxyBrowserEligible({ url: REMOTE }), false);
 });

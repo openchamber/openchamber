@@ -1,6 +1,8 @@
 /** The Server section of General settings on desktop and the restart line under options that apply after a restart. */
 export const desktopServerSettingsI18n = {
   en: {
+    "settings.remoteInstances.direct.proxyBrowser.label": "Open the server web app in a browser window",
+    "settings.remoteInstances.direct.proxyBrowser.info": "This opens the server's web app. OpenChamber sign-in is separate.",
     "settings.layout.general.server.title": "Server",
     "settings.layout.general.server.info": "Runs agents, terminals and scheduled tasks. OpenChamber's windows connect to it.",
     "settings.desktopServer.status.running": "Running since {time}",
@@ -12,6 +14,8 @@ export const desktopServerSettingsI18n = {
     "settings.desktopApp.restartNow": "Restart now",
   },
   ar: {
+    "settings.remoteInstances.direct.proxyBrowser.label": "فتح تطبيق الويب للخادم في نافذة متصفح",
+    "settings.remoteInstances.direct.proxyBrowser.info": "يفتح هذا تطبيق الويب للخادم. تسجيل الدخول إلى OpenChamber منفصل.",
     "settings.layout.general.server.title": "الخادم",
     "settings.layout.general.server.info": "يشغّل الوكلاء والطرفيات والمهام المجدولة. تتصل نوافذ OpenChamber به.",
     "settings.desktopServer.status.running": "يعمل منذ {time}",
@@ -23,6 +27,8 @@ export const desktopServerSettingsI18n = {
     "settings.desktopApp.restartNow": "إعادة التشغيل الآن",
   },
   de: {
+    "settings.remoteInstances.direct.proxyBrowser.label": "Server-Web-App in einem Browserfenster öffnen",
+    "settings.remoteInstances.direct.proxyBrowser.info": "Öffnet die Web-App des Servers. Die Anmeldung bei OpenChamber erfolgt separat.",
     "settings.layout.general.server.title": "Server",
     "settings.layout.general.server.info": "Führt Agenten, Terminals und geplante Aufgaben aus. Die Fenster von OpenChamber verbinden sich mit ihm.",
     "settings.desktopServer.status.running": "Läuft seit {time}",
@@ -34,6 +40,8 @@ export const desktopServerSettingsI18n = {
     "settings.desktopApp.restartNow": "Jetzt neu starten",
   },
   es: {
+    "settings.remoteInstances.direct.proxyBrowser.label": "Abrir la aplicación web del servidor en una ventana del navegador",
+    "settings.remoteInstances.direct.proxyBrowser.info": "Se abre la aplicación web del servidor. El inicio de sesión en OpenChamber es independiente.",
     "settings.layout.general.server.title": "Servidor",
     "settings.layout.general.server.info": "Ejecuta agentes, terminales y tareas programadas. Las ventanas de OpenChamber se conectan a él.",
     "settings.desktopServer.status.running": "En ejecución desde {time}",
@@ -45,6 +53,8 @@ export const desktopServerSettingsI18n = {
     "settings.desktopApp.restartNow": "Reiniciar ahora",
   },
   fr: {
+    "settings.remoteInstances.direct.proxyBrowser.label": "Ouvrir l'application web du serveur dans une fenêtre de navigateur",
+    "settings.remoteInstances.direct.proxyBrowser.info": "Ouvre l'application web du serveur. La connexion à OpenChamber est séparée.",
     "settings.layout.general.server.title": "Serveur",
     "settings.layout.general.server.info": "Exécute les agents, les terminaux et les tâches planifiées. Les fenêtres d'OpenChamber s'y connectent.",
     "settings.desktopServer.status.running": "En marche depuis {time}",
@@ -56,6 +66,8 @@ export const desktopServerSettingsI18n = {
     "settings.desktopApp.restartNow": "Redémarrer maintenant",
   },
   he: {
+    "settings.remoteInstances.direct.proxyBrowser.label": "פתיחת יישום האינטרנט של השרת בחלון דפדפן",
+    "settings.remoteInstances.direct.proxyBrowser.info": "פעולה זו פותחת את יישום האינטרנט של השרת. הכניסה ל-OpenChamber נפרדת.",
     "settings.layout.general.server.title": "שרת",
     "settings.layout.general.server.info": "מריץ סוכנים, מסופים ומשימות מתוזמנות. חלונות OpenChamber מתחברים אליו.",
     "settings.desktopServer.status.running": "פועל מאז {time}",
@@ -67,6 +79,8 @@ export const desktopServerSettingsI18n = {
     "settings.desktopApp.restartNow": "הפעלה מחדש עכשיו",
   },
   ja: {
+    "settings.remoteInstances.direct.proxyBrowser.label": "サーバーのウェブアプリをブラウザーウィンドウで開く",
+    "settings.remoteInstances.direct.proxyBrowser.info": "サーバーのウェブアプリを開きます。OpenChamber へのサインインは別途必要です。",
     "settings.layout.general.server.title": "サーバー",
     "settings.layout.general.server.info": "エージェント、ターミナル、スケジュールされたタスクを実行します。OpenChamber のウィンドウはこれに接続します。",
     "settings.desktopServer.status.running": "{time} から実行中",
@@ -78,6 +92,8 @@ export const desktopServerSettingsI18n = {
     "settings.desktopApp.restartNow": "今すぐ再起動",
   },
   ko: {
+    "settings.remoteInstances.direct.proxyBrowser.label": "브라우저 창에서 서버 웹 앱 열기",
+    "settings.remoteInstances.direct.proxyBrowser.info": "서버의 웹 앱을 엽니다. OpenChamber 로그인은 별도입니다.",
     "settings.layout.general.server.title": "서버",
     "settings.layout.general.server.info": "에이전트, 터미널, 예약된 작업을 실행합니다. OpenChamber 창은 여기에 연결됩니다.",
     "settings.desktopServer.status.running": "{time}부터 실행 중",
@@ -89,6 +105,8 @@ export const desktopServerSettingsI18n = {
     "settings.desktopApp.restartNow": "지금 다시 시작",
   },
   nl: {
+    "settings.remoteInstances.direct.proxyBrowser.label": "De webapp van de server openen in een browservenster",
+    "settings.remoteInstances.direct.proxyBrowser.info": "Hiermee wordt de webapp van de server geopend. Aanmelden bij OpenChamber staat hier los van.",
     "settings.layout.general.server.title": "Server",
     "settings.layout.general.server.info": "Voert agents, terminals en geplande taken uit. De vensters van OpenChamber maken er verbinding mee.",
     "settings.desktopServer.status.running": "Actief sinds {time}",
@@ -100,6 +118,8 @@ export const desktopServerSettingsI18n = {
     "settings.desktopApp.restartNow": "Nu herstarten",
   },
   pl: {
+    "settings.remoteInstances.direct.proxyBrowser.label": "Otwórz aplikację internetową serwera w oknie przeglądarki",
+    "settings.remoteInstances.direct.proxyBrowser.info": "Otwiera aplikację internetową serwera. Logowanie do OpenChamber jest osobne.",
     "settings.layout.general.server.title": "Serwer",
     "settings.layout.general.server.info": "Uruchamia agentów, terminale i zaplanowane zadania. Okna OpenChamber łączą się z nim.",
     "settings.desktopServer.status.running": "Działa od {time}",
@@ -111,6 +131,8 @@ export const desktopServerSettingsI18n = {
     "settings.desktopApp.restartNow": "Uruchom ponownie teraz",
   },
   "pt-BR": {
+    "settings.remoteInstances.direct.proxyBrowser.label": "Abrir o aplicativo web do servidor em uma janela do navegador",
+    "settings.remoteInstances.direct.proxyBrowser.info": "Isso abre o aplicativo web do servidor. O login no OpenChamber é separado.",
     "settings.layout.general.server.title": "Servidor",
     "settings.layout.general.server.info": "Executa agentes, terminais e tarefas agendadas. As janelas do OpenChamber se conectam a ele.",
     "settings.desktopServer.status.running": "Em execução desde {time}",
@@ -122,6 +144,8 @@ export const desktopServerSettingsI18n = {
     "settings.desktopApp.restartNow": "Reiniciar agora",
   },
   tr: {
+    "settings.remoteInstances.direct.proxyBrowser.label": "Sunucunun web uygulamasını tarayıcı penceresinde aç",
+    "settings.remoteInstances.direct.proxyBrowser.info": "Sunucunun web uygulamasını açar. OpenChamber oturumu ayrı olarak açılır.",
     "settings.layout.general.server.title": "Sunucu",
     "settings.layout.general.server.info": "Ajanları, terminalleri ve zamanlanmış görevleri çalıştırır. OpenChamber pencereleri ona bağlanır.",
     "settings.desktopServer.status.running": "{time} saatinden beri çalışıyor",
@@ -133,6 +157,8 @@ export const desktopServerSettingsI18n = {
     "settings.desktopApp.restartNow": "Şimdi yeniden başlat",
   },
   uk: {
+    "settings.remoteInstances.direct.proxyBrowser.label": "Відкривати вебзастосунок сервера у вікні браузера",
+    "settings.remoteInstances.direct.proxyBrowser.info": "Відкриває вебзастосунок сервера. Вхід в OpenChamber виконується окремо.",
     "settings.layout.general.server.title": "Сервер",
     "settings.layout.general.server.info": "Запускає агентів, термінали й заплановані задачі. Вікна OpenChamber підключаються до нього.",
     "settings.desktopServer.status.running": "Працює з {time}",
@@ -144,6 +170,8 @@ export const desktopServerSettingsI18n = {
     "settings.desktopApp.restartNow": "Перезапустити зараз",
   },
   "zh-CN": {
+    "settings.remoteInstances.direct.proxyBrowser.label": "在浏览器窗口中打开服务器网页应用",
+    "settings.remoteInstances.direct.proxyBrowser.info": "此操作会打开服务器的网页应用。OpenChamber 登录需要单独进行。",
     "settings.layout.general.server.title": "服务器",
     "settings.layout.general.server.info": "运行代理、终端和计划任务。OpenChamber 的窗口会连接到它。",
     "settings.desktopServer.status.running": "自 {time} 起运行",
@@ -155,6 +183,8 @@ export const desktopServerSettingsI18n = {
     "settings.desktopApp.restartNow": "立即重启",
   },
   "zh-TW": {
+    "settings.remoteInstances.direct.proxyBrowser.label": "在瀏覽器視窗中開啟伺服器的網頁應用程式",
+    "settings.remoteInstances.direct.proxyBrowser.info": "這會開啟伺服器的網頁應用程式。OpenChamber 登入需另外進行。",
     "settings.layout.general.server.title": "伺服器",
     "settings.layout.general.server.info": "執行代理程式、終端機與排程工作。OpenChamber 的視窗會連線到它。",
     "settings.desktopServer.status.running": "自 {time} 起執行中",
@@ -166,6 +196,8 @@ export const desktopServerSettingsI18n = {
     "settings.desktopApp.restartNow": "立即重新啟動",
   },
   it: {
+    'settings.remoteInstances.direct.proxyBrowser.label': "Apri l'app web del server in una finestra del browser",
+    'settings.remoteInstances.direct.proxyBrowser.info': "Apre l'app web del server. L'accesso a OpenChamber è separato.",
     'settings.layout.general.server.title': "Server",
     'settings.layout.general.server.info': "Esegue agenti, terminali e attività pianificate. Le finestre di OpenChamber si connettono a esso.",
     'settings.desktopServer.status.running': "In esecuzione dal {time}",
@@ -177,6 +209,8 @@ export const desktopServerSettingsI18n = {
     'settings.desktopApp.restartNow': "Riavvia ora",
   },
   gl: {
+    "settings.remoteInstances.direct.proxyBrowser.label": "Abrir a aplicación web do servidor nunha xanela do navegador",
+    "settings.remoteInstances.direct.proxyBrowser.info": "Abre a aplicación web do servidor. O acceso a OpenChamber é independente.",
     "settings.layout.general.server.title": "Servidor",
     "settings.layout.general.server.info": "Executa axentes, terminais e tarefas programadas. As ventás de OpenChamber conéctanse a el.",
     "settings.desktopServer.status.running": "En execución dende {time}",

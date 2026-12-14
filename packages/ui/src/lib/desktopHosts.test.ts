@@ -241,6 +241,7 @@ describe('desktop host runtime headers', () => {
           id: 'remote-1',
           label: 'Remote',
           url: 'https://remote.example',
+          proxyBrowser: true,
           requestHeaders: {
             ' CF-Access-Client-Id ': ' client-id ',
             Authorization: 'Bearer should-not-be-read',
@@ -255,6 +256,7 @@ describe('desktop host runtime headers', () => {
       expect(config.hosts[0]?.requestHeaders).toEqual({
         'CF-Access-Client-Id': 'client-id',
       });
+      expect(config.hosts[0]?.proxyBrowser).toBe(true);
     });
   });
 
@@ -267,7 +269,7 @@ describe('desktop host runtime headers', () => {
     }, async () => {
       const requestHeaders = { 'CF-Access-Client-Id': 'client-id' };
       await desktopHostsSet({
-        hosts: [{ id: 'remote-1', label: 'Remote', url: 'https://remote.example', requestHeaders }],
+        hosts: [{ id: 'remote-1', label: 'Remote', url: 'https://remote.example', requestHeaders, proxyBrowser: true }],
         defaultHostId: 'remote-1',
       });
       const probe = await desktopHostProbe('https://remote.example', { requestHeaders });
@@ -278,7 +280,7 @@ describe('desktop host runtime headers', () => {
       cmd: 'desktop_hosts_set',
       args: {
         input: {
-          hosts: [{ id: 'remote-1', label: 'Remote', url: 'https://remote.example', requestHeaders: { 'CF-Access-Client-Id': 'client-id' } }],
+          hosts: [{ id: 'remote-1', label: 'Remote', url: 'https://remote.example', requestHeaders: { 'CF-Access-Client-Id': 'client-id' }, proxyBrowser: true }],
           defaultHostId: 'remote-1',
           initialHostChoiceCompleted: undefined,
         },

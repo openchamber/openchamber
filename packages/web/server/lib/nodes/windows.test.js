@@ -79,6 +79,15 @@ describe('machines as the desktop list', () => {
     expect(readDesktopWindowsSync(directory).hosts).toEqual([]);
   });
 
+  it('round-trips the opt-in browser-window flag while keeping old hosts disabled', async () => {
+    const { directory, windows } = setup();
+    await windows.writeHosts([{ ...directHost, proxyBrowser: true }]);
+    expect(readDesktopWindowsSync(directory).hosts[0].proxyBrowser).toBe(true);
+
+    await windows.writeHosts([directHost]);
+    expect(readDesktopWindowsSync(directory).hosts[0].proxyBrowser).toBeUndefined();
+  });
+
   it('joins a window and a machine the hub already had into one row under the hub\'s id', async () => {
     const { directory, windows, registry } = setup();
     const { node: hubOnly } = await registry.add(enrollment({ routes: [{ kind: 'ssh', destination: 'studio', port: 3000 }] }));

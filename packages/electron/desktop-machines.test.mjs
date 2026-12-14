@@ -61,6 +61,17 @@ test('a v2.9.0 profile keeps its remote instances as machines, and settings.json
   expect(fs.readFileSync(settingsFilePath, 'utf8')).toBe(before);
 });
 
+test('a direct host browser-window preference survives desktop writes and can be cleared', async () => {
+  const { machines } = profile();
+  const direct = { ...v290Settings.desktopHosts[0], proxyBrowser: true };
+
+  await machines.writeHosts([direct]);
+  expect(machines.readHosts()).toEqual([expect.objectContaining(direct)]);
+
+  await machines.writeHosts([{ ...direct, proxyBrowser: false }]);
+  expect(machines.readHosts()[0]).not.toHaveProperty('proxyBrowser');
+});
+
 test('removing an SSH machine sends a window that started on it back to this computer', async () => {
   const { settingsFilePath, machines, manager } = profile();
   await machines.importFromSettings(v290Settings);

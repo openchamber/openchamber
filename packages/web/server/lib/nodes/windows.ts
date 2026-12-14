@@ -8,6 +8,7 @@ export interface DesktopHostEntry {
   label: string;
   url: string;
   apiUrl?: string;
+  proxyBrowser?: boolean;
   clientToken?: string;
   requestHeaders?: Record<string, string>;
   relay?: JsonRecord;
@@ -52,6 +53,7 @@ export const windowRoutes = (window: MachineWindow, secrets: WindowSecrets | und
 const hostOf = (node: NodeRecord, window: MachineWindow, secrets: WindowSecrets | undefined): DesktopHostEntry => {
   const host: DesktopHostEntry = { id: window.hostId, label: node.name, url: window.url, nodeId: node.id };
   if (window.apiUrl) host.apiUrl = window.apiUrl;
+  if (window.proxyBrowser) host.proxyBrowser = true;
   if (secrets?.clientToken) host.clientToken = secrets.clientToken;
   if (secrets?.requestHeaders && Object.keys(secrets.requestHeaders).length > 0) host.requestHeaders = secrets.requestHeaders;
   if (window.relay) host.relay = window.relay;
@@ -159,6 +161,7 @@ const upsertHost = (state: RegistryState, host: DesktopHostEntry, now: string) =
   if (!node.serverId && serverId) node.serverId = serverId;
   const window: MachineWindow = { hostId: host.id, url: host.url };
   if (host.apiUrl) window.apiUrl = host.apiUrl;
+  if (host.proxyBrowser) window.proxyBrowser = true;
   if (host.relay) window.relay = host.relay;
   const ssh = node.windows?.find((entry) => entry.hostId === host.id)?.ssh;
   if (ssh) window.ssh = ssh;

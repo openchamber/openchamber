@@ -111,6 +111,86 @@ for (const apiUrl of [undefined, 'http://192.0.2.10:3000/']) {
   });
 }
 
+test('saving a direct host with browser-window preference preserves its web URL', async () => {
+  host = { id: 'direct', label: 'Direct server', url: 'https://server.example.test/saved/app', apiUrl: 'https://server.example.test/api-native', proxyBrowser: true };
+  await render();
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Actions for Direct server"]')!.click());
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === 'Edit connection')!.click());
+  await act(async () => button('Save changes').click());
+  expect(saved[0]).toMatchObject({
+    url: 'https://server.example.test/saved/app',
+    apiUrl: 'https://server.example.test/api-native',
+    proxyBrowser: true,
+  });
+});
+
+test('equivalent API URL spelling preserves a direct host web URL', async () => {
+  host = {
+    id: 'direct', label: 'Direct server', url: 'https://server.example.test/saved/app',
+    apiUrl: 'https://server.example.test/api-native', proxyBrowser: true,
+  };
+  await render();
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Actions for Direct server"]')!.click());
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === 'Edit connection')!.click());
+  const urlInput = document.querySelector<HTMLInputElement>('[role="dialog"] input[placeholder="https://host:port"]');
+  if (!urlInput) throw new Error('URL field was not found');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')!.set!.call(urlInput, 'https://server.example.test:443/api-native');
+    urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => button('Save changes').click());
+  expect(saved[0]).toMatchObject({
+    url: 'https://server.example.test/saved/app',
+    apiUrl: 'https://server.example.test/api-native',
+    proxyBrowser: true,
+  });
+});
+
+test('changing a direct host address updates both saved URLs', async () => {
+  host = { id: 'direct', label: 'Direct server', url: 'https://server.example.test/saved/app', apiUrl: 'https://server.example.test/api-native' };
+  await render();
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Actions for Direct server"]')!.click());
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === 'Edit connection')!.click());
+  const urlInput = document.querySelector<HTMLInputElement>('[role="dialog"] input[placeholder="https://host:port"]');
+  if (!urlInput) throw new Error('URL field was not found');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')!.set!.call(urlInput, 'https://new.example.test/app');
+    urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => button('Save changes').click());
+  expect(saved[0]).toMatchObject({
+    url: 'https://new.example.test/app',
+    apiUrl: 'https://new.example.test/app',
+  });
+});
+
+test('editing an HTTP direct host does not offer the browser-window preference', async () => {
+  host = { id: 'direct', label: 'Direct server', url: 'http://192.0.2.20:3000' };
+  await render();
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Actions for Direct server"]')!.click());
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === 'Edit connection')!.click());
+  expect(document.querySelector('[role="dialog"] [role="switch"]')).toBeNull();
+});
+
+test('changing an opted-in direct host to HTTP clears the browser-window preference', async () => {
+  host = { id: 'direct', label: 'Direct server', url: 'https://server.example.test/app', proxyBrowser: true };
+  await render();
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Actions for Direct server"]')!.click());
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === 'Edit connection')!.click());
+  const urlInput = document.querySelector<HTMLInputElement>('[role="dialog"] input[placeholder="https://host:port"]');
+  if (!urlInput) throw new Error('URL field was not found');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')!.set!.call(urlInput, 'http://server.example.test/app');
+    urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => button('Save changes').click());
+  expect(saved[0]).toMatchObject({
+    url: 'http://server.example.test/app',
+    apiUrl: 'http://server.example.test/app',
+  });
+  expect(saved[0]?.proxyBrowser).toBeUndefined();
+});
+
 for (const status of ['wrong-service', 'incompatible'] as const) {
   test(`shows a connected host when direct is ${status} and relay answers`, async () => {
     host = { ...host, apiUrl: 'http://192.0.2.10:3000/' };

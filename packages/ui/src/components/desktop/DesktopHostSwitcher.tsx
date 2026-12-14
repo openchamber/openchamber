@@ -635,7 +635,7 @@ export function DesktopHostSwitcherDialog({
         }
         finishSshWindowConnect(host);
       }
-      if (host.relay && host.id !== LOCAL_HOST_ID) {
+      if ((host.relay || (isElectronShell() && host.proxyBrowser && !host.sshForwarded && !sshHostIds[host.id])) && host.id !== LOCAL_HOST_ID) {
         await desktopOpenNewWindowForHost(host.id).catch(reportFailure);
         return;
       }
@@ -857,7 +857,7 @@ export function DesktopHostSwitcherDialog({
                         'flex items-center gap-2 flex-1 min-w-0 text-start',
                         isEditing && 'pointer-events-none opacity-70'
                       )}
-                      onClick={() => void handleSwitch(host)}
+                      onClick={() => void (isElectronShell() && host.proxyBrowser ? openInNewWindow(host) : handleSwitch(host))}
                       disabled={switchingHostId === host.id}
                       aria-label={t('desktopHostSwitcher.actions.switchToAria', { instance: displayLabel })}
                     >
@@ -953,14 +953,14 @@ export function DesktopHostSwitcherDialog({
                               e.stopPropagation();
                               void openInNewWindow(host);
                             }}
-                            disabled={isBlockedDisplayStatus(statusKind) || switchingHostId === host.id || openingHostIds.has(host.id)}
+                            disabled={(isBlockedDisplayStatus(statusKind) && !host.proxyBrowser) || switchingHostId === host.id || openingHostIds.has(host.id)}
                             aria-label={t('desktopHostSwitcher.actions.openInNewWindowAria')}
                           >
                             {openingHostIds.has(host.id) ? <Spinner className="h-4 w-4" /> : <Icon name="window" className="h-4 w-4" />}
                           </button>
                         </TooltipTrigger>
                         <TooltipContent sideOffset={6}>
-                          {isBlockedDisplayStatus(statusKind)
+                          {isBlockedDisplayStatus(statusKind) && !host.proxyBrowser
                             ? t('desktopHostSwitcher.state.instanceUnreachable')
                             : t('desktopHostSwitcher.actions.openInNewWindow')}
                         </TooltipContent>

@@ -1,4 +1,6 @@
 import { areRemoteMachinesBlocked, watchEnterprisePolicy } from '@openchamber/web/server/lib/enterprise-mode.js';
+import { isProxyBrowserEligible } from './proxy-browser-security.mjs';
+import { createProxyBrowserWindowOpener } from './proxy-browser-window.mjs';
 
 const REMOTE_HOSTS_POLICY_MESSAGE = 'Your organization\'s policy turns off other machines on this computer. An administrator can allow them with "remoteMachines": true in the policy file.';
 
@@ -33,10 +35,12 @@ export function createRemoteHostsPolicy({
   showWindow,
   dialog,
   log,
+  isLocalSender,
   isPolicyBlocking = areRemoteMachinesBlocked,
   watchPolicy = watchEnterprisePolicy,
 }) {
   const isBlocked = () => isPolicyBlocking();
+  const openProxyBrowserWindow = createProxyBrowserWindowOpener({ BrowserWindow, isBlocked, isLocalSender });
   let serverUrlRefused = false;
   const isRemoteRuntime = (config) => Boolean(config?.relayHostId) || (Boolean(trimmed(config?.apiBaseUrl)) && !isLocalUrl(config.apiBaseUrl));
   const isRemoteRuntimeKey = (rawKey) => {
@@ -47,7 +51,7 @@ export function createRemoteHostsPolicy({
     const url = URL.parse(address);
     return Boolean(url && (url.protocol === 'http:' || url.protocol === 'https:') && !isLocalUrl(address) && url.origin !== originOf(localUiUrl()));
   };
-  const showsRemoteHost = (window) => isRemoteRuntimeKey(window.__ocRuntimeKey) || isRemoteRuntime(window.__ocRuntimeConfig);
+  const showsRemoteHost = (window) => Boolean(window.__ocProxyHostId) || isRemoteRuntimeKey(window.__ocRuntimeKey) || isRemoteRuntime(window.__ocRuntimeConfig);
   const localPageFor = (url, remoteApiBaseUrl) => {
     const origin = originOf(url);
     return !url || isPackagedUiUrl(url) || origin === null || origin !== originOf(remoteApiBaseUrl) ? url : localUiUrl();
@@ -55,6 +59,10 @@ export function createRemoteHostsPolicy({
 
   const resetWindowToLocal = (window) => {
     if (!window || window.isDestroyed()) return;
+    if (window.__ocProxyHostId) {
+      window.destroy();
+      return;
+    }
     if (window === mainWindow()) {
       void switchMainWindowToLocal().catch((error) => log.warn('[remote-hosts] the main window did not return to this computer:', error));
       return;
@@ -90,6 +98,8 @@ export function createRemoteHostsPolicy({
 
   return {
     isBlocked,
+    isProxyBrowserEligible,
+    openProxyBrowserWindow,
 
     effectiveHostsConfig: (config) => (isBlocked() ? { ...config, defaultHostId: localHostId } : config),
 

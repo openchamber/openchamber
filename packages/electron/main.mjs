@@ -597,7 +597,7 @@ const askLocalMachines = (method, pathname) => {
 };
 const desktopMachines = createDesktopMachines({ settingsFilePath: settingsFilePath(), sanitizeSshInstance: (instance) => sshManager.sanitizeInstance(instance), onWindowsChanged: () => askLocalMachines('POST', '/api/openchamber/nodes/link'), onMachinesRemoved: (ids) => ids.forEach((id) => askLocalMachines('DELETE', `/api/openchamber/nodes/${id}?pending=1`)), log });
 const remoteHosts = createRemoteHostsPolicy({
-  localHostId: LOCAL_HOST_ID, BrowserWindow, dialog, log, showWindow: (window) => showWindow(window),
+  localHostId: LOCAL_HOST_ID, BrowserWindow, dialog, log, isLocalSender: (contents) => isLocalSender(contents), showWindow: (window) => showWindow(window),
   hasLocalServer: () => Boolean(state.sidecarUrl), exitApp: () => app.quit(),
   isLocalUrl: (url) => isLocalRuntimeUrl(url), isPackagedUiUrl: (url) => url.startsWith(`${packagedUiOrigin()}/`),
   localUiUrl: () => (shouldUsePackagedUi() ? buildPackagedUiUrl('/index.html') : state.localUiUrl || state.sidecarUrl || ''),
@@ -4399,7 +4399,7 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
       const config = readDesktopHostsConfig();
       const host = config.hosts.find((entry) => entry.id === hostId);
       if (!host) throw new Error('Host not found');
-      await openHostWindow(host);
+      await (remoteHosts.isProxyBrowserEligible(host) ? remoteHosts.openProxyBrowserWindow(host, senderWebContents) : openHostWindow(host));
       return null;
     }
 

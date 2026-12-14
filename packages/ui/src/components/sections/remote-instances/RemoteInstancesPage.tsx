@@ -66,6 +66,7 @@ import {
   redactSensitiveUrl,
   resolveDesktopHostUrl,
   relayHostDisplayUrl,
+  withDirectHostEdit,
   type DesktopHost,
   type DesktopHostRelay,
 } from '@/lib/desktopHosts';
@@ -484,6 +485,7 @@ export const RemoteInstancesPage: React.FC = () => {
   const [directEditUrl, setDirectEditUrl] = React.useState('');
   const [directEditToken, setDirectEditToken] = React.useState('');
   const [directEditHeaders, setDirectEditHeaders] = React.useState<HeaderDraft[]>([]);
+  const [directEditProxyBrowser, setDirectEditProxyBrowser] = React.useState(false);
   const directEditingHost = directEditingId ? directHosts.find((host) => host.id === directEditingId) ?? null : null;
   const directEditingRelayOnly = directEditingHost ? isRelayOnlyHost(directEditingHost) : false;
   const [remoteClients, setRemoteClients] = React.useState<RemoteClientRecord[]>([]);
@@ -743,6 +745,7 @@ export const RemoteInstancesPage: React.FC = () => {
     setDirectEditUrl(host.apiUrl || host.url);
     setDirectEditToken(host.clientToken || '');
     setDirectEditHeaders(readRequestHeaderDrafts(host.requestHeaders));
+    setDirectEditProxyBrowser(host.proxyBrowser === true);
     setDirectError(null);
   }, []);
 
@@ -762,21 +765,14 @@ export const RemoteInstancesPage: React.FC = () => {
     }
     const url = resolved.persistedUrl;
     const nextHosts = directHosts.map((host) => host.id === directEditingId
-      ? {
-        ...host,
-        label: directEditLabel.trim() || redactSensitiveUrl(url),
-        url,
-        apiUrl: url,
-        clientToken: directEditToken.trim() || undefined,
-        requestHeaders: buildRequestHeaders(directEditHeaders),
-      }
+      ? withDirectHostEdit(host, url, { label: directEditLabel.trim() || redactSensitiveUrl(url), clientToken: directEditToken.trim() || undefined, requestHeaders: buildRequestHeaders(directEditHeaders), proxyBrowser: directEditProxyBrowser })
       : host);
     if (!await persistDirectHosts(nextHosts, directDefaultHostId)) return;
     setDirectEditingId(null);
     if (resolved.redeemUrl) {
       navigateToUrl(resolved.redeemUrl);
     }
-  }, [directDefaultHostId, directEditHeaders, directEditLabel, directEditToken, directEditUrl, directEditingHost, directEditingId, directEditingRelayOnly, directHosts, persistDirectHosts, t]);
+  }, [directDefaultHostId, directEditHeaders, directEditLabel, directEditProxyBrowser, directEditToken, directEditUrl, directEditingHost, directEditingId, directEditingRelayOnly, directHosts, persistDirectHosts, t]);
 
   const createSshInstanceFromDialog = React.useCallback(async () => {
     const command = sshCommandDraft.trim();
@@ -1573,6 +1569,7 @@ export const RemoteInstancesPage: React.FC = () => {
                 </Button>
               </div>
               </>}
+              {directEditingHost && !directEditingHost.relay && !directEditingHost.sshForwarded && normalizeHostUrl(directEditingHost.url)?.startsWith('https://') ? <label className="flex items-start gap-2 text-sm"><Switch checked={directEditProxyBrowser} onCheckedChange={setDirectEditProxyBrowser} disabled={directSaving} /><span>{t('settings.remoteInstances.direct.proxyBrowser.label')}<span className="mt-1 block text-muted-foreground">{t('settings.remoteInstances.direct.proxyBrowser.info')}</span></span></label> : null}
               <div className="flex justify-end gap-2">
                 <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={() => setDirectEditingId(null)} disabled={directSaving}>{t('settings.common.actions.cancel')}</Button>
                 <Button type="submit" size="xs" className="!font-normal" disabled={directSaving}>{t('settings.common.actions.saveChanges')}</Button>

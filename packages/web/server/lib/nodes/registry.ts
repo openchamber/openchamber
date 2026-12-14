@@ -27,6 +27,7 @@ const windowSchema = z.object({
   hostId: z.string().min(1),
   url: z.string(),
   apiUrl: z.string().optional(),
+  proxyBrowser: z.boolean().optional(),
   relay: jsonRecordSchema.optional(),
   ssh: jsonRecordSchema.optional(),
 });

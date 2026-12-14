@@ -50,9 +50,10 @@ export const buildStoredHostEntry = (entry) => {
   const directUrl = normalizeHostUrl(entry?.url);
   const learnedApiUrl = normalizeHostUrl(entry?.apiUrl);
   const instanceId = typeof entry?.instanceId === 'string' ? entry.instanceId.trim() : '';
+  const proxyBrowserField = entry?.proxyBrowser === true ? { proxyBrowser: true } : {};
 
   const stored = directUrl
-    ? { id, label: labelRaw || directUrl, url: directUrl, apiUrl: learnedApiUrl || directUrl, ...tokenField, ...headerFields, ...relayField }
+    ? { id, label: labelRaw || directUrl, url: directUrl, apiUrl: learnedApiUrl || directUrl, ...tokenField, ...headerFields, ...relayField, ...proxyBrowserField }
     : relay ? { id, label: labelRaw || `relay://${relay.serverId}`, url: `relay://${relay.serverId}`, ...tokenField, ...headerFields, relay } : null;
   if (!stored) return null;
   if (!directUrl && learnedApiUrl) stored.apiUrl = learnedApiUrl;

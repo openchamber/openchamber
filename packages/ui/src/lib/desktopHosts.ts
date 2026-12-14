@@ -38,6 +38,7 @@ export type DesktopHost = {
   label: string;
   url: string;
   apiUrl?: string;
+  proxyBrowser?: boolean;
   clientToken?: string;
   requestHeaders?: Record<string, string>;
   relay?: DesktopHostRelay;
@@ -326,6 +327,21 @@ export const normalizeHostUrl = (raw: string): string | null => {
   }
 };
 
+export const withDirectHostEdit = (
+  host: DesktopHost,
+  url: string,
+  edit: Pick<DesktopHost, 'label' | 'clientToken' | 'requestHeaders'> & { proxyBrowser: boolean },
+): DesktopHost => {
+  const currentAddress = normalizeHostUrl(host.apiUrl || host.url);
+  const next: DesktopHost = { ...host, ...edit };
+  if (!currentAddress || new URL(currentAddress).href !== new URL(url).href) {
+    next.url = url;
+    next.apiUrl = url;
+  }
+  next.proxyBrowser = edit.proxyBrowser && next.url.startsWith('https://') ? true : undefined;
+  return next;
+};
+
 export const resolveDesktopHostUrl = (raw: string): DesktopHostUrlResolution | null => {
   const normalized = normalizeHostUrl(raw);
   if (!normalized) return null;
@@ -436,6 +452,7 @@ const parseHost = (value: unknown): DesktopHost | null => {
     ...(requestHeaders ? { requestHeaders } : {}),
     ...(relay ? { relay } : {}),
   };
+  if (value.proxyBrowser === true) host.proxyBrowser = true;
   if (value.sshForwarded === true) host.sshForwarded = true;
   const instanceId = readString(value, 'instanceId')?.trim();
   if (instanceId) host.instanceId = instanceId;
