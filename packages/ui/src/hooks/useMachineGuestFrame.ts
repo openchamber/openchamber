@@ -1,19 +1,20 @@
 import React from 'react';
 import type { HostMessage, HostReadyContext } from '@openchamber/sdk';
-import { guestMessageSchema } from '@openchamber/sdk/schemas';
 
 import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { guestMay } from '@/lib/guests/capabilities';
+import { guardKeyboard } from '@/lib/guests/frame-keyboard';
 import { createGuestFrameSubscriptions } from '@/lib/guests/frame-subscriptions';
 import { pushGuestHostState } from '@/lib/guests/host-bridge';
 import { answerMachineGuest } from '@/lib/guests/machine-bridge';
+import { MACHINE_FRAME_CLICKED, machineFrameClickedSchema, machineFrameMessageSchema } from '@/lib/guests/machine-client';
 import { machineGuestOfMode } from '@/lib/guests/machine-store';
 import { subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { machinePluginMode } from '@/lib/surfaces/modes';
 
-type MachineGuestFrame = { nodeId: string; guestId: string; page: string | null; isolated: boolean | null; ready: HostReadyContext | null };
+type MachineGuestFrame = { nodeId: string; guestId: string; page: string | null; isolated: boolean | null; ready: HostReadyContext | null; onKeyboardTaken: () => void };
 
-export const useMachineGuestFrame = ({ nodeId, guestId, page, isolated, ready }: MachineGuestFrame) => {
+export const useMachineGuestFrame = ({ nodeId, guestId, page, isolated, ready, onKeyboardTaken }: MachineGuestFrame) => {
   const iframeRef = React.useRef<HTMLIFrameElement>(null);
   const postRef = React.useRef<((message: HostMessage) => void) | null>(null);
   const readyRef = React.useRef(ready);
@@ -21,6 +22,8 @@ export const useMachineGuestFrame = ({ nodeId, guestId, page, isolated, ready }:
   const showChat = useMobileAppActions()?.showChat;
   const showChatRef = React.useRef(showChat);
   showChatRef.current = showChat;
+  const onKeyboardTakenRef = React.useRef(onKeyboardTaken);
+  onKeyboardTakenRef.current = onKeyboardTaken;
 
   const pushState = React.useCallback(() => {
     const context = readyRef.current;
@@ -41,23 +44,27 @@ export const useMachineGuestFrame = ({ nodeId, guestId, page, isolated, ready }:
       subscriptions.clearSubscriptions();
     };
     postRef.current = post;
+    const keyboard = guardKeyboard(frame, () => frame.contentWindow?.postMessage(MACHINE_FRAME_CLICKED, '*'), () => onKeyboardTakenRef.current());
     const onMessage = (event: MessageEvent) => {
       if (!open || event.source !== frame.contentWindow) return;
-      const parsed = guestMessageSchema.safeParse(event.data);
+      const answered = machineFrameClickedSchema.safeParse(event.data);
+      if (answered.success) keyboard.answer(answered.data.clicked);
+      const parsed = machineFrameMessageSchema.safeParse(event.data);
       if (!parsed.success) return;
-      if (parsed.data.type === 'hello') {
+      const { message, clicked } = parsed.data;
+      if (message.type === 'hello') {
         subscriptions.clearSubscriptions();
         pushState();
         return;
       }
-      void answerMachineGuest(parsed.data, {
+      void answerMachineGuest(message, {
         nodeId,
         guestId,
         subscriptions,
         post,
         isOpen: () => open,
         showChat: showChatRef.current,
-        clicked: () => navigator.userActivation?.isActive === true && document.activeElement === frame,
+        clicked: clicked && document.activeElement === frame,
         maySeeSessions: () => guestMay(machineGuestOfMode(machinePluginMode(nodeId, guestId)), 'sessions'),
       }).then((reply) => { if (reply) post(reply); });
     };
@@ -67,6 +74,7 @@ export const useMachineGuestFrame = ({ nodeId, guestId, page, isolated, ready }:
     });
     return () => {
       close();
+      keyboard.stop();
       stopRuntime();
       window.removeEventListener('message', onMessage);
     };

@@ -24,7 +24,7 @@ export const MachinePluginPane: React.FC<{ nodeId: string; guestId: string }> = 
   const mark = useNodeMark(nodeId);
   const offline = isNodeUnreachable(mark);
   const isolated = usePreviewFramesIsolated();
-  const { guest, key, html, failed, retry, drop } = useMachinePage(nodeId, guestId, offline, isolated);
+  const { guest, key, html, failed, tookKeyboard, retry, drop, closeForKeyboard } = useMachinePage(nodeId, guestId, offline, isolated);
   const theme = useHostTheme();
   const device = useHostDevice();
   const folder = useEffectiveDirectory() ?? null;
@@ -48,7 +48,7 @@ export const MachinePluginPane: React.FC<{ nodeId: string; guestId: string }> = 
     features: {},
   } : null), [busy, device, folder, here, locale, nodeId, session, theme]);
 
-  const { iframeRef, pushState } = useMachineGuestFrame({ nodeId, guestId, page: html, isolated, ready });
+  const { iframeRef, pushState } = useMachineGuestFrame({ nodeId, guestId, page: html, isolated, ready, onKeyboardTaken: closeForKeyboard });
   const loadedRef = React.useRef<string | null>(null);
   const onLoad = () => {
     if (loadedRef.current === key) drop();
@@ -74,7 +74,7 @@ export const MachinePluginPane: React.FC<{ nodeId: string; guestId: string }> = 
         />
       ) : (
         <div className="flex h-full items-center justify-center gap-3 px-6 text-sm text-muted-foreground">
-          {isolated === false ? t('contextPanel.browser.unsafeWebView') : failed ? t('contextPanel.plugin.loadFailed') : t('common.loading')}
+          {isolated === false ? t('contextPanel.browser.unsafeWebView') : tookKeyboard ? t('contextPanel.plugin.tookKeyboard') : failed ? t('contextPanel.plugin.loadFailed') : t('common.loading')}
           {failed ? <Button type="button" variant="outline" size="sm" onClick={retry}>{t('terminalView.actions.tryAgain')}</Button> : null}
         </div>
       )}

@@ -1,5 +1,5 @@
 import { guestFramePolicy, resolveHostRequestErrorCode, type GuestServiceRequest, type GuestStorageRequest, type GuestStorageResult, type HostRequestErrorCode, type ServiceStatus } from '@openchamber/sdk';
-import { guestStorageResultSchema } from '@openchamber/sdk/schemas';
+import { guestMessageSchema, guestStorageResultSchema } from '@openchamber/sdk/schemas';
 import { z } from 'zod';
 
 import { inlineRelayHtmlDocument } from '@/lib/relay/inline-document';
@@ -18,12 +18,18 @@ const PAGE_POLICY = `<meta http-equiv="Content-Security-Policy" content="${MACHI
 
 const attributeText = (value: string): string => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
 
+export const MACHINE_FRAME_CLICKED = 'clicked?';
+
 // external: https://www.w3.org/TR/CSP3/#directive-frame-src A page's own policy does not stop it from navigating its frame; the policy of the document around the frame does.
 export const machineFrameDocument = (page: string): string => `<!doctype html><html><head>${PAGE_POLICY}<meta name="color-scheme" content="light dark">`
   + '<style>html,body,iframe{display:block;width:100%;height:100%;margin:0;border:0;overflow:hidden}</style></head>'
   + `<body><iframe sandbox="allow-scripts" srcdoc="${attributeText(`<!doctype html>${PAGE_POLICY}${page}`)}"></iframe>`
-  + '<script>addEventListener("message",(event)=>{const page=document.querySelector("iframe").contentWindow;'
-  + 'if(event.source===page)parent.postMessage(event.data,"*");else if(event.source===parent)page.postMessage(event.data,"*");});</script></body></html>';
+  + '<script>addEventListener("message",(event)=>{const page=document.querySelector("iframe").contentWindow,clicked=navigator.userActivation?.isActive===true;'
+  + `if(event.source===page)parent.postMessage({message:event.data,clicked},"*");else if(event.source===parent&&event.data==="${MACHINE_FRAME_CLICKED}")parent.postMessage({clicked},"*");`
+  + 'else if(event.source===parent)page.postMessage(event.data,"*");});</script></body></html>';
+
+export const machineFrameMessageSchema = z.object({ message: guestMessageSchema, clicked: z.boolean() });
+export const machineFrameClickedSchema = z.strictObject({ clicked: z.boolean() });
 
 const route = (nodeId: string): string => `/api/openchamber/nodes/${nodeId}/guests`;
 

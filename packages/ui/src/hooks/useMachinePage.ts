@@ -1,9 +1,10 @@
 import React from 'react';
+import { flushSync } from 'react-dom';
 
 import { loadMachineGuestDocument } from '@/lib/guests/machine-client';
 import { useMachineGuest } from '@/lib/guests/machine-store';
 
-type Page = { key: string; html: string } | { key: string; html: null };
+type Page = { key: string; html: string } | { key: string; html: null; tookKeyboard?: true };
 
 export const useMachinePage = (nodeId: string, guestId: string, offline: boolean, isolated: boolean | null) => {
   const guest = useMachineGuest(nodeId, guestId);
@@ -23,12 +24,22 @@ export const useMachinePage = (nodeId: string, guestId: string, offline: boolean
 
   const current = page?.key === key ? page : null;
   const failed = current?.html === null;
+  const tookKeyboard = current?.html === null && current.tookKeyboard === true;
   const retry = React.useCallback(() => setAttempt((value) => value + 1), []);
   const missedRef = React.useRef(false);
   React.useEffect(() => {
     if (missedRef.current && !offline) retry();
-    missedRef.current = failed && offline;
-  }, [failed, offline, retry]);
+    missedRef.current = failed && !tookKeyboard && offline;
+  }, [failed, offline, retry, tookKeyboard]);
 
-  return { guest, key, html: current?.html ?? null, failed, retry, drop: () => setPage({ key, html: null }) };
+  return {
+    guest,
+    key,
+    html: current?.html ?? null,
+    failed,
+    tookKeyboard,
+    retry,
+    drop: () => setPage({ key, html: null }),
+    closeForKeyboard: () => flushSync(() => setPage({ key, html: null, tookKeyboard: true })),
+  };
 };
