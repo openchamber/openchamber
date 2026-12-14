@@ -493,9 +493,15 @@ const windowProperties = {
   },
   focus: { value: () => { if (desktopAvailable) currentWindow().focus(); }, writable: true },
   close: { value: () => { if (desktopAvailable) currentWindow().close(); }, writable: true },
+  // The host has no idle signal, so an idle period starts on a timer turn, before
+  // any timeout. As in a browser, the deadline's timeRemaining() counts down that
+  // period, 50 ms at most (https://w3c.github.io/requestidlecallback/).
   requestIdleCallback: {
-    value: (callback: (deadline: { didTimeout: boolean; timeRemaining(): number }) => void, options?: { timeout?: number }) =>
-      setTimeout(() => callback({ didTimeout: false, timeRemaining: () => 50 }), Math.min(options?.timeout ?? 1, 50)),
+    value: (callback: (deadline: { readonly didTimeout: boolean; timeRemaining(): number }) => void, options?: { timeout?: number }) =>
+      setTimeout(() => {
+        const end = Date.now() + 50;
+        callback({ didTimeout: false, timeRemaining: () => Math.max(0, end - Date.now()) });
+      }, Math.min(options?.timeout ?? 1, 50)),
     writable: true,
   },
   cancelIdleCallback: { value: (handle: ReturnType<typeof setTimeout>) => clearTimeout(handle), writable: true },
@@ -606,6 +612,8 @@ declare global {
   interface Window {
     screen: typeof windowProperties.screen.value;
     open: typeof windowProperties.open.value;
+    requestIdleCallback: typeof windowProperties.requestIdleCallback.value;
+    cancelIdleCallback: typeof windowProperties.cancelIdleCallback.value;
   }
 
   interface Node {

@@ -69,6 +69,13 @@ A case hands a module partial inputs (a session with only the fields the functio
 
 QuickJS's `localeCompare` compares code points (`"a".localeCompare("B")` is 1, Bun's ICU says -1) and ignores `numeric`; NSH's `Intl` has no PluralRules, Collator or Segmenter, `Intl.DateTimeFormat()` without `new` throws, and some locales format as English. A module calling them diverges on inputs its tests do not try. It stays with class b until NSH's own formatters (`src/lib/i18n/intl`) back it: with `--install` and the host adapters' install, the five constructors and `Intl.Collator` (on the platform collator, `src/host/collator.ts`) called with `new` are let through and the module is proven like any other; `localeCompare` is let through only once `patches/nsh/series` holds `nsh-js-locale-compare-hook.patch` and `ext/openchamber-native` turns on `locale-compare-hook` by default, which put the platform collator behind it; `toLocale*String`, `Segmenter` and calls without `new` stay out, since NSH's hardened bundles freeze the prototypes they live on or the host has no replacement.
 
+## Why some linked tests are left out
+
+A linked test is left out of a module's row in `candidates.tsv` when QuickJS cannot load or run it for a reason in the test itself, and the module's other linked tests run.
+
+- `components/session/sidebar/sessions/sessionNodeItemUtils.test.ts` and `sync/session-ui-store.test.js` (unlinked from `lib/sessionPins` and `stores/useSessionDisplayStore`): each file sets `opencodeClient.getFilesystemHomeInfo` to a fixed home at its end and then awaits `ensureChatsRootDirectory()`. Where `window` exists, `stores/useDirectoryStore` already asked for the chats root while the file's imports loaded, and `lib/chatDirectories` caches that request, so the file awaits the runtime's answer instead of its own home. Bun has no `window` and never asks. No answer from the host can match: with no server the request fails and the file throws while it loads, and with a home the cases that hold paths under the fixed home record other values.
+- `sync/session-pins.test.ts` (unlinked from `lib/sessionPins`): it replaces an export of `./session-archive-batch` with `spyOn` on the module's namespace object. Bun allows that; in NSH's bundle the export is not configurable, so the case fails with `TypeError: property is not configurable` before it reaches the module.
+
 ## The runner's edges
 
 - A runtime whose `crypto` is frozen keeps its own `randomUUID`; cases that call it record different ids in the two Bun runs and show up as unstable.
