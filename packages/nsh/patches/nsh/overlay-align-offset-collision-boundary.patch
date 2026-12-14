@@ -1,0 +1,1180 @@
+diff --git a/crates/nsh-base/src/menu.rs b/crates/nsh-base/src/menu.rs
+index 46fbdbd..9de706c 100644
+--- a/crates/nsh-base/src/menu.rs
++++ b/crates/nsh-base/src/menu.rs
+@@ -42,11 +42,12 @@ use std::{
+ };
+ 
+ use nsh_core::{
+-    AccessibilityState, Checked, ContextMenuEvent, JsonValue, PointerType, TouchEvent, TouchPhase,
+-    element::{OrderWatch, Style, watch_order},
++    AccessibilityState, Checked, ContextMenuEvent, EdgeInsets, JsonValue, PointerType, TouchEvent,
++    TouchPhase,
++    element::{ElementTarget, OrderWatch, Style, watch_order},
+     geometry::Axis,
+     keymap::When,
+-    overlay::OverlayAnchor,
++    overlay::{OverlayAnchor, SideCollision},
+     platform::{CONTEXT_MENU_COMPONENT, Idiom, Os},
+     prelude::*,
+     time::now,
+@@ -1656,6 +1657,10 @@ struct Surface {
+     align: Prop<Align>,
+     offset: Prop<Points>,
+     margin: Prop<Points>,
++    align_offset: Prop<Points>,
++    side_collision: Prop<SideCollision>,
++    collision_boundary: Prop<Option<ElementTarget>>,
++    collision_padding: Prop<Option<EdgeInsets>>,
+     popup_class: Prop<Option<SharedString>>,
+     popup_style: Prop<Style>,
+     popup_starting_class: Prop<Option<SharedString>>,
+@@ -1936,15 +1941,23 @@ fn surface(
+                 // focus was: in the menu, or outside it in a menu a
+                 // pointer opened that the focus never entered.
+                 let tab = tabbed.take();
+-                if tab.is_none() && !inside {
+-                    return;
+-                }
+-                if open.take_closed_by() == Some(OpenChangeReason::PressOutside) {
++                // Not as the pointer moved to another menu of a bar, whose
++                // own focus that is.
++                let reason = open.take_closed_by();
++                if reason == Some(OpenChangeReason::Hover) {
+                     return;
+                 }
+                 match tab {
+                     Some(forward) => anchor.focus_past(presence.popup(), forward),
+-                    None => anchor.focus_back(presence.popup()),
++                    None if inside && reason != Some(OpenChangeReason::PressOutside) => {
++                        anchor.focus_back(presence.popup())
++                    }
++                    // The focus was never in it (a pointer opened it), or a
++                    // press outside closed it: the trigger's again unless
++                    // another view took it (the field the press focused),
++                    // as floating-ui gives it back only from the popup or
++                    // the page's body.
++                    None => anchor.focus_back_if_free(presence.popup()),
+                 }
+             },
+         );
+@@ -2149,6 +2162,10 @@ fn surface(
+                 .align(parts.align)
+                 .offset(parts.offset)
+                 .margin(parts.margin)
++                .align_offset(parts.align_offset)
++                .side_collision(parts.side_collision)
++                .collision_boundary(parts.collision_boundary)
++                .collision_padding(parts.collision_padding)
+                 .role(AccessibilityRole::Menu)
+                 // Never past the room on its side: its items scroll. Until
+                 // the core says where it went, the window bounds it.
+@@ -2202,6 +2219,26 @@ pub struct MenuProps {
+     /// As a popup: the distance it keeps from the edges of the safe area.
+     #[prop(default)]
+     pub margin: Prop<Points>,
++    /// As a popup: how far it moves along the trigger's side from where
++    /// `align` puts it (Base UI's and Radix's `alignOffset`): toward the
++    /// end with `"start"` and `"center"`, toward the start with `"end"`.
++    #[prop(default)]
++    pub align_offset: Prop<Points>,
++    /// As a popup: what it does when the trigger's side has no room for it,
++    /// `"flip"` (default: the other side), `"shift"` or `"none"` (Base UI's
++    /// `collisionAvoidance.side`).
++    #[prop(default)]
++    pub collision_side: Prop<SideCollision>,
++    /// As a popup: an element it is kept inside as well as the safe area
++    /// (TS: a `ViewRef`; Base UI's and Radix's `collisionBoundary`), as a
++    /// composer's menu stays inside the chat column.
++    #[prop(default)]
++    pub collision_boundary: Prop<Option<ElementTarget>>,
++    /// As a popup: the distance it keeps from each edge of the area it is
++    /// kept in, instead of `margin` (Base UI's and Radix's
++    /// `collisionPadding`).
++    #[prop(default)]
++    pub collision_padding: Prop<Option<EdgeInsets>>,
+     /// The classes of the popup the items are in, or of the sheet; its
+     /// submenus' popups take them too.
+     pub popup_class: Prop<Option<SharedString>>,
+@@ -2377,6 +2414,10 @@ pub fn Menu(props: MenuProps, cx: Scope<MenuEvent>) -> impl IntoElement {
+         align: props.align,
+         offset: props.offset,
+         margin: props.margin,
++        align_offset: props.align_offset,
++        side_collision: props.collision_side,
++        collision_boundary: props.collision_boundary,
++        collision_padding: props.collision_padding,
+         popup_class: props.popup_class,
+         popup_style: props.popup_style,
+         popup_starting_class: props.popup_starting_class,
+@@ -2509,6 +2550,15 @@ pub struct ContextMenuProps {
+     /// As a popup: the gap between the pointer and the popup.
+     #[prop(default)]
+     pub offset: Prop<Points>,
++    /// As a popup: how far it moves along its side from the pointer (Base
++    /// UI's context menus: 2 toward the end).
++    #[prop(default)]
++    pub align_offset: Prop<Points>,
++    /// As a popup: what it does when there is no room below the pointer,
++    /// `"flip"` (default: above it), `"shift"` (stays below and moves up
++    /// into the window, as Base UI's context menus) or `"none"`.
++    #[prop(default)]
++    pub collision_side: Prop<SideCollision>,
+     /// As a popup: the distance it keeps from the edges of the safe area.
+     #[prop(default)]
+     pub margin: Prop<Points>,
+@@ -2671,6 +2721,10 @@ pub fn ContextMenu(props: ContextMenuProps, cx: Scope<ContextMenuEvents>) -> imp
+         align: Prop::from(Align::Start),
+         offset: props.offset,
+         margin: props.margin,
++        align_offset: props.align_offset,
++        side_collision: props.collision_side,
++        collision_boundary: Prop::from(None::<ElementTarget>),
++        collision_padding: Prop::from(None::<EdgeInsets>),
+         popup_class: props.popup_class,
+         popup_style: props.popup_style,
+         popup_starting_class: props.popup_starting_class,
+@@ -3419,6 +3473,17 @@ pub struct SubmenuProps {
+     /// As a popup: the gap between the menu around it and its popup.
+     #[prop(default)]
+     pub offset: Prop<Points>,
++    /// As a popup: how far it moves down from where its first item is
++    /// level with its row (Base UI's and Radix's `alignOffset` beside the
++    /// row: the popup's padding and border puts its own edge level with
++    /// the row, as theirs is).
++    #[prop(default)]
++    pub align_offset: Prop<Points>,
++    /// As a popup: its own classes instead of its menu's `popupClass` (a
++    /// submenu narrower than its menu, as Base UI's and Radix's
++    /// `SubContent` takes classes of its own). Its states' looks stay its
++    /// menu's.
++    pub popup_class: Prop<Option<SharedString>>,
+     /// The item that opens it, among its menu's items.
+     pub trigger: Prop<Option<Slot>>,
+     /// As a sheet: the row above its items that returns to the items it
+@@ -3486,7 +3551,14 @@ pub fn Submenu(props: SubmenuProps, cx: Scope<SubmenuEvent>) -> impl IntoElement
+             }
+     });
+     let sub_open = computed(move || wanted.get() && !away.get());
+-    let presence = PopupPresence::new(move || sub_open.get(), menu.looks);
++    let looks = match props.popup_class.with_untracked(|c| c.is_some()) {
++        true => StateLooks {
++            class: Some(props.popup_class),
++            ..menu.looks
++        },
++        false => menu.looks,
++    };
++    let presence = PopupPresence::new(move || sub_open.get(), looks);
+     // A sheet's: while its items are on the path.
+     let open = match sheet {
+         true => computed(move || around.get() && path.with(|p| p.contains(&id))),
+@@ -3738,7 +3810,11 @@ pub fn Submenu(props: SubmenuProps, cx: Scope<SubmenuEvent>) -> impl IntoElement
+         if inside.replace(false) {
+             leave();
+         } else {
++            // The pointer opened it and the focus never came in: its row
++            // takes it unless another view did (floating-ui's focus
++            // manager on the web).
+             request(false, OpenChangeReason::Cancel);
++            anchor.focus_back_if_free(presence.popup());
+         }
+     };
+     // Where the keyboard focus is among its items, and the submenu made in
+@@ -3927,6 +4003,7 @@ pub fn Submenu(props: SubmenuProps, cx: Scope<SubmenuEvent>) -> impl IntoElement
+                     .part(overlay())
+                     .anchor_beside(&anchor, &edges)
+                     .offset(props.offset)
++                    .align_offset(props.align_offset)
+                     .placement(Placement::Right)
+                     .align(Align::Start)
+                     .role(AccessibilityRole::Menu)
+diff --git a/crates/nsh-base/src/popover.rs b/crates/nsh-base/src/popover.rs
+index 1753518..8c2a0a2 100644
+--- a/crates/nsh-base/src/popover.rs
++++ b/crates/nsh-base/src/popover.rs
+@@ -33,6 +33,19 @@ pub struct PopoverProps {
+     /// The distance it keeps from the edges of the safe area.
+     #[prop(default)]
+     pub margin: Prop<Points>,
++    /// How far it moves along the trigger's side from where `align` puts
++    /// it (Base UI's and Radix's `alignOffset`): toward the end with
++    /// `"start"` and `"center"`, toward the start with `"end"`.
++    #[prop(default)]
++    pub align_offset: Prop<Points>,
++    /// An element it is kept inside as well as the safe area (TS: a
++    /// `ViewRef`; Base UI's and Radix's `collisionBoundary`).
++    #[prop(default)]
++    pub collision_boundary: Prop<Option<ElementTarget>>,
++    /// The distance it keeps from each edge of the area it is kept in,
++    /// instead of `margin` (Base UI's and Radix's `collisionPadding`).
++    #[prop(default)]
++    pub collision_padding: Prop<Option<nsh_core::EdgeInsets>>,
+     /// Escape and the Android back button close it (default true); either
+     /// way `onCancel` hears them.
+     #[prop(default = true)]
+@@ -222,6 +235,9 @@ pub fn Popover(props: PopoverProps, cx: Scope<PopoverEvent>) -> impl IntoElement
+                     .align(props.align)
+                     .offset(props.offset)
+                     .margin(props.margin)
++                    .align_offset(props.align_offset)
++                    .collision_boundary(props.collision_boundary)
++                    .collision_padding(props.collision_padding)
+                     .on_position(move |p: &OverlayPosition| {
+                         cx.emit(PopoverEvent::Position(p.placement, p.bounds, p.available))
+                     })
+diff --git a/crates/nsh-base/tests/base/menu.rs b/crates/nsh-base/tests/base/menu.rs
+index 0f25cb7..aa03f15 100644
+--- a/crates/nsh-base/tests/base/menu.rs
++++ b/crates/nsh-base/tests/base/menu.rs
+@@ -738,6 +738,87 @@ fn after_a_press_and_an_arrow_escape_leaves_the_focus_where_it_was() {
+     assert!(!app.app.shows("Quit"));
+ }
+ 
++/// Presses the view with `test_id` as the web player's click does: the
++/// press reaches it, the keyboard focus stays where it was (the player
++/// keeps a click from focusing what it pressed).
++fn click_keeping_the_focus(app: &mut App, test_id: &str) {
++    let id = app.seen.lock().unwrap().test_ids[test_id];
++    app.app
++        .engine()
++        .control()
++        .dispatch_event(id, EventKind::Press, EventPayload::None);
++    app.app.settle();
++}
++
++#[test]
++fn on_the_web_a_menu_a_click_opened_gives_its_trigger_the_focus_on_escape() {
++    // The click focused nothing, so the focus was never in the menu:
++    // closing on Escape gives it to the trigger, as Base UI's menus do
++    // after the browser's click focused their button. Its arrows open it
++    // again.
++    let mut app = start_on(nsh_testing::windowed_root::<FileMenu>(), Os::Web);
++    click_keeping_the_focus(&mut app, "file");
++    app.app.wait_for("Open").unwrap();
++    app.app.press_key("escape").unwrap();
++    app.app
++        .wait_for_gone("Open", std::time::Duration::from_secs(2))
++        .unwrap();
++    app.app.press_key("up").unwrap();
++    app.app
++        .wait_for("Quit")
++        .unwrap_or_else(|e| panic!("the trigger has no focus: {e}"));
++}
++
++#[test]
++fn on_the_web_a_choice_gives_the_trigger_of_a_menu_a_click_opened_the_focus() {
++    let mut app = start_on(nsh_testing::windowed_root::<FileMenu>(), Os::Web);
++    click_keeping_the_focus(&mut app, "file");
++    app.app.wait_for("Open").unwrap();
++    app.app.press("text:Save").unwrap();
++    app.app.wait_for("text:chose:Save").unwrap();
++    app.app
++        .wait_for_gone("Open", std::time::Duration::from_secs(2))
++        .unwrap();
++    app.app.press_key("up").unwrap();
++    app.app
++        .wait_for("Quit")
++        .unwrap_or_else(|e| panic!("the trigger has no focus: {e}"));
++}
++
++#[test]
++fn a_menu_closing_leaves_the_focus_in_the_field_that_has_it() {
++    // The field was editing as a click opened the menu: Escape closes the
++    // menu and the field keeps the focus (floating-ui gives it back only
++    // from the popup or the page's body), so typing goes on in it.
++    let mut app = start_on(nsh_testing::windowed_root::<FieldAndMenu>(), Os::Web);
++    app.app.type_text("id:search", "ab").unwrap();
++    click_keeping_the_focus(&mut app, "file");
++    app.app.wait_for("Open").unwrap();
++    app.app.press_key("escape").unwrap();
++    app.app
++        .wait_for_gone("Open", std::time::Duration::from_secs(2))
++        .unwrap();
++    app.app.press_key("x").unwrap();
++    assert_eq!(
++        app.app.screen().input_text("id:search").unwrap(),
++        Some("abx")
++    );
++}
++
++#[test]
++fn on_a_mac_a_menu_a_press_opened_leaves_the_focus_where_it_was_on_escape() {
++    // A press leaves the focus where it is there, as AppKit's do.
++    let mut app = start_with(nsh_testing::windowed_root::<FileMenu>());
++    app.app.press("id:file").unwrap();
++    app.app.wait_for("Open").unwrap();
++    app.app.press_key("escape").unwrap();
++    app.app
++        .wait_for_gone("Open", std::time::Duration::from_secs(2))
++        .unwrap();
++    app.app.press_key("up").unwrap();
++    assert!(!app.app.shows("Quit"));
++}
++
+ #[test]
+ fn on_windows_after_a_press_and_an_arrow_escape_gives_the_focus_to_the_trigger() {
+     // A press focuses a button there, as native buttons do: the trigger
+diff --git a/crates/nsh-base/tests/base/submenu.rs b/crates/nsh-base/tests/base/submenu.rs
+index cdfaecb..1569263 100644
+--- a/crates/nsh-base/tests/base/submenu.rs
++++ b/crates/nsh-base/tests/base/submenu.rs
+@@ -6,7 +6,7 @@
+ 
+ use nsh_base::{MenuEvent, SubmenuEvent, menu, menu_item, submenu};
+ use nsh_core::{
+-    Size,
++    EventKind, EventPayload, Size,
+     platform::{Idiom, Os},
+     prelude::*,
+ };
+@@ -88,6 +88,36 @@ fn shows_log(app: &mut Headless, log: &str) {
+     app.wait_for(&format!("Log: {log}")).unwrap();
+ }
+ 
++#[test]
++fn escape_in_a_submenu_the_pointer_opened_gives_its_row_the_focus() {
++    // The focus was never in it (the pointer opened the menu and hovered
++    // the row): Escape closes the submenu, the menu stays, and its row has
++    // the focus, so Enter opens the submenu again.
++    let mut app = start(Os::Web, Idiom::Desktop);
++    // The web player's click: the press reaches the trigger, the focus
++    // stays where it was.
++    let file = app
++        .screen()
++        .layout_nodes()
++        .into_iter()
++        .find(|n| n.test_id.as_deref() == Some("file"))
++        .expect("the trigger")
++        .id;
++    app.engine()
++        .control()
++        .dispatch_event(file, EventKind::Press, EventPayload::None);
++    app.settle();
++    app.wait_for("Share").unwrap();
++    app.hover("id:share").unwrap();
++    app.wait_for("Mail").unwrap();
++    app.press_key("escape").unwrap();
++    app.wait_for_gone("Mail", WAIT).unwrap();
++    assert!(app.shows("New"), "the menu stays open");
++    app.press_key("enter").unwrap();
++    app.wait_for("Mail")
++        .unwrap_or_else(|e| panic!("the row has no focus: {e}"));
++}
++
+ #[test]
+ fn a_desktop_submenu_reports_hovers_presses_and_the_menu_closing() {
+     let mut app = start(Os::MacOs, Idiom::Desktop);
+@@ -288,6 +318,50 @@ fn a_desktop_submenus_first_item_lines_up_with_its_trigger() {
+     );
+ }
+ 
++/// [`Padded`]'s menu, 300 wide, whose submenu has classes of its own (120
++/// wide) and an align offset of its padding and border: its own edge level
++/// with its row, as Base UI's `SubContent` is.
++#[component]
++fn OwnLooks() -> impl IntoElement {
++    let row = |id: &'static str, label: &'static str| view().test_id(id).h(px(30.0)).child(text(label));
++    view().pt(px(100.0)).pl(px(40.0)).child(
++        menu()
++            .popup_class("w-[300px]")
++            .popup_style(|s| s.p(px(4.0)).border_1())
++            .trigger(row("file", "File").w(px(80.0)))
++            .child(menu_item().child(row("new", "New")))
++            .child(
++                submenu()
++                    .popup_class("w-[120px]")
++                    .align_offset(px(5.0))
++                    .trigger(row("more", "More"))
++                    .child(menu_item().child(row("item0", "Item 0"))),
++            ),
++    )
++}
++
++#[test]
++fn a_desktop_submenu_takes_its_own_classes_and_align_offset() {
++    let mut config = EngineConfig {
++        viewport: Size::new(px(600.0), px(600.0)),
++        ..EngineConfig::new(nsh_testing::windowed_root::<OwnLooks>())
++    };
++    config.environment.os = Os::MacOs;
++    config.environment.idiom = Idiom::Desktop;
++    let mut app = Headless::start(config).expect("the engine starts");
++    app.first_render().unwrap();
++    app.press("id:file").unwrap();
++    app.wait_for("More").unwrap();
++    app.hover("id:more").unwrap();
++    app.wait_for("Item 0").unwrap();
++    let (trigger, first) = (bounds_of(&app, "more"), bounds_of(&app, "item0"));
++    // Its own width (less its padding and border), not its menu's 300.
++    assert_eq!(first.size.width, px(120.0 - 10.0), "{first:?}");
++    assert_eq!(trigger.size.width, px(300.0 - 10.0), "{trigger:?}");
++    // Its popup's top (5 above its first item) level with the row.
++    assert_eq!(first.origin.y, trigger.origin.y + px(5.0), "{first:?} beside {trigger:?}");
++}
++
+ #[test]
+ fn a_desktop_submenu_near_the_bottom_stays_in_the_window() {
+     let app = open_padded(440.0, 6);
+diff --git a/crates/nsh-core/src/core/components.rs b/crates/nsh-core/src/core/components.rs
+index 3f98e58..7b1092b 100644
+--- a/crates/nsh-core/src/core/components.rs
++++ b/crates/nsh-core/src/core/components.rs
+@@ -8218,7 +8218,12 @@ impl<M: TextEngine> Core<M> {
+                     command,
+                 });
+             }
+-            Action::FocusBack { to, from, past } => self.focus_back = Some((to, from, past)),
++            Action::FocusBack {
++                to,
++                from,
++                past,
++                free,
++            } => self.focus_back = Some((to, from, past, free)),
+             Action::FocusOrigin { to } => self.note_focus_origin(to),
+             Action::Dialog(mut dialog, answer) => {
+                 dialog.id = self.components.next_dialog;
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index 37441fb..8d84679 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -1999,7 +1999,9 @@ pub struct Core<M: TextEngine> {
+     /// ([`crate::element::ElementRef::focus_back`]); with the direction
+     /// it moves on past it in the Tab order
+     /// ([`crate::element::ElementRef::focus_past`]).
+-    focus_back: Option<(NodeId, Option<NodeId>, Option<bool>)>,
++    /// `free`: only while the focus is in that popup or on no view
++    /// ([`crate::element::ElementRef::focus_back_if_free`]).
++    focus_back: Option<(NodeId, Option<NodeId>, Option<bool>, bool)>,
+     /// The focus the popups that give it back to these nodes opened
+     /// with, when a pointer opened them
+     /// ([`crate::element::ElementRef::focus_back_origin`]): one per
+@@ -4743,13 +4745,18 @@ impl<M: TextEngine> Core<M> {
+         // whichever came first: the app's choice outranks a popup's
+         // closing. A move inside the popup (its items' keys typed ahead of
+         // the choice) or to a view that is gone does not.
+-        if let Some((id, from, past)) = self.focus_back.take() {
++        if let Some((id, from, past, free)) = self.focus_back.take() {
+             let origin = self
+                 .focus_origins
+                 .iter()
+                 .position(|&(to, _)| to == id)
+                 .map(|i| self.focus_origins.swap_remove(i).1);
+             let from = from.and_then(|from| self.key(from).ok());
++            // Taken elsewhere while the popup was open: it stays there.
++            let elsewhere = free
++                && self.focus.is_some_and(|(key, focused)| {
++                    focused != id && from.is_none_or(|from| !self.is_ancestor(from, key))
++                });
+             let moved_out = |to: NodeId| {
+                 self.key(to)
+                     .is_ok_and(|key| from.is_none_or(|from| !self.is_ancestor(from, key)))
+@@ -4780,7 +4787,7 @@ impl<M: TextEngine> Core<M> {
+                 {
+                     self.commands.push((to, Command::Focus));
+                 }
+-            } else if !moved {
++            } else if !moved && !elsewhere {
+                 match origin {
+                     // Opened by the keyboard (or the app after a key): back
+                     // to the trigger the keyboard opened it from.
+@@ -8536,6 +8543,10 @@ impl<M: TextEngine> Core<M> {
+                     OverlayProp::Align(v) => c.align = v,
+                     OverlayProp::Offset(v) => c.offset = v,
+                     OverlayProp::Margin(v) => c.margin = v,
++                    OverlayProp::AlignOffset(v) => c.align_offset = v,
++                    OverlayProp::CollisionSide(v) => c.side_collision = v,
++                    OverlayProp::CollisionBoundary(v) => c.boundary = v,
++                    OverlayProp::CollisionPadding(v) => c.padding = v,
+                     OverlayProp::Hint(v) => c.hint = v,
+                     OverlayProp::Open(v) => c.open = v,
+                     OverlayProp::Cover(v) => c.cover = v,
+diff --git a/crates/nsh-core/src/core/overlay.rs b/crates/nsh-core/src/core/overlay.rs
+index 34073ca..f77514b 100644
+--- a/crates/nsh-core/src/core/overlay.rs
++++ b/crates/nsh-core/src/core/overlay.rs
+@@ -66,8 +66,8 @@ use crate::{
+     mount::MountItem,
+     ops::{Op, OverlayProp},
+     overlay::{
+-        HINT_DELAY, HINT_ENDLESS, HINT_GRACE_PERIOD, OverlayAnchor, OverlayConfig, Placed,
+-        Placement, TooltipContent, inset, place, place_fitted,
++        HINT_DELAY, HINT_ENDLESS, HINT_GRACE_PERIOD, OverlayAnchor, OverlayBoundary,
++        OverlayConfig, Placed, Placement, TooltipContent, clip, inset, place, place_fitted,
+     },
+     props::PointerEvents,
+ };
+@@ -2479,15 +2479,27 @@ impl<M: TextEngine> Core<M> {
+     /// above it. That height is measured over the surface's root view, so
+     /// a modal's root view keeps to its own insets; the platform's area
+     /// leaves the keyboard out already.
++    ///
++    /// With a boundary ([`OverlayConfig::boundary`]) it is the part of that
++    /// room the boundary covers, and the overlay's `collisionPadding`
++    /// ([`OverlayConfig::padding`]) takes the margin's place on each edge.
+     fn overlay_area(&self, key: Key, host: NodeId) -> Option<Bounds<Points>> {
+-        let m = self.overlay_margin(key)?;
++        let edges = self.overlay_edges(key)?;
++        let boundary = self.overlay_boundary(key);
++        let within = |area: Bounds<Points>| {
++            inset(boundary.map_or(area, |b| clip(area, b)), edges)
++        };
+         // Shown beyond the root view (the web's `overlays: "viewport"`, a
+         // desktop's popup windows): the platform's area, its safe area
+         // already left out. One the platform places itself is placed as if
+-        // nothing were in the way.
++        // nothing were in the way, unless it has a boundary in the root
++        // view to keep to.
+         match self.overlay_room(host) {
+-            Some(OverlayRoom::Area(area)) => return Some(inset(area, [m, m, m, m])),
++            Some(OverlayRoom::Area(area)) => return Some(within(area)),
+             Some(OverlayRoom::PlacedByPlatform(_)) => {
++                if let Some(b) = boundary {
++                    return Some(inset(b, edges));
++                }
+                 let far = PLACED_BY_PLATFORM_REACH;
+                 return Some(rect(-far, -far, far * 2.0, far * 2.0));
+             }
+@@ -2500,15 +2512,35 @@ impl<M: TextEngine> Core<M> {
+                 .max(self.components.environment.keyboard_height),
+             _ => insets.bottom,
+         };
+-        Some(inset(
++        Some(within(inset(
+             rect(0.0, 0.0, size.width.0, size.height.0),
+-            [
+-                insets.top.0 + m,
+-                insets.right.0 + m,
+-                bottom.0 + m,
+-                insets.left.0 + m,
+-            ],
+-        ))
++            [insets.top.0, insets.right.0, bottom.0, insets.left.0],
++        )))
++    }
++
++    /// The distance overlay `key` keeps from each edge of its area (top,
++    /// right, bottom, left): its `collisionPadding` when set, else its
++    /// margin on every edge.
++    fn overlay_edges(&self, key: Key) -> Option<[f32; 4]> {
++        let m = self.overlay_margin(key)?;
++        let state = self.overlay(key)?;
++        Some(match state.config.padding {
++            Some(p) => [p.top.0, p.right.0, p.bottom.0, p.left.0],
++            None => [m, m, m, m],
++        })
++    }
++
++    /// The box overlay `key`'s boundary covers in its root view, when it
++    /// has one that can be found (a view not laid out is none).
++    fn overlay_boundary(&self, key: Key) -> Option<Bounds<Points>> {
++        match self.overlay(key)?.config.boundary {
++            OverlayBoundary::None => None,
++            OverlayBoundary::Bounds(b) => Some(b),
++            OverlayBoundary::Node(id) => self.measure(id).map(|m| Bounds {
++                origin: m.page,
++                size: m.frame.size,
++            }),
++        }
+     }
+ 
+     /// Where the platform placed overlay `id` ([`Core::set_root_overlay_room`]):
+@@ -2624,8 +2656,19 @@ impl<M: TextEngine> Core<M> {
+     ) -> Option<Size<Points>> {
+         match self.overlay_room(host) {
+             Some(OverlayRoom::PlacedByPlatform(room)) => {
+-                let m = self.overlay_margin(key)?;
+-                let room = inset(rect(0.0, 0.0, room.width.0, room.height.0), [m, m, m, m]).size;
++                let edges = self.overlay_edges(key)?;
++                let room = inset(rect(0.0, 0.0, room.width.0, room.height.0), edges).size;
++                // No more than its boundary in the root view.
++                let room = match self.overlay_boundary(key) {
++                    Some(b) => {
++                        let b = inset(b, edges).size;
++                        Size {
++                            width: Points(room.width.0.min(b.width.0)),
++                            height: Points(room.height.0.min(b.height.0)),
++                        }
++                    }
++                    None => room,
++                };
+                 // Less beside the anchor the platform placed it against.
+                 let state = self.overlay(key)?;
+                 let anchor = anchor.or(state.native_anchor.map(|a| a.bounds));
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index b4b4005..64cc063 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -41908,6 +41908,120 @@ fn anchored_overlays_go_beside_their_anchor_and_follow_it() {
+     assert_eq!(frame_of(&batch, 10), Some(rect(192.0, 74.0, 120.0, 60.0)));
+ }
+ 
++#[test]
++fn anchored_overlays_keep_inside_their_collision_boundary_and_padding() {
++    use StyleValue::Number;
++    // A header 60 high over a chat column 400 high (y 60 to 460), its
++    // composer's trigger 300 into it (x 100 to 180, y 360 to 400), and a
++    // menu above it taller than the room there, as the composer's model
++    // menu: `align: end`, `alignOffset: -40`, kept inside the column 5
++    // points from its edges (Base UI's `collisionBoundary` and
++    // `collisionPadding`).
++    let mut c = core();
++    add(&mut c, 2, Tag::View, ROOT_ID, &[("height", Number(60.0))]);
++    add(&mut c, 3, Tag::View, ROOT_ID, &[("height", Number(400.0))]);
++    add(
++        &mut c,
++        4,
++        Tag::View,
++        3,
++        &[
++            ("width", Number(80.0)),
++            ("height", Number(40.0)),
++            ("marginLeft", Number(100.0)),
++            ("marginTop", Number(300.0)),
++        ],
++    );
++    add(&mut c, 10, Tag::Overlay, 4, &[]);
++    add(
++        &mut c,
++        12,
++        Tag::View,
++        10,
++        &[("width", Number(200.0)), ("height", Number(450.0))],
++    );
++    apply(
++        &mut c,
++        vec![
++            overlay_prop(
++                10,
++                crate::OverlayProp::Anchor(crate::overlay::OverlayAnchor::Node(4)),
++            ),
++            overlay_prop(
++                10,
++                crate::OverlayProp::Placement(crate::overlay::Placement::Top),
++            ),
++            overlay_prop(10, crate::OverlayProp::Align(crate::overlay::Align::End)),
++            overlay_prop(10, crate::OverlayProp::Offset(px(4.0))),
++            overlay_prop(10, crate::OverlayProp::AlignOffset(px(-40.0))),
++            overlay_prop(
++                10,
++                crate::OverlayProp::CollisionBoundary(crate::overlay::OverlayBoundary::Node(3)),
++            ),
++            overlay_prop(
++                10,
++                crate::OverlayProp::CollisionPadding(Some(EdgeInsets::all(px(5.0)))),
++            ),
++            Op::Listen {
++                id: 10,
++                event: EventKind::Position,
++                enabled: true,
++            },
++        ],
++    );
++    // 40 past the trigger's end; its top on the column's less 5, not on
++    // the window's.
++    let batch = c.commit().unwrap();
++    assert_eq!(frame_of(&batch, 10).map(|f| f.origin), Some(point(px(20.0), px(65.0))));
++    // The room it is told: from the column's top less 5 to the gap.
++    let events = js_events(&mut c);
++    let available = events.iter().rev().find_map(|(id, kind, payload)| match payload {
++        EventPayload::Map(m) if *id == 10 && *kind == EventKind::Position => {
++            m.iter().find(|(k, _)| *k == "available").map(|(_, v)| format!("{v:?}"))
++        }
++        _ => None,
++    });
++    assert!(
++        available.as_deref().is_some_and(|a| a.contains("291")),
++        "available {available:?}"
++    );
++
++    // A box as the boundary.
++    apply(
++        &mut c,
++        vec![overlay_prop(
++            10,
++            crate::OverlayProp::CollisionBoundary(crate::overlay::OverlayBoundary::Bounds(rect(
++                0.0, 100.0, 320.0, 380.0,
++            ))),
++        )],
++    );
++    let batch = c.commit().unwrap();
++    assert_eq!(frame_of(&batch, 10).map(|f| f.origin.y), Some(px(105.0)));
++
++    // No boundary: the window's edge less the padding.
++    apply(
++        &mut c,
++        vec![overlay_prop(
++            10,
++            crate::OverlayProp::CollisionBoundary(crate::overlay::OverlayBoundary::None),
++        )],
++    );
++    let batch = c.commit().unwrap();
++    assert_eq!(frame_of(&batch, 10).map(|f| f.origin.y), Some(px(5.0)));
++
++    // No padding: the margin on every edge again.
++    apply(
++        &mut c,
++        vec![
++            overlay_prop(10, crate::OverlayProp::CollisionPadding(None)),
++            overlay_prop(10, crate::OverlayProp::Margin(px(8.0))),
++        ],
++    );
++    let batch = c.commit().unwrap();
++    assert_eq!(frame_of(&batch, 10).map(|f| f.origin.y), Some(px(8.0)));
++}
++
+ #[test]
+ fn anchored_overlays_go_within_the_area_the_platform_shows_them_in() {
+     use StyleValue::Number;
+diff --git a/crates/nsh-core/src/element/element_ref.rs b/crates/nsh-core/src/element/element_ref.rs
+index 6ffc433..8817008 100644
+--- a/crates/nsh-core/src/element/element_ref.rs
++++ b/crates/nsh-core/src/element/element_ref.rs
+@@ -433,6 +433,28 @@ impl ElementRef {
+                 to,
+                 from,
+                 past: None,
++                free: false,
++            })
++        });
++    }
++
++    /// [`Self::focus_back`] only while the keyboard focus is in `from` or
++    /// on no view: a popup that closes after the focus went to another
++    /// view while it was open leaves it there, as floating-ui's focus
++    /// manager (Base UI's and Radix's menus on the web) gives it back only
++    /// from the popup or the page's body. A popup a pointer opened, whose
++    /// press focused nothing (the web's, whose clicks move no focus), so
++    /// gives its trigger the focus as it closes on Escape or a choice, as
++    /// a browser's click on the trigger would have.
++    #[doc(hidden)]
++    pub fn focus_back_if_free(&self, from: ElementRef) {
++        let from = from.node();
++        self.reach(|to, executor| {
++            executor.act(Action::FocusBack {
++                to,
++                from,
++                past: None,
++                free: true,
+             })
+         });
+     }
+@@ -454,6 +476,7 @@ impl ElementRef {
+                 to,
+                 from,
+                 past: Some(forward),
++                free: false,
+             })
+         });
+     }
+diff --git a/crates/nsh-core/src/element/host.rs b/crates/nsh-core/src/element/host.rs
+index 564ac85..14a7fb1 100644
+--- a/crates/nsh-core/src/element/host.rs
++++ b/crates/nsh-core/src/element/host.rs
+@@ -1454,6 +1454,44 @@ impl Overlay {
+         self.bind_prop(margin, |m| Prop::Overlay(OverlayProp::Margin(m)))
+     }
+ 
++    /// How far it moves along the side it is on from where
++    /// [`Self::align`] puts it ([`crate::overlay::OverlayConfig::align_offset`]).
++    pub fn align_offset(self, offset: impl IntoReactive<Points>) -> Self {
++        self.bind_prop(offset, |o| Prop::Overlay(OverlayProp::AlignOffset(o)))
++    }
++
++    /// What it does when the side it asks for has no room for it
++    /// ([`crate::overlay::OverlayConfig::side_collision`]).
++    pub fn side_collision(
++        self,
++        collision: impl IntoReactive<crate::overlay::SideCollision>,
++    ) -> Self {
++        self.bind_prop(collision, |c| Prop::Overlay(OverlayProp::CollisionSide(c)))
++    }
++
++    /// Keeps it inside the element `boundary` names as well as the safe
++    /// area ([`crate::overlay::OverlayConfig::boundary`]); none while that
++    /// element is not rendered.
++    pub fn collision_boundary(
++        self,
++        boundary: impl IntoReactive<Option<super::ElementTarget>>,
++    ) -> Self {
++        let boundary = boundary.into_reactive();
++        self.bind_prop(
++            move || match boundary.get().and_then(|t| t.node()) {
++                Some(id) => crate::overlay::OverlayBoundary::Node(id),
++                None => crate::overlay::OverlayBoundary::None,
++            },
++            |b| Prop::Overlay(OverlayProp::CollisionBoundary(b)),
++        )
++    }
++
++    /// The distance it keeps from each edge of the area it is kept in,
++    /// instead of [`Self::margin`] ([`crate::overlay::OverlayConfig::padding`]).
++    pub fn collision_padding(self, padding: impl IntoReactive<Option<crate::EdgeInsets>>) -> Self {
++        self.bind_prop(padding, |p| Prop::Overlay(OverlayProp::CollisionPadding(p)))
++    }
++
+     /// A press went down outside it, its anchor and the overlays inside it
+     /// (where, in the root view). Closing is the listener's: leave it out
+     /// of the view.
+diff --git a/crates/nsh-core/src/element/task.rs b/crates/nsh-core/src/element/task.rs
+index 49e4d2d..7efe93b 100644
+--- a/crates/nsh-core/src/element/task.rs
++++ b/crates/nsh-core/src/element/task.rs
+@@ -72,6 +72,9 @@ pub(crate) enum Action {
+         to: NodeId,
+         from: Option<NodeId>,
+         past: Option<bool>,
++        /// Only while the focus is in `from` or nowhere
++        /// ([`super::ElementRef::focus_back_if_free`]).
++        free: bool,
+     },
+     /// A popup that gives the keyboard focus back to node `to` opens: the
+     /// core notes the focus and the input it opens with
+diff --git a/crates/nsh-core/src/js/host_values.rs b/crates/nsh-core/src/js/host_values.rs
+index efa0267..38fa194 100644
+--- a/crates/nsh-core/src/js/host_values.rs
++++ b/crates/nsh-core/src/js/host_values.rs
+@@ -14,7 +14,7 @@ use crate::{
+     geometry::{Bounds, Percentage, Points, point, size},
+     mount::ModalConfig,
+     ops::OverlayProp,
+-    overlay::{OverlayAnchor, TooltipContent},
++    overlay::{OverlayAnchor, OverlayBoundary, TooltipContent},
+     props::{AccessibilityActionDef, AccessibilityValue, Checked, PanActivation, Ripple},
+ };
+ 
+@@ -917,6 +917,37 @@ pub(crate) fn overlay_anchor<I: HostInput>(input: &I, _: &mut HostCx) -> Option<
+     Some(OverlayProp::Anchor(anchor))
+ }
+ 
++/// `collisionBoundary`: a host element (a ref), `{ origin, size }`, or
++/// nothing.
++pub(crate) fn overlay_boundary<I: HostInput>(input: &I, _: &mut HostCx) -> Option<OverlayProp> {
++    let bounds = || {
++        let origin = input.field("origin")?;
++        let extent = input.field("size")?;
++        Some(Bounds {
++            origin: point(points(&origin, "x")?, points(&origin, "y")?),
++            size: size(
++                points(&extent, "width")?.max(Points::ZERO),
++                points(&extent, "height")?.max(Points::ZERO),
++            ),
++        })
++    };
++    let boundary = match input.node() {
++        Some(id) => OverlayBoundary::Node(id),
++        None => bounds().map_or(OverlayBoundary::None, OverlayBoundary::Bounds),
++    };
++    Some(OverlayProp::CollisionBoundary(boundary))
++}
++
++/// `collisionPadding`: one number for every edge, the edges named (each
++/// left out 0), or nothing (the margin).
++pub(crate) fn collision_padding<I: HostInput>(input: &I, cx: &mut HostCx) -> Option<OverlayProp> {
++    Some(OverlayProp::CollisionPadding(match input.as_number() {
++        Some(n) => Some(EdgeInsets::all(Points(n as f32))),
++        None if input.is_object() => EdgeInsets::decode(input, cx),
++        None => None,
++    }))
++}
++
+ /// `accessibilityActiveDescendant`: an element (a ref), or nothing.
+ pub(crate) fn active_descendant<I: HostInput>(
+     input: &I,
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+index 99a56f4..9543c9f 100644
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -5,7 +5,7 @@ use crate::{
+     element::PropEnum,
+     geometry::{Bounds, DevicePixels, Percentage, Point, Points, Size},
+     js::host::HostProps,
+-    overlay::{Align, OverlayAnchor, Placement, TooltipContent},
++    overlay::{Align, OverlayAnchor, OverlayBoundary, Placement, SideCollision, TooltipContent},
+     props::{AccessibilityProp, EdgeInsets, LayoutAnimation, PanEdge, PointerEvents},
+     style::{Color, Style, StylePatch},
+ };
+@@ -2743,6 +2743,28 @@ pub enum OverlayProp {
+     /// safe area (default 0).
+     #[prop(js = "margin", on = OVERLAY)]
+     Margin(Points),
++    /// `alignOffset`: how far it moves along the side it is on from where
++    /// `align` puts it (default 0; Base UI's and Radix's `alignOffset`):
++    /// toward the end with `"start"` and `"center"`, toward the start with
++    /// `"end"` ([`crate::overlay::OverlayConfig::align_offset`]).
++    #[prop(js = "alignOffset", on = OVERLAY)]
++    AlignOffset(Points),
++    /// `collisionSide`: what it does when the side it asks for has no room
++    /// for it, `"flip"` (default: the other side), `"shift"` (stays and
++    /// moves back over the anchor into its area) or `"none"` (stays; Base
++    /// UI's `collisionAvoidance.side`).
++    #[prop(js = "collisionSide", on = OVERLAY)]
++    CollisionSide(SideCollision),
++    /// `collisionBoundary`: a view (a ref) or a box (`{ origin, size }` in
++    /// the root view) it is kept inside besides the safe area (default
++    /// none; Base UI's and Radix's `collisionBoundary`).
++    #[prop(js = "collisionBoundary", with = crate::js::host_values::overlay_boundary, reset = OverlayProp::CollisionBoundary(OverlayBoundary::None), ts = "ViewRef | Bounds | null", on = OVERLAY)]
++    CollisionBoundary(OverlayBoundary),
++    /// `collisionPadding`: the distance it keeps from each edge of the
++    /// area it is kept in, one number or the sides named, instead of
++    /// `margin` (Base UI's and Radix's `collisionPadding`).
++    #[prop(js = "collisionPadding", with = crate::js::host_values::collision_padding, reset = OverlayProp::CollisionPadding(None), ts = "number | Partial<Edges> | null", on = OVERLAY)]
++    CollisionPadding(Option<EdgeInsets>),
+     /// A hint (a tooltip) shown after the pointer rested on the anchor this
+     /// long ([`crate::overlay::OverlayConfig::hint`]); set by components
+     /// (`nsh-base`'s `Tooltip`).
+diff --git a/crates/nsh-core/src/overlay.rs b/crates/nsh-core/src/overlay.rs
+index 1c50dc7..e6720a5 100644
+--- a/crates/nsh-core/src/overlay.rs
++++ b/crates/nsh-core/src/overlay.rs
+@@ -25,7 +25,7 @@
+ use std::time::Duration;
+ 
+ use crate::{
+-    geometry::{Bounds, Point, Points, Size, point, rect, size},
++    geometry::{Bounds, Edges, Point, Points, Size, point, rect, size},
+     ops::NodeId,
+ };
+ 
+@@ -135,6 +135,39 @@ pub enum Align {
+     End,
+ }
+ 
++/// What an anchored overlay does when the side of its anchor it asks for
++/// has no room for it (`collisionSide`, Base UI's `collisionAvoidance`'s
++/// `side`).
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, nsh_macros::PropEnum)]
++pub enum SideCollision {
++    /// Goes on the other side when that one has room, or more of it
++    /// (default).
++    #[default]
++    Flip,
++    /// Stays on its side and moves along it toward the anchor until it is
++    /// inside its area, over the anchor if it must, as Base UI's context
++    /// menus are kept below the pointer: its room is the whole area.
++    Shift,
++    /// Stays on its side and is not moved back across it: its room is the
++    /// room on that side.
++    None,
++}
++
++/// What an anchored overlay is kept inside besides the root view's safe
++/// area (`collisionBoundary`, floating-ui's `boundary`): the part of that
++/// area the boundary covers, as a composer's menu stays inside the chat
++/// column rather than reaching over the header above it.
++#[derive(Debug, Clone, Copy, PartialEq, Default)]
++pub enum OverlayBoundary {
++    /// Only the root view's safe area (default).
++    #[default]
++    None,
++    /// A view's frame, followed as it moves.
++    Node(NodeId),
++    /// A box in the root view's coordinates.
++    Bounds(Bounds<Points>),
++}
++
+ /// The distance overlays keep from the edges of the window's safe area
+ /// unless they set a `margin` or the app changes it
+ /// ([`crate::element::set_snap_to_window_margin`]): a menu, popover or tooltip
+@@ -153,6 +186,22 @@ pub struct OverlayConfig {
+     pub align: Align,
+     /// The gap between the anchor and the overlay.
+     pub offset: Points,
++    /// How far it moves along the side it is on from where `align` puts
++    /// it (floating-ui's `alignmentAxis` offset, Base UI's and Radix's
++    /// `alignOffset`): toward the end with `start` and `center`, toward
++    /// the start with `end`, so a negative offset with `end` takes it past
++    /// the anchor's end. Above and below the anchor the direction mirrors
++    /// in right-to-left layouts, as `start` and `end` do.
++    pub align_offset: Points,
++    /// What it does when the side it asks for has no room for it.
++    pub side_collision: SideCollision,
++    /// What it is kept inside besides the root view's safe area.
++    pub boundary: OverlayBoundary,
++    /// The distance it keeps from each edge of the area it is kept in
++    /// (the safe area, or the part of it the boundary covers), instead of
++    /// the one `margin` on every edge: Base UI's and Radix's
++    /// `collisionPadding`. `None`: `margin`.
++    pub padding: Option<Edges<Points>>,
+     /// The distance it keeps from the edges of the root view's safe area,
+     /// once set; until then the app's overlay margin
+     /// ([`DEFAULT_SNAP_TO_WINDOW_MARGIN`], [`crate::element::set_snap_to_window_margin`]).
+@@ -245,10 +294,9 @@ pub fn place(
+     let asked = config.placement;
+     let other = asked.opposite();
+     let fits = |side| room(side) >= needs(side);
+-    let side = if !fits(asked) && (fits(other) || room(other) > room(asked)) {
+-        other
+-    } else {
+-        asked
++    let side = match config.side_collision {
++        SideCollision::Flip if !fits(asked) && (fits(other) || room(other) > room(asked)) => other,
++        _ => asked,
+     };
+     let (start, end) = if side.is_horizontal() || !rtl {
+         (Align::Start, Align::End)
+@@ -260,23 +308,43 @@ pub fn place(
+         a if a == end => hi - len,
+         _ => (lo + hi - len) / 2.0,
+     };
++    // floating-ui's `offset`: the `alignmentAxis` value, negated for
++    // `end`, then mirrored above and below the anchor in RTL.
++    let along = match config.align {
++        Align::End => -config.align_offset.0,
++        _ => config.align_offset.0,
++    } * if rtl && !side.is_horizontal() { -1.0 } else { 1.0 };
+     let (x, y) = match side {
+-        Placement::Top => (cross(left, right, w), top - gap - h),
+-        Placement::Bottom => (cross(left, right, w), bottom + gap),
+-        Placement::Left => (left - gap - w, cross(top, bottom, h)),
+-        Placement::Right => (right + gap, cross(top, bottom, h)),
++        Placement::Top => (cross(left, right, w) + along, top - gap - h),
++        Placement::Bottom => (cross(left, right, w) + along, bottom + gap),
++        Placement::Left => (left - gap - w, cross(top, bottom, h) + along),
++        Placement::Right => (right + gap, cross(top, bottom, h) + along),
+     };
+     // Inside the area as far as it fits; from its start when it is larger.
++    // Across its side only when it may shift there.
+     let keep = |v: f32, lo: f32, hi: f32, len: f32| v.min(hi - len).max(lo);
+-    let origin = point(
+-        Points(keep(x, area_left, area_right, w)),
+-        Points(keep(y, area_top, area_bottom, h)),
+-    );
+-    let room = room(side).max(0.0);
++    let across = config.side_collision != SideCollision::None;
++    let origin = match side.is_horizontal() {
++        true => point(
++            Points(if across { keep(x, area_left, area_right, w) } else { x }),
++            Points(keep(y, area_top, area_bottom, h)),
++        ),
++        false => point(
++            Points(keep(x, area_left, area_right, w)),
++            Points(if across { keep(y, area_top, area_bottom, h) } else { y }),
++        ),
++    };
++    let (area_w, area_h) = ((area_right - area_left).max(0.0), (area_bottom - area_top).max(0.0));
++    let room = match config.side_collision {
++        // Shifted back over the anchor, it may take the whole area.
++        SideCollision::Shift if side.is_horizontal() => area_w,
++        SideCollision::Shift => area_h,
++        _ => room(side).max(0.0),
++    };
+     let available = if side.is_horizontal() {
+-        size(Points(room), Points((area_bottom - area_top).max(0.0)))
++        size(Points(room), Points(area_h))
+     } else {
+-        size(Points((area_right - area_left).max(0.0)), Points(room))
++        size(Points(area_w), Points(room))
+     };
+     Placed {
+         origin,
+@@ -314,6 +382,17 @@ pub fn place_fitted(
+     place(anchor, shown, area, &config, rtl)
+ }
+ 
++/// The part of `area` inside `boundary` (an empty box on `boundary`'s
++/// nearest edge when they do not meet), as floating-ui intersects a
++/// boundary with the viewport.
++pub(crate) fn clip(area: Bounds<Points>, boundary: Bounds<Points>) -> Bounds<Points> {
++    let left = area.origin.x.0.max(boundary.origin.x.0);
++    let top = area.origin.y.0.max(boundary.origin.y.0);
++    let right = area.right().0.min(boundary.right().0);
++    let bottom = area.bottom().0.min(boundary.bottom().0);
++    rect(left, top, (right - left).max(0.0), (bottom - top).max(0.0))
++}
++
+ /// `bounds` less `inset` on every side (never negative).
+ pub(crate) fn inset(bounds: Bounds<Points>, edges: [f32; 4]) -> Bounds<Points> {
+     let [top, right, bottom, left] = edges;
+@@ -473,6 +552,92 @@ mod tests {
+         assert_eq!(wide.origin.x, px(0.0));
+     }
+ 
++    #[test]
++    fn the_align_offset_moves_it_along_its_side_as_floating_ui_does() {
++        // A composer's model menu: above a trigger ending at 660, lined up
++        // with its end, `alignOffset` -40 (Base UI): 40 past that end.
++        let area = rect(0.0, 0.0, 1000.0, 800.0);
++        let anchor = rect(600.0, 700.0, 60.0, 24.0);
++        let extent = size(px(424.0), px(300.0));
++        let with = |placement, align, offset: f32| OverlayConfig {
++            align_offset: px(offset),
++            ..config(placement, align)
++        };
++        let end = place(anchor, extent, area, &with(Placement::Top, Align::End, -40.0), false);
++        assert_eq!(end.origin, point(px(660.0 - 424.0 + 40.0), px(396.0)));
++        // `start` and `center` move toward the end by a positive offset.
++        let small = size(px(100.0), px(50.0));
++        let start = place(anchor, small, area, &with(Placement::Top, Align::Start, 10.0), false);
++        assert_eq!(start.origin.x, px(610.0));
++        let center = place(anchor, small, area, &with(Placement::Top, Align::Center, 10.0), false);
++        assert_eq!(center.origin.x, px(630.0 - 50.0 + 10.0));
++        // Right to left: `end` is the anchor's left edge, and the offset
++        // mirrors with it.
++        let rtl = place(anchor, extent, area, &with(Placement::Top, Align::End, -40.0), true);
++        assert_eq!(rtl.origin.x, px(560.0));
++        // Beside the anchor it moves along the vertical axis, unmirrored.
++        let side = place(
++            anchor,
++            size(px(100.0), px(50.0)),
++            area,
++            &with(Placement::Left, Align::End, -40.0),
++            true,
++        );
++        assert_eq!(side.origin.y, px(724.0 - 50.0 + 40.0));
++        // Still kept inside the area.
++        let edge = place(
++            rect(900.0, 700.0, 60.0, 24.0),
++            extent,
++            area,
++            &with(Placement::Top, Align::End, -80.0),
++            false,
++        );
++        assert_eq!(edge.origin.x, px(1000.0 - 424.0));
++    }
++
++    #[test]
++    fn a_shifting_overlay_stays_on_its_side_and_moves_into_its_area() {
++        // A context menu 420 high opened at a pointer 488 down an 813 high
++        // window (its area 5 in from each edge), as Base UI places one:
++        // below the pointer less 5, 2 past it, moved up until its bottom
++        // is 5 above the window's, never flipped above the pointer.
++        let area = rect(5.0, 5.0, 1430.0, 803.0);
++        let menu = size(px(226.0), px(420.0));
++        let config = |side_collision| OverlayConfig {
++            placement: Placement::Bottom,
++            align: Align::Start,
++            offset: px(-5.0),
++            align_offset: px(2.0),
++            side_collision,
++            ..OverlayConfig::default()
++        };
++        let at = |y: f32| rect(120.0, y, 0.0, 0.0);
++        let shifted = place(at(488.0), menu, area, &config(SideCollision::Shift), false);
++        assert_eq!(shifted.placement, Placement::Bottom);
++        assert_eq!(shifted.origin, point(px(122.0), px(388.0)));
++        // Its room is the whole area: a menu that sizes itself to it is
++        // not cut to the room below the pointer.
++        assert_eq!(shifted.available.height, px(803.0));
++        // With room below: at the pointer less 5.
++        let below = place(at(380.0), menu, area, &config(SideCollision::Shift), false);
++        assert_eq!(below.origin.y, px(375.0));
++        // Flipping (the default) puts it above the pointer instead.
++        let flipped = place(at(488.0), menu, area, &config(SideCollision::Flip), false);
++        assert_eq!(flipped.placement, Placement::Top);
++        // `none` stays on its side, past the area, its room what is left.
++        let stays = place(at(488.0), menu, area, &config(SideCollision::None), false);
++        assert_eq!(stays.placement, Placement::Bottom);
++        assert_eq!(stays.origin.y, px(483.0));
++        assert_eq!(stays.available.height, px(808.0 - 483.0));
++    }
++
++    #[test]
++    fn clip_keeps_the_part_of_the_area_inside_the_boundary() {
++        let area = rect(0.0, 0.0, 1000.0, 800.0);
++        assert_eq!(clip(area, rect(200.0, 48.0, 900.0, 900.0)), rect(200.0, 48.0, 800.0, 752.0));
++        assert_eq!(clip(area, rect(1200.0, 900.0, 10.0, 10.0)).size, size(px(0.0), px(0.0)));
++    }
++
+     #[test]
+     fn start_and_end_follow_the_direction() {
+         let anchor = rect(100.0, 100.0, 80.0, 40.0);

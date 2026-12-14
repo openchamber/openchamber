@@ -40,6 +40,7 @@ scrollbar-mode-opacity-fade.patch
 web-generic-fonts.patch
 web-compositor-scroll.patch
 web-source-map-url.patch
+overlay-align-offset-collision-boundary.patch
 text-fit-content.patch
 text-balance.patch
 editor-font-highlight.patch
