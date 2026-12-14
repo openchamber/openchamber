@@ -31,6 +31,7 @@ export interface DevTunnelTarget {
 
 export interface DevTunnelOpenOptions extends DevTunnelTarget {
   headers?: OutgoingHttpHeaders;
+  dial?: (target: string, headers: OutgoingHttpHeaders) => TunnelDial;
 }
 
 export interface DevTunnelInfo {

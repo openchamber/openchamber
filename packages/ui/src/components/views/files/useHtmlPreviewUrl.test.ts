@@ -19,6 +19,28 @@ describe('html preview url', () => {
     expect(url).not.toContain('oc_url_token');
   });
 
+  test('uses the desktop document capability when the bridge serves this host', () => {
+    const previous = getRuntimeUrlResolver();
+    setRuntimeUrlResolver(createRuntimeUrlResolver({ apiBaseUrl: 'https://edge.example/instance' }));
+    const dom = new Window();
+    const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: dom });
+    Object.assign(dom, {
+      __OPENCHAMBER_DESKTOP__: {
+        directDocumentUrl: (url: string) => `openchamber-direct-document://${'a'.repeat(48)}${new URL(url).pathname}`,
+      },
+    });
+    try {
+      expect(htmlPreviewUrl('grant-1', '/repo/site/index.html'))
+        .toBe(`openchamber-direct-document://${'a'.repeat(48)}/instance/api/fs/preview/grant-1/repo/site/index.html`);
+    } finally {
+      setRuntimeUrlResolver(previous);
+      if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+      else Reflect.deleteProperty(globalThis, 'window');
+      void dom.happyDOM.close();
+    }
+  });
+
   test('mints a grant for the page with the project directory', async () => {
     const calls: Array<{ input: string; init: FetchInit }> = [];
     const fetcher: typeof runtimeFetch = async (input, init) => {

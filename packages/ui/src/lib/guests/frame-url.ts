@@ -5,6 +5,7 @@ import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { getActiveRelayTunnel } from '@/lib/relay/runtime-tunnel';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { withDirectDocumentProtocol } from '@/lib/direct-document';
 import { isAmbiguousTransportFailure } from '@/lib/relay/transport-error';
 import { loadRelayGuestDocument } from './relay-document';
 
@@ -130,7 +131,7 @@ export const resolveGuestFrameUrl = async (
   if (grant) {
     return {
       kind: 'url',
-      url: getRuntimeUrlResolver().api(`/api/guest-files/${encodeURIComponent(grant.grant)}/${packagePath(entry)}`),
+      url: withDirectDocumentProtocol(getRuntimeUrlResolver().api(`/api/guest-files/${encodeURIComponent(grant.grant)}/${packagePath(entry)}`)),
       expiresAt: grant.expiresAt,
     };
   }

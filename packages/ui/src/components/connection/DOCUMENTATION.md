@@ -2,7 +2,7 @@
 
 ## Ownership
 
-`ServerUnavailableScreen` shows recovery actions when the server does not answer. `lib/serverAvailability.ts` follows the config store and checks health only while the connection is down. The sign-in gate and the instance picker own their own recovery.
+`ServerUnavailableScreen` shows recovery actions when the server does not answer. `lib/serverAvailability.ts` follows the config store and checks health only while the connection is down. `DirectProxyExpiryBanner` shows the one mid-session prompt for a saved Direct connection whose sign-in proxy stopped accepting its session. The sign-in gate and the instance picker own their own recovery.
 
 ## Invariants
 
@@ -16,6 +16,7 @@
 - After a successful connection to this instance, one status notice appears beside the visible composer or in the window chrome. It never takes focus. The transcript and editor stay mounted. The notice goes away when the connection returns.
 - A different runtime clears the record of a successful connection. A route change within the same instance keeps it. Before the first connection the existing full recovery screen stays beside the sign-in gate. Mini Chat keeps its original cold start. Capacitor keeps its picker when there is no endpoint.
 - After the first connection, an unavailable health verdict disables chat submissions and visible Stop controls. A stream drop without a verdict keeps the normal send and retry path. The editor, local attachments and text selection remain available. Stop shortcuts and shared abort paths still attempt to stop the turn.
+- The proxy prompt announces itself as a status message with a sign-in action and a dismiss action, both keyboard reachable. It clears on a verified sign-in, a runtime switch or an opt-out, and keeps a dismissed host quiet. It never retries the request that failed.
 - The full screen leaves on its own when the connection returns. It covers the app without replacing it.
 - A desktop window on a remote host offers the host switcher for either verdict, in the full screen and in the notice's Connection options.
 - The host switcher renders its dialogs in the recovery overlay layer (`OverlayContainerContext`). Add instance opens Settings in that same layer, which stays mounted after recovery.
@@ -53,3 +54,7 @@ When `SessionAuthGate` cannot reach the server at launch, it shows its own netwo
 ### Why the overlay layer outlives the recovery UI
 
 The full screen covers dialogs rendered into `document.body`. The overlay layer sits above the screen and keeps Settings open when the connection returns. The switcher dialog still closes when the recovery UI leaves.
+
+### Why the proxy prompt is a shell banner and not a recovery-screen panel
+
+The proxy can expire while the app still shows cached work, before any recovery screen exists, and the recovery panel covers only startup variants. One banner mounted beside the gate reaches every screen and sits above the full recovery screen, which can cover the app seconds after the first refusal. Signing in only clears the notice: retrying the failed request automatically would repeat an operation the user never confirmed.

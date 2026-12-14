@@ -1,6 +1,7 @@
 import React from 'react';
 import { isDesktopShell, restartDesktopApp } from '@/lib/desktop';
 import { DesktopConnectionRecovery, type RecoveryVariant, type ServerUpdateState } from './DesktopConnectionRecovery';
+import { DirectProxySignIn } from './DirectProxySignIn';
 import { RemoteConnectionForm } from './RemoteConnectionForm';
 import { resolveRecoveryNextStep } from './desktopRecoveryRouting';
 import { desktopHostsGet, desktopHostsSet, desktopHostUpdateServer, normalizeHostUrl, waitForDesktopHostUpdated } from '@/lib/desktopHosts';
@@ -73,6 +74,7 @@ export function RecoveryScreen({
   }, [variant, persistFirstChoice, onEnterLocalSetup]);
 
   const [serverUpdate, setServerUpdate] = React.useState<ServerUpdateState>({ kind: 'idle' });
+  const showProxySignIn = variant === 'remote-unreachable' || variant === 'remote-wrong-service';
 
   const [updatableHostId, setUpdatableHostId] = React.useState<string | null>(null);
   React.useEffect(() => {
@@ -152,6 +154,13 @@ export function RecoveryScreen({
       isRetrying={isRetrying}
       onUpdateServer={updatableHostId ? () => void handleUpdateServer(updatableHostId) : undefined}
       serverUpdate={serverUpdate}
+      proxySignIn={showProxySignIn ? (
+        <DirectProxySignIn
+          hostId={hostId}
+          hostUrl={hostUrl}
+          onContinue={handleRecoveryRetry}
+        />
+      ) : undefined}
     />
   );
 }

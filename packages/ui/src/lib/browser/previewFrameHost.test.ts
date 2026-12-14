@@ -13,6 +13,11 @@ describe('previewUrlToFilePath', () => {
       .toBe('C:/site/index.html');
   });
 
+  test('reads a desktop document URL whose grant lives in the host', () => {
+    expect(previewUrlToFilePath(`openchamber-direct-document://${'a'.repeat(48)}/Users/me/my%20site/index.html`))
+      .toBe('/Users/me/my site/index.html');
+  });
+
   test('leaves any other address as it is', () => {
     expect(previewUrlToFilePath('https://example.com/page')).toBe('https://example.com/page');
     expect(previewUrlToFilePath('about:blank')).toBe('about:blank');

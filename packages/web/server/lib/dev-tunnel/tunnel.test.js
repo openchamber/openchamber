@@ -248,6 +248,29 @@ describe('dev tunnel end to end', () => {
     await new Promise((resolve) => probe.close(resolve));
   });
 
+  test('a caller dial replaces the WebSocket dial and sees the saved path prefix', async () => {
+    // A saved Direct host can live under a path prefix, and its tunnel is
+    // opened by main with that host's cookie session rather than `ws` headers.
+    const seen = [];
+    const client = createDevTunnelClient({ logger: { warn: () => {} } });
+    started.push(() => client.closeAll());
+    const { localPort } = await client.open({
+      baseUrl: 'https://edge.example/instance',
+      port: 5173,
+      headers: { Authorization: 'Bearer must-not-be-used' },
+      dial: (target, headers) => {
+        seen.push({ target, headers });
+        return () => ({ send: () => null, close: () => {}, pause: () => {}, resume: () => {} });
+      },
+    });
+
+    expect(localPort).toBeGreaterThan(0);
+    expect(seen).toEqual([{
+      target: 'wss://edge.example/instance/api/dev-tunnel?port=5173',
+      headers: { Authorization: 'Bearer must-not-be-used' },
+    }]);
+  });
+
   test('rejects an invalid remote port before binding anything', async () => {
     const client = createDevTunnelClient({ logger: { warn: () => {} } });
     await expect(client.open({ baseUrl: 'http://127.0.0.1:1', port: 0 })).rejects.toThrow('valid remote port');

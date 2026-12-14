@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { directDocumentFilePath } from '@/lib/direct-document';
 import type { AnnotationHost, PageCapture } from './annotationSession';
 import type { BrowserRect } from './contract';
 
@@ -108,6 +109,8 @@ export const visibleFrameArea = (frame: Edges, clips: ReadonlyArray<Edges>): { w
 };
 
 export const previewUrlToFilePath = (pageUrl: string): string => {
+  const directPath = directDocumentFilePath(pageUrl);
+  if (directPath !== null) return directPath;
   try {
     const match = /^\/api\/fs\/preview\/[^/]+(\/.+)$/.exec(new URL(pageUrl).pathname);
     if (!match) return pageUrl;

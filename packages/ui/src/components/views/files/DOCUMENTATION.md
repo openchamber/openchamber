@@ -909,7 +909,12 @@ server for a grant (`POST /api/fs/preview`) and loads the page from
 `/api/fs/preview/<grant>/<path>`; the frame's `sandbox` has no
 `allow-same-origin`, so the page runs as an opaque origin with no session and
 cannot reach the app's API, DOM or terminal. Its neighbouring images, styles
-and scripts load through the grant in the path. A page outside the workspace
+and scripts load through the grant in the path. On an opted-in saved Direct
+connection the URL passes through the desktop bridge first: Electron main
+replaces it with an unprivileged `openchamber-direct-document://<token>/…`
+capability for the same grant tree and serves it from the connection's cookie
+session, so the frame still sees no cookie or token and relative URLs keep
+working (`packages/electron/DOCUMENTATION.md`). A page outside the workspace
 asks for its grant with `allowOutsideWorkspace`, and the server scopes it to
 the page's folder. VS Code renders `srcDoc` in the same sandbox. The server
 side (read root, CORS, CSP) is described in

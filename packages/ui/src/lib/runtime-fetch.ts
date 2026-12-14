@@ -1,4 +1,5 @@
 import { recordRuntimeRequestDirectory } from './directoryRequests';
+import { tryDirectSessionFetch } from './direct-session';
 import { getActiveRelayTunnel } from './relay/runtime-tunnel';
 import { TUNNEL_PARSE_BASE } from './relay/tunnel-payloads';
 import { buildRuntimeAuthHeaders, getRuntimeExtraHeadersSync } from './runtime-auth';
@@ -310,9 +311,13 @@ export const runtimeFetch = async (rawInput: string | URL | Request, init: Runti
       : String(resolvedInput);
     addRuntimeProxyHeaders(resolvedUrl, headers);
     const networkInit = credentialRedirectPolicy(resolvedInput, { ...requestInit, headers });
-    doFetch = resolvedInput instanceof Request
-      ? () => fetch(new Request(resolvedInput, networkInit))
-      : () => fetch(resolvedInput, networkInit);
+    doFetch = async () => {
+      const direct = await tryDirectSessionFetch(resolvedUrl, { input: resolvedInput, init: networkInit ?? {} });
+      if (direct) return direct;
+      return resolvedInput instanceof Request
+        ? fetch(new Request(resolvedInput, networkInit))
+        : fetch(resolvedInput, networkInit);
+    };
     scopeHeaders = headers;
     url = resolvedUrl;
     method = String(
@@ -372,8 +377,14 @@ export const installRuntimeFetchBridge = (): void => {
 
   const originalFetch = window.fetch.bind(window);
   fetchBypassingRuntimeBridgeImpl = originalFetch;
-  const nativeFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
-    originalFetch(input, credentialRedirectPolicy(input, init));
+  const nativeFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const target = input instanceof Request
+      ? input.url
+      : input instanceof URL ? input.toString() : String(input);
+    const direct = await tryDirectSessionFetch(target, { input, init: init ?? {} });
+    if (direct) return direct;
+    return originalFetch(input, credentialRedirectPolicy(input, init));
+  };
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const relayResponse = await tryRelayFetch(input, init ?? {});
     if (relayResponse) return relayResponse;

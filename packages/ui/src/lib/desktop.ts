@@ -7,6 +7,8 @@ import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { isVSCodeBootstrapPresent } from '@/lib/vscodeBootstrap';
 import { isUpdateChannel, type UpdateChannel } from '@/lib/updateChannel';
 import { getElectronRuntime, isElectronShell } from '@/lib/desktopRuntime';
+import type { DirectDesktopBridge } from './direct-desktop-bridge';
+import { isLoopbackHost, normalizeOrigin, parseUrl } from './desktop-origin';
 
 export { isElectronShell } from '@/lib/desktopRuntime';
 
@@ -46,7 +48,7 @@ type DesktopClipboardBridge = {
   writeSelection?: (text: string) => Promise<boolean>;
 };
 
-type DesktopBridgeGlobal = {
+type DesktopBridgeGlobal = DirectDesktopBridge & {
   pickThemeFile?: () => Promise<unknown>;
   clipboard?: DesktopClipboardBridge;
   invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -400,41 +402,6 @@ export const setDesktopKeepAwake = async (enabled: boolean): Promise<KeepAwakeSt
     console.warn('Failed to set keep awake status', error);
     return null;
   }
-};
-
-const normalizeOrigin = (raw: string): string | null => {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  try {
-    return new URL(trimmed).origin;
-  } catch {
-    try {
-      return new URL(trimmed.endsWith('/') ? trimmed : `${trimmed}/`).origin;
-    } catch {
-      return null;
-    }
-  }
-};
-
-const parseUrl = (raw: string): URL | null => {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  try {
-    return new URL(trimmed);
-  } catch {
-    try {
-      return new URL(trimmed.endsWith('/') ? trimmed : `${trimmed}/`);
-    } catch {
-      return null;
-    }
-  }
-};
-
-const normalizeHost = (rawHost: string): string => rawHost.replace(/^\[|\]$/g, '').toLowerCase();
-
-const isLoopbackHost = (host: string): boolean => {
-  const normalized = normalizeHost(host);
-  return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '::1';
 };
 
 export const isDesktopLocalOriginActive = (): boolean => {

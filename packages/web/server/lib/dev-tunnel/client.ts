@@ -35,10 +35,13 @@ const upstreamDirectoryOf = (upstream: string) => {
 };
 
 const toWebSocketUrl = (baseUrl: string, port: number, upstream: string) => {
-  const parsed = new URL('/api/dev-tunnel', baseUrl);
+  const parsed = new URL(baseUrl);
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error(`The remote base URL must be http(s); got "${parsed.protocol}"`);
   }
+  parsed.pathname = `${parsed.pathname.replace(/\/+$/, '')}/api/dev-tunnel`;
+  parsed.search = '';
+  parsed.hash = '';
   parsed.protocol = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
   parsed.searchParams.set('port', String(port));
   const directory = upstreamDirectoryOf(upstream);
@@ -227,7 +230,7 @@ export const createDevTunnelClient = ({
   };
 
   return {
-    async open({ baseUrl, port, headers = {}, upstream = 'host' }: DevTunnelOpenOptions): Promise<DevTunnelOpenResult> {
+    async open({ baseUrl, port, headers = {}, upstream = 'host', dial }: DevTunnelOpenOptions): Promise<DevTunnelOpenResult> {
       const remotePort = Number.parseInt(String(port), 10);
       if (!Number.isInteger(remotePort) || remotePort <= 0 || remotePort > 65535) {
         throw new Error('A valid remote port is required');
@@ -241,7 +244,8 @@ export const createDevTunnelClient = ({
       if (existing) return { localPort: existing.localPort, reused: true };
 
       const target = toWebSocketUrl(base, remotePort, upstream);
-      const listener = await listenTunnel({ remotePort, dial: dialWebSocket(target, headers), logger, handshakeTimeoutMs, maxPendingBytes });
+      const tunnelDial = dial ? dial(target, headers) : dialWebSocket(target, headers);
+      const listener = await listenTunnel({ remotePort, dial: tunnelDial, logger, handshakeTimeoutMs, maxPendingBytes });
       tunnels.set(key, { ...listener, remotePort, baseUrl: base, upstream });
       return { localPort: listener.localPort, reused: false };
     },

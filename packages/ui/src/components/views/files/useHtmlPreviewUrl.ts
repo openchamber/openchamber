@@ -5,6 +5,7 @@ import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { getActiveRelayTunnel } from '@/lib/relay/runtime-tunnel';
 import { inlineRelayHtmlDocument } from '@/lib/relay/inline-document';
+import { withDirectDocumentProtocol } from '@/lib/direct-document';
 
 const PREVIEW_DOCUMENT_ORIGIN = 'https://preview.invalid';
 
@@ -83,7 +84,7 @@ export const mintHtmlPreviewGrant = async (
 export const htmlPreviewUrl = (grant: string, pagePath: string): string => {
   const encoded = encodePreviewPath(pagePath);
   const absolute = encoded.startsWith('/') ? encoded : `/${encoded}`;
-  return getRuntimeUrlResolver().api(`/api/fs/preview/${encodeURIComponent(grant)}${absolute}`);
+  return withDirectDocumentProtocol(getRuntimeUrlResolver().api(`/api/fs/preview/${encodeURIComponent(grant)}${absolute}`));
 };
 
 export const loadHtmlPreviewDocument = async (

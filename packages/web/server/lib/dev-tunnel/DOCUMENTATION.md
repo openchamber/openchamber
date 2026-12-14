@@ -152,6 +152,10 @@ teardown in one place for both. A dial whose send returns a promise pauses the
 local socket until it resolves, so a relay route's backpressure reaches the
 browser; the WebSocket dial sends as before and returns none.
 
+### Why the client accepts a dial and keeps the base path prefix
+
+The desktop main process is the only place that can attach a saved Direct connection's cookie session, so `createDevTunnelClient` lets its caller replace the `ws` dial with one that opens Electron's session-bound WebSocket. The listener, its byte limits and its teardown stay the same; only the dial of each connection changes. The tunnel target is built from the base URL's path, not its origin root, because a saved host can be mounted under a prefix and its `/api/dev-tunnel` lives beside the rest of its API. A base URL with no prefix produces the same target as before.
+
 ### Why the client checks the URL scheme
 
 WHATWG URL protocol assignment cannot cross from a non-special app scheme to
@@ -162,7 +166,7 @@ The runtime also imports Node's TCP API and the request-security helpers. Its
 external inputs are the HTTP upgrade URL and headers, authentication and discovery
 results, WebSocket frames, TCP bytes and socket errors. The client imports Node's
 TCP API and accepts the remote base URL, port, optional headers and upstream key
-from Electron main. Its defaults remain an empty header object, the `host`
+from Electron main, plus an optional dial that replaces its `ws` client. Its defaults remain an empty header object, the `host`
 upstream, a 15-second handshake timeout and a 256-KiB pending-byte limit. Neither end reads
 files or environment variables directly.
 

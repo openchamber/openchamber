@@ -3,6 +3,7 @@ import {
   configureRuntimeUrlResolver,
   createRuntimeUrlResolver,
   getRuntimeUrlResolver,
+  realtimeProxyWebSocketTarget,
   setRuntimeUrlResolver,
 } from './runtime-url';
 import { setLocalRuntimeUrlAuthToken, setRuntimeBearerToken, setRuntimeExtraHeaders, setRuntimeUrlAuthToken } from './runtime-auth';
@@ -73,6 +74,17 @@ describe('createRuntimeUrlResolver', () => {
       'wss://remote.example/api/global/event/ws?lastEventId=2',
     );
     expect(urls.websocket('wss://remote.example/api/terminal/ws')).toBe('wss://remote.example/api/terminal/ws');
+  });
+
+  test('unwraps the local realtime proxy to the runtime socket it was built for', () => {
+    const target = 'wss://runtime.example/base/api/terminal/ws?oc_url_token=short';
+    const proxy = `ws://127.0.0.1:57123/api/openchamber/realtime-proxy/ws?url=${encodeURIComponent(target)}&oc_url_token=local`;
+    expect(realtimeProxyWebSocketTarget(proxy)).toBe(target);
+    expect(realtimeProxyWebSocketTarget(target)).toBe(target);
+    expect(realtimeProxyWebSocketTarget('ws://127.0.0.1:57123/api/openchamber/realtime-proxy/ws')).toBe(
+      'ws://127.0.0.1:57123/api/openchamber/realtime-proxy/ws',
+    );
+    expect(realtimeProxyWebSocketTarget('not a url')).toBe('not a url');
   });
 
   test('derives WebSocket origin from the current page for default relative URLs', () => {
@@ -210,6 +222,44 @@ describe('createRuntimeUrlResolver', () => {
     } finally {
       setRuntimeUrlAuthToken(null, null);
     }
+  });
+
+  test('lets the desktop direct-asset bridge own authenticated asset URLs only', () => {
+    setRuntimeUrlAuthToken('oc_url_secret', Date.now() + 60_000);
+    try {
+      withWindow({
+        location: { origin: 'http://127.0.0.1:57123', href: 'http://127.0.0.1:57123/' },
+        __OPENCHAMBER_DESKTOP__: {
+          directAssetUrl: (url: string) => (url.includes('/api/fs/raw') ? `openchamber-direct://asset/${'a'.repeat(48)}` : null),
+        },
+      }, () => {
+        const urls = createRuntimeUrlResolver({ apiBaseUrl: 'https://edge.example/instance' });
+        expect(urls.authenticatedAsset('/api/fs/raw', { path: '/repo/a.png' })).toBe(`openchamber-direct://asset/${'a'.repeat(48)}`);
+        expect(urls.authenticatedAsset('/api/config/settings')).toBe(
+          'https://edge.example/instance/api/config/settings?oc_url_token=oc_url_secret',
+        );
+        expect(urls.assetWithUrlToken('/api/guests/hello/panel/index.html', 'oc_url_guest')).toBe(
+          'https://edge.example/instance/api/guests/hello/panel/index.html?oc_url_token=oc_url_guest',
+        );
+        expect(urls.rawFile('/repo/a.png')).toBe('https://edge.example/instance/api/fs/raw?path=%2Frepo%2Fa.png');
+      });
+    } finally {
+      setRuntimeUrlAuthToken(null, null);
+    }
+  });
+
+  test('a failing direct-asset bridge leaves the ordinary URL', () => {
+    withWindow({
+      location: { origin: 'http://127.0.0.1:57123', href: 'http://127.0.0.1:57123/' },
+      __OPENCHAMBER_DESKTOP__: {
+        directAssetUrl: () => { throw new Error('channel unavailable'); },
+      },
+    }, () => {
+      const urls = createRuntimeUrlResolver({ apiBaseUrl: 'https://edge.example/instance' });
+      expect(urls.authenticatedAsset('/api/fs/raw', { path: '/repo/a.png' })).toBe(
+        'https://edge.example/instance/api/fs/raw?path=%2Frepo%2Fa.png',
+      );
+    });
   });
 
   test('keeps a query key a URLSearchParams names twice', () => {

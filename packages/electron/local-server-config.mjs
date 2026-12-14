@@ -1,10 +1,25 @@
 import net from 'node:net';
+import os from 'node:os';
 import { z } from 'zod';
 import { assignInjectedEnv } from '@openchamber/web/server/lib/injected-env.js';
 
 export const DEFAULT_DESKTOP_PORT = 57123;
 export const LOOPBACK_BIND_HOST = '127.0.0.1';
 const LAN_BIND_HOST = '0.0.0.0';
+
+export const isMachineLocalHostname = (hostname) => {
+  const clean = String(hostname || '').replace(/^\[|\]$/g, '');
+  if (!clean) return false;
+  if (clean === 'localhost' || clean === '127.0.0.1' || clean === '::1' || clean === '0.0.0.0' || clean === '::') {
+    return true;
+  }
+  try {
+    return Object.values(os.networkInterfaces()).some((entries) =>
+      (entries || []).some((entry) => entry?.address === clean));
+  } catch {
+    return false;
+  }
+};
 
 export const pickUnusedPort = (host = LOOPBACK_BIND_HOST) => new Promise((resolve, reject) => {
   const server = net.createServer();

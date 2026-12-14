@@ -28,6 +28,7 @@ export type DesktopConnectionRecoveryProps = {
   isRetrying?: boolean;
   onUpdateServer?: () => void;
   serverUpdate?: ServerUpdateState;
+  proxySignIn?: React.ReactNode;
 };
 
 const MANUAL_SERVER_UPDATE_COMMAND = 'openchamber update';
@@ -73,6 +74,7 @@ export function DesktopConnectionRecovery({
   isRetrying = false,
   onUpdateServer,
   serverUpdate = { kind: 'idle' },
+  proxySignIn,
 }: DesktopConnectionRecoveryProps) {
   const updatingServer = serverUpdate.kind === 'updating';
   const { t } = useI18n();
@@ -186,6 +188,8 @@ export function DesktopConnectionRecovery({
             )}
           </div>
         </div>
+
+        {proxySignIn}
       </div>
     </div>
   );

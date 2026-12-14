@@ -5,6 +5,7 @@ import './styles/katex-css'
 import './index.css'
 import App from './App.tsx'
 import { SessionAuthGate } from './components/auth/SessionAuthGate'
+import { DirectProxyExpiryBanner } from './components/connection/DirectProxyExpiryBanner'
 import { ServerUnavailableScreen } from './components/connection/ServerUnavailableScreen'
 import { startConnectionRecoveryWatch } from './components/connection/watchConnectionRecovery'
 import { ThemeSystemProvider } from './contexts/ThemeSystemContext'
@@ -77,6 +78,7 @@ createRoot(rootElement).render(
     <I18nProvider>
       <ThemeSystemProvider>
         <ThemeProvider>
+          <DirectProxyExpiryBanner />
           <SessionAuthGate>
             <App apis={runtimeAPIs} />
           </SessionAuthGate>

@@ -1,3 +1,5 @@
+import { DIRECT_ASSET_SCHEME, directAssetToken } from './direct-asset-scheme.mjs';
+import { DIRECT_DOCUMENT_SCHEME, parseDirectDocumentUrl } from './direct-document-scheme.mjs';
 
 const LOCAL_SCHEMES = new Set(['about:', 'data:', 'blob:']);
 const GUEST_PATH_PREFIXES = ['/api/guest-files/', '/api/guests/'];
@@ -48,6 +50,19 @@ export const shouldBlockGuestFrameNavigation = ({ isMainFrame, frameOrigin, fram
     return true;
   }
   if (LOCAL_SCHEMES.has(target.protocol)) return false;
+  if (target.protocol === `${DIRECT_ASSET_SCHEME}:`) {
+    if (!directAssetToken(url) || !frame || !mainFrame) return true;
+    return !(frameUrlOf(frame) === '' && initiator === mainFrame && frameParentOf(frame) === mainFrame);
+  }
+  if (target.protocol === `${DIRECT_DOCUMENT_SCHEME}:`) {
+    const targetDocument = parseDirectDocumentUrl(url);
+    if (!targetDocument || !frame || !mainFrame) return true;
+    const currentUrl = frameUrlOf(frame);
+    const currentDocument = currentUrl ? parseDirectDocumentUrl(currentUrl) : null;
+    if (initiator === mainFrame && frameParentOf(frame) === mainFrame && (currentUrl === '' || currentDocument)) return false;
+    const initiatorDocument = initiator ? parseDirectDocumentUrl(frameUrlOf(initiator) || '') : null;
+    return !(initiatorDocument && initiatorDocument.token === targetDocument.token);
+  }
   if (!isAppOrigin(url)) return true;
   if (GUEST_PATH_PREFIXES.some((prefix) => target.pathname.startsWith(prefix))) return false;
 

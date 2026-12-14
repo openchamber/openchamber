@@ -179,6 +179,11 @@ const desktopBridge = {
   grantFileAccess: (filePath) => ipcRenderer.invoke('openchamber:file:grant-existing', filePath),
   listen: async (event, handler) => addListener(event, handler),
   pathForFile: (file) => webUtils.getPathForFile(file),
+  directAssetUrl: (url) => ipcRenderer.sendSync('openchamber:direct-asset-url', url),
+  directDocumentUrl: (url) => ipcRenderer.sendSync('openchamber:direct-document-url', url),
+  directSocketOpen: (url, protocols) => ipcRenderer.sendSync('openchamber:direct-socket-ipc', { action: 'open', url: String(url), protocols: Array.isArray(protocols) ? protocols : [] }),
+  directSocketSend: (socketId, data) => ipcRenderer.send('openchamber:direct-socket-ipc', { action: 'send', socketId, data }),
+  directSocketClose: (socketId, code, reason) => ipcRenderer.send('openchamber:direct-socket-ipc', { action: 'close', socketId, code, reason }),
 };
 
 if (isLocalPage) {

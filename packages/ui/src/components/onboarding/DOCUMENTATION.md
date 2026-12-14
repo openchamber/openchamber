@@ -31,6 +31,18 @@ the restart call.
 - The remote form opens only on an explicit user action from recovery.
   `remote-wrong-service` does not prefill the URL or label it already knows to be
   wrong.
+- Proxy sign-in is offered only on the remote recovery variants where a proxy
+  challenge can appear (`remote-unreachable`, `remote-wrong-service`), only for
+  a saved HTTPS direct host, and only when the desktop bridge answers the
+  direct-session commands. A saved relay, an SSH-forwarded host, a plain HTTP
+  host and a bridge without those commands keep the ordinary recovery.
+- A first proxy sign-in pins nothing: the panel shows the saved address and the
+  identity the server reported, and saves both the identity and the opt-in only
+  after the user confirms. A changed identity stops the flow without saving or
+  sending OpenChamber credentials, and offers no continue.
+- The panel names the proxy sign-in and the OpenChamber sign-in as two separate
+  steps. It renders no password field, so a proxy challenge never reads as an
+  OpenChamber password error.
 - `resolveRecoveryNextStep` decides what "use local" does: `local-unavailable`
   enters local setup without reloading or persisting a choice, every other
   variant switches the stored default to local and then restarts or reloads.

@@ -1,4 +1,7 @@
+import { z } from 'zod';
+
 import { getLocalRuntimeUrlAuthTokenSync, getRuntimeExtraHeadersSync, getRuntimeUrlAuthTokenSync } from '@/lib/runtime-auth';
+import { getDirectDesktopBridge } from './direct-desktop-bridge';
 
 type QueryValue = string | number | boolean | null | undefined;
 
@@ -110,6 +113,17 @@ const withUrlAuth = (urlValue: string, token: string = getRuntimeUrlAuthTokenSyn
   return `${url.pathname}${url.search}${url.hash}`;
 };
 
+const withDirectAssetProtocol = (urlValue: string): string => {
+  if (globalThis.window === undefined || !ABSOLUTE_URL_PATTERN.test(urlValue)) return urlValue;
+  const rewrite = getDirectDesktopBridge()?.directAssetUrl;
+  if (!rewrite) return urlValue;
+  try {
+    return z.string().min(1).safeParse(rewrite(urlValue)).data ?? urlValue;
+  } catch {
+    return urlValue;
+  }
+};
+
 const toWebSocketUrl = (candidate: string, config: RuntimeUrlConfig): string => {
   const url = ABSOLUTE_URL_PATTERN.test(candidate)
     ? new URL(candidate)
@@ -135,12 +149,24 @@ const sameOriginWebSocket = (candidate: string, config: RuntimeUrlConfig): strin
   }
 };
 
+const REALTIME_PROXY_WS_PATH = '/api/openchamber/realtime-proxy/ws';
+
+export const realtimeProxyWebSocketTarget = (urlValue: string): string => {
+  try {
+    const url = new URL(urlValue, 'http://openchamber.local');
+    if (url.pathname !== REALTIME_PROXY_WS_PATH) return urlValue;
+    return url.searchParams.get('url') || urlValue;
+  } catch {
+    return urlValue;
+  }
+};
+
 const toRealtimeProxyUrl = (kind: 'sse' | 'ws', targetUrl: string, config: RuntimeUrlConfig): string | null => {
   if (!hasRuntimeExtraHeaders()) return null;
   const localOrigin = readInjectedLocalOrigin();
   if (!localOrigin) return null;
   try {
-    const proxy = new URL(`/api/openchamber/realtime-proxy/${kind === 'sse' ? 'sse' : 'ws'}`, `${localOrigin}/`);
+    const proxy = new URL(kind === 'ws' ? REALTIME_PROXY_WS_PATH : '/api/openchamber/realtime-proxy/sse', `${localOrigin}/`);
     proxy.searchParams.set('url', targetUrl);
     const localToken = getLocalRuntimeUrlAuthTokenSync(localOrigin);
     if (localToken) proxy.searchParams.set('oc_url_token', localToken);
@@ -166,7 +192,7 @@ export const createRuntimeUrlResolver = (config: RuntimeUrlConfig = {}): Runtime
 
   return {
     api: http,
-    authenticatedAsset: (path, query) => withUrlAuth(http(path, query)),
+    authenticatedAsset: (path, query) => withDirectAssetProtocol(withUrlAuth(http(path, query))),
     assetWithUrlToken: (path, token, query) => withUrlAuth(http(path, query), token),
     auth: http,
     health: (query) => http('/health', query),

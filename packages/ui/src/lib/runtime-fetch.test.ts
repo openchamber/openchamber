@@ -683,3 +683,207 @@ describe('runtimeFetch addresses isolated spaces', () => {
     expect((await capture('/health', { directory: REPO })).url).toBe('/health');
   });
 });
+
+describe('direct-session transport adapter', () => {
+  const originalWindow = globalThis.window;
+  const encoder = new TextEncoder();
+
+  type DirectSessionInvokeArgs = {
+    url?: string;
+    method?: string;
+    headers?: [string, string][];
+    body?: string | ArrayBuffer | null;
+    bodyKind?: 'none' | 'text' | 'bytes';
+    requestId?: string;
+  };
+
+  type DirectSessionInvokeResult = {
+    directSession?: boolean;
+    active?: boolean;
+    requestId?: string;
+    status?: number;
+    statusText?: string;
+    headers?: [string, string][];
+    done?: boolean;
+    chunk?: Uint8Array;
+    error?: string;
+    message?: string;
+  } | null;
+
+  type DirectSessionInvoke = (command: string, args: DirectSessionInvokeArgs) => Promise<DirectSessionInvokeResult>;
+
+  const installWindow = (apiBaseUrl: string, invoke: DirectSessionInvoke) => {
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        location: { origin: 'https://app.example', href: 'https://app.example/' },
+        __OPENCHAMBER_API_BASE_URL__: apiBaseUrl,
+        __OPENCHAMBER_DESKTOP__: { invoke },
+      },
+    });
+  };
+
+  test('main-owned HTTP and SSE requests carry runtime auth when the saved host opted in', async () => {
+    const previous = getRuntimeUrlResolver();
+    const runtimeBase = 'https://direct-1.example/instance';
+    const calls: Array<{ command: string; args: DirectSessionInvokeArgs }> = [];
+    const chunks = [encoder.encode('data: first\n\n'), encoder.encode('data: second\n\n')];
+    try {
+      configureRuntimeUrlResolver({ apiBaseUrl: runtimeBase });
+      setRuntimeBearerToken('runtime-token');
+      setRuntimeExtraHeaders({ 'x-proxy-token': 'saved-header' });
+      installWindow(runtimeBase, async (command, args) => {
+        calls.push({ command, args });
+        if (command === 'desktop_direct_session_status') return { directSession: true };
+        if (command === 'desktop_direct_fetch_start') {
+          return { active: true, requestId: 'request-1', status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream']] };
+        }
+        if (command === 'desktop_direct_fetch_read') return chunks.length > 0 ? { done: false, chunk: chunks.shift() } : { done: true };
+        return null;
+      });
+      // SAFETY: the stub implements the fetch call shapes this test exercises.
+      globalThis.fetch = (async () => { throw new Error('ordinary fetch must not run'); }) as typeof fetch;
+
+      const response = await runtimeFetch('/api/openchamber/events', { headers: { Accept: 'text/event-stream' } });
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toBe('text/event-stream');
+      expect(await response.text()).toBe('data: first\n\ndata: second\n\n');
+      const start = calls.find((call) => call.command === 'desktop_direct_fetch_start');
+      expect(start?.args.url).toBe(`${runtimeBase}/api/openchamber/events`);
+      const headers = new Headers(start?.args.headers ?? []);
+      expect(headers.get('authorization')).toBe('Bearer runtime-token');
+      expect(headers.get('x-proxy-token')).toBe('saved-header');
+      expect(headers.get('accept')).toBe('text/event-stream');
+    } finally {
+      setRuntimeUrlResolver(previous);
+      setRuntimeExtraHeaders({});
+      clearRuntimeAuthCredentialProvider();
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('ordinary direct hosts keep the existing fetch path', async () => {
+    const previous = getRuntimeUrlResolver();
+    const runtimeBase = 'https://direct-2.example/instance';
+    const commands: string[] = [];
+    try {
+      configureRuntimeUrlResolver({ apiBaseUrl: runtimeBase });
+      installWindow(runtimeBase, async (command) => {
+        commands.push(command);
+        if (command === 'desktop_direct_session_status') return { directSession: false };
+        return null;
+      });
+      // SAFETY: the stub implements the fetch call shapes this test exercises.
+      globalThis.fetch = (async () => new Response('ordinary', { status: 200 })) as typeof fetch;
+
+      const response = await runtimeFetch('/api/config');
+
+      expect(await response.text()).toBe('ordinary');
+      expect(commands).toEqual(['desktop_direct_session_status']);
+    } finally {
+      setRuntimeUrlResolver(previous);
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('an identity refusal from main is not papered over as an ordinary response', async () => {
+    const previous = getRuntimeUrlResolver();
+    const runtimeBase = 'https://direct-3.example/instance';
+    try {
+      configureRuntimeUrlResolver({ apiBaseUrl: runtimeBase });
+      installWindow(runtimeBase, async (command) => {
+        if (command === 'desktop_direct_session_status') return { directSession: true };
+        if (command === 'desktop_direct_fetch_start') return { active: true, error: 'identity-mismatch' };
+        return null;
+      });
+
+      await expect(runtimeFetch('/api/config')).rejects.toThrow('direct-session:identity-mismatch');
+    } finally {
+      setRuntimeUrlResolver(previous);
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
+    }
+  });
+
+  test('an already aborted request starts nothing in main', async () => {
+    const previous = getRuntimeUrlResolver();
+    const runtimeBase = 'https://direct-4.example/instance';
+    const commands: string[] = [];
+    const controller = new AbortController();
+    controller.abort();
+    try {
+      configureRuntimeUrlResolver({ apiBaseUrl: runtimeBase });
+      installWindow(runtimeBase, async (command) => {
+        commands.push(command);
+        if (command === 'desktop_direct_session_status') return { directSession: true };
+        return null;
+      });
+
+      await expect(runtimeFetch('/api/config', { signal: controller.signal })).rejects.toThrow();
+      expect(commands).not.toContain('desktop_direct_fetch_start');
+    } finally {
+      setRuntimeUrlResolver(previous);
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
+    }
+  });
+
+  test('aborting after the response started cancels the main-owned request', async () => {
+    const previous = getRuntimeUrlResolver();
+    const runtimeBase = 'https://direct-5.example/instance';
+    const commands: string[] = [];
+    const controller = new AbortController();
+    try {
+      configureRuntimeUrlResolver({ apiBaseUrl: runtimeBase });
+      installWindow(runtimeBase, async (command) => {
+        commands.push(command);
+        if (command === 'desktop_direct_session_status') return { directSession: true };
+        if (command === 'desktop_direct_fetch_start') return { active: true, requestId: 'request-5', status: 200, headers: [] };
+        return null;
+      });
+
+      await runtimeFetch('/api/events', { signal: controller.signal });
+      controller.abort();
+
+      expect(commands).toContain('desktop_direct_fetch_cancel');
+    } finally {
+      setRuntimeUrlResolver(previous);
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
+    }
+  });
+
+  test('a JSON mutation forwards its method, body and content type', async () => {
+    const previous = getRuntimeUrlResolver();
+    const runtimeBase = 'https://direct-6.example/instance';
+    const starts: DirectSessionInvokeArgs[] = [];
+    try {
+      configureRuntimeUrlResolver({ apiBaseUrl: runtimeBase });
+      installWindow(runtimeBase, async (command, args) => {
+        if (command === 'desktop_direct_session_status') return { directSession: true };
+        if (command === 'desktop_direct_fetch_start') {
+          starts.push(args);
+          return { active: true, requestId: 'request-6', status: 204, headers: [] };
+        }
+        return null;
+      });
+
+      const response = await runtimeFetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: 1 }),
+      });
+
+      expect(response.status).toBe(204);
+      const started = starts[0];
+      expect(started.method).toBe('POST');
+      expect(started.body).toBe('{"value":1}');
+      expect(started.bodyKind).toBe('text');
+      const headers = new Headers(started.headers ?? []);
+      expect(headers.get('content-type')).toBe('application/json');
+    } finally {
+      setRuntimeUrlResolver(previous);
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
+    }
+  });
+});

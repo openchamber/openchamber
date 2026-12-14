@@ -11,6 +11,7 @@ import { shouldIgnoreLoopbackConnectionLimit } from './startup-url-selection.mjs
 import { configureDevDataDir } from './dev-data-dir.mjs';
 import { assignInjectedEnv } from '@openchamber/web/server/lib/injected-env.js';
 import { widenThreadPool } from '@openchamber/web/server/lib/directory-reachability/thread-pool.js';
+import { registerPrivilegedSchemes } from './direct-schemes.mjs';
 import {
   APP_USER_MODEL_ID,
   UI_PROTOCOL,
@@ -68,18 +69,16 @@ const devRemoteDebuggingPort = String(process.env.OPENCHAMBER_ELECTRON_REMOTE_DE
 if (isDev && /^\d+$/.test(devRemoteDebuggingPort)) {
   app.commandLine.appendSwitch('remote-debugging-port', devRemoteDebuggingPort);
 }
-protocol.registerSchemesAsPrivileged([
-  {
-    scheme: UI_PROTOCOL,
-    privileges: {
-      standard: true,
-      secure: true,
-      supportFetchAPI: true,
-      corsEnabled: true,
-      codeCache: true,
-    },
+registerPrivilegedSchemes(protocol, {
+  scheme: UI_PROTOCOL,
+  privileges: {
+    standard: true,
+    secure: true,
+    supportFetchAPI: true,
+    corsEnabled: true,
+    codeCache: true,
   },
-]);
+});
 
 if (!app.requestSingleInstanceLock()) {
   app.exit(0);

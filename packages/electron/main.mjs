@@ -17,6 +17,7 @@ import { installDownloadedDesktopUpdate } from './update-install.mjs';
 import { z } from 'zod';
 import { ElectronSshManager } from './ssh-manager.mjs';
 import { createDesktopMachines } from './desktop-machines.mjs';
+import { createDirectSessionCommands } from './direct-session-commands.mjs';
 import { collectLocalFileDiagnostics, collectSshBufferDiagnostics } from '@openchamber/web/server/lib/diagnostics/local-files.js';
 import { mutateDesktopSettings } from './settings-writer.mjs';
 import { captureQuakeRestoreState, clearQuakeState, persistMainWindowState, quakeCloseSnapshot } from './window-state.mjs';
@@ -42,7 +43,7 @@ import { createBackgroundWindowClose, FLUSH_WINDOW_STATE, isLastVisibleMacWindow
 import { createBackgroundWindowNotifications } from './background-window-notifications.mjs';
 import { ensureToastActivatorShortcut, resolveStartMenuShortcutPath } from './windows-toast-shortcut.mjs';
 import { serverServiceLabel } from './server-service/locales.mjs';
-import { DEFAULT_DESKTOP_PORT, LOOPBACK_BIND_HOST, applyLocalServerEnv, isPortFree, lanBlockedWarning, pickUnusedPort, resolveLocalServerConfig } from './local-server-config.mjs';
+import { DEFAULT_DESKTOP_PORT, LOOPBACK_BIND_HOST, applyLocalServerEnv, isMachineLocalHostname, isPortFree, lanBlockedWarning, pickUnusedPort, resolveLocalServerConfig } from './local-server-config.mjs';
 import { describeStartupEnvironmentOverrides, resolveStartupUrlProbePlan } from './startup-url-selection.mjs';
 import { clearAppCache } from './app-cache.mjs';
 import { hideWindow, isWindowHidePending, showWindow } from './window-hide.mjs';
@@ -492,7 +493,7 @@ const prepareForQuit = () => {
 
   setDesktopKeepAwakeActive(false);
 
-  return Promise.all([flushRendererStorage(), fileDownloadSink.abortAll(), shutdownBackgroundServices(), windowGeometryState.settled()]);
+  return Promise.all([flushRendererStorage(), fileDownloadSink.abortAll(), shutdownBackgroundServices(), windowGeometryState.settled(), directSessionCommands.closeAndFlush()]);
 };
 
 const isLinuxPackageInstall = () => process.platform === 'linux'
@@ -679,20 +680,6 @@ const readDesktopLocalClientToken = () => {
   return localPreflight.tokenFor(sanitizeClientTokenForStorage(readSettingsRoot().desktopLocalClientToken) || '');
 };
 
-const isMachineLocalHostname = (hostname) => {
-  const clean = String(hostname || '').replace(/^\[|\]$/g, '');
-  if (!clean) return false;
-  if (clean === 'localhost' || clean === '127.0.0.1' || clean === '::1' || clean === '0.0.0.0' || clean === '::') {
-    return true;
-  }
-  try {
-    return Object.values(os.networkInterfaces()).some((entries) =>
-      (entries || []).some((entry) => entry?.address === clean));
-  } catch {
-    return false;
-  }
-};
-
 const isLocalRuntimeUrl = (targetUrl) => {
   const localUrl = state.sidecarUrl || state.localOrigin || '';
   if (!localUrl) return false;
@@ -737,6 +724,8 @@ const writeDesktopHostsConfig = async (config) => {
   retainWindowRuntimes(readDesktopHostsConfig().hosts, BrowserWindow.getAllWindows(), backgroundWindowClose, backgroundWindowNotifications);
 };
 
+const directSessionCommands = createDirectSessionCommands({ readHosts: () => readDesktopHostsConfig().hosts, emitToWindow: (target, event, detail) => emitToWindow(target, event, detail), isTrustedAppWindow: (webContents) => isLocalSender(webContents), devTunnelClient: () => getDevTunnelClient(), log });
+
 const writeWindowState = async (browserWindow) => {
   await persistMainWindowState({
     browserWindow,
@@ -763,14 +752,14 @@ const buildHealthUrl = (url) => {
   }
 };
 
-const probeHostWithTimeout = async (url, timeoutMs, clientToken = '', requestHeaders = {}, expectedServerId = '') => {
+const probeHostWithTimeout = async (url, timeoutMs, clientToken = '', requestHeaders = {}, expectedServerId = '', chromiumFetch = null) => {
   return probeElectronHostWithDeadline({
     url,
     timeoutMs,
     clientToken,
     requestHeaders,
     expectedServerId,
-    chromiumFetch: (requestUrl, options) => electronNet.fetch(requestUrl, options),
+    chromiumFetch: chromiumFetch || ((requestUrl, options) => electronNet.fetch(requestUrl, options)),
     isReady: () => app.isReady(),
   });
 };
@@ -1579,6 +1568,7 @@ const loginRemoteAndIssueClientToken = async ({ url, password, trustDevice, requ
   const loginResponse = await fetch(loginUrl.toString(), {
     method: 'POST',
     signal: AbortSignal.timeout(10_000),
+    redirect: 'error',
     headers: {
       ...safeRequestHeaders,
       Accept: 'application/json',
@@ -1609,6 +1599,7 @@ const loginRemoteAndIssueClientToken = async ({ url, password, trustDevice, requ
   const tokenResponse = await fetch(new URL('/api/client-auth/clients', `${baseUrl}/`).toString(), {
     method: 'POST',
     signal: AbortSignal.timeout(10_000),
+    redirect: 'error',
     headers: {
       ...safeRequestHeaders,
       Accept: 'application/json',
@@ -2960,19 +2951,19 @@ const resolveInitialUrl = async ({ onPlainLocalBoot = null } = {}) => {
     && sanitizeHostRelayForStorage(config.hosts.find((entry) => entry.id === config.defaultHostId)?.relay),
   );
   if (apiBaseUrl && apiBaseUrl !== localUrl) {
-    const remoteLabel = envTarget
-      ? null
-      : config.hosts.find((entry) => entry.id === config.defaultHostId)?.label;
+    const startupHost = envTarget ? null : config.hosts.find((entry) => entry.id === config.defaultHostId) || null;
     let remoteHostName = '';
     try {
       remoteHostName = new URL(apiBaseUrl).host;
     } catch {
       // A malformed stored URL fails the probe below; the label is cosmetic.
     }
-    showSplashConnecting(remoteLabel || remoteHostName || apiBaseUrl);
-    remoteProbe = await probeHostWithTimeout(apiBaseUrl, 2_000, clientToken, requestHeaders);
+    showSplashConnecting(startupHost?.label || remoteHostName || apiBaseUrl);
+    const directSessionFetch = startupHost ? directSessionCommands.sessionFetchForUrl(apiBaseUrl) : null;
+    const expectedServerId = String(startupHost?.serverId || '').trim();
+    remoteProbe = await probeHostWithTimeout(apiBaseUrl, 2_000, clientToken, requestHeaders, expectedServerId, directSessionFetch);
     if (remoteProbe.status === 'unreachable' && !defaultHostRelayCapable) {
-      remoteProbe = await probeHostWithTimeout(apiBaseUrl, 10_000, clientToken, requestHeaders);
+      remoteProbe = await probeHostWithTimeout(apiBaseUrl, 10_000, clientToken, requestHeaders, expectedServerId, directSessionFetch);
     }
     if (remoteProbe.status !== 'ok' && defaultHostRelayCapable) {
       apiBaseUrl = localUrl || '';
@@ -3454,8 +3445,9 @@ const fileDownloadSink = createFileDownloadSink({
   replaceFile: replaceFileWithRetry,
 });
 
-const handleInvoke = async (browserWindow, command, args = {}, senderWebContents = null) => {
+const handleInvoke = async (browserWindow, command, args = {}, senderWebContents = null, senderFrame = null) => {
   if (command.startsWith('desktop_server_')) return serverServiceCommands(command, args);
+  if (directSessionCommands.handles(command)) return directSessionCommands.invoke(browserWindow, command, args, senderWebContents);
   if (contextWindows.handles(command)) return contextWindows.invoke(browserWindow, command, args);
   if (browserPanelChallenges.handles(command)) return browserPanelChallenges.invoke(browserWindow, command, args);
   if (fileDownloadSink.handles(command)) return fileDownloadSink.invoke(browserWindow, command, args, senderWebContents);
@@ -3655,6 +3647,8 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
       if (!baseUrl) throw new Error('baseUrl is required');
       if (!(port > 0 && port <= 65535)) throw new Error('A valid port is required');
       const { upstream, spaceId } = tunnelTargetOf({ upstream: args.upstream ?? null, spaceId: args.spaceId ?? null });
+      const direct = await directSessionCommands.openDevTunnel({ sender: senderWebContents, frame: senderFrame, runtimeKey: browserWindow?.__ocRuntimeKey || browserWindow?.__ocRuntimeConfig?.runtimeKey || '', baseUrl, port, upstream });
+      if (direct) return direct;
 
       if (args.relay === true) {
         const targetKey = typeof args.targetKey === 'string' ? args.targetKey.trim() : '';
@@ -3889,6 +3883,7 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
 
     case 'desktop_set_window_runtime_key':
       updateWindowRuntime(browserWindow, args, hostRoutingContext, backgroundWindowNotifications);
+      directSessionCommands.onRuntimeKey(senderWebContents, args?.runtimeKey);
       return null;
 
     case 'desktop_clear_session_notifications': {
@@ -4160,15 +4155,16 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
       const config = remoteHosts.effectiveHostsConfig(readDesktopHostsConfig());
       return {
         ...config,
-        hosts: config.hosts.map((host) => sshManager.isForwardedApiUrl(host.apiUrl || host.url, host.id)
+        hosts: directSessionCommands.annotateHosts(config.hosts.map((host) => sshManager.isForwardedApiUrl(host.apiUrl || host.url, host.id)
           ? { ...host, sshForwarded: true }
-          : host),
+          : host)),
         localOrigin: state.localOrigin || state.sidecarUrl || null, remoteMachinesBlocked: remoteHosts.isBlocked(),
       };
     }
 
     case 'desktop_hosts_set': {
       const { input: nextConfigInput, config: updatedConfig } = await clientTokenSharing.writeHostsConfig(args, browserWindow);
+      await directSessionCommands.reconcileHosts(updatedConfig.hosts);
       const envTarget = await remoteHosts.serverUrlOverride(normalizeHostUrl(process.env.OPENCHAMBER_SERVER_URL || ''));
       if (Object.prototype.hasOwnProperty.call(nextConfigInput, 'localClientToken') && isLocalRuntimeUrl(state.apiBaseUrl || state.sidecarUrl || state.localOrigin || '')) {
         state.clientToken = readDesktopLocalClientToken();
@@ -4222,6 +4218,7 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
     }
 
     case 'desktop_remote_password_login':
+      if (directSessionCommands.isOptedInUrl(normalizeHostUrl(String(args.url || '')))) return null;
       return loginRemoteAndIssueClientToken({
         url: args.url,
         password: args.password,
@@ -4897,9 +4894,11 @@ ipcMain.handle('openchamber:invoke', async (event, command, args) => {
   }
   const local = isLocalSender(event.sender);
   const browserWindow = BrowserWindow.fromWebContents(event.sender);
-  const result = await handleInvoke(browserWindow, command, args, event.sender);
+  const result = await handleInvoke(browserWindow, command, args, event.sender, event.senderFrame);
   return !local && command === 'desktop_hosts_get' ? redactHostsConfigForRemote(result) : result;
 });
+
+directSessionCommands.installIpc(ipcMain);
 
 ipcMain.on('openchamber:take-safe-start', (event) => {
   event.returnValue = takeSafeStart(event.sender);

@@ -29,6 +29,12 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 - The directory is a parameter, not a read of `useEffectiveDirectory`: the hook runs above `SyncProvider`, and that hook throws outside the sync context, which blanked the whole app.
 - The store reloads on `agent-memory-changed`, because the agent writes mid-turn through its own tool.
 
+### Proxy sign-in on the recovery screen
+
+- `useDirectProxySignIn` owns the saved-host read, the login-result subscription and the panel state for one recovery target. It subscribes only while the bridge answered the direct-session status command, filters events by the host id it shows, and drops a late answer after the target changes.
+- `useDirectProxyExpirySubscriptions` owns the expiry banner's lifetime work: it clears the one prompt when the runtime endpoint really changes, and while a prompt shows it listens for that host's login result, stopping the subscription on unmount or a host change.
+- A first sign-in keeps the discovered identity in panel state only. The identity and the opt-in are written after the user confirms, and a changed identity ends the flow with no write and no continue action.
+
 ### Terminal keepalive
 
 - Terminals are touched once per directory. A terminal inside an isolated space is touched in that space, so its own runtime sees the activity and does not idle-reap a session whose tab is still open.

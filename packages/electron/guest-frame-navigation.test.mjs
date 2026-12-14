@@ -34,6 +34,48 @@ for (const pathname of ['/api/fs/raw', '/openchamber/api/fs/raw']) {
   });
 }
 
+test('allows only the app to load a direct asset capability into an empty direct child', () => {
+  const mainFrame = {};
+  const emptyFrame = { url: '', parent: mainFrame };
+  const url = `openchamber-direct://asset/${'a'.repeat(48)}`;
+  const navigate = (frame, initiator, target = url) => shouldBlockGuestFrameNavigation({
+    isMainFrame: false, frameOrigin: 'null', frame, initiator, mainFrame, url: target, isAppOrigin,
+  });
+
+  assert.equal(navigate(emptyFrame, mainFrame), false);
+  assert.equal(navigate({ url: '', parent: mainFrame }, mainFrame, 'openchamber-direct://asset/not-a-token'), true);
+  assert.equal(navigate({ url: 'openchamber-direct://asset/x', parent: mainFrame }, mainFrame), true);
+  assert.equal(navigate({ url: '', parent: {} }, mainFrame), true);
+  assert.equal(navigate(emptyFrame, emptyFrame), true);
+  assert.equal(navigate(emptyFrame, { url: 'http://127.0.0.1:3902/' }), true);
+});
+
+test('allows a direct document only inside its own grant', () => {
+  const mainFrame = {};
+  const tokenA = 'a'.repeat(48);
+  const tokenB = 'b'.repeat(48);
+  const documentA = `openchamber-direct-document://${tokenA}/tmp/site/index.html`;
+  const documentAOther = `openchamber-direct-document://${tokenA}/tmp/site/about.html`;
+  const documentB = `openchamber-direct-document://${tokenB}/tmp/site/index.html`;
+  const emptyFrame = { url: '', parent: mainFrame };
+  const documentFrame = { url: documentA, parent: mainFrame };
+  const guestFrame = { url: 'http://127.0.0.1:3902/api/guests/demo/index.html', parent: mainFrame };
+  const navigate = (frame, initiator, url) => shouldBlockGuestFrameNavigation({
+    isMainFrame: false, frameOrigin: 'null', frame, initiator, mainFrame, url, isAppOrigin,
+  });
+
+  assert.equal(navigate(emptyFrame, mainFrame, documentA), false, 'the app loads a document into a new frame');
+  assert.equal(navigate(documentFrame, mainFrame, documentB), false, 'the app replaces a document after a save or host change');
+  assert.equal(navigate(documentFrame, documentFrame, documentAOther), false, 'the document follows its own links within its grant');
+  assert.equal(navigate(documentFrame, documentFrame, documentB), true, 'the document cannot reach another grant');
+  assert.equal(navigate(documentFrame, documentFrame, 'https://example.com/'), true, 'the document cannot leave its scheme');
+  assert.equal(navigate(emptyFrame, emptyFrame, documentA), true, 'an empty frame cannot navigate itself to a document');
+  assert.equal(navigate(guestFrame, guestFrame, documentA), true, 'a loaded guest cannot navigate to a document grant');
+  assert.equal(navigate({ url: '', parent: guestFrame }, guestFrame, documentA), true, 'a nested frame cannot load a document');
+  assert.equal(navigate(emptyFrame, mainFrame, 'openchamber-direct-document://not-a-token/x.html'), true, 'a malformed token is refused');
+  assert.equal(navigate({ get url() { throw new Error('detached'); }, parent: mainFrame }, mainFrame, documentA), true, 'a detached frame cannot claim the document exception');
+});
+
 for (const [name, setup] of [
   ['a loaded extension', (mainFrame) => ({ frame: { url: 'http://127.0.0.1:3902/api/guests/demo/index.html', parent: mainFrame }, initiator: mainFrame })],
   ['an HTML preview', (mainFrame) => ({ frame: { url: 'http://127.0.0.1:3902/api/fs/preview/grant-a/tmp/index.html', parent: mainFrame }, initiator: mainFrame })],
