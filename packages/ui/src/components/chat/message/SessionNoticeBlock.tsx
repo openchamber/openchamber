@@ -29,8 +29,8 @@ const PlainNoticeLine: React.FC<{ icon: IconName; iconClass?: string; title: str
 );
 
 export const SessionReportBlock: React.FC<{ report: Message; blockId: string }> = ({ report, blockId }) => {
-    const { t } = useI18n();
-    const wake = readWake(report, t);
+    const { t, locale } = useI18n();
+    const wake = readWake(report, t, locale);
     const dispatched = readDispatchedSessionResult(report);
     const workflow = readWorkflowReport(report);
     if (!wake || (!dispatched && !workflow)) return null;

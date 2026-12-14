@@ -10,6 +10,7 @@ import { SessionSwitcherDropdown } from '@/components/session/SessionSwitcherDro
 import { cn } from '@/lib/utils';
 import { normalizePath } from '@/lib/pathNormalization';
 import { getInlineStartSide, useI18n } from '@/lib/i18n';
+import { sessionDisplayTitle } from '@/lib/sessionDisplayTitle';
 import { invokeDesktop, isElectronShell } from '@/lib/desktop';
 import { useDesktopWindowControlsLayout } from '@/hooks/useDesktopWindowControlsLayout';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -34,7 +35,7 @@ type MiniChatLayoutProps = {
 };
 
 const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
-  const { t, direction } = useI18n();
+  const { t, locale, direction } = useI18n();
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const draftOpen = useSessionUIStore((state) => Boolean(state.newSessionDraft?.open));
   const draftTarget = useSessionUIStore((state) => state.newSessionDraft.target);
@@ -75,7 +76,7 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
     });
   }, []);
 
-  const title = session?.title?.trim()
+  const title = sessionDisplayTitle(session ?? undefined, { locale, t })
     || (draftOpen || mode === 'draft' ? t('miniChat.header.newSession') : t('miniChat.header.session'));
   const sessionDirectory = normalizePath((session as { directory?: string | null } | null)?.directory ?? null);
   const isChatContext = draftOpen ? draftTarget === 'chat' : isChatDirectoryPath(sessionDirectory);

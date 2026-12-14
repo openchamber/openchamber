@@ -1,6 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
+import { subagentTaskLabel } from '@/lib/sessionDisplayTitle';
 import { useUIStore } from '@/stores/useUIStore';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -71,12 +72,13 @@ export const WorkStatusSubagentsSection: React.FC<Props> = ({ sessionId, directo
       <ScrollableOverlay outerClassName="max-h-[21rem]" disableHorizontal>
         {rows.map((row) => {
           const label = row.child.title?.trim() || t('chat.workStatus.subagent.untitled');
+          const tabLabel = subagentTaskLabel(row.agent, row.child.title) || label;
           return (
             <SubagentStatusRow
               key={row.child.id}
               row={row}
               directory={directory}
-              onClick={directory ? () => openChildSession(row.child.id, label, row.child.directory) : undefined}
+              onClick={directory ? () => openChildSession(row.child.id, tabLabel, row.child.directory) : undefined}
               ariaLabel={t('chat.workStatus.action.openSubagent', { name: label })}
             />
           );

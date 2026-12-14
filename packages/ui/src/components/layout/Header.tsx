@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { sessionDisplayTitle } from '@/lib/sessionDisplayTitle';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/shortcuts';
 import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import { useGuestsStore } from '@/lib/guests/store';
@@ -72,6 +73,7 @@ const normalize = (value: string): string => {
 
 type HeaderSessionSnapshot = {
   title: string | null;
+  displayTitle: string;
   directory: string | null;
   created: number | null;
   slug: string | null;
@@ -79,7 +81,7 @@ type HeaderSessionSnapshot = {
 
 export const Header: React.FC = () => {
   streamPerfCount('ui.header.render');
-  const { t, direction } = useI18n();
+  const { t, locale, direction } = useI18n();
   const isSidebarOpen = useUIStore((state) => state.isSidebarOpen);
   const layoutAnimationMs = useLayoutAnimationMs();
   const sessionTabsEnabled = useUIStore((state) => state.sessionTabsEnabled);
@@ -95,12 +97,13 @@ export const Header: React.FC = () => {
       const record = session as typeof session & { directory?: string | null; slug?: string | null };
       return {
         title: session.title ?? null,
+        displayTitle: sessionDisplayTitle(session, { locale, t }),
         directory: record.directory ?? null,
         created: session.time?.created ?? null,
         slug: record.slug ?? null,
       };
     },
-    [currentSessionId],
+    [currentSessionId, locale, t],
   )));
   const activeProjectLabel = useOpenProjectLabel();
 
@@ -336,13 +339,8 @@ export const Header: React.FC = () => {
 
 
 
-  const currentSessionTitle = React.useMemo(() => {
-    if (!currentSessionId) {
-      return activeProjectLabel ?? 'OpenChamber';
-    }
-    const trimmedTitle = currentSession?.title?.trim();
-    return trimmedTitle && trimmedTitle.length > 0 ? trimmedTitle : 'Untitled Session';
-  }, [activeProjectLabel, currentSession?.title, currentSessionId]);
+  const untitledSession = t('sessions.sidebar.session.untitled');
+  const currentSessionTitle = currentSessionId ? currentSession?.displayTitle || untitledSession : activeProjectLabel ?? 'OpenChamber';
   const updateSessionTitle = useSessionUIStore((state) => state.updateSessionTitle);
   const archiveSessions = useSessionUIStore((state) => state.archiveSessions);
   const deleteSessions = useSessionUIStore((state) => state.deleteSessions);
@@ -364,9 +362,9 @@ export const Header: React.FC = () => {
   const beginHeaderSessionRename = React.useCallback(() => {
     if (!currentSessionId) return;
     headerRenameOpenRef.current = true;
-    setHeaderSessionTitleDraft(currentSession?.title?.trim() || currentSessionTitle);
+    setHeaderSessionTitleDraft(currentSession?.title?.trim() || untitledSession);
     setIsRenamingHeaderSession(true);
-  }, [currentSession?.title, currentSessionId, currentSessionTitle]);
+  }, [currentSession?.title, currentSessionId, untitledSession]);
 
   const beginHeaderSessionRenameRef = React.useRef(beginHeaderSessionRename);
   beginHeaderSessionRenameRef.current = beginHeaderSessionRename;

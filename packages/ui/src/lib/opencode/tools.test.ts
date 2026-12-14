@@ -26,6 +26,7 @@ import {
   requestedSecretRun,
   openChamberCallSummary,
   secretRunCommandLine,
+  subagentAgent,
   subagentSessionId,
   todoWriteItems,
   toolDescription,
@@ -84,6 +85,14 @@ describe("tool input and metadata", () => {
   test("reads the subagent child session from metadata", () => {
     expect(subagentSessionId({ sessionID: "ses_child", status: "running" })).toBe("ses_child")
     expect(subagentSessionId({})).toBe(undefined)
+  })
+
+  test("reads the subagent agent name from input.agent or legacy input.subagent_type", () => {
+    expect(subagentAgent({ agent: "reviewer" })).toBe("reviewer")
+    expect(subagentAgent({ subagent_type: "explore" })).toBe("explore")
+    expect(subagentAgent({ agent: "  ", subagent_type: " explore " })).toBe("explore")
+    expect(subagentAgent({ agent: "reviewer", subagent_type: "explore" })).toBe("reviewer")
+    expect(subagentAgent({})).toBe(undefined)
   })
 })
 

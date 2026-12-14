@@ -505,18 +505,7 @@ export function requestedSecret(toolName: ToolName, state: ToolState): Requested
   return { label, reason, placeholder: parsed.parameters?.placeholder ?? parsed.placeholder }
 }
 
-export function subagentAgent(input: ToolInput | undefined): string | undefined {
-  return readInput(input).agent
-}
-
-export function subagentDescription(input: ToolInput | undefined): string | undefined {
-  return readInput(input).description
-}
-
-export function subagentSessionId(metadata: Metadata | undefined): string | undefined {
-  const parsed = metadataSchema.parse(metadata ?? {})
-  return parsed.sessionID ?? parsed.sessionId
-}
+export { subagentAgent, subagentDescription, subagentSessionId } from "./subagentTool"
 
 
 export type ToolDescription =

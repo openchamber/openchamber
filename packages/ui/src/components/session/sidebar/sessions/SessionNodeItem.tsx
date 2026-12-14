@@ -10,6 +10,7 @@ import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isSessionPinned } from '@/lib/sessionPins';
+import { sessionDisplayTitle } from '@/lib/sessionDisplayTitle';
 import { getLeadAvatar } from '@/lib/sessionLead';
 import { getSessionGoal } from '@/lib/sessionGoalMetadata';
 import { getCurrentSessionAssist } from '@/lib/sessionAssistMetadata';
@@ -60,7 +61,7 @@ export type { SessionNodeItemProps } from './sessionNodeItemProps';
 
 function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode {
   streamPerfCount('ui.sidebar_session_node.render');
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const {
     node: structuralNode,
     depth = 0,
@@ -139,6 +140,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   const contextMenuInstanceKey = rowKey ? `session-context:${rowKey}` : null;
   const sessionGoal = getSessionGoal(session);
   const sessionTitle = session.title || t('sessions.sidebar.session.untitled');
+  const displayTitle = sessionDisplayTitle(session, { locale, t }) || sessionTitle;
   const showSubagentSessions = useSessionDisplayStore((state) => state.showSubagentSessions);
   const hasChildren = listedChildren(node, showSubagentSessions).length > 0;
   const isPinnedSession = isSessionPinned(pinnedSessionIds, sessionDirectory, session.id);
@@ -205,7 +207,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   const interactions = useSessionRowInteractions({
     node,
     sessionDirectory,
-    sessionTitle,
+    sessionTitle: displayTitle,
     sessionRowKey,
     selectionScopeKey,
     archivedBucket,
@@ -333,7 +335,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
       leadIconClassName={leadToggle ? 'opacity-0' : undefined}
       project={timelineProject}
       projectLabel={tooltipProjectLabel}
-      title={sessionTitle}
+      title={displayTitle}
       titleMark={isTwoLineRow && leadAvatar ? <SessionLeadSlot sessionId={session.id} avatar={leadAvatar} chevron={null} alwaysShowActions={alwaysShowActions} /> : null}
       titleClassName={isRowSelected || (isHighlighted && !repeat)
         ? 'text-interactive-selection-foreground'
@@ -442,7 +444,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
               {!isVSCode ? (
                 <TooltipContent side="right" sideOffset={8} className="max-w-xs text-start">
                   <SessionRowTooltipBody
-                    sessionTitle={sessionTitle}
+                    sessionTitle={displayTitle}
                     updatedLabel={sessionUpdatedLabel}
                     compactUpdatedLabel={sessionCompactUpdatedLabel}
                     projectLabel={tooltipProjectLabel}

@@ -1,4 +1,6 @@
 import React from 'react';
+import { subagentTaskLabel } from '@/lib/sessionDisplayTitle';
+import { isSubagentSession } from '@/lib/sessionWorkLineage';
 import { Icon } from '@/components/icon/Icon';
 import { SessionActivityDuration } from '@/components/session/SessionActivityDuration';
 import { SessionActivityIndicator } from '@/components/session/SessionActivityIndicator';
@@ -89,7 +91,7 @@ export const MobileSessionRow: React.FC<{
   geometry: MobileTreeGeometry;
   toggleParent: (key: string) => void;
 }> = ({ row, geometry, toggleParent }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const actions = useMobileSidebarActions();
   const { node, depth } = row;
   const session = node.session;
@@ -97,6 +99,9 @@ export const MobileSessionRow: React.FC<{
   const unavailable = useMachineActionUnavailable(directory);
   const { revealed, armed, renaming } = useMobileRowSwipe(row.key);
   const title = session.title?.trim() || t('mobile.sessions.untitled');
+  const subagent = isSubagentSession(session);
+  const agent = useGlobalSessionsStore((state) => subagent ? state.entityById.get(session.id)?.agent ?? session.agent : undefined);
+  const displayTitle = subagent ? subagentTaskLabel(agent, session.title, { locale, t }) || title : title;
   const aiRename = useSessionAiRenameAction(session.id, session.directory, revealed || renaming);
   const isCurrent = useSessionUIStore((state) => state.currentSessionId === session.id);
   const chatCovered = useUIStore(isChatCoveredByPage);
@@ -237,7 +242,7 @@ export const MobileSessionRow: React.FC<{
     : null;
   const titleText = (
     <span dir="auto" className={cn('block min-w-0 flex-1 truncate oc-ui-start-align typography-ui-label', mobileSessionTitleClass({ active: highlighted, repeat: row.repeat, unread: showUnread, running: isStreaming, pending: pendingRequests }))}>
-      {title}
+      {displayTitle}
     </span>
   );
   const renameForm = (indent: number, className?: string) => (
@@ -398,7 +403,7 @@ export const MobileSessionRow: React.FC<{
       actions={(
         <MobileSessionRowActions
           sessionId={session.id}
-          title={title}
+          title={displayTitle}
           revealed={revealed}
           confirmingDelete={armed}
           onArchive={() => { setRevealed(false); void runMobileSubtreeAction('archive', session, t); }}

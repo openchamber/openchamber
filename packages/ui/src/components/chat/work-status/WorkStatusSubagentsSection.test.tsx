@@ -269,6 +269,28 @@ describe('subagent status rows', () => {
     expect(rowContent().textContent).not.toContain('Two ADRs are stale');
   });
 
+  test('falls back to the report agent and opens the child tab with agent and task', async () => {
+    const worker: Session = { ...child, id: 'worker', title: 'Audit cursor', agent: undefined };
+    await publish({
+      session: [parent, worker],
+      session_status: { worker: { type: 'idle' } },
+      message: {
+        parent: [{
+          id: 'report',
+          sessionID: 'parent',
+          role: 'synthetic',
+          time: { created: 2 },
+          text: '<subagent sessionID="worker" state="completed">\nAll clear.\n</subagent>',
+          metadata: { source: 'subagent', childID: 'worker', agent: 'General', state: 'completed' },
+        }],
+      },
+    });
+    expect(rowContent().textContent).toContain('general');
+    await act(async () => row().click());
+    const tab = (useUIStore.getState().contextPanelByDirectory[directory]?.tabs ?? []).find((entry) => entry.dedupeKey === 'session:worker');
+    expect(tab?.label).toBe('general · Audit cursor');
+  });
+
   test('counts the tokens a subagent spent, without the cache it re-read every step', async () => {
     const reader: Session = { ...child, id: 'reader', title: 'Reader', cost: 0, tokens: { input: 112762, output: 3217, reasoning: 1947, cache: { read: 2165888, write: 0 } } };
     await publish({ session: [parent, reader], sessionStatusReady: true, session_status: { reader: { type: 'idle' } } });

@@ -1,4 +1,5 @@
 import React from 'react';
+import { sessionDisplayTitle } from '@/lib/sessionDisplayTitle';
 import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { SessionSidebar } from '@/components/session/SessionSidebar';
 import { SessionDialogs } from '@/components/session/SessionDialogs';
@@ -51,7 +52,7 @@ const EXPANDED_LAYOUT_THRESHOLD = 280 + 520;
 type VSCodeView = 'sessions' | 'chat';
 
 export const VSCodeLayout: React.FC = () => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const runtimeApis = useRuntimeAPIs();
   useUpdatePolling();
   const showSessionsOnly = sidebarOpensVSCodeSessionTabs();
@@ -88,11 +89,8 @@ export const VSCodeLayout: React.FC = () => {
   const newSessionDraftOpen = useSessionUIStore((state) => Boolean(state.newSessionDraft?.open));
   const activeSessionTitleValue = useDirectorySync(
     React.useCallback((state) => {
-      if (!currentSessionId) {
-        return null;
-      }
-      return state.session.find((session) => session.id === currentSessionId)?.title || null;
-    }, [currentSessionId]),
+      return currentSessionId ? sessionDisplayTitle(state.session.find((session) => session.id === currentSessionId), { locale, t }) : null;
+    }, [currentSessionId, locale, t]),
   );
   const activeSessionTitle = currentSessionId
     ? activeSessionTitleValue || t('vscodeLayout.title.sessionFallback')
@@ -587,7 +585,7 @@ const VSCodeHeader: React.FC<VSCodeHeaderProps> = ({ title, showBack, onBack, on
 
   const beginRename = () => {
     if (!currentSessionId) return;
-    setTitleDraft(sessionTitle?.trim() || title);
+    setTitleDraft(sessionTitle?.trim() || t('sessions.sidebar.session.untitled'));
     setRenamingSessionId(currentSessionId);
   };
 

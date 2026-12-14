@@ -1,4 +1,5 @@
 import React from 'react';
+import { sessionDisplayTitle } from '@/lib/sessionDisplayTitle';
 import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { scrollTabsWithWheel } from '@/components/ui/tab-strip-wheel';
@@ -81,7 +82,7 @@ const SessionTabItem: React.FC<{
   menuReturnsFocus?: () => boolean;
   children?: React.ReactNode;
 }> = ({ tab, tabNumber, isActive, isPreview, suppressControls, onSelect, onPin, onClose, renderMenu, closeOtherTabs, onMenuOpenChangeComplete, menuReturnsFocus, children }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
   const tabPrefix = getEffectiveShortcutPrefix('switch_session_tab', shortcutOverrides);
   const tabShortcut = tabPrefix && tabPrefix !== UNASSIGNED_SHORTCUT && tabNumber <= 9
@@ -90,7 +91,7 @@ const SessionTabItem: React.FC<{
   const [contextMenuOpen, setContextMenuOpen] = React.useState(false);
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: tab.id });
 
-  const title = tab.session.title?.trim() || t('sessions.sidebar.session.untitled');
+  const title = sessionDisplayTitle(tab.session, { locale, t }) || t('sessions.sidebar.session.untitled');
 
   const isAiRenaming = useIsSessionAiRenamePending(tab.id, resolveGlobalSessionDirectory(tab.session));
   const turnActivity = useSessionTurnActivity(tab.id);

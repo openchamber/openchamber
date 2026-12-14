@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { useI18n } from '@/lib/i18n';
 import type { FormRequest, PermissionRequest } from '@/lib/opencode/model';
+import { subagentTaskLabel } from '@/lib/sessionDisplayTitle';
 import { cn } from '@/lib/utils';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useDirectoryStore, useDirectorySync } from '@/sync/sync-context';
@@ -130,7 +131,7 @@ export const SubagentsPanel: React.FC<{ directory: string | null }> = ({ directo
       <ScrollableOverlay outerClassName="min-h-0 flex-1" className="px-3 py-3" disableHorizontal>
         {rows.map((row) => {
           const { child } = row;
-          const label = child.title?.trim() || t('chat.workStatus.subagent.untitled');
+          const label = subagentTaskLabel(row.agent, child.title) || t('chat.workStatus.subagent.untitled');
           const open = (row.blocked || row.asked) !== toggled.has(child.id);
           return (
             <SubagentEntry

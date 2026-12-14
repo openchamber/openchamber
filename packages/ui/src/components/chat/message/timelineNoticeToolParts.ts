@@ -1,4 +1,4 @@
-import type { Message, ToolPart as ToolPartType } from '@/lib/opencode/model';
+import type { Message, ToolInput, ToolPart as ToolPartType } from '@/lib/opencode/model';
 import type { SubagentRun } from '@/lib/opencode/subagent-run';
 import { OPENCODE_TOOLS } from '@/lib/opencode/tools';
 import { getLastOutputLine } from './parts/toolOutput';
@@ -42,7 +42,9 @@ export const toShellRow = (message: Extract<Message, { role: 'shell' }>): ShellR
 type SyntheticMessage = Extract<Message, { role: 'synthetic' }>;
 
 export const toSubagentToolPart = (message: SyntheticMessage, run: SubagentRun, startedAt: number): ToolPartType => {
-    const input = { agent: run.agent ?? 'subagent', description: run.description ?? '' };
+    const input: ToolInput = run.agent
+        ? { agent: run.agent, description: run.description ?? '' }
+        : { description: run.description ?? '' };
     const metadata = { sessionID: run.childSessionID };
     const end = message.time.created;
     const base = {

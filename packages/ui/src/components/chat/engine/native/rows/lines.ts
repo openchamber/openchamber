@@ -1,4 +1,6 @@
 import type { Part } from '@/lib/opencode/model';
+import { readSubagentRun } from '@/lib/opencode/subagent-run';
+import { subagentTaskLabel } from '@/lib/sessionDisplayTitle';
 import { answerPreview } from '../../../lib/turns/answerPreview';
 import type { TurnRecord } from '../../../lib/turns/types';
 import { formatTimestampForDisplay } from '../../../message/timeFormat';
@@ -115,14 +117,19 @@ export class TurnLineView {
 
     update(input: TurnLineInput, context: NativeContext): void {
         this.line.setOnToggle(input.onToggle);
-        const { t } = context.i18n;
+        const { t, locale } = context.i18n;
         const timeFormat = context.settings?.timeFormatPreference ?? 'auto';
-        const signature = [input.turn.turnId, input.wake, input.open, input.unread, timeFormat, context.i18n.locale].join('\u0000');
+        const run = input.wake ? readSubagentRun(input.turn.userMessage.info) : undefined;
+        const childAgent = run && !run.agent ? context.notices?.session(run.childSessionID)?.agent : undefined;
+        const signature = [input.turn.turnId, input.wake, input.open, input.unread, timeFormat, locale, childAgent ?? ''].join('\u0000');
         if (signature === this.signature && this.turn === input.turn) return;
         this.signature = signature;
         this.turn = input.turn;
         const preview = answerPreview(input.turn);
-        const cause = input.wake ? readWake(input.turn.userMessage.info, t) : undefined;
+        const rawCause = input.wake ? readWake(input.turn.userMessage.info, t, locale) : undefined;
+        const cause = rawCause && run && childAgent
+            ? { ...rawCause, name: subagentTaskLabel(childAgent, run.description, { locale, t }) }
+            : rawCause;
         const text = preview.text || t('chat.exchange.noAnswer');
         this.line.sync({ icon: cause?.icon ?? LINE_LOOK[input.wake ? 'wake' : 'reply'].icon, failed: Boolean(preview.failed || cause?.failed), open: input.open });
         const content: Node[] = [];

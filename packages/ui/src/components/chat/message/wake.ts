@@ -8,6 +8,7 @@ import { readPromptOrigin } from '@/lib/opencode/prompt-origin';
 import { readSessionNotice } from '@/lib/opencode/session-notices';
 import { readSubagentRun } from '@/lib/opencode/subagent-run';
 import { readShareAnswer } from '@/lib/share-pages/answer';
+import { subagentTaskLabel } from '@/lib/sessionDisplayTitle';
 import { readWorkflowReport } from '@/lib/workflows/report';
 import { codemodeNoticeSummary } from './sessionNoticePresentation';
 
@@ -56,11 +57,11 @@ export const WORKFLOW_REPORT_ICONS = { completed: 'flow-chart', failed: 'error-w
 
 const failedIcon = (failed: boolean, icon: IconName): IconName => (failed ? 'error-warning' : icon);
 
-export const readWake = (message: Message, t: Translate): Wake | undefined => {
+export const readWake = (message: Message, t: Translate, locale = 'en'): Wake | undefined => {
     const run = readSubagentRun(message);
     if (run) {
         const failed = run.state === 'error';
-        const name = run.description?.trim() || run.agent || '';
+        const name = subagentTaskLabel(run.agent, run.description, { locale, t });
         return { icon: failedIcon(failed, run.state === 'cancelled' ? 'close-circle' : 'ai-agent'), failed, name, title: run.state === 'running' ? NAME_SLOT : t(SUBAGENT_TITLES[run.state], { title: NAME_SLOT }) };
     }
     const session = readShownSessionResult(message);

@@ -1,20 +1,33 @@
 import { describe, expect, test } from 'bun:test';
+import type { Session } from '@/lib/opencode/model';
 
 import { areTitleMapsEqual, buildSessionTitleMap, EMPTY_SESSION_TITLE_MAP } from './contextPanelSessionTitles';
 
-const state = (...session: Array<{ id: string; title?: string | null; updated?: number }>) => ({
-  session: session.map(({ updated, ...rest }) => ({ ...rest, time: updated === undefined ? undefined : { updated } })),
+const state = (...session: Array<Pick<Session, 'id' | 'title' | 'agent' | 'parentID' | 'metadata'> & { updated?: number }>) => ({
+  session: session.map(({ updated = 0, ...rest }): Session => ({
+    ...rest, directory: '/repo', projectID: 'p', cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 0, updated },
+  })),
 });
 
 describe('context panel session titles', () => {
   test('reads a chat tab title from whichever live directory holds the session', () => {
     const titles = buildSessionTitleMap(
-      [state({ id: 'ses_a', title: 'Main chat' }), state({ id: 'ses_b', title: 'Other project' })],
+      [state({ id: 'ses_a', title: 'Main chat', agent: 'build' }), state({ id: 'ses_b', title: 'Other project' })],
       ['ses_a', 'ses_b'],
     );
 
     expect(titles.get('ses_a')).toBe('Main chat');
     expect(titles.get('ses_b')).toBe('Other project');
+  });
+
+  test('starts a nested subagent tab with the recorded agent and keeps the task on rename', () => {
+    const child = { id: 'ses_c', parentID: 'ses_b', title: 'Check pagination' };
+    const ids = [child.id];
+    expect(buildSessionTitleMap([state(child)], ids).get(child.id)).toBe('Check pagination');
+    expect(buildSessionTitleMap([state({ ...child, agent: 'reviewer' })], ids).get(child.id)).toBe('reviewer · Check pagination');
+    expect(buildSessionTitleMap([state({ ...child, agent: 'reviewer', title: 'Check the cursor' })], ids).get(child.id)).toBe('reviewer · Check the cursor');
   });
 
   test('follows a rename and leaves a session without a title to its fallback', () => {

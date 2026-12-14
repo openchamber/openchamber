@@ -1,16 +1,27 @@
 import React from 'react';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
-import { useSessionMessages } from '@/sync/sync-context';
+import { useSessionMessages, useSessionSelector } from '@/sync/sync-context';
 import { opencodeClient } from '@/lib/opencode/client';
+import type { Session } from '@/lib/opencode/model';
+import { getProviderModelDisplayName } from '@/lib/modelDisplay';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
-import { subagentDescription } from '@/lib/opencode/tools';
+import { subagentAgent, subagentDescription } from '@/lib/opencode/tools';
 import { toBackgroundSubagentPart, toStoppedSubagentPart, type BackgroundSubagentPhase } from '../backgroundSubagentPart';
 import { findSubagentCancellation, findSubagentRun, readBackgroundSubagentChildID } from '@/lib/opencode/subagent-run';
 import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
+import { useConfigStore } from '@/stores/useConfigStore';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import type { ToolRowControllerProps, ToolRowHeader } from './types';
 import { useSubagentChildSessionId } from './subagentChildSession';
 import { ToolPartContent } from './ToolPartContent';
+
+const selectAgent = (session: Session | undefined) => session?.agent;
+const selectModelKey = (session: Session | undefined) => (
+    session?.model?.providerID && session.model.id
+        ? `${session.model.providerID}\0${session.model.id}`
+        : undefined
+);
 
 export const SubagentToolPartContent: React.FC<ToolRowControllerProps> = ({ Content = ToolPartContent, ...props }) => {
     const { t } = useI18n();
@@ -24,6 +35,19 @@ export const SubagentToolPartContent: React.FC<ToolRowControllerProps> = ({ Cont
         () => (backgroundChildID ? findSubagentRun(messages, backgroundChildID) : undefined),
         [backgroundChildID, messages],
     );
+    const liveChildAgent = useSessionSelector(childSessionID, directory ?? undefined, selectAgent);
+    const liveChildModelKey = useSessionSelector(childSessionID, directory ?? undefined, selectModelKey);
+    const listedChildAgent = useGlobalSessionsStore((state) => (childSessionID && !liveChildAgent ? state.entityById.get(childSessionID)?.agent : undefined));
+    const listedChildModelKey = useGlobalSessionsStore((state) => (childSessionID && !liveChildModelKey ? selectModelKey(state.entityById.get(childSessionID)) : undefined));
+    const childAgent = liveChildAgent ?? listedChildAgent;
+    const childModelKey = liveChildModelKey ?? listedChildModelKey;
+    const [providerID, modelID] = childModelKey ? childModelKey.split('\0') : [];
+    const model = useConfigStore(React.useCallback((state) => {
+        if (!providerID || !modelID) return undefined;
+        const provider = state.providers.find((entry) => entry.id === providerID);
+        return getProviderModelDisplayName(provider, modelID) || undefined;
+    }, [modelID, providerID]));
+    const agent = subagentAgent(props.part.state.input) ?? run?.agent ?? childAgent;
     const stoppedByUser = React.useMemo(
         () => childSessionID !== undefined && findSubagentCancellation(messages, childSessionID),
         [childSessionID, messages],
@@ -69,5 +93,5 @@ export const SubagentToolPartContent: React.FC<ToolRowControllerProps> = ({ Cont
             : undefined,
     };
 
-    return <Content {...props} part={part} header={header} subagentSessionId={childSessionID} />;
+    return <Content {...props} part={part} header={header} subagentSessionId={childSessionID} subagentName={agent} subagentModel={model} />;
 };

@@ -9,14 +9,14 @@ import { toolContentShellChars } from '@/lib/opencode/toolContentShells';
 import { guestToolHeaderReadsOutput, renderGuestToolHeader, type GuestToolRule } from '@/lib/guests/tool-presentation';
 import {
     executeNamespace, isEditTool, isExecuteTool, isPatchTool, isShellTool, isSubagentTool,
-    isWriteTool, normalizeToolName, soleDirectCall, soleNamedCall, subagentAgent,
+    isWriteTool, normalizeToolName, soleDirectCall, soleNamedCall, subagentAgent, subagentDescription,
 } from '@/lib/opencode/tools';
+import { formatSubagentAgent, subagentRowDetail, subagentTaskLabel } from '@/lib/sessionDisplayTitle';
 import { cn } from '@/lib/utils';
 import { dispatchRowExpand } from '../../../lib/scroll/timelineScrollIntent';
 import { isToolExpandedInCache, readExpandedToolsCache, writeExpandedToolsCache } from '../../../message/expandedToolsCache';
 import { scheduleDeferredToolBodyMount } from '../../../message/parts/toolRow/deferredExpandedContent';
 import { formatDuration } from '../../../message/parts/toolRow/formatDuration';
-import { subtaskAgentLabel } from '../../../message/parts/toolRow/useOpenSubtask';
 import { parseDiffStats, parseWriteLineCount } from '../../../message/parts/toolRow/toolChangeSummary';
 import {
     describeOpencodeRow, describeOpenChamberRow, getToolDescription, getToolDescriptionPath, toolDisplayName,
@@ -146,6 +146,8 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
     const descriptionOuter = el('div', cn('flex items-center gap-1 flex-1 min-w-0', TOOL_ROW_DESCRIPTION_CLASS));
     syncColor(descriptionOuter, DESCRIPTION_COLOR);
     const descriptionInner = el('div', 'flex items-center gap-1 flex-1 min-w-0');
+    const taskSeparator = el('span', 'shrink-0', { 'aria-hidden': 'true' });
+    taskSeparator.textContent = '·';
     const description = textSpan();
     const shellDescription = shellCommandSpan();
     const pathContainer = el('span', 'min-w-0 inline-flex items-center gap-1 overflow-hidden');
@@ -184,7 +186,7 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
     const failures = new Set<'controller' | 'body'>();
     let guestCompletion: IslandHandle | undefined;
     let subtaskSession: string | undefined;
-    let agentLabel = '';
+    let taskLabel = '';
     let previousChevron: string | undefined;
     let rowProps: ToolRowContentProps | undefined;
     let displayParts: ReturnType<typeof toolRowParts> | undefined;
@@ -251,15 +253,15 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
     subtask.onpointerdown = (event) => event.stopPropagation();
     subtask.onclick = (event) => {
         event.stopPropagation();
-        if (subtaskSession) nextContext.toolRows?.openSubtask?.(subtaskSession, agentLabel, nextContext.device.isMobile);
+        if (subtaskSession) nextContext.toolRows?.openSubtask?.(subtaskSession, taskLabel, nextContext.device.isMobile);
     };
     stopButton.onclick = (event) => { event.stopPropagation(); stop?.(); };
 
     const readPresentation = (name: string) => nextContext.toolRows?.resolvePresentation(name) ?? null;
 
-    const render = ({ part, header, subagentSessionId }: ToolRowContentProps) => {
+    const render = ({ part, header, subagentSessionId, subagentName, subagentModel }: ToolRowContentProps) => {
         const directory = nextContext.directory ?? '';
-        const { t } = nextContext.i18n;
+        const { t, locale } = nextContext.i18n;
         const animate = current.animateTailText ?? true;
         const state: ToolStateWithMetadata = part.state;
         const { metadata, input: toolInput } = state;
@@ -279,13 +281,22 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
         const plainDescription = getToolDescription(normalized, state, directory, t, namespace);
         const output = state.output;
         const guest = presentation ? renderGuestToolHeader(presentation, { input: toolInput, output, metadata }) : null;
-        const detail = guest?.subtitle ?? describeOpenChamberRow(normalized, toolInput, output, t)
+        const rawAgent = isTaskTool ? subagentName ?? subagentAgent(toolInput) : undefined;
+        const agent = isTaskTool ? formatSubagentAgent(rawAgent, { locale, t }) : undefined;
+        const displayName = guest?.title ?? agent ?? toolDisplayName(rowTool, t);
+        const dedupeTaskDetail = isTaskTool && !guest?.title && !guest?.subtitle;
+        const builtInDetail = describeOpenChamberRow(normalized, toolInput, output, t)
             ?? describeOpencodeRow(part, plainDescription, t) ?? plainDescription;
-        const displayName = guest?.title ?? toolDisplayName(rowTool, t);
+        const detail = dedupeTaskDetail
+            ? (subagentRowDetail(builtInDetail, agent, rawAgent) ?? '')
+            : (guest?.subtitle ?? builtInDetail);
         const inputDescription = descriptionString.safeParse(toolInput?.description).data;
-        const justification = !guest?.subtitle && !isShellTool(tool) && !isPatchTool(tool)
+        const rawJustification = !guest?.subtitle && !isShellTool(tool) && !isPatchTool(tool)
             && !(descriptionPath && (isEditTool(tool) || isWriteTool(tool)))
             && inputDescription?.trim() ? inputDescription : undefined;
+        const justification = dedupeTaskDetail
+            ? subagentRowDetail(rawJustification, agent, rawAgent)
+            : rawJustification;
         const failureDetail = isError && !expanded ? current.failureReason : undefined;
         action = createToolRowOpenActions({
             part, normalizedPartTool: tool, input: toolInput, metadata, currentDirectory: directory, isTaskTool, onToggle,
@@ -310,9 +321,9 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
         syncColor(chosenIcon, isError ? ERROR_COLOR : ICON_COLOR);
         (multi ? patchIcon : icon).update(rowTool, presentation, nextContext.islands);
         syncClass(chevronContainer, `absolute inset-0 transition-opacity flex items-center justify-center ${chevronOpacity}`);
-        busy.update(isActive && !isError, cn(TOOL_ROW_TITLE_CLASS, 'flex-shrink-0'), 300);
+        busy.update(isActive && !isError, cn(TOOL_ROW_TITLE_CLASS, 'flex-shrink-0', isTaskTool && 'max-w-[min(10rem,35vw)] truncate'), 300);
         syncColor(title, isError ? ERROR_COLOR : DESCRIPTION_COLOR);
-        syncAttribute(title, 'title', multi ? undefined : displayName);
+        syncAttribute(title, 'title', multi ? undefined : subagentModel ? `${displayName} · ${subagentModel}` : displayName);
         syncText(titleText, displayName);
 
         subtaskSession = multi ? undefined : subagentSessionId;
@@ -330,18 +341,18 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
             syncAttribute(quick, 'data-row-tooltip', quickLabel);
             if (canQuickOpen && quick.parentElement !== titles) titles.append(quick);
             else if (!canQuickOpen) quick.remove();
-            syncClass(titles, cn('flex items-center min-w-0 flex-1', canQuickOpen || subagentSessionId ? 'gap-1' : 'gap-2'));
-            agentLabel = subtaskAgentLabel(subagentAgent(toolInput));
-            const subtaskLabel = subtaskSession ? t('chat.toolPart.openSubtask', { type: agentLabel }) : undefined;
+            syncClass(titles, cn('flex items-center min-w-0 flex-1', canQuickOpen ? 'gap-1' : 'gap-2'));
+            const fallback = subtaskSession ? t('chat.workStatus.subagent.untitled') : '';
+            taskLabel = subtaskSession ? subagentTaskLabel(agent, subagentDescription(toolInput)) || fallback : '';
+            const subtaskLabel = subtaskSession ? t('chat.toolPart.openSubtask', { type: agent ?? fallback }) : undefined;
             syncAttribute(subtask, 'aria-label', subtaskLabel);
             syncAttribute(subtask, 'data-row-tooltip', subtaskLabel);
-            if (subtaskSession && subtask.parentElement !== titles) titles.append(subtask);
-            else if (!subtaskSession) subtask.remove();
             const showDuration = (isShellTool(tool) || isTaskTool || part.tool === 'openchamber_image') && !header?.durationUnknown;
             const durationNode = duration.update(showDuration ? start : undefined, end, isActive && !nextContext.toolRows?.clockPaused);
             const labelText = header?.label === 'stopped' ? t('chat.toolPart.background.stoppedLabel') : t('chat.toolPart.background.label');
             if (header?.label) label.sync(labelText, cn('flex-shrink-0 text-muted-foreground', TOOL_ROW_DESCRIPTION_CLASS));
-            syncChildren(leading, [iconOuter, titles, ...(durationNode ? [durationNode] : []), ...(header?.label ? [label.node] : [])]);
+            const timing = [...(durationNode ? [durationNode] : []), ...(header?.label ? [label.node] : [])];
+            syncChildren(leading, [iconOuter, titles, ...(isTaskTool ? [] : timing)]);
 
             const descriptions: Node[] = [];
             if (justification) {
@@ -377,12 +388,14 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
                 const counts = writeDiff(write, 0, true);
                 if (counts) descriptions.push(counts);
             }
+            if (isTaskTool && (justification || detail)) descriptions.unshift(taskSeparator);
+            syncClass(descriptionInner, isTaskTool ? 'flex items-center gap-1 min-w-0 empty:hidden' : 'flex items-center gap-1 flex-1 min-w-0');
             syncChildren(descriptionInner, descriptions);
             const stopLabel = header?.stop?.ariaLabel;
             syncAttribute(stopButton, 'aria-label', stopLabel);
             syncAttribute(stopButton, 'data-row-tooltip', stopLabel);
             if (stopLabel) syncText(stopText, t('chat.toolPart.background.stopLabel'));
-            syncChildren(descriptionOuter, [descriptionInner, ...(stopLabel ? [stopButton] : []), actionsSlot]);
+            syncChildren(descriptionOuter, [descriptionInner, ...(isTaskTool ? timing : []), ...(subtaskSession ? [subtask] : []), ...(stopLabel ? [stopButton] : []), actionsSlot]);
             if (descriptionOuter.parentElement !== headerNode) headerNode.append(descriptionOuter);
         }
 

@@ -12,18 +12,18 @@ export function useNoticeEnvironment() {
     const { childStores } = useSyncRuntime();
     const source = useMemo(() => {
         let previous: Session[] | undefined;
-        let byId = new Map<string, { title: string; created: number }>();
+        let byId = new Map<string, { title: string; created: number; agent?: string }>();
         return {
             subscribe: (notify: () => void) => childStores.subscribeAllSelected((state) => state.session, notify),
             snapshot: () => {
                 const sessions = aggregateLiveSessions([...childStores.children.values()].map((store) => store.getState()));
                 if (previous === sessions) return byId;
                 previous = sessions;
-                if (byId.size === sessions.length && sessions.every(({ id, title, time }) => {
+                if (byId.size === sessions.length && sessions.every(({ id, title, time, agent }) => {
                     const last = byId.get(id);
-                    return last?.title === title && last.created === time.created;
+                    return last?.title === title && last.created === time.created && last.agent === agent;
                 })) return byId;
-                byId = new Map(sessions.map(({ id, title, time }) => [id, { title, created: time.created }]));
+                byId = new Map(sessions.map(({ id, title, time, agent }) => [id, { title, created: time.created, agent }]));
                 return byId;
             },
         };

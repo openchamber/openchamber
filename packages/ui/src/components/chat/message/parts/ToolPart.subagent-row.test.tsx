@@ -9,6 +9,7 @@ import { I18nProvider } from '@/lib/i18n';
 import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
 import { getDefaultTheme } from '@/lib/theme/themes';
 import { useGuestsStore } from '@/lib/guests/store';
+import { useConfigStore } from '@/stores/useConfigStore';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { opencodeClient } from '@/lib/opencode/client';
 import { subagentCancellationNote } from '@/lib/opencode/subagent-run';
@@ -144,12 +145,12 @@ const childActivity = (sessionID: string) => ({
   part: { [`${sessionID}-message`]: [{ ...patchPart(['src/child-work.ts']), sessionID, messageID: `${sessionID}-message` }] },
 });
 
-const openButton = (container: HTMLElement) => container.querySelector('button[aria-label="Open Explore subtask"]');
+const openButton = (container: HTMLElement) => container.querySelector('button[aria-label="Open explore subtask"]');
 
 test('a finished subagent is one row with its duration and an open action, never its child activity', async () => {
   await withHarness(parent, false, async (store, container) => {
     await act(async () => store.setState(childActivity('child')));
-    expect(container.textContent).toContain('Update files');
+    expect(container.textContent?.startsWith('explore·Update files')).toBe(true);
     expect(container.textContent).toContain('1m 2s');
     expect(openButton(container)).not.toBeNull();
     expect(container.textContent).not.toContain('child-work.ts');
@@ -266,4 +267,54 @@ test('a background subagent drops the background label once its report arrives',
     expect(container.textContent).not.toContain('in background');
     expect(container.querySelector('button[aria-label="Stop subagent"]')).toBeNull();
   });
+});
+
+test('a subagent row falls back to the child session agent and puts the model in its title tooltip', async () => {
+  const withoutInputAgent: ToolPartData = {
+    ...parent,
+    id: 'child-identity-call',
+    state: {
+      status: 'completed', input: { description: 'Review pagination' },
+      output: 'Done.', metadata: { sessionID: 'child' }, time: { start: 1_000, end: 3_000 },
+    },
+  };
+  const previousProviders = useConfigStore.getState().providers;
+  useConfigStore.setState({
+    providers: [{
+      id: 'acme',
+      name: 'Acme',
+      activation: 'enabled',
+      package: '',
+      models: [{
+        id: 'sol',
+        modelID: 'sol',
+        providerID: 'acme',
+        name: 'Sol 5',
+        capabilities: { tools: true, input: ['text'], output: ['text'] },
+        variants: [],
+        time: { released: 0 },
+        cost: [],
+        status: 'active',
+        enabled: true,
+        limit: { context: 128000, output: 8192 },
+      }],
+    }],
+  });
+  try {
+    await withHarness(withoutInputAgent, false, async (store, container) => {
+      await act(async () => store.setState({
+        session: [{
+          ...childSession('child', 1_000),
+          agent: 'reviewer',
+          model: { providerID: 'acme', id: 'sol' },
+        }],
+      }));
+      const title = container.querySelector<HTMLElement>('span[title]');
+      expect(title?.textContent).toBe('reviewer');
+      expect(title?.getAttribute('title')).toBe('reviewer · Sol 5');
+      expect(container.textContent?.startsWith('reviewer·Review pagination')).toBe(true);
+    });
+  } finally {
+    useConfigStore.setState({ providers: previousProviders });
+  }
 });

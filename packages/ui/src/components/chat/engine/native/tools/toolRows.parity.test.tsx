@@ -227,6 +227,8 @@ test('native tool rows match React markup and keep tool interactions on their or
             toolPart('shell', { command: 'pwd' }, 'completed', { status: 'running', shellID: 'sh_parity' }, 'Background'),
             toolPart('shell', { command: 'pwd' }, 'error', { interrupted: true }),
             toolPart('subagent', { agent: 'explore', description: 'Find references', prompt: 'Find usage examples.' }, 'completed', { sessionID: 'ses_child_parity' }, 'Found two references.'),
+            toolPart('subagent', { subagent_type: 'reviewer', description: 'Check edge cases' }, 'completed', {}, 'Looks clean.'),
+            toolPart('subagent', { agent: 'Explore' }, 'completed', {}, 'Done.'),
             toolPart('task', { subagent_type: 'explore', description: 'Find references' }),
             toolPart('todowrite', { todos: [{ content: 'Write tests', status: 'in_progress' }] }),
             toolPart('question', { questions: [{ header: 'Theme', question: 'Which theme?' }] }),
@@ -276,7 +278,18 @@ test('native tool rows match React markup and keep tool interactions on their or
                                 }
                                 if (part.tool === 'mcp_tasks_list' && !isExpanded) expect(hub.getSnapshot()).toHaveLength(0);
                                 if (part.tool === 'subagent' && !isExpanded) {
-                                    expect(tooltipLabels(view.element)).toEqual([context.i18n.t('chat.toolPart.openSubtask', { type: 'Explore' })]);
+                                    const headerText = view.element.querySelector('[role="button"]')?.textContent ?? '';
+                                    if (part.state.input.agent === 'Explore') {
+                                        expect(headerText.startsWith('explore')).toBe(true);
+                                        expect(headerText).not.toContain('·');
+                                        expect(headerText).not.toContain('Explore');
+                                    } else {
+                                        const expectedPrefix = part.state.input.agent === 'explore' ? 'explore·Find references' : 'reviewer·Check edge cases';
+                                        expect(headerText.startsWith(expectedPrefix)).toBe(true);
+                                    }
+                                }
+                                if (part.tool === 'subagent' && part.state.input.agent === 'explore' && !isExpanded) {
+                                    expect(tooltipLabels(view.element)).toEqual([context.i18n.t('chat.toolPart.openSubtask', { type: 'explore' })]);
                                     expect(hub.getSnapshot()).toHaveLength(1);
                                     subtaskCalls.length = 0;
                                     await act(async () => {
@@ -316,6 +329,18 @@ test('native tool rows match React markup and keep tool interactions on their or
                         }
                     }
                 }
+            }
+
+            await act(async () => useGuestsStore.setState({ guests: [{ ...guest, tools: [{ match: 'subagent', name: 'Delegation', title: 'Delegated to {input.agent}' }] }] }));
+            const delegated = toolPart('subagent', { agent: 'reviewer', description: 'Review pagination' });
+            const delegatedContext = await render(<ToolPart part={delegated} isExpanded={false} onToggle={() => {}} isMobile />);
+            const delegatedView = createExpandableToolRow({ part: delegated }, delegatedContext);
+            try {
+                await attach(delegatedView.element);
+                expectParity(delegatedView.element, 'extension title on a subagent');
+                expect(delegatedView.element.textContent?.startsWith('Delegated to reviewer·Review pagination')).toBe(true);
+            } finally {
+                await unmount(delegatedView);
             }
 
             const shellID = 'sh_live_parity';

@@ -3,21 +3,24 @@ import { cn } from '@/lib/utils';
 import { Icon } from '@/components/icon/Icon';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { useI18n } from '@/lib/i18n';
-import { subtaskAgentLabel, useOpenSubtask } from './useOpenSubtask';
+import { formatSubagentAgent, subagentTaskLabel } from '@/lib/sessionDisplayTitle';
+import { useOpenSubtask } from './useOpenSubtask';
 
 export const OpenSubtaskButton: React.FC<{
     sessionId: string;
     agent: string | undefined;
+    task: string | undefined;
     isMobile: boolean;
-}> = ({ sessionId, agent, isMobile }) => {
-    const { t } = useI18n();
+}> = ({ sessionId, agent, task, isMobile }) => {
+    const { t, locale } = useI18n();
     const openSubtask = useOpenSubtask();
-    const agentLabel = subtaskAgentLabel(agent);
-    const label = t('chat.toolPart.openSubtask', { type: agentLabel });
+    const fallback = t('chat.workStatus.subagent.untitled');
+    const resolvedAgent = formatSubagentAgent(agent, { locale, t });
+    const label = t('chat.toolPart.openSubtask', { type: resolvedAgent ?? fallback });
 
     const handleOpen = (event: React.MouseEvent) => {
         event.stopPropagation();
-        openSubtask(sessionId, agentLabel, isMobile);
+        openSubtask(sessionId, subagentTaskLabel(resolvedAgent, task) || fallback, isMobile);
     };
 
     return (

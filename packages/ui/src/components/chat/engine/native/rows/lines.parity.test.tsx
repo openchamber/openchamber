@@ -141,4 +141,37 @@ describe('native fold lines match the React lines', () => {
         expect(order).toEqual(['expand', 'toggle', 'toggle']);
         view.element.remove();
     });
+
+    test('a collapsed subagent wake line reads the child session agent when report metadata omits it', () => {
+        const wakeEntry: ChatMessageEntry = {
+            info: {
+                id: 'w1',
+                role: 'synthetic',
+                sessionID: 'session',
+                time: { created: 10 },
+                text: '<subagent sessionID="ses_child" state="completed">\nDone\n</subagent>',
+                description: 'Check cursor',
+                metadata: { source: 'subagent', childID: 'ses_child', state: 'completed' },
+            },
+            parts: [],
+        };
+        const turn = turnOf([wakeEntry, assistant('a1', [text('t1', 'Noted.')])]);
+        const base = context();
+        const view = new TurnLineView({ turn, wake: true, open: false, unread: false, onToggle: () => {} }, base);
+        expect(view.element.textContent).toContain('Subagent finished: Check cursor');
+        const withChild: NativeContext = {
+            ...base,
+            notices: {
+                session: (id: string) => (id === 'ses_child' ? { title: 'Check cursor', created: 10, agent: 'reviewer' } : undefined),
+                surface: 'default',
+                mobile: false,
+                hasPairedMachines: false,
+                open: () => {},
+                revert: () => {},
+                fork: () => {},
+            },
+        };
+        view.update({ turn, wake: true, open: false, unread: false, onToggle: () => {} }, withChild);
+        expect(view.element.textContent).toContain('Subagent finished: reviewer · Check cursor');
+    });
 });

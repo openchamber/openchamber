@@ -6,6 +6,7 @@ import type { Message } from '@/lib/opencode/model';
 import type { PromptOrigin } from '@/lib/opencode/prompt-origin';
 import { readSessionNotice, sessionNoticePart } from '@/lib/opencode/session-notices';
 import { isRunningSubagentRunMessage, readSubagentRun } from '@/lib/opencode/subagent-run';
+import { subagentTaskLabel } from '@/lib/sessionDisplayTitle';
 import { readShareAnswer } from '@/lib/share-pages/answer';
 import { cn } from '@/lib/utils';
 import { readWorkflowReport } from '@/lib/workflows/report';
@@ -124,7 +125,7 @@ export class TimelineNoticeView {
         this.kind = kind;
         if (!kind) return;
         const mobile = context.notices?.mobile ?? context.device.isMobile;
-        const { t } = context.i18n;
+        const { t, locale } = context.i18n;
         syncClass(this.column, input.inline ? '' : 'chat-message-column');
         syncAttribute(this.element, 'data-folded-message-id', input.inline ? info.id : undefined);
         syncClass(this.element, input.inline ? 'w-full' : cn('w-full', kind === 'compaction' ? 'pt-1' : 'pb-2', kind === 'shell' && input.isFirstRow && (mobile ? 'pt-2' : 'pt-4')));
@@ -152,8 +153,12 @@ export class TimelineNoticeView {
             }
         } else if (data?.kind === 'compaction') this.drawCompaction(data.info);
         else if (data) {
-            const wake = readWake(info, t);
+            const wake = readWake(info, t, locale);
             if (!wake) return;
+            const childAgent = data.kind === 'called' ? context.notices?.session(data.run.childSessionID)?.agent : undefined;
+            const wakeName = data.kind === 'called' && !data.run.agent && childAgent
+                ? subagentTaskLabel(childAgent, data.run.description, { locale, t })
+                : wake.name;
             const answer = data.kind === 'dispatched' || data.kind === 'called';
             const place = data.kind === 'dispatched' && context.notices?.hasPairedMachines
                 ? machinePlaceLabel(t, data.dispatched.machine?.name, data.dispatched.chosenByAuto) : undefined;
@@ -167,7 +172,7 @@ export class TimelineNoticeView {
                 text, icon: data.kind === 'workflow' ? WORKFLOW_REPORT_ICONS[data.workflow.state] : wake.icon, failed: wake.failed,
                 title: () => share ? [summary ? t('chat.sharePage.answer.title', { label: share.label, summary })
                     : t('chat.sharePage.answer.titleUntitled', { label: share.label })] : data.kind === 'wake' ? [wake.title]
-                    : wakeTitle(data.kind === 'called' && data.run.state === 'running' ? t('chat.exchange.subagentFinished', { title: NAME_SLOT }) : wake.title, wake.name),
+                    : wakeTitle(data.kind === 'called' && data.run.state === 'running' ? t('chat.exchange.subagentFinished', { title: NAME_SLOT }) : wake.title, wakeName),
                 place,
                 expand: t(answer ? 'chat.dispatchedSession.showAnswer' : workflow ? 'chat.workflow.report.show' : share ? 'chat.sharePage.answer.show' : 'chat.sessionNotice.showDetails'),
                 collapse: t(answer ? 'chat.dispatchedSession.hideAnswer' : workflow ? 'chat.workflow.report.hide' : share ? 'chat.sharePage.answer.hide' : 'chat.sessionNotice.hideDetails'),

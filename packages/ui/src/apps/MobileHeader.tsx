@@ -3,6 +3,7 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
 import type { Session } from '@/lib/opencode/model';
+import { sessionDisplayTitle } from '@/lib/sessionDisplayTitle';
 import { cn } from '@/lib/utils';
 import { useMultiRunTitle } from '@/lib/multirun/useMultiRuns';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
@@ -17,15 +18,12 @@ import { MobileSessionMetadataButton } from './MobileSessionMetadata';
 import { MobileSessionSwitcher } from './MobileSessionSwitcher';
 import { MOBILE_HEADER_BUTTON_CLASS } from '@/components/ui/mobileHeader';
 
-const selectSessionTitle = (session: Session | undefined) => session?.title?.trim() || null;
-const selectLiveSessionTitle = (session: Session | undefined) => (session ? session.title?.trim() ?? '' : null);
-
 export const MobileHeader: React.FC<{
   onOpenSessions: () => void;
   onOpenWorkspace: () => void;
   compactTitle?: boolean;
 }> = ({ onOpenSessions, onOpenWorkspace, compactTitle = false }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [metadataOpen, setMetadataOpen] = React.useState(false);
   const [switcherOpen, setSwitcherOpen] = React.useState(false);
   const titleRef = React.useRef<HTMLButtonElement>(null);
@@ -35,6 +33,10 @@ export const MobileHeader: React.FC<{
     React.useCallback((state) => (currentSessionId ? state.getDirectoryForSession(currentSessionId) : null), [currentSessionId]),
   );
   const effectiveDirectory = currentSessionDirectory || currentDirectory;
+  const selectLiveSessionTitle = React.useCallback(
+    (session: Session | undefined) => (session ? sessionDisplayTitle(session, { locale, t }) : null),
+    [locale, t],
+  );
   const liveSessionTitle = useSessionSelector(currentSessionId, effectiveDirectory || undefined, selectLiveSessionTitle);
   const isNewSessionDraftOpen = useSessionUIStore((state) => Boolean(state.newSessionDraft?.open));
   const isGitRepo = useIsGitRepo(effectiveDirectory || null);
@@ -48,7 +50,7 @@ export const MobileHeader: React.FC<{
   const runTitle = useMultiRunTitle(runOverviewKey);
   const globalSessionTitle = useGlobalSessionsStore((state) => (
     currentSessionId && liveSessionTitle === null && !runOverviewKey
-      ? selectSessionTitle(state.entityById.get(currentSessionId))
+      ? sessionDisplayTitle(state.entityById.get(currentSessionId), { locale, t })
       : null
   ));
   const primaryLabel = (runOverviewKey ? runTitle : null)

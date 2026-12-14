@@ -14,11 +14,12 @@ import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { useI18n } from '@/lib/i18n';
 import { useChatTranscriptDirectory } from '@/components/chat/chatColumnSession';
 import { dispatchRowExpand } from '@/components/chat/lib/scroll/timelineScrollIntent';
-import { isEditTool, isExecuteTool, isPatchTool, isShellTool, isSubagentTool, subagentAgent, isWriteTool, normalizeToolName, executeNamespace } from '@/lib/opencode/tools';
+import { isEditTool, isExecuteTool, isPatchTool, isShellTool, isSubagentTool, subagentAgent, subagentDescription, isWriteTool, normalizeToolName, executeNamespace } from '@/lib/opencode/tools';
+import { formatSubagentAgent, subagentRowDetail } from '@/lib/sessionDisplayTitle';
 import { ApplyPatchFileButtons } from '../ApplyPatchFileButtons';
 import { useToolContentCompletion } from '@/hooks/useToolContentCompletion';
 import { DiffCount } from '@/components/ui/diff-count';
-import type { ToolStateWithMetadata, ToolPartProps, ToolRowHeader } from './types';
+import type { ToolStateWithMetadata, ToolRowContentProps } from './types';
 import { TOOL_ROW_TITLE_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ERROR_ICON_STYLE, TOOL_NORMAL_ICON_STYLE, TOOL_ERROR_TITLE_STYLE, TOOL_NORMAL_TITLE_STYLE } from './toolRowStyles';
 import { LiveDuration } from './LiveDuration';
 import { useDeferredExpandedContent } from '@/hooks/useDeferredExpandedContent';
@@ -41,7 +42,7 @@ const renderShellCommandTokens = (command: string): React.ReactNode => (
     ))
 );
 
-export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader; subagentSessionId?: string }> = ({
+export const ToolPartContent: React.FC<ToolRowContentProps> = ({
     part,
     isExpanded,
     onToggle: toggleRow,
@@ -51,8 +52,10 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
     failureReason,
     header,
     subagentSessionId: taskSessionId,
+    subagentName,
+    subagentModel,
 }) => {
-    const { t } = useI18n();
+    const { t, locale } = useI18n();
     const rowRef = React.useRef<HTMLDivElement>(null);
     const onToggle = (toolId: string) => {
         if (!isExpanded) dispatchRowExpand(rowRef.current);
@@ -100,9 +103,14 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         () => (presentation ? renderGuestToolHeader(presentation, { input, output: stateOutput, metadata }) : null),
         [input, metadata, presentation, stateOutput],
     );
-    const description = guestHeader?.subtitle ?? builtInDescription;
     const rowTool = scriptNamespace ?? (normalizedPartTool || part.tool);
-    const displayName = guestHeader?.title ?? toolDisplayName(rowTool, t);
+    const rawAgent = isTaskTool ? subagentName ?? subagentAgent(input) : undefined;
+    const agent = isTaskTool ? formatSubagentAgent(rawAgent, { locale, t }) : undefined;
+    const displayName = guestHeader?.title ?? agent ?? toolDisplayName(rowTool, t);
+    const dedupeTaskDetail = isTaskTool && !guestHeader?.title && !guestHeader?.subtitle;
+    const description = dedupeTaskDetail
+        ? (subagentRowDetail(builtInDescription, agent, rawAgent) ?? '')
+        : (guestHeader?.subtitle ?? builtInDescription);
 
     const failureDetail = isError && !isExpanded ? failureReason : undefined;
 
@@ -125,10 +133,10 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         }
         const inputDesc = optionalDescription.safeParse(input?.description).data;
         if (inputDesc?.trim()) {
-            return inputDesc;
+            return dedupeTaskDetail ? (subagentRowDetail(inputDesc, agent, rawAgent) ?? null) : inputDesc;
         }
         return null;
-    }, [descriptionPath, guestSubtitle, normalizedPartTool, input]);
+    }, [agent, dedupeTaskDetail, descriptionPath, guestSubtitle, normalizedPartTool, input, rawAgent]);
     const runtime = React.useContext(RuntimeAPIContext);
     const { openApplyPatchFile, handleMainRowClick, handleMainKeyDown, quickOpenTarget, handleQuickOpen } = useToolRowOpenActions({
         part,
@@ -150,6 +158,20 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         storeDirectory ?? undefined,
     );
     const showsDuration = isShellTool(normalizedPartTool) || isTaskTool || part.tool === 'openchamber_image';
+    const timing = (
+        <>
+            {showsDuration && effectiveTimeStart !== undefined && !header?.durationUnknown ? (
+                <span className={cn('flex-shrink-0 tabular-nums text-muted-foreground', TOOL_ROW_DESCRIPTION_CLASS)}>
+                    <LiveDuration start={effectiveTimeStart} end={effectiveTimeEnd} active={isActive && effectiveTimeEnd === undefined} />
+                </span>
+            ) : null}
+            {header?.label ? (
+                <span className={cn('flex-shrink-0 text-muted-foreground', TOOL_ROW_DESCRIPTION_CLASS)}>
+                    {header.label === 'stopped' ? t('chat.toolPart.background.stoppedLabel') : t('chat.toolPart.background.label')}
+                </span>
+            ) : null}
+        </>
+    );
 
     if (!shouldTreatAsFinalized && !isActive && !isTaskTool) {
         return null;
@@ -237,13 +259,13 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                     {isExpanded ? <Icon name="arrow-down-s" className="h-3.5 w-3.5" /> : <Icon name="arrow-right-s" className="h-3.5 w-3.5" />}
                                 </div>
                             </div>
-                            <div className={cn('flex items-center min-w-0 flex-1', quickOpenTarget || taskSessionId ? 'gap-1' : 'gap-2')}>
+                            <div className={cn('flex items-center min-w-0 flex-1', quickOpenTarget ? 'gap-1' : 'gap-2')}>
                                 <MinDurationShineText
                                     active={Boolean(isActive && !isError)}
                                     minDurationMs={300}
-                                    className={cn(TOOL_ROW_TITLE_CLASS, 'flex-shrink-0')}
+                                    className={cn(TOOL_ROW_TITLE_CLASS, 'flex-shrink-0', isTaskTool && 'max-w-[min(10rem,35vw)] truncate')}
                                     style={titleStyle}
-                                    title={displayName}
+                                    title={subagentModel ? `${displayName} · ${subagentModel}` : displayName}
                                 >
                                     {displayName}
                                 </MinDurationShineText>
@@ -263,33 +285,16 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                         </button>
                                     </HoverTooltip>
                                 ) : null}
-                                {taskSessionId ? (
-                                    <OpenSubtaskButton sessionId={taskSessionId} agent={subagentAgent(input)} isMobile={isMobile} />
-                                ) : null}
                             </div>
-                            {showsDuration && effectiveTimeStart !== undefined && !header?.durationUnknown ? (
-                                <span className={cn('flex-shrink-0 tabular-nums text-muted-foreground', TOOL_ROW_DESCRIPTION_CLASS)}>
-                                    <LiveDuration
-                                        start={effectiveTimeStart}
-                                        end={effectiveTimeEnd}
-                                        active={isActive && effectiveTimeEnd === undefined}
-                                    />
-                                </span>
-                            ) : null}
-                            {header?.label ? (
-                                <span className={cn('flex-shrink-0 text-muted-foreground', TOOL_ROW_DESCRIPTION_CLASS)}>
-                                    {header.label === 'stopped'
-                                        ? t('chat.toolPart.background.stoppedLabel')
-                                        : t('chat.toolPart.background.label')}
-                                </span>
-                            ) : null}
+                            {isTaskTool ? null : timing}
                         </>
                     )}
                 </div>
 
                 {!isMultiFileApplyPatch && (
                     <div className={cn('flex items-center gap-1 flex-1 min-w-0', TOOL_ROW_DESCRIPTION_CLASS)} style={{ color: 'var(--tools-description)' }}>
-                        <div className="flex items-center gap-1 flex-1 min-w-0">
+                        <div className={isTaskTool ? 'flex items-center gap-1 min-w-0 empty:hidden' : 'flex items-center gap-1 flex-1 min-w-0'}>
+                            {isTaskTool && (justificationText || description) ? <span aria-hidden="true" className="shrink-0">·</span> : null}
                             {justificationText && (
                                 <span
                                     className={cn('min-w-0 truncate', TOOL_ROW_DESCRIPTION_CLASS)}
@@ -335,6 +340,8 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                 <DiffCount added={writeLineCount} removed={0} hideZero className="typography-meta" />
                             )}
                         </div>
+                        {isTaskTool ? timing : null}
+                        {taskSessionId ? <OpenSubtaskButton sessionId={taskSessionId} agent={agent} task={subagentDescription(input)} isMobile={isMobile} /> : null}
                         {header?.stop ? (
                             <HoverTooltip label={header.stop.ariaLabel}>
                                 <Button

@@ -24,7 +24,7 @@ const ui = create(() => ({
   runOverviewKey: null, setRunOverviewKey: noOp, workStatusPanelEnabled: false, setWorkStatusPanelEnabled: noOp,
   workStatusPanelFits: true, workStatusOverlayOpen: false, setWorkStatusOverlayOpen: noOp,
 }));
-let sessions: Array<{ id: string; title: string }> = [];
+let sessions: Array<{ id: string; title: string; parentID?: string; agent?: string }> = [];
 const errors: string[] = [];
 mock.module('@/stores/useProjectsStore', () => ({ useProjectsStore: create(() => ({ projects: [], activeProjectId: null })) }));
 mock.module('@/stores/useSessionDisplayStore', () => ({ useSessionDisplayStore: create(() => ({ showArchivedSessions: false, toggleArchivedSessions: noOp })) }));
@@ -256,4 +256,16 @@ test('a failed write closes the field and says the rename failed', async () => {
   expect(field()).toBeNull();
   expect(errors).toHaveLength(1);
   expect(errors[0]).toContain('server refused');
+});
+
+test('a nested subagent header shows agent and task while Rename edits only the raw title', async () => {
+  sessions = [
+    { id: 'first', title: 'First chat' },
+    { id: 'child', parentID: 'first', agent: 'reviewer', title: 'Audit pagination' },
+  ];
+  await select('child');
+  expect(headerTitle()).toBe('reviewer · Audit pagination');
+  const input = await openRename();
+  expect(input.value).toBe('Audit pagination');
+  await press(input, 'Escape');
 });

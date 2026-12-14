@@ -14,6 +14,7 @@ import { guestSessionActions, type GuestActionEntry } from '@/lib/guests/actions
 import { runGuestSessionAction } from '@/lib/guests/session-action';
 import { getChatsRootFromDirectory } from '@/lib/chatDirectories';
 import { useI18n } from '@/lib/i18n';
+import { sessionDisplayTitle } from '@/lib/sessionDisplayTitle';
 import { traitsOf } from '@/lib/locations/traits';
 import { nodeIdOfLocation } from '@/lib/locations/location';
 import { MenuAvailability } from '@/components/ui/menu-availability';
@@ -123,11 +124,12 @@ export function SessionActionsMenuItems({
 }: SessionActionsMenuItemsProps): React.ReactNode {
   const { Item, Separator, Sub, SubTrigger, SubContent } = slots;
   const unavailable = useMachineActionUnavailable(directory);
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const vscodeApi = React.useContext(RuntimeAPIContext)?.vscode;
   const isVSCode = React.useMemo(() => isVSCodeRuntime(), []);
   const isElectron = React.useMemo(() => canUseElectronDesktopIPC(), []);
   const sessionTitle = session.title || t('sessions.sidebar.session.untitled');
+  const displayTitle = sessionDisplayTitle(session, { locale, t }) || sessionTitle;
   const isSubtaskSession = Boolean(session.parentID);
   const isCurrentSession = useSessionUIStore((state) => state.currentSessionId === session.id);
   const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
@@ -451,7 +453,7 @@ export function SessionActionsMenuItems({
       targetLabel: t('sessions.sidebar.session.menu.openInSidePanelTarget'),
       hint: t('sessions.sidebar.session.menuHint.openInSidePanel'),
       disabled: !directory,
-      run: () => { if (directory) openSessionInSidePanel(session.id, directory, sessionTitle); },
+      run: () => { if (directory) openSessionInSidePanel(session.id, directory, displayTitle); },
     } : null,
     isElectron ? {
       key: 'mini-chat',

@@ -5,10 +5,6 @@ import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
-export function subtaskAgentLabel(agent = 'subagent'): string {
-    return agent.charAt(0).toUpperCase() + agent.slice(1);
-}
-
 export function useOpenSubtask() {
     const directory = useEffectiveDirectory();
     const column = useChatColumnActions();

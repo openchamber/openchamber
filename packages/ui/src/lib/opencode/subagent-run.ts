@@ -3,7 +3,7 @@ import { z } from "zod"
 
 import { unwrapBackgroundResult } from "./background-result"
 import type { Message, Metadata, Part, Session, SyntheticMessage, ToolPart } from "./model"
-import { isSubagentTool, subagentDescription, subagentSessionId } from "./tools"
+import { isSubagentTool, subagentAgent, subagentDescription, subagentSessionId } from "./tools"
 
 export type SubagentRunState = "running" | "completed" | "error" | "cancelled"
 
@@ -86,6 +86,7 @@ export function readForegroundSubagentRun(part: ToolPart): SubagentRun | undefin
   const state = part.state.status === "error" ? "error" : parsed.data.status ?? "completed"
   return {
     childSessionID: parsed.data.sessionID,
+    agent: subagentAgent(part.state.input),
     state,
     description: subagentDescription(part.state.input),
     output: unwrapBackgroundResult(text, "subagent") ?? text,

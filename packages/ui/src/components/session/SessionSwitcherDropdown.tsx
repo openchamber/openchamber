@@ -3,6 +3,7 @@ import { useSessionTurnActivity } from '@/sync/global-session-status';
 import { getSessionActivityTime } from '@/sync/session-ordering';
 import { Menu as BaseMenu } from '@base-ui/react/menu';
 import type { Session } from '@/lib/opencode/model';
+import { sessionDisplayTitle } from '@/lib/sessionDisplayTitle';
 
 import {
   DropdownMenu,
@@ -237,7 +238,7 @@ type SwitcherRowProps = {
 };
 
 function SwitcherRow({ session, depth, variant, secondaryMeta, hasChildren, isExpanded, onToggleExpand, closeDropdown }: SwitcherRowProps): React.ReactElement {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const setCurrentSession = useSessionUIStore((state) => state.setCurrentSession);
 
@@ -245,7 +246,7 @@ function SwitcherRow({ session, depth, variant, secondaryMeta, hasChildren, isEx
   const markedUnread = useSessionMarkedUnread(session.id);
 
   const isActive = currentSessionId === session.id;
-  const sessionTitle = session.title?.trim() || t('sessions.sidebar.session.untitled');
+  const sessionTitle = sessionDisplayTitle(session, { locale, t }) || t('sessions.sidebar.session.untitled');
   const turnActivity = useSessionTurnActivity(session.id);
   const isStreaming = turnActivity !== null;
   const runningBlink = useWaitingBlink(isStreaming);

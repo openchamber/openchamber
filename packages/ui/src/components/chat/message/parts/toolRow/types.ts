@@ -23,5 +23,5 @@ export type ToolRowHeader = {
     stop?: { onStop: () => void; ariaLabel: string };
 };
 
-export type ToolRowContentProps = ToolPartProps & { header?: ToolRowHeader; subagentSessionId?: string };
+export type ToolRowContentProps = ToolPartProps & { header?: ToolRowHeader; subagentSessionId?: string; subagentName?: string; subagentModel?: string };
 export type ToolRowControllerProps = ToolPartProps & { Content?: ComponentType<ToolRowContentProps> };

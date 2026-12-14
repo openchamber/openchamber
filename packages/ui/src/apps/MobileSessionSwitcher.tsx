@@ -3,6 +3,7 @@ import { useSessionTurnActivity } from '@/sync/global-session-status';
 import { getSessionActivityTime } from '@/sync/session-ordering';
 import { SessionActivityIndicator } from '@/components/session/SessionActivityIndicator';
 import type { Session } from '@/lib/opencode/model';
+import { sessionDisplayTitle } from '@/lib/sessionDisplayTitle';
 
 import { SessionActivityDuration } from '@/components/session/SessionActivityDuration';
 import { formatSessionCompactDateLabel } from '@/components/session/sidebar/utils';
@@ -20,16 +21,13 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 const RECENT_SESSIONS_LIMIT = 10;
 const TABLET_POPOVER_WIDTH = 380;
 
-const getSessionTitle = (session: Session, fallback: string): string =>
-  session.title?.trim() || fallback;
-
 const SwitcherRow: React.FC<{
   session: Session;
   meta: string;
   active: boolean;
   onSelect: () => void;
 }> = ({ session, meta, active, onSelect }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const isUnread = useSessionUnread(session.id);
   const markedUnread = useSessionMarkedUnread(session.id);
   const turnActivity = useSessionTurnActivity(session.id);
@@ -51,7 +49,7 @@ const SwitcherRow: React.FC<{
     >
       <span className="flex min-w-0 flex-1 flex-col">
         <span dir="auto" className={cn('block truncate oc-ui-start-align typography-ui-label', !active && 'text-foreground')}>
-          {getSessionTitle(session, t('sessions.sidebar.session.untitled'))}
+          {sessionDisplayTitle(session, { locale, t }) || t('sessions.sidebar.session.untitled')}
         </span>
         {meta ? (
           <span className="block truncate typography-micro text-muted-foreground">{meta}</span>

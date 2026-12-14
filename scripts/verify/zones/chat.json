@@ -795,7 +795,7 @@
             {"do": "click", "on": "chat.toolRow", "text": "Verify TypeScript bump"},
             {"do": "see", "on": "chat.message", "text": "Bumped. Two errors came up"},
             {"do": "click", "on": "chat.openSubtask"},
-            {"do": "see", "on": "panel.chatTab", "text": "Verify TypeScript bump"},
+            {"do": "see", "on": "panel.chatTab", "text": "general · Verify Type"},
             {"do": "see", "on": "panel", "text": "Bumped. Two errors came up"}
           ]
         },
@@ -2744,13 +2744,13 @@
             {"do": "session.send", "session": "parent", "prompt": "Delegate the release checklist to a subagent."},
             {"do": "see", "on": "chat.answer", "text": "The release checklist is with the subagent."},
             {"do": "file.write", "path": "subagent-notice.ready", "content": "ready"},
-            {"do": "see", "on": "chat.timelineDisclosure", "label": "Show answer", "text": "Subagent finished: Check release readiness", "timeout": 60},
+            {"do": "see", "on": "chat.timelineDisclosure", "label": "Show answer", "text": "Subagent finished: general · Check release readiness", "timeout": 60},
             {"do": "gone", "on": "chat.timelineBody"},
-            {"do": "click", "on": "chat.timelineDisclosure", "label": "Show answer", "text": "Subagent finished: Check release readiness", "dismissToasts": true},
+            {"do": "click", "on": "chat.timelineDisclosure", "label": "Show answer", "text": "Subagent finished: general · Check release readiness", "dismissToasts": true},
             {"do": "see", "on": "chat.timelineBody", "text": "The changelog and release checklist agree."},
-            {"do": "click", "on": "chat.timelineDisclosure", "label": "Hide answer", "text": "Subagent finished: Check release readiness", "dismissToasts": true},
+            {"do": "click", "on": "chat.timelineDisclosure", "label": "Hide answer", "text": "Subagent finished: general · Check release readiness", "dismissToasts": true},
             {"do": "gone", "on": "chat.timelineBody"},
-            {"do": "see", "on": "chat.timelineDisclosure", "label": "Show answer", "text": "Subagent finished: Check release readiness"}
+            {"do": "see", "on": "chat.timelineDisclosure", "label": "Show answer", "text": "Subagent finished: general · Check release readiness"}
           ]
         }
       ]
