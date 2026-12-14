@@ -1490,6 +1490,12 @@
       ],
       "cases": 5
     },
+    "components/session/sidebar/sessions/useProjectLeads.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/session/sidebar/sessions/useProjectLeads.cases.js"
+      ],
+      "cases": 2
+    },
     "components/session/sidebar/test-utils/testDom.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/session/sidebar/test-utils/testDom.cases.js"
@@ -1992,6 +1998,12 @@
       ],
       "cases": 3
     },
+    "hooks/useOpenCodeReadiness.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/hooks/useOpenCodeReadiness.cases.js"
+      ],
+      "cases": 2
+    },
     "hooks/usePermissionModesLock.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/hooks/usePermissionModesLock.cases.js"
@@ -2052,6 +2064,19 @@
         "../../nsh/tools/shared-ts/cases/lib/account/syncKinds.cases.js"
       ],
       "cases": 5
+    },
+    "lib/agentColors.ts": {
+      "tests": [
+        "lib/agentColors.test.ts",
+        "../../nsh/tools/shared-ts/cases/lib/agentColors.cases.js"
+      ],
+      "cases": 18
+    },
+    "lib/agentLabel.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/agentLabel.cases.js"
+      ],
+      "cases": 3
     },
     "lib/agentMemoryBadges.ts": {
       "tests": [
@@ -3326,6 +3351,12 @@
       ],
       "cases": 6
     },
+    "lib/runtime-fetch.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/runtime-fetch.cases.js"
+      ],
+      "cases": 5
+    },
     "lib/runtimeSurface.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/runtimeSurface.cases.js"
@@ -4185,6 +4216,13 @@
       ],
       "cases": 5
     },
+    "stores/useAgentsStore.ts": {
+      "tests": [
+        "stores/catalogRefresh.test.ts",
+        "stores/useAgentsStore.catalog-refresh.test.ts"
+      ],
+      "cases": 18
+    },
     "stores/useAutoReviewStore.ts": {
       "tests": [
         "stores/useAutoReviewStore.test.ts"
@@ -4218,6 +4256,12 @@
         "stores/useInlineCommentDraftStore.terminal.test.ts"
       ],
       "cases": 29
+    },
+    "stores/useModelPickerSectionsStore.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/stores/useModelPickerSectionsStore.cases.js"
+      ],
+      "cases": 3
     },
     "stores/usePermissionHookStore.ts": {
       "tests": [
