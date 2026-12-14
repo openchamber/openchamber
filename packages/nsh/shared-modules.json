@@ -1359,6 +1359,18 @@
       ],
       "cases": 7
     },
+    "components/session/sidebar/folders/newFolderRequest.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/session/sidebar/folders/newFolderRequest.cases.js"
+      ],
+      "cases": 2
+    },
+    "components/session/sidebar/list/machineProjects.ts": {
+      "tests": [
+        "components/session/sidebar/list/machineProjects.test.ts"
+      ],
+      "cases": 2
+    },
     "components/session/sidebar/list/projectSort.ts": {
       "tests": [
         "components/session/sidebar/list/projectSort.test.ts"
@@ -1421,6 +1433,12 @@
       ],
       "cases": 2
     },
+    "components/session/sidebar/sections/sectionActions.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/session/sidebar/sections/sectionActions.cases.js"
+      ],
+      "cases": 7
+    },
     "components/session/sidebar/sections/sectionMembership.ts": {
       "tests": [
         "components/session/sidebar/sections/sectionMembership.test.ts"
@@ -1451,6 +1469,12 @@
       ],
       "cases": 8
     },
+    "components/session/sidebar/sessionWorktreeMenu.ts": {
+      "tests": [
+        "components/session/sidebar/sessionWorktreeMenu.test.ts"
+      ],
+      "cases": 17
+    },
     "components/session/sidebar/sessions/collapsedActivityState.ts": {
       "tests": [
         "components/session/sidebar/sessions/collapsedActivityIndicator.test.ts",
@@ -1463,6 +1487,20 @@
         "../../nsh/tools/shared-ts/cases/components/session/sidebar/sessions/rowPlace.cases.js"
       ],
       "cases": 6
+    },
+    "components/session/sidebar/sessions/sessionFolderIdentity.ts": {
+      "tests": [
+        "components/session/sidebar/folders/sessionFolderDrop.test.ts",
+        "components/session/sidebar/sessionSidebarRowModel.folders.test.ts"
+      ],
+      "cases": 20
+    },
+    "components/session/sidebar/sessions/sessionNodeItemUtils.ts": {
+      "tests": [
+        "components/session/sidebar/projects/SessionGroupSection.test.ts",
+        "components/session/sidebar/sessions/blockingRequestTarget.test.ts"
+      ],
+      "cases": 15
     },
     "components/session/sidebar/sessions/sessionOwnership.ts": {
       "tests": [
@@ -2198,6 +2236,17 @@
       ],
       "cases": 18
     },
+    "lib/chatDirectories.ts": {
+      "tests": [
+        "hooks/useProjectContextOwner.test.ts",
+        "lib/settings/search.test.ts",
+        "stores/globalSessions.test.ts",
+        "stores/useGlobalSessionsStore-chats-root.test.ts",
+        "sync/persist-cache.test.ts",
+        "../../nsh/tools/shared-ts/cases/lib/chatDirectories.cases.js"
+      ],
+      "cases": 85
+    },
     "lib/chatDirectoryRoots.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/chatDirectoryRoots.cases.js"
@@ -2283,6 +2332,12 @@
         "../../nsh/tools/shared-ts/cases/lib/contextWindow/routing.cases.js"
       ],
       "cases": 8
+    },
+    "lib/contextWindow/store.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/contextWindow/store.cases.js"
+      ],
+      "cases": 2
     },
     "lib/desktop.ts": {
       "tests": [
@@ -3025,6 +3080,13 @@
       ],
       "cases": 5
     },
+    "lib/multirun/runs.ts": {
+      "tests": [
+        "lib/multirun/identity.test.ts",
+        "lib/multirun/runs.test.ts"
+      ],
+      "cases": 12
+    },
     "lib/multirun/title.ts": {
       "tests": [
         "lib/multirun/identity.test.ts",
@@ -3241,6 +3303,12 @@
       ],
       "cases": 5
     },
+    "lib/pinnedInWork.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/pinnedInWork.cases.js"
+      ],
+      "cases": 4
+    },
     "lib/planSaveQueue.ts": {
       "tests": [
         "lib/planSaveQueue.test.ts"
@@ -3440,6 +3508,13 @@
         "lib/sessionGoalTurnLimit.test.ts"
       ],
       "cases": 1
+    },
+    "lib/sessionKnowledgeApi.ts": {
+      "tests": [
+        "lib/sessionKnowledgeApi.test.ts",
+        "sync/opencode-startup-gate.test.ts"
+      ],
+      "cases": 17
     },
     "lib/sessionLead.ts": {
       "tests": [
@@ -4235,6 +4310,14 @@
       ],
       "cases": 16
     },
+    "stores/useDirectoryStore.ts": {
+      "tests": [
+        "lib/diagnostics/capture.test.ts",
+        "stores/useProjectsStore.test.ts",
+        "stores/useSnippetsStore.test.ts"
+      ],
+      "cases": 34
+    },
     "stores/useEnterprisePolicyStore.ts": {
       "tests": [
         "stores/useEnterprisePolicyStore.test.ts"
@@ -4289,6 +4372,14 @@
       ],
       "cases": 15
     },
+    "stores/useSessionFoldersStore.ts": {
+      "tests": [
+        "components/session/sidebar/projects/SessionGroupSection.test.ts",
+        "sync/draft-first-send.test.ts",
+        "sync/session-deletion-cleanup.test.ts"
+      ],
+      "cases": 27
+    },
     "stores/useSessionGoalArmStore.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/stores/useSessionGoalArmStore.cases.js"
@@ -4301,11 +4392,24 @@
       ],
       "cases": 6
     },
+    "stores/useSessionPinnedStore.ts": {
+      "tests": [
+        "lib/sessionListOrder.test.ts",
+        "stores/useSessionPinnedStore.test.ts"
+      ],
+      "cases": 8
+    },
     "stores/useSessionTabsStore.ts": {
       "tests": [
         "stores/useSessionTabsStore.test.ts"
       ],
       "cases": 19
+    },
+    "stores/useSessionWarmingStore.ts": {
+      "tests": [
+        "stores/useSessionWarmingStore.test.ts"
+      ],
+      "cases": 2
     },
     "stores/useTerminalStore.ts": {
       "tests": [
@@ -4550,6 +4654,12 @@
       ],
       "cases": 11
     },
+    "sync/session-metadata-helpers.ts": {
+      "tests": [
+        "sync/session-metadata-helpers.test.ts"
+      ],
+      "cases": 3
+    },
     "sync/session-move-confirmation.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/sync/session-move-confirmation.cases.js"
@@ -4601,6 +4711,12 @@
         "../../nsh/tools/shared-ts/cases/sync/session-restore-rule.cases.js"
       ],
       "cases": 8
+    },
+    "sync/session-unread.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/sync/session-unread.cases.js"
+      ],
+      "cases": 5
     },
     "sync/session-worktree-contract.ts": {
       "tests": [
