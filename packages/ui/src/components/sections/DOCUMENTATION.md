@@ -68,6 +68,9 @@ Set up action at the tile's foot; a machine in the account keeps the account
 facts and Remove from your account in its menu, so a settled fact takes no
 space at rest. Connected devices are rows in one tile, set apart by space.
 
+When enrollment refuses a self-link, the current saved window uses its own
+probe for reach. The refusal describes the pairing attempt.
+
 ## Autosave on the OpenCode configuration pages
 
 `agents/`, `commands/`, `skills/`, `mcp/`, `plugins/` and `behavior/` edit files
