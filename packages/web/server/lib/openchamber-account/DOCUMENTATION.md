@@ -214,7 +214,8 @@ grant redeem route belong to `client-auth`; push sealing and sending belong to
   the relay, running or asleep (`endpoints.relay` says whether it is connected
   now), and the
   login callbacks only for origins this server actually answers on (public
-  origin, tunnel, `localhost` and `127.0.0.1`, LAN), at most eight. The
+  origin, tunnel, `localhost` and `127.0.0.1`, LAN), at most eight, with the
+  configured `OPENCHAMBER_BASE_PATH` before the callback path. The
   tunnel URL is advertised but never offered as a connect route: the tunnel
   gate wants its own session cookie, so a client token redeemed over it
   would not open anything.

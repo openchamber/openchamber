@@ -6,6 +6,7 @@ import type { Application, Request, Response } from '../shared/http-contracts.js
 import type { AccountLogin } from '../openchamber-account/server.js';
 import type { RequestAccount } from '../client-auth/client-connections.js';
 import { ACCOUNT_LOGIN_CALLBACK_PATH } from '../openchamber-account/host-endpoints.js';
+import { resolveBasePath, withBasePath } from '../shared/base-path.js';
 import { getCurrentRequestOrigin } from './ui-passkeys.js';
 import { ACCOUNT_BROWSER_STEP_PARAM, browserDeviceRequest, createAccountBrowserStep, type BrowserSessionAccount } from './account-browser.js';
 
@@ -60,9 +61,9 @@ const readCookie = (req: Request, name: string) => {
   return '';
 };
 
-const transactionCookie = (req: Request, value: string, maxAgeSeconds: number) => [
+const transactionCookie = (req: Request, value: string, maxAgeSeconds: number, path = TRANSACTION_COOKIE_PATH) => [
   `${TRANSACTION_COOKIE}=${value}`,
-  `Path=${TRANSACTION_COOKIE_PATH}`,
+  `Path=${path}`,
   'HttpOnly',
   'SameSite=Lax',
   `Max-Age=${maxAgeSeconds}`,
@@ -105,6 +106,9 @@ export const registerAccountLoginRoutes = (app: Application, dependencies: Accou
   const tunnelAccountHolds = (account: RequestAccount) => account.browserDeviceId !== undefined
     && accountLogin.isCurrent(account.accountId, account.accessEpoch) && accountLogin.browsers.wasLive(account.accountId, account.browserDeviceId);
   authorizeTunnelAccounts?.(tunnelAccountHolds);
+  const basePath = resolveBasePath(process.env);
+  const appRoot = withBasePath(basePath, '/');
+  const transactionCookiePath = withBasePath(basePath, TRANSACTION_COOKIE_PATH);
   const transactions = new Map<string, Transaction>();
   const browserStep = createAccountBrowserStep({
     browsers: accountLogin.browsers,
@@ -137,7 +141,7 @@ export const registerAccountLoginRoutes = (app: Application, dependencies: Accou
   };
 
   const finish = (req: Request, res: Response, location: string) => {
-    appendCookie(res, transactionCookie(req, '', 0));
+    appendCookie(res, transactionCookie(req, '', 0, transactionCookiePath));
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.redirect(302, location);
@@ -156,16 +160,17 @@ export const registerAccountLoginRoutes = (app: Application, dependencies: Accou
       const id = randomToken(24);
       const state = randomToken(24);
       const verifier = randomToken(32);
+      const requestedReturnPath = safeReturnPath(queryText.safeParse(req.query.return).data);
       transactions.set(id, {
-        state, verifier, returnPath: safeReturnPath(queryText.safeParse(req.query.return).data), browserKeys: browserKeysQuery.parse(req.query.browser), createdAt: now(),
+        state, verifier, returnPath: requestedReturnPath === '/' ? appRoot : requestedReturnPath, browserKeys: browserKeysQuery.parse(req.query.browser), createdAt: now(),
       });
 
       const url = new URL('/v1/auth/instance-login', target.apiUrl);
       url.searchParams.set('instance', target.instanceId);
-      url.searchParams.set('redirect_uri', `${origin}${ACCOUNT_LOGIN_CALLBACK_PATH}`);
+      url.searchParams.set('redirect_uri', `${origin}${withBasePath(basePath, ACCOUNT_LOGIN_CALLBACK_PATH)}`);
       url.searchParams.set('state', state);
       url.searchParams.set('code_challenge', crypto.createHash('sha256').update(verifier).digest('base64url'));
-      res.setHeader('Set-Cookie', transactionCookie(req, id, TRANSACTION_TTL_MS / 1000));
+      res.setHeader('Set-Cookie', transactionCookie(req, id, TRANSACTION_TTL_MS / 1000, transactionCookiePath));
       res.setHeader('Referrer-Policy', 'no-referrer');
       return res.redirect(302, url.toString());
     } catch (error) {
@@ -178,7 +183,7 @@ export const registerAccountLoginRoutes = (app: Application, dependencies: Accou
       const transaction = takeTransaction(req);
       const state = queryText.safeParse(req.query.state);
       if (!transaction || !state.success || !sameSecret(state.data, transaction.state)) {
-        return finish(req, res, withError(transaction?.returnPath ?? '/', 'expired'));
+        return finish(req, res, withError(transaction?.returnPath ?? appRoot, 'expired'));
       }
       const code = queryText.safeParse(req.query.code);
       if (!code.success) return finish(req, res, withError(transaction.returnPath, 'cancelled'));

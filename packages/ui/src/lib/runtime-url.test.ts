@@ -4,6 +4,8 @@ import {
   createRuntimeUrlResolver,
   getRuntimeUrlResolver,
   setRuntimeUrlResolver,
+  stripRuntimeBasePath,
+  withRuntimeBasePath,
 } from './runtime-url';
 import { setLocalRuntimeUrlAuthToken, setRuntimeBearerToken, setRuntimeExtraHeaders, setRuntimeUrlAuthToken } from './runtime-auth';
 
@@ -27,6 +29,34 @@ describe('createRuntimeUrlResolver', () => {
     expect(urls.api('/api/config/settings')).toBe('/api/config/settings');
     expect(urls.health()).toBe('/health');
     expect(urls.rawFile('/tmp/a b.txt')).toBe('/api/fs/raw?path=%2Ftmp%2Fa+b.txt');
+  });
+
+  test('prefixes root-relative URLs with the page base path when no runtime endpoint is selected', () => {
+    withWindow({
+      location: { origin: 'https://host.example', href: 'https://host.example/openchamber/' },
+      __OPENCHAMBER_BASE_PATH__: '/openchamber',
+    }, () => {
+      const urls = createRuntimeUrlResolver({});
+
+      expect(urls.api('/api/config/settings')).toBe('/openchamber/api/config/settings');
+      expect(urls.health({ probe: true })).toBe('/openchamber/health?probe=true');
+      expect(urls.authenticatedAsset('/api/projects/p1/icon', { v: 1 })).toBe('/openchamber/api/projects/p1/icon?v=1');
+      expect(urls.websocket('/api/global/event/ws')).toBe('wss://host.example/openchamber/api/global/event/ws');
+      expect(withRuntimeBasePath('/auth/account/start')).toBe('/openchamber/auth/account/start');
+      expect(stripRuntimeBasePath('/openchamber/api/config/settings')).toBe('/api/config/settings');
+      expect(stripRuntimeBasePath('/openchamberx/api')).toBe('/openchamberx/api');
+    });
+  });
+
+  test('an explicit API base URL takes precedence over the page base path', () => {
+    withWindow({
+      location: { origin: 'https://host.example', href: 'https://host.example/openchamber/' },
+      __OPENCHAMBER_BASE_PATH__: '/openchamber',
+    }, () => {
+      const urls = createRuntimeUrlResolver({ apiBaseUrl: 'https://api.example/base' });
+
+      expect(urls.api('/api/config/settings')).toBe('https://api.example/base/api/config/settings');
+    });
   });
 
   test('builds absolute API URLs when an API base URL is configured', () => {

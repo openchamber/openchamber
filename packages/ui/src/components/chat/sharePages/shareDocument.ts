@@ -48,7 +48,7 @@ const SHARE_DOCUMENT_BUNDLE = 'share-document.js';
 let bundleRequest: Promise<string> | null = null;
 
 function loadShareDocumentBundle(): Promise<string> {
-    bundleRequest ??= fetchBypassingRuntimeBridge(new URL(`${import.meta.env.BASE_URL}${SHARE_DOCUMENT_BUNDLE}`, window.location.href), { cache: 'no-cache' })
+    bundleRequest ??= fetchBypassingRuntimeBridge(new URL(`${import.meta.env.BASE_URL}${SHARE_DOCUMENT_BUNDLE}`, document.baseURI || window.location.href), { cache: 'no-cache' })
         .then(async (response) => {
             if (!response.ok) throw new Error(`The page renderer could not be loaded (${response.status})`);
             return response.text();

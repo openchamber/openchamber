@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +11,7 @@ import { localeSlicesPlugins } from './vite-locale-slices';
 import { oneByteChunksPlugin } from './vite-one-byte-chunks';
 import { preloadAppGraph } from './vite-preload-app-graph';
 import { PRODUCTION_ACCOUNT_API_URL, resolveAccountApiUrl, resolveAccountRelayUrl } from './server/lib/openchamber-account/endpoint';
+import { resolveBasePath } from './server/lib/shared/base-path';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const packageJson = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8'));
@@ -51,7 +52,18 @@ const themeJsonHmrPlugin = () => ({
   },
 });
 
-export default defineConfig({
+const basePathBootstrapPlugin = (basePath: string): Plugin => ({
+  name: 'openchamber-base-path-bootstrap',
+  transformIndexHtml() {
+    return [{
+      tag: 'script',
+      children: `window.__OPENCHAMBER_BASE_PATH__=${JSON.stringify(basePath).replace(/</g, '\\u003c')};`,
+      injectTo: 'head-prepend',
+    }];
+  },
+});
+
+const baseConfig = {
   root: path.resolve(__dirname, '.'),
   cacheDir: process.env.OPENCHAMBER_VITE_CACHE_DIR || undefined,
   plugins: [
@@ -132,25 +144,6 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    proxy: {
-      '/auth': {
-        target: `http://127.0.0.1:${process.env.OPENCHAMBER_PORT || 3001}`,
-        changeOrigin: true,
-      },
-      '/health': {
-        target: `http://127.0.0.1:${process.env.OPENCHAMBER_PORT || 3001}`,
-        changeOrigin: true,
-      },
-      '/linear': {
-        target: `http://127.0.0.1:${process.env.OPENCHAMBER_PORT || 3001}`,
-        changeOrigin: true,
-      },
-      '/api': {
-        target: `http://127.0.0.1:${process.env.OPENCHAMBER_PORT || 3001}`,
-        changeOrigin: true,
-        ws: true,
-      },
-    },
   },
   build: {
     outDir: path.resolve(__dirname, 'dist'),
@@ -203,4 +196,33 @@ export default defineConfig({
       },
     },
   },
-});
+};
+
+const apiTarget = () => `http://127.0.0.1:${process.env.OPENCHAMBER_PORT || 3001}`;
+
+export const createViteConfig = ({ command }: { command: 'build' | 'serve' }) => {
+  const basePath = resolveBasePath(process.env);
+  const base = command === 'serve' ? (basePath ? `${basePath}/` : '/') : './';
+  const target = apiTarget();
+
+  return {
+    ...baseConfig,
+    base,
+    plugins: [
+      ...(command === 'serve' ? [basePathBootstrapPlugin(basePath)] : []),
+      ...baseConfig.plugins,
+    ],
+    server: {
+      ...baseConfig.server,
+      proxy: {
+        [`${basePath}/auth`]: { target, changeOrigin: true },
+        [`${basePath}/health`]: { target, changeOrigin: true },
+        [`${basePath}/linear`]: { target, changeOrigin: true },
+        [`${basePath}/manifest.webmanifest`]: { target, changeOrigin: true },
+        [`${basePath}/api`]: { target, changeOrigin: true, ws: true },
+      },
+    },
+  };
+};
+
+export default defineConfig(createViteConfig);

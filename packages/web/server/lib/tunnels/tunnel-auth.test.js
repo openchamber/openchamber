@@ -63,6 +63,36 @@ describe('tunnel authentication lifecycle', () => {
     });
   });
 
+  it('scopes the tunnel session cookie to the configured base path and clears a legacy root cookie', () => {
+    vi.stubEnv('OPENCHAMBER_BASE_PATH', '/openchamber');
+    const auth = activeAuth();
+    const bootstrap = auth.issueBootstrapToken({ ttlMs: 10_000 });
+    const res = response();
+    expect(auth.exchangeBootstrapToken({ req: request(), res, token: bootstrap.token, sessionTtlMs: 60_000 }).ok).toBe(true);
+    const cookie = res.setHeader.mock.calls[0][1];
+    expect(cookie).toContain('Path=/openchamber;');
+    expect(cookie).not.toContain('Path=/;');
+
+    const clearRes = response();
+    auth.clearTunnelSessionCookie(request(), clearRes);
+    const headers = clearRes.setHeader.mock.calls[0][1];
+    expect(headers).toHaveLength(2);
+    expect(headers[0]).toContain('Path=/openchamber;');
+    expect(headers[1]).toContain('Path=/;');
+  });
+
+  it('reads the nested-prefix tunnel cookie before an outer copy', () => {
+    vi.stubEnv('OPENCHAMBER_BASE_PATH', '/openchamber/team');
+    const auth = activeAuth();
+    const bootstrap = auth.issueBootstrapToken({ ttlMs: 10_000 });
+    const res = response();
+    expect(auth.exchangeBootstrapToken({ req: request(), res, token: bootstrap.token, sessionTtlMs: 60_000 }).ok).toBe(true);
+    const setCookie = res.setHeader.mock.calls[0][1];
+    expect(setCookie).toContain('Path=/openchamber/team;');
+    const issued = setCookie.split(';')[0];
+    expect(auth.getTunnelSessionFromRequest(request(`${issued}; oc_tunnel_session=outer-prefix-token`))).toMatchObject({ tunnelId: 'tunnel-1' });
+  });
+
   it('ends a session opened through a connect link from an account browser once that browser is removed', () => {
     vi.spyOn(Date, 'now').mockReturnValue(1_000);
     const auth = activeAuth();

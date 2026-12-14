@@ -52,7 +52,7 @@ Everything a client normally sends to the single OpenChamber origin:
 - **SSE** — long-lived streamed responses (the event stream and notifications). These are just HTTP responses whose body streams; the tunnel needs no special SSE handling.
 - **WebSocket** — the endpoints that use a real socket (the global event stream on platforms that support WS, terminal I/O, dictation, and desktop dev-server previews).
 
-The host dispatcher restricts tunneled traffic to explicit path allowlists (one for HTTP, one for WS).
+The host dispatcher restricts tunneled traffic to explicit path allowlists (one for HTTP, one for WS). A configured `OPENCHAMBER_BASE_PATH` is removed before matching, because relay clients send the prefixed URLs the browser uses.
 
 ## Response compression
 

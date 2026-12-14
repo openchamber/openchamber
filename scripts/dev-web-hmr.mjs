@@ -89,6 +89,11 @@ async function stopChildTree(child) {
 const uiPort = process.env.OPENCHAMBER_HMR_UI_PORT || '5180';
 const backendPort = process.env.OPENCHAMBER_HMR_API_PORT || '3902';
 const hmrHost = process.env.OPENCHAMBER_HMR_HOST || '127.0.0.1';
+const configuredBasePath = (process.env.OPENCHAMBER_BASE_PATH || '').trim().replace(/\/+$/, '');
+const basePath = !configuredBasePath || configuredBasePath === '/'
+  ? ''
+  : (configuredBasePath.startsWith('/') ? configuredBasePath : `/${configuredBasePath}`);
+const uiPath = `${basePath}/`;
 
 function getLanAddresses() {
   const addresses = [];
@@ -180,13 +185,13 @@ function startVite() {
 // panel then fetched the whole module graph at once and Vite reset
 // connections. Under `localhost` the panel keeps the cap, as any browser does.
 function printAddresses() {
-  console.log(`[dev] UI with HMR: http://localhost:${uiPort}`);
-  console.log(`[dev] Mobile UI with HMR: http://localhost:${uiPort}/mobile.html`);
+  console.log(`[dev] UI with HMR: http://localhost:${uiPort}${uiPath}`);
+  console.log(`[dev] Mobile UI with HMR: http://localhost:${uiPort}${uiPath}mobile.html`);
   if (hmrHost === '0.0.0.0' || hmrHost === '::') {
     const lanAddresses = getLanAddresses();
     if (lanAddresses.length > 0) {
       for (const address of lanAddresses) {
-        console.log(`[dev] LAN/mobile UI: http://${address}:${uiPort}`);
+        console.log(`[dev] LAN/mobile UI: http://${address}:${uiPort}${uiPath}`);
       }
     } else {
       console.log('[dev] LAN/mobile UI: no LAN IPv4 address found');

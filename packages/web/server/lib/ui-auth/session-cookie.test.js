@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import {
   SESSION_COOKIE_BASE,
+  buildClearedSessionCookies,
+  buildSessionCookie,
   sessionCookieNameForRequest,
 } from './session-cookie.js';
 
@@ -60,5 +62,29 @@ describe('sessionCookieNameForRequest', () => {
       .toBe('oc_ui_session_8443');
     expect(sessionCookieNameForRequest(req('localhost:3000', ', proxy:9000')))
       .toBe(SESSION_COOKIE_BASE);
+  });
+});
+
+describe('session cookie path', () => {
+  const attributes = { name: SESSION_COOKIE_BASE, value: 'token', maxAge: 60_000, secure: true };
+
+  test('uses the origin root without a base path', () => {
+    expect(buildSessionCookie(attributes, {})).toContain('Path=/;');
+
+    const cleared = buildClearedSessionCookies({ name: SESSION_COOKIE_BASE, secure: true }, {});
+    expect(cleared).toHaveLength(1);
+    expect(cleared[0]).toContain('Path=/;');
+  });
+
+  test('scopes to the configured base path and clears a legacy root cookie', () => {
+    const env = { OPENCHAMBER_BASE_PATH: '/openchamber' };
+    expect(buildSessionCookie(attributes, env)).toContain('Path=/openchamber;');
+
+    const cleared = buildClearedSessionCookies({ name: SESSION_COOKIE_BASE, secure: true }, env);
+    expect(cleared).toHaveLength(2);
+    expect(cleared[0]).toContain('Path=/openchamber;');
+    expect(cleared[1]).toContain('Path=/;');
+    expect(cleared[0]).toContain('Max-Age=0');
+    expect(cleared[1]).toContain('Max-Age=0');
   });
 });

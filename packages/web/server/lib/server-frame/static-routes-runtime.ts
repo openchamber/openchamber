@@ -1,6 +1,7 @@
 import { registerPwaManifestRoute } from '../appearance/pwa-manifest-routes.js';
 import type { PwaManifestDependencies } from '../appearance/pwa-manifest-routes.js';
 import type { Application, ExpressFactory, Response } from '../shared/http-contracts.js';
+import { resolveBasePath } from '../shared/base-path.js';
 import { isRecord, isString } from '../shared/object-guards.js';
 import { webPackagePaths } from '../web-package-paths.js';
 
@@ -9,6 +10,21 @@ const ROOT_DOCUMENT_NAME = /^(?!\.)[^/\\:\0]+\.html$/i;
 const NOT_A_DOCUMENT_CODES = new Set(['ENOENT', 'ENOTDIR', 'EISDIR', 'ENAMETOOLONG']);
 
 const isNotADocument = (cause: unknown) => isRecord(cause) && isString(cause.code) && NOT_A_DOCUMENT_CODES.has(cause.code);
+
+const escapeHtmlAttribute = (value: string): string => value
+  .replace(/&/g, '&amp;')
+  .replace(/"/g, '&quot;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;');
+
+const injectBasePathDocument = (html: string, basePath: string): string => {
+  const script = `window.__OPENCHAMBER_BASE_PATH__=${JSON.stringify(basePath).replace(/</g, '\\u003c')};`;
+  const tags = `<base href="${escapeHtmlAttribute(`${basePath}/`)}"><script>${script}</script>`;
+  const head = /<head(\s[^>]*)?>/i.exec(html);
+  if (!head) return `${tags}${html}`;
+  const insertAt = head.index + head[0].length;
+  return `${html.slice(0, insertAt)}${tags}${html.slice(insertAt)}`;
+};
 
 export interface StaticRoutesDependencies extends PwaManifestDependencies {
   fs: Pick<typeof import('node:fs'), 'existsSync' | 'promises'>;
@@ -31,6 +47,8 @@ export const createStaticRoutesRuntime = (dependencies: StaticRoutesDependencies
     normalizePwaOrientation,
     isRequestAuthorized,
   } = dependencies;
+
+  const basePath = resolveBasePath(process.env);
 
   const resolveDistPath = () => {
     const env = isString(process.env.OPENCHAMBER_DIST_DIR) ? process.env.OPENCHAMBER_DIST_DIR.trim() : '';
@@ -56,7 +74,7 @@ export const createStaticRoutesRuntime = (dependencies: StaticRoutesDependencies
           throw error;
         }
         res.set('Cache-Control', 'no-cache');
-        res.type('html').send(body);
+        res.type('html').send(injectBasePathDocument(body.toString('utf8'), basePath));
         return true;
       };
 
@@ -93,6 +111,7 @@ export const createStaticRoutesRuntime = (dependencies: StaticRoutesDependencies
 
       registerPwaManifestRoute(app, {
         process,
+        basePath,
         resolveProjectDirectory,
         buildOpenCodeUrl,
         getOpenCodeAuthHeaders,

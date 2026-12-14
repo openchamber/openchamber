@@ -4,6 +4,7 @@ import type { BearerRequest, RemoteClient } from '../client-auth/contracts.js';
 import { HUB_CLIENT_KIND } from '../client-auth/hub-clients.js';
 import { rateLimitKey } from '../security/client-address.js';
 import { rememberRequestAccount, type RequestAccount } from '../client-auth/client-connections.js';
+import { resolveBasePath } from '../shared/base-path.js';
 
 type ScopeRequest = Pick<Request, 'headers' | 'socket' | 'connection'> & Partial<Pick<Request, 'hostname'>>;
 
@@ -61,23 +62,16 @@ const CONNECT_RATE_LIMIT_MAX_ATTEMPTS = 20;
 const CONNECT_RATE_LIMIT_NO_IP_MAX_ATTEMPTS = 5;
 
 const parseCookies = (cookieHeader: Request['headers']['cookie']) => {
-  if (!cookieHeader || !isText(cookieHeader)) {
-    return {};
+  const cookies = new Map<string, string>();
+  if (cookieHeader && isText(cookieHeader)) {
+    for (const segment of cookieHeader.split(';')) {
+      const [name, ...rest] = segment.split('=');
+      const key = name?.trim();
+      if (!key || cookies.has(key)) continue;
+      cookies.set(key, decodeURIComponent(rest.join('=').trim() || ''));
+    }
   }
-
-  return cookieHeader.split(';').reduce<Record<string, string>>((acc, segment) => {
-    const [name, ...rest] = segment.split('=');
-    if (!name) {
-      return acc;
-    }
-    const key = name.trim();
-    if (!key) {
-      return acc;
-    }
-    const value = rest.join('=').trim();
-    acc[key] = decodeURIComponent(value || '');
-    return acc;
-  }, {});
+  return Object.fromEntries(cookies);
 };
 
 const isSecureRequest = (req: Request) => {
@@ -92,15 +86,16 @@ const isSecureRequest = (req: Request) => {
   return false;
 };
 
-const buildCookie = ({ name, value, maxAge, secure }: {
+const buildCookie = ({ name, value, maxAge, secure, path = resolveBasePath(process.env) || '/' }: {
   name: string;
   value: string;
   maxAge: number;
   secure: boolean;
+  path?: string;
 }) => {
   const attributes = [
     `${name}=${value}`,
-    'Path=/',
+    `Path=${path}`,
     'HttpOnly',
     'SameSite=Lax',
   ];
@@ -287,13 +282,22 @@ export const createTunnelAuth = ({ authenticateHubBearer, subscribeClientRevoked
 
   const clearTunnelSessionCookie = (req: Request, res: Response) => {
     const secure = isSecureRequest(req);
-    const header = buildCookie({
+    const headers = [buildCookie({
       name: TUNNEL_SESSION_COOKIE_NAME,
       value: '',
       maxAge: 0,
       secure,
-    });
-    res.setHeader('Set-Cookie', header);
+    })];
+    if (resolveBasePath(process.env)) {
+      headers.push(buildCookie({
+        name: TUNNEL_SESSION_COOKIE_NAME,
+        value: '',
+        maxAge: 0,
+        secure,
+        path: '/',
+      }));
+    }
+    res.setHeader('Set-Cookie', headers);
   };
 
   const setTunnelSessionCookie = (req: Request, res: Response, sessionId: string, ttlMs: number) => {

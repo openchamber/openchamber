@@ -47,6 +47,30 @@ Use this page if you run OpenChamber behind Nginx, Nginx Proxy Manager, Caddy, C
 - `client_max_body_size` large enough for attachments
 - `proxy_read_timeout` long enough for streams
 
+## Hosting under a sub-path
+
+Set `OPENCHAMBER_BASE_PATH` to serve the app from a prefix such as `https://example.com/openchamber/`:
+
+```bash
+OPENCHAMBER_BASE_PATH=/openchamber openchamber --port 3000
+```
+
+The server accepts both forms: a proxy may forward the prefix (`/openchamber/api/...`) or strip it (`/api/...`). The browser still needs to send requests under the prefix, because that is where the page is mounted. With Nginx, either of these works:
+
+```nginx
+# Forward the prefix unchanged.
+location /openchamber/ {
+    proxy_pass http://127.0.0.1:3000;
+}
+
+# Or strip it before the upstream.
+location /openchamber/ {
+    proxy_pass http://127.0.0.1:3000/;
+}
+```
+
+Proxy WebSocket and SSE routes the same way, using the prefixed paths (`/openchamber/api/global/event/ws`, `/openchamber/api/terminal/ws`, and the SSE routes from the example below). The installable PWA gets its own scope, so a sub-path deployment installs as a separate app.
+
 ## Example: Nginx
 
 <details>

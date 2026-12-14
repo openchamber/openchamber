@@ -13,6 +13,13 @@ declare const self: ServiceWorkerGlobalScope & {
 
 const __precacheManifest = self.__WB_MANIFEST;
 
+const appRootUrl = (): string => new URL('./', self.registration.scope).href;
+
+const appUrl = (value: string): string => {
+  if (/^[a-z][a-z\d+.-]*:/i.test(value)) return new URL(value).href;
+  return new URL(value.replace(/^\/+/, ''), appRootUrl()).href;
+};
+
 type PushPayload = {
   title?: string;
   body?: string;
@@ -57,8 +64,8 @@ self.addEventListener('push', (event) => {
 
     const title = payload.title || 'OpenChamber';
     const body = payload.body ?? '';
-    const icon = payload.icon ?? '/apple-touch-icon-180x180.png';
-    const badge = payload.badge ?? '/favicon-32.png';
+    const icon = appUrl(payload.icon ?? 'apple-touch-icon-180x180.png');
+    const badge = appUrl(payload.badge ?? 'favicon-32.png');
 
     const options: NotificationOptions & { renotify?: boolean } = {
       body,
@@ -144,7 +151,7 @@ self.addEventListener('notificationclick', (event) => {
   const url = rawUrl || (rawSessionId ? `/?session=${encodeURIComponent(rawSessionId)}` : '/');
 
   event.waitUntil((async () => {
-    const target = new URL(url, self.location.origin).href;
+    const target = appUrl(url);
     const windowClients = await self.clients.matchAll({
       type: 'window',
       includeUncontrolled: true,

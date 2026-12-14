@@ -1,5 +1,6 @@
 import type { HostEndpoints } from './machine.js';
 import type { SignedRelayRoute } from './api-client.js';
+import { resolveBasePath, withBasePath } from '../shared/base-path.js';
 
 export const ACCOUNT_LOGIN_CALLBACK_PATH = '/auth/account/callback';
 const MAX_CALLBACKS = 8;
@@ -26,9 +27,10 @@ export const createHostEndpoints = ({ lanUrls, tunnelUrl, publicOrigin, localPor
   const origins = [await publicOrigin().catch(() => null), tunnel, `http://localhost:${localPort()}`, `http://127.0.0.1:${localPort()}`, ...lanOrigins]
     .map(originOf)
     .filter((value): value is string => value !== null);
+  const callbackPath = withBasePath(resolveBasePath(process.env), ACCOUNT_LOGIN_CALLBACK_PATH);
   const endpoints: HostEndpoints = {
     relay: relayState.connected,
-    loginCallbacks: [...new Set(origins)].slice(0, MAX_CALLBACKS).map((origin) => `${origin}${ACCOUNT_LOGIN_CALLBACK_PATH}`),
+    loginCallbacks: [...new Set(origins)].slice(0, MAX_CALLBACKS).map((origin) => `${origin}${callbackPath}`),
   };
   if (lan) endpoints.lanUrl = lan;
   const lanSig = lan ? await signLan(lan).catch(() => null) : null;

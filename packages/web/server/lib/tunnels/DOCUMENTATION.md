@@ -9,6 +9,7 @@ In enterprise mode (`../enterprise-mode.js`) no tunnel starts at all: Cloudflare
 
 ## Entrypoints and structure
 - `packages/web/server/lib/tunnels/index.ts`: tunnel service orchestration.
+- `packages/web/server/lib/tunnels/connect-route.ts`: `GET /connect`, the one-time bootstrap link exchange, which redirects to the app root under the configured base path.
 - `packages/web/server/lib/tunnels/executable-search.ts`: cross-platform executable discovery, including Windows Store app aliases.
 - `packages/web/server/lib/tunnels/registry.ts`: provider registry.
 - `packages/web/server/lib/tunnels/managed-config.ts`: managed remote tunnel token/preset persistence runtime.
@@ -34,6 +35,7 @@ In enterprise mode (`../enterprise-mode.js`) no tunnel starts at all: Cloudflare
 - Tunnel-locality checks account for forwarded client addresses even when the Host header says localhost. Tailscale passes Host through, so a remote caller can choose it; forwarded non-loopback addresses can only reduce trust. The bootstrap-exchange budget keys on the client the same way as login (`../ui-auth/DOCUMENTATION.md`): `X-Forwarded-For` counts only through loopback or `OPENCHAMBER_TRUSTED_PROXIES` peers. `/connect` is outside the relay's HTTP allowlist, so the exchange never arrives through the relay.
 - Raw WebSocket upgrades have no Express hostname. While a tunnel is active, a forwarded public host can require tunnel authentication; a forwarded local name cannot lift it. An open host terminal is bound to its tunnel session until disconnect, revocation, replacement or expiry. Expiry timers recheck the deadline because the supported 30-day lifetime exceeds a single Node timer.
 - A public tunnel host also admits a valid `oc_client_` bearer whose client record is `clientKind: 'hub'`, at the HTTP gate and at the terminal upgrade, and no other bearer kind: a hub dials a machine's public address with its own token and has no tunnel cookie. A hub's open terminal is bound to its client record and closes when the machine revokes that record (`subscribeRevoked` of `../client-auth/remote-clients.ts`). Bearer sockets of phones and desktops are not bound to revocation today.
+- The tunnel session cookie uses the configured `OPENCHAMBER_BASE_PATH` as its `Path`, and clearing it also expires a legacy root-scoped copy of the same name. When a request carries two copies of the name, the first one wins, which is the browser's longer-path-first order.
 
 ## TypeScript boundaries
 

@@ -2,6 +2,7 @@ import type { Application, Request, Response } from '../shared/http-contracts.js
 import type { JsonObject, JsonValue } from '../shared/json-values.js';
 import type { ProjectDirectoryRequest, ProjectDirectoryResolution } from '../projects/project-directory-runtime.js';
 import { isString } from '../shared/object-guards.js';
+import { withBasePath } from '../shared/base-path.js';
 
 export interface PwaSettings {
   pwaAppName?: JsonValue;
@@ -10,6 +11,7 @@ export interface PwaSettings {
 
 export interface PwaManifestDependencies {
   process: Pick<NodeJS.Process, 'platform'>;
+  basePath?: string;
   resolveProjectDirectory: (request: ProjectDirectoryRequest) => Promise<ProjectDirectoryResolution>;
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
@@ -60,6 +62,7 @@ const mapPwaOrientationToManifest = (value: string) => {
 export const registerPwaManifestRoute = (app: Application, dependencies: PwaManifestDependencies) => {
   const {
     process,
+    basePath = '',
     resolveProjectDirectory,
     buildOpenCodeUrl,
     getOpenCodeAuthHeaders,
@@ -68,6 +71,8 @@ export const registerPwaManifestRoute = (app: Application, dependencies: PwaMani
     normalizePwaOrientation,
     isRequestAuthorized,
   } = dependencies;
+
+  const appPath = (path: string) => withBasePath(basePath, path);
 
   const recentPwaSessionsCache = new Map<string, { at: number; data: PwaShortcut[] }>();
 
@@ -210,8 +215,8 @@ export const registerPwaManifestRoute = (app: Application, dependencies: PwaMani
         name: session.title,
         short_name: session.title.length > 32 ? session.title.slice(0, 32) : session.title,
         description: 'Open recent session',
-        url: `/?session=${encodeURIComponent(session.id)}`,
-        icons: [{ src: '/pwa-192.png', sizes: '192x192', type: 'image/png' }],
+        url: appPath(`/?session=${encodeURIComponent(session.id)}`),
+        icons: [{ src: appPath('/pwa-192.png'), sizes: '192x192', type: 'image/png' }],
       }));
 
       recentPwaSessionsCache.set(cacheKey, { at: now, data: shortcuts });
@@ -268,31 +273,31 @@ export const registerPwaManifestRoute = (app: Application, dependencies: PwaMani
       name: appName,
       short_name: shortName,
       description: 'Web interface companion for OpenCode AI coding agent',
-      id: '/',
-      start_url: '/',
-      scope: '/',
+      id: appPath('/'),
+      start_url: appPath('/'),
+      scope: appPath('/'),
       display: 'standalone',
       display_override: ['window-controls-overlay'],
       background_color: '#151313',
       theme_color: '#edb449',
       ...(manifestOrientation && { orientation: manifestOrientation }),
       icons: [
-        { src: '/pwa-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
-        { src: '/pwa-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
-        { src: '/pwa-maskable-192.png', sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
-        { src: '/pwa-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
-        { src: '/apple-touch-icon-180x180.png', sizes: '180x180', type: 'image/png', purpose: 'any' },
-        { src: '/apple-touch-icon-152x152.png', sizes: '152x152', type: 'image/png', purpose: 'any' },
-        { src: '/favicon-32.png', sizes: '32x32', type: 'image/png' },
-        { src: '/favicon-16.png', sizes: '16x16', type: 'image/png' },
+        { src: appPath('/pwa-192.png'), sizes: '192x192', type: 'image/png', purpose: 'any' },
+        { src: appPath('/pwa-512.png'), sizes: '512x512', type: 'image/png', purpose: 'any' },
+        { src: appPath('/pwa-maskable-192.png'), sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
+        { src: appPath('/pwa-maskable-512.png'), sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+        { src: appPath('/apple-touch-icon-180x180.png'), sizes: '180x180', type: 'image/png', purpose: 'any' },
+        { src: appPath('/apple-touch-icon-152x152.png'), sizes: '152x152', type: 'image/png', purpose: 'any' },
+        { src: appPath('/favicon-32.png'), sizes: '32x32', type: 'image/png' },
+        { src: appPath('/favicon-16.png'), sizes: '16x16', type: 'image/png' },
       ],
       shortcuts: [
         {
           name: 'Appearance Settings',
           short_name: 'Settings',
           description: 'Open appearance settings',
-          url: '/?settings=appearance',
-          icons: [{ src: '/pwa-192.png', sizes: '192x192', type: 'image/png' }],
+          url: appPath('/?settings=appearance'),
+          icons: [{ src: appPath('/pwa-192.png'), sizes: '192x192', type: 'image/png' }],
         },
         ...recentSessionShortcuts,
       ],

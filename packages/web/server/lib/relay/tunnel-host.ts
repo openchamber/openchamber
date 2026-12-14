@@ -15,6 +15,7 @@ import {
   encodeTunnelFrame,
 } from './tunnel-codec.js';
 import { relayProofHeaders } from './provenance.js';
+import { resolveBasePath, stripBasePath } from '../shared/base-path.js';
 
 interface HttpRequestPayload {
   method: string;
@@ -58,12 +59,17 @@ const isString = (value: unknown): value is string => typeof value === 'string';
 const isInteger = (value: unknown): value is number => Number.isInteger(value);
 const hasErrorMessage = (value: unknown): value is { message?: unknown } => value !== null && value !== undefined;
 
-const isAllowedHttpPath = (pathname: string) =>
-  pathname === '/health'
-  || pathname === '/api'
-  || pathname.startsWith('/api/')
-  || pathname === '/auth'
-  || pathname.startsWith('/auth/');
+const configuredBasePath = resolveBasePath(process.env);
+const relayPath = (pathname: string) => stripBasePath(pathname, configuredBasePath);
+
+const isAllowedHttpPath = (pathname: string) => {
+  const path = relayPath(pathname);
+  return path === '/health'
+    || path === '/api'
+    || path.startsWith('/api/')
+    || path === '/auth'
+    || path.startsWith('/auth/');
+};
 
 const ALLOWED_WS_PATHS = new Set([
   '/api/global/event/ws',
@@ -74,7 +80,10 @@ const ALLOWED_WS_PATHS = new Set([
 ]);
 const GUEST_SURFACE_WS_PATH = /^\/api\/guests\/[a-z][a-z0-9-]*\/surface\/ws$/;
 const SPACE_WS_PATH = /^\/api\/spaces\/[0-9a-f]{12}\/(?:terminal\/ws|dev-tunnel|event\/ws|global\/event\/ws)$/;
-export const isAllowedRelayWebSocketPath = (pathname: string) => ALLOWED_WS_PATHS.has(pathname) || GUEST_SURFACE_WS_PATH.test(pathname) || SPACE_WS_PATH.test(pathname);
+export const isAllowedRelayWebSocketPath = (pathname: string) => {
+  const path = relayPath(pathname);
+  return ALLOWED_WS_PATHS.has(path) || GUEST_SURFACE_WS_PATH.test(path) || SPACE_WS_PATH.test(path);
+};
 
 const STRIPPED_REQUEST_HEADERS = new Set([
   'connection',

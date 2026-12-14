@@ -13,6 +13,7 @@ This module owns the frame around the feature runtimes: CLI options and the dire
 - The repository credential helper authenticates with its own per-start secret and same-machine restriction. It cannot obtain a UI session, so the common session guard exempts its exact route and leaves authority checking to the helper route. Sandboxed preview and extension reads similarly rely on path grants, and OAuth callbacks rely on issued state.
 - Shutdown closes guest admission and stops event subscribers and wait checks in the same tick. Otherwise a healthy service can receive a shutdown refusal through a still-active subscriber and be classified as broken or backed off.
 - An HTML document in the dist root, requested by any spelling `express.static` would resolve to it (percent-encoded characters or separators, repeated or `.` segments) or through the SPA fallback, gets a validator derived from its bytes, so the static routes never answer 304 to a copy of a different document. The route decodes and normalizes the path and takes it only when the result is a file directly in the dist root, so the lookup never leaves it. Hashed files under `assets/` stay `immutable`.
+- `OPENCHAMBER_BASE_PATH` is removed from `req.url` and `req.originalUrl` by the first app middleware, and from upgrade request URLs by the first `upgrade` listener, so every route and feature keeps seeing the root-relative paths it was written for. A request outside the prefix is left alone; the server answers both forms. Each served HTML document gets `<base href="<prefix>/">` and the entrypoint's `__OPENCHAMBER_BASE_PATH__` global inserted at the start of its head, before any of its own inline scripts, because the build emits relative asset URLs that must resolve under the runtime prefix.
 - `feature-folder-watches.ts` owns the theme and settings watch lifetimes. Route registration replaces both watches; shutdown stops them. Settings reconciliation completes before notification, the announced changes are the ones reconciliation returns, and a replaced or stopped watch cannot announce its in-flight result.
 
 ## Decisions
@@ -24,6 +25,10 @@ Vite asset filenames identify their content, so immutable caching avoids revalid
 ### Why HTML documents are validated by their bytes and not by file stats
 
 An HTML document in the dist root (`index.html`, `mobile.html`, `mini-chat.html`, and `index.html` again as the SPA fallback) names its build's hashed assets, which clients hold as immutable, so one stale document keeps a whole old build running. `express.static` validates by size and mtime. Nix stamps every build output with the same mtime, so two builds whose documents had the same size sent the same ETag, and a new server answered 304 to a browser holding the old document. The static routes decode and normalize the requested path the way `express.static` does, so a spelling such as `/inde%78.html` or `//mobile.html` cannot reach the stat-based validator, then read each document and send it with `res.send`, whose ETag is a hash of the bytes, with `Cache-Control: no-cache` and no `Last-Modified`. `express.static` runs with `index: false` so `/` reaches the SPA fallback and gets the same treatment. Clients revalidate on every load and still get 304 while the build is unchanged. The document is read on every request because a hash taken at startup goes stale when the dist directory is rebuilt in place.
+
+### Why the prefix is stripped and not mounted as a router
+
+Mounting the whole app under both `/` and `/openchamber` would give every route two mount points and every `req.originalUrl` reader two path shapes. Rewriting the two URL fields once, before the security headers and the OpenCode proxy read them, keeps one internal path vocabulary and keeps the server usable at the origin root for desktop, VS Code and links written before the prefix existed. Upgrade requests cannot pass through Express middleware, so the same rewrite runs as the first `upgrade` listener. The build emits relative asset URLs and the served document supplies the `<base>` tag so one build can be served from any prefix; a build-time base would tie the package to one deployment.
 
 ### Why isolated exceptions keep serving and not always stop the host
 
@@ -70,6 +75,7 @@ The repository credential helper is compared with `originalUrl` without its quer
 - `cli-options.ts`: CLI and environment option parsing for server startup.
 - `cli-entry-runtime.ts`: direct-execution detection, option parsing and server bootstrap.
 - `bootstrap-runtime.ts`: base app route wiring.
+- `base-path-runtime.ts`: removes the configured URL prefix from HTTP request URLs and from the first dispatching WebSocket upgrade handler.
 - `core-routes.ts`: status, auth, access and settings utility routes.
 - `browser-session-auth.ts`: the browser sign-in the device routes accept when a request carries no UI session or client token: a tunnel session on the tunnel's scope, a UI session otherwise.
 - `free-port-route.ts`: `GET /api/system/free-port`, which hands the UI's dev-server detection an unused loopback port.

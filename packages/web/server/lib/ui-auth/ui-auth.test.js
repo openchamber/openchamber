@@ -578,6 +578,52 @@ describe('ui auth port-scoped session cookies (issue #2377)', () => {
   });
 });
 
+describe('ui auth base-path session cookies', () => {
+  it('scopes the session cookie to the base path and clears a legacy root cookie', async () => {
+    process.env.OPENCHAMBER_BASE_PATH = '/openchamber';
+    try {
+      const createUiAuth = await loadCreateUiAuth();
+      const auth = createUiAuth({ password: 'secret' });
+
+      const loginRes = createResponse();
+      await auth.handleSessionCreate({ method: 'POST', headers: { host: '192.168.0.1' }, body: { password: 'secret' } }, loginRes);
+      expect(String(loginRes.getHeader('set-cookie'))).toContain('Path=/openchamber;');
+
+      const resetRes = createResponse();
+      auth.handleResetAuth({ method: 'POST', headers: { host: '192.168.0.1' } }, resetRes);
+      const cleared = String(resetRes.getHeader('set-cookie'));
+      expect(cleared).toContain('Path=/openchamber;');
+      expect(cleared).toContain('Path=/;');
+    } finally {
+      delete process.env.OPENCHAMBER_BASE_PATH;
+    }
+  });
+
+  it('reads the nested-prefix session cookie before an outer copy', async () => {
+    process.env.OPENCHAMBER_BASE_PATH = '/openchamber/team';
+    try {
+      const createUiAuth = await loadCreateUiAuth();
+      const auth = createUiAuth({ password: 'secret' });
+
+      const loginRes = createResponse();
+      await auth.handleSessionCreate({ method: 'POST', headers: { host: '192.168.0.1' }, body: { password: 'secret' } }, loginRes);
+      const setCookie = String(loginRes.getHeader('set-cookie'));
+      expect(setCookie).toContain('Path=/openchamber/team;');
+      const issued = setCookie.split(';')[0];
+      const name = issued.slice(0, issued.indexOf('='));
+
+      const statusRes = createResponse();
+      await auth.handleSessionStatus({
+        method: 'GET',
+        headers: { host: '192.168.0.1', cookie: `${issued}; ${name}=outer-prefix-token` },
+      }, statusRes);
+      expect(statusRes.body.authenticated).toBe(true);
+    } finally {
+      delete process.env.OPENCHAMBER_BASE_PATH;
+    }
+  });
+});
+
 describe('ui auth login rate limit', () => {
   it('keys failed logins on the connection, not on a client-chosen X-Forwarded-For', async () => {
     const createUiAuth = await loadCreateUiAuth();

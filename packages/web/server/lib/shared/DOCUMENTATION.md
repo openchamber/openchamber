@@ -51,6 +51,20 @@ Variants that answer differently for real inputs stay with their owner.
 | `new Map()` | false | false | true | false | `null` |
 | `Object.create(null)` | false | false | true | false | `null` |
 
+## Base path
+
+`base-path.ts` owns `OPENCHAMBER_BASE_PATH`, the URL prefix the app is mounted
+under (`''` at the origin root). `normalizeBasePath` accepts only unreserved
+path segments, rejects `.`/`..`, and rejects roots the server answers itself
+(`/api`, `/auth`, `/health`, `/linear`, `/assets`, `/manifest.webmanifest`,
+`/sw.js`). An invalid value stops startup instead of serving a half-broken app.
+
+`stripBasePath` removes a whole prefix from a request URL, query included, and
+leaves URLs outside the prefix alone. The server therefore answers both at the
+prefix and at the origin root, which keeps desktop, VS Code and links written
+before the prefix worked. `withBasePath` builds browser-visible URLs, such as
+redirect locations, cookies and manifest fields.
+
 ## What stays out
 
 These look adjacent but are not the same predicate, so each keeps its private

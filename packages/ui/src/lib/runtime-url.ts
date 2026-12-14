@@ -41,6 +41,30 @@ const readInjectedApiBaseUrl = (): string => {
   return normalizeBaseUrl(injected);
 };
 
+const readInjectedBasePath = (): string => {
+  if (typeof window === 'undefined') return '';
+  // SAFETY: the server and the dev HTML transform write this global; the type check below narrows it.
+  const injected = (window as typeof window & { __OPENCHAMBER_BASE_PATH__?: string }).__OPENCHAMBER_BASE_PATH__;
+  if (typeof injected !== 'string') return '';
+  const trimmed = injected.trim();
+  if (!trimmed || trimmed === '/') return '';
+  return (trimmed.startsWith('/') ? trimmed : `/${trimmed}`).replace(/\/+$/, '');
+};
+
+export const withRuntimeBasePath = (path: string): string => {
+  const basePath = readInjectedBasePath();
+  if (!basePath || /^[a-z][a-z\d+.-]*:/i.test(path)) return path;
+  return path.startsWith('/') ? `${basePath}${path}` : `${basePath}/${path}`;
+};
+
+export const stripRuntimeBasePath = (path: string): string => {
+  const basePath = readInjectedBasePath();
+  if (!basePath) return path;
+  if (path === basePath) return '/';
+  if (path.startsWith(`${basePath}/`)) return path.slice(basePath.length);
+  return path;
+};
+
 const readInjectedLocalOrigin = (): string => {
   if (typeof window === 'undefined') return '';
   const injected = (window as typeof window & { __OPENCHAMBER_LOCAL_ORIGIN__?: string }).__OPENCHAMBER_LOCAL_ORIGIN__;
@@ -91,7 +115,7 @@ const buildHttpUrl = (baseUrl: string, path: string, query?: RuntimeUrlQuery): s
 
   const normalizedPath = normalizePath(path);
   if (!baseUrl) {
-    return appendRelativeQuery(normalizedPath, query);
+    return appendRelativeQuery(withRuntimeBasePath(normalizedPath), query);
   }
 
   const base = new URL(baseUrl);

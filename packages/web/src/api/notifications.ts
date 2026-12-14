@@ -1,5 +1,6 @@
 import type { NotificationPayload, NotificationsAPI } from '@openchamber/ui/lib/api/types';
 import { navigateFromNotification } from '@openchamber/ui/lib/router/notificationNavigation';
+import { withRuntimeBasePath } from '@openchamber/ui/lib/runtime-url';
 
 const SW_READY_TIMEOUT_MS = 1500;
 const NOTIFICATION_DEDUPE_TTL_MS = 5000;
@@ -80,10 +81,11 @@ const focusOrOpenNotificationTarget = (target?: NotificationTarget): void => {
       window.focus();
     }
     if (!target) return;
+    const url = withRuntimeBasePath(target.url);
     const current = `${window.location.pathname}${window.location.search}`;
-    if (current === target.url) return;
-    if (navigateFromNotification(target.url)) return;
-    window.location.assign(target.url);
+    if (current === url) return;
+    if (navigateFromNotification(url)) return;
+    window.location.assign(url);
   } catch {
     // Navigation is best-effort; the notification was already shown.
   }

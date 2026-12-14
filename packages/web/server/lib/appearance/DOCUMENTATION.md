@@ -51,7 +51,7 @@ This module owns what the server keeps and serves for how OpenChamber looks: cus
   ### Why the logo is kept by provider ID and not removed with the provider
 
   The logo is keyed by provider ID like a chosen icon (`customProviderIcons`), and OpenChamber has no "remove provider" flow: a provider leaves when someone edits the OpenCode config, which OpenChamber does not watch for this. Deleting logos from a config diff would need a complete, authoritative provider list per directory; keeping them costs one small file, and a provider added again under the same ID gets its logo back. The logo goes when the user removes it, on the provider's page or with Remove in the custom-provider form before Save; an untouched form keeps it.
-- `packages/web/server/lib/appearance/pwa-manifest-routes.ts`: PWA manifest route registration with recent-session shortcut resolution and short-lived caching.
+- `packages/web/server/lib/appearance/pwa-manifest-routes.ts`: PWA manifest route registration with recent-session shortcut resolution and short-lived caching. Every URL it emits (`id`, `start_url`, `scope`, icons and shortcuts) carries the configured `OPENCHAMBER_BASE_PATH`, so an install made under a prefix keeps its scope there.
 
 ## Public exports (theme-runtime.ts)
 - `createThemeRuntime(dependencies)`: creates custom theme runtime for on-disk theme discovery and JSON normalization/validation.

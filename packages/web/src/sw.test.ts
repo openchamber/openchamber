@@ -22,6 +22,7 @@ async function setup(clients: TestClient[]) {
   const openWindow = vi.fn();
   vi.stubGlobal('self', {
     location: { origin: 'https://app.example' },
+    registration: { scope: 'https://app.example/' },
     clients: { matchAll: async () => clients, openWindow },
     addEventListener: (name: string, handler: typeof click) => {
       if (name === 'notificationclick') click = handler;
@@ -54,7 +55,7 @@ async function setupPush(clients: Array<{ visibilityState: string; focused: bool
   const showNotification = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('self', {
     clients: { matchAll: async () => clients },
-    registration: { showNotification },
+    registration: { scope: 'https://app.example/', showNotification },
     addEventListener: (name: string, handler: typeof push) => {
       if (name === 'push') push = handler;
     },

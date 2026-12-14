@@ -252,6 +252,7 @@ import type { Request, Response } from './lib/shared/http-contracts.js';
 import type { ForwardEventPayload, StreamSocket } from './lib/event-stream/contracts.js';
 import type { ScheduledTaskEventClient } from './lib/scheduled-tasks/routes.js';
 import { isBoolean, isRecord, isString } from './lib/shared/object-guards.js';
+import { withBasePathRequestRewrite, withBasePathUpgradeRewrite } from './lib/server-frame/base-path-runtime.js';
 import type { TranslatedEvent } from './lib/event-stream/translate-v2.js';
 import type { MemoryChangedEvent } from './lib/agent-memory/contracts.js';
 import type { ControlInput, SessionActionResult, SessionReadAction, SessionReadResults } from './lib/openchamber-control/contracts.js';
@@ -301,7 +302,6 @@ interface WebUiServerOptions extends DesktopHostOptions {
 applyConnectAttemptTimeout();
 applySystemCertificates();
 applyOutboundProxyFromEnv();
-
 const DEFAULT_PORT = 3000;
 const DESKTOP_NOTIFY_PREFIX = '[OpenChamberDesktopNotify] ';
 const uiNotificationClients = new Set<Response>();
@@ -2463,7 +2463,7 @@ async function main(options: WebUiServerOptions = {}) {
     }
   }
 
-  const app = express();
+  const app = withBasePathRequestRewrite(express(), process.env);
   const serverStartedAt = new Date().toISOString();
   const allowLocalDevOrigins = allowsLocalDevOrigins(process.env);
   const frameAncestorsPolicy = buildFrameAncestorsPolicy({
@@ -2633,7 +2633,7 @@ async function main(options: WebUiServerOptions = {}) {
   uiAuthController = bootstrapResult.uiAuthController;
   app.use(spaceArchive.guard);
   app.use(machines.routeRemotes((req, res, next) => (spacesHost ? spacesHost.middleware(req, res, next) : next())));
-  server.prependListener('upgrade', machines.routeUpgrades({ uiAuthController, tunnelAuthController, isRequestOriginAllowed }, (...args) => { spacesHost?.upgradeHandler(...args); }));
+  server.prependListener('upgrade', withBasePathUpgradeRewrite(machines.routeUpgrades({ uiAuthController, tunnelAuthController, isRequestOriginAllowed }, (...args) => { spacesHost?.upgradeHandler(...args); }), process.env));
   const startSpacesHost = (host: NonNullable<typeof spacesHost>) => {
     host.prepareUpgrades({ uiAuthController, isRequestOriginAllowed });
     void host.startEvents(globalMessageStreamHub, { broadcastUiEvent: (event) => broadcastOpenChamberUiEvent(event, { remote: true }) }).catch((error) => {

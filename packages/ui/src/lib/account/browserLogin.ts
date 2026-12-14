@@ -17,6 +17,7 @@ import {
 import { z } from 'zod';
 
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { withRuntimeBasePath } from '@/lib/runtime-url';
 
 import { BrowserKeyStorageError, browserKeyIds, forgetBrowserKeys, loadBrowserKeys } from './browserKeys';
 
@@ -186,5 +187,5 @@ export const accountSignInUrl = async (returnPath: string) => {
   const keyIds = await browserKeyIds().catch(() => []);
   const query = new URLSearchParams({ return: returnPath });
   if (keyIds.length > 0) query.set('browser', keyIds.slice(0, 4).join(','));
-  return `/auth/account/start?${query.toString()}`;
+  return withRuntimeBasePath(`/auth/account/start?${query.toString()}`);
 };

@@ -3,7 +3,7 @@ import { getActiveRelayTunnel } from './relay/runtime-tunnel';
 import { TUNNEL_PARSE_BASE } from './relay/tunnel-payloads';
 import { buildRuntimeAuthHeaders, getRuntimeExtraHeadersSync } from './runtime-auth';
 import { observeRuntimeAuthResponse } from './runtime-auth-expiry';
-import { getRuntimeUrlResolver, type RuntimeUrlQuery } from './runtime-url';
+import { getRuntimeUrlResolver, stripRuntimeBasePath, type RuntimeUrlQuery } from './runtime-url';
 import { remoteDirectoryHeaders } from './locations/location';
 
 export interface RuntimeFetchOptions extends RequestInit {
@@ -144,7 +144,7 @@ export const buildRuntimeFetchUrl = (input: string, query?: RuntimeUrlQuery): st
 const shouldAttachRuntimeAuth = (input: string | URL | Request): boolean => {
   const raw = input instanceof Request ? input.url : input.toString();
   if (!isAbsoluteUrl(raw)) {
-    return shouldResolveApiPath(raw);
+    return shouldResolveApiPath(stripRuntimeBasePath(raw));
   }
 
   try {

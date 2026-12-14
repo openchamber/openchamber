@@ -41,6 +41,7 @@ This package owns the browser build, Vite plugins, development launchers and web
   Paired handwritten declarations remain source-side; the 2 declaration-only
   tracker and source-control contracts are copied for emitted type references.
 
+- The browser build uses a relative asset base so the same `dist` serves from the origin root or from any `OPENCHAMBER_BASE_PATH` prefix. The dev server uses the configured prefix as its Vite base and proxies the prefixed `/api`, `/auth`, `/health`, `/linear` and manifest routes. The served document carries `<base href="<prefix>/">`; a build-time absolute base would tie the package to one deployment.
 - Theme hot updates publish through the runtime listener and return no Vite modules, which prevents a full-page reload. Invalid or incomplete JSON preserves the last valid theme until a valid save.
 - Each development server uses its own dependency cache. Module matching uses the checkout's real path because Vite module ids resolve symlinks.
 - The React transform cache key covers module identity, source, Babel setup, relevant resolved Vite settings and compiler dependency versions. Unreadable dependency versions disable caching because an upgrade must invalidate its output.
@@ -56,6 +57,10 @@ This package owns the browser build, Vite plugins, development launchers and web
 - The development launcher removes names recorded in `OPENCHAMBER_INJECTED_ENV`, including inline replacements, so an app-owned password, desktop runtime or asset path cannot leak into the dev instance. Removing that record from the launch environment preserves inherited values. With the inherited bind removed, the server defaults to loopback; the Vite UI has a separate allowed loopback origin.
 
 ## Decisions
+
+### Why the build is prefix-agnostic and the server supplies the base
+
+A published package carries one `dist`, but users mount it at the root or under a prefix chosen at run time. Baking the prefix into asset URLs would require a second build, and rewriting built JavaScript per request would touch every chunk. Relative asset URLs plus an injected `<base>` tag resolve both cases with one artifact. The dev server cannot use a relative base, so it reads the configured prefix for Vite and proxies the prefixed routes; the API server accepts prefixed and root paths either way.
 
 ### Why the web suite clears Git overrides before loading tests
 

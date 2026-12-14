@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { fromBase64Url, keyId, KeysApiError, newBrowserLoginChallenge, verifyBrowserLogin } from '@openchamber/account-core';
 
 import type { Application, Request, Response } from '../shared/http-contracts.js';
+import { resolveBasePath, withBasePath } from '../shared/base-path.js';
 import type { BrowserDeviceRequest } from '../openchamber-account/api-client.js';
 import type { BrowserDevices } from '../openchamber-account/browser-devices.js';
 import type { PasskeyAccount } from './ui-passkeys.js';
@@ -84,9 +85,10 @@ const readCookie = (req: Request) => {
 
 export const createAccountBrowserStep = ({ browsers, isCurrent, issueUiSession, issueTunnelSession, isSecureRequest, now }: AccountBrowserDependencies) => {
   const steps = new Map<string, Step>();
+  const cookiePath = withBasePath(resolveBasePath(process.env), ACCOUNT_BROWSER_PATH);
 
   const cookie = (req: Request, value: string, maxAgeSeconds: number) => [
-    `${STEP_COOKIE}=${value}`, `Path=${ACCOUNT_BROWSER_PATH}`, 'HttpOnly', 'SameSite=Strict', `Max-Age=${maxAgeSeconds}`, ...(isSecureRequest(req) ? ['Secure'] : []),
+    `${STEP_COOKIE}=${value}`, `Path=${cookiePath}`, 'HttpOnly', 'SameSite=Strict', `Max-Age=${maxAgeSeconds}`, ...(isSecureRequest(req) ? ['Secure'] : []),
   ].join('; ');
 
   const sweep = () => {

@@ -102,7 +102,8 @@ export function shareDocumentPlugin(options: Options): Plugin {
       server.watcher.on('change', (file) => {
         if (file.startsWith(options.uiSource)) cached = null;
       });
-      server.middlewares.use(`/${SHARE_DOCUMENT_FILE}`, (_request, response) => {
+      const base = server.config.base.endsWith('/') ? server.config.base : `${server.config.base}/`;
+      server.middlewares.use(`${base}${SHARE_DOCUMENT_FILE}`, (_request, response) => {
         bundle().then((code) => {
           response.setHeader('Content-Type', 'text/javascript; charset=utf-8');
           response.setHeader('Cache-Control', 'no-store');

@@ -17,7 +17,13 @@
 
     <!-- Web app manifest (endpoint-first with data URL fallback) -->
     <script>
-      const baseUrl = location.origin;
+      const injectedBasePath = typeof window.__OPENCHAMBER_BASE_PATH__ === 'string'
+        ? window.__OPENCHAMBER_BASE_PATH__.trim()
+        : '';
+      const normalizedBasePath = !injectedBasePath || injectedBasePath === '/'
+        ? ''
+        : (injectedBasePath.startsWith('/') ? injectedBasePath : `/${injectedBasePath}`).replace(/\/+$/, '');
+      const baseUrl = location.origin + normalizedBasePath;
       const defaultAppName = 'OpenChamber';
       const defaultShortName = 'OpenChamber';
       const pwaNameStorageKey = 'openchamber.pwaName';

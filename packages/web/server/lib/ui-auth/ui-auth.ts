@@ -77,7 +77,7 @@ import path from 'path';
 import os from 'os';
 import { createUiPasskeys } from './ui-passkeys.js';
 import { createUrlAuthTokens } from './url-auth-tokens.js';
-import { sessionCookieNameForRequest } from './session-cookie.js';
+import { buildClearedSessionCookies, buildSessionCookie, sessionCookieNameForRequest } from './session-cookie.js';
 import { canUseUrlAuthTokenForRequest, type UrlAuthScope } from './url-auth-paths.js';
 
 const SESSION_COOKIE_NAME = 'oc_ui_session';
@@ -108,28 +108,22 @@ const isSecureRequest = (req: AuthRequest) => {
   return false;
 };
 
-const parseCookies = (cookieHeader: Request['headers']['cookie']): Record<string, string> => {
-  if (!cookieHeader || !isString(cookieHeader)) {
-    return {};
+const parseCookies = (cookieHeader: Request['headers']['cookie']) => {
+  const cookies = new Map<string, string>();
+  if (cookieHeader && isString(cookieHeader)) {
+    for (const segment of cookieHeader.split(';')) {
+      const [name, ...rest] = segment.split('=');
+      const key = name?.trim();
+      if (!key || cookies.has(key)) continue;
+      const value = rest.join('=').trim();
+      try {
+        cookies.set(key, decodeURIComponent(value || ''));
+      } catch {
+        cookies.set(key, value);
+      }
+    }
   }
-
-  return cookieHeader.split(';').reduce<Record<string, string>>((acc, segment) => {
-    const [name, ...rest] = segment.split('=');
-    if (!name) {
-      return acc;
-    }
-    const key = name.trim();
-    if (!key) {
-      return acc;
-    }
-    const value = rest.join('=').trim();
-    try {
-      acc[key] = decodeURIComponent(value || '');
-    } catch {
-      acc[key] = value || '';
-    }
-    return acc;
-  }, {});
+  return Object.fromEntries(cookies);
 };
 
 const getUrlAuthTokenFromRequest = (req: AuthRequest) => {
@@ -154,34 +148,6 @@ const parseUrlAuthScope = (value: AuthInput['scope']): UrlAuthScope | null | und
   if (!isString(raw)) return undefined;
   const match = raw.trim().match(GUEST_URL_AUTH_SCOPE);
   return match?.[1] !== undefined ? { kind: 'guest', id: match[1] } : undefined;
-};
-
-const buildCookie = ({
-  name,
-  value,
-  maxAge,
-  secure,
-}: { name: string; value: string; maxAge: number; secure: boolean }) => {
-  const attributes = [
-    `${name}=${value}`,
-    'Path=/',
-    'HttpOnly',
-    'SameSite=Strict',
-  ];
-
-  attributes.push(`Max-Age=${Math.max(0, Math.floor(maxAge))}`);
-
-  const expires = maxAge === 0
-    ? 'Thu, 01 Jan 1970 00:00:00 GMT'
-    : new Date(Date.now() + maxAge * 1000).toUTCString();
-
-  attributes.push(`Expires=${expires}`);
-
-  if (secure) {
-    attributes.push('Secure');
-  }
-
-  return attributes.join('; ');
 };
 
 const normalizePassword = (candidate: UiAuthOptions['password']) => {
@@ -327,14 +293,13 @@ export const createUiAuth = ({
     const setSessionCookie = (req: AuthRequest, res: CookieResponse, token: string, ttlMs = sessionTtlMs) => {
       const secure = isSecureRequest(req);
       const maxAgeSeconds = Math.floor(ttlMs / 1000);
-      const header = buildCookie({
+      if (res === null) throw new TypeError("Cannot read properties of null (reading 'setHeader')");
+      res.setHeader('Set-Cookie', buildSessionCookie({
         name: sessionCookieNameForRequest(req, cookieName),
         value: encodeURIComponent(token),
         maxAge: maxAgeSeconds,
         secure,
-      });
-      if (res === null) throw new TypeError("Cannot read properties of null (reading 'setHeader')");
-      res.setHeader('Set-Cookie', header);
+      }));
     };
 
     const ensureSessionToken = async (req: AuthRequest, res: CookieResponse) => {
@@ -491,24 +456,20 @@ export const createUiAuth = ({
   const setSessionCookie = (req: Request, res: Response, token: string, ttlMs: number) => {
     const secure = isSecureRequest(req);
     const maxAgeSeconds = Math.floor(ttlMs / 1000);
-    const header = buildCookie({
+    res.setHeader('Set-Cookie', buildSessionCookie({
       name: sessionCookieNameForRequest(req, cookieName),
       value: encodeURIComponent(token),
       maxAge: maxAgeSeconds,
       secure,
-    });
-    res.setHeader('Set-Cookie', header);
+    }));
   };
 
   const clearSessionCookie = (req: Request, res: Response, reported = false) => {
     const secure = isSecureRequest(req);
-    const header = buildCookie({
-      name: sessionCookieNameForRequest(req, cookieName),
-      value: '',
-      maxAge: 0,
-      secure,
-    });
-    res.setHeader('Set-Cookie', [header, ...endedSessionCookies(req, secure, reported)]);
+    res.setHeader('Set-Cookie', [
+      ...buildClearedSessionCookies({ name: sessionCookieNameForRequest(req, cookieName), secure }),
+      ...endedSessionCookies(req, secure, reported),
+    ]);
   };
 
   const verifyPassword = (candidate: string) => {

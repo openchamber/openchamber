@@ -3,6 +3,7 @@ import type { JWTPayload } from 'jose';
 import { z } from 'zod';
 
 import type { AccountLogin } from '../openchamber-account/server.js';
+import { resolveBasePath, withBasePath } from '../shared/base-path.js';
 import type { PasskeyAccount } from './ui-passkeys.js';
 
 type SessionRequest = Pick<IncomingMessage, 'headers'>;
@@ -58,7 +59,7 @@ export const endedSessionCookies = (req: SessionRequest, secure: boolean, report
   const marked = removedRequests.has(req);
   if (!marked && !(reported && endedCookieSent(req))) return [];
   return [[
-    `${ENDED_COOKIE}=${marked ? BROWSER_REMOVED : ''}`, `Path=${ENDED_COOKIE_PATH}`, 'HttpOnly', 'SameSite=Strict', `Max-Age=${marked ? ENDED_COOKIE_MAX_AGE_S : 0}`,
+    `${ENDED_COOKIE}=${marked ? BROWSER_REMOVED : ''}`, `Path=${withBasePath(resolveBasePath(process.env), ENDED_COOKIE_PATH)}`, 'HttpOnly', 'SameSite=Strict', `Max-Age=${marked ? ENDED_COOKIE_MAX_AGE_S : 0}`,
     ...(secure ? ['Secure'] : []),
   ].join('; ')];
 };

@@ -43,6 +43,7 @@ const installNotificationMock = (
 const installWindowMock = (overrides?: {
   pathname?: string;
   search?: string;
+  basePath?: string;
   focus?: () => void;
   assign?: (url: string) => void;
 }) => {
@@ -64,6 +65,7 @@ const installWindowMock = (overrides?: {
         assign,
       },
       focus,
+      __OPENCHAMBER_BASE_PATH__: overrides?.basePath,
     },
   });
 };
@@ -380,6 +382,30 @@ describe('web notifications API', () => {
     expect(focus).toHaveBeenCalled();
     expect(assign).toHaveBeenCalledWith('/?session=ses_123');
     expect(instance?.close).toHaveBeenCalled();
+  });
+
+  it('prefixes a foreground notification target when the app is mounted under a path', async () => {
+    const assign = vi.fn();
+    installWindowMock({ pathname: '/openchamber/', search: '', basePath: '/openchamber', focus: vi.fn(), assign });
+    installFocusedDocument();
+    installEmptyNavigator();
+    const captured: CapturedNotification[] = [];
+    installNotificationMock(() => undefined, captured);
+
+    const { createWebNotificationsAPI } = await import('./notifications');
+    const api = createWebNotificationsAPI();
+
+    await expect(api.notifyAgentCompletion({
+      title: 'Ready',
+      body: 'Done',
+      tag: 'ready-ses_123',
+      sessionId: 'ses_123',
+    })).resolves.toBe(true);
+
+    const instance = captured[0]?.instance;
+    instance?.onclick?.call(instance, new Event('click'));
+
+    expect(assign).toHaveBeenCalledWith('/openchamber/?session=ses_123');
   });
 
   it('only focuses when the notified session is already open', async () => {

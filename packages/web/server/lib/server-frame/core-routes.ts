@@ -25,6 +25,7 @@ import type { ClientRevoker } from '../client-auth/client-revoker.js';
 import { requestAccountOf } from '../client-auth/client-connections.js';
 import type { RelayPairingCandidate } from '../relay/service.js';
 import type { TunnelRoutesDependencies } from '../tunnels/routes.js';
+import { registerConnectRoute } from '../tunnels/connect-route.js';
 import type { createClientPushAccess } from '../notifications/client-push-access.js';
 import type { createOpenCodeLifecycleRuntime } from '../opencode/lifecycle.js';
 
@@ -917,34 +918,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     getServerLabel,
   });
 
-  app.get('/connect', async (req, res) => {
-    try {
-      const token = isString(req.query?.t) ? req.query.t : '';
-      const settings = await readSettingsFromDiskMigrated();
-      const tunnelSessionTtlMs = normalizeTunnelSessionTtlMs(settings?.tunnelSessionTtlMs);
-
-      const exchange = tunnelAuthController.exchangeBootstrapToken({
-        req,
-        res,
-        token,
-        sessionTtlMs: tunnelSessionTtlMs,
-      });
-
-      res.setHeader('Cache-Control', 'no-store');
-
-      if (!exchange.ok) {
-        if (exchange.reason === 'rate-limited') {
-          res.setHeader('Retry-After', String(exchange.retryAfter || 60));
-          return res.status(429).type('text/plain').send('Too many attempts. Please try again later.');
-        }
-        return res.status(401).type('text/plain').send('Connection link is invalid or expired.');
-      }
-
-      return res.redirect(302, '/');
-    } catch {
-      return res.status(500).type('text/plain').send('Failed to process connect request.');
-    }
-  });
+  registerConnectRoute(app, { tunnelAuthController, readSettingsFromDiskMigrated, normalizeTunnelSessionTtlMs });
 
   app.post('/api/system/probe-url', express.json({ limit: '16kb' }), async (req, res, next) => {
     try {

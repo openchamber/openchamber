@@ -176,4 +176,52 @@ describe('PWA manifest route', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it('prefixes every manifest URL for a deployment under a sub-path', async () => {
+    const routes = new Map();
+    const app = {
+      get(route, handler) {
+        routes.set(route, handler);
+      },
+    };
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({
+        data: [{ id: 'child', title: 'Child session', directory: '/workspace/app', time: { updated: 2 } }],
+        cursor: {},
+      }),
+    });
+
+    try {
+      registerPwaManifestRoute(app, {
+        process: { platform: 'darwin' },
+        basePath: '/openchamber',
+        resolveProjectDirectory: async () => ({ directory: '/workspace/app' }),
+        buildOpenCodeUrl: (route) => route,
+        getOpenCodeAuthHeaders: () => ({}),
+        readSettingsFromDiskMigrated: async () => ({}),
+        normalizePwaAppName: (value, fallback) => typeof value === 'string' && value.trim() ? value.trim() : fallback,
+        normalizePwaOrientation: (value, fallback) => typeof value === 'string' && value.trim() ? value.trim() : fallback,
+        isRequestAuthorized: async () => true,
+      });
+
+      const handler = routes.get('/manifest.webmanifest');
+      const res = createResponse();
+      await handler({ query: {} }, res);
+
+      const manifest = JSON.parse(res.body);
+      expect(manifest.id).toBe('/openchamber/');
+      expect(manifest.start_url).toBe('/openchamber/');
+      expect(manifest.scope).toBe('/openchamber/');
+      expect(manifest.icons.map((icon) => icon.src)).toContain('/openchamber/pwa-192.png');
+      expect(manifest.shortcuts.map((shortcut) => shortcut.url)).toEqual([
+        '/openchamber/?settings=appearance',
+        '/openchamber/?session=child',
+      ]);
+      expect(manifest.shortcuts[1].icons[0].src).toBe('/openchamber/pwa-192.png');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

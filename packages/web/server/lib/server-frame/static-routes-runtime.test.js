@@ -19,10 +19,10 @@ const createRuntime = () => createStaticRoutesRuntime({
   normalizePwaOrientation: (value) => value,
 });
 
-const createServingRuntime = (distPath) => createStaticRoutesRuntime({
+const createServingRuntime = (distPath, env = { OPENCHAMBER_DIST_DIR: distPath }) => createStaticRoutesRuntime({
   fs,
   path,
-  process: { env: { OPENCHAMBER_DIST_DIR: distPath } },
+  process: { env },
   express,
   resolveProjectDirectory: () => '',
   buildOpenCodeUrl: () => '',
@@ -69,6 +69,48 @@ describe('static file caching', () => {
 
     expect(favicon.headers['cache-control']).toBe('public, max-age=0');
     expect(serviceWorker.headers['cache-control']).toBe('no-store');
+  });
+});
+
+describe('base path documents', () => {
+  let distPath;
+
+  beforeAll(() => {
+    distPath = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-base-path-'));
+    fs.writeFileSync(
+      path.join(distPath, 'index.html'),
+      '<!doctype html><html><head><title>App</title><script>window.inline = 1;</script></head><body></body></html>',
+    );
+    fs.writeFileSync(path.join(distPath, 'mobile.html'), '<!doctype html><html><head></head><body>mobile</body></html>');
+  });
+
+  afterAll(() => {
+    fs.rmSync(distPath, { recursive: true, force: true });
+  });
+
+  it('puts the prefix base and the entrypoint global before inline head scripts', async () => {
+    const app = express();
+    createServingRuntime(distPath, { OPENCHAMBER_DIST_DIR: distPath, OPENCHAMBER_BASE_PATH: '/openchamber' }).registerStaticRoutes(app);
+
+    const root = await request(app).get('/');
+    const nested = await request(app).get('/sessions/abc');
+    const mobile = await request(app).get('/mobile.html');
+
+    expect(root.text).toContain('<base href="/openchamber/">');
+    expect(root.text).toContain('window.__OPENCHAMBER_BASE_PATH__="/openchamber"');
+    expect(root.text.indexOf('<base href="/openchamber/">')).toBeLessThan(root.text.indexOf('<script>window.inline = 1;</script>'));
+    expect(nested.text).toContain('<base href="/openchamber/">');
+    expect(mobile.text).toContain('<base href="/openchamber/">');
+  });
+
+  it('uses the origin root when no prefix is configured', async () => {
+    const app = express();
+    createServingRuntime(distPath).registerStaticRoutes(app);
+
+    const root = await request(app).get('/');
+
+    expect(root.text).toContain('<base href="/">');
+    expect(root.text).toContain('window.__OPENCHAMBER_BASE_PATH__="";');
   });
 });
 
