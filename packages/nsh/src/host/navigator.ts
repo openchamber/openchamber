@@ -41,4 +41,6 @@ declare global {
   var navigator: HostNavigator;
 }
 
-type HostNavigator = typeof hostNavigator & { readonly locks?: undefined };
+// NSH has no page locks and no service worker; code that feature-checks them
+// reads undefined, as in a browser without them.
+type HostNavigator = typeof hostNavigator & { readonly locks?: undefined; readonly serviceWorker?: undefined };
