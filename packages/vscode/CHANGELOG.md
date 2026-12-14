@@ -1,3 +1,17 @@
+## [2.10.1] - 2026-12-14
+
+### New
+
+- Chat: edit, send after the current reply, or delete a message the agent has not received yet from its menu.
+
+### Improvements
+
+- **Chat: replies and tool rows open smoothly as they arrive, and folds open and close smoothly.** Labels such as "3 tools" roll their numbers as they change.
+
+### Fixes
+
+- Chat: Copy on a stopped or failed reply now copies the answer text, and still copies the notice when there is no answer (thanks to @Gautam0507).
+
 ## [2.10.0] - 2026-12-11
 
 ### New

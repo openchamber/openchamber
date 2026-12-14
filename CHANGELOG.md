@@ -2,6 +2,37 @@
 
 <!-- Legacy copy for app versions up to 1.22.1, which fetch this file for their update notes. Generated from changelog/*.md while it exists; delete it after 2026-09-19 and nothing will recreate it. -->
 
+## [2.10.1] - 2026-12-14
+
+### New
+
+- **Chat: edit, send after the current reply, or delete a message the agent has not received yet.** Open its menu while it is waiting and choose what you want.
+- **Machines: choose whether agents may use a computer.** The new Agents can use this machine switch in Settings > Machines starts off for newly added computers, and computers already added keep it on.
+
+### Improvements
+
+- **Chat: replies and tool rows open smoothly as they arrive, and the chat holds still while a reply streams.** Folds open and close smoothly, and labels such as "3 tools" roll their numbers as they change.
+- Sidebar: large session lists update without slowing the window down.
+- Chat: a chain of wake replies from the same agent shares one footer instead of repeating the model and duration line after every short reply.
+- Chat: session rows and workflow agents name a computer only when they run on another one, and no longer say "on this computer".
+
+### Fixes
+
+- Agents: builds and test runs no longer wait in a shared queue between sessions. The queue from 2.10.0 could hold commands forever on Windows and Linux, opened a console window for each job on Windows, and made agents wrap even trivial commands, so it is gone.
+- Workflows: a busy lead no longer starts extra turns to answer quiet waiting notes, and those notes no longer fill its chat.
+- Security: server access tokens are no longer sent to other hosts when loading images and other assets (thanks to @DeryFerd).
+- Desktop: a light transparent theme no longer paints the composer black behind dark text, and italic text keeps its full opacity in see-through windows (thanks to @KonTy).
+- Terminal: clicking the terminal tab that is already open no longer freezes its live output (thanks to @Gautam0507).
+- Chat: Copy on a stopped or failed reply now copies the answer text, and still copies the notice when there is no answer (thanks to @Gautam0507).
+- Chat: local Markdown images whose file names contain non-ASCII letters, such as Chinese characters, now show in replies (thanks to @theshasha).
+- Machines: automatic agent slots no longer make a machine time out and show as unreachable (thanks to @dancvv).
+- Settings/Machines: a saved connection to the current server shows as connected instead of unreachable (thanks to @dancvv).
+- Extensions: a panel from a paired machine can no longer take focus while you type in the composer; if it asks for focus, your draft stays and the panel offers Try again. Hidden machine panels now reload fresh when you return (thanks to @JosueGalRe).
+
+### Misc
+
+- Dictation: bundled speech recognition library updated to 2.0.4.
+
 ## [2.10.0] - 2026-12-11
 
 ### New
