@@ -51,6 +51,24 @@
       "reason": "the test clones the theme with structuredClone, which NSH's QuickJS does not have; lib/agentColors itself does not call it"
     }
   },
+  "lib/chatDirectories.test.ts": {
+    "server-owned chat directories > deletes real descendants but never shared roots, lookalikes, or traversal paths on the current runtime": {
+      "module": null,
+      "reason": "the test records each delete request's URL; packages/ui's runtime switch makes it absolute, NSH's sends a same-origin path that the host fetch carries over the Routes bridge. cases/lib/chatDirectories.cases.js records the same path and body against a base"
+    },
+    "server-owned chat directories > deletes real descendants but never shared roots, lookalikes, or traversal paths on the captured runtime": {
+      "module": null,
+      "reason": "the test records each delete request's URL; packages/ui's runtime switch makes it absolute, NSH's sends a same-origin path that the host fetch carries over the Routes bridge. cases/lib/chatDirectories.cases.js records the same path and body against a base"
+    },
+    "server-owned chat directories > recognizes server-confirmed aliases without changing folder scope identities": {
+      "module": null,
+      "reason": "the test records each delete request's URL; packages/ui's runtime switch makes it absolute, NSH's sends a same-origin path that the host fetch carries over the Routes bridge. cases/lib/chatDirectories.cases.js records the same path and body against a base"
+    },
+    "server-owned chat directories > deletes on the captured runtime only beneath the captured root": {
+      "module": null,
+      "reason": "the test records each delete request's URL; packages/ui's runtime switch makes it absolute, NSH's sends a same-origin path that the host fetch carries over the Routes bridge. cases/lib/chatDirectories.cases.js records the same path and body against a base"
+    }
+  },
   "lib/runtime-cleanup.test.ts": {
     "cleanup on the runtime that created the resource > SDK removal and chat deletion keep the original URL and auth after A to B": {
       "module": null,
@@ -67,6 +85,50 @@
     "cleanup on the runtime that created the resource > relay cleanup is retained until the owning tunnel returns": {
       "module": null,
       "reason": "the test reads the bearer token and runtime header each cleanup request carries; in NSH JavaScript never holds the credential (switchRuntimeEndpoint drops clientToken) and the native connection adds its own Authorization, and a request meant for a previous runtime is refused by the Routes bridge's expected-base check (DOCUMENTATION.md, The route bridge)"
+    }
+  },
+  "lib/guests/open-surface.test.ts": {
+    "openGuestSurface > cannot open Workflows on a runtime without workflows": {
+      "module": null,
+      "reason": "nsh test's headless runtime is iOS, where packages/ui's guest surfaces refuse the panels a phone does not open; the test expects a desktop surface"
+    },
+    "openGuestSurface > opens the available Workflows panel with the tool on": {
+      "module": null,
+      "reason": "nsh test's headless runtime is iOS, where packages/ui's guest surfaces refuse the panels a phone does not open; the test expects a desktop surface"
+    },
+    "openGuestSurface > opens the available Workflows panel with the tool off": {
+      "module": null,
+      "reason": "nsh test's headless runtime is iOS, where packages/ui's guest surfaces refuse the panels a phone does not open; the test expects a desktop surface"
+    },
+    "openGuestSurface > closes an open Workflows tab when the workflow tool is turned off": {
+      "module": null,
+      "reason": "nsh test's headless runtime is iOS, where packages/ui's guest surfaces refuse the panels a phone does not open; the test expects a desktop surface"
+    },
+    "openGuestSurface > selects the requested Project Knowledge tab on an already open panel": {
+      "module": null,
+      "reason": "nsh test's headless runtime is iOS, where packages/ui's guest surfaces refuse the panels a phone does not open; the test expects a desktop surface"
+    },
+    "openGuestSurface > a detached panel waits for its catalog before delivering to the matching installation": {
+      "module": null,
+      "reason": "nsh test's headless runtime is iOS, where packages/ui's guest surfaces refuse the panels a phone does not open; the test expects a desktop surface"
+    }
+  },
+  "apps/runtimeEndpointReset.directory.test.ts": {
+    "working directory across a real host switch > the new host is asked for its own home and gets no request for the previous host's directory": {
+      "module": null,
+      "reason": "the test installs its own window, localStorage and the packaged desktop page's globals before the modules load and switches hosts through packages/ui's runtime switch; in NSH the host install's window seam is already in place and the runtime switch is src/state/runtime-switch.ts"
+    }
+  },
+  "lib/settings/search.test.ts": {
+    "settings search > finds the Chats defaults outside VS Code once the Chats root is known": {
+      "module": null,
+      "reason": "the test resolves the Chats root through the runtime's /api/fs/home; in NSH that request goes over the Routes bridge to a native connection the sweep does not open, so it fails with \"not connected\""
+    }
+  },
+  "stores/useProjectsStore.test.ts": {
+    "useProjectsStore.addProjects > normalizes paths (trailing separators, backslashes, tilde expansion)": {
+      "module": null,
+      "reason": "tilde expansion reads the home directory, which Bun takes from the process's HOME and NSH from the runtime's answer, which the sweep does not connect"
     }
   }
 }
