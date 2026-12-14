@@ -40,5 +40,33 @@
       "module": null,
       "reason": "the test's fetch mock parses the request URL without a base; packages/ui's runtime switch makes it absolute, NSH's sends a same-origin path that the host fetch carries over the Routes bridge (window repair 4a0b5dbba0 bridges test). cases/lib/magicPrompts.cases.js records the same path, query and headers with a base"
     }
+  },
+  "lib/agentColors.test.ts": {
+    "aliases, near-duplicates and the Build green do not consume separate palette slots": {
+      "module": null,
+      "reason": "the test clones the theme with structuredClone, which NSH's QuickJS does not have; lib/agentColors itself does not call it"
+    },
+    "sparse palettes reuse syntax colors without borrowing new status colors": {
+      "module": null,
+      "reason": "the test clones the theme with structuredClone, which NSH's QuickJS does not have; lib/agentColors itself does not call it"
+    }
+  },
+  "lib/runtime-cleanup.test.ts": {
+    "cleanup on the runtime that created the resource > SDK removal and chat deletion keep the original URL and auth after A to B": {
+      "module": null,
+      "reason": "the test reads the bearer token and runtime header each cleanup request carries; in NSH JavaScript never holds the credential (switchRuntimeEndpoint drops clientToken) and the native connection adds its own Authorization, and a request meant for a previous runtime is refused by the Routes bridge's expected-base check (DOCUMENTATION.md, The route bridge)"
+    },
+    "cleanup on the runtime that created the resource > same-origin cleanup waits for A and uses its refreshed credentials": {
+      "module": null,
+      "reason": "the test reads the bearer token and runtime header each cleanup request carries; in NSH JavaScript never holds the credential (switchRuntimeEndpoint drops clientToken) and the native connection adds its own Authorization, and a request meant for a previous runtime is refused by the Routes bridge's expected-base check (DOCUMENTATION.md, The route bridge)"
+    },
+    "cleanup on the runtime that created the resource > failed direct cleanup remains pending and retries when its owner returns": {
+      "module": null,
+      "reason": "the test reads the bearer token and runtime header each cleanup request carries; in NSH JavaScript never holds the credential (switchRuntimeEndpoint drops clientToken) and the native connection adds its own Authorization, and a request meant for a previous runtime is refused by the Routes bridge's expected-base check (DOCUMENTATION.md, The route bridge)"
+    },
+    "cleanup on the runtime that created the resource > relay cleanup is retained until the owning tunnel returns": {
+      "module": null,
+      "reason": "the test reads the bearer token and runtime header each cleanup request carries; in NSH JavaScript never holds the credential (switchRuntimeEndpoint drops clientToken) and the native connection adds its own Authorization, and a request meant for a previous runtime is refused by the Routes bridge's expected-base check (DOCUMENTATION.md, The route bridge)"
+    }
   }
 }
