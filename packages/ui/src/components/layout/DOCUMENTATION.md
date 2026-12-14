@@ -74,7 +74,9 @@ session switcher and puts a "⋯" menu beside it with Rename only; the other
 session actions stay in the session list. The `rename_current_session`
 shortcut opens the same field there; only the chat header on screen takes it,
 so the compact layout's chat header, mounted behind the sessions list, and a
-new-session draft decline it.
+new-session draft decline it. Nested subagent sessions show `<agent> · <title>`
+through `sessionDisplayTitle` in header titles, session tabs, and context-panel
+chat tabs while Rename keeps editing the raw `session.title`.
 
 - The store keeps ids and order only. An id whose session is not in the
   loaded list stays stored and does not render, so a partial session list
