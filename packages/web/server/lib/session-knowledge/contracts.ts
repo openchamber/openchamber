@@ -50,7 +50,6 @@ export interface Checkout {
 }
 
 export interface KnowledgeInput {
-  heavyRunHelper?: string | undefined;
   notes?: KnowledgeNote[] | undefined;
   plans?: KnowledgePlan[] | undefined;
   memory: MemoryIndex;
@@ -84,7 +83,6 @@ export interface KnowledgeSummary {
 }
 
 export interface GuidanceOptions {
-  heavyRunHelper?: string | undefined;
   linking: boolean;
   naming: boolean;
   rendering: boolean;
@@ -95,7 +93,6 @@ export interface GuidanceOptions {
 }
 
 export interface SessionKnowledgeDependencies {
-  heavyRunHelper?: (directory: string) => string;
   projectContextRuntime: {
     readContext: (projectId: string) => Promise<{
       notes: KnowledgeNote[];

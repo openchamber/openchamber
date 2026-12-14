@@ -119,26 +119,6 @@ test('a machine session includes the selected hub copies on send and drops them 
 });
 
 describe('writing the knowledge into a session', () => {
-  test('only a managed local shell receives this installation’s heavy-run helper path', async () => {
-    let managed = false;
-    const issued = new Map();
-    const runtime = createManagedSessionKnowledgeRuntime({
-      isManagedOpenCode: () => managed, readExternalBridgeToken: () => null,
-      readSettings: async () => ({}), isAgentMemoryEnabled: async () => false,
-      isWorkflowToolEnabled: async () => false, hasProjectActions: async () => false,
-      listWorktrees: async () => [], resolveProjectId: async () => null,
-      openCodeSessionClient: () => ({ ...agentClient({ build: [] }), experimental: { session: { instructions: { entry: {
-        put: async ({ key, value }) => issued.set(key, value),
-        remove: async ({ key }) => issued.delete(key),
-      } } } } }),
-    });
-    await runtime.sync('ses_external', DIRECTORY);
-    expect(issued.get(GUIDANCE)).toContain('run openchamber-heavy wait');
-    expect(issued.get(GUIDANCE)).not.toContain('heavy.cjs');
-    managed = true;
-    await runtime.sync('ses_local', DIRECTORY);
-    expect(issued.get(GUIDANCE)).toContain('heavy.cjs');
-  });
   test('puts each source under its own key and removes the empty ones', async () => {
     const instructionEntries = createEntriesStub();
     const runtime = createRuntime({ ...pinnedStore(), instructionEntries });

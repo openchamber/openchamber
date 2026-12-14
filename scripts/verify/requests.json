@@ -716,7 +716,6 @@
     "GET /api/config/plugins",
     "GET /api/config/skills/catalog",
     "GET /api/environment",
-    "GET /api/heavy-runs",
     "GET /api/openchamber/update-check",
     "GET /api/terminal/shells",
     "POST /api/session",
@@ -1421,7 +1420,6 @@
     "GET /api/config/plugins",
     "GET /api/config/skills/catalog",
     "GET /api/environment",
-    "GET /api/heavy-runs",
     "GET /api/terminal/shells"
   ],
   "openchamber.shortcuts": [
