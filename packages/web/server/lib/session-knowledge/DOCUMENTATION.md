@@ -350,6 +350,20 @@ most expensive one, and dozens of those cost many times a cheap model. A lead ge
 `WORKFLOW_GUIDANCE`: its own rules cover the same ground the other way round
 (`../session-lead/DOCUMENTATION.md`).
 
+## Other machines
+
+How to send work to another machine (`machines.list`, `target: { kind: 'node' }`
+and `{ kind: 'auto' }`, setting up a missing project) is guidance, not tool
+description: `MACHINES_GUIDANCE` for a session with the control tool,
+`WORKFLOW_MACHINES_GUIDANCE` for one with the workflow tool. Both appear only
+while at least one machine lets this computer's agents use it
+(`isMachineWorkAvailable`, the hub's `hasMachinesForAgents`); an unreadable
+answer counts as none. The tool descriptions are static plugin text and say
+nothing about other machines, so an agent on a computer whose machines all have
+agents off (`../nodes/DOCUMENTATION.md`) is never told they exist. A switch
+flipped in Settings reaches the agent with the next sync, which runs before
+every message goes out; nothing pushes it into an idle session.
+
 ## When to run a project action
 
 A session whose agent has the `openchamber_actions` tool (the setting on and

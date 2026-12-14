@@ -126,7 +126,7 @@ for (const status of ['wrong-service', 'incompatible'] as const) {
 
 const machine = (id: string, name: string, serverId: string): Machine => ({
   id, linked: true, removal: null, name, serverId, source: 'pairing',
-  routes: [{ kind: 'direct', label: '169.254.0.20:3000', url: 'http://169.254.0.20:3000' }], auto: true, addedAt: '', lastSeenAt: null, last: null,
+  routes: [{ kind: 'direct', label: '169.254.0.20:3000', url: 'http://169.254.0.20:3000' }], auto: true, agents: true, addedAt: '', lastSeenAt: null, last: null,
   reach: 'online', route: 'direct', error: null, errorCode: null, slots: { total: 4, busy: 0, free: 4 }, projects: null, satellite: [], checkedAt: null,
 });
 const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]')];

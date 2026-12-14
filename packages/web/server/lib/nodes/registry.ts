@@ -40,6 +40,7 @@ const recordFields = {
   routes: z.array(routeSchema),
   clientId: z.string(),
   auto: z.boolean(),
+  agents: z.boolean().default(true),
   satellite: z.array(z.unknown()),
   addedAt: z.string(),
   lastSeenAt: z.string().nullable(),
@@ -286,7 +287,7 @@ export function createNodeRegistry({ directory, now = () => new Date().toISOStri
         last: enrollment.last,
       };
       const record: NodeRecord = {
-        ...(existing ?? { id: newNodeId(new Set(state.nodes.map((node) => node.id))), name: enrollment.name.slice(0, 80) || 'Machine', auto: true, satellite: [], addedAt: now() }),
+        ...(existing ?? { id: newNodeId(new Set(state.nodes.map((node) => node.id))), name: enrollment.name.slice(0, 80) || 'Machine', auto: true, agents: false, satellite: [], addedAt: now() }),
         ...hub,
         ...(fileKey && { fileKey }),
       };

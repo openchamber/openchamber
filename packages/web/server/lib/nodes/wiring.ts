@@ -156,9 +156,11 @@ interface ActiveMachines {
   machineWork: MachineWork;
   hubCallerOf: (req: IncomingMessage) => Promise<HubCaller | null>;
   outbox: ReturnType<typeof createDispatchOutboxStore>;
+  hasMachinesForAgents: () => Promise<boolean>;
 }
 
 let active: ActiveMachines | null = null;
+export const hasMachinesForAgents = () => active?.hasMachinesForAgents() ?? Promise.resolve(false);
 export const machineAwareHostLimit = (limit: number) => active?.hostPageLimit(limit) ?? limit;
 
 export const mergeMachineSessions = <Payload,>(payload: Payload, limit?: number, machineId?: string) => (active ? active.mergeSessionList(payload, limit, machineId) : Promise.resolve(payload));
@@ -556,7 +558,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
 
   const chooseAuto = async (project: string, model: string | null) => {
     const identity = await delegation.callerIdentity(project);
-    const { candidates: [first], passed } = await autoCandidates({ ...autoSources, nodes: host.known, liveOf: host.liveOf }, { identity, model, localName: readServerLabel() });
+    const { candidates: [first], passed } = await autoCandidates({ ...autoSources, nodes: host.known, liveOf: host.liveOf }, { identity, model, localName: readServerLabel(), caller: 'person' });
     if (!first) return { target: null, passed };
     if (first.kind === 'local') return { target: { kind: 'local' as const }, directory: project, passed };
     const folder = host.liveOf(first.node.id).projects?.find((entry) => entry.identity === identity);
@@ -625,6 +627,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     machineWork: { route: (action, input, contextDirectory, options, here) => machineWorkRouter.route(action, input, { contextSessionId: options.contextSessionId ?? null, contextDirectory: z.string().min(1).safeParse(contextDirectory).data ?? null }, here), reserveSlot },
     hubCallerOf,
     outbox,
+    hasMachinesForAgents: async () => !areRemoteMachinesBlocked() && (await host.known()).some((node) => node.agents),
   };
 
   openRuntimes.add(close);

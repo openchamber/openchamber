@@ -186,7 +186,7 @@ import { createMemoryProjectResolver } from './lib/agent-memory/project-resoluti
 import { createSpacesHost } from './lib/spaces/host.js';
 import { assertSessionMoveWriteAllowed, createOpenCodeMoveAccess, guardMoveWriteUrl, machineWorkExtension } from './lib/machine-work/extension.js';
 import { createMachineAccess } from './lib/machine-work/machine-access.js';
-import { closeMachinesRuntimes, createMachinesRuntime, gateMachinePush, identifyHubCaller, machineAwareHostLimit, machineOutbox, machineWork, mergeMachineSessions, openMachineFetch, readServerLabel, refusesClientKindByPolicy, setWorkflowAgentResultHandler, stampOwnTurn, subscribeMachineTurnEnds } from './lib/nodes/wiring.js';
+import { closeMachinesRuntimes, createMachinesRuntime, gateMachinePush, hasMachinesForAgents, identifyHubCaller, machineAwareHostLimit, machineOutbox, machineWork, mergeMachineSessions, openMachineFetch, readServerLabel, refusesClientKindByPolicy, setWorkflowAgentResultHandler, stampOwnTurn, subscribeMachineTurnEnds } from './lib/nodes/wiring.js';
 import { machineAgentPort, workflowAgentResults } from './lib/nodes/workflow-agents.js';
 import { refuseNodeDirectory } from './lib/nodes/paths.js';
 import { createSpaceArchive } from './lib/spaces/space-archive.js';
@@ -1163,7 +1163,7 @@ const sessionKnowledgeRuntime = createManagedSessionKnowledgeRuntime({
   agentMemoryRuntime,
   resolveProjectId: (directory) => resolveMemoryProjectId(directory),
   isAgentMemoryEnabled,
-  isWorkflowToolEnabled: () => isWorkflowToolEnabled(),
+  isWorkflowToolEnabled: () => isWorkflowToolEnabled(), hasMachinesForAgents,
   readCheckoutBranch: getCheckedOutBranch,
   listWorktrees: getWorktrees,
   readPlaceholderBranch: readRenameableGeneratedBranch,

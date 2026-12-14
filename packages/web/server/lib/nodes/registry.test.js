@@ -69,6 +69,28 @@ describe('machines registry', () => {
     expect((await registry.list()).map((node) => node.serverId)).toEqual(['server-a', 'server-b']);
   });
 
+  it('starts a new machine with agents off, keeps the choice when it is added again, and reads a machine saved before the switch as on', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-nodes-'));
+    try {
+      const registry = createNodeRegistry({ directory });
+      const { node } = await registry.add(enrollment());
+      expect(node.agents).toBe(false);
+      await registry.update(node.id, (entry) => ({ ...entry, agents: true }));
+      await registry.add(enrollment({ token: 'oc_client_second' }));
+      expect((await registry.list())[0].agents).toBe(true);
+
+      const file = path.join(directory, 'nodes.json');
+      const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+      fs.writeFileSync(file, JSON.stringify({ ...stored, nodes: stored.nodes.map(({ agents: _, ...older }) => ({ ...older, name: 'older' })) }));
+      const reread = createNodeRegistry({ directory });
+      expect((await reread.list())[0]).toMatchObject({ name: 'older', agents: true });
+      await reread.update(node.id, (entry) => ({ ...entry, agents: false }));
+      expect(JSON.parse(fs.readFileSync(file, 'utf8')).nodes[0].agents).toBe(false);
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it('forgets the token with the machine', async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-nodes-'));
     const registry = createNodeRegistry({ directory });

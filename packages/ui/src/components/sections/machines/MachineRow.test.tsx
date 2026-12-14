@@ -6,7 +6,7 @@ import type { Machine } from '@/lib/locations/nodes-api';
 
 const machine = (overrides: Partial<Machine>): Machine => ({
   id: '0123456789ab', linked: true, removal: null, name: 'Workshop', serverId: 'server-test', source: 'pairing',
-  routes: [{ kind: 'ssh', label: 'workshop → 127.0.0.1:3000', url: null }], auto: true, addedAt: '', lastSeenAt: null, last: { version: '2.9.0', platform: 'linux', capabilities: [] },
+  routes: [{ kind: 'ssh', label: 'workshop → 127.0.0.1:3000', url: null }], auto: true, agents: true, addedAt: '', lastSeenAt: null, last: { version: '2.9.0', platform: 'linux', capabilities: [] },
   reach: 'online', route: 'ssh', error: null, errorCode: null, slots: { total: 4, busy: 0, free: 4 }, projects: [], satellite: [], checkedAt: null,
   ...overrides,
 });

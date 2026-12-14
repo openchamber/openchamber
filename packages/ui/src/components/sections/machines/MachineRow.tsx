@@ -281,6 +281,20 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
             {machine && <DropdownMenuItem onClick={() => { setName(displayName); setDialog('rename'); }}>{t('settings.machines.rename')}</DropdownMenuItem>}
             {hub && (
               <DropdownMenuCheckboxItem
+                checked={hub.agents}
+                onCheckedChange={(agents) => void run(async () => {
+                  await updateMachine(hub.id, { agents });
+                  return (previous) => previous && { ...previous, agents };
+                })}
+              >
+                <span>
+                  <span className="block">{t('settings.machines.agents')}</span>
+                  <span className="block max-w-48 typography-meta text-muted-foreground">{t('settings.machines.agentsInfo')}</span>
+                </span>
+              </DropdownMenuCheckboxItem>
+            )}
+            {hub && (
+              <DropdownMenuCheckboxItem
                 checked={hub.auto}
                 onCheckedChange={(auto) => void run(async () => {
                   await updateMachine(hub.id, { auto });

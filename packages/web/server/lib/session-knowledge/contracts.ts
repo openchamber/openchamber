@@ -59,6 +59,7 @@ export interface KnowledgeInput {
   secrets?: boolean;
   workflows?: boolean;
   projectActions?: boolean;
+  machines?: boolean;
   checkout?: Checkout | null;
   responseStyleInstruction?: string | null | undefined;
   extensions?: string | undefined;
@@ -89,6 +90,7 @@ export interface GuidanceOptions {
   secrets: boolean;
   workflows: boolean;
   projectActions: boolean;
+  machines?: boolean;
   lead?: boolean;
 }
 
@@ -121,6 +123,7 @@ export interface SessionKnowledgeDependencies {
   isSecretRequestAvailable?: () => boolean | Promise<boolean>;
   isWorkflowAvailable?: () => boolean | Promise<boolean>;
   hasProjectActions?: (directory: string) => boolean | Promise<boolean>;
+  isMachineWorkAvailable?: () => boolean | Promise<boolean>;
   readExtensionInstructions?: (directory: string) => Promise<string | null>;
   readLeadBrief?: ((sessionId: string) => Promise<string | null>) | null;
   readSessionMetadata?: ((sessionId: string) => Promise<SessionMetadata | undefined>) | null;

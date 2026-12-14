@@ -13,6 +13,7 @@ import type { NodeRecord } from './registry.js';
 import type { WorkflowAgentResults } from './result-delivery.js';
 
 const CALL_TIMEOUT_MS = 120_000;
+const NEW_WORK_ACTIONS: ReadonlySet<string> = new Set(['workflow-agent.start', 'workflow-agent.follow-up']);
 
 let port: MachineAgentPort | null = null;
 
@@ -59,7 +60,7 @@ const withFreeSlots = (sources: AutoSources): AutoSources => ({
 
 export function createMachineAgentPort({ host, delegation, autoSources, localName, drain }: {
   host: Pick<AutoSources, 'liveOf'> & { known(): Promise<NodeRecord[]>; isBlocked(): boolean };
-  delegation: Pick<Delegation, 'resolveNode' | 'callerIdentity' | 'projectsOf' | 'matchingFolders' | 'callJson'>;
+  delegation: Pick<Delegation, 'resolveNodeForAgents' | 'callerIdentity' | 'projectsOf' | 'matchingFolders' | 'callJson'>;
   autoSources: Omit<AutoSources, 'nodes' | 'liveOf'>;
   localName: () => string;
   drain: (nodeId: string) => void;
@@ -82,15 +83,19 @@ export function createMachineAgentPort({ host, delegation, autoSources, localNam
     candidates: async ({ target, directory, model }) => {
       if (host.isBlocked()) throw new OpenChamberControlError('The administrator turned off other machines', 403, { code: 'enterprise_mode' });
       if (target.kind === 'local') return [null];
-      if (target.kind === 'node') return [await placementOn(await delegation.resolveNode(target.node), await identityOf(directory))];
+      if (target.kind === 'node') return [await placementOn(await delegation.resolveNodeForAgents(target.node), await identityOf(directory))];
       const identity = await delegation.callerIdentity(directory).catch(() => null);
       const sources: AutoSources = { ...autoSources, nodes: host.known, liveOf: host.liveOf };
-      const { candidates, passed } = await autoCandidates(sources, { identity, model, localName: localName() });
-      if (candidates.length === 0 && (await autoCandidates(withFreeSlots(sources), { identity, model, localName: localName() })).candidates.length > 0) return [];
+      const query = { identity, model, localName: localName(), caller: 'agent' } as const;
+      const { candidates, passed } = await autoCandidates(sources, query);
+      if (candidates.length === 0 && (await autoCandidates(withFreeSlots(sources), query)).candidates.length > 0) return [];
       if (candidates.length === 0) throw new OpenChamberControlError(`No machine can take this agent now. ${passedOverText(passed) || 'No machine is registered and this computer is left out of auto machine selection'}`, 503, { code: 'no_machine_free' });
       return Promise.all(candidates.map((candidate) => (candidate.kind === 'local' ? null : placementOn(candidate.node, identity ?? ''))));
     },
-    call: async (nodeId, request) => z.json().parse(await delegation.callJson(nodeId, { method: 'POST', path: MACHINE_AGENT_PATH, body: request, timeoutMs: CALL_TIMEOUT_MS })),
+    call: async (nodeId, request) => {
+      if (NEW_WORK_ACTIONS.has(request.action)) await delegation.resolveNodeForAgents(nodeId);
+      return z.json().parse(await delegation.callJson(nodeId, { method: 'POST', path: MACHINE_AGENT_PATH, body: request, timeoutMs: CALL_TIMEOUT_MS }));
+    },
     drain,
   };
 }

@@ -28,10 +28,12 @@ Si la máquina no se conecta, consulta [Solución de problemas del acceso remoto
 
 La fila de una máquina muestra su nombre, el estado de la conexión, la ruta y la versión de OpenChamber. En las máquinas incluidas en la selección automática de máquina, la fila también muestra los huecos libres para agentes. Despliega la fila para ver sus proyectos y los [proyectos que mantiene al día](/es/projects-on-machines/).
 
-Abre el menú de la fila para abrir o añadir un proyecto, cambiar el nombre de la máquina, activar **Enviar trabajo aquí cuando haya hueco**, cambiar **Agentes a la vez** cuando esa opción está activada o reintentar una conexión sin conexión. Las acciones disponibles dependen de la conexión:
+Abre el menú de la fila para abrir o añadir un proyecto, cambiar el nombre de la máquina, activar **Los agentes pueden usar esta máquina** o **Enviar trabajo aquí cuando haya hueco**, cambiar **Agentes a la vez** cuando esa opción está activada o reintentar una conexión sin conexión. Las acciones disponibles dependen de la conexión:
 
 - **Escritorio**. Elige **Cambiar esta ventana a ella** para cambiar la ventana entera, o **Abrir en su propia ventana** para tener las dos abiertas. **Abrir al iniciar** la convierte en la conexión de arranque. Usa **Editar conexión** para cambiar sus ajustes. Las conexiones SSH también ofrecen **Conectar** o **Desconectar**.
 - **Web**. Elige **Abrir en una pestaña nueva** cuando el navegador pueda abrir directamente la dirección de la máquina.
+
+**Los agentes pueden usar esta máquina** está desactivado en una máquina que añades. Mientras lo esté, los agentes de este equipo no pueden iniciar sesiones ni agentes de flujos de trabajo allí y no saben que la máquina existe. Tú sigues abriéndola y usándola, y tu propia elección **Máquina menos ocupada** puede seguir eligiéndola. Las máquinas añadidas antes de que existiera este interruptor lo tienen activado.
 
 **Quitar** saca la máquina de la lista y deja allí sus sesiones y archivos. Si no se pudo revocar el acceso porque la máquina estaba sin conexión, sigue el aviso de la fila o revoca el acceso en la otra máquina.
 

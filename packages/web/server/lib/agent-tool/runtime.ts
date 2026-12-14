@@ -160,7 +160,7 @@ const ALL_PARAMETER_PROPERTIES = {
   messageId: { type: 'string', description: 'Fork boundary' },
   link: LINK_PARAMETER,
   taskId: { type: 'string' },
-  target: { type: 'object', description: 'Default: the machine running the calling agent. Use { kind: "local" } for that machine or { kind: "node", node: "<id or name from machines.list>" } for its paired machine. Only session.create accepts auto. session.list with mine:true and no target includes owned children on every machine; an explicit target restricts it to that machine.', properties: { kind: { type: 'string', enum: ['local', 'node', 'auto'] }, node: { type: 'string' } }, required: ['kind'], additionalProperties: false },
+  target: { type: 'object', description: 'Where the action runs. Default and { kind: "local" }: the machine running the calling agent. session.list with mine:true and no target includes every child you own.', properties: { kind: { type: 'string', enum: ['local', 'node', 'auto'] }, node: { type: 'string' } }, required: ['kind'], additionalProperties: false },
   targetSessionId: { type: 'string', description: 'Run in this session instead of a new one; empty on update clears it' },
   title: { type: 'string' },
   prompt: { type: 'string' },

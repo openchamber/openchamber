@@ -14,6 +14,11 @@ the user can want independently:
   it uses the caller's machine. `session.list` with `mine: true` lists owned
   children on all machines unless a target is explicit. Only `session.create`
   accepts `auto`. Session actions by ID go to the machine holding that session.
+  The tool's descriptions (and the workflow tool's script description) say
+  nothing about other machines: they are static plugin text, and a computer
+  whose machines all have agents off must not advertise them. How to use
+  another machine is session guidance, given only while one allows agents
+  (`../session-knowledge/DOCUMENTATION.md`, *Other machines*).
 - `openchamber_schedule` — the `schedule.*` actions of the same control
   service, for scheduled tasks. Enabled while `agentScheduleToolEnabled` is not
   `false`. It used to be part of `openchamber`; reading settings sets it to

@@ -21,6 +21,7 @@ type ManagedKnowledgeDependencies = Pick<SessionKnowledgeDependencies,
   readSettings: () => Promise<ToolSettings | null>;
   isAgentMemoryEnabled: () => Promise<boolean>;
   isWorkflowToolEnabled: () => Promise<boolean>;
+  hasMachinesForAgents: () => Promise<boolean>;
   listWorktrees: (directory: string) => Promise<{ path: string }[]>;
   openCodeSessionClient: (directory: string) => ReturnType<typeof createOpenCodeClient>;
 };
@@ -31,6 +32,7 @@ export const createManagedSessionKnowledgeRuntime = ({
   readSettings,
   isAgentMemoryEnabled,
   isWorkflowToolEnabled,
+  hasMachinesForAgents,
   listWorktrees,
   openCodeSessionClient,
   hasProjectActions,
@@ -68,6 +70,7 @@ export const createManagedSessionKnowledgeRuntime = ({
     isPageRenderingAvailable: toolSettingOn('agentRenderToolEnabled'),
     isSecretRequestAvailable: toolSettingOn('agentSecretToolEnabled'),
     isWorkflowAvailable: isWorkflowToolEnabled,
+    isMachineWorkAvailable: hasMachinesForAgents,
     hasProjectActions,
     instructionEntries: {
       put: (sessionID, directory, key, value) => openCodeSessionClient(directory)

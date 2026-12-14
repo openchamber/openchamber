@@ -229,13 +229,21 @@ export const PROJECT_ACTIONS_GUIDANCE = "This project has actions, the commands 
   + " When you need the app running, list them with actions.list and start one with actions.run (tools.openchamber_actions inside execute; if execute is unavailable, call openchamber_actions directly)"
   + " instead of starting it yourself in a shell: the user sees your run in the actions menu and does not start a second copy.";
 
+export const MACHINES_GUIDANCE = 'Other machines can take work from you; machines.list names them, with their free slots and this project\'s folders there.'
+  + ' session.create, models.search and the actions that take target accept { kind: "node", node: "<id or name from machines.list>" };'
+  + ' session.create also takes { kind: "auto" }, the machine with the most free slots, this computer included, and answers with the machine and its workDirectory there.'
+  + ' Name files relative to the project in the prompt. A machine without the project gets it from the project menu → Use on a machine….';
+
+export const WORKFLOW_MACHINES_GUIDANCE = "In a workflow, agent() takes target: { kind: 'node', node: '<name from machines.list>' } or { kind: 'auto' }, which can also pick this computer."
+  + " An agent on another machine uses that machine's default model and needs the project there; use project-relative paths in its prompt and omit target with forkFrom.";
+
 const directToolNames = ({ rendering, secrets, workflows }: Pick<GuidanceOptions, 'rendering' | 'secrets' | 'workflows'>) => [
   rendering ? RENDER_TOOL : '',
   secrets ? SECRET_TOOL : '',
   workflows ? WORKFLOW_TOOL : '',
 ].filter(Boolean);
 
-const buildGuidance = ({ linking, naming, rendering, secrets, workflows, projectActions, lead = false }: GuidanceOptions) => {
+const buildGuidance = ({ linking, naming, rendering, secrets, workflows, projectActions, machines = false, lead = false }: GuidanceOptions) => {
   const directTools = directToolNames({ rendering, secrets, workflows });
   return [
     linking ? SESSION_LINK_GUIDANCE : '',
@@ -247,15 +255,17 @@ const buildGuidance = ({ linking, naming, rendering, secrets, workflows, project
     rendering ? REPLY_COMMAND_GUIDANCE : '',
     secrets ? SECRET_REQUEST_GUIDANCE : '',
     workflows && !lead ? WORKFLOW_GUIDANCE : '',
+    machines && linking ? MACHINES_GUIDANCE : '',
+    machines && workflows ? WORKFLOW_MACHINES_GUIDANCE : '',
     projectActions ? PROJECT_ACTIONS_GUIDANCE : '',
     directTools.length > 0 ? directToolsGuidance(directTools) : '',
   ].filter(Boolean).join('\n\n');
 };
 
-export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, naming = false, rendering = false, secrets = false, workflows = false, projectActions = false, checkout = null, responseStyleInstruction, extensions, lead }: KnowledgeInput) => {
+export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, naming = false, rendering = false, secrets = false, workflows = false, projectActions = false, machines = false, checkout = null, responseStyleInstruction, extensions, lead }: KnowledgeInput) => {
   const entries: KnowledgeEntries = {
     [KNOWLEDGE_ENTRY_KEYS.memory]: truncate(buildMemoryBlock(memory)),
-    [KNOWLEDGE_ENTRY_KEYS.guidance]: buildGuidance({ linking, naming, rendering, secrets, workflows, projectActions, lead: linking && Boolean(lead) }),
+    [KNOWLEDGE_ENTRY_KEYS.guidance]: buildGuidance({ linking, naming, rendering, secrets, workflows, projectActions, machines, lead: linking && Boolean(lead) }),
   };
   if (notes && plans) entries[KNOWLEDGE_ENTRY_KEYS.pinned] = truncate(buildPinnedBlock({ notes, plans }));
   if (responseStyleInstruction !== undefined) {
@@ -291,6 +301,7 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     isSecretRequestAvailable = async () => false,
     isWorkflowAvailable = async () => false,
     hasProjectActions = async () => false,
+    isMachineWorkAvailable = async () => false,
     readExtensionInstructions = async () => '',
     readLeadBrief = null,
     readSessionMetadata = null,
@@ -403,8 +414,9 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     const secrets = has(SECRET_TOOL) && await Promise.resolve(isSecretRequestAvailable()).catch(() => false);
     const workflows = has(WORKFLOW_TOOL) && await Promise.resolve(isWorkflowAvailable()).catch(() => false);
     const projectActions = has(ACTIONS_TOOL) && Boolean(directory) && await Promise.resolve(hasProjectActions(directory)).catch(() => false);
+    const machines = (linking || workflows) && await Promise.resolve(isMachineWorkAvailable()).catch(() => false);
 
-    return { notes, plans, memory, linking, naming, rendering, secrets, workflows, projectActions, checkout, toolHost };
+    return { notes, plans, memory, linking, naming, rendering, secrets, workflows, projectActions, machines, checkout, toolHost };
   };
 
   const collectSummary = async (directory: string, pins: SessionPins = { notes: [], plans: [] }): Promise<KnowledgeSummary> => {
