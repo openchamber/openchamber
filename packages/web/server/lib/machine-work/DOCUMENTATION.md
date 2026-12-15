@@ -10,7 +10,7 @@ Hub side, under `/api/openchamber/nodes/:id/…` and built by `createMachineWork
 - Sending a project (`send-project.ts`): a checkout the machine already has or a fresh clone made there, plus the gitignored files the person picks.
 - Moving a session (`move-coordinator.ts`, `move-participant.ts`, `moved-sessions.ts`): the hub coordinates the source and destination, including when both are other machines. Each participant answers from its own OpenCode instance.
 
-Machine side, under `/api/openchamber/node/…` (`intake.ts`): register a project the hub cloned, take carried files, and prepare the checkout a moved session continues in. These routes sit behind the server's normal authentication; a hub calls them with its token for this machine.
+Machine side, under `/api/openchamber/node/…` (`intake.ts`): register a project the hub cloned and prepare the checkout a moved session continues in. Carried files arrive through `../node-self/satellite-routes.ts`. These routes sit behind the server's normal authentication; a hub calls them with its token for this machine.
 
 Machine side, the consent to account setup (`account-consent.ts`): the guard in front of `/api/openchamber-account/*` for hub clients, the hub's request under `/api/openchamber/node/account-consent/request`, and the person's list and answer under `/api/openchamber/node/account-consent`. The window shows the request in `AccountConsentPrompt` (`packages/ui/src/components/sections/machines/`), reloaded on `openchamber:account-consent.changed`.
 
