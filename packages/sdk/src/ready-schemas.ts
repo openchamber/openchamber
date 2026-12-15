@@ -23,4 +23,5 @@ export const hostFeaturesSchema = z.object({
   serviceBytes: z.literal(true).optional(),
   openSessionAnchor: z.literal(true).optional(),
   urlSchemes: z.literal(true).optional(),
+  opencodePluginOptions: z.literal(true).optional(),
 });

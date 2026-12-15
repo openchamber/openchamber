@@ -92,6 +92,7 @@ import {
   isFileEditorPattern,
 } from './file-editor.ts';
 import { guestToolsSchema, toolRuleIssues } from './tool-presentation-schemas.ts';
+import { openCodePluginContributionSchema, openCodePluginIssueMessage, type ManifestIssue } from './opencode-plugin-schemas.ts';
 
 const isSafeApiPath = (value: string): boolean => {
   if (!value.startsWith('/') || value.includes('\0') || value.includes('\\') || value.includes('://')) {
@@ -626,7 +627,7 @@ const contributesSchema = z.object({
   marks: z.literal(true).optional(),
   providerAccounts: z.literal(true).optional(),
   skills: z.string().trim().refine(isSafeAssetPath).optional(),
-  opencodePlugin: z.string().trim().refine(isSafeAssetPath).optional(),
+  opencodePlugin: openCodePluginContributionSchema.optional(),
   mentions: z.object({ label: z.string().trim().min(1).max(GUEST_MENTIONS_LABEL_MAX) }).strict().optional(),
   blocks: blocksSchema.optional(),
   links: guestLinksSchema.optional(),
@@ -860,7 +861,7 @@ const fail = (code: ParseManifestErrorCode, message: string): ParseManifestFailu
 const fieldPath = (issuePath: ReadonlyArray<PropertyKey>): string => (issuePath[0] === 'openchamber' ? issuePath.slice(1) : issuePath)
   .reduce<string>((field, segment) => (Number.isInteger(segment) ? `${field}[${String(segment)}]` : `${field ? `${field}.` : ''}${String(segment)}`), '');
 
-const failureFromIssue = (issue: { path: ReadonlyArray<PropertyKey>; code: string; message: string }): ParseManifestFailure => {
+const failureFromIssue = (issue: ManifestIssue): ParseManifestFailure => {
   const segments = issue.path.map(String);
   const path = (segments[0] === 'openchamber' ? segments.slice(1) : segments).join('.');
   const isPackageEnvelope = segments[0] === 'openchamber';
@@ -995,9 +996,7 @@ const failureFromIssue = (issue: { path: ReadonlyArray<PropertyKey>; code: strin
   if (path === 'contributes.skills') {
     return fail('invalid-skills', 'contributes.skills is a folder inside the package.');
   }
-  if (path === 'contributes.opencodePlugin') {
-    return fail('invalid-opencode-plugin', 'contributes.opencodePlugin is a plugin folder inside the package: a directory with a package.json whose entry OpenCode loads.');
-  }
+  if (path === 'contributes.opencodePlugin' || path.startsWith('contributes.opencodePlugin.')) return fail('invalid-opencode-plugin', openCodePluginIssueMessage(issue, fieldPath));
   if (path === 'contributes.mentions' || path.startsWith('contributes.mentions.')) {
     return fail('invalid-mentions', issue.code === 'custom' ? issue.message : `contributes.mentions is { label: 1 to ${GUEST_MENTIONS_LABEL_MAX} characters }.`);
   }

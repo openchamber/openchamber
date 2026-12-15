@@ -13,6 +13,7 @@ import {
   GUEST_LINK_ACTIONS,
   GUEST_LINK_KEY,
   GUEST_LINK_KEYS_MAX,
+  GUEST_OPENCODE_PLUGIN_OPTIONS_MAX,
   GUEST_SERVICE_PROVIDES,
   GUEST_SESSION_EVENT_TYPES,
   GUEST_STATUS_SECTION_HEIGHT_MAX,
@@ -36,7 +37,7 @@ import {
   isOpenCodeProviderId,
   linkOriginValidator,
 } from '@openchamber/sdk';
-import { guestToolCardSchema, guestToolInputCodeSchema } from '@openchamber/sdk/schemas';
+import { guestToolCardSchema, guestToolInputCodeSchema, openCodePluginOptionFieldSchema } from '@openchamber/sdk/schemas';
 import { z } from 'zod';
 
 import type { GuestCatalog, InstalledGuest } from './types.ts';
@@ -239,6 +240,7 @@ const installedGuestSchema = z.object({
   marks: z.literal(true).optional().catch(undefined),
   skills: z.literal(true).optional().catch(undefined),
   opencodePlugin: z.literal(true).optional().catch(undefined),
+  opencodePluginOptions: z.array(openCodePluginOptionFieldSchema).max(GUEST_OPENCODE_PLUGIN_OPTIONS_MAX).optional().catch(undefined),
   mentions: z.object({ label: z.string().trim().min(1) }).optional().catch(undefined),
   links: publicLinksSchema.optional().catch(undefined),
   needsConfiguration: z.string().trim().min(1).optional().catch(undefined),

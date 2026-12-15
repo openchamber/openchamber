@@ -1,8 +1,23 @@
 import { z } from 'zod';
 import type { Application, Request } from '../shared/http-contracts.js';
 import { isHubRequest } from '../upstreams/own-origin.js';
-import { isEnterpriseMode } from '../enterprise-mode.js';
+import { isEnterpriseMode, routeSegments } from '../enterprise-mode.js';
+import { guestPluginSecretKeys, hasGuestPluginSecrets } from '../guests/opencode-plugin-options.js';
 import { registerMachineCatalogView } from './machine-catalog-view.js';
+
+const isConfigReadPath = (requestPath: string) => {
+  const segments = routeSegments(requestPath);
+  if (segments === null) return /^[\\/]*api(?:[\\/?#;]|$)/i.test(requestPath);
+  return segments.length === 2 && segments[0]?.toLowerCase() === 'api' && segments[1]?.toLowerCase() === 'config';
+};
+
+const pluginWithOptions = z.looseObject({ package: z.string(), options: z.record(z.string(), z.unknown()) }).transform(({ options, ...entry }) => {
+  const secretKeys = guestPluginSecretKeys(entry.package);
+  return { ...entry, options: secretKeys ? Object.fromEntries(Object.entries(options).filter(([key]) => !secretKeys.has(key))) : options };
+});
+const withoutGuestPluginSecrets = z.array(z.looseObject({
+  info: z.looseObject({ plugins: z.array(z.union([pluginWithOptions, z.unknown()])).optional() }).optional(),
+}));
 
 const policies = z.array(z.object({ action: z.string(), resource: z.string(), effect: z.enum(['allow', 'deny']) }));
 const documents = z.array(z.discriminatedUnion('type', [
@@ -19,7 +34,20 @@ const documents = z.array(z.discriminatedUnion('type', [
 export function registerMachineConfigView(app: Application, read: (req: Request, method: string, path: string) => Promise<Response>) {
   registerMachineCatalogView(app, read);
   app.get('/api/openchamber/settings/capability', (_req, res) => res.json({ machineSettings: 1, enterpriseMode: isEnterpriseMode() }));
-  app.get('/api/config', (req, res, next) => isHubRequest(req) ? res.sendStatus(403) : next());
+  app.use(async (req, res, next) => {
+    const method = (req.method ?? '').toUpperCase();
+    if ((method !== 'GET' && method !== 'HEAD') || !isConfigReadPath(req.path)) return next();
+    if (isHubRequest(req)) return res.sendStatus(403);
+    if (method !== 'GET' || !hasGuestPluginSecrets()) return next();
+    if (routeSegments(req.path) === null) return res.sendStatus(400);
+    try {
+      const result = await read(req, 'GET', `/api/config${new URL(req.originalUrl, 'http://localhost').search}`);
+      if (!result.ok) return res.status(result.status).type(result.headers.get('content-type') ?? 'application/json').send(await result.text());
+      return res.json(withoutGuestPluginSecrets.parse(await result.json()));
+    } catch {
+      return res.sendStatus(502);
+    }
+  });
   app.get('/api/openchamber/settings/config-view', async (req, res) => {
     try {
       const url = new URL(req.originalUrl, 'http://localhost');

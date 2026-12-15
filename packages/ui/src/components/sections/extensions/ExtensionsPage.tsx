@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { ExtensionFoldersSection, ExtensionInstallFolders } from './ExtensionFoldersField';
+import { ExtensionPluginOptionsSection } from './ExtensionPluginOptionsSection';
 import { ExtensionProviderPermissions } from './ExtensionProviderPermissions';
 import { useInstallFolders } from './useInstallFolders';
 import { GuestApprovalDialog } from './GuestApprovalDialog';
@@ -343,12 +344,7 @@ const ExtensionDetail: React.FC<ExtensionHandlers & { guest: InstalledGuest; onB
   const opencodePlugins = useGuestsStore((store) => store.opencodePlugins);
   const [pluginAdded, setPluginAdded] = React.useState<string | null>(null);
   React.useEffect(() => { setPluginAdded(null); }, [guest.id]);
-  const pluginNotice = openCodePluginNotice({
-    guest,
-    plugins: opencodePlugins,
-    active: state.enabled && !state.needsApproval && !state.enterpriseBlocked,
-    added: pluginAdded,
-  });
+  const pluginNotice = openCodePluginNotice({ guest, plugins: opencodePlugins, active: state.enabled && !state.needsApproval && !state.enterpriseBlocked, added: pluginAdded });
   const hasNotices = state.enterpriseBlocked || state.needsApproval || Boolean(state.update) || pluginNotice !== null;
 
   return (
@@ -475,6 +471,7 @@ const ExtensionDetail: React.FC<ExtensionHandlers & { guest: InstalledGuest; onB
       </SettingsSection>
 
       <ExtensionFoldersSection guest={guest} busy={busy} />
+      <ExtensionPluginOptionsSection key={`${guest.id}:${guest.revision ?? 0}`} guest={guest} disabled={busy || state.enterpriseBlocked} pluginDelivery={opencodePlugins?.delivery ?? null} />
       {hasPermissions ? (
         <SettingsSection title={t('settings.extensions.detail.section.permissions')} contentClassName="space-y-3">
           {permissions ? (

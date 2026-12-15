@@ -462,6 +462,27 @@ generic proxy, in and out of enterprise mode: anyone signed in to the UI,
 over a tunnel or a paired phone too, would otherwise read every key. Renaming,
 switching and removing an account still reach OpenCode.
 
+The managed config never carries an extension plugin secret value: it carries a
+minimal marker that the bundled OpenCode resolves from protected storage into
+memory while loading that plugin (`plugin-secret-vault.ts` and
+`opencode-server/plugin-secrets.mjs`). The loader imports the resolver
+module-locally; there is no public global resolver, and a marker grants no
+access. Resolution requires the host-written authoritative binding for the
+exact plugin directory, declared field, current installation id, and active
+secret record version in `guest-plugin-secret-bindings.json`. When the managed OpenCode is a non-bundled binary, the managed config strips
+those markers so the third-party server sees only non-secret options. The
+managed child env receives only the data directory path
+(`OPENCHAMBER_PLUGIN_SECRETS_DIR`), never the values. Once
+`agent-context.ts` has listed a plugin with secrets, `machine-config-view.ts`
+still reads `GET /api/config` itself (any spelling OpenCode routes the same way,
+matched with `routeSegments`) and leaves those secret keys out of the plugin's
+`options`, so an older or external OpenCode that echoes a resolved option never
+hands it to the UI, which reads `/api/config` at bootstrap. An answer that is
+not a list of documents is a 502, never passed on unread. The list of secret
+keys only grows while the server runs, because a running OpenCode may keep a
+removed key until it reloads or restarts. The vault and marker contract are in
+`packages/sdk/DOCUMENTATION.md`.
+
 `POST /api/vcs/init` (OpenCode 2.0.23, runs `git init`) answers 400 with an
 `InvalidRequestError` body when it would create a repository in the home
 directory, at a disk root, or in OpenCode's own working directory because no
@@ -1732,9 +1753,12 @@ under a running child.
   agent tools.
   The file's `plugins` list is `-opencode.browser` first, then the absolute
   directory of every OpenChamber plugin currently switched on, then the plugin
-  folders of active extensions (`contributes.opencodePlugin`, listed by
-  `guests/agent-context.js` `pluginDirectories`): OpenCode loads in list
-  order, so an extension never shadows a managed tool. OpenCode's
+  entries of active extensions (`contributes.opencodePlugin`, listed by
+  `guests/agent-context.ts` `pluginEntries` as either a directory path string
+  or `{ package, options }` when effective plugin options are non-empty):
+  OpenCode loads in list order, so an extension never shadows a managed tool,
+  and `isDeepStrictEqual` on `writtenExtensionPlugins` schedules the reload
+  touch whenever an extension's options change. OpenCode's
   built-in browser tools need OpenCode's own desktop app to attach a browser;
   OpenChamber does not, so they would always fail with `browser.disconnected`
   and steer agents away from `openchamber_web`. A project config listing
@@ -1776,8 +1800,10 @@ under a running child.
   next catalog event. A folder listed here and in the user's global config at
   once is loaded once by OpenCode 2.2.5 (checked live), so nothing is filtered.
 - A changed extension plugin list schedules one file touch after 5 seconds to
-  recover a missed watcher notification (file delivery only). A newer list
-  replaces the pending touch. When the list is already loaded, OpenCode
+  recover a missed watcher notification (file delivery only). So does an
+  extension's plugin options save (`refreshManagedConfigFile({ pluginOptions:
+  true })`): a new secret value changes a file the config references, not the
+  list. A newer list replaces the pending touch. When the list is already loaded, OpenCode
   rereads the unchanged file without reloading plugins or restarting any
   location. The touch and the list it compares against belong to the
   directory the write went to: after adoption that is the adopted OpenCode's

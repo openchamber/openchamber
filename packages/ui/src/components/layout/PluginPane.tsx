@@ -61,6 +61,7 @@ import { useGuestFrameShell } from './guestFrameShell';
 import { usePanelItem } from './usePanelItem';
 import { isGuestFileMessage, type GuestFileChannel } from '@/lib/guests/file-editor-channel';
 import { fetchHostLinearIssueGet } from '@/lib/guests/host-linear-request';
+import { guestOpenCodePluginEffects, pushGuestOpenCodePluginOptions } from '@/lib/guests/opencode-plugin-effects';
 import { loadGuestServiceStatus, proxyPanelServiceRequest } from '@/lib/guests/service';
 import { getSurfaceViewerId } from '@/lib/guests/surface-viewers';
 import {
@@ -213,7 +214,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       && (surface === 'panel' || surface === 'page' || surface === 'status')) features.popovers = true;
     if (!headless) features.lateGenerateResults = true;
     if (!headless && canCaptureGuestMicrophone()) features.microphone = true;
-    if (!isVSCodeRuntime()) { features.notify = true; features.sessionLinks = true; if (!popoverHost && !popover && !headless) features.modelPicker = true; }
+    if (!isVSCodeRuntime()) { features.notify = true; features.sessionLinks = true; features.opencodePluginOptions = true; if (!popoverHost && !popover && !headless) features.modelPicker = true; }
     return {
     theme,
     locale,
@@ -493,15 +494,12 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       disposed = true; closeActivePopover('owner'); statusControls.dispose(); clearSubscriptions(); stopMicrophone(); stopOauthPoll();
     });
     const unsubscribeEvents = ownerFrame && subscribeOpenchamberEvents((event) => {
+      if (event.type === 'guest-plugin-options-changed' && event.guestId === requestingGuestId && ownsFrame()) return pushGuestOpenCodePluginOptions({ guestId: requestingGuestId, currentGuest, canDeliver: () => ownsFrame() && iframeRef.current === ownerFrame, postToGuest });
       if (event.type !== 'guest-service-event' || event.guestId !== requestingGuestId || !ownsFrame()) return;
       postToGuest({ channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'service-event', payload: { topic: event.topic, data: event.data } });
     });
-    const requireSessions = () => {
-      if (!guestMay(currentGuest(), 'sessions')) throw new HostRequestError('NOT_GRANTED', NOT_GRANTED_MESSAGE);
-    };
-    const requireShells = () => {
-      if (!guestMay(currentGuest(), 'shells')) throw new HostRequestError('NOT_GRANTED', NOT_GRANTED_MESSAGE);
-    };
+    const requireSessions = () => { if (!guestMay(currentGuest(), 'sessions')) throw new HostRequestError('NOT_GRANTED', NOT_GRANTED_MESSAGE); };
+    const requireShells = () => { if (!guestMay(currentGuest(), 'shells')) throw new HostRequestError('NOT_GRANTED', NOT_GRANTED_MESSAGE); };
     const onMessage = (event: MessageEvent) => {
       const frame = iframeRef.current;
       if (!frame || frame !== ownerFrame || frame === retiredFrame.current || event.source !== frame.contentWindow) return;
@@ -918,6 +916,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
             schedulePopoverClose(activePopoverRef.current.activation, 'anchor');
           }
         },
+        ...guestOpenCodePluginEffects({ guestId: requestingGuestId, currentGuest }),
       }).then((reply) => {
         if (!reply) return;
         const deliverable = ownsFrame() && frame === iframeRef.current && isCurrentDocument();

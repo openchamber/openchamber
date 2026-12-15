@@ -7,11 +7,13 @@ import { SERVICE_EVENT_CHARS_PER_SECOND, createEventRate } from './event-rate.js
 import { setHostCallbackRoute } from './host-callback.js';
 import { getGuestAuth, guestAuthPersistPath } from './auth-store.js';
 import { listInstalledGuests, setGuestConfigurationNote } from './catalog.js';
+import { createGuestPluginOptionsAccess, guestPluginOptionsPersistPath, type GuestPluginOptionsAccess } from './opencode-plugin-options.js';
 import { extensionsPersistPath } from './persist.js';
 import { guestIdOfServiceToken, readGuestServiceLocale } from './service.js';
 import type { GuestCapability } from '@openchamber/sdk';
 import { z } from 'zod';
 import type { GuestRecord } from './contracts.js';
+import type { PluginSecretVault } from './plugin-secret-vault.js';
 import type { HostCallbackRoute } from './host-callback.js';
 import type { createOpenChamberControlService } from '../openchamber-control/service.js';
 import type { SessionControlExecute, SessionReadAction } from '../openchamber-control/contracts.js';
@@ -30,6 +32,8 @@ export interface ServiceHostApiOptions {
   instructions: Pick<ReturnType<typeof createGuestInstructions>, 'set'>;
   readSettings: (guest: GuestRecord) => Promise<Record<string, string>>;
   readLocale?: () => Promise<string>;
+  opencodePluginOptions?: GuestPluginOptionsAccess;
+  pluginSecretVault?: PluginSecretVault;
   emitToFrames: (guestId: string, topic: string, data: Extract<ServiceHostCall, { method: 'panels.emit' }>['input']['data']) => void;
   setConfigurationNote: (guestId: string, message: string | null) => void;
   marks: Pick<ReturnType<typeof createGuestMarks>, 'set'>;
@@ -72,6 +76,7 @@ const lastUserPrompt = async (control: ServiceHostControl, sessionId: string) =>
 
 const SERVICE_PROMPTS_PER_HOUR = 60;
 const SERVICE_STATUS_CHANGES_PER_MINUTE = 30;
+const SERVICE_PLUGIN_OPTIONS_CHANGES_PER_MINUTE = 30;
 
 const typeName = z.string().regex(/^[A-Za-z]{1,64}$/);
 const upstreamFailureSchema = z.object({
@@ -86,7 +91,7 @@ const providerAccountsFailureReason = (error: Error) => {
   return `OpenCode ${_tag ?? name}${status === undefined ? '' : ` (status ${status})`}`;
 };
 
-export const createServiceHostApi = ({ listGuests, control, instructions, readSettings, readLocale = () => readGuestServiceLocale(), emitToFrames, setConfigurationNote, marks, notify, providerAccounts, guestIdOfToken = guestIdOfServiceToken, now = Date.now }: ServiceHostApiOptions) => {
+export const createServiceHostApi = ({ listGuests, control, instructions, readSettings, readLocale = () => readGuestServiceLocale(), opencodePluginOptions, emitToFrames, setConfigurationNote, marks, notify, providerAccounts, guestIdOfToken = guestIdOfServiceToken, now = Date.now }: ServiceHostApiOptions) => {
   const underRateLimit = createEventRate({ events: SERVICE_EVENT_RATE_MAX, chars: SERVICE_EVENT_CHARS_PER_SECOND }, now);
 
   const needs = (guest: GuestRecord, capability: GuestCapability) => (guest.capabilityGrants?.includes(capability) === true
@@ -114,6 +119,7 @@ export const createServiceHostApi = ({ listGuests, control, instructions, readSe
   const mayPrompt = budget(SERVICE_PROMPTS_PER_HOUR, 60 * 60 * 1000);
   const mayChangeStatus = budget(SERVICE_STATUS_CHANGES_PER_MINUTE, 60 * 1000);
   const mayChangeMarks = budget(SERVICE_MARK_RATE_MAX, 60 * 1000);
+  const mayChangePluginOptions = budget(SERVICE_PLUGIN_OPTIONS_CHANGES_PER_MINUTE, 60 * 1000);
   const serviceEnded = () => fail(401, 'HANDLE_UNKNOWN', 'This service is no longer running.');
   const disabled = () => fail(403, 'DISABLED', 'The extension is paused or not approved.');
   const tooManyPrompts = () => fail(429, 'TOO_MANY_PROMPTS', `A service sends at most ${SERVICE_PROMPTS_PER_HOUR} prompts an hour.`);
@@ -203,6 +209,29 @@ export const createServiceHostApi = ({ listGuests, control, instructions, readSe
         return ok({ settings: await readSettings(guest) });
       case 'locale.read':
         return ok({ locale: await readLocale() });
+      case 'opencodePlugin.getOptions': {
+        const refused = needs(guest, 'opencodePlugin');
+        if (refused) return refused;
+        if (!guest.opencodePlugin) return fail(403, 'NOT_GRANTED', 'This call needs contributes.opencodePlugin in the manifest.');
+        if (!opencodePluginOptions) return fail(501, 'UNSUPPORTED', 'OpenCode plugin options are unavailable on this host.');
+        return ok(await opencodePluginOptions.get(guest));
+      }
+      case 'opencodePlugin.setOptions': {
+        const refused = needs(guest, 'opencodePlugin');
+        if (refused) return refused;
+        if (!guest.opencodePlugin) return fail(403, 'NOT_GRANTED', 'This call needs contributes.opencodePlugin in the manifest.');
+        if (!opencodePluginOptions) return fail(501, 'UNSUPPORTED', 'OpenCode plugin options are unavailable on this host.');
+        if (!mayChangePluginOptions(guest.id)) {
+          return fail(429, 'TOO_MANY_EVENTS', `A service updates its OpenCode plugin options at most ${SERVICE_PLUGIN_OPTIONS_CHANGES_PER_MINUTE} times a minute.`);
+        }
+        const updated = await opencodePluginOptions.set(guest, input);
+        if (!updated.ok) {
+          return updated.error === 'vault-unavailable'
+            ? fail(503, 'VAULT_UNAVAILABLE', updated.message)
+            : fail(400, 'INVALID_OPTIONS', updated.message);
+        }
+        return ok({ options: updated.options, secretsSet: updated.secretsSet, applied: updated.applied });
+      }
       case 'status.set':
         if (!mayChangeStatus(guest.id)) return fail(429, 'TOO_MANY_EVENTS', `A service sets its status at most ${SERVICE_STATUS_CHANGES_PER_MINUTE} times a minute.`);
         setConfigurationNote(guest.id, input.needsConfiguration);
@@ -283,18 +312,26 @@ export const createServiceHostApi = ({ listGuests, control, instructions, readSe
 
 type ServiceHostUiEvent =
   | { type: 'openchamber:guest-service-event'; properties: { guestId: string; topic: string; data: Extract<ServiceHostCall, { method: 'panels.emit' }>['input']['data'] } }
+  | { type: 'openchamber:guest-plugin-options-changed'; properties: { guestId: string } }
   | { type: 'openchamber:guests-changed'; properties: Record<string, never> };
 
 export const registerServiceHostApi = ({
-  dataDir, broadcast, ...options
-}: Pick<ServiceHostApiOptions, 'control' | 'instructions' | 'marks' | 'notify' | 'providerAccounts'> & {
+  dataDir,
+  broadcast,
+  refreshManagedConfig = async () => ({ updated: false }),
+  supportsSecrets,
+  ...options
+}: Pick<ServiceHostApiOptions, 'control' | 'instructions' | 'marks' | 'notify' | 'providerAccounts' | 'pluginSecretVault'> & {
   dataDir: string;
   broadcast: (event: ServiceHostUiEvent) => void;
+  refreshManagedConfig?: () => Promise<{ updated: boolean }>;
+  supportsSecrets?: () => boolean;
 }) => {
   createServiceHostApi({
     ...options,
     listGuests: () => listInstalledGuests({ persistPath: extensionsPersistPath(dataDir) }),
     readSettings: async (guest) => (await getGuestAuth(guest.id, guestAuthPersistPath(dataDir)))?.settings ?? {},
+    opencodePluginOptions: createGuestPluginOptionsAccess(guestPluginOptionsPersistPath(dataDir), refreshManagedConfig, (guestId) => broadcast({ type: 'openchamber:guest-plugin-options-changed', properties: { guestId } }), { vault: options.pluginSecretVault, supportsSecrets }),
     emitToFrames: (guestId, topic, data) => broadcast({ type: 'openchamber:guest-service-event', properties: { guestId, topic, data } }),
     setConfigurationNote: (guestId, message) => {
       if (setGuestConfigurationNote(guestId, message)) broadcast({ type: 'openchamber:guests-changed', properties: {} });

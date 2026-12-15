@@ -207,7 +207,7 @@ await host.setMark({ sessionId }, null);
 
 ### OpenCode plugin
 
-For agent tools the extension should carry with it. `"opencodePlugin": "plugin"` points to a folder with `index.js` or `server.js` at its root, or a `package.json` whose `name` and `exports` lead to the entry; `main` is ignored. The entry default-exports `{ id, setup }` and imports nothing. It runs inside OpenCode with the user's full access, while the extension is on.
+For agent tools the extension should carry with it. `"opencodePlugin": "plugin"` (or `{ "entry": "plugin", "options": [...] }` to declare typed `string`, `number`, `boolean`, or `select` fields rendered in Settings → Extensions) points to a folder with `index.js` or `server.js` at its root, or a `package.json` whose `name` and `exports` lead to the entry; `main` is ignored. The entry default-exports `{ id, setup }` and imports nothing. OpenCode passes effective options on `ctx.options` and hot-reloads the plugin when they change. Frames can read or update options with `host.getOpenCodePluginOptions`, `host.setOpenCodePluginOptions`, and `host.onOpenCodePluginOptions`; services can use `host.opencodePlugin.getOptions` and `host.opencodePlugin.setOptions`. Only declared fields are accepted, and a `secret: true` field is write-only: panels and services see only its id in `secretsSet`, and the plugin reads its value on `ctx.options`. It runs inside OpenCode with the user's full access, while the extension is on.
 
 ### A provider's logo
 

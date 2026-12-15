@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { removeGuestData, removeGuestStorage } from './storage.js';
+import { forgetGuestPluginOptions, guestPluginOptionsPersistPathFromExtensions } from './opencode-plugin-options.js';
+import type { PluginSecretVault } from './plugin-secret-vault.js';
 import https from 'node:https';
 import path from 'node:path';
 import { z } from 'zod';
@@ -465,7 +467,7 @@ const unregisterGuest = async (id: string, persistPath: string, preserveStorageI
 };
 
 const finishUninstall = async (
-  id: string, persistPath: string, preserveStorageId: boolean, unregistered: Awaited<ReturnType<typeof unregisterGuest>>,
+  id: string, persistPath: string, preserveStorageId: boolean, unregistered: Awaited<ReturnType<typeof unregisterGuest>>, pluginSecretVault?: PluginSecretVault,
 ): Promise<{ ok: true } | InstallFailure> => {
   if (!unregistered.ok) return unregistered;
   await stopGuestService(id);
@@ -473,6 +475,7 @@ const finishUninstall = async (
   if (!preserveStorageId) {
     await removeGuestStorage(persistPath, id);
     await removeGuestData(persistPath, id);
+    await forgetGuestPluginOptions(id, guestPluginOptionsPersistPathFromExtensions(persistPath), pluginSecretVault);
   }
   if (unregistered.root && isCopiedGuestRoot(unregistered.root, persistPath)) {
     await fs.rm(unregistered.root, { recursive: true, force: true });
@@ -480,11 +483,11 @@ const finishUninstall = async (
   return { ok: true };
 };
 
-const uninstallGuestUnlocked = async (id: string, persistPath: string, preserveStorageId: boolean) => (
-  finishUninstall(id, persistPath, preserveStorageId, await unregisterGuest(id, persistPath, preserveStorageId))
+const uninstallGuestUnlocked = async (id: string, persistPath: string, preserveStorageId: boolean, pluginSecretVault?: PluginSecretVault) => (
+  finishUninstall(id, persistPath, preserveStorageId, await unregisterGuest(id, persistPath, preserveStorageId), pluginSecretVault)
 );
 
-export const uninstallGuest = async (id: string, persistPath: string, { preserveStorageId = false } = {}) => (
+export const uninstallGuest = async (id: string, persistPath: string, { preserveStorageId = false, pluginSecretVault }: { preserveStorageId?: boolean; pluginSecretVault?: PluginSecretVault | undefined } = {}) => (
   finishUninstall(id, persistPath, preserveStorageId,
-    await withGuestCheckoutLock(persistPath, () => unregisterGuest(id, persistPath, preserveStorageId)))
+    await withGuestCheckoutLock(persistPath, () => unregisterGuest(id, persistPath, preserveStorageId)), pluginSecretVault)
 );

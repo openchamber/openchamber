@@ -15,7 +15,7 @@ afterEach(async () => {
 
 const DENIAL = { action: 'integration.use', resource: 'plugin:leakshield', effect: 'deny' };
 
-const createHarness = async ({ settings = {}, env = {}, listExtensionSkillDirectories, listExtensionPluginDirectories, openchamberVersion, readPluginDenials, fsPromises = fs, getOpenCodePluginDelivery, materializeAuthoringCommands } = {}) => {
+const createHarness = async ({ settings = {}, env = {}, listExtensionSkillDirectories, listExtensionPluginDirectories, listExtensionPlugins, openchamberVersion, readPluginDenials, fsPromises = fs, getOpenCodePluginDelivery, getOpenCodePluginSecretSupport, materializeAuthoringCommands } = {}) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-managed-config-'));
   temporaryDirectories.push(dataDir);
   const agentToolRuntime = {
@@ -39,15 +39,18 @@ const createHarness = async ({ settings = {}, env = {}, listExtensionSkillDirect
     fsPromises,
     path,
     instanceDir: dataDir,
+    dataDir,
     env,
     agentToolRuntime,
     readSettings: () => current.settings,
     listExtensionSkillDirectories,
     listExtensionPluginDirectories,
+    listExtensionPlugins,
     openchamberVersion,
     materializeAuthoringCommands,
     readPluginDenials,
     getOpenCodePluginDelivery,
+    getOpenCodePluginSecretSupport,
   });
   const readConfigFile = async () => JSON.parse(await fs.readFile(path.join(dataDir, MANAGED_CONFIG_FILE_NAME), 'utf8'));
   return { dataDir, runtime, agentToolRuntime, current, readConfigFile, titleDirectory, shellDirectory, hookDirectory };
@@ -155,6 +158,40 @@ describe('managed OpenCode config file', () => {
     expect((await readConfigFile()).plugins).toEqual(['-opencode.browser', '-opencode.tool.codemode-agents', '-opencode.tool.automation', path.join(dataDir, 'agent-tool', 'openchamber-agent-tool'), hookDirectory, titleDirectory, shellDirectory]);
   });
 
+  it('keeps secret markers out of the managed config when the managed OpenCode is not bundled, and passes markers to the bundled one', async () => {
+    const marker = { $openchamberPluginSecret: 1, guestId: 'teapot', fieldId: 'apiKey', plugin: 'a'.repeat(64) };
+    const listed = [{ package: '/pkg/plugin', options: { endpoint: 'https://api.example.test', apiKey: marker } }];
+    const env = { OPENCHAMBER_PLUGIN_KEY_FILE: '/run/secrets/plugin-key' };
+    const external = await createHarness({ env, getOpenCodePluginSecretSupport: () => false, listExtensionPlugins: async () => listed });
+    const externalEnv = await external.runtime.buildManagedChildEnv();
+    expect(externalEnv.OPENCHAMBER_PLUGIN_KEY_FILE).toBeUndefined();
+    expect(externalEnv.OPENCHAMBER_PLUGIN_SECRETS_DIR).toBeUndefined();
+    expect((await external.readConfigFile()).plugins).toContainEqual({ package: '/pkg/plugin', options: { endpoint: 'https://api.example.test' } });
+
+    const bundled = await createHarness({ env, getOpenCodePluginSecretSupport: () => true, listExtensionPlugins: async () => listed });
+    const childEnv = await bundled.runtime.buildManagedChildEnv();
+    expect(childEnv.OPENCHAMBER_PLUGIN_KEY_FILE).toBe(env.OPENCHAMBER_PLUGIN_KEY_FILE);
+    expect(childEnv.OPENCHAMBER_PLUGIN_SECRETS_DIR).toBe(bundled.dataDir);
+    expect(JSON.stringify(await bundled.readConfigFile())).not.toContain(env.OPENCHAMBER_PLUGIN_KEY_FILE);
+    expect((await bundled.readConfigFile()).plugins).toContainEqual(listed[0]);
+  });
+
+  it('tells the bundled OpenCode where its protected plugin-secret vault lives without putting secret values in the env', async () => {
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-managed-secret-env-'));
+    temporaryDirectories.push(dataDir);
+    const runtime = createManagedConfigRuntime({
+      fsPromises: fs,
+      path,
+      instanceDir: dataDir,
+      dataDir,
+      env: {},
+      readSettings: () => ({}),
+    });
+    const childEnv = await runtime.buildManagedChildEnv();
+    expect(childEnv.OPENCHAMBER_PLUGIN_SECRETS_DIR).toBe(dataDir);
+    expect(JSON.stringify(childEnv)).not.toMatch(/apiKey|secret-value/);
+  });
+
   it('re-notifies OpenCode once for the final extension plugin list', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     vi.setSystemTime(new Date('2030-01-01T00:00:00Z'));
@@ -183,6 +220,50 @@ describe('managed OpenCode config file', () => {
     expect(touch).toHaveBeenCalledTimes(1);
     expect((await fs.stat(runtime.filePath, { bigint: true })).ino).toBe(before.ino);
     expect((await readConfigFile()).plugins).toContain('/pkg/versions/b/plugin');
+  });
+
+  it('re-notifies OpenCode after a plugin options save that leaves the plugin list as it was', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const touch = vi.fn(fs.utimes);
+    const { runtime } = await createHarness({
+      getOpenCodePluginDelivery: () => 'file',
+      listExtensionPluginDirectories: async () => ['/pkg/plugin'],
+      fsPromises: { ...fs, utimes: touch },
+    });
+    await runtime.buildManagedChildEnv();
+    await runtime.refreshManagedConfigFile();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(touch).not.toHaveBeenCalled();
+    await runtime.refreshManagedConfigFile({ pluginOptions: true });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(touch.mock.calls.map(([file]) => file)).toEqual([runtime.filePath]);
+    await runtime.refreshManagedConfigFile();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(touch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['materialize', 'rename'])('re-notifies OpenCode for an options save queued behind a rewrite already at %s', async (stage) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const touch = vi.fn(fs.utimes);
+    let gate = null;
+    const blocked = () => new Promise((resolve) => { gate = resolve; });
+    let block = false;
+    const { runtime } = await createHarness({
+      getOpenCodePluginDelivery: () => 'file',
+      listExtensionPluginDirectories: async () => { if (block && stage === 'materialize') await blocked(); return ['/pkg/plugin']; },
+      fsPromises: { ...fs, utimes: touch, rename: async (...args) => { if (block && stage === 'rename') await blocked(); return fs.rename(...args); } },
+    });
+    await runtime.buildManagedChildEnv();
+    block = true;
+    const catalog = runtime.refreshManagedConfigFile();
+    await vi.waitFor(() => expect(gate).not.toBeNull());
+    block = false;
+    const save = runtime.refreshManagedConfigFile({ pluginOptions: true });
+    await vi.advanceTimersByTimeAsync(0);
+    gate();
+    await Promise.all([catalog, save]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(touch.mock.calls.map(([file]) => file)).toEqual([runtime.filePath]);
   });
 
   it('re-notifies the adopted OpenCode config, never the unused new instance config', async () => {

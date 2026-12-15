@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { GUEST_PROVIDER_LOGO_BYTES_MAX, hasGuestPage, requestedGuestCapabilities, resolveAttachEntry, resolveAttachMode, resolvePageEntry, resolvePageMobile, resolveStatusSectionEntry, resolveStatusSectionSource, toPublicNotifications,
+import { GUEST_PROVIDER_LOGO_BYTES_MAX, hasGuestPage, requestedGuestCapabilities, resolveAttachEntry, resolveAttachMode, resolveOpenCodePluginEntry, resolveOpenCodePluginOptionFields, resolvePageEntry, resolvePageMobile, resolveStatusSectionEntry, resolveStatusSectionSource, toPublicNotifications,
   toPublicQuota, toPublicTracker, toPublicService, toPublicSessionEvents, toPublicSourceControl, toPublicIntegration, toPublicWaits } from '@openchamber/sdk';
 import { parseManifestJson } from '@openchamber/sdk/schemas';
 
@@ -16,7 +16,7 @@ import { buildPublicSocketBindings } from './sockets.js';
 import { isReservedBuiltInId, readBuiltInRegistry } from './builtins.js';
 import { resolveOpenCodePluginFolder } from './opencode-plugin.js';
 import { toPublicLinks } from './links.js';
-import type { GuestCapability } from '@openchamber/sdk';
+import type { GuestCapability, OpenCodePluginOptionField } from '@openchamber/sdk';
 import type { GuestPackage, GuestRecord } from './contracts.js';
 import { hasErrorCode, hasErrorMessage, isString } from './input-guards.js';
 
@@ -375,7 +375,8 @@ export const inspectGuestPackage = async (packageRoot: string, { openchamberVers
     guest.skills = parsed.manifest.contributes.skills;
   }
   if (parsed.manifest.contributes.opencodePlugin) {
-    if (!await resolveOpenCodePluginFolder(fs, packageRoot, parsed.manifest.contributes.opencodePlugin)) {
+    const pluginEntry = resolveOpenCodePluginEntry(parsed.manifest.contributes.opencodePlugin);
+    if (!pluginEntry || !await resolveOpenCodePluginFolder(fs, packageRoot, pluginEntry)) {
       return { ok: false, code: 'invalid-opencode-plugin' };
     }
     guest.opencodePlugin = parsed.manifest.contributes.opencodePlugin;
@@ -427,6 +428,7 @@ export type PublicGuest = Omit<GuestRecord, 'source' | 'packageRoot' | 'service'
   capabilities?: { requested: GuestCapability[]; granted: GuestCapability[] };
   skills?: true;
   opencodePlugin?: true;
+  opencodePluginOptions?: OpenCodePluginOptionField[];
   sessionControl?: { content: boolean };
   mentions?: { label: string };
   toolLinkSettings?: Record<string, string>;
@@ -578,6 +580,16 @@ export const toPublicGuest = (guest: GuestRecord, toolLinkSettings: Record<strin
   }
   if (guest.opencodePlugin) {
     row.opencodePlugin = true;
+    const optionFields = resolveOpenCodePluginOptionFields(guest.opencodePlugin);
+    if (optionFields.length > 0) {
+      row.opencodePluginOptions = optionFields.map((field) => {
+        const copy = { ...field };
+        if (field.choices) {
+          copy.choices = field.choices.map((choice) => ({ ...choice }));
+        }
+        return copy;
+      });
+    }
   }
   if (guest.mentions) {
     row.mentions = { label: guest.mentions.label };

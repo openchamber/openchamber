@@ -13,6 +13,7 @@ The web server owns starting and stopping it. `lib/opencode/env-runtime.js` reso
 - `http1-fetch.mjs`: puts every outbound request on HTTP/1.1 (see *Invariants*).
 - `args.mjs`: the command line, `serve [--stdio] [--hostname] [--port] [--cors]...` and `--version`.
 - `assets.mjs`: points OpenCode at the staged natives (`OPENCODE_NODE_PTY_PATH`, `OPENCODE_PARCEL_WATCHER_PATH`, `OPENCODE_PHOTON_WASM_PATH`, `FFF_BINARY_PATH`, `OPENCODE_FFF_FFI_PATH`, `OPENCODE_PTY_BIN`, `OPENCODE_RIPGREP_PATH`) from `assets/manifest.json`.
+- `plugin-secrets.mjs`: exports the module-local resolver imported directly by the bundled OpenCode loader; it publishes no global. It looks up the host-written authoritative binding for the exact plugin directory, declared option field, current installation id, and active record version in `guest-plugin-secret-bindings.json` under `OPENCHAMBER_PLUGIN_SECRETS_DIR`, reads the value from `PluginSecretVault` in `../server/lib/guests/plugin-secret-vault.ts`, and returns resolved options only in memory plus a hash revision so rotation reloads the plugin. Unavailable vaults, missing bindings, or missing values omit the marker instead of leaking it or failing the plugin.
 - `plugin-runtime.mjs`: publishes OpenCode's plugin SDK (`@opencode/plugin`) and shared host `effect` modules so plugins get the host's copies instead of nested `node_modules` duplicates, and loads the `.ts` and `.mts` plugin files under `node_modules` that Node refuses: it transforms their types and resolves the relative imports an npm plugin written for Bun's resolver uses — an extensionless one, or a `.js` suffix naming a `.ts` file. Resolution also covers a plugin loaded from a local checkout outside `node_modules`, which is how a symlinked plugin install points at its source.
 - `bun-sqlite.mjs`: the part of `bun:sqlite` OpenCode's 1.x session import reads `opencode-next.db` with, over `node:sqlite`.
 - `server.mjs`: `opencode serve` in `default` and `stdio` modes. Service mode, the upstream web UI and the remote tunnel remain outside the desktop's server contract.
@@ -35,6 +36,10 @@ The web server owns starting and stopping it. `lib/opencode/env-runtime.js` reso
 - The bundle carries the JavaScript of the Claude Agent SDK, at the version `@opencode/core` names as its optional peer, so OpenCode's Claude Agent provider works. The SDK's platform package (a Claude Code binary) stays out: the provider runs the user's `claude`.
 
 ## Decisions
+
+### Why plugin secrets resolve inside the bundled OpenCode loader
+
+OpenCode originally only passes plugin `ctx.options` from config text, which forced a secret into a `{file:…}` reference and a plaintext file on disk. The bundler's `pluginOptionsPlugin` now wraps the loader's option handoff with a module-local import: minimal markers stay in `opencode.managed.json`, the plugin directory identity and plugin id do not change, and the values live only in OpenChamber and OpenCode memory and the OS-protected vault. The marker carries no identity or grant; the resolver requires the host's authoritative binding for the loaded directory, declared field, and current installation. Resolving in the child rather than streaming a map from the parent also keeps rotation working after managed process adoption and across a separate desktop `server-service`, where no parent IPC survives. External OpenCode builds are not patched and the managed config strips markers for a non-bundled binary, so they receive no secret.
 
 ### Why a script on Electron's Node and not OpenCode's CLI binary
 

@@ -33,7 +33,7 @@ export const managedLaunchFingerprint = async (binary: string, args: string[]) =
 
 export const managedUserEnvironmentKeyList = 'OPENCHAMBER_MANAGED_USER_ENV_KEYS';
 export const managedLaunchEnvironmentKeys = (env: ProcessEnvironment, userEnvironment: ProcessEnvironment) => [...new Set([
-  ...Object.keys(env).filter(name => /^(OPENCODE_|XDG_|HOME$|OPENCHAMBER_AGENT_TOOL_URL$|OPENCHAMBER_CHATS_DIR$|OPENCHAMBER_ENTERPRISE_MODE$)/.test(name)),
+  ...Object.keys(env).filter(name => /^(OPENCODE_|XDG_|HOME$|OPENCHAMBER_AGENT_TOOL_URL$|OPENCHAMBER_CHATS_DIR$|OPENCHAMBER_ENTERPRISE_MODE$|OPENCHAMBER_PLUGIN_KEY_FILE$)/.test(name)),
   ...Object.keys(userEnvironment),
 ])].sort().join(',');
 
