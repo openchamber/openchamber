@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
@@ -134,6 +134,18 @@ describe('AddCatalogDialog Git identity', () => {
     });
   };
 
+  const submit = async (text: string) => {
+    jest.useFakeTimers();
+    try {
+      await act(async () => {
+        button(text).click();
+        jest.advanceTimersByTime(250);
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  };
+
   test('shows configured identities without binding the default to a new catalog', async () => {
     await render();
 
@@ -175,6 +187,21 @@ describe('AddCatalogDialog Git identity', () => {
     expect(button('Default Git setup')).toBeTruthy();
   });
 
+  test('scans and saves a spaced subpath beside an existing catalog for the unspaced subpath', async () => {
+    catalogs = [{ id: 'custom:team', label: 'Team skills', source: 'owner/team', subpath: 'team' }];
+    await render();
+    await enter(input('owner/repo or git@github.com:owner/repo.git'), 'owner/team');
+    await enter(input('e.g. skills'), ' team ');
+    await act(async () => { button('Scan').click(); });
+    expect(requests.find((request) => request.path === '/api/config/skills/scan')?.body).toEqual({
+      source: 'owner/team', subpath: ' team ',
+    });
+    expect(button('Add catalog').disabled).toBe(false);
+    await submit('Add catalog');
+    expect(requests.find((request) => request.path === '/api/config/settings' && request.method !== 'GET')?.body)
+      .toMatchObject({ skillCatalogs: [catalogs[0], { source: 'owner/team', subpath: ' team ' }] });
+  });
+
   test('exposes an unavailable saved identity for explicit replacement', async () => {
     catalogs = [{ id: 'custom:team', label: 'Team skills', source: 'owner/team', gitIdentityId: 'missing-profile' }];
     await render('custom:team');
@@ -185,14 +212,14 @@ describe('AddCatalogDialog Git identity', () => {
   });
 
   test('saves edited catalog fields in place', async () => {
-    catalogs = [{ id: 'custom:team', label: 'Team skills', source: 'owner/team', subpath: 'skills' }];
+    catalogs = [{ id: 'custom:team', label: 'Team skills', source: 'owner/team', subpath: ' team ' }];
     await render('custom:team');
+    expect(input('e.g. skills').value).toBe(' team ');
     await enter(input('e.g. Team Skills'), 'Updated team skills');
-    await act(async () => { button('Save').click(); });
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)); });
+    await submit('Save');
 
     const writes = requests.filter((request) => request.path === '/api/config/settings' && request.method !== 'GET');
-    expect(writes.some((request) => JSON.stringify(request.body).includes('Updated team skills'))).toBe(true);
+    expect(writes[0]?.body).toMatchObject({ skillCatalogs: [{ ...catalogs[0], label: 'Updated team skills' }] });
   });
 
   test('requires a scan before saving a changed catalog repository', async () => {

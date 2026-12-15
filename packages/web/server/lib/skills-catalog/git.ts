@@ -4,6 +4,7 @@ import { execGit } from '../git-process/index.js';
 import { createGitCredentialBroker, GIT_CREDENTIAL_NONCE_ENV } from '../git/credential-broker.js';
 import { normalizeGitRemoteEndpoint } from '../git/credential-resolver.js';
 import { managedSshCommand } from '../git/managed-transport.js';
+import { PATHSPEC_MODE_ENV_NAMES } from '../git/directory-entry.js';
 import type { createGitCredentialResolver } from '../git/credential-resolver.js';
 
 export interface CatalogGitIdentity {
@@ -73,6 +74,8 @@ export function looksLikeAuthError(message: string) {
     /fatal: could not/i.test(text)
   );
 }
+
+export const sparseFolderPattern = (folder: string) => `/${folder.replace(/[\\*?[]/g, '\\$&')}/`;
 
 export async function runGit(args: string[], options: CatalogGitOptions = {}): Promise<GitResult> {
   const cwd = options.cwd;
@@ -149,6 +152,7 @@ export async function runGit(args: string[], options: CatalogGitOptions = {}): P
       const proxy = configuredOutboundProxy();
       if (proxy) normalizedArgs.unshift('-c', `http.proxy=${proxy}`, '-c', `remote.origin.proxy=${proxy}`);
     }
+    for (const name of Object.keys(env)) if (PATHSPEC_MODE_ENV_NAMES.has(name.toUpperCase())) delete env[name];
 
     const { stdout, stderr } = await execGit('git', normalizedArgs, {
       cwd,

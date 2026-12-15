@@ -1,9 +1,9 @@
-import { createGitPathError, expandDirectoryEntries, GIT_PATH_IS_NESTED_REPOSITORY, GIT_PATH_IS_UNTRACKED_DIRECTORY, GIT_PATH_NOT_FOUND, literalPathspec, resolveDirectoryEntry } from './directory-entry.js';
+import { createGitPathError, expandDirectoryEntries, GIT_PATH_IS_NESTED_REPOSITORY, GIT_PATH_IS_UNTRACKED_DIRECTORY, GIT_PATH_NOT_FOUND, literalPathspec, PATHSPEC_MODE_ENV_NAMES, resolveDirectoryEntry } from './directory-entry.js';
 import { z } from 'zod';
 import { simpleGit } from './simple-git-loader.js';
 import { createSerialRefresh } from './serial-refresh.js';
 import { requestedRevertScopeSchema, resolveRevertScope, unstageForRevert } from './revert-scope.js';
-import { readIndexEntries, restoreIndexEntries, unstageIndexEntries, type IndexEntrySnapshot } from './index-snapshot.js';
+import { assertReadableCommittedSide, hasIndexEntry, readIndexEntries, restoreIndexEntries, unstageIndexEntries, type IndexEntrySnapshot } from './index-snapshot.js';
 import { stripAppImageLauncherEnv } from '../inherited-env.js';
 import fs from 'fs';
 import path from 'path';
@@ -470,7 +470,7 @@ export const buildGitEnv = async (directory: string) => {
   const inherited = stripAppImageLauncherEnv({ ...process.env });
   const variables = await directoryEnvironmentForGit(directory);
   const env = variables ? overlayEnvironment(inherited, variables) : inherited;
-  delete env.GIT_LITERAL_PATHSPECS;
+  for (const name of Object.keys(env)) if (PATHSPEC_MODE_ENV_NAMES.has(name.toUpperCase())) delete env[name];
   if (process.platform === 'win32') {
     env.MSYS = [env.MSYS, 'noglob'].filter(Boolean).join(' ');
   }
@@ -595,7 +595,7 @@ const withGitIndexMutationQueue = async <Result>(directory: string, task: () => 
 
 const normalizeFilePathList = <Paths>(paths: Paths) => Array.from(new Set<string>(
   (Array.isArray(paths) ? paths : [paths])
-    .map((value) => String(value || '').trim())
+    .map((value) => String(value || ''))
     .filter(Boolean)
 ));
 
@@ -3027,7 +3027,7 @@ async function readDiff({ repoRoot, git }: RepositoryGitContext, fileContext: Gi
     }
 
     try {
-      await git.raw(['ls-files', '--error-unmatch', '--', fileContext.repoPath]);
+      await git.raw(['ls-files', '--error-unmatch', '--', literalPathspec(fileContext.repoPath)]);
       return diff;
     } catch {
       if (fileContext.isSymbolicLink) {
@@ -3490,7 +3490,7 @@ const isBinaryDiff = async (directoryPath: string, filePath: string, staged: boo
   if (staged) {
     args.push('--cached');
   }
-  args.push('--', filePath);
+  args.push('--', literalPathspec(filePath));
 
   const result = await runGitCommand(directoryPath, args);
   if (parseIsBinaryFromNumstat(result.stdout)) {
@@ -3498,14 +3498,10 @@ const isBinaryDiff = async (directoryPath: string, filePath: string, staged: boo
   }
 
   if (!staged) {
-    const tracked = await runGitCommand(directoryPath, ['ls-files', '--error-unmatch', '--', filePath]).then((r) => r.success);
+    const tracked = await runGitCommand(directoryPath, ['ls-files', '--error-unmatch', '--', literalPathspec(filePath)]).then((r) => r.success);
     if (!tracked) {
       const noIndex = await runGitCommand(directoryPath, ['diff', '--no-index', '--numstat', '--', '/dev/null', filePath]);
       if (parseIsBinaryFromNumstat(noIndex.stdout) || parseIsBinaryFromNumstat(noIndex.stderr) || parseIsBinaryFromNumstat(noIndex.message)) {
-        return true;
-      }
-      const text = `${noIndex.stdout || ''}\n${noIndex.stderr || ''}\n${noIndex.message || ''}`.toLowerCase();
-      if (text.includes('binary files') || text.includes('git binary patch')) {
         return true;
       }
     }
@@ -3555,10 +3551,11 @@ export async function getFileDiff(directory: string, { path: filePath, staged = 
     ? [`HEAD:${originalRepoPath}`]
     : [...new Set([`:${repoPath}`, `:${originalRepoPath}`, `HEAD:${originalRepoPath}`])];
   let original = '';
+  let originalReadError: Error | undefined;
   for (const revision of originalRevisions) {
     try {
       if (isImage) {
-        const { stdout } = await execFileAsync(getGitBinary(), ['show', revision], {
+        const { stdout } = await execFileAsync(getGitBinary(), ['show', revision, '--'], {
           cwd: repoRoot,
           encoding: 'buffer',
           windowsHide: true,
@@ -3569,19 +3566,21 @@ export async function getFileDiff(directory: string, { path: filePath, staged = 
           break;
         }
       } else {
-        original = decodeDetectedText(await git.showBuffer([revision]));
+        original = decodeDetectedText(await git.showBuffer([revision, '--']));
         break;
       }
-    } catch {
-      void 0;
+    } catch (error) {
+      originalReadError = error instanceof Error ? error : new Error(String(error));
     }
   }
+
+  if (staged && originalReadError) await assertReadableCommittedSide(git, originalRepoPath, originalReadError);
 
   let modified = '';
   try {
     if (staged) {
       if (isImage) {
-        const { stdout } = await execFileAsync(getGitBinary(), ['show', `:${repoPath}`], {
+        const { stdout } = await execFileAsync(getGitBinary(), ['show', `:${repoPath}`, '--'], {
           cwd: repoRoot,
           encoding: 'buffer',
           windowsHide: true,
@@ -3591,7 +3590,7 @@ export async function getFileDiff(directory: string, { path: filePath, staged = 
           modified = `data:${mimeType};base64,${stdout.toString('base64')}`;
         }
       } else {
-        modified = decodeDetectedText(await git.showBuffer([`:${repoPath}`]));
+        modified = decodeDetectedText(await git.showBuffer([`:${repoPath}`, '--']));
       }
     } else {
       if (isSymbolicLink) {
@@ -3611,9 +3610,9 @@ export async function getFileDiff(directory: string, { path: filePath, staged = 
       }
     }
   } catch (error) {
-    if (error && isObjectValue(error) && errorField(error, 'code') === 'ENOENT') {
-      modified = '';
-    } else {
+    if (staged && !await hasIndexEntry(git, repoPath)) {
+      if (!originalReadError) await assertReadableCommittedSide(git, originalRepoPath);
+    } else if (staged || errorField(error, 'code') !== 'ENOENT') {
       console.error('Failed to read modified file contents for diff:', error);
       throw error;
     }
@@ -3948,12 +3947,12 @@ export async function commit(directory: string, message: string, options: { file
     try {
       const requestedFiles = Array.isArray(options.files)
         ? options.files
-          .map((value) => String(value || '').trim())
+          .map((value) => String(value || ''))
           .filter(Boolean)
         : [];
       const requestedStageFiles = Array.isArray(options.stageFiles)
         ? options.stageFiles
-          .map((value) => String(value || '').trim())
+          .map((value) => String(value || ''))
           .filter(Boolean)
         : null;
       let filesToCommit: string[] = [];
@@ -6359,8 +6358,8 @@ export async function getLog(directory: string, options: LogOptions = {}) {
       return { all: entries, latest: entries[0] || null, total: entries.length };
     }
 
-    const filePath = options.file
-      ? (await resolveGitFileContext(directoryPath, directoryGit, options.file, repoRoot)).repoPath
+    const pathspec = options.file
+      ? literalPathspec((await resolveGitFileContext(directoryPath, directoryGit, options.file, repoRoot)).repoPath)
       : undefined;
 
     const checkRef = async (ref: string) => {
@@ -6387,8 +6386,8 @@ export async function getLog(directory: string, options: LogOptions = {}) {
     }
 
     const baseLog = options.to && !resolvedFrom
-      ? await git.log([`--max-count=${maxCount}`, options.to, ...(filePath ? ['--', filePath] : [])])
-      : await git.log({ maxCount, from: resolvedFrom, to: options.to, file: filePath, symmetric: false });
+      ? await git.log([`--max-count=${maxCount}`, options.to, ...(pathspec ? ['--follow', '--', pathspec] : [])])
+      : await git.log({ maxCount, from: resolvedFrom, to: options.to, file: pathspec, symmetric: false });
 
     const logArgs = [
       'log',
@@ -6406,8 +6405,8 @@ export async function getLog(directory: string, options: LogOptions = {}) {
       logArgs.push(options.to);
     }
 
-    if (filePath) {
-      logArgs.push('--', filePath);
+    if (pathspec) {
+      logArgs.push('--follow', '--', pathspec);
     }
 
     const rawLog = await git.raw(logArgs);

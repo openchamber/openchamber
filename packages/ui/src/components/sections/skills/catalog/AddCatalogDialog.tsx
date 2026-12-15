@@ -158,13 +158,10 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
 
   const isDuplicate = React.useMemo(() => {
     const normalizedSource = source.trim();
-    const normalizedSubpath = subpath.trim();
 
     return (existingCatalogs ?? []).some((c) => {
       if (c.id === catalogId) return false;
-      const s = (c.source || '').trim();
-      const sp = (c.subpath || '').trim();
-      return s === normalizedSource && sp === normalizedSubpath;
+      return c.source.trim() === normalizedSource && (c.subpath ?? '') === subpath;
     });
   }, [catalogId, existingCatalogs, source, subpath]);
 
@@ -186,7 +183,7 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
 
     const result = await scanRepo({
       source: trimmedSource,
-      subpath: subpath.trim() || undefined,
+      subpath: subpath || undefined,
       gitIdentityId: gitIdentityId || undefined,
     });
 
@@ -236,7 +233,6 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
   const handleAdd = async () => {
     const trimmedLabel = label.trim();
     const trimmedSource = source.trim();
-    const trimmedSubpath = subpath.trim();
 
     if (!trimmedLabel) {
       toast.error(t('settings.skills.catalog.add.toast.catalogNameRequired'));
@@ -250,7 +246,7 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
 
     const original = existingCatalogs?.find((catalog) => catalog.id === catalogId);
     const sourceChanged = !catalogId || !original || original.source !== trimmedSource
-      || (original.subpath ?? '') !== trimmedSubpath || (original.gitIdentityId ?? null) !== gitIdentityId;
+      || (original.subpath ?? '') !== subpath || (original.gitIdentityId ?? null) !== gitIdentityId;
     if (sourceChanged && !scanOk) {
       toast.error(t('settings.skills.catalog.add.toast.scanBeforeAdd'));
       return;
@@ -266,7 +262,7 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
       label: trimmedLabel,
       source: trimmedSource,
     };
-    if (trimmedSubpath) next.subpath = trimmedSubpath;
+    if (subpath) next.subpath = subpath;
     if (gitIdentityId) next.gitIdentityId = gitIdentityId;
 
     if (existingCatalogs === null) {
@@ -425,7 +421,7 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
             disabled={isDuplicate || existingCatalogs === null || !label.trim() || !source.trim() || (
               (!catalogId || !existingCatalogs.some((catalog) => catalog.id === catalogId
                 && catalog.source === source.trim()
-                && (catalog.subpath ?? '') === subpath.trim()
+                && (catalog.subpath ?? '') === subpath
                 && (catalog.gitIdentityId ?? null) === gitIdentityId)) && !scanOk
             )}
           >

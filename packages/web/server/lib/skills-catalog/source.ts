@@ -58,7 +58,7 @@ function parseSkillRepoBase(input: JsonValue | undefined, options: SourceOptions
   if (!raw) {
     return { ok: false, error: { kind: 'invalidSource', message: 'Repository source is required' } };
   }
-  const explicitSubpath = isSourceString(options.subpath) && options.subpath.trim() ? options.subpath.trim() : null;
+  const explicitSubpath = isSourceString(options.subpath) && options.subpath ? options.subpath : null;
 
   const urlFormat = raw.startsWith('https://') ? 'https' : raw.startsWith('git@') ? 'ssh' : 'shorthand';
   const sshPath = raw.split('@')[1] ?? '';

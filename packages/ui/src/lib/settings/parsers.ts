@@ -310,7 +310,7 @@ const skillCatalogSchema = z.object({
   id: nonEmptyTrimmed,
   label: nonEmptyTrimmed,
   source: nonEmptyTrimmed,
-  subpath: trimmed.optional().catch(undefined),
+  subpath: z.string().optional().catch(undefined),
   gitIdentityId: trimmed.optional().catch(undefined),
 });
 
