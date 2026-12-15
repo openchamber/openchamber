@@ -14,6 +14,7 @@ import {
 import { forgetServiceFailure, stopGuestService } from './service.js';
 import { cloneGitRepository, isAllowedInstallHost, isHttpsZipUrl, parseGitInstallUrl, resolveInstallAddresses } from './clone.js';
 import { isReservedBuiltInId } from './builtins.js';
+import { hasPendingSwap } from './checkout-swap.js';
 import { isMissingOwner } from './installation-owners.js';
 import { enterpriseBlockedCapabilities } from './enterprise.js';
 import { extractZipBuffer, unwrapGuestRoot } from './extract-zip.js';
@@ -423,7 +424,7 @@ const unregisterGuest = async (id: string, persistPath: string, preserveStorageI
     for (const entry of stored.paths) {
       const ownsId = stored.installedIds?.[entry] === id;
       const root = ownsId && guest ? await resolveGuestPackageRoot(entry) : null;
-      if (ownsId && (root ? root === guest?.packageRoot : await isMissingOwner(entry))) {
+      if (ownsId && (root ? root === guest?.packageRoot : !await hasPendingSwap(persistPath, id, entry) && await isMissingOwner(entry))) {
         removedRoot = root;
         continue;
       }

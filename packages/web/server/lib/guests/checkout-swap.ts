@@ -80,6 +80,17 @@ const pendingSwapsIn = (names: string[]) => names.flatMap((name) => JOURNAL_NAME
 
 const pendingSwaps = async (copies: string) => pendingSwapsIn(await fs.readdir(copies).catch((): string[] => []));
 
+const SWAP_TOKEN = /^(.+)-[0-9a-f]{12}$/;
+
+export const hasPendingSwap = async (persistPath: string, id: string, root: string) => {
+  const copies = guestCopiesDir(persistPath);
+  for (const token of await pendingSwaps(copies)) {
+    const journal = await readJournal(pathsOf(copies, token).journal);
+    if (journal ? journal.root === root : SWAP_TOKEN.exec(token)?.[1] === id) return true;
+  }
+  return false;
+};
+
 export const repairPendingGuestPins = async (persistPath: string, gitBinary?: string) => {
   const repaired: string[] = [];
   if ((await pendingSwaps(guestCopiesDir(persistPath))).length > 0) return repaired;
