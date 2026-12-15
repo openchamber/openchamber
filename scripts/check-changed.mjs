@@ -208,6 +208,51 @@ const checkRatchet = (bun, base, files, renames, deleted) => {
   }
 };
 
+const isStringValue = (value) => Object.prototype.toString.call(value) === '[object String]';
+const isPlainObjectValue = (value) => value !== null && Object.prototype.toString.call(value) === '[object Object]';
+
+/**
+ * Runtime entry paths (relative to a package directory) its package.json
+ * publishes for Node resolution: `main` and the root `exports["."]` runtime
+ * conditions. Wildcard subpath exports are not root entries and `types` is not
+ * a runtime entry. Paths are normalized to POSIX and dropped when they escape
+ * the package directory.
+ */
+const primaryEntryRelPaths = (root, dir) => {
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(path.join(root, dir, 'package.json'), 'utf8'));
+  } catch {
+    return [];
+  }
+  const entries = [];
+  if (isStringValue(manifest.main)) entries.push(manifest.main);
+  const collectRuntimeEntries = (value) => {
+    if (isStringValue(value)) {
+      entries.push(value);
+    } else if (Array.isArray(value)) {
+      value.forEach(collectRuntimeEntries);
+    } else if (isPlainObjectValue(value)) {
+      for (const condition of ['default', 'import', 'require', 'node']) {
+        if (Object.hasOwn(value, condition)) collectRuntimeEntries(value[condition]);
+      }
+    }
+  };
+  collectRuntimeEntries(manifest.exports?.['.']);
+
+  const packageAbs = path.resolve(root, dir);
+  const rels = new Set();
+  for (const raw of entries) {
+    const normalized = raw.split('?')[0].split('#')[0].replace(/\\/g, '/').replace(/^\.\//, '');
+    if (!normalized) continue;
+    const relative = path.relative(packageAbs, path.resolve(packageAbs, normalized));
+    const relPosix = relative.split(path.sep).join('/');
+    if (relPosix === '' || relPosix === '..' || relPosix.startsWith('../') || path.isAbsolute(relative)) continue;
+    rels.add(relPosix);
+  }
+  return [...rels];
+};
+
 /**
  * Knip 5.80 applies gitignore patterns to absolute package-entry paths:
  * `*.local` then matches the .local ancestor of an OpenCode worktree.
@@ -233,6 +278,33 @@ export const withKnipSnapshot = (root, analyze) => {
       cpSync(source, target, { recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true });
     }
     const packageDirs = new Set(['.', ...files.filter((file) => path.basename(file) === 'package.json').map((file) => path.dirname(file))]);
+    for (const dir of packageDirs) {
+      const packageRoot = path.join(root, dir);
+      const snapshotPackage = path.join(snapshot, dir);
+      for (const entryRel of primaryEntryRelPaths(root, dir)) {
+        const entrySource = path.join(packageRoot, entryRel);
+        const entryTarget = path.join(snapshotPackage, entryRel);
+        // A tracked/non-ignored entry (e.g. ui's src/main.tsx) is already staged by
+        // the Git copy loop; skip so a source tree is not recopied without ignore
+        // filtering. Only an entry missing from the snapshot is a build artifact.
+        if (existsSync(entryTarget) || !existsSync(entrySource)) continue;
+        const parentRel = path.dirname(entryRel);
+        if (parentRel === '.') {
+          mkdirSync(path.dirname(entryTarget), { recursive: true });
+          cpSync(entrySource, entryTarget, { mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true });
+          continue;
+        }
+        const sourceDir = path.join(packageRoot, parentRel);
+        const targetDir = path.join(snapshotPackage, parentRel);
+        if (!existsSync(sourceDir)) continue;
+        // A tracked symlink/file can already occupy the target path; remove that
+        // snapshot-only link/file before copying the real directory over it.
+        const targetStat = lstatSync(targetDir, { throwIfNoEntry: false });
+        if (targetStat && !targetStat.isDirectory()) rmSync(targetDir, { force: true });
+        mkdirSync(path.dirname(targetDir), { recursive: true });
+        cpSync(sourceDir, targetDir, { recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true });
+      }
+    }
     for (const dir of packageDirs) {
       const modules = path.join(root, dir, 'node_modules');
       if (existsSync(modules)) {
