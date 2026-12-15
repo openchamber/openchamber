@@ -41,14 +41,28 @@ export const useExtensionWaitsStore = create<ExtensionWaitsState>(() => ({ bySes
 
 const appliedRevisions = new Map<string, number>();
 let snapshotRevision = -1;
+const stopping = new Map<string, Map<string, ExtensionWait>>();
 
 const publish = (next: Map<string, readonly ExtensionWait[]>): void => {
   useExtensionWaitsStore.setState({ bySession: next.size === 0 ? NONE : next });
 };
 
-export const applyExtensionWaits = (revision: number, sessionID: string, waits: readonly ExtensionWait[]): void => {
+const hideStopping = (sessionID: string, waits: readonly ExtensionWait[]): readonly ExtensionWait[] => {
+  const hidden = stopping.get(sessionID);
+  if (!hidden) return waits;
+  for (const waitId of hidden.keys()) {
+    const listed = waits.find((wait) => wait.waitId === waitId);
+    if (listed) hidden.set(waitId, listed);
+    else hidden.delete(waitId);
+  }
+  if (hidden.size === 0) stopping.delete(sessionID);
+  return waits.filter((wait) => !hidden.has(wait.waitId));
+};
+
+export const applyExtensionWaits = (revision: number, sessionID: string, listed: readonly ExtensionWait[]): void => {
   if (snapshotRevision > revision || (appliedRevisions.get(sessionID) ?? -1) > revision) return;
   appliedRevisions.set(sessionID, revision);
+  const waits = hideStopping(sessionID, listed);
   const current = useExtensionWaitsStore.getState().bySession;
   if (waits.length === 0 && !current.has(sessionID)) return;
   const next = new Map(current);
@@ -68,33 +82,50 @@ export const applyExtensionWaitsSnapshot = (snapshot: z.infer<typeof extensionWa
     appliedRevisions.set(wait.sessionID, snapshot.revision);
     next.set(wait.sessionID, [...(next.get(wait.sessionID) ?? []), wait]);
   }
+  for (const sessionID of stopping.keys()) {
+    if (isNewer(sessionID)) continue;
+    const waits = hideStopping(sessionID, next.get(sessionID) ?? []);
+    if (waits.length > 0) next.set(sessionID, [...waits]);
+    else next.delete(sessionID);
+  }
   publish(next);
 };
 
-type TakenExtensionWaits = { sessionID: string; waits: readonly ExtensionWait[]; revision: number | undefined; snapshotRevision: number; generation: number };
+type TakenExtensionWaits = { sessionID: string; waitIds: readonly string[]; generation: number };
 
 let generation = 0;
 
-export const takeExtensionWaits = (sessionID: string): TakenExtensionWaits | undefined => {
+export const takeExtensionWaits = (sessionID: string, waitId?: string): TakenExtensionWaits | undefined => {
   const current = useExtensionWaitsStore.getState().bySession;
-  const waits = current.get(sessionID);
-  if (!waits) return undefined;
+  const waits = current.get(sessionID) ?? [];
+  const taken = waits.filter((wait) => waitId === undefined || wait.waitId === waitId);
+  if (taken.length === 0) return undefined;
+  const kept = waits.filter((wait) => !taken.includes(wait));
   const next = new Map(current);
-  next.delete(sessionID);
+  if (kept.length > 0) next.set(sessionID, kept);
+  else next.delete(sessionID);
   publish(next);
-  return { sessionID, waits, revision: appliedRevisions.get(sessionID), snapshotRevision, generation };
+  const hidden = stopping.get(sessionID) ?? new Map<string, ExtensionWait>();
+  for (const wait of taken) hidden.set(wait.waitId, wait);
+  stopping.set(sessionID, hidden);
+  return { sessionID, waitIds: taken.map((wait) => wait.waitId), generation };
 };
 
 export const restoreExtensionWaits = (taken: TakenExtensionWaits): void => {
-  if (taken.generation !== generation || taken.snapshotRevision !== snapshotRevision) return;
-  if (appliedRevisions.get(taken.sessionID) !== taken.revision) return;
+  const hidden = stopping.get(taken.sessionID);
+  if (taken.generation !== generation || !hidden) return;
+  const back = taken.waitIds.flatMap((waitId) => hidden.get(waitId) ?? []);
+  for (const waitId of taken.waitIds) hidden.delete(waitId);
+  if (hidden.size === 0) stopping.delete(taken.sessionID);
+  if (back.length === 0) return;
   const current = useExtensionWaitsStore.getState().bySession;
-  if (current.has(taken.sessionID)) return;
-  publish(new Map(current).set(taken.sessionID, taken.waits));
+  const restored = [...(current.get(taken.sessionID) ?? []), ...back].sort((left, right) => left.startedAt - right.startedAt);
+  publish(new Map(current).set(taken.sessionID, restored));
 };
 
 export const resetExtensionWaitsForRuntimeSwitch = (): void => {
   generation += 1;
+  stopping.clear();
   appliedRevisions.clear();
   snapshotRevision = -1;
   publish(new Map());

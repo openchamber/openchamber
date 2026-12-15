@@ -37,10 +37,13 @@ export const subscribeExtensionWaitsSync = (runtimeKey: string): (() => void) =>
   });
 };
 
-export const stopExtensionWaits = async (sessionID: string): Promise<void> => {
-  const previous = takeExtensionWaits(sessionID);
-  const response = await runtimeFetch(`/api/extension-waits/sessions/${encodeURIComponent(sessionID)}`, { method: 'DELETE' }).catch(() => null);
-  if (response?.ok) return;
+export const stopExtensionWaits = async (sessionID: string, waitId?: string): Promise<void> => {
+  const previous = takeExtensionWaits(sessionID, waitId);
+  const response = await runtimeFetch(`/api/extension-waits/sessions/${encodeURIComponent(sessionID)}`, {
+    method: 'DELETE',
+    query: waitId === undefined ? undefined : { waitId },
+  }).catch(() => null);
+  if (response?.ok || (waitId !== undefined && response?.status === 404)) return;
   if (previous) restoreExtensionWaits(previous);
   await hydrateExtensionWaits().catch(() => undefined);
   throw new Error(`Stopping the extension waits failed (${response?.status ?? 'network'})`);
