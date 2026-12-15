@@ -23,7 +23,7 @@ mock.module('@/lib/router/openSessionFromRoute', () => ({
   openSession: async () => undefined,
   openSessionLink: async () => undefined,
 }));
-mock.module('@/hooks/useEffectiveDirectory', () => ({ useEffectiveDirectory: () => '/project', resolveEffectiveDirectory: () => '/project' }));
+mock.module('@/hooks/useEffectiveDirectory', () => ({ useEffectiveDirectory: () => '/project', useChatColumnDirectory: () => '/project', useVisibleDirectory: () => '/project', resolveEffectiveDirectory: () => '/project' }));
 // Its hooks pull in the session side panel and the stores behind it; these tests draw no tracker chips.
 mock.module('@/components/sourceBoard/openTrackerItem', () => ({
   trackerTargetOfUrl: () => null,

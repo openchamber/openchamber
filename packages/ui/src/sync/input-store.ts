@@ -307,6 +307,7 @@ export type InputState = {
   pendingDraftContent: PendingDraftContent | null
   pendingDraftDictation: { draftId: number } | null
   pendingGuestIssue: AttachIssueRequest | null
+  pendingGuestIssueTarget: string | null
   pendingBtwComposerRequest: PendingBtwComposerRequest | null
   attachedFiles: AttachedFile[]
   attachmentDraftKey: string | null
@@ -328,8 +329,8 @@ export type InputState = {
   consumePendingDraftContent: (draftId: number | null) => Omit<PendingDraftContent, "draftId"> | null
   requestDraftDictation: (draftId: number) => void
   consumePendingDraftDictation: (draftId: number) => boolean
-  setPendingGuestIssue: (issue: AttachIssueRequest | null) => void
-  consumePendingGuestIssue: () => AttachIssueRequest | null
+  setPendingGuestIssue: (issue: AttachIssueRequest | null, target?: string | null) => void
+  consumePendingGuestIssue: (target?: string | null) => AttachIssueRequest | null
   requestBtwComposer: (request: PendingBtwComposerRequest) => void
   consumePendingBtwComposerRequest: (parentSessionId: string | null) => PendingBtwComposerRequest | null
   setPendingSyntheticParts: (parts: SyntheticContextPart[] | null, target?: string | null) => void
@@ -384,6 +385,7 @@ export const useInputStore = create<InputState>()((set, get) => ({
   pendingDraftContent: null,
   pendingDraftDictation: null,
   pendingGuestIssue: null,
+  pendingGuestIssueTarget: null,
   pendingBtwComposerRequest: null,
   attachedFiles: [],
   attachmentDraftKey: null,
@@ -504,13 +506,13 @@ export const useInputStore = create<InputState>()((set, get) => ({
     return true
   },
 
-  setPendingGuestIssue: (issue) => set({ pendingGuestIssue: issue }),
+  setPendingGuestIssue: (issue, target = null) => set({ pendingGuestIssue: issue, pendingGuestIssueTarget: issue === null ? null : target }),
 
-  consumePendingGuestIssue: () => {
-    const { pendingGuestIssue } = get()
-    if (pendingGuestIssue === null) return null
-    set({ pendingGuestIssue: null })
-    return pendingGuestIssue
+  consumePendingGuestIssue: (target = null) => {
+    const { pendingGuestIssue: issue, pendingGuestIssueTarget } = get()
+    if (issue === null || pendingGuestIssueTarget !== target) return null
+    set({ pendingGuestIssue: null, pendingGuestIssueTarget: null })
+    return issue
   },
 
   requestBtwComposer: (request) => set({ pendingBtwComposerRequest: request }),

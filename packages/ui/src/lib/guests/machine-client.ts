@@ -26,14 +26,14 @@ export const machineFrameDocument = (page: string): string => `<!doctype html><h
   + `<body><iframe sandbox="allow-scripts" srcdoc="${attributeText(`<!doctype html>${PAGE_POLICY}${page}`)}"></iframe>`
   + '<script>addEventListener("message",(event)=>{const page=document.querySelector("iframe").contentWindow,clicked=navigator.userActivation?.isActive===true;'
   + `if(event.source===page)parent.postMessage({message:event.data,clicked},"*");else if(event.source===parent&&event.data==="${MACHINE_FRAME_CLICKED}")parent.postMessage({clicked},"*");`
-  + 'else if(event.source===parent)page.postMessage(event.data,"*");});</script></body></html>';
+  + 'else if(event.source===parent)page.postMessage(event.data,"*",event.ports);});</script></body></html>';
 
 export const machineFrameMessageSchema = z.object({ message: guestMessageSchema, clicked: z.boolean() });
 export const machineFrameClickedSchema = z.strictObject({ clicked: z.boolean() });
 
 const route = (nodeId: string): string => `/api/openchamber/nodes/${nodeId}/guests`;
 
-type MachineFile = { path: string; icon?: true };
+type MachineFile = { path: string; icon?: true; logo?: 'light' | 'dark' };
 
 const postJson = (path: string, body: MachineCall | MachineFile, signal?: AbortSignal): Promise<Response> => runtimeFetch(path, {
   method: 'POST',
@@ -71,6 +71,10 @@ export const loadMachineGuestIcon = async (nodeId: string, guestId: string, icon
   if (!response?.ok || response.headers.get('content-type') !== 'image/svg+xml') return undefined;
   return `data:image/svg+xml,${encodeURIComponent(await response.text())}`;
 };
+
+export const loadMachineGuestLogo = (nodeId: string, guestId: string, path: string, logo: 'light' | 'dark'): Promise<Response> => (
+  loadFile(nodeId, guestId, { path, logo })
+);
 
 type MachineCall =
   | { call: 'service'; payload: GuestServiceRequest }

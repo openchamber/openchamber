@@ -1,5 +1,5 @@
 import React from 'react';
-import type { HostMessage, HostReadyContext } from '@openchamber/sdk';
+import type { GuestItem, HostMessage, HostReadyContext } from '@openchamber/sdk';
 
 import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { guestMay } from '@/lib/guests/capabilities';
@@ -12,13 +12,25 @@ import { machineGuestOfMode } from '@/lib/guests/machine-store';
 import { subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { machinePluginMode } from '@/lib/surfaces/modes';
 
-type MachineGuestFrame = { nodeId: string; guestId: string; page: string | null; isolated: boolean | null; ready: HostReadyContext | null; onKeyboardTaken: () => void };
+type PostMessage = (message: HostMessage, transfer?: Transferable[]) => void;
+type MachineGuestFrame = {
+  nodeId: string;
+  guestId: string;
+  page: string | null;
+  isolated: boolean | null;
+  ready: HostReadyContext | null;
+  postItem: (item: GuestItem | null, document: symbol, post: PostMessage) => void;
+  onKeyboardTaken: () => void;
+};
 
-export const useMachineGuestFrame = ({ nodeId, guestId, page, isolated, ready, onKeyboardTaken }: MachineGuestFrame) => {
+export const useMachineGuestFrame = ({ nodeId, guestId, page, isolated, ready, postItem, onKeyboardTaken }: MachineGuestFrame) => {
   const iframeRef = React.useRef<HTMLIFrameElement>(null);
-  const postRef = React.useRef<((message: HostMessage) => void) | null>(null);
+  const postRef = React.useRef<PostMessage | null>(null);
+  const documentRef = React.useRef(Symbol());
   const readyRef = React.useRef(ready);
   readyRef.current = ready;
+  const postItemRef = React.useRef(postItem);
+  postItemRef.current = postItem;
   const showChat = useMobileAppActions()?.showChat;
   const showChatRef = React.useRef(showChat);
   showChatRef.current = showChat;
@@ -27,7 +39,9 @@ export const useMachineGuestFrame = ({ nodeId, guestId, page, isolated, ready, o
 
   const pushState = React.useCallback(() => {
     const context = readyRef.current;
-    if (postRef.current && context) pushGuestHostState(postRef.current, context, context.directory);
+    if (!postRef.current || !context) return;
+    pushGuestHostState(postRef.current, context, context.directory);
+    postItemRef.current(context.item, documentRef.current, postRef.current);
   }, []);
 
   React.useEffect(() => {
@@ -35,8 +49,8 @@ export const useMachineGuestFrame = ({ nodeId, guestId, page, isolated, ready, o
     if (!frame || page === null) return;
     const subscriptions = createGuestFrameSubscriptions();
     let open = true;
-    const post = (message: HostMessage) => {
-      if (open) frame.contentWindow?.postMessage(message, '*');
+    const post: PostMessage = (message, transfer) => {
+      if (open) frame.contentWindow?.postMessage(message, '*', transfer);
     };
     const close = () => {
       open = false;
@@ -54,6 +68,7 @@ export const useMachineGuestFrame = ({ nodeId, guestId, page, isolated, ready, o
       const { message, clicked } = parsed.data;
       if (message.type === 'hello') {
         subscriptions.clearSubscriptions();
+        documentRef.current = Symbol();
         pushState();
         return;
       }

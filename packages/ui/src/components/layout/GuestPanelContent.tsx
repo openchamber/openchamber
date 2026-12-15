@@ -45,7 +45,7 @@ type GuestPanelContentProps = {
 
 export const GuestPanelContent: React.FC<GuestPanelContentProps> = ({ mode, sharedSurface, docking, surfaceMounted, machinePageShown, panelOpen = true }) => {
   const machine = machinePluginOf(mode);
-  if (machine) return machinePageShown ? <MachinePluginPane nodeId={machine.nodeId} guestId={machine.guestId} /> : null;
+  if (machine) return machinePageShown ? <MachinePluginPane nodeId={machine.nodeId} guestId={machine.guestId} panelOpen={panelOpen} /> : null;
   if (!sharedSurface) return <PluginPane mode={mode} panelOpen={panelOpen} />;
   if (!docking) return surfaceMounted ? <GuestSurfacePane mode={mode} /> : null;
   return (

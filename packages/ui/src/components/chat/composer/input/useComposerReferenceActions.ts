@@ -182,15 +182,17 @@ export function useComposerReferenceActions({
         if (missing.length > 0) insertCitationAtSelection(missing.map(referenceTextLink).join(' '), '');
     }, [chatDraftIdentityKey, composerText, insertCitationAtSelection, linkedReferences, composerRef]);
 
+    const guestIssueTarget = columnPinned ? currentSessionId : null;
+
     React.useEffect(() => {
-        if (!pendingGuestIssue || columnPinned || isBtwActive) {
+        if (!pendingGuestIssue || isBtwActive) {
             return;
         }
-        const issue = consumePendingGuestIssue();
+        const issue = consumePendingGuestIssue(guestIssueTarget);
         if (issue) {
             handleGuestAttach(issue);
         }
-    }, [columnPinned, consumePendingGuestIssue, handleGuestAttach, isBtwActive, pendingGuestIssue]);
+    }, [consumePendingGuestIssue, guestIssueTarget, handleGuestAttach, isBtwActive, pendingGuestIssue]);
 
     const composerReferenceHandoffTarget = React.useMemo<ComposerReferenceHandoff | null>(() => (
         resolveComposerReferenceHandoffTarget({

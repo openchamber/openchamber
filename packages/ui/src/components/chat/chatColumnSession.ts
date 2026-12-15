@@ -58,6 +58,12 @@ const PINNED_COLUMN_EXPANDED_INPUT: ChatColumnExpandedInput = {
   setExpanded: () => {},
 };
 
+export const useComposerTarget = (): string | null => {
+  const { sessionId } = useChatSessionSelection();
+  const { pinned } = useChatColumnActions();
+  return pinned ? sessionId : null;
+};
+
 export const useChatColumnExpandedInput = (): ChatColumnExpandedInput => {
   const { pinned } = useChatColumnActions();
   const globalExpanded = useUIStore((state) => (pinned ? false : state.isExpandedInput));

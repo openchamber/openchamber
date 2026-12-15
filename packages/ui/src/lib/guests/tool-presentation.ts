@@ -15,6 +15,8 @@ import {
 import type { ToolInput } from '@/lib/opencode/model';
 
 import { isGuestActive } from './capabilities.ts';
+import { useGuestsHere } from './machine-scope-context.ts';
+import { machineIconSrc, type MachineGuest } from './machine-store.ts';
 import { useGuestsStore } from './store.ts';
 import type { InstalledGuest } from './types.ts';
 
@@ -23,17 +25,19 @@ export type GuestToolRule = GuestToolContribution & {
   prefix: string;
   wildcard: boolean;
   linkSettings: Readonly<Record<string, string>>;
+  iconSrc?: string;
 };
 
 const NO_LINK_SETTINGS: Readonly<Record<string, string>> = Object.freeze({});
 
 const EMPTY_RULES: GuestToolRule[] = [];
 
-export const compileGuestToolRules = (guests: readonly InstalledGuest[]): GuestToolRule[] => {
+export const compileGuestToolRules = (guests: readonly MachineGuest[]): GuestToolRule[] => {
   const rules: GuestToolRule[] = [];
   for (const guest of guests) {
     if (!isGuestActive(guest) || !guest.tools?.length) continue;
     for (const tool of guest.tools) {
+      const iconSrc = tool.icon && machineIconSrc(guest, tool.icon);
       const wildcard = tool.match.endsWith('*');
       rules.push({
         ...tool,
@@ -41,6 +45,7 @@ export const compileGuestToolRules = (guests: readonly InstalledGuest[]): GuestT
         prefix: wildcard ? tool.match.slice(0, -1) : tool.match,
         wildcard,
         linkSettings: guest.toolLinkSettings ?? NO_LINK_SETTINGS,
+        ...(iconSrc && { iconSrc }),
       });
     }
   }
@@ -59,15 +64,14 @@ export const matchGuestToolRule = (rules: readonly GuestToolRule[], fullToolName
   return wildcardHit;
 };
 
-let cachedGuests: readonly InstalledGuest[] | null = null;
-let cachedRules: GuestToolRule[] = EMPTY_RULES;
+const compiledRules = new WeakMap<readonly InstalledGuest[], GuestToolRule[]>();
 
 export const rulesForCatalog = (guests: readonly InstalledGuest[]): GuestToolRule[] => {
-  if (guests !== cachedGuests) {
-    cachedGuests = guests;
-    cachedRules = compileGuestToolRules(guests);
-  }
-  return cachedRules;
+  const known = compiledRules.get(guests);
+  if (known) return known;
+  const rules = compileGuestToolRules(guests);
+  compiledRules.set(guests, rules);
+  return rules;
 };
 
 export const resolveGuestToolPresentation = (fullToolName: string | undefined | null): GuestToolRule | null => {
@@ -77,7 +81,7 @@ export const resolveGuestToolPresentation = (fullToolName: string | undefined | 
 };
 
 export const useGuestToolPresentation = (fullToolName: string | undefined | null): GuestToolRule | null => {
-  const guests = useGuestsStore((state) => state.guests);
+  const guests = useGuestsHere();
   return React.useMemo(() => {
     if (!fullToolName) return null;
     const rules = rulesForCatalog(guests);
