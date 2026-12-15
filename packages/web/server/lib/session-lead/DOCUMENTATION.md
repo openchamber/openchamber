@@ -168,7 +168,8 @@ with nonzero or unknown usage and no observed interval, not missing minutes.
   its owner engaged after idle without adding a running agent. Subagent turns
   count through session status. Only observed execution advances time.
   Passive watches, estimates, timers and human requests alone add none.
-  Remote jobs are event-only. A failed job read is unknown. The separate
+  Remote jobs are event-only. A failed job read is unknown, and the background
+  poll reads again a minute after the failure. The separate
   dispatch wait watchdog uses wall time for registered waits even when the
   team clock is stopped. It does not judge whether a live dependency progressed.
 - The journal retains review records. Recommendations must cite known evidence.
