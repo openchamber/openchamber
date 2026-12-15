@@ -13,6 +13,7 @@ test('Open overview in compact mobile chat uses the same drawer as Workflows', a
   const { useUIStore } = await import('@/stores/useUIStore');
   const { useSessionUIStore } = await import('@/sync/session-ui-store');
   const { getSyncChildStores } = await import('@/sync/sync-refs');
+  const { useProjectsStore } = await import('@/stores/useProjectsStore');
   const previousUi = useUIStore.getState();
   const previousSession = useSessionUIStore.getState();
   const directory = '/mobile-lead';
@@ -38,6 +39,7 @@ test('Open overview in compact mobile chat uses the same drawer as Workflows', a
   }
   try {
     useUIStore.setState({ isMobile: true, agentWorkflowFeatureAvailable: true, agentWorkflowToolEnabled: true });
+    useProjectsStore.setState({ projects: [{ id: 'mobile', path: directory }] });
     useSessionUIStore.setState({ currentSessionId: sessionId, currentSessionDirectory: directory });
     await act(async () => root.render(<ParityProviders sessionId={sessionId} directory={directory}><Shell /></ParityProviders>));
     const store = getSyncChildStores().ensureChild(directory, { bootstrap: false });

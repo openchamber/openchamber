@@ -26,6 +26,9 @@ import { enabledGuestSurfaces } from '@/lib/guests/surfaces';
 import { runGuestCommand } from '@/lib/guests/run-command';
 import { getGuestResolver, type GuestResolveOutcome } from '@/lib/guests/resolve';
 
+// The entry a guest frame loads: the src of the iframe inside its sandboxed shell.
+const shellEntry = (frame: HTMLIFrameElement) => new window.DOMParser().parseFromString(frame.srcdoc, 'text/html').querySelector('iframe')?.getAttribute('src') ?? '';
+
 for (const variant of [
   { name: 'panel fallback', entry: 'panel/index.html' },
   { name: 'background only', backgroundEntry: 'background/index.html' },
@@ -114,7 +117,7 @@ test(`${variant.name}: actions and commands use the execution entry and clean up
     const post = spyOn(frameWindow, 'postMessage').mockImplementation((data) => { messages.push(hostMessageSchema.parse(data)); });
     restorePost = () => post.mockRestore();
     const send = (message: GuestMessage, source = frameWindow) => window.dispatchEvent(new MessageEvent('message', { source, data: message }));
-    expect(frame.src.includes(`/${variant.backgroundEntry ?? variant.entry}`)).toBe(true);
+    expect(shellEntry(frame)).toContain(`/${variant.backgroundEntry ?? variant.entry}`);
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
     expect(frame.closest('[aria-hidden="true"]')).not.toBeNull();
     await act(async () => {
@@ -171,7 +174,7 @@ test(`${variant.name}: actions and commands use the execution entry and clean up
     }
     const commandFrame = container.querySelector<HTMLIFrameElement>('[aria-hidden="true"] iframe');
     if (!commandFrame) throw new Error('Command iframe missing');
-    expect(commandFrame.src.includes(`/${variant.backgroundEntry ?? variant.entry}`)).toBe(true);
+    expect(shellEntry(commandFrame)).toContain(`/${variant.backgroundEntry ?? variant.entry}`);
     Object.defineProperty(commandFrame, 'contentWindow', { configurable: true, value: commandWindow });
     if (!commandFrame.contentWindow) throw new Error('Command window missing');
     const commandSource = commandFrame.contentWindow;

@@ -22,6 +22,9 @@ import { useInputStore } from '@/sync/input-store';
 import { WorkStatusExtensionSection } from './WorkStatusExtensionSection';
 import { PresenceContext } from './presenceContext';
 
+// The entry a guest frame loads: the src of the iframe inside its sandboxed shell.
+const shellEntry = (frame: HTMLIFrameElement) => new window.DOMParser().parseFromString(frame.srcdoc, 'text/html').querySelector('iframe')?.getAttribute('src') ?? '';
+
 test('a status frame keeps subscriptions and storage alive while project changes retire only its controls', async () => {
   const dom = new Window({ url: 'http://guest.test', settings: { disableIframePageLoading: true } });
   const iframeWindows = new Map<HTMLIFrameElement, Window>();
@@ -132,7 +135,7 @@ test('a status frame keeps subscriptions and storage alive while project changes
     const frame = container.querySelector<HTMLIFrameElement>('iframe');
     if (!frame) throw new Error('Status frame did not mount');
     expect(container.textContent).toContain('Recent commits');
-    expect(frame.src.includes('/api/guest-files/grant-test/status/index.html')).toBe(true);
+    expect(shellEntry(frame)).toContain('/api/guest-files/grant-test/status/index.html');
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
     const box = frame.parentElement;
     if (!box) throw new Error('Frame box missing');
@@ -189,7 +192,7 @@ test('a status frame keeps subscriptions and storage alive while project changes
     const childMessages = iframeMessages.get(child);
     if (!childMessages) throw new Error('Popover message collector is missing');
     expect(childSource).not.toBe(source);
-    expect(child.src.includes('/api/guest-files/grant-test/status/index.html')).toBe(true);
+    expect(shellEntry(child)).toContain('/api/guest-files/grant-test/status/index.html');
     expect(child.getAttribute('sandbox')).toBe('allow-scripts');
 
     // Pointer previews do not steal the owner's focus when their child loads.
@@ -386,6 +389,7 @@ test('a status frame keeps subscriptions and storage alive while project changes
       spyOn(owner, 'getBoundingClientRect').mockReturnValue(new dom.DOMRect(20, 30, 300, 140));
       await act(async () => {
         owner.focus();
+        window.dispatchEvent(new MessageEvent('message', { source: owner.contentWindow, data: { channel: 'openchamber.sdk', v: 1, type: 'hello' } }));
         window.dispatchEvent(new MessageEvent('message', { source: owner.contentWindow, data: {
           channel: 'openchamber.sdk', v: 1, type: 'popover-open', id: 'open-revocable',
           payload: { id: 'revocable', anchor: { x: 1, y: 1, width: 20, height: 20 }, width: 240, height: 120, data: null },
@@ -393,11 +397,20 @@ test('a status frame keeps subscriptions and storage alive while project changes
       });
       const child = document.querySelector<HTMLIFrameElement>('[data-guest-popover-overlay] iframe');
       if (!child?.contentWindow) throw new Error('Revocable child missing');
-      const retiredSource = child.contentWindow;
+      const revocableSource = child.contentWindow;
+      useInputStore.getState().setPendingInputText(null);
+      await act(async () => {
+        window.dispatchEvent(new MessageEvent('message', { source: revocableSource, data: { channel: 'openchamber.sdk', v: 1, type: 'hello' } }));
+        window.dispatchEvent(new MessageEvent('message', { source: revocableSource, data: {
+          channel: 'openchamber.sdk', v: 1, type: 'compose', id: 'authorized-compose', payload: { text: 'authorized child mutation' },
+        } }));
+        await Promise.resolve();
+      });
+      expect(useInputStore.getState().pendingInputText).toBe('authorized child mutation');
       useInputStore.getState().setPendingInputText(null);
       await act(async () => {
         useGuestsStore.getState().replaceCatalog([revoked], runtimeKey);
-        window.dispatchEvent(new MessageEvent('message', { source: retiredSource, data: {
+        window.dispatchEvent(new MessageEvent('message', { source: revocableSource, data: {
           channel: 'openchamber.sdk', v: 1, type: 'compose', id: 'revoked-compose', payload: { text: 'revoked child mutation' },
         } }));
       });

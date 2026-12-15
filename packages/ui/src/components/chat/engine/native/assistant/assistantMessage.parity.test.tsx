@@ -405,6 +405,10 @@ test('each slice keeps its answer range, selection key and footer placement', as
     const boundary = { partId: 'text', offset: 12 * 80 };
     const first = await draw({ ...value, slice: { to: boundary, index: 0, count: 2 } });
     expect(markup(first.native)).toBe(markup(first.react));
+    // The transcript builds each slice row as its own view.
+    view?.element.remove();
+    view?.dispose();
+    view = undefined;
     const last = await draw({ ...value, slice: { from: boundary, index: 1, count: 2 } }, 'default', first.hub);
     expect(markup(last.native)).toBe(markup(last.react));
 });

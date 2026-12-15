@@ -71,22 +71,26 @@ test('an item parked for the rail reaches the panel, not a block of the same ext
       </SyncProvider>
     </ThemeSystemContext.Provider></I18nProvider></React.StrictMode>,
   );
-  // What each frame is told after its `hello`: the `ready` and `item` it gets.
+  // What each frame is told since its `hello`, or since it was last read: the `ready` and `item` it gets.
+  const received = new Map<HTMLIFrameElement, HostMessage[]>();
   const itemsSentTo = async (entry: string) => {
     const frame = [...container.querySelectorAll<HTMLIFrameElement>('iframe')].find((candidate) => candidate.srcdoc.includes(`/${entry}`));
     if (!frame) throw new Error(`${entry} frame did not mount`);
-    const guestWindow = new Window();
-    windows.push(guestWindow);
-    Object.defineProperty(frame, 'contentWindow', { configurable: true, value: guestWindow });
-    const frameWindow = frame.contentWindow;
-    if (!frameWindow) throw new Error('Guest window is missing');
-    const received: HostMessage[] = [];
-    const post = spyOn(frameWindow, 'postMessage').mockImplementation((data) => { received.push(hostMessageSchema.parse(data)); });
-    restores.push(() => post.mockRestore());
-    await act(async () => {
-      window.dispatchEvent(new MessageEvent('message', { source: frameWindow, data: { channel: 'openchamber.sdk', v: 1, type: 'hello' } }));
-    });
-    return received.flatMap((message) => (
+    if (!received.has(frame)) {
+      const guestWindow = new Window();
+      windows.push(guestWindow);
+      Object.defineProperty(frame, 'contentWindow', { configurable: true, value: guestWindow });
+      const frameWindow = frame.contentWindow;
+      if (!frameWindow) throw new Error('Guest window is missing');
+      const messages: HostMessage[] = [];
+      received.set(frame, messages);
+      const post = spyOn(frameWindow, 'postMessage').mockImplementation((data) => { messages.push(hostMessageSchema.parse(data)); });
+      restores.push(() => post.mockRestore());
+      await act(async () => {
+        window.dispatchEvent(new MessageEvent('message', { source: frameWindow, data: { channel: 'openchamber.sdk', v: 1, type: 'hello' } }));
+      });
+    }
+    return (received.get(frame) ?? []).splice(0).flatMap((message) => (
       message.type === 'ready' ? [message.payload.item] : message.type === 'item' ? [message.payload.item] : []
     ));
   };
