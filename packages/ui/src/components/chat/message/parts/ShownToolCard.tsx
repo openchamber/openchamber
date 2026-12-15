@@ -3,12 +3,12 @@ import React from 'react';
 import type { ToolPart } from '@/lib/opencode/model';
 import { generatedImagePaths, proposedWorkflowRunId, requestedSecret, requestedSecretForget, requestedSecretRun } from '@/lib/opencode/tools';
 import { WorkflowRunCard } from '@/components/chat/workflows/WorkflowRunCard';
-import type { ToolPopupContent } from '../types';
+import type { ShowToolPopup } from '../types';
 import { GeneratedImages } from './GeneratedImages';
 import { ShownPage } from './HtmlRenderFrame';
 import { SecretForgetCard, SecretRequestCard, SecretRunCard } from './SecretRequestCard';
 
-export function ShownToolCard({ part, onShowPopup }: { part: ToolPart; onShowPopup?: (content: ToolPopupContent) => void }) {
+export function ShownToolCard({ part, onShowPopup }: { part: ToolPart; onShowPopup?: ShowToolPopup }) {
   const runId = React.useMemo(() => proposedWorkflowRunId(part.tool, part.state), [part.tool, part.state]);
   const images = React.useMemo(() => generatedImagePaths(part.tool, part.state), [part.tool, part.state]);
   const secret = React.useMemo(() => requestedSecret(part.tool, part.state), [part.tool, part.state]);
@@ -19,5 +19,5 @@ export function ShownToolCard({ part, onShowPopup }: { part: ToolPart; onShowPop
   if (secret) return <SecretRequestCard part={part} request={secret} />;
   if (secretRun) return <SecretRunCard part={part} run={secretRun} />;
   if (secretForget) return <SecretForgetCard part={part} />;
-  return <ShownPage part={part} />;
+  return <ShownPage part={part} onShowPopup={onShowPopup} />;
 }
