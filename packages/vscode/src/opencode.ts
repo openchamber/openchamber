@@ -289,6 +289,7 @@ export function createOpenCodeManager(
       return configuredApiUrl.replace(/\/+$/, '');
     }
     if (mode === 'shared') return sharedConnection?.url ?? null;
+    if (server?.exited) return null;
     if (managedApiUrlOverride) {
       return managedApiUrlOverride.replace(/\/+$/, '');
     }
@@ -368,7 +369,7 @@ export function createOpenCodeManager(
   };
 
   function probeHealth(): Promise<boolean> {
-    if (mode === 'managed' || status === 'disconnected' || (mode === 'shared' && startupAbort)) {
+    if (status === 'disconnected' || startupAbort || (mode === 'managed' && (!managedApiUrlOverride || server?.exited))) {
       return Promise.resolve(status === 'connected');
     }
     if (externalProbe) return externalProbe.result;
@@ -380,10 +381,11 @@ export function createOpenCodeManager(
       servicePassword = password;
       return getOpenCodeAuthHeaders();
     };
+    const running = server;
     const probe = mode === 'shared' ? connectSharedService(controller.signal)
-      : probeExternalOpenCode(configuredApiUrl, getOpenCodeAuthHeaders(), controller.signal, refreshServiceAuth)
+      : probeExternalOpenCode(managedApiUrlOverride ?? configuredApiUrl, getOpenCodeAuthHeaders(), controller.signal, refreshServiceAuth)
       .then((detectedVersion) => {
-        if (controller.signal.aborted) return false;
+        if (controller.signal.aborted || server !== running || running?.exited) return false;
         version = detectedVersion;
         if (detectedVersion && isSupportedOpenCodeVersion(detectedVersion)) setStatus('connected');
         else setStatus('error', detectedVersion ? t('OpenChamber: OpenCode is not ready') : undefined);
@@ -449,15 +451,14 @@ export function createOpenCodeManager(
       return;
     }
 
-    if (server) {
-      if (status !== 'connected') {
-        setStatus('connected');
-      }
+    if (server && !server.exited) {
+      await probeHealth();
       return;
     }
 
     const startup = new AbortController();
     startupAbort = startup;
+    if (server) await stopInternal();
 
     if (mode === 'shared') {
       try {
@@ -526,6 +527,12 @@ export function createOpenCodeManager(
           detectedPort = resolvePortFromUrl(ready.baseUrl);
           version = ready.version;
           setStatus('connected');
+          const running = server;
+          void running.unexpectedExit.then((exit) => {
+            if (!exit || server !== running) return;
+            lastExitCode = exit.code;
+            setStatus('error');
+          });
         } else {
           throw new Error('Server started but health check failed');
         }

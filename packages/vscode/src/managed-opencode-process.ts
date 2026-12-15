@@ -37,10 +37,18 @@ export function spawnManagedOpenCodeProcess(
     pid: owned.child.pid, ownerPid: process.pid, port: options.port, binary: options.sourceBinary, runtime: 'vscode',
   });
   let closing: Promise<void> | null = null;
+  const exited = () => owned.child.exitCode !== null || owned.child.signalCode !== null;
   const close = () => {
     if (!closing) closing = (async () => {
+      const exitedBeforeClose = exited();
       await registration;
-      await owned.terminate();
+      try {
+        await owned.terminate();
+      } catch (error) {
+        if (!exitedBeforeClose) throw error;
+        console.warn('[opencode] OpenCode exited, but its cleanup did not finish; keeping its registry record:', error instanceof Error ? error.message : error);
+        return;
+      }
       await options.registry.unregisterManagedProcess(owned.child.pid);
     })();
     return closing;
@@ -89,5 +97,8 @@ export function spawnManagedOpenCodeProcess(
     await close();
     throw error;
   });
-  return { get url() { return url; }, ready, close };
+  const unexpectedExit = new Promise<{ code: number | null } | null>((resolve) => {
+    owned.child.once('exit', (code) => resolve(closing ? null : { code }));
+  });
+  return { get url() { return url; }, get exited() { return exited(); }, ready, close, unexpectedExit };
 }
