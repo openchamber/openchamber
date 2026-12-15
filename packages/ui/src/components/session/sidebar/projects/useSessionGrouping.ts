@@ -355,6 +355,7 @@ export const useSessionGrouping = (args: Args) => {
       traversedDescendants.add(session.id);
       add(session);
       for (const child of childrenMapRef.current.get(session.id) ?? []) {
+        if (included.has(child.id)) result.push(child);
         visitDescendants(child);
       }
     };
