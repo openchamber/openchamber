@@ -14,7 +14,6 @@ import { recordStartupPerformance } from '../diagnostics/startup-performance.js'
 import { topUpV1Migration } from './v1-migration-topup.js';
 import { attachSupportedSharedService, restoreSharedServiceState, type SharedOpenCodeServiceConnector } from './shared-service.js';
 import { serverDiagnosticJournal } from '../diagnostics/server-journal.js';
-import { stopWindowsProcessesListeningOnPort } from './windows-port-processes.js';
 import type { OpenCodeHealthFailure, OpenCodeHealthResult, OpenCodeHealthProbeResult } from './health-contract.js';
 import type { ChildProcess } from 'node:child_process';
 import type { Application } from '../shared/http-contracts.js';
@@ -284,32 +283,6 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
   let managedPreflight: Promise<boolean> | null = null;
   let managedProcessEnv: ProcessEnvironment | null = null;
   let connectedViaSharedService = false;
-
-  const killProcessOnPort = async (port: number | null) => {
-    if (!port || managedProcessRegistry?.supportsRecovery) return;
-    if (process.platform === 'win32') {
-      await stopWindowsProcessesListeningOnPort(port);
-      return;
-    }
-    try {
-      const result = spawnSync('lsof', ['-ti', `:${port}`], { encoding: 'utf8', timeout: 5000, windowsHide: true });
-      const output = result.stdout || '';
-      const myPid = process.pid;
-      for (const pidStr of output.split(/\s+/)) {
-        const pid = parseInt(pidStr.trim(), 10);
-        if (pid && pid !== myPid) {
-          try {
-            console.warn('[lifecycle] force-stopping process on OpenCode port', { port, pid, ownerPid: myPid });
-            spawnSync('kill', ['-9', String(pid)], { stdio: 'ignore', timeout: 2000 });
-          } catch {
-            void 0;
-          }
-        }
-      }
-    } catch {
-      void 0;
-    }
-  };
 
   const snapshotManagedOpenCodeProcess = (child = state.openCodeProcess) => {
     if (!child) return null;
@@ -904,7 +877,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     throw lastError.cause;
   };
 
-  const sharedServiceTarget = () => ({ state, setOpenCodePort, recordDiagnostic: (event: string) => diagnosticJournal.record(event), syncToHmrState, killProcessOnPort, waitForPortRelease, setupProxy: () => state.expressApp && setupProxy(state.expressApp), ensureOpenCodeApiPrefix, onOpenCodeRestarted });
+  const sharedServiceTarget = () => ({ state, setOpenCodePort, recordDiagnostic: (event: string) => diagnosticJournal.record(event), syncToHmrState, waitForPortRelease, setupProxy: () => state.expressApp && setupProxy(state.expressApp), ensureOpenCodeApiPrefix, onOpenCodeRestarted });
 
   const skipStartWithoutTarget = env.ENV_SKIP_OPENCODE_START && !env.ENV_EFFECTIVE_PORT;
   const missingSkipStartTarget = 'Skip-start mode requires OPENCODE_HOST or OPENCODE_PORT to identify the external OpenCode server.';
@@ -965,15 +938,14 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       }
 
       captureRestartDiagnostics(reason);
-      const portToKill = state.openCodePort;
+      const portToRelease = state.openCodePort;
       if (!leavingShared) {
         if (state.openCodeProcess) {
           console.log('Stopping existing OpenCode process...');
           await state.openCodeProcess.close();
           state.openCodeProcess = null; syncToHmrState();
         }
-        await killProcessOnPort(portToKill);
-        if (!(await waitForPortRelease(portToKill, 5000))) console.warn(`Timed out waiting for OpenCode port ${portToKill} to be released`);
+        if (!(await waitForPortRelease(portToRelease, 5000))) console.warn(`Timed out waiting for OpenCode port ${portToRelease} to be released`);
       }
 
       await runWhileStopped();
@@ -1533,7 +1505,6 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       const compatible = await preflight;
       return compatible && preflight === managedPreflight && !state.isExternalOpenCode && !state.isShuttingDown;
     },
-    killProcessOnPort,
     startOpenCode,
     restartOpenCode,
     waitForOpenCodeReady,

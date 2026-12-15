@@ -1797,67 +1797,49 @@ describe('OpenCode lifecycle', () => {
 
 });
 
-describe('killProcessOnPort on Windows', () => {
+describe('managed OpenCode restart on Windows', () => {
   const originalPlatform = process.platform;
 
   afterEach(() => {
     Object.defineProperty(process, 'platform', { value: originalPlatform });
   });
 
-  const setPlatform = (platform) => {
-    Object.defineProperty(process, 'platform', { value: platform, configurable: true });
-  };
-
-  const answerNetstat = (stdout) => execFileMock.mockImplementation((command, _args, _options, done) => {
-    done(null, command.endsWith('NETSTAT.EXE') ? stdout : '');
-  });
-  const killedPids = () => execFileMock.mock.calls
-    .filter(([command]) => command.endsWith('taskkill.exe'))
-    .map(([, args]) => args);
-
-  it('stops only the processes listening on the port, on any Windows language', async () => {
-    setPlatform('win32');
-    answerNetstat([
-      '  Proto  Lokale Adresse         Remoteadresse          Status           PID',
-      '  TCP    127.0.0.1:45678        0.0.0.0:0              ABHÖREN         54321',
-      '  TCP    [::1]:45678            [::]:0                 ABHÖREN         54322',
-      '  TCP    0.0.0.0:45678          0.0.0.0:0              ABHÖREN         54321',
-      '  TCP    0.0.0.0:456780         0.0.0.0:0              ABHÖREN         1',
-      '  TCP    0.0.0.0:5678           0.0.0.0:0              ABHÖREN         2',
-      '  TCP    127.0.0.1:45678        127.0.0.1:60001        HERGESTELLT     3',
-      '  TCP    127.0.0.1:60001        127.0.0.1:45678        HERGESTELLT     4',
-      '  TCP    127.0.0.1:45678        127.0.0.1:60002        WARTEND         0',
-      '  UDP    0.0.0.0:45678          *:*                                    5',
-      `  TCP    0.0.0.0:45678          0.0.0.0:0              ABHÖREN         ${process.pid}`,
-    ].join('\r\n'));
-
-    await createRuntime().killProcessOnPort(45678);
-
-    expect(killedPids()).toEqual([['/PID', '54321', '/F'], ['/PID', '54322', '/F']]);
-  });
-
-  it('stops a listener once when a quit joins a restart', async () => {
-    setPlatform('win32');
-    const replies = [];
+  it('leaves a program listening on the old port running', async () => {
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    // netstat shows another program listening on the port OpenCode used.
     execFileMock.mockImplementation((command, _args, _options, done) => {
-      if (command.endsWith('NETSTAT.EXE')) replies.push(done);
-      else done(null, '');
+      done(null, command.endsWith('NETSTAT.EXE') ? '  TCP    127.0.0.1:45678        0.0.0.0:0              LISTENING       54321\r\n' : '');
     });
+    spawnMock.mockImplementation(() => {
+      const child = createMockChild();
+      // `serve --stdio` exits when its stdin closes.
+      child.stdin = {
+        destroyed: false,
+        on: vi.fn(),
+        end: vi.fn(() => {
+          child.exitCode = 0;
+          queueMicrotask(() => child.emit('close', 0, null));
+        }),
+      };
+      queueMicrotask(() => child.stdout.emit('data', '{"url":"http://127.0.0.1:45678"}\n'));
+      return child;
+    });
+    globalThis.fetch = vi.fn(async () => ({ ok: false }));
     const runtime = createRuntime();
-    const cleanups = [runtime.killProcessOnPort(45678), runtime.killProcessOnPort(45678)];
-    for (const reply of replies) reply(null, '  TCP    127.0.0.1:45678   0.0.0.0:0   LISTENING   54321\r\n');
-    await Promise.all(cleanups);
+    const firstServer = await runtime.startOpenCode();
+    runtime.testState.openCodeProcess = firstServer;
+    const realKill = process.kill.bind(process);
+    const kill = vi.spyOn(process, 'kill').mockImplementation((pid, signal) => (Math.abs(pid) === 54321 || realKill(pid, signal)));
+    try {
+      await runtime.restartOpenCode();
 
-    expect(killedPids()).toEqual([['/PID', '54321', '/F']]);
-  });
-
-  it('stops nothing when the listeners cannot be read', async () => {
-    setPlatform('win32');
-    execFileMock.mockImplementation((_command, _args, _options, done) => done(new Error('timed out'), ''));
-
-    await createRuntime().killProcessOnPort(45678);
-
-    expect(killedPids()).toEqual([]);
+      expect(firstServer.exitCode).toBe(0);
+      const calls = [execFileMock, spawnSyncMock, spawnMock, kill].flatMap((fn) => fn.mock.calls.map((call) => call.flat().map(String)));
+      expect(calls.filter((call) => call.some((arg) => /^-?54321$/.test(arg)))).toEqual([]);
+    } finally {
+      kill.mockRestore();
+      await runtime.testState.openCodeProcess.close();
+    }
   });
 });
 

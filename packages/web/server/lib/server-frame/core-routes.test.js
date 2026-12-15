@@ -84,7 +84,6 @@ describe('core-routes', () => {
     const app = express();
     const requireAuth = vi.fn((_req, res) => res.status(401).json({ error: 'Unauthorized' }));
     registerServerStatusRoutes(app, {
-      express,
       getHealthSnapshot: () => ({}),
       gracefulShutdown: vi.fn(),
       uiAuthController: { requireAuth },
@@ -97,7 +96,6 @@ describe('core-routes', () => {
     const app = express();
     const requireAuth = vi.fn((_req, _res, next) => next());
     registerServerStatusRoutes(app, {
-      express,
       getHealthSnapshot: () => ({}),
       gracefulShutdown: vi.fn(),
       tunnelAuthController: { classifyRequestScope: () => 'tunnel' },
@@ -111,7 +109,6 @@ describe('core-routes', () => {
     const app = express();
     const requireAuth = vi.fn((_req, _res, next) => next());
     registerServerStatusRoutes(app, {
-      express,
       getHealthSnapshot: () => ({}),
       gracefulShutdown: vi.fn(),
       tunnelAuthController: { classifyRequestScope: () => 'local' },
@@ -125,7 +122,6 @@ describe('core-routes', () => {
     const app = express();
     const readOpenCodeLoad = vi.fn(async () => ({ locations: 2, processes: null }));
     registerServerStatusRoutes(app, {
-      express,
       getHealthSnapshot: () => ({}),
       gracefulShutdown: vi.fn(),
       tunnelAuthController: { classifyRequestScope: () => 'local' },
@@ -148,7 +144,6 @@ describe('core-routes', () => {
         });
       }
       registerServerStatusRoutes(app, {
-        express,
         process,
         openchamberVersion: '1.2.3',
         runtimeName: 'web',
@@ -194,7 +189,6 @@ describe('core-routes', () => {
       getHealthSnapshot: () => ({ status: 'ok' }),
       openchamberVersion: '1.0.0',
       runtimeName: 'test',
-      express,
     };
 
     registerServerStatusRoutes(app, dependencies);
@@ -322,7 +316,6 @@ describe('core-routes', () => {
       getHealthSnapshot: () => ({ status: 'ok' }),
       openchamberVersion: '1.0.0',
       runtimeName: 'test',
-      express,
       tunnelAuthController: {
         classifyRequestScope: () => 'local',
         requireTunnelSession: vi.fn(),
@@ -349,7 +342,6 @@ describe('core-routes', () => {
       getHealthSnapshot: () => ({ status: 'ok' }),
       openchamberVersion: '1.0.0',
       runtimeName: 'test',
-      express,
       tunnelAuthController: {
         classifyRequestScope: () => 'local',
         requireTunnelSession: vi.fn(),
@@ -376,7 +368,6 @@ describe('core-routes', () => {
       getHealthSnapshot: () => ({ status: 'ok' }),
       openchamberVersion: '1.0.0',
       runtimeName: 'test',
-      express,
       tunnelAuthController: {
         classifyRequestScope: () => 'tunnel',
         requireTunnelSession: vi.fn((_req, res) => res.status(401).json({ error: 'Tunnel auth required' })),
@@ -1682,7 +1673,6 @@ describe('client auth routes', () => {
       getHealthSnapshot: () => ({ status: 'ok' }),
       openchamberVersion: '1.0.0',
       runtimeName: 'test',
-      express,
       uiAuthController: signedIn,
     });
 
@@ -1705,7 +1695,6 @@ describe('client auth routes', () => {
       getHealthSnapshot: () => ({ status: 'ok' }),
       openchamberVersion: '1.0.0',
       runtimeName: 'test',
-      express,
       getServerPort: () => 9988,
       getTunnelUrl: () => 'https://worktree-a.example.trycloudflare.com',
       uiAuthController: signedIn,
@@ -1726,7 +1715,6 @@ describe('client auth routes', () => {
       getHealthSnapshot: () => ({ status: 'ok' }),
       openchamberVersion: '1.0.0',
       runtimeName: 'test',
-      express,
       getServerPort: () => 9988,
       getTunnelUrl: () => 'https://worktree-a.example.trycloudflare.com',
       uiAuthController: { resolveAuthContext: async () => null },
