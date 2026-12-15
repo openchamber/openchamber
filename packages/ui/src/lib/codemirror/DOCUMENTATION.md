@@ -29,6 +29,10 @@ CodeMirror's stepped CSS animation keeps the compositor ticking every frame desp
 
 Inline Highlights marks match file-view colors while the Lezer language extension remains available for indentation, folding and brackets. Disable theme syntax colors when Highlights supplies them to avoid competing token colors.
 
+### Why fallback happens inside the language parser
+
+CodeMirror can parse while creating state or applying a transaction, before a caller can force a parse. The editor keeps the original language data and support extensions but gives a failed parse a plain-text tree. The original parser does not reuse that tree. The current transaction, file contents and draft survive, and a later parse can try the original language again.
+
 ### Why configurable find and not the default Mod-f binding
 
 Find reads the Settings override on every key press and runs ahead of editing commands, because users can rebind it onto an editing key. Fold-all shortcuts remain absent because their Ctrl+Alt bracket chords cycle favorite models.
