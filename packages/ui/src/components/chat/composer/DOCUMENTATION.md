@@ -583,7 +583,14 @@ about 16px between the last row and the composer. While the session works,
 the composer gets no growth allowance and the spacer never drops below the
 current height plus the full gap: the floating status row and the live end
 fade sit in that gap, and a composer grown into it left the last line under
-the row. The rule and the resting
+the row. The hook computes that spacer itself from the measured slot
+(`workingTailInset`), never from a CSS var that is a frame stale. A send
+starts the work while the composer still holds the sent text or comment card,
+and the full-gap rule then raised the spacer for a moment before the composer
+shrank, so the transcript jumped up and back down. The extra a composer
+already has when work starts is carried and only shrinks with the composer;
+after 600 ms (`WORKING_RESERVE_SETTLE_MS` in `hooks/useComposerWorkingReserve.ts`) the carry is dropped, so a composer
+still grown (work started by something else) gets the full gap. The rule and the resting
 height per column live in `state/composerTailInset.ts`; the mobile morph uses
 the same rule to announce how far the transcript's end moves, which is less
 than the slot's height change whenever part of it is taken from the gap. While the slot is taller than at rest

@@ -20,6 +20,10 @@ origin. The transcript owns the row, its position and its lifetime.
   sent prompt redraws its parts; starting unmeasured dropped Show more for a
   frame, the row shrank under the end, and the browser cut the send's follow
   glide short, which then started again from rest.
+- Collapsed text measures in a microtask after it is drawn, before the first
+  paint, and again on the next frame. Unmeasured text counts as one line, so
+  the quote cards that fit beside one line showed for a frame and widened the
+  bubble before the measure hid them.
 - Native row views receive live presentation state through `NativeContext`.
   Attachment citations and the attachment tiles resolve the same preview
   target before opening a file, navigating to an item, or showing a dialog.

@@ -8,6 +8,7 @@ const CLOSE_HOLD_DURATIONS = 2;
 const OPEN_HOLD_DURATIONS = 3;
 const MOVING_ATTRIBUTE = 'data-height-motion';
 const FIRST_FRAME_MS = 1000 / 60;
+const MAX_CHASE_MS = 6000;
 const featherOf = (size: number): string => `linear-gradient(to bottom, #000 calc(100% - ${size}px), transparent)`;
 
 export type MotionViewport = { readonly top: number; readonly bottom: number };
@@ -46,6 +47,7 @@ export class HeightMotion {
     private cap = Number.POSITIVE_INFINITY;
     private lastTime = 0;
     private aimedAt = 0;
+    private startedAt = 0;
     private landing = false;
     private done = false;
     private cancelFrame: (() => void) | null = null;
@@ -110,15 +112,19 @@ export class HeightMotion {
         if (!this.started) {
             this.started = true;
             this.lastTime = time - FIRST_FRAME_MS;
+            this.startedAt = time;
             if (this.options.from === null) this.state = { value: this.options.element.getBoundingClientRect().height, velocity: 0 };
             this.landing = !this.placeInView();
         }
         if (this.aimedAt === 0) this.aimedAt = time;
         const dt = (time - this.lastTime) / 1000;
         this.lastTime = time;
-        this.target = this.opening ? Math.min(this.cap, this.options.natural()) : 0;
+        const target = this.opening ? Math.min(this.cap, this.options.natural()) : 0;
+        if (Math.abs(target - this.target) >= 1) this.aimedAt = time;
+        this.target = target;
         this.state = stepCriticalSpring(this.state, this.target, this.omega, dt);
-        const overdue = time - this.aimedAt > this.options.durationS * (this.opening ? OPEN_HOLD_DURATIONS : CLOSE_HOLD_DURATIONS) * 1000;
+        const overdue = time - this.aimedAt > this.options.durationS * (this.opening ? OPEN_HOLD_DURATIONS : CLOSE_HOLD_DURATIONS) * 1000
+            || time - this.startedAt > MAX_CHASE_MS;
         const empty = this.opening && this.target < 1;
         if ((springAtRest(this.state, this.target) && !empty) || overdue) this.landing = true;
     }

@@ -287,6 +287,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         isDesktopExpandedInput,
         useCompactDraftLayout,
         clearMaterializedDraftSession,
+        working: sessionIsWorking,
     });
     const scrollNodeRef = React.useMemo(() => ({ current: scrollNode }), [scrollNode]);
     useScrollShadow(scrollNodeRef, {

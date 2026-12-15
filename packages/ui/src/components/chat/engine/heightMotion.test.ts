@@ -15,7 +15,7 @@ afterAll(async () => {
     await dom.restore();
 });
 
-const stand = (options: { open: boolean; from: number; natural: number; fold?: boolean; top?: number }) => {
+const stand = (options: { open: boolean; from: number; natural: number | (() => number); fold?: boolean; top?: number }) => {
     let pending: ((time: number) => void) | null = null;
     const loop = loopModule.createFrameLoop((callback) => {
         pending = callback;
@@ -33,9 +33,10 @@ const stand = (options: { open: boolean; from: number; natural: number; fold?: b
     const top = options.top ?? 100;
     element.getBoundingClientRect = () => new DOMRect(0, top, 100, 10);
     const rests: boolean[] = [];
+    const read = options.natural;
     const motion = new motionModule.HeightMotion({
         element, from: options.from, open: options.open, durationS: motionModule.GROW_DURATION_S, fold: options.fold ?? false, loop,
-        natural: () => options.natural, viewport: () => ({ top: 0, bottom: 800 }), onRest: (open) => rests.push(open),
+        natural: typeof read === 'function' ? read : () => read, viewport: () => ({ top: 0, bottom: 800 }), onRest: (open) => rests.push(open),
     });
     const height = () => Number.parseFloat(element.style.height);
     return { element, motion, frame, rests, height, moving: () => pending !== null };
@@ -71,6 +72,19 @@ describe('HeightMotion', () => {
         for (let index = 0; index < 120 && moving(); index += 1) frame();
         expect(rests).toEqual([false]);
         expect(height()).toBe(0);
+    });
+
+    test('a box whose content keeps growing keeps moving past the hold and lands once it settles', () => {
+        const content = { natural: 100 };
+        const { frame, moving, rests } = stand({ open: true, from: 0, natural: () => content.natural });
+        for (let index = 0; index < 90; index += 1) {
+            content.natural += 4;
+            frame();
+        }
+        expect(moving()).toBe(true);
+        expect(rests).toEqual([]);
+        for (let index = 0; index < 120 && moving(); index += 1) frame();
+        expect(rests).toEqual([true]);
     });
 
     test('a box taller than the viewport still moves when it grows by less than one', () => {
