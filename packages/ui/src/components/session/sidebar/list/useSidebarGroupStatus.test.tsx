@@ -175,8 +175,13 @@ test('every failed folder of a merged group keeps its own status, so one failure
     groups: [{ ...projectGroup, folderScopes: [{ scopeKey: '/project', directory: '/project' }, { scopeKey: machine, directory: machine }] }],
   }];
   const captured = React.createRef<ReturnType<typeof useSidebarGroupStatus>>();
-  const Harness = () => {
-    captured.current = useSidebarGroupStatus({ childStores: manager, sections: merged, chatGroup: null, canGrantAccess: false });
+  const hiddenFolderScopes = new Map([['/project', [{ scopeKey: machine, directory: machine }]]]);
+  const Harness = ({ hideMachine = false }: { hideMachine?: boolean }) => {
+    captured.current = useSidebarGroupStatus({
+      childStores: manager, sections: hideMachine ? projectSections : merged,
+      hiddenFolderScopes: hideMachine ? hiddenFolderScopes : undefined,
+      chatGroup: null, canGrantAccess: false,
+    });
     return null;
   };
   try {
@@ -187,6 +192,11 @@ test('every failed folder of a merged group keeps its own status, so one failure
       state: 'load-failed', directory: '/project', canGrantAccess: false,
       others: [{ state: 'load-failed', directory: machine, canGrantAccess: false }],
     });
+    await act(async () => root.render(<Harness hideMachine />));
+    expect(captured.current?.groupStatusByKey.get('project:root')).toEqual({
+      state: 'load-failed', directory: '/project', canGrantAccess: false,
+    });
+    expect(captured.current?.folderAuthorityByOwner.get(projectSections[0].project.id)?.scopeKeys).toEqual(['/project', machine]);
   } finally {
     await act(async () => root.unmount());
     manager.disposeAll();

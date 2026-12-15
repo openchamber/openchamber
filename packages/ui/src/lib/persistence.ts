@@ -436,6 +436,10 @@ const ensureSettingsRuntimeLifecycle = (): void => {
     _settingsCache = null;
     _settingsInflight = null;
     _serverKnownSettings = {};
+    const { showOtherMachines, showOtherMachinesOwner, setShowOtherMachines } = useSessionDisplayStore.getState();
+    if (!showOtherMachines && showOtherMachinesOwner !== detail.runtimeKey) {
+      setShowOtherMachines(true);
+    }
     dispatchSettingsSaveState('saved');
   });
 

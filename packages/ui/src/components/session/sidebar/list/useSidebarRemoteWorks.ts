@@ -32,11 +32,13 @@ export const useSidebarRemoteWorks = (projects: readonly SidebarProject[], isVSC
     return byProject;
   }, [spaceList]);
   const allowed = useMachinesAllowed();
-  const machineNodes = useNodesStore((state) => (isVSCode || !allowed ? NO_MACHINES : state.nodes));
+  const showOtherMachines = useSessionDisplayStore((state) => !isVSCode && state.showOtherMachines);
+  const nodes = useNodesStore((state) => (isVSCode || !allowed ? NO_MACHINES : state.nodes));
+  const machineNodes = showOtherMachines ? nodes : NO_MACHINES;
   const hubProjectRoots = useMergedHubRoots(projects);
   const split = useSessionDisplayStore(isSplitByComputer);
-  const machineSidebars = React.useMemo(() => (split && allowed ? machineSidebarsOf(machineNodes) : NO_SIDEBARS), [allowed, machineNodes, split]);
-  const machineWorks = React.useMemo(() => machineWorksOf(machineNodes, hubProjectRoots), [hubProjectRoots, machineNodes]);
+  const machineSidebars = React.useMemo(() => (split && machineNodes.size > 0 ? machineSidebarsOf(machineNodes) : NO_SIDEBARS), [machineNodes, split]);
+  const machineWorks = React.useMemo(() => machineWorksOf(nodes, hubProjectRoots, showOtherMachines), [hubProjectRoots, nodes, showOtherMachines]);
   const machineNames = React.useMemo(() => new Map(Array.from(machineNodes.values(), (node) => [node.id, node.name])), [machineNodes]);
   const machineEvidence = useMachineSessionEvidence(machineNodes.size > 0);
   return { spaceList, spaceLabelById, liveSpaceIds, spacesByProject, machineWorks, machineNames, machineNodes, machineEvidence, machineSidebars };
