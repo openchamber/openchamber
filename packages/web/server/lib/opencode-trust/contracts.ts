@@ -60,7 +60,7 @@ export interface OpenCodeTrustRouteRequest {
 }
 
 export type OpenCodeTrust = ReturnType<typeof createOpenCodeTrust>;
-export type TrustFileSystem = Pick<typeof fs.promises, 'stat' | 'lstat' | 'readdir' | 'realpath' | 'readFile' | 'mkdir'>;
+export type TrustFileSystem = Pick<typeof fs.promises, 'stat' | 'lstat' | 'readdir' | 'realpath' | 'readFile' | 'mkdir' | 'open'>;
 
 export interface TrustOptions {
   storePath: string;

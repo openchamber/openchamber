@@ -226,7 +226,7 @@ repeated finding is already in the fingerprint under its own source.
 Plain `worktree.directory` resolves from the primary checkout. Known
 remote-only `mcp.servers` with absolute HTTP URLs and no machine-value
 substitutions can also share this approval. Local servers and unknown
-options can depend on the checkout without producing a finding, so they
+options can depend on the checkout, so they
 keep checkout-relative fingerprints. Relative skill roots and configured
 command templates also keep those fingerprints. OpenCode looks for shell
 blocks after expanding command arguments.
@@ -275,6 +275,17 @@ neither plain YAML nor OpenCode's colon fallback reads, since OpenCode may
 still read what these parsers reject. A `{env:…}` or `{file:…}` token after
 `//` on a line does not count, because OpenCode leaves it unsubstituted.
 
+### Why command approvals include the launch configuration
+
+The settings reader resolves `mcp.servers` over legacy `mcp` entries by
+name. The assessment also counts legacy commands without a type. MCP,
+language server and formatter items display the command but hash the
+structured entry. A change to argument boundaries, the working directory
+or the environment can change what runs even when the displayed text matches.
+Remote MCP substitutions also bind the approval to the server entry, so
+changing the destination or headers asks again. Environment and header
+values stay out of the prompt and the trust store.
+
 ### Why an allow counts only against the user's own rules
 
 OpenCode allows everything by default, so a repository allow changes nothing
@@ -303,7 +314,12 @@ own hash. The local files a plugin's scripts import, and the files those
 import, are hashed into the plugin's hash, along with every local import that
 names no file yet. A plugin that imports nothing local keeps the hash of its
 own content, so answers given before imports were followed still hold.
-Package imports are left out: `node_modules` is installed, not committed.
+Package names are not resolved. Files inside a plugin directory, including
+vendored dependencies, count by content. Each file is read once per plugin,
+with non-script files hashed in chunks. A shared file or byte limit would
+let earlier files reduce a later source file to its size. The scan fails
+if a listed file cannot be read. Local `file:` URLs use the platform's
+file URL decoder for escaped paths and Windows drives.
 
 An import is resolved the way Bun resolves a plugin's import, since Bun is the
 runtime OpenCode loads plugins with: the literal path first, then the same
@@ -360,11 +376,10 @@ it keeps its own middleware.
   or absolute path. Package imports, `tsconfig` path aliases, computed import
   specifiers and files a plugin reads and evaluates itself are not, so a
   change behind one of them does not ask again.
-- A plugin folder past 500 files or 16 MB is hashed by path and size beyond
-  that budget, and its imports are followed within a budget of the same size.
-  The budget keeps a huge vendored tree from stalling the check, so a change
-  past it that keeps a file's size goes unnoticed.
+- Large vendored plugin trees take longer to assess. The walk skips `.git`
+  and does not descend through directory links. Literal imports through
+  those links still count.
 - A configuration entry whose shape the parser does not recognize is left out
   of the fingerprint, because it starts nothing in the shapes OpenCode reads
   (`config/normalize.ts`: a plugin name, a `[name, options]` tuple or a
-  `{ package }` object, and command arrays of strings).
+  `{ package }` object, and commands as strings or arrays of strings).

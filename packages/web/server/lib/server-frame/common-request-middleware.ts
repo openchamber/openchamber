@@ -1,14 +1,40 @@
 import type { Application, ExpressFactory, Request } from '../shared/http-contracts.js';
+import type { createRemoteClientAuthRuntime } from '../client-auth/remote-clients.js';
+import { allowsLocalDevOrigins, resolveClientCorsHeaders } from '../security/request-security.js';
+import { getBearerTokenFromRequest } from '../ui-auth/bearer-token.js';
 import { isInboundWebhookRequest } from './api-auth-gate.js';
 
 export interface CommonRequestDependencies {
   express: ExpressFactory;
   verboseRequestLogs?: boolean;
   skipBodyParsing?: (req: Request) => boolean;
+  authenticateBearerToken?: ReturnType<typeof createRemoteClientAuthRuntime>['authenticateBearerToken'];
 }
+
+const allowsBrowserWrite = (req: Request, allowLocalDevOrigins: boolean) => {
+  if (resolveClientCorsHeaders(req, { allowLocalDevOrigins })) return true;
+  if (req.headers['sec-fetch-site'] === 'cross-site') return false;
+  const { origin } = req.headers;
+  if (origin === undefined) return true;
+  const forwarded = req.headers['x-forwarded-host'];
+  const firstForwarded = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  const host = firstForwarded?.split(',')[0]?.trim() || req.headers.host;
+  if (!host) return false;
+  const authority = host.toLowerCase();
+  return origin === `https://${authority}` || origin === `http://${authority}`;
+};
 
 export const registerCommonRequestMiddleware = (app: Application, dependencies: CommonRequestDependencies) => {
   const { express, verboseRequestLogs = false, skipBodyParsing = () => false } = dependencies;
+  const allowLocalDevOrigins = allowsLocalDevOrigins(process.env);
+
+  app.use(async (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS'
+      || isInboundWebhookRequest(req) || allowsBrowserWrite(req, allowLocalDevOrigins)) return next();
+    const token = getBearerTokenFromRequest(req);
+    if (token && (await dependencies.authenticateBearerToken?.(token, req))?.ok) return next();
+    res.status(403).json({ error: 'Cross-origin request denied' });
+  });
 
   app.use((req, res, next) => {
     if (skipBodyParsing(req) || isInboundWebhookRequest(req)) {

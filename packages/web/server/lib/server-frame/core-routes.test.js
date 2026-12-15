@@ -397,6 +397,53 @@ describe('core-routes', () => {
     expect(dependencies.gracefulShutdown).not.toHaveBeenCalled();
   });
 
+  it('rejects browser writes before parsing forms or JSON, even with a cookie', async () => {
+    const app = express();
+    registerCommonRequestMiddleware(app, { express });
+    app.use((_req, res) => res.sendStatus(204));
+    for (const route of ['/api/terminal/create', '/api/fs/exec', '/auth/session', '/api/system/shutdown']) {
+      await request(app).post(route).set('Origin', 'null').type('form').send('a=1').expect(403);
+    }
+    await request(app).post('/api/fs/exec').set('Origin', 'https://evil.example')
+      .set('Cookie', 'oc_ui_session=present').type('json').send('{').expect(403);
+    await request(app).post('/api/terminal/create').set('Sec-Fetch-Site', 'cross-site').expect(403);
+    await request(app).patch('/api/config/settings').set('Host', 'app.example:3000')
+      .set('Origin', 'https://app.example:4000').expect(403);
+    await request(app).delete('/auth/session').set('Origin', 'null').expect(403);
+  });
+
+  it('accepts same-origin, native and CLI writes and leaves inbound hooks to signature verification', async () => {
+    const app = express();
+    registerCommonRequestMiddleware(app, { express });
+    app.use((_req, res) => res.sendStatus(204));
+    await request(app).post('/api/fs/exec').expect(204);
+    await request(app).post('/auth/session').set('Host', 'localhost:3000').set('Origin', 'http://localhost:3000').expect(204);
+    for (const origin of ['openchamber-ui://app', 'capacitor://localhost', 'http://localhost', 'https://localhost']) {
+      await request(app).post('/auth/session').set('Origin', origin).set('Sec-Fetch-Site', 'cross-site').expect(204);
+    }
+    const hook = `/api/hooks/${'a'.repeat(22)}`;
+    await request(app).post(hook).set('Sec-Fetch-Site', 'cross-site').expect(204);
+    await request(app).post(`${hook}/extra`).set('Sec-Fetch-Site', 'cross-site').expect(403);
+  });
+
+  it('requires a verified bearer for untrusted browser writes', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-origin-'));
+    try {
+      const clients = createRemoteClientAuthRuntime({ fsPromises: fs, path, crypto, storePath: path.join(dir, 'clients.json') });
+      const { token } = await clients.createClient({ label: 'Origin test' });
+      const app = express();
+      registerCommonRequestMiddleware(app, { express, authenticateBearerToken: clients.authenticateBearerToken });
+      app.use((_req, res) => res.sendStatus(204));
+      const post = (origin, bearer) => request(app).post('/api/terminal/create').set('Origin', origin)
+        .set('Sec-Fetch-Site', 'cross-site').set('Authorization', `Bearer ${bearer}`);
+      await post('null', token).expect(204);
+      await post('https://other.example', token).expect(204);
+      await post('null', `${token}x`).expect(403);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('should parse JSON bodies for snippet config routes', async () => {
     const app = express();
     registerCommonRequestMiddleware(app, { express });
