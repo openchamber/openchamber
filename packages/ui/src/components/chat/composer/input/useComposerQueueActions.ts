@@ -182,7 +182,7 @@ export function useComposerQueueActions({
         } catch (error) {
             if (!isQueueRuntime()) return;
             if (!(error instanceof AttachmentPathSaveError)) throw error;
-            toast.error(t('chat.chatInput.toast.textModelImageSaveFailed', { files: error.filenames.join(', ') }));
+            toast.error(t(error.toastKey, { files: error.filenames.join(', ') }));
             return;
         }
         if (!isQueueRuntime()) return;

@@ -113,7 +113,7 @@ type BooleanSettingsKey =
   | 'confirmFileTreeMove' | 'layoutAnimations' | 'sidebarEdgePeekEnabled' | 'openLinksInBrowserPanel' | 'agentBrowserSharesLogins'
   | 'openTrackerLinksOnBoard' | 'diffWrapLines' | 'diffHideWhitespace' | 'allowPromptingSubagentSessions' | 'referencePreviewNewestFirst'
   | 'referencePreviewCollapseDescription'
-  | 'savePastedImagesAsFiles' | 'snippetPickerEnabled' | 'keepModelOnAgentSwitch' | 'showOpenCodeRestartConfirm' | 'sessionTabsEnabled' | 'sessionTabsPerWorkspace'
+  | 'snippetPickerEnabled' | 'keepModelOnAgentSwitch' | 'showOpenCodeRestartConfirm' | 'sessionTabsEnabled' | 'sessionTabsPerWorkspace'
   | 'terminalCloseOnExit' | 'terminalOpenOnProjectAction' | 'sessionRecapEnabled' | 'sessionSuggestionEnabled'
   | 'sessionWorkEnabled' | 'sessionWorkIncludesPinned' | 'sessionDoneHintEnabled' | 'sessionReviewOfferEnabled' | 'sessionGoalEnabled' | 'sessionGoalDefaultBudgetEnabled' | 'sessionCostAlertsEnabled'
   | 'collapsibleThinkingBlocks' | 'showTextJustificationActivity' | 'showDeletionDialog' | 'nativeNotificationsEnabled'
@@ -178,6 +178,7 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
   & UsageDisplaySettings
   & ChatEnumSettings
   & {
+    attachmentSaveMode?: 'none' | 'pasted-images' | 'all';
     themeVariant?: 'light' | 'dark';
     inputHistoryScope?: 'session' | 'global';
     desktopUpdateChannel?: 'stable' | 'canary';
@@ -694,8 +695,11 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (isBoolean(candidate.allowPromptingSubagentSessions)) {
       result.allowPromptingSubagentSessions = candidate.allowPromptingSubagentSessions;
     }
-    if (candidate.savePastedImagesAsFiles === true || candidate.savePastedImagesAsFiles === false) {
-      result.savePastedImagesAsFiles = candidate.savePastedImagesAsFiles;
+    const attachmentSaveMode = candidate.attachmentSaveMode;
+    if (attachmentSaveMode === 'none' || attachmentSaveMode === 'pasted-images' || attachmentSaveMode === 'all') {
+      result.attachmentSaveMode = attachmentSaveMode;
+    } else if (attachmentSaveMode === undefined && isBoolean(candidate.savePastedImagesAsFiles)) {
+      result.attachmentSaveMode = candidate.savePastedImagesAsFiles ? 'pasted-images' : 'none';
     }
     if (isBoolean(candidate.showOpenCodeRestartConfirm)) {
       result.showOpenCodeRestartConfirm = candidate.showOpenCodeRestartConfirm;
@@ -1265,6 +1269,12 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
       ...changes,
       securityScopedBookmarks: Array.from(new Set(baseBookmarks.filter((entry) => isString(entry) && entry.length > 0))),
     };
+
+    if (next.attachmentSaveMode !== undefined) {
+      delete next.savePastedImagesAsFiles;
+      delete next.saveAllAttachmentsAsFiles;
+    }
+
     if (Array.isArray(changes.sidebarSections) && Array.isArray(current.sidebarSections)) {
       next.sidebarSections = keepOmittedBuiltinSections(sanitizeSidebarSections(current.sidebarSections), changes.sidebarSections);
     }

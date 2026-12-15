@@ -13,6 +13,10 @@ import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 export const settingsDict = {
+  'settings.openchamber.visual.field.attachmentSaveMode': 'Salva gli allegati come file',
+  'settings.openchamber.visual.field.attachmentSaveMode.none': 'Non salvare',
+  'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Solo immagini incollate',
+  'settings.openchamber.visual.field.attachmentSaveMode.all': 'Tutti gli allegati',
   'settings.machines.title': "Macchine",
   'settings.machines.description': "Altri computer che eseguono OpenChamber. Le loro sessioni appaiono in questa finestra, e sul desktop puoi anche passare una finestra a una di esse o aprirla in una finestra separata.",
   'settings.machines.empty': "Ancora nessuna macchina. Aggiungine una con un link di abbinamento creato su di essa, con il suo indirizzo e la password, oppure via SSH.",
@@ -2597,6 +2601,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.showSplitAssistantMessageActionsTooltip': "Mostra Copia risposta, Salva come immagine e Leggi ad alta voce sui blocchi di testo dell'assistente che compaiono prima di successive chiamate agli strumenti nella stessa risposta.",
   'settings.openchamber.visual.field.allowPromptingSubagentSessionsAria': "Consenti di inviare prompt alle sessioni subagente",
   'settings.openchamber.visual.field.allowPromptingSubagentSessions': "Consenti di inviare prompt alle sessioni subagente",
+  'settings.openchamber.visual.field.saveAllAttachmentsAsFiles': "Salva tutti gli allegati come file",
+  'settings.openchamber.visual.field.saveAllAttachmentsAsFilesInfo': "Quando invii o metti in coda un messaggio, sul computer che esegue OpenCode viene salvata una copia temporanea di ogni allegato. L'agente riceve il percorso del file insieme al contenuto che il modello può leggere.",
   'settings.openchamber.visual.field.savePastedImagesAsFiles': "Salva le immagini incollate come file",
   'settings.openchamber.visual.field.savePastedImagesAsFilesInfo': "Un'immagine incollata o allegata viene salvata sulla macchina dove gira OpenCode e il suo percorso finisce nel messaggio, così l'agente può aprirla, inviarla o modificarla.",
   'settings.openchamber.visual.field.keepModelOnAgentSwitch': "Mantieni modello e livello di ragionamento quando cambi agente",

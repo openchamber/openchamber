@@ -13,6 +13,10 @@ import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 export const settingsDict = {
+  'settings.openchamber.visual.field.attachmentSaveMode': 'Bijlagen als bestanden opslaan',
+  'settings.openchamber.visual.field.attachmentSaveMode.none': 'Niet opslaan',
+  'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Alleen geplakte afbeeldingen',
+  'settings.openchamber.visual.field.attachmentSaveMode.all': 'Alle bijlagen',
   'settings.machines.title': "Machines",
   'settings.machines.description': "Andere computers met OpenChamber. Hun sessies verschijnen in dit venster, en op de desktop kun je ook een venster ernaar overschakelen of ze in een eigen venster openen.",
   'settings.machines.empty': "Nog geen machines. Voeg een machine toe met de koppellink, het adres en wachtwoord, of via SSH.",
@@ -2691,6 +2695,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.showSplitAssistantMessageActionsTooltip': 'Toon Antwoord kopiëren, Opslaan als afbeelding en Voorlezen bij assistenttekstblokken die vóór latere toolaanroepen in hetzelfde antwoord verschijnen.',
   'settings.openchamber.visual.field.allowPromptingSubagentSessionsAria': 'Prompten van subagentsessies toestaan',
   'settings.openchamber.visual.field.allowPromptingSubagentSessions': 'Prompten van subagentsessies toestaan',
+  'settings.openchamber.visual.field.saveAllAttachmentsAsFiles': 'Alle bijlagen als bestanden opslaan',
+  'settings.openchamber.visual.field.saveAllAttachmentsAsFilesInfo': 'Als je een bericht verstuurt of in de wachtrij zet, wordt van elke bijlage een tijdelijke kopie opgeslagen op de computer waarop OpenCode draait. De agent krijgt het bestandspad en de inhoud die het model kan lezen.',
   'settings.openchamber.visual.field.savePastedImagesAsFiles': 'Geplakte afbeeldingen als bestanden opslaan',
   'settings.openchamber.visual.field.savePastedImagesAsFilesInfo': 'Een geplakte of bijgevoegde afbeelding wordt opgeslagen op de machine waar OpenCode draait, en het pad komt in het bericht, zodat de agent hem kan openen, versturen of bewerken. Een model dat geen afbeeldingen leest, krijgt ze ook met deze optie uit als paden.',
   'settings.openchamber.visual.field.keepModelOnAgentSwitch': 'Model en denkniveau behouden bij wisselen van agent',

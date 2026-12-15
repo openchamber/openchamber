@@ -134,7 +134,7 @@ export function handleComposerSendFailure(error: unknown, {
             : error instanceof Error && error.cause instanceof AttachmentPathSaveError ? error.cause
                 : null;
         if (unsavedAttachments) {
-            toast.error(t('chat.chatInput.toast.textModelImageSaveFailed', { files: unsavedAttachments.filenames.join(', ') }));
+            toast.error(t(unsavedAttachments.toastKey, { files: unsavedAttachments.filenames.join(', ') }));
             return;
         }
 

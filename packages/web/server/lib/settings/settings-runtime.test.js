@@ -65,6 +65,32 @@ const createRuntime = async ({
 };
 
 describe('settings runtime', () => {
+  it.each([[true, 'pasted-images'], [false, 'none']])(
+    'migrates an attachment preference stored only in preferences.json (%s)',
+    async (legacy, mode) => {
+      const { runtime, settingsFilePath, tempRoot, cleanup } = await createRuntime({
+        mergePersistedSettings: (current, changes) => ({ ...current, ...changes }),
+      });
+      try {
+        const preferences = path.join(tempRoot, 'preferences.json');
+        await fsPromises.writeFile(settingsFilePath, '{}');
+        await fsPromises.writeFile(preferences, JSON.stringify({
+          version: 1, fields: { savePastedImagesAsFiles: { value: legacy, updatedAt: 42 } },
+        }));
+        expect((await runtime.readSettingsFromDisk()).attachmentSaveMode).toBe(mode);
+        await runtime.persistSettings({ lastDirectory: '/unrelated' });
+        expect((await runtime.readSettingsFromDisk()).attachmentSaveMode).toBe(mode);
+        const saved = JSON.parse(await fsPromises.readFile(preferences, 'utf8'));
+        expect(saved.fields.attachmentSaveMode).toEqual({ value: mode, updatedAt: 42 });
+        expect(saved.fields).not.toHaveProperty('savePastedImagesAsFiles');
+        const instance = JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8'));
+        expect(instance).not.toHaveProperty('attachmentSaveMode');
+        expect(instance).not.toHaveProperty('savePastedImagesAsFiles');
+      } finally {
+        await cleanup();
+      }
+    },
+  );
   it('restores default-enabled search when a save or external edit removes its opt-out', async () => {
     const changed = vi.fn();
     const { runtime, settingsFilePath, cleanup } = await createRuntime({

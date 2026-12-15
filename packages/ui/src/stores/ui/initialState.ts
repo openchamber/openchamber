@@ -246,7 +246,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'promptNavigatorEnabled'
   | 'showSplitAssistantMessageActions'
   | 'allowPromptingSubagentSessions'
-  | 'savePastedImagesAsFiles'
+  | 'attachmentSaveMode'
   | 'snippetPickerEnabled'
   | 'keepModelOnAgentSwitch'
   | 'draftStartersVisible'
@@ -499,7 +499,7 @@ export const createInitialUIState = (): Pick<UIStore,
   promptNavigatorEnabled: true,
   showSplitAssistantMessageActions: false,
   allowPromptingSubagentSessions: false,
-  savePastedImagesAsFiles: false,
+  attachmentSaveMode: 'none',
   snippetPickerEnabled: true,
   keepModelOnAgentSwitch: false,
   draftStartersVisible: true,

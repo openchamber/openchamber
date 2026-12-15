@@ -68,9 +68,9 @@ export function useComposerFileIntake({
         insertTextAtSelection(insertionText, getFileMentionInputSourceForInsertedText(insertionText));
     }, [insertTextAtSelection, composerText, composerRef]);
 
-    const savePastedImagesAsFiles = useUIStore((state) => state.savePastedImagesAsFiles);
+    const saveImageCopies = useUIStore((state) => state.attachmentSaveMode !== 'none');
 
-    const imageSaveMode = imageSaveModeForModel(savePastedImagesAsFiles, currentModelMetadata?.modalities?.input);
+    const imageSaveMode = imageSaveModeForModel(saveImageCopies, currentModelMetadata?.modalities?.input);
 
     const renameCitation = React.useCallback((from: string, to: string) => {
         const editor = composerRef.current;

@@ -13,6 +13,10 @@ import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 export const settingsDict = {
+  'settings.openchamber.visual.field.attachmentSaveMode': '将附件保存为文件',
+  'settings.openchamber.visual.field.attachmentSaveMode.none': '不保存',
+  'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': '仅保存粘贴的图片',
+  'settings.openchamber.visual.field.attachmentSaveMode.all': '所有附件',
   'settings.machines.title': "机器",
   'settings.machines.description': "运行 OpenChamber 的其他电脑。它们的会话显示在此窗口中；在桌面版中，你还可以将窗口切换到它们，或在独立窗口中打开。",
   'settings.machines.empty': "还没有机器。可使用机器的配对链接、地址和密码，或通过 SSH 添加。",
@@ -2654,6 +2658,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.showSplitAssistantMessageActionsTooltip': '在同一条回复中，如果助手文本块后面还有工具调用，则显示“复制回答”“保存为图片”和“朗读”操作。',
   'settings.openchamber.visual.field.allowPromptingSubagentSessionsAria': '允许向子智能体会话发送提示',
   'settings.openchamber.visual.field.allowPromptingSubagentSessions': '允许向子智能体会话发送提示',
+  'settings.openchamber.visual.field.saveAllAttachmentsAsFiles': '将所有附件保存为文件',
+  'settings.openchamber.visual.field.saveAllAttachmentsAsFilesInfo': '发送消息或将其加入队列时，会在运行 OpenCode 的设备上临时保存每个附件的副本。智能体会收到文件路径以及模型可读取的内容。',
   'settings.openchamber.visual.field.savePastedImagesAsFiles': '将粘贴的图像保存为文件',
   'settings.openchamber.visual.field.savePastedImagesAsFilesInfo': '粘贴或附加的图像会保存到运行 OpenCode 的机器上，并把路径放进消息，智能体可以打开、发送或编辑该文件。无法读取图像的模型即使在此设置关闭时也会以路径形式收到图像。',
   'settings.openchamber.visual.field.keepModelOnAgentSwitch': '切换智能体时保留模型和思考等级',

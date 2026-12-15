@@ -403,8 +403,8 @@ const ComposerTab: React.FC = () => {
   const setDocumentAttachBehavior = useUIStore((state) => state.setDocumentAttachBehavior);
   const allowPromptingSubagentSessions = useUIStore((state) => state.allowPromptingSubagentSessions);
   const setAllowPromptingSubagentSessions = useUIStore((state) => state.setAllowPromptingSubagentSessions);
-  const savePastedImagesAsFiles = useUIStore((state) => state.savePastedImagesAsFiles);
-  const setSavePastedImagesAsFiles = useUIStore((state) => state.setSavePastedImagesAsFiles);
+  const attachmentSaveMode = useUIStore((state) => state.attachmentSaveMode);
+  const setAttachmentSaveMode = useUIStore((state) => state.setAttachmentSaveMode);
   const snippetPickerEnabled = useUIStore((state) => state.snippetPickerEnabled);
   const setSnippetPickerEnabled = useUIStore((state) => state.setSnippetPickerEnabled);
   const keepModelOnAgentSwitch = useUIStore((state) => state.keepModelOnAgentSwitch);
@@ -531,6 +531,22 @@ const ComposerTab: React.FC = () => {
             ))}
           </SettingsRadioGroup>
         </SettingsControlGroup>
+        <SettingsControlGroup
+          title={t('settings.openchamber.visual.field.attachmentSaveMode')}
+          settingsItem="chat.attachment-save-mode"
+        >
+          <SettingsRadioGroup aria-label={t('settings.openchamber.visual.field.attachmentSaveMode')}>
+            {(['none', 'pasted-images', 'all'] as const).map((mode) => (
+              <SettingsRadioOption
+                key={mode}
+                selected={attachmentSaveMode === mode}
+                onSelect={() => setAttachmentSaveMode(mode)}
+                label={t(`settings.openchamber.visual.field.attachmentSaveMode.${mode}`)}
+                description={mode === 'all' ? t('settings.openchamber.visual.field.saveAllAttachmentsAsFilesInfo') : undefined}
+              />
+            ))}
+          </SettingsRadioGroup>
+        </SettingsControlGroup>
         <div className={SETTINGS_OPTION_STACK_CLASS}>
           <SettingsCheckboxRow
             checked={allowPromptingSubagentSessions}
@@ -538,14 +554,6 @@ const ComposerTab: React.FC = () => {
             label={t('settings.openchamber.visual.field.allowPromptingSubagentSessions')}
             ariaLabel={t('settings.openchamber.visual.field.allowPromptingSubagentSessionsAria')}
             settingsItem="chat.subagent-read-only-banner"
-          />
-          <SettingsCheckboxRow
-            checked={savePastedImagesAsFiles}
-            onChange={setSavePastedImagesAsFiles}
-            label={t('settings.openchamber.visual.field.savePastedImagesAsFiles')}
-            ariaLabel={t('settings.openchamber.visual.field.savePastedImagesAsFiles')}
-            info={t('settings.openchamber.visual.field.savePastedImagesAsFilesInfo')}
-            settingsItem="chat.save-pasted-images"
           />
           <SettingsCheckboxRow
             checked={snippetPickerEnabled}

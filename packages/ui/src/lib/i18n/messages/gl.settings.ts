@@ -13,6 +13,10 @@ import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 export const settingsDict = {
+  'settings.openchamber.visual.field.attachmentSaveMode': 'Gardar anexos como ficheiros',
+  'settings.openchamber.visual.field.attachmentSaveMode.none': 'Non gardar',
+  'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Só imaxes pegadas',
+  'settings.openchamber.visual.field.attachmentSaveMode.all': 'Todos os anexos',
   "settings.machines.title": "Máquinas",
   "settings.machines.description": "Outros equipos con OpenChamber. As súas sesións aparecen nesta ventá e, no escritorio, tamén podes cambiar unha ventá a un deles ou abrilo na súa propia ventá.",
   "settings.machines.empty": "Aínda non hai máquinas. Engade unha coa súa ligazón de vinculación, o seu enderezo e contrasinal, ou por SSH.",
@@ -2644,6 +2648,8 @@ export const settingsDict = {
   "settings.openchamber.visual.field.showSplitAssistantMessageActionsTooltip": "Amosa Copiar resposta, Gardar como imaxe e Ler en voz alta nos bloques de texto do asistente que aparecen antes de chamadas a ferramentas posteriores dentro da mesma resposta.",
   "settings.openchamber.visual.field.allowPromptingSubagentSessionsAria": "Permitir enviar solicitudes ás sesións de subaxentes",
   "settings.openchamber.visual.field.allowPromptingSubagentSessions": "Permitir solicitudes nas sesións de subaxentes",
+  "settings.openchamber.visual.field.saveAllAttachmentsAsFiles": "Gardar todos os anexos como ficheiros",
+  "settings.openchamber.visual.field.saveAllAttachmentsAsFilesInfo": "Ao enviar unha mensaxe ou poñela na cola, gárdase unha copia temporal de cada anexo no equipo que executa OpenCode. O axente recibe a ruta do ficheiro xunto co contido que o modelo pode ler.",
   "settings.openchamber.visual.field.savePastedImagesAsFiles": "Gardar as imaxes pegadas como ficheiros",
   "settings.openchamber.visual.field.savePastedImagesAsFilesInfo": "Unha imaxe pegada ou anexada gárdase na máquina onde se executa OpenCode e a súa ruta engádese á mensaxe, para que o axente poida abrila, enviala ou editala. Un modelo que non le imaxes recíbeas como rutas aínda que esta opción estea desactivada.",
   "settings.openchamber.visual.field.keepModelOnAgentSwitch": "Manter o modelo e o nivel de razoamento ao cambiar de axente",

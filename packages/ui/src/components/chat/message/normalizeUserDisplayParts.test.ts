@@ -46,6 +46,7 @@ describe('normalizeUserDisplayParts', () => {
     expect(normalizeUserDisplayParts([audio, copy], generic)).toEqual([audio]);
     expect(normalizeUserDisplayParts([pathOnly], generic)).toEqual([pathOnly]);
     expect(normalizeUserDisplayParts([audio, otherText], generic)).toEqual([audio, otherText]);
+    expect(normalizeUserDisplayParts([otherText, copy], generic)).toEqual([otherText]);
   });
 
   test('a note is hidden next to a file mentioned by path, which the composer sends as text/plain until OpenCode reads it', () => {

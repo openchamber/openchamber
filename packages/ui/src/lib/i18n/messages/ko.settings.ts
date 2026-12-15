@@ -13,6 +13,10 @@ import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 export const settingsDict = {
+  'settings.openchamber.visual.field.attachmentSaveMode': '첨부 항목을 파일로 저장',
+  'settings.openchamber.visual.field.attachmentSaveMode.none': '저장하지 않음',
+  'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': '붙여넣은 이미지만',
+  'settings.openchamber.visual.field.attachmentSaveMode.all': '모든 첨부 항목',
   'settings.machines.title': "머신",
   'settings.machines.description': "OpenChamber를 실행하는 다른 컴퓨터입니다. 세션이 이 창에 표시되며, 데스크톱에서는 창을 전환하거나 별도 창에서 열 수도 있습니다.",
   'settings.machines.empty': "아직 머신이 없습니다. 페어링 링크, 주소와 비밀번호 또는 SSH로 머신을 추가하세요.",
@@ -2654,6 +2658,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.showSplitAssistantMessageActionsTooltip': '같은 응답에서 이후 도구 호출 앞에 나타나는 어시스턴트 텍스트 블록에 답변 복사, 이미지로 저장, 소리 내어 읽기 작업을 표시합니다.',
   'settings.openchamber.visual.field.allowPromptingSubagentSessionsAria': '하위 에이전트 세션에 프롬프트 허용',
   'settings.openchamber.visual.field.allowPromptingSubagentSessions': '하위 에이전트 세션에 프롬프트 허용',
+  'settings.openchamber.visual.field.saveAllAttachmentsAsFiles': '모든 첨부 항목을 파일로 저장',
+  'settings.openchamber.visual.field.saveAllAttachmentsAsFilesInfo': '메시지를 보내거나 대기열에 추가하면 OpenCode가 실행되는 컴퓨터에 각 첨부 파일의 사본이 임시로 저장됩니다. 에이전트는 모델이 읽을 수 있는 내용과 함께 파일 경로를 받습니다.',
   'settings.openchamber.visual.field.savePastedImagesAsFiles': '붙여넣은 이미지를 파일로 저장',
   'settings.openchamber.visual.field.savePastedImagesAsFilesInfo': '붙여넣거나 첨부한 이미지를 OpenCode가 실행되는 컴퓨터에 저장하고 메시지에 경로를 넣어, 에이전트가 파일을 열고, 보내고, 편집할 수 있게 합니다. 이미지를 읽을 수 없는 모델은 이 설정이 꺼져 있어도 이미지를 경로로 받습니다.',
   'settings.openchamber.visual.field.keepModelOnAgentSwitch': '에이전트를 전환해도 모델과 Thinking 수준 유지',

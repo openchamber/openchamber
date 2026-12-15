@@ -108,6 +108,10 @@ export const withoutRetiredSettings = (source: Record<string, unknown>): Record<
 
 export const flattenPreferences = (fields: PreferenceFields, surface: SettingsSurface | null = null): Record<string, unknown> => {
   const values: Record<string, unknown> = {};
+  const legacy = fields.savePastedImagesAsFiles?.value;
+  if (!Object.prototype.hasOwnProperty.call(fields, 'attachmentSaveMode') && typeof legacy === 'boolean') {
+    values.attachmentSaveMode = legacy ? 'pasted-images' : 'none';
+  }
   for (const [key, entry] of Object.entries(fields)) {
     if (!isProfileSettingsKey(key)) continue;
     const own = surface ? entry.surfaces?.[surface] : undefined;
@@ -132,6 +136,13 @@ export const buildPreferencesFields = (
   for (const [key, value] of Object.entries(document)) {
     if (value === undefined || !isProfileSettingsKey(key)) continue;
     const previous = previousFields[key];
+    if (key === 'attachmentSaveMode' && !previous) {
+      const legacy = previousFields.savePastedImagesAsFiles;
+      if (typeof legacy?.value === 'boolean' && value === (legacy.value ? 'pasted-images' : 'none')) {
+        fields[key] = { value, updatedAt: legacy.updatedAt };
+        continue;
+      }
+    }
     if (surface && isPerSurfaceSettingsKey(key)) {
       if (changed && !changed.has(key)) {
         if (previous) fields[key] = previous;
@@ -162,7 +173,7 @@ export const buildPreferencesFields = (
 export const instancePartOf = (document: Record<string, unknown>): Record<string, unknown> => {
   const instance: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(document)) {
-    if (value === undefined || isProfileSettingsKey(key)) continue;
+    if (value === undefined || isProfileSettingsKey(key) || key === 'savePastedImagesAsFiles') continue;
     instance[key] = value;
   }
   return instance;
@@ -179,10 +190,16 @@ export const profilePartOf = (document: Record<string, unknown>): Record<string,
 export const legacySettingsDocumentOf = (
   document: Record<string, unknown>,
   preferenceFields: PreferenceFields,
-): Record<string, unknown> => ({
-  ...instancePartOf(document),
-  ...flattenPreferences(preferenceFields),
-});
+): Record<string, unknown> => {
+  const profile = flattenPreferences(preferenceFields);
+  delete profile.attachmentSaveMode;
+  return { ...instancePartOf(document), ...profile };
+};
 
-export const seedPreferencesFrom = (document: Record<string, unknown>, now: number): PreferenceFields =>
-  buildPreferencesFields({}, document, now);
+export const seedPreferencesFrom = (document: Record<string, unknown>, now: number): PreferenceFields => {
+  const legacy = document.savePastedImagesAsFiles;
+  const settings = document.attachmentSaveMode === undefined && typeof legacy === 'boolean'
+    ? { ...document, attachmentSaveMode: legacy ? 'pasted-images' : 'none' }
+    : document;
+  return buildPreferencesFields({}, settings, now);
+};

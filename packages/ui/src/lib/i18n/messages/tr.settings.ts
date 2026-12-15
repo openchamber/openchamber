@@ -13,6 +13,10 @@ import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 export const settingsDict = {
+  'settings.openchamber.visual.field.attachmentSaveMode': 'Ekleri dosya olarak kaydet',
+  'settings.openchamber.visual.field.attachmentSaveMode.none': 'Kaydetme',
+  'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Yalnızca yapıştırılan görseller',
+  'settings.openchamber.visual.field.attachmentSaveMode.all': 'Tüm ekler',
   'settings.machines.title': "Makineler",
   'settings.machines.description': "OpenChamber çalıştıran diğer bilgisayarlar. Oturumları bu pencerede görünür; masaüstünde bir pencereyi onlara geçirebilir veya kendi penceresinde açabilirsiniz.",
   'settings.machines.empty': "Henüz makine yok. Eşleştirme bağlantısıyla, adres ve parolayla ya da SSH üzerinden bir makine ekleyin.",
@@ -2557,6 +2561,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.showSplitAssistantMessageActionsTooltip': 'Aynı yanıtta sonraki araç çağrılarından önce görünen asistan metin bloklarında Yanıtı Kopyala, Görsel olarak kaydet ve Sesli oku seçeneklerini göster.',
   'settings.openchamber.visual.field.allowPromptingSubagentSessionsAria': 'Subagent session\'lara prompt göndermeye izin ver',
   'settings.openchamber.visual.field.allowPromptingSubagentSessions': 'Subagent session\'lara prompt göndermeye izin ver',
+  'settings.openchamber.visual.field.saveAllAttachmentsAsFiles': 'Tüm ekleri dosya olarak kaydet',
+  'settings.openchamber.visual.field.saveAllAttachmentsAsFilesInfo': 'Mesajı gönderdiğinizde veya kuyruğa eklediğinizde her ekin geçici bir kopyası OpenCode’un çalıştığı makineye kaydedilir. Ajan, modelin okuyabildiği içerikle birlikte dosya yolunu da alır.',
   'settings.openchamber.visual.field.savePastedImagesAsFiles': 'Yapıştırılan görselleri dosya olarak kaydet',
   'settings.openchamber.visual.field.savePastedImagesAsFilesInfo': 'Yapıştırılan veya eklenen görsel, OpenCode\'un çalıştığı makineye kaydedilir ve yolu mesaja eklenir; böylece ajan onu açabilir, gönderebilir veya düzenleyebilir. Görsel okuyamayan bir model, bu seçenek kapalıyken de görselleri yol olarak alır.',
   'settings.openchamber.visual.field.keepModelOnAgentSwitch': 'Agent değiştirirken modeli ve düşünme düzeyini koru',
