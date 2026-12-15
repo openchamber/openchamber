@@ -18,7 +18,7 @@ import { guardKeyboard } from '@/lib/guests/frame-keyboard';
 import { createGuestFrameSubscriptions } from '@/lib/guests/frame-subscriptions';
 import { buildSessionMessage, errorResult, okResult, pushGuestHostState } from '@/lib/guests/host-bridge';
 import { answerMachineGuest } from '@/lib/guests/machine-bridge';
-import { allowMachineGuestChat, MACHINE_FRAME_CLICKED, machineFrameClickedSchema, machineFrameMessageSchema, machineGuestChatRequest } from '@/lib/guests/machine-client';
+import { allowMachineGuestChat, MACHINE_FRAME_PRESS_CHECK, machineFrameMessageSchema, machineFramePressReplySchema, machineGuestChatRequest } from '@/lib/guests/machine-client';
 import { machineGuestOfMode } from '@/lib/guests/machine-store';
 import { machinePathOf, nodeDirectoryKey } from '@/lib/locations/location';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
@@ -102,7 +102,9 @@ export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolat
       subscriptions.clearSubscriptions();
     };
     postRef.current = post;
-    const guard = () => guardKeyboard(frame, () => frame.contentWindow?.postMessage(MACHINE_FRAME_CLICKED, '*'), () => {
+    const guard = () => guardKeyboard(frame, (check) => {
+      frame.contentWindow?.postMessage({ type: MACHINE_FRAME_PRESS_CHECK, ...check }, '*');
+    }, () => {
       onKeyboardTakenRef.current();
       invocation?.finish(null);
     });
@@ -117,8 +119,11 @@ export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolat
     const guest = () => machineGuestOfMode(machinePluginMode(nodeId, guestId));
     const onMessage = (event: MessageEvent) => {
       if (!open || event.source !== frame.contentWindow) return;
-      const answered = machineFrameClickedSchema.safeParse(event.data);
-      if (answered.success) keyboard.answer(answered.data.clicked);
+      const answered = machineFramePressReplySchema.safeParse(event.data);
+      if (answered.success) {
+        keyboard.answer(answered.data.requestId, answered.data.pressed);
+        return;
+      }
       const parsed = machineFrameMessageSchema.safeParse(event.data);
       if (!parsed.success) return;
       const { message } = parsed.data;

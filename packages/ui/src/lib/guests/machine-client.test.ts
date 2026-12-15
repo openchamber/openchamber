@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
-import { MACHINE_FRAME_CLICKED, machineFrameDocument } from './machine-client';
+import { MACHINE_FRAME_PRESS_CHECK, machineFrameDocument } from './machine-client';
 
-type Passed = string | { clicked: boolean; type?: string; message?: Passed };
+type PressCheck = { type: string; requestId: number; since: number; until: number };
+type Passed = string | PressCheck | { type: string; clicked: boolean }
+  | { requestId: number; pressed: boolean } | { message: Passed; clicked: boolean };
 
 let dom: Window;
 beforeEach(() => { dom = new Window(); });
@@ -27,27 +29,66 @@ test('a machine\'s page runs in a frame of a frame, and the outer one lets it go
   expect(document.querySelectorAll('script')).toHaveLength(1);
 });
 
-test('the outer frame says whether the click was in it, and passes nothing on from elsewhere', () => {
-  const script = new dom.DOMParser().parseFromString(machineFrameDocument('<p>Page</p>'), 'text/html').querySelector('script')?.textContent ?? '';
+test('the bridge counts only a trusted press from the current focus transfer', () => {
+  const document = new dom.DOMParser().parseFromString(machineFrameDocument('<p>Page</p>'), 'text/html');
+  const script = document.querySelector('script')?.textContent ?? '';
+  const pageDocument = new dom.DOMParser().parseFromString(document.querySelector('iframe')?.getAttribute('srcdoc') ?? '', 'text/html');
+  const tracker = pageDocument.querySelector('script')?.textContent ?? '';
   const heard: { to: string; data: Passed }[] = [];
   const windowOf = (to: string) => ({ postMessage: (data: Passed) => { heard.push({ to, data }); } });
   const page = windowOf('page');
   const host = windowOf('host');
-  let listen = (event: { source: object; data: Passed }) => { throw new Error(`Nothing hears ${event.data}`); };
+  type Port = { onmessage?: (event: { data: number }) => void };
+  type Message = { source: ReturnType<typeof windowOf>; data: Passed; ports: Port[] };
+  let receive: (event: Message) => void = () => {};
+  const listen = (source: Message['source'], data: Passed, ports: Port[] = []) => receive({ source, data, ports });
   const userActivation = { isActive: false };
-  new Function('addEventListener', 'document', 'parent', 'navigator', script)(
-    (_type: string, listener: typeof listen) => { listen = listener; }, { querySelector: () => ({ contentWindow: page }) }, host, { userActivation },
+  const timers = new Set<() => void>();
+  new Function('addEventListener', 'document', 'parent', 'navigator', 'setTimeout', 'clearTimeout', script)(
+    (_type: string, listener: typeof receive) => { receive = listener; },
+    { querySelector: () => ({ contentWindow: page }) }, host, { userActivation },
+    (run: () => void) => { timers.add(run); return run; },
+    (run: () => void) => timers.delete(run),
   );
-  listen({ source: page, data: { clicked: true, type: 'hello' } });
-  listen({ source: host, data: MACHINE_FRAME_CLICKED });
+  const port: Port = {};
+  class PointerEvent {
+    constructor(readonly isTrusted: boolean, private readonly time: number) {}
+    get timeStamp() { return this.time; }
+  }
+  let pointerDown: (event: PointerEvent) => void = () => {};
+  new Function('addEventListener', 'parent', 'MessageChannel', 'Event', 'performance', tracker)(
+    (_type: string, listener: typeof pointerDown) => { pointerDown = listener; },
+    { postMessage: (data: Passed, _origin: string, ports: Port[]) => listen(page, data, ports) },
+    class { port1 = { postMessage: (data: number) => port.onmessage?.({ data }) }; port2 = port; },
+    PointerEvent, { timeOrigin: 100 },
+  );
+
+  const check = (requestId: number, since: number, until: number) => listen(host, { type: MACHINE_FRAME_PRESS_CHECK, requestId, since, until });
+  const expire = () => { for (const run of [...timers]) run(); };
+  const forgedPort: Port = {};
+  listen(page, 'press-port', [forgedPort]);
+  expect(forgedPort.onmessage).toBeUndefined();
+  listen(page, { clicked: true, type: 'hello' });
   userActivation.isActive = true;
-  listen({ source: page, data: MACHINE_FRAME_CLICKED });
-  listen({ source: host, data: 'answer' });
-  listen({ source: windowOf('other'), data: 'other' });
+  pointerDown(new PointerEvent(true, 10));
+  check(1, 120, 130);
+  pointerDown(new PointerEvent(false, 25));
+  expire();
+  check(2, 135, 145);
+  pointerDown(new PointerEvent(true, 40));
+  expire();
+  check(3, 150, 160);
+  pointerDown(new PointerEvent(true, 65));
+  expire();
+  listen(page, MACHINE_FRAME_PRESS_CHECK);
+  listen(host, 'answer');
+  listen(windowOf('other'), 'other');
   expect(heard).toEqual([
     { to: 'host', data: { message: { clicked: true, type: 'hello' }, clicked: false } },
-    { to: 'host', data: { clicked: false } },
-    { to: 'host', data: { message: MACHINE_FRAME_CLICKED, clicked: true } },
+    { to: 'host', data: { requestId: 1, pressed: false } },
+    { to: 'host', data: { requestId: 2, pressed: true } },
+    { to: 'host', data: { requestId: 3, pressed: false } },
+    { to: 'host', data: { message: MACHINE_FRAME_PRESS_CHECK, clicked: true } },
     { to: 'page', data: 'answer' },
   ]);
 });
