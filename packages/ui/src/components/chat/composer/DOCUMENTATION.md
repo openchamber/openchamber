@@ -1902,14 +1902,16 @@ command can leave the queue untouched and delivery can take only part of it.
   projects. Both headings take the template from `useDraftHeading` and put
   the name at its `{project}` placeholder, never at the first match in the
   finished sentence.
-- The draft target row (machine, project, worktree) shows each picker's label
-  whole or folds it to its icon; it never truncates them together.
-  `useFittingLabels` (`hooks/useFittingLabels.ts`) folds the machine label
-  first, then the branch, then the project, and brings a label back, last
-  folded first, once the row has room for it whole. A label is capped at
-  16rem, so one very long branch name truncates instead of folding every
-  label. The worktree's uncommitted-changes mark is a dot after the label; its
-  tooltip carries the explanation.
+- The draft target row (machine, project, worktree) on both desktop and mobile
+  shows each picker's label whole or folds it to its icon; it never truncates
+  them together. `useFittingLabels` (`hooks/useFittingLabels.ts`) folds the
+  machine label first, then the branch, then the project, and brings a label
+  back, last folded first, once the row has room for it whole. Desktop caps a
+  label at 16rem; mobile marks the row as an `@container` and caps each label
+  at `min(16rem, 32cqw)` so one long name truncates to the row's own width
+  instead of folding every trigger on a narrow phone or beside an open sidebar.
+  The worktree's uncommitted-changes mark is a dot after the label; on desktop
+  its tooltip carries the explanation.
 
 ### Why fold whole labels and not shrink every trigger
 
