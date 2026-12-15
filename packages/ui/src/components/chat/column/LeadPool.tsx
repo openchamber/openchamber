@@ -6,7 +6,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import type { LeadDirection } from './useOverview';
-import { queueSchema, taskSchema, usePoolDetails, type PoolRequest } from '@/hooks/usePoolDetails';
+import { queueSchema, taskSchema, usePoolDetails } from '@/hooks/usePoolDetails';
 
 type Task = z.infer<typeof queueSchema>['tasks'][number];
 type Props = {
@@ -28,9 +28,12 @@ function ReadState({ failed, reload, loading }: { failed: boolean; reload: () =>
   return loading ? <Spinner className="my-2 size-4" /> : null;
 }
 
-function TaskDetails({ request, directory, task }: { request: PoolRequest; directory: string; task: Task }) {
+function TaskDetails({ request, directory, task }: { request: z.infer<typeof queueSchema>; directory: string; task: Task }) {
   const { t } = useI18n();
-  const { data, failed, reload } = usePoolDetails(request, directory, taskSchema, task.key);
+  const detail = request.details;
+  const supplied = detail?.key === task.key && detail.poolId === request.poolId && detail.sessionId === request.sessionId
+    && detail.revision === request.revision ? detail : undefined;
+  const { data, failed, reload } = usePoolDetails(request, directory, taskSchema, task.key, undefined, supplied);
   return <div className="space-y-2 px-2 pb-2.5 whitespace-pre-wrap">
     <ReadState failed={failed} reload={reload} loading={!data || data.revision < request.revision} />
     {data && data.revision >= request.revision ? <>
@@ -53,7 +56,7 @@ function Queue({ sessionId, directory, pool, status, open }: Props) {
   const { t } = useI18n();
   const [selected, select] = React.useState<string>();
   const [limits, setLimits] = React.useState<Partial<Record<Task['state'], number>>>({});
-  const { data, failed, reload } = usePoolDetails({ sessionId, poolId: pool.poolId, revision: pool.revision }, directory, queueSchema);
+  const { data, failed, reload } = usePoolDetails({ sessionId, poolId: pool.poolId, revision: pool.revision }, directory, queueSchema, undefined, selected);
   return <div className="space-y-3 px-2 pb-2">
     <ReadState failed={failed} reload={reload} loading={!data || data.revision < pool.revision} />
     {data ? groups.map(state => {

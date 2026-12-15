@@ -275,6 +275,21 @@ export function aggregateLiveSessionStatuses(states: Iterable<LiveStateSlice>): 
   return statuses
 }
 
+const indexes = new WeakMap<State['session'], Map<string, Session>>()
+
+export function indexedSession(sessions: State['session'], id: string) {
+  let index = indexes.get(sessions)
+  if (!index) {
+    index = new Map()
+    for (const session of sessions) {
+      const key = session.id
+      if (!index.has(key)) index.set(key, session)
+    }
+    indexes.set(sessions, index)
+  }
+  return index.get(id)
+}
+
 export function findLiveSession(states: Iterable<LiveStateSlice>, sessionID?: string | null): Session | undefined {
   if (!sessionID) {
     return undefined
@@ -282,7 +297,7 @@ export function findLiveSession(states: Iterable<LiveStateSlice>, sessionID?: st
 
   let match: Session | undefined
   for (const state of states) {
-    const session = state.session.find((candidate) => candidate.id === sessionID)
+    const session = indexedSession(state.session, sessionID)
     if (!session) {
       continue
     }

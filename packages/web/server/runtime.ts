@@ -1137,7 +1137,7 @@ const { guestInstructions, guestAgentContext, sessionLead, sessionKnowledgeRunti
   readStoredSessionMetadata, updateSessionMetadataWith, persistSessionMetadataPatch,
   pendingRequests: sessionRuntime.getPendingBlockingRequestsSnapshot,
   listPools: (id): ReturnType<OverviewSources['listPools']> => poolRuntime.list(id),
-  readPool: (id, poolId, key) => poolRuntime.details(id, poolId, key),
+  readPool: (id, poolId, key, selectedKey) => poolRuntime.details(id, poolId, key, selectedKey),
   executing: (id) => poolRuntime.executing(id),
   readWatch: (id, after): ReturnType<OverviewSources['readWatch']> => watchRuntime.readQuota(id, after),
   resolveSessionDirectory: (sessionID) => openChamberControlService.resolveSessionDirectory(sessionID),
@@ -1188,7 +1188,7 @@ const globalMessageStreamHub = createGlobalMessageStreamHub({
   deltaCoalesceWindowMs: resolveDeltaCoalesceWindowMs(),
 });
 
-const sessionIndexRuntime = createSessionIndexRuntime({ buildOpenCodeUrl, getOpenCodeAuthHeaders, globalEventHub: globalMessageStreamHub, hiddenSessions, readArchiveOverlay: () => openChamberSessionService.archiveStore.getAll({ requireComplete: true }) });
+const sessionIndexRuntime = createSessionIndexRuntime({ buildOpenCodeUrl, getOpenCodeAuthHeaders, globalEventHub: globalMessageStreamHub, hiddenSessions, observeHidden: sessionLead.observeReview, readArchiveOverlay: () => openChamberSessionService.archiveStore.getAll({ requireComplete: true }) });
 const routingRuntime = createRoutingRuntime({
   dataDir: OPENCHAMBER_DATA_DIR,
   buildOpenCodeUrl,
@@ -1323,8 +1323,8 @@ const workflowRuntime = createWorkflowServices({
   dataDir: OPENCHAMBER_DATA_DIR, fsPromises, path,
   agentSessions: workflowAgentSessions, machines: machineAgentPort,
   postSynthetic: workflowAgentSessions.postSynthetic,
-  broadcast: (event) => {
-    if (event.type === 'openchamber:workflow-run') sessionLead.workflow(event.properties.run);
+  broadcast: (event, identity) => {
+    if (event.type === 'openchamber:workflow-run') sessionLead.workflow(event.properties.run, identity);
     broadcastOpenChamberUiEvent(event);
   },
   isEnabled: isWorkflowToolEnabled,
@@ -1335,7 +1335,7 @@ const workflowRuntime = createWorkflowServices({
   extensionWaits: extensionWaitsRuntime, prWatch: prWatchRuntime, openCodeHub: globalMessageStreamHub,
   webhooks: createWebhookServerOptions({ crypto, relayKeyStore, readSettings: readSettingsFromDiskMigrated }),
 });
-const poolRuntime = createPoolServer(OPENCHAMBER_DATA_DIR, workflowAgentSessions, workflowRuntime, openCodeSessionClient, readSettingsFromDiskMigrated, (id) => { sessionLead.poolChanged(id); });
+const poolRuntime = createPoolServer(OPENCHAMBER_DATA_DIR, workflowAgentSessions, workflowRuntime, openCodeSessionClient, readSettingsFromDiskMigrated, (id, pool) => { sessionLead.poolChanged(id, pool); });
 setWorkflowAgentResultHandler(poolRuntime.receive);
 const sharePageServices = startSharePages({
   crypto, fsPromises, path, dataDir: OPENCHAMBER_DATA_DIR, relayKeyStore, readSettings: readSettingsFromDiskMigrated,

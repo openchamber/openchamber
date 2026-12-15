@@ -1,6 +1,14 @@
 # Chat column
 
-In direction details, `LeadAgentWait` uses the sidebar's activity indicator
+The strip and panel share the digest by metadata identity and the reply history
+by immutable message array. Only confirmed tail inserts and changes to unrelated
+roles carry that history forward. A replacement, prepend or rewind rebuilds it.
+Overview combines live signals in one read window. Brief listens to its own write
+event and reconnect. Compact directions keep navigation labels and machine IDs;
+only the selected direction loads its full records. Pool refresh includes the
+selected task, while opening a task alone uses the single-key read.
+
+In direction details, `useAgentWaits` supplies the sidebar's activity indicator
 and priority resolver. Filter the live sources by the assignment window and
 its eligible descendants before resolving priority. Working comes from the
 same server membership as Active agents and takes the slot while active.
@@ -175,6 +183,10 @@ Virtualized row remounts can cancel a long smooth scroll before its target. Prom
 Chat reads `metadata.openchamber.leadPublished` by assistant ID on both live updates and history loads. Only a successful, finished background answer contributes its text at its original position. A display-only boundary keeps it from replacing the previous direct reply or sharing its copy action. Activity still reads the original transcript once.
 
 Rendered pages and complete UI blocks are addressed to the reader even when the lead stops before publishing text. Project those parts in place under their original message and call IDs so form state survives a view switch. A later publication replaces that projection, and the live tail must never substitute unfiltered parts for it. In lead Chat a settled form stays visible even on a direct turn. A reply block's recorded answer opens a human exchange without a second prompt bubble.
+
+### Why the live message has a slot in the lead projection
+
+The ordered pass decides who owns the streaming message at its own position. A newer input may have changed who owns the end of the transcript. Direct text streams through the regular live tail. A page change or a possible closing fence updates the background slot without classifying the history again. Compare appends with the last **read**, not the last displayed text: several private chunks may separate two visible changes. Markdown still decides whether the candidate really draws. A replacement snapshot has no append guarantee, even with the same ID.
 
 ### Why ArrowUp and ArrowDown step over prompts and not over every turn
 

@@ -31,6 +31,18 @@ entries (`../session-knowledge/`), the control service routes the actions
 
 ### Decisions and Overview
 
+- Workflow announcements keep their public summary. The server passes run
+  identity separately so `roster` can compare the last committed remote
+  members for that run. Apply changes in one transaction; only then publish
+  invalidations and advance the comparison point. Disconnect discards it.
+- Live sessions and background jobs track their path to a lead, including
+  a missing ancestor. Revisit that branch on a tree change. A full rebuild
+  reconciles all paths. A ready, empty lead index skips activity recovery;
+  adding the first lead must recover jobs and sessions already running.
+- Pool events carry one committed summary. Only a complete owner listing
+  can remove a missing pool. Reconcile reservations and remote members per
+  pool so one update cannot settle workers in its siblings.
+
 - `lead.poolDetails` is a user read, never an agent action. Validate the
   lead before reading its pool. The overview carries only pool summaries
   and revisions. See `../pools/DOCUMENTATION.md` for the two detail levels.
@@ -84,6 +96,47 @@ at least 15 minutes after the attempt started. Failures keep the previous succes
 Writing a summary does not change its own inputs.
 
 ### Directions and team statistics
+
+`lead.overview` without selectors keeps the full response. `compact: true`
+on Overview, refresh or strategy returns direction previews (including results,
+stats and machine-qualified session labels). `directionId` reads one complete
+direction or null. With `compact: true`, `before` returns just the decision
+page. A successful brief write emits `openchamber:lead-brief-changed` for that
+session independently of statistics.
+
+### Why activity changes reuse history
+
+The projection belongs to one server instance and lead. Its bounded working
+set holds indexed intervals and assignments, not a copy per client. Refresh
+only the changed member's persisted tail, keeping the live interval separate
+from minute checkpoints. Rebuild affected rows on transitions and advance
+the union once while a matching live span remains open. A measured parent
+does not inherit its next turn. A descendant's live state can still change
+whether its own usage was contained in a measured window.
+
+Structure, ownership, assignment changes, index replacement, external database
+writes and reconnect invalidate historical inputs. Usage and idle changes use
+a dedicated index listener, never the session-list notification channel.
+Evidence pages deduplicate citations, assignments and Pool membership before
+applying the per-direction limit. An older client can still request every
+direction in one query batch. On restart SQLite supplies history and only
+new live observations supply activity.
+
+Keep up to four owners with a five-minute reuse window. Above 10,000 workers,
+500 directions, 50,000 assignment and measurement rows or 100,000 intervals,
+serve the complete result without retaining the projection. Retain only the
+last detail page per owner, up to 500,000 serialized characters. Remote waits
+also depend on background events that can change without a status transition,
+so those pages are read fresh. An older decision page never asks for a tree.
+
+### Why publication recovery walks once per owner
+
+Several staged steps can belong to the same chat. A descending walk keeps
+the nearest idle marker and at most two intervening non-system steps: a
+second step already rules out publication. Another idle during the walk
+requests one follow-up, so a newly completed turn is not lost.
+
+### Directions and team statistics: attribution
 
 Track IDs survive closure. Reusing one resumes that direction. Pass
 `directionId` with an owned create or a send with result delivery. The hub
@@ -157,6 +210,10 @@ with nonzero or unknown usage and no observed interval, not missing minutes.
   provider access and `review_read` and `review_submit`. The context hook
   removes unrelated tools, instructions and injected user messages. Ordinary
   sessions do not see either private tool.
+- The shared session index reports hidden private reviews, including those
+  left by a crash. There is no second list walk. Before deleting an expired
+  candidate, recheck its ID, agent, hidden mark, kind and expiry. Keep failed
+  deletes for retry and cancel scheduled cleanup on disconnect.
 - Only a live review ID can use the authenticated callback. Its server closure
   fixes the owner, upper sequence and interval. The first input includes
   interval counts, queue changes, waiting episodes and their first reports.

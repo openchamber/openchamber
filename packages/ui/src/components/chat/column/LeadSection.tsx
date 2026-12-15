@@ -11,7 +11,7 @@ const sections = {
 } as const;
 
 export function LeadSection({ kind, count, more, children }: {
-  kind: keyof typeof sections; count?: number; more?: boolean; children: React.ReactNode;
+  kind: keyof typeof sections; count?: number; more?: boolean; children: () => React.ReactNode;
 }) {
   const { t, locale } = useI18n();
   const [expanded, setExpanded] = React.useState(false);
@@ -28,7 +28,7 @@ export function LeadSection({ kind, count, more, children }: {
           <Icon name={expanded ? 'arrow-down-s' : 'arrow-right-s'} className={cn('ms-auto size-4 shrink-0 text-muted-foreground', !expanded && 'rtl:rotate-180')} aria-hidden="true" />
         </button>
       </h3>
-      {expanded ? <div className="pb-2">{children}</div> : null}
+      {expanded ? <div className="pb-2">{children()}</div> : null}
     </section>
   );
 }

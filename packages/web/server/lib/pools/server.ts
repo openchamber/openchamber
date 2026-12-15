@@ -15,7 +15,7 @@ export function createPoolServer(
   workflows: ReturnType<typeof createWorkflowServices>,
   client: () => SessionClient,
   settings: () => Promise<SettingsDocument>,
-  changed: (owner: string) => void,
+  changed: Parameters<typeof createPoolRuntime>[0]['changed'],
 ) {
   const mailbox = createPoolMailbox();
   const enabled = async () => (await settings()).agentControlToolEnabled !== false;

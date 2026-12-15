@@ -125,12 +125,13 @@ function publication(record: Entry, full: boolean, blocks?: Blocks): Entry[] {
   return entries;
 }
 
-export function leadConversation(records: Entry[], published?: ReturnType<typeof leadPublications>, blocks?: Blocks) {
+export function leadConversation(records: Entry[], published?: ReturnType<typeof leadPublications>, blocks?: Blocks, streamingId?: string | null) {
   const observe = createLeadRun();
   let background = false;
   let hasHuman = false;
   let context: Entry[] = [];
   const messages: Entry[] = [];
+  let stream: { record: Entry; index: number; count: number; background: boolean; full: boolean } | undefined;
   for (const record of records) {
     const message = record.info;
     const input = leadInput(message);
@@ -143,15 +144,28 @@ export function leadConversation(records: Entry[], published?: ReturnType<typeof
     } else if (input === 'background') {
       context = [];
     } else if (message.role === 'assistant' || message.role === 'idle') {
-      if (!background) messages.push(directEntry(record));
-      else if (message.role === 'assistant') {
-        const full = published?.[message.id] === true && message.finish === 'stop'
+      const index = messages.length;
+      const full = message.role === 'assistant' && published?.[message.id] === true && message.finish === 'stop'
           && message.time.completed !== undefined && !message.error && !message.closedLocally;
-        messages.push(...publication(record, full, blocks));
+      if (!background) messages.push(directEntry(record));
+      else if (message.role === 'assistant') messages.push(...publication(record, full, blocks));
+      if (message.role === 'assistant' && message.id === streamingId) {
+        stream = { record, index, count: messages.length - index, background, full };
       }
     } else if (message.role === 'synthetic' && readContextPart({ type: 'text', metadata: message.metadata })) {
       context.push(record);
     }
   }
-  return { messages, hasHuman, background };
+  return { messages, hasHuman, background, stream };
+}
+
+export function withLeadStream(base: ReturnType<typeof leadConversation>, parts: Part[], blocks?: Blocks) {
+  const slot = base.stream;
+  if (!slot || (slot.record.parts === parts && !blocks)) return base;
+  const record = { ...slot.record, parts };
+  const entries = slot.background ? publication(record, slot.full, blocks) : [directEntry(record)];
+  if (!entries.length && !slot.count) return base;
+  const messages = base.messages.slice();
+  messages.splice(slot.index, slot.count, ...entries);
+  return { ...base, messages };
 }

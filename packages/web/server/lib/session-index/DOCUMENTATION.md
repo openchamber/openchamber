@@ -15,6 +15,11 @@ sessions, the chat-folder cleanup's inventory, the lead sleep scheduler
 on connect and the permission modes an app older than the server reads,
 `../permission-auto-accept/legacy-clients.ts`).
 
+Publish the lead lookup before notifying listeners: the first lead after an
+empty snapshot starts live recovery inside that notification. The index
+passes hidden review candidates to the lead service as each page arrives;
+the service checks the current record again before cleanup.
+
 `index.ts` keeps the entries; `runtime.ts` connects it to OpenCode and the global
 event stream and hands its answers to the consumers; `routes.ts` serves them to
 clients (`GET /api/openchamber/session-index/children`, capability
@@ -85,6 +90,13 @@ the directory to resolve only the active children in its own scope (`packages/ui
   `machineSessions`).
 
 ## Decisions
+
+### Why usage has a separate listener
+
+Overview needs a worker's latest usage, idle boundary and pool membership
+even when none of the listed fields changed. `onUsage` invalidates only
+those projections. Publishing a general list change on every step would
+wake unrelated consumers such as folder sync.
 
 ### Why the sleep scheduler uses the index
 

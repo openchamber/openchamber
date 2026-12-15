@@ -5,6 +5,7 @@ import { reviewPage, reviewResult } from './review-contract.js';
 import { REVIEW_AGENT, REVIEW_SYSTEM, reviewPermissions } from '../opencode/review-plugin.js';
 import { waitForPluginList } from '../opencode/location-plugins.js';
 import type { reviewContext } from './review.js';
+import type { JsonValue } from '../shared/json-values.js';
 
 const agent = z.object({ data: z.object({ id: z.literal(REVIEW_AGENT), hidden: z.literal(true), system: z.literal(REVIEW_SYSTEM) }) });
 export const reviewCallback = z.strictObject({ sessionID: z.string(), tool: z.enum(['review_read', 'review_submit']), input: z.json() });
@@ -13,39 +14,81 @@ type Target = { directory: string; model: string; variant?: string | undefined }
 type Options = Parameters<typeof dreamRequest>[0] & { hide: (id: string) => void };
 const MAX_CHARS = 60_000;
 const KIND = 'lead-review';
+const privateReview = z.object({ id: z.string(), agent: z.literal(REVIEW_AGENT), metadata: z.object({
+  hidden: z.literal(true), openchamber: z.object({ kind: z.literal(KIND), expires: z.number() }),
+}) });
 export function createReviewSessions({ hide, ...options }: Options) {
   const request = dreamRequest({ ...options, requestTimeoutMs: 10_000 });
   const active = new Map<string, (tool: string, input: z.infer<typeof reviewCallback>['input']) => object>();
   const handle = (args: z.infer<typeof reviewCallback>) => {
     return active.get(args.sessionID)?.(args.tool, args.input);
   };
-  const remove = async (id: string) => {
-    await request('DELETE', `/api/session/${encodeURIComponent(id)}`);
+  const pending = new Map<string, number>();
+  let connection: AbortSignal | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cleaning = false;
+  const schedule = () => {
+    clearTimeout(timer);
+    const signal = connection;
+    if (cleaning || !signal || signal.aborted || !pending.size) return;
+    let next = Infinity;
+    for (const expiry of pending.values()) next = Math.min(next, expiry);
+    timer = setTimeout(() => void clean(signal), Math.min(2_000_000_000, Math.max(1, next - Date.now())));
+    timer.unref?.();
   };
-  const sweep = async (signal: AbortSignal) => {
-    let cursor = '';
-    let nextExpiry = 0;
-    for (let i = 0; i < 10; i++) {
-      const result = z.object({ data: z.array(z.unknown()), next: z.string().nullish() }).parse(
-        await request('GET', `/api/session?limit=200&cursor=${encodeURIComponent(cursor)}`, { signal }));
-      for (const row of result.data) {
-        const record = z.object({ id: z.string(), agent: z.literal(REVIEW_AGENT), metadata: z.object({
-          hidden: z.literal(true), openchamber: z.object({ kind: z.literal(KIND), expires: z.number() }),
-        }) }).safeParse(row).data;
-        if (!record || active.has(record.id)) continue;
-        hide(record.id);
-        if (record.metadata.openchamber.expires > Date.now()) {
-          nextExpiry = Math.max(nextExpiry, record.metadata.openchamber.expires);
+  const clean = async (signal: AbortSignal) => {
+    cleaning = true;
+    try {
+      for (const [id, expires] of pending) {
+        if (signal.aborted) return;
+        if (expires > Date.now()) continue;
+        if (active.has(id)) {
+          pending.delete(id);
           continue;
         }
-        await remove(record.id);
+        try {
+          const route = `/api/session/${encodeURIComponent(id)}`;
+          const answer = await request('GET', route, { signal });
+          const current = z.object({ data: privateReview }).safeParse(answer).data?.data;
+          if (current?.id === id && !active.has(id)) {
+            if (current.metadata.openchamber.expires > Date.now()) {
+              pending.set(id, current.metadata.openchamber.expires);
+              continue;
+            }
+            await request('DELETE', route, { signal });
+          }
+          pending.delete(id);
+        } catch (error) {
+          if (signal.aborted) return;
+          if (z.object({ statusCode: z.literal(404) }).safeParse(error).success) pending.delete(id);
+          else pending.set(id, Date.now() + 30_000);
+        }
       }
-      if (!result.next) break;
-      cursor = result.next;
+    } finally {
+      cleaning = false;
+      schedule();
     }
-    if (nextExpiry && !signal.aborted) {
-      await delay(Math.min(200_000, Math.max(1, nextExpiry - Date.now())), undefined, { signal, ref: false }).catch(() => undefined);
-      if (!signal.aborted) await sweep(signal);
+  };
+  const observe = (value: JsonValue) => {
+    const record = privateReview.safeParse(value).data;
+    if (!record || active.has(record.id)) return;
+    pending.set(record.id, record.metadata.openchamber.expires);
+    schedule();
+  };
+  const connect = (signal: AbortSignal) => {
+    connection = signal;
+    signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+    schedule();
+  };
+  const remove = async (id: string) => {
+    try {
+      await request('DELETE', `/api/session/${encodeURIComponent(id)}`);
+      pending.delete(id);
+    } catch (error) {
+      pending.set(id, Date.now() + 30_000);
+      throw error;
+    } finally {
+      schedule();
     }
   };
   const run = async ({ directory, model, variant }: Target, context: ReturnType<typeof reviewContext>, cancel: AbortSignal) => {
@@ -115,5 +158,5 @@ export function createReviewSessions({ hide, ...options }: Options) {
       await remove(id);
     }
   };
-  return { run, sweep, handle };
+  return { run, observe, connect, handle };
 }

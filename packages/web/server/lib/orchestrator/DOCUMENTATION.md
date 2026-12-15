@@ -27,3 +27,8 @@ The version commits with all three imports. Failure rolls back the schema
 and data and propagates to the caller. Fix the source and retry. Once the
 version commits, retained originals cannot repopulate deleted records on
 restart. Future schema changes belong here, never in a feature's opener.
+
+Version 8 splits each owner snapshot into one `lead_pool_rows` record per
+pool, preserving newest-first fallback order. The pool body stays canonical.
+`pool_schedule` is a revision-matched projection, never an independent
+source of claims. Both migrations and regular writes commit atomically.

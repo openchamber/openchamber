@@ -65,6 +65,7 @@ export interface SessionControlExecute {
 
 export interface ControlInput {
   poolId?: unknown;
+  selectedKey?: unknown;
   pool?: unknown;
   name?: unknown;
   title?: unknown;
@@ -112,6 +113,7 @@ export interface ControlInput {
   leads?: unknown;
   brief?: unknown;
   before?: unknown;
+  compact?: unknown;
   topic?: unknown;
   decision?: unknown;
   supersedes?: unknown;

@@ -309,6 +309,10 @@ A machine answers a hub from its own state only; see `../node-self/DOCUMENTATION
 
 ## Delegation
 
+The open delegation lookup uses both node and session. Replace it and the
+team list together after a successful load or write. Team list identity is
+stable between commits so lead statistics can reuse unchanged edges.
+
 An agent on the hub starts a session on a machine with `session.create` and `target: { kind: 'node', node: <id or name> }` or `{ kind: 'auto' }`; without `target`, or with `{ kind: 'local' }`, the session is local as before. `target` is an open union: an unknown kind is a usage error (400), so a later kind adds a branch. The control service hands every action of an agent to `machine-work.ts` first (`machineWork` in `wiring.ts`, which answers 503 while no machines runtime is up for an action that needs one); a request a hub sends to this server never goes through it, since a hub's request is answered from this server's own state.
 
 - **Starting** (`delegation.ts`). A machine folder key is used as given. Otherwise the caller's repository identity must match exactly one project folder on the machine. A missing project points the caller to the project menu's **Use on a machine…** command. An explicit attempt on a cold relay waits for route acquisition within the request deadline. The hub forwards the parsed create input, with `requireSlot` for Auto and `remoteOwner: { sessionId, ownWork?, returnResult?, chosenByAuto? }` for ownership or results. The omitted booleans keep the legacy behavior for that envelope. `ownWork` creates an owner; `returnResult: false` leaves that child silent. `returnResult: true` without `ownWork` registers a one-turn result and gives the session no owner. The hub records ownership or pending delivery before answering; a failed registry write reports the created session ID. A lead, a sidebar folder and `wait` are refused for a machine. The answer carries `directory` as the machine's key and `workDirectory` as the folder on the machine. Before the first prompt, the machine tells the session its actual working directory, including any new worktree, and how to resolve files the hub names.

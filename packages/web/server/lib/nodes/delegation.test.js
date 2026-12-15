@@ -304,6 +304,8 @@ describe('starting a session on a machine', () => {
     });
     expect(hub.machines[ISLAND.id].controlCalls[0]).toEqual({ action: 'session.create', input: { directory: '/srv/app', prompt: 'Fix it', remoteOwner: { sessionId: 'ses_parent' } } });
     expect(hub.delegations.find(ISLAND.id, 'ses_island1')).toMatchObject({ parentSessionId: 'ses_parent', recipient: { kind: 'session', sessionId: 'ses_parent' } });
+    expect(hub.delegations.team()).toBe(hub.delegations.team());
+    expect(hub.delegations.find('other', 'ses_island1')).toBeNull();
     expect(hub.reread).toHaveBeenCalledWith(ISLAND.id);
     expect(hub.here).not.toHaveBeenCalled();
   });

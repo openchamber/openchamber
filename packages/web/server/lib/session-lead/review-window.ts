@@ -36,12 +36,18 @@ export function reviewWindow(journal: LeadJournal, owner: string, through: numbe
   ), spans AS (
     SELECT member,episode,closed,MIN(at) AS first,MAX(at) AS last,MIN(sequence) AS firstSeq,COUNT(*) AS repeats FROM groups WHERE state='waiting' GROUP BY member,episode
   )`;
-  const waits = db.get(`${episodes} SELECT COUNT(*) AS episodes,MAX(repeats) AS maxReportsInOneEpisode,
+  const rows = db.all(`${episodes}, relevant AS MATERIALIZED (
+    SELECT * FROM spans WHERE closed IS NULL OR closed>=?
+  ), totals AS (SELECT COUNT(*) AS episodes,MAX(repeats) AS maxReportsInOneEpisode,
     MAX(last-first) AS longestSpanBetweenWaitingReportsMs,MAX(closed-MAX(first,?)) AS longestClosedStatusMs,
     MAX(CASE WHEN closed IS NULL THEN ?-first END) AS oldestUnresolvedStatusAgeMs
-    FROM spans WHERE closed IS NULL OR closed>=?`, [owner, through, end, since, end, since]);
-  const starts = db.all(`${episodes} SELECT body,first,last,closed,repeats FROM spans JOIN lead_facts ON sequence=firstSeq
-    WHERE closed IS NULL OR closed>=? ORDER BY COALESCE(closed,?)-first DESC LIMIT 6`, [owner, through, end, since, end])
+    FROM relevant), longest AS (SELECT * FROM relevant ORDER BY COALESCE(closed,?)-first DESC LIMIT 6)
+    SELECT totals.*,body,first,last,closed,repeats FROM totals LEFT JOIN longest ON true
+    LEFT JOIN lead_facts ON sequence=firstSeq ORDER BY COALESCE(closed,?)-first DESC`,
+  [owner, through, end, since, since, end, end, end]);
+  const { episodes: count, maxReportsInOneEpisode, longestSpanBetweenWaitingReportsMs, longestClosedStatusMs, oldestUnresolvedStatusAgeMs } = rows[0] ?? {};
+  const waits = { episodes: count, maxReportsInOneEpisode, longestSpanBetweenWaitingReportsMs, longestClosedStatusMs, oldestUnresolvedStatusAgeMs };
+  const starts = rows.filter(({ body }) => body != null)
     .map(({ body, first, last, closed, repeats }) => {
       const row = report(evidenceSchema.parse(JSON.parse(String(body))));
       return { ...row, text: row.text.slice(0, 320), first, last, closed, repeats };

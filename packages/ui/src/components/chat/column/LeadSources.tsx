@@ -39,18 +39,24 @@ export function LeadSources({ data, evidence, date, status, open, goal, updates 
   return (
     <section data-lead-sources="">
       {goal ? <LeadSection kind="goal">
-        <p dir="auto" className="ms-2 px-3 py-1 typography-meta oc-ui-start-align">{goal}</p>
+        {() => <p dir="auto" className="ms-2 px-3 py-1 typography-meta oc-ui-start-align">{goal}</p>}
       </LeadSection> : null}
       {evidence.length || updates.length ? <LeadSection kind="sources" count={evidence.length + updates.length}>
+        {() => {
+          const sessions = new Map<string, { title: string | null; machineId?: string | null }>();
+          for (const direction of data.directions ?? []) {
+            for (const agent of direction.sessions) if (!sessions.has(agent.sessionId)) sessions.set(agent.sessionId, agent);
+          }
+          const goals = new Map(data.pools.map((pool) => [pool.poolId, pool.goal]));
+          return <>
         {updates.length ? <Disclosure title={t('chat.leadDigest.news')}>
           {updates.map((item) => <SimpleMarkdownRenderer key={item} content={item} className="typography-meta [&_p]:my-1" enableFileReferences={false} />)}
         </Disclosure> : null}
         {evidence.map((item) => {
           const { sessionId } = item;
-          const session = sessionId ? data.directions?.find((entry) => entry.sessions.some((agent) => agent.sessionId === sessionId))
-            ?.sessions.find((agent) => agent.sessionId === sessionId) : undefined;
+          const session = sessionId ? sessions.get(sessionId) : undefined;
           const source = t(item.source === 'session' ? 'lead.report' : item.source === 'quota' ? 'lead.quota' : 'lead.pool');
-          const title = item.title || session?.title || data.pools.find((pool) => pool.poolId === item.poolId)?.goal;
+          const title = item.title || session?.title || (item.poolId && goals.get(item.poolId));
           return (
             <Disclosure key={item.id} title={<>{source}{title ? <> · <bdi>{title}</bdi></> : null}</>}
               detail={[item.machine, status(item.state), date(item.at)].filter(Boolean).join(' · ')}>
@@ -61,6 +67,8 @@ export function LeadSources({ data, evidence, date, status, open, goal, updates 
             </Disclosure>
           );
         })}
+          </>;
+        }}
       </LeadSection> : null}
     </section>
   );

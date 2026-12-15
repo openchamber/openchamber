@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import type { AssistantMessage, Part, ToolPart, ToolStateCompleted } from '@/lib/opencode/model';
 import { attachSyntheticContext } from '../attachSyntheticContext';
-import { leadConversation } from '@/lib/leadConversation';
+import { leadConversation, withLeadStream } from '@/lib/leadConversation';
+import { markPartAppend } from '@/sync/part-appends';
+import { compareLeadStream } from '../../column/leadStream';
 import { loadProgramCheck, replyBlockFences } from '../../uiBlocks/taggedBlocks';
 import { buildLiveStreamingEntry } from './streamingTailEntry';
 import { getLiveFinalMessage, getShownPages, getTurnsWithLaterAssistant, hasLiveActivity } from './liveActivity';
@@ -71,6 +73,45 @@ test('an interrupted lead keeps pages and only drawn blocks between the original
     });
     expect(entry.turn.assistantMessages[0].parts).toEqual([page('a'), { ...mixed, text: `${first}\n\n${second}` }, page('b')]);
     expect(step.parts).toHaveLength(4);
+    const suspended = records.map((entry) => entry === step ? { ...entry, parts: [] } : entry);
+    const base = leadConversation(suspended, undefined, blocks, 'shown');
+    expect(withLeadStream(base, step.parts, blocks).messages).toEqual(messages);
+    expect(withLeadStream(base, [], blocks).messages.some(({ info }) => info.id === 'shown')).toBe(false);
+});
+
+test('the background tail updates at a split closing fence, not on prose or private suffixes', async () => {
+    const check = await loadProgramCheck();
+    const same = compareLeadStream('step', true);
+    const direct = compareLeadStream('step', false);
+    let value = '```openui-lang\nroot = Stack([Text("one")])\n';
+    const snapshot = () => ({ step: [{ ...text(value), id: 'body' }] });
+    let last = snapshot();
+    let shown = last;
+    const append = (chunk: string) => {
+        value += chunk;
+        const next = snapshot();
+        markPartAppend(last.step, next.step, 0);
+        expect(direct(shown, next, last)).toBe(true);
+        if (!same(shown, next, last)) shown = next;
+        last = next;
+    };
+    const initial = shown;
+    for (let index = 0; index < 100; index++) append(' ');
+    append('\n``');
+    expect(shown).toBe(initial);
+    append('`');
+    const complete = shown;
+    expect(complete).not.toBe(initial);
+    expect(replyBlockFences(value, check)).toContain('one');
+    append('not a closer');
+    expect(shown).not.toBe(complete);
+    append('\n```');
+    const restored = shown;
+    append('\n');
+    for (let index = 0; index < 100; index++) append(' private');
+    expect(shown).toBe(restored);
+    value = 'replacement';
+    expect(same(shown, snapshot(), last)).toBe(false);
 });
 
 function tool(id: string, name: string, options: {

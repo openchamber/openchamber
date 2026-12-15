@@ -85,7 +85,7 @@ export const createWorkflowRuntime = ({
   const announce = (run: WorkflowRun, { immediate = false }: { immediate?: boolean } = {}) => {
     const send = () => {
       broadcastTimers.delete(run.id);
-      broadcast({ type: 'openchamber:workflow-run', properties: { run: summarizeRun(run) } });
+      broadcast({ type: 'openchamber:workflow-run', properties: { run: summarizeRun(run) } }, run);
     };
     if (immediate) {
       clearTimeout(broadcastTimers.get(run.id));
