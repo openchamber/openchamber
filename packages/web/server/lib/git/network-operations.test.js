@@ -593,7 +593,6 @@ describe('Git network operations', () => {
       await fs.writeFile(path.join(storage, oid), data);
       await fixture.git('reset', '--hard', 'HEAD^');
       await fs.writeFile(path.join(fixture.parent, '.netrc'), 'machine 127.0.0.1 login ambient password ambient-secret\n');
-      await fixture.git('config', 'url.https://ungranted.invalid/.insteadOf', endpoint);
       let refPublished = false;
       let uploadDirectory;
       const credentialResolver = { resolve: vi.fn(async ({ endpoint: allowedEndpoint, credentialId }) => ({
@@ -737,6 +736,18 @@ describe('Git network operations', () => {
     for (const call of fixture.calls.filter((call) => call.args.includes('init'))) {
       await expect(fs.stat(call.options.cwd)).rejects.toMatchObject({ code: 'ENOENT' });
     }
+  });
+
+  it('refuses a repository URL rewrite before resolving the LFS upload credential', async () => {
+    const fixture = await createLfsPublicationFixture();
+    await fixture.git('config', 'url.https://ungranted.invalid/.pushInsteadOf', fixture.parentEndpoint);
+    const plan = await fixture.service.plan(fixture.pushRequest);
+    const result = await fixture.service.execute(plan.operationId);
+    expect(result).toMatchObject({ state: 'failed', error: { code: 'RUNTIME_UNSUPPORTED' } });
+    expect(fixture.credentialResolver.resolve).not.toHaveBeenCalled();
+    expect(fixture.broker.issue).not.toHaveBeenCalled();
+    expect(fixture.auditStore.plan).toHaveBeenCalledOnce();
+    expect(fixture.calls.some((call) => call.args.includes('init') || call.args.includes('push'))).toBe(false);
   });
 
   it.each(['grant', 'source', 'config'])('revalidates the %s after LFS credentials resolve', async (changed) => {

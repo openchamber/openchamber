@@ -138,7 +138,10 @@ describe('lead history', () => {
       expect(team.activity(owner)).toMatchObject({ executing: 0, observedBackgroundOwners: 1 });
       await team.background.recover();
       expect(team.activity(owner).localJobSnapshot).toBe('unknown');
-      await vi.advanceTimersByTimeAsync(60_000);
+      // A failed read retries a full minute after it failed.
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(team.activity(owner).localJobSnapshot).toBe('unknown');
+      await vi.advanceTimersByTimeAsync(1);
       expect(team.activity(owner)).toMatchObject({ localJobSnapshot: 'known', observedBackgroundOwners: 1 });
       await vi.advanceTimersByTimeAsync(500);
       team.background.observe({ data: { info: { ...job, status: 'completed' } } });
@@ -192,11 +195,11 @@ describe('lead history', () => {
         return { changed: true };
       },
     });
+    vi.useFakeTimers();
     let server = make();
     const read = () => server.actions.execute('lead.overview', { sessionId: owner }, null);
     const status = (sessionID, type) => ({ type: 'session.status', properties: { sessionID, status: { type } } });
     const change = (track) => server.actions.execute('lead.digest', { tracks: [track] }, owner);
-    vi.useFakeTimers();
     try {
       await server.actions.execute('lead.brief', { brief: 'Goal' }, owner);
       await expect(change({ id: 'bad', title: 'Wrong', line: 'No', sessionId: 'foreign' })).rejects.toMatchObject({ status: 409 });

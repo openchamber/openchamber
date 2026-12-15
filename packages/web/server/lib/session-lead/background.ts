@@ -51,6 +51,10 @@ export function trackBackground({ probe, ownerOf, update, changedOverview }: Opt
     recovery = undefined;
     known = Boolean(listed);
     retry = listed === null;
+    if (retry) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
     for (const id of jobs.keys()) if (!id.includes(':') && !changed.has(id)) jobs.delete(id);
     for (const job of listed ?? []) {
       if (job.kind !== 'subagent' && !changed.has(job.id) && ownerOf(job.sessionID)) jobs.set(job.id, job);

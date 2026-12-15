@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import { createGitCredentialBroker, GIT_CREDENTIAL_NONCE_ENV } from './credential-broker.js';
 import { gitLfsCredentialEndpointAliases, normalizeGitRemoteEndpoint, parseGitCredentialReference } from './credential-resolver.js';
-import { applyManagedSshKey, isUrlRewriteKey, isolateManagedHome, managedBaseConfigArgs, managedConfigKeysArgs, managedEnvironment, managedHttpsConfigArgs } from './managed-transport.js';
+import { applyManagedSshKey, managedBaseConfigArgs, managedConfigKeysArgs, managedEnvironment, managedHttpsConfigArgs, managedTransferConfig } from './managed-transport.js';
 import { createNetworkOperationPlanner, isChangeReviewRemote } from './network-operation-plan.js';
 import { createNetworkOperationRegistry, expectedHydrationStatus, isSafeDisplayEndpoint } from './network-operation-registry.js';
 import { createGitRedactor, redactGitText } from './redaction.js';
@@ -782,6 +782,9 @@ export function createNetworkOperations({
     return false;
   });
 
+  const transferConfig = async (plan: TransportPlan, protocol: string, controls: ExecutionControls, deadline: number) => managedTransferConfig(
+    await managedGitEnvironment(), protocol, platform, (env) => awaitPhase(() => enumerateManagedConfigKeysImpl(plan, controls, deadline, env), controls, deadline));
+
   const transport = async (plan: TransportPlan, controls: ExecutionControls, deadline: number): Promise<LeasedTransportContext> => {
     const anonymous = plan.transportMode === 'anonymous';
     if (anonymous && (plan.credentialId !== undefined || !['fetch', 'pull', 'clone'].includes(plan.target.operation))) {
@@ -794,13 +797,7 @@ export function createNetworkOperations({
     if (anonymous && endpoint.protocol !== 'https') {
       throw operationError('RUNTIME_UNSUPPORTED', 'Anonymous Git transport requires HTTPS', 501);
     }
-    const env = await managedGitEnvironment();
-    env.GIT_ALLOW_PROTOCOL = endpoint.protocol === 'http' ? 'https:http' : endpoint.protocol === 'ssh' ? 'ssh' : 'https';
-    if (endpoint.protocol !== 'ssh') isolateManagedHome(env, platform);
-    const configuredKeys = await awaitPhase(() => enumerateManagedConfigKeysImpl(plan, controls, deadline, env), controls, deadline);
-    if (configuredKeys.some(isUrlRewriteKey)) {
-      throw operationError('RUNTIME_UNSUPPORTED', 'This transport does not support repository URL rewrites', 501);
-    }
+    const { env, configuredKeys } = await transferConfig(plan, endpoint.protocol, controls, deadline);
     let credential: Extract<Awaited<ReturnType<NonNullable<NetworkOperationsOptions['credentialResolver']>['resolve']>>, { mode: 'managed' }> | undefined;
     try {
       if (!anonymous) credential = managedCredential(await awaitPhase(() => occupied(credentialResolver).resolve({
@@ -1572,6 +1569,7 @@ export function createNetworkOperations({
       const pointers = await scanLfsPublication(occupied(plan.sourceSha), (args, input, maxOutputBytes) => localGit(plan.directory, args, controls, deadline,
         { input, maxOutputBytes, rawOutput: true }), () => lsRemote(plan, controls, deadline, ['--heads', '--tags']));
       if (!pointers.length) return false;
+      await transferConfig(plan, normalizeGitRemoteEndpoint(occupied(plan.rawEndpoint)).protocol, controls, deadline);
       const configRef = `${plan.sourceSha}:.lfsconfig`;
       const configObject = await localGit(plan.directory, ['cat-file', '--batch-check'], controls, deadline,
         { input: Buffer.from(`${configRef}\n`) });
@@ -1667,14 +1665,15 @@ export function createNetworkOperations({
       const code = interrupted?.code ?? (requiredErrorFields(cause).cancelled ? 'CANCELLED' : error.timedOut ? 'TIMEOUT'
         : error.code === 'GIT_AUXILIARY_AUTHORIZATION_REQUIRED' ? 'AUTHENTICATION_REQUIRED'
           : String(error.code).includes('LFS') && error.code !== 'GIT_LFS_CLIENT_MISSING' ? 'INVALID_REQUEST'
-            : ['GIT_LFS_CLIENT_MISSING', 'AUTHENTICATION_REQUIRED', 'REMOTE_CHANGED', 'STALE_CONFIG', 'INVALID_REQUEST', 'UNKNOWN'].some((code) => code === error.code)
+            : ['GIT_LFS_CLIENT_MISSING', 'AUTHENTICATION_REQUIRED', 'REMOTE_CHANGED', 'STALE_CONFIG', 'INVALID_REQUEST', 'RUNTIME_UNSUPPORTED', 'UNKNOWN'].some((code) => code === error.code)
               ? error.code : 'TRANSPORT_FAILED');
       const message = code === 'GIT_LFS_CLIENT_MISSING' ? 'Install git-lfs and retry this push; LFS objects must be uploaded before publishing Git refs'
         : code === 'AUTHENTICATION_REQUIRED' ? 'Grant the exact HTTPS LFS upload endpoint a stored credential, then retry this push'
           : code === 'INVALID_REQUEST' ? 'LFS publication discovery is invalid or incomplete; Git refs were not published'
             : code === 'CANCELLED' ? 'LFS upload was cancelled; Git refs were not published'
               : code === 'TIMEOUT' ? 'LFS upload timed out; Git refs were not published'
-                : 'LFS upload preparation or transfer failed; Git refs were not published';
+                : code === 'RUNTIME_UNSUPPORTED' ? 'This transport does not support repository URL rewrites; Git refs were not published'
+                  : 'LFS upload preparation or transfer failed; Git refs were not published';
       failure = operationError(knownErrorCode(code), message, 409, { cancelled: code === 'CANCELLED', timedOut: code === 'TIMEOUT' });
     } finally {
       let cleanupFailed = await safeRevoke(context, operationId);

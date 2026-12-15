@@ -81,7 +81,8 @@ const createMockPluginContext = (initialTools = []) => {
 
   const ctx = {
     tool: {
-      transform: async (fn) => { toolTransforms.add(fn); return { dispose: () => toolTransforms.delete(fn) }; },
+      // OpenCode refreshes the tool list when a registration is disposed, as reload() does.
+      transform: async (fn) => { toolTransforms.add(fn); return { dispose: () => { if (toolTransforms.delete(fn)) toolReloads += 1; } }; },
       reload: async () => { toolReloads += 1; },
     },
     agent: {
@@ -236,6 +237,7 @@ describe('external-plugin-bridge', () => {
         expect(mock.getReloadCounts().toolReloads).toBeGreaterThan(reloadsBeforeToggle);
       });
       const afterToggle = mock.runToolTransform();
+      expect(afterToggle.added).toHaveProperty('openchamber');
       expect(afterToggle.added).not.toHaveProperty('openchamber_image');
       expect(afterToggle.removed).not.toContain('experimental_image_generate');
 

@@ -84,6 +84,17 @@ export const isolateManagedHome = (env: NodeJS.ProcessEnv, platform: NodeJS.Plat
   env.HOME = env.USERPROFILE = env.XDG_CONFIG_HOME = nullDevice(platform);
 };
 
+export const managedTransferConfig = async (env: NodeJS.ProcessEnv, protocol: string, platform: NodeJS.Platform,
+  readConfigKeys: (env: NodeJS.ProcessEnv) => Promise<string[]>) => {
+  env.GIT_ALLOW_PROTOCOL = protocol === 'http' ? 'https:http' : protocol === 'ssh' ? 'ssh' : 'https';
+  if (protocol !== 'ssh') isolateManagedHome(env, platform);
+  const configuredKeys = await readConfigKeys(env);
+  if (configuredKeys.some(isUrlRewriteKey)) {
+    throw Object.assign(new Error('This transport does not support repository URL rewrites'), { code: 'RUNTIME_UNSUPPORTED', status: 501 });
+  }
+  return { env, configuredKeys };
+};
+
 export const managedBaseConfigArgs = (platform: NodeJS.Platform) => [
   '-c', 'protocol.ext.allow=never',
   '-c', 'core.askPass=',
