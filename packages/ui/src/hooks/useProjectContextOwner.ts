@@ -33,11 +33,10 @@ export const resolveProjectContextOwner = ({
   const chatsRoot = getChatsRootFromDirectory(directory) ?? knownChatsRoot;
   const normalizedDirectory = normalizePath(directory);
   const normalizedChatsRoot = normalizePath(chatsRoot);
-  const ownsChats = chatDraftOpen
-    ? chatDraftTarget === 'chat'
-    : Boolean(normalizedDirectory && normalizedChatsRoot && (
-      normalizedDirectory === normalizedChatsRoot || normalizedDirectory.startsWith(`${normalizedChatsRoot}/`)
-    ));
+  const insideChatsRoot = Boolean(normalizedDirectory && normalizedChatsRoot && (
+    normalizedDirectory === normalizedChatsRoot || normalizedDirectory.startsWith(`${normalizedChatsRoot}/`)
+  ));
+  const ownsChats = insideChatsRoot || (!normalizedDirectory && chatDraftOpen && chatDraftTarget === 'chat');
 
   if (ownsChats && chatsRoot) {
     return { id: CHAT_DRAFT_PROJECT_ID, path: chatsRoot };

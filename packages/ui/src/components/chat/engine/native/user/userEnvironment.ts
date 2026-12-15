@@ -13,7 +13,7 @@ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSkillsStore } from '@/stores/useSkillsStore';
 import { findLiveSession } from '@/sync/live-aggregate';
 import { useSyncRuntime } from '@/sync/sync-context';
-import { useChatColumnActions, useChatSessionSelection } from '../../../chatColumnSession';
+import { useChatColumnActions, useChatSessionSelection, useComposerTarget } from '../../../chatColumnSession';
 import { useChatQuoteHighlightApi } from '../../../hooks/chatQuoteHighlightStore';
 import { useOpenAttachment } from '../../../message/useOpenAttachment';
 import { useChatSurfaceMode } from '../../../useChatSurfaceMode';
@@ -51,8 +51,8 @@ export function useNativeUserEnvironment(directory: string | undefined) {
     const guestLinks = useGuestLinkRules();
     const actions = useGuestActions();
     const guestActions = React.useMemo(() => guestMessageActionsFor(actions, 'user'), [actions]);
-    const { focusInput, pinned } = useChatColumnActions();
-    const composerTarget = pinned ? sessionId : null;
+    const { focusInput } = useChatColumnActions();
+    const composerTarget = useComposerTarget();
     const { childStores } = useSyncRuntime();
     const watchOriginTitle = React.useCallback((id: string, publish: (title: string | undefined) => void) => {
         const read = () => {

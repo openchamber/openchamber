@@ -63,15 +63,15 @@ export function markdownGuestIdentifier(
 export function activateMarkdownGuestIdentifier(
   event: MarkdownActivationEvent,
   action: NonNullable<ReturnType<typeof markdownGuestIdentifier>>,
-  directory: string,
   openChatLink: ReturnType<typeof useOpenChatLink>,
   t: ReturnType<typeof useI18n>['t'],
+  attachTarget: string | null = null,
 ): void {
   if ('key' in event && event.key !== 'Enter' && event.key !== ' ') return;
   event.preventDefault();
   event.stopPropagation();
   if (action.pageUrl) openChatLink(action.pageUrl);
-  else runGuestLink(action.claim, 'identifier', directory, t);
+  else runGuestLink(action.claim, 'identifier', t, attachTarget);
 }
 
 export function activateMarkdownHref(
@@ -80,11 +80,12 @@ export function activateMarkdownHref(
   text: string,
   path: string | null,
   presentation: Pick<MarkdownPresentation, 'directory' | 'fileNavigation' | 'disableLinkSafety' | 'guestLinks'>,
-  { openFile, openChatLink, revealPath, t }: {
+  { openFile, openChatLink, revealPath, t, guestAttachTarget = null }: {
     openFile: ReturnType<typeof useOpenMarkdownFile>;
     openChatLink: ReturnType<typeof useOpenChatLink>;
     revealPath: ReturnType<typeof useRevealMarkdownPath>;
     t: ReturnType<typeof useI18n>['t'];
+    guestAttachTarget?: string | null;
   },
   documentLink = false,
 ): void {
@@ -142,7 +143,7 @@ export function activateMarkdownHref(
   const guestClaim = presentation.guestLinks && external && !session && !app && !file && !folder && !textFile && !skill && !agent && !attachment && !extensionInstall
     ? claimGuestUrl(presentation.guestLinks, href)
     : null;
-  if (guestClaim && !modified(event) && !isBuiltInLink(href) && runGuestLink(guestClaim, 'link', directory, t)) {
+  if (guestClaim && !modified(event) && !isBuiltInLink(href) && runGuestLink(guestClaim, 'link', t, guestAttachTarget)) {
     event.preventDefault();
     event.stopPropagation();
     return;

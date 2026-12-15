@@ -2366,8 +2366,10 @@ one app-wide composer state is split per column:
   a prompt, such as "resolve in new session" from a git conflict, leaves the
   prompt while the column still shows the previous session, and taking it then
   would save it into that session's draft. Preset
-  submits, guest-issue attaches and pending composer references are main-chat
-  only. The mode says how the text meets the draft: `replace`, `append` (a
+  submits and pending composer references are main-chat only; a guest-issue
+  attach names the composer by session id (null for the main composer, its own
+  session for a pinned one), so a chip clicked in a pinned chat lands in that
+  pinned draft and waits for it when that composer is not on screen. The mode says how the text meets the draft: `replace`, `append` (a
   block on its own lines), `append-inline`, or `slash-command`, where the text
   is a command name the draft starts with and the rest of the draft becomes
   its argument (`withLeadingSlashCommand`; the command palette's extension

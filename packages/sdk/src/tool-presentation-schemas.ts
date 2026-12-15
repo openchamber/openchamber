@@ -138,7 +138,7 @@ const toolSchema = z.object({
   .refine((value) => (value.output === 'table') === (value.columns !== undefined), { path: ['columns'] })
   .refine((value) => (value.output === 'card') === (value.card !== undefined), { path: ['card'], message: 'card and output "card" come together: declare both or neither.' });
 
-export const toolsSchema = z.array(toolSchema).min(1).max(GUEST_TOOLS_MAX);
+export const guestToolsSchema = z.array(toolSchema).min(1).max(GUEST_TOOLS_MAX);
 
 export const toolRuleIssues = (
   contributes: Pick<OpenChamberContributes, 'panel' | 'tools' | 'integration'>,

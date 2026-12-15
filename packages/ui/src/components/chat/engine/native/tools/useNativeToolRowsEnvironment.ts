@@ -3,7 +3,7 @@ import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { ClockPausedContext } from '@/hooks/clockPausedContext';
-import { useGuestsStore } from '@/lib/guests/store';
+import { useGuestsHere } from '@/lib/guests/machine-scope-context';
 import { matchGuestToolRule, rulesForCatalog } from '@/lib/guests/tool-presentation';
 import { useSkillsStore } from '@/stores/useSkillsStore';
 import { useOpenChatLink } from '../../../useOpenChatLink';
@@ -18,8 +18,7 @@ export function useNativeToolRowsEnvironment(directory: string | undefined): Non
     const openSubtask = useOpenSubtask();
     const skills = useSkillsStore((state) => state.skills);
     const skillsByName = React.useMemo(() => new Map(skills.map((skill) => [skill.name, skill])), [skills]);
-    const guests = useGuestsStore((state) => state.guests);
-    const rules = rulesForCatalog(guests);
+    const rules = rulesForCatalog(useGuestsHere());
     const themeVariant = useOptionalThemeSystem()?.currentTheme.metadata.variant === 'light' ? 'light' : 'dark';
     return React.useMemo<NonNullable<NativeContext['toolRows']>>(() => ({
         runtime,

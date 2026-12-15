@@ -264,6 +264,40 @@ test('a pending guest waits through expanded btw and appears on the parent after
   });
 });
 
+test('an attach clicked in a pinned chat lands in that pinned composer and stays there through a main switch', async () => {
+  const { useGuestsStore } = await import('@/lib/guests/store');
+  const { runGuestLink } = await import('@/components/chat/markdown/guestLinkClick');
+  const previousGuests = useGuestsStore.getState().guests;
+  try {
+    await withComposer(async (container) => {
+      const url = 'https://example.com/pinned-77';
+      useGuestsStore.setState({
+        guests: [{ id: 'extension', name: 'Extension', icon: 'task', capabilities: { requested: ['links'], granted: ['links'] } }],
+      });
+      await act(async () => {
+        expect(runGuestLink({ guestId: 'extension', action: 'attach', identifier: 'EXT-7', url }, 'identifier', (key: string) => key, 'session-b')).toBe(true);
+      });
+      expect(useInputStore.getState().pendingGuestIssue).toBeNull();
+      expect(readLinkedReferences(identity('session-b'))).toMatchObject([{ kind: 'guest', providerId: 'extension', id: 'EXT-7', title: 'EXT-7', url }]);
+      expect(readLinkedReferences(identity('session-a'))).toEqual([]);
+
+      const contents = Array.from(container.querySelectorAll<HTMLElement>('.cm-content'))
+        .map((element) => EditorView.findFromDOM(element)?.state.doc.toString() ?? '');
+      expect(contents).toHaveLength(2);
+      expect(contents[0]).not.toContain(url);
+      expect(contents[1]).toContain(url);
+
+      await act(async () => selectSession('session-c'));
+      expect(readLinkedReferences(identity('session-b'))).toMatchObject([{ kind: 'guest', id: 'EXT-7', url }]);
+      expect(readLinkedReferences(identity('session-a'))).toEqual([]);
+      expect(readLinkedReferences(identity('session-c'))).toEqual([]);
+      expect(useInputStore.getState().pendingGuestIssue).toBeNull();
+    }, 'session-b');
+  } finally {
+    useGuestsStore.setState({ guests: previousGuests });
+  }
+});
+
 test('a session handoff waits for the parent while btw owns the composer', async () => {
   await withComposer(async (container) => {
     await act(async () => useBtwStore.getState().setPanelState('session-a', { pending: true }));

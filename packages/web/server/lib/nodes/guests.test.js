@@ -57,6 +57,39 @@ describe('a machine\'s extensions on the hub', () => {
     expect(hub.wanted).toEqual([NODE]);
   });
 
+  it('lists the rules of links, tool cards and logos, and drops those no extension could declare', async () => {
+    const links = {
+      action: 'open', keys: ['DEMO'],
+      urls: { origin: 'https://tasks.example.com', identifierPattern: '^\\d{1,16}$', patterns: [{ path: '^/tasks/(\\d{1,16})(?:/|$)' }], itemTemplate: '/tasks/{id}' },
+    };
+    const rules = {
+      links, tools: [{ match: 'demo_*', title: 'Demo {input.id}' }],
+      toolLinkSettings: { site: 'demo' }, providerLogos: { openrouter: 'logos/openrouter.svg' },
+    };
+    const { entry: _entry, ...withoutPanel } = ROW;
+    const { links: _links, ...withoutLinks } = rules;
+    const hub = await startHub({ body: { guests: [
+      { ...withoutPanel, ...rules },
+      { ...ROW, ...rules },
+      { ...ROW, ...rules, links: { ...links, urls: { ...links.urls, patterns: [{ path: '^/((a+)+)+$' }] } }, tools: [{ match: '(' }], providerLogos: { openrouter: '../up.svg' } },
+      { ...ROW, links: { ...links, action: 'attach' } },
+    ] } });
+    expect((await (await hub.ask(ROUTE)).json()).guests).toEqual([
+      { ...withoutPanel, ...withoutLinks }, { ...ROW, ...rules }, { ...ROW, toolLinkSettings: { site: 'demo' } }, ROW,
+    ]);
+  });
+
+  it('asks for a provider logo in the theme of the window, and for no more than a logo may weigh', async () => {
+    const svg = await startHub({ headers: { 'content-type': 'image/svg+xml' }, body: { raw: '<svg/>' } });
+    const answer = await svg.ask(`${ROUTE}/print-queue/file`, { path: 'logos/a.svg', logo: 'dark' });
+    expect(await answer.text()).toBe('<svg/>');
+    expect(answer.headers.get('x-openchamber-file-type')).toBe('image/svg+xml');
+    expect(svg.sent).toEqual([{ id: NODE, method: 'GET', path: '/api/guests/print-queue/logos/a.svg?theme=dark' }]);
+    expect((await svg.ask(`${ROUTE}/print-queue/file`, { path: 'logos/a.svg', logo: 'dark&x=1' })).status).toBe(400);
+    const heavy = await startHub({ body: { raw: 'x'.repeat(1024 * 1024 + 1) } });
+    expect((await heavy.ask(`${ROUTE}/print-queue/file`, { path: 'logos/a.png', logo: 'dark' })).status).toBe(502);
+  });
+
   it('hands a page over as a download, never as a page of the hub', async () => {
     const hub = await startHub({ headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': 'a=b' }, body: { raw: '<script>1</script>' } });
     const answer = await hub.ask(`${ROUTE}/print-queue/file`, { path: 'panel/index.html' });

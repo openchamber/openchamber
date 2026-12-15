@@ -924,6 +924,23 @@ describe("input-store guest attach", () => {
     expect(useInputStore.getState().consumePendingGuestIssue()).toBeNull()
   })
 
+  test("keeps a guest attach addressed to a pinned session until that composer takes it", () => {
+    const issue = {
+      providerId: "clickup",
+      id: "abc",
+      title: "Login",
+      url: "https://app.clickup.com/t/abc",
+    }
+    useInputStore.getState().setPendingGuestIssue(issue, "session-pinned")
+    expect(useInputStore.getState().pendingGuestIssue).toEqual(issue)
+    expect(useInputStore.getState().consumePendingGuestIssue()).toBeNull()
+    expect(useInputStore.getState().consumePendingGuestIssue("session-main")).toBeNull()
+    expect(useInputStore.getState().pendingGuestIssue).toEqual(issue)
+    expect(useInputStore.getState().consumePendingGuestIssue("session-pinned")).toEqual(issue)
+    expect(useInputStore.getState().pendingGuestIssue).toBeNull()
+    expect(useInputStore.getState().pendingGuestIssueTarget).toBeNull()
+  })
+
   test("holds a guest pull with author and branches", () => {
     const pull = {
       providerId: "gitlab",
