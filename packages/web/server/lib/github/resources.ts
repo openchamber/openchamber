@@ -1,5 +1,6 @@
 import {
   invalidProviderPayload,
+  isNetworkRepository,
   isPlainObject,
   isProviderString,
   mapAnnotations,
@@ -41,6 +42,7 @@ import { readAssignablePeople } from './people.js';
 import { fetchPullStack } from './pull-stack.js';
 import { referencesField } from './references.js';
 import { parseReferenceLink } from './reference-links.js';
+import { selectRequestedRepository } from './repo/requested-repository.js';
 import { fetchReviewState } from './review-draft.js';
 import { readPullContextParts } from './pull-context-reads.js';
 import type { ContextReviewFields } from './review-summaries.js';
@@ -151,9 +153,6 @@ const sourceControlError = (message: string, code: string, status: number) => Ob
 const notInProject = () => responseError(400, { error: 'Repository is not part of this project' });
 const rateLimited = () => Object.assign(new Error('GitHub rate limited'), { status: 503 });
 
-const sameRepository = (left: Pick<DiscoveryRepository, 'owner' | 'repo'>, right: Pick<DiscoveryRepository, 'owner' | 'repo'>) => left.owner.toLowerCase() === right.owner.toLowerCase()
-  && left.repo.toLowerCase() === right.repo.toLowerCase();
-
 export const gitHubRefusalMessage = (error: GitHubEnvelope['data']) => {
   const message = errorField(errorField(errorField(error, 'response'), 'data'), 'message');
   return isProviderString(message) && message.trim() ? message : errorField(error, 'message');
@@ -181,11 +180,7 @@ export function createGitHubResources({
     if (!repo) throw new Error(`Unable to resolve GitHub repo from git remote "${remoteName}"`);
     if (linked && requestedRepo) return requestedRepo;
     const network = requireGitHubRepoNetwork(await resolveNetwork(octokit, directory, remoteName, { strictErrors: true }), repo);
-    if (!requestedRepo) return repo;
-    if (repo.owner === requestedRepo.owner && repo.repo === requestedRepo.repo) return requestedRepo;
-    return Array.isArray(network) && network.some((item) => item?.owner === requestedRepo.owner && item?.repo === requestedRepo.repo)
-      ? requestedRepo
-      : null;
+    return selectRequestedRepository(repo, network, requestedRepo);
   }
 
   const resolveRepoNetwork = async (octokit: Octokit, directory: string, remoteName: string, { requirePrimary = true } = {}) => {
@@ -195,7 +190,7 @@ export function createGitHubResources({
       await resolveNetwork(octokit, directory, remoteName, { strictErrors: true }),
       requirePrimary ? repo : undefined,
     );
-    return { repo, repos: network ?? [{ ...repo, source: 'origin' as const }] };
+    return { repos: network ?? [{ ...repo, source: 'origin' as const }] };
   };
 
   const readContributorSourceRemote = async (directory: string, branch: string) => {
@@ -390,10 +385,11 @@ export function createGitHubResources({
     listChangeRequests: async ({ session, directory, page, query, labels, state, people, remote }: ResourceInput<'listChangeRequests'>) => {
       const { octokit } = accountOf(session);
       const identity = identityOf(session);
-      const { repo, repos } = await resolveRepoNetwork(octokit, directory, remote);
+      const { repos } = await resolveRepoNetwork(octokit, directory, remote);
+      const primary = repos.find((entry) => entry.source === 'origin');
       const projectOf = (repoRef: DiscoveryRepository) => mapProject(repoRef, identity);
       const toChangeRequest = (pr: Pull | ListedPull, repoRef: DiscoveryRepository) => mapChangeRequest(requireGitHubPullRequest(pr, 'GitHub returned an invalid pull request'), projectOf(repoRef), identity);
-      const isPrimary = (repoRef: DiscoveryRepository) => repoRef.owner === repo.owner && repoRef.repo === repo.repo;
+      const isPrimary = (repoRef: DiscoveryRepository) => repoRef === primary;
       const ofState = isPullListState(state) ? state : 'open';
       const ofPeople = isPullListPeople(people) ? people : 'any';
 
@@ -810,7 +806,7 @@ export function createGitHubResources({
         if (!checkoutOctokit) return { connected: false };
         const network = requireGitHubRepoNetwork(await resolveNetwork(checkoutOctokit, directory, remote, { strictErrors: true }), checkoutRepo)
           ?? [{ ...checkoutRepo, source: 'origin' }];
-        if (!network.some((entry) => sameRepository(entry, { owner: project.owner, repo: project.name }))) throw notInProject();
+        if (!network.some((entry) => isNetworkRepository(entry, { owner: project.owner, repo: project.name }))) throw notInProject();
         repo = { owner: project.owner, repo: project.name };
       } else {
         repo = await resolveRepoForRequest(octokit, directory, { owner: project.owner, repo: project.name }, remote, { linked: context?.linked });
@@ -848,7 +844,7 @@ export function createGitHubResources({
       if (!checkoutOctokit) return { connected: false };
       const network = requireGitHubRepoNetwork(await resolveNetwork(checkoutOctokit, directory, remote, { strictErrors: true }), repo)
         ?? [{ ...repo, source: 'origin' }];
-      if (!context?.linked && !(refsByHost.get(checkoutHost) ?? []).every((ref) => network.some((entry) => sameRepository(entry, ref)))) throw notInProject();
+      if (!context?.linked && !(refsByHost.get(checkoutHost) ?? []).every((ref) => network.some((entry) => isNetworkRepository(entry, ref)))) throw notInProject();
       const statuses = [];
       for (const [refHost, hostRefs] of refsByHost) {
         if (rateLimit.isGitHubRateLimited(refHost)) continue;

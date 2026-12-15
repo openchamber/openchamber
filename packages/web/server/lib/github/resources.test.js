@@ -280,7 +280,7 @@ test('issue search on an enterprise instance reads results from that instance AP
 });
 
 describe('listChangeRequests filters', () => {
-  const makeListResources = () => {
+  const makeListResources = (network = null) => {
     const list = vi.fn(async () => ({ data: [], headers: {} }));
     const search = vi.fn(async () => ({ data: { total_count: 0, items: [] } }));
     const resources = createGitHubResources({
@@ -296,7 +296,7 @@ describe('listChangeRequests filters', () => {
         octokit: { rest: { pulls: { list, get: async () => ({ data: openPull }) }, search: { issuesAndPullRequests: search } } },
       }),
       resolveRepo: async () => ({ repo: { owner: 'acme', repo: 'app', host: 'github.com' } }),
-      resolveNetwork: async () => null,
+      resolveNetwork: async () => network,
       resolvePrStatus: async () => ({ repo: null }),
       readContributorProvenance: undefined,
       invalidateAccount: () => {},
@@ -381,6 +381,16 @@ describe('listChangeRequests filters', () => {
       per_page: 50,
       page: 1,
     }));
+  });
+
+  test('a failed list of a repository renamed on GitHub fails the read even when its upstream answers', async () => {
+    const renamed = { owner: 'acme', repo: 'app-renamed', host: 'github.com', source: 'origin', renamedFrom: { owner: 'acme', repo: 'app' } };
+    const fork = makeListResources([renamed, { owner: 'upstream', repo: 'app', host: 'github.com', source: 'upstream' }]);
+    fork.list.mockImplementation(async ({ repo }) => {
+      if (repo === 'app-renamed') throw httpError(500, 'Server error');
+      return { data: [], headers: {} };
+    });
+    await expect(read(fork.resources)).rejects.toThrow('Server error');
   });
 });
 
@@ -698,5 +708,56 @@ describe('resolveChangeRequestSource classification', () => {
 
   test('a head in another repository is a contributor fork', async () => {
     expect(await resolveSource({ owner: 'someone', name: 'app' })).toMatchObject({ classification: 'contributor-fork' });
+  });
+});
+
+describe('renamed repository with an old-name remote', () => {
+  const headSha = 'b'.repeat(40);
+  const network = [{
+    owner: 'acme', repo: 'app-renamed', host: 'github.com', url: 'https://github.com/acme/app-renamed',
+    source: 'origin', renamedFrom: { owner: 'acme', repo: 'app' },
+  }];
+  const pull = {
+    ...openPull,
+    base: { ref: 'main', repo: { owner: { login: 'acme' }, name: 'app-renamed', html_url: 'https://github.com/acme/app-renamed' } },
+    head: { ref: 'feature', sha: headSha, repo: {
+      owner: { login: 'acme' }, name: 'app-renamed',
+      html_url: 'https://github.com/acme/app-renamed',
+      clone_url: 'https://github.com/acme/app-renamed.git',
+      ssh_url: 'git@github.com:acme/app-renamed.git',
+    } },
+  };
+
+  test('reads the pull request head and classifies its source under the name GitHub answers', async () => {
+    const pullsGet = vi.fn(async () => ({ data: pull }));
+    const resources = createGitHubResources({
+      load: async () => ({ rateLimit: { isGitHubRateLimited: () => false } }),
+      accountOf: () => ({ octokit: { rest: { pulls: { get: pullsGet } } } }),
+      resolveRepo: async () => ({ repo: { owner: 'acme', repo: 'app', host: 'github.com' } }),
+      resolveNetwork: async () => network,
+    });
+
+    const head = await resources.readChangeRequestHead({ session, directory: '/repo', remote: 'origin', number: 42 });
+    expect(head).toEqual({
+      project: { id: 'acme/app-renamed', owner: 'acme', name: 'app-renamed' },
+      headSha,
+      headBranch: 'feature',
+      headOwner: 'acme',
+    });
+    expect(pullsGet).toHaveBeenLastCalledWith({ owner: 'acme', repo: 'app-renamed', pull_number: 42 });
+
+    const source = await resources.resolveChangeRequestSource({
+      session,
+      context: { directory: '/repo', primaryRemote: 'origin' },
+      project: { id: 'acme/app-renamed', owner: 'acme', name: 'app-renamed' },
+      number: 42,
+      expectedHeadSha: headSha,
+      requestedRemoteName: 'origin',
+    });
+    expect(source).toMatchObject({
+      sourceProject: { id: 'acme/app-renamed', owner: 'acme', name: 'app-renamed' },
+      targetProject: { id: 'acme/app-renamed', owner: 'acme', name: 'app-renamed' },
+      classification: 'same-repository',
+    });
   });
 });

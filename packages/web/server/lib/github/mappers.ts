@@ -98,6 +98,14 @@ export function requireProviderArray(value: GitHubEnvelope['data'], message: str
   return value;
 }
 
+type RepositoryName = Pick<NetworkRepository, 'owner' | 'repo'>;
+
+export const sameRepositoryName = (left: RepositoryName, right: RepositoryName) => left.owner.toLowerCase() === right.owner.toLowerCase()
+  && left.repo.toLowerCase() === right.repo.toLowerCase();
+
+export const isNetworkRepository = (entry: RepositoryName & Pick<NetworkRepository, 'renamedFrom'>, repository: RepositoryName) => sameRepositoryName(entry, repository)
+  || (entry.renamedFrom !== undefined && sameRepositoryName(entry.renamedFrom, repository));
+
 export function requireGitHubRepoNetwork(value: NetworkRepository[] | null, primaryRepo?: { owner: string; repo: string }) {
   if (value === null) return value;
   const network = requireProviderArray(value, 'GitHub returned invalid fork metadata');
@@ -110,8 +118,10 @@ export function requireGitHubRepoNetwork(value: NetworkRepository[] | null, prim
       throw invalidProviderPayload('GitHub returned invalid fork metadata');
     }
   }
-  if (primaryRepo && !network.some((repo) => repo.source === 'origin'
-    && repo.owner === primaryRepo.owner && repo.repo === primaryRepo.repo)) {
+  if (primaryRepo && !network.some((repo) => {
+    const remote = repo.renamedFrom ?? repo;
+    return repo.source === 'origin' && remote.owner === primaryRepo.owner && remote.repo === primaryRepo.repo;
+  })) {
     throw invalidProviderPayload('GitHub returned invalid fork metadata');
   }
   return network;

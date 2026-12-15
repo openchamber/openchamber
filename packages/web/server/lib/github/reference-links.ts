@@ -1,3 +1,4 @@
+import { isNetworkRepository } from './mappers.js';
 import type { ReferenceRepo } from './contracts.js';
 
 export const repoKey = (owner: string, repo: string) => `${owner.toLowerCase()}/${repo.toLowerCase()}`;
@@ -12,7 +13,7 @@ export function parseReferenceLookup(text: string, repos: ReferenceRepo[], kind 
   const url = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   const link = parseReferenceLink(url, host, family);
   if (!link) return null;
-  const target = repos.filter((entry) => repoKey(entry.owner, entry.repo) === repoKey(link.owner ?? '', link.repo ?? ''));
+  const target = repos.filter((entry) => isNetworkRepository(entry, { owner: link.owner ?? '', repo: link.repo ?? '' }));
   return { number: link.number, repos: target, family };
 }
 

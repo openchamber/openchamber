@@ -403,7 +403,7 @@ describe('resolveGitHubPrStatus for a contributor fork checkout', () => {
   });
 });
 
-describe('resolveGitHubPrStatus when GitHub refuses the repository', () => {
+describe('resolveGitHubPrStatus when GitHub refuses or renamed the repository', () => {
   let directory;
 
   beforeEach(async () => {
@@ -454,6 +454,23 @@ describe('resolveGitHubPrStatus when GitHub refuses the repository', () => {
     const status = await resolveGitHubPrStatus({ octokit: client, directory, branch: 'feature', remoteName: 'origin', force: true });
 
     expect(status.repo).toMatchObject({ owner: 'open', repo: 'app' });
+  });
+
+  test('names the branch\'s pull request repository by GitHub\'s current name after a rename', async () => {
+    const renamed = { owner: { login: 'acme' }, name: 'app-renamed', html_url: 'https://github.com/acme/app-renamed', default_branch: 'main' };
+    const client = {
+      openChamberCacheIdentity: getOctokitCacheIdentity(createOctokit('renamed-token', 'renamed-token-account')),
+      rest: {
+        repos: { get: async () => ({ data: renamed }) },
+        pulls: { list: async () => ({ data: [{ ...openPr, head: { ...openPr.head, repo: renamed } }] }) },
+      },
+    };
+
+    const status = await resolveGitHubPrStatus({ octokit: client, directory, branch: 'feature', remoteName: 'origin', force: true });
+
+    expect(status.repo).toMatchObject({ owner: 'acme', repo: 'app-renamed', url: 'https://github.com/acme/app-renamed' });
+    expect(status.pr?.number).toBe(openPr.number);
+    expect(status.resolvedRemoteName).toBe('origin');
   });
 });
 
