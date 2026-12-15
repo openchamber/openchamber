@@ -412,13 +412,33 @@ describe('account login callback', () => {
   it('rejects a wrong or missing state without redeeming, and the transaction is spent', async () => {
     const stand = createStand();
     const { cookie, state } = await stand.start();
-    const wrong = await stand.callback(cookie, { code: 'oc_login_good', state: `${state.slice(0, -1)}x` });
+    const wrong = await stand.callback(cookie, { code: 'oc_login_good', state: `${state.slice(0, -1)}${state.endsWith('x') ? 'y' : 'x'}` });
     expect(wrong.headers.location).toBe('/sessions/abc?tab=chat&account_login_error=expired');
     const retry = await stand.callback(cookie, { code: 'oc_login_good', state });
     expect(retry.headers.location).toBe('/?account_login_error=expired');
     const noCookie = await request(stand.app).get('/auth/account/callback').query({ code: 'oc_login_good', state }).set('Host', HOST);
     expect(noCookie.headers.location).toBe('/?account_login_error=expired');
     expect(stand.accountLogin.redeem).not.toHaveBeenCalled();
+  });
+
+  it('rejects the wrong state when the generated state already ends in x', async () => {
+    const realRandomBytes = crypto.randomBytes.bind(crypto);
+    const randomBytes = vi.spyOn(crypto, 'randomBytes').mockImplementation((size, ...args) => {
+      if (size !== 24) return realRandomBytes(size, ...args);
+      const bytes = realRandomBytes(size);
+      bytes[bytes.length - 1] = 0x31;
+      return bytes;
+    });
+    try {
+      const stand = createStand();
+      const { cookie, state } = await stand.start();
+      expect(state.endsWith('x')).toBe(true);
+      const wrong = await stand.callback(cookie, { code: 'oc_login_good', state: `${state.slice(0, -1)}${state.endsWith('x') ? 'y' : 'x'}` });
+      expect(wrong.headers.location).toBe('/sessions/abc?tab=chat&account_login_error=expired');
+      expect(stand.accountLogin.redeem).not.toHaveBeenCalled();
+    } finally {
+      randomBytes.mockRestore();
+    }
   });
 
   it('refuses a replayed transaction', async () => {
