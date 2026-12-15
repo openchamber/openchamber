@@ -229,6 +229,24 @@ describe('createRuntimeUrlResolver', () => {
     }
   });
 
+  test('keeps the URL auth token off protocol-relative URLs and dot-segment escapes', () => {
+    setRuntimeUrlAuthToken('oc_url_secret', Date.now() + 60_000);
+    try {
+      const urls = createRuntimeUrlResolver({ currentHref: () => 'https://app.example/chat' });
+      const traversal = '/api/source-control/gitlab/uploads/0123456789abcdef0123456789abcdef/../../../../..//attacker.example/x.png';
+      const encoded = '/api/source-control/gitlab/uploads/0123456789abcdef0123456789abcdef/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e//attacker.example/x.png';
+
+      expect(urls.authenticatedAsset('//attacker.example/x.png')).toBe('//attacker.example/x.png');
+      expect(urls.authenticatedAsset('/\\attacker.example/x.png')).toBe('/\\attacker.example/x.png');
+      expect(urls.authenticatedAsset(traversal)).toBe(traversal);
+      expect(urls.authenticatedAsset(encoded)).toBe(encoded);
+      expect(urls.assetWithUrlToken(traversal, 'oc_url_guest')).toBe(traversal);
+      expect(urls.sse('//attacker.example/events')).toBe('//attacker.example/events');
+    } finally {
+      setRuntimeUrlAuthToken(null, null);
+    }
+  });
+
   test('keeps the URL auth token on the runtime realtime origin and off an opaque origin', () => {
     setRuntimeUrlAuthToken('oc_url_secret', Date.now() + 60_000);
     try {

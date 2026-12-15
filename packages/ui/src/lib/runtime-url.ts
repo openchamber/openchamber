@@ -115,9 +115,13 @@ const withUrlAuth = (
 
   const absolute = ABSOLUTE_URL_PATTERN.test(urlValue);
   const url = absolute ? new URL(urlValue) : new URL(urlValue, 'http://openchamber.local');
-  if (absolute && runtimeOrigins) {
-    const origin = socketNeutralOrigin(url);
-    if (origin === 'null' || !runtimeOrigins().has(origin)) return urlValue;
+  if (absolute) {
+    if (runtimeOrigins) {
+      const origin = socketNeutralOrigin(url);
+      if (origin === 'null' || !runtimeOrigins().has(origin)) return urlValue;
+    }
+  } else if (url.origin !== 'http://openchamber.local' || url.pathname.startsWith('//')) {
+    return urlValue;
   }
   url.searchParams.set('oc_url_token', token);
   if (absolute) return url.toString();

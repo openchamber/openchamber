@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -54,4 +54,26 @@ test("the limit falls back to the default for a missing or invalid setting", () 
   assert.equal(slotLimit("0"), 2)
   assert.equal(slotLimit("four"), 2)
   assert.equal(slotLimit("4"), 4)
+})
+
+test("taking a slot replaces a symlink instead of writing through it", (t) => {
+  const dir = scratch(t)
+  const victim = join(scratch(t), "victim.txt")
+  writeFileSync(victim, "keep-me")
+  const slotFile = join(dir, "slot-1")
+  try {
+    symlinkSync(victim, slotFile)
+  } catch (error) {
+    if (process.platform === "win32" && error.code === "EPERM") {
+      t.skip("Windows account cannot create symlinks")
+      return
+    }
+    throw error
+  }
+
+  const taken = takeSlot({ dir, slots: 1, pid: 55, isAlive: () => true })
+  assert.deepEqual(taken, { file: slotFile })
+  assert.equal(readFileSync(victim, "utf8"), "keep-me")
+  assert.equal(lstatSync(slotFile).isSymbolicLink(), false)
+  assert.equal(readFileSync(slotFile, "utf8"), "55")
 })

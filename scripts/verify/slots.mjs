@@ -1,10 +1,11 @@
-import { mkdirSync, readFileSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs"
+import { lstatSync, mkdirSync, readFileSync, rmSync, rmdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 
 export const DEFAULT_SLOTS = 2
-const SLOTS_DIR = join(tmpdir(), "openchamber-verify-slots")
+const uidSuffix = typeof process.getuid === "function" ? `-${process.getuid()}` : ""
+const SLOTS_DIR = join(tmpdir(), `openchamber-verify-slots${uidSuffix}`)
 const RETRY_MS = 5000
 const REMINDER_EVERY = 60
 const GUARD_STALE_MS = 30_000
@@ -18,8 +19,25 @@ export const slotLimit = (value) => {
   return Number.isInteger(limit) && limit > 0 ? limit : DEFAULT_SLOTS
 }
 
+const ensureSafeDir = (dir) => {
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const info = lstatSync(dir)
+  if (!info.isDirectory() || info.isSymbolicLink()) {
+    throw new Error(`verify slots path is not a real directory: ${dir}`)
+  }
+  if (typeof process.getuid === "function" && info.uid !== process.getuid()) {
+    throw new Error(`verify slots directory is owned by another user: ${dir}`)
+  }
+}
+
 const holderOf = (file) => {
-  try { return Number.parseInt(readFileSync(file, "utf8"), 10) } catch { return Number.NaN }
+  try {
+    const info = lstatSync(file)
+    if (!info.isFile() || info.isSymbolicLink()) return Number.NaN
+    return Number.parseInt(readFileSync(file, "utf8"), 10)
+  } catch {
+    return Number.NaN
+  }
 }
 
 /**
@@ -30,10 +48,10 @@ const holderOf = (file) => {
 const withGuard = (dir, action) => {
   const guard = join(dir, "guard")
   try {
-    mkdirSync(guard)
+    mkdirSync(guard, { mode: 0o700 })
   } catch (error) {
     if (error.code !== "EEXIST") throw error
-    try { if (Date.now() - statSync(guard).mtimeMs > GUARD_STALE_MS) rmdirSync(guard) } catch { return null }
+    try { if (Date.now() - lstatSync(guard).mtimeMs > GUARD_STALE_MS) rmdirSync(guard) } catch { return null }
     return null
   }
   try { return action() } finally { rmdirSync(guard) }
@@ -45,14 +63,15 @@ const withGuard = (dir, action) => {
  * process was looking at the slots at that moment.
  */
 export const takeSlot = ({ dir, slots, pid, isAlive }) => {
-  mkdirSync(dir, { recursive: true })
+  ensureSafeDir(dir)
   return withGuard(dir, () => {
     const holders = []
     for (let index = 1; index <= slots; index += 1) {
       const file = join(dir, `slot-${index}`)
       const holder = holderOf(file)
       if (Number.isInteger(holder) && holder !== pid && isAlive(holder)) { holders.push(holder); continue }
-      writeFileSync(file, String(pid))
+      rmSync(file, { force: true })
+      writeFileSync(file, String(pid), { flag: "wx", mode: 0o600 })
       return { file }
     }
     return { holders }

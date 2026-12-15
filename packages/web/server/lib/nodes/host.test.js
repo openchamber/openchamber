@@ -275,3 +275,27 @@ it('notices at once that a machine revoked the hub, without waiting for the next
     host.close();
   }
 });
+
+it('invalidates cached known machines immediately when setAgents, setAuto, or rename runs', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-known-cache-'));
+  const registry = createNodeRegistry({ directory });
+  const { node } = await registry.add({ name: 'studio', serverId: 'srv-studio', source: 'pairing', routes: [{ kind: 'direct', url: 'http://127.0.0.1:9999' }], clientId: 'hub', token: 'oc_client_hub', last: null });
+  const clock = 1_000_000;
+  const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false, now: () => clock });
+  try {
+    await host.setAgents(node.id, true);
+    expect((await host.known()).find((entry) => entry.id === node.id)?.agents).toBe(true);
+
+    await host.setAgents(node.id, false);
+    expect((await host.known()).find((entry) => entry.id === node.id)?.agents).toBe(false);
+
+    await host.setAuto(node.id, false);
+    expect((await host.known()).find((entry) => entry.id === node.id)?.auto).toBe(false);
+
+    await host.rename(node.id, 'studio-renamed');
+    expect((await host.known()).find((entry) => entry.id === node.id)?.name).toBe('studio-renamed');
+  } finally {
+    host.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

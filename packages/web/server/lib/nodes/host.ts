@@ -533,11 +533,17 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     return view(node);
   };
 
-  const rename = (nodeId: string, name: string) => registry.update(nodeId, (node) => ({ ...node, name: name.trim().slice(0, 80) || node.name }));
+  const updateKnown = async (nodeId: string, mutate: (node: NodeRecord) => NodeRecord) => {
+    const updated = await registry.update(nodeId, mutate);
+    if (updated) invalidateKnown();
+    return updated;
+  };
 
-  const setAuto = (nodeId: string, auto: boolean) => registry.update(nodeId, (node) => ({ ...node, auto }));
+  const rename = (nodeId: string, name: string) => updateKnown(nodeId, (node) => ({ ...node, name: name.trim().slice(0, 80) || node.name }));
 
-  const setAgents = (nodeId: string, agents: boolean) => registry.update(nodeId, (node) => ({ ...node, agents }));
+  const setAuto = (nodeId: string, auto: boolean) => updateKnown(nodeId, (node) => ({ ...node, auto }));
+
+  const setAgents = (nodeId: string, agents: boolean) => updateKnown(nodeId, (node) => ({ ...node, agents }));
 
   const revokeOn = async (node: NodeRecord, token: string) => {
     for (const route of node.routes) {
