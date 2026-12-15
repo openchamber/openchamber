@@ -8,6 +8,8 @@ This document covers the current client-side session/data architecture in `packa
 
 `sync-context.tsx` owns the provider's shared recovery refs, lifecycle effects and public exports. Its module-lifetime observers run in the module body after dependency evaluation. Runtime contexts keep their global identity in `sync-runtime-context.ts`. Event dispatch, routing, snapshots, and reactive readers own their mechanics outside the provider. `viewed-sessions.ts` keeps mutable view tracking private and exposes reads through accessors.
 
+`session-reconnect-recovery.ts` owns the upstream-stream callback, including owner-scoped status-poll retirement, activity reconciliation, transcript invalidation and directory resync after a gap.
+
 ### Why provider effects keep their shared refs together
 
 Bootstrap disposal, stream reconnect and the watchdog share recovery state for the provider's lifetime. Keeping those effects with their refs preserves the original dependency arrays and effect order without threading mutable refs through unrelated lifecycle hooks.
