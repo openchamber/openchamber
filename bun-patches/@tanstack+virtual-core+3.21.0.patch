@@ -1,8 +1,8 @@
 diff --git a/dist/cjs/index.cjs b/dist/cjs/index.cjs
-index b3b63c5..8d00081 100644
+index aee1ff26fe1cf22bfe6f55a717457b6989b72aad..8236b98f3bddaa9b2dcae8db4c1265e6ee7a4bb9 100644
 --- a/dist/cjs/index.cjs
 +++ b/dist/cjs/index.cjs
-@@ -892,7 +892,10 @@ class Virtualizer {
+@@ -925,7 +925,10 @@ class Virtualizer {
          if (lanes === 1) {
            const need = count * 2;
            let flat = (_a = this._singleLaneMeasurements) == null ? void 0 : _a.flat;
@@ -14,7 +14,7 @@ index b3b63c5..8d00081 100644
              const next = new Float64Array(need);
              if (flat && min > 0) next.set(flat.subarray(0, min * 2));
              flat = next;
-@@ -1007,6 +1010,9 @@ class Virtualizer {
+@@ -1040,6 +1043,9 @@ class Virtualizer {
            this.range = null;
            return null;
          }
@@ -25,10 +25,10 @@ index b3b63c5..8d00081 100644
          this.range = calculateRangeImpl(
            measurements,
 diff --git a/dist/esm/index.js b/dist/esm/index.js
-index 6ebab5f..643863d 100644
+index b28027c3209643697f9a454e1005df9cf1d7ad37..decc9a3f46e7c0f504ccd0db73e32a0d4ff48053 100644
 --- a/dist/esm/index.js
 +++ b/dist/esm/index.js
-@@ -891,7 +891,10 @@ class Virtualizer {
+@@ -924,7 +924,10 @@ class Virtualizer {
          if (lanes === 1) {
            const need = count * 2;
            let flat = (_a = this._singleLaneMeasurements) == null ? void 0 : _a.flat;
@@ -40,7 +40,7 @@ index 6ebab5f..643863d 100644
              const next = new Float64Array(need);
              if (flat && min > 0) next.set(flat.subarray(0, min * 2));
              flat = next;
-@@ -1006,6 +1009,9 @@ class Virtualizer {
+@@ -1039,6 +1042,9 @@ class Virtualizer {
            this.range = null;
            return null;
          }
