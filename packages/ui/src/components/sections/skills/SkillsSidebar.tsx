@@ -21,7 +21,7 @@ import {
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { invalidateSkillsLoadCache, selectSkillPoliciesForDirectory, selectSkillsForDirectory, useSkillsStore, type DiscoveredSkill } from '@/stores/useSkillsStore';
 import { getSkillSwitchState } from '@/stores/skillSwitch';
-import { mcpSkillServer } from './skillLocations';
+import { mcpSkillServer, skillDeletionTarget } from './skillLocations';
 import { McpSkillsCheckbox } from './McpSkillsCheckbox';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useShallow } from 'zustand/react/shallow';
@@ -111,13 +111,15 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
     if (!deleteDialogSkill) {
       return;
     }
-    if (isBuiltInSkill(deleteDialogSkill)) {
+    if (isBuiltInSkill(deleteDialogSkill) || !skills.some(skill => skill.path === deleteDialogSkill.path
+      && skill.name === deleteDialogSkill.name && skill.scope === deleteDialogSkill.scope && skill.source === deleteDialogSkill.source)) {
       setDeleteDialogSkill(null);
       return;
     }
 
     setIsDeletePending(true);
-    const success = await deleteSkill(deleteDialogSkill.name, settingsDirectory);
+    const target = skillDeletionTarget(deleteDialogSkill, settingsDirectory);
+    const success = target && await deleteSkill(target.name, target.directory, target.location);
     if (success) {
       toast.success(t('settings.skills.sidebar.toast.skillDeleted', { name: deleteDialogSkill.name }));
       setDeleteDialogSkill(null);

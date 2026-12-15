@@ -10,6 +10,8 @@ Keep `bridge.ts` as a thin orchestration layer that delegates message handling t
 
 ### Webview delivery and editor context
 
+- Skill deletion requires the selected scope and source. Project requests must still match the active workspace directory. The host resolves the trusted base first and refuses redirected roots, linked directories and mismatched skill names before recursive removal.
+
 - Extension activation starts OpenCode asynchronously. Waiting for startup delays webview resolution and leaves the panel blank. Sidebar focus commands register after their view provider, and startup reveal waits until activation finishes so it does not take focus during startup.
 - Connection status and focus payloads are idempotent. Hosts resend cached connected state at staggered delays because a message posted before the webview bridge runs can be lost permanently. Retries read the current target and stop when the original panel is replaced.
 - Inline-comment delivery waits for an inbound webview message, which proves its script runs. Pending comments form a list so a second submission during startup cannot discard the first.

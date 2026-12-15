@@ -9,6 +9,7 @@ import { asNonEmptyString, isRecord, isString } from '../shared/guards.js';
 import { appendInstalledSources, readInstalledSources, removeInstalledSources } from '../skills-catalog/installed-sources.js';
 import { getSkillDirAt, serializeSkillWrite } from './skills.js';
 import { catalogInstallation, checkedInstallationId, validSkillFolder } from './catalog-installation.js';
+import { retainedSkillSources } from './skill-deletion.js';
 import { listMcpConfigs } from './mcp.js';
 import type { Application, Request } from '../shared/http-contracts.js';
 import type { JsonObject, JsonValue } from '../shared/json-values.js';
@@ -940,20 +941,18 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
       const scope = asNonEmptyString(req.query.scope);
       const source = asNonEmptyString(req.query.source);
       let location: Parameters<typeof deleteSkill>[2];
-      if (scope || source) {
-        if (!isScope(scope) || !isSource(source)) {
+      const installationId = asNonEmptyString(req.query.installationId);
+      if (scope || source || req.query.installationId !== undefined) {
+        if (!isScope(scope) || !isSource(source) || (req.query.installationId !== undefined && !installationId)) {
           return res.status(400).json({ error: 'scope must be user or project and source opencode, claude or agents' });
         }
-        location = { scope, source };
+        location = { scope, source, installationId: installationId ?? undefined };
       }
 
       await serializeSkillWrite(async () => {
         const folder = location && getSkillDirAt(location, skillName, directory);
-        const installationId = checkedInstallationId(folder, asNonEmptyString(req.query.installationId));
-        deleteSkill(skillName, directory, location, () => {
-          removeInstalledSources(skillName, undefined, location ? (entry) => installationId
-            ? entry.installationId !== installationId : entry.scope !== scope || entry.source !== source || (scope === 'project' && entry.directory !== directory) : undefined);
-        });
+        const keep = retainedSkillSources(location, checkedInstallationId(folder, installationId?.startsWith('root:') ? null : installationId), directory);
+        deleteSkill(skillName, directory, location, () => removeInstalledSources(skillName, undefined, keep));
       });
       res.json(buildAppliedResponse(
         `Skill ${skillName} deleted successfully.`,

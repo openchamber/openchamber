@@ -427,6 +427,21 @@ describe('VS Code config bridge plugin parity', () => {
   });
 });
 
+test('skill deletion refuses missing locations and a different active project', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-vscode-skill-target-'));
+  tempRoots.push(root);
+  const folder = path.join(root, '.opencode', 'skills', path.basename(root));
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, 'SKILL.md'), `---\nname: ${path.basename(root)}\n---\n`);
+  for (const location of [undefined, { scope: 'project', source: 'opencode', directory: path.join(root, 'other') }]) {
+    const response = await handleConfigBridgeMessage({
+      id: 'delete', type: 'api:config/skills', payload: { method: 'DELETE', name: path.basename(root), location },
+    }, createCtx(root), deps);
+    expect(response?.success).toBe(false);
+    expect(fs.existsSync(folder)).toBe(true);
+  }
+});
+
 describe('skills catalog bridge', () => {
   const savedEnv = {};
   const setEnv = (key, value) => {

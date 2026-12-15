@@ -18,7 +18,6 @@ const MESSAGE_PREFIX = 'openchamber:html-render:';
 const THEME_MESSAGE = `${MESSAGE_PREFIX}theme`;
 const SIZE_MESSAGE = `${MESSAGE_PREFIX}size`;
 const OPEN_LINK_MESSAGE = `${MESSAGE_PREFIX}open-link`;
-const KEY_MESSAGE = `${MESSAGE_PREFIX}key`;
 const ANSWER_STATE_MESSAGE = `${MESSAGE_PREFIX}answer-state`;
 const DECLINE_MESSAGE = `${MESSAGE_PREFIX}decline`;
 const DECLINE_PLACED_MESSAGE = `${MESSAGE_PREFIX}decline-placed`;
@@ -225,9 +224,6 @@ const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("oc-html-ren
     + `i=Y();v=Math.abs(v-window.innerHeight)<1?window.innerHeight:Math.ceil(v);if(i&&!(i===G&&v===window.innerHeight))v+=i;G=i;r.style.overflowY=v>window.innerHeight+1?"auto":"hidden";if(v===h)return;h=v;HN++;window.parent.postMessage({type:${JSON.stringify(SIZE_MESSAGE)},height:v},"*");};window.addEventListener("resize",z);`
     + `if(window.ResizeObserver){var o=new ResizeObserver(z);o.observe(document.documentElement);document.addEventListener("DOMContentLoaded",function(){if(document.body)o.observe(document.body);});}`
     + `document.addEventListener("DOMContentLoaded",z);window.addEventListener("load",z);`
-    + `window.addEventListener("keydown",function(e){var t=e.composedPath()[0],f;if(!e.isTrusted||e.isComposing||!(e.metaKey||e.ctrlKey)||/^[acvxyz]$/i.test(e.key)&&!e.altKey||t&&(t.isContentEditable||/^(?:INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))return;`
-    + `f=function(v){window.removeEventListener("keydown",f);if(v!==e||e.defaultPrevented)return;window.parent.postMessage({type:${JSON.stringify(KEY_MESSAGE)},key:e.key,code:e.code,metaKey:e.metaKey,ctrlKey:e.ctrlKey,shiftKey:e.shiftKey,altKey:e.altKey,repeat:e.repeat},"*");};`
-    + `window.addEventListener("keydown",f);setTimeout(function(){window.removeEventListener("keydown",f);});},true);`
     + `var SE=function(n){var e=n&&(n.nodeType===1?n:n.parentElement);if(!e)return false;if(e.tagName==="INPUT")return /^(?:text|search|url|tel|email|password|number)$/.test(e.type);if(e.tagName==="TEXTAREA")return true;return !/^(?:SELECT|BUTTON)$/.test(e.tagName)&&!!e.isContentEditable;},`
     + `SA=function(){var e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;return e;},`
     + `SR=new WeakSet(),SV=null,SI=function(v){var e=document.activeElement;if(v===SV)return;SV=v;while(e&&e.shadowRoot){if(!SR.has(e.shadowRoot)){SR.add(e.shadowRoot);e.shadowRoot.addEventListener("focusin",SI);}e=e.shadowRoot.activeElement;}if(SE(SA()))SF(1);},`
@@ -373,18 +369,6 @@ export const htmlRenderMarksMessage = (marks: readonly HtmlRenderMark[]) => ({
 
 export const htmlRenderRevealMessage = (anchor: ChatQuoteAnchor) => ({ type: REVEAL_MESSAGE, anchor: pageAnchor(anchor) });
 
-const keyChordSchema = z.object({
-    key: z.string().min(1).max(32),
-    code: z.string().max(32),
-    metaKey: z.boolean(),
-    ctrlKey: z.boolean(),
-    shiftKey: z.boolean(),
-    altKey: z.boolean(),
-    repeat: z.boolean(),
-});
-
-export type HtmlRenderKeyChord = z.infer<typeof keyChordSchema>;
-
 export interface HtmlRenderSubmission {
     summary: string;
     data: JsonValue;
@@ -426,7 +410,6 @@ const pageAnchorSchema = z.object({
 type HtmlRenderFrameMessage =
     | { kind: 'size'; height: number }
     | { kind: 'open-link'; url: string }
-    | { kind: 'key'; chord: HtmlRenderKeyChord }
     | { kind: 'submit'; id: JsonRpcId; submission: HtmlRenderSubmission }
     | { kind: 'selection'; text: string; rect: z.infer<typeof selectionRectSchema>; anchor?: Omit<ChatQuoteAnchor, 'page'>; dismiss?: boolean }
     | { kind: 'selection-escape' }
@@ -445,7 +428,6 @@ export interface HtmlRenderMark {
 const frameMessageSchema = z.discriminatedUnion('type', [
     z.object({ type: z.literal(SIZE_MESSAGE), height: z.number().positive() }),
     z.object({ type: z.literal(OPEN_LINK_MESSAGE), url: z.string().regex(/^https?:\/\//i) }),
-    keyChordSchema.extend({ type: z.literal(KEY_MESSAGE) }),
     z.object({
         type: z.literal(SELECTION_MESSAGE),
         text: z.string().max(HTML_RENDER_SELECTION_MAX_LENGTH),
@@ -506,8 +488,7 @@ export function readHtmlRenderFrameMessage(event: Pick<MessageEvent, 'data'>): H
     if (message.type === DECLINE_MESSAGE) return { kind: 'decline' };
     if (message.type === DECLINE_PLACED_MESSAGE) return { kind: 'decline-placed', placed: message.placed };
     if (message.type === SCRIPT_ERROR_MESSAGE) return { kind: 'script-error', errors: message.errors };
-    if (!message.metaKey && !message.ctrlKey) return null;
-    return { kind: 'key', chord: keyChordSchema.parse(message) };
+    return null;
 }
 
 export const clampHtmlRenderHeight = (height: number): number => (

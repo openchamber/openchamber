@@ -43,7 +43,6 @@ import {
     htmlRenderThemeMessage,
     readHtmlRenderFrameMessage,
     type HtmlRenderAnswerState,
-    type HtmlRenderKeyChord,
     type HtmlRenderSubmission,
     withPageNote,
 } from './htmlRender';
@@ -70,12 +69,6 @@ const rememberHeight = (id: string, height: number) => {
         if (oldest !== undefined) rememberedHeights.delete(oldest);
     }
 };
-
-function replayKeyChord(frame: HTMLIFrameElement, chord: HtmlRenderKeyChord) {
-    for (const type of ['keydown', 'keyup'] as const) {
-        frame.dispatchEvent(new KeyboardEvent(type, { ...chord, bubbles: true, cancelable: true, composed: true }));
-    }
-}
 
 const NO_ANSWER: HtmlRenderAnswerState = { waiting: false, answer: null };
 const NO_RECT = { top: 0, left: 0, width: 0, height: 0 };
@@ -190,7 +183,6 @@ function HtmlRenderDocument({
                 onContentHeight?.(message.height);
             }
             if (message?.kind === 'open-link') void openExternalUrl(message.url);
-            if (message?.kind === 'key') replayKeyChord(frame, message.chord);
             if (message?.kind === 'scroll') dispatchFrameScroll(frame, message.direction);
             if (message?.kind === 'submit') {
                 const reply = (error?: string) => frame.contentWindow?.postMessage(htmlRenderSubmitReply(message.id, error), '*');

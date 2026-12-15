@@ -85,7 +85,21 @@ const pendingRequests = new Map<string, {
 
 let requestIdCounter = 0;
 
-window.addEventListener('message', (event: MessageEvent<BridgeResponse>) => {
+const hostListeners = new Set<(event: MessageEvent) => void>();
+
+export function onHostMessage(listener: (event: MessageEvent) => void): () => void {
+  hostListeners.add(listener);
+  return () => hostListeners.delete(listener);
+}
+
+window.addEventListener('message', (event: MessageEvent) => {
+  const source = event.source;
+  if (!source || event.origin !== window.location.origin || event.origin === 'null') return;
+  if (source !== window && !Array.prototype.includes.call(source, window)) return;
+  for (const listener of hostListeners) listener(event);
+});
+
+onHostMessage((event: MessageEvent<BridgeResponse>) => {
   const response = event.data;
   if (!response || typeof response.id !== 'string') return;
 
@@ -261,7 +275,7 @@ export function onCommand(command: string, handler: CommandHandler): () => void 
   return () => commandHandlers.delete(command);
 }
 
-window.addEventListener('message', (event: MessageEvent) => {
+onHostMessage((event: MessageEvent) => {
   const message = event.data;
   if (message?.type === 'command' && message.command) {
     const handler = commandHandlers.get(message.command);
@@ -286,7 +300,7 @@ export function onThemeChange(handler: ThemeChangeHandler): () => void {
   return () => { themeChangeHandler = null; };
 }
 
-window.addEventListener('message', (event: MessageEvent) => {
+onHostMessage((event: MessageEvent) => {
   const message = event.data;
   if (message?.type === 'themeChange' && themeChangeHandler) {
     themeChangeHandler(message.theme);

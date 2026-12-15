@@ -33,8 +33,6 @@ const redeemAnswerSchema = z.object({
   server: z.object({ label: z.string().catch('') }).nullish().catch(null),
 });
 
-const ACCOUNT_GRANT_REDEEM_PATH = '/api/client-auth/account-grant/redeem';
-
 export const redeemClientToken = async (
   transport: ClientTokenRedeemTransport,
   path: string,
@@ -47,7 +45,7 @@ export const redeemClientToken = async (
   };
   const redeem = transport.kind === 'relay'
     ? await fetchThroughRelayOnce(transport.tunnel, path, init, RELAY_CONNECT_TIMEOUT_MS)
-    : { response: await requestWithTimeout(`${transport.url}${path}`, path === ACCOUNT_GRANT_REDEEM_PATH ? { ...init, redirect: 'error' } : init), failure: null };
+    : { response: await requestWithTimeout(`${transport.url}${path}`, { ...init, redirect: 'error' }), failure: null };
   const response = redeem.response;
   logMobileConnectEvent('redeem', { path, transport: transport.kind, ok: response?.ok === true, status: response?.status ?? null, error: redeem.failure });
   if (!response) return { status: 'failed', httpStatus: null, refusal: null };

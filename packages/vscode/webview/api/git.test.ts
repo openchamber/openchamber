@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { hostMessage, location } from './hostMessage.fixture';
 import { beforeEach, describe, mock, test } from 'node:test';
 import { GitNetworkOperationRequestError } from '@openchamber/ui/lib/api/types';
 import type { GitNetworkOperationRequest } from '@openchamber/ui/lib/api/types';
@@ -7,7 +8,7 @@ const listeners = new EventTarget();
 const messages: Array<{ id: string; type: string; payload?: unknown }> = [];
 Object.defineProperty(globalThis, 'window', {
   configurable: true,
-  value: { addEventListener: listeners.addEventListener.bind(listeners) },
+  value: { location, addEventListener: listeners.addEventListener.bind(listeners) },
 });
 Object.defineProperty(globalThis, 'acquireVsCodeApi', {
   configurable: true,
@@ -19,9 +20,7 @@ Object.defineProperty(globalThis, 'acquireVsCodeApi', {
 });
 
 const respond = <Data>(request: { id: string; type: string }, data: Data): void => {
-  listeners.dispatchEvent(new MessageEvent('message', {
-    data: { id: request.id, type: request.type, success: true, data },
-  }));
+  listeners.dispatchEvent(hostMessage({ id: request.id, type: request.type, success: true, data }));
 };
 
 // The bridge announces `webview:ready` once, before its first request. It is
@@ -256,9 +255,7 @@ describe('createVSCodeGitAPI repository check', () => {
     const request = await nextMessage();
     assert.equal(request.type, 'api:git/check');
     const message = "fatal: detected dubious ownership in repository at '/repo'";
-    listeners.dispatchEvent(new MessageEvent('message', {
-      data: { id: request.id, type: request.type, success: false, error: message, code: 'GIT_REPOSITORY_UNREADABLE' },
-    }));
+    listeners.dispatchEvent(hostMessage({ id: request.id, type: request.type, success: false, error: message, code: 'GIT_REPOSITORY_UNREADABLE' }));
     await assert.rejects(checking, (error) => error instanceof GitRepositoryUnreadableError && error.message === message);
   });
 });
