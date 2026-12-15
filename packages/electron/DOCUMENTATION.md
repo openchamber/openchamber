@@ -110,6 +110,12 @@ Electron owns native windows, privileged IPC, desktop host credentials, browser-
 
 ## Decisions
 
+### Why keep-awake follows the local server
+
+The main process owns one `prevent-app-suspension` blocker. A phone can start a turn after every window closes, and a window can switch to a different machine. Only the local server knows which work still needs this computer. Its private `/api/desktop/work` stream runs only for the two modes that follow tasks. The last work snapshot byte in a read wins. Heartbeats carry no work state. After 15 seconds without bytes, the watcher closes the stale stream and reconnects. Confirmed idle starts a 5-second release delay. New work cancels it, repeated idle snapshots leave it in place, and AC power can hold the blocker independently. A lost or unknown signal keeps an existing working blocker for up to 30 seconds unless confirmed idle already set an earlier deadline. Repeated failures cannot extend either deadline. Resume connects for a fresh snapshot, drops responses from the old connection, and checks the power source again.
+
+Settings take effect after the locked write succeeds. With no `desktopKeepAwakeMode`, `desktopKeepAwakeEnabled` maps true to Always and false or missing to Off. Only Always writes the old flag as true. macOS and Windows report power source changes. Other platforms offer Off, While working and Always. Quitting releases the blocker even when the server keeps running.
+
 ### Why the detached panel follows explicit macOS window changes
 
 On macOS, covering a window can emit `hide` while it is still visible, and hiding an already covered window may emit no event. The detached panel ignores the first case, follows `minimize` and `restore` directly, and receives the app's own window visibility changes from `window-hide.mjs` so it also follows a hidden or reopened owner when AppKit reports no occlusion change.

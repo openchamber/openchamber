@@ -60,6 +60,8 @@ export const createDesktopUpdateActiveSessionReadiness = ({
   };
 
   const connect = () => {
+    if (inFlight) return inFlight;
+    cancelRetry();
     const run = reconcile().finally(() => {
       if (inFlight === run) inFlight = null;
     });

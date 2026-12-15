@@ -395,6 +395,12 @@ gatekeeper's `.cjs` program are outside the rule.
 
 ## Decisions
 
+### Why the desktop watches runnable work separately from update readiness
+
+An update must protect open terminals and unanswered questions. The power setting lets an idle laptop sleep while a question waits. `/api/desktop/work` sends the local desktop a byte when the answer changes. 1 means local work can advance, 0 means idle and 2 means unknown. Byte 3 is a heartbeat sent every 5 seconds without reading OpenCode. A known running job suffices to report work even when session status is unknown. Confirmed idle requires both sources. The desktop client token gates the packaged route. The development server uses its normal authorization on direct loopback. A standalone web server has no route.
+
+The work feed follows the live local workflow engine through admission, handoffs and cleanup, even when there is no active session. Subagents count through their own sessions because a job can remain open while its child waits for input. On attachment and reconnect, the work feed reads the active sessions, then reconciles their pending requests before using their activity. Job changes trigger a fresh read; only a running job or a failed job read schedules a fallback. Overlapping job events share an in-flight read and invalidate its result with one follow-up. The last subscriber leaving cancels retries and invalidates outstanding reads.
+
 ### Why the entry loads the runtime dynamically
 
 Node collects maps while loading modules. Enabling maps inside the full static

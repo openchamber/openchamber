@@ -30,7 +30,7 @@ type QuestionPush =
   | { type: 'openchamber:page-waiting'; properties: { sessionID: string; directory: string | null; page: { id: string; title: string } } }
   | { type: 'openchamber:page-settled'; properties: { sessionID: string; pageID: string } };
 
-interface WorkflowServicesOptions extends Pick<WorkflowRuntimeOptions, 'agentSessions' | 'broadcast' | 'isEnabled' | 'startsWithoutApproval'> {
+interface WorkflowServicesOptions extends Pick<WorkflowRuntimeOptions, 'agentSessions' | 'broadcast' | 'isEnabled' | 'startsWithoutApproval' | 'onWorkChanged'> {
   onQuestionChange: (change: WorkflowQuestionChange & { sessionId: string }) => void;
   pushQuestion: (event: QuestionPush) => Promise<void>;
   dataDir: string;
