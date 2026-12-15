@@ -69,6 +69,19 @@ You can also paste an image or drop a file straight onto the chat box. However i
 
 Word, PowerPoint, Excel and OpenDocument files (docx, pptx, xlsx, odt, odp, ods) that you drop, paste or pick ask what to do. **Attach as is** puts the original where OpenCode runs and links it by path, so the agent opens it with its own tools. **Convert to text** sends the extracted text. Pick one for every time under **Settings → Chat**, in **Office documents**. A file dragged from the Files panel or mentioned with `@` works as before.
 
+## Paste formatted text
+
+Copy formatted text, for example from Word, Outlook, Google Docs or a web page, and paste it into the chat box. OpenChamber keeps the formatting as Markdown (plain text with simple marks), so the agent sees what you emphasised: bold, italics, links, headings, lists and code blocks. A long paste that the chat box offers to attach as a file keeps the same Markdown.
+
+Some pastes stay plain text: code copied from an editor or a terminal, spreadsheet cells, and anything copied from OpenChamber's chat. In shell mode (a message that starts with `!`) a paste is always plain text.
+
+To paste plain text only:
+
+- In a browser, press **Ctrl+Shift+V** on Windows and Linux, or **Cmd+Option+Shift+V** on macOS (**Cmd+Shift+V** in Firefox).
+- In the desktop app, press **Ctrl+Shift+V** on Windows and Linux. On every system you can right-click the chat box and pick **Paste and Match Style**.
+
+OpenChamber adds no plain-text paste of its own in the VS Code extension or the phone apps.
+
 ## Run a shell command
 
 Start the message with `!` and OpenChamber runs it as a shell command, sending nothing to the agent. Press **Esc**, or delete back to an empty box, to leave shell mode.

@@ -213,8 +213,10 @@ receive the bridge.
 
 `scripts/smoke-context-menu.mjs`, run with Electron on an isolated display and
 clipboard, checks the real dependency's menu identity, translations, native
-clipboard writes and Save Image As: a window reloaded before the image arrives
-still saves it without a main-process error, and an image server that answers
+clipboard writes, Paste and Match Style (a formatted clipboard pasted as plain
+text into a textarea and a contenteditable element) and Save Image As: a window
+reloaded before the image arrives still saves it without a main-process error,
+and an image server that answers
 500 is asked once. On Linux, run it inside a disposable container with its own Xvfb
 display; it writes synthetic data to that display's clipboard and selection.
 The fixture clicks the built menu item programmatically. A live right-click,
