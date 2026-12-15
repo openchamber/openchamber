@@ -84,6 +84,8 @@ Dowolna usługa obsługująca API System One od TypeSafe albo format Decisions A
 
 Wklej pełny adres, pod którym odpowiada usługa, np. `https://api.typesafe.ai/v1/systemone` dla System One, `https://gateway.example.com/v1/decisions` dla Decisions albo `https://proxy.company.internal/v1/decision` w przypadku firmowego proxy. OpenChamber wysyła zapytania dokładnie pod wklejony adres i niczego nie dopisuje do ścieżki. Działają tylko `http` i `https`, a klucz wpisuje się w osobne pole, nigdy w URL.
 
+[Drex](https://console.nace.ai/docs/drex) od Nace to jedna z takich usług: wybierz **System One**, wpisz `https://console.nace.ai/v1/systemone` i model `drex-latest`, a potem dodaj klucz z [konsoli Nace](https://console.nace.ai).
+
 Zapisanie od razu wybiera ten endpoint. Tak jak klucz TypeSafe, endpoint i jego klucz leżą na serwerze OpenChamber w osobnym pliku, a klucz nigdy nie trafia do przeglądarki.
 
 Serwer może też pobrać endpoint ze zmiennych środowiskowych, co przydaje się, gdy konfigurujesz OpenChamber dla zespołu:

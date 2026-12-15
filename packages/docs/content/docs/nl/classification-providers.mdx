@@ -84,6 +84,8 @@ Elke dienst die de System One API van TypeSafe of het Decisions API-formaat onde
 
 Plak het volledige adres waarop de dienst antwoordt, zoals `https://api.typesafe.ai/v1/systemone` voor System One, `https://gateway.example.com/v1/decisions` voor Decisions of `https://proxy.company.internal/v1/decision` bij een bedrijfsproxy. OpenChamber roept het precies zo aan als u het plakt en voegt niets toe aan het pad. Alleen `http` en `https` worden ondersteund. De sleutel hoort in het eigen veld, nooit in de URL.
 
+[Drex](https://console.nace.ai/docs/drex) van Nace is een van deze diensten: kies **System One**, vul `https://console.nace.ai/v1/systemone` en het model `drex-latest` in en voeg een sleutel uit de [Nace-console](https://console.nace.ai) toe.
+
 Opslaan selecteert ook het adres. Net als de TypeSafe-sleutel blijven het adres en de bijbehorende sleutel in een eigen bestand op de OpenChamber-server. De sleutel wordt nooit naar de browser gestuurd.
 
 Een server kan het adres ook uit omgevingsvariabelen halen. Dat is handig als u OpenChamber voor een team inricht:

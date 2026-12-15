@@ -84,6 +84,8 @@ TypeSafe の System One API または Decisions API 形式に対応したサー�
 
 サービスが応答する完全なアドレスを貼り付けます。たとえば System One なら `https://api.typesafe.ai/v1/systemone`、Decisions なら `https://gateway.example.com/v1/decisions`、社内プロキシなら `https://proxy.company.internal/v1/decision` のような形です。OpenChamber は貼り付けたとおりのアドレスを呼び出し、パスには何も付け足しません。使えるのは `http` と `https` だけで、キーは URL に含めず専用の欄に入力します。
 
+Nace の [Drex](https://console.nace.ai/docs/drex) もこうしたサービスの一つです。**System One** を選び、`https://console.nace.ai/v1/systemone` とモデル `drex-latest` を入力して、[Nace コンソール](https://console.nace.ai)で作成したキーを追加します。
+
 保存するとそのエンドポイントが選択されます。TypeSafe キーと同じく、エンドポイントとそのキーは OpenChamber サーバー上の専用ファイルに置かれ、キーがブラウザーに送られることはありません。
 
 サーバーは環境変数からエンドポイントを受け取ることもできます。チーム向けに OpenChamber をセットアップするときに便利です。

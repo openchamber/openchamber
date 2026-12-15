@@ -84,6 +84,8 @@ Jev вимкнений, доки ви його не ввімкнете: жодн
 
 Вставте повну адресу, на якій відповідає сервіс, наприклад `https://api.typesafe.ai/v1/systemone` для System One, `https://gateway.example.com/v1/decisions` для Decisions або `https://proxy.company.internal/v1/decision` у корпоративного проксі. OpenChamber звертається до неї точно так, як ви її вставили, і нічого не дописує до шляху. Працюють лише `http` і `https`, а ключ вводиться в окреме поле, ніколи не в URL.
 
+[Drex](https://console.nace.ai/docs/drex) від Nace — один із таких сервісів: виберіть **System One**, введіть `https://console.nace.ai/v1/systemone` і модель `drex-latest`, а потім додайте ключ із [консолі Nace](https://console.nace.ai).
+
 Збереження також вибирає цей endpoint. Як і ключ TypeSafe, endpoint і його ключ лежать на сервері OpenChamber в окремому файлі, а ключ ніколи не потрапляє в браузер.
 
 Сервер також може отримати endpoint зі змінних середовища, і це зручно, коли ви налаштовуєте OpenChamber для команди:

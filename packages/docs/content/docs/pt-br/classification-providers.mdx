@@ -84,6 +84,8 @@ Qualquer serviço que fale a API System One da TypeSafe ou o formato da Decision
 
 Cole o endereço completo em que o serviço responde, como `https://api.typesafe.ai/v1/systemone` para System One, `https://gateway.example.com/v1/decisions` para Decisions ou `https://proxy.company.internal/v1/decision` num proxy da empresa. O OpenChamber chama exatamente o que você colou e não acrescenta nada ao caminho. Só `http` e `https` funcionam, e a chave vai no campo próprio dela, nunca na URL.
 
+O [Drex](https://console.nace.ai/docs/drex), da Nace, é um desses serviços: escolha **System One**, informe `https://console.nace.ai/v1/systemone` e o modelo `drex-latest` e adicione uma chave do [console da Nace](https://console.nace.ai).
+
 Salvar também seleciona o endpoint. Assim como a chave da TypeSafe, o endpoint e a chave dele ficam no servidor do OpenChamber, em um arquivo próprio, e a chave nunca é enviada ao navegador.
 
 Um servidor também pode receber o endpoint pelo ambiente, o que ajuda quando você configura o OpenChamber para uma equipe:

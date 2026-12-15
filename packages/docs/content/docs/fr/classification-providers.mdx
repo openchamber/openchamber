@@ -84,6 +84,8 @@ N’importe quel service qui parle l’API System One de TypeSafe ou le format d
 
 Collez l’adresse complète sur laquelle le service répond, comme `https://api.typesafe.ai/v1/systemone` pour System One, `https://gateway.example.com/v1/decisions` pour Decisions ou `https://proxy.company.internal/v1/decision` pour un proxy d’entreprise. OpenChamber l’appelle telle que vous la collez et n’ajoute rien au chemin. Seuls `http` et `https` fonctionnent, et la clé va dans son propre champ, jamais dans l’URL.
 
+[Drex](https://console.nace.ai/docs/drex), de Nace, est l’un de ces services : choisissez **System One**, saisissez `https://console.nace.ai/v1/systemone` et le modèle `drex-latest`, puis ajoutez une clé créée dans la [console Nace](https://console.nace.ai).
+
 Enregistrer sélectionne aussi le point de terminaison. Comme la clé TypeSafe, le point de terminaison et sa clé restent sur le serveur OpenChamber, dans leur propre fichier, et la clé n’est jamais envoyée au navigateur.
 
 Un serveur peut aussi recevoir son point de terminaison depuis l’environnement, ce qui est pratique quand vous configurez OpenChamber pour une équipe :

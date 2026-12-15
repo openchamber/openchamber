@@ -84,6 +84,8 @@ Jev 从不写代码，也不会在你的聊天里回复。它只返回一个判�
 
 粘贴服务实际响应的完整地址，比如 System One 的 `https://api.typesafe.ai/v1/systemone`、Decisions 的 `https://gateway.example.com/v1/decisions`，或者公司代理的 `https://proxy.company.internal/v1/decision`。OpenChamber 会按你粘贴的原样调用，不会在路径后追加任何内容。只支持 `http` 和 `https`，密钥要填在单独的输入框里，不要写进 URL。
 
+Nace 的 [Drex](https://console.nace.ai/docs/drex) 就是这样的服务：选择 **System One**，填入 `https://console.nace.ai/v1/systemone` 和模型 `drex-latest`，再添加一个在 [Nace 控制台](https://console.nace.ai)创建的密钥。
+
 保存的同时也会选中这个端点。和 TypeSafe 密钥一样，端点和它的密钥单独存放在 OpenChamber 服务器上的一个文件里，密钥从不发送到浏览器。
 
 服务器也可以从环境变量获取端点，为团队部署 OpenChamber 时很方便：
