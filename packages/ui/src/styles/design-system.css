@@ -773,6 +773,21 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
   background-color: color-mix(in srgb, var(--foreground) var(--oc-tile-inset-tone), transparent);
 }
 
+/* Under a picture in the chat viewer and its thumbnails, so black and white
+   artwork with a transparent background both stay visible in any theme and
+   the transparent part reads as such. Theme tones only: the canvas and a step
+   of the text colour mixed into it. The square size comes from the caller. */
+.oc-checkerboard {
+  background-color: var(--background);
+  background-image: conic-gradient(
+    color-mix(in srgb, var(--foreground) 14%, var(--background)) 25%,
+    transparent 0 50%,
+    color-mix(in srgb, var(--foreground) 14%, var(--background)) 0 75%,
+    transparent 0
+  );
+  background-size: var(--oc-checker-size, 16px) var(--oc-checker-size, 16px);
+}
+
 .oc-tile-hover:hover {
   background-color: color-mix(in srgb, var(--foreground) 3%, transparent);
 }

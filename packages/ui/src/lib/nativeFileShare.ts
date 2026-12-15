@@ -23,7 +23,7 @@ const getAndroidPlugin = (capacitor: CapacitorGlobal): FileSharePlugin | null =>
   return androidPlugin;
 };
 
-const readAsBase64 = async (blob: Blob): Promise<string> => {
+export const readAsBase64 = async (blob: Blob): Promise<string> => {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let binary = '';
   for (let offset = 0; offset < bytes.length; offset += 0x8000) {

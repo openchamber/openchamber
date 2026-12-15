@@ -935,11 +935,22 @@ It skips without Chrome and fails on an explicit invalid Chrome path, the same a
 
 ## Chat image preview regression
 
-`chat-image-preview.browser.test.mjs` renders the real `ToolOutputDialog` with the UI stylesheet in an isolated Vite fixture. At 1407×900 it opens a 64×64 image and an 88×24 badge, and checks that each keeps its natural size, that the title, download and close controls stay inside a 240 px column, that clicking the picture keeps the viewer open, that clicking the empty column beside it dismisses it, and that a 2000×1000 image still fits the window. When `OPENCHAMBER_TEST_SCREENSHOT_DIR` is set, it also writes the 64×64 and badge screenshots there. Like the tests around it, it stays on loopback and stops what it started.
+`chat-image-preview.browser.test.mjs` renders the real `ToolOutputDialog` with the UI stylesheet in an isolated Vite fixture. At 1407×900 it opens a 64×64 image and an 88×24 badge, and checks that each keeps its natural size under a title row as wide as the card, that the row's six controls (zoom out, the percent, zoom in, Fit, download, close) stay inside it, that clicking the picture keeps the viewer open, that a completed click beside it dismisses it, and that a 2000×1000 image still fits the window. When `OPENCHAMBER_TEST_SCREENSHOT_DIR` is set, it also writes the 64×64 and badge screenshots there. Like the tests around it, it stays on loopback and stops what it started.
 
 ```bash
 node --test scripts/perf/chat-image-preview.browser.test.mjs
 OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/chat-image-preview.browser.test.mjs
+```
+
+It skips without Chrome and fails on an explicit invalid Chrome path.
+
+## Chat picture viewer gestures
+
+`chat-image-viewer.browser.test.mjs` renders the real `ToolOutputDialog` with a gallery of three pictures (a wide screenshot, a tall one, a 64×64 icon) in an isolated Vite fixture. In the card at 1407×900 with a mouse it checks that Ctrl + wheel zooms around the pointer, that an arrow key pans a zoomed picture and steps at fit, that the first Escape returns to fit and the next closes, that the strip follows and a press on it opens a picture without closing, that stepping stops at the last picture, that Home and End move along the strip, and that a zoomed icon is seen through the full frame until Fit. On a 390×844 phone with touch emulation it checks a two-finger pinch, a pan while zoomed, that a tap hides and shows the bar without closing, that swipes page both ways and spring back at the end, and that a short swipe down keeps the viewer while a long one closes it. It stays on loopback and stops what it started.
+
+```bash
+node --test scripts/perf/chat-image-viewer.browser.test.mjs
+OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/chat-image-viewer.browser.test.mjs
 ```
 
 It skips without Chrome and fails on an explicit invalid Chrome path.

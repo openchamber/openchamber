@@ -41,6 +41,7 @@ This module owns shared Markdown parsing, sanitization, presentation, code highl
 - Opaque-origin rendered pages receive validated image bytes as data URLs because passing an authenticated asset URL would expose its auth token to page scripts. VS Code uses its workspace-only filesystem bridge with the same size and signature validation because it has no message-scoped temporary-file grant route.
 - Message parts share gallery entries only while their React-owned image is mounted and loaded; entries retain no resolved URLs. Dropped tunnel reads are retried on the next open, and remote images are not fetched for viewer saves.
 - Media ownership includes the runtime and settled assistant text even when paths and IDs match. Color-scheme or callback changes preserve loaded assets; streaming text, tool output, reasoning and documents do not recreate ownership on every text update. Hidden providers reconcile missed endpoint events, including same-key renewal, and connect before child passive effects resolve sources.
+- Media cancellation links the owner signal with opener signals and read deadlines without requiring `AbortSignal.any` or `AbortSignal.timeout`, which older iOS WebViews lack. The fallback removes its abort listeners when the read aborts or settles, so finished reads do not stay attached to a long-lived owner.
 - Media nodes register in effects before viewport callbacks or microtasks request a batch, so embedded images share the same cap. Tool and reasoning local mode keeps its direct local-source policy; only assistant media uses message grants or the workspace bridge.
 - Selection serialization reads semantic source metadata before removing chrome. KaTeX contributes its TeX annotation once, file references remain plain paths, and images use authored source addresses; authenticated loaded URLs never enter copied Markdown. Layout-only word joiners are omitted.
 - Selection copy preserves formatting for reading and prompt reuse without promising byte-for-byte round trips. Plain copy emits visible labels and tab-separated table rows while retaining TeX. Native code-row newline placeholders contribute exactly one empty line, and emphasis markers hug their text.
@@ -60,6 +61,15 @@ This module owns shared Markdown parsing, sanitization, presentation, code highl
 ### Why bare links cover 7 domain endings and lowercase hosts only
 
 Linking every registered ending turns file names into links to strangers' sites: `README.md`, `main.rs`, `deploy.sh`, `app.py`, `backup.zip` and `demo.mov` are all valid domains, and so are `user.name`, `user.email` and `test.run`. The list holds the endings agents wrote real sites under in 5,663 messages of recorded sessions (`com` 22 times, `dev` 7, `ai`, `io` and `net` once each) plus `org`, and `ua` at the maintainer's request; `app` stays out because of `OpenChamber.app`. A host with a capital letter is a name in a sentence: 116 of the 151 host-shaped words under the first 6 endings were "GitHub.com" or "GitLab.com", some as "GitLab.com/self-hosted". With both rules and those 6 endings the same messages give 41 links for 3% more parse time, 38 of them real addresses and 3 the phrase "non-github.com hosts", which links because a hyphenated host is a valid one. A loopback host needs its port, since "localhost" alone is a word.
+
+### Why media cancellation links signals itself
+
+Some iOS WebViews before 17.4 have no `AbortSignal.any`, and older ones have no
+`AbortSignal.timeout`. Document reads and saved copies need cancellation from
+either the owner or the opener, plus a deadline for document reads, so the
+fallback wires listeners into a fresh controller and removes them as soon as
+the request ends. Native `AbortSignal.any` is used where it exists; the
+deadline is a timer either way, because it can be cleared when the read settles.
 
 ### Why a remounted block reuses its parsed tree
 

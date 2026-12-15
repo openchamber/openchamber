@@ -43,6 +43,8 @@
 		E0A2000000000000000000B4 /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0A1000000000000000000A2 /* ShareInbox.swift */; };
 		E0A2000000000000000000B5 /* OpenChamberShare.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = E0A1000000000000000000A7 /* OpenChamberShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		E0A2000000000000000000B6 /* SharedFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0A1000000000000000000A8 /* SharedFiles.swift */; };
+		F0A2000000000000000000B1 /* PictureSave.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0A1000000000000000000A1 /* PictureSave.swift */; };
+		F0A2000000000000000000B2 /* PictureBytes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0A1000000000000000000A2 /* PictureBytes.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -144,6 +146,8 @@
 		E0A1000000000000000000A5 /* OpenChamberShare.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = OpenChamberShare.entitlements; sourceTree = "<group>"; };
 		E0A1000000000000000000A7 /* OpenChamberShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = OpenChamberShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		E0A1000000000000000000A8 /* SharedFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedFiles.swift; sourceTree = "<group>"; };
+		F0A1000000000000000000A1 /* PictureSave.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PictureSave.swift; sourceTree = "<group>"; };
+		F0A1000000000000000000A2 /* PictureBytes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PictureBytes.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -226,6 +230,8 @@
 				D0F1000000000000000000A6 /* PushSealDevices.swift */,
 				D0F1000000000000000000AF /* AccountKey.swift */,
 				E0A1000000000000000000A8 /* SharedFiles.swift */,
+				F0A1000000000000000000A1 /* PictureSave.swift */,
+				F0A1000000000000000000A2 /* PictureBytes.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				D0C1000000000000000000A1 /* PrivacyInfo.xcprivacy */,
@@ -508,6 +514,8 @@
 				D0B2000000000000000000B3 /* PushClearing.swift in Sources */,
 				E0A2000000000000000000B4 /* ShareInbox.swift in Sources */,
 				E0A2000000000000000000B6 /* SharedFiles.swift in Sources */,
+				F0A2000000000000000000B1 /* PictureSave.swift in Sources */,
+				F0A2000000000000000000B2 /* PictureBytes.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

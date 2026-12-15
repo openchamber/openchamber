@@ -10,6 +10,7 @@ import { routingI18n } from './routing.i18n';
 import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
 import { fileArtifactsI18n } from './file-artifacts.i18n';
+import { imageViewerI18n } from './image-viewer.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileDownloadsI18n } from './file-downloads.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
@@ -4067,6 +4068,7 @@ export const dict = {
   ...pluginPanelI18n.he,
   ...surfacePanelI18n.he,
   ...fileArtifactsI18n.he,
+  ...imageViewerI18n.he,
   ...fileContentSearchI18n.he,
   ...fileDownloadsI18n.he,
   ...fileEditorAidsI18n.he,

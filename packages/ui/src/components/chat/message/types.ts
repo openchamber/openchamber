@@ -7,6 +7,16 @@ export interface AgentMentionInfo {
     token: string;
 }
 
+export type PopupImageSource = {
+    url: string;
+    blob?: Blob;
+    mimeType?: string;
+    filename?: string;
+    size?: number;
+    load?: (signal?: AbortSignal) => Promise<Blob>;
+    protected?: boolean;
+};
+
 export interface ToolPopupContent {
     open: boolean;
     title: string;
@@ -15,21 +25,8 @@ export interface ToolPopupContent {
     isDiff?: boolean;
     diffHunks?: Array<Record<string, unknown>>;
     metadata?: Record<string, unknown>;
-    image?: {
-        url: string;
-        blob?: Blob;
-        mimeType?: string;
-        filename?: string;
-        size?: number;
-        load?: () => Promise<Blob>;
-        gallery?: Array<{
-            url: string;
-            blob?: Blob;
-            mimeType?: string;
-            filename?: string;
-            size?: number;
-            load?: () => Promise<Blob>;
-        }>;
+    image?: PopupImageSource & {
+        gallery?: PopupImageSource[];
         index?: number;
     };
     mermaid?: {

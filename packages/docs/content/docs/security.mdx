@@ -226,6 +226,8 @@ To check it worked, open Settings → Providers: an Enterprise mode notice with 
 
 Small-model tasks (session titles, recaps, commit messages, the diff walkthrough) need no special mode. They always run on the small model you chose in Settings, or on a small model of the provider you're working with, or on the default model from your OpenCode config. They never fall back to some other provider you happen to have connected.
 
+Saving and sharing a picture from the chat viewer stays on. Download puts the picture on the device the person is holding, in Photos, the Gallery or the browser's downloads, and Share hands it to the system share sheet. Both are the person's own action on their own device, like copy and paste or a screenshot, and neither sends anything off the machine by itself.
+
 Which model providers may be used at all is decided by OpenCode, not OpenChamber. Lock it with [OpenCode policies](https://opencode.ai/v2/docs/policies/): deny every provider, then allow the ones you approved.
 
 ```jsonc
