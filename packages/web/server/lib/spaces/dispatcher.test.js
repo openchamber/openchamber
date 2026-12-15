@@ -156,7 +156,7 @@ const startHost = async (dispatcher, { commonMiddleware = false, preserveDirecto
     });
   }
   app.use(dispatcher.validateDirectoryHeaders);
-  registerServerStatusRoutes(app, { express, process, openchamberVersion: 'test', runtimeName: 'web', getHealthSnapshot: () => ({}) });
+  registerServerStatusRoutes(app, { process, openchamberVersion: 'test', runtimeName: 'web', getHealthSnapshot: () => ({}) });
   if (commonMiddleware) {
     registerCommonRequestMiddleware(app, { express, skipBodyParsing: isSpaceRequest });
   }

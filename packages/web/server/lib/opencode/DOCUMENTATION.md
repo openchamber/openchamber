@@ -820,18 +820,10 @@ The runtime maintains active-session count incrementally from idempotent activit
   - `scheduleBootstrapRetry(bootstrap, onAlreadyRunning)`: when the last bootstrap left no managed OpenCode, runs `bootstrap` again after 5, 15, 30 and then every 60 seconds, or `onAlreadyRunning` if a restart has started OpenCode by then, and answers whether it scheduled a run
   - `startHealthMonitoring(healthCheckIntervalMs)`
   - `waitForPortRelease(port, timeoutMs, hostname?)`
-  - `killProcessOnPort(port)`
 
-### Why Windows frees the OpenCode port with netstat and not PowerShell
+### Why stopping OpenCode never frees its port by force
 
-Starting PowerShell hangs while a mapped drive is offline (*Why the Windows
-snapshot reads the registry*), so the port lookup blocked the thread for its whole
-timeout and then stopped nothing. `windows-port-processes.ts` runs `netstat` and
-`taskkill` asynchronously, and callers await it. It picks the same processes
-`Get-NetTCPConnection -State Listen` did: those listening on the port, never this one.
-A listener is recognised by remote port 0, because Windows translates the state
-column. Quitting during a restart joins the cleanup already running for that port:
-a second one could hold a PID Windows has since given to another process.
+A restart, a switch to the shared service and shutdown stop the managed OpenCode through its own handle: its process group on macOS and Linux, or its stdin lease and process tree on Windows. A port lookup cannot establish ownership. It can include an OpenCode client or a program that took the port after OpenCode stopped. Restart and shutdown wait for the port to become free and log a timeout if it stays taken. A restart can allocate a new port automatically; a fixed `OPENCODE_PORT` reports a port conflict.
 
 ### Why lifecycle errors retain unchecked fields
 
