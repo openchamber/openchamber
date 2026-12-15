@@ -64,7 +64,7 @@ const PreviewFrame: React.FC<{ pinned: boolean; header: React.ReactNode; meta: R
     const imagePreview = useReferenceImagePreview();
     if (!pinned) {
         return (
-            <article className={cn('flex flex-col gap-4', ZOOMABLE_IMAGE_CLASS)} onClick={imagePreview.onClick}>
+            <article ref={imagePreview.scopeRef} className={cn('flex flex-col gap-4', ZOOMABLE_IMAGE_CLASS)} onClick={imagePreview.onClick} onKeyDown={imagePreview.onKeyDown}>
                 <header className="flex flex-col gap-2">{header}</header>
                 <div className="border-b border-edge pb-4">{meta}</div>
                 {children}
@@ -79,7 +79,7 @@ const PreviewFrame: React.FC<{ pinned: boolean; header: React.ReactNode; meta: R
                 <header className="flex flex-col gap-2">{header}</header>
             </div>
             <ScrollableOverlay outerClassName="min-h-0 flex-1" className="px-6 pb-5 pt-4" disableHorizontal>
-                <article className={cn('flex flex-col gap-4', ZOOMABLE_IMAGE_CLASS)} onClick={imagePreview.onClick}>
+                <article ref={imagePreview.scopeRef} className={cn('flex flex-col gap-4', ZOOMABLE_IMAGE_CLASS)} onClick={imagePreview.onClick} onKeyDown={imagePreview.onKeyDown}>
                     <div className="border-b border-edge pb-4">{meta}</div>
                     {children}
                 </article>

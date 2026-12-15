@@ -53,6 +53,10 @@ describe('what opening a sent attachment does', () => {
         expect(target.popup.image?.url).toBe(second.url);
         expect(target.popup.image?.gallery?.map((entry) => entry.filename)).toEqual(['image-1.png', 'image-2.png']);
         expect(target.popup.image?.index).toBe(1);
+
+        const copy = file({ mime: 'image/png', filename: 'copy-of-image-1.png', url: first.url });
+        const copied = resolveAttachmentOpenTarget(copy, [first, copy]);
+        expect(copied?.kind === 'popup' && copied.popup.image?.index).toBe(1);
     });
 
     test('a file attached by path opens that file, wherever its bytes were sent', () => {

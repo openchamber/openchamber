@@ -216,6 +216,7 @@ class BridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(PushBannersPlugin())
         bridge?.registerPluginInstance(PushSealDevicesPlugin())
         bridge?.registerPluginInstance(AccountKeyPlugin())
+        bridge?.registerPluginInstance(PictureSavePlugin())
         restrictBridgeToMainFrame()
     }
 

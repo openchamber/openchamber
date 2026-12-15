@@ -58,6 +58,7 @@ export function useMobileDeepLinkHandlers({
         else setSessionsSheetOpen(true);
       },
       openView: (target: 'files' | 'mcp' | 'instances' | 'update') => {
+        closeAllBackLayers();
         if (target === 'files') {
           openFilesSurface();
           return;
@@ -70,9 +71,11 @@ export function useMobileDeepLinkHandlers({
         openSurface(target);
       },
       openChanges: ({ path, staged }: { path?: string; staged?: boolean } = {}) => {
+        closeAllBackLayers();
         openChangesSurface(path ? { path, staged: staged === true } : null);
       },
       openSettings: (section?: string) => {
+        closeAllBackLayers();
         if (section) useUIStore.getState().setSettingsPage(section as SettingsPage);
         openSettingsSurface(section ? 'page-content' : 'nav');
       },

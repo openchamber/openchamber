@@ -1,6 +1,8 @@
 import * as React from 'react';
 
+import { pictureSourceOf } from '@/components/chat/message/imagePreviewSource';
 import type { ToolPopupContent } from '@/components/chat/message/types';
+import { usePreviewableImageTargets } from '@/hooks/usePreviewableImageTargets';
 import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 import { useDeviceInfo } from '@/lib/device';
 
@@ -17,7 +19,7 @@ type ImageGallery = NonNullable<ToolPopupContent['image']>;
 export const imageGalleryAt = (target: EventTarget | null, scope: HTMLElement): ImageGallery | null => {
     if (!(target instanceof HTMLImageElement) || !target.matches(MARKDOWN_IMAGE_SELECTOR) || !isPreviewable(target)) return null;
     const images = Array.from(scope.querySelectorAll<HTMLImageElement>(MARKDOWN_IMAGE_SELECTOR)).filter(isPreviewable);
-    const gallery = images.map((image) => ({ url: image.currentSrc || image.src, filename: image.alt.trim() || undefined }));
+    const gallery = images.map((image) => ({ ...pictureSourceOf(image.currentSrc || image.src), filename: image.alt.trim() || undefined }));
     const index = images.indexOf(target);
     const selected = gallery[index];
     return selected ? { ...selected, gallery, index } : null;
@@ -30,29 +32,28 @@ export const useReferenceImagePreview = () => {
     const [popup, setPopup] = React.useState<ToolPopupContent>(CLOSED);
     const [mounted, setMounted] = React.useState(false);
 
-    const onClick = React.useCallback((event: React.MouseEvent<HTMLElement>) => {
-        const image = imageGalleryAt(event.target, event.currentTarget);
-        if (!image) return;
-        event.preventDefault();
+    const open = React.useCallback((target: EventTarget | null, scope: HTMLElement): boolean => {
+        const image = imageGalleryAt(target, scope);
+        if (!image) return false;
         setMounted(true);
         setPopup({ open: true, title: image.filename ?? '', content: '', image });
+        return true;
     }, []);
 
-    const onOpenChange = React.useCallback((open: boolean) => {
-        setPopup((previous) => ({ ...previous, open }));
-    }, []);
+    const onClick = React.useCallback((event: React.MouseEvent<HTMLElement>) => {
+        if (open(event.target, event.currentTarget)) event.preventDefault();
+    }, [open]);
 
-    React.useEffect(() => {
-        if (!popup.open) return;
-        const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key !== 'Escape') return;
-            event.preventDefault();
-            event.stopPropagation();
-            onOpenChange(false);
-        };
-        window.addEventListener('keydown', onKeyDown, true);
-        return () => window.removeEventListener('keydown', onKeyDown, true);
-    }, [onOpenChange, popup.open]);
+    const onKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLElement>) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        if (open(event.target, event.currentTarget)) event.preventDefault();
+    }, [open]);
+
+    const scopeRef = usePreviewableImageTargets(MARKDOWN_IMAGE_SELECTOR, isPreviewable);
+
+    const onOpenChange = React.useCallback((next: boolean) => {
+        setPopup((previous) => ({ ...previous, open: next }));
+    }, []);
 
     const viewer = mounted ? (
         <React.Suspense fallback={null}>
@@ -60,5 +61,5 @@ export const useReferenceImagePreview = () => {
         </React.Suspense>
     ) : null;
 
-    return { onClick, viewer };
+    return { onClick, onKeyDown, scopeRef, viewer };
 };

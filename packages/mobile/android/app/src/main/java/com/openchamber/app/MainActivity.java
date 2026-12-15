@@ -30,6 +30,9 @@ public class MainActivity extends BridgeActivity {
     private String currentShareContent;
     private String currentShareDelivery;
 
+    /** Null when the WebView has no web message listener; the page then offers no save. */
+    private PictureSaveChannel pictureSave;
+
     /**
      * Reading a share means file I/O and base64. One reader for the whole process keeps shares in
      * arrival order and stops a recreated activity from starting a second one; at most one more
@@ -204,7 +207,17 @@ public class MainActivity extends BridgeActivity {
         super.load();
         // Capacitor's camera chooser leaves its photo files behind; this client owns them.
         getBridge().getWebView().setWebChromeClient(new CameraCaptureChromeClient(getBridge()));
+        // Before the first page commits, so the app's document gets window.ocPictureSave.
+        pictureSave = PictureSaveChannel.install(this, getBridge().getWebView(), getBridge().getLocalUrl());
         keepKeyboardFromPaddingTheWebView();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        if (pictureSave != null && pictureSave.onRequestPermissionsResult(requestCode, grantResults)) {
+            return;
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
     }
 
     /**

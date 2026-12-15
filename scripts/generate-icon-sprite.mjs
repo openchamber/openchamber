@@ -42,6 +42,12 @@ const customIconData = new Map([
     "worktree",
     `<path fill="currentColor" d="M22 11H20V7H11.5858L9.58579 5H4V19H11V21H3C2.44772 21 2 20.5523 2 20V4C2 3.44772 2.44772 3 3 3H10.4142L12.4142 5H21C21.5523 5 22 5.44772 22 6V11Z"/><path fill="none" stroke="currentColor" stroke-width="2" d="M15.5 14V21M21 14V14.5C21 16.4 19.9 17.5 18 17.5H17.5C16.4 17.5 15.5 18.4 15.5 19.5"/><circle fill="currentColor" cx="15.5" cy="14" r="2"/><circle fill="currentColor" cx="21" cy="14" r="2"/><circle fill="currentColor" cx="15.5" cy="21" r="2"/>`,
   ],
+  // Share: the system's share glyph, an open box with an arrow rising out of it, in 2px lines like
+  // Remixicon. Remixicon's `share-box` points out of a corner and reads as an external link.
+  [
+    "share",
+    `<path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M9 9H5V21H19V9H15"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 15V3M8 7L12 3L16 7"/>`,
+  ],
   // The center zone of the context panel window: Remixicon has a left, right
   // and bottom panel but no middle one. `layout-left` and `layout-right`
   // combined, so the three zone icons in a menu read as one set.

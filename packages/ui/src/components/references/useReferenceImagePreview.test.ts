@@ -54,6 +54,15 @@ describe('reference image preview', () => {
     });
   });
 
+  test('a picture served with an access key opens as a protected picture loaded without the key', () => {
+    const scope = mount(`<div data-markdown-content><p><img src="https://openchamber.test/api/source-control/github/uploads/abc/shot.png?owner=o&oc_url_token=SECRET" alt="Shot" data-loaded></p></div>`);
+    const image = imageGalleryAt(scope.querySelector('img'), scope);
+    expect(image?.protected).toBe(true);
+    expect(image?.url).toBe('https://openchamber.test/api/source-control/github/uploads/abc/shot.png?owner=o');
+    expect(image?.load).toBeInstanceOf(Function);
+    expect(JSON.stringify(image?.gallery)).not.toContain('SECRET');
+  });
+
   test('leaves linked, unloaded, decorative and non-description pictures alone', () => {
     const scope = mount(DESCRIPTION);
     for (const source of ['badge.svg', 'broken.png', 'site.ico', 'a.png']) {
