@@ -5,6 +5,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { EXTENSION_WAIT_SOURCE, createExtensionWaitsRuntime, isWaitProvider } from './runtime.js';
+import { registerExtensionWaitsRoutes } from './routes.js';
+import { runWaitAction } from '../openchamber-control/waits.js';
 
 const SESSION = 'ses_agent';
 const DIRECTORY = '/repo';
@@ -112,15 +114,25 @@ const createOpenCode = () => {
 };
 
 /** The extension's service as the proxy reaches it: answers per route, with a log of what it was asked. */
-const createService = ({ start = () => ({ ok: true, state: { checks: 0 }, label: '5 s' }), check = () => ({ results: [] }) } = {}) => {
+const createService = ({
+  start = () => ({ ok: true, state: { checks: 0 }, label: '5 s' }),
+  check = () => ({ results: [] }),
+  stop = () => ({ ok: true }),
+} = {}) => {
   const requests = eventLog();
   const proxyServiceRequest = vi.fn(async (params) => {
     const body = JSON.parse(params.body);
-    requests.publish({ path: params.path, body });
-    const answer = await (params.path === '/waits/start' ? start(body) : check(body));
+    requests.publish({ guestId: params.guestId, path: params.path, body });
+    const answer = await (params.path === '/waits/start' ? start(body) : params.path === '/waits/stop' ? stop(body) : check(body));
     return { status: 200, body: JSON.stringify(answer) };
   });
-  return { calls: requests.events, proxyServiceRequest, checked: () => requests.waitFor((call) => call.path === '/waits/check') };
+  return {
+    calls: requests.events,
+    proxyServiceRequest,
+    checked: () => requests.waitFor((call) => call.path === '/waits/check'),
+    stopped: () => requests.waitFor((call) => call.path === '/waits/stop'),
+    stopCalls: () => requests.events.filter((call) => call.path === '/waits/stop'),
+  };
 };
 
 const createRuntime = async ({ dataDir, catalog = [guest()], service = createService(), openCode = createOpenCode(), timers, insideSpace, isSessionArchived = () => false, retryDelayMs = () => 5, routeWake } = {}) => {
@@ -556,6 +568,194 @@ describe('createExtensionWaitsRuntime', () => {
     expect(await runtime.stopWaits(SESSION, one.waiting.waitId)).toMatchObject({ stopped: 1, waiting: [{ args: { seconds: 9 } }] });
     await expect(runtime.stopWaits(SESSION, one.waiting.waitId)).rejects.toMatchObject({ status: 404 });
     expect(await runtime.stopWaits(SESSION)).toMatchObject({ stopped: 1, waiting: [] });
+  });
+
+  it('tells an extension that opted in when the user stops its wait, with the state it last had', async () => {
+    const service = createService();
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const { runtime } = await createRuntime({ service, catalog });
+    const started = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    expect(await runtime.stopWaits(SESSION, started.waiting.waitId)).toMatchObject({ stopped: 1, waiting: [] });
+    await service.stopped();
+    expect(service.stopCalls()).toEqual([{
+      guestId: 'wait-kit',
+      path: '/waits/stop',
+      body: { v: 1, requestId: expect.any(String), wait: { id: started.waiting.waitId, type: 'timer', args: { seconds: 5 }, state: { checks: 0 } } },
+    }]);
+    await expect(runtime.stopWaits(SESSION, started.waiting.waitId)).rejects.toMatchObject({ status: 404 });
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(1);
+  });
+
+  it('tells an extension once when a single stop and a stop-all overlap', async () => {
+    const service = createService();
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const { runtime } = await createRuntime({ service, catalog });
+    const started = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    await Promise.allSettled([runtime.stopWaits(SESSION, started.waiting.waitId), runtime.stopWaits(SESSION)]);
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(1);
+    expect((await runtime.listWaits(SESSION)).waiting).toHaveLength(0);
+  });
+
+  it('tells the service once when the composer Stop removes its wait', async () => {
+    const service = createService();
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const { runtime } = await createRuntime({ service, catalog });
+    const started = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+    const handlers = new Map();
+    registerExtensionWaitsRoutes({
+      get: (route, handler) => handlers.set(`GET ${route}`, handler),
+      delete: (route, handler) => handlers.set(`DELETE ${route}`, handler),
+    }, runtime);
+    const res = { status() { return this; }, json(body) { this.body = body; return this; } };
+
+    await handlers.get('DELETE /api/extension-waits/sessions/:sessionID')({ params: { sessionID: SESSION }, query: { waitId: started.waiting.waitId } }, res);
+    await service.stopped();
+    expect(res.body).toMatchObject({ stopped: 1, waiting: [] });
+    expect(service.stopCalls()).toEqual([expect.objectContaining({
+      guestId: 'wait-kit',
+      body: expect.objectContaining({ wait: expect.objectContaining({ id: started.waiting.waitId, type: 'timer' }) }),
+    })]);
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(1);
+  });
+
+  it('tells the service once when the agent stops its wait with wait.stop', async () => {
+    const service = createService();
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const { runtime } = await createRuntime({ service, catalog });
+    const started = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    await expect(runWaitAction({
+      action: 'wait.stop',
+      input: { waitId: started.waiting.waitId },
+      sessionID: SESSION,
+      extensionWaits: runtime,
+      prWatch: null,
+      resolveDirectory: async () => DIRECTORY,
+    })).resolves.toMatchObject({ stopped: 1, waiting: [] });
+    await service.stopped();
+    expect(service.stopCalls()).toEqual([expect.objectContaining({
+      guestId: 'wait-kit',
+      body: expect.objectContaining({ wait: expect.objectContaining({ id: started.waiting.waitId, type: 'timer' }) }),
+    })]);
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(1);
+  });
+
+  it('tells nobody when a wait is removed by workflow or other automatic cleanup', async () => {
+    const service = createService();
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const { runtime } = await createRuntime({ service, catalog });
+    const started = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    expect(await runtime.stopWaits(SESSION, started.waiting.waitId, { notify: false })).toMatchObject({ stopped: 1, waiting: [] });
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(0);
+  });
+
+  it('tells each opted-in wait once when the session stops all of them, and no other', async () => {
+    const service = createService();
+    const catalog = [guest({ waits: [
+      { ...guest().waits[0], stop: true },
+      { id: 'plain', title: 'Plain', description: 'Does not ask to hear about stops', interval: 10_000 },
+    ] })];
+    const { runtime } = await createRuntime({ service, catalog });
+    const optedIn = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+    await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/plain', args: {} });
+    await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'timer', args: { minutes: 1 } });
+
+    expect(await runtime.stopWaits(SESSION)).toMatchObject({ stopped: 3, waiting: [] });
+    await service.stopped();
+    await runtime.flush();
+    expect(service.stopCalls()).toEqual([expect.objectContaining({ guestId: 'wait-kit', body: expect.objectContaining({ wait: expect.objectContaining({ id: optedIn.waiting.waitId, type: 'timer' }) }) })]);
+  });
+
+  it('rechecks the active extension and its opt-in, and never tells another provider', async () => {
+    const service = createService();
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const { runtime, state } = await createRuntime({ service, catalog });
+    const first = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+    const second = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 9 } });
+
+    state.catalog = [guest({ id: 'other', waits: [{ ...guest().waits[0], stop: true }] })];
+    await runtime.stopWaits(SESSION, first.waiting.waitId);
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(0);
+
+    state.catalog = [guest({ waits: [guest().waits[0]] })];
+    await runtime.stopWaits(SESSION, second.waiting.waitId);
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(0);
+  });
+
+  it('leaves the stop done and unretried when the extension service is unavailable', async () => {
+    const service = createService({ stop: () => { throw Object.assign(new Error('service is down'), { code: 'NO_SERVICE' }); } });
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const { runtime } = await createRuntime({ service, catalog });
+    const started = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    expect(await runtime.stopWaits(SESSION, started.waiting.waitId)).toMatchObject({ stopped: 1, waiting: [] });
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(1);
+    expect((await runtime.listWaits(SESSION)).waiting).toHaveLength(0);
+  });
+
+  it('ignores a check that answers after the user stopped its wait, and tells the extension once', async () => {
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    const service = createService({
+      check: async (body) => {
+        await held;
+        return { results: body.waits.map((wait) => ({ id: wait.id, fired: true, summary: 'Done' })) };
+      },
+    });
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const { runtime, openCode, clock } = await createRuntime({ service, catalog });
+    const started = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    clock.now += 10_000;
+    const pass = runtime.runChecks();
+    await service.checked();
+    expect(await runtime.stopWaits(SESSION, started.waiting.waitId)).toMatchObject({ stopped: 1, waiting: [] });
+    release();
+    await pass;
+    expect(openCode.state.admitted).toHaveLength(0);
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(1);
+  });
+
+  it('tells no extension when the stop could not be saved', async () => {
+    const service = createService();
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const { runtime } = await createRuntime({ service, catalog });
+    const started = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    failWrites();
+    await expect(runtime.stopWaits(SESSION, started.waiting.waitId))
+      .rejects.toMatchObject({ status: 500, message: expect.stringContaining('the wait goes on') });
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(0);
+    expect((await runtime.listWaits(SESSION)).waiting).toHaveLength(1);
+  });
+
+  it('tells nobody when a wait ends without the user stopping it', async () => {
+    const service = createService({ check: (body) => ({ results: body.waits.map((wait) => ({ id: wait.id, fired: true, summary: 'Done' })) }) });
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const { runtime, openCode, advance, removed, emit } = await createRuntime({ service, catalog });
+    await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+    await runtime.startWait({ sessionID: 'ses_other', directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    await advance();
+    await openCode.admitted();
+    await removed();
+    emit({ type: 'session.deleted', properties: { sessionID: 'ses_other' } });
+    await removed('ses_other');
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(0);
   });
 
   it('leaves no wait behind a start it could not save, here or after a restart', async () => {

@@ -2,6 +2,7 @@ import type { JsonValue } from './contract.ts';
 
 export const WAITS_START_PATH = '/waits/start';
 export const WAITS_CHECK_PATH = '/waits/check';
+export const WAITS_STOP_PATH = '/waits/stop';
 export const WAITS_WIRE_VERSION = 1;
 
 export const GUEST_WAITS_MAX = 8;
@@ -38,6 +39,7 @@ export type WaitContribution = {
   description: string;
   params?: Record<string, GuestWaitParam>;
   interval?: number;
+  stop?: true;
 };
 
 export type PublicWait = {
@@ -77,6 +79,12 @@ export type GuestWaitCheckOutcome =
 
 export type GuestWaitCheckResult = { results: GuestWaitCheckOutcome[] };
 
+export type GuestWaitStopRequest = {
+  v: typeof WAITS_WIRE_VERSION;
+  requestId: string;
+  wait: { id: string; type: string; args: GuestWaitArgs; state: JsonValue };
+};
+
 export const resolveWaitInterval = (wait: Pick<WaitContribution, 'interval'>): number => wait.interval ?? WAIT_CHECK_INTERVAL_DEFAULT;
 
 export const toPublicWaits = (waits: readonly WaitContribution[]): PublicWait[] => waits.map((wait) => ({
@@ -92,6 +100,8 @@ type WireStartWait = { id?: unknown; type?: unknown; args?: GuestWaitArgs; sessi
 type WireStartRequest = { v?: unknown; requestId?: unknown; wait?: WireStartWait };
 type WireCheckWait = { id?: unknown; type?: unknown; args?: GuestWaitArgs; state?: JsonValue };
 type WireCheckRequest = { v?: unknown; requestId?: unknown; waits?: WireCheckWait[] };
+type WireStopWait = { id?: unknown; type?: unknown; args?: GuestWaitArgs; state?: JsonValue };
+type WireStopRequest = { v?: unknown; requestId?: unknown; wait?: WireStopWait };
 
 const parseBody = <T extends object>(body: string): T | null => {
   try {
@@ -128,6 +138,19 @@ export const readWaitStartRequest = (body: string): GuestWaitStartRequest | null
   const directory = session.directory;
   if (directory !== null && (String(directory) !== directory || directory.length === 0)) return null;
   return { v: WAITS_WIRE_VERSION, requestId, wait: { id, type, args, session: { id: sessionId, directory } } };
+};
+
+export const readWaitStopRequest = (body: string): GuestWaitStopRequest | null => {
+  const wire = parseBody<WireStopRequest>(body);
+  if (!wire || wire.v !== WAITS_WIRE_VERSION) return null;
+  const { requestId, wait } = wire;
+  if (String(requestId) !== requestId || requestId.length === 0) return null;
+  if (Object(wait) !== wait || wait === undefined || wait.state === undefined) return null;
+  const { id, type, state } = wait;
+  if (String(id) !== id || id.length === 0 || String(type) !== type || type.length === 0) return null;
+  const args = argsOf(wait.args);
+  if (!args) return null;
+  return { v: WAITS_WIRE_VERSION, requestId, wait: { id, type, args, state } };
 };
 
 export const readWaitCheckRequest = (body: string): GuestWaitCheckRequest | null => {
