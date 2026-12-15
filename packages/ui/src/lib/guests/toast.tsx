@@ -16,17 +16,19 @@ export const allowGuestToast = (guestId: string, now: number): boolean => {
   return allowed;
 };
 
-export const showGuestToast = (request: ToastRequest, guestId: string): void => {
+export const showGuestToast = (request: ToastRequest, guestId: string, from?: { name: string }): void => {
   if (!allowGuestToast(guestId, Date.now())) return;
   const copyText = request.copy === true ? request.message : request.copy ? request.copy.text : undefined;
   const dismiss = request.dismiss === true || request.persistent === true;
   if (copyText === undefined && !dismiss) {
-    toast[request.kind](request.message);
+    if (from) toast[request.kind](request.message, { description: from.name });
+    else toast[request.kind](request.message);
     return;
   }
   const id = generateUuid();
   const options: ExternalToast = {
     id,
+    description: from?.name,
     action: <GuestToastActions copyText={copyText} dismiss={dismiss} onDismiss={() => toast.dismiss(id)} />,
   };
   if (request.persistent) options.duration = Infinity;

@@ -1,6 +1,7 @@
 import React from 'react';
 import { create } from 'zustand';
 
+import { formatMessage, useI18nStore } from '@/lib/i18n';
 import { machinePathOf, nodeIdOfLocation } from '@/lib/locations/location';
 import { useNodeMark, useNodesStore } from '@/lib/locations/nodes-store';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -156,6 +157,11 @@ export const machineGuestOfMode = (mode: string): MachineGuest | null => {
 };
 
 const withMachine = (name: string, machine: string | undefined): string => (machine ? `${name} · ${machine}` : name);
+
+export const machineGuestLabel = (nodeId: string, guestId: string): string => withMachine(
+  machineGuestOfMode(machinePluginMode(nodeId, guestId))?.name ?? guestId,
+  useNodesStore.getState().nodes.get(nodeId)?.name || formatMessage(useI18nStore.getState().dictionary, 'sessions.sidebar.grouping.machineUnnamed'),
+);
 
 export const guestPanelLabel = (mode: PluginContextPanelMode): string | null => {
   const nodeId = machinePluginOf(mode)?.nodeId;
