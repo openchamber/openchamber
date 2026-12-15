@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import type { HostMessage } from '@openchamber/sdk';
 import { guestMessageSchema } from '@openchamber/sdk/schemas';
+import { toast } from 'sonner';
 
 import { applyNodeMarks, parseNodeMarks, useNodesStore } from '@/lib/locations/nodes-store';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
@@ -18,6 +19,8 @@ const session = (id: string, directory: string, parentID?: string) => ({
 
 type Asked = { type: string; payload: Record<string, string | { kind: string }> };
 
+const shown = (kind: 'success' | 'error') => spyOn(toast, kind).mockImplementation(() => 'shown');
+
 let open = true;
 let granted = true;
 let clicked = true;
@@ -33,6 +36,8 @@ const ask = async (message: Asked) => answerMachineGuest(JSON.parse(JSON.stringi
   isOpen: () => open,
   maySeeSessions: () => granted,
   clicked,
+  copy: async () => ({ ok: true, method: 'clipboard' }),
+  directory: () => SHOP,
   showChat,
 });
 
@@ -66,7 +71,7 @@ afterEach(() => {
 });
 
 describe('what a page of another machine may ask', () => {
-  const ANSWERED = new Set(['workspace-read', 'workspace-subscribe', 'workspace-unsubscribe', 'open-session', 'service-request', 'service-status', 'storage', 'hello']);
+  const ANSWERED = new Set(['workspace-read', 'workspace-subscribe', 'workspace-unsubscribe', 'open-session', 'service-request', 'service-status', 'storage', 'hello', 'toast', 'open-url', 'clipboard-write']);
   const types = [...guestMessageSchema._zod.propValues.type ?? []].map(String);
 
   test('every other message of the SDK is refused', async () => {
@@ -107,6 +112,20 @@ describe('what a page of another machine may ask', () => {
     expect(await ask({ type: 'open-session', payload: { sessionId: 'machine' } })).toMatchObject({ ok: true });
     expect(useSessionUIStore.getState().currentSessionId).toBe('machine');
     await chatShown;
+  });
+
+  test('its messages say which extension of which machine they come from, and a burst is cut short', async () => {
+    const success = shown('success');
+    for (let index = 0; index < 8; index += 1) expect(await ask({ type: 'toast', payload: { kind: 'success', message: `Saved ${index}` } })).toMatchObject({ ok: true });
+    expect(success.mock.calls.length).toBe(5);
+    expect(success.mock.calls[0]).toEqual(['Saved 0', { description: 'print-queue · Shop' }]);
+    success.mockRestore();
+  });
+
+  test('it copies and opens a link only right after a click', async () => {
+    clicked = false;
+    expect(await refusal({ type: 'clipboard-write', payload: { text: 'x' } })).toBe('HOST_REJECTED');
+    expect(await refusal({ type: 'open-url', payload: { url: 'https://example.com' } })).toBe('HOST_REJECTED');
   });
 
   test('a page that is gone hears nothing more', async () => {

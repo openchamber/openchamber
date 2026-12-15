@@ -1,9 +1,15 @@
-import { HostRequestError, OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL, type GuestMessage, type HostMessage } from '@openchamber/sdk';
+import { HostRequestError, OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL, type GuestMessage, type HostMessage, type ToastRequest } from '@openchamber/sdk';
+
+import type { copyTextToClipboard } from '@/lib/clipboard';
+import { formatMessage, useI18nStore } from '@/lib/i18n';
 
 import type { createGuestFrameSubscriptions } from './frame-subscriptions.ts';
 import { errorResult, okResult } from './host-bridge.ts';
 import { machineGuestService, machineGuestServiceStatus, machineGuestStorage } from './machine-client.ts';
+import { machineGuestLabel } from './machine-store.ts';
 import { machineSessionOf, observeMachineWorkspace, readMachineWorkspace } from './machine-workspace.ts';
+import { openMachineUrl } from './open-url.ts';
+import { showGuestToast } from './toast.tsx';
 import { openGuestSessionFromFrame } from './workspace.ts';
 
 type MachineFrame = {
@@ -11,11 +17,20 @@ type MachineFrame = {
   guestId: string;
   maySeeSessions: () => boolean;
   clicked: boolean;
+  copy: typeof copyTextToClipboard;
+  directory: () => string | null;
   isOpen: () => boolean;
   showChat?: () => void;
   subscriptions: ReturnType<typeof createGuestFrameSubscriptions>;
   post: (message: HostMessage) => void;
 };
+
+const LINK_PAUSE_MS = 1_000;
+let linkOpenedAt = -Infinity;
+
+const showMachineToast = (request: ToastRequest, { nodeId, guestId }: MachineFrame): void => (
+  showGuestToast(request, `node:${nodeId}`, { name: machineGuestLabel(nodeId, guestId) })
+);
 
 export const answerMachineGuest = async (message: GuestMessage, frame: MachineFrame): Promise<HostMessage | null> => {
   const { nodeId, guestId, subscriptions } = frame;
@@ -47,6 +62,23 @@ export const answerMachineGuest = async (message: GuestMessage, frame: MachineFr
         if (!machineSessionOf(nodeId, message.payload.sessionId)) return errorResult(message.id, 'Session is not available.', 'NO_SESSION');
         await openGuestSessionFromFrame(message.payload.sessionId, message.payload.messageId, frame.showChat);
         return okResult(message.id);
+      case 'toast':
+        showMachineToast(message.payload, frame);
+        return okResult(message.id);
+      case 'open-url': {
+        if (!frame.clicked) return errorResult(message.id, 'A page opens a link only after a click.');
+        const { url } = message.payload;
+        if (Date.now() - linkOpenedAt < LINK_PAUSE_MS) return errorResult(message.id, 'A page opens one link at a time.');
+        linkOpenedAt = Date.now();
+        if (await openMachineUrl(url, frame.directory())) return okResult(message.id);
+        showMachineToast({ kind: 'error', message: formatMessage(useI18nStore.getState().dictionary, 'contextPanel.plugin.machineLinkRefused'), copy: { text: url } }, frame);
+        return errorResult(message.id, 'Could not open URL.');
+      }
+      case 'clipboard-write': {
+        if (!frame.clicked) return errorResult(message.id, 'A page copies only after a click.');
+        const copied = await frame.copy(message.payload.text);
+        return copied.ok ? okResult(message.id) : errorResult(message.id, 'Could not write clipboard.');
+      }
       case 'service-request':
       case 'service-status': {
         const answer = message.type === 'service-status'

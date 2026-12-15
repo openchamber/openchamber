@@ -17,7 +17,7 @@ const MAX_ICON_BYTES = 64 * 1024;
 const ICON_TIMEOUT_MS = 5_000;
 const MAX_CALL_BYTES = 2 * GUEST_REQUEST_RESPONSE_MAX;
 
-const GUEST_ID = /^[a-z][a-z0-9-]{0,63}$/;
+export const GUEST_ID = /^[a-z][a-z0-9-]{0,63}$/;
 const CONTENT_TYPE = /^[a-z0-9.+-]{1,64}\/[a-z0-9.+-]{1,64}$/;
 const PACKAGE_FILE = /^(?:[\w@-][\w.@-]*\/){0,16}[\w@-][\w.@-]*\.[a-z0-9]{1,8}$/i;
 

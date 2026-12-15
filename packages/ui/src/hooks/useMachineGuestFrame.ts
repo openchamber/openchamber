@@ -1,7 +1,8 @@
 import React from 'react';
-import type { GuestItem, HostMessage, HostReadyContext } from '@openchamber/sdk';
+import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL, type GuestItem, type HostMessage, type HostReadyContext } from '@openchamber/sdk';
 
 import { useMobileAppActions } from '@/apps/mobileAppContext';
+import { copyTextToClipboard } from '@/lib/clipboard';
 import { guestMay } from '@/lib/guests/capabilities';
 import { guardKeyboard } from '@/lib/guests/frame-keyboard';
 import { createGuestFrameSubscriptions } from '@/lib/guests/frame-subscriptions';
@@ -9,6 +10,8 @@ import { pushGuestHostState } from '@/lib/guests/host-bridge';
 import { answerMachineGuest } from '@/lib/guests/machine-bridge';
 import { MACHINE_FRAME_CLICKED, machineFrameClickedSchema, machineFrameMessageSchema } from '@/lib/guests/machine-client';
 import { machineGuestOfMode } from '@/lib/guests/machine-store';
+import { nodeDirectoryKey } from '@/lib/locations/location';
+import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { machinePluginMode } from '@/lib/surfaces/modes';
 
@@ -58,7 +61,15 @@ export const useMachineGuestFrame = ({ nodeId, guestId, page, isolated, ready, p
       subscriptions.clearSubscriptions();
     };
     postRef.current = post;
-    const keyboard = guardKeyboard(frame, () => frame.contentWindow?.postMessage(MACHINE_FRAME_CLICKED, '*'), () => onKeyboardTakenRef.current());
+    const guard = () => guardKeyboard(frame, () => frame.contentWindow?.postMessage(MACHINE_FRAME_CLICKED, '*'), () => onKeyboardTakenRef.current());
+    let keyboard = guard();
+    const copy = (text: string) => {
+      keyboard.stop();
+      const copied = copyTextToClipboard(text);
+      if (document.activeElement !== frame) frame.focus();
+      keyboard = guard();
+      return copied;
+    };
     const onMessage = (event: MessageEvent) => {
       if (!open || event.source !== frame.contentWindow) return;
       const answered = machineFrameClickedSchema.safeParse(event.data);
@@ -79,11 +90,20 @@ export const useMachineGuestFrame = ({ nodeId, guestId, page, isolated, ready, p
         post,
         isOpen: () => open,
         showChat: showChatRef.current,
+        directory: () => {
+          const directory = readyRef.current?.directory;
+          return directory ? nodeDirectoryKey(nodeId, directory) : null;
+        },
         clicked: clicked && document.activeElement === frame,
+        copy,
         maySeeSessions: () => guestMay(machineGuestOfMode(machinePluginMode(nodeId, guestId)), 'sessions'),
       }).then((reply) => { if (reply) post(reply); });
     };
     window.addEventListener('message', onMessage);
+    const stopEvents = subscribeOpenchamberEvents((event) => {
+      if (event.type !== 'node-guest-service-event' || event.nodeId !== nodeId || event.guestId !== guestId) return;
+      post({ channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'service-event', payload: { topic: event.topic, data: event.data } });
+    });
     const stopRuntime = subscribeRuntimeEndpointWillChange(({ runtimeKey, previousRuntimeKey }) => {
       if (runtimeKey !== previousRuntimeKey) close();
     });
@@ -91,6 +111,7 @@ export const useMachineGuestFrame = ({ nodeId, guestId, page, isolated, ready, p
       close();
       keyboard.stop();
       stopRuntime();
+      stopEvents();
       window.removeEventListener('message', onMessage);
     };
   }, [guestId, isolated, nodeId, page, pushState]);

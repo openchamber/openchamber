@@ -32,6 +32,7 @@ export const machinesInWindowI18n = {
     "settings.machines.previewDomain": "Preview domain",
     "settings.machines.previewDomainFormat": "Enter a separate HTTPS domain without a path.",
     "contextPanel.browser.machinePreviewOnlyOnHub.hint": "Open the session in the phone or desktop app, or in a browser on {hub}. To preview it here, set a preview domain in Settings → Machines on the hub.",
+    "contextPanel.plugin.machineLinkRefused": "OpenChamber opens only public websites for an extension on another machine.",
   },
   de: {
     "settings.providers.endpoint.replace": "Verbindung ersetzen",
@@ -65,6 +66,7 @@ export const machinesInWindowI18n = {
     "settings.machines.previewDomain": "Vorschaudomain",
     "settings.machines.previewDomainFormat": "Gib eine separate HTTPS-Domain ohne Pfad ein.",
     "contextPanel.browser.machinePreviewOnlyOnHub.hint": "Öffne die Sitzung in der Mobil- oder Desktop-App oder im Browser auf {hub}. Für die Vorschau hier richte am Hub unter Einstellungen → Maschinen eine Vorschaudomain ein.",
+    "contextPanel.plugin.machineLinkRefused": "Für eine Erweiterung auf einer anderen Maschine öffnet OpenChamber nur öffentliche Websites.",
   },
   fr: {
     "settings.providers.endpoint.replace": "Remplacer la connexion",
@@ -98,6 +100,7 @@ export const machinesInWindowI18n = {
     "settings.machines.previewDomain": "Domaine des aperçus",
     "settings.machines.previewDomainFormat": "Saisissez un domaine HTTPS distinct sans chemin.",
     "contextPanel.browser.machinePreviewOnlyOnHub.hint": "Ouvrez la session dans l’application mobile ou de bureau, ou dans un navigateur sur {hub}. Pour afficher l’aperçu ici, configurez son domaine dans Réglages → Machines sur le hub.",
+    "contextPanel.plugin.machineLinkRefused": "OpenChamber n'ouvre que des sites web publics pour une extension d'une autre machine.",
   },
   nl: {
     "settings.providers.endpoint.replace": "Verbinding vervangen",
@@ -131,6 +134,7 @@ export const machinesInWindowI18n = {
     "settings.machines.previewDomain": "Voorbeelddomein",
     "settings.machines.previewDomainFormat": "Vul een apart HTTPS-domein zonder pad in.",
     "contextPanel.browser.machinePreviewOnlyOnHub.hint": "Open de sessie in de mobiele app, de desktopapp of een browser op {hub}. Stel op de hub onder Instellingen → Machines een voorbeelddomein in om het voorbeeld hier te openen.",
+    "contextPanel.plugin.machineLinkRefused": "OpenChamber opent alleen openbare websites voor een extensie op een andere machine.",
   },
   es: {
     "settings.providers.endpoint.replace": "Reemplazar conexión",
@@ -164,6 +168,7 @@ export const machinesInWindowI18n = {
     "settings.machines.previewDomain": "Dominio de vista previa",
     "settings.machines.previewDomainFormat": "Introduce un dominio HTTPS independiente sin ruta.",
     "contextPanel.browser.machinePreviewOnlyOnHub.hint": "Abre la sesión en la aplicación móvil o de escritorio, o en un navegador en {hub}. Para verla aquí, configura un dominio de vista previa en Ajustes → Máquinas del hub.",
+    "contextPanel.plugin.machineLinkRefused": "OpenChamber solo abre sitios web públicos para una extensión de otra máquina.",
   },
   ja: {
     "settings.providers.endpoint.replace": "接続を置き換える",
@@ -197,6 +202,7 @@ export const machinesInWindowI18n = {
     "settings.machines.previewDomain": "プレビュー用ドメイン",
     "settings.machines.previewDomainFormat": "パスを含まない専用の HTTPS ドメインを入力してください。",
     "contextPanel.browser.machinePreviewOnlyOnHub.hint": "モバイルアプリ、デスクトップアプリ、または {hub} 上のブラウザでセッションを開いてください。ここで表示するには、ハブの「設定」→「マシン」でプレビュー用ドメインを設定してください。",
+    "contextPanel.plugin.machineLinkRefused": "別のマシンの拡張機能からは、公開されているウェブサイトだけを開けます。",
   },
   'pt-BR': {
     "settings.providers.endpoint.replace": "Substituir conexão",
@@ -230,6 +236,7 @@ export const machinesInWindowI18n = {
     "settings.machines.previewDomain": "Domínio de prévia",
     "settings.machines.previewDomainFormat": "Insira um domínio HTTPS separado, sem caminho.",
     "contextPanel.browser.machinePreviewOnlyOnHub.hint": "Abra a sessão no aplicativo móvel ou de desktop, ou em um navegador em {hub}. Para visualizar aqui, configure um domínio de prévia em Configurações → Máquinas no hub.",
+    "contextPanel.plugin.machineLinkRefused": "O OpenChamber só abre sites públicos para uma extensão de outra máquina.",
   },
   uk: {
     "settings.providers.endpoint.replace": "Замінити підключення",
@@ -263,6 +270,7 @@ export const machinesInWindowI18n = {
     "settings.machines.previewDomain": "Домен прев’ю",
     "settings.machines.previewDomainFormat": "Вкажи окремий HTTPS-домен без шляху.",
     "contextPanel.browser.machinePreviewOnlyOnHub.hint": "Відкрий сесію в мобільному чи десктопному застосунку або в браузері на {hub}. Для перегляду тут вкажи домен прев’ю на хабі в Налаштування → Машини.",
+    "contextPanel.plugin.machineLinkRefused": "Для розширення з іншої машини OpenChamber відкриває лише загальнодоступні сайти.",
   },
   ko: {
     "settings.providers.endpoint.replace": "연결 교체",
@@ -296,6 +304,7 @@ export const machinesInWindowI18n = {
     "settings.machines.previewDomain": "미리 보기 도메인",
     "settings.machines.previewDomainFormat": "경로가 없는 별도의 HTTPS 도메인을 입력하세요.",
     "contextPanel.browser.machinePreviewOnlyOnHub.hint": "모바일 앱, 데스크톱 앱 또는 {hub}의 브라우저에서 세션을 여세요. 여기서 미리 보려면 허브의 설정 → 머신에서 미리 보기 도메인을 설정하세요.",
+    "contextPanel.plugin.machineLinkRefused": "다른 머신의 확장 프로그램에서는 공개 웹사이트만 열 수 있습니다.",
   },
   pl: {
     "settings.providers.endpoint.replace": "Zastąp połączenie",
@@ -329,6 +338,7 @@ export const machinesInWindowI18n = {
     "settings.machines.previewDomain": "Domena podglądu",
     "settings.machines.previewDomainFormat": "Wpisz osobną domenę HTTPS bez ścieżki.",
     "contextPanel.browser.machinePreviewOnlyOnHub.hint": "Otwórz sesję w aplikacji mobilnej lub komputerowej albo w przeglądarce na {hub}. Aby wyświetlić podgląd tutaj, ustaw domenę podglądu na hubie w Ustawienia → Maszyny.",
+    "contextPanel.plugin.machineLinkRefused": "Dla rozszerzenia z innej maszyny OpenChamber otwiera tylko publiczne strony.",
   },
   'zh-CN': {
     "settings.providers.endpoint.replace": "替换连接",
@@ -362,6 +372,7 @@ export const machinesInWindowI18n = {
     "settings.machines.previewDomain": "预览域名",
     "settings.machines.previewDomainFormat": "请输入不含路径的独立 HTTPS 域名。",
     "contextPanel.browser.machinePreviewOnlyOnHub.hint": "请在手机或桌面应用中，或在 {hub} 上的浏览器中打开此会话。要在这里预览，请在中枢的“设置 → 机器”中配置预览域名。",
+    "contextPanel.plugin.machineLinkRefused": "对于其他机器上的扩展，OpenChamber 只打开公开网站。",
   },
   'zh-TW': {
     "settings.providers.endpoint.replace": "取代連線",
@@ -395,6 +406,7 @@ export const machinesInWindowI18n = {
     "settings.machines.previewDomain": "預覽網域",
     "settings.machines.previewDomainFormat": "請輸入不含路徑的獨立 HTTPS 網域。",
     "contextPanel.browser.machinePreviewOnlyOnHub.hint": "請在手機或桌面應用程式中，或在 {hub} 上的瀏覽器中開啟此工作階段。若要在此預覽，請到中樞的「設定 → 機器」設定預覽網域。",
+    "contextPanel.plugin.machineLinkRefused": "對於其他機器上的擴充功能，OpenChamber 只會開啟公開網站。",
   },
   tr: {
     "settings.providers.endpoint.replace": "Bağlantıyı değiştir",
@@ -428,6 +440,7 @@ export const machinesInWindowI18n = {
     "settings.machines.previewDomain": "Önizleme alan adı",
     "settings.machines.previewDomainFormat": "Yol içermeyen ayrı bir HTTPS alan adı girin.",
     "contextPanel.browser.machinePreviewOnlyOnHub.hint": "Oturumu telefon veya masaüstü uygulamasında ya da {hub} üzerindeki tarayıcıda açın. Burada önizlemek için merkezde Ayarlar → Makineler altında bir önizleme alan adı belirleyin.",
+    "contextPanel.plugin.machineLinkRefused": "OpenChamber, başka bir makinedeki uzantı için yalnızca herkese açık web sitelerini açar.",
   },
   ar: {
     "settings.providers.endpoint.replace": "استبدال الاتصال",
@@ -461,6 +474,7 @@ export const machinesInWindowI18n = {
     "settings.machines.previewDomain": "نطاق المعاينة",
     "settings.machines.previewDomainFormat": "أدخل نطاق HTTPS منفصلًا من دون مسار.",
     "contextPanel.browser.machinePreviewOnlyOnHub.hint": "افتح الجلسة في تطبيق الهاتف أو سطح المكتب، أو في متصفح على {hub}. للمعاينة هنا، اضبط نطاق المعاينة في الإعدادات ← الأجهزة على المركز.",
+    "contextPanel.plugin.machineLinkRefused": "لا يفتح OpenChamber سوى المواقع العامة لإضافة على جهاز آخر.",
   },
   he: {
     "settings.providers.endpoint.replace": "החלפת החיבור",
@@ -494,6 +508,7 @@ export const machinesInWindowI18n = {
     "settings.machines.previewDomain": "דומיין לתצוגה מקדימה",
     "settings.machines.previewDomainFormat": "הזינו דומיין HTTPS נפרד ללא נתיב.",
     "contextPanel.browser.machinePreviewOnlyOnHub.hint": "אפשר לפתוח את הסשן באפליקציה בטלפון או במחשב, או בדפדפן ב-{hub}. לתצוגה מקדימה כאן, הגדירו דומיין לתצוגה מקדימה בהגדרות ← מכונות ברכזת.",
+    "contextPanel.plugin.machineLinkRefused": "עבור הרחבה ממחשב אחר, OpenChamber פותח רק אתרים ציבוריים.",
   },
   it: {
     'settings.providers.endpoint.replace': "Sostituisci connessione",
@@ -527,6 +542,7 @@ export const machinesInWindowI18n = {
     'settings.machines.previewDomain': "Dominio di anteprima",
     'settings.machines.previewDomainFormat': "Inserisci un dominio HTTPS separato senza percorso.",
     'contextPanel.browser.machinePreviewOnlyOnHub.hint': "Apri la sessione nell'app del telefono o desktop, oppure in un browser su {hub}. Per vederne l'anteprima qui, imposta un dominio di anteprima in Impostazioni → Macchine sull'hub.",
+    "contextPanel.plugin.machineLinkRefused": "Per un'estensione su un'altra macchina, OpenChamber apre solo siti web pubblici.",
   },
   gl: {
     "settings.providers.endpoint.replace": "Substituír a conexión",
@@ -560,5 +576,6 @@ export const machinesInWindowI18n = {
     "settings.machines.previewDomain": "Dominio da vista previa",
     "settings.machines.previewDomainFormat": "Introduce un dominio HTTPS independente sen ruta.",
     "contextPanel.browser.machinePreviewOnlyOnHub.hint": "Abre a sesión na aplicación móbil ou de escritorio, ou nun navegador en {hub}. Para vela aquí, configura un dominio de vista previa en Axustes → Máquinas do hub.",
+    "contextPanel.plugin.machineLinkRefused": "OpenChamber só abre sitios web públicos para unha extensión doutra máquina.",
   },
 };
