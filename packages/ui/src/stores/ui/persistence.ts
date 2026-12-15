@@ -391,6 +391,7 @@ const uiStorePersistOptions = {
     customProviderLogos: state.customProviderLogos,
     recentModels: state.recentModels,
     lastSelectedModel: state.lastSelectedModel,
+    lastSelectedModelOrigin: state.lastSelectedModelOrigin,
     recentAgents: state.recentAgents,
     favoriteAgents: state.favoriteAgents,
     recentEfforts: state.recentEfforts,

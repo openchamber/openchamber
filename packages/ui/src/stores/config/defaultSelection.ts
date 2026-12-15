@@ -47,7 +47,7 @@ export const createDefaultSelection: ConfigSlice<
             }),
             inheritedDefaults: inheritedDefaultsFor(current.agents, current.currentAgentName, current.opencodeDefaultModel),
             allowFallback: true,
-            fallbackPrefs: readFallbackModelPrefs(get().settingsDefaultsLoaded),
+            fallbackPrefs: readFallbackModelPrefs(get().settingsDefaultsLoaded, fromDirectoryKey(current.activeDirectoryKey)),
         });
         if (!resolved) return;
         set((state) => {
@@ -118,7 +118,7 @@ export const createDefaultSelection: ConfigSlice<
             opencodeDefaultAgent,
             opencodeDefaultModel,
             allowFallback: get().settingsDefaultsLoaded,
-            fallbackPrefs: readFallbackModelPrefs(get().settingsDefaultsLoaded),
+            fallbackPrefs: readFallbackModelPrefs(get().settingsDefaultsLoaded, fromDirectoryKey(get().activeDirectoryKey)),
         });
 
         set((state) => {
@@ -192,7 +192,7 @@ export const createDefaultSelection: ConfigSlice<
             opencodeDefaultAgent: config ? normalizeOptionalString(config.default_agent) : snapshot?.opencodeDefaultAgent,
             opencodeDefaultModel: config ? configModelIdentifier(config.model) : snapshot?.opencodeDefaultModel,
             allowFallback: state.settingsDefaultsLoaded,
-            fallbackPrefs: readFallbackModelPrefs(get().settingsDefaultsLoaded),
+            fallbackPrefs: readFallbackModelPrefs(get().settingsDefaultsLoaded, configDirectory),
         });
         if (!resolved.providerId || !resolved.modelId) return null;
         return {
@@ -273,7 +273,7 @@ export const createDefaultSelection: ConfigSlice<
                 opencodeDefaultAgent,
                 opencodeDefaultModel,
                 allowFallback: state.settingsDefaultsLoaded,
-                fallbackPrefs: readFallbackModelPrefs(get().settingsDefaultsLoaded),
+                fallbackPrefs: readFallbackModelPrefs(get().settingsDefaultsLoaded, configDirectory),
             });
 
             if (!resolved.agentName) {

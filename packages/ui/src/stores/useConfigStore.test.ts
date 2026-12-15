@@ -237,6 +237,7 @@ const { useSelectionStore } = await import('@/sync/selection-store');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { useRoutingStore } = await import('@/stores/useRoutingStore');
 const { useUIStore } = await import('@/stores/useUIStore');
+const { applySettingsToStores } = await import('@/lib/settings/registry');
 let testRuntime = 0;
 
 test('configuration subscriptions stay singleton when setup is called again', async () => {
@@ -323,7 +324,7 @@ describe('useConfigStore provider persistence', () => {
       lastUsedProvider: null,
     });
     useSessionUIStore.setState({ currentSessionId: null, availableWorktreesByProject: new Map() });
-    useUIStore.setState({ hiddenModels: [], lastSelectedModel: undefined, lastUsedEfforts: {} });
+    useUIStore.setState({ hiddenModels: [], lastSelectedModel: undefined, lastSelectedModelOrigin: undefined, lastUsedEfforts: {} });
     useConfigStore.setState({
       activeDirectoryKey: DIRECTORY,
       directoryScoped: {},
@@ -2967,7 +2968,7 @@ describe('useConfigStore provider persistence', () => {
     liveAgents = [testAgent('build')];
     projectsState.projects[0] = { ...projectsState.projects[0], defaultModel: 'removed/chosen' };
     persistedOpenChamberSettings = { defaultModel: 'removed/global' };
-    useUIStore.getState().setLastSelectedModel('removed', 'picked');
+    useUIStore.getState().setLastSelectedModel('removed', 'picked', DIRECTORY);
     getProvidersForConfigImpl = async () => providerResponse('opencode', 'big-pickle');
 
     await useConfigStore.getState().loadProviders({ directory: DIRECTORY });
@@ -2985,8 +2986,8 @@ describe('useConfigStore provider persistence', () => {
     liveAgents = [testAgent('build')];
     persistedOpenChamberSettings = settings;
     useConfigStore.setState({ opencodeDefaultModel });
-    if (lastPick === 'chosen') useUIStore.getState().setLastSelectedModel('perf', 'chosen');
-    if (lastPick === 'zen') useUIStore.getState().setLastSelectedModel('opencode', 'big-pickle');
+    if (lastPick === 'chosen') useUIStore.getState().setLastSelectedModel('perf', 'chosen', DIRECTORY);
+    if (lastPick === 'zen') useUIStore.getState().setLastSelectedModel('opencode', 'big-pickle', DIRECTORY);
     const full = {
       providers: [providerInfo('opencode'), providerInfo('perf')],
       models: [model('opencode', 'big-pickle'), model('perf', 'chosen')],
@@ -3100,7 +3101,7 @@ describe('useConfigStore provider persistence', () => {
   test('a new session starts on the model last picked in a chat when nothing is configured (#1801)', async () => {
     const providers = [provider('opencode', 'big-pickle'), provider('deepseek', 'v4-pro')];
     useConfigStore.setState({ providers, agents: [testAgent('build')] });
-    useUIStore.getState().setLastSelectedModel('deepseek', 'v4-pro');
+    useUIStore.getState().setLastSelectedModel('deepseek', 'v4-pro', DIRECTORY);
     useConfigStore.getState().applyDefaultModelAgentSelection();
     expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'deepseek', currentModelId: 'v4-pro', selectionSource: 'auto' });
 
@@ -3117,14 +3118,45 @@ describe('useConfigStore provider persistence', () => {
 
   test('the last chat pick survives a provider that has not registered yet', () => {
     useConfigStore.setState({ providers: [provider('opencode', 'big-pickle')], agents: [testAgent('build')] });
-    useUIStore.getState().setLastSelectedModel('claude-code', 'opus');
+    useUIStore.getState().setLastSelectedModel('claude-code', 'opus', DIRECTORY);
     useConfigStore.getState().applyDefaultModelAgentSelection();
     expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'claude-code', currentModelId: 'opus' });
   });
 
+  test('a last chat pick missing from a catalog stands only on the computer it was picked on', () => {
+    const MACHINE = '/nodes/0123456789ab/workspace/project';
+    const hub = [provider('opencode', 'big-pickle'), provider('hub', 'opus')];
+    const machine = [provider('opencode', 'big-pickle'), provider('studio', 'local')];
+    const newDraftModel = (directory: string, providers: ReturnType<typeof provider>[]) => {
+      useConfigStore.setState({
+        activeDirectoryKey: directory,
+        providers,
+        agents: [testAgent('build')],
+        directoryScoped: { [directory]: {
+          providers, agents: [testAgent('build')], providersLoaded: true, currentProviderId: '', currentModelId: '',
+          currentAgentName: undefined, selectedProviderId: '', agentModelSelections: {}, defaultProviders: {},
+        } },
+      });
+      useConfigStore.getState().applyDefaultModelAgentSelection();
+      return `${useConfigStore.getState().currentProviderId}/${useConfigStore.getState().currentModelId}`;
+    };
+
+    useUIStore.getState().setLastSelectedModel('hub', 'opus', DIRECTORY);
+    expect(newDraftModel(MACHINE, machine)).toBe('opencode/big-pickle');
+    expect(newDraftModel(DIRECTORY, [provider('opencode', 'big-pickle'), provider('other', 'model')])).toBe('hub/opus');
+
+    useUIStore.getState().setLastSelectedModel('studio', 'local', MACHINE);
+    expect(newDraftModel(MACHINE, machine)).toBe('studio/local');
+    expect(newDraftModel(DIRECTORY, hub)).toBe('opencode/big-pickle');
+
+    applySettingsToStores({ lastSelectedModel: 'hub/opus' });
+    applySettingsToStores({ lastSelectedModel: 'studio/local' });
+    expect(newDraftModel(DIRECTORY, hub)).toBe('studio/local');
+  });
+
   test('anything configured outranks the last chat pick, and a hidden pick is skipped', () => {
     const providers = [provider('opencode', 'big-pickle'), provider('deepseek', 'v4-pro'), provider('anthropic', 'claude')];
-    useUIStore.getState().setLastSelectedModel('deepseek', 'v4-pro');
+    useUIStore.getState().setLastSelectedModel('deepseek', 'v4-pro', DIRECTORY);
 
     useConfigStore.setState({ providers, agents: [testAgent('build')], settingsDefaultModel: 'anthropic/claude' });
     useConfigStore.getState().applyDefaultModelAgentSelection();

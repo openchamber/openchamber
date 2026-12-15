@@ -45,6 +45,7 @@ export const useMiniChatKeyboardShortcuts = () => {
       providers,
       currentProviderId,
       currentModelId,
+      activeDirectoryKey,
       setProvider,
       setModel,
     } = useConfigStore.getState();
@@ -67,7 +68,7 @@ export const useMiniChatKeyboardShortcuts = () => {
       selection.pickSessionModel(sessionId, next.providerID, next.modelID);
     }
     addRecentModel(next.providerID, next.modelID);
-    setLastSelectedModel(next.providerID, next.modelID);
+    setLastSelectedModel(next.providerID, next.modelID, activeDirectoryKey);
   };
 
   useKeybinds({
