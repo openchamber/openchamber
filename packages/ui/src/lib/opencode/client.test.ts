@@ -4,6 +4,7 @@ import { isAmbiguousSendFailure } from '@/sync/send-failure-classification'
 import { adoptRelayTunnel, deactivateRelayTunnel } from "@/lib/relay/runtime-tunnel"
 import type { RelayTunnelClient } from "@/lib/relay/tunnel-client"
 import { useSpacesStore } from "@/lib/spaces/spaces-store"
+import type { Session } from './model'
 
 // The generated `@opencode/client` runs for real here; only the runtime
 // transport (`runtimeFetch`) and runtime identity are replaced. That keeps
@@ -262,6 +263,21 @@ describe("request fidelity", () => {
     await opencodeClient.listSessionsPage({ global: true, limit: 100, machineId: "a1b2c3d4e5f6" })
     expect(requests[1].headers.get("x-openchamber-machine-head")).toBe("a1b2c3d4e5f6")
     expect(requests[1].headers.has("x-opencode-directory")).toBe(false)
+  })
+
+  test("a roots-only list keeps archived linked children and drops active ones", async () => {
+    responses.push(json({ compatibility: { capabilities: ["api.session-roots-only.v1"] } }))
+    expect(await opencodeClient.supportsSessionWindow()).toBe(true)
+    const linked = (id: string, archived?: number) => ({
+      ...sessionInfo,
+      id,
+      metadata: { openchamber: { kind: "operator-child", parentID: "ses_1" } },
+      time: archived === undefined ? { created: 1, updated: 2 } : { created: 1, updated: 2, archived },
+    })
+    responses.push(json({ data: [sessionInfo, linked("ses_active"), linked("ses_archived", 3)], cursor: {} }))
+    const page = await opencodeClient.listSessionsPage({ global: true, rootsOnly: true })
+    expect(requests.at(-1)?.headers.get("x-openchamber-roots-only")).toBe("1")
+    expect(page.sessions.map((session: Session) => session.id)).toEqual(["ses_1", "ses_archived"])
   })
 
   test("the active-session snapshot is the host's, except for a directory inside an isolated space", async () => {

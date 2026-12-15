@@ -67,7 +67,7 @@ export const useGoneFolderProbe = (sessions: readonly Session[]): readonly strin
     const unknown = new Set<string>();
     const checked = new Set<string>();
     for (const session of sessions) {
-      if (session.parentID) continue;
+      if (session.parentID && !session.time?.archived) continue;
       const directory = normalizePath(resolveGlobalSessionDirectory(session));
       if (!directory || checked.has(directory)) continue;
       checked.add(directory);

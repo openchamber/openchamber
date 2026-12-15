@@ -366,7 +366,7 @@ const useKnownOrGoneDirectories = (knownDirectories: Set<string>, active: readon
     const unknown = new Set<string>();
     const checked = new Set<string>();
     for (const session of [...active, ...archived]) {
-      if (session.parentID || isChatDirectoryPath(session.directory)) continue;
+      if ((session.parentID && !session.time?.archived) || isChatDirectoryPath(session.directory)) continue;
       const directory = normalizePath(resolveGlobalSessionDirectory(session));
       if (!directory || checked.has(directory)) continue;
       checked.add(directory);

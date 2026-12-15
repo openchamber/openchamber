@@ -1300,7 +1300,9 @@ children would read as their deletion and clear their tabs, folders and drafts.
 - **What is listed.** The global snapshot, the head check, the per-directory
   refresh and the directory bootstrap ask for roots only (the
   `x-openchamber-roots-only` header; the client drops children from the answer
-  too, so an old proxy cannot leak them). Isolated spaces are not covered by the
+  too, so an old proxy cannot leak them). Archived children stay in the answer
+  on both sides: nothing demands them later, and the Archive lists a
+  subsession archived on its own while its parent stays active. Isolated spaces are not covered by the
   server's index, so their sessions, children included, stay complete: a
   space-directory list never asks for roots only, and its bootstrap merges it as
   a complete list. After the roots arrive, directory initialization resolves

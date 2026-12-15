@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { OpenCode } from '@opencode/client';
 import type { Session } from '@/lib/opencode/model';
 import { opencodeClient } from '@/lib/opencode/client';
+import { useFolderPresenceStore } from '@/lib/locations/folderPresence';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { learnChildSessionsWindow, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionWarmingStore } from '@/stores/useSessionWarmingStore';
@@ -147,6 +148,31 @@ describe('useSessionProjectCollection archive coverage', () => {
       expect(collectionIds(key)).not.toContain(ARCHIVED_ID);
       expect(collectionIds(key)).toContain(UNKNOWN_ID);
     }
+  });
+
+  test('includes an archived linked child whose gone folder only it names', async () => {
+    const GONE_DIRECTORY = '/fixture/gone-child';
+    const CHILD_ID = 'ses_archived_child';
+    const realFetch = globalThis.fetch.bind(globalThis);
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (!url.includes('/fs/directory-stats')) return realFetch(input, init);
+      return Promise.resolve(Response.json({ results: [{ path: GONE_DIRECTORY, isDirectory: false, reason: 'not-found' }] }));
+    });
+    restoreSpies.push(() => fetchSpy.mockRestore());
+    const folderMissing = new Promise<void>((resolve) => {
+      const unsubscribe = useFolderPresenceStore.subscribe((state) => {
+        if (!state.missing.has(GONE_DIRECTORY)) return;
+        unsubscribe();
+        resolve();
+      });
+    });
+    await render();
+    const child = { ...session(CHILD_ID, 30, true, GONE_DIRECTORY), parentID: ACTIVE_ID };
+    await seedGlobal([session(ACTIVE_ID, 20)], [child]);
+    await seedDirectory([session(ACTIVE_ID, 20)]);
+    await act(async () => { await folderMissing; });
+    expect(collection?.archivedSessions.map((entry) => entry.id)).toEqual([CHILD_ID]);
   });
 
   test('updates the live gap when archive membership arrives and restores one authoritative row', async () => {
