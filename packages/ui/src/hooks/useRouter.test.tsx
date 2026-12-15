@@ -159,7 +159,7 @@ for (const source of ['initial route', 'PWA notification']) {
     const loading = new Promise<typeof snapshot>((resolve) => { resolveLoading = resolve; });
     const load = spyOn(useGlobalSessionsStore.getState(), 'loadSessions').mockImplementation(() => loading);
     // Before the list loads, opening an unknown link reads its folder from the server.
-    const detail = spyOn(opencodeClient, 'getSession').mockResolvedValue(fork);
+    const detail = spyOn(opencodeClient, 'getSessionUnscoped').mockResolvedValue(fork);
     useGlobalSessionsStore.setState({ activeSessions: [], entityById: new Map(), hasLoaded: false, status: 'loading' });
     try {
       await act(async () => {
@@ -194,7 +194,7 @@ test('Settings opened while the initial session link is still loading stays open
   let resolveLoading!: (value: typeof snapshot) => void;
   const loading = new Promise<typeof snapshot>((resolve) => { resolveLoading = resolve; });
   const load = spyOn(useGlobalSessionsStore.getState(), 'loadSessions').mockImplementation(() => loading);
-  const detail = spyOn(opencodeClient, 'getSession').mockResolvedValue(session('fresh'));
+  const detail = spyOn(opencodeClient, 'getSessionUnscoped').mockResolvedValue(session('fresh'));
   useGlobalSessionsStore.setState({ hasLoaded: false, status: 'loading' });
   try {
     await act(async () => root.render(<Harness />));
