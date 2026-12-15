@@ -12,7 +12,7 @@ const catalogSchema = z.strictObject({
   id: text,
   label: text,
   source: text,
-  subpath: text.optional(),
+  subpath: z.string().min(1).optional(),
   gitIdentityId: text.optional(),
 });
 const catalogsSchema = z.array(catalogSchema);

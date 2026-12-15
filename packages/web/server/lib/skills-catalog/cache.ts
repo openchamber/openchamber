@@ -57,9 +57,9 @@ export function getCacheKey({ normalizedRepo, ref, subpath, identityId }: {
   identityId?: string | null;
 }) {
   const safeRepo = `${String(normalizedRepo || '').trim()}${ref ? `#${ref}` : ''}`;
-  const safeSubpath = String(subpath || '').trim();
+  const exactSubpath = subpath ?? '';
   const safeIdentity = String(identityId || '').trim();
-  return `${safeRepo}::${safeSubpath}::${safeIdentity}`;
+  return `${safeRepo}::${exactSubpath}::${safeIdentity}`;
 }
 
 export function getCachedScan(key: string) {
