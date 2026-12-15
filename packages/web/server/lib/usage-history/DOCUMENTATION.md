@@ -77,14 +77,18 @@ answer the status). Pricing estimates, grouping and charts are the UI's
   and reads the holder's file. A stale lock is taken over. Only a sync, under
   the lock, sets an unreadable file aside; a read of one answers empty. Every sync starts from the
   file on disk, and a read reloads the file when its modification time changed.
-- A sync writes the file only when a row, baseline or cursor changed, at most
+- A sync writes the file only when a row, baseline or cursor changed, or when
+  the file on disk needed normalization, at most
   every ten seconds during a long backfill and once at its end, atomically. A failed
   write drops the in-memory copy, so the next sync starts from what is on disk
   and reads the same days again. A missing file starts an empty history; any
   other read error fails. A file this version cannot parse is renamed to
   `usage-history.json.unreadable-<time>` and a new history starts; if it cannot
   be moved aside the sync fails. It is never overwritten, because deleted
-  sessions cannot be read back.
+  sessions cannot be read back. Negative or non-finite counters from
+  `session.stats` (and negative finite counters in an existing history file)
+  are clamped to `0` at the read/write boundary so anomalous upstream numbers
+  do not invalidate the whole file or discard saved cursors and rows.
 - The server syncs a minute after start, hourly, and after the events above;
   a sync of caught-up projects is one stats read per project. The page asks for a
   sync on open and on refresh; a sync that finished less than a minute ago
