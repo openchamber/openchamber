@@ -8,6 +8,9 @@ const [runtimePath, pluginEntry, local] = process.argv.slice(2);
 
 // Resolved before the stubs below take `@opencode/plugin` over.
 const prepareSourceURL = new URL('../source.node.js', import.meta.resolve('@opencode/plugin')).href;
+const hostEffect = await import('effect');
+const hostEffectHttp = await import('effect/http');
+const hostEffectAi = await import('effect/ai');
 
 // The plugin SDK the server publishes comes from packages this source file
 // cannot resolve here; the runtime only needs the specifiers to resolve before its own
@@ -40,4 +43,7 @@ const entryURL = pathToFileURL(pluginEntry).href;
 const loaded = local === 'local'
   ? await (await (await import(prepareSourceURL)).prepareSource(entryURL, () => {})).load()
   : await import(entryURL);
-console.log(JSON.stringify({ marker: loaded.marker }));
+const marker = loaded.check
+  ? await loaded.check({ effect: hostEffect, http: hostEffectHttp, ai: hostEffectAi })
+  : loaded.marker;
+console.log(JSON.stringify({ marker }));
