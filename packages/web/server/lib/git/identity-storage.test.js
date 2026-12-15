@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createGitIdentityStore, toPublicGitIdentityProfile } from './identity-storage.js';
+import { overlapStoreReads, startStorageFixturePair } from '../source-control/storage-read-hold.test-support.js';
 import { gitStorageProcess } from './storage-process.test-support.js';
 
 const roots = [];
@@ -159,12 +160,12 @@ describe('git identity storage', () => {
 
   it('preserves sibling profiles written by independent processes', async () => {
     const { filePath, store } = await setup();
-    const pair = await Promise.all([
+    const pair = await startStorageFixturePair(
       gitStorageProcess('identity', filePath),
       gitStorageProcess('identity', filePath),
-    ]);
+    );
     children.push(...pair);
-    const results = await Promise.all([
+    const results = await overlapStoreReads(pair, () => [
       pair[0].call('createProfile', [complete('one')]).result,
       pair[1].call('createProfile', [complete('two')]).result,
     ]);

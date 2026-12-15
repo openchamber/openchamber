@@ -81,9 +81,7 @@ The CLI owns its credentials. These handles have no token and an empty outbound 
 
 ## Cross-process locks and recovery
 
-The storage process fixture delays snapshot reads so tests can exercise
-competing writers without adding a barrier inside a transaction. Its parent
-forks the TypeScript source with the Node source hook preloaded for its imports.
+The source-control and Git storage process fixtures hold their next store read inside the lock until the parent releases it, through `storage-read-hold.test-support.ts`. The second process must report a real `EEXIST` from opening the lock before it reports a read. Each child has a startup deadline; if either fails to start, the pair also stops any peer that became ready. Overlap fixtures use the largest supported lock wait so scheduling the parent cannot consume a short acquisition budget; a separate parent deadline stops both children if the overlap stalls. A failed call or child exit ends the wait immediately and also stops both fixtures, including a peer still blocked on its read. A call that fails after its read is released remains an ordinary test result, for example a compare-and-swap conflict. Each parent forks the TypeScript source with the Node source hook preloaded for its imports.
 
 `file-lock.js` owns the dependency-free exclusion contract for source-control and Git stores that import it. Every snapshot read and complete read/check/write transaction acquires `<json-file>.lock` using exclusive `wx` creation with mode `0600`. Local queues preserve call ordering; each filesystem acquisition waits at most two seconds by default before `SOURCE_CONTROL_LOCK_BUSY` with HTTP `503`. Other lock I/O or ownership failures return `SOURCE_CONTROL_LOCK_FAILED` with HTTP `500`. Neither failure is an empty store, a missing binding, or a disconnected provider. Errors name the lock basename and explain stopped-writer recovery without exposing the data-root path.
 
@@ -478,11 +476,8 @@ no instance or account list, so the GitHub provider never opens it. Descriptor t
 facade cannot retain another test's provider.
 
 Storage-process test replies retain the child-process `Serializable` type.
-An own `ok` property selects a reply but does not validate its `id`, so pending
-lookups retain an unchecked key and match only an outstanding generated ID.
-The local Object constructor declaration accepts non-null primitive inputs to
-`hasOwn`, which JavaScript boxes before checking ownership. It adds no nullish
-acceptance and preserves the original process-message check.
+A plain object with an own `ok` property and a string `id` can settle a pending
+call. Ready and other event messages stay in the event list.
 
 ### Why startup repair is separate from route registration
 

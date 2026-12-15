@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSourceControlAuditStore } from './audit-storage.js';
+import { overlapStoreReads, startStorageFixturePair } from './storage-read-hold.test-support.js';
 import { storageProcess } from './storage-process.test-support.js';
 
 const directories = [];
@@ -33,10 +34,10 @@ afterEach(async () => {
 describe('source-control audit storage', () => {
   it('preserves sibling lifecycle writes from independent processes and allows one terminal transition', async () => {
     const { filePath, store } = await setup();
-    const pair = await Promise.all([storageProcess('audit', filePath), storageProcess('audit', filePath)]);
+    const pair = await startStorageFixturePair(storageProcess('audit', filePath), storageProcess('audit', filePath));
     children.push(...pair);
     for (const method of ['plan', 'start', 'finish']) {
-      const results = await Promise.all(pair.map((child, index) => {
+      const results = await overlapStoreReads(pair, () => pair.map((child, index) => {
         const id = `sibling_${index}`;
         const args = method === 'plan' ? [plan(id)] : method === 'start' ? [id]
           : [id, { state: 'succeeded', errorCode: null, steps: ['provider-request'] }];
@@ -46,7 +47,7 @@ describe('source-control audit storage', () => {
     }
     expect((await store.list()).map((record) => record.state)).toEqual(['succeeded', 'succeeded']);
     await store.plan(plan('same'));
-    const results = await Promise.all(pair.map((child, index) => child.call('finish', ['same', {
+    const results = await overlapStoreReads(pair, () => pair.map((child, index) => child.call('finish', ['same', {
       state: index === 0 ? 'succeeded' : 'failed', errorCode: null, steps: [],
     }]).result));
     expect(results.filter((result) => result.ok)).toHaveLength(1);
