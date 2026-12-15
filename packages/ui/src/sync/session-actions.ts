@@ -1,7 +1,7 @@
 
 import { compact, partIds, type FilePart, type FormRequest, type Message, type Metadata, type ModelSelection, type Part, type PermissionRequest, type Session, type SyntheticMessage, type TextPart, type UserMessage } from "@/lib/opencode/model"
 import { compactHistoryFile, historyFilesForDraft } from "@/lib/opencode/history-image"
-import { descendantRevertCutoff, revertTurns, stageRevertRemovingFolders, type RevertTurn } from "./revert-stage"
+import { assertRevertRestoresSafe, descendantRevertCutoff, revertTurns, stageRevertRemovingFolders, type RevertTurn } from "./revert-stage"
 import { attachmentBasename, withMissingCitations } from "@/lib/attachmentIdentity"
 import { isAutoModel } from "@/lib/routing/autoModel"
 import { Binary } from "./binary"
@@ -506,7 +506,10 @@ async function stageAndReadRevert(sessionId: string, messageId: string, turns: R
   return { session, staged }
 }
 
-async function cascadeRevertToDescendants(descendants: DescendantSession[], cutoff: number, assertRuntime: () => void): Promise<void> {
+type DescendantRevert = { sessionId: string; directory: string; messageId: string; turns: RevertTurn[] }
+
+async function planDescendantReverts(descendants: DescendantSession[], cutoff: number, assertRuntime: () => void): Promise<DescendantRevert[]> {
+  const plans: DescendantRevert[] = []
   for (const { session, directory } of descendants) {
     try {
       assertRuntime()
@@ -515,12 +518,24 @@ async function cascadeRevertToDescendants(descendants: DescendantSession[], cuto
       const messages = await fetchSessionMessages(session.id, directory)
       assertRuntime()
       const target = firstUserMessageAtOrAfter(messages, cutoff)
-      if (!target) continue
-      const { session: reverted } = await stageAndReadRevert(session.id, target.id, revertTurns(messages, target.time.created), directory, assertRuntime)
+      if (target) plans.push({ sessionId: session.id, directory, messageId: target.id, turns: revertTurns(messages, target.time.created) })
+    } catch (error) {
+      assertRuntime()
+      console.error(`[session-actions] Failed to plan revert for descendant ${session.id}:`, error)
+    }
+  }
+  return plans
+}
+
+async function stageDescendantReverts(plans: DescendantRevert[], assertRuntime: () => void): Promise<void> {
+  for (const { sessionId, messageId, turns, directory } of plans) {
+    try {
+      assertRuntime()
+      const { session: reverted } = await stageAndReadRevert(sessionId, messageId, turns, directory, assertRuntime)
       mirrorSessionIntoLiveStores(reverted, directory)
     } catch (error) {
       assertRuntime()
-      console.error(`[session-actions] Failed to cascade revert to descendant ${session.id}:`, error)
+      console.error(`[session-actions] Failed to cascade revert to descendant ${sessionId}:`, error)
     }
   }
 }
@@ -530,19 +545,37 @@ export function clearStagedRevert(sessionId: string): Promise<void> {
 }
 
 async function clearStagedRevertNow(sessionId: string): Promise<void> {
+  const isCurrentRuntime = captureRuntimeInstance()
+  const assertRuntime = () => {
+    if (!isCurrentRuntime()) throw new Error("Runtime changed while restoring the revert.")
+  }
   const { directory } = dirStoreForSession(sessionId)
   if (!(await loadSessionChildren([sessionId]))) throw new Error("Could not load the session's subsessions")
-  for (const descendant of getDescendantSessions(sessionId)) {
-    if (!descendant.session.revert) continue
+  assertRuntime()
+  const descendants = getDescendantSessions(sessionId).filter(({ session }) => session.revert)
+  await assertRevertRestoresSafe([
+    { sessionId, messageId: null, directory },
+    ...descendants.map(({ session, directory }) => ({ sessionId: session.id, messageId: null, directory })),
+  ], assertRuntime)
+  for (const descendant of descendants) {
+    assertRuntime()
     try {
       await opencodeClient.clearRevert(descendant.session.id, descendant.directory)
-      mirrorSessionIntoLiveStores(await opencodeClient.getSession(descendant.session.id, descendant.directory), descendant.directory)
+      assertRuntime()
+      const restored = await opencodeClient.getSession(descendant.session.id, descendant.directory)
+      assertRuntime()
+      mirrorSessionIntoLiveStores(restored, descendant.directory)
     } catch (error) {
+      assertRuntime()
       console.error(`[session-actions] Failed to clear revert in descendant ${descendant.session.id}:`, error)
     }
   }
+  assertRuntime()
   await opencodeClient.clearRevert(sessionId, directory)
-  mirrorSessionIntoLiveStores(await opencodeClient.getSession(sessionId, directory), directory)
+  assertRuntime()
+  const restored = await opencodeClient.getSession(sessionId, directory)
+  assertRuntime()
+  mirrorSessionIntoLiveStores(restored, directory)
   if (directory) {
     sessionEvents.requestGitRefresh({ directory })
     fileTreeChanges.unknownChange(directory)
@@ -2440,6 +2473,10 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
 
   if (!(await loadSessionChildren([sessionId]))) throw new Error("Could not load the session's subsessions")
   assertRuntime()
+  const descendants = await planDescendantReverts(getDescendantSessions(sessionId), descendantRevertCutoff(store.getState(), targetMessage), assertRuntime)
+  await assertRevertRestoresSafe([{ sessionId, messageId: revertMessageID, directory }, ...descendants], assertRuntime)
+  assertRuntime()
+
   const latestState = store.getState()
   const prevRevert = latestState.session.find((candidate) => candidate.id === sessionId)?.revert
   const sessions = [...latestState.session]
@@ -2470,7 +2507,8 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
   }
 
   try {
-    await cascadeRevertToDescendants(getDescendantSessions(sessionId), descendantRevertCutoff(latestState, targetMessage), assertRuntime)
+    await stageDescendantReverts(descendants, assertRuntime)
+    assertRuntime()
     const { session: revertedSession, staged } = await stageAndReadRevert(sessionId, revertMessageID, revertTurns(messages, targetMessage.time.created), directory, assertRuntime)
     const updated = [...store.getState().session]
     const idx = updated.findIndex((s) => s.id === sessionId)

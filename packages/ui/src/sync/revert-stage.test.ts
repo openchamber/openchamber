@@ -84,6 +84,34 @@ describe("stageRevertRemovingFolders", () => {
 const user = (id: string, created: number): Message => ({ id, sessionID: "s", role: "user", time: { created } })
 const reply = (id: string, created: number, completed?: number): Message => ({ id, sessionID: "s", role: "assistant", time: completed === undefined ? { created } : { created, completed }, agent: "build", providerID: "p", modelID: "m" })
 
+test("checks all snapshot paths after the exact cut, including the open revert's original restore paths", async () => {
+  const boundary = { id: "context", sessionID: "s", role: "synthetic", time: { created: 20 }, text: "context" } as const
+  const assistant = (id: string, file: string): Message => ({
+    id, sessionID: "s", role: "assistant", time: { created: 20 },
+    agent: "build", providerID: "p", modelID: "m", snapshot: { start: "tree", files: [file] },
+  })
+  const session = spyOn(opencodeClient, "getSession").mockResolvedValue({
+    id: "s", projectID: "p", directory: "/repo/app", title: "s", cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 1, updated: 20 }, revert: staged,
+  })
+  const history = spyOn(opencodeClient, "getSessionMessages")
+    .mockResolvedValueOnce({ items: [{ info: assistant("msg_000", "exports"), parts: [] }], cursor: { next: "older" } })
+    .mockResolvedValueOnce({ items: [
+      { info: assistant("msg_fff", "tracked.txt"), parts: [] },
+      { info: boundary, parts: [] },
+      { info: assistant("before", "unrelated.txt"), parts: [] },
+    ], cursor: {} })
+  try {
+    const plan = await opencodeClient.readRevertRestorePaths("s", boundary.id, "/repo/app")
+    expect(plan.directory).toBe("/repo/app")
+    expect(plan.files.sort()).toEqual(["README.md", "deep/x/y.txt", "exports", "feature/a.txt", "tracked.txt"].sort())
+  } finally {
+    history.mockRestore()
+    session.mockRestore()
+  }
+})
+
 describe("revertTurns", () => {
   test("one span per reverted turn, so the time between turns is not the agent's", () => {
     const messages: Message[] = [

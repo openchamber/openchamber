@@ -1,7 +1,9 @@
 import type { Message, Session } from "@/lib/opencode/model"
 import { opencodeClient } from "@/lib/opencode/client"
 import { readSubagentRun } from "@/lib/opencode/subagent-run"
+import { upstreamKeyOf, type UpstreamKey } from "@/lib/locations/location"
 import { runtimeFetch } from "@/lib/runtime-fetch"
+import { z } from "zod"
 
 type StagedRevert = NonNullable<Session["revert"]>
 export type RevertTurn = { since: number; until: number | null }
@@ -29,11 +31,57 @@ export function revertTurns(messages: readonly Message[], since: number): Revert
   return turns
 }
 
+const restoreCheckSchema = z.object({ collision: z.string().nullable(), paths: z.array(z.string()) })
+
+type RevertRestore = {
+  sessionId: string
+  messageId: string | null
+  directory: string | null | undefined
+}
+
+export async function assertRevertRestoresSafe(restores: readonly RevertRestore[], assertRuntime: () => void): Promise<void> {
+  const pathsByUpstream = new Map<UpstreamKey, Set<string>>()
+  for (const { sessionId, messageId, directory } of restores) {
+    assertRuntime()
+    const plan = await opencodeClient.readRevertRestorePaths(sessionId, messageId, directory)
+    assertRuntime()
+    if (plan.files.length === 0) continue
+    if (!plan.directory) throw new Error("Could not resolve the session directory before restoring files")
+    const response = await runtimeFetch("/api/fs/reverted-folders/check-restore", {
+      method: "POST",
+      directory: plan.directory,
+      query: { directory: plan.directory },
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ files: plan.files }),
+    })
+    if (!response.ok) throw new Error(`Could not check the files before restoring them (${response.status})`)
+    const { collision, paths } = restoreCheckSchema.parse(await response.json())
+    assertRuntime()
+    if (collision !== null) throw new Error(`Cannot restore ${collision}: a directory at that path could lose files`)
+    if (paths.length !== plan.files.length) throw new Error("Could not check all the files before restoring them")
+    const upstream = upstreamKeyOf(plan.directory)
+    const checked = pathsByUpstream.get(upstream) ?? new Set<string>()
+    for (const path of paths) checked.add(path)
+    pathsByUpstream.set(upstream, checked)
+  }
+
+  // An earlier checkout can introduce a symlink that a later restore then
+  // traverses. Snapshot entry types are not available to prove a pair safe.
+  for (const paths of pathsByUpstream.values()) {
+    for (const path of paths) {
+      for (let i = path.lastIndexOf("/"); i > 0; i = path.lastIndexOf("/", i - 1)) {
+        if (paths.has(path.slice(0, i))) throw new Error(`Cannot restore ${path}: an overlapping restore path could introduce a link`)
+      }
+    }
+  }
+}
+
 async function removeRevertedFolders(staged: StagedRevert, directory: string, turns: RevertTurn[]): Promise<void> {
   const files = (staged.files ?? []).filter((file) => file.status === "deleted").map((file) => file.file)
   try {
     const response = await runtimeFetch("/api/fs/reverted-folders/remove", {
       method: "POST",
+      directory,
       query: { directory },
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ files, turns }),

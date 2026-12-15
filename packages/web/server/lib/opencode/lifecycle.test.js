@@ -427,6 +427,20 @@ describe('OpenCode lifecycle', () => {
     }
   });
 
+  it('does not treat a configured loopback OpenCode as sharing the filesystem', async () => {
+    globalThis.fetch = vi.fn(async () => Response.json({ version: '2.5.1', pid: 42, urls: [], paths: { tmp: '/tmp' } }));
+    const runtime = createRuntime({ reapManagedOrphanedProcesses: vi.fn(async () => ({ reaped: 0 })) }, {}, {
+      ENV_CONFIGURED_OPENCODE_HOST: { origin: 'http://localhost:4095', port: 4095 },
+      ENV_EFFECTIVE_PORT: 4095,
+      ENV_SKIP_OPENCODE_START: true,
+    });
+
+    await runtime.bootstrapOpenCodeAtStartup();
+
+    expect(runtime.testState.isOpenCodeReady).toBe(true);
+    expect(runtime.sharesLocalFilesystem()).toBe(false);
+  });
+
   it('attaches to an OPENCODE_HOST running OpenCode v1 instead of starting a managed server', async () => {
     const requested = [];
     globalThis.fetch = vi.fn(async (url) => {
@@ -1937,6 +1951,7 @@ describe('OpenCode lifecycle shared-service restart outcome', () => {
     );
 
     await expect(runtime.restartOpenCode('shared-attach')).resolves.toBe(false);
+    expect(runtime.sharesLocalFilesystem()).toBe(true);
   });
 
   it('does not carry an earlier shared-service replacement into a later managed restart', async () => {
@@ -1987,6 +2002,7 @@ describe('OpenCode lifecycle shared-service restart outcome', () => {
     expect(runtime.testState.isExternalOpenCode).toBe(false);
     expect(runtime.testState.openCodePort).toBe(45678);
     expect(runtime.isConnectedViaSharedService()).toBe(false);
+    expect(runtime.sharesLocalFilesystem()).toBe(true);
 
     await expect(runtime.restartOpenCode('reload')).resolves.toBe(false);
     expect(connect).toHaveBeenCalledTimes(2);

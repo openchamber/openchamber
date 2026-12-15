@@ -2774,6 +2774,7 @@ async function main(options: WebUiServerOptions = {}) {
     },
     onExtensionWaitsChanged: () => extensionWaitsRuntime.reconcile(),
     getOpenCodePluginDelivery,
+    openCodeSharesFilesystem: openCodeLifecycleRuntime.sharesLocalFilesystem,
     extensionNotificationChannels,
     surfaceViewerHeaders: (guestId, viewerId) => guestSurfaceRuntime?.viewerHeaders(guestId, viewerId) ?? null,
     builtInExtensionsDir: options.builtInExtensionsDir,

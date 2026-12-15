@@ -26,10 +26,11 @@ export async function handleFsBridgeRequest(
     return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }
 
-  if (pathname === '/api/fs/reverted-folders/remove' && method === 'POST') {
+  if (method === 'POST' && (pathname === '/api/fs/reverted-folders/remove' || pathname === '/api/fs/reverted-folders/check-restore')) {
+    const action = pathname.endsWith('/remove') ? 'api:fs:reverted-folders:remove' : 'api:fs:reverted-folders:check-restore';
     const body = await extractJsonBody(input, init, method);
     try {
-      return jsonResponse(await send('api:fs:reverted-folders:remove', { ...body, directory: url.searchParams.get('directory') }), 200);
+      return jsonResponse(await send(action, { ...body, directory: url.searchParams.get('directory') }), 200);
     } catch (error) {
       return jsonResponse({ error: error instanceof Error ? error.message : 'Request failed' }, 500);
     }

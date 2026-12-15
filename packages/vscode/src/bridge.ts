@@ -106,6 +106,7 @@ export async function handleBridgeMessage(message: BridgeRequest, ctx?: BridgeCo
     const fsResponse = await handleFsBridgeMessage(
       { id, type, payload },
       {
+        getOpenCodeConnection: () => ctx?.manager?.getDebugInfo(),
         resolveUserPath,
         listDirectoryEntries,
         normalizeFsPath,

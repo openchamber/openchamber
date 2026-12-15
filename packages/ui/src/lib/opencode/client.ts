@@ -71,6 +71,7 @@ import { subagentCancellationNote } from "./subagent-run"
 import { toJsonRecord } from "./json"
 import { projectProviderCatalog, type ProviderCatalog } from "./provider-catalog"
 import { readMessageThroughAncestors } from "./message-ownership"
+import { findMessagePageItem } from "./messagePaging"
 import {
   mergeConfigDocuments,
   projectAgent,
@@ -1417,6 +1418,26 @@ class OpencodeService {
       this.clientFor(params.directory).session.shell({ sessionID: params.sessionId, id, command: params.command }),
     )
     return id
+  }
+
+  async readRevertRestorePaths(sessionId: string, messageId: string | null, directory?: string | null): Promise<{ directory: string; files: string[] }> {
+    const isCurrent = captureRuntimeInstance()
+    const session = await this.getSession(sessionId, directory)
+    if (!isCurrent()) throw new Error("Runtime changed while reading the revert")
+    const files = new Set(session.revert?.snapshot ? session.revert.files?.map(({ file }) => file) : undefined)
+    if (messageId !== null) {
+      // The server plans by stored message sequence. Read unshelled pages and
+      // stop at the exact boundary sent to stage, even if it is a context row.
+      const boundary = await findMessagePageItem(sessionId, ({ info }) => {
+        if (info.id === messageId) return true
+        if (info.role === "assistant" && info.snapshot?.start) {
+          for (const file of info.snapshot.files ?? []) files.add(file)
+        }
+        return false
+      }, { order: "desc", requireComplete: true, isCurrent }, directory)
+      if (!boundary) throw new Error("Session history changed while reading the revert")
+    }
+    return { directory: session.directory, files: [...files] }
   }
 
   async stageRevert(sessionId: string, messageId: string, options?: { files?: boolean; directory?: string | null }): Promise<SessionRevert> {

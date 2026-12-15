@@ -1494,6 +1494,10 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
 
   return {
     isConnectedViaSharedService: () => connectedViaSharedService,
+    // External loopback endpoints may be forwards to another machine.
+    sharesLocalFilesystem: () => state.isOpenCodeReady && !state.isRestartingOpenCode && !state.isShuttingDown && !state.useWslForOpencode && (
+      connectedViaSharedService || Boolean(state.openCodeProcess && !state.isExternalOpenCode && !env.ENV_SKIP_OPENCODE_START)
+    ),
     getManagedOpenCodeProcessEnv: () => (state.isExternalOpenCode ? null : managedProcessEnv),
     getManagedOpenCodeLaunch: () => (!state.isExternalOpenCode && state.isOpenCodeReady && !state.isShuttingDown
       ? state.openCodeProcess?.readLaunch?.() ?? null : null),
