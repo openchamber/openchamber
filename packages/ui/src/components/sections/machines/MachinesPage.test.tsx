@@ -109,6 +109,11 @@ test('shows machine status and enrollment errors, and only requests SSH installa
     const localLimit = () => host.querySelector<HTMLInputElement>('input[aria-label="Agents at once"]');
     const localOptIn = host.querySelector<HTMLElement>('[role="checkbox"][aria-label="Send work here when it has room"]');
     if (!localOptIn) throw new Error('Missing auto machine selection checkbox');
+    // The opt-in shows checked and disabled until its settings read answers.
+    const deadline = performance.now() + 2_000;
+    while (localOptIn.hasAttribute('aria-disabled') && performance.now() < deadline) {
+      await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+    }
     expect(localOptIn.getAttribute('aria-checked')).toBe('false');
     expect(localLimit()?.value).toBe('4');
     await act(async () => {

@@ -3,7 +3,6 @@ import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import type { Session } from '@/lib/opencode/model';
-import type { DesktopSettings } from '@/lib/settings/registry';
 import type { SpaceArchive } from '@/lib/spaces/spaces-api';
 import { createProjectIdFromPath } from '@/lib/projectId';
 const browser = new Window({ url: 'http://localhost' });
@@ -18,9 +17,6 @@ for (const [key, value] of Object.entries({ window: browser, document: browser.d
 }
 const PROJECT = { id: createProjectIdFromPath('/workspace'), path: '/workspace' };
 let spaceArchives: SpaceArchive[] = [];
-// A settings save made while the stores load lands on a real timer, possibly mid-test. Its reply must
-// carry the projects the test registered, as a real server's would, or it replaces them with the fixture's.
-let registeredSettings = (): DesktopSettings => ({ projects: [PROJECT], messageSearchEnabled: true });
 let messageSearchRequests: URL[] = [];
 let messageSearchResponse: ((url: URL) => object) | null = null;
 let expandedRequests: URL[] = [];
@@ -40,7 +36,8 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => 
     expandedRequests.push(url);
     if (expandedResponse) return expandedResponse(url);
   }
-  if (path === '/api/config/settings') return Response.json(registeredSettings());
+  // A settings save's answer can land mid-test, and the client applies it to the stores; a 204 applies nothing.
+  if (path === '/api/config/settings') return new Response(null, { status: 204 });
   if (path.endsWith('/fs/home')) return Response.json({ home: '/home/test' });
   if (path.endsWith('/fs/directory-stats')) return Response.json({ results: [{ path: '/gone/worktree', reason: 'not-found' }, { path: '/untrusted/clone', isDirectory: true }] });
   if (path === '/api/openchamber/spaces/archives') return Response.json({ archives: spaceArchives });
@@ -56,7 +53,6 @@ const { I18nProvider } = await import('@/lib/i18n');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
-registeredSettings = () => ({ projects: useProjectsStore.getState().projects, messageSearchEnabled: true });
 const { useGlobalSyncStore } = await import('@/sync/global-sync-store');
 const { ArchiveSessionsView, ArchiveView } = await import('./ArchiveView');
 const { refreshSpaceArchives, useSpaceArchivesStore } = await import('@/lib/spaces/space-archives');
