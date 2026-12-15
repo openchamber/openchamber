@@ -1257,6 +1257,8 @@ the address, and transfers to the remote's configured URL rather than its name. 
 token, key paths, a stored passphrase, the broker nonce and URL), and the
 caller redacts the run's output with them before it reaches status or logs.
 
+Planned managed and anonymous transfers check `url.*` in the effective repository configuration before resolving credentials. A rewrite fails with `RUNTIME_UNSUPPORTED`. Git also enforces the approved protocol during transfer: SSH for a key, HTTPS for an account, with HTTP available only for an approved HTTP endpoint. The command disables the external transport even when repository settings enable it.
+
 ## Internal Helpers
 
 The following functions are internal helpers used by exported functions:

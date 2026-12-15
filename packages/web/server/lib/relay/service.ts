@@ -220,8 +220,15 @@ export const createRelayService = ({
       }
     }
     const identity = await identityRuntime.getRelayIdentity();
+    const policy = readEnterprisePolicy();
+    const override = pinnedRelayUrlOf(policy);
+    if (policy.enterpriseMode && !override) {
+      stop();
+      setStatus({ state: 'disabled', lastError: RELAY_BLOCKED_ERROR, connectedClients: 0 });
+      return;
+    }
     const hostOptions = {
-      relayUrl,
+      relayUrl: override ?? relayUrl,
       identity,
       getLocalPort,
       logger,
@@ -231,7 +238,7 @@ export const createRelayService = ({
     };
     hostClient = startRelayHost(hostOptions);
     setStatus(hostClient.getStatus());
-    ensureClaimWatch(relayUrl);
+    ensureClaimWatch(hostOptions.relayUrl);
   };
 
   const stop = () => {
@@ -353,6 +360,9 @@ export const createRelayService = ({
       try {
         const current = await readConfig();
         const rawRelayUrl = hasRelayUrlField(req.body) ? req.body.relayUrl : undefined;
+        if (current.relayUrlLocked && isString(rawRelayUrl) && rawRelayUrl.trim() !== current.relayUrl) {
+          return res.status(403).json({ error: 'The relay URL is pinned by policy.', code: 'enterprise_mode' });
+        }
         const relayUrl = isString(rawRelayUrl) ? normalizeRelayUrl(rawRelayUrl) : current.relayUrl;
         await writeConfig({ enabled: true, relayUrl });
         await inLifecycle(async () => {

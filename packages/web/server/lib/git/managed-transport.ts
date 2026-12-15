@@ -9,7 +9,7 @@ const SSH_WRAPPER_PATH = fileURLToPath(new URL('./ssh-wrapper.js', import.meta.u
 export const managedSshCommand = (privateKeyPath: string) =>
   `OPENCHAMBER_GIT_SSH_KEY=${shellQuote(privateKeyPath)} ${helperShellCommand(SSH_WRAPPER_PATH)}`;
 const MANAGED_ENV_NAMES = new Set([
-  'GIT_ASKPASS', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE', 'GIT_CONFIG_COUNT',
+  'GIT_ASKPASS', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE', 'GIT_CONFIG_COUNT', 'GIT_ALLOW_PROTOCOL',
   'GIT_CONFIG', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM',
   'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_SSH_VARIANT',
   'GIT_PROXY_COMMAND', 'SSH_AUTH_SOCK', 'OPENCHAMBER_GIT_SSH_KEY', 'OPENCHAMBER_GIT_SSH_PASSPHRASE',
@@ -73,7 +73,7 @@ const configResetValue = (key: string) => {
 
 const nullDevice = (platform: NodeJS.Platform) => (platform === 'win32' ? 'NUL' : '/dev/null');
 
-export const managedConfigKeysArgs = (withUrlRewrites: boolean) => ['config', '--includes', '--name-only', '--get-regexp', withUrlRewrites ? '^(http|credential|url)\\.' : '^(http|credential)\\.'];
+export const managedConfigKeysArgs = () => ['config', '--includes', '--name-only', '--get-regexp', '^(http|credential|url)\\.'];
 
 export const isUrlRewriteKey = (key: string) => /^url\./i.test(key);
 
@@ -85,6 +85,7 @@ export const isolateManagedHome = (env: NodeJS.ProcessEnv, platform: NodeJS.Plat
 };
 
 export const managedBaseConfigArgs = (platform: NodeJS.Platform) => [
+  '-c', 'protocol.ext.allow=never',
   '-c', 'core.askPass=',
   '-c', 'credential.helper=',
   '-c', 'http.followRedirects=false',

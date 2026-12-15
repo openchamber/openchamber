@@ -2578,6 +2578,24 @@ describe('fs raw byte ranges', () => {
   });
 });
 
+describe('fs raw document isolation', () => {
+  it.each(['html', 'htm', 'xhtml', 'svg', 'xml', 'js', 'mjs'])('sandboxes raw .%s documents', async (ext) => {
+    const handler = registerRaw({
+      stat: async () => ({ isFile: () => true, size: 7 }),
+      open: openBytes(Buffer.from('content')),
+    });
+    const { res, statusCode, body } = await callRaw(handler, { path: `/repo/file.${ext}` });
+    expect(statusCode).toBe(200);
+    expect(body).toBe('content');
+    expect(res.getHeader('content-security-policy')).toBe('sandbox');
+    expect(res.getHeader('x-content-type-options')).toBe('nosniff');
+    if (ext === 'svg') expect(res.getHeader('content-disposition')).toBeUndefined();
+    if (['html', 'htm', 'xhtml'].includes(ext)) {
+      expect(res.getHeader('content-disposition')).toMatch(/^attachment;/);
+    }
+  });
+});
+
 describe('fs raw download Content-Disposition', () => {
   it('uses RFC 5987 filename*= encoding for non-ASCII filenames on download', async () => {
     const fsPromises = {
@@ -3151,7 +3169,7 @@ describe('fs stat directory error handling', () => {
       await mkdir(path.join(directory, 'fs'));
       await mkdir(path.join(directory, 'git'));
       await mkdir(path.join(directory, 'shared'));
-      const helpers = ['routes', 'canonical-path', 'workspace-target', 'byte-range', 'preview-bridge', 'workspace-file-names', 'content-search', 'search', 'windows-shell-open', 'exec-jobs', 'exec-output', 'exec-command', 'text-encoding', 'text-read', 'text-write', 'text-file-routes', 'git-directories', 'reveal-routes', 'reverted-folders', 'removal-routes'];
+      const helpers = ['routes', 'canonical-path', 'workspace-target', 'byte-range', 'preview-bridge', 'file-response-headers', 'workspace-file-names', 'content-search', 'search', 'windows-shell-open', 'exec-jobs', 'exec-output', 'exec-command', 'text-encoding', 'text-read', 'text-write', 'text-file-routes', 'git-directories', 'reveal-routes', 'reverted-folders', 'removal-routes'];
       const require = createRequire(import.meta.url);
       const compiler = path.join(path.dirname(require.resolve('typescript/package.json')), 'bin/tsc');
       execFileSync(process.execPath, [
@@ -3699,6 +3717,7 @@ describe('fs html preview grants', () => {
     ['/home/user/.config/openchamber/projects/p1/canvases/c1/index.html', '<h1>canvas</h1>'],
     ['/home/user/.config/openchamber/projects/p1/canvases/c1/data.json', '[]'],
     ['/home/user/.config/openchamber/guest-auth.json', '{"token":"secret"}'],
+    ['/home/user/.config/openchamber/jwt-secret', 'fixture'],
     ['/tmp/mockup/index.html', '<h1>mockup</h1>'],
   ]);
 
@@ -3713,7 +3732,8 @@ describe('fs html preview grants', () => {
       os: { homedir: () => '/home/user' },
       path: path.posix,
       fsPromises: {
-        realpath: async (targetPath) => targetPath,
+        realpath: async (targetPath) => targetPath === '/workspace/site/link'
+          ? '/home/user/.config/openchamber/jwt-secret' : targetPath,
         stat: async (targetPath) => {
           if (!files.has(targetPath)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
           return { isFile: () => true, size: files.get(targetPath).length };
@@ -3754,6 +3774,7 @@ describe('fs html preview grants', () => {
     expect(page.statusCode).toBe(200);
     expect(page.getHeader('content-security-policy')).toMatch(/^sandbox allow-scripts /);
     expect(page.getHeader('content-security-policy')).not.toContain('allow-same-origin');
+    expect(page.getHeader('x-content-type-options')).toBe('nosniff');
     expect(page.getHeader('access-control-allow-origin')).toBe('null');
     // HTML carries the Files view's annotation bridge; other files are served as they are.
     expect(page.body.toString()).toContain('<script data-openchamber-preview-bridge>');
@@ -3763,10 +3784,11 @@ describe('fs html preview grants', () => {
     expect(sibling.body.toString()).toBe('{}');
     expect(sibling.getHeader('access-control-allow-origin')).toBe('null');
 
-    // OpenChamber's own folder can be embedded but never read from script.
-    const managed = await serve(`/api/fs/preview/${grant}/home/user/.config/openchamber/guest-auth.json`);
-    expect(managed.statusCode).toBe(200);
-    expect(managed.getHeader('access-control-allow-origin')).toBeUndefined();
+    for (const target of ['home/user/.config/openchamber/guest-auth.json', 'home/user/.config/openchamber/jwt-secret', 'workspace/site/link']) {
+      const denied = await serve(`/api/fs/preview/${grant}/${target}`);
+      expect(denied.statusCode).toBe(403);
+      expect(denied.getHeader('access-control-allow-origin')).toBeUndefined();
+    }
   });
 
   it('limits a page inside the OpenChamber folder to reading its own folder', async () => {
@@ -3778,6 +3800,7 @@ describe('fs html preview grants', () => {
     expect(data.getHeader('access-control-allow-origin')).toBe('null');
 
     const secret = await serve(`/api/fs/preview/${grant}/home/user/.config/openchamber/guest-auth.json`);
+    expect(secret.statusCode).toBe(403);
     expect(secret.getHeader('access-control-allow-origin')).toBeUndefined();
 
     // Inline preview reads enforce readRoot server-side so secret bytes never enter data: URLs.
@@ -3792,7 +3815,7 @@ describe('fs html preview grants', () => {
     expect((await serve('/api/fs/preview/forged/workspace/site/index.html')).statusCode).toBe(403);
 
     const { grant } = (await mint('/workspace/site/index.html')).body;
-    expect((await serve(`/api/fs/preview/${grant}/etc/passwd`)).statusCode).toBe(400);
+    expect((await serve(`/api/fs/preview/${grant}/etc/passwd`)).statusCode).toBe(403);
     expect((await mint('/etc/passwd')).statusCode).toBe(400);
   });
 
@@ -3806,7 +3829,7 @@ describe('fs html preview grants', () => {
     expect(page.statusCode).toBe(200);
     expect(page.getHeader('access-control-allow-origin')).toBe('null');
 
-    expect((await serve(`/api/fs/preview/${grant}/workspace/data.json`)).statusCode).toBe(400);
+    expect((await serve(`/api/fs/preview/${grant}/workspace/data.json`)).statusCode).toBe(403);
   });
 });
 
