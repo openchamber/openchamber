@@ -87,6 +87,10 @@ request, and each wait request carries that same idle stop.
   fires and no state moves, and the type is asked again after its interval
   doubled per consecutive failure, up to ten minutes. Inside a good envelope
   each entry is read on its own, so one malformed entry ends only its wait.
+  A `fired: false` entry may carry a `label` (1 to 80 trimmed characters, as on
+  a start) that renames the wait for the rest of its life, with or without
+  `state`; an entry that leaves it out keeps the current label. A label change
+  is saved and broadcast as a wait change, and never wakes the session.
   A catalog that cannot be read is never an empty catalog. One check timer
   serves the earliest due wait, and a type has at most one check in flight: a
   wait being checked is left out of the timer and reschedules when its answer
@@ -162,9 +166,9 @@ passed.`), not quoted as an extension's words.
 The revision starts from the clock at load, so it keeps rising across a
 restart even when the file is behind the last run (a write that failed, a
 corrupt file moved aside); clients drop anything older than what they
-applied. Every change a client can see (a start, a stop, a wait turning
-`waking`, a wake delivered) bumps the revision and broadcasts
-`openchamber:extension-waits.updated` `{ revision, sessionID, waits[] }` on
+applied. Every change a client can see (a start, a stop, a wait's label
+changing, a wait turning `waking`, a wake delivered) bumps the revision and
+broadcasts `openchamber:extension-waits.updated` `{ revision, sessionID, waits[] }` on
 the control stream, `waits` being the session's whole list. Saving a wake's
 message id or a new `state` is not such a change. The UI projection is
 `packages/ui/src/sync/extension-waits.ts`.
