@@ -51,7 +51,7 @@ export const Radio = React.memo<RadioProps>(function Radio({
       aria-pressed={deselectable ? checked : undefined}
       aria-label={ariaLabel}
       className={cn(
-        'group/radio relative flex size-3.5 min-h-3.5 min-w-3.5 shrink-0 self-center items-center justify-center rounded-full outline-none',
+        'oc-choice-radio group/radio relative flex size-3.5 min-h-3.5 min-w-3.5 shrink-0 self-center items-center justify-center rounded-full outline-none',
         '[--choice-border:color-mix(in_srgb,var(--foreground)_40%,var(--interactive-border))]',
         'transition-[background-color,box-shadow] duration-200 ease-out',
         checked
