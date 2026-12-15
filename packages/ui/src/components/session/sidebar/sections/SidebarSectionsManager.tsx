@@ -51,7 +51,7 @@ import { nodeIdOfLocation } from '@/lib/locations/location';
 import { nodeMarkOf, useNodesStore } from '@/lib/locations/nodes-store';
 import { normalizePath } from '@/lib/pathNormalization';
 import { useProjectsStore } from '@/stores/useProjectsStore';
-import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
+import { isSplitByComputer, useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useSessionFoldersStore } from '@/stores/useSessionFoldersStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useProjectsInSidebarOrder } from '../list/useProjectsInSidebarOrder';
@@ -480,7 +480,8 @@ const SectionEditor: React.FC<{ draft: CustomSidebarSection }> = ({ draft }) => 
   const matchCount = useSidebarSectionsUiStore((state) => state.draftMatchCount);
   const pinLists = useSessionDisplayStore((state) => state.pinLists);
   const registeredProjects = useProjectsInSidebarOrder(useProjectsStore((state) => state.projects));
-  const projects = [...registeredProjects, ...useMachineProjects(registeredProjects)];
+  const machineProjects = useMachineProjects(registeredProjects);
+  const projects = useSessionDisplayStore(isSplitByComputer) ? registeredProjects : [...registeredProjects, ...machineProjects];
   const nodes = useNodesStore((state) => state.nodes);
   const foldersMap = useSessionFoldersStore((state) => state.foldersMap);
   const projectLabelOf = (project: (typeof projects)[number]): string => {

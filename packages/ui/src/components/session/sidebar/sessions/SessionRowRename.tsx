@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 import { SessionTimelineRowBody } from './SessionTimelineRowBody';
 import { sessionDetailedRowPaddingLeft, sessionTreeRowPaddingLeft } from './sessionTreeGeometry';
 import type { SessionRefLine } from './useSessionRefLines';
-import { rowPlaceMark } from './rowPlace';
+import { useRowPlaceMark } from './rowPlace';
 import type { RowPlace } from '../types';
 
 type SessionRowRenameProps = {
@@ -57,6 +57,7 @@ export function SessionRowRename({
   inputRef,
 }: SessionRowRenameProps): React.ReactNode {
   const { t } = useI18n();
+  const placeMark = useRowPlaceMark(branchPlace, machineName);
   const renameForm = (
     <form
       ref={formRef}
@@ -113,7 +114,7 @@ export function SessionRowRename({
           title={renameForm}
           titleClassName="text-foreground"
           branchLabel={tooltipBranchLabel}
-          placeMark={rowPlaceMark(branchPlace, { space: t('sessions.sidebar.group.space'), machine: machineName ? t('sessions.sidebar.group.machineNamed', { machine: machineName }) : t('sessions.sidebar.group.machine') })}
+          placeMark={placeMark}
           statusDot={null}
           pinnedMarker={null}
           timeSlot={null}

@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { normalizePath } from '@/lib/pathNormalization';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import { hiddenSidebarSectionsSchema, sidebarSectionsSchema } from '@/lib/sidebarSections';
 import { locationOf, nodeIdOfLocation } from './location';
 import { createMachineProjectResolver, createMachineWorktreeIndex, machineRootsByNode } from './machineProjectResolver';
 
@@ -13,6 +14,8 @@ const nodeProjectSchema = z.object({
   directory: z.string(),
   path: z.string(),
   name: z.string().default(''),
+  icon: z.string().optional(),
+  color: z.string().optional(),
   identity: z.string().nullable().default(null),
   identityUnread: z.literal(true).optional(),
   hubProjectDirectory: z.string().nullable().default(null),
@@ -36,6 +39,8 @@ const nodeMarkSchema = z.object({
   projectsKnown: z.boolean().optional(),
   hubProjects: z.record(z.string(), z.array(z.string())).optional(),
   hubProjectsUnread: z.union([z.literal(true), z.array(z.string())]).optional(),
+  hubName: z.string().optional(),
+  sidebar: z.object({ sections: sidebarSectionsSchema, hiddenSections: hiddenSidebarSectionsSchema }).optional().catch(undefined),
   clipped: z.boolean().optional(),
 });
 
@@ -136,7 +141,11 @@ const acceptedMark = (mark: NodeMark, previous?: NodeMark): NodeMark => {
     const before = previous.projects.find(({ directory }) => directory === project.directory);
     return before ? matchedAgain(project, before, mark) : project;
   });
-  return withNotedWorktrees({ ...mark, projects: projects.every((project, index) => project === listed[index]) ? listed : projects });
+  return withNotedWorktrees({
+    ...mark,
+    projects: projects.every((project, index) => project === listed[index]) ? listed : projects,
+    sidebar: mark.projectsKnown === false ? previous.sidebar : mark.sidebar,
+  });
 };
 
 export const useNodesStore = create<NodesState>((set) => ({
@@ -167,13 +176,13 @@ export const useNodesStore = create<NodesState>((set) => ({
 useNodesStore.subscribe((state, previous) => {
   if (!state.loaded || state.nodes === previous.nodes) return;
   const marks = [...state.nodes.values()];
-  if (previous.loaded && previous.nodes.size === marks.length && marks.every(({ id, name, serverId, projects }) => {
+  if (previous.loaded && previous.nodes.size === marks.length && marks.every(({ id, name, hubName, serverId, projects, sidebar }) => {
     const old = previous.nodes.get(id);
-    return old && old.projects === projects && old.name === name && old.serverId === serverId;
+    return old && old.projects === projects && old.name === name && old.hubName === hubName && old.serverId === serverId && old.sidebar === sidebar;
   })) return;
   try {
-    localStorage.setItem(cacheKey(getRuntimeKey()), JSON.stringify(marks.map(({ id, name, serverId, projects }) => ({
-      id, name, serverId, projects, reach: 'checking', state: 'unknown',
+    localStorage.setItem(cacheKey(getRuntimeKey()), JSON.stringify(marks.map(({ id, name, hubName, serverId, projects, sidebar }) => ({
+      id, name, hubName, serverId, projects, sidebar, reach: 'checking', state: 'unknown',
     }))));
   } catch { return; }
 });

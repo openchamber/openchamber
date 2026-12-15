@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { parseNodeMarks, type NodeMark } from '@/lib/locations/nodes-store';
 import { createProjectIdFromPath } from '@/lib/projectId';
-import { keptMachineProject, machineDraftProjects, machineTargetOptions, sendFirstMachineOf, spaceHostProjectOf, unavailableMachineOf, machineWorktreeOptionsOf } from './machineTargetOptions';
+import { keptMachineProject, listedDraftProjectId, machineDraftProjects, projectsForMachine, machineTargetOptions, sendFirstMachineOf, spaceHostProjectOf, unavailableMachineOf, machineWorktreeOptionsOf } from './machineTargetOptions';
 
 const ISLAND = 'a1b2c3d4e5f6';
 const ATTIC = '0f0f0f0f0f0f';
@@ -48,6 +48,16 @@ describe('machines offered as the place of a new session', () => {
     const lone = machine(ISLAND, 'island', 'online', '/srv/tool', null);
     const projects = machineDraftProjects(nodesOf(lone, machine(ATTIC, 'attic', 'online')), [{ path: '/Users/me/app' }]);
     expect([...projects.values()]).toEqual([{ id: createProjectIdFromPath(`/nodes/${ISLAND}/srv/tool`), path: `/nodes/${ISLAND}/srv/tool`, label: 'tool', kind: 'project' }]);
+  });
+
+  test('a draft opened on the machine copy of a project here keeps that project when its machine changes', () => {
+    const nodes = nodesOf(machine(ISLAND, 'island', 'online'));
+    const app = { id: 'app', path: '/Users/me/app' };
+    const listed = projectsForMachine(nodes, ISLAND, [app], { id: 'chats', path: '', kind: 'chat' });
+    const copy = `/nodes/${ISLAND}/srv/app`;
+    expect(listedDraftProjectId({ id: createProjectIdFromPath(copy), path: copy }, listed)).toBe('app');
+    expect(listedDraftProjectId({ id: 'tool', path: `/nodes/${ISLAND}/srv/tool` }, listed)).toBe('tool');
+    expect(listedDraftProjectId(null, listed)).toBeUndefined();
   });
 
   test('the chosen machine is unavailable while not online or gone from a loaded list, even an empty one, never before the list is read', () => {
