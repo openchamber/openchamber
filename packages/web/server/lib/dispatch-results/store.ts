@@ -145,7 +145,7 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
     });
     if (!registered) {
       console.warn(`[dispatch-results] ${maxEntries} sessions already report back; not registering ${entry.sessionId} for ${entry.parentSessionId}`);
-      throw new Error('too many sessions are reporting back already');
+      throw new Error(`too many saved result subscriptions (limit: ${maxEntries} across all parent sessions). OpenChamber could not find an idle session that had answered and could give up its place, or could not read which sessions were active`);
     }
     const local = entries.get(registered.id);
     if (local && !local.awaitingTurn) {

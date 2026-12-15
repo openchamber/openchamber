@@ -280,7 +280,7 @@ describe('dispatch results runtime', () => {
         id: expect.stringMatching(/^msg_[0-9a-f]{12}[A-Za-z0-9]{14}$/),
         text: expect.stringContaining('Toolbar fixed'),
         description: 'Fix the toolbar',
-        metadata: { source: 'openchamber-session', sessionID: 'ses_child', state: 'completed', title: 'Fix the toolbar' },
+        metadata: { source: 'openchamber-session', sessionID: 'ses_child', state: 'completed', title: 'Fix the toolbar', assignment: { id: 'msg_u11', started: 11, ended: 30 } },
         delivery: 'steer',
         resume: true,
       })]);
@@ -455,7 +455,7 @@ describe('dispatch results runtime', () => {
     openCode.state.active = Object.fromEntries(followers.filter((entry) => !entry.awaitingTurn).map((entry) => [entry.sessionId, { type: 'busy' }]));
     openCode.state.records.ses_child.push(idle('succeeded', 5), user(11));
 
-    await expect(runtime.register({ parentSessionId: 'ses_other', sessionId: 'ses_new', dispatchedAt: 500 })).rejects.toThrow('too many');
+    await expect(runtime.register({ parentSessionId: 'ses_other', sessionId: 'ses_new', dispatchedAt: 500 })).rejects.toThrow('too many saved result subscriptions (limit: 200 across all parent sessions). OpenChamber could not find an idle session that had answered and could give up its place');
     expect(await storedIds(dataDir)).toHaveLength(200);
 
     openCode.state.records.ses_child.push(assistant('Child answer', 12), idle('succeeded', 13));
@@ -471,7 +471,7 @@ describe('dispatch results runtime', () => {
     openCode.fetchImpl.mockImplementation((url, init) => (new URL(url).pathname === '/api/session/active' ? json({ error: 'down' }, 503) : serve(url, init)));
     const { runtime } = await createRuntime({ dataDir, openCode });
 
-    await expect(runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 500 })).rejects.toThrow('too many');
+    await expect(runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 500 })).rejects.toThrow('limit: 200 across all parent sessions). OpenChamber could not find an idle session that had answered and could give up its place, or could not read which sessions were active');
     expect(await storedIds(dataDir)).toHaveLength(200);
   });
 
