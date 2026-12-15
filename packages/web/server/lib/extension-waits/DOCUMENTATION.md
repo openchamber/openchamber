@@ -7,8 +7,9 @@ Owns agents waiting on what an extension's service follows
 the `openchamber` tool's `wait.start` with a source (`<extension id>/<wait id>`)
 and arguments, then ends its turn: the call only subscribes. This module keeps
 the wait, asks the service at `/waits/check` on the type's interval whether it
-fired, and wakes the session with one synthetic message when it did. One wake
-ends the wait. `wait.stop` ends one or every wait of the calling session,
+fired, and wakes the session with one synthetic message when it did. A
+`complete` answer removes the wait without a message. `wait.stop` ends one or
+every wait of the calling session, and
 `wait.list` names the session's waits and every source it may start one on.
 A stopped wait whose type asked to hear about stops tells its service once,
 after the removal is saved (`/waits/stop`).
@@ -76,25 +77,31 @@ request, and each wait request carries that same idle stop.
   `service` and `wake` may start or keep a wait (`isWaitProvider`). `wake` is
   approved for the declared wait ids (`../guests/grant-scope.js`), so a
   version that adds one is unapproved until the dialog runs again.
-- A wait never ends silently while the agent may still count on it, and never
-  hangs forever. These end it with a wake whose `outcome` is `ended` and says
-  why: a paused or removed extension, a withdrawn approval, a type the package
-  no longer declares, a check entry for it that does not parse, and six hours
-  in which every check of it failed. Six hours separates a service that is
-  down for a while from one that is broken. `wait.stop`, `session.deleted` and an
-  archived session end it without one. A full store refuses `wait.start`
+- These end the wait with a wake whose `outcome` is `ended` and says why:
+  a paused or removed extension, a
+  withdrawn approval, a type the package no longer declares, a check entry for
+  it that does not parse, and six hours in which every check of it failed. Six
+  hours separates a service that is down for a while from one that is broken.
+  A check entry with `complete: true` ends only that wait, with no wake: the
+  service says there is nothing to report. The serialized removal checks that
+  the wait is still current and pending. If reconciliation has already ended
+  it, the scheduled `ended` notice still goes out. `wait.stop`,
+  `session.deleted` and an archived session also end a wait without a wake.
+  A full store refuses `wait.start`
   (409) and never evicts a wait: an evicted wait would end without telling its
   agent.
 - A check answer whose envelope does not parse is a failed check: no wait
   fires and no state moves, and the type is asked again after its interval
   doubled per consecutive failure, up to ten minutes. Inside a good envelope
-  each entry is read on its own, so one malformed entry ends only its wait.
-  A `fired: false` entry may carry a `label` (1 to 80 trimmed characters, as on
+  each entry is read on its own, so one malformed entry ends only its wait. A
+  `fired: false` entry may carry a `label` (1 to 80 trimmed characters, as on
   a start) that renames the wait for the rest of its life, with or without
   `state`; an entry that leaves it out keeps the current label. A label change
-  is saved and broadcast as a wait change, and never wakes the session.
-  A catalog that cannot be read is never an empty catalog. One check timer
-  serves the earliest due wait, and a type has at most one check in flight: a
+  is saved and broadcast as a wait change, and never wakes the session. A
+  completion is final and carries no other field; an entry that mixes
+  `complete` with `fired`, `summary`, `state` or `label` is malformed, not a
+  completion. A catalog that cannot be read is never an empty catalog. One
+  check timer serves the earliest due wait, and a type has at most one check in flight: a
   wait being checked is left out of the timer and reschedules when its answer
   is in. A run marks the waits it will check before its first await, so a run
   that a stop, a start or a wake schedules meanwhile cannot check them twice.
@@ -131,6 +138,16 @@ is asked; it takes a trigger's wake and the wait ends as if delivered, and a
 throw is retried like a failed delivery. The server answers "not archived" for
 such an id. The extension sees that id as the wait's session.
 
+After a completion's removal is saved, `onComplete` tells the workflow
+runtime which owner to re-arm. A failed removal, a stop, or a completion that
+loses to reconciliation does not call it. A completion sends no wake or
+`/waits/stop` notice.
+
+Each batch applies its fired and pending results before waiting for any
+completion writes. The check does not wait for the workflow's replacement
+request, so a slow service start cannot hold up delivery of a fired result
+or give reconciliation time to replace it with an ended notice.
+
 ## Persistence
 
 `<data-dir>/extension-waits.json`, written atomically, owner-readable only:
@@ -143,7 +160,7 @@ server was down fires on the next start. A malformed file is moved aside, one
 unreadable wait is dropped alone, a failed read keeps writes off until a load
 succeeds. Writes run one at a time.
 
-A start, a removal (stop, delivered wake, deleted or archived session) and a
+A start, a removal (stop, completion, delivered wake, deleted or archived session) and a
 wake's message id count only once they are on disk: a write that fails undoes
 the change in memory and broadcasts the list as it was, with the revision
 raised again so a snapshot that showed the change is replaced. So a failed
@@ -153,7 +170,9 @@ saved during delivery is retried like a failed delivery, and no message goes
 out under an id that is not saved. A removal that fails also reschedules the
 checks and a pending wake, since a check or wake that came due while the write
 was pending saw the waits gone. A fired or ended check stays in memory when
-its write fails; the next write catches the file up.
+its write fails; the next write catches the file up. A completion is a removal
+like a stop: if its write fails, the wait stays in memory and on screen, still
+waiting, and the next check asks the service again.
 
 At most 200 waits, 20 per session, refused with 409 and never evicted. A start
 holds its place under both caps from the check until the wait is in or
@@ -248,6 +267,15 @@ An agent that started a wait ended its turn believing a message will come.
 `../pr-watch` documents the agent that kept waiting on a watch that had been
 replaced. Ending with a wake that says why lets the agent decide what to do
 instead of waiting forever.
+
+### Why a completed wait sends nothing
+
+`complete` means the service has nothing the agent must act on: the wait's
+purpose ended without an event. Waking the session would spend a turn on
+"nothing happened", and the `ended` wake would say the wait was cut short and
+invite a restart. The service chooses completion itself; a wait the service can
+no longer follow still wakes, as above. A completed wait disappears as a stop
+does, so `wait.list` and the composer row show it gone at once.
 
 ### Why the delivery is a copy of pr-watch's for now
 

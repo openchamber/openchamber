@@ -75,7 +75,8 @@ export type GuestWaitCheckRequest = {
 
 export type GuestWaitCheckOutcome =
   | { id: string; fired: false; state?: JsonValue; label?: string }
-  | { id: string; fired: true; summary: string };
+  | { id: string; fired: true; summary: string }
+  | { id: string; complete: true };
 
 export type GuestWaitCheckResult = { results: GuestWaitCheckOutcome[] };
 

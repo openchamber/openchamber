@@ -74,5 +74,13 @@ describe('wait wire', () => {
     expect(waitCheckOutcomeSchema.safeParse({ id: 'wait_1', fired: true }).success).toBe(false);
     expect(waitCheckOutcomeSchema.safeParse({ id: 'wait_1', fired: true, summary: 'x'.repeat(WAIT_SUMMARY_MAX + 1) }).success).toBe(false);
     expect(waitCheckOutcomeSchema.safeParse({ id: 'wait_1', fired: false, state: 'x'.repeat(WAIT_STATE_MAX) }).success).toBe(false);
+
+    expect(waitCheckOutcomeSchema.safeParse({ id: 'wait_1', complete: true }).success).toBe(true);
+    expect(waitCheckOutcomeSchema.safeParse({ id: 'wait_1', complete: false }).success).toBe(false);
+    expect(waitCheckOutcomeSchema.safeParse({ id: 'wait_1', complete: true, summary: 'Done' }).success).toBe(false);
+    expect(waitCheckOutcomeSchema.safeParse({ id: 'wait_1', complete: true, state: { due: 1 } }).success).toBe(false);
+    expect(waitCheckOutcomeSchema.safeParse({ id: 'wait_1', complete: true, label: 'Done' }).success).toBe(false);
+    expect(waitCheckOutcomeSchema.safeParse({ id: 'wait_1', fired: false, complete: true }).success).toBe(false);
+    expect(waitCheckOutcomeSchema.safeParse({ id: 'wait_1', fired: true, summary: 'Done', complete: true }).success).toBe(false);
   });
 });
