@@ -51,7 +51,7 @@ import { themedLogoSvg } from '../appearance/provider-logo-routes.js';
 import { guestUploadMaxBytes, readGuestUploadBody } from './upload.js';
 import { withGuestUpdate } from './updates.js';
 import { registerGuestUpdateRoutes } from './update-routes.js';
-import { registerGuestServiceTransferRoute, sendServiceRequestFailure } from './service-transfer-routes.js';
+import { registerGuestServiceTransferRoute, sendServiceRequestFailure, withRequesterLocale } from './service-transfer-routes.js';
 import type { GuestUpdateErrorResponse } from './update-routes.js';
 import type { GuestGitAccounts } from './clone.js';
 import { extensionsPersistPath, readExtensionStore } from './persist.js';
@@ -792,7 +792,7 @@ export const registerGuestRoutes = (app: Application, {
         path: parsed.data.path,
         query: parsed.data.query,
         body: parsed.data.body,
-        headers: parsed.data.viewerId ? surfaceViewerHeaders(guest.id, parsed.data.viewerId) ?? undefined : undefined,
+        headers: withRequesterLocale(req, parsed.data.viewerId ? surfaceViewerHeaders(guest.id, parsed.data.viewerId) ?? undefined : undefined),
       });
       res.json(result);
     } catch (error) {

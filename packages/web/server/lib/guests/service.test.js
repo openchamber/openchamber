@@ -53,6 +53,11 @@ http.createServer((req, res) => {
     res.end(JSON.stringify({ ok: true }));
     return;
   }
+  if (req.url === '/locale') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ env: process.env.OPENCHAMBER_LOCALE, header: req.headers['x-openchamber-locale'] }));
+    return;
+  }
   if (req.url === '/ping') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ pong: true }));
@@ -233,6 +238,34 @@ describe('guest service proxy', () => {
       await stopGuestService('docker');
       expect(getServiceStatus('docker')).toBe('stopped');
     } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('the language reaches the service at start and with every request, the requester\'s first', async () => {
+    let saved = 'es';
+    beginGuestServiceHost({ readSettings: async () => ({ locale: saved }) });
+    const { dir, persistPath, packageRoot } = await writeFixture();
+    const ask = async (headers) => JSON.parse((await proxyGuestServiceRequest({
+      guestId: 'docker',
+      packageRoot,
+      service: { entry: 'service/main.js' },
+      granted: ['service'],
+      persistPath,
+      method: 'GET',
+      path: '/locale',
+      headers,
+    })).body);
+    try {
+      expect(await ask()).toEqual({ env: 'es', header: 'es' });
+      expect(await ask({ 'x-openchamber-locale': 'uk' })).toEqual({ env: 'es', header: 'uk' });
+      expect(await ask({ 'x-openchamber-locale': 'en_US' })).toEqual({ env: 'es', header: 'es' });
+      saved = 'zh-CN';
+      expect(await ask()).toEqual({ env: 'es', header: 'zh-CN' });
+      saved = 'not a tag';
+      expect(await ask()).toEqual({ env: 'es', header: 'en' });
+    } finally {
+      await stopGuestService('docker');
       await fs.rm(dir, { recursive: true, force: true });
     }
   });

@@ -1,6 +1,6 @@
 import {
   GUEST_BLOCKS_MAX, GUEST_BLOCK_ARGS_MAX, GUEST_BLOCK_ARG_NAME, GUEST_BLOCK_DESCRIPTION_MAX, GUEST_BLOCK_HEIGHT_MAX, GUEST_BLOCK_NAME,
-  GUEST_PROVIDER_LOGO_BYTES_MAX, GUEST_REQUEST_RESPONSE_MAX,
+  GUEST_PROVIDER_LOGO_BYTES_MAX, GUEST_REQUEST_RESPONSE_MAX, isOpenChamberLocale,
 } from '@openchamber/sdk';
 import { guestProviderLogosSchema, guestToolsSchema } from '@openchamber/sdk/schemas';
 import { z } from 'zod';
@@ -164,6 +164,7 @@ export function registerNodeGuestRoutes(app: Application, { express, getHost, bl
 
   app.post(`${ROUTE}/:guestId/call`, express.json({ limit: '80kb' }), withMachine(async ({ req, res, host, nodeId, guestId }) => {
     const parsed = callSchema.safeParse(req.body);
+    const { locale } = req.query;
     if (!parsed.success) {
       res.status(400).json({ error: 'HOST_REJECTED', message: 'The hub does not pass this call on to a machine.' });
       return;
@@ -172,7 +173,7 @@ export function registerNodeGuestRoutes(app: Application, { express, getHost, bl
     const body = 'payload' in parsed.data ? Buffer.from(JSON.stringify(parsed.data.payload), 'utf8') : null;
     const answer = await host.request(nodeId, {
       method: call.method,
-      path: `/api/guests/${guestId}/${call.path}`,
+      path: `/api/guests/${guestId}/${call.path}${isOpenChamberLocale(locale) ? `?locale=${locale}` : ''}`,
       headers: { accept: 'application/json', ...(body && { 'content-type': 'application/json' }) },
       body,
       timeoutMs: TIMEOUT_MS,

@@ -2,6 +2,7 @@ import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-vers
 import { GUEST_STORAGE_KEY_MAX, GUEST_STORAGE_VALUE_BYTES, type GuestProjectsSnapshot, type GuestWorktreesSnapshot, type GuestSessionsSnapshot, type GuestWorkspaceQuery, type GuestWorkspaceSnapshot, type GuestStorageOptions, type GuestStorageRequest, type GuestStorageResult } from './workspace.ts';
 import { isGuestStatusControls, type GuestStatusControl, type GuestStatusControlEvent } from './status-controls.ts';
 import { guestModelPickerCalls, type GuestModelPickerClient } from './model-picker.ts';
+import { guestReadyCalls, type GuestLocaleClient } from './host-ready.ts';
 import type { GuestBlockCall, JsonValue } from './contract.ts';
 import { isGuestPopoverRequest, type GuestPopoverClosedEvent, type GuestPopoverRequest } from './popover.ts';
 import { guestNavigationCalls, type GuestNavigationClient } from './navigation.ts';
@@ -166,7 +167,7 @@ export type HostClient = {
   requestFileSave: () => void;
   reportFileUnsupported: () => void;
   dispose: () => void;
-} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & GuestKnowledgeClient;
+} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & GuestKnowledgeClient & GuestLocaleClient;
 
 // external: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/instanceof#instanceof_and_multiple_realms Event constructors belong to their realm; non-browser runtimes may have none.
 const isKeyEvent = (event: Event): event is KeyboardEvent => 'key' in event && 'metaKey' in event && 'ctrlKey' in event;
@@ -699,13 +700,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
         return result.keys;
       },
     },
-    onReady: (listener) => {
-      readyListeners.add(listener);
-      if (lastReady) listener(lastReady);
-      return () => {
-        readyListeners.delete(listener);
-      };
-    },
+    ...guestReadyCalls(readyListeners, () => lastReady),
     onDirectory: (listener) => {
       directoryListeners.add(listener);
       if (lastReady) listener(lastReady.directory);

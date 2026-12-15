@@ -389,6 +389,14 @@ The token already names one running process and leaves with it, and the service 
 
 `sync` runs before every message. A request to each service would put a process, its cold start and its failures on the send path, so the service writes the text when it changes and the send reads a file.
 
+### Why the language reaches a running service with each request and not only at start
+
+A service keeps running through a language change (`service.keepRunning`, or between panel requests until its idle stop), so `OPENCHAMBER_LOCALE` alone goes stale. Every request the host sends a service except the `/health` readiness check carries `x-openchamber-locale`: the language of the window that asked when a panel request names a valid tag, otherwise the language saved in OpenChamber's settings, and `en` when none is saved. Requests the host makes on its own, such as a schedule run or a role call, carry the saved one, and `readLocale()` reads it on demand. The language needs no grant: every frame already gets the same tag in `ready.locale`.
+
+### Why `onLocale` and `readLocale` are optional in the types
+
+Required members would make every extension's own `HostClient` and `ServiceHost` mocks and wrappers fail to compile on an SDK upgrade, for two read-only calls. `connectHost` and `createServiceHost` always provide them; callers write `host.onLocale?.(…)` and `host.readLocale?.()`.
+
 ### Why a block is a frame and not a template or a host-drawn answer
 
 Templates over the catalog, a render tree from a hidden frame, and views or images a service answers were each weighed. The first draws nothing an agent could not write itself. The second makes the list of allowed elements a contract forever, and still cannot draw freely. The third cannot react inside the chat. A sandboxed frame draws anything, reuses the panel's boundary, and is no more dangerous than the HTML a model already draws in a reply. `ExtensionBlockFrame` keeps its cost down: it mounts on screen and when finished, and a row that scrolls away gives its frame back.

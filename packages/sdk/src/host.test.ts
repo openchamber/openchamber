@@ -387,6 +387,32 @@ describe('connectHost', () => {
     host.dispose();
   });
 
+  test('tells a locale listener the language once per change, including a late one', () => {
+    const parent = createFrame();
+    const guest = createFrame();
+    guest.parent = parent.parent;
+    const readyIn = (locale: string, directory = '/repo'): HostMessage => ({ ...ready, payload: { ...ready.payload, locale, directory } });
+
+    const host = connectHost({ target: guest, acceptSource: () => true });
+    const seen: string[] = [];
+    const stop = host.onLocale?.((locale) => seen.push(locale));
+
+    guest.dispatch(new MessageEvent('message', { data: readyIn('en') }));
+    guest.dispatch(new MessageEvent('message', { data: readyIn('en', '/other') }));
+    guest.dispatch(new MessageEvent('message', { data: readyIn('es') }));
+    const late: string[] = [];
+    const stopLate = host.onLocale?.((locale) => late.push(locale));
+    expect(seen).toEqual(['en', 'es']);
+    expect(late).toEqual(['es']);
+
+    stop?.();
+    stopLate?.();
+    guest.dispatch(new MessageEvent('message', { data: readyIn('fr') }));
+    expect(seen).toEqual(['en', 'es']);
+    expect(late).toEqual(['es']);
+    host.dispose();
+  });
+
   test('delivers a session push', () => {
     const parent = createFrame();
     const guest = createFrame();

@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { decodeServiceTransfer, encodeServiceTransfer } from '@openchamber/sdk/schemas';
 
+import { useI18nStore } from '@/lib/i18n';
+
 import { proxyPanelServiceRequest } from './service';
 
 const originalFetch = globalThis.fetch;
 
-type RecordedCall = { path: string; type: string | null; body: Uint8Array<ArrayBuffer> };
+type RecordedCall = { path: string; type: string | null; locale: string | null; body: Uint8Array<ArrayBuffer> };
 
 const stubServer = (calls: RecordedCall[], answer: () => Response): typeof fetch => (
   async (input, init) => {
@@ -13,6 +15,7 @@ const stubServer = (calls: RecordedCall[], answer: () => Response): typeof fetch
     calls.push({
       path: new URL(request.url).pathname,
       type: request.headers.get('content-type'),
+      locale: new URL(request.url).searchParams.get('locale'),
       body: new Uint8Array(await request.arrayBuffer()),
     });
     return answer();
@@ -67,6 +70,27 @@ describe('a panel request to its service', () => {
     expect(result).toEqual({ ok: true, result: { status: 200, body: '[]' } });
     expect(calls[0].path).toBe('/api/guests/archiver/service/request');
     expect(JSON.parse(new TextDecoder().decode(calls[0].body))).toEqual({ method: 'POST', path: '/list', body: '{}' });
+  });
+
+  test('both routes carry the language the window shows when the request leaves', async () => {
+    const initial = useI18nStore.getState();
+    const calls: RecordedCall[] = [];
+    globalThis.fetch = stubServer(calls, () => Response.json({ status: 200, body: '[]' }));
+
+    try {
+      useI18nStore.setState({ locale: 'es' });
+      await proxyPanelServiceRequest('archiver', { method: 'POST', path: '/list', body: '{}' });
+      useI18nStore.setState({ locale: 'uk' });
+      globalThis.fetch = stubServer(calls, () => framed(200, new Uint8Array([1])));
+      await proxyPanelServiceRequest('archiver', { method: 'GET', path: '/export', responseType: 'bytes' });
+    } finally {
+      useI18nStore.setState(initial);
+    }
+
+    expect(calls.map(({ path, locale }) => ({ path, locale }))).toEqual([
+      { path: '/api/guests/archiver/service/request', locale: 'es' },
+      { path: '/api/guests/archiver/service/transfer', locale: 'uk' },
+    ]);
   });
 
   test('a call the panel has stopped waiting for is dropped, so the server can end it', async () => {

@@ -577,6 +577,12 @@ describe('service host calls', () => {
     await call('status.set', { needsConfiguration: 'Connect a workspace' });
     expect(setConfigurationNote).toHaveBeenCalledWith('desk', 'Connect a workspace');
   });
+
+  test('the language reaches a service that asked for nothing beyond running', async () => {
+    const plain = row({ sessionControl: undefined, instructions: undefined, capabilityGrants: ['service'] });
+    const { call } = harness(plain, { readLocale: async () => 'es' });
+    expect(await call('locale.read', {})).toEqual({ status: 200, body: { result: { locale: 'es' } } });
+  });
 });
 
 describe('acting for the user', () => {

@@ -17,6 +17,7 @@ import {
   type ServiceTransferRequestHead,
 } from '@openchamber/sdk/schemas';
 
+import { useI18nStore } from '@/lib/i18n';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { withAbortDeadline } from '@/lib/timing/withAbortDeadline';
 
@@ -81,6 +82,7 @@ export const proxyGuestServiceRequest = async (
     const response = await runtimeFetch(`/api/guests/${guestId}/service/request`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      query: { locale: useI18nStore.getState().locale },
       body: JSON.stringify(viewerId ? { ...request, viewerId } : request),
     });
     return parseGuestServiceProxyResponse(response);
@@ -102,6 +104,7 @@ const proxyGuestServiceTransfer = async (
     const response = await withAbortDeadline(timeoutMs, (signal) => runtimeFetch(`/api/guests/${guestId}/service/transfer`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
+      query: { locale: useI18nStore.getState().locale },
       signal,
       body: new Blob(encodeServiceTransfer(head, bytes)),
     }).then(async (answer) => ({ status: answer.status, ok: answer.ok, answer, body: answer.ok ? await answer.arrayBuffer() : null })));
