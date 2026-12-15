@@ -1448,5 +1448,17 @@ describe('project registry merge', () => {
       { removedProjectIds: [createProjectIdFromPath('/tmp/work/alpha')] },
     );
     expect(removedByStalePath.projects.map((entry) => entry.id)).toEqual(['b']);
+    const aliasId = createProjectIdFromPath('/tmp/work/alpha');
+    const alias = { ...canonicalProject, id: aliasId, path: '/tmp/work/alpha' };
+    const staleAlias = canonicalHelpers.sanitizeSettingsUpdate({ projects: [alias, beta] });
+    const reopened = canonicalHelpers.mergePersistedSettings(removedByStalePath, staleAlias, {
+      projectAdditions: { [aliasId]: 1 },
+    });
+    expect(reopened.projects.map((entry) => entry.path)).toEqual([canonicalPath, beta.path]);
+    const delayedAliasClose = canonicalHelpers.mergePersistedSettings(reopened, { projects: [beta] }, {
+      removedProjectIds: [aliasId],
+      projectRemovals: { [aliasId]: 0 },
+    });
+    expect(delayedAliasClose.projects.map((entry) => entry.path)).toEqual([canonicalPath, beta.path]);
   });
 });

@@ -1773,6 +1773,33 @@ describe('unload lifecycle flush (#2197)', () => {
 });
 
 describe('removedProjectIds write coalescing', () => {
+  test('keeps the observed membership version through a queued close and explicit reopen', async () => {
+    getWindow();
+    const alpha = { id: 'path_L3dvcmsvYQ', path: '/work/a', membershipVersion: 3 };
+    const beta = { id: 'path_L3dvcmsvYg', path: '/work/b' };
+    const saves: SettingsUpdatePayload[] = [];
+    registerSettingsSave(async (changes) => {
+      saves.push(changes);
+      return { projects: changes.projects ?? [] };
+    });
+
+    await Promise.all([
+      updateDesktopSettings({
+        projects: [beta],
+        removedProjectIds: [alpha.id],
+        projectRemovals: { [alpha.id]: 3 },
+      }),
+      updateDesktopSettings({ projects: [beta, alpha], projectAdditions: { [alpha.id]: 3 } }),
+      updateDesktopSettings({ projects: [beta, { ...alpha, label: 'Alpha reopened' }] }),
+    ]);
+
+    expect(saves).toEqual([{
+      projects: [beta, { ...alpha, label: 'Alpha reopened' }],
+      projectAdditions: { [alpha.id]: 3 },
+      projectRemovals: { [alpha.id]: 3 },
+    }]);
+  });
+
   test('unions back-to-back removals, survives unrelated writes, clears on re-add, and stays out of synced settings', async () => {
     const win = getWindow();
     const saveCalls: Array<SettingsUpdatePayload> = [];

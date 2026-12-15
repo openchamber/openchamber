@@ -38,8 +38,7 @@ export const extractWritableSettingsFields = (changes: SettingsUpdatePayload): P
 };
 
 export const withoutTransientSettingsFields = (changes: SettingsUpdatePayload): Partial<DesktopSettings> => {
-  if (!Object.prototype.hasOwnProperty.call(changes, 'removedProjectIds')) return changes;
-  const { removedProjectIds: _removed, ...rest } = changes;
+  const { removedProjectIds: _removed, projectAdditions: _additions, projectRemovals: _removals, ...rest } = changes;
   return rest;
 };
 
@@ -48,6 +47,7 @@ export const mergePendingSettingsUpdate = (
   writable: Partial<DesktopSettings>,
   incomingRemovedIds: readonly string[],
   serverKnown: Partial<DesktopSettings>,
+  membership?: Pick<SettingsUpdatePayload, 'projectAdditions' | 'projectRemovals'>,
 ): SettingsUpdatePayload => {
   const mergedFields: Partial<DesktopSettings> = pending
     ? { ...withoutTransientSettingsFields(pending), ...writable }
@@ -67,5 +67,16 @@ export const mergePendingSettingsUpdate = (
     next.removedProjectIds = removedProjectIds;
     if (Array.isArray(mergedFields.projects)) next.projects = mergedFields.projects;
   }
+  const additions = { ...pending?.projectAdditions, ...membership?.projectAdditions };
+  const removals = { ...pending?.projectRemovals, ...membership?.projectRemovals };
+  if (Array.isArray(mergedFields.projects)) {
+    const finalIds = new Set(mergedFields.projects.map((project) => project.id));
+    const pendingAdditions = Object.entries(additions).filter(([id]) => finalIds.has(id));
+    if (pendingAdditions.length > 0) {
+      next.projectAdditions = Object.fromEntries(pendingAdditions);
+      next.projects = mergedFields.projects;
+    }
+  }
+  if (Object.keys(removals).length > 0) next.projectRemovals = removals;
   return next;
 };

@@ -21,7 +21,7 @@ import { keepOmittedBuiltinSections, sanitizeSidebarSections, sanitizeSidebarSet
 import { sanitizeUsageDisplaySettings, type UsageDisplaySettings } from '../quota/usage-display-settings.js';
 import { sanitizeSessionWorkSettings, sessionWorkResponseFields } from './settings-session-work.js';
 import { keepOrderedSessionCostAmounts, sanitizeSessionLimitSettings } from './settings-session-limits.js';
-import { mergePersistedProjects, type SettingsMergeOptions } from './settings-projects.js';
+import { mergePersistedProjects, withProjectMembership, type SettingsMergeOptions } from './settings-projects.js';
 
 const settingsDocumentSchema = z.looseObject({});
 export type SettingsDocument = z.infer<typeof settingsDocumentSchema>;
@@ -1313,7 +1313,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     }
 
     return {
-      ...withAgentPolicy(sanitized),
+      ...withProjectMembership(withAgentPolicy(sanitized), settings),
       hasManagedRemoteTunnelToken,
       hasDesktopUiPassword,
       agentMemoryFeatureAvailable: true,

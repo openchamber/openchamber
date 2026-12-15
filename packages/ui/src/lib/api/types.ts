@@ -1,6 +1,7 @@
 import type { WorktreeMetadata } from '@/types/worktree';
 import type { NotificationPayload } from '@/lib/notifications/notificationShapes';
 import type { DesktopSettings } from '@/lib/settings/registry';
+import type { SettingsUpdatePayload } from './project-types';
 import type { GitIdentityProfile, GitIdentitySummary } from './git-identity';
 import type { GitPathUnavailableReason } from './git-path-diff';
 import type { GitWorktreeValidationResult } from './worktree-validation';
@@ -1271,29 +1272,9 @@ export type FileContentSearchOutcome =
   | { status: 'invalid-pattern'; message: string }
   | { status: 'unavailable' };
 
-export interface ProjectEntry {
-  id: string;
-  path: string;
-  label?: string;
-  labelSource?: 'auto' | 'manual';
-  icon?: string | null;
-  iconImage?: {
-    mime: string;
-    updatedAt: number;
-    source: 'custom' | 'auto';
-  } | null;
-  iconBackground?: string | null;
-  color?: string | null;
-  defaultAgent?: string;
-  defaultModel?: string;
-  defaultVariant?: string;
-  addedAt?: number;
-  lastOpenedAt?: number;
-  sidebarCollapsed?: boolean;
-}
+export type { ProjectEntry, SettingsUpdatePayload } from './project-types';
 
 export type SettingsPayload = DesktopSettings;
-export type SettingsUpdatePayload = Partial<SettingsPayload> & { removedProjectIds?: string[] };
 
 export interface SettingsLoadResult {
   settings: SettingsPayload;

@@ -251,6 +251,9 @@ describe('stale client project registry writes', () => {
         sentBodies.push(body);
         return Response.json(await realRuntime.persistSettings(body));
       }
+      if (url.pathname === '/api/config/settings' && init?.method === 'GET') {
+        return Response.json(await realRuntime.persistSettings({}));
+      }
       return new Response(null, { status: 503 });
     };
 
@@ -286,6 +289,25 @@ describe('stale client project registry writes', () => {
       expect(diskAfterRemove.projects.map((entry) => entry.id)).toEqual([second.id, third.id]);
       expect(diskAfterRemove).not.toHaveProperty('removedProjectIds');
       expect(useProjectsStore.getState().projects.map((entry) => entry.id)).toEqual([second.id, third.id]);
+
+      const delayedRemoval = sentBodies.at(-1);
+      await useProjectsStore.getState().addProject(first.path);
+      const reopenFlush = updateDesktopSettings({ lightThemeId: 'flush-reopen' });
+      jest.advanceTimersByTime(200);
+      expect(await reopenFlush).toEqual({ ok: true });
+      const version = synced.at(-1).projects.find((project) => project.id === first.id).membershipVersion;
+      expect(version).toBeGreaterThan(0);
+      const stale = await realRuntime.persistSettings(delayedRemoval);
+      expect(stale.projects.find((project) => project.id === first.id)?.membershipVersion).toBe(version);
+      useProjectsStore.getState().synchronizeFromSettings(stale);
+      expect(useProjectsStore.getState().projects.find((project) => project.id === first.id)?.membershipVersion).toBe(version);
+
+      useProjectsStore.getState().removeProject(first.id);
+      const closeAgain = updateDesktopSettings({ lightThemeId: 'flush-close-again' });
+      jest.advanceTimersByTime(200);
+      expect(await closeAgain).toEqual({ ok: true });
+      expect(sentBodies.at(-1).projectRemovals[first.id]).toBe(version);
+      expect(synced.at(-1).projects.some((project) => project.id === first.id)).toBe(false);
 
       // A canonical-id stored project removed by a legacy id from the client stays absent after flush and on disk.
       const fourthPath = path.join(root, 'D');

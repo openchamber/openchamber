@@ -457,9 +457,9 @@ const ensureSettingsRuntimeLifecycle = (): void => {
   }
 };
 
-const fetchWebSettings = async (context = captureSettingsRuntimeContext()): Promise<DesktopSettings | null> => {
+const fetchWebSettings = async (context = captureSettingsRuntimeContext(), fresh = false): Promise<DesktopSettings | null> => {
   ensureSettingsRuntimeLifecycle();
-  if (_settingsCache && isSameSettingsRuntimeContext(_settingsCache.context, context) && Date.now() - _settingsCache.at < SETTINGS_CACHE_TTL) {
+  if (!fresh && _settingsCache && isSameSettingsRuntimeContext(_settingsCache.context, context) && Date.now() - _settingsCache.at < SETTINGS_CACHE_TTL) {
     return reconcileSettingsRead(_settingsCache.value, context);
   }
 
@@ -712,7 +712,8 @@ async function _flushSettingsUpdate({ keepalive = false }: { keepalive?: boolean
   }
 }
 
-export const loadDesktopSettings = (): Promise<DesktopSettings | null> => fetchWebSettings();
+export const loadDesktopSettings = (options?: { fresh?: boolean }): Promise<DesktopSettings | null> =>
+  fetchWebSettings(undefined, options?.fresh);
 
 export const updateDesktopSettings = async (changes: SettingsUpdatePayload): Promise<SettingsWriteResult> => {
   if (typeof window === 'undefined') {
@@ -729,7 +730,7 @@ export const updateDesktopSettings = async (changes: SettingsUpdatePayload): Pro
   const writable = extractWritableSettingsFields(changes);
   const removedProjectIds = normalizeRemovedProjectIds(changes.removedProjectIds);
   const revision = _settingsMutationTracker.record(writable);
-  const pending = mergePendingSettingsUpdate(_pendingSettingsChanges, writable, removedProjectIds, _serverKnownSettings);
+  const pending = mergePendingSettingsUpdate(_pendingSettingsChanges, writable, removedProjectIds, _serverKnownSettings, changes);
   if (Object.keys(pending).length === 0) {
     _pendingSettingsChanges = null;
     _pendingSettingsContext = null;

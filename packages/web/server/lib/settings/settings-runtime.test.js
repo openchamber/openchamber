@@ -2287,6 +2287,36 @@ describe('settings runtime with the real sanitizer', () => {
       expect(afterStaleRemove.projects.map((entry) => entry.id)).toEqual([beta.id, gamma.id, delta.id]);
       expect(JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8'))).not.toHaveProperty('removedProjectIds');
 
+      const staleSave = await runtime.persistSettings({ projects: [{ ...beta, label: 'Stale Beta edit' }, alpha] });
+      expect(staleSave.projects.map((entry) => entry.id)).toEqual([beta.id, gamma.id, delta.id]);
+      expect(staleSave.projects[0].label).toBe('Stale Beta edit');
+      const version = staleSave.projectMembershipRevision;
+      const readded = await runtime.persistSettings({
+        projects: [alpha],
+        projectAdditions: { [alpha.id]: version },
+      });
+      expect(readded.projects.find((entry) => entry.id === alpha.id)).toMatchObject({
+        path: alpha.path, membershipVersion: version,
+      });
+      const delayedRemoval = await runtime.persistSettings({
+        projects: [beta], removedProjectIds: [alpha.id], projectRemovals: { [alpha.id]: 0 },
+      });
+      expect(delayedRemoval.projects.some((entry) => entry.id === alpha.id)).toBe(true);
+      const legacyRemoval = await runtime.persistSettings({ removedProjectIds: [alpha.id] });
+      expect(legacyRemoval.projects.some((entry) => entry.id === alpha.id)).toBe(true);
+      const currentRemoval = await runtime.persistSettings({
+        removedProjectIds: [alpha.id], projectRemovals: { [alpha.id]: version },
+      });
+      expect(currentRemoval.projects.some((entry) => entry.id === alpha.id)).toBe(false);
+      const replayedAdd = await runtime.persistSettings({
+        projects: [alpha], projectAdditions: { [alpha.id]: version },
+      });
+      expect(replayedAdd.projects.some((entry) => entry.id === alpha.id)).toBe(false);
+      const membershipState = JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8'));
+      expect(membershipState.projectRemovalVersions[alpha.id]).toBe(version + 1);
+      expect(membershipState).not.toHaveProperty('projectAdditions');
+      expect(membershipState).not.toHaveProperty('projectRemovals');
+
       // Removal-only save without a projects array still deletes, fires onProjectsChanged, and moves activeProjectId.
       onProjectsChanged.mockClear();
       const afterRemoveOnly = await runtime.persistSettings({ removedProjectIds: [beta.id] });

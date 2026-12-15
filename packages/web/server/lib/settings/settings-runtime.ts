@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { createProjectIdFromPath, projectPathFromId, projectConfigFileStemOf } from '../projects/project-id.js';
+import { createProjectIdFromPath, projectConfigFileStemOf } from '../projects/project-id.js';
 import { createSettingsFileState, SettingsWriteConflict, type SettingsFileChange } from './settings-file-state.js';
 import { changeOfSave, createProfileSync } from './settings-profile-sync.js';
 import { DEFAULT_NOTIFICATION_SWITCHES, EMPTY_NOTIFICATION_TEMPLATES } from './notification-defaults.js';
@@ -17,7 +17,7 @@ import type { createManagedTunnelConfigRuntime } from '../tunnels/managed-config
 import type { PreferenceReadResult, SettingsSurface } from './settings-files.js';
 import { directoryReachability } from '../directory-reachability/index.js';
 import { createProjectValidation } from './project-validation.js';
-import { sanitizeRemovedProjectIds } from './settings-projects.js';
+import { projectMembershipPaths, readProjectMembershipChanges } from './settings-projects.js';
 import { createMigratedSettingsReader } from './settings-migrated-reader.js';
 import { isBoolean, isString } from '../shared/object-guards.js';
 import type fsModule from 'node:fs/promises';
@@ -977,7 +977,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     const { settings: current, profileUnreadable } = await readSettingsWithStatus({ surface });
     const changes = resolveChanges(current);
     console.log('[persistSettings] Updating fields:', Object.keys(changes || {}).join(', ') || '(none)');
-    const removedProjectIds = sanitizeRemovedProjectIds(changes?.removedProjectIds);
+    const projectMembership = readProjectMembershipChanges(changes);
     const sanitized = sanitizeSettingsUpdate(changes);
     const refusedKeys: string[] = [];
     for (const key of Object.keys(sanitized)) {
@@ -988,7 +988,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
         Reflect.deleteProperty(sanitized, key);
       }
     }
-    let next = mergePersistedSettings(current, sanitized, removedProjectIds.length > 0 ? { removedProjectIds } : undefined);
+    let next = mergePersistedSettings(current, sanitized, projectMembership);
 
     const normalizedState = normalizeSettingsPaths(next);
     if (normalizedState.changed) next = normalizedState.settings;
@@ -1051,7 +1051,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     }
 
     const changedKeys = Object.keys(sanitized);
-    if (removedProjectIds.length > 0 && !changedKeys.includes('projects')) changedKeys.push('projects');
+    if ((projectMembership.removedProjectIds.length > 0 || Object.keys(projectMembership.projectRemovals).length > 0) && !changedKeys.includes('projects')) changedKeys.push('projects');
     await writeSettingsToDisk(next, { surface, changedKeys, profileUnreadable });
     return { current, next, changedKeys, refusedKeys };
   };
@@ -1059,11 +1059,10 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
   const profileSync = createProfileSync({ enqueue, exclusive, settingsFileState, readPreferenceFields, writeJsonFileAtomic, applyRuntimeSettings, settingsFilePath: SETTINGS_FILE_PATH, preferencesFilePath: PREFERENCES_FILE_PATH });
   const persistResolvedSettings = async (resolveChanges: (current: SettingsDocument) => SettingsDocument, { surface = null, client = null }: SettingsReadOptions = {}, pathsIn: SettingsDocument = {}) => {
     return enqueue(async () => {
-      const removedProjectPaths = sanitizeRemovedProjectIds(pathsIn?.removedProjectIds).map(projectPathFromId).filter((value) => value.length > 0);
       await refreshCanonicalPaths(
         await readSettingsFromDisk({ surface }),
         pathsIn,
-        { projects: removedProjectPaths.map((projectPath) => ({ path: projectPath })) },
+        { projects: projectMembershipPaths(pathsIn) },
       );
       const { current, next, changedKeys, refusedKeys, retried } = await exclusive.exclusiveSave(async (attempt) => ({ ...await applyChanges(resolveChanges, surface), retried: attempt > 1 }));
       await applyRuntimeSettings(retried ? {} : current, next, changedKeys);
