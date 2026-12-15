@@ -33,7 +33,7 @@ const PROJECTS = [
  * A fake OpenCode holding agent steps; its stats route aggregates them the way
  * OpenCode does: by project and window, days in local time.
  */
-const fakeOpenCode = ({ steps, projects = PROJECTS, failProject = null, hangProject = null, hangFrom = Infinity, sessionCreated = {}, compactions = [] }) => {
+const fakeOpenCode = ({ steps, projects = PROJECTS, failProject = null, hangProject = null, hangFrom = Infinity, sessionCreated = {}, compactions = [], overrideStats = null }) => {
   const requests = [];
   const stats = (query) => {
     const from = query.get('from') ? Number(query.get('from')) : Math.min(...steps.map((step) => step.time));
@@ -96,7 +96,8 @@ const fakeOpenCode = ({ steps, projects = PROJECTS, failProject = null, hangProj
         const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
         return new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason)));
       }
-      body = { data: stats(url.searchParams) };
+      const payload = stats(url.searchParams);
+      body = { data: overrideStats ? overrideStats(payload, url.searchParams) : payload };
     } else throw new Error(`unexpected ${url.pathname}`);
     return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
   }));
@@ -441,5 +442,218 @@ describe('usage history', () => {
     await expect(runtime.sync()).rejects.toThrow();
     expect(runtime.status().error).toBeTruthy();
     expect(runtime.read({}).days).toEqual([]);
+  });
+
+  it('clamps negative model counters from session.stats without triggering unreadable rebuild loops', async () => {
+    const dataDir = makeDataDir();
+    const steps = [
+      step('prj_app', at(3, 10), { provider: 'google', model: 'gemini-3.1-pro-preview', input: 100, output: -1, cost: 0.5 }),
+      step('prj_app', at(5, 9), { provider: 'google', model: 'gemini-3.1-pro-preview', input: 50, output: -2, cost: 0.2 }),
+      step('global', at(3, 12), { provider: 'openai', model: 'gpt-5', input: 80, output: 15, cost: 0.1 }),
+    ];
+    fakeOpenCode({ steps });
+    const now = { value: at(5, 18) };
+    await makeRuntime(dataDir, now).sync();
+
+    const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'usage-history.json'), 'utf8'));
+    expect(saved.days['2026-11-03'].prj_app.models[0].tokens.output).toBe(0);
+    expect(saved.days['2026-11-03'].prj_app.unattributed.tokens.output).toBe(0);
+    expect(saved.days['2026-11-05'].prj_app.models[0].tokens.output).toBe(0);
+    expect(saved.baselines.prj_app['2026-11-05'].models[0].tokens.output).toBe(0);
+    expect(saved.projects.prj_app.cursor).toBe(at(5, 0));
+
+    const requests = fakeOpenCode({ steps });
+    now.value = at(5, 19);
+    const restarted = makeRuntime(dataDir, now);
+    await restarted.sync();
+
+    const asides = fs.readdirSync(dataDir).filter((name) => name.startsWith('usage-history.json.unreadable-'));
+    expect(asides).toHaveLength(0);
+    expect(
+      requests
+        .filter((url) => url.pathname.endsWith('/stats') && url.searchParams.get('project') === 'prj_app')
+        .map((url) => Number(url.searchParams.get('from'))),
+    ).toEqual([at(5, 0)]);
+    const view = restarted.read({});
+    expect(summary(view)).toEqual([
+      { date: '2026-11-03', project: APP_KEY, prompts: 1, tokens: 100 },
+      { date: '2026-11-03', project: 'global', prompts: 1, tokens: 80 },
+      { date: '2026-11-05', project: APP_KEY, prompts: 1, tokens: 50 },
+    ]);
+    const day3App = view.days.find((day) => day.date === '2026-11-03' && day.project === APP_KEY);
+    expect(day3App?.models[0].tokens.output).toBe(0);
+  });
+
+  it('clamps negative day-level and model-level counters from session.stats', async () => {
+    const dataDir = makeDataDir();
+    const steps = [
+      step('prj_app', at(3, 10), { provider: 'google', model: 'gemini-3.1-pro-preview' }),
+      step('global', at(3, 12), { provider: 'openai', model: 'gpt-5', input: 60, output: 10, cost: 0.2 }),
+    ];
+    const overrideStats = (payload, query) => (query.get('project') === 'prj_app'
+      ? {
+          ...payload,
+          sessions: -2,
+          subagents: -1,
+          prompts: 1,
+          steps: 1,
+          tokens: { input: -10, output: -1, reasoning: -5, cache: { read: -2, write: -3 } },
+          cost: -0.5,
+          models: [
+            {
+              model: { providerID: 'google', id: 'gemini-3.1-pro-preview' },
+              steps: -1,
+              tokens: { input: 100, output: -1, reasoning: -2, cache: { read: -1, write: -4 } },
+              cost: -0.2,
+            },
+          ],
+        }
+      : payload);
+    fakeOpenCode({ steps, overrideStats });
+    const now = { value: at(5, 18) };
+    await makeRuntime(dataDir, now).sync();
+
+    fakeOpenCode({ steps, overrideStats });
+    now.value = at(5, 19);
+    const restarted = makeRuntime(dataDir, now);
+    await restarted.sync();
+
+    const asides = fs.readdirSync(dataDir).filter((name) => name.startsWith('usage-history.json.unreadable-'));
+    expect(asides).toHaveLength(0);
+    const view = restarted.read({});
+    const appDay = view.days.find((day) => day.project === APP_KEY);
+    expect(appDay).toMatchObject({
+      sessions: 0,
+      subagents: 0,
+      prompts: 1,
+      steps: 1,
+      unattributed: {
+        tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+        cost: 0,
+      },
+    });
+    expect(appDay?.models[0]).toMatchObject({
+      steps: 0,
+      tokens: { input: 100, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+      cost: 0,
+    });
+    expect(view.days.find((day) => day.project === 'global')?.models[0].tokens.output).toBe(10);
+  });
+
+  it('keeps and heals an existing history file whose saved rows contain negative counters', async () => {
+    const dataDir = makeDataDir();
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const negativeDay = {
+      sessions: 1,
+      subagents: 0,
+      prompts: 1,
+      steps: 1,
+      models: [
+        {
+          providerID: 'google',
+          modelID: 'gemini-3.1-pro-preview',
+          variant: null,
+          steps: 1,
+          tokens: { input: 100, output: -1, reasoning: 2, cacheRead: 0, cacheWrite: 0 },
+          cost: 0.5,
+        },
+      ],
+      unattributed: {
+        tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+        cost: 0,
+      },
+    };
+    const deletedDay = {
+      sessions: 1,
+      subagents: 0,
+      prompts: 2,
+      steps: 2,
+      models: [
+        {
+          providerID: 'anthropic',
+          modelID: 'claude-sonnet',
+          variant: null,
+          steps: 2,
+          tokens: { input: 200, output: 20, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+          cost: 1.0,
+        },
+      ],
+      unattributed: {
+        tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+        cost: 0,
+      },
+    };
+    fs.writeFileSync(path.join(dataDir, 'usage-history.json'), JSON.stringify({
+      version: 1,
+      timeZone,
+      projects: {
+        prj_app: { canonical: '/work/app', name: 'App', cursor: at(5, 0) },
+        global: { canonical: '/', name: null, cursor: at(5, 0) },
+      },
+      days: {
+        '2026-11-01': { prj_app: deletedDay },
+        '2026-11-03': { prj_app: negativeDay },
+        '2026-11-05': { prj_app: negativeDay },
+      },
+      baselines: {
+        prj_app: { '2026-11-05': negativeDay },
+      },
+    }));
+
+    const now = { value: at(5, 18) };
+    const initialView = makeRuntime(dataDir, now).read({});
+    expect(summary(initialView)).toEqual([
+      { date: '2026-11-01', project: APP_KEY, prompts: 2, tokens: 200 },
+      { date: '2026-11-03', project: APP_KEY, prompts: 1, tokens: 100 },
+      { date: '2026-11-05', project: APP_KEY, prompts: 1, tokens: 100 },
+    ]);
+    expect(initialView.days.find((day) => day.date === '2026-11-03')?.models[0].tokens.output).toBe(0);
+
+    fakeOpenCode({ projects: [], steps: [] });
+    await makeRuntime(dataDir, now).sync();
+
+    const asides = fs.readdirSync(dataDir).filter((name) => name.startsWith('usage-history.json.unreadable-'));
+    expect(asides).toHaveLength(0);
+    const healed = JSON.parse(fs.readFileSync(path.join(dataDir, 'usage-history.json'), 'utf8'));
+    expect(healed.days['2026-11-01'].prj_app.prompts).toBe(2);
+    expect(healed.days['2026-11-03'].prj_app.models[0].tokens.output).toBe(0);
+    expect(healed.days['2026-11-05'].prj_app.models[0].tokens.output).toBe(0);
+    expect(healed.baselines.prj_app['2026-11-05'].models[0].tokens.output).toBe(0);
+    expect(healed.projects.prj_app.cursor).toBe(at(5, 0));
+  });
+
+  it('still sets aside a history file with non-numeric counter values', async () => {
+    const dataDir = makeDataDir();
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const corrupt = JSON.stringify({
+      version: 1,
+      timeZone,
+      projects: { prj_app: { canonical: '/work/app', name: 'App', cursor: at(5, 0) } },
+      days: {
+        '2026-11-03': {
+          prj_app: {
+            sessions: 1,
+            subagents: 0,
+            prompts: 1,
+            steps: 1,
+            models: [],
+            unattributed: {
+              tokens: { input: 10, output: 'bad', reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+              cost: 0,
+            },
+          },
+        },
+      },
+      baselines: {},
+    });
+    fs.writeFileSync(path.join(dataDir, 'usage-history.json'), corrupt);
+    fakeOpenCode({ steps: [step('prj_app', at(3, 10))] });
+    const runtime = makeRuntime(dataDir, { value: at(4, 12) });
+    await runtime.sync();
+
+    const asides = fs.readdirSync(dataDir).filter((name) => name.startsWith('usage-history.json.unreadable-'));
+    expect(asides).toHaveLength(1);
+    expect(fs.readFileSync(path.join(dataDir, asides[0]), 'utf8')).toBe(corrupt);
+    expect(summary(runtime.read({}))).toHaveLength(1);
   });
 });
