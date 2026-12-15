@@ -16,6 +16,7 @@
         "Chat: session rows and workflow agents name a computer only when they run on another one, and no longer say \"on this computer\"."
       ],
       "fixes": [
+        "Agents: builds and test runs no longer wait in a shared queue between sessions. The queue from 2.10.0 could hold commands forever on Windows and Linux, opened a console window for each job on Windows, and made agents wrap even trivial commands, so it is gone.",
         "Workflows: a busy lead no longer starts extra turns to answer quiet waiting notes, and those notes no longer fill its chat.",
         "Security: server access tokens are no longer sent to other hosts when loading images and other assets (thanks to @DeryFerd).",
         "Desktop: a light transparent theme no longer paints the composer black behind dark text, and italic text keeps its full opacity in see-through windows (thanks to @KonTy).",
