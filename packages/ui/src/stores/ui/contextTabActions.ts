@@ -1,4 +1,6 @@
 import { directoryMayHaveActiveProjectAction, useTerminalStore } from '@/stores/useTerminalStore';
+import { clearGuestPendingItem } from '@/lib/guests/item-store';
+import { isPluginContextPanelMode, pluginIdFromMode } from '@/lib/surfaces/modes';
 import { useFilesViewTabsStore } from '../useFilesViewTabsStore';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { discardFileDrafts, readFileDraft } from '@/lib/fileDrafts';
@@ -85,6 +87,23 @@ export const createContextTabActions: UIStoreSlice<
     const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());
     if (!normalizedDirectory) {
       return;
+    }
+
+    if (isPluginContextPanelMode(mode)) {
+      clearGuestPendingItem(pluginIdFromMode(mode));
+      const current = get();
+      const currentPanel = current.contextPanelByDirectory[normalizedDirectory];
+      if (currentPanel?.tabs.some((tab) => tab.mode === mode && (tab.targetDirectory !== null || tab.targetSessionId !== null))) {
+        set({
+          contextPanelByDirectory: {
+            ...current.contextPanelByDirectory,
+            [normalizedDirectory]: {
+              ...currentPanel,
+              tabs: currentPanel.tabs.map((tab) => (tab.mode === mode ? { ...tab, targetDirectory: null, targetSessionId: null } : tab)),
+            },
+          },
+        });
+      }
     }
 
     const state = get();

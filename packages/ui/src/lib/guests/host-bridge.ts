@@ -300,7 +300,7 @@ const isAppSchemeUrl = (url: string): boolean => {
   }
 };
 
-const isLinkableUrl = (url: string): boolean => isHttpUrl(url) || isAppSchemeUrl(url);
+export const isLinkableUrl = (url: string): boolean => isHttpUrl(url) || isAppSchemeUrl(url);
 const LINK_URL_ERROR = 'URL must be http, https or an app link.';
 
 export const answerGuestMessage = async (

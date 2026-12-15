@@ -94,6 +94,10 @@ describe('guestActionEntries', () => {
     expect(guestMessageActionsFor(entries, 'user').map((entry) => entry.action.id)).toEqual(['m-any']);
     expect(guestMessageActionsFor(entries, 'assistant').map((entry) => entry.action.id)).toEqual(['m-any', 'm-assistant']);
     expect(guestSessionActions(entries).map((entry) => entry.action.id)).toEqual(['s']);
+    const machine = entries.map((entry) => ({ ...entry, nodeId: 'a1b2c3d4e5f6' }));
+    expect(guestSessionActions(machine, true).map((entry) => entry.action.id)).toEqual(['s']);
+    expect(guestSessionActions(machine, false)).toEqual([]);
+    expect(guestSessionActions(entries, false).map((entry) => entry.action.id)).toEqual(['s']);
   });
 });
 

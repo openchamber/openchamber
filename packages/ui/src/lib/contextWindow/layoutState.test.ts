@@ -8,6 +8,7 @@ const tab = (id: string, mode: ContextPanelTab['mode']): ContextPanelTab => ({
   mode,
   targetPath: null,
   targetDirectory: null,
+  targetSessionId: null,
   dedupeKey: id,
   label: null,
   sessionTitleFallback: null,

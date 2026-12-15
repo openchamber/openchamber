@@ -20,6 +20,7 @@ import { guestPackageIconSrc, resolveGuestIconName } from './icon.ts';
 import type { InstalledGuest } from './types.ts';
 
 export type GuestActionEntry = {
+  nodeId?: string;
   guest: InstalledGuest;
   action: GuestActionContribution;
   icon: IconName;
@@ -56,7 +57,8 @@ export const guestMessageActionsFor = (
 
 export const guestSessionActions = (
   entries: readonly GuestActionEntry[],
-): GuestActionEntry[] => entries.filter((entry) => entry.action.where === 'session');
+  isCurrentSession = true,
+): GuestActionEntry[] => entries.filter((entry) => entry.action.where === 'session' && (!entry.nodeId || isCurrentSession));
 
 export const guestActionsWhere = (
   entries: readonly GuestActionEntry[],

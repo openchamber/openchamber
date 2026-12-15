@@ -17,6 +17,7 @@ import { useChatColumnActions, useChatSessionSelection, useComposerTarget } from
 import { useChatQuoteHighlightApi } from '../../../hooks/chatQuoteHighlightStore';
 import { useOpenAttachment } from '../../../message/useOpenAttachment';
 import { useChatSurfaceMode } from '../../../useChatSurfaceMode';
+import { useChatGuestScope } from '@/lib/guests/machine-scope-context';
 
 export type NativeUserEnvironment = ReturnType<typeof useNativeUserEnvironment>;
 
@@ -50,6 +51,7 @@ export function useNativeUserEnvironment(directory: string | undefined) {
     const themeVariant: 'light' | 'dark' = theme?.metadata.variant === 'light' ? 'light' : 'dark';
     const guestLinks = useGuestLinkRules();
     const actions = useGuestActions();
+    const chatScope = useChatGuestScope();
     const guestActions = React.useMemo(() => guestMessageActionsFor(actions, 'user'), [actions]);
     const { focusInput } = useChatColumnActions();
     const composerTarget = useComposerTarget();
@@ -65,9 +67,9 @@ export function useNativeUserEnvironment(directory: string | undefined) {
     }, [childStores]);
     return React.useMemo(() => ({
         surface, sessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment,
-        commentSource, quoteHighlights, theme, themeVariant, guestLinks, guestActions, focusInput, composerTarget, watchOriginTitle, isPinned, watchPin,
+        commentSource, quoteHighlights, theme, themeVariant, guestLinks, guestActions, chatScope, focusInput, composerTarget, watchOriginTitle, isPinned, watchPin,
     }), [
         surface, sessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment,
-        commentSource, quoteHighlights, theme, themeVariant, guestLinks, guestActions, focusInput, composerTarget, watchOriginTitle,
+        commentSource, quoteHighlights, theme, themeVariant, guestLinks, guestActions, chatScope, focusInput, composerTarget, watchOriginTitle,
     ]);
 }

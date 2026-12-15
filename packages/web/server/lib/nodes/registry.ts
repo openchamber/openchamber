@@ -47,6 +47,7 @@ const recordFields = {
   last: z.object({ version: z.string(), platform: z.string(), capabilities: z.array(z.string()) }).nullable(),
   windows: z.array(windowSchema).optional(),
   hubLink: z.literal('needs_update').optional(),
+  extensionChatPermissions: z.record(z.string().regex(/^[a-z][a-z0-9-]{0,63}$/), z.object({ storageId: z.string().min(1).max(128), allowed: z.boolean() })).optional(),
   removal: z.literal('pending').optional(),
 };
 const recordSchema = z.object(recordFields);
@@ -294,6 +295,7 @@ export function createNodeRegistry({ directory, now = () => new Date().toISOStri
       const windows = joinWindows(existing?.windows, absorbed?.windows);
       if (windows.length > 0) record.windows = windows;
       delete record.hubLink;
+      if (existing?.serverId !== enrollment.serverId) delete record.extensionChatPermissions;
       const secrets = { ...(absorbed ? state.credentials[absorbed.id]?.windows : undefined), ...state.credentials[record.id]?.windows };
       const credentials = Object.fromEntries(Object.entries(state.credentials).filter(([id]) => id !== absorbed?.id));
       const entry: NodeCredentials[string] = { token: enrollment.token };

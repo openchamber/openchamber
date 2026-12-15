@@ -526,7 +526,7 @@ export const CommandPalette: React.FC = () => {
     if (hasCurrentSession) {
       for (const entry of guestSessionActions(guestActions)) {
         list.push({
-          id: `extension-action:${entry.guest.id}:${entry.action.id}`,
+          id: `extension-action:${entry.nodeId ?? 'local'}:${entry.guest.id}:${entry.action.id}`,
           secondary: true,
           title: entry.action.label,
           detail: entry.guest.name,
@@ -541,10 +541,10 @@ export const CommandPalette: React.FC = () => {
       const authenticatedAsset = getRuntimeUrlResolver().authenticatedAsset;
       const guestsById = new Map(guestGuests.map((guest) => [guest.id, guest]));
       for (const entry of guestCommands) {
-        const guestIcon = guestsById.get(entry.guestId)?.icon ?? '';
+        const guestIcon = entry.nodeId ? '' : guestsById.get(entry.guestId)?.icon ?? '';
         const title = `/${entry.command.name}`;
         list.push({
-          id: `extension-command:${entry.guestId}:${entry.command.name}`,
+          id: `extension-command:${entry.nodeId ?? 'local'}:${entry.guestId}:${entry.command.name}`,
           secondary: true,
           title,
           detail: entry.guestName,

@@ -14,7 +14,7 @@ import { applySessionLiveWorkEvents, resetSessionLiveWork } from '@/sync/session
 import { applyGlobalBlockingRequestEvents, applyWaitingPageEvent, readHostBlockingRequestsSnapshot, resetGlobalBlockingRequests, useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
 import type { OpenCodeEvent } from '@opencode/client';
 import { translateWireEvent } from '@/lib/opencode/events';
-import { readGuestWorkspace, observeGuestWorkspace } from './workspace';
+import { projectSession, readGuestWorkspace, observeGuestWorkspace } from './workspace';
 import { guestMay } from './capabilities';
 
 const session = (id: string, directory: string): Session => ({
@@ -410,5 +410,22 @@ describe('extension workspace projection', () => {
     expect(readB().sessions[0].context).toEqual({ tokens: 100_000, limit: null });
     applySessionLiveWorkEvents(translateWireEvent({ ...wire, type: 'session.compaction.ended', durable, data: { sessionID: 'b-session', reason: 'auto', text: 'summary' } }));
     expect(readB().sessions[0].context).toBeNull();
+  });
+
+  test('a machine panel key stays separate from the local guest with the same id, while legacy raw links stay readable on their machine', () => {
+    const nodeId = 'abcdef123456';
+    const panel = `node:${nodeId}:desk`;
+    const linked = (providerId: string) => ({
+      ...session('linked', '/repo'),
+      metadata: { openchamber: { linked_issues: [
+        { id: `guest:${providerId}:T1`, kind: 'guest', providerId, identifier: 'T1', title: 'Ticket', url: 'https://example.org/T1', linkedAt: 1 },
+      ] } },
+    });
+    const worktrees = new Map();
+    expect(projectSession(linked(panel), 'p', 'desk', worktrees).items).toEqual([]);
+    expect(projectSession(linked(panel), 'p', 'desk', worktrees, nodeId).items).toEqual([{ id: 'T1' }]);
+    expect(projectSession(linked('desk'), 'p', 'desk', worktrees).items).toEqual([{ id: 'T1' }]);
+    expect(projectSession(linked('desk'), 'p', 'desk', worktrees, nodeId).items).toEqual([{ id: 'T1' }]);
+    expect(projectSession(linked(panel), 'p', 'desk', worktrees, 'ffffffffffff').items).toEqual([]);
   });
 });

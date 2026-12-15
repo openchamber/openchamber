@@ -26,6 +26,7 @@ import { useChatSurfaceMode } from '../../../useChatSurfaceMode';
 import { useOpenChatLink } from '../../../useOpenChatLink';
 import { useOpenAttachment } from '../../../message/useOpenAttachment';
 import { useOpenTurnDiff } from '../../../message/useOpenTurnDiff';
+import { useChatGuestScope } from '@/lib/guests/machine-scope-context';
 
 export function useNativeAssistantEnvironment(sessionId: string) {
     const providers = useConfigStore((state) => state.providers);
@@ -51,6 +52,7 @@ function useAssistantActionsEnvironment(sessionId: string, theme: Theme | undefi
     const session = useGlobalSessionsStore((state) => state.entityById.get(sessionId));
     const pins = useMemo(() => new Set(getContextObligatoryMessages(session).map(({ id }) => id)), [session]);
     const guests = useGuestActions();
+    const chatScope = useChatGuestScope();
     const guestActions = useMemo(() => guestMessageActionsFor(guests, 'assistant'), [guests]);
     const installedGuests = useGuestsHere();
     const guestLogos = useMemo(() => compileGuestProviderLogos(installedGuests), [installedGuests]);
@@ -68,9 +70,9 @@ function useAssistantActionsEnvironment(sessionId: string, theme: Theme | undefi
     const voiceProvider = useConfigStore((state) => state.voiceProvider);
     const activeReadingKey = useActiveReadingKey();
     const playTTS = usePlayMessageTTS();
-    return useMemo(() => ({ pins, guestActions, guestLogos, customIcons, uploadedLogos, agentColor, focusInput, columnSessionId,
+    return useMemo(() => ({ pins, guestActions, chatScope, guestLogos, customIcons, uploadedLogos, agentColor, focusInput, columnSessionId,
         effectiveDirectory, sessionProjectRef, vscode, isVSCode, showTTS, voiceProvider, activeReadingKey, playTTS }),
-    [pins, guestActions, guestLogos, customIcons, uploadedLogos, agentColor, focusInput, columnSessionId,
+    [pins, guestActions, chatScope, guestLogos, customIcons, uploadedLogos, agentColor, focusInput, columnSessionId,
         effectiveDirectory, sessionProjectRef, vscode, isVSCode, showTTS, voiceProvider, activeReadingKey, playTTS]);
 }
 

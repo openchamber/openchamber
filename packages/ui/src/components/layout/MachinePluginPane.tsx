@@ -10,6 +10,7 @@ import { useMachinePage } from '@/hooks/useMachinePage';
 import { usePreviewFramesIsolated } from '@/hooks/usePreviewFramesIsolated';
 import { guestSessionModelId, toGuestSessionSnapshot } from '@/lib/guests/host-bridge';
 import { useHostDevice } from '@/lib/guests/useHostDevice';
+import type { MachineInvocation } from '@/lib/guests/machine-invocation';
 import { useHostTheme } from '@/lib/guests/useHostTheme';
 import { useI18n } from '@/lib/i18n';
 import { machinePathOf, nodeIdOfLocation } from '@/lib/locations/location';
@@ -25,33 +26,44 @@ type MachinePluginPaneProps = {
   nodeId: string;
   guestId: string;
   panelOpen: boolean;
+  invocation?: MachineInvocation;
   block?: { call: GuestBlockCall; entry: string; answer: (text: string) => Promise<void> };
   onResize?: (height: number) => void;
+  pinnedDirectory?: string;
+  pinnedSessionId?: string;
 };
 
-export const MachinePluginPane: React.FC<MachinePluginPaneProps> = ({ nodeId, guestId, panelOpen, block, onResize }) => {
+const NO_SETTINGS: HostReadyContext['settings'] = {};
+const NO_FEATURES: HostReadyContext['features'] = {};
+
+export const MachinePluginPane: React.FC<MachinePluginPaneProps> = ({ nodeId, guestId, panelOpen, invocation, block, onResize, pinnedDirectory, pinnedSessionId }) => {
   const { t, locale } = useI18n();
   const { currentTheme } = useThemeSystem();
   const mark = useNodeMark(nodeId);
   const offline = isNodeUnreachable(mark);
   const isolated = usePreviewFramesIsolated();
-  const { guest, key, html, failed, tookKeyboard, retry, drop, closeForKeyboard } = useMachinePage(nodeId, guestId, offline, isolated, block?.entry);
+  const { guest, key, html, failed, tookKeyboard, retry, drop, closeForKeyboard } = useMachinePage(nodeId, guestId, offline, isolated, invocation?.entry ?? block?.entry);
   const theme = useHostTheme();
   const device = useHostDevice();
   const windowFolder = useEffectiveDirectory() ?? null;
   const transcriptFolder = useChatTranscriptDirectory();
-  const folder = block ? transcriptFolder : windowFolder;
+  const boundToAction = invocation === undefined && (pinnedDirectory !== undefined || pinnedSessionId !== undefined);
+  const folder = invocation?.directory ?? pinnedDirectory ?? (block ? transcriptFolder : windowFolder);
   const here = nodeIdOfLocation(folder) === nodeId;
-  const { item, postItem } = usePanelItem({
+  const bindingKey = boundToAction ? JSON.stringify([pinnedDirectory ?? null, pinnedSessionId ?? null]) : null;
+  const { item: panelItem, postItem } = usePanelItem({
     guestId: pluginIdFromMode(machinePluginMode(nodeId, guestId)),
     guest,
     directory: folder ?? undefined,
     surface: block ? 'block' : 'panel',
-    headless: false,
+    headless: Boolean(invocation),
     itemProp: undefined,
     panelOpen,
+    bindingKey,
   });
-  const { sessionId } = useChatSessionSelection();
+  const { sessionId: selectedSession } = useChatSessionSelection();
+  const sessionId = invocation ? invocation.sessionId : pinnedSessionId !== undefined ? pinnedSessionId : selectedSession;
+  const item = panelItem && 'sessionId' in panelItem && panelItem.sessionId !== sessionId ? null : panelItem;
   const session = useGlobalSessionsStore((state) => (sessionId ? state.entityById.get(sessionId) : undefined));
   const status = useSessionStatus(sessionId ?? '', session?.directory);
   const busy = status?.type === 'busy' || status?.type === 'retry';
@@ -63,16 +75,17 @@ export const MachinePluginPane: React.FC<MachinePluginPaneProps> = ({ nodeId, gu
     session: session && nodeIdOfLocation(session.directory) === nodeId
       ? toGuestSessionSnapshot({ id: session.id, title: session.title, busy, model: guestSessionModelId(session.model), agent: session.agent })
       : null,
-    surface: block ? 'block' : 'panel',
+    surface: invocation?.request.type === 'action' ? 'background' : block ? 'block' : 'panel',
     block: block?.call,
     connection: EMPTY_GUEST_CONNECTION,
-    settings: {},
+    settings: NO_SETTINGS,
     item,
-    features: {},
-  } : null), [block, busy, device, folder, here, item, locale, nodeId, session, theme]);
+    features: NO_FEATURES,
+  } : null), [block, busy, device, folder, here, invocation, item, locale, nodeId, session, theme]);
 
-  const { iframeRef, pushState } = useMachineGuestFrame({
-    nodeId, guestId, page: html, isolated, ready, postItem, answerBlock: block?.answer, resize: onResize, onKeyboardTaken: closeForKeyboard,
+  const { iframeRef, pushState, dialog } = useMachineGuestFrame({
+    nodeId, guestId, invocation, page: html, isolated, ready, postItem,
+    answerBlock: block?.answer, resize: onResize, onKeyboardTaken: closeForKeyboard,
   });
   const loadedRef = React.useRef<Window | null>(null);
   const onLoad = () => {
@@ -90,6 +103,7 @@ export const MachinePluginPane: React.FC<MachinePluginPaneProps> = ({ nodeId, gu
 
   return (
     <div className="relative h-full w-full">
+      {dialog}
       {guest && isolated && html !== null ? (
         <iframe
           ref={iframeRef}

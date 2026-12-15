@@ -35,12 +35,10 @@ import { SelectionApprovalButton } from './SelectionApprovalButton';
 import { SelectionCommentInput } from './SelectionCommentInput';
 import { useSelectionCommentDictation } from '@/hooks/useSelectionCommentDictation';
 import { useSelectionCommentState } from './useSelectionCommentState';
-import { GUEST_ITEM_MESSAGE_TEXT_MAX } from '@openchamber/sdk';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { useGuestActions } from '@/hooks/useGuestSurfaces';
-import { guestActionsWhere, type GuestActionEntry } from '@/lib/guests/actions';
-import { runGuestAction } from '@/lib/guests/run-action';
 import { rangeToMarkdown, trimSelectionValue, wrapMarkdownSelectionForChat } from './selectionMarkdown';
+import { useGuestSelectionActions } from './useGuestSelectionActions';
 import { resolveShadowSelectionRange } from './shadowSelection';
 import { registerActiveSelectionToolbar } from '@/lib/addSelectionToChat';
 import { frameRectInApp, onFrameSelection } from './frameSelection';
@@ -677,6 +675,11 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     }
   }, [currentProjectRef, currentSessionId, hideMenu, selectedText, selectedTextMarkdown, t]);
 
+  const { selectionActions, runSelectionAction } = useGuestSelectionActions({
+    entries: guestActions, sessionId: currentSessionId, messageId: selectedMessageId,
+    directory: selectionDirectory, text: selectedTextMarkdown, onRun: hideMenu, t,
+  });
+
   if (!position.show) return null;
   const isAddingToNotes = notesBusy && notesSelectionRef.current === pendingSelectionRef.current;
 
@@ -694,20 +697,6 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       document.body,
     )
     : null;
-
-  const selectionActions = currentSessionId && selectedMessageId ? guestActionsWhere(guestActions, 'selection') : [];
-  const runSelectionAction = (entry: GuestActionEntry) => {
-    if (!currentSessionId || !selectedMessageId) return;
-    void runGuestAction(entry, {
-      kind: 'selection',
-      action: entry.action.id,
-      sessionId: currentSessionId,
-      directory: selectionDirectory || null,
-      messageId: selectedMessageId,
-      text: selectedTextMarkdown.slice(0, GUEST_ITEM_MESSAGE_TEXT_MAX),
-    }, t);
-    hideMenu();
-  };
 
   const approvalButton = currentSessionId && selectedMessageId
     ? <SelectionApprovalButton mobile={isMobile} getSelection={getApprovalSelection} onSuccess={finishApproval} />

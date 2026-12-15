@@ -29,7 +29,7 @@ export const machineSessionOf = (nodeId: string, sessionId: string | null): Sess
 };
 
 const recordOf = (nodeId: string, session: Session, project: MachineProject, guestId: string): GuestSessionRecord => {
-  const { inWork: _inWork, unread: _unread, ...record } = projectSession(session, project.id, guestId, project.worktrees);
+  const { inWork: _inWork, unread: _unread, ...record } = projectSession(session, project.id, guestId, project.worktrees, nodeId);
   return {
     ...record,
     directory: machinePathOf(session.directory),

@@ -14,7 +14,7 @@ export const useMachinePage = (nodeId: string, guestId: string, offline: boolean
   const guest = useMachineGuest(nodeId, guestId);
   const [attempt, setAttempt] = React.useState(0);
   const entry = guest ? blockEntry ?? guest.entry : undefined;
-  const key = JSON.stringify([getRuntimeKey(), nodeId, guestId, entry, guest?.version, guest?.revision, attempt]);
+  const key = JSON.stringify([getRuntimeKey(), nodeId, guestId, guest?.storageId, entry, guest?.version, guest?.revision, attempt]);
   const [page, setPage] = React.useState<Page | null>(() => {
     const html = blockEntry && keptGuestDocument(keptAs(nodeId, key));
     return html ? { key, html } : null;

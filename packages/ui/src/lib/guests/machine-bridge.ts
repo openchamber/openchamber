@@ -4,7 +4,7 @@ import type { copyTextToClipboard } from '@/lib/clipboard';
 import { formatMessage, useI18nStore } from '@/lib/i18n';
 
 import type { createGuestFrameSubscriptions } from './frame-subscriptions.ts';
-import { errorResult, okResult } from './host-bridge.ts';
+import { errorResult, isLinkableUrl, okResult } from './host-bridge.ts';
 import { machineGuestService, machineGuestServiceStatus, machineGuestStorage } from './machine-client.ts';
 import { machineGuestLabel } from './machine-store.ts';
 import { machineSessionOf, observeMachineWorkspace, readMachineWorkspace } from './machine-workspace.ts';
@@ -20,6 +20,7 @@ type MachineFrame = {
   clicked: boolean;
   copy: typeof copyTextToClipboard;
   directory: () => string | null;
+  chatRequest?: (message: Extract<GuestMessage, { type: 'compose' | 'attach' | 'generate' | 'start-session' }>) => Promise<HostMessage>;
   isOpen: () => boolean;
   showChat?: () => void;
   answerBlock?: (text: string) => Promise<void>;
@@ -43,6 +44,15 @@ export const answerMachineGuest = async (message: GuestMessage, frame: MachineFr
   if (!('id' in message)) return null;
   try {
     switch (message.type) {
+      case 'compose':
+      case 'attach':
+      case 'generate':
+      case 'start-session':
+        if (!frame.chatRequest) break;
+        if ((message.type === 'attach' || message.type === 'start-session') && !isLinkableUrl(message.payload.url)) {
+          return errorResult(message.id, 'The item needs an http(s) or app link.');
+        }
+        return await frame.chatRequest(message);
       case 'workspace-read':
         requireSessions();
         return okResult(message.id, readMachineWorkspace(nodeId, guestId, message.payload));

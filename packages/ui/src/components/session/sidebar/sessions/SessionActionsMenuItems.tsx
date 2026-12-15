@@ -169,7 +169,7 @@ export function SessionActionsMenuItems({
   const project = useProjectsStore((state) => state.projects.find((entry) => entry.id === projectId) ?? null);
   const projectPath = project?.path ?? null;
   const guestActionEntries = useGuestActions([directory, projectPath]);
-  const guestSessionActionEntries = React.useMemo(() => guestSessionActions(guestActionEntries), [guestActionEntries]);
+  const guestSessionActionEntries = React.useMemo(() => guestSessionActions(guestActionEntries, isCurrentSession), [guestActionEntries, isCurrentSession]);
   const runGuestAction = (entry: GuestActionEntry) => {
     void runGuestSessionAction({
       entry,

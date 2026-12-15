@@ -93,7 +93,7 @@ import { useInputStore } from '@/sync/input-store';
 import { useBackgroundShellsStore } from '@/sync/background-shells';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { opencodeClient } from '@/lib/opencode/client';
-import { useChatSessionSelection } from '@/components/chat/chatColumnSession';
+import { usePluginPaneActionBinding } from '@/hooks/usePluginPaneActionBinding';
 import { isForegroundShellStopping } from '@/components/chat/message/parts/foregroundShellStop';
 import { useSessionMessagesSelector, useSessionSelector, useSessionStatus } from '@/sync/sync-context';
 import { frameContext, frameContextLimit, frameSessionFields, sameFrameContextReading, sameFrameSessionFields, selectFrameContextReading } from '@/lib/guests/session-usage';
@@ -117,6 +117,7 @@ type PluginPaneProps = {
   statusDirectory?: string | null;
   fileEditor?: { editorId: string; channel: GuestFileChannel };
   pinnedDirectory?: string;
+  pinnedSessionId?: string;
   popover?: GuestPopoverContext;
   popoverHost?: { entry: string; directory: string; context: GuestPopoverContext; activation: GuestPopoverActivation; focus: boolean };
   isActive?: () => boolean;
@@ -141,7 +142,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   onStatusControls,
   statusDirectory,
   fileEditor,
-  pinnedDirectory,
+  pinnedDirectory, pinnedSessionId,
   popover,
   popoverHost,
   isActive,
@@ -153,12 +154,11 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   const effectiveDirectory = useEffectiveDirectory();
   const showChat = useMobileAppActions()?.showChat;
   const showTrackerItem = useShowTrackerItem();
-  const { sessionId: selectedSessionId } = useChatSessionSelection();
   const directory = popoverHost?.directory ?? pinnedDirectory ?? (backgroundAction ? backgroundAction.item.directory ?? ''
     : surface === 'status' && statusDirectory !== undefined ? statusDirectory ?? '' : effectiveDirectory);
   const statusContextKey = surface === 'status' ? directory : null;
   const actionItem = backgroundAction?.item;
-  const currentSessionId = actionItem && 'sessionId' in actionItem ? actionItem.sessionId : selectedSessionId;
+  const { currentSessionId, bindingKey } = usePluginPaneActionBinding(actionItem, pinnedDirectory, pinnedSessionId);
   const session = useSessionSelector(currentSessionId, directory || undefined, frameSessionFields, sameFrameSessionFields);
   const sessionStatus = useSessionStatus(currentSessionId ?? '', directory || undefined);
   const contextReading = useSessionMessagesSelector(currentSessionId ?? '', directory || undefined, selectFrameContextReading, sameFrameContextReading);
@@ -180,7 +180,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   const refreshOauth = useGuestOauthStore((state) => state.refresh);
   const tracker = useGuestTracker(guest, guestId, oauthStatus?.connection);
   const connection = tracker.connection;
-  const { item: railItem, postItem } = usePanelItem({ guestId, guest, directory, surface, headless, itemProp, panelOpen });
+  const { item: railItem, postItem } = usePanelItem({ guestId, guest, directory, surface, headless, itemProp, panelOpen, bindingKey });
   const item = headless ? null : itemProp !== undefined ? itemProp : railItem;
   const clearBadge = useGuestBadgeStore((state) => state.clearBadge);
   React.useEffect(() => {

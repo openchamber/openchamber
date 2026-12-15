@@ -217,7 +217,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
                 const sessionTitle = useGlobalSessionsStore.getState().entityById.get(sessionId)?.title ?? null;
                 const directory = useSessionUIStore.getState().getDirectoryForSession(sessionId);
                 const item = buildGuestMessageItem(entry.action.id, { sessionId, sessionTitle, directory }, input?.row.message ?? row.message);
-                void runGuestAction(entry, item, t);
+                void runGuestAction(entry, item, t, undefined, env.chatScope);
             },
             canAsk: canUseProjectPlanActions && Boolean(turnId), canMultiRun: canUseProjectPlanActions,
             ask: () => {

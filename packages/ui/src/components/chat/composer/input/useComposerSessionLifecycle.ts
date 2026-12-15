@@ -129,6 +129,7 @@ export function useComposerSessionLifecycle({
     usePendingComposerText({
         target: mailboxTarget,
         sessionId: shownSessionId,
+        draftIdentity: chatDraftIdentity,
         text: composerText,
         setMessage,
         focus: focusComposer,

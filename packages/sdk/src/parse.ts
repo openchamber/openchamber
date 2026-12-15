@@ -472,7 +472,7 @@ const actionSchema = z.object({
   .refine((value) => value.where === 'session' || value.payload === undefined, { path: ['payload'] })
   .refine((value) => value.where === 'selection' || value.display === undefined, { path: ['display'] });
 
-const actionsSchema = z.array(actionSchema).min(1).max(GUEST_ACTIONS_MAX)
+export const actionsSchema = z.array(actionSchema).min(1).max(GUEST_ACTIONS_MAX)
   .refine((actions) => uniqueBy(actions, (action) => action.id), { message: 'action ids must be unique' });
 
 const commandSchema = z.object({
@@ -480,7 +480,7 @@ const commandSchema = z.object({
   description: z.string().trim().min(1).max(GUEST_COMMAND_DESCRIPTION_MAX).optional(),
 });
 
-const commandsSchema = z.array(commandSchema).min(1).max(GUEST_COMMANDS_MAX)
+export const commandsSchema = z.array(commandSchema).min(1).max(GUEST_COMMANDS_MAX)
   .refine((commands) => uniqueBy(commands, (command) => command.name), { message: 'command names must be unique' });
 
 export const guestProviderLogosSchema = z.record(z.string().refine(isOpenCodeProviderId), z.string().trim().refine(isGuestProviderLogoPath))
