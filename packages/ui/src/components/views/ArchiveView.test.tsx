@@ -285,6 +285,27 @@ test('a session of a worktree that is gone is listed, one in an existing folder 
   expect(document.body.textContent).not.toContain('Untrusted clone');
 });
 
+test('an archived linked child in a gone folder is listed under its active parent', async () => {
+  const syncProjects = useGlobalSyncStore.getState().projects;
+  jest.useFakeTimers();
+  testRestorers.push(() => {
+    jest.useRealTimers();
+    useGlobalSyncStore.setState({ projects: syncProjects });
+  });
+  useGlobalSyncStore.setState({ projects: [{ id: 'project', worktree: '/workspace', time: { created: 1, updated: 1 }, sandboxes: [] }] });
+  const parent = session('ses_parent', 'Parent session', 0);
+  const child = { ...session('ses_child', 'Archived linked child', 5), parentID: 'ses_parent', directory: '/gone/worktree' };
+  useGlobalSessionsStore.getState().applySnapshot([parent], [child], 'ready');
+  await act(async () => root.render(<I18nProvider><ArchiveView /></I18nProvider>));
+  await act(async () => { jest.advanceTimersByTime(15); });
+  expect(document.body.textContent).toContain('Archived linked child');
+  // Grouped under its active parent's title, with its own restore action: the
+  // child is restorable on its own while the parent stays active.
+  const caption = [...document.querySelectorAll('p')].find((element) => element.textContent === 'Parent session');
+  expect(caption).toBeDefined();
+  expect(document.querySelector('[aria-label="Restore Archived linked child"]')).not.toBeNull();
+});
+
 test('the chats of a deleted space are grouped under its name and cannot be restored', async () => {
   spaceArchives = [{ spaceId: 'a1b2c3d4e5f6', name: 'Fix login', directory: '/data/spaces/archive/a1b2c3d4e5f6' }];
   useGlobalSessionsStore.setState({

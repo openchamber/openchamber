@@ -1271,6 +1271,11 @@ describe('OpenCode proxy SSE forwarding', () => {
     upstream.get('/api/session', (_req, res) => res.json({ data: [
       { id: 'root', location: { directory: '/repo' } },
       { id: 'worker', location: { directory: '/repo' }, metadata: { openchamber: { kind: 'operator-child', parentID: 'root' } } },
+      { id: 'archived-worker', location: { directory: '/repo' }, time: { created: 1, updated: 2, archived: 3 }, metadata: { openchamber: { kind: 'operator-child', parentID: 'root' } } },
+      { id: 'overlay-worker', location: { directory: '/repo' }, time: { created: 1, updated: 2 }, metadata: { openchamber: { kind: 'operator-child', parentID: 'root' } } },
+      { id: 'null-archived-worker', location: { directory: '/repo' }, time: { created: 1, updated: 2, archived: null }, metadata: { openchamber: { kind: 'operator-child', parentID: 'root' } } },
+      { id: 'restored-worker', location: { directory: '/repo' }, time: { created: 1, updated: 2, archived: 0 }, metadata: { openchamber: { kind: 'operator-child', parentID: 'root' } } },
+      { id: 'null-time-worker', location: { directory: '/repo' }, time: null, metadata: { openchamber: { kind: 'operator-child', parentID: 'root' } } },
       { id: 'sub', parentID: 'root', location: { directory: '/repo' } },
     ], cursor: {} }));
     upstreamServer = await listen(upstream);
@@ -1282,15 +1287,27 @@ describe('OpenCode proxy SSE forwarding', () => {
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `http://127.0.0.1:${upstreamPort}${requestPath}`,
       ensureOpenCodeApiPrefix: () => {},
+      getArchivedSessions: async () => ({ 'overlay-worker': 7 }),
       mergeSpaceSessionList: async (payload) => ({ ...payload, data: [...payload.data, { id: 'space-sub', parentID: 's1', location: { directory: '/spaces/a1b2c3d4e5f6/repo' } }] }),
     });
     proxyServer = await listen(app);
     const base = `http://127.0.0.1:${proxyServer.address().port}`;
 
     const roots = await (await fetch(`${base}/api/session?limit=50`, { headers: { 'x-openchamber-roots-only': '1' } })).json();
-    expect(roots.data.map((item) => item.id)).toEqual(['root', 'space-sub']);
+    // An archived linked child stays: no later list demands it, so dropping it
+    // here would make it unreachable from the Archive. The overlay-only stamp
+    // counts too: the owned archive state applies before the filter reads it.
+    expect(roots.data.map((item) => item.id)).toEqual(['root', 'archived-worker', 'overlay-worker', 'space-sub']);
+    expect(roots.data.find((item) => item.id === 'overlay-worker').time.archived).toBe(7);
+    // A null archived stamp on one record filters per record, never whole-page.
+    expect(roots.data.map((item) => item.id)).not.toContain('null-archived-worker');
+    // A null time on one record filters per record too, never whole-page.
+    expect(roots.data.map((item) => item.id)).not.toContain('null-time-worker');
+    // A restored (falsy) archive stamp is active, so the child stays filtered out.
+    expect(roots.data.map((item) => item.id)).not.toContain('restored-worker');
+    expect(roots.cursor).toEqual({});
     const all = await (await fetch(`${base}/api/session?limit=50`)).json();
-    expect(all.data.map((item) => item.id)).toEqual(['root', 'worker', 'sub', 'space-sub']);
+    expect(all.data.map((item) => item.id)).toEqual(['root', 'worker', 'archived-worker', 'overlay-worker', 'null-archived-worker', 'restored-worker', 'null-time-worker', 'sub', 'space-sub']);
   });
 
   it('writes the events of isolated spaces into the global event stream between the upstream\'s blocks', async () => {

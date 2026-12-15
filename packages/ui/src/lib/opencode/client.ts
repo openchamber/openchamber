@@ -896,7 +896,7 @@ class OpencodeService {
     const marks = options.global ? sessionPageMarksSchema.safeParse(response).data : undefined
     const projected = response.data.map(projectSession)
     return {
-      sessions: rootsOnly ? projected.filter((session) => !isWindowedChildSession(session)) : projected,
+      sessions: rootsOnly ? projected.filter((session) => !isWindowedChildSession(session) || Boolean(session.time?.archived)) : projected,
       cursor: pageCursor(response.cursor),
       ...marks,
     }
