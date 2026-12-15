@@ -19,7 +19,7 @@ import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { axisTicks } from './axisTicks';
 import { ExtensionBlockFrame } from './ExtensionBlockFrame';
 import { useExtensionBlocks } from './useExtensionBlocks';
-import { localizedProblem } from './strayQuote';
+import { NotDrawn } from './NotDrawn';
 import { NoteField, NoteOnlyButton, NoteToggle, ShortTextarea } from './NoteField';
 import { FormContext, useBlockProps, type Chosen, type FormState, type NodeProps, type Notes } from './blockForm';
 import { Choice } from './ChoiceField';
@@ -1177,32 +1177,6 @@ function Node({ value }: { value: BlockValue }) {
   return <Renderer props={node.data.props} />;
 }
 
-function NotDrawn({ source, errors, partial = false }: { source: string; errors: string[]; partial?: boolean }) {
-  const { t } = useI18n();
-  const image = React.useContext(MarkdownPresentationContext)?.purpose === 'image';
-  const [open, setOpen] = React.useState(image);
-  const panelId = React.useId();
-  const shown = errors.map((error) => localizedProblem(error, t));
-  return (
-    <div className="flex flex-col gap-1 typography-meta">
-      <div className={partial ? 'text-muted-foreground' : 'text-[var(--status-error)]'}>{t(partial ? 'chat.uiBlock.partial' : 'chat.uiBlock.invalid')}</div>
-      {[...new Set(shown)].map((error) => <div key={error} className="text-muted-foreground">{error}</div>)}
-      <button
-        type="button"
-        data-export-ignore
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => setOpen((current) => !current)}
-        className="flex w-fit items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
-      >
-        <Icon name="arrow-right-s" className={cn('size-4 shrink-0 transition-transform duration-150', open && 'rotate-90 rtl:-rotate-90')} />
-        {t('chat.uiBlock.source')}
-      </button>
-      <pre id={panelId} hidden={!open} dir="ltr"><code>{source}</code></pre>
-    </div>
-  );
-}
-
 class BlockErrorBoundary extends React.Component<
   { source: string; fallback: React.ReactNode; onFailed?: (errors: string[]) => void; children: React.ReactNode },
   { failed: boolean; source: string }
@@ -1240,8 +1214,10 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
   const currentTheme = themeSystem?.currentTheme ?? presentation?.theme;
   if (!currentTheme) throw new Error('useThemeSystem must be used within a ThemeSystemProvider');
   const salvage = host.kind === 'reply';
-  const availableExtensions = useExtensionBlocks();
-  const extensionBlocks = presentation?.purpose === 'image' ? NO_EXTENSION_BLOCKS : availableExtensions;
+  const extensions = useExtensionBlocks();
+  const image = presentation?.purpose === 'image';
+  const extensionBlocks = image ? NO_EXTENSION_BLOCKS : extensions.blocks;
+  const unread = image ? null : extensions.unread;
   const parsed = React.useMemo(() => parseUiBlock(source, complete, salvage, extensionBlocks), [source, complete, salvage, extensionBlocks]);
   const blockRef = React.useRef<HTMLDivElement>(null);
   React.useInsertionEffect(ensureKitStyles, []);
@@ -1250,7 +1226,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
     if (!element) return;
     for (const [name, color] of Object.entries(kitVariables(currentTheme))) element.style.setProperty(name, color);
   }, [currentTheme, parsed.kind]);
-  const notDrawnErrors = parsed.kind === 'invalid' ? parsed.errors : null;
+  const notDrawnErrors = parsed.kind === 'invalid' && !unread ? parsed.errors : null;
   React.useEffect(() => {
     if (notDrawnErrors) onNotDrawn?.(notDrawnErrors);
   }, [notDrawnErrors, onNotDrawn]);
@@ -1421,7 +1397,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
   const replyForm = host.kind === 'reply' && complete && decisions.length === 0 && fields.length > 0 && Boolean(host.submit || sent);
   const hasValue = answerNotes !== undefined
     || Object.values(answerValues).some((value) => (Array.isArray(value) ? value.length > 0 : value.trim() !== ''));
-  const fallback = <NotDrawn source={source} errors={notDrawnErrors ?? []} />;
+  const fallback = <NotDrawn source={source} errors={notDrawnErrors ?? []} unread={parsed.kind === 'invalid' ? unread : null} />;
   const rootChildren = blockProps.Stack.safeParse(blockNode.safeParse(root).data?.props).data?.children ?? [];
   const endsWithTabs = blockNode.safeParse(rootChildren.at(-1)).data?.typeName === 'Tabs';
   const sendInTabs = sendButton !== null && !frameName && endsWithTabs;
@@ -1479,7 +1455,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
           ) : null}
         </div>
       ) : null}
-      {parsed.dropped.length > 0 ? <div className="mt-2"><NotDrawn source={source} errors={parsed.dropped} partial /></div> : null}
+      {parsed.dropped.length > 0 ? <div className="mt-2"><NotDrawn source={source} errors={parsed.dropped} unread={unread} partial /></div> : null}
       {parsed.unused.length > 0 ? <p className="mt-2 typography-meta text-muted-foreground">{t('chat.uiBlock.unusedNames', { names: parsed.unused.join(', ') })}</p> : null}
     </div>
   );

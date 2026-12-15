@@ -1,4 +1,7 @@
-import { GUEST_PROVIDER_LOGO_BYTES_MAX, GUEST_REQUEST_RESPONSE_MAX } from '@openchamber/sdk';
+import {
+  GUEST_BLOCKS_MAX, GUEST_BLOCK_ARGS_MAX, GUEST_BLOCK_ARG_NAME, GUEST_BLOCK_DESCRIPTION_MAX, GUEST_BLOCK_HEIGHT_MAX, GUEST_BLOCK_NAME,
+  GUEST_PROVIDER_LOGO_BYTES_MAX, GUEST_REQUEST_RESPONSE_MAX,
+} from '@openchamber/sdk';
 import { guestProviderLogosSchema, guestToolsSchema } from '@openchamber/sdk/schemas';
 import { z } from 'zod';
 
@@ -38,6 +41,15 @@ const linksSchema = z.object({
   return z.NEVER;
 });
 
+const blockSchema = z.object({
+  name: z.string().regex(GUEST_BLOCK_NAME),
+  description: z.string().min(1).max(GUEST_BLOCK_DESCRIPTION_MAX),
+  args: z.array(z.string().regex(GUEST_BLOCK_ARG_NAME)).max(GUEST_BLOCK_ARGS_MAX),
+  entry: z.string().max(500).regex(PACKAGE_FILE),
+  height: z.number().int().positive().max(GUEST_BLOCK_HEIGHT_MAX).optional(),
+  answers: z.boolean().optional(),
+});
+
 const guestSchema = z.object({
   id: z.string().regex(GUEST_ID),
   name: text,
@@ -52,6 +64,7 @@ const guestSchema = z.object({
   tools: guestToolsSchema.optional().catch(undefined),
   toolLinkSettings: z.record(z.string().regex(GUEST_ID), z.string().min(1).max(2_000)).optional().catch(undefined),
   providerLogos: guestProviderLogosSchema.optional().catch(undefined),
+  blocks: z.array(blockSchema).max(GUEST_BLOCKS_MAX).optional().catch(undefined),
   capabilities: z.object({ requested: z.array(text).max(64), granted: z.array(text).max(64) }),
 }).transform((guest) => (guest.entry ? guest : { ...guest, links: undefined }));
 

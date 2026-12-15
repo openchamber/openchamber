@@ -74,6 +74,9 @@ const showMachineGuests = (nodeId: string, guests: readonly InstalledGuest[]): v
 };
 
 const reading = new Map<string, { again: boolean }>();
+const reads = new Map<string, number>();
+
+export const machineGuestReads = (nodeId: string): number => reads.get(nodeId) ?? 0;
 
 const readMachineGuests = async (nodeId: string): Promise<void> => {
   const running = reading.get(nodeId);
@@ -88,8 +91,12 @@ const readMachineGuests = async (nodeId: string): Promise<void> => {
     const runtimeKey = getRuntimeKey();
     const guests = await fetchMachineGuests(nodeId).catch(() => null);
     if (getRuntimeKey() !== runtimeKey) continue;
-    if (guests) showMachineGuests(nodeId, guests);
-    else listMachineGuests(nodeId, null);
+    if (!guests) {
+      listMachineGuests(nodeId, null);
+      continue;
+    }
+    reads.set(nodeId, machineGuestReads(nodeId) + 1);
+    showMachineGuests(nodeId, guests);
   }
   reading.delete(nodeId);
 };
@@ -127,6 +134,16 @@ export const useMachineGuestsSync = (): void => {
 const useMachineGuests = (nodeId: string | null): readonly MachineGuest[] | null | undefined => (
   useMachineGuestsStore((state) => (nodeId ? state.byNode.get(nodeId)?.guests : undefined))
 );
+
+export const useBlockGuests = (nodeId: string | null, enabled = true): readonly InstalledGuest[] | null | undefined => {
+  const machine = enabled ? nodeId : null;
+  useMachineGuestsWatch(machine);
+  const unpaired = useNodesStore((state) => machine !== null && state.loaded && !state.nodes.has(machine));
+  const own = useGuestsStore((state) => enabled && !machine ? state.guests : undefined);
+  const remote = useMachineGuests(machine);
+  if (unpaired) return NO_GUESTS;
+  return machine ? remote : own;
+};
 
 const guestsInMachineScope = (byNode: MachineGuestsState['byNode'], paths: readonly string[]): readonly MachineGuest[] => {
   const nodeId = machineOfScope(paths);
