@@ -172,8 +172,9 @@ implements (`isOverviewFollowed`), so the page states what it is showing.
 Needs you gains a folded line for the user's own-authored open PRs across
 all projects, reusing the review-requests search with `people: 'created'`
 instead of the session-branch and linked PRs v1 knew. It mirrors the folded
-review-requests line and is deduped against the waiting rows: a PR already
-listed there is not repeated in the own-PRs line.
+review-requests line and is deduped against the waiting rows and the
+review-request rows: a PR already listed in either is not repeated in the
+own-PRs line.
 
 ## How the look was arrived at
 
