@@ -44,6 +44,17 @@ describe('rewriteProjectUploads', () => {
     expect(result.split(`(/uploads/${secret}/y.png)`)).toHaveLength(3);
     expect(result).toContain(`![real](https://app.test/api/source-control/gitlab/uploads/${secret}/z.png?owner=team)`);
   });
+
+  test('leaves upload paths that traverse out of the upload folder untouched', () => {
+    const markdown = [
+      `![x](/uploads/${secret}/../../../../..//attacker.example/x.png)`,
+      `![y](/uploads/${secret}/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e//attacker.example/y.png)`,
+      `<img src="/uploads/${secret}/../other.png">`,
+      `[escape](/uploads/${secret}/../../other/repo)`,
+    ].join('\n');
+
+    expect(rewriteProjectUploads(markdown, urls)).toBe(markdown);
+  });
 });
 
 describe('GitHub attachments', () => {

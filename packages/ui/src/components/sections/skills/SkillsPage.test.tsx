@@ -1,5 +1,6 @@
 import { afterAll, afterEach, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
+import { skillDeletionTarget } from './skillLocations';
 
 const browser = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, {
@@ -50,6 +51,17 @@ afterEach(async () => {
 afterAll(() => {
   fetchSpy.mockRestore();
   browser.close();
+});
+
+test('skill deletion addresses only the selected installation and rejects stale project rows', () => {
+  const skill = { id: 'one', name: 'one', path: '/repo/.agents/skills/one/SKILL.md', scope: 'project', source: 'agents' } as const;
+  expect(skillDeletionTarget(skill, '/repo')).toEqual({
+    name: 'one', directory: '/repo', location: { scope: 'project', source: 'agents' },
+  });
+  expect(skillDeletionTarget(skill, '/other')).toBeNull();
+  expect(skillDeletionTarget({ ...skill, name: 'other' }, '/repo')).toBeNull();
+  expect(skillDeletionTarget({ ...skill, scope: 'user', path: '/home/me/.agents/skills/one/SKILL.md' }, '/repo')?.location)
+    .toEqual({ scope: 'user', source: 'agents' });
 });
 
 test('skill refresh preserves newer editor text while a save is pending and switches entities', async () => {

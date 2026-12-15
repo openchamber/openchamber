@@ -94,17 +94,18 @@ import { ScheduledTasksView, type ScheduledTasksLeaveReason } from '@/components
 import { MobileWorkspaceDrawer } from './MobileWorkspaceDrawer';
 import type { MobileChangesCommitRequest } from './mobileChangesCommitRequest';
 import type { MobileChangesInitialDiff } from '@/hooks/useMobileChangesNavigation';
-import { connectMobileWorkspaceOpener, shownMobileWorkspaceTabs, type MobileWorkspaceTab } from '@/lib/mobileWorkspaceTabs';
+import { connectMobileWorkspaceOpener, MobileWorkspaceContext } from '@/lib/mobileWorkspaceTabs';
+import { useMobileWorkspaceTab } from './useMobileWorkspaceTab';
 import { GuestHosts } from '@/components/layout/GuestHosts';
-import { useGuestPages, usePhoneGuestPanelModes } from '@/hooks/useGuestSurfaces';
-import { isPluginContextPanelMode, pluginModeFromId } from '@/lib/surfaces/modes';
+import { useGuestPages } from '@/hooks/useGuestSurfaces';
+import { pluginModeFromId } from '@/lib/surfaces/modes';
 import { MobileAppScope, type MobileAppActions } from './MobileAppScope';
 import { autoConnectLastInstance, getAutoConnectTargetLabel, logMobileConnectEvent, reprobeActiveConnection, resumeMobileConnection, suppressAutoConnectUntilManualConnect, type AutoConnectOutcome } from './mobileConnections';
 import { isCapacitorMobileApp, useAndroidParentSessionBack, useMobileBackHandlers, useMobileWebBackButton, useNativeMobileChrome, useNativeMobileLifecycle } from './mobileNativeChrome';
 import { reconnectAppForTransportSwitch, resetAppForRuntimeEndpointChange } from './runtimeEndpointReset';
 import { useAppFontEffects } from './useAppFontEffects';
 import { useFontsReady } from './useFontsReady';
-import { useDeepLinkSource } from './deepLinkNavigation';
+import { hasPendingSessionLink, useDeepLinkSource } from './deepLinkNavigation';
 import { useMobileDeepLinkHandlers } from './useMobileDeepLinkHandlers';
 import { useEdgeSwipe } from './useEdgeSwipe';
 import { useMobileChatInsets } from '@/lib/mobileChatInsets';
@@ -121,7 +122,6 @@ import {
 } from './ipadSidebarResize';
 import { ReceivedPagePanel } from '@/components/chat/sharePages/received/ReceivedPagePanel';
 import { focusChatInput } from '@/components/chat/composer/editor/dom';
-import { isSharedPagesSurfaceShown } from '@/components/chat/sharePages/sharedPagesShown';
 import { LazyPluginPane } from '@/components/layout/LazyPluginPane';
 
 type MobileAppProps = {
@@ -150,18 +150,7 @@ const MobileShell: React.FC<{
     if (runOverviewOpen) setSessionsSheetOpen(false);
   }, [runOverviewOpen]);
   const [workspaceOpen, setWorkspaceOpen] = React.useState(false);
-  const [workspaceTab, setWorkspaceTab] = React.useState<MobileWorkspaceTab>(() => {
-    const { mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs } = useUIStore.getState();
-    return shownMobileWorkspaceTabs(mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs)[0];
-  });
-  const extensionTabs = usePhoneGuestPanelModes();
-  const openWorkspace = React.useCallback(() => {
-    const { mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs } = useUIStore.getState();
-    const shown = shownMobileWorkspaceTabs(mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs, extensionTabs);
-    const pagesShown = isSharedPagesSurfaceShown();
-    setWorkspaceTab((current) => (shown.some((id) => id === current) || (current === 'pages' && pagesShown) || current === 'workflows' ? current : shown[0]));
-    setWorkspaceOpen(true);
-  }, [extensionTabs]);
+  const { workspaceTab, setWorkspaceTab, openWorkspace, lead } = useMobileWorkspaceTab(setWorkspaceOpen);
   const [openPlan, setOpenPlan] = React.useState<MobilePlan | null>(null);
   const [openReceivedPage, setOpenReceivedPage] = React.useState<{ receivedId: string; title: string } | null>(null);
 
@@ -169,11 +158,6 @@ const MobileShell: React.FC<{
   const [changesRequest, setChangesRequest] = React.useState<{ diff: MobileChangesInitialDiff } | { commit: MobileChangesCommitRequest } | null>(null);
   const pendingChangesDiff = changesRequest && 'diff' in changesRequest ? changesRequest.diff : null;
   const pendingChangesCommit = changesRequest && 'commit' in changesRequest ? changesRequest.commit : null;
-  React.useEffect(() => {
-    if (!isPluginContextPanelMode(workspaceTab) || extensionTabs.includes(workspaceTab)) return;
-    const { mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs } = useUIStore.getState();
-    setWorkspaceTab(shownMobileWorkspaceTabs(mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs, extensionTabs)[0]);
-  }, [extensionTabs, workspaceTab]);
   const openGuestPageId = useUIStore((state) => state.openGuestPageId);
   const guestPages = useGuestPages();
   const guestPage = guestPages.find((guest) => guest.id === openGuestPageId) ?? null;
@@ -539,7 +523,9 @@ const MobileShell: React.FC<{
           <main ref={chatMainRef} className="relative min-h-0 flex-1 overflow-hidden" data-page-scroll-lock="true">
             <div className="h-full w-full">
               <ErrorBoundary>
-                <ChatView registerParentSessionBack={registerParentSessionBack} />
+                <MobileWorkspaceContext.Provider value={workspaceOpen ? workspaceTab : null}>
+                  <ChatView registerParentSessionBack={registerParentSessionBack} />
+                </MobileWorkspaceContext.Provider>
               </ErrorBoundary>
             </div>
             <ErrorBoundary><RunOverview /></ErrorBoundary>
@@ -583,6 +569,7 @@ const MobileShell: React.FC<{
                 open={workspaceAsPanel ? workspaceSlide.placed : workspaceOpen} closing={!workspaceOpen}
                 onClose={closeWorkspace}
                 tab={workspaceTab}
+                lead={lead}
                 onTabChange={setWorkspaceTab}
                 registerPreviewBackHandler={registerPreviewBackHandler}
                 pendingChangesDiff={pendingChangesDiff}
@@ -1022,19 +1009,22 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
   React.useEffect(() => {
     if (!isNativeMobileApp || !isConnected || lastSessionRestoreDoneRef.current) return;
     let cancelled = false;
-    const overlayTimeoutId = window.setTimeout(() => setLastSessionRestorePending(false), 6000);
-    const attempt = beginLastSessionRestore({ selectNow: true, refresh: true });
+    const attempt = hasPendingSessionLink() ? null : beginLastSessionRestore({ selectNow: true, refresh: true });
+    const reveal = () => {
+      if (!attempt) lastSessionRestoreDoneRef.current = true;
+      setLastSessionRestorePending(false);
+    };
+    const overlayTimeoutId = window.setTimeout(reveal, 6000);
     const showSelectedSession = () => {
-      if (useSessionUIStore.getState().currentSessionId) setLastSessionRestorePending(false);
+      if (useSessionUIStore.getState().currentSessionId) reveal();
     };
     const stopWatchingSelection = useSessionUIStore.subscribe(showSelectedSession);
     showSelectedSession();
-    void (async () => {
-      const result = await attempt();
+    void attempt?.().then((result) => {
       if (cancelled) return;
       if (result !== 'failed') lastSessionRestoreDoneRef.current = true;
       setLastSessionRestorePending(false);
-    })();
+    });
     return () => {
       cancelled = true;
       stopWatchingSelection();
@@ -1090,7 +1080,7 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
   useNativePushRegistration({ enabled: isNativeMobileApp && isConnected });
   useKeepScreenAwake(isConnected);
   useNativeWidgetSync({ enabled: isNativeMobileApp && isConnected && isInitialized });
-  useDeepLinkSource({ ready: isNativeMobileApp && isConnected && isInitialized });
+  useDeepLinkSource(!isNativeMobileApp || !isConnected ? 'offline' : isInitialized ? 'initialized' : 'connected');
   const fontsReady = useFontsReady();
   usePwaInstallPrompt(fontsReady && isInitialized && isConnected && activeSurface !== 'settings');
 

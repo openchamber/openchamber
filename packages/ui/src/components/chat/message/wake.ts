@@ -1,7 +1,8 @@
 import type { IconName } from '@/components/icon/icons';
 import type { I18nKey, I18nParams } from '@/lib/i18n';
 import { readShellCompletion, shellCompletionFailed, type ShellCompletion } from '@/lib/opencode/background-shell';
-import { readDispatchedSessionResult, type DispatchedSessionResult } from '@/lib/opencode/dispatched-session';
+import type { DispatchedSessionResult } from '@/lib/opencode/dispatched-session';
+import { readShownSessionResult } from '@/components/chat/lib/timelineRoles';
 import type { Message } from '@/lib/opencode/model';
 import { readPromptOrigin } from '@/lib/opencode/prompt-origin';
 import { readSessionNotice } from '@/lib/opencode/session-notices';
@@ -62,7 +63,7 @@ export const readWake = (message: Message, t: Translate): Wake | undefined => {
         const name = run.description?.trim() || run.agent || '';
         return { icon: failedIcon(failed, run.state === 'cancelled' ? 'close-circle' : 'ai-agent'), failed, name, title: run.state === 'running' ? NAME_SLOT : t(SUBAGENT_TITLES[run.state], { title: NAME_SLOT }) };
     }
-    const session = readDispatchedSessionResult(message);
+    const session = readShownSessionResult(message);
     if (session) {
         const kind = sessionWakeFromReportOrTurn(session);
         const name = session.title?.trim() ?? '';

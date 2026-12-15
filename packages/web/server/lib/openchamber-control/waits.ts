@@ -14,6 +14,26 @@ export interface WaitActionRequest {
   resolveDirectory: () => Promise<string | null>;
 }
 
+export const dispatchWait = async ({ action, input, sessionID, extensionWaits, prWatch, resolveDirectory }: Omit<WaitActionRequest, 'extensionWaits'> & {
+  extensionWaits: WaitActionRequest['extensionWaits'] | null;
+}) => {
+  if (!sessionID) throw new OpenChamberControlError(`${action} must be called from a session`, 400);
+  try {
+    if (action === 'pr.watch' || action === 'pr.unwatch') {
+      if (!prWatch) throw new OpenChamberControlError('Waiting on a pull request is not available on this server', 503);
+      if (action === 'pr.unwatch') return await prWatch.unwatch(sessionID, input.url);
+      return await prWatch.watch({ sessionID, directory: await resolveDirectory(), url: input.url });
+    }
+    if (!extensionWaits) throw new OpenChamberControlError('Waits are not available on this server', 503);
+    return await runWaitAction({ action, input, sessionID, extensionWaits, prWatch, resolveDirectory });
+  } catch (error) {
+    if (error instanceof OpenChamberControlError) throw error;
+    const fields = controlErrorFields(error);
+    const status = z.number().int().safeParse(fields?.status);
+    throw new OpenChamberControlError(fields?.message ?? String(error), status.success ? status.data : 500);
+  }
+};
+
 const EXTENSION_WAIT_ID_PREFIX = 'wait_';
 
 const sourceSchema = z.string().trim();

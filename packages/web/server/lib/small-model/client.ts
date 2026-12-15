@@ -1,3 +1,5 @@
+import os from 'node:os';
+import path from 'node:path';
 import { OpenCode } from '@opencode/client';
 import type { ModelInfo, OpenCodeClient } from '@opencode/client';
 import type { SmallModelClient } from './contracts.js';
@@ -162,6 +164,28 @@ export function findModelInfo<ProviderID, ModelID>(models: ModelInfo[], provider
   return ofProvider.find((model) => model.id === modelID)
     ?? ofProvider.find((model) => model.modelID === modelID)
     ?? null;
+}
+
+export async function isModelMissingFromGlobalCatalog<ProviderID, ModelID>(
+  directory: string,
+  providerID: ProviderID,
+  modelID: ModelID,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const globalDir = process.env.XDG_CONFIG_HOME
+    ? path.join(process.env.XDG_CONFIG_HOME, 'opencode')
+    : path.join(os.homedir(), '.config', 'opencode');
+  if (path.resolve(directory) === path.resolve(globalDir)) return false;
+  const globalClient = getSmallModelClient(globalDir);
+  if (!globalClient) return false;
+  try {
+    if (!(await waitForLocationPlugins(globalClient, signal))) return false;
+    const models = unwrap(await globalClient.model.list(undefined, signal ? { signal } : undefined));
+    if (models.length === 0) return false;
+    return findModelInfo(models, providerID, modelID) === null;
+  } catch {
+    return false;
+  }
 }
 
 export async function readOpenCodeCatalog(directory: string | null) {

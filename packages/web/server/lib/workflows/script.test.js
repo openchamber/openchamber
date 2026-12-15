@@ -1,10 +1,69 @@
+import fsPromises from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
+import { createSavedWorkflows } from './saved.js';
 import { parseWorkflowScript, plannedPhases } from './script.js';
 
 const script = (body, meta = "{ name: 'audit-routes', description: 'Audit every route', phases: ['Find', 'Audit'] }") => `export const meta = ${meta}\n${body}`;
 
 describe('parseWorkflowScript', () => {
+  it('reads nested literals and preserves the body after comments', () => {
+    const parsed = parseWorkflowScript(`export const meta = /* header */ {
+      "name": 'sample', description: \`A } and \\u007b\`, // }
+      phases: ['Check',], concurrency: 2, extra: null,
+      args: { offset: { type: 'number', default: -1.25e2, required: true, description: undefined, }, },
+      triggers: [{ event: 'example/check', args: { dry: false, }, },],
+    } /* end */;return args.offset`);
+    expect(parsed.meta).toEqual({
+      name: 'sample', description: 'A } and {', phases: ['Check'], concurrency: 2,
+      args: { offset: { type: 'number', default: -125, required: true } },
+      triggers: [{ event: 'example/check', args: { dry: false } }],
+    });
+    expect(parsed.body).toBe('return args.offset');
+  });
+
+  it.each([
+    'extra: "value".toUpperCase()', 'extra: other', 'extra: `value ${1}`',
+    '["extra"]: 1', '...{}', 'get extra() { return 1 }', 'extra() {}',
+    'extra: [{ value: this.constructor }]', 'extra: [...[]]', 'extra: /pattern/',
+    'extra: (globalThis.marker = true)', 'extra: 1 + 2', 'extra: undefined, extra: fn()',
+  ])('rejects non-static metadata even in ignored fields: %s', (field) => {
+    expect(() => parseWorkflowScript(script('return 1', `{ name: 'x', description: 'd', ${field} }`))).toThrow(/plain object literal/);
+  });
+
+  it('lists files independently without evaluating metadata, leading code or the workflow body', async () => {
+    const saved = createSavedWorkflows({ fsPromises, path });
+    const directory = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'workflow-list-'));
+    const marker = 'workflow-list-test-marker';
+    const effect = `globalThis[Symbol.for('${marker}')] = true`;
+    try {
+      await fsPromises.mkdir(path.dirname(saved.pathOf(directory, 'valid')), { recursive: true });
+      const files = {
+        constructor: script('', `{ name: 'x', description: 'd', extra: this.constructor.constructor('return 1') }`),
+        expression: script('', `{ name: 'x', description: 'd', extra: (${effect}) }`),
+        leading: `${effect};\n${script('')}`,
+        suffix: `${script('')}(${effect})`,
+        valid: script(`${effect}; return 1`),
+      };
+      for (const [name, source] of Object.entries(files)) await fsPromises.writeFile(saved.pathOf(directory, name), source);
+      const listed = await saved.list(directory);
+      expect(globalThis[Symbol.for(marker)]).toBeUndefined();
+      expect(listed).toMatchObject([
+        { name: 'constructor', error: expect.stringMatching(/static/) },
+        { name: 'expression', error: expect.stringMatching(/static/) },
+        { name: 'leading', error: expect.stringMatching(/must start/) },
+        { name: 'suffix', error: expect.stringMatching(/static/) },
+        { name: 'valid', parsed: { body: `${effect}; return 1` } },
+      ]);
+    } finally {
+      delete globalThis[Symbol.for(marker)];
+      await fsPromises.rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it('splits meta from the body', () => {
     const parsed = parseWorkflowScript(script("phase('Find')\nconst files = await agent('List files')\nreturn files"));
     expect(parsed.meta).toEqual({ name: 'audit-routes', description: 'Audit every route', phases: ['Find', 'Audit'], args: null, triggers: [], concurrency: 1 });

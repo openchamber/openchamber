@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { RUNTIME_CONFIG_SCRIPT, RUNTIME_CONFIG_SCRIPT_PATHNAME, createRuntimeConfigGate, injectRuntimeConfig, isRuntimeConfigFrame } from './packaged-runtime-config.mjs';
+import { RUNTIME_CONFIG_SCRIPT, RUNTIME_CONFIG_SCRIPT_PATHNAME, createRuntimeConfigGate, injectRuntimeConfig, isRuntimeConfigFrame, windowCredentials } from './packaged-runtime-config.mjs';
 
 const HTML = '<html><head><script type="module" src="/assets/main.js"></script></head><body><div id="initial-loading"></div><script>late()</script></body></html>';
 
@@ -39,6 +39,20 @@ describe('runtime config script', () => {
     vm.runInNewContext(RUNTIME_CONFIG_SCRIPT, { window });
     return window;
   };
+
+  it('keeps a tokenless window isolated from the main runtime', () => {
+    for (const clientToken of [null, '', undefined]) {
+      const config = { apiBaseUrl: 'https://other.example', clientToken };
+      const window = run({ __OPENCHAMBER_READ_RUNTIME_CONFIG__: () => ({ ...config, ...windowCredentials(config, VALUES) }) });
+      assert.equal(window.__OPENCHAMBER_CLIENT_TOKEN__, undefined);
+      assert.equal(window.__OPENCHAMBER_RUNTIME_HEADERS__, undefined);
+    }
+    assert.equal(windowCredentials({ clientToken: null }, VALUES).clientToken, '');
+    assert.equal(windowCredentials({ clientToken: '' }, VALUES).clientToken, '');
+    assert.equal(windowCredentials({ clientToken: undefined }, VALUES).clientToken, VALUES.clientToken);
+    assert.equal(windowCredentials({}, VALUES).clientToken, VALUES.clientToken);
+    assert.equal(windowCredentials({ apiBaseUrl: 'https://other.example', clientToken: 'other' }, VALUES).clientToken, 'other');
+  });
 
   it('sets what the bridge returns', () => {
     const window = run({ __OPENCHAMBER_READ_RUNTIME_CONFIG__: () => VALUES });

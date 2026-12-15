@@ -244,7 +244,7 @@ const turnRows = (entry: TurnEntry, options: TimelineRowsOptions, heldKeys: read
     const lastMessage = last.kind === 'turn-message' ? entry.turn.assistantMessages.find((message) => message.info.id === last.messageId) : undefined;
     const endsWithLine = last.kind === 'turn-group' || last.kind === 'turn-fold' || (last.kind === 'turn-head' && entry.turn.userMessage.info.role !== 'user')
         || (lastMessage !== undefined && lastMessage.info.role === 'assistant' && lastMessage.info.error === undefined && visibleMessageParts(lastMessage, options.showReasoningTraces).length === 0);
-    const lineFollows = next !== undefined && next.info.role !== 'user';
+    const lineFollows = next !== undefined && (next.info.role !== 'user' || options.superseded?.plan.sessionPrompts.has(next.info.id) === true);
     if (last.kind !== 'ungrouped' && !isHiddenUserMessage(next) && !(endsWithLine && lineFollows)) rows[rows.length - 1] = { ...last, gapBelow: true };
     return rows;
 };

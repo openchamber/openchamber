@@ -867,14 +867,14 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ visible, directory, 
 
     const handleSelectTab = React.useCallback(
         (tabId: string) => {
-            if (!terminalDirectory) return;
+            if (!terminalDirectory || tabId === activeTabId) return;
             setActiveTab(terminalDirectory, tabId);
             setConnectionError(null);
             setIsFatalError(false);
             setIsReconnectPending(false);
             disconnectStream();
         },
-        [disconnectStream, terminalDirectory, setActiveTab]
+        [activeTabId, disconnectStream, terminalDirectory, setActiveTab]
     );
 
     const handleCloseTab = React.useCallback(

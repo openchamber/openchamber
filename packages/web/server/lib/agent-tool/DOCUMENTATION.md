@@ -2,6 +2,9 @@
 
 ## Purpose
 
+`watch.*` controls the current tool session's incoming reports. The owner is
+the actual invoking session, even if the call carries another context session.
+
 This module exposes OpenChamber to agents as typed OpenCode custom tools. There
 are two, because controlling sessions and driving a page are separate intents
 the user can want independently:
@@ -14,6 +17,16 @@ the user can want independently:
   it uses the caller's machine. `session.list` with `mine: true` lists owned
   children on all machines unless a target is explicit. Only `session.create`
   accepts `auto`. Session actions by ID go to the machine holding that session.
+  The tool's descriptions (and the workflow tool's script description) say
+  nothing about other machines: they are static plugin text, and a computer
+  whose machines all have agents off must not advertise them. How to use
+  another machine is session guidance, given only while one allows agents
+  (`../session-knowledge/DOCUMENTATION.md`, *Other machines*).
+  `session.create`, `session.send` and `session.fork` share the dispatch
+  allowlist, including `directionId`. The control service validates the
+  calling lead and the open direction before routing the prompt. The nested
+  `lead.digest` track schema accepts `assignmentIds` for earlier work and
+  `reportIds` for citations without importing usage.
 - `openchamber_schedule` — the `schedule.*` actions of the same control
   service, for scheduled tasks. Enabled while `agentScheduleToolEnabled` is not
   `false`. It used to be part of `openchamber`; reading settings sets it to
@@ -563,6 +576,9 @@ note in place of the raw fetch error, which an agent read as a reason to ask
 again.
 
 ## Security invariants
+
+- `pool.*` uses the calling `sessionID` even when a payload supplies another
+  context. Worker claims and outcomes belong to the server execution channel.
 
 - The callback accepts same-machine requests only and requires the current
   per-child bearer token using a timing-safe comparison. Same-machine means a

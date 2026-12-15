@@ -2,12 +2,14 @@ import { buildDispatchResultMessage, dispatchResultBody } from '../dispatch-resu
 import type { OutboxEntry } from '../node-self/outbox.js';
 import type { Delivery } from './outbox-reader.js';
 import type { NodeRecord } from './registry.js';
+import type { WatchReports } from '../watch/contracts.js';
 
 const DELIVERY_TIMEOUT_MS = 15_000;
 
 export type WorkflowAgentResults = (entry: OutboxEntry, node: NodeRecord) => Promise<Delivery>;
 
-export function createResultDelivery({ buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived, workflowAgents = () => null, fetchImpl = fetch, logger = console }: {
+export function createResultDelivery({ buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived, watchReports, workflowAgents = () => null, fetchImpl = fetch, logger = console }: {
+  watchReports?: WatchReports | undefined;
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
   isSessionArchived: (sessionId: string) => boolean | Promise<boolean>;
@@ -19,7 +21,6 @@ export function createResultDelivery({ buildOpenCodeUrl, getOpenCodeAuthHeaders,
     const { recipient } = entry;
     if (recipient.kind === 'workflow-agent') return workflowAgents()?.(entry, node) ?? 'skipped';
     const parentId = recipient.sessionId;
-    const archived = await Promise.resolve(isSessionArchived(parentId)).catch(() => false);
     const message = buildDispatchResultMessage({
       sessionId: entry.metadata.sessionID,
       title: entry.metadata.title ?? '',
@@ -28,7 +29,11 @@ export function createResultDelivery({ buildOpenCodeUrl, getOpenCodeAuthHeaders,
       status: entry.metadata.status,
       origin: { kind: 'node', id: node.id, name: node.name },
       chosenByAuto: entry.metadata.chosenByAuto,
+      wakesLead: entry.metadata.wakesLead,
     });
+    if (entry.metadata.assignment) message.metadata.assignment = entry.metadata.assignment;
+    if (await watchReports?.accept(parentId, entry.id, message, entry.wake)) return 'delivered';
+    const archived = await Promise.resolve(isSessionArchived(parentId)).catch(() => false);
     const response = await fetchImpl(String(buildOpenCodeUrl(`/api/session/${encodeURIComponent(parentId)}/synthetic`, '')), {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...getOpenCodeAuthHeaders() },
@@ -40,7 +45,7 @@ export function createResultDelivery({ buildOpenCodeUrl, getOpenCodeAuthHeaders,
       logger.log?.(`[nodes] dropped the result of ${entry.sessionId} from ${node.name}: session ${parentId} no longer exists`);
       return 'parent-gone';
     }
-    if (!response.ok) throw new Error(`OpenCode took the result of ${entry.sessionId} with ${response.status}`);
+    if (!response.ok && response.status !== 409) throw new Error(`OpenCode took the result of ${entry.sessionId} with ${response.status}`);
     logger.log?.(`[nodes] delivered the ${entry.metadata.state} result of ${entry.sessionId} from ${node.name} to ${parentId}`);
     return 'delivered';
   };

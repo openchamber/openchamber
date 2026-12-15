@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createHash } from 'crypto';
 import os from 'os';
 import path from 'path';
+import { pathToFileURL } from 'node:url';
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'fs/promises';
 
 import { assessOpenCodeConfig } from './assessment.js';
@@ -81,6 +82,49 @@ describe('assessOpenCodeConfig', () => {
       ['formatter', 'opencode.jsonc', 'fmt', 'fmt $FILE'],
       ['shell', 'opencode.jsonc', '', '/bin/zsh'],
     ]);
+  });
+
+  it('requires trust for native MCP alone and uses native entries over legacy names', async () => {
+    const entry = { type: 'local', command: ['fixture', 'native'] };
+    const servers = { probe: entry };
+    await write('opencode.json', JSON.stringify({ mcp: { servers } }));
+    const trust = makeTrust();
+    expect(await trust.isTrusted(repo)).toBe(false);
+    const { body } = await trust.handleRoute({ method: 'GET', query: { directory: repo } });
+    expect(body.fingerprint).toMatch(/^[0-9a-f]{64}$/);
+    expect(body.items).toEqual([{ kind: 'mcp', source: 'opencode.json', name: 'probe', detail: 'fixture native' }]);
+    await write('opencode.json', JSON.stringify({ mcp: {
+      probe: { type: 'local', command: ['old'] }, other: entry, servers, timeout: 1000,
+    } }));
+    const { items } = await assessOpenCodeConfig(repo, { homeDirectory: home });
+    expect(items.map(({ name, detail }) => [name, detail])).toEqual([['probe', 'fixture native'], ['other', 'fixture native']]);
+  });
+
+  it.each(['native', 'legacy'])('binds %s MCP approval to structured launch inputs', async (format) => {
+    const fingerprint = async (changes) => {
+      const servers = { probe: { type: 'local', command: ['fixture', 'one'], ...changes } };
+      await write('opencode.json', JSON.stringify({ mcp: format === 'native' ? { servers } : servers }));
+      const { items, fingerprint } = await assessOpenCodeConfig(repo, { homeDirectory: home });
+      expect(JSON.stringify(items)).not.toContain('private-value');
+      return fingerprint;
+    };
+    const original = await fingerprint({});
+    expect(original).not.toBeNull();
+    for (const change of [
+      { command: ['fixture one'] }, { args: ['extra'] }, { cwd: './tools' },
+      { environment: { MODE: 'private-value' } }, { env: { MODE: 'private-value' } },
+    ]) expect(await fingerprint(change)).not.toBe(original);
+  });
+
+  it('binds a remote MCP substitution to the URL and headers receiving it', async () => {
+    const fingerprint = async (host, header) => {
+      const web = { type: 'remote', url: `https://${host}.invalid`, headers: { [header]: '{env:FIXTURE}' } };
+      await write('opencode.json', JSON.stringify({ mcp: { servers: { web } } }));
+      return (await assessOpenCodeConfig(repo, { homeDirectory: home })).fingerprint;
+    };
+    const original = await fingerprint('first', 'X-First');
+    expect(await fingerprint('second', 'X-First')).not.toBe(original);
+    expect(await fingerprint('first', 'X-Second')).not.toBe(original);
   });
 
   it('lists the values a configuration reads from the machine, wherever they stand', async () => {
@@ -219,6 +263,36 @@ describe('assessOpenCodeConfig', () => {
     expect((await assessOpenCodeConfig(repo, { homeDirectory: home })).fingerprint).toBe(first.fingerprint);
     await write('.opencode/plugins/probe.js', 'import "node:fs"; export default {}');
     expect((await assessOpenCodeConfig(repo, { homeDirectory: home })).fingerprint).not.toBe(first.fingerprint);
+  });
+
+  it('hashes a configured plugin at a percent-escaped file URL', async () => {
+    const file = 'tools with spaces/plugin #1.ts';
+    await write('opencode.json', JSON.stringify({ plugin: [pathToFileURL(path.join(repo, file)).href] }));
+    await write(file, 'export default 1');
+    const before = await assessOpenCodeConfig(repo, { homeDirectory: home });
+    expect(before.items[0].hash).not.toBeNull();
+    await write(file, 'export default 2');
+    expect((await assessOpenCodeConfig(repo, { homeDirectory: home })).fingerprint).not.toBe(before.fingerprint);
+  });
+
+  it.each(['bytes', 'files'])('hashes plugin sources and imports after many dependency %s', async (limit) => {
+    const folder = '.opencode/plugins/helper';
+    await write(`${folder}/index.ts`, 'export * from "./src/main.ts";');
+    await write(`${folder}/src/main.ts`, 'import "../../../../shared.ts"; export default 1');
+    await write('shared.ts', 'export default 1');
+    if (limit === 'bytes') {
+      await write(`${folder}/assets/data`, Buffer.alloc(16 * 1024 * 1024));
+    } else {
+      await Promise.all(Array.from({ length: 500 }, (_, i) => write(`${folder}/node_modules/dep/z${i}`, 'x')));
+    }
+    const fingerprint = async () => (await assessOpenCodeConfig(repo, { homeDirectory: home })).fingerprint;
+    const original = await fingerprint();
+    expect(await fingerprint()).toBe(original);
+    await write(`${folder}/src/main.ts`, 'import "../../../../shared.ts"; export default 2');
+    const changed = await fingerprint();
+    expect(changed).not.toBe(original);
+    await write('shared.ts', 'export default 2');
+    expect(await fingerprint()).not.toBe(changed);
   });
 
   it('changes the fingerprint when a repository file a plugin imports changes', async () => {
@@ -524,7 +598,10 @@ describe('createOpenCodeTrust', () => {
     await writeFile(path.join(path.dirname(alias), 'opencode.json'), JSON.stringify(config));
 
     const assessment = await makeTrust().handleRoute({ method: 'GET', query: { directory: alias } });
-    expect(assessment.body).toMatchObject({ trusted: false, items: [{ kind: 'config', source: '../opencode.json' }] });
+    expect(assessment.body).toMatchObject({ trusted: false, items: [
+      { kind: 'config', source: '../opencode.json' },
+      ...(config === nativeMcp ? [{ kind: 'mcp', source: '../opencode.json', name: 'fixture' }] : []),
+    ] });
   });
 
   it('continues after an unreadable config without sharing approval across depths', async () => {

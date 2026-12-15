@@ -29,11 +29,11 @@ export interface SqliteConnection {
   close(): void;
 }
 
-export type SqliteOpener = (dbPath: string) => SqliteConnection;
+export type SqliteOpener = (dbPath: string, options?: { immediate?: boolean }) => SqliteConnection;
 
 let opener: SqliteOpener | null | undefined;
 
-const wrap = (db: SqliteDatabase, prepare: (sql: string) => SqliteStatement): SqliteConnection => {
+const wrap = (db: SqliteDatabase, prepare: (sql: string) => SqliteStatement, immediate = false): SqliteConnection => {
   const statements = new Map<string, SqliteStatement>();
   const statement = (sql: string) => {
     let prepared = statements.get(sql);
@@ -52,7 +52,7 @@ const wrap = (db: SqliteDatabase, prepare: (sql: string) => SqliteStatement): Sq
       statement(sql).run(...params);
     },
     transaction: <T>(work: () => T) => {
-      db.exec('BEGIN');
+      db.exec(immediate ? 'BEGIN IMMEDIATE' : 'BEGIN');
       try {
         const result = work();
         db.exec('COMMIT');
@@ -76,9 +76,9 @@ export const loadSqliteOpener = () => {
   try {
     const { DatabaseSync }: typeof import('node:sqlite') = process.getBuiltinModule?.('node:sqlite') ?? require('node:sqlite');
     new DatabaseSync(':memory:').close();
-    opener = (dbPath) => {
+    opener = (dbPath, options) => {
       const db = new DatabaseSync(dbPath);
-      return wrap(db, (sql) => db.prepare(sql));
+      return wrap(db, (sql) => db.prepare(sql), options?.immediate);
     };
     return opener;
   } catch {
@@ -87,9 +87,9 @@ export const loadSqliteOpener = () => {
   try {
     const { Database }: { Database: new (dbPath: string) => BunSqliteDatabase } = require('bun:sqlite');
     new Database(':memory:').close();
-    opener = (dbPath) => {
+    opener = (dbPath, options) => {
       const db = new Database(dbPath);
-      return wrap(db, (sql) => db.query(sql));
+      return wrap(db, (sql) => db.query(sql), options?.immediate);
     };
   } catch {
     opener = null;

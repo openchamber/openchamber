@@ -57,6 +57,7 @@ import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
 import { agentStatusI18n } from './agent-status.i18n';
 import { androidWidgetsI18n } from './android-widgets.i18n';
 import { selectionApprovalI18n } from './selection-approval.i18n';
+import { pendingSteerI18n } from './pending-steer.i18n';
 import { snippetsI18n } from './snippets.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { machinesInWindowI18n } from './machines-in-window.i18n';
@@ -175,6 +176,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.projectAction.active': '프로젝트 작업 실행 중',
   ...settingsDict,
   ...selectionApprovalI18n.ko,
+  ...pendingSteerI18n.ko,
   'gitView.operation.title': 'Git 작업',
   'gitView.operation.recovery.storage': 'OpenChamber가 여기에 Git 전송 상태를 저장할 수 없습니다. 사이트 저장소를 허용하고 새로 고치세요. 그때까지 push와 pull은 일시 중지됩니다.',
   'gitView.operation.recovery.capacity': '끝나지 않은 Git 전송이 너무 많이 저장되어 있습니다. 새로 시작하기 전에 아래 항목을 확인하세요.',
@@ -2156,6 +2158,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.extensionWait.title': '{title} 대기 중',
   'chat.extensionWait.status.waking': '에이전트를 깨우는 중',
   'chat.extensionWait.actions.stop': '대기 중지',
+  'chat.extensionWait.actions.stopAll': '모두 중지',
   'chat.extensionWait.toast.stopFailed': '대기를 중지하려고 서버에 연결하지 못했습니다. 다시 시도하세요.',
   'chat.draftDirtyNotice.tooltip': '이 브랜치에 커밋되지 않은 변경 사항이 있습니다.\n새 세션의 변경 사항과 충돌할 수 있습니다. 먼저 커밋하거나 다른 워크트리를 사용하는 것이 좋습니다.',
   'chat.draftDirtyNotice.label': '커밋되지 않은 변경 사항',

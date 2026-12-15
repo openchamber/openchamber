@@ -1,4 +1,16 @@
 
+import { sanitizeRuntimeRequestHeaders } from './runtime-request-headers.mjs';
+
+export const windowCredentials = (config, defaults) => {
+  const inherit = !config?.relayHostId && !config?.explicitRuntime
+    && (config?.apiBaseUrl === undefined || config.apiBaseUrl === defaults.apiBaseUrl);
+  const token = inherit && config?.clientToken === undefined ? defaults.clientToken : config?.clientToken;
+  return {
+    clientToken: typeof token === 'string' ? token : '',
+    requestHeaders: sanitizeRuntimeRequestHeaders(config?.requestHeaders ?? (inherit ? defaults.requestHeaders : {})),
+  };
+};
+
 export const RUNTIME_CONFIG_SCRIPT_PATHNAME = '/__runtime-config.js';
 const PACKAGED_UI_ORIGIN = 'openchamber-ui://app';
 

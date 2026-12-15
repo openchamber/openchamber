@@ -14,6 +14,7 @@ import {
 import { forgetServiceFailure, stopGuestService } from './service.js';
 import { cloneGitRepository, isAllowedInstallHost, isHttpsZipUrl, parseGitInstallUrl, resolveInstallAddresses } from './clone.js';
 import { isReservedBuiltInId } from './builtins.js';
+import { isMissingOwner } from './installation-owners.js';
 import { enterpriseBlockedCapabilities } from './enterprise.js';
 import { extractZipBuffer, unwrapGuestRoot } from './extract-zip.js';
 import {
@@ -73,9 +74,12 @@ export const parseInstallRequest = (body: JsonValue | undefined) => {
 
 const persistGuest = async (guest: GuestPackage, root: string, source: 'path' | 'git' | 'zip', persistPath: string, { replace = false, origin = null, folders, portable, sync }: { replace?: boolean; origin?: GitOrigin | null; folders?: readonly string[] | undefined; portable?: ExtensionSource | null; sync?: SyncRegistration | undefined } = {}): Promise<InstallResult> => {
   if (isReservedBuiltInId(guest.id)) return { ok: false, code: 'reserved-id' };
+  const existing = await listInstalledGuests({ persistPath, underCheckoutLock: true });
   const stored = await readExtensionStore(persistPath);
   const storedRoots = await Promise.all(stored.paths.map((entry) => resolveGuestPackageRoot(entry)));
-  if (storedRoots.some((entry) => entry === root)) {
+  const registeredPath = stored.paths[storedRoots.indexOf(root)];
+  if (registeredPath) {
+    if (stored.installedIds?.[registeredPath] !== guest.id) return { ok: false, code: 'id-taken', id: guest.id };
     if (!replace) {
       return { ok: false, code: 'already-installed', id: guest.id };
     }
@@ -94,15 +98,14 @@ const persistGuest = async (guest: GuestPackage, root: string, source: 'path' | 
       }),
     };
   }
-  const existing = await listInstalledGuests({ persistPath, underCheckoutLock: true });
-  const clash = existing.find((entry) => entry.id === guest.id);
+  const clash = existing.some((entry) => entry.id === guest.id) || Object.values(stored.installedIds ?? {}).includes(guest.id);
   if (clash) {
     if (!replace) {
       return { ok: false, code: 'id-taken', id: guest.id };
     }
     const removed = await uninstallGuestUnlocked(guest.id, persistPath, true);
     if (!removed.ok) {
-      return removed;
+      return removed.code === 'not-found' ? { ok: false, code: 'id-taken', id: guest.id } : removed;
     }
   }
   let storageId: NonNullable<ExtensionStore['storageIds']>[string];
@@ -115,6 +118,7 @@ const persistGuest = async (guest: GuestPackage, root: string, source: 'path' | 
     const next = {
       ...after,
       paths: after.paths.includes(root) ? after.paths : [...after.paths, root],
+      installedIds: { ...after.installedIds, [root]: guest.id },
       sources: { ...after.sources, [root]: source },
       gitOrigins: origin ? { ...after.gitOrigins, [root]: origin } : after.gitOrigins,
       storageIds: { ...after.storageIds, [guest.id]: storageId },
@@ -128,7 +132,7 @@ const persistGuest = async (guest: GuestPackage, root: string, source: 'path' | 
   if (!published) return { ok: false, code: 'changed' };
   return {
     ok: true,
-    replaced: Boolean(clash),
+    replaced: clash,
     guest: toPublicGuest({ ...guest, source, path: root, capabilityGrants: [], enabled: true, storageId, folders: savedFolders }),
   };
 };
@@ -404,24 +408,22 @@ export const installGuest = async (request: z.infer<typeof installBodySchema>, p
   return installGuestFromPath(request.path, persistPath, { openchamberVersion, replace, folders });
 };
 
-const unregisterGuest = async (id: string, persistPath: string, preserveStorageId: boolean): Promise<{ ok: true; root: string } | InstallFailure> => {
+const unregisterGuest = async (id: string, persistPath: string, preserveStorageId: boolean): Promise<{ ok: true; root: string | null } | InstallFailure> => {
   const existing = await listInstalledGuests({ persistPath, underCheckoutLock: true });
   const guest = existing.find((entry) => entry.id === id);
-  if (!guest) {
-    return { ok: false, code: 'not-found' };
-  }
-  if (guest.source === 'bundled') {
+  if (guest?.source === 'bundled') {
     return { ok: false, code: 'bundled' };
   }
 
-  let removedRoot: string | null = null;
+  let removedRoot: string | null | undefined;
   await updateExtensionStore(persistPath, async (stored) => {
     const kept = [];
     const sources: ExtensionStore['sources'] = {};
     const gitOrigins: ExtensionStore['gitOrigins'] = {};
     for (const entry of stored.paths) {
-      const root = await resolveGuestPackageRoot(entry);
-      if (root === guest.packageRoot) {
+      const ownsId = stored.installedIds?.[entry] === id;
+      const root = ownsId && guest ? await resolveGuestPackageRoot(entry) : null;
+      if (ownsId && (root ? root === guest?.packageRoot : await isMissingOwner(entry))) {
         removedRoot = root;
         continue;
       }
@@ -433,7 +435,7 @@ const unregisterGuest = async (id: string, persistPath: string, preserveStorageI
         gitOrigins[entry] = stored.gitOrigins[entry];
       }
     }
-    if (!removedRoot) return null;
+    if (removedRoot === undefined) return null;
     const capabilityGrants = { ...(stored.capabilityGrants ?? {}) };
     delete capabilityGrants[id];
     const capabilityScopes = { ...(stored.capabilityScopes ?? {}) };
@@ -454,7 +456,7 @@ const unregisterGuest = async (id: string, persistPath: string, preserveStorageI
     delete pendingSyncRemovals[id];
     return { ...stored, paths: kept, sources, gitOrigins, capabilityGrants, capabilityScopes, disabledGuests, guestFolders, serviceSocketOverrides, storageIds, syncApprovals, importedApprovals, pendingSyncRemovals };
   }, 'user');
-  if (!removedRoot) return { ok: false, code: 'not-found' };
+  if (removedRoot === undefined) return { ok: false, code: 'not-found' };
   return { ok: true, root: removedRoot };
 };
 
@@ -468,7 +470,7 @@ const finishUninstall = async (
     await removeGuestStorage(persistPath, id);
     await removeGuestData(persistPath, id);
   }
-  if (isCopiedGuestRoot(unregistered.root, persistPath)) {
+  if (unregistered.root && isCopiedGuestRoot(unregistered.root, persistPath)) {
     await fs.rm(unregistered.root, { recursive: true, force: true });
   }
   return { ok: true };

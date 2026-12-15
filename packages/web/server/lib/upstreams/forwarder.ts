@@ -41,6 +41,7 @@ const DROPPED_REQUEST_HEADERS = new Set([
   'upgrade',
   'expect',
   'origin',
+  'sec-fetch-site',
   'referer',
   'accept-encoding',
   'proxy-connection',
@@ -48,7 +49,6 @@ const DROPPED_REQUEST_HEADERS = new Set([
 const DROPPED_REQUEST_HEADER_PREFIXES = ['x-forwarded-', 'forwarded', 'sec-websocket-'];
 
 const FORWARDED_RESPONSE_HEADERS = new Set([
-  'content-type',
   'content-length',
   'content-disposition',
   'content-range',
@@ -67,8 +67,8 @@ const FORWARDED_RESPONSE_HEADERS = new Set([
 
 const DROPPED_QUERY_PARAMETERS = ['oc_url_token', 'oc_client_token'];
 
-const PAGE_CONTENT_TYPES = /^\s*(?:text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml|application\/pdf)\b/i;
-const RAW_FILE_CONTENT_TYPES = /^\s*(?:image\/(?:png|jpeg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)|video\/[a-z0-9.+-]+|audio\/[a-z0-9.+-]+)\s*(?:;|$)/i;
+const API_CONTENT_TYPES = /^(?:application\/(?:json|x-ndjson|ndjson|octet-stream)|text\/(?:plain|event-stream))(?:[ \t]*;[ \t]*charset=(?:utf-8|"utf-8"))?$/i;
+const RAW_FILE_CONTENT_TYPES = /^(?:image\/(?:png|jpeg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)|(?:video|audio)\/[a-z0-9.+-]+)$/i;
 const RAW_FILE_ROUTE = '/api/fs/raw';
 const isRawFileRoute = (pathname: string) => pathname.toLowerCase() === RAW_FILE_ROUTE;
 
@@ -277,13 +277,15 @@ export function createUpstreamForwarder({ connections = null, requester = null, 
       res.setHeader(name, value);
     }
     res.setHeader('x-content-type-options', 'nosniff');
-    const contentType = String(upstream.headers['content-type'] ?? '');
-    if (isRawFileRoute(innerPath)) {
-      if (!RAW_FILE_CONTENT_TYPES.test(contentType)) {
-        res.setHeader('content-type', 'application/octet-stream');
-        res.setHeader('content-disposition', 'attachment');
-      }
-    } else if (contentType === '' || PAGE_CONTENT_TYPES.test(contentType)) {
+    res.appendHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    const contentType = String(upstream.headers['content-type'] ?? '').trim();
+    const raw = isRawFileRoute(innerPath);
+    if (RAW_FILE_CONTENT_TYPES.test(contentType) || (!raw && API_CONTENT_TYPES.test(contentType))) {
+      res.setHeader('content-type', contentType);
+    } else if (raw || contentType.includes(',')) {
+      res.setHeader('content-type', 'application/octet-stream');
+      res.setHeader('content-disposition', 'attachment');
+    } else {
       res.setHeader('content-type', 'text/plain; charset=utf-8');
     }
   };
@@ -389,6 +391,7 @@ export function createUpstreamForwarder({ connections = null, requester = null, 
     const agents = agentConnections();
     const upstreamRequest = http.request({
       agent: agents.agentFor(id),
+      joinDuplicateHeaders: true,
       method: req.method,
       path: `${innerPath}${search}`,
       headers: forwardRequestHeaders(req.headers, agents.hostFor(id), credential),

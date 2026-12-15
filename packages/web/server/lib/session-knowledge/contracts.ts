@@ -50,7 +50,6 @@ export interface Checkout {
 }
 
 export interface KnowledgeInput {
-  heavyRunHelper?: string | undefined;
   notes?: KnowledgeNote[] | undefined;
   plans?: KnowledgePlan[] | undefined;
   memory: MemoryIndex;
@@ -60,6 +59,7 @@ export interface KnowledgeInput {
   secrets?: boolean;
   workflows?: boolean;
   projectActions?: boolean;
+  machines?: boolean;
   checkout?: Checkout | null;
   responseStyleInstruction?: string | null | undefined;
   extensions?: string | undefined;
@@ -84,18 +84,17 @@ export interface KnowledgeSummary {
 }
 
 export interface GuidanceOptions {
-  heavyRunHelper?: string | undefined;
   linking: boolean;
   naming: boolean;
   rendering: boolean;
   secrets: boolean;
   workflows: boolean;
   projectActions: boolean;
+  machines?: boolean;
   lead?: boolean;
 }
 
 export interface SessionKnowledgeDependencies {
-  heavyRunHelper?: (directory: string) => string;
   projectContextRuntime: {
     readContext: (projectId: string) => Promise<{
       notes: KnowledgeNote[];
@@ -124,6 +123,7 @@ export interface SessionKnowledgeDependencies {
   isSecretRequestAvailable?: () => boolean | Promise<boolean>;
   isWorkflowAvailable?: () => boolean | Promise<boolean>;
   hasProjectActions?: (directory: string) => boolean | Promise<boolean>;
+  isMachineWorkAvailable?: () => boolean | Promise<boolean>;
   readExtensionInstructions?: (directory: string) => Promise<string | null>;
   readLeadBrief?: ((sessionId: string) => Promise<string | null>) | null;
   readSessionMetadata?: ((sessionId: string) => Promise<SessionMetadata | undefined>) | null;

@@ -178,6 +178,12 @@ session proposed. `workflow.save` writes a script to
 
 ## Agents on other machines
 
+Pool uses the same agent sessions and machine admission protocol. Its
+`pool_` run ids route results to the pool runtime, never to script replay.
+Local pool workers inherit permissions from the owner but keep the pool's
+original checkout if the owner moves. Both local and machine workers carry
+`metadata.openchamber.poolId` so model failover respects the approved model.
+
 `agent(prompt, { target })` takes the target the agent tool's `session.create`
 takes, parsed by the same `parseWorkTarget` (`../nodes/delegation.ts`):
 `{ kind: 'node', node: '<id or name>' }`, `{ kind: 'auto' }`, or
@@ -861,8 +867,7 @@ Rollback removes newly added own fields from the store's mutable plain objects.
 
 The shared `isString` check accepts boxed strings as well as primitive strings.
 `WorkflowText` describes the text operations the parser uses, so typing the
-parser preserves that acceptance rule. Metadata still crosses the vm boundary
-through JSON and keeps its existing plain-object, field and phase checks.
+parser preserves that acceptance rule.
 
 ### Why the worker message types follow the embedded producer
 
@@ -1136,13 +1141,12 @@ contain spaces and closing parentheses. The start time is the 20th
 space-separated field after the final `)`, so splitting anywhere earlier reads
 the wrong field.
 
-### Why the meta object is evaluated in a fresh context
+### Why the server reads meta from the syntax tree
 
-`meta` is a plain literal, so anything that needs more than a short timeout is
-not one. The literal crosses back as JSON, which makes the object belong to the
-server's realm and leaves only literal values in it. Its end is found by
-counting braces outside strings, template literals and comments, and the value
-is evaluated separately, so only its extent has to be found.
+Listing a folder reads repository files before anyone approves a run. Evaluating
+`meta` in a VM would run repository code at that point. The parser accepts only
+static values and fixed keys, including in fields the server ignores. The end
+of the object node marks where the workflow body can start.
 
 ### Why a question waits as a page and not as an OpenCode question
 

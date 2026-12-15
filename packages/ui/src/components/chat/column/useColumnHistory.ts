@@ -17,6 +17,7 @@ export const useColumnHistory = ({
     effectiveSessionDirectory,
     messageLoader,
     sessionMessages,
+    conversation,
     historyMeta,
     sessionIsWorking,
     scrollRef,
@@ -37,6 +38,7 @@ export const useColumnHistory = ({
     effectiveSessionDirectory: string | undefined;
     messageLoader: ReturnType<typeof useSessionMessageLoader>;
     sessionMessages: Array<{ info: Message; parts: Part[] }>;
+    conversation: boolean;
     historyMeta: TimelineControllerArgs['historyMeta'];
     sessionIsWorking: boolean;
     scrollRef: React.RefObject<HTMLDivElement | null>;
@@ -75,13 +77,13 @@ export const useColumnHistory = ({
     const isPinnedRef = React.useRef(isPinned);
     isPinnedRef.current = isPinned;
     React.useEffect(() => {
-        if (!active || !currentSessionId || !effectiveSessionDirectory) return;
+        if (!active || conversation || !currentSessionId || !effectiveSessionDirectory) return;
         const timer = window.setTimeout(() => {
             if (!isPinnedRef.current) return;
             messageLoader.trimHistory({ directory: effectiveSessionDirectory, sessionID: currentSessionId });
         }, HISTORY_TRIM_DELAY_MS);
         return () => window.clearTimeout(timer);
-    }, [active, currentSessionId, effectiveSessionDirectory, messageLoader, sessionIsWorking, newestTurnId]);
+    }, [active, conversation, currentSessionId, effectiveSessionDirectory, messageLoader, sessionIsWorking, newestTurnId]);
     React.useEffect(() => {
         if (isPinned || !currentSessionId || !effectiveSessionDirectory) return;
         return messageLoader.retainSessionHistory({ directory: effectiveSessionDirectory, sessionID: currentSessionId }, 'browsing');

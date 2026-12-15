@@ -2,6 +2,9 @@
 
 ## Purpose
 
+The `watch.*` actions operate on the calling session only. `../watch` owns
+the report policy, cursor reads, scheduled delivery and usage subscriptions.
+
 This module owns the typed control contract shared by the OpenChamber CLI and
 the managed OpenCode `openchamber` tool. Both adapters delegate to
 `createOpenChamberControlService()`; neither adapter may call or spawn the
@@ -112,7 +115,9 @@ constructor retains its existing `Object.assign` behavior.
   archives the user's sessions. Its description states what it can do and
   sets no workflow; when to clean up is the lead rules' call
   (`../session-lead/guidance.ts`). `lead.brief` and
-  `lead.digest` go to `../session-lead/` (`leadActions`).
+  `lead.digest` and `lead.decisions` go to `../session-lead/` (`leadActions`).
+  The user reads `lead.overview` and `lead.readBrief`, requests `lead.refreshOverview` while viewing
+  it and opts into independent review through `lead.strategy`.
 - `session-folders.ts` runs `folder.list`, `folder.create` and `folder.move`
   against the shared `../session-folders/store.ts` write queue and SSE
   broadcast (`openchamber:session-folders-changed`). Project scope keys and
@@ -371,6 +376,10 @@ constructor retains its existing `Object.assign` behavior.
   their domain operations and are composed into this service.
 
 ## Invariants
+
+- `pool.*` uses the calling tool session only. The pool runtime resolves its
+  directory from OpenCode and checks ownership before reading or mutating a
+  team. See `../pools/DOCUMENTATION.md` for the durable execution contract.
 
 - A directory whose OpenCode configuration runs untrusted code requires the
   user's approval in the app before the control service opens it. Agent-selected

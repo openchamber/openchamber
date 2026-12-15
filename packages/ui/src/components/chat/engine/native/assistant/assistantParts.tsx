@@ -21,6 +21,7 @@ import { createAssistantTextPart } from './assistantTextPart';
 import { createReasoningPart } from './reasoningPart';
 import { createSessionNotice } from './sessionNotice';
 import { TimelineNoticeView } from '../rows/timelineNotice';
+import { createPartMotions } from './partMotion';
 
 type PartsInput = {
     slice?: MessageSlice | null;
@@ -92,6 +93,7 @@ function syncSelectionMark(view: TextView, context: NativeContext, key: string |
 export function createAssistantParts(content: HTMLDivElement, end: Comment, onShowPopup: (content: ToolPopupContent) => void) {
     const parts = new Map<string, PartView>();
     const textRef: RefObject<HTMLDivElement | null> = { current: null };
+    const motions = createPartMotions<PartView>();
 
     return {
         textRef,
@@ -116,11 +118,12 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                 const key = `${messageId}:${id}`;
                 seen.add(key);
                 // SAFETY: Each key starts with a distinct renderer kind; that renderer owns its entry until disposal.
-                let view = parts.get(key) as T | undefined;
+                let view = (parts.get(key) ?? motions.revive(key)) as T | undefined;
                 if (!view) {
                     view = create();
-                    parts.set(key, view);
+                    motions.enter(view.node);
                 }
+                parts.set(key, view);
                 answer.push(view.node);
                 return view;
             }
@@ -251,16 +254,17 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
 
             for (const [id, view] of parts) {
                 if (seen.has(id)) continue;
-                view.dispose();
-                view.node.remove();
                 parts.delete(id);
+                motions.leave(id, view);
             }
             if (!placedActions && input.actions?.parentNode === content) input.actions.remove();
-            patchChildren(content, answer, end);
+            patchChildren(content, motions.keepPlace(content, answer), end);
+            motions.settle();
             textRef.current = lastText;
             return lastTextIndex;
         },
         dispose() {
+            motions.dispose();
             for (const part of parts.values()) part.dispose();
             parts.clear();
         },

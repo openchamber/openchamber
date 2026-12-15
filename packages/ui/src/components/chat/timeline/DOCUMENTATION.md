@@ -41,21 +41,18 @@ A new user message needs its animation flag on its first render so it starts at 
 
 The assistant message carries the variant used to run the turn. The first available assistant variant represents the selection shared by later steps and is available before the final answer exists.
 
-### Why folds move rows and not a height
+### Why folds move a height and not rows
 
-A fold's content is separate list rows, so no element's height can be animated.
-`foldMotion.ts` compares row positions before the toggle and one frame after, once
-the list has placed the new rows, then glides the rows below and clips the opened
-ones along the same edge. Closed rows are unmounted at once, so inert copies
-without identity attributes or embeds are clipped away in an overlay outside the
-scroller, and the content clips its overflow meanwhile: neither may add scroll range. It animates the
-list's row containers, because their `contain: paint` cuts off moved content.
-Every animation shares one start time and holds its end until all are removed
-together, or a copy that ends a frame early is drawn whole under a closed fold.
-A group that closes itself when its work ends moves the same way: `RowsSnapshot`
-reads the old positions in `getSnapshotBeforeUpdate`, the only point after the new
-rows are known and before the DOM changes. Following the end shifts the fold line
-itself then, so closing glides every row from where it was.
+A fold's content is separate list rows, and the list wraps the ones that open
+or leave in one box whose height springs (`engine/rowMotion.ts`). The rejected
+alternative moved the rows instead: it compared row positions before and after
+the change, slid the rows below with transforms and faded inert copies of the
+closed rows in an overlay outside the scroller. The maintainer wants the
+transcript to move like opencode-rune's, where a fold glides open and closed.
+The motion is decided before the rows change: a toggle names its line, and a
+group or turn that closes by itself is found by `RowsSnapshot` in
+`getSnapshotBeforeUpdate`, the only point after the new rows are known and
+before the list applies them.
 
 ### Why the nesting indent is an inherited property and not a descendant selector
 

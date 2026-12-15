@@ -6,6 +6,8 @@ The webview renders the shared OpenChamber UI inside a VS Code webview frame. `m
 
 ## Invariants
 
+- All inbound bridge traffic goes through `onHostMessage`. VS Code posts from the same-origin wrapper and masks `window.parent`, so the listener checks the sender's direct child windows for this webview. Messages from nested pages stay outside the bridge.
+
 - A broken webview slot can make `acquireVsCodeApi()` return undefined (Cursor after an extension update, VSCodium, headless). The bridge substitutes a no-op API that warns once and drops messages, and posts `webview:ready` once per document so the host retires streams left by a previous document after a reload or a move between windows.
 - Messages the host does not answer go through `postBridgeNotification`. The request path keeps one pending entry per call until a response arrives, so a fire-and-forget message sent on that path leaks an entry on every call.
 - A native session tab opens the session id or draft target provided by its custom editor document. The host owns restoration and waits for the editor to select the session before requesting notification reply focus or opening a run overview. Composer text and comments in native drafts use the tab's draft id.

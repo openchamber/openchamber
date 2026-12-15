@@ -20,6 +20,10 @@ origin. The transcript owns the row, its position and its lifetime.
   sent prompt redraws its parts; starting unmeasured dropped Show more for a
   frame, the row shrank under the end, and the browser cut the send's follow
   glide short, which then started again from rest.
+- Collapsed text measures in a microtask after it is drawn, before the first
+  paint, and again on the next frame. Unmeasured text counts as one line, so
+  the quote cards that fit beside one line showed for a frame and widened the
+  bubble before the measure hid them.
 - Native row views receive live presentation state through `NativeContext`.
   Attachment citations and the attachment tiles resolve the same preview
   target before opening a file, navigating to an item, or showing a dialog.
@@ -28,6 +32,10 @@ origin. The transcript owns the row, its position and its lifetime.
   unchanged parts keep their DOM nodes so text selection and focus survive.
 - The native action strip renders last in the shell. A text prompt and its
   origin link mount no row islands when the menu or sheet is closed.
+- A steer waiting in the inbox (pending, echoed by the server) lists Edit,
+  Send after the current reply and Delete first in its More menu and sheet;
+  they call `sync/pending-steer-actions.ts` with the composer that takes text
+  back from this transcript (`composerTarget`). History actions stay locked.
 - The origin title follows the newest live source session across directories,
   with the title carried by the prompt as a fallback. The row subscribes only
   while it shows an origin and unsubscribes when that origin changes or leaves.

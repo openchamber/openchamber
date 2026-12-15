@@ -174,6 +174,7 @@ type ReceivedPageChangedEvent = { type: 'received-page-changed' } & z.infer<type
 type TrackedItemsChangedEvent = { type: 'tracked-items-changed'; records: z.infer<typeof trackedItemRecordsSchema> };
 
 const eventStreamReadySchema = z.object({ connectionId: z.string().min(1).optional() });
+const sessionChangedSchema = z.object({ sessionId: z.string().min(1) });
 const sourceControlActivitySchema = z.object({ directory: z.string().min(1) });
 const spaceStreamConnectedSchema = z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/), status: z.literal('connected') });
 const nodeQueueStreamConnectedSchema = z.object({ nodeId: z.string().regex(/^[0-9a-f]{12}$/), status: z.literal('connected') });
@@ -183,6 +184,7 @@ type OpenChamberEvent =
   | { type: 'terminal-sessions-changed' }
   | { type: 'notification'; payload: z.infer<typeof notificationPropertiesSchema> }
   | { type: 'event-stream-ready'; connectionId: string | null }
+  | { type: 'watch-changed' | 'lead-overview-changed'; sessionId: string }
   | TrackedItemsChangedEvent
   | { type: 'source-control-activity'; directory: string }
   | RoutingUpdatedEvent
@@ -548,6 +550,13 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
   if (envelope.type === 'openchamber:limit-failover') {
     const parsed = limitFailoverSchema.safeParse(envelope.properties);
     if (parsed.success) for (const listener of listeners) listener({ type: 'limit-failover', failover: parsed.data });
+    return;
+  }
+
+  if (envelope.type === 'openchamber:watch-changed' || envelope.type === 'openchamber:lead-overview-changed') {
+    const parsed = sessionChangedSchema.safeParse(envelope.properties);
+    const type = envelope.type === 'openchamber:watch-changed' ? 'watch-changed' : 'lead-overview-changed';
+    if (parsed.success) for (const listener of listeners) listener({ type, ...parsed.data });
     return;
   }
 

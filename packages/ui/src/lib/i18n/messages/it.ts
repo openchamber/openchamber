@@ -56,6 +56,7 @@ import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
 import { agentStatusI18n } from './agent-status.i18n';
 import { androidWidgetsI18n } from './android-widgets.i18n';
 import { selectionApprovalI18n } from './selection-approval.i18n';
+import { pendingSteerI18n } from './pending-steer.i18n';
 import { snippetsI18n } from './snippets.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { machinesInWindowI18n } from './machines-in-window.i18n';
@@ -173,6 +174,7 @@ export const dict = {
   'sessions.sidebar.projectAction.active': "Azione del progetto attiva",
   ...settingsDict,
   ...selectionApprovalI18n.it,
+  ...pendingSteerI18n.it,
   'gitView.operation.title': "Operazione Git",
   'gitView.operation.recovery.storage': "OpenChamber non può salvare qui lo stato dei trasferimenti Git. Consenti l’archiviazione del sito e ricarica; push e pull restano sospesi fino ad allora.",
   'gitView.operation.recovery.capacity': "Sono salvati troppi trasferimenti Git incompleti. Controlla quelli qui sotto prima di avviarne un altro.",
@@ -1894,6 +1896,7 @@ export const dict = {
   'chat.extensionWait.title': "In attesa di {title}",
   'chat.extensionWait.status.waking': "risveglio dell'agente",
   'chat.extensionWait.actions.stop': "Smetti di attendere",
+  'chat.extensionWait.actions.stopAll': 'Smetti di attendere tutto',
   'chat.extensionWait.toast.stopFailed': "Impossibile raggiungere il server per interrompere l'attesa. Riprova.",
   'chat.draftDirtyNotice.tooltip': "Hai modifiche non incluse in un commit su questo branch.\nUna nuova sessione potrebbe entrare in conflitto. Potresti volerle prima includere in un commit o usare un altro worktree.",
   'chat.draftDirtyNotice.label': "Modifiche non committate",

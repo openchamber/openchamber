@@ -13,7 +13,7 @@ export const OPERATOR_CHILD_RULES = [
 ];
 
 export const OPERATOR_CHILD_STATUS_NOTE = [
-  `End every turn by calling ${REPORT_TOOL}, because that agent acts on the state you give: it is woken for a result or a question and left alone while you wait.`,
+  `End every turn by calling ${REPORT_TOOL}. The owner may batch routine results. Decisions and failures go through immediately.`,
   '- done: what was done and the proof that it works.',
   '- waiting: only when something you started will wake you (a background shell command, a subagent, wait.start). Name it and say how many minutes it should take.',
   '- needs-decision: the question in plain text, because your answer is the only way to ask.',

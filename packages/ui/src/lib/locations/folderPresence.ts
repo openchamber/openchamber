@@ -116,14 +116,14 @@ export const useFolderGone = (directory: string | null | undefined): boolean => 
   return useFolderPresenceStore((state) => Boolean(key && state.missing.has(key)));
 };
 
-export const useCheckedFolders = (directories: readonly string[]): void => {
+export const useCheckedFolders = (directories: readonly string[], recheckOn?: unknown): void => {
   React.useEffect(() => {
     if (directories.length === 0) return;
     const check = () => { void checkFolders(directories); };
     check();
     window.addEventListener('focus', check);
     return () => window.removeEventListener('focus', check);
-  }, [directories]);
+  }, [directories, recheckOn]);
 };
 
 export const useWatchedFolderGone = (directory: string | null | undefined): boolean => {

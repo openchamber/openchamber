@@ -57,6 +57,7 @@ import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
 import { agentStatusI18n } from './agent-status.i18n';
 import { androidWidgetsI18n } from './android-widgets.i18n';
 import { selectionApprovalI18n } from './selection-approval.i18n';
+import { pendingSteerI18n } from './pending-steer.i18n';
 import { snippetsI18n } from './snippets.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { machinesInWindowI18n } from './machines-in-window.i18n';
@@ -175,6 +176,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.projectAction.active': 'Ação do projeto em execução',
   ...settingsDict,
   ...selectionApprovalI18n['pt-BR'],
+  ...pendingSteerI18n['pt-BR'],
   'gitView.context.configure': 'Configurar repositório',
   'gitView.context.description': 'Remotos que a identidade do repositório não alcança e acesso para submódulos e Git LFS. As identidades ficam nas configurações do Git.',
   'gitView.context.needsAttention': 'Requer atenção',
@@ -2124,6 +2126,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.extensionWait.title': 'Aguardando {title}',
   'chat.extensionWait.status.waking': 'acordando o agente',
   'chat.extensionWait.actions.stop': 'Parar de esperar',
+  'chat.extensionWait.actions.stopAll': 'Parar todas',
   'chat.extensionWait.toast.stopFailed': 'Não foi possível contatar o servidor para parar de esperar. Tente novamente.',
   'chat.draftDirtyNotice.tooltip': 'Você tem alterações sem commit nesta branch.\nUma nova sessão pode entrar em conflito com elas. Talvez seja melhor fazer commit delas primeiro ou usar outro worktree.',
   'chat.draftDirtyNotice.label': 'Alterações sem commit',

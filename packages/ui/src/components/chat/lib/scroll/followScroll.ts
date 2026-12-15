@@ -1,7 +1,3 @@
-export const resolveFollowGlideTarget = (end: number, scroll: number): number | null => (
-    end - scroll <= 1 ? null : Math.max(0, end)
-);
-
 export const resolveFollowStop = (
     target: number,
     stop: { readonly limit: number; readonly bottom: number },
@@ -34,7 +30,7 @@ export const pinEndAtRest = (node: HTMLElement): void => {
 };
 
 let reducedMotionQuery: MediaQueryList | null | undefined;
-export const prefersReducedMotion = (): boolean => {
+const prefersReducedMotion = (): boolean => {
     if (reducedMotionQuery === undefined) {
         const browserWindow = globalThis.window;
         reducedMotionQuery = browserWindow?.matchMedia

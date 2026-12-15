@@ -182,7 +182,7 @@ describe('mobile HTTP headers', () => {
       expect((await runtimeFetch('/api/config/settings')).ok).toBe(true);
       const session = requests.find((request) => request.url === `${url}/auth/session`);
       expect(session?.headers.get('Authorization')).toBe('Bearer client-token');
-      expect(requests[0].headers.has('Authorization')).toBe(false);
+      expect(requests.filter((request) => request.url.endsWith('/health')).every(({ headers }) => !headers.has('Authorization'))).toBe(true);
       expect(requests.filter((request) => requestOrigin(request.url) === url).every((request) => request.headers.get('CF-Access-Client-Id') === 'client-id')).toBe(true);
 
       await upsertMobileConnection({ label: 'Other', candidates: [{ kind: 'direct', url: 'https://other.example' }] });
@@ -730,6 +730,35 @@ describe('mobile connection storage', () => {
     }
   });
 });
+
+for (const identity of [{ serverId: 'saved' }, { pushServerId: 'saved' }]) {
+  test(`auto-connect and warm resume require the saved ${Object.keys(identity)[0]} before sending a bearer`, async () => {
+    installTestWindow();
+    const url = 'https://runtime.example';
+    let serverId: string | undefined = 'other';
+    const requests: [string, string | null][] = [];
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (path === '/health' || path === '/auth/session') requests.push([path, new Headers(init?.headers).get('Authorization')]);
+      return Response.json(path === '/health' ? { serverId } : { authenticated: true });
+    });
+    try {
+      await upsertMobileConnection({ ...identity, label: 'Saved', candidates: [{ kind: 'direct', url }], clientToken: 'fixture' });
+      expect((await autoConnectLastInstance()).status).toBe('unreachable');
+      expect(requests.splice(0)).toEqual([['/health', null]]);
+      serverId = 'saved';
+      expect((await autoConnectLastInstance()).status).toBe('connected');
+      expect(requests.splice(0)).toEqual([['/health', null], ['/auth/session', 'Bearer fixture']]);
+      serverId = undefined;
+      expect(await resumeMobileConnection(true, () => true)).toBe('identity-mismatch');
+      expect(requests).toEqual([['/health', null]]);
+    } finally {
+      switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+      fetchSpy.mockRestore();
+      restoreGlobals();
+    }
+  });
+}
 
 describe('validateMobileConnectionSession', () => {
   test('accepts a reachable authenticated runtime', async () => {

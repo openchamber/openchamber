@@ -5,9 +5,7 @@ description: Bir işin tamamını tek bir oturuma verin, diğer oturumları sizi
 
 # Liderler
 
-Lider, bir projede tek bir iş kolunu üstlenen oturumdur, örneğin "sunucuyu TypeScript'e taşımak" ya da "issue listesini düzenli tutmak". Siz liderle konuşursunuz, gerisini lider halleder: işin parçalarını kendi oturumlarına verir, geri geleni kontrol eder ve sohbetin üstünde sizin için kısa bir özet tutar.
-
-Bir iş tek bir konuşmaya sığmayacak kadar büyükse ve günlerce sürüyorsa lider kullanın. Lider olmadan bir düzine oturumu kendiniz yürütür, hangisinin ne yaptığını aklınızda tutar ve işi gerçekten yapıp yapmadığını görmek için her yanıtı okursunuz. Bu takibi lider yapar, siz de durumun ne olduğunu gösteren tek bir yere dönersiniz.
+Birden fazla oturumu tek bir konuşmadan yönetin. Lidere istediğiniz sonucu ve nasıl doğrulanacağını anlatın. Lider işi dağıtır, kanıtları inceler ve size düşen kararları sorar.
 
 ## Lider oluşturma
 
@@ -16,15 +14,17 @@ Bir iş tek bir konuşmaya sığmayacak kadar büyükse ve günlerce sürüyorsa
    - projenin menüsünü açın ve **Yeni lider** seçeneğini seçin
    - <kbd>⇧</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd> tuşlarına basın (Windows ve Linux'ta <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Alt</kbd><kbd>L</kbd>) ya da komut paletinden **Yeni lider** komutunu çalıştırın
 2. İşi ve istediğiniz sonucu anlatın, örneğin: "Sunucunun TypeScript'e taşınmasını üstlen. `server/` altındaki her dosya TypeScript olduğunda ve testler geçtiğinde iş bitmiş sayılır."
-3. Gönderin.
+3. Gönderin. Her iş türü için kullanılacak modelleri kararlaştırın. İlk mesajınıza şu koşulu ekleyebilirsiniz: “Herkese açık bir API’yi değiştirmeden önce bana sor.”
 
 Taslak sizi alışılmış soru yerine **Bu lider neyi üstlenecek?** sorusuyla karşılar, böylece göndermeden önce bunun bir lider olduğunu anlarsınız. Normal bir taslağa başladıysanız aynı kısayol onu lidere çevirir ve geri alır, yazdıklarınız da kalır.
 
-Mevcut bir oturum da lider olabilir: kenar çubuğunda menüsünü açın ve **Bu oturumu lider yap** seçeneğini seçin. Oturum geçmişini korur. Aynı menüdeki **Normal oturuma çevir** onu eski haline döndürür.
+Mevcut bir oturum da lider olabilir: kenar çubuğunda menüsünü açın ve **Bu oturumu lider yap** seçeneğini seçin. Oturum geçmişini korur. Aynı menüdeki **Normal oturuma çevir** onu eski haline döndürür. Oturumu yeniden lider yaparsanız görev özeti korunur.
 
-Lider, kenar çubuğunda ok yerine bayraklı bir dağ zirvesi gösterir. İmleçle üzerine geldiğinizde ok geri gelir, böylece altındaki oturumları yine açabilirsiniz.
+Kenar çubuğu ve sekmelerdeki robotu ve rengi değiştirmek için liderin menüsünden **Görünüm** seçeneğini açın.
 
-## Lider ne yapar
+## Liderle konuşma
+
+İş sürerken **Sohbet** bölümünde planı değiştirebilirsiniz. Yeni isteğin öncekinin yerine geçip geçmediğini belirtin: “Önce sunucuyu bitir, sonra komut satırı araçlarını kontrol et.” Konuşmanın üstündeki **Etkinlik** bölümünde arka plandaki işleri ve raporları görürsünüz. Lider sohbete yalnızca sonucu gönderebilir.
 
 - **İş koluna ad verir.** Oturumu işe göre yeniden adlandırır, böylece onu kenar çubuğunda, sekmelerde ve aramada konusuna göre bulursunuz. Kendi verdiğiniz bir ad olduğu gibi kalır.
 - **Adımları değil, sonuçları dağıtır.** İşin her parçası, ulaşması gereken sonuçla birlikte ayrı bir oturuma gider, örneğin "giriş zaman aşımını bul ve düzelt", ve adımları o oturum kendisi belirler. Bu oturumlar kenar çubuğunda liderin altında durur. Onları açıp okuyabilirsiniz; biriyle konuşmak isterseniz oturumun menüsündeki **Devral** onu sizin oturumunuz yapar.
@@ -32,18 +32,38 @@ Lider, kenar çubuğunda ok yerine bayraklı bir dağ zirvesi gösterir. İmleç
 - **Toparlar.** Bir oturum bir worktree'de çalıştıysa ve işi yerine ulaştıysa o worktree'yi kaldırır. Oturum, okuyabilmeniz için yerinde kalır.
 - **Size yalnızca önemli olanı sorar.** Yanıt projenizde göreceğiniz şeyi değiştirmedikçe ve iki makul seçenek gerçekten birbirinden ayrılmadıkça kendisi karar verir. Bir değişikliğin büyük olması tek başına soru sormak için bir neden değildir. Oturumlarının soruları size değil lidere gider ve size yalnızca aynı ölçütü geçerlerse ulaşır.
 
-## Özet
+## İşi takip etme
 
-Özet, liderin sizin için tuttuğu durum notudur. Oturum başlığının hemen altındaki bir satırda durur ve liderin şu anda ne üzerinde çalıştığını ve en son ne zaman güncellediğini gösterir. Tam özeti sohbetin üstünde açmak için satırı seçin:
+Konuşmanın üstünde **Genel bakışı aç** seçeneğine basın. Yanındaki sayı yanıt bekleyen soruları gösterir.
 
-- **Seni bekliyor**: her biri seçebileceğiniz yanıtlarla birlikte en fazla üç soru
-- **Şimdi**: süren her iş parçası için bir satır
-- **Son mesajından beri yeni**: yalnızca tabloyu değiştiren şeyler
-- **Öneriler**: liderin, ona verdiğiniz işin dışında yapmaya değer bulduğu en fazla üç şey
+- **Tüm çalışma alanları** işin tamamını gösterir. Değişiklikleri, sonuçları ve kararları görmek için bir alan seçin. **Agent'ler** bölümünden oturumları tek tek açabilirsiniz. **Subagent'ler** sekmesi tüm ekibin oturumlarını gösterir.
+- Hedefleri, kuralları, izinleri ve sorumluları görmek için paneli genişletip kenar çubuğunda **Görev özeti** seçeneğini açın. Telefonda liderden bunu sohbette göstermesini isteyin. Değişiklikleri de oradan iletin.
 
-Sizi bekleyen bir şey olduğunda satır kaç sorunun beklediğini gösterir. Her soru için bir yanıt seçin; liderin önerdiği yanıt en başta durur ve **Önerilen** olarak işaretlenir. Kendi sözlerinizle söylemek için sorudaki **Not ekle** seçeneğini seçin ve yalnızca notla ya da bir seçimle birlikte yanıt verin. Her sorunun notsuz bir seçimi olduğunda yanıtlarınız hemen lidere gider; not varsa **Gönder**'e basın. Lider yanıtınızı aldığında soruyu kaldırır.
+Alttaki sayılar seçili alanı veya tüm işi kapsar. Üç ajan aynı anda bir saat çalışırsa bu süre bir saat sayılır. Erişilemeyen makinelerdeki ajanların durumu bilinmeyebilir.
+
+### Soruları yanıtlama
+
+**Seni bekliyor** bölümünde bir seçenek belirleyin veya yalnızca not yazın. Son seçim tüm yanıtları otomatik gönderebilir. **Gönder** görünürse hazır yanıtları iletmek için basın.
 
 **Öneriler** bölümünde **Kabul et**, lidere öneriyle devam etmesini söyler; **Reddet** ise öneriyi geri çevirir, böylece lider onu bir daha önermez. Seçimleriniz yanıtlarınızla birlikte lidere gider.
+
+### Özet ne zaman görünür?
+
+Genel bakış açıkken OpenChamber yeni raporlardan, sonuçlardan ve kararlardan bir **Özet** oluşturabilir. **Ayarlar → Session'lar → Küçük Model** yolundan bir model seçin veya OpenCode’da başlık modeli ayarlayın. İkisi de yoksa alanları ve raporları okuyabilirsiniz. Sohbet modeli onların yerine kullanılmaz.
+
+Özet oluşturmak token harcar. Yeni bilgi ve eksiksiz kaynaklar gerekir. Denemeler arasında en az 15 dakika geçer. Güncelleme başarısız olursa önceki özet kalır. Saate bakın ve daha yeni sonuçlar için çalışma alanını açın.
+
+## İşi dağıtma
+
+- **Doğrudan görev**: “Oturum açma zaman aşımını düzelt ve testi göster.” Oturum kendiliğinden rapor verir. Lider test sırasında başka işlere devam edebilir.
+- **Watch**: “Raporları on dakikada bir grupla, hataları ve karar gerektiren durumları hemen bildir.” Son sonuç da gruba girer. Yalnızca müdahale gerektiğinde bildirim isterseniz olağan tamamlanmalar lideri uyandırmadan Etkinlik bölümünde kalır. Ne zaman inceleneceklerini belirtin.
+- **Wait**: “Derleme teste hazır olunca haber ver.” Bir betik her seferinde modeli çağırmadan koşulu kontrol eder. Koşul gerçekleştiğinde, hata olduğunda veya süre dolduğunda lideri bir kez uyandırır.
+- **Görev havuzu (Pool)**: Kalıcı bir ekip istediğinizi açıkça söyleyin. Örneğin üç ajandan biri inceleme yapabilir. Rolleri ve modelleri kararlaştırın. Ajanlar ön koşullar tamamlandıkça görev alır. Genel bakışta görevleri ve engelleri görebilirsiniz.
+- **[İş akışları](/tr/workflows/)**: “Her paketi ayrı incele ve sonuçları karşılaştır.” Çok sayıda benzer görev için planı ve her aşamanın modelini kararlaştırın. **Ayarlar → Genel → OpenChamber Araçları → Çalıştırmaları onayım olmadan başlat → Liderler için** yalnızca ayrı onay tıklamasını kaldırır.
+
+## Stratejiyi gözden geçirme
+
+Genel bakışta **Ayarlar** menüsünden **Strateji incelemesi** seçeneğini açın. Başlangıçta kapalıdır. Liderin modeli her üç saatlik etkin çalışmanın ardından görev özetini, kararları ve kanıtları sohbet geçmişi olmadan inceler. Bunun için ek model çağrıları yapılır. Lider önerileri sonuçlarla karşılaştırır. Seçeneği kapatmak sayacı duraklatır ve süren incelemeyi iptal eder.
 
 ## Bir oturumu lidere devretme
 
@@ -51,7 +71,7 @@ Kendi başlattığınız bir oturumu bir lidere verebilirsiniz, örneğin liderd
 
 Oturum liderin altına taşınır. Lider oturumu okur, ne için olduğunu anlar ve kendi işlerinden biri gibi sonuna kadar götürür. Artık o oturumla konuşmazsınız; menüsündeki **Devral** onu size geri verir. Oturum hâlâ çalışıyorsa lider, oturum bittiğinde yanıtını alır.
 
-## Görev tanımı
+## Görev özeti
 
 Lider ayrıca bir görev tanımı tutar: hedefiniz ve üzerinde anlaştığınız sonuçlar sizin kelimelerinizle, uyduğu kurallar (sizinkiler ve kendi hatalarından öğrendikleri) ve her iş parçası ile ondan beklenen sonuç. Bu, liderin işin ne için yapıldığına dair hafızasıdır, bu yüzden konuşma ne kadar uzarsa uzasın aynı kalır.
 
@@ -67,13 +87,13 @@ Bu yüzden bir lider, sağlayıcısının önbelleği tuttuğu süreden daha uzu
 
 Sıcak tuttuğunuz bir oturum hiçbir zaman bu şekilde kısaltılmaz. Çalışmakta olan ya da arşivlenmiş liderlere ve kısa konuşmalara dokunulmaz.
 
-## İş akışları
-
-Bir lider büyük bir işi bir [iş akışına](/tr/workflows/) bölebilir. **Ayarlar → Genel → OpenChamber Araçları** içindeki **Çalıştırmaları onayım olmadan başlat** ayarında **Liderler için** seçeneğini seçerseniz liderin başlattığı çalıştırmalar hemen başlar, diğer tüm oturumlar ise yine tıklamanızı bekler.
+Tüm liderler için **Ayarlar → Genel → OpenChamber Araçları** altında **Uyuyan lead’leri kısalt** seçeneğini kapatın. Bağlam penceresi dolduğunda OpenCode konuşmaları yine kısaltır.
 
 ## Liderlerin çalıştığı yerler
 
-Liderler, varsayılan olarak açık olan [Agent kontrol aracına](/tr/agent-control-tool/) ihtiyaç duyar. Kendi çalıştırdığınız bir OpenCode sunucusunda ayrıca [OpenChamber eklentisinin kayıtlı olması](/tr/opencode-server/#harici-yerel-bir-sunucuda-openchamber-araçlarını-etkinleştirin) gerekir. Masaüstünde, tarayıcıda ve telefonda çalışırlar. VS Code eklentisi mevcut liderleri işaretleri ve özetleriyle gösterir, ancak yeni bir lider başlatamaz.
+Liderler, varsayılan olarak açık olan [Agent kontrol aracına](/tr/agent-control-tool/) ihtiyaç duyar. Kendi çalıştırdığınız bir OpenCode sunucusunda ayrıca [OpenChamber eklentisinin kayıtlı olması](/tr/opencode-server/#openchamber-sunucuyu-nasıl-bulur) gerekir. Masaüstünde, tarayıcıda ve telefonda çalışırlar. VS Code eklentisi mevcut liderleri işaretleri ve özetleriyle gösterir, ancak yeni bir lider başlatamaz.
+
+Lider başladığı makinede kalır. [Projeyi diğer makinede hazırlayın](/tr/projects-on-machines/), **Ajanlar bu makineyi kullanabilir** seçeneğini açın ve liderden [orada oturum başlatmasını](/tr/agent-control-tool/#başka-bir-makinede-oturum-başlatma) isteyin. Dosya yollarını proje dizinine göre yazın.
 
 ## İlgili
 

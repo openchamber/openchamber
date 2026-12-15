@@ -128,6 +128,21 @@ describe('lead actions', () => {
     expect(updateMetadata).not.toHaveBeenCalled();
   });
 
+  it('reads only the current lead document for the user, including strands without the storage marker', async () => {
+    const { actions } = await setup();
+    const read = () => actions.execute('lead.readBrief', { sessionId: 'ses_lead' }, null);
+    await expect(actions.execute('lead.readBrief', { sessionId: 'ses_lead' }, 'ses_plain')).rejects.toMatchObject({ status: 403 });
+    await expect(actions.execute('lead.readBrief', { sessionId: 'ses_plain' }, null)).rejects.toMatchObject({ status: 409 });
+    expect(await read()).toEqual({ sessionId: 'ses_lead', brief: null });
+    await actions.execute('lead.brief', { brief: '# Goal', strands: [{ id: 'review', text: 'Check **mobile**' }] }, 'ses_lead');
+    const { brief } = await read();
+    expect(brief).toContain('# Goal');
+    expect(brief).toContain('### review\n\nCheck **mobile**');
+    expect(brief).not.toContain('<!--');
+    await actions.execute('lead.brief', { brief: '# Updated', strands: [{ id: 'review', close: true }] }, 'ses_lead');
+    expect((await read()).brief.trim()).toBe('# Updated');
+  });
+
   it('keeps the brief in its file, within the limit', async () => {
     const { actions, briefs } = await setup();
     const missing = await actions.execute('lead.brief', {}, 'ses_lead');

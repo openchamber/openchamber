@@ -1,4 +1,6 @@
 import { OPENCODE_CONFIG_DIR } from './opencodeConfigPaths';
+import { defaultSkillDeletionDirectory, selectedSkillDirectory } from '../../web/server/lib/opencode/skill-deletion.js';
+import { readSkillInstallationId } from '../../web/server/lib/skills-catalog/installed-skill-files.js';
 import { assertSkillSupportingFilePath, deleteSkillSupportingFile, writeSkillSupportingFile } from './skill-supporting-files';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -3417,44 +3419,24 @@ export const updateSkill = (skillName: string, updates: Record<string, unknown>,
   }
 };
 
-export const deleteSkill = (skillName: string, workingDirectory?: string): void => {
-  let deleted = false;
-  
-  if (workingDirectory) {
-    const projectDir = getProjectSkillDir(workingDirectory, skillName);
-    if (fs.existsSync(projectDir)) {
-      fs.rmSync(projectDir, { recursive: true, force: true });
-      deleted = true;
-    }
-    
-    const claudeDir = getClaudeSkillDir(workingDirectory, skillName);
-    if (fs.existsSync(claudeDir)) {
-      fs.rmSync(claudeDir, { recursive: true, force: true });
-      deleted = true;
-    }
-
-    const projectAgentsDir = getProjectAgentsSkillDir(workingDirectory, skillName);
-    if (fs.existsSync(projectAgentsDir)) {
-      fs.rmSync(projectAgentsDir, { recursive: true, force: true });
-      deleted = true;
-    }
+export const deleteSkill = (
+  skillName: string,
+  workingDirectory: string | undefined,
+  location: Pick<DiscoveredSkill, 'scope' | 'source'> & { installationId?: string | undefined },
+): string | null => {
+  const { installationId } = location;
+  if (!skillName || skillName.trim() !== skillName || skillName === '.' || skillName.includes('..')
+    || /[\\/\0:]/.test(skillName) || path.basename(skillName) !== skillName) {
+    throw new Error('Invalid skill folder name');
   }
-  
-  const userDir = getUserSkillDir(skillName);
-  if (fs.existsSync(userDir)) {
-    fs.rmSync(userDir, { recursive: true, force: true });
-    deleted = true;
-  }
-
-  const userAgentsDir = getUserAgentsSkillDir(skillName);
-  if (fs.existsSync(userAgentsDir)) {
-    fs.rmSync(userAgentsDir, { recursive: true, force: true });
-    deleted = true;
-  }
-  
-  if (!deleted) {
-    throw new Error(`Skill "${skillName}" not found`);
-  }
+  const directory = selectedSkillDirectory(location, skillName, workingDirectory, OPENCODE_CONFIG_DIR)
+    ?? defaultSkillDeletionDirectory(skillName, workingDirectory, location, OPENCODE_CONFIG_DIR);
+  const parsed = parseMdFile(path.join(directory, 'SKILL.md'));
+  if (parsed.frontmatter?.name !== skillName) throw new Error('Skill name does not match its folder');
+  const id = readSkillInstallationId(directory);
+  if (installationId && !installationId.startsWith('root:') && installationId !== id) throw new Error('The installed skill changed. Refresh the catalog.');
+  fs.rmSync(directory, { recursive: true });
+  return id;
 };
 
 const isPathInside = (candidatePath: string, parentPath: string): boolean => {

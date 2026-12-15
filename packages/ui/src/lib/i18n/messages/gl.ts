@@ -57,6 +57,7 @@ import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
 import { agentStatusI18n } from './agent-status.i18n';
 import { androidWidgetsI18n } from './android-widgets.i18n';
 import { selectionApprovalI18n } from './selection-approval.i18n';
+import { pendingSteerI18n } from './pending-steer.i18n';
 import { snippetsI18n } from './snippets.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { machinesInWindowI18n } from './machines-in-window.i18n';
@@ -174,6 +175,7 @@ export const dict: LocaleDictionary = {
   "sessions.sidebar.projectAction.active": "Acción do proxecto en curso",
   ...settingsDict,
   ...selectionApprovalI18n.gl,
+  ...pendingSteerI18n.gl,
   "gitView.context.configure": "Configurar o repositorio",
   "gitView.context.description": "Remotos que a identidade do repositorio non alcanza e acceso para submódulos e Git LFS. As identidades están nos axustes de Git.",
   "gitView.context.needsAttention": "Require atención",
@@ -2124,6 +2126,7 @@ export const dict: LocaleDictionary = {
   "chat.extensionWait.title": "Agardando {title}",
   "chat.extensionWait.status.waking": "espertando o axente",
   "chat.extensionWait.actions.stop": "Deixar de agardar",
+  "chat.extensionWait.actions.stopAll": "Deter todas",
   "chat.extensionWait.toast.stopFailed": "Non se puido contactar co servidor para deixar de agardar. Téntao de novo.",
   "chat.draftDirtyNotice.tooltip": "Tes cambios sen confirmar nesta rama.\nUnha nova sesión podería entrar en conflito con eles. Quizais queiras confirmalos primeiro ou usar outro worktree.",
   "chat.draftDirtyNotice.label": "Cambios sen confirmar",

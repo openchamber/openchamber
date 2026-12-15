@@ -56,6 +56,7 @@ import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
 import { agentStatusI18n } from './agent-status.i18n';
 import { androidWidgetsI18n } from './android-widgets.i18n';
 import { selectionApprovalI18n } from './selection-approval.i18n';
+import { pendingSteerI18n } from './pending-steer.i18n';
 import { snippetsI18n } from './snippets.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { machinesInWindowI18n } from './machines-in-window.i18n';
@@ -174,6 +175,7 @@ export const dict = {
   'sessions.sidebar.projectAction.active': 'Proje eylemi çalışıyor',
   ...settingsDict,
   ...selectionApprovalI18n.tr,
+  ...pendingSteerI18n.tr,
   ...linearIssuePickerI18n.tr,
   ...machineWorkI18n.tr,
   ...referencePickerI18n.tr,
@@ -2016,6 +2018,7 @@ export const dict = {
   'chat.extensionWait.title': '{title} bekleniyor',
   'chat.extensionWait.status.waking': 'ajan uyandırılıyor',
   'chat.extensionWait.actions.stop': 'Beklemeyi durdur',
+  'chat.extensionWait.actions.stopAll': 'Tümünü durdur',
   'chat.extensionWait.toast.stopFailed': 'Beklemeyi durdurmak için sunucuya ulaşılamadı. Tekrar deneyin.',
   'chat.draftDirtyNotice.tooltip': 'Bu dalda commit edilmemiş değişiklikleriniz var.\nYeni bir oturum bunlarla çakışabilir. Önce commit etmeyi veya başka bir worktree kullanmayı düşünebilirsiniz.',
   'chat.draftDirtyNotice.label': 'Commit edilmemiş değişiklikler',

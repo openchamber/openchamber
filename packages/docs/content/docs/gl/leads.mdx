@@ -5,9 +5,7 @@ description: Dálle a unha sesión toda unha área de traballo e deixa que leve 
 
 # Leads
 
-Un lead é unha sesión que se encarga dunha liña de traballo nun proxecto, como "pasar o servidor a TypeScript" ou "manter ordenada a lista de issues". Ti falas co lead e o lead fai o resto: repártelle partes do traballo a sesións propias, comproba o que devolven e mantén para ti un resumo curto enriba do chat.
-
-Usa un lead cando un traballo é grande de máis para unha soa conversa e dura días. Sen el acabas levando ti unha ducia de sesións, lembrando cal fai que e lendo cada resposta para ver se de verdade fixo o traballo. Un lead encárgase desa contabilidade, e ti volves a un só sitio que che di como están as cousas.
+Coordina varias sesións nunha soa conversa. Dille ao lead que resultado queres e como comprobalo. O lead reparte o traballo, revisa as probas e consúltache as decisións que che corresponden.
 
 ## Iniciar un lead
 
@@ -16,15 +14,17 @@ Usa un lead cando un traballo é grande de máis para unha soa conversa e dura d
    - abre o menú do proxecto e escolle **Novo lead**
    - preme <kbd>⇧</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd> (en Windows e Linux, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Alt</kbd><kbd>L</kbd>), ou executa **Novo lead** dende a paleta de comandos
 2. Describe o traballo e o resultado que queres, por exemplo "Encárgate de pasar o servidor a TypeScript. Está feito cando todos os ficheiros baixo `server/` sexan TypeScript e pasen as probas."
-3. Envíao.
+3. Envíao. Acorda os modelos para cada tipo de traballo. Xa na primeira mensaxe podes dicir: «Pregúntame antes de cambiar unha API pública».
 
 O borrador recíbete con **De que se encargará este lead?** en vez da pregunta habitual, así que sabes que é un lead antes de envialo. Se xa empezaches un borrador normal, o mesmo atallo convérteo en lead e de volta, e mantén o que escribiches.
 
-Unha sesión existente tamén pode converterse en lead: abre o seu menú na barra lateral e escolle **Converter esta sesión en lead**. Conserva o seu historial. **Volver a sesión normal** no mesmo menú desfai o cambio.
+Unha sesión existente tamén pode converterse en lead: abre o seu menú na barra lateral e escolle **Converter esta sesión en lead**. Conserva o seu historial. **Volver a sesión normal** no mesmo menú desfai o cambio. O resumo do encargo queda por se volves convertela en lead.
 
-Na barra lateral, un lead amosa un cumio de montaña cunha bandeira en vez da frecha, e a frecha volve aparecer cando pasas o rato por riba, así que podes seguir abrindo as sesións que ten debaixo.
+No menú do lead escolle **Aparencia** para poñer un robot e unha cor na barra lateral e nas lapelas.
 
-## Que fai un lead
+## Falar co lead
+
+En **Chat** podes axustar o plan sobre a marcha. Aclara se o novo encargo substitúe o anterior: «Remata primeiro o servidor e despois revisa as ferramentas da liña de ordes». En **Actividade**, enriba da conversa, ves o traballo en segundo plano e os informes. O lead pode enviar ao chat só o resultado.
 
 - **Pon nome á liña de traballo.** Renomea a sesión segundo o traballo, para que a atopes polo tema na barra lateral, nas lapelas e na busca. Un nome que lle puxeses ti mantense.
 - **Reparte resultados, non pasos.** Cada parte do traballo vai a unha sesión á parte co resultado que debe acadar, como "atopar e arranxar o tempo de espera do inicio de sesión", e esa sesión decide os pasos por si mesma. Estas sesións aparecen baixo o lead na barra lateral. Podes abrilas e lelas, e **Tomar o control** no menú dunha sesión fai que sexa túa se queres falar con ela.
@@ -32,18 +32,38 @@ Na barra lateral, un lead amosa un cumio de montaña cunha bandeira en vez da fr
 - **Recolle.** Cando unha sesión traballou nun worktree e o seu traballo xa está integrado, elimina ese worktree. A sesión queda para que a leas.
 - **Pregúntache só o que importa.** Decide pola súa conta salvo que a resposta cambie o que verías no teu proxecto, ou que dúas opcións razoables sexan de verdade distintas. Un cambio grande por si só non é motivo para preguntar. As preguntas das súas sesións van ao lead, non a ti, e só che chegan se pasan a mesma proba.
 
-## O resumo
+## Seguir o traballo
 
-O resumo é o informe que o lead mantén para ti. Está nunha fila xusto debaixo do título da sesión e amosa en que traballa agora o lead e cando o actualizou por última vez. Selecciona a fila para abrir o resumo completo enriba do chat:
+Preme **Abrir a vista xeral** enriba da conversa. O número indica cantas preguntas agardan resposta.
 
-- **Precísate**: ata tres preguntas, cada unha coas respostas que podes escoller
-- **Agora**: unha liña por cada parte do traballo en curso
-- **Novidades dende a túa última mensaxe**: só o que cambiou a situación
-- **Suxestións**: ata tres cousas que o lead viu que paga a pena facer ademais do que lle encargaches
+- **Todas as liñas de traballo** amosa o conxunto. Escolle unha liña para ver cambios, resultados e decisións. En **Axentes** podes abrir cada sesión. A lapela **Subaxentes** abrangue as sesións de todo o equipo.
+- Amplía o panel e abre **Resumo do encargo** na barra lateral para ver obxectivos, regras, permisos e responsables. No móbil, pídelle ao lead que cho amose no chat. Dille alí que cambiar.
 
-Cando algo te precisa, a fila amosa cantas preguntas agardan. Escolle unha resposta para cada pregunta; a que recomenda o lead vai primeiro, marcada como **Recomendado**. Para dicilo coas túas palabras, selecciona **Engadir unha nota** na pregunta, e responde só coa nota ou xunto cunha opción. Cando todas as preguntas teñen unha opción sen nota, as túas respostas van ao lead deseguida; cunha nota, preme **Enviar**. O lead quita unha pregunta en canto ten a túa resposta.
+As cifras ao pé corresponden á liña elixida ou ao conxunto. Se tres axentes traballan á vez unha hora, conta como unha hora. Se unha máquina non responde, pode faltar o estado dos axentes.
+
+### Responder preguntas
+
+En **Precísate** escolle unha opción ou engade unha nota, mesmo sen escoller nada. A última escolla pode enviar todas as respostas automaticamente. Se aparece **Enviar**, preme para mandar o que xa respondiches.
 
 En **Suxestións**, **Aceptar** dille ao lead que siga adiante cunha suxestión e **Rexeitar** descártaa, así que o lead non a volverá ofrecer. As túas escollas van ao lead xunto coas túas respostas.
+
+### Cando aparece o resumo
+
+Coa vista xeral aberta, OpenChamber pode xerar un **Resumo** cos novos informes, resultados e decisións. Escolle **Configuración → Sesións → Modelo pequeno** ou configura en OpenCode un modelo para os títulos. Se non, podes seguir lendo as liñas e os informes sen que o modelo do chat faga de substituto.
+
+A xeración consome tokens e require novidades e fontes completas. Entre intentos pasan polo menos 15 minutos. Se falla a actualización, mantense o último resumo. Mira a hora e abre a liña para ver resultados máis recentes.
+
+## Como repartir o traballo
+
+- **Encargo directo**: «Corrixe o tempo de espera ao iniciar sesión e amósame a proba». A sesión informa de seu. O lead segue co traballo mentres agarda a comprobación.
+- **Watch**: «Agrupa os informes cada dez minutos e avisa decontado dos fallos e das decisións». Inclúese o último resultado. Se só queres intervencións, os remates ordinarios quedan en Actividade sen espertar o lead. Indica cando revisalos.
+- **Wait**: «Avísame cando a compilación estea lista para probar». Un script comproba a condición sen chamar o modelo cada vez. Esperta o lead unha soa vez ao cumprirse, se falla ou se vence o prazo.
+- **Grupo de tarefas (Pool)**: Pide expresamente un equipo estable, por exemplo tres axentes, un deles revisor. Acorda funcións e modelos. Os axentes collen tarefas a medida que se resolven as dependencias. A vista xeral amosa a cola e os atrancos.
+- **[Workflows](/gl/workflows/)**: «Revisa cada paquete por separado e compara os resultados». Para moitas tarefas semellantes, acorda o plan e os modelos de cada fase. **Configuración → Xeral → Ferramentas de OpenChamber → Iniciar execucións sen a miña aprobación → Para leads** só evita o clic de confirmación.
+
+## Revisar a estratexia
+
+Abre **Configuración** na vista xeral e activa **Revisión estratéxica**. Vén desactivada. Cada tres horas de traballo activo, o modelo do lead revisa o encargo, as decisións e as probas sen o historial do chat. Isto supón chamadas adicionais ao modelo. O lead contrasta os consellos cos resultados. Desactivala pausa o contador e cancela a revisión en curso.
 
 ## Pasarlle unha sesión a un lead
 
@@ -51,7 +71,7 @@ Podes darlle a un lead unha sesión que empezaches ti, por exemplo unha que come
 
 A sesión pasa a estar baixo o lead, que a le, deduce para que era e lévaa ata o final coma calquera traballo propio. Xa non falas con esa sesión; **Tomar o control** no seu menú devólvecha. Se a sesión aínda está en marcha, o lead recibe a súa resposta cando remate.
 
-## O encargo
+## Resumo do encargo
 
 O lead mantén tamén un encargo: o teu obxectivo e os resultados que acordastes, coas túas palabras, as regras que segue (as túas e as que aprendeu dos seus propios erros), e cada parte do traballo co resultado que se agarda dela. É a memoria do lead sobre para que serve o traballo, así que non cambia por moito que medre a conversa.
 
@@ -67,15 +87,13 @@ Por iso, cando un lead leva inactivo máis tempo do que o seu provedor mantén a
 
 Unha sesión que manteñas quente nunca se acurta deste xeito. Os leads que están traballando ou arquivados e as conversas curtas quedan como están.
 
-Para desactivar isto en todos os leads, desactiva **Acurtar os leads en repouso** en **Axustes → Xeral → Ferramentas de OpenChamber**. Iso só detén este acurtamento mentres un lead está en repouso; OpenCode segue compactando unha conversa que enche a xanela de contexto.
-
-## Workflows
-
-Un lead pode dividir un traballo grande nun [workflow](/gl/workflows/). En **Iniciar execucións sen a miña aprobación**, en **Axustes → Xeral → Ferramentas de OpenChamber**, escolle **Para leads** para que un lead poida iniciar as súas execucións deseguida, mentres o resto das sesións seguen agardando o teu clic.
+Desactiva **Acurtar os leads en repouso** en **Configuración → Xeral → Ferramentas de OpenChamber** para todos os leads. OpenCode seguirá acurtando as conversas cando se encha a xanela de contexto.
 
 ## Onde funcionan os leads
 
-Os leads precisan a [Agent Control Tool](/gl/agent-control-tool/), que está activada por defecto. Nun servidor de OpenCode que executes ti, precisan ademais o [plugin de OpenChamber rexistrado](/gl/opencode-server/#activar-as-ferramentas-de-openchamber-nun-servidor-local-externo). Funcionan no escritorio, no navegador e no teléfono. A extensión de VS Code amosa os leads existentes coa súa marca e o seu resumo, pero non pode iniciar un.
+Os leads precisan a [Agent Control Tool](/gl/agent-control-tool/), que está activada por defecto. Nun servidor de OpenCode que executes ti, precisan ademais o [plugin de OpenChamber rexistrado](/gl/opencode-server/#como-atopa-openchamber-un-servidor). Funcionan no escritorio, no navegador e no teléfono. A extensión de VS Code amosa os leads existentes coa súa marca e o seu resumo, pero non pode iniciar un.
+
+O lead queda na máquina de orixe. [Prepara o proxecto na outra máquina](/gl/projects-on-machines/), activa **Os axentes poden usar esta máquina** e pídelle ao lead que [inicie alí unha sesión](/gl/agent-control-tool/#iniciar-unha-sesión-noutra-máquina). Usa rutas relativas ao proxecto.
 
 ## Relacionado
 

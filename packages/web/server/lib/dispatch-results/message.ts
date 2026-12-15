@@ -1,5 +1,6 @@
 import { outcomeBody } from './result-text.js';
 import type { SessionReport } from './report.js';
+import type { measureAssignment } from './assignment.js';
 
 export const DISPATCH_RESULT_SOURCE = 'openchamber-session';
 
@@ -23,11 +24,13 @@ export interface DispatchResultMessage {
   metadata: {
     source: typeof DISPATCH_RESULT_SOURCE;
     sessionID: string;
+    assignment?: ReturnType<typeof measureAssignment>;
     state: DispatchOutcome['state'];
     status?: SessionReport['state'] | undefined;
     title?: string | undefined;
     origin?: ResultOrigin | undefined;
     chosenByAuto?: true | undefined;
+    wakesLead?: true | undefined;
   };
 }
 
@@ -48,7 +51,7 @@ const ENVELOPE = /^<openchamber-session\b[^>]*>\n([\s\S]*)\n<\/openchamber-sessi
 
 export const dispatchResultBody = (text: string) => ENVELOPE.exec(text)?.[1] ?? text;
 
-export const buildDispatchResultMessage = ({ sessionId, title, outcome, body = outcomeBody(outcome, sessionId), status, origin, chosenByAuto }: {
+export const buildDispatchResultMessage = ({ sessionId, title, outcome, body = outcomeBody(outcome, sessionId), status, origin, chosenByAuto, wakesLead }: {
   sessionId: string;
   title: string;
   outcome: DispatchOutcome;
@@ -56,6 +59,7 @@ export const buildDispatchResultMessage = ({ sessionId, title, outcome, body = o
   status?: SessionReport['state'] | undefined;
   origin?: ResultOrigin | undefined;
   chosenByAuto?: true | undefined;
+  wakesLead?: true | undefined;
 }): DispatchResultMessage => {
   const label = title || 'Dispatched session';
   const machine = origin ? ` machine="${escapeAttribute(origin.name)}"` : '';
@@ -65,6 +69,7 @@ export const buildDispatchResultMessage = ({ sessionId, title, outcome, body = o
   if (title) metadata.title = title;
   if (origin) metadata.origin = origin;
   if (chosenByAuto) metadata.chosenByAuto = true;
+  if (wakesLead) metadata.wakesLead = true;
   return {
     text: `<openchamber-session ${attributes}>\n${body}\n</openchamber-session>`,
     description: label,

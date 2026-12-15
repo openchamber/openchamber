@@ -583,7 +583,14 @@ about 16px between the last row and the composer. While the session works,
 the composer gets no growth allowance and the spacer never drops below the
 current height plus the full gap: the floating status row and the live end
 fade sit in that gap, and a composer grown into it left the last line under
-the row. The rule and the resting
+the row. The hook computes that spacer itself from the measured slot
+(`workingTailInset`), never from a CSS var that is a frame stale. A send
+starts the work while the composer still holds the sent text or comment card,
+and the full-gap rule then raised the spacer for a moment before the composer
+shrank, so the transcript jumped up and back down. The extra a composer
+already has when work starts is carried and only shrinks with the composer;
+after 600 ms (`WORKING_RESERVE_SETTLE_MS` in `hooks/useComposerWorkingReserve.ts`) the carry is dropped, so a composer
+still grown (work started by something else) gets the full gap. The rule and the resting
 height per column live in `state/composerTailInset.ts`; the mobile morph uses
 the same rule to announce how far the transcript's end moves, which is less
 than the slot's height change whenever part of it is taken from the gap. While the slot is taller than at rest
@@ -605,8 +612,8 @@ scroller made the GPU recomposite the whole transcript every frame). It reads
 `--chat-composer-inset` (plus the floating-panel clearance and, while the
 session works, the status row's height) through
 `--scroll-shadow-end-inset`, so a row that
-does reach the composer, as the newest lines of a live reply do while the
-follow glide is still catching up, dissolves above the box instead of being
+does reach the composer, as the newest lines of a live reply do while they
+grow in, dissolves above the box instead of being
 cut in half by its top edge. That inset applies only while a reply streams or the session retries,
 and the view follows it (`data-live-tail` on the chat column, set by
 `ChatContainer` from the session status and the timeline's `isFollowingProgrammatically`: no
@@ -1895,14 +1902,16 @@ command can leave the queue untouched and delivery can take only part of it.
   projects. Both headings take the template from `useDraftHeading` and put
   the name at its `{project}` placeholder, never at the first match in the
   finished sentence.
-- The draft target row (machine, project, worktree) shows each picker's label
-  whole or folds it to its icon; it never truncates them together.
-  `useFittingLabels` (`hooks/useFittingLabels.ts`) folds the machine label
-  first, then the branch, then the project, and brings a label back, last
-  folded first, once the row has room for it whole. A label is capped at
-  16rem, so one very long branch name truncates instead of folding every
-  label. The worktree's uncommitted-changes mark is a dot after the label; its
-  tooltip carries the explanation.
+- The draft target row (machine, project, worktree) on both desktop and mobile
+  shows each picker's label whole or folds it to its icon; it never truncates
+  them together. `useFittingLabels` (`hooks/useFittingLabels.ts`) folds the
+  machine label first, then the branch, then the project, and brings a label
+  back, last folded first, once the row has room for it whole. Desktop caps a
+  label at 16rem; mobile marks the row as an `@container` and caps each label
+  at `min(16rem, 32cqw)` so one long name truncates to the row's own width
+  instead of folding every trigger on a narrow phone or beside an open sidebar.
+  The worktree's uncommitted-changes mark is a dot after the label; on desktop
+  its tooltip carries the explanation.
 
 ### Why fold whole labels and not shrink every trigger
 

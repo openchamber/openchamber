@@ -5,9 +5,7 @@ description: Oddaj jednej sesji cały obszar pracy i pozwól jej prowadzić za C
 
 # Leady
 
-Lead to sesja, która odpowiada za jeden kierunek pracy w projekcie, na przykład "przenieść serwer na TypeScript" albo "utrzymywać porządek w backlogu issues". Rozmawiasz z leadem, a lead robi resztę: przekazuje części pracy własnym sesjom, sprawdza, co wraca, i prowadzi dla Ciebie krótkie podsumowanie nad czatem.
-
-Użyj leada, gdy praca jest za duża na jedną rozmowę i ciągnie się przez kilka dni. Bez niego sam prowadzisz kilkanaście sesji, pamiętasz, która co robi, i czytasz każdą odpowiedź, żeby sprawdzić, czy naprawdę wykonała zadanie. Lead prowadzi tę ewidencję, a Ty wracasz do jednego miejsca, które mówi, jak stoją sprawy.
+Zarządzaj kilkoma sesjami w jednej rozmowie. Powiedz leadowi, jaki ma być wynik i jak go sprawdzić. Lead rozdzieli pracę, sprawdzi dowody i zapyta Cię o decyzje, które należą do Ciebie.
 
 ## Tworzenie leada
 
@@ -16,15 +14,17 @@ Użyj leada, gdy praca jest za duża na jedną rozmowę i ciągnie się przez ki
    - otwórz menu projektu i wybierz **Nowy lead**
    - naciśnij <kbd>⇧</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd> (w systemach Windows i Linux <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Alt</kbd><kbd>L</kbd>) albo uruchom **Nowy lead** z palety poleceń
 2. Opisz pracę i wynik, którego oczekujesz, na przykład "Przeprowadź przeniesienie serwera na TypeScript. Gotowe, gdy każdy plik w `server/` jest w TypeScript, a testy przechodzą."
-3. Wyślij.
+3. Wyślij. Ustal, jakich modeli używać do poszczególnych zadań. Już w pierwszej wiadomości możesz dodać: „Zapytaj mnie przed zmianą publicznego API”.
 
 Szkic wita Cię pytaniem **Czym zajmie się ten lead?** zamiast zwykłego pytania, więc jeszcze przed wysłaniem widzisz, że to lead. Jeśli zacząłeś już zwykły szkic, ten sam skrót przełącza go na leada i z powrotem, zachowując to, co wpisałeś.
 
-Leadem może zostać też istniejąca sesja: otwórz jej menu na pasku bocznym i wybierz **Zrób z tej sesji leada**. Zachowuje swoją historię. **Przywróć zwykłą sesję** w tym samym menu cofa zmianę.
+Leadem może zostać też istniejąca sesja: otwórz jej menu na pasku bocznym i wybierz **Zrób z tej sesji leada**. Zachowuje swoją historię. **Przywróć zwykłą sesję** w tym samym menu cofa zmianę. Brief zostaje na wypadek, gdybyś znów zrobił z niej leada.
 
-Lead ma na pasku bocznym szczyt z flagą zamiast strzałki. Strzałka wraca po najechaniu kursorem, więc nadal możesz otworzyć sesje pod nim.
+W menu leada wybierz **Wygląd**, aby ustawić robota i kolor na pasku bocznym i kartach.
 
-## Co robi lead
+## Rozmowa z leadem
+
+W zakładce **Czat** możesz zmienić plan w trakcie pracy. Powiedz, czy nowe zadanie zastępuje poprzednie: „Najpierw dokończ serwer, potem sprawdź narzędzia wiersza poleceń”. Wybierz **Aktywność** nad rozmową, by zobaczyć pracę w tle i raporty. Lead może przesłać na czat sam wynik.
 
 - **Nazywa kierunek.** Zmienia nazwę sesji według pracy, żebyś znalazł ją po temacie na pasku bocznym, w kartach i w wyszukiwaniu. Nazwa nadana przez Ciebie zostaje.
 - **Przekazuje wyniki, nie kroki.** Każda część pracy trafia do osobnej sesji razem z wynikiem, który ma osiągnąć, na przykład "znajdź i napraw limit czasu logowania", a ta sesja sama ustala kroki. Te sesje są pod leadem na pasku bocznym. Możesz je otwierać i czytać, a **Przejmij** w menu sesji robi ją Twoją, jeśli chcesz z nią porozmawiać.
@@ -32,18 +32,38 @@ Lead ma na pasku bocznym szczyt z flagą zamiast strzałki. Strzałka wraca po n
 - **Sprząta.** Gdy sesja pracowała w worktree, a jej praca trafiła tam, gdzie trzeba, usuwa ten worktree. Sama sesja zostaje, żeby można ją było przeczytać.
 - **Pyta tylko o to, co ważne.** Decyduje sam, chyba że odpowiedź zmienia to, co zobaczysz w projekcie, albo dwie rozsądne opcje naprawdę się różnią. Sama wielkość zmiany nie jest powodem, żeby pytać. Pytania od jego sesji trafiają do leada, a do Ciebie docierają tylko wtedy, gdy spełniają ten sam warunek.
 
-## Podsumowanie
+## Śledzenie pracy
 
-Podsumowanie to to, co lead prowadzi dla Ciebie. Jest w wierszu tuż pod tytułem sesji i pokazuje, nad czym lead teraz pracuje i kiedy ostatnio je zaktualizował. Wybierz ten wiersz, żeby otworzyć pełne podsumowanie nad czatem:
+Nad rozmową wybierz **Otwórz przegląd**. Liczba obok wskazuje, ile pytań czeka na odpowiedź.
 
-- **Czeka na ciebie**: do trzech pytań, każde z odpowiedziami do wyboru
-- **Teraz**: jedna linia dla każdej części pracy w toku
-- **Nowe od twojej ostatniej wiadomości**: tylko to, co zmieniło obraz sytuacji
-- **Sugestie**: do trzech rzeczy, które lead uznał za warte zrobienia poza tym, co mu zleciłeś
+- **Wszystkie obszary** pokazuje całość pracy. Wybierz obszar, by zobaczyć zmiany, wyniki i decyzje. W sekcji **Agenci** otworzysz poszczególne sesje. Karta **Subagenci** obejmuje sesje całego zespołu.
+- Poszerz panel i otwórz **Brief** na pasku bocznym, aby sprawdzić cele, zasady, zgody i podział zadań. Na telefonie poproś leada o pokazanie briefu na czacie. Tam też powiedz, co zmienić.
 
-Gdy coś na Ciebie czeka, wiersz pokazuje, ile pytań czeka. Wybierz odpowiedź na każde pytanie; ta, którą lead zaleca, jest pierwsza i oznaczona jako **Zalecane**. Żeby powiedzieć to własnymi słowami, wybierz **Dodaj notatkę** przy pytaniu i odpowiedz samą notatką albo notatką razem z wybraną odpowiedzią. Gdy każde pytanie ma wybraną odpowiedź bez notatki, Twoje odpowiedzi od razu trafiają do leada; z notatką naciśnij **Wyślij**. Lead usuwa pytanie, gdy dostanie Twoją odpowiedź.
+Liczby na dole dotyczą wybranego obszaru lub całej pracy. Godzina równoczesnej pracy trzech agentów liczy się jako jedna godzina. Jeśli maszyna jest niedostępna, stan jej agentów może być nieznany.
+
+### Odpowiadanie na pytania
+
+W sekcji **Czeka na ciebie** wybierz opcję lub dodaj notatkę, także bez wyboru opcji. Ostatni wybór może automatycznie wysłać wszystkie odpowiedzi. Jeśli widzisz **Wyślij**, kliknij, aby przesłać gotowe odpowiedzi.
 
 W sekcji **Sugestie** przycisk **Akceptuj** mówi leadowi, żeby zajął się propozycją, a **Odrzuć** ją odrzuca, więc lead nie zaproponuje jej ponownie. Twoje wybory trafiają do leada razem z Twoimi odpowiedziami.
+
+### Kiedy pojawia się podsumowanie
+
+Gdy przegląd jest otwarty, OpenChamber może utworzyć **Podsumowanie** na podstawie nowych raportów, wyników i decyzji. Wybierz **Ustawienia → Sesje → Mały model** lub skonfiguruj w OpenCode model do tworzenia tytułów. Bez nich nadal możesz czytać raporty i przeglądać obszary. Model czatu ich nie zastąpi.
+
+Generowanie zużywa tokeny i wymaga nowych informacji oraz kompletnych źródeł. Między próbami mija co najmniej 15 minut. Po błędzie pozostaje ostatnie podsumowanie. Sprawdź godzinę i otwórz obszar, by zobaczyć nowsze wyniki.
+
+## Podział pracy
+
+- **Bezpośrednie zlecenie**: „Napraw przekroczenie czasu logowania i pokaż test”. Sesja sama zgłasza wynik. Podczas testu lead może pracować dalej.
+- **Watch**: „Grupuj raporty co dziesięć minut, ale od razu zgłaszaj błędy i potrzebne decyzje”. Ostatni wynik też trafi do grupy. Jeśli prosisz tylko o interwencje, zwykłe zakończenia pozostają w aktywności bez budzenia leada. Ustal, kiedy ma je przejrzeć.
+- **Wait**: „Daj znać, gdy kompilacja będzie gotowa do testów”. Skrypt sprawdza warunek bez każdorazowego wywoływania modelu. Budzi leada raz, gdy warunek jest spełniony, wystąpi błąd lub upłynie termin.
+- **Pula zadań (Pool)**: Poproś wprost o stały zespół, na przykład trzech agentów, w tym jednego recenzenta. Ustal role i modele. Agenci podejmują zadania po spełnieniu zależności. Przegląd pokazuje zadania i przeszkody.
+- **[Workflowy](/pl/workflows/)**: „Sprawdź każdy pakiet osobno i porównaj wyniki”. Przy wielu podobnych zadaniach uzgodnij plan i modele dla każdego etapu. **Ustawienia → Ogólne → Narzędzia OpenChamber → Uruchamiaj bez mojego zatwierdzenia → Dla leadów** pomija tylko osobne kliknięcie potwierdzenia.
+
+## Przegląd strategii
+
+W przeglądzie otwórz **Ustawienia** i włącz **Przegląd strategii**. Domyślnie ta opcja jest wyłączona. Co trzy godziny aktywnej pracy model leada ponownie ocenia brief, decyzje i dowody bez historii czatu. Wymaga to dodatkowych wywołań modelu. Lead porównuje zalecenia z wynikami. Wyłączenie wstrzymuje licznik i anuluje trwający przegląd.
 
 ## Przekazywanie sesji leadowi
 
@@ -67,13 +87,13 @@ Dlatego gdy lead jest bezczynny dłużej, niż dostawca trzyma pamięć podręcz
 
 Sesja, którą utrzymujesz w gotowości, nigdy nie jest w ten sposób skracana. Leady, które pracują albo są zarchiwizowane, i krótkie rozmowy zostają nietknięte.
 
-## Workflowy
-
-Lead może podzielić dużą pracę na [workflow](/pl/workflows/). W ustawieniu **Uruchamiaj bez mojego zatwierdzenia** w **Ustawienia → Ogólne → Narzędzia OpenChamber** wybierz **Dla leadów**, żeby uruchomienia leada startowały od razu, a każda inna sesja nadal czekała na Twoje kliknięcie.
+Wyłącz **Skracaj uśpione leady** w **Ustawienia → Ogólne → Narzędzia OpenChamber** dla wszystkich leadów. OpenCode nadal skraca rozmowy po zapełnieniu okna kontekstu.
 
 ## Gdzie działają leady
 
-Leady potrzebują [Narzędzia sterowania dla agentów](/pl/agent-control-tool/), które jest domyślnie włączone. Na serwerze OpenCode, który uruchamiasz samodzielnie, potrzebują też [zarejestrowanej wtyczki OpenChamber](/pl/opencode-server/#włączanie-narzędzi-openchamber-na-zewnętrznym-serwerze-lokalnym). Działają w aplikacji desktopowej, w przeglądarce i na telefonie. Rozszerzenie VS Code pokazuje istniejące leady z ich oznaczeniem i podsumowaniem, ale nie może utworzyć nowego.
+Leady potrzebują [Narzędzia sterowania dla agentów](/pl/agent-control-tool/), które jest domyślnie włączone. Na serwerze OpenCode, który uruchamiasz samodzielnie, potrzebują też [zarejestrowanej wtyczki OpenChamber](/pl/opencode-server/#jak-openchamber-znajduje-serwer). Działają w aplikacji desktopowej, w przeglądarce i na telefonie. Rozszerzenie VS Code pokazuje istniejące leady z ich oznaczeniem i podsumowaniem, ale nie może utworzyć nowego.
+
+Lead pozostaje na pierwotnej maszynie. [Przygotuj projekt na drugiej maszynie](/pl/projects-on-machines/), włącz **Agenci mogą używać tej maszyny** i poproś leada, by [uruchomił tam sesję](/pl/agent-control-tool/#rozpoczynanie-sesji-na-innej-maszynie). Podaj ścieżki względem katalogu projektu.
 
 ## Powiązane
 

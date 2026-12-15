@@ -5,9 +5,7 @@ description: Gib einer Sitzung einen ganzen Arbeitsbereich und lass sie die übr
 
 # Leads
 
-Ein Lead ist eine Sitzung, die eine Arbeitsrichtung in einem Projekt verantwortet, etwa "den Server auf TypeScript umstellen" oder "den Issue-Backlog aufgeräumt halten". Du sprichst mit dem Lead, und der Lead erledigt den Rest: Er gibt Teile der Arbeit an eigene Sitzungen ab, prüft, was zurückkommt, und führt für dich eine kurze Übersicht über dem Chat.
-
-Ein Lead lohnt sich, wenn eine Arbeit zu groß für ein Gespräch ist und sich über Tage zieht. Ohne ihn führst du selbst ein Dutzend Sitzungen, merkst dir, welche was macht, und liest jede Antwort, um zu sehen, ob die Arbeit wirklich erledigt ist. Ein Lead übernimmt diese Buchführung, und du kommst an einen Ort zurück, der dir sagt, wo die Dinge stehen.
+Steuere mehrere Sitzungen in einem Gespräch. Nenne dem Lead das Ziel und sag ihm, wie er das Ergebnis prüfen soll. Er verteilt die Arbeit, prüft die Nachweise und legt dir offene Entscheidungen vor.
 
 ## Einen Lead starten
 
@@ -16,15 +14,17 @@ Ein Lead lohnt sich, wenn eine Arbeit zu groß für ein Gespräch ist und sich �
    - öffne das Menü des Projekts und wähle **Neuer Lead**
    - drücke <kbd>⇧</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd> (unter Windows und Linux <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Alt</kbd><kbd>L</kbd>) oder führe **Neuer Lead** in der Befehlspalette aus
 2. Beschreibe die Arbeit und das Ergebnis, das du willst, zum Beispiel: "Übernimm die Umstellung des Servers auf TypeScript. Fertig heißt: Jede Datei unter `server/` ist TypeScript und die Tests laufen durch."
-3. Schick es ab.
+3. Schick es ab. Vereinbare für jede Aufgabe ein Modell. Schon in der ersten Nachricht kannst du Grenzen setzen: „Frag mich, bevor du eine öffentliche API änderst.“
 
 Der Entwurf begrüßt dich mit **Was soll dieser Lead übernehmen?** statt der üblichen Frage, sodass du schon vor dem Absenden siehst, dass es ein Lead ist. Hast du schon einen normalen Entwurf begonnen, schaltet dieselbe Tastenkombination ihn zum Lead und zurück und behält, was du getippt hast.
 
-Auch eine bestehende Sitzung kann ein Lead werden: Öffne ihr Menü in der Seitenleiste und wähle **Diese Sitzung zum Lead machen**. Ihr Verlauf bleibt erhalten. **Wieder normale Sitzung** im selben Menü macht das rückgängig.
+Auch eine bestehende Sitzung kann ein Lead werden: Öffne ihr Menü in der Seitenleiste und wähle **Diese Sitzung zum Lead machen**. Ihr Verlauf bleibt erhalten. **Wieder normale Sitzung** im selben Menü macht das rückgängig. Ihr Briefing bleibt, falls du sie wieder zum Lead machst.
 
-Ein Lead zeigt in der Seitenleiste einen Berggipfel mit Flagge statt des Pfeils. Fährst du mit der Maus darüber, kommt der Pfeil zurück, sodass du die Sitzungen darunter weiterhin aufklappen kannst.
+Unter **Aussehen** im Menü des Leads wählst du Bot und Farbe für die Seitenleiste und die Tabs.
 
-## Was ein Lead tut
+## Mit dem Lead sprechen
+
+Im **Chat** kannst du den Plan jederzeit ändern. Sag, ob der neue Auftrag den alten ersetzt: „Stell zuerst den Server fertig und prüfe dann die Kommandozeilenprogramme.“ Unter **Aktivität** über dem Gespräch siehst du Hintergrundarbeit und Berichte. Der Lead kann das Ergebnis ohne Zwischenmeldungen an den Chat schicken.
 
 - **Benennt die Richtung.** Er benennt die Sitzung nach der Arbeit um, sodass du sie in der Seitenleiste, in Tabs und in der Suche über ihr Thema findest. Einen Namen, den du selbst vergeben hast, behält sie.
 - **Vergibt Ergebnisse, keine Schritte.** Jeder Teil der Arbeit geht an eine eigene Sitzung, zusammen mit dem Ergebnis, das sie erreichen soll, etwa "finde und behebe den Login-Timeout", und die Schritte erarbeitet diese Sitzung selbst. Diese Sitzungen stehen in der Seitenleiste unter dem Lead. Du kannst sie öffnen und lesen, und **Übernehmen** im Menü einer Sitzung macht sie zu deiner, wenn du direkt mit ihr sprechen willst.
@@ -32,18 +32,38 @@ Ein Lead zeigt in der Seitenleiste einen Berggipfel mit Flagge statt des Pfeils.
 - **Räumt auf.** Hat eine Sitzung in einem Worktree gearbeitet und ist ihre Arbeit angekommen, entfernt er diesen Worktree. Die Sitzung bleibt, damit du sie lesen kannst.
 - **Fragt dich nur, was zählt.** Er entscheidet selbst, außer die Antwort ändert, was du in deinem Projekt sehen würdest, oder zwei vernünftige Optionen unterscheiden sich wirklich. Eine große Änderung allein ist kein Grund zu fragen. Fragen seiner Sitzungen gehen an den Lead, nicht an dich, und erreichen dich nur, wenn sie dieselbe Prüfung bestehen.
 
-## Die Übersicht
+## Arbeit in der Übersicht verfolgen
 
-Die Übersicht ist die Zusammenfassung des Leads für dich. Sie steht in einer Zeile direkt unter dem Titel der Sitzung und zeigt, woran der Lead gerade arbeitet und wann er sie zuletzt aktualisiert hat. Wähle die Zeile, um die ganze Übersicht über dem Chat zu öffnen:
+Wähle über dem Gespräch **Übersicht öffnen**. Die Zahl daneben zählt offene Fragen.
 
-- **Braucht dich**: bis zu drei Fragen, jede mit Antworten zur Auswahl
-- **Jetzt**: eine Zeile für jeden Teil der Arbeit, der gerade läuft
-- **Neu seit deiner letzten Nachricht**: nur, was das Bild verändert hat
-- **Vorschläge**: bis zu drei Dinge über deinen Auftrag hinaus, die dem Lead aufgefallen sind und sich lohnen würden
+- **Alle Arbeitsbereiche** zeigt den gesamten Auftrag. Wähle einen Bereich für Änderungen, Ergebnisse und Entscheidungen. Unter **Agenten** öffnest du einzelne Sitzungen. Der Tab **Subagenten** zeigt die Sitzungen des gesamten Teams.
+- Zieh das Fenster breiter und öffne **Briefing** in der Seitenleiste für Ziele, Regeln, Freigaben und Zuständigkeiten. Auf dem Handy kannst du den Lead im Chat darum bitten und dort Änderungen angeben.
 
-Wenn etwas dich braucht, zeigt die Zeile, wie viele Fragen warten. Wähle für jede Frage eine Antwort; die Antwort, die der Lead empfiehlt, steht zuerst und ist mit **Empfohlen** markiert. Um es in eigenen Worten zu sagen, wähle bei der Frage **Notiz hinzufügen** und antworte nur mit der Notiz oder mit Notiz und Auswahl zusammen. Hat jede Frage eine Auswahl ohne Notiz, gehen deine Antworten sofort an den Lead; mit einer Notiz drückst du **Senden**. Der Lead entfernt eine Frage, sobald er deine Antwort hat.
+Die Zahlen unten gelten für den gewählten Bereich oder das ganze Team. Arbeiten drei Agenten eine Stunde gleichzeitig, zählt das als eine Stunde. Bei unerreichbaren Rechnern kann der Status fehlen.
+
+### Fragen beantworten
+
+Wähle unter **Braucht dich** eine Antwort oder schreib eine Notiz, auch ohne Auswahl. Die letzte Auswahl kann alle Antworten automatisch abschicken. Erscheint **Senden**, klick darauf, um die bisherigen Antworten zu senden.
 
 Unter **Vorschläge** sagt **Annehmen** dem Lead, dass er einen Vorschlag umsetzen soll, und **Ablehnen** weist ihn zurück, sodass der Lead ihn nicht noch einmal anbietet. Deine Entscheidungen gehen zusammen mit deinen Antworten an den Lead.
+
+### Wann erscheint die Zusammenfassung?
+
+Bei geöffneter Übersicht kann OpenChamber aus neuen Berichten, Ergebnissen und Entscheidungen eine **Zusammenfassung** erstellen. Wähle **Einstellungen → Sitzungen → Kleines Modell** oder richte in OpenCode ein Modell für Titel ein. Sonst bleiben Bereiche und Berichte lesbar, ohne dass das Chatmodell einspringt.
+
+Das Erstellen verbraucht Tokens und setzt neue Informationen und vollständige Quellen voraus. Zwischen Versuchen liegen mindestens 15 Minuten. Bei Fehlern bleibt die letzte Fassung stehen. Prüfe die Zeitangabe und öffne den Bereich für neuere Ergebnisse.
+
+## Arbeit verteilen
+
+- **Direkter Auftrag**: „Behebe die Zeitüberschreitung beim Anmelden und zeig mir den Test.“ Die Sitzung meldet sich selbst. Der Lead arbeitet weiter, während sie auf den Test wartet.
+- **Watch**: „Bündle Berichte alle zehn Minuten, melde Fehler und nötige Entscheidungen sofort.“ Auch das letzte Ergebnis kommt mit. Soll der Lead nur bei Problemen eingreifen, bleiben normale Abschlüsse unter Aktivität, ohne ihn zu wecken. Vereinbare einen Zeitpunkt für die Durchsicht.
+- **Wait**: „Sag mir, wenn der Build zum Testen bereit ist.“ Ein Skript prüft die Bedingung ohne wiederholte Modellaufrufe und weckt den Lead einmal bei Erfolg, Fehler oder Fristablauf.
+- **Aufgabenpool (Pool)**: Bitte ausdrücklich um ein festes Team, etwa drei Agenten, davon einer für die Prüfung. Vereinbare Rollen und Modelle. Sobald Vorarbeiten erledigt sind, übernehmen Agenten freie Aufgaben. Die Übersicht zeigt Aufgaben und Hindernisse.
+- **[Workflows](/de/workflows/)**: „Prüfe jedes Paket einzeln und vergleiche die Ergebnisse.“ Vereinbare bei vielen ähnlichen Aufgaben den Plan und die Modelle je Phase. **Einstellungen → Allgemein → OpenChamber-Werkzeuge → Läufe ohne meine Freigabe starten → Für Leads** spart nur den Bestätigungsklick.
+
+## Strategie prüfen lassen
+
+Öffne in der Übersicht **Einstellungen** und aktiviere **Strategieprüfung**. Sie ist anfangs aus. Alle drei aktiven Stunden prüft das Modell des Leads Briefing, Entscheidungen und Nachweise ohne bisherigen Chatverlauf. Das kostet zusätzliche Modellaufrufe. Der Lead gleicht die Empfehlungen mit den Ergebnissen ab. Ausschalten pausiert die Uhr und bricht die laufende Prüfung ab.
 
 ## Eine Sitzung an einen Lead übergeben
 
@@ -51,7 +71,7 @@ Du kannst einem Lead eine Sitzung geben, die du selbst begonnen hast, etwa eine 
 
 Die Sitzung wandert unter den Lead. Er liest sie, findet heraus, wofür sie gedacht war, und bringt sie wie seine eigene Arbeit zu Ende. Du sprichst nicht mehr mit dieser Sitzung; **Übernehmen** in ihrem Menü gibt sie dir zurück. Läuft die Sitzung noch, bekommt der Lead ihre Antwort, sobald sie fertig ist.
 
-## Das Briefing
+## Briefing
 
 Der Lead führt außerdem ein Briefing: dein Ziel und die vereinbarten Ergebnisse in deinen Worten, die Regeln, denen er folgt (deine und die, die er aus eigenen Fehlern gelernt hat), und jeden Teil der Arbeit mit dem Ergebnis, das von ihm erwartet wird. Im Briefing hält der Lead fest, wozu die Arbeit da ist, deshalb bleibt es gleich, egal wie lang das Gespräch wird.
 
@@ -67,13 +87,13 @@ Wenn ein Lead also länger untätig war, als sein Anbieter den Cache hält, und 
 
 Eine Sitzung, die du warm hältst, wird nie so gekürzt. Leads, die gerade arbeiten oder archiviert sind, und kurze Gespräche bleiben unberührt.
 
-## Workflows
-
-Ein Lead kann eine große Aufgabe in einen [Workflow](/de/workflows/) aufteilen. Wähle unter **Läufe ohne meine Freigabe starten** in **Einstellungen → Allgemein → OpenChamber-Werkzeuge** die Option **Für Leads**, damit ein Lead seine Läufe sofort starten kann, während jede andere Sitzung weiter auf deinen Klick wartet.
+Deaktiviere **Schlafende Leads kürzen** unter **Einstellungen → Allgemein → OpenChamber-Werkzeuge** für alle Leads. OpenCode kürzt Gespräche weiterhin, wenn das Kontextfenster voll ist.
 
 ## Wo Leads arbeiten
 
-Leads brauchen das [Agenten-Steuerungswerkzeug](/de/agent-control-tool/), das standardmäßig an ist. Auf einem OpenCode-Server, den du selbst betreibst, brauchen sie außerdem das [registrierte OpenChamber-Plugin](/de/opencode-server/#openchamber-werkzeuge-auf-einem-externen-lokalen-server-aktivieren). Sie funktionieren auf dem Desktop, im Browser und auf dem Handy. Die VS-Code-Erweiterung zeigt bestehende Leads mit ihrer Markierung und Übersicht, kann aber keinen neuen starten.
+Leads brauchen das [Agenten-Steuerungswerkzeug](/de/agent-control-tool/), das standardmäßig an ist. Auf einem OpenCode-Server, den du selbst betreibst, brauchen sie außerdem das [registrierte OpenChamber-Plugin](/de/opencode-server/#wie-openchamber-einen-server-findet). Sie funktionieren auf dem Desktop, im Browser und auf dem Handy. Die VS-Code-Erweiterung zeigt bestehende Leads mit ihrer Markierung und Übersicht, kann aber keinen neuen starten.
+
+Der Lead bleibt auf dem ursprünglichen Rechner. [Bereite das Projekt auf dem anderen Rechner vor](/de/projects-on-machines/), aktiviere **Agenten dürfen diese Maschine nutzen** und bitte den Lead, [dort eine Sitzung zu starten](/de/agent-control-tool/#sitzung-auf-einem-anderen-rechner-starten). Gib Pfade relativ zum Projekt an.
 
 ## Verwandt
 

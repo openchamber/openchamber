@@ -115,6 +115,7 @@ export function buildUserTextPart(
         deps.onMeasure();
     };
     const startMeasuring = () => {
+        queueMicrotask(measure);
         const cancelFrame = onNextFrame(measure);
         const resize = new ResizeObserver(measure);
         resize.observe(text);

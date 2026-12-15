@@ -79,7 +79,7 @@ interface StatusDeliveryOptions {
   persist: (ids: string[]) => Promise<void>;
   readOwnWork: (sessionId: string, active: ReadonlySet<string>) => Promise<OwnWork | null>;
   createMessageId: (now: number) => string;
-  buildMessage: (input: { sessionId: string; title: string; outcome: DispatchOutcome; body: string; status?: SessionReport['state'] }) => DispatchResultMessage;
+  buildMessage: (input: { sessionId: string; title: string; outcome: DispatchOutcome; body: string; status?: SessionReport['state']; wakesLead?: true }) => DispatchResultMessage;
   postToChild: (sessionId: string, message: ChildMessage) => Promise<void>;
   readChild: (sessionId: string) => Promise<ChildPermissions | null>;
   writePermissions: (sessionId: string, permissions: DispatchPermissionRule[]) => Promise<void>;
@@ -202,7 +202,7 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
     console.log(`[dispatch-results] gave ${entry.sessionId} the report tool`);
   };
 
-  const mintForParent = async (entry: DispatchEntry, title: string, target: string | null | undefined, message: { outcome: DispatchOutcome; body: string; status?: SessionReport['state'] }) => {
+  const mintForParent = async (entry: DispatchEntry, title: string, target: string | null | undefined, message: { outcome: DispatchOutcome; body: string; status?: SessionReport['state']; wakesLead?: true }) => {
     entry.messageId = createMessageId(now());
     if (target) entry.targetIdleId = target;
     entry.outgoing = buildMessage({ sessionId: entry.sessionId, title, ...message });
@@ -242,7 +242,9 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
       ...(asks ? [ASKS_LINE] : []),
       `Its full answer is left out; read it with session.messages for ${entry.sessionId}.`,
     ].join('\n\n');
-    return mintForParent(entry, child.title, target.idleId, { outcome: target.outcome, body, status: 'waiting' });
+    const note: Parameters<typeof mintForParent>[3] = { outcome: target.outcome, body, status: 'waiting' };
+    if (asks) note.wakesLead = true;
+    return mintForParent(entry, child.title, target.idleId, note);
   };
 
   const remind = async (entry: DispatchEntry, turns: FollowedTurn[], target: FollowedTurn) => {
@@ -302,7 +304,7 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
       if (current.blocked) return { hold: waitCheckMs, newTurn: false };
       entry.waiting = { ...current, blocked: true };
       const body = [`Status: waiting\n${current.summary}\n${waitingLine(current)}`, ASKS_LINE].join('\n\n');
-      return mintForParent(entry, child.title, entry.afterIdleId, { outcome: COMPLETED, body, status: 'waiting' });
+      return mintForParent(entry, child.title, entry.afterIdleId, { outcome: COMPLETED, body, status: 'waiting', wakesLead: true });
     }
     const wait = { ...current };
     if (wait.blocked && work) {
@@ -334,7 +336,7 @@ export const createStatusDelivery = ({ now, waitCheckMs, waitGraceMs, settleRech
         `Status: waiting\n${wait.summary}\n${waitingLine(wait)}`,
         `It has been waiting for ${minutesSince(wait.since, now())} minutes on: ${wait.waitingFor}. ${CHECK_INS_BEFORE_PARENT} check-ins with it did not end the wait${reason === 'nothing-runs' ? ', and nothing it started is running now' : ''}.`,
       ].join('\n\n');
-      return mintForParent(entry, child.title, entry.afterIdleId, { outcome: COMPLETED, body, status: 'waiting' });
+      return mintForParent(entry, child.title, entry.afterIdleId, { outcome: COMPLETED, body, status: 'waiting', wakesLead: true });
     }
     entry.checkIn = { messageId: createMessageId(now()), reason, text: checkInText(reason, wait, now()), waitAt: wait.at };
     entry.waiting = { ...wait, at: now(), asked: true };

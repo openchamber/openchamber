@@ -2,7 +2,6 @@ import type { Part } from '@/lib/opencode/model';
 
 import type { I18nKey, I18nParams } from '@/lib/i18n';
 import { readContextPart, type ContextPartPayload } from '@/lib/messages/contextParts';
-import { leadReturnLabel } from '@/lib/messages/leadReturnLabel';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { readSourceControlProvider, type SourceControlDescriptorOf } from '@/lib/source-control/providers/registry';
 import { formatChangeRequestReference } from '@/lib/source-control/providers/terminology';
@@ -74,7 +73,7 @@ const contextSummary = (payload: ContextPartPayload, t: Translate, descriptorOf:
         case 'shared-page':
             return payload.title || payload.host;
         case 'lead-return':
-            return leadReturnLabel(payload, t);
+            return '';
     }
 };
 
@@ -135,7 +134,7 @@ export function getPromptPreviewText(parts: Part[], t?: Translate, descriptorOf:
         }
     }
 
-    return getFullText(parts);
+    return getFullText(parts.filter((part) => readContextPart(part)?.kind !== 'lead-return'));
 }
 
 export function getMessagePreview(

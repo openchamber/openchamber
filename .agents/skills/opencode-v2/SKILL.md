@@ -153,6 +153,14 @@ and say for each patch whether it stays:
   and `claude-folder-worker` as `.mjs` files beside `chunks/`. Bundling fails if
   either specifier or entrypoint disappears, and checking `packages/cli/script/build.ts`
   catches any new worker thread OpenCode adds on a new tag.
+- **Directory-scoped `/api/experimental/generate/*`** (`generateLocationPlugin` in
+  `packages/web/scripts/prepare-opencode-server.mjs`): rewrites `GenerateHandler`
+  so requests carrying `location[directory]` or `x-opencode-directory` resolve
+  that project's location instead of `global.config`, while requests without a
+  directory keep `global.config`. Lets project-scoped custom providers work in
+  Walkthrough and Small Model calls. Bundling fails if `GenerateHandler`'s
+  `services` line or handler return statement changes: port the rewrite, or drop
+  it when upstream OpenCode honors the request directory itself.
 
 A patch is removed or ported only after its Windows scenario ran on the new
 tag's staged server: delete an open worktree and see idle CPU fall back to

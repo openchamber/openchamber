@@ -2312,6 +2312,18 @@ is always this server's own (`opencodeClient.listProjects` asks without a
 folder); it used to follow the open folder, so with a machine session open it
 held the machine's projects under the machine's paths.
 
+Which folders to ask about, and which sessions sit in a known folder, is
+answered once per folder in each pass, never once per session
+(`useGoneFolderProbe`, `knownActiveSessionDirectory` in
+`list/sessionCollection.ts`). Thousands of sessions share a few dozen folders,
+and matching every session's folder against every project and worktree took 18%
+of the main thread on a 1,800-session account, on every session list update.
+The candidate lists keep their identity while their folders are the same
+(`useSameFolderList`), so what reads them does not rerun. The presence check
+still runs again on each session list update (`useCheckedFolders`' second
+argument), within its 60 s recheck window, so a folder that comes back is seen
+without refocusing the window.
+
 ### Why only a reported machine worktree is a worktree row
 
 The hub learns a machine's worktrees from its project report, read on a probe:

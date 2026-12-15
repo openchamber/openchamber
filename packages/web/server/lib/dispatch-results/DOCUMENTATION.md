@@ -196,6 +196,12 @@ parent runs says itself whether it is done or waiting (*Delivery by status*).
 
 ## Delivery
 
+Before posting to a local owner, offer the minted report to `../watch`.
+Acceptance commits the original report and replaces the POST. The follower
+still advances and checks its bound work. An approval that releases a legacy
+answer carries `wakesLead` even if there is no notice text. The hub applies
+the same policy to remote results in `../nodes/result-delivery.ts`.
+
 `POST /api/session/:parent/synthetic` with
 `{ id, text, description, metadata, delivery: 'steer', resume }`:
 
@@ -206,14 +212,17 @@ parent runs says itself whether it is done or waiting (*Delivery by status*).
   A failure or stop says so ("The session failed: …", "stopped before it
   finished") and keeps any last reply; an empty completed answer says it had
   no text, never silence.
-- `metadata`: `{ source: 'openchamber-session', sessionID, state, status?, title?, origin?, chosenByAuto? }`,
+- `metadata`: `{ source: 'openchamber-session', sessionID, state, status?, title?, origin?, chosenByAuto?, wakesLead? }`,
   `state` one of `completed`, `error`, `cancelled`: how the turn ended.
   `status` is what the child reported (`done`, `waiting`, `needs-decision`,
   `failed`) and is absent when it reported nothing. The UI reads it in
   `packages/ui/src/lib/opencode/dispatched-session.ts` and renders a compact
   "Session finished: <title>" row that opens to the answer. Its separate
   place label uses `origin` for a named machine and `chosenByAuto` to show
-  how the placement was picked.
+  how the placement was picked. `wakesLead: true` marks a `waiting` note sent
+  to wake the parent (a blocker it must answer, a wait check-ins could not
+  end); the chat draws only those waiting notes and hides the quiet ones. It
+  rides the outbox to the hub like `chosenByAuto`.
 - `delivery: 'steer'`: a parent that is busy reads it at its next step, the
   way OpenCode delivers a subagent report; an idle one is woken by `resume`.
   A parent waiting on a page or a secret card reads it right after the user's
@@ -329,7 +338,12 @@ The follower then delivers by `state`:
 - `done`, `needs-decision`, `failed`: at once, `resume: true`, whatever the
   child still runs. The body is `Status: <state>`, the summary, `Question: …`
   for a decision, then the full answer of every turn delivered.
-- `waiting`: a short note with `resume: false`: `Status: waiting`, the summary,
+- `waiting`: a short note with `resume: false`, sent only while the parent is
+  idle (rechecked every few seconds while it runs): a steered item that lands
+  in a running parent, even in the last milliseconds of its turn, is drained by
+  that run and starts another turn, which `resume: false` does not prevent. A
+  busy lead answered such notes with a turn of "nothing new" dozens of times an
+  hour. The note carries `Status: waiting`, the summary,
   `Waiting for: <waitingFor> (about <minutes> min)` and a pointer to
   `session.messages` in place of the answer. The parent reads it with whatever
   wakes it next. When something the child runs waits on an answer or an

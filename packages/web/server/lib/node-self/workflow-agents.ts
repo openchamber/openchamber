@@ -18,6 +18,7 @@ import type { DispatchOutboxStore, OutboxEntry } from './outbox.js';
 import type { HubCaller, ReadAgentsOff } from './routes.js';
 import type { SlotReservation } from './slots.js';
 import { openMachineWorkflowTurn } from './workflow-turn-store.js';
+import type { createPoolMailbox } from '../pools/mailbox.js';
 
 const failureFieldsSchema = z.object({ statusCode: z.number().int().min(400).max(599).optional().catch(undefined), code: z.string().optional().catch(undefined) });
 
@@ -49,6 +50,7 @@ interface Turn {
 }
 
 export interface NodeWorkflowAgentsOptions {
+  poolMailbox?: ReturnType<typeof createPoolMailbox>;
   dataDir: string;
   sessions: Sessions;
   holdAnswer: (sessionId: string, slot: AnswerSlot) => () => void;
@@ -65,7 +67,7 @@ const failure = (error: Error): WorkflowTurnOutcome => ({ state: 'error', text: 
 const storageKey = (hub: string, requestId: string) => crypto.createHash('sha256').update(JSON.stringify([hub, requestId])).digest('hex');
 const cancelledAdmission = () => new OpenChamberControlError('The hub cancelled this workflow admission', 409, { code: 'workflow_admission_cancelled' });
 
-export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox, reserveSlot, schemaEnabled, now = Date.now, logger = console }: NodeWorkflowAgentsOptions) {
+export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox, reserveSlot, schemaEnabled, poolMailbox, now = Date.now, logger = console }: NodeWorkflowAgentsOptions) {
   const armed = new Map<string, AbortController>();
   const controllers = new Set<AbortController>();
   const lifetime = new AbortController();
@@ -113,9 +115,14 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
     const watch = watchKey(turn.hub, sessionId, afterIdleId);
     armed.set(watch, controller);
     controllers.add(controller);
+    const unbind = turn.runId.startsWith('pool_') && turn.requestId && file?.saved?.sessionId === sessionId
+      ? poolMailbox?.bind(sessionId, turn, outbox) : undefined;
+    if (unbind) controller.signal.addEventListener('abort', unbind, { once: true });
     void running
       .catch((error: Error) => (error instanceof WorkflowAgentStopped || controller.signal.aborted ? null : failure(error)))
       .then(async (outcome) => {
+        unbind?.();
+        if (unbind) controller.signal.removeEventListener('abort', unbind);
         release();
         if (!outcome || controller.signal.aborted) return;
         await file?.flush();
@@ -284,6 +291,9 @@ export function createNodeWorkflowAgents({ dataDir, sessions, holdAnswer, outbox
       throw new OpenChamberControlError(NO_TRANSIT.message, NO_TRANSIT.status, { code: NO_TRANSIT.code });
     }
     switch (request.action) {
+      case 'workflow-agent.pool-reply':
+        poolMailbox?.answer(caller.hub, request.input);
+        return { received: true };
       case 'workflow-agent.start': return admit(request, caller);
       case 'workflow-agent.follow-up': {
         const { afterIdleId } = await admit(request, caller);

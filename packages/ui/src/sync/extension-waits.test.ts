@@ -15,6 +15,7 @@ const wait = (sessionID: string, extra: Partial<ExtensionWait> = {}): ExtensionW
 });
 
 const statusesOf = (sessionID: string) => useExtensionWaitsStore.getState().bySession.get(sessionID)?.map((entry) => entry.status) ?? null;
+const idsOf = (sessionID: string) => useExtensionWaitsStore.getState().bySession.get(sessionID)?.map((entry) => entry.waitId) ?? null;
 
 describe('extension wait projection', () => {
   beforeEach(() => resetExtensionWaitsForRuntimeSwitch());
@@ -54,5 +55,41 @@ describe('extension wait projection', () => {
     resetExtensionWaitsForRuntimeSwitch();
     restoreExtensionWaits(other!);
     expect(statusesOf('ses_b')).toBeNull();
+  });
+
+  test('stopping one wait takes only that one, and a refusal puts it back in its place', () => {
+    applyExtensionWaits(1, 'ses_a', [wait('ses_a', { waitId: 'w1', startedAt: 1 }), wait('ses_a', { waitId: 'w2', startedAt: 2 }), wait('ses_a', { waitId: 'w3', startedAt: 3 })]);
+    const taken = takeExtensionWaits('ses_a', 'w2');
+    expect(idsOf('ses_a')).toEqual(['w1', 'w3']);
+    restoreExtensionWaits(taken!);
+    expect(idsOf('ses_a')).toEqual(['w1', 'w2', 'w3']);
+
+    expect(takeExtensionWaits('ses_a', 'gone')).toBeUndefined();
+    const last = takeExtensionWaits('ses_a', 'w1');
+    takeExtensionWaits('ses_a', 'w2');
+    takeExtensionWaits('ses_a', 'w3');
+    expect(idsOf('ses_a')).toBeNull();
+    restoreExtensionWaits(last!);
+    expect(idsOf('ses_a')).toEqual(['w1']);
+  });
+
+  test('a list the server sent before a stop never brings the stopped wait back', () => {
+    const numbered = (n: number, extra: Partial<ExtensionWait> = {}) => wait('ses_a', { waitId: `w${n}`, startedAt: n, ...extra });
+    applyExtensionWaits(1, 'ses_a', [numbered(1), numbered(2), numbered(3)]);
+    takeExtensionWaits('ses_a', 'w1');
+    const second = takeExtensionWaits('ses_a', 'w2');
+    // The list the server sent after the first stop still names the second wait.
+    applyExtensionWaits(2, 'ses_a', [numbered(2), numbered(3)]);
+    expect(idsOf('ses_a')).toEqual(['w3']);
+    applyExtensionWaits(3, 'ses_a', [numbered(3)]);
+    restoreExtensionWaits(second!);
+    expect(idsOf('ses_a')).toEqual(['w3']);
+
+    // A refused stop shows the wait as the server last listed it.
+    const third = takeExtensionWaits('ses_a', 'w3');
+    applyExtensionWaitsSnapshot({ revision: 4, waits: [numbered(3, { status: 'waking' })] });
+    expect(idsOf('ses_a')).toBeNull();
+    restoreExtensionWaits(third!);
+    expect(statusesOf('ses_a')).toEqual(['waking']);
   });
 });

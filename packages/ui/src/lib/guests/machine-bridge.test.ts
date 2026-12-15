@@ -32,7 +32,7 @@ const ask = async (message: Asked) => answerMachineGuest(JSON.parse(JSON.stringi
   post: (next) => posted.push(next),
   isOpen: () => open,
   maySeeSessions: () => granted,
-  clicked: () => clicked,
+  clicked,
   showChat,
 });
 

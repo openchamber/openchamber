@@ -28,7 +28,7 @@ tab the child's own folder.
 
 - The surface is `has-content` with a live presence check (`useSubagentsSurfaceShown`
   and `isSubagentsSurfaceShown` in `panel.ts`): its rail icon shows whenever the
-  current session has non-workflow subagents or a Subagents tab is already open,
+  current session is a lead, has non-workflow subagents or a Subagents tab is already open,
   unless the user hid it in Rail panels, and never on VS Code. Both the rail and
   the digit shortcuts read the same presence check from the global child index
   and live directory stores.
@@ -51,8 +51,9 @@ tab the child's own folder.
   `ContextPanel`). A closed zone keeps drawing its last tab under `inert`,
   which for this surface would keep every row's store selectors running for
   nothing on screen.
-- The panel exists on web and desktop. The phone and VS Code have no context
-  panel; their work-status rows carry the same second line.
+- On web and desktop a lead shares this context surface between Overview and
+  Subagents. On mobile and VS Code the lead's Overview dialog hosts the same
+  two tabs. Ordinary sessions keep the work-status rows.
 
 ## Decisions
 

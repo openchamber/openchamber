@@ -24,6 +24,13 @@ const chatQuote = (quote: string, text = ''): ContextPartPayload => ({ kind: 'ch
 const t = (key: string): string => (key === 'chat.message.context.chatQuote' ? 'Quoted from an earlier message' : key)
 
 describe('messagePreview', () => {
+  test('keeps the lead return note out of previews even without typed text', () => {
+    const note = contextPart({ kind: 'lead-return', awayMinutes: 54, turns: 3, atLeast: false, questions: 1 }, 'Model context')
+    expect(getMessagePreview([note], 80, t)).toBe('')
+    expect(getMessagePreview([note])).toBe('')
+    expect(getMessagePreview([note, textPart('Continue')], 80, t)).toBe('Continue')
+  })
+
   test('joins text parts for full text', () => {
     expect(getFullText([textPart('hello'), textPart('world')])).toBe('hello\nworld')
   })

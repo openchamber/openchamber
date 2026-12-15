@@ -330,7 +330,7 @@ describe('machine probing across routes', () => {
     const { candidates } = await autoCandidates({
       nodes: host.known, liveOf: host.liveOf, askStatus: host.demandStatus,
       local: async () => ({ included: false, free: 0, total: 1, models: [] }),
-    }, { identity, model: 'a/b', localName: 'laptop' });
+    }, { identity, model: 'a/b', localName: 'laptop', caller: 'person' });
     expect(candidates).toEqual([{ kind: 'node', node, route: 'relay', free: 2 }]);
     expect(relayFake.requests).toEqual(['/health', '/api/openchamber/node/status', '/api/openchamber/node/projects']);
   });

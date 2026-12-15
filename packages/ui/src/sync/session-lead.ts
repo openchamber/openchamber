@@ -48,21 +48,27 @@ export function openOrToggleLeadDraft(options?: { directoryOverride?: string | n
 export async function sendLeadReply(sessionId: string, directory: string, reply: LeadReply): Promise<void> {
   const runtimeKey = getRuntimeKey()
   const answered = reply.answers.flatMap(({ id, at }) => (id && at !== undefined ? [answeredQuestionKey({ id, at })] : []))
-  if (answered.length > 0) await recordLeadAnswers(sessionId, { add: answered })
+  const messageId = ascendingId("msg")
+  await runLeadAction("lead.answer", { sessionId, messageId, add: answered, reply })
   try {
+    if (runtimeKey !== getRuntimeKey()) throw new Error("Runtime changed before sending the answer")
     await commitStagedRevert(sessionId, directory)
     await opencodeClient.resumeWithSyntheticInput({
       runtimeKey,
-      id: ascendingId("msg"),
+      id: messageId,
       sessionId,
       directory,
       text: leadReplyText(reply),
       metadata: { [LEAD_ANSWER_METADATA_KEY]: reply },
     })
   } catch (error) {
-    if (answered.length > 0) await recordLeadAnswers(sessionId, { remove: answered }).catch(() => undefined)
+    if (runtimeKey === getRuntimeKey()) {
+      const rollback = await postLeadAction("lead.answer", { sessionId, messageId, remove: answered }).catch(() => null)
+      if (rollback && z.object({ confirmed: z.literal(true) }).safeParse(await rollback.json().catch(() => null)).success) return
+    }
     throw error
   }
+  if (runtimeKey === getRuntimeKey()) await runLeadAction("lead.answer", { sessionId, messageId, confirm: true }).catch(() => undefined)
 }
 
 const leadPatches = new Map<string, Promise<unknown>>()
@@ -86,19 +92,21 @@ export function dismissLeadSuggestions(sessionId: string, directory: string, ite
 
 const controlErrorSchema = z.object({ error: z.string() })
 
-async function runLeadAction(action: string, input: Record<string, string | number | null | readonly string[]>): Promise<void> {
+type LeadActionInput = Record<string, string | number | boolean | null | readonly string[] | LeadReply>
+
+async function runLeadAction(action: string, input: LeadActionInput): Promise<void> {
+  await postLeadAction(action, input)
+}
+
+async function postLeadAction(action: string, input: LeadActionInput): Promise<Response> {
   const response = await runtimeFetch("/api/openchamber/control", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ action, input }),
   })
-  if (response.ok) return
+  if (response.ok) return response
   const body = controlErrorSchema.safeParse(await response.json().catch(() => null))
   throw new Error(body.data?.error ?? `${action} failed with ${response.status}`)
-}
-
-function recordLeadAnswers(sessionId: string, change: { add: readonly string[] } | { remove: readonly string[] }): Promise<void> {
-  return runLeadAction("lead.answer", { sessionId, ...change })
 }
 
 export function handSessionToLead(sessionId: string, leadId: string): Promise<void> {

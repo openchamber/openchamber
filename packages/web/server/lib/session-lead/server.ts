@@ -2,13 +2,25 @@ import { z } from 'zod';
 import { asNonEmptyString } from '../shared/guards.js';
 import { readSessionModel } from '../session-warming/runtime.js';
 import { createLeadActions } from './actions.js';
+import { createPublications } from './publication.js';
 import { createLeadBriefEntry } from './brief-entry.js';
 import { createLeadBriefStore } from './brief-store.js';
 import { createLeadHandover } from './handover.js';
 import { createOpenCodeClient } from '../openchamber-sessions/opencode-client.js';
 import { dropInheritedReportRule, inheritedFromParentPatch } from '../openchamber-sessions/fork-inheritance.js';
-import { readLead } from './metadata.js';
+import { readLead, type LeadDigest } from './metadata.js';
+import { createDirections } from './directions.js';
+import { createRoster } from './roster.js';
+import { createReviewSessions, reviewCallback } from './review-session.js';
+import { createSessionActivityProbe } from '../opencode/session-activity.js';
+import type { IndexedSession } from '../session-index/index.js';
 import { createSessionLeadRuntime } from './runtime.js';
+import { createLeadJournal, replySchema } from './journal.js';
+import { createLeadOverview, type OverviewSources } from './overview.js';
+import { createStrategy } from './strategy.js';
+import { createLeadTeam, type TeamSources } from './team.js';
+import type { TranslatedEvent } from '../event-stream/translate-v2.js';
+import type { DispatchResultMessage } from '../dispatch-results/message.js';
 import type { GlobalStreamStatus } from '../event-stream/global-hub.js';
 import type { Application, ExpressFactory, Request } from '../shared/http-contracts.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
@@ -26,10 +38,16 @@ interface WorkflowApprovalSettings {
   agentWorkflowAutoApproveLeads?: unknown;
 }
 
-interface SessionLeadServerOptions extends Pick<SessionLeadRuntimeOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'isSessionWarm' | 'quiet' | 'listLeads' | 'readArchiveOverlay' | 'runInArchiveQueue'> {
+interface SessionLeadServerOptions extends OverviewSources, TeamSources, Pick<SessionLeadRuntimeOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'isSessionWarm' | 'quiet' | 'listLeads' | 'readArchiveOverlay' | 'runInArchiveQueue'> {
+  entries: (owner: string) => Iterable<IndexedSession>;
+  hide: (id: string) => void;
+  complete: () => boolean;
+  syncKnowledge: (id: string, directory: string) => Promise<boolean>;
+  broadcast?: (event: { type: 'openchamber:lead-overview-changed'; properties: { sessionId: string } }) => void;
   dataDir: string;
   readSessionMetadata: (sessionId: string, options: { directory: string }) => Promise<SessionMetadata | null | undefined>;
   updateMetadata: LeadActionDependencies['updateMetadata'];
+  readPool: LeadActionDependencies['readPool'];
   resolveSessionDirectory: (sessionId: string) => Promise<string | null>;
   syncBriefEntry: (sessionId: string, directory: string, brief: string) => Promise<boolean>;
   executeControl: ReturnType<typeof createOpenChamberControlService>['execute'];
@@ -40,6 +58,8 @@ interface SessionLeadServerOptions extends Pick<SessionLeadRuntimeOptions, 'buil
 }
 
 export const createSessionLeadServer = ({
+  hide, readPool,
+  indexed, ready, isQuiet, listPools, readWatch, syncKnowledge, pendingRequests, broadcast, entries, complete, executing,
   dataDir,
   readSessionMetadata,
   updateMetadata,
@@ -59,9 +79,63 @@ export const createSessionLeadServer = ({
   registerResult,
 }: SessionLeadServerOptions) => {
   const briefs = createLeadBriefStore({ dataDir });
-  const briefEntry = createLeadBriefEntry({ briefs, putEntry: syncBriefEntry });
-
   const openCode = (directory: string) => createOpenCodeClient({ baseUrl: String(buildOpenCodeUrl('/', '')).replace(/\/$/, ''), headers: getOpenCodeAuthHeaders(), directory });
+  const journal = createLeadJournal(dataDir, createError);
+  const publications = createPublications(journal, openCode, resolveSessionDirectory, updateMetadata);
+  const reviews = createReviewSessions({ buildOpenCodeUrl, getOpenCodeAuthHeaders, hide });
+  const overviewChanged = (sessionId: string) => broadcast?.({ type: 'openchamber:lead-overview-changed', properties: { sessionId } });
+  const roster = createRoster(journal, overviewChanged);
+  const directions = createDirections({ journal, entries, complete, listPools, createError });
+  const eligible = (id: string) => indexed(id)?.leadDirectory != null;
+  const overview = createLeadOverview({
+    journal, listPools, readWatch, eligible, readDirections: directions.read,
+    identity: (id) => {
+      const entry = indexed(id);
+      return entry ? JSON.stringify([entry.created, entry.leadDirectory]) : undefined;
+    },
+    clock: (id): { active: boolean; activeMs: number } => strategy.clock(id),
+  });
+  const strategy = createStrategy({
+    consult: reviews.run, activity: (owner): ReturnType<typeof team.activity> => team.activity(owner),
+    checkpointMembers: roster.flush,
+    journal, inputs: overview.inputs, brief: briefs.read, eligible, sync: syncKnowledge,
+    selection: async (sessionID, signal) => {
+      const directory = indexed(sessionID)?.leadDirectory;
+      if (!directory) return null;
+      const session = await openCode(directory).session.get({ sessionID }, { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
+      const model = session.model;
+      if (!model || session.parentID || session.time.archived || !readLead(session.metadata)) return null;
+      return { directory, model: `${model.providerID}/${model.id}`, variant: model.variant ?? undefined };
+    },
+    notify: async (sessionID, directory, reviewId, signal) => {
+      await openCode(directory).session.synthetic({
+      sessionID, id: reviewId, delivery: 'steer', resume: true,
+      metadata: { source: 'openchamber-strategy', reviewId },
+      text: 'Your private context has a suggestion about the approach. Use it only if it helps the original goal. No report or reply is expected.',
+      }, { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) });
+    },
+  });
+  const team = createLeadTeam({
+    changedOverview: overviewChanged,
+    probe: createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders }),
+    roster, executing,
+    indexed, ready, isQuiet, journal, strategy, overview, leads: listLeads, pendingRequests,
+    live: async () => Object.keys(await openCode('').session.active({ signal: AbortSignal.timeout(10_000) })),
+  });
+  const briefEntry = createLeadBriefEntry({
+    briefs: {
+      ...briefs,
+      read: async (id) => {
+        const body = await briefs.read(id);
+        const index = journal.index(id);
+        return index ? `${body ?? ''}\n\n${index}` : body;
+      },
+    },
+    putEntry: (id, directory, body) => syncBriefEntry(id, directory, strategy.withAdvice(id, body) ?? body),
+  });
+  const safely = (operation: () => void) => {
+    try { operation(); } catch { console.warn('[session-lead] Could not update lead history'); }
+  };
 
   const runtime = createSessionLeadRuntime({
     briefs,
@@ -96,12 +170,96 @@ export const createSessionLeadServer = ({
     createError,
   });
 
+  const answerMetadata = z.object({ openchamberLeadAnswer: replySchema });
+  const queued = z.object({ type: z.literal('synthetic'), payload: z.object({ metadata: answerMetadata }) });
+  const delivered = z.object({ type: z.literal('synthetic'), id: z.string(), metadata: answerMetadata });
+  const answerAdmitted = async (sessionID: string, directory: string, messageID: string, stop?: AbortSignal) => {
+    const client = openCode(directory);
+    const timeout = AbortSignal.timeout(10_000);
+    const signal = stop ? AbortSignal.any([stop, timeout]) : timeout;
+    const inbox = await client.session.inbox.list({ sessionID }, { signal });
+    signal.throwIfAborted();
+    const item = inbox.find((entry) => entry.id === messageID);
+    if (item) {
+      const reply = queued.safeParse(item).data?.payload.metadata.openchamberLeadAnswer;
+      return !!reply && journal.matches(sessionID, messageID, reply);
+    }
+    try {
+      const message = delivered.safeParse(await client.session.message.get({ sessionID, messageID }, { signal })).data;
+      signal.throwIfAborted();
+      return message?.id === messageID && journal.matches(sessionID, messageID, message.metadata.openchamberLeadAnswer);
+    } catch (error) {
+      if (z.object({ _tag: z.literal('MessageNotFoundError') }).safeParse(error).success) return false;
+      throw error;
+    }
+  };
+  let recovery: AbortController | undefined;
+  const waitingForIndex = new Set<string>();
+  const publishReady = () => {
+    for (const id of waitingForIndex) overviewChanged(id);
+    if (complete() && roster.hasSnapshot()) waitingForIndex.clear();
+  };
+  let activityRetry: ReturnType<typeof setTimeout> | undefined;
+  const recoverActivity = async (signal: AbortSignal, delay = 1000) => {
+    clearTimeout(activityRetry);
+    try {
+      await team.recover();
+      if (!signal.aborted && roster.hasSnapshot()) publishReady();
+    } catch {
+      if (signal.aborted || !complete()) return;
+      activityRetry = setTimeout(() => void recoverActivity(signal, Math.min(30_000, 2 * delay)), delay);
+      activityRetry.unref?.();
+    }
+  };
+  const recoverAnswers = async (signal: AbortSignal) => {
+    for (const { owner, id } of journal.pending()) {
+      if (signal.aborted) return;
+      try {
+        const directory = await resolveSessionDirectory(owner);
+        if (directory && !signal.aborted && await answerAdmitted(owner, directory, id, signal) && !signal.aborted) journal.confirm(owner, id);
+      } catch {
+        if (!signal.aborted) console.warn('[session-lead] Could not reconcile a pending answer');
+      }
+    }
+  };
   const onStreamStatus = (status: GlobalStreamStatus) => {
-    if (status.type === 'connect') void runtime.resumeSleep();
-    else if (status.type === 'disconnect' || status.type === 'error') runtime.pauseResume();
+    if (status.type === 'connect') {
+      recovery?.abort();
+      recovery = new AbortController();
+      safely(publications.recover);
+      void reviews.sweep(recovery.signal).catch(() => console.warn('[session-lead] Could not clean up private reviews'));
+      void recoverAnswers(recovery.signal).catch(() => console.warn('[session-lead] Could not read pending answers'));
+      void runtime.resumeSleep();
+      if (complete()) void recoverActivity(recovery.signal);
+    } else if (status.type === 'disconnect' || status.type === 'error') {
+      recovery?.abort();
+      clearTimeout(activityRetry);
+      runtime.pauseResume();
+      safely(team.disconnect);
+    }
   };
 
+  const projection = (id: string, digest?: LeadDigest, before?: number) => {
+    if (!complete() || !roster.hasSnapshot()) waitingForIndex.add(id);
+    const snapshot = overview.overview(id, before, digest);
+    return {
+      ...snapshot, strategy: strategy.state(id),
+      ...directions.project(id, digest, snapshot.pools, snapshot.activeMs, roster.live(id), roster.known, team.continuing, team.background),
+    };
+  };
   const actions = createLeadActions({
+    directions, changedOverview: overviewChanged,
+    answerAdmitted,
+    journal, overview: projection, readPool,
+    refreshOverview: async (id, directory, digest) => {
+      await overview.refreshOverview(id, directory, digest);
+      return projection(id, digest);
+    },
+    strategy: async (id, directory, enabled, digest) => {
+      strategy.toggle(id, enabled);
+      if (!enabled) await syncKnowledge(id, directory);
+      return projection(id, digest);
+    },
     getSession: async (sessionId) => {
       const directory = await resolveSessionDirectory(sessionId) ?? '';
       return { id: sessionId, directory, metadata: await readSessionMetadata(sessionId, { directory }) };
@@ -126,6 +284,12 @@ export const createSessionLeadServer = ({
   };
 
   const registerRoutes = (app: Application, express: Pick<ExpressFactory, 'json'>, authorize: (req: Pick<Request, 'socket' | 'headers'>) => boolean) => {
+    app.post('/api/openchamber/agent-tool/lead-review', express.json({ limit: '32kb' }), (req, res) => {
+      if (!authorize(req)) return res.sendStatus(401);
+      const args = reviewCallback.safeParse(req.body).data;
+      const answer = args && reviews.handle(args);
+      return answer ? res.json(answer) : res.sendStatus(403);
+    });
     app.post<{ sessionID?: unknown }>('/api/openchamber/agent-tool/lead-compaction', express.json({ limit: '16kb' }), async (req, res) => {
       if (!authorize(req)) return res.status(401).json({ error: 'Unauthorized' });
       const sessionID = asNonEmptyString(req.body?.sessionID);
@@ -140,9 +304,60 @@ export const createSessionLeadServer = ({
   };
 
   return {
-    readBriefForEntry: briefEntry.forEntry,
-    actions,
-    processPayload: runtime.processPayload,
+    observeDelegations: directions.observeDelegations,
+    job: (payload: Parameters<typeof team.onInbox>[0], node?: string) => safely(() => team.background?.observe(payload, node)),
+    waitingPage: (change: Parameters<typeof team.page>[0]) => safely(() => team.page(change)),
+    workflow: (run: Parameters<typeof roster.workflow>[1]) => safely(() => {
+      const owner = run.parentSessionId && team.ownerOf(run.parentSessionId);
+      if (owner) roster.workflow(owner, run);
+    }),
+    readBriefForEntry: async (id: string) => strategy.withAdvice(id, await briefEntry.forEntry(id)),
+    poolChanged: (owner: string) => safely(() => {
+      const lead = team.poolChanged(owner);
+      if (lead) overviewChanged(lead);
+    }),
+    recordReport: (owner: string, id: string, message: DispatchResultMessage) => safely(() => {
+      if (!eligible(owner) || !overview.recordReport(owner, id, message)) return;
+      const { origin, sessionID, title, status } = message.metadata;
+      if (origin) {
+        const key = `${origin.id}:${sessionID}`;
+        team.forget(key);
+        roster.record(owner, { nodeId: origin.id, sessionId: sessionID, parentSessionId: owner, title, name: origin.name, settled: status !== 'waiting' });
+      }
+      overviewChanged(owner);
+    }),
+    onInbox: (value: Parameters<typeof team.onInbox>[0], node?: string) => safely(() => team.onInbox(value, node)),
+    indexChanged: (id?: string, previousParent?: string | null) => safely(() => {
+      team.indexChanged(id);
+      if (!id && complete()) {
+        publishReady();
+        if (recovery && !recovery.signal.aborted) void recoverActivity(recovery.signal);
+        return;
+      }
+      const parent = id && indexed(id)?.parentID;
+      const old = previousParent && team.ownerOf(previousParent);
+      const owner = parent && team.ownerOf(parent);
+      if (owner) overviewChanged(owner);
+      if (old && old !== owner) overviewChanged(old);
+    }),
+    observeRemote: (event: TranslatedEvent, id: string, parent: string | null) => safely(() => team.observe(event, { id, parent })),
+    remoteAncestor: (nodeId: string, sessionId: string, parent: string | null) => safely(() => {
+      const owner = parent && team.ownerOf(parent);
+      if (owner && parent && !roster.parent(`${nodeId}:${sessionId}`)) roster.record(owner, { nodeId, sessionId, parentSessionId: parent, settled: false });
+    }),
+    dropNode: (id: string) => safely(() => team.dropNode(id)),
+    remotePending: (id: string) => safely(() => team.remotePending(id)),
+    needsRemoteStatus: (node: string, id: string) => !roster.known(`${node}:${id}`) && Boolean(roster.parent(`${node}:${id}`)),
+    stop: () => { recovery?.abort(); clearTimeout(activityRetry); publications.stop(); runtime.stop(); safely(team.disconnect); journal.close(); },
+    actions: { ...actions, eligible },
+    processPayload: (event: TranslatedEvent, directory: string) => {
+      runtime.processPayload(event, directory);
+      if (event.type === 'session.idle' || event.type === 'session.error') {
+        const owner = 'sessionID' in event.properties && asNonEmptyString(event.properties.sessionID);
+        if (owner) publications.idle(owner);
+      }
+      safely(() => team.observe(event));
+    },
     onStreamStatus,
     pauseResume: runtime.pauseResume,
     startsWorkflowWithoutApproval,

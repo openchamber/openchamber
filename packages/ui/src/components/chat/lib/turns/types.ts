@@ -101,6 +101,7 @@ export interface TurnGroupingContext {
     snapshotTurnId?: string;
     isFirstAssistantInTurn: boolean;
     isLastAssistantInTurn: boolean;
+    footerMovesOn?: boolean;
     opensAnswerText?: boolean;
     earlierAssistantText?: string[];
     isLatestTurn: boolean;

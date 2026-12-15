@@ -11,6 +11,7 @@ import { enterpriseBlockedCapabilities } from './enterprise.js';
 import { readEnterprisePolicy } from '../enterprise-mode.js';
 import { recoverGuestCheckouts, recoverIdleGuestCheckouts } from './checkout-swap.js';
 import { ensureGuestStorageIds, onExtensionStoreWrite, readExtensionStore, type ExtensionStore } from './persist.js';
+import { pinLegacyInstallations } from './installation-owners.js';
 import { buildPublicSocketBindings } from './sockets.js';
 import { isReservedBuiltInId, readBuiltInRegistry } from './builtins.js';
 import { resolveOpenCodePluginFolder } from './opencode-plugin.js';
@@ -104,20 +105,7 @@ export const resolveGuestServedFile = async (packageRoot: string, relativePath: 
   if (contentType && !hasRuntime && isGuestFrameContentType(contentType)) {
     return null;
   }
-  if (filePath && contentType) {
-    return { filePath, contentType };
-  }
-  if (!hasRuntime || !relativePath.endsWith('.js')) {
-    return null;
-  }
-  const tsPath = await resolveGuestAssetPath(packageRoot, `${relativePath.slice(0, -3)}.ts`);
-  if (!tsPath) {
-    return null;
-  }
-  return {
-    filePath: `${tsPath.slice(0, -3)}.js`,
-    contentType: MIME_BY_EXT['.js'],
-  };
+  return filePath && contentType ? { filePath, contentType } : null;
 };
 
 export const resolveGuestPackageRoot = async (rawPath: string | null | undefined) => {
@@ -678,6 +666,10 @@ export const listInstalledGuests = async ({ persistPath, underCheckoutLock = fal
   if (recovered.length > 0) invalidateGuestCatalog(persistPath);
   for (const id of recovered) recoveryListeners.get(persistPath)?.(id);
   const version = persistPath ? catalogVersionOf(persistPath) : 0;
+  if (stored.paths.some((root) => !stored.installedIds?.[root])) {
+    await pinLegacyInstallations(persistPath);
+    stored = await readExtensionStore(persistPath);
+  }
   const guests = await listInstalledGuestsUncached(persistPath, stored);
   if (!repairPins && persistPath && catalogVersionOf(persistPath) === version) {
     catalogCache.set(persistPath, { guests, publication, expiresAt: Date.now() + CATALOG_CACHE_TTL_MS });
@@ -717,12 +709,18 @@ const listInstalledGuestsUncached = async (persistPath: string, stored: Extensio
     }
   }
   for (const storedPath of stored.paths) {
+    const installedId = stored.installedIds?.[storedPath];
+    if (!installedId) continue;
     const root = await resolveGuestPackageRoot(storedPath);
     if (!root) {
       continue;
     }
     const loaded = await loadGuestFromPackageRoot(root, { skipEngineCheck: true });
     const previous = lastLoadedGuests.get(root);
+    if ((loaded ?? previous?.guest)?.id !== installedId) {
+      lastLoadedGuests.delete(root);
+      continue;
+    }
     if (loaded) lastLoadedGuests.set(root, { guest: loaded, unloaded: false });
     else if (previous) lastLoadedGuests.set(root, { guest: previous.guest, unloaded: true });
     const guest = loaded ?? previous?.guest;

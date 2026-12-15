@@ -236,7 +236,8 @@ turns are one line (a report with no reply) or end in one (a report, then
 after some lines and not others: 8, 0, 8 down a run of rows that look alike.
 `turnRows` leaves the gap out when the turn's last row is a line (a notice
 head, a group header, a fold header, or the row of a final message that shows
-nothing) and the next entry opens with a notice.
+nothing) and the next entry opens with a notice, a prompt another session sent
+included, since it is drawn as the same "From session" line.
 The gap stays after an answer's text and before the user's own prompt, where it
 separates something.
 
@@ -329,6 +330,31 @@ tool and per MCP name ran past the row and ended in an ellipsis at every
 width, and failures stay inside the steps. A run of only uncounted calls says
 how many steps it took, so a line is never empty.
 
+### Why a fold label moves by its parts and is not replaced whole
+
+A live group or turn line changes with every call ("Ran 1 command" to "Ran 2
+commands · Explored codebase", "Working…" to "Worked · …"), and swapping the
+text made the line flicker and the control after it jump. The maintainer's
+decision is that the label moves the way a counter does. The views describe
+the label as clauses built from the summary's tokens (`ActivityPhrase`: its
+i18n key and count), not from the English text, and `diffFoldLabel`
+(`engine/native/rows/foldLabel.ts`) compares two updates: a count whose
+template keeps its text before the number rolls the digits that changed, each
+in its own masked wheel, and dissolves only the changed end of a plural (the
+whole word in scripts whose letters join, where a split would break the
+shaping); a translation that moves the number (`Виконано 1 команду` to
+`Виконано команд: 2`) is a change of words. A new clause is revealed toward the
+line's end behind a 16 px feather with its separator, a clause that leaves
+fades and closes, and new words at the head of the label cross-fade the whole
+label while its width glides. `FoldLabelMotion` draws this in the native DOM on
+one shared frame loop (geometry read once per update, then springs written),
+retargets a running motion when the next update lands instead of queuing it,
+and puts the label's plain markup back when the motion settles, so a resting
+line keeps the parity markup and costs nothing. Reduced motion, a locale
+switch, a first paint and a line outside the document replace the text at once.
+Parsing the English sentence was the alternative and was rejected: it breaks
+in every other locale and in right-to-left text.
+
 ### Why a replaced turn reads like the event that woke it
 
 A line that showed only the reply hid that background work caused the turn and
@@ -338,6 +364,21 @@ answer to the message that opened the exchange is no event: it has a bubble and
 its muted text only. Every fold shows its kind at rest (a stacked sheet with
 what the calls did for a group, the bubble for a reply) and its chevron on hover or when open: chevrons at
 rest on every row filled the transcript.
+
+### Why a wake reply takes the footer and does not join the turn
+
+A lead woken many times wrote a column of short replies, each closing with the
+same model, agent and duration line. A turn whose answer is followed by a wake
+turn (opened by a background event or a prompt another session sent, not the
+user's own prompt, a compaction or the user's reply; in a session that takes its
+prompts from its lead, as `planExchanges` reads it, a prompt from there is the user's) that the same agent, model and variant answer hands its footer on
+(`footerMovesOn` on the entry, `buildHistoryEntries`), so the line shows once at
+the end of the chain. It hands it on only once the wake reply draws a footer of
+its own (a final answer with text, or an error), so a running reply or one that
+ends without text never leaves the chain with none. A different replier keeps both footers: the change is the
+news. The turns themselves stay split: joining them would rewrite the fold,
+the pinned answer, unread landing and the wake lines, all of which assume one
+answer per turn.
 
 ### Why one answer stays whole and not the direct answer too
 

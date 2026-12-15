@@ -30,6 +30,10 @@ An assistant reply can carry fenced `openui-lang` blocks. This module owns the c
 
 ## Decisions
 
+### Why lead Chat extracts blocks through Markdown
+
+A background message can mix a form with internal notes, quoted examples and unfinished fences. Only closed top-level programs that draw a block belong in Chat. Keep the original code so the reply key and saved answers agree with Activity.
+
 ### Why image exports draw an inert block
 
 Detached exports use `UiBlock` because they have no session provider. Nested Markdown inherits the image purpose, theme and highlighting. Both renderers load before capture; animations stop so bars retain their full size.

@@ -11,6 +11,8 @@ import { timerMinutesLeft, waitOrigin, waitSubject } from './waitPresentation';
 
 const NO_WAITS: readonly ExtensionWait[] = [];
 
+const STOP_BUTTON_CLASS = 'shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground';
+
 const isRunningTimer = (wait: ExtensionWait | undefined) => wait?.source === 'timer' && wait.status === 'waiting';
 
 const WaitText = ({ wait, now, more = 0 }: { wait: ExtensionWait; now: number; more?: number }) => {
@@ -32,18 +34,22 @@ export const ExtensionWaitStrip = memo(({ sessionId }: { sessionId: string | nul
   const { t } = useI18n();
   const waits = useExtensionWaitsStore(React.useCallback((state) => (sessionId ? state.bySession.get(sessionId) ?? NO_WAITS : NO_WAITS), [sessionId]));
   const [openFor, setOpenFor] = React.useState<string | null>(null);
+  const [heldList, setHeldList] = React.useState<readonly ExtensionWait[] | null>(null);
   const listId = React.useId();
   const shown = waits.find((wait) => wait.status === 'waking') ?? waits[0];
   const others = waits.filter((wait) => wait !== shown);
   const expanded = sessionId !== null && openFor === sessionId && others.length > 0;
   if (openFor !== null && !expanded) setOpenFor(null);
+  const arrived = heldList === null ? NO_WAITS : waits.filter((wait) => !heldList.some((held) => held.waitId === wait.waitId)).reverse();
+  if (heldList !== null && !expanded) setHeldList(null);
+  else if (heldList !== null && arrived.length > 0) setHeldList([...arrived, ...heldList]);
 
-  const now = useMinuteTickerNow(isRunningTimer(shown) || (expanded && others.some(isRunningTimer)));
+  const now = useMinuteTickerNow(isRunningTimer(shown) || (expanded && waits.some(isRunningTimer)));
 
   if (!shown) return null;
 
-  const handleStop = () => {
-    void stopExtensionWaits(shown.sessionID).catch((error) => {
+  const stop = (waitId?: string) => {
+    void stopExtensionWaits(shown.sessionID, waitId).catch((error) => {
       console.warn('[extension-waits] failed to stop waiting', error);
       toast.error(t('chat.extensionWait.toast.stopFailed'));
     });
@@ -52,13 +58,35 @@ export const ExtensionWaitStrip = memo(({ sessionId }: { sessionId: string | nul
   return (
     <div role="status" className="border-b border-edge">
       {expanded ? (
-        <div id={listId}>
-          {others.map((wait) => (
-            <div key={wait.waitId} className="flex oc-composer-row min-w-0 items-center gap-2 ps-3 pe-3">
-              <Icon name="timer" className="size-3.5 flex-shrink-0 text-muted-foreground" aria-hidden="true" />
-              <WaitText wait={wait} now={now} />
-            </div>
-          ))}
+        <div
+          id={listId}
+          onPointerEnter={(event) => {
+            if (event.pointerType !== 'touch') setHeldList(waits);
+          }}
+          onPointerLeave={(event) => {
+            if (event.pointerType !== 'touch') setHeldList(null);
+          }}
+        >
+          {(heldList === null ? waits : [...arrived, ...heldList]).map(({ waitId }) => {
+            const wait = waits.find((entry) => entry.waitId === waitId);
+            if (!wait) return <div key={waitId} aria-hidden="true" className="oc-composer-row" />;
+            return (
+              <div key={waitId} className="flex oc-composer-row min-w-0 items-center gap-2 ps-3 pe-1.5">
+                <Icon name="timer" className="size-3.5 flex-shrink-0 text-muted-foreground" aria-hidden="true" />
+                <WaitText wait={wait} now={now} />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => stop(waitId)}
+                  onMouseDown={(event) => event.preventDefault()}
+                  className={STOP_BUTTON_CLASS}
+                >
+                  {t('chat.extensionWait.actions.stop')}
+                </Button>
+              </div>
+            );
+          })}
         </div>
       ) : null}
       <div className="flex oc-composer-row min-w-0 items-center gap-2 ps-3 pe-1.5">
@@ -84,14 +112,15 @@ export const ExtensionWaitStrip = memo(({ sessionId }: { sessionId: string | nul
           </Button>
         )}
         <Button
+          key={others.length > 0 ? 'all' : shown.waitId}
           type="button"
           variant="ghost"
           size="sm"
-          onClick={handleStop}
+          onClick={() => stop(others.length > 0 ? undefined : shown.waitId)}
           onMouseDown={(event) => event.preventDefault()}
-          className="shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
+          className={STOP_BUTTON_CLASS}
         >
-          {t('chat.extensionWait.actions.stop')}
+          {t(others.length > 0 ? 'chat.extensionWait.actions.stopAll' : 'chat.extensionWait.actions.stop')}
         </Button>
       </div>
     </div>

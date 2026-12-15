@@ -73,7 +73,7 @@ test('an item parked for the rail reaches the panel, not a block of the same ext
   );
   // What each frame is told after its `hello`: the `ready` and `item` it gets.
   const itemsSentTo = async (entry: string) => {
-    const frame = [...container.querySelectorAll<HTMLIFrameElement>('iframe')].find((candidate) => candidate.src.includes(`/${entry}`));
+    const frame = [...container.querySelectorAll<HTMLIFrameElement>('iframe')].find((candidate) => candidate.srcdoc.includes(`/${entry}`));
     if (!frame) throw new Error(`${entry} frame did not mount`);
     const guestWindow = new Window();
     windows.push(guestWindow);

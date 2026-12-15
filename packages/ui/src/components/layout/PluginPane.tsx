@@ -16,8 +16,6 @@ import {
   type GuestPopoverClosedEvent,
   type GuestPopoverContext,
   type GuestPopoverRequest,
-  type GuestMessage,
-  type HostMessage,
   type HostReadyContext,
   type ResolveResultPayload,
 } from '@openchamber/sdk';
@@ -59,6 +57,7 @@ import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { registerGuestResolver, type GuestResolveOutcome } from '@/lib/guests/resolve';
 import type { GuestBackgroundAction } from '@/lib/guests/run-action';
 import { useGuestFrameUrl } from '@/lib/guests/useGuestFrameUrl';
+import { useGuestFrameShell } from './guestFrameShell';
 import { usePanelItem } from './usePanelItem';
 import { isGuestFileMessage, type GuestFileChannel } from '@/lib/guests/file-editor-channel';
 import { fetchHostLinearIssueGet } from '@/lib/guests/host-linear-request';
@@ -125,19 +124,7 @@ type PluginPaneProps = {
   onPopoverActivity?: (active: boolean) => void;
 };
 
-// external: https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage Opaque-origin frames require a wildcard target and receive-side contentWindow identity checks.
-const OPAQUE_FRAME_TARGET_ORIGIN = '*';
-
 const popoverOpensAsSheet = (): boolean => isMobileSurfaceRuntime();
-
-const withOwnProviderId = (message: GuestMessage, guestId: string): GuestMessage => {
-  if (message.type === 'attach' || message.type === 'start-session' || message.type === 'session-link') {
-    return message.payload.providerId === guestId
-      ? message
-      : { ...message, payload: { ...message.payload, providerId: guestId } };
-  }
-  return message;
-};
 
 export const PluginPane: React.FC<PluginPaneProps> = ({
   mode,
@@ -317,17 +304,13 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   const oauthPollRef = React.useRef<number | null>(null);
   const resolveWaitersRef = React.useRef(new Map<string, (outcome: GuestResolveOutcome) => void>());
   const resolveIdsRef = React.useRef(0);
-  const frameDocumentRef = React.useRef(Symbol());
+  const { shell, connectedFrame, retiredFrame, frameDocumentRef, postToGuest, acceptMessage } = useGuestFrameShell(iframeRef, src, srcDoc);
 
   const stopOauthPoll = React.useCallback(() => {
     if (oauthPollRef.current != null) {
       window.clearInterval(oauthPollRef.current);
       oauthPollRef.current = null;
     }
-  }, []);
-
-  const postToGuest = React.useCallback((message: HostMessage, transfer?: Transferable[]) => {
-    iframeRef.current?.contentWindow?.postMessage(message, OPAQUE_FRAME_TARGET_ORIGIN, transfer);
   }, []);
 
   const sendBackgroundAction = React.useCallback(() => {
@@ -369,10 +352,10 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           resolveWaitersRef.current.delete(id);
           resolve(outcome);
         });
-        iframeRef.current?.contentWindow?.postMessage(buildResolveMessage(id, request.command, request.args), OPAQUE_FRAME_TARGET_ORIGIN);
+        postToGuest(buildResolveMessage(id, request.command, request.args));
       });
     });
-  }, [headless, surface]);
+  }, [headless, postToGuest, surface]);
   React.useEffect(() => () => {
     unregisterResolverRef.current?.();
     unregisterResolverRef.current = null;
@@ -388,7 +371,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     pushGuestHostState(postToGuest, ready, directoryRef.current || null);
     sentSessionRef.current = ready.session;
     postItemRef.current(ready.item, frameDocumentRef.current, postToGuest);
-  }, [postToGuest]);
+  }, [frameDocumentRef, postToGuest]);
 
   const clearPopoverCloseTimer = React.useCallback(() => {
     if (popoverCloseTimerRef.current != null) {
@@ -413,13 +396,13 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     popoverOverlayActiveRef.current = false;
     setActivePopover(null);
     if (reason === 'escape') iframeRef.current?.focus();
-    iframeRef.current?.contentWindow?.postMessage({
+    postToGuest({
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: OPENCHAMBER_SDK_API_VERSION,
       type: 'popover-closed',
       payload: { id: active.request.id, reason },
-    }, OPAQUE_FRAME_TARGET_ORIGIN);
-  }, [clearPopoverCloseTimer]);
+    });
+  }, [clearPopoverCloseTimer, postToGuest]);
   closeActivePopoverRef.current = closeActivePopover;
   React.useEffect(() => () => closeActivePopover('owner'), [closeActivePopover]);
   React.useLayoutEffect(() => {
@@ -473,6 +456,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
         && catalog.status === 'ready' && Boolean(current && installation && isGuestActive(current)
           && authorizationSignature(current) === installationAuthorization)
         && iframeRef.current === ownerFrame
+        && ownerFrame !== retiredFrame.current
         && (!isActiveRef.current || isActiveRef.current())
         && (!backgroundAction || backgroundAction.isActive());
     };
@@ -520,7 +504,23 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     };
     const onMessage = (event: MessageEvent) => {
       const frame = iframeRef.current;
-      if (!frame || event.source !== frame.contentWindow) return;
+      if (!frame || frame !== ownerFrame || frame === retiredFrame.current || event.source !== frame.contentWindow) return;
+      if (event.data === 'oc:guest-retired') {
+        retiredFrame.current = frame;
+        disposed = true;
+        frameDocumentRef.current = Symbol();
+        clearSubscriptions();
+        stopMicrophone();
+        stopLateGenerateListening();
+        stopOauthPoll();
+        fileChannelRef.current?.disconnect();
+        unregisterResolverRef.current?.();
+        unregisterResolverRef.current = null;
+        for (const waiter of resolveWaitersRef.current.values()) waiter({ ok: false, reason: 'unavailable' });
+        closeActivePopover('owner');
+        statusControls.dispose();
+        return;
+      }
       const parsed = guestMessageSchema.safeParse(event.data);
       if (!parsed.success) {
         const refusal = refuseTrackerMessage(event.data);
@@ -529,7 +529,8 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       }
       if (disposed || getRuntimeKey() !== runtimeKey || (backgroundAction && !backgroundAction.isActive())
         || (isActiveRef.current && !isActiveRef.current())) return;
-      const message = withOwnProviderId(parsed.data, guestIdRef.current);
+      const message = acceptMessage(frame, parsed.data, guestIdRef.current);
+      if (!message) return;
       const activeGuest = currentGuest();
       if (!activeGuest || !isGuestActive(activeGuest)) {
         clearSubscriptions();
@@ -541,6 +542,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       if (!ownsFrame()) return;
 
       if (message.type === 'hello') {
+        connectedFrame.current = frame;
         frameDocumentRef.current = Symbol();
         stopLateGenerateListening();
         acknowledgeHandshake();
@@ -941,7 +943,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       unsubscribeEvents?.();
       window.removeEventListener('message', onMessage);
     };
-  }, [acknowledgeHandshake, backgroundAction, clearPopoverCloseTimer, closeActivePopover, connectFileChannel, frameKey, guestEnabled, guestEntry, headless, popover, postToGuest, pushHostState, refreshOauth, registerResolver, schedulePopoverClose, sendBackgroundAction, setOauthStatus, src, srcDoc, stopOauthPoll, surface, tracker.read]);
+  }, [acceptMessage, acknowledgeHandshake, backgroundAction, clearPopoverCloseTimer, closeActivePopover, connectedFrame, connectFileChannel, frameDocumentRef, frameKey, guestEnabled, guestEntry, headless, popover, postToGuest, pushHostState, refreshOauth, registerResolver, retiredFrame, schedulePopoverClose, sendBackgroundAction, setOauthStatus, src, srcDoc, stopOauthPoll, surface, tracker.read]);
   React.useLayoutEffect(() => { statusControlsRef.current?.retire(); }, [statusContextKey]);
 
   React.useEffect(() => {
@@ -1103,8 +1105,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       ref={iframeRef}
       key={frameKey}
       title={guest.name}
-      src={src || undefined}
-      srcDoc={srcDoc}
+      srcDoc={shell}
       sandbox="allow-scripts"
       style={{ colorScheme: currentTheme.metadata.variant === 'dark' ? 'dark' : 'light' }}
       className={cn(
@@ -1114,11 +1115,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       onLoad={() => {
         if (!popoverHost && !popover) closeActivePopover('owner');
         if (popoverHost?.focus && isActiveRef.current?.()) iframeRef.current?.focus();
-        if (recoverExpiredNavigation()) return;
-        pushHostState();
-        connectFileChannel();
-        registerResolver();
-        sendBackgroundAction();
+        recoverExpiredNavigation();
       }}
       />
       {popoverOverlay}

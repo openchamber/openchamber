@@ -93,6 +93,7 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
   }, [localProjects, node?.projects]);
   const fromAccount = machine?.source === 'account';
   const hasWindow = controls.length > 0;
+  const currentWindow = controls.find((entry) => entry.isCurrent);
   const primary = listedOnOtherServer === undefined ? controls[0] : undefined;
   const displayName = machine?.name ?? primary?.label ?? '';
   const direct = machine?.routes.find((route) => route.kind === 'direct');
@@ -114,10 +115,12 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
   ]);
   const linkedProjectPaths = new Set([...checkoutByDirectory.keys()].map((directory) => normalizePath(machinePathOf(directory))));
   const needsUpdate = machine !== null && !hub && machine.reach === 'needs_update';
-  const reach = hub || !primary?.status ? machine?.reach ?? 'checking' : primary.status.reach;
-  const reachText = hub || !primary?.status ? t(`settings.machines.reach.${reach}`) : primary.status.text;
+  const selfConnectionStatus = !hub && machine?.errorCode === 'own_server' ? currentWindow?.status : null;
+  const windowStatus = selfConnectionStatus ?? (hub ? null : primary?.status);
+  const reach = windowStatus?.reach ?? machine?.reach ?? 'checking';
+  const reachText = windowStatus?.text ?? t(`settings.machines.reach.${reach}`);
   const sshNotConnected = machine?.errorCode === 'ssh_not_connected';
-  const error = online || sshNotConnected || notice !== null || (machine && !hub && primary) ? null
+  const error = online || sshNotConnected || notice !== null || selfConnectionStatus || (machine && !hub && primary) ? null
     : machineErrorText(t, machine?.errorCode, machine?.error ?? null);
   const satelliteSummary = hub ? satelliteSummaryOf(hub.satellite, Date.now()) : null;
   const expandable = hub !== null && (hub.projects !== null || hub.satellite.length > 0 || online);
@@ -209,7 +212,7 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
             <Icon name="server" className="size-4 shrink-0 text-muted-foreground" />
             <span dir="auto" className="truncate typography-ui-label font-medium" title={displayName}>{displayName}</span>
             <span className={cn('size-1.5 shrink-0 rounded-full', reachDot[reach])} title={reachText} role="img" aria-label={reachText} />
-            {controls.some((entry) => entry.isCurrent) && <span className="shrink-0 typography-micro text-muted-foreground">{t('desktopHostSwitcher.header.current')}</span>}
+            {currentWindow && <span className="shrink-0 typography-micro text-muted-foreground">{t('desktopHostSwitcher.header.current')}</span>}
             {controls.some((entry) => entry.isDefault) && <span className="shrink-0 typography-micro text-muted-foreground">{t('desktopHostSwitcher.header.default')}</span>}
             {satelliteSummary && (
               <span className={cn('shrink-0 rounded-full px-1.5 py-0.5 typography-micro font-medium', satelliteTone[satelliteSummary])}>
@@ -279,6 +282,20 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
             )}
             {machine && (hasWindow || accountWindow) && <DropdownMenuSeparator />}
             {machine && <DropdownMenuItem onClick={() => { setName(displayName); setDialog('rename'); }}>{t('settings.machines.rename')}</DropdownMenuItem>}
+            {hub && (
+              <DropdownMenuCheckboxItem
+                checked={hub.agents}
+                onCheckedChange={(agents) => void run(async () => {
+                  await updateMachine(hub.id, { agents });
+                  return (previous) => previous && { ...previous, agents };
+                })}
+              >
+                <span>
+                  <span className="block">{t('settings.machines.agents')}</span>
+                  <span className="block max-w-48 typography-meta text-muted-foreground">{t('settings.machines.agentsInfo')}</span>
+                </span>
+              </DropdownMenuCheckboxItem>
+            )}
             {hub && (
               <DropdownMenuCheckboxItem
                 checked={hub.auto}

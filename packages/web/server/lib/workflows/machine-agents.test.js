@@ -208,6 +208,18 @@ describe('workflow agent router', () => {
     await expect(remote).rejects.toThrow();
   });
 
+  it('fails at once when the person turned agents off for the machine', async () => {
+    const machine = fakeMachine();
+    machine.port.call = async (nodeId, { action, input }) => {
+      machine.calls.push({ nodeId, action, input });
+      throw new OpenChamberControlError('Agents are turned off for island', 403, { code: 'agents_off' });
+    };
+    const router = createWorkflowAgentRouter({ local: fakeLocal(), machines: () => machine.port, slotRetryMs: 5 });
+    const remote = router.start({ directory: KEY, parentSessionId: null, runId: 'wf_run0000000001', agentKey: 'key1', requestId: 'start1', title: 'Remote', text: 'go', signal: neverAborted(), onSession: () => undefined });
+    await expect(remote).rejects.toThrow(/turned off/);
+    expect(machine.calls.filter((call) => call.action === 'workflow-agent.start')).toHaveLength(1);
+  });
+
   it('releases a busy machine permit before retry and keeps other targets independent', async () => {
     const machine = fakeMachine({ busyStarts: 1_000 });
     const limiter = createLimiter(1);

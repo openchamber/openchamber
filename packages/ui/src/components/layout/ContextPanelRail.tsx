@@ -98,6 +98,10 @@ import { startZoneDragGesture, type ZoneDragGesture } from './zoneDrag';
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { useSubagentsSurfaceShown } from '@/components/chat/subagents/panel';
+import { useLeadView } from '@/hooks/useLeadView';
+import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useSessionSelector } from '@/sync/live-session-hooks';
+import { getLeadDigest } from '@/lib/sessionLead';
 import { useWorkflowsSurfaceShown } from '@/lib/workflows/panel';
 
 const RAIL_TOOLTIP_DELAY_MS = 150;
@@ -190,7 +194,7 @@ const ContextPanelRailItem = React.memo<RailItemProps>(({
                 aria-hidden="true"
                 className="absolute inset-e-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--status-error)]"
               />
-            ) : hasBadge && surface.id === 'pages' ? (
+            ) : hasBadge && (surface.id === 'pages' || surface.id === 'subagents') ? (
               <WaitingReceivedPagesBadge count={badgeCount} className="inset-e-0 top-0" />
             ) : hasBadge ? (
               <span
@@ -347,6 +351,9 @@ export const ContextPanelRail: React.FC = () => {
   const receivedPagesShown = useSharedPagesSurfaceShown();
   const waitingPagesCount = useReceivedPagesStore(countWaitingReceivedPages);
   const subagentsShown = useSubagentsSurfaceShown();
+  const currentId = useSessionUIStore((state) => state.currentSessionId);
+  const { key: lead } = useLeadView(currentId, effectiveDirectory || undefined);
+  const waiting = useSessionSelector(currentId, effectiveDirectory || undefined, (session) => getLeadDigest(session)?.questions.length ?? 0);
   const shownModes = React.useMemo(
     () => shownContextModes(panelState, contextSurfaceZones),
     [contextSurfaceZones, panelState],
@@ -363,8 +370,11 @@ export const ContextPanelRail: React.FC = () => {
       receivedPagesShown,
       subagentsShown,
       extras: guestSurfaces,
-    }).map((surface) => (surface.id === 'pr' ? { ...surface, ...trackerRailIcon(repositoryProvider === 'none' ? null : trackerDescriptor) } : surface));
-  }, [contextRailHiddenSurfaces, contextRailOrder, guestSurfaces, receivedPagesShown, repositoryProvider, screenWidth, sourceControlConnected, subagentsShown, tabs, trackerDescriptor, workflowsShown]);
+    }).map((surface) => {
+      if (lead && surface.id === 'subagents') return { ...surface, labelKey: 'overview.title' as const, icon: 'lead' as const };
+      return surface.id === 'pr' ? { ...surface, ...trackerRailIcon(repositoryProvider === 'none' ? null : trackerDescriptor) } : surface;
+    });
+  }, [contextRailHiddenSurfaces, contextRailOrder, guestSurfaces, lead, receivedPagesShown, repositoryProvider, screenWidth, sourceControlConnected, subagentsShown, tabs, trackerDescriptor, workflowsShown]);
   const showsGitBadge = !workStatusPanelVisible && surfaces.some((surface) => surface.id === 'git');
   const repositories = useProjectRepositories(gitRoot, { visible: showsGitBadge, background: true });
   const changedFilesCount = showsGitBadge ? countChangedFiles(repositories) : 0;
@@ -521,8 +531,11 @@ export const ContextPanelRail: React.FC = () => {
               ? guestBadges[pluginIdFromMode(surface.mode)] ?? 0
               : 0;
             const pagesBadgeCount = surface.id === 'pages' ? waitingPagesCount : 0;
-            const badgeCount = (gitChangedCount || guestBadgeCount || pagesBadgeCount) || null;
-            const pagesBadgeDescription = pagesBadgeCount > 0
+            const needsLeadAnswer = surface.id === 'subagents' && waiting > 0;
+            const badgeCount = (gitChangedCount || guestBadgeCount || pagesBadgeCount || (needsLeadAnswer && waiting)) || null;
+            const pagesBadgeDescription = needsLeadAnswer
+              ? (waiting === 1 ? t('chat.leadDigest.needsYouOne') : t('chat.leadDigest.needsYouMany', { count: waiting }))
+              : pagesBadgeCount > 0
               ? t('chat.sharedPage.list.waitingCount', { count: pagesBadgeCount })
               : null;
             const listening = isPluginContextPanelMode(surface.mode) && (guestListening[pluginIdFromMode(surface.mode)] ?? 0) > 0;

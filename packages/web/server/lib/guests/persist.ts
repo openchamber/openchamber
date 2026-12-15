@@ -13,6 +13,7 @@ const GUEST_SOURCES = ['path', 'zip', 'git'] as const;
 
 const storeSchema = z.object({
   paths: z.array(z.string().min(1).refine((entry) => !entry.includes('\0'))),
+  installedIds: z.record(z.string(), z.string().min(1)).optional(),
   sources: z.record(z.string(), z.enum(GUEST_SOURCES)).optional(),
   gitOrigins: z.record(z.string(), z.unknown()).optional(),
   capabilityGrants: z.record(z.string(), z.array(z.string())).optional(),
@@ -178,6 +179,7 @@ export const isCopiedGuestRoot = (root: string, persistPath: string) => {
 
 export type ExtensionStore = {
   paths: string[];
+  installedIds?: Record<string, string>;
   sources: Record<string, 'path' | 'zip' | 'git'>;
   gitOrigins: Record<string, GitOrigin>;
   capabilityGrants: Record<string, GuestCapability[]>;
@@ -229,6 +231,7 @@ export const readExtensionStore = async (persistPath: string): Promise<Extension
       guestFolders: parsed.guestFolders ?? {},
       serviceSocketOverrides: parsed.serviceSocketOverrides ?? {},
     };
+    if (parsed.installedIds) store.installedIds = parsed.installedIds;
     if (parsed.storageIds) store.storageIds = knownStorageIdsOnly(parsed.storageIds);
     if (parsed.portableSources) store.portableSources = parsed.portableSources;
     if (parsed.syncApprovals) store.syncApprovals = z.record(z.string(), syncApprovalSchema).parse(parsed.syncApprovals);
@@ -247,6 +250,7 @@ const writeExtensionStoreUnlocked = async (
   persistPath: string,
   {
     paths,
+    installedIds = {},
     sources = {},
     gitOrigins = {},
     capabilityGrants = {},
@@ -306,6 +310,8 @@ const writeExtensionStoreUnlocked = async (
     }
   }
   const payload: StoreWrite = { paths };
+  const owners = Object.fromEntries(Object.entries(installedIds).filter(([root]) => paths.includes(root)));
+  if (Object.keys(owners).length) payload.installedIds = owners;
   if (Object.keys(cleaned).length > 0) {
     payload.sources = cleaned;
   }

@@ -51,7 +51,8 @@ export function useNativeUserEnvironment(directory: string | undefined) {
     const guestLinks = useGuestLinkRules();
     const actions = useGuestActions();
     const guestActions = React.useMemo(() => guestMessageActionsFor(actions, 'user'), [actions]);
-    const { focusInput } = useChatColumnActions();
+    const { focusInput, pinned } = useChatColumnActions();
+    const composerTarget = pinned ? sessionId : null;
     const { childStores } = useSyncRuntime();
     const watchOriginTitle = React.useCallback((id: string, publish: (title: string | undefined) => void) => {
         const read = () => {
@@ -64,9 +65,9 @@ export function useNativeUserEnvironment(directory: string | undefined) {
     }, [childStores]);
     return React.useMemo(() => ({
         surface, sessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment,
-        commentSource, quoteHighlights, theme, themeVariant, guestLinks, guestActions, focusInput, watchOriginTitle, isPinned, watchPin,
+        commentSource, quoteHighlights, theme, themeVariant, guestLinks, guestActions, focusInput, composerTarget, watchOriginTitle, isPinned, watchPin,
     }), [
         surface, sessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment,
-        commentSource, quoteHighlights, theme, themeVariant, guestLinks, guestActions, focusInput, watchOriginTitle,
+        commentSource, quoteHighlights, theme, themeVariant, guestLinks, guestActions, focusInput, composerTarget, watchOriginTitle,
     ]);
 }

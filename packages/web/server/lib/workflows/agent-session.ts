@@ -92,7 +92,7 @@ type RunAgentLink = {
 const runAgentMetadata = (runId: string, remoteOwner: RemoteOwner) => {
   const link: RunAgentLink = { kind: 'workflow-agent', parentID: runId, parentKind: 'run' };
   if (remoteOwner) link.remoteOwner = { ...remoteOwner, sessionId: runId };
-  return { openchamber: link };
+  return { openchamber: runId.startsWith('pool_') ? { ...link, poolId: runId } : link };
 };
 
 type PermissionRule = z.infer<typeof permissionRuleSchema>;
@@ -320,9 +320,11 @@ export const createWorkflowAgentSessions = ({
     if (!modelRef && parent.model) modelRef = parent.model;
     const request: WorkflowSessionRequest = {
       title,
-      metadata: workflowAgentMetadata(parentSessionId),
+      metadata: runId.startsWith('pool_')
+        ? { openchamber: { ...workflowAgentMetadata(parentSessionId).openchamber, poolId: runId } }
+        : workflowAgentMetadata(parentSessionId),
       location: {
-        directory: await canonicalizeWith(getSessionDirectoryCanonicalizer?.(), parent.location?.directory || directory),
+        directory: await canonicalizeWith(getSessionDirectoryCanonicalizer?.(), runId.startsWith('pool_') ? directory : parent.location?.directory || directory),
       },
     };
     if (agent) request.agent = agent;

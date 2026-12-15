@@ -4,7 +4,7 @@ import type { AccountMachine } from '@/lib/account/machines';
 import { phoneConnectTarget, phoneMachineRows } from './mobileHubMachine';
 
 const machine = (routes: Machine['routes']): Machine => ({
-  id: 'node-1', linked: true, removal: null, name: 'Studio', serverId: 'srv', source: 'desktop', routes, auto: true, addedAt: '', lastSeenAt: null, last: null,
+  id: 'node-1', linked: true, removal: null, name: 'Studio', serverId: 'srv', source: 'desktop', routes, auto: true, agents: true, addedAt: '', lastSeenAt: null, last: null,
   reach: 'online', route: null, error: null, errorCode: null, slots: null, projects: null, satellite: [], checkedAt: null,
 });
 

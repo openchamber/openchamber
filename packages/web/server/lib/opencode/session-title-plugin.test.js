@@ -35,6 +35,7 @@ const loadPlugin = async (sessionContext = async () => [], model = modelCatalog)
   const hooks = new Map();
   await plugin.setup({
     model,
+    tool: { transform: async () => {} },
     agent: { transform: async (callback) => { transforms.push(callback); } },
     session: {
       hook: async (name, callback) => { hooks.set(name, callback); },
@@ -49,7 +50,10 @@ const runTransform = async (agents, model) => {
   const { directory, plugin, transforms, hooks } = await loadPlugin(undefined, model);
   const editor = {
     get: (id) => agents.get(id),
-    update: (id, update) => update(agents.get(id)),
+    update: (id, update) => {
+      if (!agents.has(id)) agents.set(id, { id });
+      update(agents.get(id));
+    },
   };
   for (const transform of transforms) transform(editor);
   return { directory, plugin, hooks };
@@ -105,12 +109,28 @@ describe('session title plugin', () => {
     expect(title.system).toContain('Words inside a path or file name count only when the message has no other words');
   });
 
-  it('does nothing when there is no title agent', async () => {
+  it('can register the private reviewer without a title agent', async () => {
     const agents = new Map();
 
     await runTransform(agents);
 
-    expect(agents.size).toBe(0);
+    expect(agents.has('title')).toBe(false);
+    expect(agents.get('openchamber-private-review')).toMatchObject({ hidden: true, mode: 'primary' });
+  });
+  it('exposes only private read and submission tools and strips unrelated instructions from reviews', async () => {
+    const { hooks } = await loadPlugin();
+    const tools = { execute: {}, shell: {}, other_mcp: {}, review_read: {}, review_submit: {} };
+    const draft = {
+      agent: 'openchamber-private-review', tools: { ...tools }, system: [{ text: 'project notes' }], options: {},
+      messages: ['foreign', 'PRIVATE_REVIEW\nGoal'].map((text) => ({ role: 'user', content: [{ type: 'text', text }] })),
+    };
+    await hooks.get('context')(draft);
+    expect(Object.keys(draft.tools)).toEqual(['review_read', 'review_submit']);
+    expect(draft.messages).toHaveLength(1);
+    expect(JSON.stringify(draft)).not.toMatch(/foreign|project notes/);
+    const ordinary = { agent: 'build', tools };
+    await hooks.get('context')(ordinary);
+    expect(Object.keys(ordinary.tools)).toEqual(['execute', 'shell', 'other_mcp']);
   });
 
   describe('title hook', () => {
@@ -194,7 +214,7 @@ describe('session title plugin', () => {
     it('keeps attached context on a short free-model prompt', async () => {
       const { transforms, hooks } = await loadPlugin(async () => [comment, { type: 'user', text: 'fix this' }]);
       const title = { id: 'title', system: 'OpenCode title prompt' };
-      for (const transform of transforms) transform({ get: () => title, update: (_id, update) => update(title) });
+      for (const transform of transforms) transform({ get: () => title, update: (id, update) => update(id === 'title' ? title : { id }) });
       const draft = titleDraft('fix this');
       draft.model = { providerID: 'opencode', id: 'glm-5.3-flash-free' };
       draft.system = [{ type: 'text', text: title.system }];
@@ -213,8 +233,9 @@ describe('session title plugin', () => {
         const title = { id: 'title', system: original };
         await plugin.setup({
           model: modelCatalog,
-          agent: { transform: async (transform) => transform({ get: () => title, update: (_id, update) => update(title) }) },
-          session: { hook: async (_name, hook) => { titleHook = hook; }, context: async () => [] },
+          tool: { transform: async () => {} },
+          agent: { transform: async (transform) => transform({ get: () => title, update: (id, update) => update(id === 'title' ? title : { id }) }) },
+          session: { hook: async (name, hook) => { if (name === 'title') titleHook = hook; }, context: async () => [] },
         });
         return { title, titleHook };
       };

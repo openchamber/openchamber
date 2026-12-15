@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import type { Message, Metadata } from '@/lib/opencode/model';
 import { leadReturnText, readLeadReturn } from './leadReturn';
+import { leadConversation } from './leadConversation';
 
 const MINUTE = 60_000;
 const NOW = 1_000 * MINUTE;
@@ -18,12 +19,35 @@ const reply = (minutesAgo: number): Message => ({
 });
 
 describe('lead return', () => {
+  test('keeps both digest exchanges around a session dispatch, its commands and a strategy review', () => {
+    const answer = (minutesAgo: number) => synthetic(minutesAgo, {
+      openchamberLeadAnswer: { answers: [{ question: 'Which?', answer: 'First' }], suggestions: [] },
+    });
+    const first = answer(200);
+    const second = answer(40);
+    const sent = { ...user(150), metadata: { openchamber: { promptedBy: { sessionID: 'child' } } } };
+    const messages = [
+      first, reply(199), report(180), reply(179), sent, reply(149), report(140, 'shell'), reply(139),
+      report(130, 'openchamber-strategy'), reply(129), second, reply(39), report(38, 'openchamber-watch'), reply(37),
+    ];
+    expect(leadConversation(messages.map((info) => ({ info, parts: [] }))).messages.map(({ info }) => info))
+      .toEqual([first, reply(199), second, reply(39)]);
+    expect(readLeadReturn(messages.slice(0, -4), 0, NOW)?.turns).toBe(4);
+    expect(readLeadReturn(messages, 0, NOW)?.turns).toBe(1);
+  });
+
+  test('a report inside a human run does not take its final answer, while a new human prompt takes over a background run', () => {
+    const step: Message = { ...reply(180), role: 'assistant', agent: 'build', providerID: 'fixture', modelID: 'stub', finish: 'tool-calls' };
+    const messages = [user(200), step, report(179, 'openchamber-pool'), reply(170), report(160), reply(150), user(140), reply(130)];
+    expect(leadConversation(messages.map((info) => ({ info, parts: [] }))).messages.map(({ info }) => info.id))
+      .toEqual(['u200', 'a180', 'a170', 'u140', 'a130']);
+  });
   test('counts the turns something else started since the user last wrote, once they have been away over half an hour', () => {
     const messages = [
       user(300), report(200), reply(200), user(120), report(90), reply(90), report(60, 'shell'), reply(60),
       report(40, 'openchamber-wait'), reply(40), synthetic(20, { source: 'openchamber-pr-watch' }), reply(20),
     ];
-    expect(readLeadReturn(messages, 2, NOW)).toEqual({ awayMinutes: 120, turns: 3, atLeast: false, questions: 2 });
+    expect(readLeadReturn(messages, 2, NOW)).toEqual({ awayMinutes: 120, turns: 4, atLeast: false, questions: 2 });
   });
 
   test('inputs that arrive together run one turn, whatever their status, and inputs no reply followed count for nothing', () => {
@@ -66,7 +90,7 @@ describe('lead return', () => {
   test('tells the lead how long, how many turns and how many questions, and leaves the questions out when none wait', () => {
     expect(leadReturnText({ awayMinutes: 120, turns: 3, atLeast: false, questions: 2 })).toBe(
       'The user is back after about 2 hours. Since their last message this session ran 3 turns on its own. '
-      + 'The chat shows each of those as one folded line and the user has not read them, so do not refer to anything written there. '
+      + 'Those turns are in Activity. Do not assume the user has read them. '
       + '2 questions wait on them in the digest. Answer from your brief and digest, and restate in this reply whatever they need from those turns.',
     );
     const bounded = leadReturnText({ awayMinutes: 45, turns: 1, atLeast: true, questions: 0 });

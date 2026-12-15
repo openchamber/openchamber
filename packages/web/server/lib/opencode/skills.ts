@@ -28,6 +28,7 @@ import {
 } from './config-files.js';
 import { parseMdFile, parseMdFileAsync, writeMdFile } from './markdown-files.js';
 import { removeSkillDirectories } from '../skills-catalog/installed-skill-files.js';
+import { selectedSkillDirectory } from './skill-deletion.js';
 import { isString } from '../shared/guards.js';
 import type { MarkdownDocument } from './markdown-files.js';
 import type { DiscoveredSkill, SkillSupportingFile } from './skill-files.js';
@@ -48,7 +49,7 @@ type Source = DiscoveredSkill['source'];
 type Directory = string | null;
 export interface ListedSkill extends DiscoveredSkill { id?: string; content?: string }
 export type ParsedSkillFiles = Map<string, MarkdownDocument | null>;
-interface SkillLocation { scope: Scope; source: Source }
+interface SkillLocation { scope: Scope; source: Source; installationId?: string | undefined }
 interface SkillSelection { scope: Scope | null; path: string | null; source: Source | null }
 type MarkdownFields = { name?: unknown; description?: unknown; metadata?: unknown; 'disable-model-invocation'?: unknown };
 interface SkillConfig extends MarkdownFields {
@@ -624,6 +625,8 @@ async function updateSkillNow<Updates>(skillName: string, updates: Updates, work
 }
 
 function getSkillDirAt(location: SkillLocation, skillName: string, workingDirectory: Directory) {
+  const selected = selectedSkillDirectory(location, skillName, workingDirectory, OPENCODE_CONFIG_DIR);
+  if (selected) return selected;
   if (location.scope === SKILL_SCOPE.USER) {
     if (location.source === 'agents') return getUserAgentsSkillDir(skillName);
     if (location.source === 'claude') return getUserClaudeSkillDir(skillName);

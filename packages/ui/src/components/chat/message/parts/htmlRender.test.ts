@@ -148,12 +148,14 @@ describe('readHtmlRenderFrameMessage', () => {
             .toEqual({ kind: 'open-link', url: 'https://example.com/a' });
     });
 
-    test('reads a Cmd or Ctrl chord the page passed on, and nothing more', () => {
-        const chord = { key: 'k', code: 'KeyK', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false, repeat: false };
-        expect(readHtmlRenderFrameMessage({ data: { type: 'openchamber:html-render:key', ...chord, extra: 'dropped' } }))
-            .toEqual({ kind: 'key', chord });
-        // Plain typing never reaches the app's single-key shortcuts.
-        expect(readHtmlRenderFrameMessage({ data: { type: 'openchamber:html-render:key', ...chord, metaKey: false } })).toBeNull();
+    test('frame messages cannot start or complete an app shortcut', () => {
+        for (const [metaKey, ctrlKey] of [[true, false], [false, true], [false, false]]) {
+            for (const key of ['k', 'a']) {
+                const data = { type: 'openchamber:html-render:key', key, code: `Key${key.toUpperCase()}`,
+                    metaKey, ctrlKey, shiftKey: false, altKey: false, repeat: false };
+                expect(readHtmlRenderFrameMessage({ data })).toBeNull();
+            }
+        }
     });
 
     test('reads a selection the page reports, trimmed, and its cleared form', () => {

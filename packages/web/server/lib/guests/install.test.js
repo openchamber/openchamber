@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import { spawnSync } from 'node:child_process';
 
-import { listInstalledGuests } from './catalog.js';
+import { invalidateGuestCatalog, listInstalledGuests } from './catalog.js';
 import { buildStoreZip } from './extract-zip.test.js';
 import { isAllowedInstallHost, prepareGuestGitNetwork, resolveInstallAddresses } from './clone.js';
 import {
@@ -16,7 +16,7 @@ import {
   parseInstallRequest,
   uninstallGuest,
 } from './install.js';
-import { guestCopiesDir, readExtensionStore } from './persist.js';
+import { guestCopiesDir, readExtensionStore, setCapabilityGrants, writeExtensionPaths } from './persist.js';
 import { guestDataDir, runGuestStorage } from './storage.js';
 
 const writeGuest = async (root, id) => {
@@ -35,6 +35,64 @@ const writeGuest = async (root, id) => {
 };
 
 describe('installGuestFromPath', () => {
+  test('replaces a moved folder without carrying grants and can uninstall a missing folder', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-moved-'));
+    try {
+      const persistPath = path.join(dir, 'extensions.json');
+      const original = path.join(dir, 'original');
+      const moved = path.join(dir, 'moved');
+      await writeGuest(original, 'moved');
+      expect((await installGuestFromPath(original, persistPath)).ok).toBe(true);
+      await setCapabilityGrants('moved', persistPath, ['files']);
+      await fs.rename(original, moved);
+      invalidateGuestCatalog(persistPath);
+      expect(await listInstalledGuests({ persistPath })).toEqual([]);
+      expect(await installGuestFromPath(moved, persistPath)).toMatchObject({ ok: false, code: 'id-taken' });
+      expect(await installGuestFromPath(moved, persistPath, { replace: true })).toMatchObject({ ok: true, replaced: true });
+      const store = await readExtensionStore(persistPath);
+      expect(store.installedIds).toEqual({ [await fs.realpath(moved)]: 'moved' });
+      expect(store.capabilityGrants?.moved).toBeUndefined();
+      await fs.rename(moved, original);
+      invalidateGuestCatalog(persistPath);
+      expect(await uninstallGuest('moved', persistPath)).toEqual({ ok: true });
+      expect((await installGuestFromPath(original, persistPath)).ok).toBe(true);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  for (const legacy of [false, true]) {
+    test(`keeps an id bound to its folder after a manifest edit (${legacy ? 'migrated' : 'new'} store)`, async () => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-owner-'));
+      try {
+        const persistPath = path.join(dir, 'extensions.json');
+        const first = path.join(dir, 'first');
+        const second = path.join(dir, 'second');
+        await writeGuest(first, 'first');
+        await writeGuest(second, 'second');
+        if (legacy) {
+          await writeExtensionPaths([first, second], persistPath);
+        } else {
+          expect((await installGuestFromPath(first, persistPath)).ok).toBe(true);
+          expect((await installGuestFromPath(second, persistPath)).ok).toBe(true);
+        }
+        const [, owner] = await listInstalledGuests({ persistPath });
+        await writeGuest(first, 'second');
+        invalidateGuestCatalog(persistPath);
+        expect(await listInstalledGuests({ persistPath })).toEqual([owner]);
+        expect(await installGuestFromPath(first, persistPath, { replace: true })).toMatchObject({ ok: false, code: 'id-taken' });
+        await fs.rm(second, { recursive: true });
+        invalidateGuestCatalog(persistPath);
+        expect(await listInstalledGuests({ persistPath })).toEqual([]);
+        await writeGuest(first, 'first');
+        invalidateGuestCatalog(persistPath);
+        expect((await listInstalledGuests({ persistPath })).map(({ id }) => id)).toEqual(['first']);
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    });
+  }
+
   test('installs a folder extension and refuses a second copy', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-ext-'));
     const persistPath = path.join(dir, 'extensions.json');
