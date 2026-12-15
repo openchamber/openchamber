@@ -15,7 +15,7 @@ import { createGitHubAccounts } from './accounts.js';
 import { createGitHubMutations } from './mutations.js';
 import { createGitHubResources } from './resources.js';
 import { readGitHubMedia } from './media.js';
-import { requireGitHubRepoNetwork } from './mappers.js';
+import { isNetworkRepository, requireGitHubRepoNetwork } from './mappers.js';
 import { isRecord, isString } from '../shared/guards.js';
 import type { GitHubResourceOptions } from './resources.js';
 import type { AccountEvents, ConnectedAccount, ProviderDescriptor, ProviderImplementation, ProviderSession } from '../source-control/provider-contract.js';
@@ -293,8 +293,7 @@ export function createProvider({
           if (!repo) throw new Error(`Unable to resolve GitHub repo from git remote "${remote}"`);
           const network = requireGitHubRepoNetwork(await resolveNetwork(octokit, directory, remote, { strictErrors: true }), repo)
             ?? [repo];
-          if (!network.some((entry) => entry.owner.toLowerCase() === repository.owner.toLowerCase()
-            && entry.repo.toLowerCase() === repository.repo.toLowerCase())) {
+          if (!network.some((entry) => isNetworkRepository(entry, repository))) {
             throw Object.assign(new Error('GitHub attachment is outside the bound repository'), { status: 404 });
           }
         }

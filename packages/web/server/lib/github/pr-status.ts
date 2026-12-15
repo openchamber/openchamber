@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { getRemotes, getTrackingBranch, isAncestorOfHead, isPatchEquivalentOfHead } from '../git/index.js';
-import { resolveGitHubRepoFromDirectory } from './repo/index.js';
+import { canonicalRepository, resolveGitHubRepoFromDirectory } from './repo/index.js';
 import { noteIfGitHubRateLimit } from './rate-limit.js';
 import { getOctokitCacheIdentity } from './octokit.js';
 import { hasProperty, isDiscoveryText, isCacheIdentity } from './contracts.js';
@@ -307,7 +307,7 @@ const expandRepoNetwork = async (octokit: Octokit, candidates: RankedCandidate[]
       continue;
     }
 
-    pushCandidate(candidate.repo, candidate.remoteName, candidate.priority);
+    pushCandidate(canonicalRepository(candidate.repo, metadata), candidate.remoteName, candidate.priority);
 
     const parent = metadata?.parent;
     if (parent?.owner?.login && parent?.name) {

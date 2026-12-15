@@ -2,6 +2,8 @@ import { getRemoteUrl } from '../../git/index.js';
 import { sshHostNameOf, sshUserOf } from '../../git/ssh-host-alias.js';
 import { isTrustedGitHubHostOrStored } from '../host-trust.js';
 import { isGitHubSshUser } from '../api-host.js';
+import { sameRepositoryName } from '../mappers.js';
+import type { DiscoveryMetadata, DiscoveryRepository } from '../contracts.js';
 
 export interface GitHubRepository {
   owner: string;
@@ -71,3 +73,10 @@ export async function resolveGitHubRepoFromDirectory(directory: string, remoteNa
     remoteUrl,
   };
 }
+
+export const canonicalRepository = <Repo extends DiscoveryRepository>(repo: Repo, metadata: DiscoveryMetadata | null): Repo => {
+  const owner = metadata?.owner?.login;
+  const name = metadata?.name;
+  if (!owner || !name || sameRepositoryName(repo, { owner, repo: name })) return repo;
+  return { ...repo, owner, repo: name, url: metadata.html_url || `https://${repo.host || 'github.com'}/${owner}/${name}` };
+};

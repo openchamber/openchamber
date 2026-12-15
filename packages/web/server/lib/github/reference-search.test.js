@@ -363,6 +363,12 @@ describe('parseReferenceLookup', () => {
     expect(parseReferenceLookup('https://github.com/other/repo/issues/3', repos)).toEqual({ number: 3, repos: [], family: 'item' });
   });
 
+  it('looks a link up in a renamed repo under its old or new name', () => {
+    const renamed = { owner: 'acme', repo: 'app-renamed', source: 'origin', renamedFrom: { owner: 'acme', repo: 'app' } };
+    expect(parseReferenceLookup('https://github.com/acme/app/pull/7', [renamed])).toEqual({ number: 7, repos: [renamed], family: 'item' });
+    expect(parseReferenceLookup('https://github.com/acme/app-renamed/pull/7', [renamed])).toEqual({ number: 7, repos: [renamed], family: 'item' });
+  });
+
   it('looks a discussion link up only in the discussions list, and searches a link of the other family as text', () => {
     expect(parseReferenceLookup('https://github.com/acme/app/discussions/5#discussioncomment-1', repos, 'discussion'))
       .toEqual({ number: 5, repos: [origin], family: 'discussion' });
