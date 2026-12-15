@@ -107,7 +107,7 @@ type BooleanSettingsKey =
   | 'useSystemTheme' | 'workStatusPanelEnabled' | 'workStatusHiddenSectionsExplicit' | 'workStatusSectionOrderExplicit'
   | 'desktopLanAccessEnabled' | 'desktopKeepAwakeEnabled' | 'desktopMinimizeToTrayEnabled' | 'desktopMacMenuBarEnabled'
   | 'desktopLinuxNativeFrame' | 'messageSearchEnabled'
-  | 'sidebarKeepWorkInPlace' | 'sidebarKeepPinnedInPlace' | 'sidebarShowChatsSection' | 'sidebarShowWorkSection'
+  | 'sidebarKeepWorkInPlace' | 'sidebarKeepPinnedInPlace' | 'sidebarSplitByComputer' | 'sidebarShowChatsSection' | 'sidebarShowWorkSection'
   | 'sidebarShowPinnedSection' | 'sidebarDetailedZoneRows' | 'sidebarShowSubagentSessions' | 'sidebarWorktreeNameByBranch'
   | 'draftStartersVisible' | 'draftStartersCraftGoalAdded' | 'draftStartersScheduleTaskAdded'
   | 'showReasoningTraces' | 'expandReasoningWhileStreaming'
@@ -559,11 +559,9 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (isSetMember(SIDEBAR_LIST_SESSION_GROUPING_VALUES, candidate.sidebarGrouping)) {
       result.sidebarGrouping = candidate.sidebarGrouping;
     }
-    if (isBoolean(candidate.sidebarKeepWorkInPlace)) {
-      result.sidebarKeepWorkInPlace = candidate.sidebarKeepWorkInPlace;
-    }
-    if (isBoolean(candidate.sidebarKeepPinnedInPlace)) {
-      result.sidebarKeepPinnedInPlace = candidate.sidebarKeepPinnedInPlace;
+    for (const key of ['sidebarKeepWorkInPlace', 'sidebarKeepPinnedInPlace', 'sidebarSplitByComputer'] as const) {
+      const value = candidate[key];
+      if (isBoolean(value)) result[key] = value;
     }
     if (isFiniteNumber(candidate.sidebarSessionBatchSize)) {
       result.sidebarSessionBatchSize = Math.max(3, Math.min(50, Math.round(candidate.sidebarSessionBatchSize)));

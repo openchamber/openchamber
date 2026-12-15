@@ -5,6 +5,7 @@ import { useI18n } from '@/lib/i18n';
 import { nodeIdOfLocation } from '@/lib/locations/location';
 import { useNodeMark, type NodeMark } from '@/lib/locations/nodes-store';
 import { cn } from '@/lib/utils';
+import { UnderMachineContext } from './underMachine';
 import { REACH_TEXT } from './useMachineActionUnavailable';
 
 type MachineLine = { tone: 'warning' | 'error'; text: string };
@@ -40,7 +41,8 @@ export const ProjectMachineMark: React.FC<{ directory: string | undefined; class
   const { t } = useI18n();
   const nodeId = nodeIdOfLocation(directory);
   const mark = useNodeMark(nodeId);
-  if (!nodeId) return null;
+  const underMachine = React.useContext(UnderMachineContext);
+  if (!nodeId || underMachine) return null;
   return (
     <span className={cn('inline-flex min-w-0 shrink-[2] items-center gap-1 typography-micro text-muted-foreground', className)}>
       <span dir="auto" className="min-w-0 truncate">{mark?.name || t('sessions.sidebar.grouping.machineUnnamed')}</span>

@@ -60,6 +60,7 @@ import { worktreeFolderMemberId } from './sidebarWorks';
 import { SpaceMenuItems } from '@/components/session/spaces/SpaceActions';
 import { SpaceStatusLines, SpaceStatusMark } from '@/components/session/spaces/SpaceStatus';
 import { MachineStatusLines, MachineStatusMark } from './MachineStatus';
+import { UnderMachineContext } from './underMachine';
 import { MenuAvailability } from '@/components/ui/menu-availability';
 
 const NO_FOLDERS: never[] = [];
@@ -217,8 +218,10 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
   const stateMark = worktreeRemoving || finishing
     ? <Spinner className="h-3 w-3" />
     : activityState ? <CollapsedActivityIndicator state={activityState} /> : null;
-  const machineMark = (className: string) => machineLocation ? (
-    <Icon name="server" className={cn(className, 'flex-shrink-0 text-muted-foreground')} aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machineNamed', { machine: machineLocation.name })} />
+  const underMachine = React.useContext(UnderMachineContext);
+  const markedMachine = underMachine ? null : machineLocation;
+  const machineMark = (className: string) => markedMachine ? (
+    <Icon name="server" className={cn(className, 'flex-shrink-0 text-muted-foreground')} aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machineNamed', { machine: markedMachine.name })} />
   ) : null;
   const workMark = (className: string) => space ? (
     <Icon name="instance" className={cn(className, 'flex-shrink-0 text-muted-foreground')} aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
@@ -489,8 +492,8 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
       >
         <div className={cn('flex w-full min-w-0 flex-1 items-center gap-1.5', detailed && 'h-5')}>
         {detailed ? null : slot}
-        {!detailed && machineLocation && expandable && alwaysShowActions ? <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center">{machineMark('h-3.5 w-3.5')}</span> : null}
-        {!detailed && machineLocation ? <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center">{workMark('h-3.5 w-3.5')}</span> : null}
+        {!detailed && markedMachine && expandable && alwaysShowActions ? <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center">{machineMark('h-3.5 w-3.5')}</span> : null}
+        {!detailed && markedMachine ? <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center">{workMark('h-3.5 w-3.5')}</span> : null}
         <Tooltip>
           <TooltipTrigger asChild closeDelay={SIDEBAR_REF_TOOLTIP_CLOSE_DELAY_MS}>
             <div
@@ -566,7 +569,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
         </div>
         {detailed ? (
           <div className="flex h-4 w-full min-w-0 items-center gap-1">
-            {machineLocation ? <RowMarkTooltip label={t('sessions.sidebar.group.machineNamed', { machine: machineLocation.name })}>
+            {markedMachine ? <RowMarkTooltip label={t('sessions.sidebar.group.machineNamed', { machine: markedMachine.name })}>
               <span className="inline-flex size-3 flex-shrink-0 items-center justify-center">{machineMark('h-3 w-3')}</span>
             </RowMarkTooltip> : null}
             {lead}

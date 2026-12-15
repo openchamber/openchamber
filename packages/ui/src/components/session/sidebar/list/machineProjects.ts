@@ -1,6 +1,7 @@
 import type { NodeMark } from '@/lib/locations/nodes-store';
 import { normalizePath } from '@/lib/pathNormalization';
 import { createProjectIdFromPath } from '@/lib/projectId';
+import { DEFAULT_SIDEBAR_SECTIONS, type SidebarSectionEntry } from '@/lib/sidebarSections';
 import { formatDirectoryName } from '@/lib/utils';
 import type { SidebarNodeWork } from '../sessions/sessionOwnership';
 import type { SidebarMachineWork } from '../types';
@@ -11,6 +12,8 @@ export type MachineProjectEntry = {
   path: string;
   label: string;
   online: boolean;
+  icon?: string;
+  color?: string;
 };
 
 export const matchSidebarHubProject = (project: NodeMark['projects'][number], hubRoots: ReadonlySet<string>): string | null => {
@@ -34,6 +37,8 @@ export const unmatchedMachineProjects = (nodes: ReadonlyMap<string, NodeMark>, h
       path: key,
       label: project.name || formatDirectoryName(project.path, null) || project.path,
       online: node.reach === 'online',
+      icon: project.icon,
+      color: project.color,
     }];
   }))
 );
@@ -45,6 +50,37 @@ export const machineCheckoutScopesOf = (nodes: ReadonlyMap<string, NodeMark>, pr
     return key && matchSidebarHubProject(project, hubRoots) === projectRoot ? [key] : [];
   }));
 };
+
+export type MachineSidebar = {
+  nodeId: string;
+  name: string;
+  hubName: string | undefined;
+  projectIds: ReadonlySet<string>;
+  sections: readonly SidebarSectionEntry[];
+  hiddenSections: readonly string[];
+};
+
+export const machineSidebarsOf = (nodes: ReadonlyMap<string, NodeMark>): MachineSidebar[] => (
+  sortedNodes(nodes).flatMap((node) => {
+    const idHere = new Map<string, string>();
+    for (const project of node.projects) {
+      const key = normalizePath(project.directory);
+      if (key) idHere.set(project.projectId ?? createProjectIdFromPath(project.path), createProjectIdFromPath(key));
+    }
+    if (idHere.size === 0) return [];
+    const sections = node.sidebar?.sections ?? DEFAULT_SIDEBAR_SECTIONS;
+    return [{
+      nodeId: node.id,
+      name: node.name,
+      hubName: node.hubName,
+      projectIds: new Set(idHere.values()),
+      sections: sections.map((entry) => (entry.kind === 'builtin' ? entry : {
+        ...entry, hideWhenEmpty: true, filter: { ...entry.filter, projectIds: entry.filter.projectIds.map((id) => idHere.get(id) ?? id) },
+      })),
+      hiddenSections: node.sidebar?.hiddenSections ?? [],
+    }];
+  })
+);
 
 type MachineWorks = {
   worksByProject: Map<string, SidebarMachineWork[]>;

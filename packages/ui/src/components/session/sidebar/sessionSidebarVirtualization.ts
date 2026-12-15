@@ -215,6 +215,7 @@ export const sectionWrapperClass = (row: SessionSidebarRow, nextRow: SessionSide
 };
 
 export const sectionSpacingAfter = (row: SessionSidebarRow, nextRow: SessionSidebarRow | undefined): SectionSpacing | undefined => {
+  if (row.kind === 'caption' && row.computer) return undefined;
   if (nextRow?.kind === 'project-header') {
     if (row.kind === 'caption') return undefined;
     return row.kind === 'project-header' ? 'pb-0.5' : 'pb-3';

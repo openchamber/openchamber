@@ -182,6 +182,16 @@ describe('createNodeSessions', () => {
     expect(merged.nodes[0].projects[0]).toMatchObject({ hubProjectDirectory: '/Users/me/repo', hubProjectDirectories: ['/Users/me/repo', '/Users/me/repo-copy'] });
   });
 
+  it("tells this computer's name and the machine's own sidebar, with the icons and colors set there", async () => {
+    const { host } = standIn({ lists: {}, known: [node(A, 'island'), node(B, 'atoll')] });
+    const sidebar = { sections: [{ kind: 'builtin', id: 'projects' }], hiddenSections: ['work'] };
+    const liveOf = (id) => ({ ...host.liveOf(id), ...(id === A && { sidebar, projects: host.liveOf(id).projects.map((entry) => ({ ...entry, icon: 'rocket', color: '#ff0000' })) }) });
+    const sessions = createNodeSessions({ host: { ...host, liveOf }, hubName: () => 'desk', hubHolds: async () => false, readHubProjects: async () => [], logger: { warn: () => undefined } });
+    const [first, second] = (await sessions.mergeSessionList({ data: [] })).nodes;
+    expect(first).toMatchObject({ hubName: 'desk', sidebar, projects: [{ icon: 'rocket', color: '#ff0000' }] });
+    expect(second).not.toHaveProperty('sidebar');
+  });
+
   it('tells the repositories of this computer for a machine whose projects are not read yet', async () => {
     const { host } = standIn({ lists: {}, known: [node(A, 'island')] });
     const sessions = createNodeSessions({ host: { ...host, liveOf: (id) => ({ ...host.liveOf(id), projects: null }) }, hubHolds: async () => false, readHubProjects: async () => [

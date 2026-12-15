@@ -14,6 +14,8 @@ with its named pin lists. How the rows are drawn stays with the row model
 - `sectionMembership.ts`: `resolveVisibleSidebarSections` (what this surface
   draws, the section being edited included) and
   `resolveSidebarSectionMembership` (which works each section lists).
+- `sidebarComputers.ts`: the same two steps once per computer, and the headings
+  between them, for Separate by machine (`../DOCUMENTATION.md`, *Machines*).
 - `workFacts.ts`, `useSidebarLiveFacts.ts`: what a filter is matched against.
 - `sectionActions.ts`: the editor's device-only state (`useSidebarSectionsUiStore`)
   and every write of sections, visibility and pin lists.
