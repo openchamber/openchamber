@@ -139,7 +139,12 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   around the carriers when several do. Its content is clipped, and its bottom
   edge is feathered over 24 px while it moves; an opening box's feather
   narrows to the distance it has left, so it is gone as the spring's slow
-  tail lands and the last line never sharpens in one frame. Leaving rows stay mounted, and
+  tail lands and the last line never sharpens in one frame. A built prompt
+  row whose parts change (its comment and quote cards arrive as separate
+  context messages after the send, and the server's copy replaces the
+  optimistic one) moves from the height it had to the new one
+  (`RowMotions.regrow`) instead of jumping, unless it is already moving.
+  Leaving rows stay mounted, and
   out of the list's data, until their height lands, at most twice the
   duration; a row whose key comes back meanwhile is revived, and the spring
   reverses from where it is with its speed. At rest the height goes back to

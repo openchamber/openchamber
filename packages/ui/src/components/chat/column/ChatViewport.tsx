@@ -165,7 +165,7 @@ export const ChatViewport = React.memo(({
 
             <div className="relative flex-shrink-0" data-tail-reserve="" style={TAIL_RESERVE_HEIGHT}>
                 {floatingComposer && currentSessionId ? (
-                    <div className="oc-recap-hint pointer-events-none absolute inset-x-0 top-0 transition-opacity duration-300 ease-out">
+                    <div key={currentSessionId} className="oc-recap-hint pointer-events-none absolute inset-x-0 top-0 transition-opacity duration-300 ease-out">
                         <div className="chat-message-column">
                             <SessionRecapNote sessionId={currentSessionId} directory={directory} isMobile={isMobile} />
                         </div>

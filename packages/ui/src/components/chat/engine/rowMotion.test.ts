@@ -87,6 +87,20 @@ describe('RowMotions', () => {
         expect(arrived.carrier.style.height).toBe('0px');
     });
 
+    test('a built prompt whose cards arrive later moves from the height it had, once', () => {
+        const { motions } = planner();
+        const head = slot('head', 'turn-head');
+        document.body.append(head.carrier);
+        motions.regrow(head, 40);
+        expect(moving(head)).toBe(true);
+        expect(head.carrier.style.height).toBe('40px');
+        expect(motions.holds(head)).toBe(true);
+        motions.regrow(head, 10);
+        expect(head.carrier.style.height).toBe('40px');
+        motions.finishAll();
+        head.carrier.remove();
+    });
+
     test('a prepend, a list not shown, a line and the turn header click do not move', () => {
         const prepended = slot('older');
         const { motions } = planner();

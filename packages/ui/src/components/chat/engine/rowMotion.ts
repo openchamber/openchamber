@@ -45,6 +45,11 @@ const growsIn = (row: TimelineRow): boolean => (
     row.kind !== 'turn-line' && row.kind !== 'earlier-lines' && !(row.kind === 'turn-message' && (row.slice?.from?.offset ?? 0) > 0)
 );
 
+export const promptPartsChanged = (previous: TimelineRow, next: TimelineRow): boolean => (
+    previous.kind === 'turn-head' && next.kind === 'turn-head'
+    && previous.entry.turn.userMessage.parts !== next.entry.turn.userMessage.parts
+);
+
 const takeWhile = <T>(items: readonly T[], member: (item: T) => boolean): T[] => {
     const stop = items.findIndex((item) => !member(item));
     return stop < 0 ? [...items] : items.slice(0, stop);
@@ -151,6 +156,11 @@ export class RowMotions<S extends MotionSlot> {
         const shrinking = (slot: S) => removed.has(slot) && !claimed.has(slot) && !this.regionOf.has(slot) && growsIn(slot.row);
         for (const run of runs(change.previous, shrinking)) this.startClosing(run, false, change.previous, listed, kept, run.some((slot) => cut.has(slot)));
         return kept;
+    }
+
+    regrow(slot: S, from: number): void {
+        if (this.regionOf.has(slot) || prefersReducedMotion() || !slot.carrier.isConnected || Math.abs(slot.node.offsetHeight - from) < 1) return;
+        this.start([slot], true, false, null, from);
     }
 
     finishAll(): void {

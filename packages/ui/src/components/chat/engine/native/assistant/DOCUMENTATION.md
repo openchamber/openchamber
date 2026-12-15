@@ -126,6 +126,17 @@ when they had left the end.
 The current React assistant body does not render a header. The native view
 keeps the model, provider, and agent display values sticky for the footer.
 
+A footer that appears on a message already drawn (the turn ends while it is
+on screen) grows in on the row spring (`HeightMotion`) instead of landing at
+full height, so the pinned end is not pushed by one jump. It moves inside a
+temporary `flow-root` box that holds its margins, so the clip covers them
+too, and is put back in place when it lands. A long answer is cut into slice
+rows when it completes, so its footer lands in a slice row built in that same
+pass: a drawn view that sees its message stop marks the message id
+for its own list (`finishedOnScreen`, keyed by the list's island sink and
+cleared in a microtask), and a view built in that pass
+grows its footer too. A footer built with the row otherwise appears at once.
+
 ### Why only attachment thumbnails mount React
 
 `StatusImage` keeps lazy loading, the shared loading blink, and localized

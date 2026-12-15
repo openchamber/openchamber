@@ -8,7 +8,7 @@ import { anchorAtEdge, nearestKeptAnchor, type RowAnchor } from './transcriptAnc
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { onEachFrame } from '@/lib/timing/onEachFrame';
 import { placeChildren } from './placeChildren';
-import { RowMotions, type RowsMotionIntent } from './rowMotion';
+import { promptPartsChanged, RowMotions, type RowsMotionIntent } from './rowMotion';
 
 const DEFAULT_ROW_ESTIMATE_PX = 320;
 const BUILD_VIEWPORTS = 3;
@@ -190,6 +190,7 @@ export class TranscriptList {
         const fresh = new Set<Slot>();
         const seen = new Set<string>();
         const renderer = this.options.renderer;
+        const live = this.initialized && this.connected, regrown: Array<[Slot, number]> = [];
         rows.forEach((row, index) => {
             seen.add(row.key);
             let slot = this.slotByKey.get(row.key);
@@ -197,9 +198,11 @@ export class TranscriptList {
                 slot = this.createSlot(row);
                 fresh.add(slot);
             } else if (slot.row !== row) {
+                const from = live && slot.built && promptPartsChanged(slot.row, row) ? slot.node.offsetHeight : null;
                 slot.row = row;
                 this.refreshShellHeight(slot);
                 if (slot.built) renderer.update(slot);
+                if (from !== null) regrown.push([slot, from]);
             }
             const shouldStick = sticky.has(index);
             if (slot.sticky !== shouldStick) {
@@ -215,7 +218,6 @@ export class TranscriptList {
         this.slots = next;
         this.rowList = rows;
         this.placeSlots();
-        const live = this.initialized && this.connected;
         if (!this.initialized && next.length > 0) {
             this.initialized = true;
             this.buildFromEnd();
@@ -224,6 +226,7 @@ export class TranscriptList {
         }
         const leaving = this.motions.plan({ previous, next, fresh, removed, live });
         for (const slot of removed) if (!leaving.has(slot)) this.destroySlot(slot);
+        for (const [slot, from] of regrown) this.motions.regrow(slot, from);
         if (this.motions.moving()) this.placeSlots();
         renderer.commit();
         this.layoutPending = true;
