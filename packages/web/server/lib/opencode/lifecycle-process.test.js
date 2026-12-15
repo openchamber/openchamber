@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createOpenCodeLifecycleRuntime } from './lifecycle.js';
 import { createManagedProcessRegistry, createWebManagedProcessRegistry } from './managed-process-registry.js';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 
 const alive = (pid) => {
@@ -89,6 +89,23 @@ describe('managed process lifecycle with real children', () => {
     }, 15_000);
   }
 });
+
+// The desktop's Windows killer stops OpenCode only while its process started by this time.
+it.skipIf(process.platform !== 'linux')('reports when the managed OpenCode started', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-started-'));
+  await fs.writeFile(path.join(root, 'serve'), `console.log('server listening on http://127.0.0.1:45678'); setInterval(() => {}, 1000);`);
+  const state = { openCodeWorkingDirectory: root };
+  try {
+    const server = await createRuntime(async () => true, state).startOpenCode();
+    const uptimeMs = Number((await fs.readFile('/proc/uptime', 'utf8')).split(' ')[0]) * 1000;
+    const startTicks = Number((await fs.readFile(`/proc/${server.pid}/stat`, 'utf8')).split(') ')[1].split(' ')[19]);
+    const startedAt = Date.now() - uptimeMs + startTicks * 1000 / Number(execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8' }));
+    expect(Math.abs(server.readLaunch().startedBefore - startedAt)).toBeLessThan(1000);
+  } finally {
+    await state.openCodeProcess?.close();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+}, 15_000);
 
 describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server', () => {
   const linux = ['busy', 'old app', 'old OpenCode version', 'different binary', 'changed config', 'removed variable', 'dies during probe', 'dies after recovery', 'unavailable during probe', 'concurrent startup', 'different listener', 'moved desktop listener', 'reused PID', 'legacy record', 'binary wrapper', 'IPv6 localhost'];

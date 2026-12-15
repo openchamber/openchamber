@@ -29,6 +29,7 @@ export interface ManagedOpenCodeLaunch {
   args: string[];
   cwd: string;
   env: ProcessEnvironment;
+  startedBefore?: number;
 }
 
 export function describeOpenCodeLaunch(

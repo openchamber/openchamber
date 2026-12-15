@@ -14,43 +14,43 @@ export const launchDetachedOpenCodeKiller = (processInfo) => {
   const normalizedPort = Number.isFinite(port) && port > 0 ? String(Math.trunc(port)) : '0';
 
   if (process.platform === 'win32') {
-    if (!hasPid) return;
+    const startedBefore = Number(processInfo.startedBefore);
+    if (!hasPid || !Number.isFinite(startedBefore)) return;
     const script = `
 $ErrorActionPreference = 'SilentlyContinue'
-$targetPid = ${normalizedPid}
-$graceMs = ${Math.max(0, Math.trunc(OPENCODE_SHUTDOWN_GRACE_MS))}
-function Stop-ProcessTree([int]$processId, [bool]$force) {
-  if ($processId -le 0) { return }
-  $children = Get-CimInstance Win32_Process -Filter "ParentProcessId=$processId"
-  foreach ($child in $children) {
-    Stop-ProcessTree ([int]$child.ProcessId) $force
-  }
-  if ($force) {
-    Stop-Process -Id $processId -Force
-  } else {
-    Stop-Process -Id $processId
+function Get-ProcessTree($process) {
+  $process
+  # Windows keeps an exited parent's ID as its children's ParentProcessId, so a child created before this process is another process's.
+  Get-CimInstance Win32_Process -Filter "ParentProcessId=$($process.ProcessId)" | Where-Object { $_.CreationDate -ge $process.CreationDate } | ForEach-Object { Get-ProcessTree $_ }
+}
+$target = Get-CimInstance Win32_Process -Filter "ProcessId=${normalizedPid}"
+# A process created after OpenCode started has an ID Windows reused.
+if ($target.CreationDate -and $target.CreationDate.ToUniversalTime() -le [DateTimeOffset]::FromUnixTimeMilliseconds(${startedBefore + 1000}).UtcDateTime) {
+  $tree = @(Get-ProcessTree $target)
+  [array]::Reverse($tree)
+  foreach ($process in $tree) {
+    if ((Get-CimInstance Win32_Process -Filter "ProcessId=$($process.ProcessId)").CreationDate -eq $process.CreationDate) {
+      Stop-Process -Id $process.ProcessId -Force
+    }
   }
 }
-Stop-ProcessTree $targetPid $false
-Start-Sleep -Milliseconds $graceMs
-Stop-ProcessTree $targetPid $true
 `;
     const encodedScript = Buffer.from(script, 'utf16le').toString('base64');
     const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const child = spawn(powershell, [
+    const args = [
       '-NoLogo',
       '-NoProfile',
       '-NonInteractive',
       '-ExecutionPolicy',
       'Bypass',
-      '-WindowStyle',
-      'Hidden',
       '-EncodedCommand',
       encodedScript,
-    ], {
+    ];
+    const child = spawn(process.execPath, ['-e', `require('node:child_process').spawnSync(${JSON.stringify(powershell)}, ${JSON.stringify(args)}, { stdio: 'ignore', windowsHide: true })`], {
       detached: true,
       stdio: 'ignore',
       windowsHide: true,
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
     });
     child.unref();
     return;

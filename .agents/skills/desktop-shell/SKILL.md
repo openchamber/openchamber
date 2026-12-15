@@ -34,7 +34,7 @@ Non-user-visible child processes open no console window on Windows.
 - Spawn the target executable directly with `windowsHide: true`.
 - Use `stdio: 'ignore'` for detached/background helpers and call `unref()` when they must outlive Electron.
 - Avoid `cmd.exe /c`, batch shims, `taskkill`, `ping` delays, and pipelines that create console grandchildren. `windowsHide` reliably controls only the directly spawned process.
-- For delayed work that must survive app exit, spawn one first-level hidden helper, such as `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ...`; perform delay and work inside that process with cmdlets.
+- Never start PowerShell with `detached: true`: it starts PowerShell without a console (`DETACHED_PROCESS`), and PowerShell exits at once without running its command. For work that must survive app exit, start the app's own executable detached with `ELECTRON_RUN_AS_NODE=1`, which needs no console, and let it start PowerShell with `windowsHide: true` and wait for it (`opencode-killer.mjs`).
 - Omit hidden-process behavior only for intentionally user-visible terminals or applications.
 
 ## Packaging And Lifecycle
