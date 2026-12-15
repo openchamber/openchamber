@@ -20,7 +20,8 @@ type Answer = (name: string, text: string) => Promise<void>;
 let frameAnswer: Answer | null = null;
 let frameAnswered: string | null = null;
 const chart = { guestId: 'desk', guestName: 'Desk', name: 'DeskChart', description: 'A chart', args: ['title'], entry: 'chart.html', height: 100, answers: false };
-mock.module('./useExtensionBlocks', () => ({ useExtensionBlocks: () => new Map([[chart.name, chart]]) }));
+let unread: string | null = null;
+mock.module('./useExtensionBlocks', () => ({ useExtensionBlocks: () => ({ blocks: unread ? new Map() : new Map([[chart.name, chart]]), unread }) }));
 // The real frame needs a browser; these tests are about what the block does with its answer.
 mock.module('./ExtensionBlockFrame', () => ({
   ExtensionBlockFrame: ({ answer, answered }: { answer: Answer; answered: string | null }) => {
@@ -57,6 +58,27 @@ const answer = (text: string) => {
   if (!frameAnswer) throw new Error('The frame did not mount');
   return frameAnswer('DeskChart', text);
 };
+
+describe('a block of a machine that has not said what it has', () => {
+  test('says so instead of failing the block, and keeps the parts it can draw', async () => {
+    unread = 'Workshop is offline';
+    const reported: string[][] = [];
+    await act(() => root.render(
+      <I18nProvider>
+        <ThemeSystemContext.Provider value={themeSystem}>
+          <UiBlock key="unread" source={SOURCE} complete host={{ kind: 'page', answered: null, submit: async () => {} }} onNotDrawn={(errors) => reported.push(errors)} />
+        </ThemeSystemContext.Provider>
+      </I18nProvider>,
+    ));
+    expect(container.textContent).toContain('Workshop is offline');
+    expect(container.textContent).not.toContain('could not be drawn');
+    expect(reported).toEqual([]);
+    await draw({ kind: 'reply', answered: null, submit: async () => {} }, 'root = Stack([chart, badge])\nchart = DeskChart("Sales")\nbadge = Badge("Ready")');
+    expect(container.textContent).toContain('Ready');
+    expect(container.textContent).toContain('Workshop is offline');
+    unread = null;
+  });
+});
 
 describe('a page with an extension frame', () => {
   const send = () => [...container.querySelectorAll('button')].some((button) => button.textContent === 'Send');

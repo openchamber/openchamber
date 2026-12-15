@@ -86,6 +86,16 @@ const joinRelayRead = (key: string, start: (signal: AbortSignal) => Promise<stri
   });
 };
 
+export const keptGuestDocument = (key: string): string | undefined => relayDocuments.get(key);
+
+export const readKeptGuestDocument = async (key: string, read: (signal: AbortSignal) => Promise<string>, signal?: AbortSignal): Promise<string> => {
+  const kept = keptGuestDocument(key);
+  if (kept) return kept;
+  const html = await joinRelayRead(key, read, signal);
+  keepRelayDocument(key, html);
+  return html;
+};
+
 export const FRAME_LOAD_TIMEOUT_MS = 60_000;
 
 export const resolveGuestFrameUrl = async (
@@ -98,8 +108,6 @@ export const resolveGuestFrameUrl = async (
   const runtimeKey = getRuntimeKey();
   const relay = getActiveRelayTunnel();
   if (relay) {
-    const kept = documentKey ? relayDocuments.get(documentKey) : undefined;
-    if (kept) return { kind: 'document', html: kept };
     const read = async (readSignal?: AbortSignal): Promise<string> => {
       const assertOwner = () => {
         if (getRuntimeKey() !== runtimeKey || getActiveRelayTunnel() !== relay || readSignal?.aborted) {
@@ -119,10 +127,9 @@ export const resolveGuestFrameUrl = async (
         html = await load();
       }
       assertOwner();
-      if (documentKey) keepRelayDocument(documentKey, html);
       return html;
     };
-    const html = documentKey ? await joinRelayRead(documentKey, read, signal) : await read(signal);
+    const html = documentKey ? await readKeptGuestDocument(documentKey, read, signal) : await read(signal);
     return { kind: 'document', html };
   }
   const grant = await mintGuestFrameGrant(guestId, signal);

@@ -1,7 +1,7 @@
 import React from 'react';
-import { EMPTY_GUEST_CONNECTION, type HostReadyContext } from '@openchamber/sdk';
+import { EMPTY_GUEST_CONNECTION, type GuestBlockCall, type HostReadyContext } from '@openchamber/sdk';
 
-import { useChatSessionSelection } from '@/components/chat/chatColumnSession';
+import { useChatSessionSelection, useChatTranscriptDirectory } from '@/components/chat/chatColumnSession';
 import { Button } from '@/components/ui/button';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
@@ -21,22 +21,32 @@ import { useSessionStatus } from '@/sync/sync-context';
 
 import { usePanelItem } from './usePanelItem';
 
-export const MachinePluginPane: React.FC<{ nodeId: string; guestId: string; panelOpen: boolean }> = ({ nodeId, guestId, panelOpen }) => {
+type MachinePluginPaneProps = {
+  nodeId: string;
+  guestId: string;
+  panelOpen: boolean;
+  block?: { call: GuestBlockCall; entry: string; answer: (text: string) => Promise<void> };
+  onResize?: (height: number) => void;
+};
+
+export const MachinePluginPane: React.FC<MachinePluginPaneProps> = ({ nodeId, guestId, panelOpen, block, onResize }) => {
   const { t, locale } = useI18n();
   const { currentTheme } = useThemeSystem();
   const mark = useNodeMark(nodeId);
   const offline = isNodeUnreachable(mark);
   const isolated = usePreviewFramesIsolated();
-  const { guest, key, html, failed, tookKeyboard, retry, drop, closeForKeyboard } = useMachinePage(nodeId, guestId, offline, isolated);
+  const { guest, key, html, failed, tookKeyboard, retry, drop, closeForKeyboard } = useMachinePage(nodeId, guestId, offline, isolated, block?.entry);
   const theme = useHostTheme();
   const device = useHostDevice();
-  const folder = useEffectiveDirectory() ?? null;
+  const windowFolder = useEffectiveDirectory() ?? null;
+  const transcriptFolder = useChatTranscriptDirectory();
+  const folder = block ? transcriptFolder : windowFolder;
   const here = nodeIdOfLocation(folder) === nodeId;
   const { item, postItem } = usePanelItem({
     guestId: pluginIdFromMode(machinePluginMode(nodeId, guestId)),
     guest,
     directory: folder ?? undefined,
-    surface: 'panel',
+    surface: block ? 'block' : 'panel',
     headless: false,
     itemProp: undefined,
     panelOpen,
@@ -53,22 +63,30 @@ export const MachinePluginPane: React.FC<{ nodeId: string; guestId: string; pane
     session: session && nodeIdOfLocation(session.directory) === nodeId
       ? toGuestSessionSnapshot({ id: session.id, title: session.title, busy, model: guestSessionModelId(session.model), agent: session.agent })
       : null,
-    surface: 'panel',
+    surface: block ? 'block' : 'panel',
+    block: block?.call,
     connection: EMPTY_GUEST_CONNECTION,
     settings: {},
     item,
     features: {},
-  } : null), [busy, device, folder, here, item, locale, nodeId, session, theme]);
+  } : null), [block, busy, device, folder, here, item, locale, nodeId, session, theme]);
 
-  const { iframeRef, pushState } = useMachineGuestFrame({ nodeId, guestId, page: html, isolated, ready, postItem, onKeyboardTaken: closeForKeyboard });
-  const loadedRef = React.useRef<string | null>(null);
+  const { iframeRef, pushState } = useMachineGuestFrame({
+    nodeId, guestId, page: html, isolated, ready, postItem, answerBlock: block?.answer, resize: onResize, onKeyboardTaken: closeForKeyboard,
+  });
+  const loadedRef = React.useRef<Window | null>(null);
   const onLoad = () => {
-    if (loadedRef.current === key) drop();
+    const frame = iframeRef.current?.contentWindow;
+    if (!frame || loadedRef.current === frame) drop();
     else {
-      loadedRef.current = key;
+      loadedRef.current = frame;
       pushState();
     }
   };
+
+  const unreachable = t('chat.chatInput.machines.unavailableShort', { machine: mark?.name ?? '' });
+  const waiting = block && offline ? unreachable : t('common.loading');
+  const loadFailed = failed && !(block && offline);
 
   return (
     <div className="relative h-full w-full">
@@ -81,16 +99,16 @@ export const MachinePluginPane: React.FC<{ nodeId: string; guestId: string; pane
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
           style={{ colorScheme: currentTheme.metadata.variant === 'dark' ? 'dark' : 'light' }}
-          className="h-full w-full min-h-0 min-w-0 overflow-hidden border-0 bg-[var(--surface-background)]"
+          className={cn('h-full w-full min-h-0 min-w-0 overflow-hidden border-0', block ? 'bg-transparent' : 'bg-[var(--surface-background)]')}
           onLoad={onLoad}
         />
       ) : (
         <div className="flex h-full items-center justify-center gap-3 px-6 text-sm text-muted-foreground">
-          {isolated === false ? t('contextPanel.browser.unsafeWebView') : tookKeyboard ? t('contextPanel.plugin.tookKeyboard') : failed ? t('contextPanel.plugin.loadFailed') : t('common.loading')}
-          {failed ? <Button type="button" variant="outline" size="sm" onClick={retry}>{t('terminalView.actions.tryAgain')}</Button> : null}
+          {isolated === false ? t('contextPanel.browser.unsafeWebView') : tookKeyboard ? t('contextPanel.plugin.tookKeyboard') : loadFailed ? t(block ? 'contextPanel.plugin.blockLoadFailed' : 'contextPanel.plugin.loadFailed') : waiting}
+          {loadFailed ? <Button type="button" variant="outline" size="sm" onClick={retry}>{t('terminalView.actions.tryAgain')}</Button> : null}
         </div>
       )}
-      <div
+      {block ? null : <div
         role="status"
         aria-hidden={!offline}
         className={cn(
@@ -99,9 +117,9 @@ export const MachinePluginPane: React.FC<{ nodeId: string; guestId: string; pane
         )}
       >
         <span className="rounded-md border border-border bg-[var(--surface-elevated)] px-3 py-1.5 text-sm text-foreground">
-          {t('chat.chatInput.machines.unavailableShort', { machine: mark?.name ?? '' })}
+          {unreachable}
         </span>
-      </div>
+      </div>}
     </div>
   );
 };

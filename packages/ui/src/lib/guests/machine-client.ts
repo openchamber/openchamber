@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { inlineRelayHtmlDocument } from '@/lib/relay/inline-document';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 
+import { readKeptGuestDocument } from './frame-url.ts';
 import { parseGuestCatalogJson } from './parse.ts';
 import type { InstalledGuest } from './types.ts';
 
@@ -53,7 +54,7 @@ const loadFile = async (nodeId: string, guestId: string, file: MachineFile, sign
   return new Response(response.body, { headers: { 'content-type': response.headers.get('x-openchamber-file-type') ?? 'application/octet-stream' } });
 };
 
-export const loadMachineGuestDocument = async (nodeId: string, guestId: string, entry: string, signal: AbortSignal): Promise<string> => {
+const loadDocument = async (nodeId: string, guestId: string, entry: string, signal: AbortSignal): Promise<string> => {
   const prefix = `/api/guests/${guestId}/`;
   const page = await inlineRelayHtmlDocument({
     origin: DOCUMENT_ORIGIN,
@@ -65,6 +66,12 @@ export const loadMachineGuestDocument = async (nodeId: string, guestId: string, 
   });
   return machineFrameDocument(page);
 };
+
+export const loadMachineGuestDocument = (nodeId: string, guestId: string, entry: string, signal: AbortSignal, keepAs?: string): Promise<string> => (
+  keepAs
+    ? readKeptGuestDocument(keepAs, (readSignal) => loadDocument(nodeId, guestId, entry, readSignal), signal)
+    : loadDocument(nodeId, guestId, entry, signal)
+);
 
 export const loadMachineGuestIcon = async (nodeId: string, guestId: string, icon: string): Promise<string | undefined> => {
   const response = await loadFile(nodeId, guestId, { path: icon, icon: true }).catch(() => null);

@@ -4,7 +4,7 @@ import { GUEST_BLOCK_HEIGHT_DEFAULT, GUEST_BLOCK_HEIGHT_MAX, type GuestBlockCall
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { useI18n } from '@/lib/i18n';
 import { pluginModeFromId } from '@/lib/surfaces/modes';
-import { LazyPluginPaneWithOwnFallback } from '@/components/layout/LazyPluginPane';
+import { LazyMachinePluginPaneWithOwnFallback, LazyPluginPaneWithOwnFallback } from '@/components/layout/LazyPluginPane';
 
 import type { ExtensionBlock } from './catalog';
 
@@ -34,7 +34,7 @@ export function ExtensionBlockFrame({ block, args, complete, answered, answer }:
   answer: (name: string, text: string) => Promise<void>;
 }) {
   const call = React.useMemo<GuestBlockCall>(() => ({ name: block.name, args, answered }), [answered, args, block.name]);
-  const heightKey = React.useMemo(() => JSON.stringify([block.guestId, block.name, args]), [args, block.guestId, block.name]);
+  const heightKey = React.useMemo(() => JSON.stringify([block.nodeId, block.guestId, block.name, args]), [args, block.nodeId, block.guestId, block.name]);
   const [height, setHeight] = React.useState(() => rememberedHeights.get(heightKey) ?? clampHeight(block.height ?? GUEST_BLOCK_HEIGHT_DEFAULT));
   const [onScreen, setOnScreen] = React.useState(false);
   const boxRef = React.useRef<HTMLDivElement>(null);
@@ -70,7 +70,9 @@ export function ExtensionBlockFrame({ block, args, complete, answered, answer }:
       {complete && onScreen ? (
         <ErrorBoundary fallback={<BlockUnavailable />}>
           <React.Suspense fallback={null}>
-            <LazyPluginPaneWithOwnFallback mode={pluginModeFromId(block.guestId)} surface="block" block={pane} onResize={handleResize} />
+            {block.nodeId
+              ? <LazyMachinePluginPaneWithOwnFallback nodeId={block.nodeId} guestId={block.guestId} panelOpen={false} block={pane} onResize={handleResize} />
+              : <LazyPluginPaneWithOwnFallback mode={pluginModeFromId(block.guestId)} surface="block" block={pane} onResize={handleResize} />}
           </React.Suspense>
         </ErrorBoundary>
       ) : null}

@@ -203,6 +203,7 @@ const evaluationLibrary = createLibrary({ components: [] });
 const parser = createParser(uiBlockLibrary.toJSONSchema(), 'Stack');
 
 export type ExtensionBlock = {
+  nodeId?: string | null;
   guestId: string;
   name: string;
   description: string;
@@ -214,6 +215,8 @@ export type ExtensionBlock = {
 
 export type ExtensionBlocks = ReadonlyMap<string, ExtensionBlock>;
 export const NO_EXTENSION_BLOCKS: ExtensionBlocks = new Map();
+
+export type ChatExtensionBlocks = { blocks: ExtensionBlocks; unread: string | null };
 
 export const collectExtensionBlocks = (blocks: readonly ExtensionBlock[]): ExtensionBlocks => {
   const collected = new Map<string, ExtensionBlock>();
@@ -229,20 +232,22 @@ export const collectExtensionBlocks = (blocks: readonly ExtensionBlock[]): Exten
 
 const extensionBlockProps = (block: ExtensionBlock) => z.object(Object.fromEntries(block.args.map((arg) => [arg, z.string().optional()])));
 
-let extendedParser: { blocks: ExtensionBlocks; parser: typeof parser } | null = null;
+const extendedParsers = new WeakMap<ExtensionBlocks, typeof parser>();
 
 const parserFor = (blocks: ExtensionBlocks): typeof parser => {
   if (blocks.size === 0) return parser;
-  if (extendedParser?.blocks !== blocks) {
+  let extended = extendedParsers.get(blocks);
+  if (!extended) {
     const extra = [...blocks.values()].map((block) => defineComponent({
       name: block.name,
       description: block.description,
       props: extensionBlockProps(block),
       component: null,
     }));
-    extendedParser = { blocks, parser: createParser(createLibrary({ components: [...components, ...extra], root: 'Stack' }).toJSONSchema(), 'Stack') };
+    extended = createParser(createLibrary({ components: [...components, ...extra], root: 'Stack' }).toJSONSchema(), 'Stack');
+    extendedParsers.set(blocks, extended);
   }
-  return extendedParser.parser;
+  return extended;
 };
 
 export type UiBlockParse =

@@ -17,15 +17,18 @@ const session = (id: string, directory: string, parentID?: string) => ({
   id, title: id, directory, parentID, projectID: 'p', time: { created: 1, updated: 1 },
 });
 
-type Asked = { type: string; payload: Record<string, string | { kind: string }> };
+type BlockOfChat = Pick<Parameters<typeof answerMachineGuest>[1], 'answerBlock' | 'resize'>;
+type Asked = { type: string; payload: Record<string, string | number | { kind: string }> };
 
 const shown = (kind: 'success' | 'error') => spyOn(toast, kind).mockImplementation(() => 'shown');
 
 let open = true;
 let granted = true;
+let active = true;
 let clicked = true;
 let posted: HostMessage[] = [];
 let showChat = () => {};
+let block: BlockOfChat = {};
 
 // Messages come from the machine's page as plain data, so they are read here the way the window reads them.
 const ask = async (message: Asked) => answerMachineGuest(JSON.parse(JSON.stringify({ channel: 'openchamber.sdk', v: 1, id: 'm1', ...message })), {
@@ -34,11 +37,13 @@ const ask = async (message: Asked) => answerMachineGuest(JSON.parse(JSON.stringi
   subscriptions: createGuestFrameSubscriptions(),
   post: (next) => posted.push(next),
   isOpen: () => open,
+  isActive: () => active,
   maySeeSessions: () => granted,
   clicked,
   copy: async () => ({ ok: true, method: 'clipboard' }),
   directory: () => SHOP,
   showChat,
+  ...block,
 });
 
 const refusal = async (message: Asked) => {
@@ -49,9 +54,11 @@ const refusal = async (message: Asked) => {
 beforeEach(() => {
   open = true;
   granted = true;
+  active = true;
   clicked = true;
   posted = [];
   showChat = () => {};
+  block = {};
   applyNodeMarks(parseNodeMarks([{ id: NODE, name: 'Shop', state: 'complete', conflicts: 0, reach: 'online', projects: [{ directory: SHOP, path: '/home/shop/app', name: 'app' }] }]));
   const all = [
     session('machine', SHOP),
@@ -126,6 +133,23 @@ describe('what a page of another machine may ask', () => {
     clicked = false;
     expect(await refusal({ type: 'clipboard-write', payload: { text: 'x' } })).toBe('HOST_REJECTED');
     expect(await refusal({ type: 'open-url', payload: { url: 'https://example.com' } })).toBe('HOST_REJECTED');
+  });
+
+  test('a block in the chat answers it only after a click, and asks for a height', async () => {
+    const answers: string[] = [];
+    const heights: number[] = [];
+    block = { answerBlock: async (text) => { if (text === 'lost') throw new Error('offline'); answers.push(text); }, resize: (height) => heights.push(height) };
+    const answer = (text: string) => ask({ type: 'block-answer', payload: { text } });
+    clicked = false;
+    expect(await answer('early')).toMatchObject({ ok: false });
+    clicked = true;
+    expect(await answer('yes')).toMatchObject({ ok: true });
+    active = false;
+    expect(await answer('paused')).toMatchObject({ ok: false, code: 'HOST_UNAVAILABLE' });
+    active = true;
+    expect(await answer('lost')).toMatchObject({ ok: false, error: 'offline' });
+    expect(await ask({ type: 'resize', payload: { height: 80 } })).toMatchObject({ ok: true });
+    expect([answers, heights]).toEqual([['yes'], [80]]);
   });
 
   test('a page that is gone hears nothing more', async () => {

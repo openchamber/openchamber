@@ -1,3 +1,5 @@
-import { NO_EXTENSION_BLOCKS, type ExtensionBlocks } from '@/components/chat/uiBlocks/catalog';
+import { NO_EXTENSION_BLOCKS, type ChatExtensionBlocks } from '@/components/chat/uiBlocks/catalog';
 
-export const useExtensionBlocks = (): ExtensionBlocks => NO_EXTENSION_BLOCKS;
+const NONE: ChatExtensionBlocks = { blocks: NO_EXTENSION_BLOCKS, unread: null };
+
+export const useExtensionBlocks = (): ChatExtensionBlocks => NONE;

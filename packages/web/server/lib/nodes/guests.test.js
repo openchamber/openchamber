@@ -90,6 +90,18 @@ describe('a machine\'s extensions on the hub', () => {
     expect((await heavy.ask(`${ROUTE}/print-queue/file`, { path: 'logos/a.png', logo: 'dark' })).status).toBe(502);
   });
 
+  it('lists the blocks an extension adds to chats, and one it cannot read costs only the blocks', async () => {
+    const block = { name: 'JobCard', description: 'A job', args: ['id'], entry: 'blocks/job.html', height: 80, answers: true };
+    const wrong = [
+      { ...block, entry: 'oauth/status' }, { ...block, entry: 'https://example.com/x.html' }, { ...block, name: 'job card' }, { ...block, args: ['a b'] },
+    ];
+    const guests = [{ ...ROW, entry: undefined, blocks: [{ ...block, label: 'Job' }] }, ...wrong.map((bad, index) => ({ ...ROW, id: `bad-${index}`, blocks: [bad] }))];
+    const hub = await startHub({ body: { guests } });
+    expect(await (await hub.ask(ROUTE)).json()).toEqual({
+      guests: [{ ...ROW, entry: undefined, blocks: [block] }, ...wrong.map((_, index) => ({ ...ROW, id: `bad-${index}` }))].map((row) => JSON.parse(JSON.stringify(row))),
+    });
+  });
+
   it('hands a page over as a download, never as a page of the hub', async () => {
     const hub = await startHub({ headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': 'a=b' }, body: { raw: '<script>1</script>' } });
     const answer = await hub.ask(`${ROUTE}/print-queue/file`, { path: 'panel/index.html' });

@@ -15,12 +15,15 @@ import { openGuestSessionFromFrame } from './workspace.ts';
 type MachineFrame = {
   nodeId: string;
   guestId: string;
+  isActive: () => boolean;
   maySeeSessions: () => boolean;
   clicked: boolean;
   copy: typeof copyTextToClipboard;
   directory: () => string | null;
   isOpen: () => boolean;
   showChat?: () => void;
+  answerBlock?: (text: string) => Promise<void>;
+  resize?: (height: number) => void;
   subscriptions: ReturnType<typeof createGuestFrameSubscriptions>;
   post: (message: HostMessage) => void;
 };
@@ -33,7 +36,7 @@ const showMachineToast = (request: ToastRequest, { nodeId, guestId }: MachineFra
 );
 
 export const answerMachineGuest = async (message: GuestMessage, frame: MachineFrame): Promise<HostMessage | null> => {
-  const { nodeId, guestId, subscriptions } = frame;
+  const { nodeId, guestId, subscriptions, answerBlock, resize } = frame;
   const requireSessions = () => {
     if (!frame.maySeeSessions()) throw new HostRequestError('NOT_GRANTED', 'The machine has not allowed this capability for the extension.');
   };
@@ -91,6 +94,18 @@ export const answerMachineGuest = async (message: GuestMessage, frame: MachineFr
         const answer = await machineGuestStorage(nodeId, guestId, message.payload);
         return answer.ok ? okResult(message.id, answer.result) : errorResult(message.id, answer.message, answer.code);
       }
+      case 'block-answer':
+        if (!answerBlock) break;
+        if (!frame.clicked) return errorResult(message.id, 'answerBlock works only from a click.');
+        if (!frame.isActive()) return errorResult(message.id, 'The machine has not said that this extension is on.', 'HOST_UNAVAILABLE');
+        return await answerBlock(message.payload.text).then(
+          () => okResult(message.id),
+          (error: Error) => errorResult(message.id, error.message),
+        );
+      case 'resize':
+        if (!resize) break;
+        resize(message.payload.height);
+        return okResult(message.id);
       default:
         break;
     }
