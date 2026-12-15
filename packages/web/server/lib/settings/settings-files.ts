@@ -37,11 +37,53 @@ export type PreferenceReadResult =
   | { status: 'failed'; fields?: PreferenceFields | undefined; revision?: number }
   | { status: 'ok'; fields: PreferenceFields; revision: number; missing: boolean | undefined };
 
-const TEMP_FILE_IN_USE_MS = 60_000;
+export const SETTINGS_TEMP_FILE_GRACE_MS = 60_000;
+const SETTINGS_TEMP_SUFFIX = /^([1-9]\d*)-(\d+)-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/;
 
-export const isAbandonedSettingsTempFile = (name: string, now: number) => {
-  const match = /^(?:settings|preferences)\.json\.tmp-(?:\d+-(\d+)-)?/.exec(name);
-  return match !== null && now - Number(match[1] ?? 0) > TEMP_FILE_IN_USE_MS;
+export type SettingsTempFileIdentity = {
+  basename: string;
+  pid: number;
+  createdAt: number;
+};
+
+const hasErrorCode = (error: unknown): error is { code?: unknown } => error != null && Object(error) === error;
+
+const isProcessAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return !(hasErrorCode(error) && error.code === 'ESRCH');
+  }
+};
+
+export const parseSettingsTempFile = (
+  name: string,
+  basenames: readonly string[] = ['settings.json', 'preferences.json'],
+): SettingsTempFileIdentity | null => {
+  for (const basename of basenames) {
+    const prefix = `${basename}.tmp-`;
+    if (!name.startsWith(prefix)) continue;
+    const match = SETTINGS_TEMP_SUFFIX.exec(name.slice(prefix.length));
+    if (!match) return null;
+    const pid = Number(match[1]);
+    const createdAt = Number(match[2]);
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isSafeInteger(createdAt)) return null;
+    return { basename, pid, createdAt };
+  }
+  return null;
+};
+
+export const isAbandonedSettingsTempFile = (
+  name: string,
+  now: number,
+  basenames: readonly string[] = ['settings.json', 'preferences.json'],
+  processAlive: (pid: number) => boolean = isProcessAlive,
+) => {
+  const temp = parseSettingsTempFile(name, basenames);
+  return temp !== null
+    && now - temp.createdAt > SETTINGS_TEMP_FILE_GRACE_MS
+    && !processAlive(temp.pid);
 };
 
 export const isBlankSettingsText = (text: string) => /^[\s\0]*$/.test(text);

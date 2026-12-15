@@ -346,9 +346,12 @@ describe('settings runtime', () => {
     it('does not remove the temporary file of a save another server is making', async () => {
       const { runtime, tempRoot, cleanup } = await merging();
       try {
-        const active = path.join(tempRoot, `settings.json.tmp-1-${Date.now()}-active`);
-        const abandoned = path.join(tempRoot, `settings.json.tmp-1-${Date.now() - 120_000}-old`);
+        const oldTimestamp = Date.now() - 120_000;
+        const active = path.join(tempRoot, `settings.json.tmp-${process.pid}-${oldTimestamp}-123e4567-e89b-42d3-a456-426614174000`);
+        const abandoned = path.join(tempRoot, `settings.json.tmp-2147483647-${oldTimestamp}-123e4567-e89b-42d3-a456-426614174111`);
         await Promise.all([active, abandoned].map((file) => fsPromises.writeFile(file, '{}')));
+        await fsPromises.utimes(active, oldTimestamp / 1000, oldTimestamp / 1000);
+        await fsPromises.utimes(abandoned, oldTimestamp / 1000, oldTimestamp / 1000);
         await runtime.readSettingsFromDiskMigrated();
         expect((await fsPromises.readdir(tempRoot)).filter((name) => name.includes('.tmp-'))).toEqual([path.basename(active)]);
       } finally { await cleanup(); }
@@ -1405,13 +1408,16 @@ describe('settings runtime', () => {
     const { runtime, settingsFilePath, tempRoot, cleanup } = await createRuntime();
     try {
       const settingsDir = path.dirname(settingsFilePath);
-      const orphan1 = path.join(settingsDir, 'settings.json.tmp-1234-11111-abc');
-      const orphan2 = path.join(settingsDir, 'settings.json.tmp-5678-22222-def');
+      const oldTimestamp = Date.now() - 120_000;
+      const orphan1 = path.join(settingsDir, `settings.json.tmp-2147483647-${oldTimestamp}-123e4567-e89b-42d3-a456-426614174000`);
+      const orphan2 = path.join(settingsDir, `settings.json.tmp-2147483647-${oldTimestamp}-123e4567-e89b-42d3-a456-426614174111`);
       const unrelated = path.join(settingsDir, 'other-file.json');
 
       await fsPromises.writeFile(orphan1, '{"broken": true}', 'utf8');
       await fsPromises.writeFile(orphan2, '{"broken": true}', 'utf8');
       await fsPromises.writeFile(unrelated, '{"keep": true}', 'utf8');
+      await fsPromises.utimes(orphan1, oldTimestamp / 1000, oldTimestamp / 1000);
+      await fsPromises.utimes(orphan2, oldTimestamp / 1000, oldTimestamp / 1000);
       await fsPromises.writeFile(settingsFilePath, '{"theme": "light"}', 'utf8');
 
       await runtime.readSettingsFromDiskMigrated();
@@ -1419,8 +1425,8 @@ describe('settings runtime', () => {
       const files = await fsPromises.readdir(settingsDir);
       expect(files).toContain('settings.json');
       expect(files).toContain('other-file.json');
-      expect(files).not.toContain('settings.json.tmp-1234-11111-abc');
-      expect(files).not.toContain('settings.json.tmp-5678-22222-def');
+      expect(files).not.toContain(path.basename(orphan1));
+      expect(files).not.toContain(path.basename(orphan2));
     } finally {
       await cleanup();
     }
@@ -2079,6 +2085,110 @@ describe('settings runtime with the real sanitizer', () => {
         themeVariant: { value: 'dark', updatedAt: expect.any(Number) },
         fallbackModel: { value: 'openai/gpt-5', updatedAt: 1 },
       });
+    } finally {
+      await fsPromises.rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves symbolic links for settings.json and preferences.json across saves', async () => {
+    const tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-settings-symlink-'));
+    try {
+      const sharedDir = path.join(tempRoot, 'shared');
+      const localDir = path.join(tempRoot, 'local');
+      await fsPromises.mkdir(sharedDir, { recursive: true });
+      await fsPromises.mkdir(localDir, { recursive: true });
+
+      const sharedSettingsPath = path.join(sharedDir, 'settings.json');
+      const sharedPreferencesPath = path.join(sharedDir, 'preferences.json');
+      const localSettingsPath = path.join(localDir, 'settings.json');
+      const localPreferencesPath = path.join(localDir, 'preferences.json');
+
+      await fsPromises.writeFile(sharedSettingsPath, JSON.stringify({ themeVariant: 'light' }));
+      await fsPromises.writeFile(sharedPreferencesPath, JSON.stringify({
+        version: 1,
+        fields: { themeVariant: { value: 'light', updatedAt: 1 } },
+      }));
+
+      try {
+        await fsPromises.symlink(sharedSettingsPath, localSettingsPath, 'file');
+        await fsPromises.symlink(sharedPreferencesPath, localPreferencesPath, 'file');
+      } catch (error) {
+        if (error != null && Object(error) === error && error.code === 'EPERM') {
+          return;
+        }
+        throw error;
+      }
+
+      const runtime = await createRealSanitizerRuntime(localSettingsPath);
+      const saved = await runtime.persistSettings({ themeVariant: 'dark' });
+
+      expect(saved.themeVariant).toBe('dark');
+      expect((await fsPromises.lstat(localSettingsPath)).isSymbolicLink()).toBe(true);
+      expect((await fsPromises.lstat(localPreferencesPath)).isSymbolicLink()).toBe(true);
+      expect(JSON.parse(await fsPromises.readFile(sharedSettingsPath, 'utf8')).themeVariant).toBe('dark');
+      expect(JSON.parse(await fsPromises.readFile(sharedPreferencesPath, 'utf8')).fields.themeVariant.value).toBe('dark');
+    } finally {
+      await fsPromises.rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('cleans abandoned temp files in the shared directory of symlinked settings files', async () => {
+    const tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-settings-symlink-cleanup-'));
+    try {
+      const sharedDir = path.join(tempRoot, 'shared');
+      const localDir = path.join(tempRoot, 'local');
+      await fsPromises.mkdir(sharedDir, { recursive: true });
+      await fsPromises.mkdir(localDir, { recursive: true });
+
+      const sharedSettingsPath = path.join(sharedDir, 'openchamber-settings.json');
+      const sharedPreferencesPath = path.join(sharedDir, 'openchamber-preferences.json');
+      const localSettingsPath = path.join(localDir, 'settings.json');
+      const localPreferencesPath = path.join(localDir, 'preferences.json');
+      const settingsText = JSON.stringify({ themeVariant: 'light' });
+      const preferencesText = JSON.stringify({
+        version: 1,
+        fields: { themeVariant: { value: 'light', updatedAt: 1 } },
+      });
+
+      await fsPromises.writeFile(sharedSettingsPath, settingsText);
+      await fsPromises.writeFile(sharedPreferencesPath, preferencesText);
+
+      try {
+        await fsPromises.symlink(sharedSettingsPath, localSettingsPath, 'file');
+        await fsPromises.symlink(sharedPreferencesPath, localPreferencesPath, 'file');
+      } catch (error) {
+        if (error != null && Object(error) === error && error.code === 'EPERM') {
+          return;
+        }
+        throw error;
+      }
+
+      const oldTimestamp = Date.now() - 120_000;
+      const abandonedSettingsTemp = path.join(sharedDir, `openchamber-settings.json.tmp-2147483647-${oldTimestamp}-123e4567-e89b-42d3-a456-426614174000`);
+      const abandonedPreferencesTemp = path.join(sharedDir, `openchamber-preferences.json.tmp-2147483647-${oldTimestamp}-123e4567-e89b-42d3-a456-426614174111`);
+      const manualBackup = path.join(sharedDir, 'openchamber-settings.json.tmp-manual-backup');
+      const wrongBasenameTemp = path.join(sharedDir, `settings.json.tmp-2147483647-${oldTimestamp}-123e4567-e89b-42d3-a456-426614174222`);
+      await Promise.all([abandonedSettingsTemp, abandonedPreferencesTemp, manualBackup, wrongBasenameTemp].map((file) => fsPromises.writeFile(file, '{"broken": true}')));
+      for (const file of [abandonedSettingsTemp, abandonedPreferencesTemp, manualBackup, wrongBasenameTemp]) {
+        await fsPromises.utimes(file, oldTimestamp / 1000, oldTimestamp / 1000);
+      }
+
+      const runtime = await createRealSanitizerRuntime(localSettingsPath);
+      await runtime.readSettingsFromDiskMigrated();
+
+      const files = await fsPromises.readdir(sharedDir);
+      expect(files).not.toContain(path.basename(abandonedSettingsTemp));
+      expect(files).not.toContain(path.basename(abandonedPreferencesTemp));
+      expect(files).toContain(path.basename(manualBackup));
+      expect(files).toContain(path.basename(wrongBasenameTemp));
+      expect((await fsPromises.lstat(localSettingsPath)).isSymbolicLink()).toBe(true);
+      expect((await fsPromises.lstat(localPreferencesPath)).isSymbolicLink()).toBe(true);
+      expect(await fsPromises.realpath(localSettingsPath)).toBe(await fsPromises.realpath(sharedSettingsPath));
+      expect(await fsPromises.realpath(localPreferencesPath)).toBe(await fsPromises.realpath(sharedPreferencesPath));
+      expect((await fsPromises.lstat(sharedSettingsPath)).isFile()).toBe(true);
+      expect((await fsPromises.lstat(sharedPreferencesPath)).isFile()).toBe(true);
+      expect(JSON.parse(await fsPromises.readFile(sharedSettingsPath, 'utf8')).themeVariant).toBe('light');
+      expect(JSON.parse(await fsPromises.readFile(sharedPreferencesPath, 'utf8')).fields.themeVariant.value).toBe('light');
     } finally {
       await fsPromises.rm(tempRoot, { recursive: true, force: true });
     }
