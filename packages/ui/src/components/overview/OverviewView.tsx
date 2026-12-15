@@ -278,7 +278,8 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   const sectionRefs = React.useRef(new Map<SectionId, HTMLElement>());
   const { sections } = data;
   const waitingPrUrls = waitingPullRequestUrls(sections);
-  const myPulls = ownPulls.items.filter((item) => !waitingPrUrls.has(item.url));
+  const reviewPrUrls = new Set(reviews.items.map((item) => item.url));
+  const myPulls = ownPulls.items.filter((item) => !waitingPrUrls.has(item.url) && !reviewPrUrls.has(item.url));
   const mobile = layout === 'mobile';
 
   const run = React.useCallback(async (keys: readonly string[], task: () => Promise<void>) => {

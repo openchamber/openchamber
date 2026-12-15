@@ -154,6 +154,27 @@ button, no command palette item, no item in the phone drawer's More menu, and
 off, so the code can reach `main` and releases while the design is still being
 iterated. VS Code has no OpenChamber server, so it never has the page.
 
+### A running row names what the agent is doing (2026-12-13)
+
+A running row's second line now carries the current activity label (the tool
+or file in use) instead of only the timer. The label lives in the global
+status store (`lastActivityById`), keyed by the root session and aggregated
+to the root, because subagent and child activity is what the root row must
+show; it is written only when the label changes, so identical events do not
+republish, and it is cleared when the session settles, is deleted or is
+pruned. Shell targets are enriched from the tracked shells, so a shell
+activity can name its command or target instead of a bare tool name. The
+scope line under the counts spells out the same selection rule the model
+implements (`isOverviewFollowed`), so the page states what it is showing.
+
+### My open PRs are one folded line in Needs you (2026-12-13)
+
+Needs you gains a folded line for the user's own-authored open PRs across
+all projects, reusing the review-requests search with `people: 'created'`
+instead of the session-branch and linked PRs v1 knew. It mirrors the folded
+review-requests line and is deduped against the waiting rows: a PR already
+listed there is not repeated in the own-PRs line.
+
 ## How the look was arrived at
 
 Three passes on the maintainer's screen:
@@ -201,11 +222,6 @@ text colour or muted.
   in local time; the maintainer found that simpler than a rolling 24 hours,
   and "since your last visit" was rejected because opening the page without
   reading it would wipe the counts.
-- **What a running agent is doing now.** A running row shows the timer; the
-  current tool or file would need message-level data the global stores do not
-  carry.
-- **All my open PRs across projects** (v1 knows only the PRs of session
-  branches and linked ones).
 - **GitLab parity** for review requests and the counts: the maintainer requires
   GitLab to match GitHub.
 - **Tracker completed counts** (Linear today).

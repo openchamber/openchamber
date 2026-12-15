@@ -159,7 +159,7 @@ page exists to act without opening each session; hidden-until-hover actions
 were never found. The reason a row is listed sits beside its title in the
 colour of its state, so the state is readable without the 12px mark. A second
 line under the title carries only what helps decide: a recap on a done row,
-the question asked on a waiting one.
+the question asked on a waiting one, the current activity on a running one.
 
 Opening a row uses its own button over the text so adjacent action buttons
 remain separate buttons. An unread end uses the sidebar's unread component;
