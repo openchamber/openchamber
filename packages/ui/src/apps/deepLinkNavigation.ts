@@ -191,8 +191,10 @@ const execute = (intent: NavigationIntent): boolean => {
   }
 };
 
+type LinkReadiness = 'offline' | 'connected' | 'initialized';
+
 export const createDeepLinkQueue = <Intent extends { type: string } & InstanceTarget>(run: (intent: Intent) => boolean) => {
-  let ready = false;
+  let readiness: LinkReadiness = 'offline';
   let pending: Intent | null = null;
   let switchToServer: InstanceSwitcher | null = null;
   let switching: Promise<void> | null = null;
@@ -207,7 +209,7 @@ export const createDeepLinkQueue = <Intent extends { type: string } & InstanceTa
     }
     if (outcome === 'switched') {
       waitingForSwitchedRuntime = true;
-      ready = false;
+      readiness = 'offline';
       return undefined;
     }
     pending.serverId = undefined;
@@ -227,13 +229,14 @@ export const createDeepLinkQueue = <Intent extends { type: string } & InstanceTa
       switching = switchThenFlush(switchToServer, { serverId: intent.serverId, instanceId: intent.instanceId }, key);
       return switching;
     }
-    if (!ready) return Promise.resolve();
+    if (readiness === 'offline' || (readiness === 'connected' && intent.type !== 'session')) return Promise.resolve();
     pending = null;
     if (!run(intent)) pending = intent;
     return Promise.resolve();
   };
 
   return {
+    hasPendingSession: () => pending?.type === 'session',
     take: (matches: (intent: Intent) => boolean): Intent | null => {
       if (!pending || switching || !matches(pending)) return null;
       const taken = pending;
@@ -244,10 +247,10 @@ export const createDeepLinkQueue = <Intent extends { type: string } & InstanceTa
       pending = intent;
       return flush();
     },
-    setReady: (value: boolean, switcher: InstanceSwitcher | null): Promise<void> => {
-      ready = value;
+    setReady: (value: LinkReadiness, switcher: InstanceSwitcher | null): Promise<void> => {
+      readiness = value;
       switchToServer = switcher;
-      if (value) waitingForSwitchedRuntime = false;
+      if (value !== 'offline') waitingForSwitchedRuntime = false;
       return flush();
     },
     flush,
@@ -255,6 +258,7 @@ export const createDeepLinkQueue = <Intent extends { type: string } & InstanceTa
 };
 
 const queue = createDeepLinkQueue<NavigationIntent>(execute);
+export const hasPendingSessionLink = queue.hasPendingSession;
 const shareQueue = createDeepLinkQueue<SharedFilesIntent>(openSharedFilesSession);
 useProjectsStore.subscribe((state, previous) => {
   if (
@@ -393,13 +397,11 @@ export const useDeepLinkHandlers = (next: DeepLinkHandlers): void => {
   }, [next]);
 };
 
-export const useDeepLinkSource = (options: { ready: boolean }): void => {
-  const { ready: isReady } = options;
-
+export const useDeepLinkSource = (readiness: LinkReadiness): void => {
   React.useEffect(() => {
-    void queue.setReady(isReady, switchToNotifiedInstance);
-    void shareQueue.setReady(isReady, null);
-  }, [isReady]);
+    void queue.setReady(readiness, switchToNotifiedInstance);
+    void shareQueue.setReady(readiness, null);
+  }, [readiness]);
 
   React.useEffect(() => {
     if (!isCapacitorApp()) return;
