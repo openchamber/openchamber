@@ -168,6 +168,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'isImagePreviewOpen'
   | 'nativeNotificationsEnabled'
   | 'notificationMode'
+  | 'suppressMobilePushWhileDesktopActive'
   | 'notifyOnSubtasks'
   | 'dockBadgeEnabled'
   | 'alwaysShowScrollbars'
@@ -414,6 +415,7 @@ export const createInitialUIState = (): Pick<UIStore,
   isImagePreviewOpen: false,
   nativeNotificationsEnabled: false,
   notificationMode: 'hidden-only',
+  suppressMobilePushWhileDesktopActive: false,
   notifyOnSubtasks: true,
   dockBadgeEnabled: true,
   alwaysShowScrollbars: false,

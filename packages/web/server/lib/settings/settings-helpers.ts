@@ -119,6 +119,7 @@ type BooleanSettingsKey =
   | 'terminalCloseOnExit' | 'terminalOpenOnProjectAction' | 'sessionRecapEnabled' | 'sessionSuggestionEnabled'
   | 'sessionWorkEnabled' | 'sessionWorkIncludesPinned' | 'sessionDoneHintEnabled' | 'sessionReviewOfferEnabled' | 'sessionGoalEnabled' | 'sessionGoalDefaultBudgetEnabled' | 'sessionCostAlertsEnabled'
   | 'collapsibleThinkingBlocks' | 'showTextJustificationActivity' | 'showDeletionDialog' | 'nativeNotificationsEnabled'
+  | 'suppressMobilePushWhileDesktopActive'
   | 'notifyOnSubtasks' | 'notifyOnCompletion' | 'notifyOnWorkDone' | 'notifyOnWaitingOnYou' | 'notifyOnPullRequests' | 'notifyOnError' | 'notifyOnQuestion'
   | 'summarizeLastMessage' | 'autoDeleteEnabled' | 'sessionRetentionOnlyArchived' | 'sessionRetentionIncludeInWork'
   | 'mergedWorktreeCleanupEnabled' | 'worktreeArchiveOnDoneEnabled' | 'smallModelUseDefault' | 'autoCreateWorktree'
@@ -747,13 +748,11 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
         result.notificationMode = mode;
       }
     }
-    if (isBoolean(candidate.notifyOnSubtasks)) {
-      result.notifyOnSubtasks = candidate.notifyOnSubtasks;
-    }
-    if (isBoolean(candidate.notifyOnCompletion)) {
-      result.notifyOnCompletion = candidate.notifyOnCompletion;
-    }
-    for (const key of ['notifyOnPullRequests', 'notifyOnWorkDone', 'notifyOnWaitingOnYou'] as const) {
+    const notificationFlags = [
+      'notifyOnSubtasks', 'notifyOnCompletion', 'notifyOnPullRequests',
+      'notifyOnWorkDone', 'notifyOnWaitingOnYou', 'suppressMobilePushWhileDesktopActive',
+    ] as const;
+    for (const key of notificationFlags) {
       if (isBoolean(candidate[key])) result[key] = candidate[key];
     }
     if (isBoolean(candidate.notifyOnError)) {
@@ -1313,6 +1312,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
       inputHistoryScope,
       inputHistoryLimit,
       messageSearchEnabled: isMessageSearchEnabled(sanitized),
+      suppressMobilePushWhileDesktopActive: sanitized.suppressMobilePushWhileDesktopActive ?? false,
       ...sessionWorkResponseFields(sanitized),
       securityScopedBookmarks: bookmarks,
       pinnedDirectories: normalizeStringArray(settings.pinnedDirectories),

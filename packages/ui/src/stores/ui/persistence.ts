@@ -424,6 +424,7 @@ const uiStorePersistOptions = {
     showTerminalQuickKeysOnDesktop: state.showTerminalQuickKeysOnDesktop,
     sessionTabsEnabled: state.sessionTabsEnabled,
     sessionTabsPerWorkspace: state.sessionTabsPerWorkspace,
+    suppressMobilePushWhileDesktopActive: state.suppressMobilePushWhileDesktopActive,
     notifyOnSubtasks: state.notifyOnSubtasks,
     dockBadgeEnabled: state.dockBadgeEnabled,
     alwaysShowScrollbars: state.alwaysShowScrollbars,

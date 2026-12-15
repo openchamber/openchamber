@@ -2297,6 +2297,8 @@ export const settingsDict = {
   'settings.github.page.toast.ghCliEnabled': 'gh CLI-account wordt getoond',
   'settings.github.page.toast.ghCliDisabled': 'gh CLI-account verborgen',
   'settings.github.page.toast.ghCliUpdateFailed': 'Kan de instelling van de gh CLI niet bijwerken',
+  'settings.notifications.desktopActive.label': 'Pushmeldingen op je telefoon dempen tijdens computergebruik',
+  'settings.notifications.desktopActive.info': 'Pauzeert pushmeldingen op je telefoon zolang je de computer met de OpenChamber-desktopapp gebruikt. Meldingen op je computer blijven verschijnen.',
   'settings.notifications.page.delivery.title': 'Aflevering van meldingen',
   'settings.notifications.page.delivery.enableAria': 'Meldingen aanzetten',
   'settings.notifications.page.delivery.enableLabel': 'Meldingen aanzetten',

@@ -2306,6 +2306,8 @@ export const settingsDict = {
   'settings.github.page.toast.ghCliEnabled': 'gh CLI アカウントを表示しました',
   'settings.github.page.toast.ghCliDisabled': 'gh CLI アカウントを非表示にしました',
   'settings.github.page.toast.ghCliUpdateFailed': 'gh CLI 設定の更新に失敗しました',
+  'settings.notifications.desktopActive.label': 'パソコンの使用中はスマートフォンへのプッシュ通知を停止',
+  'settings.notifications.desktopActive.info': 'OpenChamber のデスクトップアプリが動作しているパソコンを使用中は、スマートフォンへのプッシュ通知を一時停止します。デスクトップの通知バナーは引き続き表示されます。',
   'settings.notifications.page.delivery.title': '通知配信',
   'settings.notifications.page.delivery.enableAria': '通知を有効化',
   'settings.notifications.page.delivery.enableLabel': '通知を有効化',

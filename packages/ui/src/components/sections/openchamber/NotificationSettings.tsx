@@ -72,6 +72,8 @@ export const NotificationSettings: React.FC = () => {
   const setNativeNotificationsEnabled = useUIStore(state => state.setNativeNotificationsEnabled);
   const notificationMode = useUIStore(state => state.notificationMode);
   const setNotificationMode = useUIStore(state => state.setNotificationMode);
+  const suppressMobilePushWhileDesktopActive = useUIStore(state => state.suppressMobilePushWhileDesktopActive);
+  const setSuppressMobilePushWhileDesktopActive = useUIStore(state => state.setSuppressMobilePushWhileDesktopActive);
   const notifyOnSubtasks = useUIStore(state => state.notifyOnSubtasks);
   const setNotifyOnSubtasks = useUIStore(state => state.setNotifyOnSubtasks);
   const notifyOnCompletion = useUIStore(state => state.notifyOnCompletion);
@@ -506,6 +508,17 @@ export const NotificationSettings: React.FC = () => {
                 <SettingsNewBadge items={['notifications.events', ...(isVSCode ? [] : ['notifications.pullRequests', 'notifications.workDone', 'notifications.waitingOnYou'])]} />
               )}
             />
+
+            {!isVSCode && (
+              <SettingsCheckboxRow
+                checked={suppressMobilePushWhileDesktopActive}
+                onChange={setSuppressMobilePushWhileDesktopActive}
+                label={t('settings.notifications.desktopActive.label')}
+                ariaLabel={t('settings.notifications.desktopActive.label')}
+                info={t('settings.notifications.desktopActive.info')}
+                settingsItem="notifications.desktop-active"
+              />
+            )}
 
             {nativeNotificationsEnabled && canShowNotifications && !isNativeApp && (
               <>

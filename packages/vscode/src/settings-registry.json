@@ -938,6 +938,14 @@
     "notificationMode": {
       "scope": "profile"
     },
+    "suppressMobilePushWhileDesktopActive": {
+      "scope": "instance",
+      "surfaces": [
+        "web",
+        "desktop",
+        "mobile"
+      ]
+    },
     "notifyOnSubtasks": {
       "scope": "profile"
     },

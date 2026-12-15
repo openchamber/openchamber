@@ -2323,6 +2323,8 @@ export const settingsDict = {
   'settings.github.page.toast.ghCliEnabled': 'gh CLI account shown',
   'settings.github.page.toast.ghCliDisabled': 'gh CLI account hidden',
   'settings.github.page.toast.ghCliUpdateFailed': 'Failed to update gh CLI setting',
+  'settings.notifications.desktopActive.label': 'Mute mobile push while desktop is active',
+  'settings.notifications.desktopActive.info': 'Pauses push to your phone while you use the computer running the OpenChamber desktop app. Desktop banners still appear.',
   'settings.notifications.page.delivery.title': 'Notification delivery',
   'settings.notifications.page.delivery.enableAria': 'Enable notifications',
   'settings.notifications.page.delivery.enableLabel': 'Enable notifications',

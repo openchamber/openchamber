@@ -2273,6 +2273,8 @@ export const settingsDict = {
   'settings.github.page.toast.ghCliEnabled': 'gh CLI 계정 표시됨',
   'settings.github.page.toast.ghCliDisabled': 'gh CLI 계정 숨겨짐',
   'settings.github.page.toast.ghCliUpdateFailed': 'gh CLI 설정을 업데이트하지 못했습니다',
+  'settings.notifications.desktopActive.label': '컴퓨터를 사용하는 동안 모바일 푸시 알림 끄기',
+  'settings.notifications.desktopActive.info': 'OpenChamber 데스크톱 앱이 실행 중인 컴퓨터를 사용하는 동안 휴대전화 푸시 알림을 일시 중지합니다. 데스크톱 배너는 계속 표시됩니다.',
   'settings.notifications.page.delivery.title': '알림',
   'settings.notifications.page.delivery.enableAria': '알림 활성화',
   'settings.notifications.page.delivery.enableLabel': '알림 활성화',
