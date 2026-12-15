@@ -69,6 +69,19 @@ Tamén podes pegar unha imaxe ou soltar un ficheiro directamente na caixa do cha
 
 Os ficheiros de Word, PowerPoint, Excel e OpenDocument (docx, pptx, xlsx, odt, odp, ods) que soltas, pegas ou escolles preguntan que facer. **Anexar tal cal** pon o orixinal onde funciona OpenCode e vincúlao pola súa ruta, para que o axente o abra coas súas propias ferramentas. **Converter en texto** envía o texto extraído. Escolle unha opción para sempre en **Axustes → Chat**, en **Documentos de Office**. Un ficheiro arrastrado dende o panel de ficheiros ou mencionado con `@` funciona coma antes.
 
+## Pegar texto con formato
+
+Copia texto con formato, por exemplo de Word, Outlook, Google Docs ou dunha páxina web, e pégao na caixa do chat. OpenChamber conserva o formato como Markdown (texto plano con marcas sinxelas), así que o axente ve o que resaltaches: negra, cursiva, ligazóns, títulos, listas e bloques de código. Un pegado longo que a caixa do chat ofrece anexar como ficheiro conserva o mesmo Markdown.
+
+Algúns pegados seguen sendo texto plano: o código copiado dun editor ou dun terminal, as celas dunha folla de cálculo e todo o copiado do chat de OpenChamber. No modo shell (unha mensaxe que comeza por `!`) o pegado sempre é texto plano.
+
+Para pegar só texto plano:
+
+- Nun navegador, preme **Ctrl+Maiús+V** en Windows e Linux, ou **Cmd+Opción+Maiús+V** en macOS (**Cmd+Maiús+V** en Firefox).
+- Na aplicación de escritorio, preme **Ctrl+Maiús+V** en Windows e Linux. En calquera sistema podes facer clic dereito na caixa do chat e escoller **Pegar co mesmo estilo**.
+
+OpenChamber non engade o seu propio pegado como texto plano na extensión de VS Code nin nas apps do móbil.
+
 ## Executar unha orde de shell
 
 Comeza a mensaxe con `!` e OpenChamber execútaa como orde de shell, sen enviarlle nada ao axente. Preme **Esc**, ou borra ata deixar a caixa baleira, para saír do modo shell.

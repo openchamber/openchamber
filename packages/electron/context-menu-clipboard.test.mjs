@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createCopyLinkMenuHook } from './context-menu-clipboard.mjs';
+import { contextMenuItems, createCopyLinkMenuHook } from './context-menu-clipboard.mjs';
+import { CONTEXT_MENU_LABEL_DICTIONARIES } from './menu-locales.mjs';
 
 class TestClipboardItem {
   constructor(data) {
@@ -59,3 +60,34 @@ for (const failure of ['construct', 'write', 'reject']) {
     assert.deepEqual(reports, [[]]);
   });
 }
+
+test('the context menu offers Paste and Match Style, the plain-text paste for formatted clipboards', () => {
+  assert.equal(contextMenuItems.showPasteAndMatchStyle, true);
+});
+
+test('every other locale labels it in its own words, not in English and not as plain Paste', () => {
+  const english = 'Paste and Match Style';
+  assert.equal(CONTEXT_MENU_LABEL_DICTIONARIES.en.pasteAndMatchStyle, 'Paste and &Match Style');
+  for (const locale of Object.keys(CONTEXT_MENU_LABEL_DICTIONARIES).filter((entry) => entry !== 'en')) {
+    const { paste, pasteAndMatchStyle } = CONTEXT_MENU_LABEL_DICTIONARIES[locale];
+    assert.ok(pasteAndMatchStyle, `${locale} has a label`);
+    assert.notEqual(pasteAndMatchStyle, english, `${locale} still has the English label`);
+    assert.notEqual(pasteAndMatchStyle, paste, `${locale} label equals plain Paste`);
+  }
+});
+
+test('Paste and Match Style uses the wording of the platform and browser menus', () => {
+  const expected = {
+    de: 'Einsetzen und Stil anpassen',
+    es: 'Pegar con el mismo estilo',
+    fr: 'Coller et appliquer le style',
+    ko: '붙여넣고 스타일 일치',
+    pl: 'Wklej i dostosuj styl',
+    'pt-BR': 'Colar com o mesmo estilo',
+    uk: 'Вставити та допасувати стиль',
+    gl: 'Pegar co mesmo estilo',
+  };
+  for (const [locale, label] of Object.entries(expected)) {
+    assert.equal(CONTEXT_MENU_LABEL_DICTIONARIES[locale].pasteAndMatchStyle, label, locale);
+  }
+});

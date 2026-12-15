@@ -69,6 +69,19 @@ description: "你可以在聊天输入框中输入什么：命令、技能、代
 
 拖放、粘贴或选择的 Word、PowerPoint、Excel 和 OpenDocument 文件（docx、pptx、xlsx、odt、odp、ods）会询问如何处理。**按原样附加** 将原始文件放在 OpenCode 运行的位置并按路径链接，让代理用自己的工具打开。**转换为文本** 发送提取的文本。要固定一种方式，请在 **Settings → Chat** 的 **Office 文档** 中选择。从 Files 面板拖入或用 `@` 提及的文件保持原有行为。
 
+## 粘贴带格式的文本
+
+复制带格式的文本，例如从 Word、Outlook、Google Docs 或网页复制，然后粘贴到聊天框。OpenChamber 会把格式保留为 Markdown（带简单标记的纯文本），这样智能体就能看到你强调了什么：粗体、斜体、链接、标题、列表和代码块。聊天框提示以文件形式附加的长粘贴内容，也保留同样的 Markdown。
+
+有些粘贴仍是纯文本：从编辑器或终端复制的代码、电子表格单元格，以及从 OpenChamber 聊天中复制的内容。在 shell 模式下（以 `!` 开头的消息），粘贴始终是纯文本。
+
+只粘贴纯文本的方法：
+
+- 在浏览器中，Windows 和 Linux 按 **Ctrl+Shift+V**，macOS 按 **Cmd+Option+Shift+V**（Firefox 中为 **Cmd+Shift+V**）。
+- 在桌面应用中，Windows 和 Linux 按 **Ctrl+Shift+V**。在任何系统上，都可以右键点击聊天框并选择 **粘贴并匹配样式**。
+
+OpenChamber 在 VS Code 扩展和手机应用中不提供自己的纯文本粘贴。
+
 ## 运行 shell 命令
 
 以 `!` 开头，OpenChamber 会把它当作 shell 命令运行，不会发送给智能体。按 **Esc**，或一直删除到空输入框，即可退出 shell 模式。

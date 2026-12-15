@@ -69,6 +69,19 @@ Vous pouvez aussi coller une image ou déposer un fichier directement sur la zon
 
 Pour les fichiers Word, PowerPoint, Excel et OpenDocument (docx, pptx, xlsx, odt, odp, ods) que vous déposez, collez ou choisissez, OpenChamber demande quoi en faire. **Joindre tel quel** place l’original là où OpenCode s’exécute et le lie par son chemin, pour que l’agent l’ouvre avec ses propres outils. **Convertir en texte** envoie le texte extrait. Pour choisir une fois pour toutes, allez dans **Paramètres → Chat**, section **Documents Office**. Un fichier glissé depuis le panneau Fichiers ou mentionné avec `@` fonctionne comme avant.
 
+## Coller du texte mis en forme
+
+Copiez du texte mis en forme, par exemple depuis Word, Outlook, Google Docs ou une page web, et collez-le dans la zone de chat. OpenChamber conserve la mise en forme sous forme de Markdown (du texte brut avec quelques symboles simples), pour que l’agent voie ce que vous avez mis en valeur : gras, italique, liens, titres, listes et blocs de code. Un long collage que la zone de chat propose de joindre comme fichier garde le même Markdown.
+
+Certains collages restent du texte brut : le code copié depuis un éditeur ou un terminal, les cellules d’un tableur et tout ce qui est copié depuis le chat d’OpenChamber. En mode shell (un message qui commence par `!`), un collage est toujours du texte brut.
+
+Pour coller uniquement du texte brut :
+
+- Dans un navigateur, appuyez sur **Ctrl+Maj+V** sous Windows et Linux, ou sur **Cmd+Option+Maj+V** sous macOS (**Cmd+Maj+V** dans Firefox).
+- Dans l’application de bureau, appuyez sur **Ctrl+Maj+V** sous Windows et Linux. Sur tous les systèmes, faites un clic droit dans la zone de chat et choisissez **Coller et appliquer le style**.
+
+OpenChamber n’ajoute pas de collage en texte brut qui lui soit propre dans l’extension VS Code ni dans les applications mobiles.
+
 ## Lancer une commande shell
 
 Commencez le message par `!` et OpenChamber l’exécute comme commande shell, sans rien envoyer à l’agent. Appuyez sur **Esc**, ou effacez jusqu’à une zone vide, pour quitter le mode shell.
