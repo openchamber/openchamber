@@ -56,14 +56,16 @@ const loadIcons = async (nodeId: string, guest: InstalledGuest, names: readonly 
 };
 
 const iconNamesOf = (guest: InstalledGuest): string[] => (
-  [...new Set([guest.icon, ...(guest.tools ?? []).flatMap((tool) => tool.icon ?? [])])].filter(isGuestPackageSvgIcon)
+  [...new Set([guest.icon, ...(guest.tools ?? []).flatMap((tool) => tool.icon ?? []), ...(guest.actions ?? []).flatMap((action) => action.icon ?? [])])].filter(isGuestPackageSvgIcon)
 );
 
 const showMachineGuests = (nodeId: string, guests: readonly InstalledGuest[]): void => {
   const known = new Map(useMachineGuestsStore.getState().byNode.get(nodeId)?.guests?.map((guest) => [guest.id, guest]));
   const listed: MachineGuest[] = guests.map((guest) => {
-    const icons = known.get(guest.id)?.icons ?? {};
-    return { ...guest, icons: Object.fromEntries(iconNamesOf(guest).flatMap((name) => (icons[name] ? [[name, icons[name]]] : []))) };
+    const before = known.get(guest.id);
+    const icons = before?.icons ?? {};
+    const next = { ...guest, icons: Object.fromEntries(iconNamesOf(guest).flatMap((name) => (icons[name] ? [[name, icons[name]]] : []))) };
+    return before && JSON.stringify(before) === JSON.stringify(next) ? before : next;
   });
   listMachineGuests(nodeId, listed);
   for (const guest of listed) {
@@ -145,11 +147,11 @@ export const useBlockGuests = (nodeId: string | null, enabled = true): readonly 
   return machine ? remote : own;
 };
 
-const guestsInMachineScope = (byNode: MachineGuestsState['byNode'], paths: readonly string[]): readonly MachineGuest[] => {
+const guestsInMachineScope = (byNode: MachineGuestsState['byNode'], paths: readonly string[], panelsOnly = true): readonly MachineGuest[] => {
   const nodeId = machineOfScope(paths);
   if (nodeId === null) return NO_GUESTS;
   const machinePaths = paths.filter((path) => nodeIdOfLocation(path) === nodeId).map(machinePathOf);
-  return currentGuests(byNode.get(nodeId)).filter((guest) => guest.entry && isGuestActive(guest) && isGuestInFolders(guest, machinePaths));
+  return currentGuests(byNode.get(nodeId)).filter((guest) => (!panelsOnly || guest.entry) && isGuestActive(guest) && isGuestInFolders(guest, machinePaths));
 };
 
 const isMachineGuestShown = (mode: string, byNode: MachineGuestsState['byNode'], paths: readonly string[]): boolean => {
@@ -158,10 +160,10 @@ const isMachineGuestShown = (mode: string, byNode: MachineGuestsState['byNode'],
     && guestsInMachineScope(byNode, paths).some((guest) => guest.id === target.guestId);
 };
 
-export const useMachineGuestShown = (): ((mode: string) => boolean) => {
+export const useMachineGuestShown = (): ((mode: string, scopePaths?: readonly string[]) => boolean) => {
   const byNode = useMachineGuestsStore((state) => state.byNode);
   const paths = useGuestScopeStore((state) => state.paths);
-  return React.useCallback((mode) => isMachineGuestShown(mode, byNode, paths), [byNode, paths]);
+  return React.useCallback((mode, scopePaths) => isMachineGuestShown(mode, byNode, scopePaths ?? paths), [byNode, paths]);
 };
 
 export const useMachineGuest = (nodeId: string, guestId: string): MachineGuest | null => (
@@ -187,10 +189,11 @@ export const guestPanelLabel = (mode: PluginContextPanelMode): string | null => 
   return guest ? withMachine(guest.name, useNodesStore.getState().nodes.get(nodeId)?.name) : null;
 };
 
-export const useMachineGuestsInScope = (): { nodeId: string | null; guests: readonly MachineGuest[] } => {
+export const useMachineGuestsInScope = (scope?: readonly string[], panelsOnly = true): { nodeId: string | null; guests: readonly MachineGuest[] } => {
   const byNode = useMachineGuestsStore((state) => state.byNode);
-  const paths = useGuestScopeStore((state) => state.paths);
-  return React.useMemo(() => ({ nodeId: machineOfScope(paths), guests: guestsInMachineScope(byNode, paths) }), [byNode, paths]);
+  const openPaths = useGuestScopeStore((state) => state.paths);
+  const paths = scope ?? openPaths;
+  return React.useMemo(() => ({ nodeId: machineOfScope(paths), guests: guestsInMachineScope(byNode, paths, panelsOnly) }), [byNode, paths, panelsOnly]);
 };
 
 const NO_SURFACES: ContextSurfaceDescriptor[] = [];
@@ -250,6 +253,14 @@ export const useGuestsOn = (nodeId: string | null): readonly MachineGuest[] => {
 export const isMachineListed = (nodeId: string): boolean => Boolean(useMachineGuestsStore.getState().byNode.get(nodeId)?.guests);
 
 export const machineOfGuest = (id: string): string | null => machinePluginOf(pluginModeFromId(id))?.nodeId ?? null;
+
+export const machineGuestTargetOfProvider = (providerId: string, directory: string | null | undefined): { nodeId: string; guestId: string } | null => {
+  const explicit = machinePluginOf(pluginModeFromId(providerId));
+  if (explicit) return explicit;
+  const nodeId = nodeIdOfLocation(directory);
+  if (!nodeId || providerId.includes(':')) return null;
+  return { nodeId, guestId: providerId };
+};
 
 export const guestInWindow = (id: string): MachineGuest | undefined => guestsOn(machineOfGuest(id)).find((guest) => guest.id === id);
 

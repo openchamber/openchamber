@@ -1,5 +1,5 @@
-import { guestFramePolicy, resolveHostRequestErrorCode, type GuestServiceRequest, type GuestStorageRequest, type GuestStorageResult, type HostRequestErrorCode, type ServiceStatus } from '@openchamber/sdk';
-import { guestMessageSchema, guestStorageResultSchema } from '@openchamber/sdk/schemas';
+import { guestFramePolicy, HostRequestError, isStartSessionResult, resolveHostRequestErrorCode, type GuestMessage, type GuestServiceRequest, type GuestStorageRequest, type GuestStorageResult, type HostRequestErrorCode, type ServiceStatus } from '@openchamber/sdk';
+import { guestMessageSchema, guestStorageResultSchema, parseHostMessage } from '@openchamber/sdk/schemas';
 import { z } from 'zod';
 
 import { useI18nStore } from '@/lib/i18n';
@@ -34,6 +34,37 @@ export const machineFrameMessageSchema = z.object({ message: guestMessageSchema,
 export const machineFrameClickedSchema = z.strictObject({ clicked: z.boolean() });
 
 const route = (nodeId: string): string => `/api/openchamber/nodes/${nodeId}/guests`;
+
+export const machineGuestChatPermissions = async (nodeId: string) => {
+  const response = await runtimeFetch(`${route(nodeId)}/chat-permissions`);
+  if (!response.ok) throw new Error('Chat permissions are unavailable.');
+  return z.record(z.string(), z.object({ storageId: z.string().min(1), allowed: z.boolean() })).parse(await response.json());
+};
+
+export const setMachineGuestChatPermission = async (nodeId: string, guestId: string, decision: { storageId: string; allowed: boolean } | null): Promise<boolean> => (
+  await runtimeFetch(`${route(nodeId)}/${guestId}/chat-permission`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(decision ?? { allowed: null }),
+  })
+).ok;
+
+const pendingDecisions = new Map<string, Promise<boolean>>();
+
+export const allowMachineGuestChat = async (
+  nodeId: string, guestId: string, storageId: string | undefined, runtimeKey: string, current: () => boolean, ask: () => Promise<boolean | null>,
+): Promise<boolean> => {
+  if (!storageId) return false;
+  const permissions = await machineGuestChatPermissions(nodeId);
+  if (!current()) return false;
+  if (permissions[guestId]?.storageId === storageId) return permissions[guestId].allowed;
+  const key = JSON.stringify([runtimeKey, nodeId, guestId, storageId]);
+  let decision = pendingDecisions.get(key);
+  if (!decision) {
+    decision = ask().then(async (choice) => choice !== null && current() && await setMachineGuestChatPermission(nodeId, guestId, { storageId, allowed: choice }) && choice)
+      .finally(() => pendingDecisions.delete(key));
+    pendingDecisions.set(key, decision);
+  }
+  return await decision && current();
+};
 
 type MachineFile = { path: string; icon?: true; logo?: 'light' | 'dark' };
 
@@ -92,6 +123,24 @@ type MachineCall =
 type MachineAnswer<Result> = { ok: true; result: Result } | { ok: false; code: HostRequestErrorCode; message: string };
 
 const failureSchema = z.object({ error: z.string().min(1), message: z.string().min(1).optional() });
+
+export const machineGuestChatRequest = async (nodeId: string, guestId: string, directory: string, message: Extract<GuestMessage, {type: 'generate' | 'start-session'}>) => {
+  const response = await runtimeFetch(`${route(nodeId)}/${guestId}/${message.type}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(message.type === 'generate' ? message.payload : { directory, message }),
+  });
+  const value: unknown = await response.json();
+  if (!response.ok) {
+    const failure = failureSchema.safeParse(value).data;
+    throw new HostRequestError(resolveHostRequestErrorCode(failure?.error), failure?.message ?? 'The machine refused the request.');
+  }
+  if (message.type === 'start-session') {
+    const reply = parseHostMessage({ channel: message.channel, v: message.v, type: 'result', id: message.id, ok: true, payload: value });
+    if (reply?.type === 'result' && reply.ok && isStartSessionResult(reply.payload)) return reply.payload;
+  }
+  if (message.type === 'generate') return z.object({ ok: z.literal(true), result: z.object({ text: z.string() }) }).parse(value).result;
+  throw new HostRequestError('HOST_REJECTED', 'The machine sent an unreadable result.');
+};
 
 const callMachineGuest = async <Result>(nodeId: string, guestId: string, call: MachineCall, schema: z.ZodType<Result>): Promise<MachineAnswer<Result>> => {
   try {

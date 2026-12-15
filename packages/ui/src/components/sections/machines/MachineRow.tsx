@@ -4,13 +4,14 @@ import { SETTINGS_NUMBER_INPUT_CLASS } from '@/components/sections/shared/Settin
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { machineGuestChatPermissions, setMachineGuestChatPermission } from '@/lib/guests/machine-client';
 import { Input } from '@/components/ui/input';
 import { NumberInput } from '@/components/ui/number-input';
 import { toast } from '@/components/ui';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
 import { removeMachine, retryMachine, updateMachine, type Machine } from '@/lib/locations/nodes-api';
-import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { locationOf, machinePathOf } from '@/lib/locations/location';
@@ -73,7 +74,21 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
   const [busy, setBusy] = React.useState(false);
   const [name, setName] = React.useState('');
   const [slotCount, setSlotCount] = React.useState(1);
+  const menuRead = React.useRef(0);
+  const [chatPermissions, setChatPermissions] = React.useState<Awaited<ReturnType<typeof machineGuestChatPermissions>>>({});
   const hub = machine?.linked ? machine : null;
+  const hubId = listedOnOtherServer === undefined ? hub?.id : null;
+  const onMenuOpen = (open: boolean) => {
+    const read = ++menuRead.current;
+    setChatPermissions({});
+    if (!open || !hubId) return;
+    const runtime = getRuntimeKey();
+    void machineGuestChatPermissions(hubId).then((permissions) => {
+      if (read === menuRead.current && getRuntimeKey() === runtime) setChatPermissions(permissions);
+    }, () => {
+      if (read === menuRead.current && getRuntimeKey() === runtime) toast.error(t('settings.machines.requestFailed'));
+    });
+  };
   const node = useNodesStore((state) => hub ? state.nodes.get(hub.id) : undefined);
   const registeredProjects = useProjectsStore((state) => state.projects);
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
@@ -240,7 +255,7 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
         </div>
         {accountLink && <AccountMachineConnect {...accountLink} />}
         {hub && <MachineUpdateAction machine={hub} variant="row" className="mt-0.5" onMachineChange={(next) => onChange(hub.id, () => next)} />}
-        <DropdownMenu>
+        <DropdownMenu onOpenChange={onMenuOpen}>
           <DropdownMenuTrigger asChild>
             <Button type="button" size={isMobile ? 'icon' : 'xs'} variant="ghost" className="-me-1.5 shrink-0" disabled={busy} aria-label={t('settings.machines.actions', { name: displayName })}>
               <Icon name="more" className="size-4" />
@@ -312,6 +327,22 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
             )}
             {hub && (
               <DropdownMenuItem disabled={!online || !hub.slots} onClick={() => { setSlotCount(hub.slots?.total ?? 1); setDialog('slots'); }}>{t('settings.machines.slotsEdit')}</DropdownMenuItem>
+            )}
+            {hubId && Object.keys(chatPermissions).length > 0 && (
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>{t('chat.modelControls.permissions')}</DropdownMenuSubTrigger>
+                <DropdownMenuSubContent>
+                  {Object.entries(chatPermissions).map(([id, { allowed }]) => (
+                    <DropdownMenuItem key={id} onClick={() => {
+                      void setMachineGuestChatPermission(hubId, id, null).then((saved) => {
+                        if (!saved) toast.error(t('settings.machines.requestFailed'));
+                      }, () => toast.error(t('settings.machines.requestFailed')));
+                    }}>
+                      {id} · {t(allowed ? 'settings.common.permission.allow' : 'settings.common.permission.deny')} · {t('settings.common.actions.reset')}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
             )}
             {machine && !online && (
               <DropdownMenuItem onClick={retry}>{t('settings.machines.retry')}</DropdownMenuItem>

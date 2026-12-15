@@ -46,12 +46,13 @@ import { parseAgentMentions } from '@/lib/messages/agentMentions';
 import { toast } from '@/components/ui';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { collectRunningActions, planRunningActionsNote } from '../../lib/runningActionsNote';
-import { composerReferenceKey, toContextReference } from '../../composer/composerReferences';
+import { composerReferenceKey, guestComposerReference, toContextReference, withComposerReferences } from '../../composer/composerReferences';
 import { referencesLinkedIn, withoutSharedPageLinks, withReferencesFromText } from '../../composer/referenceLinks';
 import { type FormRequest } from '@/lib/opencode/model';
 import { postTrackerSessionStarted } from '@/lib/trackers/sessionStatus';
 import { trackerInstanceOfUrl } from '@/lib/trackers/matchTrackerUrl';
 import { runGuestCommand } from '@/lib/guests/run-command';
+import { useChatGuestScope } from '@/lib/guests/machine-scope-context';
 import { routeGuestSlashCommand } from '../../composer/submit/guestCommands';
 import { opencodeClient } from '@/lib/opencode/client';
 import { buildSkillMentionInstruction } from '@/lib/skillMentionInstruction';
@@ -113,6 +114,7 @@ export function useComposerSubmission({
     mentionAttachments, referenceDrafts, queueActions,
 }: Dependencies) {
     const { t } = i18n;
+    const chatScope = useChatGuestScope();
     const { waitForPendingAttachments } = attachmentWork;
     const { largeTextPasteOffer } = largePasteState;
     const { confirmedMentionsRef, setMessage, currentChatDraftIdentityRef, composerText } = draftText;
@@ -312,10 +314,12 @@ export function useComposerSubmission({
             clearDraft(chatDraftIdentity, takenComposerText);
             messageHistory.reset();
             setPromptHistorySearch(null);
-            const outcome = await runGuestCommand(guestRoute);
+            const outcome = await runGuestCommand(guestRoute, chatScope);
+            if (!isSubmitRuntime()) return;
             if (outcome.ok) {
                 if (outcome.item) {
-                    useInputStore.getState().setPendingGuestIssue(outcome.item);
+                    const reference = guestComposerReference(outcome.item);
+                    updateLinkedReferencesFor(chatDraftIdentity, (current) => withComposerReferences(current, [reference]));
                 } else {
                     restoreComposerText();
                     toast.info(t('chat.chatInput.toast.guestCommandNothing', { name: guestRoute.entry.guestName }));

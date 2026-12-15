@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Window } from 'happy-dom';
 
+import { I18nProvider } from '@/lib/i18n';
 import { useMachineGuestFrame } from './useMachineGuestFrame';
 
 const ENVELOPE = { channel: 'openchamber.sdk', v: 1 } as const;
@@ -21,7 +22,7 @@ test('a block\'s click counts only where our frame around its page says so', asy
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
   }
   const root = createRoot(document.body);
-  await act(async () => root.render(<Frame />));
+  await act(async () => root.render(<I18nProvider><Frame /></I18nProvider>));
   const frame = document.querySelector('iframe');
   if (!frame) throw new Error('The frame did not mount');
   const posted: unknown[] = [];

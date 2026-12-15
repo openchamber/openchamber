@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 
+import { I18nProvider } from '@/lib/i18n';
 import { dispatchToolViewEvent } from '@/lib/openchamberEvents';
 
 import { useMachineGuestFrame } from './useMachineGuestFrame';
@@ -36,7 +37,7 @@ beforeEach(async () => {
   const container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
-  await act(async () => root.render(<Frame />));
+  await act(async () => root.render(<I18nProvider><Frame /></I18nProvider>));
   const page = new Window();
   spyOn(page, 'postMessage').mockImplementation((data) => { posted.push(data); });
   const frame = container.querySelector('iframe');

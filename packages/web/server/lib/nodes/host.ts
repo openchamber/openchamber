@@ -561,6 +561,17 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
 
   const setAgents = (nodeId: string, agents: boolean) => updateKnown(nodeId, (node) => ({ ...node, agents }));
 
+  const extensionChatPermissions = async (nodeId: string) =>
+    (await registry.list()).find((node) => node.id === nodeId)?.extensionChatPermissions ?? {};
+
+  const setExtensionChatPermission = (nodeId: string, guestId: string, decision: { storageId: string; allowed: boolean } | null) =>
+    registry.update(nodeId, (node) => {
+      const permissions = { ...node.extensionChatPermissions };
+      if (decision === null) delete permissions[guestId];
+      else permissions[guestId] = decision;
+      return { ...node, extensionChatPermissions: permissions };
+    });
+
   const revokeOn = async (node: NodeRecord, token: string) => {
     for (const route of node.routes) {
       const connection = openRouteConnection(route, context);
@@ -757,6 +768,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
 
   return {
     start, list, add, link, retry, rename, setAuto, setAgents, remove, close,
+    extensionChatPermissions, setExtensionChatPermission,
     known: readKnown,
     isKnown: async (nodeId: string) => (await readKnown()).some((entry) => entry.id === nodeId),
     reachOf: (nodeId: string) => states.get(nodeId)?.reach ?? null,

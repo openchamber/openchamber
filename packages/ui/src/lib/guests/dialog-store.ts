@@ -26,6 +26,7 @@ export const openGuestWithItem = (
   guest: Pick<InstalledGuest, 'id' | 'attach'>,
   item: GuestItem,
   directory: string | null | undefined,
+  options?: { targetDirectory?: string | null; targetSessionId?: string | null; owner?: string },
 ): boolean => {
   const phone = isMobileSurfaceRuntime();
   if (phone) {
@@ -38,5 +39,6 @@ export const openGuestWithItem = (
   }
   return openGuestSurface({
     mode: pluginModeFromId(guest.id), directory: directory ?? null, supported: true, options: { item },
+    targetDirectory: options?.targetDirectory, targetSessionId: options?.targetSessionId, owner: options?.owner,
   }).ok;
 };

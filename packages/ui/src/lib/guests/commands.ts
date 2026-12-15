@@ -4,6 +4,7 @@ import { isGuestActive } from './capabilities.ts';
 import type { InstalledGuest } from './types.ts';
 
 export type GuestCommandEntry = {
+  nodeId?: string;
   guestId: string;
   guestName: string;
   command: GuestCommandContribution;

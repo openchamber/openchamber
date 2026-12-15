@@ -21,9 +21,10 @@ afterEach(() => {
   for (const server of servers.splice(0)) server.close();
 });
 
-const startHub = async (answer, { isHubCaller = false, machinesAllowed = true } = {}) => {
+const startHub = async (answer, { isHubCaller = false, machinesAllowed = true, respond = () => answer } = {}) => {
   const sent = [];
   const wanted = [];
+  const permissions = new Map();
   const app = express();
   registerNodeGuestRoutes(app, {
     express,
@@ -33,22 +34,137 @@ const startHub = async (answer, { isHubCaller = false, machinesAllowed = true } 
     getHost: () => machinesAllowed ? {
       isKnown: async (id) => id === NODE,
       want: (id) => wanted.push(id),
+      extensionChatPermissions: async () => Object.fromEntries(permissions),
+      setExtensionChatPermission: async (_nodeId, guestId, allowed) => {
+        if (allowed === null) permissions.delete(guestId);
+        else permissions.set(guestId, allowed);
+        return {};
+      },
       request: async (id, request) => {
         sent.push({ id, method: request.method ?? 'GET', path: request.path });
-        const { status = 200, headers = {}, body } = answer;
+        const { status = 200, headers = {}, body } = await respond(request);
         return { status, headers, body: Readable.from([Buffer.from(body?.raw ?? JSON.stringify(body))]) };
       },
     } : null,
   });
   const server = await new Promise((resolve) => { const started = app.listen(0, '127.0.0.1', () => resolve(started)); });
   servers.push(server);
-  const ask = (path, body) => fetch(`http://127.0.0.1:${server.address().port}${path}`, body && {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  const ask = (path, body, method = 'POST') => fetch(`http://127.0.0.1:${server.address().port}${path}`, body && {
+    method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   });
   return { ask, sent, wanted };
 };
 
 describe('a machine\'s extensions on the hub', () => {
+  it('keeps the created session when its first message fails and links before sending', async () => {
+    const bodies = [];
+    const hub = await startHub(null, { respond: ({ path, body }) => {
+      if (path === '/api/guests') return { body: { guests: [{ ...ROW, storageId: 'printer-install', capabilities: { requested: ['sessions', 'prompt'], granted: ['sessions', 'prompt'] } }] } };
+      if (path === '/api/openchamber/node/projects') return { body: { projects: [{ directory: '/shop', worktrees: [] }] } };
+      bodies.push(JSON.parse(body.toString()));
+      if (path === '/api/openchamber/sessions') return { body: { sessionId: 'ses_1', directory: '/shop', promptDispatched: false } };
+      if (path.endsWith('/links')) return { body: {} };
+      if (path.endsWith('/send')) return { status: 503, body: {} };
+      throw new Error(`Unexpected request: ${path}`);
+    } });
+    await hub.ask(`${ROUTE}/${ROW.id}/chat-permission`, { allowed: true, storageId: 'printer-install' }, 'PUT');
+    const response = await hub.ask(`${ROUTE}/${ROW.id}/start-session`, {
+      directory: '/shop', message: {
+        channel: 'openchamber.sdk', v: 1, type: 'start-session', id: 'request-2',
+        payload: { providerId: ROW.id, id: 'T1', title: 'Ticket', url: 'https://example.org/T1', text: 'Review T1' },
+      },
+    });
+    expect(await response.json()).toEqual({ sessionId: 'ses_1', directory: '/shop', linked: true, sent: 'failed' });
+    expect(bodies).toEqual([
+      { directory: '/shop', title: 'T1 Ticket' },
+      expect.objectContaining({ operation: 'link', extension: { id: ROW.id, storageId: 'printer-install' } }),
+      { directory: '/shop', prompt: 'Review T1' },
+    ]);
+    expect(bodies[1].entry).toMatchObject({
+      id: `guest:node:${NODE}:${ROW.id}:T1`,
+      providerId: `node:${NODE}:${ROW.id}`,
+      identifier: 'T1',
+    });
+  });
+  it('refuses an unknown project or checkout before creating a machine session', async () => {
+    const hub = await startHub(null, { respond: ({ path }) => {
+      if (path === '/api/guests') return { body: { guests: [{ ...ROW, storageId: 'printer-install' }] } };
+      if (path === '/api/openchamber/node/projects') return { body: { projects: [{ directory: '/shop', projectId: 'shop', worktrees: [] }] } };
+      throw new Error(`Unexpected request: ${path}`);
+    } });
+    await hub.ask(`${ROUTE}/${ROW.id}/chat-permission`, { allowed: true, storageId: 'printer-install' }, 'PUT');
+    const start = (directory, target) => hub.ask(`${ROUTE}/${ROW.id}/start-session`, {
+      directory, message: {
+        channel: 'openchamber.sdk', v: 1, type: 'start-session', id: 'request-1',
+        payload: { providerId: ROW.id, id: 'T1', title: 'Ticket', url: 'https://example.org/T1', ...target },
+      },
+    });
+    expect(await (await start('/elsewhere', {})).json()).toMatchObject({ error: 'NO_DIRECTORY' });
+    expect(await (await start('/shop', { projectId: 'another' })).json()).toMatchObject({ error: 'NO_DIRECTORY' });
+    expect(await (await start('/shop', { worktree: { kind: 'existing', directory: '/elsewhere' } })).json()).toMatchObject({ error: 'NOT_FOUND' });
+    expect(hub.sent.every(({ method }) => method === 'GET')).toBe(true);
+  });
+  it('does not transfer a pending start to a newly approved installation with the same id', async () => {
+    const approve = (storageId) => hub.ask(`${ROUTE}/${ROW.id}/chat-permission`, { allowed: true, storageId }, 'PUT');
+    const hub = await startHub(null, { respond: async ({ path }) => {
+      if (path === '/api/guests') {
+        await approve('replacement');
+        return { body: { guests: [{ ...ROW, storageId: 'replacement' }] } };
+      }
+      if (path === '/api/openchamber/node/projects') return { body: { projects: [{ directory: '/shop', worktrees: [] }] } };
+      return { body: { sessionId: 'ses_wrong', directory: '/shop', promptDispatched: false } };
+    } });
+    await approve('original');
+    const result = await hub.ask(`${ROUTE}/${ROW.id}/start-session`, {
+      directory: '/shop', message: {
+        channel: 'openchamber.sdk', v: 1, type: 'start-session', id: 'request-1',
+        payload: { providerId: ROW.id, id: 'T1', title: 'Ticket', url: 'https://example.org/T1' },
+      },
+    });
+    expect(await result.json()).toMatchObject({ error: 'UNSUPPORTED' });
+    expect(hub.sent.filter(({ method }) => method !== 'GET')).toEqual([]);
+  });
+  it('covers every worktree with one saved chat permission', async () => {
+    const starts = [];
+    const hub = await startHub(null, { respond: ({ path, body }) => {
+      if (path === '/api/guests') return { body: { guests: [{ ...ROW, storageId: 'printer-install', capabilities: { requested: ['sessions'], granted: ['sessions'] } }] } };
+      if (path === '/api/openchamber/node/projects') return { body: { projects: [{ directory: '/shop', projectId: 'shop', worktrees: [{ directory: '/shop/worktree', branch: 'fix' }] }] } };
+      if (path === '/api/openchamber/sessions') {
+        const parsed = JSON.parse(body.toString());
+        starts.push(parsed.directory);
+        return { body: { sessionId: `ses_${starts.length}`, directory: parsed.directory, promptDispatched: false } };
+      }
+      if (path.endsWith('/links')) return { body: {} };
+      throw new Error(`Unexpected request: ${path}`);
+    } });
+    await hub.ask(`${ROUTE}/${ROW.id}/chat-permission`, { allowed: true, storageId: 'printer-install' }, 'PUT');
+    const start = (directory) => hub.ask(`${ROUTE}/${ROW.id}/start-session`, {
+      directory, message: {
+        channel: 'openchamber.sdk', v: 1, type: 'start-session', id: 'request-1',
+        payload: { providerId: ROW.id, id: 'T1', title: 'Ticket', url: 'https://example.org/T1' },
+      },
+    });
+    expect((await start('/shop/worktree')).status).toBe(200);
+    expect((await start('/shop')).status).toBe(200);
+    expect(starts).toEqual(['/shop/worktree', '/shop']);
+  });
+  it('only forwards generation to the approved extension and stops after revocation', async () => {
+    let storageId = 'printer-install';
+    const hub = await startHub(null, { respond: ({ path }) => path === '/api/guests'
+      ? { body: { guests: [{ ...ROW, id: 'printer', storageId }] } } : { body: { ok: true, result: { text: 'Ready' } } } });
+    const generate = (id) => hub.ask(`${ROUTE}/${id}/generate`, { prompt: 'Status?' });
+    const grant = (allowed) => hub.ask(`${ROUTE}/printer/chat-permission`, { allowed, storageId }, 'PUT');
+    expect((await generate('printer')).status).toBe(403);
+    await grant(true);
+    expect((await generate('printer')).status).toBe(200);
+    expect((await generate('other')).status).toBe(403);
+    storageId = 'new-install';
+    expect((await generate('printer')).status).toBe(403);
+    storageId = 'printer-install';
+    await grant(null);
+    expect((await generate('printer')).status).toBe(403);
+    expect(hub.sent.filter(({ method }) => method === 'POST')).toEqual([{ id: NODE, method: 'POST', path: '/api/guests/printer/generate' }]);
+  });
   it('lists what a panel needs and leaves the rest of the machine\'s answer behind', async () => {
     const hub = await startHub({ body: { guests: [{ ...ROW, origins: ['https://example.com'], packagePath: '/home/me/ext' }, { id: '../up' }] } });
     const answer = await hub.ask(ROUTE);
@@ -100,6 +216,19 @@ describe('a machine\'s extensions on the hub', () => {
     expect(await (await hub.ask(ROUTE)).json()).toEqual({
       guests: [{ ...ROW, entry: undefined, blocks: [block] }, ...wrong.map((_, index) => ({ ...ROW, id: `bad-${index}` }))].map((row) => JSON.parse(JSON.stringify(row))),
     });
+  });
+
+  it('lists commands and actions independently of an invalid background entry', async () => {
+    const commands = [{ name: 'print-status', description: 'Check the queue' }];
+    const actions = [{ id: 'print', label: 'Print', where: 'message', mode: 'background' }];
+    const hub = await startHub({ body: { guests: [
+      { ...ROW, commands, actions, backgroundEntry: 'background/main.html' },
+      { ...ROW, id: 'other', commands, actions: [{ where: 'unknown' }], backgroundEntry: '../index.html' },
+    ] } });
+    expect(await (await hub.ask(ROUTE)).json()).toEqual({ guests: [
+      { ...ROW, commands, actions, backgroundEntry: 'background/main.html' },
+      { ...ROW, id: 'other', commands },
+    ] });
   });
 
   it('hands a page over as a download, never as a page of the hub', async () => {

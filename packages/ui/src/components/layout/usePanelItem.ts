@@ -5,7 +5,7 @@ import { buildItemMessage } from '@/lib/guests/host-bridge';
 import { guestPanelItemOwner, useGuestItemStore } from '@/lib/guests/item-store';
 import type { InstalledGuest } from '@/lib/guests/types';
 
-export function usePanelItem({ guestId, guest, directory, surface, headless, itemProp, panelOpen }: {
+export function usePanelItem({ guestId, guest, directory, surface, headless, itemProp, panelOpen, bindingKey = null }: {
   guestId: string;
   guest: InstalledGuest | null;
   directory: string | undefined;
@@ -13,10 +13,16 @@ export function usePanelItem({ guestId, guest, directory, surface, headless, ite
   headless: boolean;
   itemProp: GuestItem | null | undefined;
   panelOpen: boolean;
+  bindingKey?: string | null;
 }) {
   const pendingItem = useGuestItemStore((state) => state.pendingItemByGuest[guestId]);
   const takePendingItem = useGuestItemStore((state) => state.takePendingItem);
   const [railItem, setRailItem] = React.useState<ReturnType<typeof takePendingItem>>(null);
+  const [railBindingKey, setRailBindingKey] = React.useState(bindingKey);
+  if (railBindingKey !== bindingKey) {
+    setRailBindingKey(bindingKey);
+    setRailItem(null);
+  }
   const owner = guest && (pendingItem?.owner || railItem?.owner) ? guestPanelItemOwner(guest, directory) : undefined;
   const readsItems = surface === 'panel' && !headless && itemProp === undefined;
   const delivery = readsItems && panelOpen && pendingItem?.finish && pendingItem.owner === owner ? pendingItem : null;

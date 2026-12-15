@@ -23,7 +23,7 @@ import { selectWorkflowsSurfaceAvailable } from '@/lib/workflows/availability';
 
 import { isGuestActive } from './capabilities.ts';
 import { isGuestInFolders, toGuestScopePaths } from './folders.ts';
-import { guestPanelInstallationKey, guestPanelItemOwner, requestGuestPanelItem, useGuestItemStore } from './item-store.ts';
+import { clearGuestPendingItem, guestPanelInstallationKey, guestPanelItemOwner, requestGuestPanelItem, useGuestItemStore } from './item-store.ts';
 import { guestInWindow, guestsOn, isMachineListed, machineOfGuest, subscribeGuests } from './machine-store.ts';
 import { phoneGuestPanelModes } from './phone.ts';
 import { useGuestsStore } from './store.ts';
@@ -38,6 +38,9 @@ type OpenGuestSurfaceOptions = {
   directory: string | null;
   supported: boolean;
   options?: OpenSurfaceOptions;
+  targetDirectory?: string | null;
+  targetSessionId?: string | null;
+  owner?: string;
 };
 
 const isShown = (directory: string, mode: ContextPanelMode): boolean => {
@@ -72,14 +75,25 @@ const openGuestSurfaceOnPhone = (mode: ContextPanelMode): GuestOpenSurfaceResult
   return { ok: false, code: 'UNSUPPORTED', message: 'That surface does not open on the phone.' };
 };
 
-const openGuestSurfaceOnDesktop = (mode: ContextPanelMode, directory: string | null): GuestOpenSurfaceResult => {
+const openGuestSurfaceOnDesktop = (mode: ContextPanelMode, directory: string | null, targetDirectory?: string | null, targetSessionId?: string | null): GuestOpenSurfaceResult => {
   if (mode === 'workflows' && !selectWorkflowsSurfaceAvailable(useUIStore.getState())) {
     return { ok: false, code: 'UNSUPPORTED', message: 'That surface cannot open here.' };
   }
   const key = directory ? normalizeContextPanelDirectoryKey(directory) : '';
   if (!key) return { ok: false, code: 'NO_DIRECTORY', message: 'No chat or project is open.' };
-  if (isShown(key, mode)) return { ok: true };
-  useUIStore.getState().openContextSurface(key, mode);
+  if (targetDirectory !== undefined || targetSessionId !== undefined) {
+    useUIStore.getState().openContextPanelTab(key, {
+      mode, targetDirectory: targetDirectory ?? null, targetSessionId: targetSessionId ?? null,
+    });
+  } else {
+    if (isShown(key, mode)) {
+      if (isPluginContextPanelMode(mode)) {
+        useUIStore.getState().openContextPanelTab(key, { mode, targetDirectory: null, targetSessionId: null }, { recordReturn: false });
+      }
+    } else {
+      useUIStore.getState().openContextSurface(key, mode);
+    }
+  }
   return isShown(key, mode)
     ? { ok: true }
     : { ok: false, code: 'UNSUPPORTED', message: 'That surface cannot open here.' };
@@ -94,18 +108,21 @@ const projectKnowledgeOwner = (directory: string | null) => {
   });
 };
 
-export const openGuestSurface = ({ mode, directory, supported, options }: OpenGuestSurfaceOptions): GuestOpenSurfaceResult => {
+export const openGuestSurface = ({ mode, directory, supported, options, targetDirectory, targetSessionId, owner }: OpenGuestSurfaceOptions): GuestOpenSurfaceResult => {
   if (!supported) return { ok: false, code: 'UNSUPPORTED', message: 'This OpenChamber surface has no side panel.' };
   const mobile = isMobileSurfaceRuntime();
   if (options?.tab !== undefined && (mobile || directory)
     && !projectKnowledgeOwner(useSessionUIStore.getState().currentSessionDirectory)) {
     return { ok: false, code: 'UNSUPPORTED', message: 'Project Knowledge has no tabs here.' };
   }
-  const opened = mobile ? openGuestSurfaceOnPhone(mode) : openGuestSurfaceOnDesktop(mode, directory);
+  const opened = mobile ? openGuestSurfaceOnPhone(mode) : openGuestSurfaceOnDesktop(mode, directory, targetDirectory, targetSessionId);
   if (!opened.ok) return opened;
+  if (targetDirectory === undefined && targetSessionId === undefined && isPluginContextPanelMode(mode)) {
+    clearGuestPendingItem(pluginIdFromMode(mode));
+  }
   if (options?.tab !== undefined) useUIStore.getState().setProjectContextTab(options.tab);
   if (options?.item !== undefined && isPluginContextPanelMode(mode)) {
-    useGuestItemStore.getState().setPendingItem(pluginIdFromMode(mode), options.item);
+    useGuestItemStore.getState().setPendingItem(pluginIdFromMode(mode), options.item, owner);
   }
   return opened;
 };

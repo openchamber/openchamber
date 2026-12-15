@@ -68,7 +68,7 @@ const toolTarget = (path: string, directory: string): string => {
 
 const combinedState = (states: GuestLoadState[]): GuestLoadState => states.includes('error') ? 'error' : states.includes('loading') ? 'loading' : 'ready';
 
-export const projectSession = (session: Session, projectId: string, guestId: string, worktrees: ReadonlyMap<string, GuestWorktree>): GuestSessionRecord => {
+export const projectSession = (session: Session, projectId: string, guestId: string, worktrees: ReadonlyMap<string, GuestWorktree>, nodeId: string | null = null): GuestSessionRecord => {
   const directory = session.directory;
   const child = getDirectoryState(directory);
   const live = useGlobalSessionStatusStore.getState();
@@ -109,7 +109,11 @@ export const projectSession = (session: Session, projectId: string, guestId: str
     archivedAt: session.time.archived || null, worktree,
     activity, outcome: activity === 'idle' ? observed?.outcome ?? null : null,
     items: linked.flatMap((item) => {
-      if (item.kind !== 'guest' || item.providerId !== guestId) return [];
+      if (item.kind !== 'guest') return [];
+      const matches = nodeId
+        ? item.providerId === `node:${nodeId}:${guestId}` || item.providerId === guestId
+        : item.providerId === guestId;
+      if (!matches) return [];
       const reference: GuestSessionRecord['items'][number] = { id: item.identifier };
       if (item.data !== undefined) reference.data = item.data;
       return [reference];

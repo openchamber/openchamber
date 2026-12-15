@@ -18,6 +18,7 @@ import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { useGuestActions } from '@/hooks/useGuestSurfaces';
 import { guestActionsWhere } from '@/lib/guests/actions';
 import { runGuestAction } from '@/lib/guests/run-action';
+import { useChatGuestScope } from '@/lib/guests/machine-scope-context';
 
 export interface InlineCommentInputProps {
   initialText?: string;
@@ -64,6 +65,7 @@ export function InlineCommentInput({
 }: InlineCommentInputProps) {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
+  const chatScope = useChatGuestScope();
   const lineActions = guestActionsWhere(useGuestActions(), 'diff');
   const [text, setText] = React.useState(initialText);
   const [closeTooltipOpen, setCloseTooltipOpen] = React.useState(false);
@@ -325,7 +327,7 @@ export function InlineCommentInput({
                 startLine: lineRange.start,
                 endLine: lineRange.end,
                 ...(lineRange.side ? { side: lineRange.side } : {}),
-              }, t);
+              }, t, undefined, chatScope);
               return isMobile ? (
                 <Button key={`${entry.guest.id}:${entry.action.id}`} type="button" variant="ghost" size="sm" className="min-w-0 shrink gap-1.5 px-1.5 text-muted-foreground" onClick={runLineAction}>
                   <GuestIcon icon={entry.icon} iconSrc={entry.iconSrc} className="size-4 shrink-0" />

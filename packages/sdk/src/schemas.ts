@@ -1,4 +1,6 @@
 export {
+  actionsSchema,
+  commandsSchema,
   guestLinksSchema,
   guestProviderLogosSchema,
   openChamberManifestSchema,

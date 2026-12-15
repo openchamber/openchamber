@@ -1,22 +1,41 @@
 import React from 'react';
-import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL, type GuestItem, type HostMessage, type HostReadyContext } from '@openchamber/sdk';
+import { GUEST_REQUEST_TIMEOUT_MS, OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL, type GuestItem, type HostMessage, type HostReadyContext } from '@openchamber/sdk';
 
 import { useMobileAppActions } from '@/apps/mobileAppContext';
+import { useChatColumnIdentity } from '@/components/chat/chatColumnSession';
+import { guestComposerReference } from '@/components/chat/composer/composerReferences';
+import { usePendingComposerReferences } from '@/components/chat/composer/pendingComposerReferences';
+import { usePendingMachineCompose } from '@/components/chat/composer/pendingMachineCompose';
+import { useConfirmDialog } from '@/components/ui/confirm-dialog';
+import { createChatDraftIdentity, workDraftComposerKey } from '@/lib/chatDraftPersistence';
 import { copyTextToClipboard } from '@/lib/clipboard';
+import { useI18n } from '@/lib/i18n';
+import { useNodesStore } from '@/lib/locations/nodes-store';
+import { machineSessionOf } from '@/lib/guests/machine-workspace';
+import { machineDraftOf, type MachineInvocation } from '@/lib/guests/machine-invocation';
 import { guestMay, isGuestActive } from '@/lib/guests/capabilities';
 import { guardKeyboard } from '@/lib/guests/frame-keyboard';
 import { createGuestFrameSubscriptions } from '@/lib/guests/frame-subscriptions';
-import { pushGuestHostState } from '@/lib/guests/host-bridge';
+import { buildSessionMessage, errorResult, okResult, pushGuestHostState } from '@/lib/guests/host-bridge';
 import { answerMachineGuest } from '@/lib/guests/machine-bridge';
-import { MACHINE_FRAME_CLICKED, machineFrameClickedSchema, machineFrameMessageSchema } from '@/lib/guests/machine-client';
+import { allowMachineGuestChat, MACHINE_FRAME_CLICKED, machineFrameClickedSchema, machineFrameMessageSchema, machineGuestChatRequest } from '@/lib/guests/machine-client';
 import { machineGuestOfMode } from '@/lib/guests/machine-store';
-import { nodeDirectoryKey } from '@/lib/locations/location';
+import { machinePathOf, nodeDirectoryKey } from '@/lib/locations/location';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
-import { subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
-import { machinePluginMode } from '@/lib/surfaces/modes';
+import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
+import { machinePluginMode, pluginIdFromMode } from '@/lib/surfaces/modes';
+
+const withoutSession = (context: HostReadyContext) => Object.entries(context).filter(([key]) => key !== 'session');
+
+const sameExceptSession = (a: HostReadyContext, b: HostReadyContext): boolean => {
+  const left = withoutSession(a);
+  const right = new Map(withoutSession(b));
+  return left.length === right.size && left.every(([key, value]) => right.has(key) && Object.is(right.get(key), value));
+};
 
 type PostMessage = (message: HostMessage, transfer?: Transferable[]) => void;
 type MachineGuestFrame = {
+  invocation?: MachineInvocation;
   nodeId: string;
   guestId: string;
   page: string | null;
@@ -28,7 +47,12 @@ type MachineGuestFrame = {
   onKeyboardTaken: () => void;
 };
 
-export const useMachineGuestFrame = ({ nodeId, guestId, page, isolated, ready, postItem, answerBlock, resize, onKeyboardTaken }: MachineGuestFrame) => {
+export const useMachineGuestFrame = ({ nodeId, guestId, invocation, page, isolated, ready, postItem, answerBlock, resize, onKeyboardTaken }: MachineGuestFrame) => {
+  const columnId = useChatColumnIdentity();
+  const { choose, dialog } = useConfirmDialog();
+  const { t } = useI18n();
+  const tRef = React.useRef(t);
+  tRef.current = t;
   const iframeRef = React.useRef<HTMLIFrameElement>(null);
   const postRef = React.useRef<PostMessage | null>(null);
   const documentRef = React.useRef(Symbol());
@@ -36,6 +60,8 @@ export const useMachineGuestFrame = ({ nodeId, guestId, page, isolated, ready, p
   readyRef.current = ready;
   const postItemRef = React.useRef(postItem);
   postItemRef.current = postItem;
+  const listening = React.useRef(false);
+  const pushed = React.useRef<HostReadyContext | null>(null);
   const showChat = useMobileAppActions()?.showChat;
   const showChatRef = React.useRef(showChat);
   showChatRef.current = showChat;
@@ -47,8 +73,16 @@ export const useMachineGuestFrame = ({ nodeId, guestId, page, isolated, ready, p
   const pushState = React.useCallback(() => {
     const context = readyRef.current;
     if (!postRef.current || !context) return;
-    pushGuestHostState(postRef.current, context, context.directory);
-    postItemRef.current(context.item, documentRef.current, postRef.current);
+    const before = pushed.current;
+    pushed.current = listening.current ? context : null;
+    if (before && listening.current && sameExceptSession(before, context)) {
+      postRef.current(buildSessionMessage(context.session));
+      return;
+    }
+    pushGuestHostState(postRef.current, listening.current ? context : { ...context, item: null }, context.directory);
+    if (listening.current && context.item && !('action' in context.item)) {
+      postItemRef.current(context.item, documentRef.current, postRef.current);
+    }
   }, []);
 
   React.useEffect(() => {
@@ -56,16 +90,22 @@ export const useMachineGuestFrame = ({ nodeId, guestId, page, isolated, ready, p
     if (!frame || page === null) return;
     const subscriptions = createGuestFrameSubscriptions();
     let open = true;
+    let lastWriteGesture = -Infinity;
     const post: PostMessage = (message, transfer) => {
       if (open) frame.contentWindow?.postMessage(message, '*', transfer);
     };
     const close = () => {
       open = false;
+      listening.current = false;
+      pushed.current = null;
       postRef.current = null;
       subscriptions.clearSubscriptions();
     };
     postRef.current = post;
-    const guard = () => guardKeyboard(frame, () => frame.contentWindow?.postMessage(MACHINE_FRAME_CLICKED, '*'), () => onKeyboardTakenRef.current());
+    const guard = () => guardKeyboard(frame, () => frame.contentWindow?.postMessage(MACHINE_FRAME_CLICKED, '*'), () => {
+      onKeyboardTakenRef.current();
+      invocation?.finish(null);
+    });
     let keyboard = guard();
     const copy = (text: string) => {
       keyboard.stop();
@@ -81,13 +121,36 @@ export const useMachineGuestFrame = ({ nodeId, guestId, page, isolated, ready, p
       if (answered.success) keyboard.answer(answered.data.clicked);
       const parsed = machineFrameMessageSchema.safeParse(event.data);
       if (!parsed.success) return;
-      const { message, clicked } = parsed.data;
+      const { message } = parsed.data;
       if (message.type === 'hello') {
+        listening.current = true;
+        pushed.current = null;
         subscriptions.clearSubscriptions();
         documentRef.current = Symbol();
         pushState();
+        if (invocation) {
+          const origin = guest();
+          const machine = useNodesStore.getState().nodes.get(nodeId)?.name ?? nodeId;
+          const current = () => open && invocation.current() && readyRef.current?.directory === machinePathOf(invocation.directory)
+            && (readyRef.current.session?.id ?? null) === invocation.sessionId;
+          if (!origin || !current()) { invocation.finish(null); return; }
+          invocation.beginConsent();
+          void allowMachineGuestChat(nodeId, guestId, origin.storageId, getRuntimeKey(), current, () => choose({
+            title: origin.name, message: tRef.current('machines.extension.chatAccess', { machine, extension: origin.name }),
+            action: tRef.current('chat.permissionCard.alwaysAllow'), decline: tRef.current('chat.permissionCard.deny'),
+          })).then((allowed) => {
+            if (!allowed || !current()) { invocation.finish(null); return; }
+            const request = invocation.take();
+            if (request) post(request);
+          }, () => invocation.finish(null));
+        }
         return;
       }
+      if (message.type === 'action-result' || message.type === 'resolve-result') {
+        if (invocation && message.id === invocation.request.id && message.type === `${invocation.request.type}-result`) invocation.finish(message);
+        return;
+      }
+      const clicked = parsed.data.clicked && document.activeElement === frame;
       void answerMachineGuest(message, {
         nodeId,
         guestId,
@@ -99,9 +162,64 @@ export const useMachineGuestFrame = ({ nodeId, guestId, page, isolated, ready, p
           const directory = readyRef.current?.directory;
           return directory ? nodeDirectoryKey(nodeId, directory) : null;
         },
-        clicked: clicked && document.activeElement === frame,
         copy,
         ...blockRef.current,
+        clicked,
+        chatRequest: async (message) => {
+          const dispatchBy = performance.now() + GUEST_REQUEST_TIMEOUT_MS;
+          const origin = guest();
+          const sessionId = readyRef.current?.session?.id;
+          const directory = readyRef.current?.directory;
+          const draft = !sessionId && readyRef.current?.surface !== 'block' ? machineDraftOf(nodeId) : null;
+          const sameDraft = () => {
+            const now = machineDraftOf(nodeId);
+            return draft && now?.workDraftId === draft.workDraftId && now.directory === draft.directory && machinePathOf(now.directory) === directory;
+          };
+          const runtimeKey = getRuntimeKey();
+          const current = () => Boolean(open && (!invocation || invocation.current()) && runtimeKey === getRuntimeKey() && origin && guest() === origin && isGuestActive(origin)
+            && useNodesStore.getState().nodes.get(nodeId)?.reach === 'online'
+            && readyRef.current?.session?.id === sessionId && readyRef.current?.directory === directory
+            && (sessionId ? machineSessionOf(nodeId, sessionId) : sameDraft()));
+          const refused = () => errorResult(message.id, 'An extension of another machine cannot do this here yet.', 'UNSUPPORTED');
+          if (!origin || !directory || !current()) return refused();
+          if (invocation ? !invocation.wasDelivered() : !clicked) return refused();
+          if (message.type === 'generate' && !guestMay(origin, 'model')) return refused();
+          if (message.type === 'start-session') {
+            if (!guestMay(origin, 'sessions') || (message.payload.text && !guestMay(origin, 'prompt'))) return refused();
+            if (invocation ? !invocation.takeStart() : performance.now() - lastWriteGesture < 5_000) return refused();
+            lastWriteGesture = performance.now();
+          }
+          const machine = useNodesStore.getState().nodes.get(nodeId)?.name ?? nodeId;
+          const allowed = await allowMachineGuestChat(nodeId, guestId, origin.storageId, runtimeKey, current, () => choose({
+            title: origin.name, message: tRef.current('machines.extension.chatAccess', { machine, extension: origin.name }),
+            action: tRef.current('chat.permissionCard.alwaysAllow'), decline: tRef.current('chat.permissionCard.deny'),
+          }));
+          if (!allowed || !current() || performance.now() >= dispatchBy) return refused();
+          if (message.type === 'generate' || message.type === 'start-session') {
+            const done = invocation?.waitForMachine();
+            try {
+              return okResult(message.id, await machineGuestChatRequest(nodeId, guestId, directory, message));
+            } finally {
+              done?.();
+            }
+          }
+          const target = sessionId
+            ? (columnId ? { kind: 'session' as const, sessionId, columnId } : { kind: 'session' as const, sessionId })
+            : draft && (columnId
+              ? { kind: 'draft' as const, workDraftId: draft.workDraftId, runtimeKey, columnId }
+              : { kind: 'draft' as const, workDraftId: draft.workDraftId, runtimeKey });
+          if (!target) return refused();
+          if (message.type === 'compose') {
+            const identity = target.kind === 'session'
+              ? createChatDraftIdentity(runtimeKey, machineSessionOf(nodeId, target.sessionId)?.directory, target.sessionId)
+              : createChatDraftIdentity(runtimeKey, draft?.directory, workDraftComposerKey(target.workDraftId));
+            if (!identity) return refused();
+            usePendingMachineCompose.getState().push(identity, message.payload);
+          } else {
+            usePendingComposerReferences.getState().push([guestComposerReference(message.payload, pluginIdFromMode(machinePluginMode(nodeId, guestId)))], target);
+          }
+          return okResult(message.id);
+        },
         isActive: () => {
           const current = guest();
           return current !== null && isGuestActive(current);
@@ -124,9 +242,9 @@ export const useMachineGuestFrame = ({ nodeId, guestId, page, isolated, ready, p
       stopEvents();
       window.removeEventListener('message', onMessage);
     };
-  }, [guestId, isolated, nodeId, page, pushState]);
+  }, [choose, columnId, guestId, invocation, isolated, nodeId, page, pushState]);
 
   React.useEffect(pushState, [pushState, ready]);
 
-  return { iframeRef, pushState };
+  return { iframeRef, pushState, dialog };
 };

@@ -2376,6 +2376,11 @@ one app-wide composer state is split per column:
   commands). Taking one leaves shell mode. An expanded `/btw` fork leaves it
   pending for the parent, because the fork does not route extension commands
   and would send `/name` to its model as text.
+- **Machine extension text.** A Compose request waits for the editor showing
+  its runtime, machine directory and session or work draft. While `/btw` owns
+  the editor, another chat can receive text without replacing the parent's
+  pending request. Appends keep their order within a draft. A replacement
+  supersedes only that draft's text. Deleting the draft drops its pending text.
 - **Focus.** `focusChatInput()` focuses the main chat's composer and skips
   pinned ones; a chat focuses its own through `useChatColumnActions().focusInput`.
   A pinned composer takes focus on session entry only when the focus is

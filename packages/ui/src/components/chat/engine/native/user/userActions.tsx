@@ -169,7 +169,7 @@ export function createUserActions(shell: HTMLElement) {
         for (const entry of guestActions()) actions.push({ id: `guest:${entry.guest.id}:${entry.action.id}`, label: entry.action.label, icon: entry, run: () => {
             const sessionTitle = useGlobalSessionsStore.getState().entityById.get(sessionID)?.title ?? null;
             const directory = useSessionUIStore.getState().getDirectoryForSession(sessionID);
-            void runGuestAction(entry, buildGuestMessageItem(entry.action.id, { sessionId: sessionID, sessionTitle, directory }, message), t);
+            void runGuestAction(entry, buildGuestMessageItem(entry.action.id, { sessionId: sessionID, sessionTitle, directory }, message), t, undefined, context.user?.chatScope);
         } });
         return <UserActionOverlay anchor={more} sheet={sheet} title={t('chat.messageBody.actions.moreActions')}
             timestamp={timestamp} actions={actions} close={close} initialItem={initialItem} />;
