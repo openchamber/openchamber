@@ -7,6 +7,7 @@ import { genericNotificationTitle, truncateNotificationText } from './message.js
 import { createPullRequestNotifier } from './pull-request-notice.js';
 import { createWorkDoneQueue, readyNoticeDefaults } from './ready-notice.js';
 import { hasErrorMessage, isJsonObject, isString } from './inputs.js';
+import { getParentIdFromPayload, isSubtaskNotificationSuppressed } from './subtask-suppression.js';
 import { buildQuestionDeepLinkUrl, buildSessionDeepLinkUrl, createTargetMetadataReader, createTurnReplies, resolveReplyTarget, workflowRunOfQuestion } from './session-target.js';
 import type { JsonValue, NotificationPayload, StoredSessionMetadata } from './contracts.js';
 import { createPushTags, isPluginTag, keepNewest, OPEN_PUSH_TAGS_LIMIT, type PushClaim, type PushTagsStore } from './push-tags.js';
@@ -323,14 +324,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     sessionParentIdCache.set(getSessionParentCacheKey(sessionId, directory, spaceId), { parentID: parentID ?? null, at: Date.now() });
   };
 
-  const getParentIdFromPayload = (payload: NotificationTriggerEvent) => {
-    if (!isTriggerEvent(payload)) return undefined;
-    if (payload.type !== 'session.created' && payload.type !== 'session.updated') return undefined;
-    const parentID = payload.properties?.info?.parentID;
-    if (isString(parentID) && parentID.length > 0) return parentID;
-    return payload.type === 'session.created' ? null : undefined;
-  };
-
   const ASSISTANT_STEP_CACHE_LIMIT = 500;
   const assistantStepMeta = new Map<string, { agent: string; modelID: string }>();
   const turnReplies = createTurnReplies(ASSISTANT_STEP_CACHE_LIMIT);
@@ -441,7 +434,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     setCachedSessionParentId(sessionId, directory, spaceId, parentID);
     return parentID;
   };
-
 
   const readFormAsk = (payload: NotificationTriggerEvent) => {
     const form = payload.properties?.form;
@@ -578,15 +570,8 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         payload = { ...payload, properties: { ...payload.properties, info } };
         const settings = await readSettingsFromDisk();
 
-        if (settings.notifyOnSubtasks === false) {
-          const parentIDFromPayload = getParentIdFromPayload(payload);
-          const parentID = parentIDFromPayload
-            ? parentIDFromPayload
-            : await fetchSessionParentId(sessionId, notificationDirectory, spaceId);
-
-          if (parentID !== null) {
-            return;
-          }
+        if (await isSubtaskNotificationSuppressed(settings, payload, () => fetchSessionParentId(sessionId, notificationDirectory, spaceId))) {
+          return;
         }
 
         if (await hasActiveSessionGoal(sessionId, spaceId)) {
@@ -721,6 +706,10 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
 
         const settings = await readSettingsFromDisk();
         if (settings.notifyOnError === false) return;
+
+        if (await isSubtaskNotificationSuppressed(settings, payload, () => fetchSessionParentId(sessionId, notificationDirectory, spaceId))) {
+          return;
+        }
 
         const now = Date.now();
         const lastAt = lastErrorNotificationAt.get(sessionId) ?? 0;

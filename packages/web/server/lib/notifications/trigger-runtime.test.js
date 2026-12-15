@@ -719,11 +719,11 @@ describe('phone text for permissions and questions', () => {
   });
 });
 
-describe('subagent finish with subagent notifications off', () => {
-  const makeSubtaskRuntime = () => {
+describe('subagent turns with subagent notifications off', () => {
+  const makeSubtaskRuntime = ({ settings = {} } = {}) => {
     const emitDesktopNotification = vi.fn(() => true);
     const runtime = createNotificationTriggerRuntime({
-      readSettingsFromDisk: async () => ({ nativeNotificationsEnabled: true, notificationMode: 'always', notifyOnCompletion: true, notifyOnSubtasks: false }),
+      readSettingsFromDisk: async () => ({ nativeNotificationsEnabled: true, notificationMode: 'always', notifyOnCompletion: true, notifyOnSubtasks: false, ...settings }),
       prepareNotificationLastMessage: async ({ message }) => message,
       buildTemplateVariables: async () => ({}),
       extractLastMessageText: () => 'done',
@@ -774,6 +774,34 @@ describe('subagent finish with subagent notifications off', () => {
     await runtime.maybeSendPushForTrigger(stepStarted('ses_child', 'msg_c'));
     await runtime.maybeSendPushForTrigger(turnEnded('ses_child'));
     expect(emitDesktopNotification).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it('does not announce an error in a subtask session', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    stubSessionRecord();
+    const { runtime, emitDesktopNotification } = makeSubtaskRuntime({ settings: { notifyOnError: true } });
+
+    await runtime.maybeSendPushForTrigger({ type: 'session.error', properties: { sessionID: 'ses_child', error: { message: 'Provider rejected the request' } } });
+
+    expect(emitDesktopNotification).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it('announces an error from the main session with subagent notifications off', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/api/session/active') return Response.json({ data: {} });
+      if (url.pathname === '/api/session/ses_main') return Response.json({ data: { id: 'ses_main', parentID: null } });
+      return Response.json({ data: [], cursor: {} });
+    }));
+    const { runtime, emitDesktopNotification } = makeSubtaskRuntime({ settings: { notifyOnError: true } });
+
+    await runtime.maybeSendPushForTrigger({ type: 'session.error', properties: { sessionID: 'ses_main', error: { message: 'Provider rejected the request' } } });
+
+    expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
+    expect(emitDesktopNotification.mock.calls[0][0]).toMatchObject({ kind: 'error', sessionId: 'ses_main' });
     vi.unstubAllGlobals();
   });
 });
