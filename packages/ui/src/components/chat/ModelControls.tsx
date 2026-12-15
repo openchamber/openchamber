@@ -1386,7 +1386,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 addRecentModel(providerId, modelId);
             }
             if (!selection) {
-                setLastSelectedModel(providerId, modelId);
+                setLastSelectedModel(providerId, modelId, useConfigStore.getState().activeDirectoryKey);
             }
             setAgentMenuOpen(false);
             if (isCompact) {
@@ -1707,7 +1707,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         }
         const pickedSessionId = selection ? controlledSessionId : currentSessionId;
         if (pickedSessionId) useSelectionStore.getState().pickSessionModel(pickedSessionId, providerId, modelId);
-        if (!selection) setLastSelectedModel(providerId, modelId);
+        if (!selection) setLastSelectedModel(providerId, modelId, useConfigStore.getState().activeDirectoryKey);
         setMobileDetailsEntry(null);
         closeMobilePanel();
         requestAnimationFrame(focusColumnInput);

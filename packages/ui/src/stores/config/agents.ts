@@ -238,7 +238,7 @@ export const createAgentCatalog: ConfigSlice<'loadAgents'> = (set, get) => ({
                     opencodeDefaultAgent,
                     opencodeDefaultModel,
                     allowFallback: get().settingsDefaultsLoaded,
-                    fallbackPrefs: readFallbackModelPrefs(get().settingsDefaultsLoaded),
+                    fallbackPrefs: readFallbackModelPrefs(get().settingsDefaultsLoaded, configDirectoryPath),
                 });
                 const resolvedAgentName = resolvedDefault.agentName ?? safeAgents[0].name;
                 const resolvedProviderId = resolvedDefault.providerId;

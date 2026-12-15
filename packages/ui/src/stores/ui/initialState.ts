@@ -146,6 +146,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'customProviderLogos'
   | 'recentModels'
   | 'lastSelectedModel'
+  | 'lastSelectedModelOrigin'
   | 'recentAgents'
   | 'favoriteAgents'
   | 'recentEfforts'
@@ -390,6 +391,7 @@ export const createInitialUIState = (): Pick<UIStore,
   customProviderLogos: {},
   recentModels: [],
   lastSelectedModel: undefined,
+  lastSelectedModelOrigin: undefined,
   recentAgents: [],
   favoriteAgents: [],
   recentEfforts: {},

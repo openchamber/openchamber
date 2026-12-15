@@ -333,7 +333,7 @@ export const useKeyboardShortcuts = () => {
       selection.pickSessionModel(sessionId, next.providerID, next.modelID);
     }
     state.addRecentModel(next.providerID, next.modelID);
-    state.setLastSelectedModel(next.providerID, next.modelID);
+    state.setLastSelectedModel(next.providerID, next.modelID, config.activeDirectoryKey);
   }
 
   React.useEffect(() => {
