@@ -92,7 +92,7 @@ export const createWorkflowServices = ({ dataDir, fsPromises, path, agentSession
     },
     stop: async (owner, source) => {
       if (source === PR_EVENT) await prWatch.unwatch(owner);
-      else await extensionWaits.stopWaits(owner);
+      else await extensionWaits.stopWaits(owner, undefined, { notify: false });
     },
   };
 

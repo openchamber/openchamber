@@ -10,6 +10,8 @@ the wait, asks the service at `/waits/check` on the type's interval whether it
 fired, and wakes the session with one synthetic message when it did. One wake
 ends the wait. `wait.stop` ends one or every wait of the calling session,
 `wait.list` names the session's waits and every source it may start one on.
+A stopped wait whose type asked to hear about stops tells its service once,
+after the removal is saved (`/waits/stop`).
 
 It also owns the one source that is not an extension's: the built-in `timer`
 (`wait.start` with `source: "timer"`, `args: { minutes }`). The host keeps it
@@ -96,6 +98,19 @@ request, and each wait request carries that same idle stop.
   wait being checked is left out of the timer and reschedules when its answer
   is in. A run marks the waits it will check before its first await, so a run
   that a stop, a start or a wake schedules meanwhile cannot check them twice.
+- An explicit stop tells a service its wait was stopped, and only for a wait
+  whose type currently declares `stop: true`: the composer's Stop/Stop All
+  route (`DELETE /api/extension-waits/sessions/:sessionID`) and the agent's
+  `wait.stop` both send one `/waits/stop`. Automatic cleanup is silent:
+  workflow cleanup passes `{ notify: false }`, and a delivered wake, a check
+  that ended the wait, a deleted or archived session and expiry tell no one.
+  The notice goes to the wait's original `guestId` only, re-read from the
+  active catalog with the same type id, so a paused, removed or changed
+  provider is never told and the notice is never forwarded to another
+  extension. It is posted after the removal is on disk, once per wait
+  actually removed (overlapping stops still send one notice), without
+  retries, and a failed or unreachable service changes nothing about the
+  local stop.
 - The extension's text sits inside an `<openchamber-wait source="…">`
   envelope that names the extension and says the words are its own; `<` and
   `>` are removed from the summary, the label and the title, and the SDK caps
