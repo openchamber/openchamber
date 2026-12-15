@@ -3,6 +3,7 @@ import type { HostMessage } from '@openchamber/sdk';
 import { guestMessageSchema } from '@openchamber/sdk/schemas';
 import { toast } from 'sonner';
 
+import { useI18nStore } from '@/lib/i18n';
 import { applyNodeMarks, parseNodeMarks, useNodesStore } from '@/lib/locations/nodes-store';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -150,6 +151,23 @@ describe('what a page of another machine may ask', () => {
     expect(await answer('lost')).toMatchObject({ ok: false, error: 'offline' });
     expect(await ask({ type: 'resize', payload: { height: 80 } })).toMatchObject({ ok: true });
     expect([answers, heights]).toEqual([['yes'], [80]]);
+  });
+
+  test('a service request names the language this window shows', async () => {
+    const original = { fetch: globalThis.fetch, i18n: useI18nStore.getState() };
+    const asked: string[] = [];
+    globalThis.fetch = async (input) => {
+      asked.push(String(input));
+      return Response.json({ status: 200, body: '{}' });
+    };
+    try {
+      useI18nStore.setState({ locale: 'uk' });
+      await ask({ type: 'service-request', payload: { method: 'GET', path: '/jobs' } });
+    } finally {
+      globalThis.fetch = original.fetch;
+      useI18nStore.setState(original.i18n);
+    }
+    expect(asked.map((url) => new URL(url, 'http://localhost').search)).toEqual(['?locale=uk']);
   });
 
   test('a page that is gone hears nothing more', async () => {

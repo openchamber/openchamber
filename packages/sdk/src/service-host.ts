@@ -4,6 +4,20 @@ import type { GuestTone } from './manifest.ts';
 
 export const SERVICE_HOST_PATH = '/service/call';
 export const OPENCHAMBER_HOST_CALLBACK_URL_ENV = 'OPENCHAMBER_HOST_CALLBACK_URL';
+export const OPENCHAMBER_LOCALE_ENV = 'OPENCHAMBER_LOCALE';
+export const OPENCHAMBER_LOCALE_HEADER = 'x-openchamber-locale';
+const OPENCHAMBER_LOCALE_MAX = 32;
+const isLanguageTag = (value: string) => {
+  try {
+    return Intl.getCanonicalLocales(value).length === 1;
+  } catch {
+    return false;
+  }
+};
+
+export const isOpenChamberLocale = (value: unknown): value is string => (
+  String(value) === value && value.length <= OPENCHAMBER_LOCALE_MAX && isLanguageTag(value)
+);
 
 export const SERVICE_PROMPT_MAX = 64_000;
 export const SERVICE_INSTRUCTIONS_MAX = 4_096;
@@ -128,6 +142,7 @@ export type ServiceHostCalls = {
   'instructions.set': { input: { directory: string | null; text: string }; result: { saved: true } };
   'panels.emit': { input: { topic: string; data?: JsonValue }; result: { delivered: true } };
   'settings.read': { input: Record<string, never>; result: { settings: Record<string, string> } };
+  'locale.read': { input: Record<string, never>; result: { locale: string } };
   'status.set': { input: { needsConfiguration: string | null }; result: { saved: true } };
   'marks.set': { input: { target: ServiceMarkTarget; mark: ServiceMark | null }; result: { saved: true } };
   'providerAccounts.list': { input: Record<string, never>; result: { providers: ServiceProviderAccounts[] } };
@@ -139,7 +154,7 @@ export type ServiceHostMethod = keyof ServiceHostCalls;
 export const SERVICE_HOST_METHODS = [
   'sessions.start', 'sessions.send', 'sessions.retry', 'sessions.status', 'sessions.lastReply',
   'sessions.stop', 'sessions.answerPermission', 'sessions.answerForm',
-  'instructions.set', 'panels.emit', 'settings.read', 'status.set', 'marks.set',
+  'instructions.set', 'panels.emit', 'settings.read', 'locale.read', 'status.set', 'marks.set',
   'providerAccounts.list', 'providerAccounts.activate',
 ] as const satisfies readonly ServiceHostMethod[];
 
@@ -171,6 +186,7 @@ export type ServiceHost = {
   setInstructions: (directory: string | null, text: string) => Promise<{ saved: true }>;
   emit: (topic: string, data?: JsonValue) => Promise<{ delivered: true }>;
   readSettings: () => Promise<Record<string, string>>;
+  readLocale?: () => Promise<string>;
   needsConfiguration: (message: string | null) => Promise<{ saved: true }>;
   setMark: (target: ServiceMarkTarget, mark: ServiceMark | null) => Promise<{ saved: true }>;
   providerAccounts: {
@@ -217,6 +233,7 @@ export const createServiceHost = ({ env }: { env: ServiceHostEnv }): ServiceHost
     setInstructions: (directory, text) => call('instructions.set', { directory, text }),
     emit: (topic, data) => call('panels.emit', { topic, data }),
     readSettings: () => call('settings.read', {}).then(({ settings }) => settings),
+    readLocale: () => call('locale.read', {}).then(({ locale }) => locale),
     needsConfiguration: (message) => call('status.set', { needsConfiguration: message }),
     setMark: (target, mark) => call('marks.set', { target, mark }),
     providerAccounts: {

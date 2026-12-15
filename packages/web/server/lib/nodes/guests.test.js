@@ -135,6 +135,15 @@ describe('a machine\'s extensions on the hub', () => {
     ]);
   });
 
+  it('passes the window\'s language on to the machine, and nothing that is not a language tag', async () => {
+    const hub = await startHub({ body: { status: 200, body: '{}' } });
+    await hub.ask(`${ROUTE}/print-queue/call?locale=pt-BR`, { call: 'service', payload: { method: 'GET', path: '/jobs' } });
+    await hub.ask(`${ROUTE}/print-queue/call?locale=${encodeURIComponent('es&x=1')}`, { call: 'service', payload: { method: 'GET', path: '/jobs' } });
+    expect(hub.sent.map(({ path }) => path)).toEqual([
+      '/api/guests/print-queue/service/request?locale=pt-BR', '/api/guests/print-queue/service/request',
+    ]);
+  });
+
   it('does not pass a machine\'s 401 to the window as its own', async () => {
     const hub = await startHub({ status: 401, body: { error: 'Unauthorized' } });
     expect((await hub.ask(`${ROUTE}/print-queue/call`, { call: 'service-status' })).status).toBe(502);

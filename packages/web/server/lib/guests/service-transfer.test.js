@@ -29,6 +29,7 @@ http.createServer((req, res) => {
   if (req.headers.authorization !== 'Bearer ' + process.env.OPENCHAMBER_SERVICE_TOKEN) { res.writeHead(401); res.end(); return; }
   const url = new URL(req.url, 'http://127.0.0.1');
   if (url.pathname === '/health') { res.writeHead(200); res.end('ok'); return; }
+  if (url.pathname === '/locale') { res.writeHead(200); res.end(req.headers['x-openchamber-locale']); return; }
   if (url.pathname === '/slow') { slow.resolve(); res.on('close', () => dropped.resolve()); return; }
   if (url.pathname === '/slow-started') { slow.promise.then(() => res.end('started')); return; }
   if (url.pathname === '/slow-dropped') { dropped.promise.then(() => res.end('dropped')); return; }
@@ -76,7 +77,8 @@ const fixture = async ({ allowed = true } = {}) => {
 };
 
 const frame = (head, bytes) => Buffer.concat(encodeServiceTransfer(head, bytes));
-const transfer = (api, body) => api.post(`/api/guests/${id}/service/transfer`)
+const transfer = (api, body, query = {}) => api.post(`/api/guests/${id}/service/transfer`)
+  .query(query)
   .set('Content-Type', 'application/octet-stream')
   .buffer(true)
   .parse((res, done) => {
@@ -106,6 +108,14 @@ describe('bytes between a panel and its service', () => {
       method: 'PUT', size: bytes.byteLength, type: 'application/octet-stream',
       sha256: createHash('sha256').update(bytes).digest('hex'), tag: 'zip',
     });
+  });
+
+  test('the service hears the language of the window that asked, on both routes', async () => {
+    const api = await fixture();
+    const bytes = answer(await transfer(api, frame({ method: 'GET', path: '/locale', responseType: 'bytes' }), { locale: 'uk' }).expect(200));
+    expect(bytes.bytes.toString('utf8')).toBe('uk');
+    const text = await api.post(`/api/guests/${id}/service/request`).query({ locale: 'es' }).send({ method: 'GET', path: '/locale' }).expect(200);
+    expect(text.body.body).toBe('es');
   });
 
   test('the panel receives the service\'s bytes unchanged, with the service\'s status', async () => {

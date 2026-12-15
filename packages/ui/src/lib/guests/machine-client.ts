@@ -2,6 +2,7 @@ import { guestFramePolicy, resolveHostRequestErrorCode, type GuestServiceRequest
 import { guestMessageSchema, guestStorageResultSchema } from '@openchamber/sdk/schemas';
 import { z } from 'zod';
 
+import { useI18nStore } from '@/lib/i18n';
 import { inlineRelayHtmlDocument } from '@/lib/relay/inline-document';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 
@@ -94,7 +95,7 @@ const failureSchema = z.object({ error: z.string().min(1), message: z.string().m
 
 const callMachineGuest = async <Result>(nodeId: string, guestId: string, call: MachineCall, schema: z.ZodType<Result>): Promise<MachineAnswer<Result>> => {
   try {
-    const response = await postJson(`${route(nodeId)}/${guestId}/call`, call);
+    const response = await postJson(`${route(nodeId)}/${guestId}/call?${new URLSearchParams({ locale: useI18nStore.getState().locale })}`, call);
     const body: unknown = await response.json().catch(() => null);
     if (response.ok) {
       const result = schema.safeParse(body);

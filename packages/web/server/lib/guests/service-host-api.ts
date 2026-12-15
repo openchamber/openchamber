@@ -8,7 +8,7 @@ import { setHostCallbackRoute } from './host-callback.js';
 import { getGuestAuth, guestAuthPersistPath } from './auth-store.js';
 import { listInstalledGuests, setGuestConfigurationNote } from './catalog.js';
 import { extensionsPersistPath } from './persist.js';
-import { guestIdOfServiceToken } from './service.js';
+import { guestIdOfServiceToken, readGuestServiceLocale } from './service.js';
 import type { GuestCapability } from '@openchamber/sdk';
 import { z } from 'zod';
 import type { GuestRecord } from './contracts.js';
@@ -28,6 +28,7 @@ export interface ServiceHostApiOptions {
   control: ServiceHostControl;
   instructions: Pick<ReturnType<typeof createGuestInstructions>, 'set'>;
   readSettings: (guest: GuestRecord) => Promise<Record<string, string>>;
+  readLocale?: () => Promise<string>;
   emitToFrames: (guestId: string, topic: string, data: Extract<ServiceHostCall, { method: 'panels.emit' }>['input']['data']) => void;
   setConfigurationNote: (guestId: string, message: string | null) => void;
   marks: Pick<ReturnType<typeof createGuestMarks>, 'set'>;
@@ -83,7 +84,7 @@ const providerAccountsFailureReason = (error: Error) => {
   return `OpenCode ${_tag ?? name}${status === undefined ? '' : ` (status ${status})`}`;
 };
 
-export const createServiceHostApi = ({ listGuests, control, instructions, readSettings, emitToFrames, setConfigurationNote, marks, providerAccounts, guestIdOfToken = guestIdOfServiceToken, now = Date.now }: ServiceHostApiOptions) => {
+export const createServiceHostApi = ({ listGuests, control, instructions, readSettings, readLocale = () => readGuestServiceLocale(), emitToFrames, setConfigurationNote, marks, providerAccounts, guestIdOfToken = guestIdOfServiceToken, now = Date.now }: ServiceHostApiOptions) => {
   const underRateLimit = createEventRate({ events: SERVICE_EVENT_RATE_MAX, chars: SERVICE_EVENT_CHARS_PER_SECOND }, now);
 
   const needs = (guest: GuestRecord, capability: GuestCapability) => (guest.capabilityGrants?.includes(capability) === true
@@ -198,6 +199,8 @@ export const createServiceHostApi = ({ listGuests, control, instructions, readSe
       }
       case 'settings.read':
         return ok({ settings: await readSettings(guest) });
+      case 'locale.read':
+        return ok({ locale: await readLocale() });
       case 'status.set':
         if (!mayChangeStatus(guest.id)) return fail(429, 'TOO_MANY_EVENTS', `A service sets its status at most ${SERVICE_STATUS_CHANGES_PER_MINUTE} times a minute.`);
         setConfigurationNote(guest.id, input.needsConfiguration);

@@ -5,6 +5,14 @@ import { GUEST_TONES } from './manifest.ts';
 import { serviceHostCallSchema } from './service-host-schemas.ts';
 import { SERVICE_HOST_METHODS, SERVICE_MARK_TEXT_MAX, SERVICE_MARK_URL_MAX } from './service-host.ts';
 
+describe('locale.read', () => {
+  test('is a call the host knows, with no input', () => {
+    expect(SERVICE_HOST_METHODS).toContain('locale.read');
+    expect(serviceHostCallSchema.safeParse({ method: 'locale.read', input: {} }).success).toBe(true);
+    expect(serviceHostCallSchema.safeParse({ method: 'locale.read', input: { locale: 'es' } }).success).toBe(false);
+  });
+});
+
 describe('marks.set', () => {
   const mark = { icon: 'close-circle', tone: 'error', text: '2 tests failed in auth.spec.ts' };
   const parse = (input: JsonValue) => serviceHostCallSchema.safeParse({ method: 'marks.set', input });

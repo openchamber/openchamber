@@ -170,6 +170,7 @@ Env the host sets:
 - `OPENCHAMBER_SERVICE_DATA_DIR` — this extension's own folder (`OPENCHAMBER_SERVICE_DATA_DIR` in `@openchamber/sdk` names the variable). The host creates it before the start. It survives restarts and updates and is deleted when the extension is removed. Keep the service's files here, never next to OpenChamber's own: the location of OpenChamber's data is not part of this contract
 - `OPENCHAMBER_SERVICE_SOCKETS` — JSON map `{ [socketId]: absolutePath }` for every binding that resolved (override or first existing candidate)
 - `OPENCHAMBER_HOST_CALLBACK_URL` — OpenChamber's callback listener: what a service calls on its own (*Calling OpenChamber*, below) and the requests the `source-control`, `notifications` and `tracker` roles send out
+- `OPENCHAMBER_LOCALE` (`OPENCHAMBER_LOCALE_ENV` in `@openchamber/sdk`) — the app's language tag when the process starts, such as `en`, `es` or `pt-BR`. A service can outlive a language change, so every request the host sends it, except the `/health` readiness check, also carries `x-openchamber-locale` (`OPENCHAMBER_LOCALE_HEADER`): on a panel's request, the language of the window that asked; on any other, the saved one. `host.readLocale()` reads the saved one, which a window that just switched language may not have written yet, so answer a panel's request in its header's language
 - `OPENCHAMBER_OPENCODE_URL` is the loopback read-only OpenCode connection for an approved `opencode` service. Authenticate with `OPENCHAMBER_SERVICE_TOKEN`; upstream credentials stay in the host.
 
 Inbound auth: every request, including ready, must send:
@@ -229,6 +230,7 @@ Ship `service/main.js` already built. Same packaging rule as `panel/main.js`.
 | `providerAccounts.activate({ providerId, accountId, expectedActiveAccountId? })` | `contributes.providerAccounts` | Switches the provider's active account and returns its current state |
 | `emit(topic, data?)` | nothing | Sends `data` to the extension's open frames, which hear it through `host.onServiceEvent`. Up to `SERVICE_EVENT_RATE_MAX` (30) a second and `SERVICE_EVENT_DATA_MAX` (64 000) characters of JSON. Nothing replays: a frame that opens later reads the current state from the service |
 | `readSettings()` | nothing | The fields of `contributes.integration.settings`, the `secret` ones included |
+| `readLocale()` | nothing | The app's language tag saved in OpenChamber's settings, `"en"` when none is set. Optional on the `ServiceHost` type, so call it as `host.readLocale?.()` |
 | `needsConfiguration(message)` | nothing | Shows `message` on the extension's card until cleared with `null` |
 
 A service sends at most 60 prompts an hour, counting starts, sends and retries, and sets its status at most 30 times a minute. Panel events stop at 30 a second and 256,000 characters a second. Marks change at most `SERVICE_MARK_RATE_MAX` (60) times a minute. Past a limit the call answers 429 and does nothing.

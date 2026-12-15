@@ -8,8 +8,11 @@ import {
   GUEST_REQUEST_RESPONSE_MAX,
   GUEST_REQUEST_TIMEOUT_MS,
   OPENCHAMBER_HOST_CALLBACK_URL,
+  OPENCHAMBER_LOCALE_ENV,
+  OPENCHAMBER_LOCALE_HEADER,
   OPENCHAMBER_SERVICE_DATA_DIR,
   isGuestRequestPath,
+  isOpenChamberLocale,
   serviceProvides,
 } from '@openchamber/sdk';
 
@@ -36,7 +39,7 @@ export const SERVICE_READY_TIMEOUT_MS = 15_000;
 const SERVICE_KILL_TIMEOUT_MS = 5_000;
 const SERVICE_HEALTH_PATH = '/health';
 const OPENCHAMBER_SERVICE_AUTH_HEADER = 'authorization';
-type ServiceHeaders = { Accept: string; authorization: string; 'Content-Type'?: string };
+type ServiceHeaders = { Accept: string; authorization: string; [OPENCHAMBER_LOCALE_HEADER]: string; 'Content-Type'?: string };
 
 type ServiceRuntime = {
   child: ChildProcess;
@@ -51,6 +54,7 @@ type HostLifecycle = {
   accepting: boolean;
   registryDir: string | null;
   orphansReaped: Promise<void | Awaited<ReturnType<typeof reapOrphanedGuestServices>>>;
+  readSettings: () => Promise<{ locale?: unknown }>;
 };
 type ServiceStart = {
   guestId: string;
@@ -84,7 +88,8 @@ const runtimes = new Map<string, ServiceRuntime>();
 const startingByGuest = new Map<string, Promise<ServiceRuntime>>();
 const stoppingByGuest = new Map<string, Promise<void>>();
 
-let hostLifecycle: HostLifecycle = { accepting: true, registryDir: null, orphansReaped: Promise.resolve() };
+const noSettings = async () => ({});
+let hostLifecycle: HostLifecycle = { accepting: true, registryDir: null, orphansReaped: Promise.resolve(), readSettings: noSettings };
 let openCodeProvider: ReturnType<typeof createGuestOpenCodeProvider> | null = null;
 
 export const configureGuestOpenCodeProvider = (provider: ReturnType<typeof createGuestOpenCodeProvider>) => {
@@ -92,7 +97,10 @@ export const configureGuestOpenCodeProvider = (provider: ReturnType<typeof creat
   openCodeProvider = provider;
 };
 
-export const beginGuestServiceHost = ({ registryDir = null }: { registryDir?: string | null } = {}) => {
+export const beginGuestServiceHost = ({ registryDir = null, readSettings = noSettings }: {
+  registryDir?: string | null;
+  readSettings?: () => Promise<{ locale?: unknown }>;
+} = {}) => {
   if (runtimes.size || startingByGuest.size || stoppingByGuest.size) {
     throw new Error('Guest services must finish stopping before a new host starts.');
   }
@@ -103,7 +111,14 @@ export const beginGuestServiceHost = ({ registryDir = null }: { registryDir?: st
     orphansReaped: registryDir
       ? reapOrphanedGuestServices(registryDir, { log: (message) => console.log(message) })
       : Promise.resolve(),
+    readSettings,
   };
+};
+
+export const readGuestServiceLocale = async (requested?: string): Promise<string> => {
+  if (isOpenChamberLocale(requested)) return requested;
+  const { locale: configured } = await hostLifecycle.readSettings().catch(() => ({ locale: undefined }));
+  return isOpenChamberLocale(configured) ? configured : 'en';
 };
 
 export const beginGuestServiceShutdown = () => {
@@ -454,6 +469,7 @@ const startGuestService = async ({
     OPENCHAMBER_SERVICE_PORT: String(port),
     [SERVICE_TOKEN_ENV]: token,
     [OPENCHAMBER_SERVICE_DATA_DIR]: dataDir,
+    [OPENCHAMBER_LOCALE_ENV]: await readGuestServiceLocale(),
     ELECTRON_RUN_AS_NODE: '1',
   };
   if (Object.keys(socketEnv).length > 0) {
@@ -587,6 +603,7 @@ export const openGuestServiceRequest = async ({
     throw new GuestServiceError('Request path must stay on the service.', 'BAD_PATH');
   }
   const epoch = stopEpochOf(guestId);
+  const locale = await readGuestServiceLocale(extraHeaders?.[OPENCHAMBER_LOCALE_HEADER]);
   const store = await readExtensionStore(persistPath);
   assertGuestHostActive(lifecycle);
   if (store.disabledGuests?.[guestId]) {
@@ -650,6 +667,7 @@ export const openGuestServiceRequest = async ({
     ...extraHeaders,
     Accept: accept,
     [OPENCHAMBER_SERVICE_AUTH_HEADER]: `Bearer ${runtime.token}`,
+    [OPENCHAMBER_LOCALE_HEADER]: locale,
   };
   if (body !== undefined && method !== 'GET') {
     headers['Content-Type'] = isString(body) ? 'application/json' : 'application/octet-stream';

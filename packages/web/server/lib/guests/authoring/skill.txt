@@ -167,7 +167,7 @@ http.createServer((req, res) => {
 - List programs it runs in `service.permissions.exec`, so the approval dialog names them.
 - It gets no keys from the user's environment. Secrets come from `readSettings()`.
 
-`host` gives: `sessions.start({ prompt, title, directory })`, `sessions.send`, `sessions.retry`, `sessions.status`, `sessions.lastReply`, `sessions.stop` (with `sessionControl`), `sessions.answerPermission`, `sessions.answerForm` (with `sessionControl.answers`), `setInstructions(directory, text)`, `setMark(target, mark)` (with `marks`), `emit(topic, data)`, `readSettings()`, `needsConfiguration(message)`.
+`host` gives: `sessions.start({ prompt, title, directory })`, `sessions.send`, `sessions.retry`, `sessions.status`, `sessions.lastReply`, `sessions.stop` (with `sessionControl`), `sessions.answerPermission`, `sessions.answerForm` (with `sessionControl.answers`), `setInstructions(directory, text)`, `setMark(target, mark)` (with `marks`), `emit(topic, data)`, `readSettings()`, `readLocale?.()`, `needsConfiguration(message)`. The app's language reaches the service as `OPENCHAMBER_LOCALE` at start and as the `x-openchamber-locale` header on each request; a panel gets it from `host.onLocale?.(listener)`.
 
 Bundle with `--node`: the host runs the file directly and `node_modules` does not ship.
 

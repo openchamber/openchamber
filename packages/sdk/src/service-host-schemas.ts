@@ -79,6 +79,7 @@ export const serviceHostCallSchema = z.discriminatedUnion('method', [
     input: z.object({ topic: z.string().trim().min(1).max(SERVICE_EVENT_TOPIC_MAX), data: z.json().optional() }).strict(),
   }).strict(),
   z.object({ method: z.literal('settings.read'), input: z.object({}).strict() }).strict(),
+  z.object({ method: z.literal('locale.read'), input: z.object({}).strict() }).strict(),
   z.object({
     method: z.literal('status.set'),
     input: z.object({ needsConfiguration: z.string().trim().min(1).max(SERVICE_STATUS_MESSAGE_MAX).nullable() }).strict(),
