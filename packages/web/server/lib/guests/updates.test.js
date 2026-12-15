@@ -664,6 +664,8 @@ describe('updateGuest', () => {
           await listInstalledGuests({ persistPath });
           expect(await fs.readdir(pluginRoot)).toEqual([]);
           expect((await fs.readdir(copies)).some((name) => name.startsWith('.swap-'))).toBe(true);
+          expect((await uninstallGuest(id, persistPath)).ok).toBe(false);
+          expect(await readExtensionStore(persistPath)).toEqual(store);
           await fs.rmdir(pluginRoot);
           // A fresh host has no memory of the swap.
           expect(readInSecondHost(persistPath)).toEqual({ ids: [id], plugins: [path.join(guest.packageRoot, 'plugin')] });

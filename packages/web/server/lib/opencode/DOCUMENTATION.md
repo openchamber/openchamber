@@ -1910,9 +1910,13 @@ does not spawn OpenCode and cannot pass `OPENCODE_CONFIG` or callback env vars.
     `opencode_models`) dynamically without writing `-opencode.*` entries into
     the user's global `opencode.json`.
   - Watching `<dataDir>` for `runtime-bridge.json` changes and checking `pid`
-    liveness triggers `ctx.tool.reload()` and `ctx.agent.reload()` when
-    OpenChamber starts, updates tool settings, or exits, so built-in OpenCode
-    tools and native session titles return when OpenChamber closes.
+    liveness refreshes the tools when OpenChamber starts, updates tool
+    settings, or exits: a registration that returns `dispose` is unregistered
+    and the transform is registered again with `ctx.tool.transform`;
+    `ctx.tool.reload()` is the fallback when the host returns no disposable
+    registration. Skills, commands and agents reload through their own
+    `reload()` when they change, so built-in OpenCode tools and native session
+    titles return when OpenChamber closes.
   - OpenChamber never silently edits the user's global `opencode.json`:
     `GET/POST/DELETE /api/config/external-opencode-plugin(/global-config)` and
     `ExternalOpenCodePluginBanner` in Settings let the user explicitly add or

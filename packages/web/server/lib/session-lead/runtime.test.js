@@ -132,7 +132,8 @@ describe('lead actions', () => {
     const { actions } = await setup();
     const read = () => actions.execute('lead.readBrief', { sessionId: 'ses_lead' }, null);
     await expect(actions.execute('lead.readBrief', { sessionId: 'ses_lead' }, 'ses_plain')).rejects.toMatchObject({ status: 403 });
-    await expect(actions.execute('lead.readBrief', { sessionId: 'ses_plain' }, null)).rejects.toMatchObject({ status: 409 });
+    const plain = await setup({});
+    await expect(plain.actions.execute('lead.readBrief', { sessionId: 'ses_plain' }, null)).rejects.toMatchObject({ status: 409 });
     expect(await read()).toEqual({ sessionId: 'ses_lead', brief: null });
     await actions.execute('lead.brief', { brief: '# Goal', strands: [{ id: 'review', text: 'Check **mobile**' }] }, 'ses_lead');
     const { brief } = await read();
