@@ -96,6 +96,23 @@ const FILES = {
     'await new Promise((resolve) => setTimeout(resolve, 0));',
     'export const seen = [source, written];',
   ],
+  'packages/web/server/lib/waits.test.js': [
+    'await delay(1);',
+    "import { setTimeout as delay, setInterval as every } from 'node:timers/promises';",
+    "import * as timers from 'timers/promises';",
+    "import { setImmediate } from 'node:timers/promises';",
+    "import nodeTimers, { setTimeout as later } from 'node:timers';",
+    'await delay(20);',
+    'every(10);',
+    'await timers.setTimeout(5);',
+    'await setImmediate();',
+    'later(() => {}, 20);',
+    'nodeTimers.setTimeout(() => {}, 20);',
+    'export function withLocalTimers(delay, timers) {',
+    '  delay(1);',
+    '  timers.setTimeout(1);',
+    '}',
+  ],
   'packages/ui/src/lib/source-paths.test.ts': [
     "import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';",
     "import path from 'node:path';",
@@ -294,6 +311,7 @@ test('a test takes no module mock, real wait or source file read as text', () =>
   assert.deepEqual(linesOf(file, 'no-source-text-in-tests'), [4]);
   assert.deepEqual(linesOf(file, 'no-real-waits-in-tests'), [6]);
   assert.deepEqual(linesOf('packages/ui/src/components/Panel.test.tsx', 'no-real-waits-in-tests'), [3]);
+  assert.deepEqual(linesOf('packages/web/server/lib/waits.test.js', 'no-real-waits-in-tests'), [1, 6, 7, 8, 10, 11]);
   assert.deepEqual(linesOf('packages/ui/src/lib/thing.test.ts', 'no-timers'), []);
 });
 

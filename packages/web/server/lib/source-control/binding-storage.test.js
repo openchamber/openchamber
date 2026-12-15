@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createBindingStore } from './binding-storage.js';
+import { overlapStoreReads, startStorageFixturePair } from './storage-read-hold.test-support.js';
 import { storageProcess } from './storage-process.test-support.js';
 import { createHttpsCredentialReference, createSshCredentialReference } from '../git/credential-resolver.js';
 
@@ -37,12 +38,18 @@ afterEach(async () => {
 describe('source-control binding storage', () => {
   it('serializes independent process CAS and sibling writes', async () => {
     const { filePath, store } = await makeStore();
-    const pair = await Promise.all([storageProcess('binding', filePath), storageProcess('binding', filePath)]);
-    children.push(...pair);
-    const results = await Promise.all(pair.map((child) => child.call('compareAndSwap', ['same', 0, null]).result));
+    const owner = await storageProcess('binding', filePath);
+    children.push(owner);
+    const contender = await storageProcess('binding', filePath, 'advance-lock-clock');
+    children.push(contender);
+    const pair = [owner, contender];
+    const results = await overlapStoreReads(pair, () => [
+      owner.call('compareAndSwap', ['same', 0, null]).result,
+      owner.reported(['read'], 0).then(() => contender.call('compareAndSwap', ['same', 0, null]).result),
+    ]);
     expect(results.filter((result) => result.ok)).toHaveLength(1);
     expect(results.find((result) => !result.ok).error).toMatchObject({ code: 'SOURCE_CONTROL_BINDING_CONFLICT', current: { revision: 1 } });
-    const siblings = await Promise.all(pair.map((child, index) => child.call('compareAndSwap', [`sibling_${index}`, 0, null]).result));
+    const siblings = await overlapStoreReads(pair, () => pair.map((child, index) => child.call('compareAndSwap', [`sibling_${index}`, 0, null]).result));
     expect(siblings.every((result) => result.ok)).toBe(true);
     for (const key of ['same', 'sibling_0', 'sibling_1']) expect(await store.read(key)).toEqual({ revision: 1, binding: null });
   });
@@ -53,21 +60,40 @@ describe('source-control binding storage', () => {
       legacy: { revision: 4, binding: { repositoryId: 'legacy', revision: 4, configRevision: 'old', state: 'bound', providers: [], remotes: [], auxiliary: [] } },
     } };
     await fs.writeFile(filePath, JSON.stringify(existing));
-    const pair = await Promise.all([storageProcess('binding', filePath), storageProcess('binding', filePath)]);
+    const pair = await startStorageFixturePair(storageProcess('binding', filePath), storageProcess('binding', filePath));
     children.push(...pair);
-    const results = await Promise.all([
+    const results = await overlapStoreReads(pair, () => [
       pair[0].call('read', ['legacy']).result,
       pair[1].call('compareAndSwap', ['sibling', 0, bindingFor('github', 'github.com', 'one')]).result,
     ]);
     expect(results.every((result) => result.ok)).toBe(true);
     expect((await store.read('legacy')).revision).toBe(4);
-    const writes = await Promise.all([
+    const writes = await overlapStoreReads(pair, () => [
       pair[0].call('reconcileAccount', [{ provider: 'github', instance: 'github.com', accountId: 'one' }]).result,
       pair[1].call('compareAndSwap', ['other', 0, null]).result,
     ]);
     expect(writes.every((result) => result.ok)).toBe(true);
     expect(await store.read('sibling')).toMatchObject({ revision: 2, binding: { state: 'needs-attention' } });
     expect(await store.read('other')).toEqual({ revision: 1, binding: null });
+  });
+
+  it('reports a failed lock open and cleans up the peer holding its read', async () => {
+    const { filePath, store } = await makeStore();
+    const owner = await storageProcess('binding', filePath);
+    children.push(owner);
+    const contender = await storageProcess('binding', filePath, 'fail-lock-open');
+    children.push(contender);
+
+    await expect(overlapStoreReads([owner, contender], () => [
+      owner.call('read', ['missing']).result,
+      owner.reported(['read'], 0).then(() => contender.call('read', ['missing']).result),
+    ])).rejects.toMatchObject({
+      code: 'SOURCE_CONTROL_LOCK_FAILED',
+      message: 'Source control lock source-control-bindings.json.lock failed. Retry in a moment.',
+      cause: { code: 'EACCES', message: 'Fixture lock open denied' },
+    });
+    expect(await store.read('missing')).toEqual({ revision: 0, binding: null });
+    await expect(fs.stat(`${filePath}.lock`)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('fails busy instead of granting an empty binding while the snapshot lock exists', async () => {

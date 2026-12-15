@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createContributorProvenanceStore, isContributorForkGitDirectory } from './contributor-provenance-storage.js';
+import { overlapStoreReads, startStorageFixturePair } from '../source-control/storage-read-hold.test-support.js';
 import { gitStorageProcess } from './storage-process.test-support.js';
 
 const roots = [];
@@ -131,19 +132,19 @@ describe('contributor provenance storage', () => {
     const { root, filePath } = await setup();
     const worktrees = ['same', 'sibling-one', 'sibling-two'].map((name) => path.join(root, name));
     await Promise.all(worktrees.map((directory) => fs.mkdir(directory)));
-    const pair = await Promise.all([
+    const pair = await startStorageFixturePair(
       gitStorageProcess('provenance', filePath),
       gitStorageProcess('provenance', filePath),
-    ]);
+    );
     children.push(...pair);
-    const competing = await Promise.all(pair.map((child) => (
+    const competing = await overlapStoreReads(pair, () => pair.map((child) => (
       child.call('compareAndSwap', [worktrees[0], 0, provenance]).result
     )));
     expect(competing.filter((result) => result.ok)).toHaveLength(1);
     expect(competing.find((result) => !result.ok).error).toMatchObject({
       code: 'CONTRIBUTOR_PROVENANCE_CONFLICT', current: { revision: 1 },
     });
-    const siblings = await Promise.all([
+    const siblings = await overlapStoreReads(pair, () => [
       pair[0].call('compareAndSwap', [worktrees[1], 0, provenance]).result,
       pair[1].call('compareAndSwap', [worktrees[2], 0, provenance]).result,
     ]);
