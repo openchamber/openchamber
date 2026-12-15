@@ -24,7 +24,7 @@ export const BODY_PATH_FIELDS: readonly BodyPathRoute[] = Object.freeze([
   route('POST', /^\/api\/session-knowledge\/(?:pin|sync)$/, DIRECTORY_FIELD),
   route('POST', /^\/api\/session\/[^/]+\/fork$/, SESSION_LOCATION_FIELDS),
   route('POST', /^\/api\/session\/[^/]+\/move$/, DIRECTORY_FIELD),
-  route('POST', /^\/api\/openchamber\/sessions\/[^/]+\/(?:send|fork)$/, DIRECTORY_FIELD),
+  route('POST', /^\/api\/openchamber\/sessions\/[^/]+\/(?:send|fork|markdown-image-grants)$/, DIRECTORY_FIELD),
   route('POST', /^\/api\/session\/[^/]+\/(?:prompt|command)$/, Object.freeze([])),
   route('POST', /^\/api\/terminal\/(?:create|force-kill|[^/]+\/restart)$/, Object.freeze(['cwd'])),
   route('POST', /^\/api\/message-queue\/sessions\/[^/]+\/items$/, DIRECTORY_FIELD),
