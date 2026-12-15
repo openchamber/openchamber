@@ -124,7 +124,9 @@ test('a status section without a project opens its panel under the chat, as the 
     await send({ channel: 'openchamber.sdk', v: 1, type: 'open-surface', id: 'reused-id', payload: {
       surfaceId: 'plugin:repro', options: { item },
     } });
+    const readyCount = received.filter((message) => message.type === 'ready').length;
     await send({ channel: 'openchamber.sdk', v: 1, type: 'hello' });
+    expect(received.filter((message) => message.type === 'ready')).toHaveLength(readyCount);
     await act(async () => { useGuestItemStore.getState().pendingItemByGuest.repro?.finish?.('failed'); });
     expect(result('reused-id')).toBeUndefined();
 
@@ -209,6 +211,13 @@ test('a status section without a project opens its panel under the chat, as the 
       surfaceId: 'plugin:repro', options: { item },
     } });
     expect(result('mini-chat')).toMatchObject({ ok: false, code: 'UNSUPPORTED' });
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', { source: frameWindow, data: 'oc:guest-retired' }));
+    });
+    const count = received.length;
+    await send({ channel: 'openchamber.sdk', v: 1, type: 'hello' });
+    await send({ channel: 'openchamber.sdk', v: 1, type: 'open-surface', id: 'after-navigation', payload: { surfaceId: 'chat' } });
+    expect(received).toHaveLength(count);
   } finally {
     await act(async () => root.unmount());
     for (const restore of restores) restore();

@@ -308,8 +308,11 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   It waits for staggered servers, opens a sole candidate and offers multiple
   candidates. While offering multiple candidates it keeps listening so late
   servers remain selectable; opening a sole candidate ends collection.
-- Extension frames derive identity from the mounted guest and current
-  contentWindow. Payloads cannot choose another guest, overlay entry or directory;
+- The host talks to a sandboxed shell that confines its child with `frame-src`
+  to the entry URL or, for relay documents, no network frame at all. The shell
+  accepts one hello and stops forwarding on a second child load. A sandboxed
+  frame's origin and contentWindow alone cannot distinguish a remote successor.
+  Payloads cannot choose another guest, overlay entry or directory;
   overlay children inherit their owner's actual directory. Paused or unapproved
   guests keep frames and effects down, including teardown toasts.
 - Only the rail panel consumes parked items and clears badges. Strict Mode's
@@ -323,7 +326,7 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   the mobile drawer does not pass `panelOpen` and keeps its item.
 - A new guest document retires the previous document's generation waiters.
   Answers arriving after a document leaves are retained for the next listening
-  frame. File delivery and command registration wait for hello or load; theme
+  frame. File delivery and command registration wait for hello; theme
   and session pushes cannot reload a file editor's contents.
 - Catalog reparse alone does not request a new account. Package changes reload
   ordinary frames, but file editors defer them until reopening to preserve

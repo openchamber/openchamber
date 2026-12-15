@@ -85,6 +85,8 @@ The form encoder owns omission so every exchange and refresh caller follows the 
 
 ## Invariants
 
+- `installedIds` binds each registered path to its install-time id until removal. A missing folder keeps its reservation until explicit replacement or uninstall clears the path and grants. Only `ENOENT` confirms absence. An inaccessible folder or changed manifest keeps its reservation. On first read, legacy paths use the stored portable identity or an unambiguous manifest claim under the store lock. Conflicting claims stay out of the catalog.
+
 - The OAuth form encoder shared with extension trackers omits fields whose value is `undefined`, matching JSON encoding. Defined empty strings remain present. Guest client credentials normalize a missing secret to an empty string before exchange and refresh; tracker clients retain an absent secret. Both flows always supply the PKCE verifier and redirect URI for code exchange. Scope is added to authorization URLs only when the declared scope list is non-empty.
 - ZIP inflation is capped at each entry's declared size before checking the output length. A tiny compressed stream must not allocate beyond the archive budget before it can be refused.
 - File operations check the grant for the raw path's scope before resolving paths. An unapproved extension performs no disk probe, including `realpath`.

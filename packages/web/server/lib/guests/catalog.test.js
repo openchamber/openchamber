@@ -23,6 +23,21 @@ const writeBuiltGuest = async (root) => {
 };
 
 describe('resolveGuestAssetPath', () => {
+  test('a TypeScript sibling never authorizes a missing or external script', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-asset-'));
+    const root = path.join(dir, 'package');
+    try {
+      await fs.mkdir(root);
+      await fs.writeFile(path.join(root, 'main.ts'), '');
+      expect(await resolveGuestServedFile(root, 'main.js')).toBeNull();
+      await fs.writeFile(path.join(dir, 'outside.js'), '');
+      await fs.symlink('../outside.js', path.join(root, 'main.js'));
+      expect(await resolveGuestServedFile(root, 'main.js')).toBeNull();
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test('stays inside the package and rejects escapes', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-guest-'));
     await fs.writeFile(path.join(root, 'index.html'), '<html></html>');
