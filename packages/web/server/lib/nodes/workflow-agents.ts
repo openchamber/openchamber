@@ -13,7 +13,7 @@ import type { NodeRecord } from './registry.js';
 import type { WorkflowAgentResults } from './result-delivery.js';
 
 const CALL_TIMEOUT_MS = 120_000;
-const NEW_WORK_ACTIONS: ReadonlySet<string> = new Set(['workflow-agent.start', 'workflow-agent.follow-up']);
+const NEW_WORK_ACTIONS: ReadonlySet<string> = new Set(['workflow-agent.start', 'workflow-agent.follow-up', 'workflow-agent.pool-reply']);
 
 let port: MachineAgentPort | null = null;
 

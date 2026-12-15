@@ -21,6 +21,20 @@ export const loadProgramCheck = (): Promise<ProgramCheck> => programCheck
 
 export const needsProgramCheck = (text: string): boolean => !programCheck && BARE_OPENER.test(text) && UI_PROGRAM.test(text);
 
+export function replyBlockFences(text: string, valid: ProgramCheck): string {
+  const markdown = fenceUiBlocks(text);
+  const blocks: string[] = [];
+  for (const node of fromMarkdown(markdown).children) {
+    if (node.type !== 'code' || node.lang !== 'openui-lang' || node.meta || !node.position) continue;
+    const source = markdown.slice(node.position.start.offset, node.position.end.offset);
+    const marker = FENCE_MARKER.exec(source)?.[1];
+    const last = /^ {0,3}(`+|~+)[ \t]*$/.exec(source.slice(source.lastIndexOf('\n') + 1))?.[1];
+    if (!marker || !last || last.length < marker.length || last[0] !== marker[0]) continue;
+    if (valid(node.value)) blocks.push(source);
+  }
+  return blocks.join('\n\n');
+}
+
 function streamingStartsUiProgram(source: string): boolean {
   for (const line of source.split('\n')) {
     const statement = line.trim();

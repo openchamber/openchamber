@@ -81,10 +81,11 @@ interface DreamDependencies {
   log?: (message: string) => void;
 }
 
-interface DreamSessionRequest {
+export interface DreamSessionRequest {
+  agent?: string;
   title: string;
   location: { directory: string };
-  metadata: { hidden: boolean; openchamber: { kind: string } };
+  metadata: { hidden: boolean; openchamber: { kind: string; expires?: number } };
   permissions: typeof DREAM_PERMISSIONS;
   model?: DreamModel;
 }
@@ -112,6 +113,24 @@ const POLL_INTERVAL_MS = 5000;
 const START_GRACE_MS = 30 * 1000;
 const REQUEST_TIMEOUT_MS = 60 * 1000;
 const LEFTOVER_PAGES = 10;
+
+export const dreamRequest = ({ buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl = fetch, requestTimeoutMs = REQUEST_TIMEOUT_MS }:
+  Pick<DreamDependencies, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'fetchImpl' | 'requestTimeoutMs'>) =>
+  async (method: string, pathname: string, { directory, body, signal }: DreamRequestOptions = {}) => {
+    const timeout = AbortSignal.timeout(requestTimeoutMs);
+    const headers: DreamRequestHeaders = { ...getOpenCodeAuthHeaders() };
+    if (directory) headers['x-opencode-directory'] = encodeURIComponent(directory);
+    const init: RequestInit = { method, headers, signal: signal ? AbortSignal.any([signal, timeout]) : timeout };
+    if (body) {
+      headers['content-type'] = 'application/json';
+      init.body = JSON.stringify(body);
+    }
+    const response = await fetchImpl(buildOpenCodeUrl(pathname, ''), init);
+    if (!response.ok) throw Object.assign(new Error(`${method} ${pathname} answered ${response.status}`), { statusCode: response.status });
+    const text = await response.text();
+    const answer: unknown = text ? JSON.parse(text) : null;
+    return answer;
+  };
 
 const DREAM_PERMISSIONS = [
   { action: '*', resource: '*', effect: 'deny' },
@@ -190,11 +209,11 @@ const messageSchema = z.discriminatedUnion('type', [
     error: z.object({ message: z.string() }).optional().catch(undefined),
   }),
 ]);
-const messagesSchema = z.object({ data: z.array(z.unknown()) }).transform(({ data }) => data
+export const messagesSchema = z.object({ data: z.array(z.unknown()) }).transform(({ data }) => data
   .map((message) => messageSchema.safeParse(message))
   .filter((parsed) => parsed.success)
   .map((parsed) => parsed.data));
-const createdSessionSchema = z.union([
+export const createdSessionSchema = z.union([
   z.object({ data: z.object({ id: z.string().min(1) }) }).transform(({ data }) => data.id),
   z.object({ id: z.string().min(1) }).transform(({ id }) => id),
 ]);
@@ -223,7 +242,7 @@ const readMergedCount = (messages: z.infer<typeof messagesSchema>): z.infer<type
   return { project: 0, global: 0, toDocs: [] };
 };
 
-const readTurnFailure = (messages: z.infer<typeof messagesSchema>) => {
+export const readTurnFailure = (messages: z.infer<typeof messagesSchema>) => {
   const newestIdle = messages.find((message) => message.type === 'idle');
   if (newestIdle?.outcome === 'failed') return newestIdle.error?.message || 'The model run failed';
   const lastAnswer = messages.find((message) => message.type === 'assistant');
@@ -279,21 +298,7 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
   let stopped = true;
   let leftoversRemoved = false;
 
-  const request = async (method: string, pathname: string, { directory, body, signal }: DreamRequestOptions = {}) => {
-    const timeout = AbortSignal.timeout(requestTimeoutMs);
-    const headers: DreamRequestHeaders = { ...getOpenCodeAuthHeaders() };
-    if (directory) headers['x-opencode-directory'] = encodeURIComponent(directory);
-    const init: RequestInit = { method, headers, signal: signal ? AbortSignal.any([signal, timeout]) : timeout };
-    if (body) {
-      headers['content-type'] = 'application/json';
-      init.body = JSON.stringify(body);
-    }
-    const response = await fetchImpl(buildOpenCodeUrl(pathname, ''), init);
-    if (!response.ok) throw new Error(`${method} ${pathname} answered ${response.status}`);
-    const text = await response.text();
-    const answer: unknown = text ? JSON.parse(text) : null;
-    return answer;
-  };
+  const request = dreamRequest({ buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl, requestTimeoutMs });
 
   const activeSessionIds = async () => {
     const answer = await request('GET', '/api/session/active');

@@ -1,3 +1,4 @@
+import { reviewSetup } from './review-plugin.js';
 const PLUGIN_ID = 'openchamber-session-title';
 
 const TITLE_SYSTEM_PROMPT = [
@@ -91,6 +92,7 @@ export default {
   id: ${JSON.stringify(PLUGIN_ID)},
   setup: async (ctx) => {
 ${createSessionTitleSetupCode()}
+${reviewSetup('({ url: process.env.OPENCHAMBER_AGENT_TOOL_URL, token: process.env.OPENCHAMBER_AGENT_TOOL_TOKEN })')}
   },
 }
 `;

@@ -33,6 +33,8 @@ import { useChatColumnControls } from './column/useChatColumnControls';
 import { useChatSearch } from './column/useChatSearch';
 import { useColumnAutoReadAloud } from './column/useColumnAutoReadAloud';
 import { useColumnHistory } from './column/useColumnHistory';
+import { LeadWatchHistory } from './column/LeadActivity';
+import { useSeekLeadConversation } from '@/hooks/useLeadView';
 import { useColumnMessages } from './column/useColumnMessages';
 import { useColumnPromptReadOnly } from './column/useColumnPromptReadOnly';
 import { useColumnQuoteNavigation } from './column/useColumnQuoteNavigation';
@@ -106,15 +108,21 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         streamingMessageId,
         activeStreamingPhase,
         hasRenderableSessionSnapshot,
+        activityKey,
+        projection,
+        allMessages,
         sessionMessages,
         sessionMessageLoadState,
         historyMeta,
     } = useColumnMessages({ active, currentSessionId, currentSessionKey, effectiveSessionDirectory });
+    useSeekLeadConversation(currentSessionId, active && projection?.hasHuman === false
+        && sessionMessageLoadState.status === 'ready' && !sessionMessageLoadState.error && !sessionMessageLoadState.complete
+        ? sessionMessageLoadState.cursor : undefined, loadMoreMessages);
     const { sessionStatusForCurrent, sessionPermissions, sessionIsWorking } = useColumnSessionActivity({
         active,
         currentSessionId,
         effectiveSessionDirectory,
-        sessionMessages,
+        sessionMessages: allMessages,
         sync,
     });
     const lastIdleAt = useSessionSelector(currentSessionId, effectiveSessionDirectory, selectSessionLastIdleAt);
@@ -222,6 +230,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         effectiveSessionDirectory,
         messageLoader,
         sessionMessages,
+        conversation: projection !== null,
         historyMeta,
         sessionIsWorking,
         scrollRef,
@@ -287,7 +296,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         isDesktopExpandedInput,
         useCompactDraftLayout,
         clearMaterializedDraftSession,
-        working: sessionIsWorking,
+        working: sessionIsWorking && !projection?.background,
     });
     const scrollNodeRef = React.useMemo(() => ({ current: scrollNode }), [scrollNode]);
     useScrollShadow(scrollNodeRef, {
@@ -314,7 +323,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         useCompactDraftLayout,
         isDesktopExpandedInput,
         isSessionHydrating,
-        messageCount: sessionMessages.length,
+        messageCount: allMessages.length,
         showsCachedRows: sessionMessages.some((message) => isCachedTranscriptRecord(message.info)),
         sessionIsWorking,
         spaceStopped,
@@ -351,10 +360,10 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
             messageListRef={messageListRef}
             renderedMessages={timelineController.renderedMessages}
             isLoadingOlder={timelineController.isLoadingOlder}
-            sessionIsWorking={sessionIsWorking}
+            sessionIsWorking={sessionIsWorking && !projection?.background}
             streamingMessageId={streamingMessageId}
             activeStreamingPhase={activeStreamingPhase}
-            retryOverlay={retryOverlay}
+            retryOverlay={projection?.background ? null : retryOverlay}
             scrollToBottom={resumeToLatestInstant}
             onScrollbarDrag={onManualNavigation}
             endPinningReleased={userOwnsScroll}
@@ -408,7 +417,10 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                         openSession={columnActions.openSession}
                         registerParentSessionBack={registerParentSessionBack}
                     />
-                    {!pinned && !draftOpen ? <LeadDigestRow key={currentSessionId ?? ''} sessionId={currentSessionId} directory={effectiveSessionDirectory} /> : null}
+                    {!pinned && !draftOpen ? <LeadDigestRow key={currentSessionId ?? ''} sessionId={currentSessionId} directory={effectiveSessionDirectory} compact={useCompactDraftLayout} /> : null}
+                    {activityKey && currentSessionId && active && !draftOpen ? (
+                        <LeadWatchHistory key={activityKey} sessionId={currentSessionId} records={allMessages} />
+                    ) : null}
                     {sessionSurface}
                     {chatSearch.open && currentSessionId && messageSearchEnabled ? (
                         <div className="pointer-events-none absolute inset-e-3 top-2 z-20">

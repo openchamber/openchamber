@@ -22,7 +22,7 @@ La herramienta de control lista proyectos y preferencias de modelos, busca en el
 
 ## Ten en cuenta
 
-- Los prompts a sesiones nuevas vuelven de inmediato de forma predeterminada. Sigue la sesión en OpenChamber o pide al agente que la revise más tarde.
+- La sesión arranca enseguida. Indica si quieres hablar con ella o si debe informar al agente. Para varias sesiones con un objetivo común, [crea un lead](/es/leads/).
 - Solo se crea un worktree separado cuando lo pides. Los cambios sin confirmar de tu worktree actual no se copian a él.
 - Cuando el checkout parece ocupado, por ejemplo porque otra sesión trabaja en la misma rama, el agente puede ofrecer mover su propia sesión a un worktree nuevo. La mueve cuando aceptas y solo se lleva los archivos que cambió.
 - Las herramientas no pueden borrar sesiones ni worktrees, registrar rutas de proyectos, ejecutar comandos de shell arbitrarios ni llamar a URL arbitrarias.
@@ -31,13 +31,13 @@ La herramienta de control lista proyectos y preferencias de modelos, busca en el
 
 [Añade la máquina](/es/remote-instances/), activa **Los agentes pueden usar esta máquina** en el menú de su fila y [prepara el proyecto allí](/es/projects-on-machines/). Pide al agente que abra una sesión en una máquina, por ejemplo `studio`. Indica rutas relativas al proyecto. **Selección automática de máquina** elige la máquina apta con más plazas libres para agentes y puede elegir este equipo. El resultado indica cuál eligió.
 
-`session.create` usa `target: { kind: 'node', node: 'studio' }` o `target: { kind: 'auto' }`. Los [workflows](/es/workflows/) también pueden repartir agentes entre máquinas.
+`session.create` usa `target: { kind: 'node', node: 'studio' }` o `target: { kind: 'auto' }`. Los [workflows](/es/workflows/#ejecutar-agentes-en-otras-máquinas) también pueden repartir agentes entre máquinas.
 
 ## Activar o desactivar las herramientas
 
 Abre **Configuración → General → Herramientas de OpenChamber** y cambia **Herramienta de control para agentes** o **Herramienta de programación para agentes**; cada una se activa por separado. Si habías desactivado la herramienta de control antes de que la programación fuera una herramienta propia, la herramienta de programación también empieza desactivada. El cambio llega a las sesiones en curso en su siguiente turno, sin reiniciar.
 
-Las instalaciones de escritorio y web que usan el servidor OpenCode gestionado por OpenChamber admiten estas herramientas automáticamente. Cuando se conecta a un servidor OpenCode local externo o compartido, registra el plugin de OpenChamber en tu configuración global de OpenCode desde **Configuración → General → Servidor de OpenCode** (consulta [OpenCode Server](/es/opencode-server/#activar-las-herramientas-de-openchamber-en-un-servidor-local-externo)). Las herramientas no están disponibles en un servidor OpenCode remoto ni dentro de la extensión de VS Code.
+Las instalaciones de escritorio y web que usan el servidor OpenCode gestionado por OpenChamber admiten estas herramientas automáticamente. Cuando se conecta a un servidor OpenCode local externo o compartido, registra el plugin de OpenChamber en tu configuración global de OpenCode desde **Configuración → General → Servidor de OpenCode** (consulta [OpenCode Server](/es/opencode-server/#cómo-encuentra-openchamber-un-servidor)). Las herramientas no están disponibles en un servidor OpenCode remoto ni dentro de la extensión de VS Code.
 
 ## Relacionado
 

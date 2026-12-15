@@ -178,6 +178,12 @@ session proposed. `workflow.save` writes a script to
 
 ## Agents on other machines
 
+Pool uses the same agent sessions and machine admission protocol. Its
+`pool_` run ids route results to the pool runtime, never to script replay.
+Local pool workers inherit permissions from the owner but keep the pool's
+original checkout if the owner moves. Both local and machine workers carry
+`metadata.openchamber.poolId` so model failover respects the approved model.
+
 `agent(prompt, { target })` takes the target the agent tool's `session.create`
 takes, parsed by the same `parseWorkTarget` (`../nodes/delegation.ts`):
 `{ kind: 'node', node: '<id or name>' }`, `{ kind: 'auto' }`, or

@@ -1,6 +1,7 @@
 import React from 'react';
 
 import type { Message } from '@/lib/opencode/model';
+import { leadInput } from '@/lib/leadConversation';
 import { answeredQuestionKey, LEAD_ANSWER_METADATA_KEY, leadReplySchema } from '@/lib/sessionLead';
 import { useSessionMessagesSelector } from '@/sync/sync-context';
 
@@ -29,7 +30,7 @@ export const readLeadReplies = (messages: readonly Message[], since: number): Le
   const suggestions = new Map<string, boolean>();
   let lastOwnAt: number | null = null;
   for (const message of messages) {
-    if (message.role === 'user') {
+    if (message.role === 'user' && leadInput(message) === 'human') {
       lastOwnAt = Math.max(lastOwnAt ?? 0, message.time.created);
       continue;
     }

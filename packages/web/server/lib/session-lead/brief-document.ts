@@ -22,6 +22,8 @@ export interface BriefDocument {
 
 export const holdsStrandsSection = (text: string) => text.split(/\r?\n/).some((line) => line.trim() === STRANDS_MARKER);
 
+export const briefForDisplay = (text: string) => text.split(/\r?\n/).filter((line) => line.trim() !== STRANDS_MARKER).join('\n');
+
 export const readBriefDocument = (file: string): BriefDocument => {
   const lines = file.split(/\r?\n/);
   const marker = lines.findIndex((line) => line.trim() === STRANDS_MARKER);

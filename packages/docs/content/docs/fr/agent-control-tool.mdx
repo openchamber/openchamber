@@ -22,7 +22,7 @@ L’outil de contrôle liste les projets et les préférences de modèles, cherc
 
 ## À garder en tête
 
-- Par défaut, les prompts envoyés à de nouvelles sessions reviennent tout de suite. Suivez la session dans OpenChamber ou demandez à l’agent de la vérifier plus tard.
+- La session démarre aussitôt. Précisez si vous voulez lui parler vous-même ou si elle doit rendre compte à l’agent. Pour plusieurs sessions ayant un objectif commun, [créez un lead](/fr/leads/).
 - Un worktree séparé n’est créé que si vous le demandez. Les changements non commités de votre worktree actuel n’y sont pas copiés.
 - Quand le checkout semble occupé, par exemple parce qu’une autre session travaille sur la même branche, l’agent peut proposer de déplacer sa propre session dans un nouveau worktree. Il la déplace une fois que vous êtes d’accord et n’emporte que les fichiers qu’il a modifiés.
 - Les outils ne peuvent pas supprimer de sessions ni de worktrees, enregistrer des chemins de projet, lancer des commandes shell arbitraires ni appeler des URL arbitraires.
@@ -31,13 +31,13 @@ L’outil de contrôle liste les projets et les préférences de modèles, cherc
 
 [Ajoutez la machine](/fr/remote-instances/), activez **Les agents peuvent utiliser cette machine** dans le menu de sa ligne et [préparez le projet dessus](/fr/projects-on-machines/). Demandez à l'agent de démarrer une session sur une machine nommée, par exemple `studio`. Donnez des chemins relatifs au projet. **Sélection automatique de machine** choisit la machine admissible disposant du plus de places pour les agents et peut choisir cet ordinateur. Le résultat indique la machine choisie.
 
-`session.create` utilise `target: { kind: 'node', node: 'studio' }` ou `target: { kind: 'auto' }`. Les [workflows](/fr/workflows/) peuvent aussi lancer des agents sur d'autres machines.
+`session.create` utilise `target: { kind: 'node', node: 'studio' }` ou `target: { kind: 'auto' }`. Les [workflows](/fr/workflows/#exécuter-des-agents-sur-dautres-machines) peuvent aussi lancer des agents sur d'autres machines.
 
 ## Activer ou désactiver les outils
 
 Ouvrez **Paramètres → Général → Outils OpenChamber** et changez **Outil de contrôle pour les agents** ou **Outil de planification pour les agents** ; chacun s’active séparément. Si vous aviez désactivé l’outil de contrôle avant que la planification devienne un outil à part, l’outil de planification démarre lui aussi désactivé. Le changement atteint les sessions en cours à leur prochain tour, sans redémarrage.
 
-Les installations desktop et web qui utilisent le serveur OpenCode géré par OpenChamber prennent ces outils en charge automatiquement. Lors d’une connexion à un serveur OpenCode local externe ou partagé, enregistrez le plugin OpenChamber dans votre configuration globale OpenCode depuis **Paramètres → Général → Serveur OpenCode** (voir [Serveur OpenCode](/fr/opencode-server/#activer-les-outils-openchamber-sur-un-serveur-local-externe)). Les outils ne sont pas disponibles sur un serveur OpenCode distant ni dans l’extension VS Code.
+Les installations desktop et web qui utilisent le serveur OpenCode géré par OpenChamber prennent ces outils en charge automatiquement. Lors d’une connexion à un serveur OpenCode local externe ou partagé, enregistrez le plugin OpenChamber dans votre configuration globale OpenCode depuis **Paramètres → Général → Serveur OpenCode** (voir [Serveur OpenCode](/fr/opencode-server/#comment-openchamber-trouve-un-serveur)). Les outils ne sont pas disponibles sur un serveur OpenCode distant ni dans l’extension VS Code.
 
 ## Voir aussi
 

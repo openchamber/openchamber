@@ -8,6 +8,12 @@ provider directly and never handles a provider credential.
 
 ## Security boundary
 
+Lead Overview and strategy use strict server-side selections. `configured-only`
+stops after the Small Model setting or OpenCode title model. `explicit-only`
+requires the named provider and model. Both require an enabled text model in
+the catalog and reject an unavailable variant. Neither changes providers on
+failure. Other callers retain normal resolution.
+
 The client sends a prompt. This server forwards it to OpenCode, which owns the
 credentials, the provider dispatch and the token refresh. Routes live under
 `/api/*` and are gated by the ui-auth middleware like every other runtime API.

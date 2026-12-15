@@ -105,6 +105,9 @@ export const WORK_NAME_GUIDANCE = "Name the task with work.name (tools.openchamb
   + " becomes a different task; finishing a step, fixing something on the way or a follow-up within the"
   + " same task is no reason. A name the user gave stays.";
 
+export const WAIT_GUIDANCE = 'To check a condition without a model and wake this session once, use tools.openchamber inside execute (if execute is unavailable, call openchamber directly): action "wait.start", parameters {source:"script",args:{code,minutes,hours}}. Check wait.list for script availability and a Pool example. In Code Mode JSON.parse the string from tools.openchamber and check ok before reading data.'
+  + ' End the turn after registration. The wait manages its own automation. Skip polling loops and recurring model calls. Use a separate OpenCode automation for this check only if explicitly requested.';
+
 export const DISPATCH_GUIDANCE = "To hand work to another session, call tools.openchamber inside execute; if execute is unavailable, call openchamber directly:"
   + " session.create starts a new session, session.send gives a task to an existing one (session.list finds it by title)."
   + " A session the user wants for themselves, to follow and talk to, is theirs: create it without ownWork. A session you start"
@@ -112,7 +115,7 @@ export const DISPATCH_GUIDANCE = "To hand work to another session, call tools.op
   + " ownWork: true: it nests under you, the user does not talk to it, and its answer comes back to you."
   + " Nesting and ownership come only from session.create with ownWork: true. To get back the answer to a turn you"
   + " give through session.send or session.fork, pass returnResult: true with the prompt. Smaller pieces"
-  + " of your own task go to your subagent tool.";
+  + " of your own task go to your subagent tool. Leave ordinary returns immediate. For noisy reports use watch.start with childIds and mode batch or overview plus minutes, then watch.read for detail. Only for an explicitly requested standing team, use pool.create with user-approved models and check pool.result evidence.";
 
 export const WAKE_REPLY_GUIDANCE = "When a background result or another session wakes you, the chat folds your earlier replies to the same user message into one line each."
   + " So the reply you end such a turn with repeats what still waits on the user: an unanswered question, a decision, a step only they can take.";
@@ -247,6 +250,7 @@ const buildGuidance = ({ linking, naming, rendering, secrets, workflows, project
   const directTools = directToolNames({ rendering, secrets, workflows });
   return [
     linking ? SESSION_LINK_GUIDANCE : '',
+    linking ? WAIT_GUIDANCE : '',
     linking && naming ? WORK_NAME_GUIDANCE : '',
     linking && !lead ? DISPATCH_GUIDANCE : '',
     linking && !lead ? WAKE_REPLY_GUIDANCE : '',

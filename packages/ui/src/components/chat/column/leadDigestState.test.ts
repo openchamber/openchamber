@@ -4,7 +4,7 @@ import type { Message } from '@/lib/opencode/model';
 import type { LeadQuestion } from '@/lib/sessionLead';
 import { EMPTY_DIGEST_DRAFT, keepDigestItems, sendsOnLastChoice, type DigestDraft } from './leadDigestDraft';
 import { readLeadReplies } from './leadReplies';
-import { countTrackStates, trackState } from './leadTracks';
+import { trackState } from './leadTracks';
 
 const user = (at: number): Message => ({ id: `u${at}`, sessionID: 's', role: 'user', time: { created: at } });
 const reply = (at: number, value: unknown): Message => ({
@@ -81,8 +81,4 @@ describe('track state', () => {
     expect(trackState(null, false, null)).toBeNull();
   });
 
-  test('the row counts tracks by state and skips those without one', () => {
-    expect(countTrackStates([{ kind: 'done' }, { kind: 'working' }, null, undefined, { kind: 'working' }, { kind: 'failed' }]))
-      .toEqual([{ kind: 'working', count: 2 }, { kind: 'failed', count: 1 }, { kind: 'done', count: 1 }]);
-  });
 });

@@ -238,7 +238,8 @@ export interface MachinesExtension {
   hiddenSources?: readonly string[];
 }
 
-export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, agentsOff, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, subscribeSettingsChanges = () => () => undefined, extend }: {
+export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes, watchReports, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, agentsOff, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, subscribeSettingsChanges = () => () => undefined, extend }: {
+  watchReports?: Parameters<typeof createResultDelivery>[0]['watchReports'];
   pendingWorkflowNodes?: () => Promise<Set<string>>;
   updateSettings?: UpdateSettingsFromDisk;
   desktopForward?: DesktopForward | null;
@@ -363,8 +364,9 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     host,
     delegations,
     callJson: delegation.callJson,
-    deliver: createResultDelivery({ buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived, workflowAgents: () => workflowAgentResults }),
+    deliver: createResultDelivery({ buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived, watchReports, workflowAgents: () => workflowAgentResults }),
   });
+  let onPending: ((node: string) => void) | undefined;
   const events = createNodeEventSources({
     host: {
       ...host,
@@ -377,7 +379,11 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     sessions,
     hub: globalEventHub,
     project: (nodeId, payload) => projectDelegatedEvent(payload, parentOn(nodeId)),
-    seedPending: seedPendingRequests,
+    seedPending: (node, pending, at) => {
+      const changed = seedPendingRequests(node, pending, at);
+      onPending?.(node);
+      return changed;
+    },
     publishedStatus,
     onOutbox: (nodeId) => { void outboxReader.drain(nodeId); },
     broadcastUiEvent: (event) => broadcastUiEvent(event, { remote: true }),
@@ -566,7 +572,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
   };
 
   let workflowAgents: ReturnType<typeof registerNodeWorkflowAgents> | undefined;
-  const registerRoutes = (app: Application, express: ExpressFactory, tunnelScope: { classifyRequestScope: (req: Request) => string }, workflow: Pick<NodeWorkflowAgentsOptions, 'sessions' | 'schemaEnabled' | 'holdAnswer'>) => {
+  const registerRoutes = (app: Application, express: ExpressFactory, tunnelScope: { classifyRequestScope: (req: Request) => string }, workflow: Pick<NodeWorkflowAgentsOptions, 'sessions' | 'schemaEnabled' | 'holdAnswer' | 'poolMailbox'>) => {
     const agentsOffFor = async (req: Request) => (await clientOf(req))?.client?.agentsOff;
     registerHubAgentGate(app, agentsOffFor);
     workflowAgents = registerNodeWorkflowAgents(app, { ...workflow, dataDir, hubOf: hubCallerOf, agentsOff: agentsOffFor, outbox: () => outbox, reserveSlot });
@@ -633,6 +639,12 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
   openRuntimes.add(close);
   return {
     registerRoutes,
+    teamDelegations: delegations.team,
+    observePending: (listener: (node: string) => void) => { onPending = listener; },
+    teamParent: (nodeId: string, sessionId: string) => {
+      const entry = delegations.find(nodeId, sessionId);
+      return entry && entry.owned !== false && entry.recipient.kind === 'session' ? entry.parentSessionId : null;
+    },
     routeRemotes,
     routeUpgrades: ({ uiAuthController, tunnelAuthController, isRequestOriginAllowed }: UpgradeAuth, listener: UpgradeListener) => {
       urlTokenClientOf = (req) => uiAuthController?.urlAuthClientOf(req) ?? null;

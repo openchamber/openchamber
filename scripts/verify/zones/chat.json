@@ -7,14 +7,14 @@
       "id": "lead-digest",
       "name": "Lead digest and phone header menus",
       "sources": ["packages/ui/src/apps/MobileApp.tsx", "packages/ui/src/apps/MobileHeader.tsx", "packages/ui/src/apps/MobileSessionSwitcher.tsx", "packages/ui/src/components/chat/column/LeadDigestRow.tsx"],
-      "what": "The phone's session switcher opens over the collapsed digest, with the whole first title available to tap.",
+      "what": "The phone's session switcher opens over the lead strip, with the whole first title available to tap.",
       "reach": "Open a lead with a digest and tap the current session title in the phone header.",
       "proof": "Tapping the first title where it crosses the digest switches sessions without opening the digest.",
       "scenarios": [
         {
           "id": "mobile-switcher",
           "kind": "path",
-          "title": "The first switcher title can be tapped over the collapsed lead digest",
+          "title": "The first switcher title can be tapped over the lead strip",
           "steps": [
             {"do": "settings", "values": {"fontSize": 80}},
             {"do": "session.create", "as": "lead", "title": "Sample lead"},
@@ -23,7 +23,7 @@
             {"do": "session.create", "as": "target", "title": "Sample session for the layout preview"},
             {"do": "open", "session": "lead", "phone": true},
             {"do": "see", "on": "phone.switcherToggle", "text": "Sample lead", "exact": true},
-            {"do": "see", "on": "chat.leadDigestCollapsed", "text": "Preparing the next preview"},
+            {"do": "see", "on": "chat.leadDigestCollapsed", "text": "Open overview"},
             {"do": "click", "on": "phone.switcherToggle"},
             {"do": "see", "on": "phone.switcherFirstTitle", "text": "Sample session for the layout preview", "exact": true},
             {"do": "click", "on": "phone.switcherFirstTitle", "text": "Sample session for the layout preview", "exact": true},

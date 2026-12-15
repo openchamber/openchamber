@@ -24,7 +24,7 @@ import { getSessionIDFromDedupeKey, useSessionTitleMap } from './contextPanelSes
 import { ContextPanelOpenChatButton, ContextPanelOpenChatMenuItem } from './ContextPanelChatActions';
 import { ProjectContextPanel } from './RightSidebarTabs';
 import { WorkflowsPanel } from '@/components/chat/workflows/WorkflowsPanel';
-import { SubagentsPanel } from '@/components/chat/subagents/SubagentsPanel';
+import { LeadContextPanel } from '@/components/chat/column/LeadDigestRow';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useRepositoryReferenceProvider } from '@/components/references/referenceSources';
 import { useGuestSurfaces, useGuestTabsInScope } from '@/hooks/useGuestSurfaces';
@@ -1073,8 +1073,8 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
       <DockedPanelSurfaceContext.Provider value>
       {header}
       <div ref={registerBody} className="relative min-h-0 flex-1 overflow-hidden">
-        {(activeTab?.mode === 'subagents' || activeTab?.mode === 'workflows') && !contentShown ? null : activeTab?.mode === 'subagents' ? <SubagentsPanel directory={effectiveDirectory || null} />
-          : activeTab && (isRemountedSurface(activeTab.mode) || (activeTab.mode === 'pages' && !activeTab.targetPath)) ? activeNonChatContent : null}
+        {activeTab?.mode === 'subagents' ? (isOpen ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><LeadContextPanel directory={effectiveDirectory || null} /></ContextPanelHeaderSlotProvider> : null)
+          : activeTab && (activeTab.mode !== 'workflows' || contentShown) && (isRemountedSurface(activeTab.mode) || (activeTab.mode === 'pages' && !activeTab.targetPath)) ? activeNonChatContent : null}
       </div>
       </DockedPanelSurfaceContext.Provider>
       </div>

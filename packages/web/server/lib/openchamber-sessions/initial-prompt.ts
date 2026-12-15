@@ -1,10 +1,17 @@
 import { asControlError } from '../openchamber-control/error.js';
 
 export interface InitialPromptResult {
+  assignmentId?: string;
   promptDispatched: boolean;
   dispatchedAsCommand: boolean;
   promptError?: string;
 }
+
+export const promptReceipt = ({ assignmentId, promptDispatched, dispatchedAsCommand }: InitialPromptResult) => {
+  const receipt: InitialPromptResult = { promptDispatched, dispatchedAsCommand };
+  if (assignmentId) receipt.assignmentId = assignmentId;
+  return receipt;
+};
 
 export const dispatchInitialPrompt = async <Selection>(
   selection: Selection,

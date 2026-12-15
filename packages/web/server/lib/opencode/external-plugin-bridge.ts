@@ -18,6 +18,7 @@ import { CONFIG_READ_ONLY } from './config-files.js';
 import { canonicalPluginPath } from './plugin-paths.js';
 import { addGlobalPluginEntry, readGlobalPluginEntries, removeGlobalPluginEntry } from './plugins.js';
 import { SESSION_TITLE_PLUGIN_HELPERS, createSessionTitleSetupCode } from './session-title-plugin.js';
+import { reviewSetup } from './review-plugin.js';
 import type { ManagedConfigSettings } from './managed-config-file.js';
 
 export const EXTERNAL_PLUGIN_ID = 'openchamber';
@@ -391,6 +392,7 @@ ${agentTool.hooksSetup}
 ${createLimitFailoverSetupCode({ callbackExpr: 'failoverCallback()' })}
 ${createPermissionHookSetupCode({ callbackExpr: 'permissionCallback()', isActiveExpr: '!process.env.OPENCHAMBER_AGENT_TOOL_URL' })}
 ${createSessionTitleSetupCode({ isActiveExpr: 'Boolean(resolveConnection())' })}
+${reviewSetup('resolveConnection()', 'Boolean(resolveConnection())')}
 ${createAgentShellSetupCode({ callbackExpr: 'agentShellCallback()' })}
 
     let startupReorderTimer = null

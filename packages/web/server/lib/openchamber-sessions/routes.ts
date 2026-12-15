@@ -35,7 +35,7 @@ import { createOpenCodeClient as defaultCreateOpenCodeClient } from './opencode-
 import { createSessionMetadataStore, createOpenCodeSessionMetadata, isSessionNotFound, type SessionMetadata, type MetadataDecider } from './session-metadata-store.js';
 import { compareAndSetSessionMetadata, registerConditionalMetadataRoute, setSessionMetadata } from './session-metadata-route.js';
 import { createSession, type CreateSessionOptions } from './create-session.js';
-import { dispatchInitialPrompt, type InitialPromptResult } from './initial-prompt.js';
+import { dispatchInitialPrompt, promptReceipt, type InitialPromptResult } from './initial-prompt.js';
 import { mayBeReloading, readCatalogListing } from './catalog-reload.js';
 import { findCatalogModel, isMissingFromCatalog, isModelHidden, requireListedDefault, resolveFallbackModel } from './catalog-models.js';
 import type { ModelSelection } from './catalog-models.js';
@@ -929,6 +929,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     }
 
     let dispatchedAsCommand = false;
+    let landedMessageID = null;
     if (parsedCommand) {
       try {
         await client.session.command({
@@ -942,7 +943,6 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
       }
     }
     if (!dispatchedAsCommand) {
-      let landedMessageID = null;
       try {
         const promptInput: PromptInput = { sessionID, text: expandedPrompt };
         if (promptedBySessionId) {
@@ -976,7 +976,8 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
       }
     }
 
-    return { model, agent, variant, promptDispatched: true, dispatchedAsCommand };
+    return { model, agent, variant, promptDispatched: true, dispatchedAsCommand,
+      ...(landedMessageID && { assignmentId: landedMessageID }) };
   };
 
   const broadcastMetadata = (sessionID: string, metadata: SessionMetadata | undefined) => {
@@ -1226,8 +1227,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     const result: CreateResult = {
       sessionId: sessionID,
       directory: sessionDirectory,
-      promptDispatched: dispatch.promptDispatched,
-      dispatchedAsCommand: dispatch.dispatchedAsCommand,
+      ...promptReceipt(dispatch),
     };
     if (resolvedDirectory.projectId) result.projectId = resolvedDirectory.projectId;
     if (title) result.title = title;
@@ -1369,9 +1369,8 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
         action,
         sessionId: targetSessionID,
         directory,
+        ...promptReceipt(dispatch),
         model: dispatch.model,
-        promptDispatched: dispatch.promptDispatched,
-        dispatchedAsCommand: dispatch.dispatchedAsCommand,
       };
       if (action === 'send' && dispatch.promptDispatched && await restoreAfterSend(client, sessionArchive, targetSessionID, senderSessionId)) {
         result.resumedOwnWork = true;

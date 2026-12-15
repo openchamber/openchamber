@@ -1896,8 +1896,19 @@ describe('managed agent tool runtime', () => {
         undefined,
         expect.objectContaining({ contextSessionId: 'ses_1' }),
       );
-      executeAction.mockClear();
       const call = (input) => tool.openchamber.execute(input, { sessionID: 'ses_1', progress, codemode: true });
+      for (const action of ['session.create', 'session.send', 'session.fork']) {
+        const parameters = { prompt: 'Check', directionId: 'check', ...(action === 'session.create'
+          ? { ownWork: true } : { sessionId: 'ses_worker', returnResult: true }) };
+        expect(JSON.parse((await call({ action, parameters })).content).ok).toBe(true);
+        expect(executeAction).toHaveBeenLastCalledWith(action, expect.objectContaining(parameters), undefined,
+          expect.objectContaining({ contextSessionId: 'ses_1' }));
+      }
+      const tracks = [{ id: 'check', title: 'Check', line: 'Ready', assignmentIds: ['msg_job'], reportIds: ['msg_report'] }];
+      await call({ action: 'lead.digest', parameters: { tracks } });
+      expect(executeAction).toHaveBeenLastCalledWith('lead.digest', expect.objectContaining({ tracks }), undefined,
+        expect.objectContaining({ contextSessionId: 'ses_1' }));
+      executeAction.mockClear();
       for (const [input, field, expected] of [
         [{ action: 'session.list', parameters: { limit: 1, notAThing: false } }, 'notAThing', 'limit'],
         [{ action: 'session.list', worktree: 'other-action' }, 'worktree', 'limit'],

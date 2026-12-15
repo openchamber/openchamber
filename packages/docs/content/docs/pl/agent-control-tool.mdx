@@ -22,7 +22,7 @@ Narzędzie sterowania wyświetla projekty i preferencje modeli, przeszukuje kata
 
 ## Pamiętaj
 
-- Prompty do nowych sesji domyślnie wracają od razu. Śledź sesję w OpenChamber albo poproś agenta, żeby sprawdził ją później.
+- Sesja rusza od razu. Powiedz, czy chcesz rozmawiać z nią bezpośrednio, czy ma raportować agentowi. Dla kilku sesji ze wspólnym celem [utwórz leada](/pl/leads/).
 - Osobny worktree powstaje tylko na Twoją prośbę. Niezacommitowane zmiany z bieżącego worktree nie są do niego kopiowane.
 - Gdy checkout wygląda na zajęty, na przykład inna sesja pracuje na tym samym branchu, agent może zaproponować przeniesienie swojej sesji do nowego worktree. Przenosi ją po Twojej zgodzie i zabiera tylko pliki, które sam zmienił.
 - Narzędzia nie mogą usuwać sesji ani worktree, rejestrować ścieżek projektów, uruchamiać dowolnych poleceń shella ani wywoływać dowolnych adresów URL.
@@ -31,13 +31,13 @@ Narzędzie sterowania wyświetla projekty i preferencje modeli, przeszukuje kata
 
 [Dodaj maszynę](/pl/remote-instances/), włącz **Agenci mogą używać tej maszyny** w menu jej wiersza i [przygotuj na niej projekt](/pl/projects-on-machines/). Poproś agenta o rozpoczęcie sesji na maszynie o podanej nazwie, np. `studio`. Ścieżki podawaj względem projektu. **Automatyczny wybór maszyny** wybiera dostępną maszynę z największą liczbą wolnych miejsc dla agentów. Może wybrać też ten komputer. Wynik podaje nazwę wybranej maszyny.
 
-`session.create` używa `target: { kind: 'node', node: 'studio' }` lub `target: { kind: 'auto' }`. [Workflowy](/pl/workflows/) także mogą uruchamiać agentów na innych maszynach.
+`session.create` używa `target: { kind: 'node', node: 'studio' }` lub `target: { kind: 'auto' }`. [Workflowy](/pl/workflows/#uruchamianie-agentów-na-innych-maszynach) także mogą uruchamiać agentów na innych maszynach.
 
 ## Włączanie i wyłączanie narzędzi
 
 Otwórz **Ustawienia → Ogólne → Narzędzia OpenChamber** i zmień **Narzędzie sterowania dla agentów** lub **Narzędzie harmonogramu dla agentów**; każde włącza się osobno. Jeśli narzędzie sterowania było wyłączone, zanim harmonogram stał się osobnym narzędziem, narzędzie harmonogramu też startuje wyłączone. Zmiana dociera do działających sesji przy ich następnym kroku, bez restartu.
 
-Instalacje desktopowe i webowe korzystające z zarządzanego przez OpenChamber serwera OpenCode obsługują te narzędzia automatycznie. Po połączeniu z lokalnym zewnętrznym lub współdzielonym serwerem OpenCode zarejestruj wtyczkę OpenChamber w globalnej konfiguracji OpenCode w **Ustawienia → Ogólne → Serwer OpenCode** (zobacz [OpenCode Server](/pl/opencode-server/#włączanie-narzędzi-openchamber-na-zewnętrznym-serwerze-lokalnym)). Narzędzia nie są dostępne na zdalnym serwerze OpenCode ani w rozszerzeniu VS Code.
+Instalacje desktopowe i webowe korzystające z zarządzanego przez OpenChamber serwera OpenCode obsługują te narzędzia automatycznie. Po połączeniu z lokalnym zewnętrznym lub współdzielonym serwerem OpenCode zarejestruj wtyczkę OpenChamber w globalnej konfiguracji OpenCode w **Ustawienia → Ogólne → Serwer OpenCode** (zobacz [OpenCode Server](/pl/opencode-server/#jak-openchamber-znajduje-serwer)). Narzędzia nie są dostępne na zdalnym serwerze OpenCode ani w rozszerzeniu VS Code.
 
 ## Powiązane
 

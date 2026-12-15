@@ -16,7 +16,7 @@ export const LEAD_COMPACTION_HOOK = `
     })`;
 
 export const refusalThrownInScript = `        const refusedInScript = (payload) => {
-          if (context.codemode !== true || payload.ok !== false || !["lead.brief", "lead.digest", "brief", "digest"].includes(payload.action)) return null
+          if (context.codemode !== true || payload.ok !== false || !["lead.brief", "lead.digest", "lead.decisions", "lead.publish", "brief", "digest", "decisions", "publish"].includes(payload.action)) return null
           throw Object.assign(new Error(payload.action + " was refused: " + (payload.error?.message ?? "unknown error")), { refusedInScript: true })
         }
 `;

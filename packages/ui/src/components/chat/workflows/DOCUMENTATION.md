@@ -199,7 +199,7 @@ server owns run state and report delivery in `packages/web/server/lib/workflows`
 - The panel exists on web and desktop, and on phones (hosted and native) as a
   Workflows tab of the right drawer, shown when the project has runs or saved
   workflows, with the same content and actions. Opening a run there
-  (`openWorkflowRunInPanel`) opens that tab; `MobileWorkflowsPanel` gives the
+  (`openWorkflowRunInPanel`) opens that tab; `MobileWorkspacePanel` gives the
   panel its own header row for the toolbar. A native push for a run without
   a session carries the sealed link `openchamber://workflow-run/<id>?dir=`. VS Code has no Workflows context panel or injected workflow
   tool. Where workflows are unavailable or turned off, a card renders that

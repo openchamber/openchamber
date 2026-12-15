@@ -655,6 +655,7 @@ describe('dispatch results runtime', () => {
         const { openCode, sent } = await start({ ownWorkSources: sourcesOf(state) });
         openCode.state.jobs = jobs;
         await sent(1);
+        expect(openCode.state.synthetic[0].metadata.wakesLead).toBe(true);
       }
     });
 
@@ -732,6 +733,7 @@ describe('dispatch results runtime', () => {
       asking.openCode.state.active.ses_child = { type: 'running' };
       state.asking = 'ses_child';
       await asking.sent(1);
+      expect(asking.openCode.state.synthetic[0].metadata.wakesLead).toBe(true);
     });
 
     it('keeps watching after the 30-minute note, also after a restart, and says once when the work ended without waking the child', async () => {

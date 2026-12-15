@@ -1,6 +1,15 @@
 # Machines (hub side)
 
+Pool knowledge requests in the workflow agent outbox are handled before
+turn completion. The hub checks the machine and active claim before serving
+facts. `workflow-agent.pool-reply` requires agent access like a new prompt.
+
 ## Ownership
+
+`result-delivery.ts` offers session results to the receiving hub's Watch
+policy after restoring machine provenance. A committed deferred report counts
+as delivered. A repeated synthetic ID also counts as delivered, so a lost ACK
+does not keep an otherwise finished delegation open.
 
 The hub side of other machines: the registry of machines this server knows, the routes it reaches them by, adding and removing a machine, and their live state (reach, slots, projects). A machine is another OpenChamber server; it answers about itself through `../node-self/` and issues the hub's token through `../client-auth/`. In code a machine is a `node`; in the UI it is a "machine".
 

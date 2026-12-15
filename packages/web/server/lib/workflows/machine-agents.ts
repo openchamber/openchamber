@@ -4,6 +4,7 @@ import type { WorkTarget } from '../nodes/delegation.js';
 import { failureCode } from '../nodes/errors.js';
 import { parseNodeKey } from '../nodes/paths.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
+import { reply } from '../pools/mailbox.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { WORKFLOW_PARKED, WorkflowAgentStopped } from './agent-session.js';
 import { isWorkflowSchema } from './contracts.js';
@@ -19,6 +20,7 @@ const sessionTargetSchema = z.object({ directory: z.string().min(1), sessionId: 
 const admissionSchema = addressSchema.extend({ requestId: idSchema });
 
 export const machineAgentRequestSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('workflow-agent.pool-reply'), input: reply }),
   z.object({
     action: z.literal('workflow-agent.start'),
     input: admissionSchema.extend({

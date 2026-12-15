@@ -745,11 +745,11 @@ export const createSessionRuntime = <Client>({
     getSessionStateSnapshot,
     getPendingBlockingRequestsSnapshot,
     replaceRemotePendingRequests,
-    confirmRemoteStatus(origin: string, sessionId: string, status: string, readStartedAt: number) {
+    confirmRemoteStatus(origin: string, sessionId: string, status: string, readStartedAt: number, needsReplay?: (origin: string, sessionId: string) => boolean) {
       const state = sessionStates.get(sessionId);
       if (!state || isolatedSessionIds.get(sessionId) !== origin) return false;
       if (state.lastEventAt >= readStartedAt) return true;
-      if (state.status !== status) return false;
+      if (state.status !== status || needsReplay?.(origin, sessionId)) return false;
       state.lastUpdateAt = state.lastEventAt = readStartedAt;
       return true;
     },

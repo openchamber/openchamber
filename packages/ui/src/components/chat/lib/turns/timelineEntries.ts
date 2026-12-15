@@ -2,6 +2,7 @@ import type { Message } from '@/lib/opencode/model';
 import { readPromptOrigin } from '@/lib/opencode/prompt-origin';
 import { readSessionNotice } from '@/lib/opencode/session-notices';
 import { isSkippedTimelineMessage } from '../timelineRoles';
+import { isLeadBoundary } from '@/lib/leadConversation';
 import { isUserReply } from './exchanges';
 import { getLiveFinalMessage } from './liveActivity';
 import type { ChatMessageEntry, TurnRecord } from './types';
@@ -49,7 +50,7 @@ const opensByUser = (turn: TurnRecord, sessionPromptsAreOwn: boolean): boolean =
 };
 
 export const wakeReplierOf = (turn: TurnRecord, sessionPromptsAreOwn: boolean): string | undefined => {
-    if (opensByUser(turn, sessionPromptsAreOwn)) return undefined;
+    if (opensByUser(turn, sessionPromptsAreOwn) || isLeadBoundary(turn.userMessage.info)) return undefined;
     const last = turn.assistantMessages.at(-1)?.info;
     const drawsFooter = getLiveFinalMessage(turn.assistantMessages) !== undefined || (last?.role === 'assistant' && last.error !== undefined);
     return drawsFooter ? replierOf(turn.assistantMessages[0]?.info) : undefined;

@@ -1,5 +1,10 @@
 # What a server answers about itself to a hub
 
+While following an admitted Pool turn, the machine also carries manual
+knowledge requests in the hub's outbox. `workflow-agent.pool-reply` on the
+existing agent route answers a pending request from that hub only. Turning
+agents off suppresses both directions. See `../pools/DOCUMENTATION.md`.
+
 ## Ownership
 
 `GET /api/openchamber/node/status` and `GET /api/openchamber/node/projects`, and the projects it keeps ready for a hub (*Satellites*): what any OpenChamber server tells a hub that added it as a machine (see `../nodes/`). Both sit behind the normal `/api` auth, so a hub calls them with its `oc_client_` bearer.

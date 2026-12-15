@@ -22,7 +22,7 @@ Lo strumento di controllo può elencare i progetti e le preferenze sui modelli, 
 
 ## Da tenere presente
 
-- Di default i prompt per una nuova sessione ritornano subito. Segui la sessione in OpenChamber, oppure chiedi all'agente di controllarla più tardi.
+- La sessione parte subito. Specifica se vuoi parlarle direttamente o se deve riferire all’agente. Per più sessioni con uno scopo comune, [crea un lead](/it/leads/).
 - Un worktree separato viene creato solo se lo chiedi. Le modifiche non committate del worktree attuale non vengono copiate.
 - Quando il checkout sembra occupato, per esempio perché un'altra sessione lavora sullo stesso branch, l'agente può proporti di spostare la propria sessione in un nuovo worktree. Si sposta dopo che hai accettato, e porta con sé solo i file che ha modificato.
 - Gli strumenti non possono eliminare sessioni o worktree, registrare percorsi di progetto, eseguire comandi shell arbitrari o chiamare URL arbitrari.
@@ -39,7 +39,7 @@ Lo strumento di controllo usa `session.create` con `target: { kind: 'node', node
 
 Apri **Impostazioni → Generali → Strumenti di OpenChamber** e cambia **Strumento di controllo agente** o **Strumento di pianificazione agente**; ognuno si attiva per conto suo. Se avevi disattivato lo strumento di controllo prima che la pianificazione diventasse uno strumento separato, anche lo strumento di pianificazione parte disattivato. Il cambio raggiunge le sessioni in corso al loro turno successivo, senza riavvio.
 
-Le installazioni desktop e web che usano il server OpenCode gestito da OpenChamber supportano questi strumenti automaticamente. Se sei collegato a un server OpenCode locale esterno o condiviso, registra il plugin di OpenChamber nella configurazione globale di OpenCode da **Impostazioni → Generali → Server OpenCode** (vedi [Server OpenCode](/it/opencode-server/#attivare-gli-strumenti-di-openchamber-su-un-server-locale-esterno)). Gli strumenti non sono disponibili su un server OpenCode remoto né nell'estensione per VS Code.
+Le installazioni desktop e web che usano il server OpenCode gestito da OpenChamber supportano questi strumenti automaticamente. Se sei collegato a un server OpenCode locale esterno o condiviso, registra il plugin di OpenChamber nella configurazione globale di OpenCode da **Impostazioni → Generali → Server OpenCode** (vedi [Server OpenCode](/it/opencode-server/#come-openchamber-trova-un-server)). Gli strumenti non sono disponibili su un server OpenCode remoto né nell'estensione per VS Code.
 
 ## Correlati
 

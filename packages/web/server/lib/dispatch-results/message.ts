@@ -1,5 +1,6 @@
 import { outcomeBody } from './result-text.js';
 import type { SessionReport } from './report.js';
+import type { measureAssignment } from './assignment.js';
 
 export const DISPATCH_RESULT_SOURCE = 'openchamber-session';
 
@@ -23,6 +24,7 @@ export interface DispatchResultMessage {
   metadata: {
     source: typeof DISPATCH_RESULT_SOURCE;
     sessionID: string;
+    assignment?: ReturnType<typeof measureAssignment>;
     state: DispatchOutcome['state'];
     status?: SessionReport['state'] | undefined;
     title?: string | undefined;

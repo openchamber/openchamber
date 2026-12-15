@@ -196,6 +196,12 @@ parent runs says itself whether it is done or waiting (*Delivery by status*).
 
 ## Delivery
 
+Before posting to a local owner, offer the minted report to `../watch`.
+Acceptance commits the original report and replaces the POST. The follower
+still advances and checks its bound work. An approval that releases a legacy
+answer carries `wakesLead` even if there is no notice text. The hub applies
+the same policy to remote results in `../nodes/result-delivery.ts`.
+
 `POST /api/session/:parent/synthetic` with
 `{ id, text, description, metadata, delivery: 'steer', resume }`:
 

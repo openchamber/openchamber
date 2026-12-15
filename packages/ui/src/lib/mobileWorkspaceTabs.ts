@@ -1,10 +1,13 @@
+import { createContext } from 'react';
 import { isPluginContextPanelMode, type PluginContextPanelMode } from '@/lib/surfaces/modes';
 
 const ALL_BUILT_IN_MOBILE_WORKSPACE_TABS = ['status', 'changes', 'files', 'terminal', 'preview', 'notes'] as const;
 
 export type BuiltInMobileWorkspaceTab = (typeof ALL_BUILT_IN_MOBILE_WORKSPACE_TABS)[number];
 
-export type MobileWorkspaceTab = OrderedMobileWorkspaceTab | 'pages' | 'workflows';
+export type MobileWorkspaceTab = OrderedMobileWorkspaceTab | 'pages' | 'workflows' | 'lead';
+
+export const MobileWorkspaceContext = createContext<MobileWorkspaceTab | null | undefined>(undefined);
 
 type OrderedMobileWorkspaceTab = BuiltInMobileWorkspaceTab | PluginContextPanelMode;
 
@@ -78,6 +81,12 @@ export const withWorkflowsTab = (tabs: readonly MobileWorkspaceTab[]): MobileWor
 export const withReceivedPagesTab = (tabs: readonly MobileWorkspaceTab[]): MobileWorkspaceTab[] => {
   const next: MobileWorkspaceTab[] = tabs.filter((id) => id !== 'pages');
   next.splice(next.indexOf('status') + 1, 0, 'pages');
+  return next;
+};
+
+export const withLeadTab = (tabs: readonly MobileWorkspaceTab[]): MobileWorkspaceTab[] => {
+  const next: MobileWorkspaceTab[] = tabs.filter((id) => id !== 'lead');
+  next.splice(Math.max(next.indexOf('status'), next.indexOf('pages'), next.indexOf('workflows')) + 1, 0, 'lead');
   return next;
 };
 

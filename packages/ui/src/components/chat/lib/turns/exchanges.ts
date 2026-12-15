@@ -1,4 +1,5 @@
 import { readPromptOrigin } from '@/lib/opencode/prompt-origin';
+import { isLeadBoundary } from '@/lib/leadConversation';
 import { replyCommandKey, runnableCommands } from '@/lib/opencode/reply-command';
 import { readSessionNotice } from '@/lib/opencode/session-notices';
 import { getLiveFinalMessage, getShownPages, hasUiBlock } from './liveActivity';
@@ -71,7 +72,7 @@ export const planExchanges = (entries: readonly TimelineEntry[], sessionPromptsA
         if (fromSession) sessionPrompts.add(turn.turnId);
         const byUser = (info.role === 'user' && !fromSession) || info.role === 'compaction' || isUserReply(turn);
         if (byUser) openers.add(turn.turnId);
-        if (byUser || index === 0) {
+        if (byUser || isLeadBoundary(info) || index === 0) {
             close(false);
             exchange = [];
         }

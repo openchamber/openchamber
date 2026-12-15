@@ -15,7 +15,7 @@ Workflowy pasują do pracy złożonej z wielu podobnych części, na przykład p
 
 Narzędzie workflow jest domyślnie wyłączone. Otwórz panel **Workflowy** na prawym pasku i wybierz **Włącz workflowy** albo otwórz **Ustawienia → Ogólne → Narzędzia OpenChamber** i włącz **Narzędzie workflow**. Działające sesje dostają je przy następnym kroku; ponowne wyłączenie usuwa narzędzie i instrukcje na jego temat ze wszystkich sesji, a panel Workflowy proponuje wtedy tylko ponowne włączenie. Istniejące przebiegi wracają po ponownym włączeniu.
 
-Workflowy działają automatycznie z zarządzanym przez OpenChamber serwerem OpenCode, a także z lokalnym zewnętrznym lub współdzielonym serwerem OpenCode po zarejestrowaniu wtyczki OpenChamber w globalnej konfiguracji OpenCode w **Ustawienia → Ogólne → Serwer OpenCode** (zobacz [OpenCode Server](/pl/opencode-server/#włączanie-narzędzi-openchamber-na-zewnętrznym-serwerze-lokalnym)). Nie są dostępne na zdalnym serwerze OpenCode ani w rozszerzeniu VS Code.
+Workflowy działają automatycznie z zarządzanym przez OpenChamber serwerem OpenCode, a także z lokalnym zewnętrznym lub współdzielonym serwerem OpenCode po zarejestrowaniu wtyczki OpenChamber w globalnej konfiguracji OpenCode w **Ustawienia → Ogólne → Serwer OpenCode** (zobacz [OpenCode Server](/pl/opencode-server/#jak-openchamber-znajduje-serwer)). Nie są dostępne na zdalnym serwerze OpenCode ani w rozszerzeniu VS Code.
 
 ## Tworzenie workflow
 
@@ -88,7 +88,7 @@ Pod **Narzędzie workflow** ustawienie **Uruchamiaj bez mojego zatwierdzenia** d
 
 Uruchomienie, które startuje od razu, ma na karcie stan trwającego, bez przycisku **Uruchom workflow**, a nadal możesz je przerwać przyciskiem **Zatrzymaj**. To ustawienie jest dla pracy, którą uzgodniłeś, a potem zostawiłeś: na przykład prosisz agenta, żeby wypróbował kilka modeli na małym pilotażu i całe zadanie uruchomił na najlepszym, a on może wystartować to uruchomienie pod Twoją nieobecność.
 
-Zwykła sesja nadal proponuje plan i modele w czacie, zanim wystartuje uruchomienie; ustawienie pomija tylko kliknięcie. Lead prowadzi swoją pracę sam, więc przy **Dla leadów** może wystartować uruchomienie bez pytania. Serwer odczytuje ustawienie przy każdym uruchomieniu, więc po powrocie do **Nie** każde uruchomienie znów czeka na Ciebie. Limity opisane niżej się nie zmieniają.
+Najpierw uzgodnij z agentem lub leadem plan i model dla każdego etapu. Pomijane jest tylko osobne potwierdzenie. Po wybraniu **Nie** znów zatwierdzasz każde uruchomienie. Poniższe ograniczenia pozostają bez zmian.
 
 ## Modele i koszty
 
@@ -99,6 +99,15 @@ Jednocześnie pracuje najwyżej 8 agentów, a jedno uruchomienie startuje najwy�
 ## Uruchamianie agentów na innych maszynach
 
 [Dodaj maszynę](/pl/remote-instances/) i [przygotuj projekt](/pl/projects-on-machines/). W `agent(prompt, { target: { kind: 'node', node: 'studio' } })` użyj nazwy z sekcji **Maszyny**. `target: { kind: 'auto' }` wybiera maszynę z największą liczbą wolnych miejsc dla agentów. Może wybrać też ten komputer. To **Automatyczny wybór maszyny**.
+
+```js
+const readme = await agent('Summarize README.md.', {
+  target: { kind: 'node', node: 'studio' },
+})
+const license = await agent('Summarize LICENSE.', {
+  target: { kind: 'auto' },
+})
+```
 
 Podawaj ścieżki względem projektu. Widok postępu pokazuje, gdzie pracował agent. Pomiń `target` przy `forkFrom`, ponieważ kopia uruchamia się na maszynie pierwotnego agenta.
 
@@ -174,7 +183,7 @@ Strona pokazuje wtedy każdy wyzwalacz z czasem następnego uruchomienia i to, c
 - Uruchomienie z wyzwalacza nie należy do żadnej sesji. Znajdziesz je w historii panelu pod jego workflowem; jego wiersz mówi, jak wystartowało (według harmonogramu, po zdarzeniu, z webhooka). Jego raport nie trafia do żadnego czatu i po zakończeniu nie przychodzi powiadomienie; wynik i dziennik czytasz w panelu.
 - Jego agenci startują z domyślnym modelem i agentem projektu, chyba że skrypt wskazuje inne. Nie pojawiają się na pasku bocznym sesji, otwierasz ich z uruchomienia.
 - Jego pytania czekają przy uruchomieniu w panelu Workflowy i w **Czeka na ciebie**.
-- Aplikacja desktopowa na macOS, Windows i w linuksowych wersjach `.deb` i `.rpm` zostawia serwer włączony po wyjściu z aplikacji (zobacz [Instalacja](/pl/install/)), więc harmonogramy i zdarzenia uruchamiają workflowy także przy zamkniętym oknie. W innych przypadkach wyzwalacze działają tylko wtedy, gdy działa serwer OpenChamber.
+- Aplikacja desktopowa na macOS, Windows i w linuksowych wersjach `.deb` i `.rpm` zostawia serwer włączony po wyjściu z aplikacji (zobacz [Instalacja](/pl/install/#po-zamknięciu)), więc harmonogramy i zdarzenia uruchamiają workflowy także przy zamkniętym oknie. W innych przypadkach wyzwalacze działają tylko wtedy, gdy działa serwer OpenChamber.
 
 ## Uruchamianie webhookiem
 

@@ -19,7 +19,7 @@ export const REPORT_PARAMETER_PROPERTIES = {
   question: { type: 'string', description: 'needs-decision: the decision you need, in plain text' },
 };
 
-export const REPORT_TOOL_DESCRIPTION = 'Report where this session stands, as the last call of every turn: the agent that runs this session acts on the state you give, so it is woken for a result or a question and left alone while you wait. It is checked on the spot: a mismatch says what to fix, so call again until it is accepted, then end your turn.';
+export const REPORT_TOOL_DESCRIPTION = 'Report where this session stands as the last call of every turn. The owner may defer routine results. Decisions and failures go through immediately. A mismatch says what to fix, so call again until accepted, then end your turn.';
 
 export const FETCH_WHEN_SERVER_ANSWERS = `const fetchWhenServerAnswers = async (endpoint, init) => {
   for (let attempt = 1; ; attempt += 1) {

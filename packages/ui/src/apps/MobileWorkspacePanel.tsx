@@ -2,9 +2,8 @@ import React from 'react';
 
 import { LeaveWorkStatusContext } from '@/components/chat/work-status/leaveWorkStatus';
 import { ContextPanelHeaderSlotProvider } from '@/components/layout/contextPanelHeaderSlot';
-import { WorkflowsPanel } from './WorkflowsPanel';
 
-export const MobileWorkflowsPanel: React.FC<{ directory: string | null; onLeave: () => void }> = ({ directory, onLeave }) => {
+export const MobileWorkspacePanel: React.FC<{ children: React.ReactNode; onLeave: () => void }> = ({ children, onLeave }) => {
   const [header, setHeader] = React.useState<HTMLDivElement | null>(null);
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -12,7 +11,7 @@ export const MobileWorkflowsPanel: React.FC<{ directory: string | null; onLeave:
       <div className="min-h-0 flex-1">
         <ContextPanelHeaderSlotProvider value={header}>
           <LeaveWorkStatusContext.Provider value={onLeave}>
-            <WorkflowsPanel directory={directory} />
+            {children}
           </LeaveWorkStatusContext.Provider>
         </ContextPanelHeaderSlotProvider>
       </div>

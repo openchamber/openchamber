@@ -1,4 +1,11 @@
+import { poolActions } from '../pools/actions.js';
+
 export const OPENCHAMBER_CONTROL_ACTION_DEFINITIONS = Object.freeze([
+  { action: 'watch.start', title: 'Watch reports or usage', description: 'For this session’s dispatch reports, set childIds for a group or omit for all. Specific beats general, newest match wins. Reuse watchId to replace. Decisions, failures, cancellations and escalations bypass deferral. Mode immediate delivers each result, intervention stores results without a completion wake. Set minutes for batch (group results) or overview (wake even with no news). Read waiting notes in watch.read or overview. Mode quota watches providerId and window from usage.read for a drop to remainingPercent or a reset, without switching models.' },
+  { action: 'watch.list', title: 'List watches', description: 'Subscriptions of this session, including the next check and latest usage reading' },
+  { action: 'watch.read', title: 'Read watch activity', description: 'Full reports for this session, oldest first. Optional watchId and limit, at most 100. Pass the returned cursor to continue.' },
+  { action: 'watch.stop', title: 'Stop watching', description: 'Stop watchId or all watches in this session. Pending scheduled results arrive together. History remains readable.' },
+  ...poolActions,
   { action: 'projects.list', title: 'List session destinations', description: 'Projects and Chats on the target machine, by default the one running this agent' },
   { action: 'models.list', title: 'Show model preferences', description: 'Default, favorite and recent models on the target machine, by default the one running this agent' },
   { action: 'models.search', title: 'Search models', description: 'The model catalog, favorites and recent models first; optional query, provider, all, limit, offset' },
@@ -18,11 +25,13 @@ export const OPENCHAMBER_CONTROL_ACTION_DEFINITIONS = Object.freeze([
   { action: 'pr.watch', title: 'Wait on a pull request', description: 'Requires url of a GitHub pull request or GitLab merge request. Same as wait.start with source "pr"', agentExposed: false },
   { action: 'pr.unwatch', title: 'Stop waiting on a pull request', description: 'This session stops waiting on the pull request at url, or on every one without url', agentExposed: false },
   { action: 'wait.list', title: 'List waits', description: "This session's waits, and the sources to wait on (the built-in timer, pull requests, and what extensions offer), with the args each takes" },
-  { action: 'wait.start', title: 'Wait on a timer, a script, a pull request or an extension', description: 'Requires source and args: "timer" with { "minutes": N } (1 to 1440); "script" with { "code": "<Code Mode script>", "minutes": N, "hours"?: N }, which runs the script every N minutes without a model for up to hours (24 by default, at most 168) and wakes the session when it returns a non-empty string or { wake }, keeping { state } between runs, with tools.<ns>.<tool>(...) and fetch allowed when their permission does not ask; "pr" with { "url": "<GitHub pull request or GitLab merge request address>" }, which wakes the session when a check fails or every check passes, someone comments or reviews, the branch conflicts or falls behind, GitHub removes it from the merge queue, or it is merged or closed; or a source from wait.list with args as its params say. Each pull request is its own wait, so a session can wait on several. One wake ends the wait, so start it again to keep waiting. End your turn while you wait. Never wait with a sleep loop' },
+  { action: 'wait.start', title: 'Wait on a timer, a script, a pull request or an extension', description: 'Wake this session once. source:"script", args:{code,minutes,hours?} runs Code Mode without a model every 1–1440 whole minutes for 1–168 whole hours (default 24). Return {state} to keep waiting or {wake:"reason"} to finish. An uncaught error or expiry ends the wait and reports why. See wait.list for available sources, limits and a Pool example. Other sources: "timer" with {minutes} (1–1440), "pr" with {url} for a GitHub pull request or GitLab merge request, or an extension with its listed args. Each PR has its own wait for failed or all passing checks, comments, reviews, conflicts, falling behind, queue removal, merge or closure.' },
   { action: 'wait.stop', title: 'Stop a wait', description: 'Stop waitId (a pull request wait\'s waitId is its address), or every wait of this session without it' },
   { action: 'work.name', title: 'Name the task', description: 'Name the worktree\'s or isolated space\'s task for sessionId (default: this session), never a session; a lead\'s name is its session title, so for a lead it renames the session. In title: at most 4 words in the user\'s latest language; rename only for a different task. A user-given name stays. Main checkout and plain folders need no naming. A worktree on an OpenChamber-generated placeholder branch also requires branch, the English branch name after the task, and renames it; any other branch stays' },
+  { action: 'lead.publish', title: 'Send the final answer to Chat', description: 'Lead only. Call without arguments as your last tool on a background turn when the requested work is complete. Write the short result and material limits in your next and final answer. A refusal throws inside a script.' },
+  { action: 'lead.decisions', title: 'Read or record a lead decision', description: 'Lead only. Read newest decisions first, or pass nextBefore as before for older ones. Record your own choice with topic, decision and reason. supersedes replaces a current decision of yours by id. User answers are recorded automatically.' },
   { action: 'lead.brief', title: "Keep the lead's brief", description: 'Only in a lead session. Without parameters it returns the brief. brief replaces the free text (goal, outcomes, rules) and edits changes parts of it; strands sets or closes strands of work by id. The answer says how full the brief is. A refusal throws inside a script' },
-  { action: 'lead.digest', title: "Update the lead's digest", description: 'Only in a lead session. Changes the digest the user reads above the chat: questions and tracks are set or closed by id, news is appended, suggestions replaces the list; what the call leaves out stays. Without parameters it returns the digest. A refusal throws inside a script' },
+  { action: 'lead.digest', title: "Update the lead's digest", description: 'Lead only. Update Overview when something changes: set or close questions and tracks by id, append distinct news or replace suggestions. Write in the user’s language. Name the recognizable feature, where it appears, the effect and remaining limits. Resolve team nicknames at the source or state what is unknown. Keep measurements and conditions exact. Omitted sections stay. Without parameters it returns the digest. A refusal throws inside a script' },
   { action: 'schedule.status', title: 'Check scheduler status', description: 'No parameters', agentExposed: false },
   { action: 'schedule.list', title: 'List scheduled tasks', description: 'Tasks and scheduler status' },
   { action: 'schedule.create', title: 'Create a scheduled task', description: 'Requires name, prompt, one schedule selector, and model unless targetSessionId is set. That session keeps its model and agent unless the task names others, which then become the session\'s. A named model is checked against the catalog when the task is written. runInWorktree (git only) runs each run in a fresh worktree on baseBranch (default HEAD); cleanupWorktree false keeps it. check is a shell command that decides before each run whether there is anything to do' },
@@ -41,7 +50,7 @@ const OPENCHAMBER_CONTROL_ACTIONS = Object.freeze(
 );
 
 const AGENT_EXPOSED_CONTROL_ACTION_DEFINITIONS = OPENCHAMBER_CONTROL_ACTION_DEFINITIONS
-  .filter(({ agentExposed }) => agentExposed !== false);
+  .filter((definition) => !('agentExposed' in definition) || definition.agentExposed !== false);
 const isScheduleAction = ({ action }: { action: string }) => action.startsWith('schedule.');
 
 export const OPENCHAMBER_AGENT_TOOL_ACTION_DEFINITIONS = Object.freeze(
@@ -187,6 +196,23 @@ export const OPENCHAMBER_WORKFLOW_ACTIONS = Object.freeze(
 export const WORKFLOW_ANSWER_TOOL = 'openchamber_workflow_answer';
 
 export const CONTROL_ONLY_PARAMETER_PROPERTIES = Object.freeze({
+  watchId: { type: 'string', description: 'A subscription in this session' },
+  mode: { type: 'string', enum: ['immediate', 'batch', 'intervention', 'overview', 'quota'] },
+  childIds: { type: 'array', items: { type: 'string' }, description: 'IDs of sessions returning reports here' },
+  minutes: { type: 'integer', minimum: 1, maximum: 1440, description: 'Required for batch and overview. Quota defaults to 5.' },
+  cursor: { type: 'string', description: 'Continue after this watch.read cursor' },
+  providerId: { type: 'string', description: 'Provider from usage.read' },
+  window: { type: 'string', description: 'Usage window key from the provider' },
+  remainingPercent: { type: 'number', minimum: 0, maximum: 100 },
+  reset: { type: 'boolean', description: 'Wake on a confirmed usage window reset' },
+  topic: { type: 'string', description: 'lead.decisions: the question settled, up to 200 characters' },
+  decision: { type: 'string', description: 'lead.decisions: what you chose, up to 2000 characters' },
+  reason: { type: 'string', description: 'lead.decisions: why you chose it, up to 2000 characters' },
+  supersedes: { type: 'string', description: 'lead.decisions: id of the decision this replaces' },
+  directionId: { type: 'string', description: 'session.create (ownWork), session.send and session.fork with returnResult: attribute this prompt to an open lead.digest track. lead.decisions: related track id.' },
+  before: { type: 'integer', minimum: 1, description: 'lead.decisions: nextBefore from the previous page' },
+  poolId: { type: 'string', description: 'The pool returned by pool.create' },
+  pool: { type: 'object', description: 'Pool inputs as described by the action', additionalProperties: true },
   url: { type: 'string', description: 'session.unlink: the address of the link to remove' },
   identifier: { type: 'string', description: 'session.unlink: the identifier of the link to remove, when no url' },
   source: { type: 'string', description: 'wait.start: "timer", "script", "pr", or <extension>/<wait> as wait.list names it' },
@@ -205,8 +231,14 @@ export const CONTROL_ONLY_PARAMETER_PROPERTIES = Object.freeze({
   },
   tracks: {
     type: 'array',
-    items: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, line: { type: 'string' }, sessionId: { type: 'string' }, close: { type: 'boolean' } }, required: ['id'] },
-    description: 'lead.digest: tracks to change, the others stay, at most 12 open. { id, title, line, sessionId? } sets or replaces a track; { id, close: true } removes a finished one. id is a short name such as relay-push. title names the work in plain words (60 characters), line says where it stands (200), and sessionId is the child working on it',
+    items: { type: 'object', properties: {
+      id: { type: 'string' }, title: { type: 'string' }, line: { type: 'string' }, sessionId: { type: 'string' }, close: { type: 'boolean' },
+      assignmentIds: { type: 'array', items: { type: 'string' }, description: 'Earlier assignmentId values returned by dispatch, including their measured work' },
+      reportIds: { type: 'array', items: { type: 'string' }, description: 'Earlier Overview evidence ids, citations only' },
+      goal: { type: 'string' }, sessionIds: { type: 'array', items: { type: 'string' } }, poolIds: { type: 'array', items: { type: 'string' } },
+      results: { type: 'array', items: { type: 'string' } },
+    }, required: ['id'] },
+    description: 'lead.digest: up to 12 open directions. Set id, title (60 characters), line (current effect and remaining limitation, 200), goal (expected outcome), sessionId or sessionIds and poolIds. Keep IDs and worker statuses out of prose. Append each verified result once. Close with {id, close:true, line, results}, replacing any earlier wait. Keep each id for the same work.',
   },
   questions: {
     type: 'array',
@@ -215,6 +247,7 @@ export const CONTROL_ONLY_PARAMETER_PROPERTIES = Object.freeze({
       properties: {
         id: { type: 'string' },
         title: { type: 'string', description: 'What is being decided, at most 120 characters' },
+        directionId: { type: 'string', description: 'Track id this answer belongs to, if any' },
         about: { type: 'string', description: 'Which part of the product this is and what is being done to it, for a reader who was not in this session; 40 to 800 characters' },
         question: { type: 'string', description: 'At most 300 characters' },
         options: {
@@ -228,7 +261,7 @@ export const CONTROL_ONLY_PARAMETER_PROPERTIES = Object.freeze({
       },
       required: ['id'],
     },
-    description: 'lead.digest: question cards to change, the others stay, at most 12 open. A card with an id sets or replaces one; { id, close: true } removes one that no longer needs the user. id is a short name such as relay-protocol',
+    description: 'lead.digest: only decisions the user must make. Name the visible feature and where it is, then explain what each choice changes in the user’s language. Set or replace a card by id; { id, close: true } removes one. Other cards stay, at most 12 open.',
   },
   news: { type: 'array', items: { type: 'string' }, description: 'lead.digest: lines to append, one per thing that changed, each at most 400 characters; the newest 30 are kept' },
   suggestions: { type: 'array', items: { type: 'string' }, description: 'lead.digest: replaces the list; at most 3 lines, work worth doing outside what the user gave you, with why' },
@@ -324,7 +357,7 @@ export const resolveAgentToolAction = (requested: string | null, toolName: strin
   };
 };
 
-export const OPENCHAMBER_USER_ACTIONS = Object.freeze(['lead.handover', 'lead.answer', 'lead.avatar']);
+export const OPENCHAMBER_USER_ACTIONS = Object.freeze(['lead.handover', 'lead.answer', 'lead.avatar', 'lead.overview', 'lead.readBrief', 'lead.poolDetails', 'lead.refreshOverview', 'lead.strategy']);
 
 export const OPENCHAMBER_ALL_ACTIONS = Object.freeze([
   ...OPENCHAMBER_USER_ACTIONS,
