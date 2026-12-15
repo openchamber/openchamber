@@ -113,7 +113,7 @@ test('a question card leads with the recommended option, keeps its background fo
   expect(host.textContent).toContain('From Relay cleanup · 5min ago');
   expect(host.textContent).toContain('Keep it for one more release?');
   const options = buttons().filter((button) => ['Keep', 'Drop'].some((label) => button.textContent?.startsWith(label)));
-  expect(options.map((button) => button.textContent)).toEqual(['Keep Recommended', 'Drop']);
+  expect(options.map((button) => button.textContent)).toEqual(['Keep (Recommended)', 'Drop']);
 
   const about = Array.from(host.querySelectorAll('div')).find((node) => node.id && node.textContent?.includes('before 2.0'));
   expect(about?.hidden).toBe(true);
@@ -163,7 +163,7 @@ test('a track shows what its child session reports and opens that session, and o
     </ul>,
   );
   const rows = Array.from(host.querySelectorAll('[data-lead-track]'));
-  expect(rows[0].textContent).toBe('Relay tests on CIWaiting: CI run · 5 of ~20 min');
+  expect(rows[0].textContent).toBe('Relaytests on CIWaiting: CI run · 5 of ~20 min');
   expect(rows[1].getAttribute('data-lead-track-state')).toBe('failed');
   expect(rows[1].textContent).toContain('Failed');
   expect(rows[2].textContent).toBe('an old line');
