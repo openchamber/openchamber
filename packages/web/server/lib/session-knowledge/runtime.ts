@@ -17,7 +17,7 @@ import { hasMessage, isNonEmptyString, isOpenChamberMetadata, isSessionMetadata,
 import { z } from 'zod';
 import type { PinCopy } from './contracts.js';
 
-import { UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
+import { UI_BLOCKS_ASKING_GUIDANCE, UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
 import { LEAD_GUIDANCE, leadBriefEntry } from '../session-lead/guidance.js';
 import { readLead } from '../session-lead/metadata.js';
 import { createKeyedSerializer } from '../fs/text-write.js';
@@ -126,15 +126,23 @@ export const directToolsGuidance = (names: string[]) => (names.length === 1
   ? `${names[0]} is a direct tool call: never call it from inside a Code Mode execute script, where it does not exist.`
   : `${names.join(', ')} are direct tool calls: never call them from inside a Code Mode execute script, where they do not exist.`);
 
-export const RENDER_PAGE_GUIDANCE = "The openchamber_render tool draws an HTML page inline in the chat, above your reply."
+const SHOW_PAGE_GUIDANCE = "The openchamber_render tool draws an HTML page inline in the chat, above your reply."
   + " Use it for what UI blocks cannot show: how something looks (a proposed interface change, before and after, layout options),"
   + " or a custom drawing the block components do not cover. Never for data: charts, tables and comparisons are UI blocks, even when the user asks to see them."
   + " At most one page per answer."
   + " A mockup of the user's own project takes its look from that project's code (theme tokens, CSS variables, styles), not from OpenChamber's theme."
-  + " Draw a page that only shows right before your final reply, and keep the reply to what the page does not show."
+  + " Draw a page that only shows right before your final reply, and keep the reply to what the page does not show.";
+
+export const RENDER_PAGE_GUIDANCE = SHOW_PAGE_GUIDANCE
   + " A choice that sets the direction of the work goes through ui with awaitAnswer (see UI blocks);"
   + " a choice between visual designs, through an html page with awaitAnswer."
   + " When the rest of the task does not wait on the choice, send answerLater instead of awaitAnswer and keep working: the answer arrives later as a message.";
+
+export const LEAD_ASKING_GUIDANCE = 'Asking the user: a decision goes on a lead.digest question card, never in a block of your reply or the question tool.'
+  + ' When the answer needs what a card cannot hold, such as a visual comparison or typed fields, use openchamber_render with answerLater:'
+  + ' the call returns at once, so reports keep reaching you while the page is open.';
+
+const LEAD_UI_BLOCKS_GUIDANCE = UI_BLOCKS_GUIDANCE.replace(UI_BLOCKS_ASKING_GUIDANCE, () => LEAD_ASKING_GUIDANCE);
 
 const buildMemoryBlock = ({ global, project, enabled = false, complete = false }: MemoryIndex) => {
   if (global.length === 0 && project.length === 0) {
@@ -256,8 +264,8 @@ const buildGuidance = ({ linking, naming, rendering, secrets, workflows, project
     linking && naming ? WORK_NAME_GUIDANCE : '',
     linking && !lead ? DISPATCH_GUIDANCE : '',
     linking && !lead ? WAKE_REPLY_GUIDANCE : '',
-    rendering ? UI_BLOCKS_GUIDANCE : '',
-    rendering ? RENDER_PAGE_GUIDANCE : '',
+    rendering ? (lead ? LEAD_UI_BLOCKS_GUIDANCE : UI_BLOCKS_GUIDANCE) : '',
+    rendering ? (lead ? SHOW_PAGE_GUIDANCE : RENDER_PAGE_GUIDANCE) : '',
     rendering ? REPLY_COMMAND_GUIDANCE : '',
     secrets ? SECRET_REQUEST_GUIDANCE : '',
     workflows && !lead ? WORKFLOW_GUIDANCE : '',

@@ -529,6 +529,17 @@ proposal built from the user's favorites, recent models and limits, so the
 user answers "yes" or changes one line, and it keeps the agreement in the
 brief, so it survives compaction.
 
+### Why authority comes first and constraints carry their scope
+
+With the lead's mandate described as "routine matters" far below the
+procedures, a lead took an unfamiliar technical choice for the user's, passed
+its children's questions on, and applied a limit kept for other work as a ban.
+So what it decides stands before the procedures, an earlier constraint is
+checked at its source before it is carried over, and the brief keeps whose it
+is and what it covers. Leave to work autonomously was not made a blanket
+approval: a prohibition that does cover the work, a refusal and the model
+agreement stay the user's to lift.
+
 ### Why the rules are ordered by what woke the lead
 
 A lead's turns start from five things: a new goal, the user's question or
@@ -611,9 +622,10 @@ say that a child that ended its turn has stopped, because a lead read
 ### Why a lead gets no general dispatch, wake and workflow guidance
 
 Those texts tell an ordinary session to do small work itself, to repeat what
-waits on the user in every reply after a wake, and never to start a workflow
-unasked. A lead's rules say the opposite on all three: work goes out, the
-digest holds what waits, and a lead starts a workflow its direction needs.
+waits on the user in every reply after a wake, and to ask through forms and
+pages that hold the turn. A lead's rules differ: work goes out, the digest
+holds what waits, and questions go on its cards. A workflow still needs the
+user's agreement to its plan and models, which the lead's own rules say.
 Both in one context, models followed whichever they read last, so a lead
 gets its own rules only (`buildGuidance` in `../session-knowledge/`).
 

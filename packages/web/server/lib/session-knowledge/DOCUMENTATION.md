@@ -348,7 +348,10 @@ per phase in the same message and starts the run once the user agrees to them:
 without a model named every agent runs on the session's own model, often the
 most expensive one, and dozens of those cost many times a cheap model. A lead gets none of `DISPATCH_GUIDANCE`, `WAKE_REPLY_GUIDANCE` and
 `WORKFLOW_GUIDANCE`: its own rules cover the same ground the other way round
-(`../session-lead/DOCUMENTATION.md`).
+(`../session-lead/DOCUMENTATION.md`). It keeps the block language and the page
+rules, with the part on asking replaced by `LEAD_ASKING_GUIDANCE`: a lead asks
+on its question cards, and a waiting page or form would hold its turn while its
+children report.
 
 ## Other machines
 

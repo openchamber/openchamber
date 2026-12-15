@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
-import { DISPATCH_GUIDANCE, KNOWLEDGE_ENTRY_KEYS, RENDER_PAGE_GUIDANCE, REPLY_COMMAND_GUIDANCE, SECRET_REQUEST_GUIDANCE, SESSION_LINK_GUIDANCE, WAIT_GUIDANCE, WAKE_REPLY_GUIDANCE, WORK_NAME_GUIDANCE, WORKFLOW_GUIDANCE, PROJECT_ACTIONS_GUIDANCE, MACHINES_GUIDANCE, WORKFLOW_MACHINES_GUIDANCE, buildKnowledgeEntries, createSessionKnowledgeRuntime, directToolsGuidance } from './runtime.js';
-import { UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
+import { DISPATCH_GUIDANCE, KNOWLEDGE_ENTRY_KEYS, LEAD_ASKING_GUIDANCE, RENDER_PAGE_GUIDANCE, REPLY_COMMAND_GUIDANCE, SECRET_REQUEST_GUIDANCE, SESSION_LINK_GUIDANCE, WAIT_GUIDANCE, WAKE_REPLY_GUIDANCE, WORK_NAME_GUIDANCE, WORKFLOW_GUIDANCE, PROJECT_ACTIONS_GUIDANCE, MACHINES_GUIDANCE, WORKFLOW_MACHINES_GUIDANCE, buildKnowledgeEntries, createSessionKnowledgeRuntime, directToolsGuidance } from './runtime.js';
+import { UI_BLOCKS_ASKING_GUIDANCE, UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
 import { createManagedSessionKnowledgeRuntime } from './managed-runtime.js';
 
 const DIRECTORY = '/work/project';
@@ -880,6 +880,18 @@ describe('lead', () => {
       expect(entries[KNOWLEDGE_ENTRY_KEYS.lead]).toBe('');
       expect(entries[KNOWLEDGE_ENTRY_KEYS.leadBrief]).toBe('');
     }
+  });
+
+  test('gives a lead one way to ask and everyone else the general forms', () => {
+    const guidanceFor = (lead) => buildKnowledgeEntries({ ...base, linking: true, rendering: true, lead })[KNOWLEDGE_ENTRY_KEYS.guidance];
+    const lead = guidanceFor({ brief: null });
+    expect(lead).toContain(LEAD_ASKING_GUIDANCE);
+    expect(lead).not.toContain(UI_BLOCKS_ASKING_GUIDANCE);
+    expect(lead).not.toContain('awaitAnswer');
+    const plain = guidanceFor(null);
+    expect(plain).toContain(UI_BLOCKS_GUIDANCE);
+    expect(plain).toContain(RENDER_PAGE_GUIDANCE);
+    expect(plain).not.toContain(LEAD_ASKING_GUIDANCE);
   });
 
   test('leaves the lead entries as they are when the session or its brief cannot be read', () => {
