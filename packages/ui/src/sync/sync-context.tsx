@@ -37,9 +37,8 @@ import { subscribeSpaceCatalogs } from "./space-catalog-sync"
 import { subscribeSpaceSessionProject } from "./space-session-project"
 import { useConfigStore } from "@/stores/useConfigStore"
 import { areChildSessionsWindowed, learnChildSessionsWindow, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
-import { spaceIdOfLocation, upstreamKeyOf, type UpstreamKey } from "@/lib/locations/location"
+import { spaceIdOfLocation } from "@/lib/locations/location"
 import { isDirectoryOffline } from "@/lib/locations/liveness"
-import { followUpstreamStream } from "./upstream-stream-follow"
 import { traitsOf } from "@/lib/locations/traits"
 import { isDirectoryOfKnownSpace, knownSpaceIds, refreshSpacesJourney, spaceIdsGone, spacesRuntimeGeneration, useSpacesStore } from "@/lib/spaces/spaces-store"
 import { toast } from "@/components/ui"
@@ -69,7 +68,7 @@ import { listSessionPage } from "./session-page-listing"
 import { enqueueSessionMaterialization } from "./session-materialization-recovery"
 import { statusPollingDirectories, resyncDirectorySessionStatuses, needsSnapshotAfterStatusPoll, getActiveSessionCandidateIds, getLiveSessionCandidateIds, pollMachineStatuses, retireStatusPolls } from "./session-status-recovery"
 import { isDirectoryExternallyViewed, isSessionCacheViewed } from "./viewed-sessions"
-import { recoverDirectoriesAfterGap, resyncDirectoryAfterReconnect, reconcileActivityAfterGap } from "./session-reconnect-recovery"
+import { recoverDirectoriesAfterGap, resyncDirectoryAfterReconnect, createUpstreamStreamHandler } from "./session-reconnect-recovery"
 import { resyncBlockingRequestsForActiveDirectory, resyncDetachedChildRequests } from "./blocking-request-recovery"
 import { dormantLocations, wakeDormantLocations } from "./dormant-locations"
 import { isUiFocused } from "./surface-notifications"
@@ -567,17 +566,7 @@ export function SyncProvider(props: {
           publishDirectoryEventBatch(batch)
         }
       },
-      onUpstreamStream: (stream) => {
-        followUpstreamStream(stream, runtimeKey)
-        if (stream.status !== "gap" && !(stream.status === "connected" && stream.wasReady)) return
-        const owner: UpstreamKey = stream.kind === "node" ? `node:${stream.nodeId}` : `space:${stream.spaceId}`
-        retireStatusPolls(owner)
-        void reconcileActivityAfterGap(childStores, owner)
-        messageLoader.markHistoryStale(dir => upstreamKeyOf(dir) === owner)
-        for (const dir of childStores.children.keys()) {
-          if (upstreamKeyOf(dir) === owner) triggerDirectoryResync(dir, "stream-reconnect")
-        }
-      },
+      onUpstreamStream: createUpstreamStreamHandler(runtimeKey, childStores, messageLoader, triggerDirectoryResync),
       onSpaceProgress: (progress) => {
         const known = useSpacesStore.getState().noteProgress(progress)
         if (known && progress.step !== "ready" && progress.step !== "failed") return
