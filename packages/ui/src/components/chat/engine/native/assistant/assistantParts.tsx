@@ -118,7 +118,7 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                 const key = `${messageId}:${id}`;
                 seen.add(key);
                 // SAFETY: Each key starts with a distinct renderer kind; that renderer owns its entry until disposal.
-                let view = (parts.get(key) ?? motions.revive(key)) as T | undefined;
+                let view = parts.get(key) as T | undefined;
                 if (!view) {
                     view = create();
                     motions.enter(view.node);
@@ -255,10 +255,10 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
             for (const [id, view] of parts) {
                 if (seen.has(id)) continue;
                 parts.delete(id);
-                motions.leave(id, view);
+                motions.leave(view);
             }
             if (!placedActions && input.actions?.parentNode === content) input.actions.remove();
-            patchChildren(content, motions.keepPlace(content, answer), end);
+            patchChildren(content, answer, end);
             motions.settle();
             textRef.current = lastText;
             return lastTextIndex;

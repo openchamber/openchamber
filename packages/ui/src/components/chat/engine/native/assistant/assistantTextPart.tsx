@@ -56,11 +56,12 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
     let growth: HeightMotion | null = null;
 
     function paintGrowing(force = false) {
-        const shown = !growth && element.isConnected && display !== undefined && !isInvisibleText(display) && !prefersReducedMotion();
-        const before = shown ? element.getBoundingClientRect().height : 0;
+        const movable = !growth && !prefersReducedMotion();
+        const shown = element.isConnected && display !== undefined && !isInvisibleText(display);
+        const before = movable && shown ? element.getBoundingClientRect().height : 0;
         const shownBefore = display;
         paint(force);
-        if (!shown || before <= 0 || display === shownBefore || !element.isConnected) return;
+        if (!movable || display === shownBefore || !element.isConnected || (shown && before <= 0)) return;
         growth = new HeightMotion({
             element,
             from: before,

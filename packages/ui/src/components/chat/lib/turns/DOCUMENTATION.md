@@ -335,14 +335,15 @@ how many steps it took, so a line is never empty.
 A live group or turn line changes with every call ("Ran 1 command" to "Ran 2
 commands · Explored codebase", "Working…" to "Worked · …"), and swapping the
 text made the line flicker and the control after it jump. The maintainer's
-decision is that the label moves the way a counter does. The views describe
+decision is that clauses come and go smoothly but a number changes at once:
+the digits used to roll in masked wheels with a gliding width, written about
+44 frames a second for a value that changes once per call, and the maintainer
+never asked for counters to move. The views describe
 the label as clauses built from the summary's tokens (`ActivityPhrase`: its
 i18n key and count), not from the English text, and `diffFoldLabel`
 (`engine/native/rows/foldLabel.ts`) compares two updates: a count whose
-template keeps its text before the number rolls the digits that changed, each
-in its own masked wheel, and dissolves only the changed end of a plural (the
-whole word in scripts whose letters join, where a split would break the
-shaping); a translation that moves the number (`Виконано 1 команду` to
+template keeps its text before the number is the same clause and is swapped
+in place with no motion; a translation that moves the number (`Виконано 1 команду` to
 `Виконано команд: 2`) is a change of words. A new clause is revealed toward the
 line's end behind a 16 px feather with its separator, a clause that leaves
 fades and closes, and new words at the head of the label cross-fade the whole

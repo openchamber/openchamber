@@ -15,7 +15,7 @@ afterAll(async () => {
     await dom.restore();
 });
 
-test('a part that leaves stays where it was while it collapses', () => {
+test('a part that leaves goes at once, without holding its place', () => {
     const content = document.createElement('div');
     const [first, leaving, last] = ['a', 'l', 'b'].map((name) => {
         const node = document.createElement('div');
@@ -24,9 +24,11 @@ test('a part that leaves stays where it was while it collapses', () => {
     });
     const end = document.createComment('');
     content.append(first, leaving, last, end);
+    let disposed = false;
     const motions = partMotion.createPartMotions<{ node: ChildNode; dispose(): void }>();
     motions.settle();
-    motions.leave('l', { node: leaving, dispose: () => {} });
-    domModule.patchChildren(content, motions.keepPlace(content, [first, last]), end);
-    expect([...content.children].map((node) => (node instanceof HTMLElement ? node.dataset.part : ''))).toEqual(['a', 'l', 'b']);
+    motions.leave({ node: leaving, dispose: () => { disposed = true; } });
+    domModule.patchChildren(content, [first, last], end);
+    expect([...content.children].map((node) => (node instanceof HTMLElement ? node.dataset.part : ''))).toEqual(['a', 'b']);
+    expect(disposed).toBe(true);
 });

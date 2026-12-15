@@ -24,7 +24,11 @@ send preview requests through the message's list overlay.
   and the text lands with it. A block that lands while the part is on screen
   does not appear at its full height: the part grows from its old height to
   the new one on the row spring (`HeightMotion`, 0.32 s, its bottom edge
-  feathered), and blocks landing meanwhile extend the same motion. The end
+  feathered), and blocks landing meanwhile extend the same motion. A part
+  whose text was still invisible when it entered (a hosted model that waits
+  seconds for its first token) grows from nothing when its first text shows:
+  the motion its row slot started ran out at zero height while it waited, and
+  the text then landed in one frame and threw the following transcript up. The end
   follow pins the scroll to the end each frame, so the transcript rises with
   the growing part (`lib/scroll`, *Why the follow pins and the content
   moves*). While a selection touches the part, it does not repaint (a

@@ -596,9 +596,13 @@ settings that chose them. A stored `chatRenderMode: 'sorted'` has one effect
 left: it stops a stored Expanded mode from turning `keepEarlierReplies` on
 (`parseKeepEarlierReplies` in `lib/settings/parsers.ts`).
 
-When the window of a still growing group moves down a row, the row that
-leaves its top shrinks out while the new one grows in at its end
-(`engine/native/assistant/partMotion.ts`, skipped with reduced motion).
+When the window of a still growing group moves down a row, the new row grows
+in at its end (`engine/native/assistant/partMotion.ts`, skipped with reduced
+motion) and the row that leaves its top goes at once. It used to shrink out
+on the same spring: that wrote a height and cost a layout on every moving
+frame of a tool-heavy turn (main thread 4.7% to 6.8%, layouts 7 to 30 a
+second on a 40-tool fixture) for a 16 px line, and the maintainer chose the
+one-frame step instead.
 
 A long turn is several list rows: a row per piece of a step, a step that ran
 dozens of calls cut every 24 parts, and a long answer cut between its blocks

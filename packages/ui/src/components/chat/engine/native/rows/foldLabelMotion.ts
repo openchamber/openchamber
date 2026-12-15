@@ -1,6 +1,6 @@
 import { prefersReducedMotion } from '@/lib/layoutAnimation';
 import { onEachFrame } from '@/lib/timing/onEachFrame';
-import { diffFoldLabel, sharedStart, type ClauseChange, type ClauseExit, type CountChange, type FoldClause, type FoldCount } from './foldLabel';
+import { diffFoldLabel, type ClauseChange, type ClauseExit, type FoldClause } from './foldLabel';
 
 export type FoldClauseDom = {
     readonly clause: FoldClause;
@@ -14,12 +14,9 @@ export type FoldLabelDom = { readonly nodes: readonly Node[]; readonly clauses: 
 const OMEGA = (2 * Math.PI) / 0.3;
 const FEATHER = 16;
 const REVEAL_FADE_MS = 120;
-const WIDTH_WRITE_STEP_PX = 0.1;
 const OUT_MS = 90;
 const IN_DELAY_MS = 60;
 const IN_MS = 90;
-const STRIP = Array.from({ length: 21 }, (_, index) => String(index % 10)).join('\n');
-const DIGIT_MASK = 'linear-gradient(to bottom, transparent, #000 20%, #000 80%, transparent)';
 
 class Spring {
     constructor(public value: number, public target: number, public velocity = 0) {}
@@ -72,8 +69,7 @@ const ROW = 'display:flex;align-items:center;column-gap:0.375rem';
 type Carry =
     | { kind: 'reveal'; frontier: Spring; start: number }
     | { kind: 'fade'; width: Spring; ghost: HTMLElement; start: number }
-    | { kind: 'exit'; width: Spring; ghost: HTMLElement; start: number; exit: ClauseExit }
-    | { kind: 'digit'; position: Spring; width: Spring; start: number };
+    | { kind: 'exit'; width: Spring; ghost: HTMLElement; start: number; exit: ClauseExit };
 
 interface Piece {
     readonly key: string;
@@ -210,157 +206,6 @@ class ExitPiece implements Piece {
     }
 }
 
-const rollStart = (from: number | null, to: number | null, rising: boolean): [number, number] => {
-    const source = from ?? to ?? 0;
-    const target = to ?? from ?? 0;
-    if (rising) return [source, target >= source ? target : target + 10];
-    return [source + (target > source ? 10 : 0), target];
-};
-
-const retarget = (position: Spring, to: number, rising: boolean): void => {
-    if (rising) {
-        position.value = ((position.value % 10) + 10) % 10;
-        if (position.value > 9.5) position.value -= 10;
-        position.target = to >= position.value - 0.5 ? to : to + 10;
-    } else {
-        position.value = (((position.value % 10) + 10) % 10) + 10;
-        position.target = to + 10 <= position.value + 0.5 ? to + 10 : to;
-    }
-};
-
-class DigitCell {
-    readonly cell: HTMLSpanElement;
-    private readonly strip: HTMLSpanElement;
-    private position: Spring;
-    private width: Spring | null;
-    private height = 0;
-    private writtenWidth = Number.NaN;
-    private readonly start: number;
-
-    constructor(readonly key: string, private readonly from: number | null, private readonly to: number | null, rising: boolean, now: number, carry: Carry | undefined) {
-        this.strip = span('position:absolute;top:0;inset-inline-start:0;display:block;white-space:pre', document.createTextNode(STRIP));
-        const sizer = span('visibility:hidden', document.createTextNode(String(to ?? from ?? 0)));
-        this.cell = span(`${INLINE_BOX};position:relative`, sizer, this.strip);
-        setMask(this.cell, DIGIT_MASK);
-        const carried = carry?.kind === 'digit' ? carry : null;
-        if (carried) {
-            this.position = carried.position;
-            if (to !== null) retarget(this.position, to, rising);
-        } else {
-            const [value, target] = rollStart(from, to, rising);
-            this.position = new Spring(value, target);
-        }
-        this.width = carried?.width ?? null;
-        this.start = carried?.start ?? now;
-    }
-
-    private glyphWidth(digit: number): number {
-        const text = this.strip.firstChild;
-        if (!(text instanceof Text)) return 0;
-        const range = document.createRange();
-        range.setStart(text, digit * 2);
-        range.setEnd(text, digit * 2 + 1);
-        return range.getBoundingClientRect().width;
-    }
-
-    measure(): void {
-        this.height = this.cell.offsetHeight;
-        const next = this.to === null ? 0 : this.glyphWidth(this.to);
-        if (!this.width) this.width = new Spring(this.from === null ? 0 : this.glyphWidth(this.from), next);
-        this.width.target = next;
-    }
-
-    write(now: number, dt: number): boolean {
-        const width = this.width;
-        if (!width) return true;
-        this.position.step(dt);
-        width.step(dt);
-        const shown = Math.max(width.value, 0);
-        if (Math.abs(shown - this.writtenWidth) >= WIDTH_WRITE_STEP_PX) {
-            this.writtenWidth = shown;
-            this.cell.style.width = `${shown}px`;
-        }
-        this.strip.style.transform = `translateY(${-this.position.value * this.height}px)`;
-        const elapsed = now - this.start;
-        if (this.to === null) this.cell.style.opacity = String(fadeOut(elapsed));
-        else if (this.from === null) this.cell.style.opacity = String(clamp01(elapsed / REVEAL_FADE_MS));
-        return !(this.position.settled(0.01) && width.settled(0.5) && elapsed >= REVEAL_FADE_MS);
-    }
-
-    carry(into: Map<string, Carry>): void {
-        if (this.width) into.set(this.key, { kind: 'digit', position: this.position, width: this.width, start: this.start });
-    }
-}
-
-type SlotMotion = { readonly slot: number; readonly from: FoldCount; readonly to: FoldCount; readonly change: CountChange | undefined };
-
-class CountPiece implements Piece {
-    private readonly swaps: { readonly original: Text; readonly shown: HTMLElement }[] = [];
-    private readonly cells: DigitCell[] = [];
-    private readonly fades: FadePiece[] = [];
-
-    constructor(readonly key: string, texts: readonly Text[], slots: readonly SlotMotion[], now: number, carry: ReadonlyMap<string, Carry>) {
-        for (const { slot, from, to, change } of slots) {
-            const original = texts[slot];
-            if (!original?.parentNode) continue;
-            const rising = change?.rising ?? to.value >= from.value;
-            const digits = span('unicode-bidi:isolate;direction:ltr');
-            const before = String(from.value);
-            const after = String(to.value);
-            const length = Math.max(before.length, after.length);
-            for (let position = length - 1; position >= 0; position--) {
-                const a = position < before.length ? Number(before[before.length - 1 - position]) : null;
-                const b = position < after.length ? Number(after[after.length - 1 - position]) : null;
-                const key = `${this.key}:${slot}:${position}`;
-                const carried = carry.get(key);
-                if (a === b && !carried) {
-                    if (b !== null) digits.append(document.createTextNode(String(b)));
-                    continue;
-                }
-                const cell = new DigitCell(key, a, b, rising, now, carried);
-                this.cells.push(cell);
-                digits.append(cell.cell);
-            }
-            const common = sharedStart(from.suffix, to.suffix);
-            const tail = document.createTextNode(to.suffix.slice(common));
-            const shown = span('', document.createTextNode(to.prefix), digits, document.createTextNode(to.suffix.slice(0, common)), tail);
-            original.parentNode.replaceChild(shown, original);
-            this.swaps.push({ original, shown });
-            const suffixKey = `${this.key}:${slot}:suffix`;
-            const carriedSuffix = carry.get(suffixKey);
-            if (from.suffix !== to.suffix || carriedSuffix) {
-                this.fades.push(new FadePiece(suffixKey, [tail], () => ghostOf(GHOST_INLINE, [document.createTextNode(from.suffix.slice(common))]), now, carriedSuffix, false));
-            }
-        }
-    }
-
-    get empty(): boolean {
-        return this.swaps.length === 0;
-    }
-
-    measure(): void {
-        for (const cell of this.cells) cell.measure();
-        for (const fade of this.fades) fade.measure();
-    }
-
-    write(now: number, dt: number): boolean {
-        let running = false;
-        for (const cell of this.cells) running = cell.write(now, dt) || running;
-        for (const fade of this.fades) running = fade.write(now, dt) || running;
-        return running;
-    }
-
-    restore(): void {
-        for (const fade of this.fades) fade.restore();
-        for (const { original, shown } of this.swaps) shown.parentNode?.replaceChild(original, shown);
-    }
-
-    carry(into: Map<string, Carry>): void {
-        for (const cell of this.cells) cell.carry(into);
-        for (const fade of this.fades) fade.carry(into);
-    }
-}
-
 const active = new Set<FoldLabelMotion>();
 let stopLoop: (() => void) | null = null;
 
@@ -454,18 +299,6 @@ export class FoldLabelMotion {
             const body = dom.body;
             this.pieces.push(new ExitPiece(`leadexit:${id}`, { id, after: null, before: id }, () => ghostOf(`${INLINE_BOX};pointer-events:none`, leadGhost), (node) => body.parentNode?.insertBefore(node, body), now, carry.get(`leadexit:${id}`)));
         }
-        if (!previous) return;
-        const changes = item.kind === 'count' ? item.counts : [];
-        const slots: SlotMotion[] = [];
-        dom.clause.counts.forEach((to, slot) => {
-            const change = changes.find((candidate) => candidate.slot === slot);
-            const carried = [...carry.keys()].some((key) => key.startsWith(`count:${id}:${slot}:`));
-            const from = previous.clause.counts[slot] ?? to;
-            if (change || carried) slots.push({ slot, from: change ? from : to, to, change });
-        });
-        if (slots.length === 0) return;
-        const piece = new CountPiece(`count:${id}`, dom.counts, slots, now, carry);
-        if (!piece.empty) this.pieces.push(piece);
     }
 
     private place(node: HTMLElement, exit: ClauseExit, nextById: ReadonlyMap<string, FoldClauseDom>): void {
