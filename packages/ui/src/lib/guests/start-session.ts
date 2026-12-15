@@ -23,6 +23,7 @@ import { resolveWorktreeStartDirectory } from '@/lib/worktrees/worktreeStartDire
 import { getWorktreeSetupWaitEnabled } from '@/lib/openchamberConfig';
 import { resolveWorktreeSetupCommands } from '@/lib/sharedTrustConfirmation';
 import { guestProject, guestProjectWorktrees } from './workspace';
+import { requestGuestPageLeave, type GuestPageLeaveDecision } from './page-dirty';
 import { normalizePath } from '@/lib/pathNormalization';
 import { isAutoModel } from '@/lib/routing/autoModel';
 import { isReviewSession } from '@/lib/sessionReviewMetadata';
@@ -441,6 +442,20 @@ export const startGuestSession = async (args: {
     if (cancelled) throw new HostRequestError('DISCONNECTED', 'The connected server changed.');
     args.assertAuthorized();
   };
+  let leaveDecision: GuestPageLeaveDecision = { allowed: true, run: (fn) => fn() };
+  if (navigation === 'open') {
+    try {
+      leaveDecision = await requestGuestPageLeave();
+      assertCurrent();
+    } catch (error) {
+      unsubscribe();
+      throw error;
+    }
+    if (!leaveDecision.allowed) {
+      unsubscribe();
+      throw new HostRequestError('HOST_REJECTED', 'The user chose to stay on the current page with unsaved changes.');
+    }
+  }
   let failure: 'bootstrap-failed' | 'session-create-failed' = 'session-create-failed';
   let linked = true;
   let createdDirectory = directory ?? '';
@@ -515,7 +530,11 @@ export const startGuestSession = async (args: {
         return sendGuestFirstMessage(sessionId, directory, text, sendSelection);
       },
       closeSurfaces: () => {
-        if (navigation === 'open') useUIStore.getState().closeMainSurfaces();
+        if (navigation === 'open') {
+          leaveDecision.run(() => {
+            useUIStore.getState().closeMainSurfaces();
+          });
+        }
       },
     });
 

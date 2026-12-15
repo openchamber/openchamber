@@ -10,6 +10,7 @@ import { isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { isChatCoveredByPage, useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { setSessionWorkState } from '@/sync/session-actions';
 import { settleRunningOperatorChildren } from '@/sync/operator-children-done';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -62,9 +63,11 @@ export function useRunWork(run: MultiRunSummary, laneNodes: readonly SessionNode
       void vscodeApi.executeCommand('openchamber.openSessionInEditor', fusionId, title);
       return;
     }
-    useUIStore.getState().closeMainSurfaces();
-    useSessionUIStore.getState().setCurrentSession(fusionId, useGlobalSessionsStore.getState().entityById.get(fusionId)?.directory ?? null);
-    onNavigate();
+    guardGuestPageLeave(() => {
+      useUIStore.getState().closeMainSurfaces();
+      useSessionUIStore.getState().setCurrentSession(fusionId, useGlobalSessionsStore.getState().entityById.get(fusionId)?.directory ?? null);
+      onNavigate();
+    });
   };
   const toggleWork = async (): Promise<void> => {
     if (busy) return;

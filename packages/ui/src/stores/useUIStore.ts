@@ -12,6 +12,7 @@ import { createPreferenceActions } from './ui/preferenceActions';
 import { createModelActions } from './ui/modelActions';
 import { createNotificationActions } from './ui/notificationActions';
 import { createAgentActions } from './ui/agentActions';
+import { connectOpenGuestPageReader } from '@/lib/guests/page-dirty';
 
 export type { PendingDiffScope } from './ui/types';
 export { clampContextEditorTreeWidth } from './ui/preferences';
@@ -48,4 +49,11 @@ export const useUIStore = create<UIStore>()(
     ),
     { name: 'ui-store' },
   ),
+);
+
+connectOpenGuestPageReader(
+  () => useUIStore.getState().openGuestPageId,
+  (listener) => useUIStore.subscribe((state, prev) => {
+    if (state.openGuestPageId !== prev.openGuestPageId) listener();
+  }),
 );

@@ -355,6 +355,7 @@ export const answerGuestMessage = async (
     case 'file-change':
     case 'file-save':
     case 'file-unsupported':
+    case 'page-dirty':
     case 'generate-late-listen':
       return null;
     case 'toast':

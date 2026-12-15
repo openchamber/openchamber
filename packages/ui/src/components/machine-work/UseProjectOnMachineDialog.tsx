@@ -22,6 +22,7 @@ import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 import { MachinePicker } from './MachinePicker';
 import { openMachineWorkDialog, type ProjectUseNext } from './machineWorkDialogState';
@@ -77,9 +78,11 @@ export function UseProjectOnMachineDialog({ directory, label, machineId = null, 
     }
     if (!openDraft) return false;
     onClose();
-    useUIStore.getState().closeMainSurfaces();
-    if (projectId) useProjectsStore.getState().setActiveProjectIdOnly(projectId);
-    useSessionUIStore.getState().openNewSessionDraft({ selectedProjectId: projectId, directoryOverride: key });
+    guardGuestPageLeave(() => {
+      useUIStore.getState().closeMainSurfaces();
+      if (projectId) useProjectsStore.getState().setActiveProjectIdOnly(projectId);
+      useSessionUIStore.getState().openNewSessionDraft({ selectedProjectId: projectId, directoryOverride: key });
+    });
     return true;
   };
 

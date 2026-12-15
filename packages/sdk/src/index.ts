@@ -374,18 +374,18 @@ export {
   GUEST_POPOVER_COORDINATE_MAX,
   GUEST_POPOVER_DATA_DEPTH_MAX,
   GUEST_POPOVER_DATA_MAX,
-  GUEST_POPOVER_HEIGHT_MAX,
-  GUEST_POPOVER_HEIGHT_MIN,
+  GUEST_POPOVER_HEIGHT_MAX, GUEST_POPOVER_HEIGHT_MIN,
   GUEST_POPOVER_ID,
   GUEST_POPOVER_SIDES,
-  GUEST_POPOVER_WIDTH_MAX,
-  GUEST_POPOVER_WIDTH_MIN,
+  GUEST_POPOVER_WIDTH_MAX, GUEST_POPOVER_WIDTH_MIN,
   GUEST_POPOVER_CLOSE_REASONS,
   isGuestPopoverRequest,
 } from './popover.ts';
 export type { GuestPopoverAnchor, GuestPopoverClosedEvent, GuestPopoverContext, GuestPopoverRequest, GuestPopoverSide } from './popover.ts';
 export { GUEST_COMMIT_SHA, GUEST_WALKTHROUGH_BASE_MAX, isGuestCommitSha, PROJECT_KNOWLEDGE_TABS, type OpenCommitRequest, type OpenSurfaceOptions, type OpenWalkthroughRequest, type ProjectKnowledgeTab } from './navigation.ts';
-export { GUEST_MODEL_ID_MAX, GUEST_MODEL_PICK_TIMEOUT_MS, GUEST_MODEL_PROVIDER_ID_MAX, isGuestModelRef, type GuestModelRef, type PickModelRequest, type PickModelResult } from './model-picker.ts'; export { GUEST_NOTIFY_BODY_MAX, GUEST_NOTIFY_TAG_MAX, GUEST_NOTIFY_TITLE_MAX, isGuestNotifyResult, type GuestNotifyDisabledReason, type GuestNotifyMessage, type GuestNotifyRequest, type GuestNotifyResult } from './notify.ts';
+export { GUEST_PAGE_DIRTY_REASON_MAX, normalizePageDirtyReason, normalizePageDirtyState, type GuestPageDirtyFeatures, type GuestPageDirtyMessage, type PageDirtyState } from './page-dirty.ts';
+export { GUEST_MODEL_ID_MAX, GUEST_MODEL_PICK_TIMEOUT_MS, GUEST_MODEL_PROVIDER_ID_MAX, isGuestModelRef, type GuestModelRef, type PickModelRequest, type PickModelResult } from './model-picker.ts';
+export { GUEST_NOTIFY_BODY_MAX, GUEST_NOTIFY_TAG_MAX, GUEST_NOTIFY_TITLE_MAX, isGuestNotifyResult, type GuestNotifyDisabledReason, type GuestNotifyMessage, type GuestNotifyRequest, type GuestNotifyResult } from './notify.ts';
 export { GUEST_OPENCODE_PLUGIN_OPTION_CHOICES_MAX, GUEST_OPENCODE_PLUGIN_OPTION_CHOICE_VALUE_MAX, GUEST_OPENCODE_PLUGIN_OPTION_DESCRIPTION_MAX, GUEST_OPENCODE_PLUGIN_OPTION_ID, GUEST_OPENCODE_PLUGIN_OPTION_LABEL_MAX, GUEST_OPENCODE_PLUGIN_OPTION_PLACEHOLDER_MAX, GUEST_OPENCODE_PLUGIN_OPTION_TYPES, GUEST_OPENCODE_PLUGIN_OPTIONS_BYTES_MAX, GUEST_OPENCODE_PLUGIN_OPTIONS_MAX, GUEST_OPENCODE_PLUGIN_OPTION_SUBSTITUTION, isOpenCodePluginOptionsObject, isOpenCodePluginOptionsResult, isOpenCodePluginOptionsUpdate, isSafePluginOptionKey, resolveOpenCodePluginDefaults, resolveOpenCodePluginEntry, resolveOpenCodePluginOptionFields, type GuestOpenCodePluginOptionsClient, type GuestOpenCodePluginOptionsFeatures, type GuestOpenCodePluginOptionsGetMessage, type GuestOpenCodePluginOptionsMessage, type GuestOpenCodePluginOptionsSetMessage, type GuestOpenCodePluginOptionsSetOptions, type GuestOpenCodePluginOptionsSnapshot, type GuestOpenCodePluginOptionsUpdate, type HostOpenCodePluginOptionsMessage, type OpenCodePluginContribution, type OpenCodePluginContributionObject, type OpenCodePluginOptionChoice, type OpenCodePluginOptionField, type OpenCodePluginOptionsObject, type OpenCodePluginOptionsResult, type OpenCodePluginOptionType, type OpenCodePluginOptionValue } from './opencode-plugin.ts';
 export { createGuestTrackerReadClient, isGuestTrackerResult } from './tracker-reads.ts';
 export type { GuestTrackerClient, GuestTrackerComment, GuestTrackerContainer, GuestTrackerField, GuestTrackerFilterOptions, GuestTrackerItem, GuestTrackerItemResult, GuestTrackerItemState, GuestTrackerItemSummary, GuestTrackerLabel, GuestTrackerListOptions, GuestTrackerListResult, GuestTrackerMessage, GuestTrackerPeopleFilter, GuestTrackerPerson, GuestTrackerPriority, GuestTrackerPriorityFilter, GuestTrackerProgress, GuestTrackerProviderId, GuestTrackerRequest, GuestTrackerResult, GuestTrackerStateCategory } from './tracker-reads.ts';

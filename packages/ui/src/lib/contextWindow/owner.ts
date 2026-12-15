@@ -356,11 +356,11 @@ const attachForPanel = async (message: Extract<ContextWindowMessage, { kind: 'at
   if (!post(landed)) post({ ...landed, files: null });
 };
 
-const openSessionForPanel = (message: Extract<ContextWindowMessage, { kind: 'open-session' }>, detached: boolean): void => {
+const openSessionForPanel = async (message: Extract<ContextWindowMessage, { kind: 'open-session' }>, detached: boolean): Promise<void> => {
   let error: { code: string; message: string } | null = null;
   try {
     if (!detached) throw new HostRequestError('HOST_UNAVAILABLE', 'The context panel is not in its own window.');
-    openGuestSession(message.sessionId, message.messageId);
+    await openGuestSession(message.sessionId, message.messageId);
   } catch (cause) {
     error = cause instanceof HostRequestError
       ? { code: cause.code, message: cause.message }
@@ -419,7 +419,7 @@ const onMessage = (event: MessageEvent): void => {
       if (detached) void attachForPanel(message);
       return;
     case 'open-session':
-      openSessionForPanel(message, detached);
+      void openSessionForPanel(message, detached);
       return;
     case 'focus-composer':
       if (detached) focusComposerForPanel();
