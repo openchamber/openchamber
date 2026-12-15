@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { JsonValue } from './contract.ts';
-import { WAIT_STATE_MAX, WAIT_SUMMARY_MAX, readWaitCheckRequest, readWaitStartRequest } from './waits.ts';
+import { WAIT_LABEL_MAX, WAIT_STATE_MAX, WAIT_SUMMARY_MAX, readWaitCheckRequest, readWaitStartRequest } from './waits.ts';
 import { waitArgsSchema, waitCheckOutcomeSchema, waitCheckResultSchema, waitStartResultSchema } from './waits-schemas.ts';
 
 describe('wait arguments', () => {
@@ -59,7 +59,12 @@ describe('wait wire', () => {
     expect(waitCheckResultSchema.safeParse({ ok: true }).success).toBe(false);
 
     expect(waitCheckOutcomeSchema.safeParse({ id: 'wait_1', fired: false }).success).toBe(true);
+    expect(waitCheckOutcomeSchema.safeParse({ id: 'wait_1', fired: false, label: 'Deploy running' }).success).toBe(true);
+    expect(waitCheckOutcomeSchema.safeParse({ id: 'wait_1', fired: false, state: { due: 1 }, label: 'Deploy running' }).success).toBe(true);
+    expect(waitCheckOutcomeSchema.safeParse({ id: 'wait_1', fired: false, label: '   ' }).success).toBe(false);
+    expect(waitCheckOutcomeSchema.safeParse({ id: 'wait_1', fired: false, label: 'x'.repeat(WAIT_LABEL_MAX + 1) }).success).toBe(false);
     expect(waitCheckOutcomeSchema.safeParse({ id: 'wait_2', fired: true, summary: 'Deploy is live' }).success).toBe(true);
+    expect(waitCheckOutcomeSchema.safeParse({ id: 'wait_2', fired: true, summary: 'Deploy is live', label: 'Done' }).success).toBe(false);
     expect(waitCheckOutcomeSchema.safeParse({ id: 'wait_1', fired: true }).success).toBe(false);
     expect(waitCheckOutcomeSchema.safeParse({ id: 'wait_1', fired: true, summary: 'x'.repeat(WAIT_SUMMARY_MAX + 1) }).success).toBe(false);
     expect(waitCheckOutcomeSchema.safeParse({ id: 'wait_1', fired: false, state: 'x'.repeat(WAIT_STATE_MAX) }).success).toBe(false);

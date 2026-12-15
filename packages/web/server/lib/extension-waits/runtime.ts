@@ -363,7 +363,6 @@ export function createExtensionWaitsRuntime({
 
   const snapshot = (): ExtensionWaitsSnapshot => ({ revision, waits: Array.from(waits.values(), toPublicWait) });
 
-
   const listProviders = async () => {
     const guests = await listGuests();
     return new Map((Array.isArray(guests) ? guests : []).filter(isWaitProvider).map((guest) => [guest.id, guest]));
@@ -394,7 +393,6 @@ export function createExtensionWaitsRuntime({
     if (answer.status !== 200) throw httpError(`The extension's service answered HTTP ${answer.status}`, 502);
     return parseJson(answer.body);
   };
-
 
   const scheduleChecks = () => {
     if (checkTimer) timers.clearTimeout(checkTimer);
@@ -458,8 +456,9 @@ export function createExtensionWaitsRuntime({
           endWaits([wait], ENDED_REASONS.unreadable);
         } else if (outcome.data.fired) {
           wait.wake = { outcome: 'fired', summary: outcome.data.summary, messageID: null };
-        } else if (outcome.data.state !== undefined) {
-          wait.state = outcome.data.state;
+        } else {
+          if (outcome.data.state !== undefined) wait.state = outcome.data.state;
+          if (outcome.data.label !== undefined) wait.label = outcome.data.label;
         }
       }
       for (const wait of batch) if (isCurrent(wait) && !wait.wake) wait.nextCheckAt = now() + interval;
@@ -470,6 +469,7 @@ export function createExtensionWaitsRuntime({
     if (stopped) return;
     await load();
     const due = Array.from(waits.values()).filter((wait) => !wait.wake && wait.nextCheckAt <= now() && !checking.has(wait.id));
+    const labelsBefore = new Map(due.map((wait) => [wait.id, wait.label]));
     for (const wait of due) checking.add(wait.id);
     builtIns.markTimers(due);
     const rung = due.filter((wait) => wait.wake).map((wait) => wait.sessionID);
@@ -481,9 +481,9 @@ export function createExtensionWaitsRuntime({
     }
     if (stopped) return;
     if (due.length > 0) {
-      const waking = due.filter((wait) => isCurrent(wait) && wait.wake).map((wait) => wait.sessionID);
-      await (waking.length > 0 ? commit(...waking) : persist()).catch(() => undefined);
-      for (const sessionID of waking) arm(sessionID, 0);
+      const changed = due.filter((wait) => isCurrent(wait) && (wait.wake || labelsBefore.get(wait.id) !== wait.label)).map((wait) => wait.sessionID);
+      await (changed.length > 0 ? commit(...changed) : persist()).catch(() => undefined);
+      for (const wait of due) if (isCurrent(wait) && wait.wake) arm(wait.sessionID, 0);
     }
     scheduleChecks();
   }

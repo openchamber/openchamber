@@ -295,6 +295,60 @@ describe('createExtensionWaitsRuntime', () => {
     expect((await runtime.listWaits(SESSION)).waiting).toHaveLength(1);
   });
 
+  it('takes a new label from a check without waking, and keeps it when a later check leaves it out', async () => {
+    let answer = (wait) => ({ id: wait.id, fired: false, label: '5 s' });
+    const service = createService({ check: (body) => ({ results: body.waits.map(answer) }) });
+    const { runtime, openCode, broadcasts, advance } = await createRuntime({ service });
+    const started = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+    const updates = () => broadcasts.filter((event) => event.type === 'openchamber:extension-waits.updated').map((event) => event.properties);
+    const startRevision = updates().at(-1).revision;
+
+    await advance();
+    expect(updates()).toHaveLength(1);
+
+    answer = (wait) => ({ id: wait.id, fired: false, label: 'Deploy running' });
+    await advance();
+    expect(openCode.state.admitted).toHaveLength(0);
+    expect((await runtime.listWaits(SESSION)).waiting).toMatchObject([{ waitId: started.waiting.waitId, label: 'Deploy running', status: 'waiting' }]);
+    expect(updates()).toHaveLength(2);
+    expect(updates().at(-1)).toMatchObject({ sessionID: SESSION, waits: [{ waitId: started.waiting.waitId, label: 'Deploy running', status: 'waiting' }] });
+    expect(updates().at(-1).revision).toBeGreaterThan(startRevision);
+
+    answer = (wait) => ({ id: wait.id, fired: false, state: { checks: 1 } });
+    await advance();
+    expect((await runtime.listWaits(SESSION)).waiting).toMatchObject([{ label: 'Deploy running' }]);
+    expect(updates()).toHaveLength(2);
+    expect(service.calls.at(-1).body.waits[0].state).toEqual({ checks: 0 });
+    expect(openCode.state.admitted).toHaveLength(0);
+  });
+
+  it('ends a wait whose check label is longer than OpenChamber takes', async () => {
+    const service = createService({ check: (body) => ({ results: body.waits.map((wait) => ({ id: wait.id, fired: false, label: 'x'.repeat(81) })) }) });
+    const { runtime, openCode, advance, removed } = await createRuntime({ service });
+    await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    await advance();
+    await openCode.admitted();
+    expect(openCode.state.admitted).toHaveLength(1);
+    expect(openCode.state.admitted[0]).toMatchObject({ metadata: { outcome: 'ended' } });
+    expect(openCode.state.admitted[0].text).toContain('could not read');
+    await removed();
+  });
+
+  it('keeps a label a check set across a restart', async () => {
+    const dataDir = await makeDataDir();
+    const service = createService({ check: (body) => ({ results: body.waits.map((wait) => ({ id: wait.id, fired: false, label: 'Deploy running' })) }) });
+    const first = await createRuntime({ dataDir, service });
+    await first.runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+    await first.advance();
+    expect((await first.runtime.listWaits(SESSION)).waiting).toMatchObject([{ label: 'Deploy running' }]);
+    first.runtime.stop();
+    await first.runtime.flush();
+
+    const second = await createRuntime({ dataDir });
+    expect((await second.runtime.listWaits(SESSION)).waiting).toMatchObject([{ label: 'Deploy running' }]);
+  });
+
   it('refuses what cannot be followed before the agent believes it waits', async () => {
     const service = createService({ start: () => ({ ok: false, error: 'seconds must be at most 3600' }) });
     const { runtime } = await createRuntime({ service, catalog: [guest(), guest({ id: 'unapproved', capabilityGrants: ['service'] })] });

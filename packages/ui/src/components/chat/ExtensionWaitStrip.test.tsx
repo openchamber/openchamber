@@ -54,6 +54,13 @@ describe('ExtensionWaitStrip', () => {
     expect(buttonLabels(host)).toEqual(['Stop waiting']);
   });
 
+  test('a label the extension updates in a later event reaches the row', async () => {
+    await act(async () => applyExtensionWaits(1, 'ses_a', [wait('w1', 'Deploy', { label: 'queued' })]));
+    expect(host.textContent).toContain('Waiting on Deploy (queued) · Wait Kit');
+    await act(async () => applyExtensionWaits(2, 'ses_a', [wait('w1', 'Deploy', { label: 'running' })]));
+    expect(host.textContent).toContain('Waiting on Deploy (running) · Wait Kit');
+  });
+
   test('several waits name one and open all of them above that row, each with its own stop', async () => {
     await act(async () => applyExtensionWaits(1, 'ses_a', [wait('w1', 'Deploy'), wait('w2', 'Review', { status: 'waking' }), wait('w3', 'Reply')]));
     const toggle = host.querySelector<HTMLButtonElement>('button[aria-expanded]');
