@@ -21,6 +21,7 @@ import { keepOmittedBuiltinSections, sanitizeSidebarSections, sanitizeSidebarSet
 import { sanitizeUsageDisplaySettings, type UsageDisplaySettings } from '../quota/usage-display-settings.js';
 import { sanitizeSessionWorkSettings, sessionWorkResponseFields } from './settings-session-work.js';
 import { keepOrderedSessionCostAmounts, sanitizeSessionLimitSettings } from './settings-session-limits.js';
+import { mergePersistedProjects, type SettingsMergeOptions } from './settings-projects.js';
 
 const settingsDocumentSchema = z.looseObject({});
 export type SettingsDocument = z.infer<typeof settingsDocumentSchema>;
@@ -1268,28 +1269,20 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     return result;
   };
 
-  const mergePersistedSettings = (current: SettingsDocument, changes: SettingsDocument) => {
+  const mergePersistedSettings = (current: SettingsDocument, changes: SettingsDocument, options?: SettingsMergeOptions) => {
     const baseBookmarks = Array.isArray(changes.securityScopedBookmarks)
       ? changes.securityScopedBookmarks
-      : Array.isArray(current.securityScopedBookmarks)
-        ? current.securityScopedBookmarks
-        : [];
-
+      : (Array.isArray(current.securityScopedBookmarks) ? current.securityScopedBookmarks : []);
     const next: SettingsDocument = {
       ...current,
       ...changes,
-      securityScopedBookmarks: Array.from(
-        new Set(
-          baseBookmarks.filter((entry) => isString(entry) && entry.length > 0)
-        )
-      ),
+      securityScopedBookmarks: Array.from(new Set(baseBookmarks.filter((entry) => isString(entry) && entry.length > 0))),
     };
-
     if (Array.isArray(changes.sidebarSections) && Array.isArray(current.sidebarSections)) {
       next.sidebarSections = keepOmittedBuiltinSections(sanitizeSidebarSections(current.sidebarSections), changes.sidebarSections);
     }
+    mergePersistedProjects(current, next, changes, sanitizeProjects, options);
     keepOrderedSessionCostAmounts(current, next);
-
     return next;
   };
 

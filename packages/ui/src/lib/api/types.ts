@@ -1293,6 +1293,7 @@ export interface ProjectEntry {
 }
 
 export type SettingsPayload = DesktopSettings;
+export type SettingsUpdatePayload = Partial<SettingsPayload> & { removedProjectIds?: string[] };
 
 export interface SettingsLoadResult {
   settings: SettingsPayload;
@@ -1301,8 +1302,7 @@ export interface SettingsLoadResult {
 
 export interface SettingsAPI {
   load(): Promise<SettingsLoadResult>;
-  save(changes: Partial<SettingsPayload>, options?: { keepalive?: boolean }): Promise<SettingsPayload>;
-
+  save(changes: SettingsUpdatePayload, options?: { keepalive?: boolean }): Promise<SettingsPayload>;
   restartOpenCode?: () => Promise<{ restarted: boolean }>;
 }
 

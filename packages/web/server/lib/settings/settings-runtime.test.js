@@ -12,6 +12,7 @@ import { createUiAuth } from '../ui-auth/ui-auth.js';
 import { registerScheduledTaskRoutes } from '../scheduled-tasks/routes.js';
 import { createNotificationEmitterRuntime } from '../notifications/emitter-runtime.js';
 import { createProjectIdFromPath, projectConfigFileStemOf } from '../projects/project-id.js';
+import { isRecord, isString } from '../shared/object-guards.js';
 import { createSettingsRuntime } from './settings-runtime.js';
 
 const createRuntime = async ({
@@ -1944,8 +1945,9 @@ describe('settings runtime: notification templates', () => {
 });
 
 describe('settings runtime with the real sanitizer', () => {
-  const createRealSanitizerRuntime = async (settingsFilePath) => {
+  const createRealSanitizerRuntime = async (settingsFilePath, extra = {}, projectHelpers = {}) => {
     const { createSettingsHelpers } = await import('./settings-helpers.js');
+    const sanitizeProjects = projectHelpers.sanitizeProjects ?? ((projects) => (Array.isArray(projects) ? projects : undefined));
     const helpers = createSettingsHelpers({
       normalizePathForPersistence: (value) => value,
       normalizeDirectoryPath: (value) => value,
@@ -1960,14 +1962,15 @@ describe('settings runtime with the real sanitizer', () => {
       normalizeStringArray: (input) => (Array.isArray(input) ? input : []),
       sanitizeModelRefs: () => undefined,
       sanitizeSkillCatalogs: () => undefined,
-      sanitizeProjects: (projects) => (Array.isArray(projects) ? projects : undefined),
+      sanitizeProjects,
     });
     return createSettingsRuntime({
       fsPromises,
       path,
       crypto,
       SETTINGS_FILE_PATH: settingsFilePath,
-      sanitizeProjects: (projects) => (Array.isArray(projects) ? projects : undefined),
+      sanitizeProjects,
+      refreshCanonicalPaths: projectHelpers.refreshCanonicalPaths,
       sanitizeSettingsUpdate: helpers.sanitizeSettingsUpdate,
       mergePersistedSettings: helpers.mergePersistedSettings,
       normalizeSettingsPaths: (settings) => ({ settings, changed: false }),
@@ -1979,8 +1982,49 @@ describe('settings runtime with the real sanitizer', () => {
       normalizeManagedRemoteTunnelPresetTokens: (value) => value,
       syncManagedRemoteTunnelConfigWithPresets: async () => {},
       upsertManagedRemoteTunnelToken: async () => {},
+      ...extra,
     });
   };
+
+  it('removes a stored canonical project when a stale client sends a differently spelled path-derived id', async () => {
+    const tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-settings-project-path-remove-'));
+    try {
+      const canonical = new Map();
+      const canonicalPathOf = (value) => (value.startsWith('/tmp/') ? `/private${value}` : value);
+      const refreshCanonicalPaths = async (...documents) => {
+        for (const document of documents) {
+          const projects = Array.isArray(document?.projects) ? document.projects : [];
+          for (const entry of projects) {
+            if (!isRecord(entry) || !isString(entry.path)) continue;
+            canonical.set(entry.path, canonical.get(entry.path) ?? canonicalPathOf(entry.path));
+          }
+        }
+      };
+      const sanitizeProjects = (projects) => {
+        if (!Array.isArray(projects)) return undefined;
+        return projects.map((entry) => {
+          if (!isRecord(entry) || !isString(entry.path)) return entry;
+          const resolved = canonical.get(entry.path) ?? entry.path;
+          return resolved === entry.path ? entry : { ...entry, path: resolved };
+        });
+      };
+      const settingsFilePath = path.join(tempRoot, 'settings.json');
+      const runtime = await createRealSanitizerRuntime(settingsFilePath, {}, { sanitizeProjects, refreshCanonicalPaths });
+      const alphaPath = '/private/tmp/work/alpha';
+      const alphaId = createProjectIdFromPath(alphaPath);
+      const betaPath = '/work/beta';
+      const betaId = createProjectIdFromPath(betaPath);
+      await fsPromises.writeFile(settingsFilePath, JSON.stringify({
+        projects: [{ id: alphaId, path: alphaPath }, { id: betaId, path: betaPath }],
+        activeProjectId: alphaId,
+      }));
+      const saved = await runtime.persistSettings({ removedProjectIds: [createProjectIdFromPath('/tmp/work/alpha')] });
+      expect(saved.projects.map((entry) => entry.id)).toEqual([betaId]);
+      expect(JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8')).projects.map((entry) => entry.id)).toEqual([betaId]);
+    } finally {
+      await fsPromises.rm(tempRoot, { recursive: true, force: true });
+    }
+  });
 
   it('loads projects and allows subsequent saves when settings.json and preferences.json hold empty usage and effort maps', async () => {
     const tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-settings-empty-usage-'));
@@ -2189,6 +2233,90 @@ describe('settings runtime with the real sanitizer', () => {
       expect((await fsPromises.lstat(sharedPreferencesPath)).isFile()).toBe(true);
       expect(JSON.parse(await fsPromises.readFile(sharedSettingsPath, 'utf8')).themeVariant).toBe('light');
       expect(JSON.parse(await fsPromises.readFile(sharedPreferencesPath, 'utf8')).fields.themeVariant.value).toBe('light');
+    } finally {
+      await fsPromises.rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps projects added elsewhere through stale fold, reorder, rename, active, concurrent, and explicit remove saves', async () => {
+    const tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-settings-project-merge-'));
+    const onProjectsChanged = vi.fn();
+    try {
+      const makeProject = async (name) => {
+        const dir = path.join(tempRoot, name);
+        await fsPromises.mkdir(dir);
+        return { id: createProjectIdFromPath(dir), path: dir, label: name };
+      };
+      const [alpha, beta, gamma, delta] = await Promise.all(['alpha', 'beta', 'gamma', 'delta'].map(makeProject));
+      const settingsFilePath = path.join(tempRoot, 'settings.json');
+      const runtime = await createRealSanitizerRuntime(settingsFilePath, { onProjectsChanged });
+
+      await runtime.persistSettings({ projects: [alpha, beta], activeProjectId: alpha.id });
+      await runtime.persistSettings({ projects: [alpha, beta, gamma], activeProjectId: gamma.id });
+
+      // Stale client B still holds [alpha, beta] and folds alpha, reorders, renames, and switches activeProjectId.
+      const afterFold = await runtime.persistSettings({
+        projects: [{ ...alpha, sidebarCollapsed: true }, beta],
+      });
+      expect(afterFold.projects.map((entry) => entry.label)).toEqual(['alpha', 'beta', 'gamma']);
+      expect(afterFold.projects[0].sidebarCollapsed).toBe(true);
+
+      const afterReorderAndRename = await runtime.persistSettings({
+        projects: [{ ...beta, label: 'Beta 2', labelSource: 'manual' }, { ...alpha, sidebarCollapsed: true }],
+        activeProjectId: beta.id,
+      });
+      expect(afterReorderAndRename.projects.map((entry) => entry.id)).toEqual([beta.id, alpha.id, gamma.id]);
+      expect(afterReorderAndRename.projects[0].label).toBe('Beta 2');
+      expect(afterReorderAndRename.activeProjectId).toBe(beta.id);
+
+      // Concurrent add (delta) and stale fold on alpha keep both.
+      await Promise.all([
+        runtime.persistSettings({ projects: [beta, alpha, gamma, delta] }),
+        runtime.persistSettings({ projects: [{ ...alpha, sidebarCollapsed: false }, beta] }),
+      ]);
+      const afterConcurrent = JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8'));
+      expect(afterConcurrent.projects.map((entry) => entry.id).sort()).toEqual([alpha.id, beta.id, gamma.id, delta.id].sort());
+      expect(afterConcurrent.projects.find((entry) => entry.id === alpha.id)?.sidebarCollapsed).toBe(false);
+
+      // Stale client explicitly removes alpha while unaware of gamma and delta.
+      const afterStaleRemove = await runtime.persistSettings({
+        projects: [beta],
+        activeProjectId: beta.id,
+        removedProjectIds: [alpha.id],
+      });
+      expect(afterStaleRemove.projects.map((entry) => entry.id)).toEqual([beta.id, gamma.id, delta.id]);
+      expect(JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8'))).not.toHaveProperty('removedProjectIds');
+
+      // Removal-only save without a projects array still deletes, fires onProjectsChanged, and moves activeProjectId.
+      onProjectsChanged.mockClear();
+      const afterRemoveOnly = await runtime.persistSettings({ removedProjectIds: [beta.id] });
+      expect(afterRemoveOnly.projects.map((entry) => entry.id)).toEqual([gamma.id, delta.id]);
+      expect(afterRemoveOnly.activeProjectId).toBe(gamma.id);
+      expect(onProjectsChanged).toHaveBeenCalledTimes(1);
+
+      // Removing the remaining projects clears activeProjectId.
+      const afterRemoveLast = await runtime.persistSettings({
+        projects: [],
+        removedProjectIds: [gamma.id, delta.id],
+        lastDirectory: '',
+      });
+      expect(afterRemoveLast.projects).toEqual([]);
+      expect(afterRemoveLast.activeProjectId).toBeUndefined();
+
+      // Removing a project whose on-disk settings.json still holds an unmigrated legacy ID deletes it on the first try.
+      await fsPromises.writeFile(settingsFilePath, JSON.stringify({
+        projects: [{ id: 'legacy-alpha', path: alpha.path, label: 'alpha' }, beta],
+        activeProjectId: 'legacy-alpha',
+      }));
+      await runtime.reconcileExternalSettings({ source: 'settings', changedKeys: ['projects', 'activeProjectId'] });
+      const afterRemoveLegacy = await runtime.persistSettings({
+        projects: [beta],
+        activeProjectId: beta.id,
+        removedProjectIds: [alpha.id],
+      });
+      expect(afterRemoveLegacy.projects.map((entry) => entry.id)).toEqual([beta.id]);
+      expect(JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8')).projects.map((entry) => entry.id)).toEqual([beta.id]);
+
     } finally {
       await fsPromises.rm(tempRoot, { recursive: true, force: true });
     }
