@@ -206,6 +206,23 @@ describe('MCP OAuth sign-in', () => {
       expect(opencode.listener.address().port).toBe(config.entry.oauth.callback_port);
     });
 
+    it('prefixes generated redirect and callback path with OPENCHAMBER_BASE_PATH', async () => {
+      const previous = process.env.OPENCHAMBER_BASE_PATH;
+      process.env.OPENCHAMBER_BASE_PATH = '/gateway/webui/lakeinsight-ade/oc-abc-1/3000';
+      try {
+        const { app, config, opencode } = await build({ entry: remoteEntry() });
+        const response = await startFromRemote(app).expect(200);
+        const expectedRedirect = `${REMOTE_ORIGIN}/gateway/webui/lakeinsight-ade/oc-abc-1/3000${CALLBACK}`;
+        expect(config.entry.oauth.redirect_uri).toBe(expectedRedirect);
+        const state = new URL(response.body.data.url).searchParams.get('state');
+        await request(app).get(`${CALLBACK}?code=c&state=${state}`).expect(200);
+        expect(opencode.completed).toHaveLength(1);
+      } finally {
+        if (previous === undefined) delete process.env.OPENCHAMBER_BASE_PATH;
+        else process.env.OPENCHAMBER_BASE_PATH = previous;
+      }
+    });
+
     it('keeps the other oauth fields of the entry it prepares', async () => {
       const { app, config } = await build({ entry: remoteEntry({ client_id: 'id', scope: 'read' }) });
       await startFromRemote(app).expect(200);

@@ -6,6 +6,7 @@ import os from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
 import { collectForwardProxyHeaders } from '../../proxy-headers.js';
 import { requestOrigin } from '../guests/routes.js';
+import { resolveBasePath } from '../shared/base-path.js';
 import { isRecord, isString } from '../shared/guards.js';
 import { writeFileAtomic } from './atomic-write.js';
 import type { Request, Response as HttpResponse, NextFunction, Application } from '../shared/http-contracts.js';
@@ -157,7 +158,8 @@ const directoryRequest = (directory: string | string[] | null) => ({
 const browserOriginOf = (req: Request) => {
   try {
     const url = new URL(String(requestOrigin(req)));
-    return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : null;
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    return `${url.origin}${resolveBasePath(process.env)}`;
   } catch {
     return null;
   }
