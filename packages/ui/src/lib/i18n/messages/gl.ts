@@ -3990,6 +3990,7 @@ export const dict: LocaleDictionary = {
   "chat.permissionCard.alwaysAllow": "Permitir sempre",
   "chat.permissionCard.alwaysAllowPatterns": "Sempre: {patterns}",
   "chat.permissionCard.deny": "Denegar",
+  "chat.permissionCard.denyReasonPlaceholder": "Dille ao axente que facer no seu lugar (opcional)",
   "chat.permissionCard.replaceAll": "Substitúe todas as aparicións",
   "chat.compaction.running": "Compactando a conversa",
   "chat.compaction.completed": "Conversa compactada",

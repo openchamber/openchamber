@@ -3990,6 +3990,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.alwaysAllow': '始终允许',
   'chat.permissionCard.alwaysAllowPatterns': '始终：{patterns}',
   'chat.permissionCard.deny': '拒绝',
+  'chat.permissionCard.denyReasonPlaceholder': '告诉智能体该怎么做（可选）',
   'chat.permissionCard.replaceAll': '替换所有匹配项',
   'chat.compaction.running': '正在压缩对话',
   'chat.compaction.completed': '对话已压缩',

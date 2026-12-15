@@ -3989,6 +3989,7 @@ export const dict = {
   'chat.permissionCard.alwaysAllow': "Consenti sempre",
   'chat.permissionCard.alwaysAllowPatterns': "Sempre: {patterns}",
   'chat.permissionCard.deny': "Nega",
+  'chat.permissionCard.denyReasonPlaceholder': 'Di all’agente cosa fare invece (facoltativo)',
   'chat.permissionCard.replaceAll': "Sostituisce ogni occorrenza",
   'chat.compaction.running': "Compattazione della conversazione",
   'chat.compaction.completed': "Conversazione compattata",

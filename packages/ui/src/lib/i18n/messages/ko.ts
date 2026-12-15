@@ -3989,6 +3989,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.alwaysAllow': '항상 허용',
   'chat.permissionCard.alwaysAllowPatterns': '항상: {patterns}',
   'chat.permissionCard.deny': '거부',
+  'chat.permissionCard.denyReasonPlaceholder': '대신 어떻게 할지 에이전트에게 알려주세요 (선택)',
   'chat.permissionCard.replaceAll': '모든 항목을 바꿉니다',
   'chat.compaction.running': '대화를 압축하는 중',
   'chat.compaction.completed': '대화가 압축되었습니다',

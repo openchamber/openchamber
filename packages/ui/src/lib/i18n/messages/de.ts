@@ -3987,6 +3987,7 @@ export const dict = {
   'chat.permissionCard.alwaysAllow': 'Immer erlauben',
   'chat.permissionCard.alwaysAllowPatterns': 'Immer: {patterns}',
   'chat.permissionCard.deny': 'Ablehnen',
+  'chat.permissionCard.denyReasonPlaceholder': 'Dem Agenten sagen, was er stattdessen tun soll (optional)',
   'chat.permissionCard.replaceAll': 'Ersetzt jedes Vorkommen',
   'chat.compaction.running': 'Unterhaltung wird komprimiert',
   'chat.compaction.completed': 'Unterhaltung komprimiert',

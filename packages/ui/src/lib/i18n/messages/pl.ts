@@ -3994,6 +3994,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.alwaysAllow': 'Zezwalaj zawsze',
   'chat.permissionCard.alwaysAllowPatterns': 'Zawsze: {patterns}',
   'chat.permissionCard.deny': 'Odmów',
+  'chat.permissionCard.denyReasonPlaceholder': 'Powiedz agentowi, co zrobić zamiast tego (opcjonalne)',
   'chat.permissionCard.replaceAll': 'Zastępuje każde wystąpienie',
   'chat.compaction.running': 'Kompaktowanie rozmowy',
   'chat.compaction.completed': 'Rozmowa została skompaktowana',

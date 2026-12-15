@@ -3987,6 +3987,7 @@ export const dict = {
   'chat.permissionCard.alwaysAllow': 'Her zaman izin ver',
   'chat.permissionCard.alwaysAllowPatterns': 'Her zaman: {patterns}',
   'chat.permissionCard.deny': 'Reddet',
+  'chat.permissionCard.denyReasonPlaceholder': 'Agent için bunun yerine ne yapılacağını yazın (isteğe bağlı)',
   'chat.permissionCard.replaceAll': 'Tüm eşleşmeleri değiştirir',
   'chat.compaction.running': 'Sohbet sıkıştırılıyor',
   'chat.compaction.completed': 'Sohbet sıkıştırıldı',

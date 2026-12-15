@@ -3989,6 +3989,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.alwaysAllow': '一律允許',
   'chat.permissionCard.alwaysAllowPatterns': '一律：{patterns}',
   'chat.permissionCard.deny': '拒絕',
+  'chat.permissionCard.denyReasonPlaceholder': '告訴 Agent 該怎麼做（選填）',
   'chat.permissionCard.replaceAll': '取代所有符合項目',
   'chat.compaction.running': '正在壓縮對話',
   'chat.compaction.completed': '對話已壓縮',

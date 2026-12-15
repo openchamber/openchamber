@@ -3832,6 +3832,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.alwaysAllow': 'السماح دائمًا',
   'chat.permissionCard.alwaysAllowPatterns': 'دائمًا: {patterns}',
   'chat.permissionCard.deny': 'رفض',
+  'chat.permissionCard.denyReasonPlaceholder': 'أخبر الوكيل بما يجب فعله بدلاً من ذلك (اختياري)',
   'chat.permissionCard.replaceAll': 'يستبدل كل التكرارات',
   'chat.compaction.running': 'جارٍ ضغط المحادثة',
   'chat.compaction.completed': 'تم ضغط المحادثة',
