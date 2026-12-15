@@ -8,8 +8,7 @@ facts. `workflow-agent.pool-reply` requires agent access like a new prompt.
 
 `result-delivery.ts` offers session results to the receiving hub's Watch
 policy after restoring machine provenance. A committed deferred report counts
-as delivered. A repeated synthetic ID also counts as delivered, so a lost ACK
-does not keep an otherwise finished delegation open.
+as delivered. OpenCode answers a repeated synthetic ID in the same session with the input it already holds, so a result delivered again after a lost ACK counts as delivered and does not keep a finished delegation open. A 409 leaves the result unacknowledged, and the machine keeps it for the next drain: another session or kind holds the ID, or an earlier attempt is still being admitted.
 
 The hub side of other machines: the registry of machines this server knows, the routes it reaches them by, adding and removing a machine, and their live state (reach, slots, projects). A machine is another OpenChamber server; it answers about itself through `../node-self/` and issues the hub's token through `../client-auth/`. In code a machine is a `node`; in the UI it is a "machine".
 

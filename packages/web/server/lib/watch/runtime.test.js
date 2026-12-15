@@ -95,7 +95,7 @@ it('keeps remote waiting notes out of the session and passes interventions throu
     watchReports: runtime.reports, buildOpenCodeUrl: (route) => route, getOpenCodeAuthHeaders: () => ({}),
     isSessionArchived: () => false, fetchImpl: async (_, request) => {
       sent.push(JSON.parse(request.body));
-      return new Response(null, { status: 409 });
+      return new Response(null, { status: 200 });
     },
   });
   for (const [id, status] of ['waiting', 'needs-decision', 'failed', 'waiting'].entries()) {

@@ -45,7 +45,7 @@ export function createResultDelivery({ buildOpenCodeUrl, getOpenCodeAuthHeaders,
       logger.log?.(`[nodes] dropped the result of ${entry.sessionId} from ${node.name}: session ${parentId} no longer exists`);
       return 'parent-gone';
     }
-    if (!response.ok && response.status !== 409) throw new Error(`OpenCode took the result of ${entry.sessionId} with ${response.status}`);
+    if (!response.ok) throw new Error(`OpenCode took the result of ${entry.sessionId} with ${response.status}`);
     logger.log?.(`[nodes] delivered the ${entry.metadata.state} result of ${entry.sessionId} from ${node.name} to ${parentId}`);
     return 'delivered';
   };
