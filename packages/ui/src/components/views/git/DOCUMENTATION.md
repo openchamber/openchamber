@@ -31,6 +31,14 @@ operation contracts belong to the runtime APIs and source-control modules.
   checkout, so local work cannot silently follow the switch or be lost. Cancel
   leaves the working tree untouched; an empty commit message uses the commit
   panel's generation pipeline.
+- Revert all and both dirty-branch choices belong to the server visit in which
+  they start. Returning to the server does not restart the queue, dispatch an
+  unsent push, start checkout, or publish the old dialog result. A change of
+  transport within the same server keeps the visit. If the client is already
+  back when a stopped revert or commit finishes, it refreshes that server's
+  status to show the writes that landed. Losing a relay reply can leave a write
+  running. Its runtime and repository keep a status refresh due until a read
+  can wait for the accepted writes on that server.
 - A dirty-switch push preserves the tracked destination branch even when its
   name differs from the local branch. An upstream outside the available
   remotes has no automatic fallback because another destination could expose

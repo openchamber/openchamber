@@ -6,6 +6,7 @@
 their own freshness and mutation revisions; the transport settles each directory
 as its answer arrives. Web, Electron, hosted mobile and Capacitor use this path
 through `runtimeFetch`, including relay. VS Code uses its existing native Git bridge.
+`mutation.ts` attributes each status-affecting write to the runtime that sent it.
 
 ## Invariants
 
@@ -27,6 +28,14 @@ through `runtimeFetch`, including relay. VS Code uses its existing native Git br
   remaining reads and preserves completed results.
 - Runtime changes abort the stream and reject queued reads. Cache publication
   remains fenced by the adapter's existing mutation revisions.
+- HTTP writes invalidate the sending runtime's adapter and store status, even
+  if their replies arrive while the same path is visible on another server.
+  The façade supplies invalidation only for the VS Code bridge.
+- Losing a relay reply to Revert or Commit invalidates the same owner and marks
+  its next successful read for reconciliation. That read uses a single GET
+  with `afterIndexWrites=1` in the existing status queue. Servers that support
+  the flag wait for the accepted writes before reading Git. Older servers
+  return an ordinary fresh snapshot.
 - Callers may already hold a background network slot. The transport never
   reacquires that slot; its own connection limit leaves capacity for search.
 

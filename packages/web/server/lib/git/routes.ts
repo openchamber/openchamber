@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { removalSafety } from './create-command-lock.js';
 import { registerGitStatusBatchRoute, type NonRepositoryStatus } from './status-batch.js';
 import { registerGitRangeRoutes } from './range-routes.js';
+import { registerGitIndexWriteRoutes } from './index-write-routes.js';
 import { isPlainObject, isString } from '../shared/guards.js';
 import { whileReachable } from '../directory-reachability/while-reachable.js';
 import { DIRECTORY_UNREACHABLE } from '../directory-reachability/index.js';
@@ -850,6 +851,7 @@ export function registerGitRoutes(app: Application, {
     return { isGitRepository: true, status: await getStatus(directory, { mode }) };
   }));
 
+  const waitForIndexWrites = registerGitIndexWriteRoutes(app, getGitLibraries);
   app.get('/api/git/status', async (req, res) => {
     const { getStatus, isGitRepository, observeWorktreeTopology } = await getGitLibraries();
 
@@ -857,6 +859,11 @@ export function registerGitRoutes(app: Application, {
       const directory = resolveDirectoryQuery(req.query.directory);
       if (!directory) {
         return res.status(400).json({ error: 'directory parameter is required' });
+      }
+
+      if (req.query.afterIndexWrites === '1') {
+        await waitForIndexWrites(directory);
+        if (res.destroyed) return;
       }
 
       const isRepo = await isGitRepository(directory, probeOptions);
@@ -1076,27 +1083,6 @@ export function registerGitRoutes(app: Application, {
   });
 
   registerGitRangeRoutes(app, getGitLibraries, { networkOperations, getSourceControlBinding });
-
-  app.post('/api/git/revert', async (req, res) => {
-    const { revertFile } = await getGitLibraries();
-    try {
-      const directory = req.query.directory;
-      if (!directory || !isString(directory)) {
-        return res.status(400).json({ error: 'directory parameter is required' });
-      }
-
-      const { path, scope } = fieldsOf(req.body) ?? {};
-      if (!path || !isString(path)) {
-        return res.status(400).json({ error: 'path parameter is required' });
-      }
-
-      await revertFile(directory, path, { scope });
-      res.json({ success: true });
-    } catch (error) {
-      console.error('Failed to revert git file:', error);
-      res.status(500).json({ error: messageOf(error) || 'Failed to revert git file' });
-    }
-  });
 
   app.post('/api/git/stage', async (req, res) => {
     const { stageFiles } = await getGitLibraries();
@@ -1428,31 +1414,6 @@ export function registerGitRoutes(app: Application, {
       res.status(500).json({ error: messageOf(error) || 'Failed to get conflict details' });
     }
   });
-
-  app.post('/api/git/commit', userAction(async (req, res) => {
-    const { commit } = await getGitLibraries();
-    try {
-      const directory = req.query.directory;
-      if (!directory || !isString(directory)) {
-        return res.status(400).json({ error: 'directory parameter is required' });
-      }
-
-      const { message, addAll, files, stageFiles } = requiredFields(req.body);
-      if (!message || !isString(message)) {
-        return res.status(400).json({ error: 'message is required' });
-      }
-
-      const result = await commit(directory, message, {
-        addAll,
-        files,
-        stageFiles,
-      });
-      res.json(result);
-    } catch (error) {
-      console.error('Failed to commit:', error);
-      res.status(500).json({ error: messageOf(error) || 'Failed to create commit' });
-    }
-  }));
 
   app.get('/api/git/branches', async (req, res) => {
     const { getBranches } = await getGitLibraries();

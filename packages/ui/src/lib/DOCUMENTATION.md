@@ -215,6 +215,7 @@ The library owns shared session metadata readers, runtime transport and credenti
 ### Runtime transport and credentials
 
 - Active-server routes use `runtimeFetch`; explicit candidate probes, app-bundled assets, external origins and data/blob reads use `fetchBypassingRuntimeBridge`. Candidate probes keep their supplied URL and credentials even when another runtime or relay is active.
+- Git mutations pass a visit guard with a server-relative route. The transport checks the guard after preparing credentials, and resolves the route again if the same server changed transport. It sends direct requests past the generic fetch bridge so a second header preparation cannot retarget them. Ordinary startup reads keep their existing routing.
 - An HTTP 401 requires a debounced `/auth/session` confirmation before session expiry is announced because provider credentials can fail through the same proxy. Login and pairing refusals are excluded. Live streams wait for restored authentication, and focus revalidation shares one throttle without periodic polling.
 - Runtime URL resolution retains the configured subpath and drops saved address query and fragment data. Repeated `URLSearchParams` keys remain repeated; plain-object query values override by key.
 - `authenticatedAsset` and `assetWithUrlToken` attach a URL auth token only to a URL the active runtime owns: its API origin, its realtime or local proxy origin, and the page origin. An absolute asset URL on any other origin is returned unchanged, because that host must not learn the token.

@@ -34,7 +34,9 @@ export const useContributorDestinationChooser = () => {
       setCandidates(null);
       resolve?.(null);
     };
-    const unsubscribe = subscribeRuntimeEndpointWillChange(cancel);
+    const unsubscribe = subscribeRuntimeEndpointWillChange(({ runtimeKey, previousRuntimeKey }) => {
+      if (runtimeKey !== previousRuntimeKey) cancel();
+    });
     return () => {
       unsubscribe();
       cancel();

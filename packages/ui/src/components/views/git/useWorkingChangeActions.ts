@@ -5,9 +5,11 @@ import { toast } from '@/components/ui';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { mapWithConcurrency } from '@/lib/concurrency';
 import { useI18n } from '@/lib/i18n';
+import { isAmbiguousTransportFailure } from '@/lib/relay/transport-error';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { useGitStore } from '@/stores/useGitStore';
 import { isStagedStatusFile } from '../diffView/diffData';
+import { captureGitActionRuntime } from './gitActionRuntime';
 import { createGitIndexMutationQueue, type GitIndexMutationDirection } from './gitIndexMutationQueue';
 import { pathsOf, withPaths, withoutPaths, type RepositoryPaths } from './workingEntry';
 
@@ -144,22 +146,35 @@ export function useWorkingChangeActions() {
 
     const stagedPaths = new Set((useGitStore.getState().directories.get(repository)?.status?.files ?? []).filter(isStagedStatusFile).map((file) => file.path));
     const touchesStagedIndex = scope === 'all' && uniquePaths.some((path) => stagedPaths.has(path));
+    const action = everything ? captureGitActionRuntime(repository, git) : null;
 
     if (everything) setRevertingEverything((previous) => new Set([...previous, repository]));
     setRevertingPaths((previous) => withPaths(previous, repository, uniquePaths));
 
     const failed: string[] = [];
+    let needsReconciliation = false;
     try {
       await mapWithConcurrency(uniquePaths, REVERT_PATHS_CONCURRENCY, async (path) => {
+        if (action?.isCurrentVisit() === false) return;
         try {
           await git.revertGitFile(repository, path, { scope });
+          needsReconciliation = true;
         } catch (error) {
+          needsReconciliation ||= isAmbiguousTransportFailure(error);
           failed.push(error instanceof Error ? error.message : t('gitView.toast.revertFailed'));
         }
       });
+      if (action?.isCurrentVisit() === false) {
+        if (needsReconciliation) action.reconcileIfReturned();
+        return;
+      }
 
       if (touchesStagedIndex && failed.length < uniquePaths.length) bumpIndexRevision(repository);
       await refreshStatusAndBranches(repository);
+      if (action?.isCurrentVisit() === false) {
+        if (needsReconciliation) action.reconcileIfReturned();
+        return;
+      }
 
       const succeeded = uniquePaths.length - failed.length;
       if (failed.length === 0) {

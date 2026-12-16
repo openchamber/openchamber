@@ -312,6 +312,11 @@ not mutate the repository. No recovery path plans or executes an operation. This
 includes checkout hydration: a restored reference is queried by ID and never
 resumed automatically.
 
+The optional push in Commit and switch carries its original server visit through
+destination choice, planning, and the final pre-execute durability write. An
+execute request already sent can finish on its server. Its recorded reference
+remains available for read-only recovery if the old visit cannot settle it.
+
 The versioned `sessionStorage` record contains at most 64 references. Each holds
 the operation ID and kind, server runtime identity, repository ID, and SHA-256
 digests of the client runtime key and immutable public target. New records also
