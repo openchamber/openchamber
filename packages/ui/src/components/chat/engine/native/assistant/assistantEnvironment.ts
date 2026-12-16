@@ -15,6 +15,7 @@ import { createAgentColorResolver } from '@/lib/agentColors';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useChatColumnActions, useChatSessionSelection } from '../../../chatColumnSession';
 import { useSessionProjectRef } from '../../../message/body/useSessionProjectRef';
+import { useImageExportTarget } from '../../../message/imageExportTarget';
 import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { useGuestLinkRules } from '@/lib/guests/links';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
@@ -66,14 +67,15 @@ function useAssistantActionsEnvironment(sessionId: string, theme: Theme | undefi
     const { sessionProjectRef } = useSessionProjectRef({ effectiveDirectory, canUseProjectPlanActions: true });
     const vscode = useContext(RuntimeAPIContext)?.vscode;
     const isVSCode = isVSCodeRuntime();
+    const imageExportTarget = useImageExportTarget();
     const showTTS = useConfigStore((state) => state.showMessageTTSButtons);
     const voiceProvider = useConfigStore((state) => state.voiceProvider);
     const activeReadingKey = useActiveReadingKey();
     const playTTS = usePlayMessageTTS();
     return useMemo(() => ({ pins, guestActions, chatScope, guestLogos, customIcons, uploadedLogos, agentColor, focusInput, columnSessionId,
-        effectiveDirectory, sessionProjectRef, vscode, isVSCode, showTTS, voiceProvider, activeReadingKey, playTTS }),
+        effectiveDirectory, sessionProjectRef, vscode, isVSCode, imageExportTarget, showTTS, voiceProvider, activeReadingKey, playTTS }),
     [pins, guestActions, chatScope, guestLogos, customIcons, uploadedLogos, agentColor, focusInput, columnSessionId,
-        effectiveDirectory, sessionProjectRef, vscode, isVSCode, showTTS, voiceProvider, activeReadingKey, playTTS]);
+        effectiveDirectory, sessionProjectRef, vscode, isVSCode, imageExportTarget, showTTS, voiceProvider, activeReadingKey, playTTS]);
 }
 
 export type NativeAssistantEnvironment = ReturnType<typeof useNativeAssistantEnvironment>;

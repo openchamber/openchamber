@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils';
 import { useMessageSelectionKeys, useMessageSelectionStore } from '@/stores/useMessageSelectionStore';
 import { useLoadedSessionMessageRecords, useSessionMessageRecordsForExport } from '@/sync/use-sync';
 import { copySelectionMarkdown, pickSelectedUnits, saveSelectionImage } from './selectionExport';
+import { imageDeliveryToast, selectionImageExportLabelKey, useImageExportTarget } from '../message/imageExportTarget';
 
 type MessageSelectionBarProps = {
     sessionId: string;
@@ -40,6 +41,7 @@ export const MessageSelectionBar: React.FC<MessageSelectionBarProps> = ({ sessio
     const keys = useMessageSelectionKeys(sessionId);
     const vscode = useRuntimeAPIs().vscode;
     const theme = useOptionalThemeSystem()?.currentTheme;
+    const imageExportTarget = useImageExportTarget();
     const readLoadedRecords = useLoadedSessionMessageRecords();
     const loadCompleteRecords = useSessionMessageRecordsForExport();
     const [busy, setBusy] = React.useState<ExportKind | null>(null);
@@ -86,9 +88,11 @@ export const MessageSelectionBar: React.FC<MessageSelectionBarProps> = ({ sessio
                     syntaxStyle: column?.closest('.chat-scroll')?.querySelector('[data-markdown-content]')?.getAttribute('style') ?? null,
                     theme,
                     vscode,
+                    target: imageExportTarget,
                 });
-                if (result === 'canceled') return;
-                toast.success(t('chat.messageBody.toast.imageSaved'));
+                const outcome = imageDeliveryToast(result);
+                if (outcome) toast[outcome.tone](t(outcome.key));
+                if (result.canceled || (!result.saved && !result.copied)) return;
             }
             useMessageSelectionStore.getState().endSelection(selectionId);
         } catch (error) {
@@ -97,11 +101,12 @@ export const MessageSelectionBar: React.FC<MessageSelectionBarProps> = ({ sessio
         } finally {
             setBusy(null);
         }
-    }, [busy, keys.size, resolveUnits, t, theme, vscode]);
+    }, [busy, imageExportTarget, keys.size, resolveUnits, t, theme, vscode]);
 
     const nothingSelected = keys.size === 0;
     const buttonSize = isMobile ? 'lg' : 'default';
     const iconOnly = isMobile && recording !== null;
+    const truncateImageLabel = isMobile && imageExportTarget !== 'file' && !iconOnly;
     return (
         <div
             ref={barRef}
@@ -158,13 +163,17 @@ export const MessageSelectionBar: React.FC<MessageSelectionBarProps> = ({ sessio
                 type="button"
                 variant="default"
                 size={iconOnly ? 'icon' : buttonSize}
-                className={cn('shrink-0', iconOnly && 'size-9')}
-                aria-label={iconOnly ? t('chat.messageSelection.saveImage') : undefined}
+                className={cn(truncateImageLabel ? 'min-w-0' : 'shrink-0', iconOnly && 'size-9')}
+                aria-label={iconOnly ? t(selectionImageExportLabelKey(imageExportTarget, false)) : undefined}
                 disabled={nothingSelected || busy !== null}
                 onClick={() => void runExport('image')}
             >
-                {busy === 'image' ? <Icon name="loader-4" className="size-4 animate-spin" /> : <Icon name="image-download" className="size-4" />}
-                {iconOnly ? null : t(isMobile ? 'chat.messageSelection.saveImageShort' : 'chat.messageSelection.saveImage')}
+                {busy === 'image' ? <Icon name="loader-4" className="size-4 animate-spin" /> : <Icon name={imageExportTarget === 'clipboard' ? 'file-copy' : 'image-download'} className="size-4" />}
+                {iconOnly ? null : (
+                    <span className={truncateImageLabel ? 'truncate' : undefined}>
+                        {t(selectionImageExportLabelKey(imageExportTarget, isMobile))}
+                    </span>
+                )}
             </Button>
         </div>
     );

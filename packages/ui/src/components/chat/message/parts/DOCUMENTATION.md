@@ -291,9 +291,26 @@ temporary clone is attached, so a slow chunk cannot leave export-only content
 in the page. The download goes through a blob URL, because the desktop app
 titles its save dialog with the download URL and a data URL would put the
 whole image there. A dismissed save dialog or share sheet resolves as
-`canceled`: the caller shows nothing and keeps its state, where it used to
-report a failed image. The VS Code bridge waits on its file dialogs without a
-timeout, since the user can take longer than a request normally may.
+`canceled`: the caller keeps its state and a file-only export shows no toast.
+The VS Code bridge waits on its file dialogs without a timeout, since the user
+can take longer than a request normally may.
+
+### Why the destination is one setting and not two menu items
+
+`imageExportTarget` is a profile preference shared by the message menu, the
+split action, and selected-message export. It defaults to `file` and also
+accepts `clipboard` and `both`. An unrecognized saved value resolves to
+`file` for both the action label and delivery.
+A second menu item would repeat a choice most users make once.
+
+With `both`, the export copies the PNG before opening the save dialog, which
+can outlast the browser's user gesture. If copying fails, the export still
+saves the file and shows a warning. If the save is canceled, the toast reports
+whether copying succeeded or failed.
+
+Capacitor, insecure pages, and browsers without the image clipboard API
+hide the setting and use `file`. This fallback leaves the stored preference
+available on clients that can copy.
 
 ### Why image exports keep prose at the visible column width
 
