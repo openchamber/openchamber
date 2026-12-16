@@ -19,6 +19,7 @@ import { sessionEvents } from '@/lib/sessionEvents';
 import { CHAT_DRAFT_PROJECT_ID } from '@/lib/chatDirectories';
 import { useSessionFoldersStore } from '@/stores/useSessionFoldersStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { useChildStoreManager } from '@/sync/sync-context';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useProjectFileManager } from '@/hooks/useProjectFileManager';
@@ -375,9 +376,11 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
             : null}
           onToggle={() => toggleActivityZone(row, { model, actions })}
           onNewChat={() => {
-            useUIStore.getState().closeMainSurfaces();
-            if (view.mobileVariant) actions.setSessionSwitcherOpen(false);
-            actions.openNewSessionDraft({ selectedProjectId: CHAT_DRAFT_PROJECT_ID, directoryOverride: null });
+            guardGuestPageLeave(() => {
+              useUIStore.getState().closeMainSurfaces();
+              if (view.mobileVariant) actions.setSessionSwitcherOpen(false);
+              actions.openNewSessionDraft({ selectedProjectId: CHAT_DRAFT_PROJECT_ID, directoryOverride: null });
+            });
           }}
         />
       </CrossfadeZoneHeader>);

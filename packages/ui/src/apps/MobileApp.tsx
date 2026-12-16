@@ -97,7 +97,8 @@ import type { MobileChangesInitialDiff } from '@/hooks/useMobileChangesNavigatio
 import { connectMobileWorkspaceOpener, MobileWorkspaceContext } from '@/lib/mobileWorkspaceTabs';
 import { useMobileWorkspaceTab } from './useMobileWorkspaceTab';
 import { GuestHosts } from '@/components/layout/GuestHosts';
-import { useGuestPages } from '@/hooks/useGuestSurfaces';
+import { useOpenGuestPage } from '@/hooks/useGuestSurfaces';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { pluginModeFromId } from '@/lib/surfaces/modes';
 import { MobileAppScope, type MobileAppActions } from './MobileAppScope';
 import { autoConnectLastInstance, getAutoConnectTargetLabel, logMobileConnectEvent, reprobeActiveConnection, resumeMobileConnection, suppressAutoConnectUntilManualConnect, type AutoConnectOutcome } from './mobileConnections';
@@ -159,10 +160,9 @@ const MobileShell: React.FC<{
   const pendingChangesDiff = changesRequest && 'diff' in changesRequest ? changesRequest.diff : null;
   const pendingChangesCommit = changesRequest && 'commit' in changesRequest ? changesRequest.commit : null;
   const openGuestPageId = useUIStore((state) => state.openGuestPageId);
-  const guestPages = useGuestPages();
-  const guestPage = guestPages.find((guest) => guest.id === openGuestPageId) ?? null;
+  const guestPage = useOpenGuestPage(openGuestPageId);
   React.useEffect(() => {
-    if (openGuestPageId && !guestPage) useUIStore.getState().setOpenGuestPage(null);
+    if (openGuestPageId && !guestPage) useUIStore.getState().forceCloseGuestPage(openGuestPageId);
   }, [guestPage, openGuestPageId]);
   const closeGuestPage = React.useCallback(() => useUIStore.getState().setOpenGuestPage(null), []);
   const updateAvailable = useUpdateStore((state) => state.available);
@@ -275,14 +275,12 @@ const MobileShell: React.FC<{
     setWorkspaceOpen(true);
   }, []);
 
-  React.useEffect(() => connectMobileWorkspaceOpener((request) => {
+  React.useEffect(() => connectMobileWorkspaceOpener((request) => guardGuestPageLeave(() => {
     useUIStore.getState().setOpenGuestPage(null);
-    if (request.tab === 'changes' && request.commit) {
-      setChangesRequest({ commit: { scope: 'commit', directory: request.commit.directory } });
-    }
+    if (request.tab === 'changes' && request.commit) setChangesRequest({ commit: { scope: 'commit', directory: request.commit.directory } });
     setWorkspaceTab(request.tab);
     setWorkspaceOpen(true);
-  }), []);
+  })), []);
 
   const leftResize = useIpadSidebarResize('left', 'openchamber.ipad.leftSidebarWidth', IPAD_LEFT_SIDEBAR_WIDTH);
   const rightResize = useIpadSidebarResize(
@@ -389,15 +387,15 @@ const MobileShell: React.FC<{
       setOpenPlan(null);
       return true;
     }
-    if (guestPage) {
-      closeGuestPage();
-      return true;
-    }
     if (activeSurface === 'settings' && settingsBackRef.current?.()) {
       return true;
     }
     if (activeSurface) {
       closeSurface();
+      return true;
+    }
+    if (guestPage) {
+      closeGuestPage();
       return true;
     }
     if (workspaceOpen) {
@@ -648,7 +646,7 @@ const MobileShell: React.FC<{
           >
             <ErrorBoundary>
               <React.Suspense fallback={null}>
-                <LazyPluginPane key={guestPage.id} mode={pluginModeFromId(guestPage.id)} surface="page" />
+                <LazyPluginPane key={guestPage.id} mode={pluginModeFromId(guestPage.id)} surface="page" item={null} onDismiss={() => { if (useUIStore.getState().openGuestPageId === guestPage.id) closeGuestPage(); }} />
               </React.Suspense>
             </ErrorBoundary>
           </MobileFullscreenSurface>

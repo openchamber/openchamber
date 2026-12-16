@@ -6,6 +6,7 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { guestActionEntries, type GuestActionEntry } from '@/lib/guests/actions';
 import { isGuestActive } from '@/lib/guests/capabilities';
+import { useIsGuestPageDirty } from '@/lib/guests/page-dirty';
 import { guestCommandEntries, type GuestCommandEntry } from '@/lib/guests/commands';
 import { guestPackageIconSrc, resolveGuestIconName } from '@/lib/guests/icon';
 import { enabledGuestSurfaces } from '@/lib/guests/surfaces';
@@ -79,6 +80,23 @@ export const useGuestPages = () => {
     const phone = isMobileSurfaceRuntime();
     return guests.filter((guest) => guest.pageEntry && isGuestActive(guest) && (!phone || mayGuestShowOnPhone(guest, 'page')));
   }, [guests]);
+};
+
+export const useOpenGuestPage = (openGuestPageId: string | null): InstalledGuest | null => {
+  const scopedPages = useGuestPages();
+  const allGuests = useGuestsStore((state) => state.guests);
+  const dirty = useIsGuestPageDirty(openGuestPageId);
+  return React.useMemo(() => {
+    if (!openGuestPageId || isVSCodeRuntime()) return null;
+    const scoped = scopedPages.find((guest) => guest.id === openGuestPageId);
+    if (scoped) return scoped;
+    if (!dirty) return null;
+    const phone = isMobileSurfaceRuntime();
+    const fallback = allGuests.find((guest) => guest.id === openGuestPageId);
+    return fallback && fallback.pageEntry && isGuestActive(fallback) && (!phone || mayGuestShowOnPhone(fallback, 'page'))
+      ? fallback
+      : null;
+  }, [allGuests, dirty, openGuestPageId, scopedPages]);
 };
 
 const NO_PHONE_PANELS: PluginContextPanelMode[] = [];

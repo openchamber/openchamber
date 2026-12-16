@@ -12,6 +12,7 @@ import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionDraftsStore } from '@/stores/useSessionDraftsStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { isChatCoveredByPage, useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { useFirstSessionWithOpenTurn } from '@/sync/global-session-status';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { markSessionRead } from '@/sync/notification-store';
@@ -124,8 +125,10 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
   };
   const newChat = (): void => {
     if (!canNewChat) return;
-    prepare();
-    useSessionUIStore.getState().openNewSessionDraft({ selectedProjectId: projectId, directoryOverride: group.directory });
+    guardGuestPageLeave(() => {
+      prepare();
+      useSessionUIStore.getState().openNewSessionDraft({ selectedProjectId: projectId, directoryOverride: group.directory });
+    });
   };
   const openDirectory = sessionToOpen?.directory ?? directory;
   const open = (): void => {
@@ -134,8 +137,10 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
       newChat();
       return;
     }
-    prepare();
-    useSessionUIStore.getState().setCurrentSession(session.id, openDirectory);
+    guardGuestPageLeave(() => {
+      prepare();
+      useSessionUIStore.getState().setCurrentSession(session.id, openDirectory);
+    });
   };
   const pinnedSessions = React.useMemo(() => sessions.filter((session) => !session.parentID && getSessionPinList(session) !== null), [sessions]);
   const pinList = pinned ? worktree?.pinList ?? DEFAULT_PIN_LIST : getSessionPinList(pinnedSessions[0]);

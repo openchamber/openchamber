@@ -6,6 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useI18n } from '@/lib/i18n';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useUIStore, type ContextPanelMode } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { getSessionIDFromDedupeKey } from './contextPanelSessionTitles';
 
@@ -24,31 +25,33 @@ const openContextPanelChatInMain = (
   if (tab.mode !== 'chat') return;
   const sessionID = getSessionIDFromDedupeKey(tab.dedupeKey);
   if (!sessionID) return;
-  const known = useGlobalSessionsStore.getState().entityById.get(sessionID);
-  const targetDirectory = tab.targetDirectory || (known ? resolveGlobalSessionDirectory(known) : null) || effectiveDirectory || null;
-  let settled = false;
-  const finish = () => {
-    if (settled) return;
-    settled = true;
-    unsubscribe();
-    useUIStore.getState().closeMainSurfaces();
-    if (directoryKey) useUIStore.getState().closeContextPanelTab(directoryKey, tab.id);
-  };
-  const unsubscribe = useSessionUIStore.subscribe((state, prev) => {
-    if (state.currentSessionId === sessionID) {
-      finish();
-    } else if (state.currentSessionId !== prev.currentSessionId) {
+  guardGuestPageLeave(() => {
+    const known = useGlobalSessionsStore.getState().entityById.get(sessionID);
+    const targetDirectory = tab.targetDirectory || (known ? resolveGlobalSessionDirectory(known) : null) || effectiveDirectory || null;
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
       settled = true;
       unsubscribe();
-    }
-  });
-  void Promise.resolve(useSessionUIStore.getState().setCurrentSession(sessionID, targetDirectory)).then(() => {
-    if (!settled && useSessionUIStore.getState().currentSessionId === sessionID) {
-      finish();
-    }
-  }, () => {
-    settled = true;
-    unsubscribe();
+      useUIStore.getState().closeMainSurfaces();
+      if (directoryKey) useUIStore.getState().closeContextPanelTab(directoryKey, tab.id);
+    };
+    const unsubscribe = useSessionUIStore.subscribe((state, prev) => {
+      if (state.currentSessionId === sessionID) {
+        finish();
+      } else if (state.currentSessionId !== prev.currentSessionId) {
+        settled = true;
+        unsubscribe();
+      }
+    });
+    void Promise.resolve(useSessionUIStore.getState().setCurrentSession(sessionID, targetDirectory)).then(() => {
+      if (!settled && useSessionUIStore.getState().currentSessionId === sessionID) {
+        finish();
+      }
+    }, () => {
+      settled = true;
+      unsubscribe();
+    });
   });
 };
 

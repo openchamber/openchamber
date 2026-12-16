@@ -18,7 +18,8 @@ import { ContextPanelRail } from './ContextPanelRail';
 import { DetachedPanelRail } from './DetachedPanelRail';
 import { GuestHosts } from './GuestHosts';
 import { PluginPane } from './PluginPane';
-import { useGuestPages } from '@/hooks/useGuestSurfaces';
+import { useOpenGuestPage } from '@/hooks/useGuestSurfaces';
+import { resetGuestPageDirtyForRuntimeSwitch } from '@/lib/guests/page-dirty';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { SessionSidebar } from '@/components/session/SessionSidebar';
@@ -126,12 +127,14 @@ export const MainLayout: React.FC = () => {
     const isSpaceApplyDialogOpen = useSpacesStore((state) => state.applyDialog !== null);
     const isSpaceSetupOutputDialogOpen = useSpacesStore((state) => state.setupOutputDialog !== null);
     const openGuestPageId = useUIStore((state) => state.openGuestPageId);
-    const guestPages = useGuestPages();
-    const guestPage = guestPages.find((guest) => guest.id === openGuestPageId);
+    const guestPage = useOpenGuestPage(openGuestPageId);
     React.useEffect(() => {
-        if (openGuestPageId && !guestPage) useUIStore.getState().setOpenGuestPage(null);
+        if (openGuestPageId && !guestPage) useUIStore.getState().forceCloseGuestPage(openGuestPageId);
     }, [openGuestPageId, guestPage]);
-    React.useEffect(() => subscribeRuntimeEndpointChanged(() => useUIStore.getState().setOpenGuestPage(null)), []);
+    React.useEffect(() => subscribeRuntimeEndpointChanged(() => {
+        resetGuestPageDirtyForRuntimeSwitch();
+        useUIStore.getState().forceCloseGuestPage();
+    }), []);
     React.useEffect(() => followZonePlacementOfOtherWindows(), []);
     useContextWindowOwner();
     const contextPanelDetached = useContextWindowStore((state) => state.detached);
@@ -228,7 +231,11 @@ export const MainLayout: React.FC = () => {
                                             {isSpacesPageOpen ? <ErrorBoundary><OnDemand needed load={loadSpacesView} onFailure={closeMainSurfaces} /></ErrorBoundary> : null}
                                             {guestPage && <div className="absolute inset-0 z-10 bg-background">
                                                 <ErrorBoundary><PluginPane mode={`plugin:${guestPage.id}`} surface="page" item={null}
-                                                    onDismiss={() => useUIStore.getState().setOpenGuestPage(null)} /></ErrorBoundary>
+                                                    onDismiss={() => {
+                                                        if (useUIStore.getState().openGuestPageId === guestPage.id) {
+                                                            useUIStore.getState().setOpenGuestPage(null);
+                                                        }
+                                                    }} /></ErrorBoundary>
                                             </div>}
                                         </main>
                                         {contextPanelDetached ? null : <ContextPanel zone="bottom" />}

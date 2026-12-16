@@ -24,6 +24,12 @@ window focus, acknowledgement deadlines, and document-navigation fallback.
   their named transcript, and a missing parent leaves the fork accessible.
 - Back/Forward during route loading retains the latest requested route. Only
   its completed application may normalize the current history entry.
+- Session and message URLs change the selection without closing a fullscreen
+  extension page. When a standalone workflow route asks to close a dirty page,
+  Stay moves back to the previous position among app-owned history entries
+  without rewriting the destination entry. If either position is unknown,
+  Stay pushes the active URL again. The destination entry stays intact, but
+  the browser may discard forward entries.
 - A route without a settings path closes Settings before it waits for its
   session to resolve, never after. Settings the user opens while a cold session
   link is still loading the global list stay open, and the completed route's

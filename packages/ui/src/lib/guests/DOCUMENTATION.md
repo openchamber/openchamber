@@ -66,8 +66,15 @@ This module is the client half of installed extensions: the catalog and its pars
 - An offline machine keeps its last block list. Once the hub's machine list no longer includes it, old replies show the missing extension note instead. Until the first list arrives, a missing machine can still be loading.
 - The page of a machine's block is kept like a block's page over the relay (`readKeptGuestDocument`), until that machine's list is read again (`machineGuestReads`): its package revisions start over when it restarts, so they alone cannot tell two builds apart.
 - Where the native app cannot keep its plugins out of frames (`usePreviewFramesIsolated`), no machine page is shown.
+- Full-screen extension pages (`surface="page"`) may report unsaved changes through `lib/guests/page-dirty.ts` when `features.pageDirtyGuard` is advertised. Each mounted document owns an opaque token separate from the bridge message effect, so theme or context rerenders never wipe dirty state while iframe reloads, unmounts, extension disable/uninstall, explicit `host.close()`, and runtime switches release it immediately. An already-open dirty page stays mounted across folder-scope changes (`useOpenGuestPage`) until the user leaves or the extension is disabled/uninstalled. Opening Settings overlays without unmounting the page and is not blocked. Confirming Leave grants scoped single-transition approval rather than clearing the dirty registry prematurely, so a failed transition keeps protection intact; Stay leaves sessions, drafts, drawers, and browser history untouched and rejects guest `openSession`/`startSession({ navigation: 'open' })` calls with `HOST_REJECTED`. On Electron desktop, dirty state mirrors to main via `desktop_set_unsaved_page_guard` (host-owned title only, never guest-authored reason text) to drive `will-prevent-unload`, local `backgroundWindowClose` destroy confirmation, and user-initiated quit confirmation.
 
 ## Decisions
+
+Session selection that leaves the fullscreen page mounted also leaves its dirty
+document and unsaved-change guard in place. Session tabs, history and search
+results can update the selection without asking the user to leave the page.
+Closing the page or switching to a different main surface still requires
+confirmation.
 
 ### Why the keyboard guard uses a private press channel
 

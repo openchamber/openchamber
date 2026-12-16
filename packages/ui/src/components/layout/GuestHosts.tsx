@@ -4,6 +4,7 @@ import { useGuestScopeSync } from '@/hooks/useGuestScopeSync';
 import { useMachineGuestsSync } from '@/lib/guests/machine-store';
 import { useGuestDialogStore } from '@/lib/guests/dialog-store';
 import { useGuestModelPickStore } from '@/lib/guests/model-pick';
+import { useGuestPageDirtyStore } from '@/lib/guests/page-dirty';
 import { useGuestResolveHostStore } from '@/lib/guests/run-command';
 import { useGuestActionHostStore } from '@/lib/guests/run-action';
 import { pluginModeFromId } from '@/lib/surfaces/modes';
@@ -14,6 +15,8 @@ import { useMachineInvocations } from '@/lib/guests/machine-invocation';
 const GuestAttachDialog = lazyWithChunkRecovery(() => import('./GuestAttachDialog').then((module) => ({ default: module.GuestAttachDialog })));
 
 const GuestModelPicker = lazyWithChunkRecovery(() => import('./GuestModelPicker').then((module) => ({ default: module.GuestModelPicker })));
+
+const GuestPageLeaveDialog = lazyWithChunkRecovery(() => import('./GuestPageLeaveDialog').then((module) => ({ default: module.GuestPageLeaveDialog })));
 
 const GuestScopeSync: React.FC = () => {
   useGuestScopeSync();
@@ -28,6 +31,7 @@ export const GuestHosts: React.FC = () => {
   const actionRequests = useGuestActionHostStore((state) => state.requests);
   const machineRequests = useMachineInvocations((state) => state.requests);
   const pickingModel = useGuestModelPickStore((state) => Boolean(state.request));
+  const confirmingPageLeave = useGuestPageDirtyStore((state) => Boolean(state.pendingLeave));
 
   return (
     <>
@@ -60,6 +64,11 @@ export const GuestHosts: React.FC = () => {
       {pickingModel ? (
         <React.Suspense fallback={null}>
           <GuestModelPicker />
+        </React.Suspense>
+      ) : null}
+      {confirmingPageLeave ? (
+        <React.Suspense fallback={null}>
+          <GuestPageLeaveDialog />
         </React.Suspense>
       ) : null}
       {resolveGuestId ? (

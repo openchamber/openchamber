@@ -6,6 +6,7 @@ import type { Session } from '@/lib/opencode/model';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { setSessionWorkState } from '@/sync/session-actions';
 import { settleRunningOperatorChildren } from '@/sync/operator-children-done';
 import { setSessionPinList } from '@/sync/session-pins';
@@ -28,10 +29,12 @@ const childrenOfActiveSessions = (): Map<string, Session[]> => {
 };
 
 export const openMobileSession = (sessionId: string, directory: string | null, projectId: string | null, close: () => void): void => {
-  useUIStore.getState().closeMainSurfaces();
-  if (projectId && !(directory && nestedLineageProject(sessionId, directory))) useProjectsStore.getState().setActiveProjectIdOnly(projectId);
-  void useSessionUIStore.getState().setCurrentSession(sessionId, directory);
-  close();
+  guardGuestPageLeave(() => {
+    useUIStore.getState().closeMainSurfaces();
+    if (projectId && !(directory && nestedLineageProject(sessionId, directory))) useProjectsStore.getState().setActiveProjectIdOnly(projectId);
+    void useSessionUIStore.getState().setCurrentSession(sessionId, directory);
+    close();
+  });
 };
 
 export const selectMobileSession = (session: Session, projectId: string | null, close: () => void): void => {

@@ -8,6 +8,7 @@ import { guestReadyCalls, type GuestLocaleClient } from './host-ready.ts';
 import type { GuestBlockCall, JsonValue } from './contract.ts';
 import { isGuestPopoverRequest, type GuestPopoverClosedEvent, type GuestPopoverRequest } from './popover.ts';
 import { guestNavigationCalls, type GuestNavigationClient } from './navigation.ts';
+import { createPageDirtyClient, type GuestPageDirtyClient } from './page-dirty.ts';
 import { guestSessionLinkCalls, type GuestSessionLinkClient } from './session-links.ts';
 import { guestServiceRequestCall, isGuestRequestResult, type GuestServiceRequestCall } from './service-bytes.ts';
 import {
@@ -164,7 +165,7 @@ export type HostClient = {
   requestFileSave: () => void;
   reportFileUnsupported: () => void;
   dispose: () => void;
-} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & Partial<GuestOpenCodePluginOptionsClient> & GuestKnowledgeClient & GuestLocaleClient & GuestNotifyClient;
+} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & Partial<GuestOpenCodePluginOptionsClient> & GuestKnowledgeClient & GuestLocaleClient & GuestNotifyClient & GuestPageDirtyClient;
 
 // external: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/instanceof#instanceof_and_multiple_realms Event constructors belong to their realm; non-browser runtimes may have none.
 const isKeyEvent = (event: Event): event is KeyboardEvent => 'key' in event && 'metaKey' in event && 'ctrlKey' in event;
@@ -294,6 +295,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     if (message.type === 'ready') {
       lastReady = message.payload;
       lastLifecycle = lifecycleFromSession(message.payload.session);
+      pageDirty.onReady(message.payload.features?.pageDirtyGuard === true);
       emit(readyListeners, message.payload);
       emit(directoryListeners, message.payload.directory);
       emit(sessionListeners, message.payload.session);
@@ -508,9 +510,10 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
   );
 
   const envelope: Pick<GuestMessage, 'channel' | 'v'> = { channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION };
-  const notify = (message: Extract<GuestMessage, { type: 'file-change' | 'file-save' | 'file-unsupported' }>): void => {
+  const notify = (message: Extract<GuestMessage, { type: 'file-change' | 'file-save' | 'file-unsupported' | 'page-dirty' }>): void => {
     if (!disposed && target.parent !== target) post(message);
   };
+  const pageDirty = createPageDirtyClient({ envelope, canPost: () => !disposed && target.parent !== target, hasReady: () => lastReady !== null, isSupported: () => lastReady?.features?.pageDirtyGuard === true, post: notify });
   const requestFileSave = (): void => notify({ ...envelope, type: 'file-save' });
 
   const microphone = createGuestMicrophoneHost({
@@ -1059,16 +1062,12 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       };
     },
     reportFileChange: (change) => notify({ ...envelope, type: 'file-change', payload: { dirty: change.dirty, edited: change.edited } }),
-    requestFileSave,
-    reportFileUnsupported: () => notify({ ...envelope, type: 'file-unsupported' }),
+    requestFileSave, reportFileUnsupported: () => notify({ ...envelope, type: 'file-unsupported' }), reportPageDirty: pageDirty.report,
     dispose: () => {
-      for (const subscriptionId of workspaceListeners.keys()) {
-        post({ ...envelope, type: 'workspace-unsubscribe', id: nextId(ids), payload: { subscriptionId } });
-      }
+      pageDirty.dispose();
+      for (const subscriptionId of workspaceListeners.keys()) post({ ...envelope, type: 'workspace-unsubscribe', id: nextId(ids), payload: { subscriptionId } });
       workspaceListeners.clear();
-      for (const subscriptionId of shellsListeners.keys()) {
-        post({ ...envelope, type: 'shells-unsubscribe', id: nextId(ids), payload: { subscriptionId } });
-      }
+      for (const subscriptionId of shellsListeners.keys()) post({ ...envelope, type: 'shells-unsubscribe', id: nextId(ids), payload: { subscriptionId } });
       shellsListeners.clear();
       knowledge.dispose();
       opencodePluginOptions.dispose();

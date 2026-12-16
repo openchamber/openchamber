@@ -35,6 +35,7 @@ import { resolveManagedOpenCodeCwd } from './opencode-cwd.mjs';
 import { stopEmbeddedServer } from './server-shutdown.mjs';
 import { launchDetachedOpenCodeKiller } from './opencode-killer.mjs';
 import { createQuitRisk } from './quit-risk.mjs';
+import { createUnsavedPageGuard } from './unsaved-page-guard.mjs';
 import { createDesktopServerService, isServerServiceEnabled, resolveNotifierPath, serverServiceSwitch, serviceAnswers, resolveServiceEntry, serviceBuildId, stopRunningService } from './server-service/desktop.mjs';
 import { createBackgroundServer, createServerServiceCommands } from './server-service/background.mjs';
 import { createMacLoginAgent, reconcileMacLoginItems } from './server-service/login-agent.mjs';
@@ -492,6 +493,12 @@ const relaunchApp = () => {
 };
 
 const systemShutdown = createSystemShutdownTracker({ log, onCommitted: () => { state.quitRequested = true; } });
+const unsavedPageGuard = createUnsavedPageGuard({
+  getLocale: () => appMenuLocale, getWindows: () => BrowserWindow.getAllWindows(), log,
+  revealWindow: (win) => { showWindow(win); win.focus(); },
+  showMessageBoxSync: (win, options) => (win && !win.isDestroyed() ? dialog.showMessageBoxSync(win, options) : dialog.showMessageBoxSync(options)),
+  showMessageBox: (win, options) => (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options)),
+});
 
 const performConfirmedQuit = async ({ relaunch = false, installOnQuit = true } = {}) => {
   if (state.updateInstallPending) {
@@ -524,53 +531,17 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   });
 }
 
-const requestQuitWithConfirmation = async ({ stopServer = false } = {}) => {
-  const proceed = () => {
-    if (stopServer) state.stopServerOnQuit = true;
-    return performConfirmedQuit();
-  };
-  const installsUpdate = state.pendingUpdate?.downloaded === true && isDesktopAutoUpdateEnabled();
-  if (!stopServer && !installsUpdate && keepsServerAfterQuit()) return proceed();
-  await quitRisk.refresh();
+const confirmUserExit = ({ stopServer = false, checkQuitRisk = true } = {}) => unsavedPageGuard.confirmUserExit({
+  state, quitRisk,
+  shouldCheckRisk: checkQuitRisk && (stopServer || (state.pendingUpdate?.downloaded === true && isDesktopAutoUpdateEnabled()) || !keepsServerAfterQuit()),
+});
 
-  if (!quitRisk.requiresConfirmation()) {
-    proceed();
-    return;
-  }
-
-  if (state.quitConfirmationPending) {
-    return;
-  }
-  state.quitConfirmationPending = true;
-
-  const windows = BrowserWindow.getAllWindows().filter((window) => !window.isDestroyed());
-  const visible = windows.find((window) => window.isVisible());
-  if (!visible) {
-    const hidden = windows.find((window) => !window.isVisible());
-    if (hidden) {
-      showWindow(hidden);
-      hidden.focus();
-    }
-  }
-
-  try {
-    const result = await dialog.showMessageBox({
-      type: 'warning',
-      title: 'Quit OpenChamber?',
-      message: 'Quit OpenChamber?',
-      detail: quitRisk.message(),
-      buttons: ['Quit', 'Cancel'],
-      defaultId: 1,
-      cancelId: 1,
-    });
-    state.quitConfirmationPending = false;
-    if (result.response === 0) {
-      proceed();
-    }
-  } catch (error) {
-    state.quitConfirmationPending = false;
-    log.warn('[electron] quit confirmation dialog failed:', error);
-  }
+const requestQuitWithConfirmation = async ({ stopServer = false, relaunch = false, installOnQuit = true } = {}) => {
+  if (!(await confirmUserExit({ stopServer, checkQuitRisk: !relaunch }))) return false;
+  if (stopServer) state.stopServerOnQuit = true;
+  state.quitConfirmed = true; state.quitRequested = true; closeAllDevTunnels();
+  await performConfirmedQuit({ relaunch, installOnQuit });
+  return true;
 };
 
 const askLocalMachines = (method, pathname) => {
@@ -2152,7 +2123,7 @@ const openDevToolsForMenuTarget = () => {
 };
 
 const relaunchFromMenu = () => {
-  void performConfirmedQuit({ relaunch: true });
+  void requestQuitWithConfirmation({ relaunch: true });
 };
 
 const nextWindowLabel = () => {
@@ -2268,7 +2239,14 @@ const createAllowedBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig
   browserWindow.on('move', () => {
     debounceWindowStatePersist(browserWindow, false);
   });
+  const windowWebContents = browserWindow.webContents;
+  windowWebContents.on('will-prevent-unload', (event) => {
+    unsavedPageGuard.handleWillPreventUnload(event, browserWindow, {
+      forceBypass: Boolean(state.installingUpdate || state.updateInstallPending || state.quitConfirmed || systemShutdown.isActive()),
+    });
+  });
   browserWindow.on('close', (event) => {
+    if (backgroundWindowClose.isClosing(browserWindow)) return;
     if (!state.quitRequested && (shouldHideMainWindowToTray(browserWindow) || shouldHideMainWindowToQuake(browserWindow)
       || isLastVisibleMacWindow(process.platform, browserWindow, BrowserWindow.getAllWindows(), isBrowserPanelPopup))) {
       return backgroundWindowClose.close(event, browserWindow, {
@@ -2279,6 +2257,7 @@ const createAllowedBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig
     debounceWindowStatePersist(browserWindow, true);
   });
   browserWindow.on('closed', () => {
+    unsavedPageGuard.clear(windowWebContents);
     windowGeometryState.cancel(browserWindow);
     state.focusedWindowIds.delete(browserWindow.id);
     if (state.mainWindow && browserWindow.id === state.mainWindow.id) {
@@ -3097,7 +3076,7 @@ const idleUpdateController = createDesktopIdleUpdate({
   emitToAllWindows,
   isLocalRuntimeUrl,
   install: installDownloadedUpdate,
-  locale: () => appMenuLocale,
+  locale: () => appMenuLocale, hasUnsavedChanges: () => unsavedPageGuard.hasAny(),
 });
 
 const parseRelevantChangelogNotes = (fromVersion, toVersion) => fetchUpdateNotes(fromVersion, toVersion, compareVersions);
@@ -3460,6 +3439,11 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
       } else {
         closeTabTargets.delete(contents);
       }
+      return null;
+    }
+    case 'desktop_set_unsaved_page_guard': {
+      const contents = browserWindow && !browserWindow.isDestroyed() ? browserWindow.webContents : null;
+      if (contents) unsavedPageGuard.set(contents, args);
       return null;
     }
     case 'desktop_pick_theme_file': {
@@ -4327,6 +4311,10 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
       const applyUpdate = Boolean(state.pendingUpdate?.downloaded && app.isPackaged);
       log.info(`[electron] desktop_restart applyUpdate=${applyUpdate} packaged=${app.isPackaged}`);
       if (state.updateInstallPending || state.installingUpdate) return null;
+      if (unsavedPageGuard.hasAny()) {
+        const confirmed = await confirmUserExit({ checkQuitRisk: false });
+        if (!confirmed) return null;
+      }
       if (applyUpdate) return await idleUpdateController.beginInstall();
       setImmediate(() => {
         void performConfirmedQuit({ relaunch: true });
@@ -5178,22 +5166,29 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', (event) => {
-  state.quitRequested = true;
-  closeAllDevTunnels();
-
-  if (state.installingUpdate) {
+  if (state.installingUpdate || state.updateInstallPending || systemShutdown.isActive()) {
+    state.quitRequested = true;
+    closeAllDevTunnels();
+    if (state.installingUpdate) return;
+    if (!state.backgroundShutdownComplete) {
+      event.preventDefault();
+      void performConfirmedQuit(systemShutdown.isActive() ? { installOnQuit: false } : undefined);
+    }
     return;
   }
 
-  if (process.platform === 'darwin' && !state.quitConfirmed) {
+  if (!state.quitConfirmed && (process.platform === 'darwin' || unsavedPageGuard.hasAny())) {
     event.preventDefault();
     void requestQuitWithConfirmation();
     return;
   }
 
+  state.quitRequested = true;
+  closeAllDevTunnels();
+
   if (!state.backgroundShutdownComplete) {
     event.preventDefault();
-    performConfirmedQuit();
+    void performConfirmedQuit();
   }
 });
 
