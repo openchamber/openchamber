@@ -4,8 +4,14 @@ import { createRoot } from 'react-dom/client'
 import { OpenCode } from '@opencode/client'
 import { opencodeClient } from '@/lib/opencode/client'
 import type { FormRequest, PermissionRequest, Session } from '@/lib/opencode/model'
+import { useConfigStore } from '@/stores/useConfigStore'
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore'
+import { useProjectsStore } from '@/stores/useProjectsStore'
+import { ChildStoreManager } from './child-store'
+import { useChildStoreManager } from './directory-sync-hooks'
+import { applyDirectoryEvent } from './event-reducer'
 import { applyGlobalBlockingRequestEvents, readHostBlockingRequestsSnapshot, resetGlobalBlockingRequests } from './global-blocking-requests'
-import { SyncProvider, useDirectoryStore, useSessionBlockingRequests } from './sync-context'
+import { SyncProvider, useDirectoryStore, useSessionBlockingRequests, useScopedBlockingPermissions, useScopedBlockingForms } from './sync-context'
 import { installHookTestDom } from '../components/session/sidebar/test-utils/testDom'
 
 // The provider has no current directory to bootstrap; the two scoped stores
@@ -45,6 +51,16 @@ type ProbeStores = {
 let stores: ProbeStores | null = null
 let rendered: { hasPermission: boolean; hasForm: boolean } | null = null
 let renderCount = 0
+type ComposerRequests = { permissions: PermissionRequest[]; forms: FormRequest[] }
+let composerRequests: ComposerRequests
+let manager: ChildStoreManager
+let draftForms: FormRequest[]
+
+const session = (id: string, directory: string, parentID?: string): Session => ({
+  id, directory, parentID, projectID: 'project', title: id, cost: 0,
+  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  time: { created: 1, updated: 1 },
+})
 
 /**
  * A collapsed row subscribes to its own bucket plus every hidden descendant's;
@@ -66,10 +82,21 @@ const CountsProbe = ({ includeChild }: { includeChild: boolean }) => {
   return null
 }
 
-const withProbe = async (includeChild: boolean, assert: () => Promise<void>) => {
+const ComposerProbe = () => {
+  manager = useChildStoreManager()
+  composerRequests = {
+    permissions: useScopedBlockingPermissions('parent', PARENT_DIR),
+    forms: useScopedBlockingForms('parent', PARENT_DIR),
+  }
+  draftForms = useScopedBlockingForms(null, PARENT_DIR)
+  return null
+}
+
+const withProbe = async (includeChild: boolean, assert: () => Promise<void>, options?: { coldVSCode?: boolean }) => {
   const dom = installHookTestDom()
   const previousSurface = window.__OPENCHAMBER_SURFACE__
   window.__OPENCHAMBER_SURFACE__ = 'desktop'
+  if (options?.coldVSCode) Object.assign(window, { __VSCODE_CONFIG__: { workspaceFolder: PARENT_DIR } })
   const homeInfo = spyOn(opencodeClient, 'getFilesystemHomeInfo').mockResolvedValue({ home: '/home' })
   const home = spyOn(opencodeClient, 'getFilesystemHome').mockResolvedValue('/home')
   const location = spyOn(opencodeClient, 'getLocation').mockResolvedValue({
@@ -78,6 +105,7 @@ const withProbe = async (includeChild: boolean, assert: () => Promise<void>) => 
   })
   const config = spyOn(opencodeClient, 'getConfig').mockResolvedValue({})
   const projects = spyOn(opencodeClient, 'listProjects').mockResolvedValue([])
+  const bootstrap = spyOn(ChildStoreManager.prototype, 'requestBootstrap').mockImplementation(() => undefined)
   const root = createRoot(dom.container)
   stores = null
   rendered = null
@@ -85,7 +113,8 @@ const withProbe = async (includeChild: boolean, assert: () => Promise<void>) => 
   try {
     await act(async () => root.render(
       <SyncProvider sdk={createSdk()} directory="">
-        <CountsProbe includeChild={includeChild} />
+        {options?.coldVSCode ? null : <CountsProbe includeChild={includeChild} />}
+        <ComposerProbe />
       </SyncProvider>,
     ))
     await assert()
@@ -96,12 +125,202 @@ const withProbe = async (includeChild: boolean, assert: () => Promise<void>) => 
     location.mockRestore()
     config.mockRestore()
     projects.mockRestore()
+    bootstrap.mockRestore()
     window.__OPENCHAMBER_SURFACE__ = previousSurface
     dom.restore()
   }
 }
 
 describe('useSessionBlockingRequests', () => {
+  test('reads only uncovered pending descendants in admitted directories', async () => {
+    const previousEntities = useGlobalSessionsStore.getState().entityById
+    const previousProjects = useProjectsStore.getState().projects
+    const childPermission = permission('pending-child', 'child')
+    const listPermissions = spyOn(opencodeClient, 'listPendingPermissions').mockImplementation(async (options) => (
+      options?.directories?.includes(CHILD_DIR) ? [childPermission] : []
+    ))
+    const listForms = spyOn(opencodeClient, 'listPendingForms').mockResolvedValue([])
+    resetGlobalBlockingRequests()
+    try {
+      await withProbe(true, async () => {
+        await act(async () => {
+          useProjectsStore.setState({ projects: [
+            { id: 'parent-project', path: PARENT_DIR, addedAt: 1 },
+            { id: 'child-project', path: CHILD_DIR, addedAt: 1 },
+            { id: 'other-project', path: '/unrelated', addedAt: 1 },
+          ] })
+          stores!.child.setState({ status: 'complete', requestCoverage: new Set(['covered']) })
+          useGlobalSessionsStore.setState({ entityById: new Map([
+            ['parent', session('parent', PARENT_DIR)],
+            ['child', session('child', CHILD_DIR, 'parent')],
+            ['covered', session('covered', CHILD_DIR, 'parent')],
+            ['unrelated', session('unrelated', '/unrelated')],
+            ['detached', session('detached', '/unadmitted', 'parent')],
+          ]) })
+          applyGlobalBlockingRequestEvents(CHILD_DIR, [{
+            type: 'permission.asked',
+            properties: childPermission,
+          }, {
+            type: 'permission.asked',
+            properties: permission('stale-covered', 'covered'),
+          }])
+          applyGlobalBlockingRequestEvents('/unrelated', [{
+            type: 'permission.asked',
+            properties: permission('pending-unrelated', 'unrelated'),
+          }])
+          applyGlobalBlockingRequestEvents('/unadmitted', [{
+            type: 'permission.asked',
+            properties: permission('pending-detached', 'detached'),
+          }])
+        })
+        expect(composerRequests.permissions).toEqual([childPermission])
+        expect(listPermissions.mock.calls.flatMap(([options]) => options?.directories ?? []).filter((dir) => dir !== PARENT_DIR)).toEqual([CHILD_DIR])
+        expect(manager.getChild('/unrelated')).toBeUndefined()
+        expect(manager.getChild('/unadmitted')).toBeUndefined()
+        await act(async () => {
+          applyGlobalBlockingRequestEvents(CHILD_DIR, [{
+            type: 'permission.asked',
+            properties: permission('another-stale-covered', 'covered'),
+          }])
+        })
+        expect(listPermissions.mock.calls.filter(([options]) => options?.directories?.includes(CHILD_DIR))).toHaveLength(1)
+      })
+    } finally {
+      listPermissions.mockRestore()
+      listForms.mockRestore()
+      resetGlobalBlockingRequests()
+      useGlobalSessionsStore.setState({ entityById: previousEntities })
+      useProjectsStore.setState({ projects: previousProjects })
+    }
+  })
+
+  test('uses cold ancestor metadata without loading its directory (#5490)', async () => {
+    const previousEntities = useGlobalSessionsStore.getState().entityById
+    const previousProjects = useProjectsStore.getState().projects
+    try {
+      await withProbe(true, async () => {
+        const request = permission('grandchild-permission', 'grandchild')
+        await act(async () => {
+          useProjectsStore.setState({ projects: [{ id: 'child-project', path: CHILD_DIR, addedAt: 1 }] })
+          stores!.parent.setState({ session: [session('parent', PARENT_DIR)] })
+          stores!.child.setState({
+            session: [session('grandchild', CHILD_DIR, 'middle')],
+            permission: { grandchild: [request] },
+          })
+        })
+        expect(composerRequests.permissions).toEqual([])
+        await act(async () => {
+          useGlobalSessionsStore.setState({ entityById: new Map([
+            ['middle', session('middle', '/cold-middle', 'parent')],
+          ]) })
+        })
+        expect(composerRequests.permissions).toEqual([request])
+        expect(manager.getChild('/cold-middle')).toBeUndefined()
+      })
+    } finally {
+      useGlobalSessionsStore.setState({ entityById: previousEntities })
+      useProjectsStore.setState({ projects: previousProjects })
+    }
+  })
+
+  test('cold VS Code attach retries failed discovery on reconnect and clears recovered child requests', async () => {
+    const previousEntities = useGlobalSessionsStore.getState().entityById
+    const previousProjects = useProjectsStore.getState().projects
+    const wasConnected = useConfigStore.getState().isConnected
+    const childPermission = permission('cold-permission', 'child')
+    const childForm = form('cold-question', 'child')
+    const active = spyOn(opencodeClient, 'getActiveSessionStatuses').mockResolvedValueOnce(null)
+      .mockResolvedValue({ child: { type: 'busy' }, unrelated: { type: 'busy' } })
+    const listPermissions = spyOn(opencodeClient, 'listPendingPermissions').mockImplementation(async (options) => (
+      options?.directories?.includes(CHILD_DIR) ? [childPermission] : []
+    ))
+    const listForms = spyOn(opencodeClient, 'listPendingForms').mockImplementation(async (options) => (
+      options?.directories?.includes(CHILD_DIR) ? [childForm] : []
+    ))
+    resetGlobalBlockingRequests()
+    useConfigStore.setState({ isConnected: false })
+    try {
+      await withProbe(false, async () => {
+        expect(manager.getChild(CHILD_DIR)).toBeUndefined()
+        await act(async () => {
+          useProjectsStore.setState({ projects: [
+            { id: 'child-project', path: CHILD_DIR, addedAt: 1 },
+            { id: 'other-project', path: '/unrelated', addedAt: 1 },
+          ] })
+          useGlobalSessionsStore.setState({ entityById: new Map([
+            ['parent', session('parent', PARENT_DIR)],
+            ['child', session('child', CHILD_DIR, 'parent')],
+            ['unrelated', session('unrelated', '/unrelated')],
+          ]) })
+        })
+        expect(composerRequests.permissions).toEqual([])
+        expect(composerRequests.forms).toEqual([])
+        expect(manager.getChild(CHILD_DIR)).toBeUndefined()
+        await act(async () => useConfigStore.setState({ isConnected: true }))
+        expect(composerRequests.permissions).toEqual([childPermission])
+        expect(composerRequests.forms).toEqual([childForm])
+        expect(manager.getChild('/unrelated')).toBeUndefined()
+        expect(active.mock.calls.filter(([directory]) => directory === undefined)).toHaveLength(2)
+        expect(listForms.mock.calls.filter(([options]) => options?.directories?.includes(CHILD_DIR))).toHaveLength(1)
+        expect(listPermissions.mock.calls.filter(([options]) => options?.directories?.includes(CHILD_DIR))).toHaveLength(1)
+
+        const childStore = manager.getChild(CHILD_DIR)!
+        await act(async () => {
+          childStore.setState((state) => {
+            const next = { ...state, form: { ...state.form }, permission: { ...state.permission } }
+            applyDirectoryEvent(next, { type: 'permission.replied', properties: { sessionID: 'child', requestID: childPermission.id } })
+            applyDirectoryEvent(next, { type: 'form.settled', properties: { sessionID: 'child', formID: childForm.id } })
+            return next
+          })
+        })
+        expect(composerRequests.permissions).toEqual([])
+        expect(composerRequests.forms).toEqual([])
+      }, { coldVSCode: true })
+    } finally {
+      active.mockRestore()
+      listForms.mockRestore()
+      listPermissions.mockRestore()
+      resetGlobalBlockingRequests()
+      useGlobalSessionsStore.setState({ entityById: previousEntities })
+      useProjectsStore.setState({ projects: previousProjects })
+      useConfigStore.setState({ isConnected: wasConnected })
+    }
+  })
+
+  test('keeps local form order and location forms while preserving a child form with the same ID', async () => {
+    const previousProjects = useProjectsStore.getState().projects
+    try {
+      await withProbe(true, async () => {
+        const own = form('same', 'parent')
+        const child = form('same', 'child')
+        const localChild = form('local-child', 'local')
+        const elicitation = form('local-elicitation', 'global')
+        await act(async () => {
+          useProjectsStore.setState({ projects: [{ id: 'child-project', path: CHILD_DIR, addedAt: 1 }] })
+          stores!.parent.setState({
+            session: [session('local', PARENT_DIR, 'parent'), session('parent', PARENT_DIR)],
+            form: { local: [localChild], parent: [own], global: [elicitation] },
+          })
+          stores!.child.setState({
+            session: [session('child', CHILD_DIR, 'parent')],
+            form: { child: [child, child], global: [form('remote-elicitation', 'global')] },
+          })
+        })
+        expect(composerRequests.forms).toEqual([own, localChild, child, elicitation])
+        expect(draftForms).toEqual([])
+        const previous = composerRequests.forms
+        await act(async () => stores!.child.setState({ permission: { unrelated: [permission('unrelated', 'unrelated')] } }))
+        expect(composerRequests.forms).toBe(previous)
+        await act(async () => stores!.parent.setState({ form: { global: [elicitation] } }))
+        expect(composerRequests.forms).toEqual([child, elicitation])
+        await act(async () => stores!.child.setState({ form: {} }))
+        expect(composerRequests.forms).toEqual([elicitation])
+      })
+    } finally {
+      useProjectsStore.setState({ projects: previousProjects })
+    }
+  })
+
   test('rolls a hidden cross-directory subagent permission up to its collapsed parent (#2247)', async () => {
     await withProbe(true, async () => {
       // An unbootstrapped store contributes nothing rather than inventing a request.

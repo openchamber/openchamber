@@ -240,10 +240,9 @@ A read-only chat (a subagent session, an archived space) mounts no composer,
 so `ChatContainer` mounts `PermissionDock` and `FormDock` itself above the
 read-only banner. A subagent's requests then show in its own chat and in its
 parent's; both read the same store entries, so answering in one clears the
-other. The parent finds the subagent through the directory store's session
-list, which is why trimming that list never drops a session with a pending
-request and never drops the newest session first (session ids descend with
-time; the reducer trims by creation time).
+other. The parent follows session ancestry across directories. When the
+composer or transcript has two forms with the same ID, each card keeps its
+own session, answer draft and reply target.
 
 The read-only banner also carries, as its top rows, every composer row that
 says what the session waits on or runs (`ReadOnlySessionRows`: trust pause,
