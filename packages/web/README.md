@@ -62,6 +62,18 @@ openchamber update                   # Update to latest version
 
 On Linux the snapshot also leaves out login-session values such as `DISPLAY`, `WAYLAND_DISPLAY` and input-method settings. If you enabled the service on Linux with an earlier version, run `openchamber startup enable` again with your original flags, and `OPENCHAMBER_UI_PASSWORD` again if you set it inline, from the shell whose environment the service should use. That rewrites the snapshot; restarting the service alone keeps the old one.
 
+### LAN without a UI password
+
+The web server refuses a LAN bind without a UI password unless
+`OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN=true`. With that opt-in, the server
+warns after it starts listening. The warning goes to the server log in daemon
+and quiet foreground modes. The daemon CLI also reports the exposure in its
+startup output, including a `UI_PASSWORD_MISSING` message with `--json`.
+
+Desktop keeps its local server on loopback when no Desktop UI password is set.
+The VS Code extension runs a separate runtime. The mobile app connects to an
+existing server and does not start a listener.
+
 When OpenChamber launches the local OpenCode server, it also registers a native
 `openchamber` agent tool for project, session, and scheduled-task orchestration.
 The tool is not injected when connecting to an external OpenCode server.

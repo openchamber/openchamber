@@ -2353,11 +2353,8 @@ async function main(options: WebUiServerOptions = {}) {
   const uiPassword = isString(options.uiPassword)
     ? options.uiPassword
     : (isString(process.env.OPENCHAMBER_UI_PASSWORD) ? process.env.OPENCHAMBER_UI_PASSWORD : null);
-  if (
-    isNetworkExposedBindHost(effectiveBindHost)
-    && !(isString(uiPassword) && uiPassword.trim().length > 0)
-    && !isUnsafeUnauthenticatedLanAllowed(process.env)
-  ) {
+  const unauthenticatedLan = isNetworkExposedBindHost(effectiveBindHost) && !uiPassword?.trim();
+  if (unauthenticatedLan && !isUnsafeUnauthenticatedLanAllowed(process.env)) {
     throw new Error(getUnauthenticatedLanErrorMessage(effectiveBindHost));
   }
   if (isNetworkExposedBindHost(effectiveBindHost) && isNetworkAccessBlocked()) {
@@ -2907,7 +2904,8 @@ async function main(options: WebUiServerOptions = {}) {
     TUNNEL_MODE_QUICK,
     TUNNEL_MODE_MANAGED_LOCAL,
     TUNNEL_MODE_MANAGED_REMOTE,
-    host,
+    bindHost: effectiveBindHost,
+    unauthenticatedLan,
     port,
     startupTunnelRequest,
     onTunnelReady,

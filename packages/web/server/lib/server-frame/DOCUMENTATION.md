@@ -20,6 +20,12 @@ This module owns the frame around the feature runtimes: CLI options and the dire
 
 ## Decisions
 
+### Why the LAN warning follows the successful listen
+
+The startup pipeline uses the same resolved address that passed the server's
+LAN refusal. The listener logs the warning only once it is reachable, so
+direct callers see it and failed binds do not claim network exposure.
+
 ### Why static assets and service workers use different cache lifetimes
 
 Vite asset filenames identify their content, so immutable caching avoids revalidation round trips for lazy chunks over remote connections. Service workers need short-lived responses so clients, including iOS, can discover updates.
@@ -151,7 +157,6 @@ The repository credential helper is compared with `originalUrl` without its quer
 ## Public exports (server-startup-runtime.js)
 - `createServerStartupRuntime(dependencies)`: creates runtime for server bind/startup tunnel and process handler wiring.
 - Returned API:
-  - `resolveBindHost(host)`
   - `startListeningAndMaybeTunnel(options)`
   - `attachProcessHandlers(options)`
 

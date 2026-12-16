@@ -12,7 +12,6 @@ describe('startup pipeline runtime', () => {
       createDictationRuntime: () => ({}),
       createMessageStreamWsRuntime: () => ({}),
       createServerStartupRuntime: () => ({
-        resolveBindHost: () => '127.0.0.1',
         startListeningAndMaybeTunnel: async () => {
           order.push('listen');
           return { activePort: 3901 };
@@ -35,6 +34,8 @@ describe('startup pipeline runtime', () => {
       process: {},
       crypto: {},
       server: {},
+      bindHost: '127.0.0.1',
+      unauthenticatedLan: false,
       attachSignals: false,
     });
 
