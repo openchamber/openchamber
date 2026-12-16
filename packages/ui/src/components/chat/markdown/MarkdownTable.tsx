@@ -22,6 +22,7 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { loadColumnWidths, saveColumnWidths, type ColumnWidths } from '@/lib/columnWidthMemory';
 import { ChatTranscriptContext } from '../column/ChatTranscriptContext';
 import { useChatTableOverflow } from '@/hooks/useChatTableOverflow';
+import { useTableCellContent } from './TableCellContent';
 
 type TableFormat = 'csv' | 'tsv' | 'md';
 const copyFormats = ['csv', 'tsv', 'md'] as const;
@@ -81,7 +82,8 @@ export function MarkdownTableCell({ node, style, ...props }: React.ComponentProp
     ...style, '--oc-table-code-wrap': capped ? 'normal' : 'nowrap',
   };
   const column = node?.tagName === 'th' ? resizing?.columnOf.get(node) : undefined;
-  if (!resizing || column === undefined) return <Cell {...props} node={node} style={cellStyle} />;
+  const content = useTableCellContent(node, props.children);
+  if (!resizing || column === undefined) return <Cell {...props} node={node} style={cellStyle}>{content}</Cell>;
   return (
     <Cell {...props} node={node} style={{ ...cellStyle, position: 'relative' }}>
       {props.children}
