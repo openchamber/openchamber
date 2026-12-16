@@ -17,6 +17,8 @@ type RawAssetUrl = {
 
 type RefreshUrlToken = (apiBaseUrl: string) => Promise<string>;
 
+export const RAW_ASSET_READ_FAILED = 'filesView.error.readFileFailed';
+
 const rawAssetUrl = (request: Pick<RawAssetRequest, 'path' | 'directory' | 'outsideWorkspace'>): string => (
   getRuntimeUrlResolver().authenticatedAsset('/api/fs/raw', {
     path: request.path,
@@ -28,7 +30,6 @@ const rawAssetUrl = (request: Pick<RawAssetRequest, 'path' | 'directory' | 'outs
 export const useRawAssetUrl = (
   request: RawAssetRequest | null,
   reportError: (message: string | null) => void,
-  errorFallback: string,
   refreshUrlToken: RefreshUrlToken = refreshRuntimeUrlAuthToken,
 ): RawAssetUrl => {
   const runtime = request?.runtime ?? '';
@@ -59,7 +60,7 @@ export const useRawAssetUrl = (
             query: { path, directory: directory || undefined, allowOutsideWorkspace: outsideWorkspace ? 'true' : undefined },
             signal,
           });
-          if (!response.ok) throw new Error(errorFallback);
+          if (!response.ok) throw new Error(RAW_ASSET_READ_FAILED);
           const blob = await readAssetBlob(response, MAX_OPEN_FILE_BYTES, signal);
           if (cancelled) return;
           objectUrl = URL.createObjectURL(blob);
@@ -72,7 +73,7 @@ export const useRawAssetUrl = (
         reportError(null);
       } catch (error) {
         if (cancelled) return;
-        reportError(needsFetch ? errorFallback : error instanceof Error ? error.message : errorFallback);
+        reportError(!needsFetch && error instanceof Error ? error.message : RAW_ASSET_READ_FAILED);
         setHeld({ key, url: needsFetch ? '' : rawAssetUrl({ path, directory, outsideWorkspace }) });
       }
     };
@@ -82,7 +83,7 @@ export const useRawAssetUrl = (
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [key, mint, reportError, errorFallback, path, directory, outsideWorkspace, needsFetch]);
+  }, [key, mint, reportError, path, directory, outsideWorkspace, needsFetch]);
 
   const renew = React.useCallback(async (): Promise<string> => {
     if (needsFetch) return held?.key === key ? held.url : '';
