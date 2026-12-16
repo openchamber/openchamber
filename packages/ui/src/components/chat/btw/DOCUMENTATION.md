@@ -43,6 +43,8 @@ The transcript's own scroller is the only scroller in the panel; a wrapper scrol
 
 The on-screen keyboard raises the composer anchor, so a viewport-height cap can push the panel under the app header. The frame's max height is the measured room above the anchor, bounded by the lead digest row when it is on screen and by the app header otherwise; it only tightens the scroll body's `min(55vh, 520px)` cap. The scroll body has no minimum height: when room runs short it shrinks first, and when even the header has no room the frame clips from the bottom, so the close button's top stays below the digest instead of sliding under it (the digest stacks above the composer slot). Resize observers on the transcript and the composer slot keep that bound current: the panel is memoized, so a digest that appears after mount or a draft that grows the floating composer does not re-render it.
 
+The frame's bottom stays anchored as the cap changes. The height clamp subtracts the distance to the body bottom measured while the body still had height. The spacer below the body keeps its height while the transcript shrinks. At zero height the body's own bottom moves with the cap; reading that edge directly can recalculate the cap indefinitely and crash the chat.
+
 ### Why separate keyed panels and not one changing frame
 
 Separate keyed stages and collapsed/expanded panels allow cross-fades. Exit propagation lets the whole sheet's exit reach whichever panel is visible.
