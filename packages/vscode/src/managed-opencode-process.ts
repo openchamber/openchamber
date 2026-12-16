@@ -53,7 +53,7 @@ export async function spawnManagedOpenCodeProcess(
         console.warn('[opencode] OpenCode exited, but its cleanup did not finish; keeping its registry record:', error instanceof Error ? error.message : error);
         return;
       }
-      if (!darwinLease && !darwinDirect) await options.registry.unregisterManagedProcess(owned.child.pid);
+      if (!darwinLease && !darwinDirect) await options.registry.unregisterManagedProcess(owned.child.pid, owned.child);
     })();
     return closing;
   };

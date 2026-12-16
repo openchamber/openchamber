@@ -5,8 +5,10 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnManagedOpenCodeProcess } from './managed-opencode-process';
 import { createManagedProcessRegistry } from './opencodeProcessRegistry';
+import { linuxManagedProcessRecovery } from '../../web/server/lib/opencode/linux-managed-process.js';
 
 const alive = (pid: number) => {
+  if (process.platform === 'linux' && linuxManagedProcessRecovery.readIdentity(pid)?.exited) return false;
   try { process.kill(pid, 0); return true; } catch { return false; }
 };
 const readLines = async (file: string) => (await fs.readFile(file, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean);
@@ -57,7 +59,8 @@ for (const mode of ['timeout', 'malformed', 'abort', 'ready', 'ready-stdio', 'ex
         const records = await fs.readdir(registry);
         assert.equal(records.length, 1, 'ownership must exist before readiness');
         const record = JSON.parse(await fs.readFile(path.join(registry, records[0]), 'utf8'));
-        assert.match(records[0], new RegExp(`^${record.pid}-\\d+\\.json$`));
+        assert.match(record.launchId, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+        assert.equal(records[0], `${record.pid}-${record.launchId}.json`);
         if (process.platform === 'darwin') assert.equal(record.darwinLease, true);
         else assert.equal(record.pid, pids[0]);
       }
