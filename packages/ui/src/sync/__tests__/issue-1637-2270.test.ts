@@ -35,6 +35,12 @@ mock.module("@/lib/opencode/client", () => ({
   },
 }))
 
+mock.module("../session-admission", () => ({
+  isSessionAdmitted: () => {
+    throw new Error("This fixture does not check session admission")
+  },
+}))
+
 mock.module("../session-ui-store", () => ({
   useSessionUIStore: {
     getState: () => ({

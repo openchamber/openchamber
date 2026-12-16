@@ -1,9 +1,8 @@
 import React, { useRef, useCallback } from "react"
 import { useStore } from "zustand"
-import type { FormRequest, PermissionRequest, Session } from "@/lib/opencode/model"
+import type { FormRequest, PermissionRequest } from "@/lib/opencode/model"
 import { subscribeDirectoryPermission, subscribeDirectoryPermissions, subscribeDirectoryForms } from "./child-store"
 import { deriveRecoveredQuestions, useRecoverableQuestionsStore, type RecoveredQuestion } from "./recoverable-questions"
-import { LOCATION_SCOPED_FORM_SESSION_ID } from "./location-scoped-forms"
 import { useGlobalBlockingRequestsStore, type PendingBlockingRequests } from "./global-blocking-requests"
 import { sessionReadDirectory } from "./session-read-directory"
 import { getDirectoryState } from "./sync-refs"
@@ -11,8 +10,9 @@ import { normalizePath } from "@/lib/pathNormalization"
 import { revealPanelQuestion } from "@/lib/workflows/panel"
 import { revealRequest, revealWaitingPage } from "./request-reveal"
 import type { State } from "./types"
-import { areRequestArraysReferentiallyEqual, collectScopedBlockingRequests, computeSubtreeIds } from "./scoped-blocking-requests"
-import { useDirectoryStore, useDirectorySync } from "./directory-sync-hooks"
+import { computeSubtreeIds } from "./scoped-blocking-requests"
+import { composerRequestReader, type ComposerBlockingRequests } from "./pending-descendant-requests"
+import { useDirectoryStore } from "./directory-sync-hooks"
 import { EMPTY_PERMISSION_REQUESTS, EMPTY_FORM_REQUESTS } from "./sync-empty-values"
 import { useSyncRuntime } from "./sync-runtime-context"
 
@@ -180,80 +180,30 @@ export function useSessionBlockingRequests(
   return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
-const selectPermissionRequestsBySession = (state: State) => state.permission
+const unsubscribeNothing = () => undefined
+const subscribeNothing = () => unsubscribeNothing
+const selectPermissions = (requests: ComposerBlockingRequests) => requests.permissions
+const selectForms = (requests: ComposerBlockingRequests) => requests.forms
 
-const selectFormRequestsBySession = (state: State) => state.form
-
-export const collectComposerForms = (
-  sessions: Session[],
-  formsBySession: Record<string, FormRequest[] | undefined>,
-  sessionID: string | null,
-  empty: FormRequest[],
-): FormRequest[] => {
-  const own = collectScopedBlockingRequests(sessions, formsBySession, sessionID, empty)
-  const locationScoped = sessionID ? formsBySession[LOCATION_SCOPED_FORM_SESSION_ID] : undefined
-  if (!locationScoped || locationScoped.length === 0) return own
-  return own === empty ? locationScoped : [...own, ...locationScoped]
-}
-
-type ScopedBlockingRequestCache<T extends { id: string }> = {
-  sessionID: string | null
-  sessions: Session[] | null
-  requestsBySession: Record<string, T[] | undefined> | null
-  result: T[]
-}
-
-function useScopedBlockingRequests<T extends { id: string }>(
+function useScopedBlockingRequests<T>(
   sessionID: string | null,
   directory: string | undefined,
-  selectRequestsBySession: (state: State) => Record<string, T[] | undefined>,
+  select: (requests: ComposerBlockingRequests) => T[],
   empty: T[],
-  collect: (
-    sessions: Session[],
-    requestsBySession: Record<string, T[] | undefined>,
-    sessionID: string | null,
-    empty: T[],
-  ) => T[] = collectScopedBlockingRequests,
 ): T[] {
-  const cacheRef = useRef<ScopedBlockingRequestCache<T>>({
-    sessionID: null,
-    sessions: null,
-    requestsBySession: null,
-    result: empty,
-  })
-
-  return useDirectorySync(
-    useCallback((state: State) => {
-      const requestsBySession = selectRequestsBySession(state)
-      const cache = cacheRef.current
-      if (
-        cache.sessionID === sessionID
-        && cache.sessions === state.session
-        && cache.requestsBySession === requestsBySession
-      ) {
-        return cache.result
-      }
-
-      const next = collect(state.session, requestsBySession, sessionID, empty)
-      const result = areRequestArraysReferentiallyEqual(cache.result, next) ? cache.result : next
-      cacheRef.current = {
-        sessionID,
-        sessions: state.session,
-        requestsBySession,
-        result,
-      }
-      return result
-    }, [collect, empty, selectRequestsBySession, sessionID]),
-    directory,
-  )
+  const { childStores } = useSyncRuntime()
+  const store = useDirectoryStore(directory)
+  const reader = React.useMemo(() => sessionID ? composerRequestReader(childStores, store, sessionID) : null, [childStores, sessionID, store])
+  const read = useCallback(() => reader ? select(reader.read()) : empty, [empty, reader, select])
+  return React.useSyncExternalStore(reader?.subscribe ?? subscribeNothing, read, read)
 }
 
 export function useScopedBlockingPermissions(sessionID: string | null, directory?: string): PermissionRequest[] {
-  return useScopedBlockingRequests(sessionID, directory, selectPermissionRequestsBySession, EMPTY_PERMISSION_REQUESTS)
+  return useScopedBlockingRequests(sessionID, directory, selectPermissions, EMPTY_PERMISSION_REQUESTS)
 }
 
 export function useScopedBlockingForms(sessionID: string | null, directory?: string): FormRequest[] {
-  return useScopedBlockingRequests(sessionID, directory, selectFormRequestsBySession, EMPTY_FORM_REQUESTS, collectComposerForms)
+  return useScopedBlockingRequests(sessionID, directory, selectForms, EMPTY_FORM_REQUESTS)
 }
 
 const NO_RECOVERED_QUESTIONS: RecoveredQuestion[] = []
