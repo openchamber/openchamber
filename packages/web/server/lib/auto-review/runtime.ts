@@ -5,6 +5,7 @@ import { assertOpenCodeApiResponse } from '../opencode/prompt-response.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { createMessageId, readDispatchOutcome } from '../dispatch-results/runtime.js';
+import { createHubSubscription } from '../event-stream/hub-subscription.js';
 
 const FILE_NAME = 'auto-review.json';
 const FILE_VERSION = 1;
@@ -113,6 +114,7 @@ export interface AutoReviewOptions {
   globalEventHub: {
     subscribeEvent: (handler: (event: HubEvent | null | undefined) => void) => () => void;
     subscribeStatus: (handler: (status: { type: string } | null | undefined) => void) => () => void;
+    isConnected?: () => boolean;
   };
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
@@ -242,6 +244,8 @@ export function createAutoReviewRuntime({
   let loadPromise: Promise<void> | null = null;
   let writePromise = Promise.resolve();
   let stopped = false;
+  const hub = createHubSubscription();
+  const isOpenCodeConnected = () => globalEventHub.isConnected?.() ?? true;
   let startupLoadSettled = false;
   let markStartupLoadSettled = () => {};
   const startupLoad = new Promise<void>((resolve) => { markStartupLoadSettled = resolve; });
@@ -417,7 +421,7 @@ export function createAutoReviewRuntime({
   };
 
   const arm = (originalSessionID: string, delayMs = quietMs) => {
-    if (stopped || !isRunning(originalSessionID)) return;
+    if (stopped || !isRunning(originalSessionID) || !isOpenCodeConnected()) return;
     clearTimer(originalSessionID);
     const timer = setTimeout(() => {
       timers.delete(originalSessionID);
@@ -530,7 +534,7 @@ export function createAutoReviewRuntime({
   const WHO = { handoff: 'implementer', review: 'reviewer', implement: 'implementer' };
 
   async function tick(originalSessionID: string): Promise<void> {
-    if (stopped || !isRunning(originalSessionID)) return;
+    if (stopped || !isOpenCodeConnected() || !isRunning(originalSessionID)) return;
     if (ticking.has(originalSessionID)) return arm(originalSessionID);
     const run = runs.get(originalSessionID);
     if (!run) return;
@@ -589,9 +593,13 @@ export function createAutoReviewRuntime({
     }
   }
 
-  const reconcileAll = () => {
+  const reconcileAll = ({ resetRetries = false } = {}) => {
+    if (stopped || !isOpenCodeConnected()) return;
     for (const [originalSessionID, run] of runs) {
-      if (run.status === 'running' && !timers.has(originalSessionID)) arm(originalSessionID);
+      if (run.status !== 'running') continue;
+      const hadReadFailure = resetRetries && readFailures.delete(originalSessionID);
+      const hadSendFailure = resetRetries && sendFailures.delete(originalSessionID);
+      if (hadReadFailure || hadSendFailure || !timers.has(originalSessionID)) arm(originalSessionID);
     }
   };
 
@@ -681,14 +689,10 @@ export function createAutoReviewRuntime({
     }
   };
 
-  const processEvent = (event: HubEvent | null | undefined) => {
-    for (const payload of event?.translated?.() ?? []) processPayload(payload);
-  };
-
   const startRuntime = () => {
-    const unsubscribeEvent = globalEventHub.subscribeEvent(processEvent);
-    const unsubscribeStatus = globalEventHub.subscribeStatus((hubStatus) => {
-      if (hubStatus?.type === 'connect') reconcileAll();
+    const unsubscribe = hub.attach(globalEventHub, {
+      onPayload: processPayload,
+      onConnect: () => reconcileAll({ resetRetries: true }),
     });
     void load()
       .then(() => {
@@ -703,14 +707,12 @@ export function createAutoReviewRuntime({
         startupLoadSettled = true;
         markStartupLoadSettled();
       });
-    return () => {
-      unsubscribeEvent();
-      unsubscribeStatus();
-    };
+    return unsubscribe;
   };
 
   const stop = () => {
     stopped = true;
+    hub.stop();
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
   };

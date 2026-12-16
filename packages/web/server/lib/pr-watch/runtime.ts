@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { assertOpenCodeApiResponse } from '../opencode/prompt-response.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createMessageId, escapeAttribute } from '../dispatch-results/runtime.js';
+import { createHubSubscription } from '../event-stream/hub-subscription.js';
 import { isTrackedItemInput, parseTrackedItem, threadInstance, trackedItemKey } from '../tracked-items/items.js';
 import type { createTrackedItemReaders } from '../tracked-items/readers.js';
 import type { SettingsDocument } from '../settings/settings-helpers.js';
@@ -111,6 +112,7 @@ type OpenCodeRequestHeaders = { Accept: string; 'Content-Type'?: string };
 export interface PrWatchEventHub {
   subscribeEvent: (listener: (event: { translated?: () => unknown[] } | null) => void) => () => void;
   subscribeStatus: (listener: (status: { type: string } | null) => void) => () => void;
+  isConnected?: () => boolean;
 }
 
 const isPullItem = (item: ReturnType<typeof parseTrackedItem>): item is ThreadItem => item?.kind === 'pull';
@@ -355,6 +357,7 @@ export function createPrWatchRuntime({
   let loadPromise: Promise<void> | null = null;
   let writePromise = Promise.resolve();
   let stopped = false;
+  const hub = createHubSubscription();
   let trackedItems: PrWatchTrackedItems | null = null;
   let readers: Readers;
   let readProviderRemote: ReadProviderRemote | undefined;
@@ -479,7 +482,7 @@ export function createPrWatchRuntime({
   const readyAt = (watch: Watch) => watch.wake?.notBefore ?? 0;
 
   const arm = (sessionID: string, minimumDelayMs = quietMs) => {
-    if (stopped || !hasWake(sessionID)) return;
+    if (stopped || !hasWake(sessionID) || !hub.isConnected()) return;
     const due = Math.min(...watchesOf(sessionID).filter((watch) => watch.wake).map(readyAt));
     const delayMs = Math.max(minimumDelayMs, due - now());
     clearTimer(sessionID);
@@ -509,7 +512,7 @@ export function createPrWatchRuntime({
   };
 
   const retry = (watch: Watch, cause: unknown) => {
-    if (!isCurrent(watch)) return undefined;
+    if (stopped || !hub.isConnected() || !isCurrent(watch)) return undefined;
     const count = (failures.get(keyOf(watch)) ?? 0) + 1;
     failures.set(keyOf(watch), count);
     if (count >= MAX_DELIVERY_FAILURES) {
@@ -521,13 +524,13 @@ export function createPrWatchRuntime({
   };
 
   async function deliver(sessionID: string) {
+    if (stopped || !hub.isConnected()) return;
     if (delivering.has(sessionID)) {
       deferred.add(sessionID);
       return;
     }
     const waking = watchesOf(sessionID).filter((entry): entry is WakingWatch => Boolean(entry.wake && !enriching.has(entry)));
     const watch = waking.find((entry) => readyAt(entry) <= now());
-    if (stopped) return;
     if (!watch) {
       if (waking.length > 0) arm(sessionID);
       return;
@@ -749,30 +752,25 @@ export function createPrWatchRuntime({
     void load().then(syncInterest).catch(() => undefined);
   };
 
+  const armAllWaking = (minimumDelayMs = quietMs) => {
+    if (stopped || !hub.isConnected()) return;
+    for (const sessionID of new Set(Array.from(watches.values()).filter((entry) => entry.wake).map((entry) => entry.sessionID))) arm(sessionID, minimumDelayMs);
+  };
+
   const start = (globalEventHub?: PrWatchEventHub | null) => {
-    const unsubscribeEvent = globalEventHub?.subscribeEvent((event) => {
-      for (const payload of event?.translated?.() ?? []) processPayload(payload);
+    const unsubscribe = hub.attach(globalEventHub, {
+      onPayload: processPayload,
+      onConnect: () => { failures.clear(); armAllWaking(0); },
     });
-    const unsubscribeStatus = globalEventHub?.subscribeStatus((hubStatus) => {
-      if (hubStatus?.type !== 'connect') return;
-      for (const entry of watches.values()) if (entry.wake) arm(entry.sessionID);
-    });
-    void load()
-      .then(() => {
-        syncInterest();
-        for (const entry of watches.values()) if (entry.wake) arm(entry.sessionID);
-      })
-      .catch((error) => console.warn('[pr-watch] failed to load watches:', failureMessage(error) ?? error));
+    void load().then(() => { syncInterest(); armAllWaking(); }).catch((error) => console.warn('[pr-watch] failed to load watches:', failureMessage(error) ?? error));
     readClock.start(endUnreadable);
-    return () => {
-      unsubscribeEvent?.();
-      unsubscribeStatus?.();
-    };
+    return unsubscribe;
   };
 
   const stop = () => {
     stopped = true;
     readClock.stop();
+    hub.stop();
     unsubscribeTracked?.();
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();

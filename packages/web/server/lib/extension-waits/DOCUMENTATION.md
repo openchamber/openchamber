@@ -129,7 +129,14 @@ request, and each wait request carries that same idle stop.
   wake that comes due while an attempt is in flight is tried at that
   attempt's end. Attempts are spaced by `QUIET_MS` (500 ms). The id is saved
   before the send because a second attempt would otherwise mint another and
-  OpenCode would admit the wake twice.
+  OpenCode would admit the wake twice. When wired to a hub that exposes
+  `isConnected()`, wake delivery, script checks, and orphan collection wait
+  until OpenCode connects. Restored extension waits whose service declares
+  `provides: ["opencode"]` keep their due time and defer checks until
+  connection. Local timers and independent extension providers still check
+  offline. Each hub `connect` resets `deliveryFailures`,
+  reschedules checks, triggers orphan collection, and arms waking waits
+  immediately.
 
 A wait may belong to a workflow trigger instead of a session
 (`../workflows/DOCUMENTATION.md`, *Triggers*): its `sessionID` is the
