@@ -11,6 +11,7 @@ import {
   packageDir,
   readManifest,
 } from '../../web/scripts/prepare-opencode-server.mjs';
+import { bundledOpenCodeSourceFingerprint } from '../../../scripts/lib/bundled-opencode-server.mjs';
 import { resolveTargetArchitecture } from './target-architecture.mjs';
 import { buildMacOSProcessProbe } from './opencode-server-staging.mjs';
 
@@ -91,6 +92,7 @@ const stageRipgrep = async (coreDir, platform, arch, assetsDir) => {
 const main = async () => {
   const platform = process.env.OPENCHAMBER_OPENCODE_SERVER_PLATFORM || process.platform;
   const { node: arch } = resolveTargetArchitecture();
+  const sourceFingerprint = bundledOpenCodeSourceFingerprint(path.resolve(electronRoot, '../..'));
 
   const { coreDir, serverVersion, assetsDir, photonWasm } = await bundleOpenCodeServer({
     packageRoot: electronRoot,
@@ -99,7 +101,7 @@ const main = async () => {
   });
   if (platform === 'darwin') buildMacOSProcessProbe(outputDir, arch);
 
-  const manifest = {};
+  const manifest = { sourceFingerprint };
   for (const [key, target] of Object.entries(nativeTargets(coreDir, platform, arch))) {
     const source = await fetchPackage(target, cacheRoot);
     const destination = path.join(assetsDir, ...target.name.split('/'));

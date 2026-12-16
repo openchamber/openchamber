@@ -63,9 +63,13 @@ const timeoutOf = (step) => step.timeout ? step.timeout * 1000 : DEFAULT_TIMEOUT
 
 const projectPath = (ctx, file) => join(ctx.stand.project, file)
 
-const waitForReady = async (ctx) => {
-  const ready = await ctx.page.poll(ctx.page.phone ? PHONE_READY : READY, READY_TIMEOUT_MS)
-  if (!ready) fail("the app did not show its composer")
+const waitForReady = async (ctx, subsession = false) => {
+  const condition = subsession
+    ? [ "chat.parent", "chat.readOnlyBanner" ].map((on) =>
+      `!!document.querySelector(${JSON.stringify(resolveTarget({ on }, ctx).selector)})`).join(" && ")
+    : ctx.page.phone ? PHONE_READY : READY
+  const ready = await ctx.page.poll(condition, READY_TIMEOUT_MS)
+  if (!ready) fail(subsession ? "the app did not show the subagent's read-only chat" : "the app did not show its composer")
   await ctx.page.moveMouseAway()
 }
 
@@ -159,6 +163,19 @@ const ACTIONS = {
     if (!await ctx.page.selectVisibleTerminal(resolveTarget(step, ctx), timeoutOf(step))) fail("the terminal had no selectable grid")
   },
   async "session.create"(step, ctx) {
+    if (step.parent) {
+      const parentID = sessionId({ session: step.parent }, ctx)
+      const response = await fetch(`${ctx.stand.apiUrl}/api/session`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ parentID, title: step.title ?? `verify ${step.as}` }),
+        signal: AbortSignal.timeout(timeoutOf(step)),
+      })
+      if (!response.ok) fail(`creating the subagent session answered ${response.status}`)
+      const { data } = await response.json()
+      ctx.vars[step.as] = data.id
+      return
+    }
     const created = ctx.stand.cli(["create", "--title", step.title ?? `verify ${step.as}`])
     ctx.vars[step.as] = created.sessionId
   },
@@ -312,9 +329,10 @@ const ACTIONS = {
     const query = step.session ? `?session=${encodeURIComponent(sessionId(step, ctx))}` : ""
     if (step.phone) await ctx.page.usePhone()
     await ctx.page.navigate(`${ctx.stand.uiUrl}/${ctx.page.phone ? "mobile.html" : ""}${query}`)
-    await waitForReady(ctx)
-    if (step.session && !ctx.page.phone) {
-      const shown = await ctx.page.poll(`!!document.querySelector('[data-session-row="${sessionId(step, ctx)}"][aria-current="page"]')`, READY_TIMEOUT_MS)
+    await waitForReady(ctx, step.subsession)
+    if (step.session && !ctx.page.phone && !step.subsession) {
+      const selector = `[data-session-row="${sessionId(step, ctx)}"][aria-current="page"]`
+      const shown = await ctx.page.poll(`!!document.querySelector(${JSON.stringify(selector)})`, READY_TIMEOUT_MS)
       if (!shown) fail(`session ${step.session} did not open`)
     }
   },

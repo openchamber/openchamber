@@ -485,7 +485,11 @@ session sidebar's export "Reveal" action), and `api:fs:reverted-folders:check-re
 and `api:fs:reverted-folders:remove`. Revert checks for restore collisions in
 the extension host before OpenCode changes files. The bridge then removes
 eligible empty directories. Both handlers use the web server's
-`reverted-folders.ts` filesystem logic.
+`reverted-folders.ts` filesystem logic. Conversation-only rewind goes through
+`api:proxy` to the connected OpenCode's conversation rewind route. The stock
+CLI refuses it, and the webview never falls back to the folder bridge or a
+file rewind. An external connection to the OpenChamber bundle can serve the
+transcript-only route.
 
 Maintenance: reviews, changelog entries, and parity claims consult this map;
 whoever mounts or unmounts a surface updates it in the same change.

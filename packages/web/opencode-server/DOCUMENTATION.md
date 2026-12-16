@@ -91,6 +91,24 @@ User-installed plugins can import `@opencode/plugin` without a copy installed be
 
 Plugins and their transitive dependencies (such as provider plugins built on `@opencode/ai`) also exchange `effect` values — notably `Schema` instances — directly with the server. Under Bun's compiled `opencode` binary, OpenCode redirects `effect` and `effect/*` to the host's copies; without the same redirect in the Node bundle, an npm plugin resolves its own nested `node_modules/effect`, creating a second `effect` instance whose schemas fail to decode on the server (#8599). `plugin-runtime.mjs` publishes the server's core `effect` barrels (`effect`, `effect/ai`, `effect/crypto`, `effect/encoding`, `effect/http`, `effect/net`, `effect/observability`, `effect/process`, `effect/schema`, `effect/socket`) and their subpath namespaces on `globalThis` and redirects `effect` / `effect/*` imports from plugin importers (files under `node_modules` or local plugins marked with `__opencode_reload`) to virtual ESM wrappers generated with `export { local as "name" }` (which preserves reserved-word exports such as `Effect.try` and `Effect.catch` and works for both `import` and Node 24's `require(esm)`). Unused heavy barrels (`effect/cluster`, `effect/graphql`, `effect/cli`, `effect/workflow`, etc.) are omitted to avoid adding ~5.5 MB to the bundle, and non-plugin files outside `node_modules` keep Node's default resolution.
 
+### Why conversation rewind has a bundled endpoint
+
+OpenCode 2.5.1 stages a revert with `files: false` by first replaying the prior
+file rewind from its original snapshot. The bundler adds
+`POST /api/session/:id/revert/conversation-only` to stage, move or clear a
+transcript boundary without reaching the snapshot service. It stores the mode
+in OpenCode's legacy `partID` field so an authoritative read can identify a
+conversation-only rewind after reload, even through the stock CLI. A local
+projection guard checks for a staged file rewind on initial stage and checks
+the expected conversation boundary on move or clear. This check runs inside
+the same transaction as the mutation; replay uses the recorded boundary.
+Stock routes retain their behavior. A stock or older bundled server rejects
+the distinct path. Bundling fails when a required rewrite stops matching.
+
+The route operates on one session. The client refuses a conversation rewind
+that would stage a subagent too, because the OpenCode bus cannot atomically
+publish across different session aggregates.
+
 ### Why the loader transforms TypeScript plugin entrypoints
 
 OpenCode imports a plugin from its installed package, and npm plugins commonly publish a `.ts` entrypoint under `~/.cache/opencode/npm/.../node_modules/`, where Node refuses to strip types (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`). In 2.7.2 the same import went through Bun, which transpiles TypeScript anywhere, so this regressed when the desktop switched to OpenCode's server on Electron's Node. For a `file:` URL whose path has a `node_modules` segment and ends in `.ts` or `.mts`, the loader reads the file, transforms it with `stripTypeScriptTypes` and returns it as a module, which bypasses the restriction without moving the plugin out of the folder OpenCode resolves it from. Transform mode, not strip mode: a plugin may use an enum or a constructor parameter property, and strip mode cannot emit their code. Every other URL, including a local TypeScript plugin outside `node_modules`, goes to Node's default loader and keeps its package format.

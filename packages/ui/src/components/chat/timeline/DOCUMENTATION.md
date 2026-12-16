@@ -58,3 +58,9 @@ before the list applies them.
 
 A row that becomes nested while mounted changed only its wrapper's class, and
 Chrome left the column inside at its old indent.
+
+## Conversation Timeline actions
+
+Each prompt in the Timeline dialog shows both rewind actions inline. Choosing
+one stages that mode and closes the Timeline on success. The transcript's
+subagent report puts both choices in one list at the rewind arrow.

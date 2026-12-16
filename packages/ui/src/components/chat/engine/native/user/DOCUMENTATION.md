@@ -57,6 +57,13 @@ menu items. Tab closes the portalled menu and resumes sequential focus from
 the native trigger. Tablet and mobile keep the shared sheet. Pin state is
 read from the store when the overlay opens and watched while it is open.
 
+## Rewind actions
+
+The desktop rewind menu uses the rewind arrow as its anchor, including for an
+attachment-only prompt in Mini Chat. It stays open across harmless row updates
+and closes when the row, prompt, or anchor leaves. The phone and tablet More
+sheet lists both rewind actions directly.
+
 ### Which user content still uses row islands
 
 The attachment box and scroller are native. The existing attachment tiles,

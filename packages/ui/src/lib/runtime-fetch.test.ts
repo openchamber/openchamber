@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { changeConversationRevert } from '@/lib/opencode/conversation-revert';
 import { createRuntimeOpencodeClient } from '@/lib/opencode/client';
 import { addRuntimeProxyHeaders, buildRuntimeFetchUrl, installRuntimeFetchBridge, isLatin1Safe, runtimeFetch, sanitizeHeadersForBrowser } from './runtime-fetch';
 import { clearRuntimeAuthCredentialProvider, setRuntimeAuthCredentialProvider, setRuntimeBearerToken, setRuntimeExtraHeaders } from './runtime-auth';
@@ -68,6 +69,30 @@ test('absolute runtime asset reads carry auth while external asset reads stay an
     setRuntimeUrlResolver(previous);
     runtime.close();
     external.close();
+  }
+});
+
+for (const [status, body, message] of [
+  [404, null, 'This OpenCode server cannot guarantee a conversation-only rewind'],
+  [409, { code: 'openchamber:staged-file-revert' }, 'A file rewind is already staged'],
+  [409, { code: 'other-conflict' }, 'Conversation rewind failed (409)'],
+  [500, { code: 'openchamber:staged-file-revert' }, 'Conversation rewind failed (500)'],
+] as const) test(`conversation-only rewind handles ${status}: ${message}`, async () => {
+  const previous = getRuntimeUrlResolver();
+  const calls: { path: string; directory: string | undefined; body: string }[] = [];
+  const server = await serveTestHttp(async (request, response) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk);
+    calls.push({ path: request.url ?? '', directory: request.headers['x-opencode-directory']?.toString(), body: Buffer.concat(chunks).toString() });
+    response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+  });
+  try {
+    configureRuntimeUrlResolver({ apiBaseUrl: server.url.toString() });
+    await expect(changeConversationRevert('ses_1', { messageID: 'msg_1' }, '/project')).rejects.toThrow(message);
+    expect(calls).toEqual([{ path: '/api/session/ses_1/revert/conversation-only', directory: '%2Fproject', body: '{"messageID":"msg_1"}' }]);
+  } finally {
+    setRuntimeUrlResolver(previous);
+    server.close();
   }
 });
 

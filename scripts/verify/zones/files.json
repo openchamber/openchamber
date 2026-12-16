@@ -199,6 +199,7 @@
             {"do": "see", "on": "files.row", "path": "notes.md", "count": 0, "timeout": 1},
             {"do": "hover", "on": "chat.userBubble", "text": "Чому білд у CI"},
             {"do": "click", "on": "chat.revert"},
+            {"do": "click", "on": "menu.item", "text": "Rewind conversation and files"},
             {"do": "gone", "on": "chat.userBubble", "text": "Чому білд у CI"},
             {"do": "see", "on": "files.row", "path": "notes.md", "timeout": 15}
           ]
