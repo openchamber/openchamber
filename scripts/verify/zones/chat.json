@@ -1428,6 +1428,58 @@
       ]
     },
     {
+      "id": "permission-reason",
+      "name": "Denying a permission with a reason",
+      "sources": ["packages/ui/src/components/chat/PermissionDock.tsx", "packages/ui/src/components/chat/PermissionCard.tsx", "packages/ui/src/components/chat/usePermissionResponse.ts"],
+      "what": "A permission request above the composer has a Notes button. It reveals an optional note for Deny.",
+      "reach": "Send a prompt that makes the agent read a guarded file. Open the note, type feedback, then click Deny.",
+      "proof": "Enter in the note leaves the request pending. The fixture sees a rejected read with the exact feedback before answering. Deny without opening the note ends the turn.",
+      "scenarios": [
+        {
+          "id": "deny-with-reason",
+          "kind": "path",
+          "title": "A note typed on the permission request goes out with Deny",
+          "steps": [
+            {"do": "file.write", "path": "notes.secret", "content": "rotate the staging key on Friday\n"},
+            {"do": "session.create", "as": "s", "title": "Permission reason"},
+            {"do": "open", "session": "s"},
+            {"do": "session.send", "session": "s", "prompt": "Check permission feedback on a guarded read.", "wait": false},
+            {"do": "see", "on": "chat.permissionButton", "text": "Deny", "timeout": 40},
+            {"do": "gone", "on": "chat.denyReason"},
+            {"do": "click", "on": "chat.addDenyReason"},
+            {"do": "click", "on": "chat.denyReason"},
+            {"do": "type", "text": "Use the public notes instead"},
+            {"do": "press", "key": "Enter"},
+            {"do": "press", "key": "Enter", "mods": ["alt"]},
+            {"do": "press", "key": "Enter", "mods": ["alt", "shift"]},
+            {"do": "field", "on": "chat.denyReason", "equals": "Use the public notes instead"},
+            {"do": "see", "on": "chat.permissionButton", "text": "Deny"},
+            {"do": "click", "on": "chat.permissionButton", "text": "Deny"},
+            {"do": "gone", "on": "chat.permissionButton", "text": "Deny"},
+            {"do": "see", "on": "chat.answer", "text": "Guarded read result: rejected with the exact note.", "timeout": 40},
+            {"do": "gone", "on": "chat.denyReason"}
+          ]
+        },
+        {
+          "id": "deny-without-reason",
+          "kind": "path",
+          "title": "Deny without opening the note ends the turn",
+          "steps": [
+            {"do": "file.write", "path": "notes.secret", "content": "rotate the staging key on Friday\n"},
+            {"do": "session.create", "as": "s", "title": "Permission no reason"},
+            {"do": "open", "session": "s"},
+            {"do": "session.send", "session": "s", "prompt": "Check permission feedback on a guarded read.", "wait": false},
+            {"do": "see", "on": "chat.permissionButton", "text": "Deny", "timeout": 40},
+            {"do": "gone", "on": "chat.denyReason"},
+            {"do": "click", "on": "chat.permissionButton", "text": "Deny"},
+            {"do": "gone", "on": "chat.permissionButton", "text": "Deny"},
+            {"do": "session.idle", "session": "s", "timeout": 60},
+            {"do": "see", "on": "chat.answer", "text": "Guarded read result:", "count": 0, "timeout": 2}
+          ]
+        }
+      ]
+    },
+    {
       "id": "subagent",
       "name": "A subagent's session",
       "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/views/ChatView.tsx", "packages/ui/src/components/chat/message/parts/toolRow/OpenSubtaskButton.tsx", "packages/ui/src/components/chat/column/ComposerSlot.tsx", "packages/ui/src/components/chat/column/ReadOnlyPromptBanner.tsx", "packages/ui/src/components/chat/column/useColumnPromptReadOnly.ts", "packages/ui/src/components/chat/chatPromptReadOnly.ts", "packages/ui/src/components/chat/column/ReturnToParentButton.tsx", "packages/ui/src/components/chat/PermissionDock.tsx", "packages/ui/src/components/chat/PermissionCard.tsx", "packages/ui/src/components/chat/usePermissionResponse.ts"],

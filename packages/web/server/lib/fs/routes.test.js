@@ -390,6 +390,39 @@ const callReveal = async (handler, body) => {
   return res;
 };
 
+describe('revert restore filesystem route', () => {
+  it('finds a local collision and refuses to inspect an external OpenCode on the local filesystem', async () => {
+    const directory = await nativeFs.realpath(await mkdtemp(path.join(tmpdir(), 'oc-revert-check-')));
+    try {
+      await mkdir(path.join(directory, '.git'));
+      await mkdir(path.join(directory, 'exports'));
+      await writeFile(path.join(directory, 'exports/report.csv'), 'keep');
+      let sharedFilesystem = true;
+      const { app, getRoute } = createRouteRegistry();
+      registerFsRoutes(app, {
+        os: { homedir: () => directory }, path, fsPromises: nativeFs, spawn: vi.fn(),
+        crypto: { randomUUID: () => 'test' }, normalizeDirectoryPath: (value) => value,
+        resolveProjectDirectory: async () => ({ directory }),
+        openCodeSharesFilesystem: () => sharedFilesystem,
+        buildAugmentedPath: () => '/usr/bin', resolveGitBinaryForSpawn: () => 'git',
+        openchamberUserConfigRoot: path.join(directory, '.config'),
+      });
+      const route = getRoute('POST', '/api/fs/reverted-folders/check-restore');
+      const request = { body: { files: ['exports'] } };
+      const local = createMockResponse();
+      await route(request, local);
+      expect(local.body).toEqual({ collision: 'exports', paths: [] });
+
+      sharedFilesystem = false;
+      const remote = createMockResponse();
+      await route(request, remote);
+      expect(remote.statusCode).toBe(501);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('fs clone', () => {
   it('rejects legacy clients without explicit confirmation before filesystem or Git work', async () => {
     const stat = vi.fn();

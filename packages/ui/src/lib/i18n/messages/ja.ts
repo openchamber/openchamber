@@ -3992,6 +3992,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.alwaysAllow': '常に許可',
   'chat.permissionCard.alwaysAllowPatterns': '常に: {patterns}',
   'chat.permissionCard.deny': '拒否',
+  'chat.permissionCard.denyReasonPlaceholder': '代わりにどうするかエージェントに伝える（任意）',
   'chat.permissionCard.replaceAll': 'すべての箇所を置き換えます',
   'chat.compaction.running': '会話を圧縮しています',
   'chat.compaction.completed': '会話を圧縮しました',

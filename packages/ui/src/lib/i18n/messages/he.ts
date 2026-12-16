@@ -3834,6 +3834,7 @@ export const dict = {
   'chat.permissionCard.alwaysAllow': 'אפשר תמיד',
   'chat.permissionCard.alwaysAllowPatterns': 'תמיד: {patterns}',
   'chat.permissionCard.deny': 'דחה',
+  'chat.permissionCard.denyReasonPlaceholder': 'אמור לסוכן מה לעשות במקום (אופציונלי)',
   'chat.permissionCard.replaceAll': 'מחליף כל מופע',
   'chat.compaction.running': 'דוחס את השיחה',
   'chat.compaction.completed': 'השיחה נדחסה',

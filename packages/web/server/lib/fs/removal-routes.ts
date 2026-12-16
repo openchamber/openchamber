@@ -3,21 +3,22 @@ import type nodePath from 'node:path';
 import { z } from 'zod';
 
 import { containedPathOrChatFolder } from './workspace-target.js';
-import { removeRevertedFolders, revertedFoldersBodySchema, type UntrackedFolders } from './reverted-folders.js';
+import { checkRevertRestorePaths, removeRevertedFolders, revertRestorePathsSchema, revertedFoldersBodySchema, type UntrackedFolders } from './reverted-folders.js';
 import { isRecord, isString } from '../shared/object-guards.js';
 import type { Application, Request, Response } from '../shared/http-contracts.js';
 
 type WorkspaceTarget = { ok: true; base: string; resolved: string } | { ok: false; error: string };
 
-type RemovalRouteDependencies = {
+export type RemovalRouteDependencies = {
   fsPromises: typeof nodeFsPromises;
   path: typeof nodePath;
   os: { homedir: () => string };
   chatsRoots: string[];
   resolveWorkspaceTarget: (req: Request, targetPath: string) => Promise<WorkspaceTarget>;
-  resolveProjectDirectory: (req: Request) => Promise<{ directory: string | null; error?: string | null }>;
+  resolveProjectDirectory: (req: Request) => Promise<{ directory: string | null; requestedDirectory?: string | null; error?: string | null }>;
   isOsPermissionError: (error: unknown) => error is { code: 'EACCES' | 'EPERM' };
   sendOsPermissionDenied: (res: Response, message: string) => Response;
+  openCodeSharesFilesystem: () => boolean;
   listUntrackedFolders: (directory: string) => Promise<UntrackedFolders>;
 };
 
@@ -32,6 +33,7 @@ export const registerRemovalRoutes = (app: Application, {
   resolveProjectDirectory,
   isOsPermissionError,
   sendOsPermissionDenied,
+  openCodeSharesFilesystem,
   listUntrackedFolders,
 }: RemovalRouteDependencies) => {
   app.post('/api/fs/delete', async (req, res) => {
@@ -64,6 +66,16 @@ export const registerRemovalRoutes = (app: Application, {
       console.error('Failed to delete path:', error);
       return res.status(500).json({ error: failure?.message || 'Failed to delete path' });
     }
+  });
+
+  app.post('/api/fs/reverted-folders/check-restore', async (req, res) => {
+    const input = revertRestorePathsSchema.safeParse(req.body);
+    if (!input.success) return res.status(400).json({ error: 'files are required' });
+    if (!openCodeSharesFilesystem()) return res.status(501).json({ error: 'Cannot verify that OpenCode shares this filesystem' });
+    const project = await resolveProjectDirectory(req);
+    if (!project.directory) return res.status(400).json({ error: project.error || 'Directory is required' });
+
+    return res.json(await checkRevertRestorePaths(project.directory, input.data.files, { fsPromises, path }));
   });
 
   app.post('/api/fs/reverted-folders/remove', async (req, res) => {

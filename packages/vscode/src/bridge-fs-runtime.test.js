@@ -20,6 +20,7 @@ mock.module('vscode', () => ({
 const { handleFsBridgeMessage } = await import('./bridge-fs-runtime');
 
 const deps = {
+  getOpenCodeConnection: () => ({ mode: 'managed', status: 'connected', serverUrl: 'http://127.0.0.1:4096' }),
   resolveUserPath: (value) => value,
   listDirectoryEntries: mock(),
   normalizeFsPath: (value) => value,
@@ -76,6 +77,25 @@ describe('managed Chats home', () => {
     } finally {
       homedir.mockRestore();
       await fs.rm(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('revert restore preflight', () => {
+  it('checks the managed workspace and refuses configured loopback endpoints', async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'vscode-revert-'));
+    try {
+      await fs.mkdir(path.join(directory, '.git'));
+      await fs.mkdir(path.join(directory, 'exports'));
+      await fs.writeFile(path.join(directory, 'exports', 'report.csv'), 'keep');
+      const request = { id: 'check', type: 'api:fs:reverted-folders:check-restore', payload: { directory, files: ['exports'] } };
+
+      expect(await handleFsBridgeMessage(request, deps)).toMatchObject({ success: true, data: { collision: 'exports' } });
+      const forwarded = { ...deps.getOpenCodeConnection(), mode: 'external' };
+      expect(await handleFsBridgeMessage(request, { ...deps, getOpenCodeConnection: () => forwarded }))
+        .toMatchObject({ success: false, error: 'Cannot verify that OpenCode shares this filesystem' });
+    } finally {
+      await fs.rm(directory, { recursive: true, force: true });
     }
   });
 });

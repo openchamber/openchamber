@@ -1,7 +1,7 @@
 
 import { compact, partIds, type FilePart, type FormRequest, type Message, type Metadata, type ModelSelection, type Part, type PermissionRequest, type Session, type SyntheticMessage, type TextPart, type UserMessage } from "@/lib/opencode/model"
 import { compactHistoryFile, historyFilesForDraft } from "@/lib/opencode/history-image"
-import { descendantRevertCutoff, revertTurns, stageRevertRemovingFolders, type RevertTurn } from "./revert-stage"
+import { assertRevertRestoresSafe, clearDescendantReverts, descendantRevertCutoff, planDescendantReverts, revertTurns, stageRevertRemovingFolders, type DescendantRevert, type RevertTurn } from "./revert-stage"
 import { attachmentBasename, withMissingCitations } from "@/lib/attachmentIdentity"
 import { isAutoModel } from "@/lib/routing/autoModel"
 import { Binary } from "./binary"
@@ -465,30 +465,7 @@ export async function readSessionsLiveActivity(sessionIds: string[], directory: 
   return sessionIds.some((id) => activeStatuses[id] || isSessionBusyNow(id)) ? "active" : "idle"
 }
 
-async function abortDescendantIfBusy(sessionId: string, directory: string): Promise<void> {
-  if (!isSessionBusyNow(sessionId)) return
-  try {
-    await opencodeClient.abortSession(sessionId, directory)
-  } catch {
-    // ignore abort errors
-  }
-}
-
 const getDescendantSessions = (rootId: string): DescendantSession[] => readDescendantSessions(_childStores, rootId)
-
-function firstUserMessageAtOrAfter(messages: Message[], cutoff: number): Message | null {
-  let target: Message | null = null
-  for (const message of messages) {
-    if (message.role !== "user" || message.time.created < cutoff) continue
-    if (!target || message.time.created < target.time.created) target = message
-  }
-  return target
-}
-
-async function fetchSessionMessages(sessionId: string, directory?: string | null): Promise<Message[]> {
-  const page = await opencodeClient.getSessionMessages(sessionId, undefined, directory)
-  return page.items.map(({ info }) => info)
-}
 
 async function findSessionMessageById(sessionId: string, messageId: string, directory?: string | null): Promise<Message | null> {
   const found = await findMessagePageItem(sessionId, (item) => item.info.id === messageId, {}, directory)
@@ -506,21 +483,15 @@ async function stageAndReadRevert(sessionId: string, messageId: string, turns: R
   return { session, staged }
 }
 
-async function cascadeRevertToDescendants(descendants: DescendantSession[], cutoff: number, assertRuntime: () => void): Promise<void> {
-  for (const { session, directory } of descendants) {
+async function stageDescendantReverts(plans: DescendantRevert[], assertRuntime: () => void): Promise<void> {
+  for (const { sessionId, messageId, turns, directory } of plans) {
     try {
       assertRuntime()
-      await abortDescendantIfBusy(session.id, directory)
-      assertRuntime()
-      const messages = await fetchSessionMessages(session.id, directory)
-      assertRuntime()
-      const target = firstUserMessageAtOrAfter(messages, cutoff)
-      if (!target) continue
-      const { session: reverted } = await stageAndReadRevert(session.id, target.id, revertTurns(messages, target.time.created), directory, assertRuntime)
+      const { session: reverted } = await stageAndReadRevert(sessionId, messageId, turns, directory, assertRuntime)
       mirrorSessionIntoLiveStores(reverted, directory)
     } catch (error) {
       assertRuntime()
-      console.error(`[session-actions] Failed to cascade revert to descendant ${session.id}:`, error)
+      console.error(`[session-actions] Failed to cascade revert to descendant ${sessionId}:`, error)
     }
   }
 }
@@ -530,19 +501,25 @@ export function clearStagedRevert(sessionId: string): Promise<void> {
 }
 
 async function clearStagedRevertNow(sessionId: string): Promise<void> {
+  const isCurrentRuntime = captureRuntimeInstance()
+  const assertRuntime = () => {
+    if (!isCurrentRuntime()) throw new Error("Runtime changed while restoring the revert.")
+  }
   const { directory } = dirStoreForSession(sessionId)
   if (!(await loadSessionChildren([sessionId]))) throw new Error("Could not load the session's subsessions")
-  for (const descendant of getDescendantSessions(sessionId)) {
-    if (!descendant.session.revert) continue
-    try {
-      await opencodeClient.clearRevert(descendant.session.id, descendant.directory)
-      mirrorSessionIntoLiveStores(await opencodeClient.getSession(descendant.session.id, descendant.directory), descendant.directory)
-    } catch (error) {
-      console.error(`[session-actions] Failed to clear revert in descendant ${descendant.session.id}:`, error)
-    }
-  }
+  assertRuntime()
+  const descendants = getDescendantSessions(sessionId).filter(({ session }) => session.revert)
+  await assertRevertRestoresSafe([
+    { sessionId, messageId: null, directory },
+    ...descendants.map(({ session, directory }) => ({ sessionId: session.id, messageId: null, directory })),
+  ], assertRuntime)
+  await clearDescendantReverts(descendants, assertRuntime, mirrorSessionIntoLiveStores)
+  assertRuntime()
   await opencodeClient.clearRevert(sessionId, directory)
-  mirrorSessionIntoLiveStores(await opencodeClient.getSession(sessionId, directory), directory)
+  assertRuntime()
+  const restored = await opencodeClient.getSession(sessionId, directory)
+  assertRuntime()
+  mirrorSessionIntoLiveStores(restored, directory)
   if (directory) {
     sessionEvents.requestGitRefresh({ directory })
     fileTreeChanges.unknownChange(directory)
@@ -1943,6 +1920,7 @@ export async function respondToPermission(
   requestId: string,
   response: "once" | "always" | "reject",
   directoryOverride?: string,
+  message?: string,
 ): Promise<void> {
   await waitForConnectionOrThrow()
   const directory = directoryOverride || (await resolveBlockingRequestTarget(
@@ -1950,7 +1928,8 @@ export async function respondToPermission(
     resolveDirectoryForBlockingRequest("permission", sessionId, requestId) || getSessionDirectory(sessionId),
   )).directory
   try {
-    if (await opencodeClient.replyToPermission(sessionId, requestId, response, { directory }) !== true) {
+    const feedback = response === "reject" ? message?.trim() || undefined : undefined
+    if (await opencodeClient.replyToPermission(sessionId, requestId, response, { directory, message: feedback }) !== true) {
       throw new Error("Permission reply failed")
     }
   } catch (error) {
@@ -1961,10 +1940,7 @@ export async function respondToPermission(
   }
 }
 
-export async function dismissPermission(
-  sessionId: string,
-  requestId: string,
-): Promise<void> {
+export async function dismissPermission(sessionId: string, requestId: string): Promise<void> {
   await waitForConnectionOrThrow()
   const { directory } = await resolveBlockingRequestTarget(
     sessionId,
@@ -2440,6 +2416,10 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
 
   if (!(await loadSessionChildren([sessionId]))) throw new Error("Could not load the session's subsessions")
   assertRuntime()
+  const descendants = await planDescendantReverts(getDescendantSessions(sessionId), descendantRevertCutoff(store.getState(), targetMessage), assertRuntime, isSessionBusyNow)
+  await assertRevertRestoresSafe([{ sessionId, messageId: revertMessageID, directory }, ...descendants], assertRuntime)
+  assertRuntime()
+
   const latestState = store.getState()
   const prevRevert = latestState.session.find((candidate) => candidate.id === sessionId)?.revert
   const sessions = [...latestState.session]
@@ -2470,7 +2450,8 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
   }
 
   try {
-    await cascadeRevertToDescendants(getDescendantSessions(sessionId), descendantRevertCutoff(latestState, targetMessage), assertRuntime)
+    await stageDescendantReverts(descendants, assertRuntime)
+    assertRuntime()
     const { session: revertedSession, staged } = await stageAndReadRevert(sessionId, revertMessageID, revertTurns(messages, targetMessage.time.created), directory, assertRuntime)
     const updated = [...store.getState().session]
     const idx = updated.findIndex((s) => s.id === sessionId)

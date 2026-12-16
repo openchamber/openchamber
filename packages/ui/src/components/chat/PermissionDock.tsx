@@ -77,7 +77,7 @@ const PermissionDockRequest: React.FC<{
     availableMaxHeight: number | undefined;
     t: ReturnType<typeof useI18n>['t'];
 }> = ({ permission, permissions, currentIndex, collapsed, onToggleCollapsed, onSelect, bodyRef, availableMaxHeight, t }) => {
-    const { isResponding, respond } = usePermissionResponse(permission);
+    const { isResponding, respond, denyReason, setDenyReason, actionsRef } = usePermissionResponse(permission);
     const isFromSubagent = useIsRequestFromSubagent(permission.sessionID);
     const tool = getPermissionToolPresentation(permission);
     const title = t('chat.permissionCard.title');
@@ -158,9 +158,12 @@ const PermissionDockRequest: React.FC<{
                         <PermissionRequestContent permission={permission} />
                     </ScrollableOverlay>
                     <PermissionActions
+                        actionsRef={actionsRef}
                         permission={permission}
                         isResponding={isResponding}
-                        onRespond={(response) => void respond(response)}
+                        denyReason={denyReason}
+                        onDenyReasonChange={setDenyReason}
+                        onRespond={respond}
                         variant="dock"
                     />
                 </div>

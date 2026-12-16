@@ -4,7 +4,7 @@ import fsPromises from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readUntrackedFolders, removeRevertedFolders, revertedFoldersBodySchema } from './reverted-folders.js';
+import { checkRevertRestorePaths, readUntrackedFolders, removeRevertedFolders, revertedFoldersBodySchema } from './reverted-folders.js';
 
 const TURN_START = 2_000;
 const TURN_END = 3_000;
@@ -39,7 +39,8 @@ const write = (relative) => {
 const revertDeletes = (...files) => {
   for (const relative of files) fs.rmSync(path.join(repo, relative));
 };
-const remove = (files, directory = repo, turns = [{ since: TURN_START, until: TURN_END }]) => removeRevertedFolders({ directory, files, turns }, depsFor(directory));
+const remove = (files, directory = repo, turns = [{ since: TURN_START, until: TURN_END }]) =>
+  removeRevertedFolders({ directory, files, turns }, depsFor(directory));
 const before = (relative) => stamps.set(relative, { birthtimeMs: TURN_START - 1_000, ctimeMs: TURN_START + 500 });
 
 beforeEach(() => {
@@ -83,25 +84,59 @@ describe('removeRevertedFolders', () => {
     expect(exists('empty-dir')).toBe(false);
   });
 
-  it('removes an ignored folder the turn made, with everything in it', async () => {
+  it('keeps an ignored export that the person saved during the turn', async () => {
+    fs.appendFileSync(path.join(repo, '.gitignore'), 'exports/\n');
+    write('exports/report.csv');
+
+    expect(await remove([])).toEqual([]);
+    expect(fs.readFileSync(path.join(repo, 'exports/report.csv'), 'utf8')).toBe('x');
+  });
+
+  it('keeps ignored build outputs and installed dependencies created during the turn', async () => {
     write('build/out/o.bin');
     write('node_modules/pkg/index.js');
 
-    await remove([]);
-
-    expect(exists('build')).toBe(false);
-    expect(exists('node_modules')).toBe(false);
+    expect(await remove([])).toEqual([]);
+    expect(exists('build/out/o.bin')).toBe(true);
+    expect(exists('node_modules/pkg/index.js')).toBe(true);
   });
 
-  it('removes a folder left holding only ignored files the turn made', async () => {
+  it('removes an empty ignored directory tree', async () => {
+    fs.mkdirSync(path.join(repo, 'build/out'), { recursive: true });
+
+    expect(await remove([])).toEqual([path.join(repo, 'build')]);
+  });
+
+  it('keeps the parent and its ignored files when revert deletes the tracked file', async () => {
     fs.appendFileSync(path.join(repo, '.gitignore'), '__pycache__/\n');
     write('newpkg/a.py');
     write('newpkg/__pycache__/a.pyc');
     revertDeletes('newpkg/a.py');
 
-    await remove(['newpkg/a.py']);
+    expect(await remove(['newpkg/a.py'])).toEqual([]);
+    expect(exists('newpkg/__pycache__/a.pyc')).toBe(true);
+  });
 
-    expect(exists('newpkg')).toBe(false);
+  it('keeps an ignored folder when a file arrives after the emptiness check', async () => {
+    fs.mkdirSync(path.join(repo, 'build/out'), { recursive: true });
+    const deps = depsFor(repo);
+    const rmdir = async (target) => {
+      if (target === path.join(repo, 'build/out')) write('build/out/late.bin');
+      await fsPromises.rmdir(target);
+    };
+
+    expect(await removeRevertedFolders({ directory: repo, files: [], turns: [{ since: TURN_START, until: null }] }, {
+      ...deps, fsPromises: { ...stampedFs, rmdir },
+    })).toEqual([]);
+    expect(exists('build/out/late.bin')).toBe(true);
+  });
+
+  it('keeps a directory tree containing even a dangling link', async () => {
+    fs.mkdirSync(path.join(repo, 'build/out'), { recursive: true });
+    fs.symlinkSync(path.join(repo, 'missing'), path.join(repo, 'build/out/link'), 'junction');
+
+    expect(await remove([])).toEqual([]);
+    expect(fs.lstatSync(path.join(repo, 'build/out/link')).isSymbolicLink()).toBe(true);
   });
 
   it('keeps what the person had before the turn or made after it', async () => {
@@ -134,10 +169,10 @@ describe('removeRevertedFolders', () => {
   });
 
   it('keeps a folder the person made between turns once the turn\'s ignored folder inside it goes', async () => {
-    write('drafts/build/out.bin');
+    fs.mkdirSync(path.join(repo, 'drafts/build/out'), { recursive: true });
     stamps.set('drafts', { birthtimeMs: TURN_END + 500, ctimeMs: TURN_END + 600 });
     const turns = [{ since: TURN_START, until: TURN_END }, { since: TURN_END + 2_000, until: TURN_END + 3_000 }];
-    for (const made of [path.join('drafts', 'build'), path.join('drafts', 'build', 'out.bin')]) stamps.set(made, { birthtimeMs: TURN_END + 2_500, ctimeMs: TURN_END + 2_600 });
+    for (const made of [path.join('drafts', 'build'), path.join('drafts', 'build', 'out')]) stamps.set(made, { birthtimeMs: TURN_END + 2_500, ctimeMs: TURN_END + 2_600 });
 
     await remove([], repo, turns);
 
@@ -146,10 +181,9 @@ describe('removeRevertedFolders', () => {
   });
 
   it('counts a turn the revert stopped as running until now', async () => {
-    write('build/out/o.bin');
+    fs.mkdirSync(path.join(repo, 'build/out'), { recursive: true });
     stamps.set('build', { birthtimeMs: TURN_END + 5_000, ctimeMs: TURN_END + 5_500 });
     stamps.set(path.join('build', 'out'), { birthtimeMs: TURN_END + 5_000, ctimeMs: TURN_END + 5_500 });
-    stamps.set(path.join('build', 'out', 'o.bin'), { birthtimeMs: TURN_END + 5_000, ctimeMs: TURN_END + 5_500 });
 
     await remove([], repo, [{ since: TURN_START, until: null }]);
 
@@ -227,6 +261,31 @@ describe('removeRevertedFolders', () => {
     } finally {
       fs.rmSync(outside, { recursive: true, force: true });
     }
+  });
+});
+
+it('refuses to verify a restore when the target directory cannot be read', async () => {
+  write('populated/kept.txt');
+  const denied = Object.assign(new Error('Permission denied'), { code: 'EACCES' });
+  const blockedFs = {
+    ...stampedFs,
+    readdir: async () => { throw denied; },
+  };
+  await expect(checkRevertRestorePaths(repo, ['populated'], { fsPromises: blockedFs, path })).rejects.toBe(denied);
+  expect(exists('populated/kept.txt')).toBe(true);
+});
+
+describe('checkRevertRestorePaths', () => {
+  it('checks repository-relative restore paths from a session in a subfolder', async () => {
+    write('app/exports/report.csv');
+    write('README.md');
+    const directory = path.join(repo, 'app');
+
+    expect(await checkRevertRestorePaths(directory, ['README.md', 'app/exports'], depsFor(directory))).toEqual({ collision: 'app/exports', paths: [] });
+    expect(await checkRevertRestorePaths(directory, ['README.md', 'app/missing.txt'], depsFor(directory))).toEqual({
+      collision: null,
+      paths: ['readme.md', 'app/missing.txt'].map((file) => `${repo.split(path.sep).join('/').normalize('NFC').toLowerCase()}/${file}`),
+    });
   });
 });
 

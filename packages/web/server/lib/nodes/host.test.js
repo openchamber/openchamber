@@ -24,6 +24,7 @@ const startMachine = (serverId) => new Promise((resolve) => {
   const server = http.createServer(async (req, res) => {
     req.resume();
     if (req.url === '/api/config/machine-classification/token') machine.classifierHosts.push(req.headers.host);
+    if (req.url === '/api/openchamber/node/projects/files') machine.fileHosts.push(req.headers.host);
     if (req.url !== '/health') authorizations.push(req.headers.authorization ?? null);
     if (req.url === '/api/client-auth/clients/hub-exchange') {
       await machine.onExchange?.();
@@ -41,7 +42,7 @@ const startMachine = (serverId) => new Promise((resolve) => {
   });
   server.listen(0, '127.0.0.1', () => {
     opened.push(() => new Promise((done) => { server.closeAllConnections(); server.close(done); }));
-    resolve(Object.assign(machine, { url: `http://127.0.0.1:${server.address().port}`, authorizations, classifierHosts: [] }));
+    resolve(Object.assign(machine, { url: `http://127.0.0.1:${server.address().port}`, authorizations, classifierHosts: [], fileHosts: [] }));
   });
 });
 
@@ -228,9 +229,8 @@ it('blocks file bytes on the verified HTTP network route and allows loopback eve
   try {
     await host.retry(node.id);
     expect(host.reachOf(node.id)).toBe('online');
-    const before = studio.authorizations.length;
     await expect(host.request(node.id, files, { requireSecureRoute: true })).rejects.toMatchObject({ code: 'insecure_route' });
-    expect(studio.authorizations).toHaveLength(before);
+    expect(studio.fileHosts).toEqual([]);
 
     const credential = { path: '/api/config/machine-classification/token', method: 'PUT', body: Buffer.from('{}'), timeoutMs: 5_000 };
     await expect(host.request(node.id, credential)).rejects.toMatchObject({ code: 'insecure_route' });
@@ -247,6 +247,7 @@ it('blocks file bytes on the verified HTTP network route and allows loopback eve
     const sent = await host.request(node.id, files, { requireSecureRoute: true });
     expect(sent.status).toBe(200);
     sent.body.resume();
+    expect(studio.fileHosts).toEqual([new URL(studio.url).host]);
   } finally {
     host.close();
     lookup.mockRestore();

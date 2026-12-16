@@ -3974,6 +3974,7 @@ export const dict: LocaleDictionary = {
   'chat.permissionCard.alwaysAllow': 'Altijd toestaan',
   'chat.permissionCard.alwaysAllowPatterns': 'Altijd: {patterns}',
   'chat.permissionCard.deny': 'Weigeren',
+  'chat.permissionCard.denyReasonPlaceholder': 'Vertel de agent wat hij in plaats daarvan moet doen (optioneel)',
   'chat.permissionCard.replaceAll': 'Vervangt elk voorkomen',
   'chat.compaction.running': 'Gesprek wordt ingekort',
   'chat.compaction.completed': 'Gesprek ingekort',

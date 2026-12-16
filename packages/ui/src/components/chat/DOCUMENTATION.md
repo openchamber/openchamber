@@ -214,8 +214,14 @@ OpenCode access.
   checked asynchronously only on desktop, whose bridge can open a fallback
   after the click gesture; a web popup after that read can be blocked.
 - Permission shortcuts run in capture so the composer cannot consume Alt+Enter
-  as a newline. The newest pending request owns its column's keys, and Always
-  requires save patterns because an unsavable rule behaves like Allow once.
+  as a newline. The newest pending request owns its column's keys. When the dock
+  and Subagents show that same request, the focused actions answer with their
+  own draft. Always requires save patterns because an unsavable rule behaves
+  like Allow once.
+- A denial note opens on request and stays with that permission until answered
+  or unmounted. Failed replies leave the draft available for retry. The field
+  owns its keys: permission shortcuts skip it in capture, Enter leaves the
+  request and composer alone, and Escape clears the note before `/btw` can exit.
 - A permission card never shows a bare `*` as a folder: OpenCode asks for `*`
   when it cannot tell which folders a shell command touches, and the card
   names that in words. A non-shell request raised by a shell call shows the

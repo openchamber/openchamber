@@ -6,7 +6,7 @@ import { containedMkdirPath, containedRenamePaths, isPathWithinRoot } from './wo
 import { redactGitText } from '../git/redaction.js';
 import { resolveByteRange } from './byte-range.js';
 import { registerTextFileRoutes } from './text-file-routes.js';
-import { registerRemovalRoutes } from './removal-routes.js';
+import { registerRemovalRoutes, type RemovalRouteDependencies } from './removal-routes.js';
 import { readTextFile } from './text-read.js';
 import { injectPreviewBridge } from './preview-bridge.js';
 import { setPreviewHeaders, setRawFileHeaders } from './file-response-headers.js';
@@ -70,7 +70,7 @@ interface DirectoryNormalizer {
 const isBoxedString = (value: unknown): value is { trim(): string } =>
   Object.prototype.toString.call(value) === '[object String]';
 
-export interface FsRouteDependencies {
+export interface FsRouteDependencies extends Pick<RemovalRouteDependencies, 'resolveProjectDirectory' | 'openCodeSharesFilesystem'> {
   os: Pick<typeof nodeOs, 'homedir'>;
   path: typeof nodePath;
   fsPromises: typeof nodeFsPromises;
@@ -79,11 +79,6 @@ export interface FsRouteDependencies {
   platform?: NodeJS.Platform;
   crypto: Pick<Crypto, 'randomUUID'>;
   normalizeDirectoryPath: DirectoryNormalizer;
-  resolveProjectDirectory: (req: Request) => Promise<{
-    directory: string | null;
-    requestedDirectory?: string | null;
-    error?: string | null;
-  }>;
   buildAugmentedPath: () => string;
   resolveGitBinaryForSpawn: () => string;
   resolveRipgrepBinary?: () => Promise<string | null>;
@@ -1274,7 +1269,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
   });
 
   registerTextFileRoutes(app, { fsPromises, path, os, resolveWorkspaceTarget, isOsPermissionError, sendOsPermissionDenied });
-  registerRemovalRoutes(app, { fsPromises, path, os, chatsRoots, resolveWorkspaceTarget, resolveProjectDirectory, isOsPermissionError, sendOsPermissionDenied, listUntrackedFolders: (directory) => listUntrackedFolders(startGit, resolveGitBinaryForSpawn(), directory, gitCheckIgnoreTimeoutMs) });
+  registerRemovalRoutes(app, { fsPromises, path, os, chatsRoots, resolveWorkspaceTarget, resolveProjectDirectory, openCodeSharesFilesystem: dependencies.openCodeSharesFilesystem, isOsPermissionError, sendOsPermissionDenied, listUntrackedFolders: (directory) => listUntrackedFolders(startGit, resolveGitBinaryForSpawn(), directory, gitCheckIgnoreTimeoutMs) });
 
   app.post('/api/fs/upload', async (req, res) => {
     const filePath = isStringInput(req.query?.path) ? req.query.path.trim() : '';
