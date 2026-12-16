@@ -3,7 +3,7 @@ import {
   GUEST_PROVIDER_LOGO_BYTES_MAX, GUEST_REQUEST_RESPONSE_MAX, isOpenChamberLocale,
   GUEST_GENERATE_TIMEOUT_MS, GUEST_GENERATE_PROMPT_MAX, GUEST_GENERATE_SYSTEM_MAX, GUEST_GENERATE_OUTPUT_TOKENS_MAX,
 } from '@openchamber/sdk';
-import { actionsSchema, commandsSchema, guestMessageSchema, guestProviderLogosSchema, guestToolsSchema } from '@openchamber/sdk/schemas';
+import { actionsSchema, commandsSchema, guestBlockArgNamesSchema, guestMessageSchema, guestProviderLogosSchema, guestToolsSchema } from '@openchamber/sdk/schemas';
 import { z } from 'zod';
 
 import type { JsonValue } from '../event-stream/contracts.js';
@@ -47,10 +47,13 @@ const blockSchema = z.object({
   name: z.string().regex(GUEST_BLOCK_NAME),
   description: z.string().min(1).max(GUEST_BLOCK_DESCRIPTION_MAX),
   args: z.array(z.string().regex(GUEST_BLOCK_ARG_NAME)).max(GUEST_BLOCK_ARGS_MAX),
+  jsonArgs: guestBlockArgNamesSchema.optional().catch(undefined),
   entry: z.string().max(500).regex(PACKAGE_FILE),
   height: z.number().int().positive().max(GUEST_BLOCK_HEIGHT_MAX).optional(),
   answers: z.boolean().optional(),
-});
+}).transform((block) => block.jsonArgs?.some((arg) => !block.args.includes(arg))
+  ? { ...block, jsonArgs: undefined }
+  : block);
 
 const guestSchema = z.object({
   id: z.string().regex(GUEST_ID),

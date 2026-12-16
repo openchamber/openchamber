@@ -32,6 +32,8 @@ Public author pages live in `packages/docs/content/docs/sdk.mdx`, `sdk/host.mdx`
 
 ## Invariants
 
+- `contributes.blocks[].jsonArgs` is an optional list of unique names from `args`. The server exposes the declaration in the catalog and uses it in agent signatures. `GuestBlockCall.args` remains a string record; the renderer encodes non-string values only for declared JSON arguments.
+
 - `openSessionAnchor` is additive on wire 1. Its presence in `ready.features` signals anchor support. The `sessions` grant still owns the operation, and its acknowledgement carries no message data.
 - `knowledge.ts` owns the read-only plan, todo and snapshot contracts on wire 1. The client and host reject negative or noninteger offsets. Each collection has its own offset and total, and a page includes up to 200 entries of each. Watches send the first page. `complete` means a ready snapshot contains both collections in full and the shared folder read succeeded. Totals count available entries even when the snapshot is partial. `sessionId` identifies the session the plan was last sent to. The project-context server bounds file reads before decoding. A listed plan can exceed that limit, in which case reading or opening it returns `FILE_TOO_LARGE`.
 - `PluginPane` checks the `knowledge` grant per call and includes watches in the frame's 32-subscription limit. Unregistering a project sends one `error` snapshot and ends its watch. The caller releases its slot with the returned unsubscribe function and can resubscribe with the current ID from `listProjects` or `onProjects`.

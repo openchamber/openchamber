@@ -218,6 +218,18 @@ describe('a machine\'s extensions on the hub', () => {
     });
   });
 
+  it('forwards only valid JSON argument declarations in the machine catalog', async () => {
+    const block = { name: 'DeskDiagram', description: 'A diagram', args: ['spec', 'title'], entry: 'diagram.html' };
+    const declarations = [['spec'], ['missing'], ['spec', 'spec'], 'spec'];
+    const guests = declarations.map((jsonArgs, index) => ({ ...ROW, id: `desk-${index}`, blocks: [{ ...block, jsonArgs }] }));
+    const hub = await startHub({ body: { guests } });
+    const answer = await hub.ask(ROUTE);
+    expect(answer.status).toBe(200);
+    expect((await answer.json()).guests).toEqual(guests.map((guest, index) => ({
+      ...guest, blocks: [index === 0 ? { ...block, jsonArgs: ['spec'] } : block],
+    })));
+  });
+
   it('lists commands and actions independently of an invalid background entry', async () => {
     const commands = [{ name: 'print-status', description: 'Check the queue' }];
     const actions = [{ id: 'print', label: 'Print', where: 'message', mode: 'background' }];

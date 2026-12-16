@@ -30,7 +30,7 @@ export const EXTENSION_AUTHORING_COMMAND = 'new-extension';
 const isActive = (guest: GuestRecord) => guest.enabled !== false
   && isGuestApproved({ requested: requestedGuestCapabilities(guest), granted: guest.capabilityGrants ?? [] });
 
-const blockSignature = (block: GuestBlockContribution) => `${block.name}(${block.args.map((arg) => `${arg}: string`).join(', ')})`;
+const blockSignature = (block: GuestBlockContribution) => `${block.name}(${block.args.map((arg) => `${arg}: ${block.jsonArgs?.includes(arg) ? 'json' : 'string'}`).join(', ')})`;
 
 export const describeExtensionBlocks = (guests: GuestRecord[]) => {
   const blocks = new Map<string, GuestBlockContribution>();

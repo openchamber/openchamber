@@ -37,7 +37,7 @@ import {
   isOpenCodeProviderId,
   linkOriginValidator,
 } from '@openchamber/sdk';
-import { guestToolCardSchema, guestToolInputCodeSchema, openCodePluginOptionFieldSchema } from '@openchamber/sdk/schemas';
+import { guestBlockArgNamesSchema, guestToolCardSchema, guestToolInputCodeSchema, openCodePluginOptionFieldSchema } from '@openchamber/sdk/schemas';
 import { z } from 'zod';
 
 import type { GuestCatalog, InstalledGuest } from './types.ts';
@@ -150,6 +150,7 @@ const guestBlockSchema = z.object({
   name: z.string().regex(GUEST_BLOCK_NAME),
   description: z.string().trim().min(1),
   args: z.array(z.string().regex(GUEST_BLOCK_ARG_NAME)).max(GUEST_BLOCK_ARGS_MAX),
+  jsonArgs: guestBlockArgNamesSchema.optional().catch(undefined),
   entry: z.string().trim().min(1),
   height: z.number().int().positive().optional(),
   answers: z.boolean().optional(),
