@@ -43,7 +43,7 @@ import { hastString } from '../../../markdown/hastProperty';
 import { plainCodeLines, singleCodeBlock, syncCodeLines, type LiveCode } from './nativeCodeBlock';
 import { createCodeActions, syncCommandHosts } from './nativeCodeActions';
 import { markdownAlertKind } from '../../../markdown/remarkAlerts';
-import { fenceUiBlocks, loadProgramCheck, needsProgramCheck } from '../../../uiBlocks/taggedBlocks';
+import { fenceReplyUiBlocks, loadProgramCheck, needsProgramCheck } from '../../../uiBlocks/taggedBlocks';
 import { el, iconElement, isInsideIsland, islandHost, setAttributes, syncAttribute } from '../dom';
 import type { IslandHandle, IslandSink } from '../islandHub';
 import {
@@ -238,11 +238,11 @@ export class NativeMarkdownView {
     this.mode ??= streaming || this.options.unsettledPart ? 'streaming' : 'static';
     const previousFileReferences = this.root.getAttribute('data-oc-file-references');
     if (streamChanged) this.state = this.presentation(streaming);
-    const prepared = this.uiBlocks ? fenceUiBlocks(content) : content;
+    const prepared = this.uiBlocks ? fenceReplyUiBlocks(content) : content;
     this.content = prepared;
     if (this.uiBlocks && needsProgramCheck(content)) {
       void loadProgramCheck().then(() => {
-        if (this.source !== content || this.disposed || fenceUiBlocks(content) === this.content) return;
+        if (this.source !== content || this.disposed || fenceReplyUiBlocks(content) === this.content) return;
         this.rebuildingUiBlock = true;
         if (this.update(content, this.state?.streaming ?? false)) this.options.onAsyncUpdate?.();
         this.rebuildingUiBlock = false;

@@ -259,6 +259,55 @@ describe('a form in a reply without buttons', () => {
   const buttonNamed = (name: string) => [...host.querySelectorAll('button')].find((button) => button.textContent === name);
   const form = 'root = Stack([deploy])\ndeploy = Choice("deploy", ["Yes", "No"], "What should Deploy do?")';
 
+  test('reopening a recovered reply shows its previously saved answer and keeps the form frozen', async () => {
+    const { MarkdownContent } = await loadMarkdownRendererModule();
+    const { fenceReplyUiBlocks } = await import('./taggedBlocks');
+    const { uiBlockKey } = await import('./answer');
+    const { useReplyUiBlockComponent } = await import('./useUiBlockComponent');
+    await useReplyUiBlockComponent.load();
+    const sessionId = 'ses_recovered_form';
+    const messageId = 'msg_recovered_form';
+    const original = `openui-lang\n${form}\n`;
+    const store = childStores.ensureChild('/repo', { bootstrap: false });
+    store.setState((state) => ({
+      message: {
+        ...state.message,
+        [sessionId]: [{
+          id: 'msg_saved_answer',
+          sessionID: sessionId,
+          role: 'synthetic',
+          time: { created: 1 },
+          text: '',
+          metadata: {
+            openchamberUiBlockAnswer: {
+              messageId,
+              block: uiBlockKey(original),
+              answer: { picks: [], values: { deploy: 'Yes' }, skipped: [] },
+            },
+          },
+        }],
+      },
+    }));
+
+    await act(() => root.render(
+      <I18nProvider>
+        <ThemeSystemContext.Provider value={themeSystem}>
+          <SyncRuntimeContext.Provider value={runtime}>
+            <MarkdownContent
+              content={fenceReplyUiBlocks(`\`\`\`\n${original}\`\`\``)}
+              directory="/repo" sessionId={sessionId} messageId={messageId} uiBlocks enableFileReferences={false}
+            />
+          </SyncRuntimeContext.Provider>
+        </ThemeSystemContext.Provider>
+      </I18nProvider>,
+    ));
+    const selected = host.querySelector<HTMLButtonElement>('button[aria-label="Yes"]');
+    expect(selected?.getAttribute('aria-pressed')).toBe('true');
+    expect(selected?.disabled).toBe(true);
+    expect(buttonNamed('Send')).toBeUndefined();
+    expect(host.textContent).toContain('Sent');
+  });
+
   test('sends the chosen fields, and offers Send only once one is filled', async () => {
     const answers: { answer: ReplyAnswer; text: string }[] = [];
     await drawReply(form, async (answer, text) => { answers.push({ answer, text }); });
