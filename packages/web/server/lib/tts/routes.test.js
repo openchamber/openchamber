@@ -636,14 +636,11 @@ describe('tts voices route', () => {
     expect(upstream.seen).toHaveLength(0);
   });
 
-  it('reports a server that is not running', async () => {
-    const upstream = await startUpstream(() => {});
-    const server = upstreams.pop();
-    server.close();
-    await once(server, 'close');
-
+  it('reports a connection that fails before the server answers', async () => {
+    const upstream = await startUpstream((req) => req.socket.destroy());
     const response = await askVoices({ baseURL: upstream.baseURL });
 
+    expect(upstream.seen).toHaveLength(1);
     expect(response.status).toBe(502);
     expect(response.body).toEqual({ code: 'unreachable' });
   });
