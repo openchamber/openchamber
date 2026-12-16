@@ -64,4 +64,3 @@ export function useAgentWaits(agents: Agent[] = empty) {
   const observer = React.useMemo(() => observe(visible ? agents : empty), [agents, visible]);
   return React.useSyncExternalStore(observer.subscribe, observer.read, observer.read);
 }
-

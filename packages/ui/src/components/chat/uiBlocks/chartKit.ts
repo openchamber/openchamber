@@ -68,4 +68,3 @@ export function useChartPick(count: number) {
     pin,
   };
 }
-

@@ -328,7 +328,7 @@ function KeyValue({ props }: NodeProps) {
       {value.items.map((item, index) => (
         <React.Fragment key={index}>
           <dt className="min-w-0 text-muted-foreground [overflow-wrap:anywhere]"><bdi>{item.label}</bdi></dt>
-          <dd className={cn('m-0 min-w-0 font-medium tabular-nums [overflow-wrap:anywhere]', typeof item.value === 'number' && 'text-end')}>
+          <dd className={cn('m-0 min-w-0 font-medium tabular-nums [overflow-wrap:anywhere]', number.safeParse(item.value).success && 'text-end')}>
             <bdi>{display(item.value)}</bdi>
           </dd>
         </React.Fragment>
