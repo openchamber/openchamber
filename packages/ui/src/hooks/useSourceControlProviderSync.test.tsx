@@ -2,6 +2,7 @@ import React, { act } from 'react';
 import { expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
+import type { SourceControlAuthStatus } from '@/lib/api/types';
 import type { SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
 import { acmeDescriptor, githubLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
 
@@ -39,17 +40,31 @@ test('re-reads the provider list and its connected instances when the server ann
   // The instance list names only registered providers, so it is read again with the provider list.
   let instances = [{ provider: 'github', instance: 'https://github.com' }];
   let instanceReads = 0;
+  const authReads: string[] = [];
+  let signedIn = false;
+  let releaseStatus: (() => void) | undefined;
+  const delayedStatus = new Promise<void>((resolve) => { releaseStatus = resolve; });
+  let delayStatus = false;
   const sourceControl = {
     providers: async () => { reads += 1; return served; },
     authInstances: async () => { instanceReads += 1; return instances; },
-    authStatus: async (identity: { provider: string; instance: string }) => ({
-      ...identity, status: 'disconnected' as const, connected: false as const,
-    }),
+    authStatus: async (identity: { provider: string; instance: string }): Promise<SourceControlAuthStatus> => {
+      authReads.push(identity.provider);
+      if (delayStatus && identity.provider === 'ext-acme') {
+        delayStatus = false;
+        await delayedStatus;
+        return { ...identity, status: 'disconnected', connected: false };
+      }
+      if (signedIn && identity.provider === 'ext-acme') {
+        return { ...identity, status: 'connected', connected: true, accounts: [], user: { ...identity, id: '7', username: 'demo' } };
+      }
+      return { ...identity, status: 'disconnected', connected: false };
+    },
   };
   const { createRoot } = await import('react-dom/client');
   const { useSourceControlProviderRegistry } = await import('@/lib/source-control/providers/registry');
   const { useSourceControlProviderSync } = await import('./useSourceControlProviderSync');
-  const { useSourceControlAuthStore } = await import('@/stores/useSourceControlAuthStore');
+  const { getSourceControlAuthKey, useSourceControlAuthStore } = await import('@/stores/useSourceControlAuthStore');
   const root = createRoot(document.body.appendChild(document.createElement('div')));
   function Probe() {
     useSourceControlProviderSync(sourceControl);
@@ -64,13 +79,30 @@ test('re-reads the provider list and its connected instances when the server ann
     await act(async () => { await useSourceControlProviderRegistry.getState().refresh(sourceControl); });
     expect(reads).toBe(1);
 
-    served = [githubLikeDescriptor(), acmeDescriptor({ id: 'ext-acme' })];
+    served = [githubLikeDescriptor(), acmeDescriptor({
+      id: 'ext-acme',
+      auth: { methods: ['cli'], cliTransport: false, login: { kind: 'service', hint: 'Run acme login' } },
+    })];
     instances = [...instances, { provider: 'ext-acme', instance: 'https://git.acme.test' }];
     await act(async () => source.emit('openchamber:source-control-providers-changed'));
     expect(reads).toBe(2);
     expect(ids()).toEqual(['github', 'ext-acme']);
     expect(instanceReads).toBe(1);
     expect(instanceProviders()).toEqual(['github', 'ext-acme']);
+
+    authReads.length = 0;
+    delayStatus = true;
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    signedIn = true;
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(authReads).toEqual(['ext-acme']);
+    await act(async () => { releaseStatus?.(); });
+    expect(useSourceControlAuthStore.getState().entries[getSourceControlAuthKey(instances[1])].status?.connected).toBe(true);
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(authReads).toEqual(['ext-acme', 'ext-acme']);
 
     // A change made while the stream was down was never announced to this client.
     served = [githubLikeDescriptor()];
