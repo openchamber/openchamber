@@ -106,11 +106,10 @@ async function select(call, target) {
   return Math.round(performance.now() - start)
 }
 
-async function scroll(call, duration) {
+async function scroll(call, duration, scrollInput) {
   const point = await evaluate(call, () => {
     const el = [...document.querySelectorAll('[data-scrollbar="chat"]')].find(node => node.clientHeight && node.scrollHeight > node.clientHeight)
     const rect = el.getBoundingClientRect()
-    const x = Math.round(rect.x + rect.width * .48), y = Math.round(rect.y + rect.height * .5)
     for (const dx of [.48,.2,.8,.1,.9]) for (const dy of [.5,.3,.7,.2,.8]) {
       const px = Math.round(rect.x + rect.width * dx), py = Math.round(rect.y + rect.height * dy)
       if (el.contains(document.elementFromPoint(px,py))) return { x:px, y:py }
@@ -118,6 +117,17 @@ async function scroll(call, duration) {
     return null
   })
   if (!point) throw new Error('covered chat')
+  if (scrollInput === 'gesture') {
+    let distance = 0
+    for (let i = 0; i < duration / 1000; i++) {
+      const yDistance = i % 2 ? -4500 : 5500
+      await call('Input.synthesizeScrollGesture', {
+        ...point, yDistance, speed: Math.abs(yDistance), gestureSourceType: 'mouse', preventFling: true,
+      })
+      distance += Math.abs(yDistance)
+    }
+    return { scrollInput, sent: duration / 1000, distance }
+  }
   const start = performance.now()
   let sent = 0
   for (let i = 0; i < duration / 25; i++) {
@@ -127,7 +137,7 @@ async function scroll(call, duration) {
     await call('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY: Math.floor(i / 40) % 2 ? 130 : -160 })
     sent++
   }
-  return { sent }
+  return { scrollInput, sent }
 }
 
 async function type(call, duration) {
@@ -153,7 +163,7 @@ async function panel(call, directory, open) {
   await until(call, wanted => wanted ? !!document.querySelector('[data-lead-stats]') : !document.querySelector('[data-lead-results]'), open)
 }
 
-export async function scenarios({ desktop, stream, data, targets, storage, mode, duration, stage, dist, profile, diagnostic, variant }) {
+export async function scenarios({ desktop, stream, data, targets, storage, mode, duration, stage, dist, profile, diagnostic, variant, scrollInput }) {
   const { info, call, pids } = desktop
   stage('index')
   const end = performance.now() + 60000
@@ -221,7 +231,9 @@ export async function scenarios({ desktop, stream, data, targets, storage, mode,
   const untilReplay = ms => wait(Math.max(0, ms / speed - stream.metrics().elapsedMs - 250))
   await phase('steady', () => untilReplay(8500))
   await phase('wave', () => untilReplay(12000))
-  await sampled('scroll', () => scroll(call, duration))
+  await sampled('scroll', () => scroll(call, duration, scrollInput))
+  const { wheelDispatch, scrollTop, frames } = phases.scroll
+  if (!wheelDispatch.n || !scrollTop.travel || !frames.n) throw new Error('no chat scroll')
   const typingOnLead = !await evaluate(call, () => !!document.querySelector('[data-composer-slot] :is(textarea,[contenteditable])'))
   if (typingOnLead) {
     await select(call, targets.lead)

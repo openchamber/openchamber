@@ -23,11 +23,25 @@ function processes(pids) {
 }
 
 function watcher() {
-  const frames = [], tasks = [], wheel = [], input = []
-  let last, frame, pending = null, changes = 0, focusLosses = 0
+  const frames = [], tasks = [], wheel = [], input = [], scrollGaps = [], wheelDispatch = [], timerGaps = []
+  let previousTick = performance.now()
+  const timer = setInterval(() => {
+    const now = performance.now()
+    timerGaps.push(now - previousTick)
+    previousTick = now
+  }, 50)
+  let last, frame, previousScroll, changes = 0, focusLosses = 0
+  let longestFrame = 0, timerCount = 0, ticksDuringLongestFrame = 0
   let top = null, travel = 0, reversals = 0, direction = 0, target
   const tick = now => {
-    if (last !== undefined) frames.push(now - last)
+    if (last !== undefined) {
+      frames.push(now - last)
+      if (now - last > longestFrame) {
+        longestFrame = now - last
+        ticksDuringLongestFrame = timerGaps.length - timerCount
+      }
+    }
+    timerCount = timerGaps.length
     last = now
     frame = requestAnimationFrame(tick)
   }
@@ -38,12 +52,19 @@ function watcher() {
   window.addEventListener('blur', event => {
     if (event.target === window) focusLosses++
   }, opts)
-  window.addEventListener('wheel', e => { pending ??= e.timeStamp }, opts)
+  window.addEventListener('wheel', e => {
+    if (!e.target?.closest?.('[data-scrollbar="chat"]')) return
+    wheelDispatch.push(performance.now() - e.timeStamp)
+    const at = e.timeStamp
+    requestAnimationFrame(() => wheel.push(performance.now() - at))
+  }, opts)
   window.addEventListener('scroll', e => {
     if (!e.target?.matches?.('[data-scrollbar="chat"]')) return
     changes++
+    const now = performance.now()
     const next = e.target.scrollTop
     if (target === e.target) {
+      scrollGaps.push(now - previousScroll)
       const diff = next - top
       travel += Math.abs(diff)
       if (diff && direction && Math.sign(diff) !== direction) reversals++
@@ -51,21 +72,20 @@ function watcher() {
     } else direction = 0
     target = e.target
     top = next
-    if (pending === null) return
-    const at = pending
-    pending = null
-    requestAnimationFrame(() => wheel.push(performance.now() - at))
+    previousScroll = now
   }, opts)
   window.addEventListener('input', e => {
     if (e.target.closest?.('[data-composer-slot]')) requestAnimationFrame(() => input.push(performance.now() - e.timeStamp))
   }, opts)
   frame = requestAnimationFrame(tick)
   window.__stopNsh = () => {
+    clearInterval(timer)
     cancelAnimationFrame(frame)
     controller.abort()
     tasks.push(...observer.takeRecords().map(row => row.duration))
     observer.disconnect()
-    return { frames, tasks, wheel, input, changes, scrollTop: { top, travel, reversals }, focusLosses, visible: !document.hidden && document.hasFocus() }
+    return { frames, tasks, wheel, wheelDispatch, scrollGaps, timerGaps, ticksDuringLongestFrame,
+      input, changes, scrollTop: { top, travel, reversals }, focusLosses, visible: !document.hidden && document.hasFocus() }
   }
 }
 
@@ -142,7 +162,9 @@ export async function measure({ call, pids, frameMs, stream, diagnostic }, actio
     ms: round(duration), load, focused: before.focused && after.focused && result.visible && !result.focusLosses,
     rendererFocused: result.visible && !result.focusLosses, focusLosses: result.focusLosses,
     frames: distribution(result.frames), skipped, missedPct: round(100 * skipped / (skipped + result.frames.length)),
-    input: distribution(result.input), scroll: distribution(result.wheel), changes: result.changes,
+    input: distribution(result.input), wheelToFrame: distribution(result.wheel), wheelDispatch: distribution(result.wheelDispatch),
+    scrollGaps: distribution(result.scrollGaps), timerGaps: distribution(result.timerGaps),
+    ticksDuringLongestFrame: result.ticksDuringLongestFrame, changes: result.changes,
     longTasks: distribution(result.tasks), driverLoopP99: round(lag.percentile(99) / 1e6),
     upstream: { emitted: upstream.events - source.events, bytes: upstream.bytes - source.bytes,
       writes: upstream.writes - source.writes, writeBytes: upstream.writeBytes - source.writeBytes,

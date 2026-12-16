@@ -34,13 +34,16 @@ async function main() {
     repeats: { type: 'string', default: '1' }, profile: { type: 'boolean' }, help: { type: 'boolean' },
     seed: { type: 'string', default: '1' }, burst: { type: 'boolean' }, speed: { type: 'string', default: '1' },
     'packaged-ui': { type: 'boolean' },
+    'scroll-input': { type: 'string', default: 'gesture' },
     variants: { type: 'string', default: 'closed,opened,nsh,other,nsh-background' },
   } })
   if (values.help) {
-    console.log('bun run profile:nsh [--modes off,1x,60,120] [--seconds 12] [--repeats 1] [--profile] [--seed 1] [--burst] [--speed 1] [--packaged-ui]')
+    console.log('bun run profile:nsh [--modes off,1x,60,120] [--seconds 12] [--scroll-input gesture|wheel] [--repeats 1] [--profile] [--seed 1] [--burst] [--speed 1] [--packaged-ui]')
     return
   }
   const modes = values.modes.split(',')
+  const scrollInput = values['scroll-input']
+  if (!['gesture', 'wheel'].includes(scrollInput)) throw new Error('scroll-input')
   const variants = values.variants.split(',')
   if (!variants.every(k => ['closed', 'opened', 'nsh', 'other', 'nsh-background'].includes(k))) throw new Error('variants')
   const seconds = Number(values.seconds), repeats = Number(values.repeats)
@@ -86,7 +89,7 @@ async function main() {
       try {
         const app = await desktop({ root, executable, stream, storage, machines: data.machines, dist, stage, owned })
         const report = await scenarios({ desktop: app, stream, data, targets, storage, mode, duration: seconds * 1000,
-          stage, dist, profile: values.profile, diagnostic: !snapshot, variant })
+          stage, dist, profile: values.profile, diagnostic: !snapshot, variant, scrollInput })
         console.log(JSON.stringify({ pass, host, ...report }))
       } finally {
         await shutdown()

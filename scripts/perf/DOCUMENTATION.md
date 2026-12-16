@@ -178,8 +178,8 @@ session can flip between runs; render-probe counts are the stable proof.
 
 ## Scrolling A Long Transcript
 
-No command scripts a scroll yet; a hand-driven probe over CDP has to know
-what follows.
+`profile:nsh` scripts continuous gestures over a warm transcript. For a
+hand-driven probe over CDP, or to measure fully loaded history:
 
 - **Scroll with `Input.synthesizeScrollGesture`, not `mouseWheel` events.**
   Each `Input.dispatchMouseEvent` wheel is a gesture of its own, so every

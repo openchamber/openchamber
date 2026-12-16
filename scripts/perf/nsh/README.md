@@ -22,6 +22,13 @@ previous order. `--seconds` sets the scroll and typing durations. The replay
 starts after the three chats are warm and continues through navigation. Compare
 the event counts in each phase before comparing a busy interval with a quiet one.
 
+`--scroll-input gesture` (default) sends a continuous CDP mouse gesture per
+second, alternating 5,500 CSS pixels toward older messages and 4,500 toward
+newer ones. Each stroke has its own hit test. `--scroll-input wheel` keeps the
+discrete control: a separate wheel dispatch every 25 ms, skipping late slots.
+Compare actual travel, direction changes and elapsed replay time. A command
+count is neither a wheel event count nor evidence that the transcript moved.
+
 `planned.peakSteps` counts overlapping steps with a five-minute cap per step.
 The cap affects only that statistic. `maxActive` follows inferred execution
 lifetimes through recorded completions, including steps that started before
@@ -60,11 +67,21 @@ before each mode and stop if swap has grown by more than 1 GiB.
   signal, not a hardware presentation counter.
 * `input` runs from the composer input event timestamp to the next animation
   callback. A read-only foreground uses the lead composer (`typingOnLead`).
-  `scroll` runs from the first pending wheel timestamp to the first
-  animation callback after a chat scroll. Coalesced events count once. Inspect
-  `n`, `changes` and the dispatched count. Each CDP wheel dispatch can incur
-  a fresh hit test. Compare like-for-like dispatches only, not a continuous
-  trackpad gesture. Null means no sample. Switch times
+   `wheelDispatch` and `wheelToFrame` measure from each chat wheel event's
+   timestamp to its listener and to the next animation callback respectively.
+   Neither proves a paint or movement. `scrollGaps` measures intervals between
+   chat scroll notifications on the same element, including pauses at turns.
+   Compare `frames` with `timerGaps` (50 ms renderer timer) and long tasks.
+   `ticksDuringLongestFrame` counts timer callbacks between the two animation
+   callbacks with the largest timestamp gap. A timer that keeps firing during
+   a gap rules out a JavaScript freeze spanning the entire gap.
+   Each fresh profile measures the first scroll after chat warmup. A repeat
+   over already rasterized rows can be much faster. If frames stop while
+   timers run, inspect GPU raster flushes in a Chromium trace before blaming
+   the input driver or React. The CPU sampler alone cannot see those stalls.
+   Older `scroll` samples paired a pending wheel with an arbitrary later
+   scroll, even across a boundary where the wheel had no effect. Do not compare
+   those samples to the new fields. Null means no sample. Switch times
   include the readiness probe interval. Typing uses text insertion, never Enter.
 * `cpu` is the change in process CPU time divided by wall time, with one core
   at 100%. RSS is per process in MiB, not unique memory. The driver includes
