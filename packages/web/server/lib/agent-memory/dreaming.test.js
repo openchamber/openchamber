@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { createHiddenSessionRegistry } from '../opencode/hidden-sessions.js';
+import { createAgentMemoryActions } from './actions.js';
 import { createAgentMemoryRuntime } from './runtime.js';
 import { buildDreamPrompt, createMemoryDreaming, diffDream, isMemorySyncReconciled } from './dreaming.js';
 
@@ -15,12 +16,20 @@ const DAY = 24 * 60 * 60 * 1000;
 let rootDir;
 let memory;
 let idCounter;
+let afterTempWrite;
 
 beforeEach(async () => {
   rootDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-dreaming-'));
   idCounter = 0;
+  afterTempWrite = null;
   memory = createAgentMemoryRuntime({
-    fsPromises,
+    fsPromises: {
+      ...fsPromises,
+      async writeFile(file, ...args) {
+        await fsPromises.writeFile(file, ...args);
+        await afterTempWrite?.(file);
+      },
+    },
     path,
     userConfigRoot: path.join(rootDir, 'config'),
     projectsDirPath: path.join(rootDir, 'config', 'projects'),
@@ -41,11 +50,17 @@ const fill = async (count, target = PROJECT) => {
   }
 };
 
+const memoryAction = (action, input) => createAgentMemoryActions({
+  agentMemoryRuntime: memory,
+  resolveProjectId: async () => PROJECT_ID,
+  createError: (message, status) => Object.assign(new Error(message), { status }),
+}).execute(action, { scope: 'project', ...input }, PROJECT_DIR, 'ses_dream');
+
 /**
  * A stand-in OpenCode: records each request, answers the routes a pass uses,
  * and plays the agent on `prompt` through `onPrompt`.
  */
-const createOpenCode = ({ active = {}, onPrompt = async () => {}, reply = 'Done.\nDREAM {"project": 1, "global": 0, "toDocs": ["mem-6", "mem-3"]}', hangWait = false } = {}) => {
+const createOpenCode = ({ active = {}, onCreate = async () => {}, onPrompt = async () => {}, reply = 'Done.\nDREAM {"project": 1, "global": 0, "toDocs": ["mem-6", "mem-3"]}', hangWait = false } = {}) => {
   // The pass's own session reads as running for one look after its prompt, or for good with `hangWait`.
   let runningLooks = 0;
   const calls = [];
@@ -63,8 +78,12 @@ const createOpenCode = ({ active = {}, onPrompt = async () => {}, reply = 'Done.
       return json({ data: hangWait || runningLooks <= 1 ? { [sessionID]: { type: 'running' } } : {} });
     }
     if (method === 'GET' && pathname === '/api/session') return json({ data: [] });
-    if (method === 'POST' && pathname === '/api/session') return json({ data: { id: 'ses_dream' } });
+    if (method === 'POST' && pathname === '/api/session') {
+      await onCreate();
+      return json({ data: { id: 'ses_dream' } });
+    }
     if (method === 'POST' && pathname.endsWith('/prompt')) {
+      runningLooks = 0;
       await onPrompt(body);
       return json({ data: {} });
     }
@@ -106,6 +125,132 @@ const createDreaming = ({ openCode, settings = {}, clock = { now: Date.now() }, 
 });
 
 describe('when a pass runs', () => {
+  const prompts = (openCode) => openCode.calls.filter(({ method, pathname }) => method === 'POST' && pathname.endsWith('/prompt')).length;
+  const moveMemory = async () => {
+    const file = memory.resolveTarget(PROJECT).filePath;
+    const moved = path.join(rootDir, 'moved-memory.json');
+    await fsPromises.rename(file, moved);
+    await fsPromises.symlink(moved, file);
+    return async () => {
+      await fsPromises.unlink(file);
+      await fsPromises.rename(moved, file);
+    };
+  };
+
+  test('retargeted memory has an independent dream cycle and switching back restores its own undo', async () => {
+    await fill(12);
+    const file = memory.resolveTarget(PROJECT).filePath;
+    const dreamFile = path.join(path.dirname(file), 'memory-dream.json');
+    const original = (await memory.read(PROJECT)).entries;
+    await memory.remove(PROJECT, original[0].id);
+    const after = original.slice(1).map(({ id, updatedAt }) => ({ id, updatedAt }));
+    await memory.recordDream(PROJECT, { lastRunAt: 123, record: { finishedAt: 123 }, snapshot: original, after });
+    const prior = await fsPromises.readFile(dreamFile, 'utf8');
+    const restore = await moveMemory();
+    expect((await memory.readDreamState(PROJECT)).record).toBeNull();
+    expect(await memory.undoDream(PROJECT)).toBeNull();
+    expect((await memory.read(PROJECT)).entries).toHaveLength(11);
+    const clock = { now: Date.now() + DAY };
+    const openCode = createOpenCode();
+    const dreaming = createDreaming({ openCode, clock });
+    await dreaming.check();
+    clock.now += 60 * 60 * 1000;
+    await createDreaming({ openCode, clock }).check();
+    expect(prompts(openCode)).toBe(1);
+    expect((await memory.readDreamState(PROJECT)).record).toMatchObject({ status: 'done' });
+    expect(await fsPromises.readFile(dreamFile, 'utf8')).toBe(prior);
+    await restore();
+    expect((await memory.readDreamState(PROJECT)).lastRunAt).toBe(123);
+    expect((await memory.undoDream(PROJECT)).entries.map(({ id }) => id).sort()).toEqual(original.map(({ id }) => id).sort());
+  });
+
+  test('checks the dream binding immediately before prompting and after the model returns', async () => {
+    await fill(12);
+    const clock = { now: Date.now() + DAY };
+    let restore;
+    const beforePrompt = createOpenCode({ onCreate: async () => { restore = await moveMemory(); } });
+    await createDreaming({ openCode: beforePrompt, clock }).check();
+    expect(prompts(beforePrompt)).toBe(0);
+    expect(beforePrompt.calls.some(({ method }) => method === 'DELETE')).toBe(true);
+    await restore();
+
+    const duringPrompt = createOpenCode({ onPrompt: moveMemory });
+    await createDreaming({ openCode: duringPrompt, clock }).check();
+    expect(prompts(duringPrompt)).toBe(1);
+    expect((await memory.readDreamState(PROJECT)).record).toBeNull();
+    const next = createOpenCode();
+    const dreaming = createDreaming({ openCode: next, clock });
+    await dreaming.check();
+    clock.now += 60 * 60 * 1000;
+    await dreaming.check();
+    expect(prompts(next)).toBe(1);
+    expect((await memory.readDreamState(PROJECT)).record).toMatchObject({ status: 'done' });
+  });
+
+  for (const action of ['memory.save', 'memory.delete']) {
+    test(`refuses ${action} after rebind and records only the actions on the original store`, async () => {
+      await fill(12);
+      const file = memory.resolveTarget(PROJECT).filePath;
+      const original = path.join(rootDir, 'original.json');
+      const replacement = path.join(rootDir, 'replacement.json');
+      const oldBytes = await fsPromises.readFile(file, 'utf8');
+      await fsPromises.rename(file, original);
+      await fsPromises.symlink(original, file);
+      await fsPromises.writeFile(replacement, oldBytes);
+      const [first, second] = (await memory.read(PROJECT)).entries;
+      let committed;
+      const logs = [];
+      const openCode = createOpenCode({ onPrompt: async () => {
+        await memoryAction('memory.delete', { memoryId: first.id });
+        committed = await fsPromises.readFile(original, 'utf8');
+        await fsPromises.unlink(file);
+        await fsPromises.symlink(replacement, file);
+        await expect(memoryAction(action, { memoryId: second.id, title: second.title, body: 'Must not reach replacement.' }))
+          .rejects.toMatchObject({ status: 409 });
+      } });
+      await createDreaming({ openCode, log: (line) => logs.push(line) }).check();
+      expect(prompts(openCode)).toBe(1);
+      expect(await fsPromises.readFile(original, 'utf8')).toBe(committed);
+      expect(await fsPromises.readFile(replacement, 'utf8')).toBe(oldBytes);
+      expect((await memory.readDreamState(PROJECT)).record).toBeNull();
+      expect(logs).toContain(`pass in ${PROJECT_DIR} failed: Memory target changed or is outside the dreaming pass`);
+      expect(await memory.undoDream(PROJECT)).toBeNull();
+      await expect(memoryAction('memory.delete', { memoryId: second.id })).rejects.toMatchObject({ status: 409 });
+      expect(await fsPromises.readFile(replacement, 'utf8')).toBe(oldBytes);
+      await memory.update(PROJECT, second.id, { body: 'Manual edit is allowed.' }, { origin: 'user' });
+      expect((await memory.read(PROJECT)).entries.find(({ id }) => id === second.id)?.body).toBe('Manual edit is allowed.');
+      await fsPromises.unlink(file);
+      await fsPromises.symlink(original, file);
+      expect((await memory.readDreamState(PROJECT)).record).toMatchObject({ status: 'failed', removed: 1, rewritten: 0 });
+      const undo = await memory.undoDream(PROJECT);
+      expect(undo.entries.find(({ id }) => id === first.id)).toEqual(first);
+    });
+  }
+
+  test('refuses to commit the prepared memory write if the link changes before rename', async () => {
+    await fill(12);
+    const file = memory.resolveTarget(PROJECT).filePath;
+    const original = path.join(rootDir, 'pinned.json');
+    const replacement = path.join(rootDir, 'other.json');
+    const bytes = await fsPromises.readFile(file, 'utf8');
+    await fsPromises.rename(file, original);
+    await fsPromises.symlink(original, file);
+    await fsPromises.writeFile(replacement, bytes);
+    const [entry] = (await memory.read(PROJECT)).entries;
+    const openCode = createOpenCode({ onPrompt: async () => {
+      afterTempWrite = async (temporary) => {
+        if (!temporary.startsWith(`${original}.tmp-`)) return;
+        await fsPromises.unlink(file);
+        await fsPromises.symlink(replacement, file);
+      };
+      await expect(memoryAction('memory.delete', { memoryId: entry.id })).rejects.toMatchObject({ status: 409 });
+    } });
+    await createDreaming({ openCode }).check();
+    expect(await fsPromises.readFile(original, 'utf8')).toBe(bytes);
+    expect(await fsPromises.readFile(replacement, 'utf8')).toBe(bytes);
+    expect((await fsPromises.readdir(rootDir)).some((name) => name.includes('.tmp-'))).toBe(false);
+  });
+
   test('does nothing while dreaming is off', async () => {
     await fill(12);
     const openCode = createOpenCode();
@@ -177,10 +322,10 @@ describe('a pass', () => {
         const entries = (await memory.read(PROJECT)).entries;
         const byTitle = (title) => entries.find((entry) => entry.title === title);
         hiddenDuringRun = hiddenSessions.has('ses_dream');
-        await memory.update(PROJECT, byTitle('Fact 1').id, { body: 'Facts 0 and 1 together.' });
-        await memory.remove(PROJECT, byTitle('Fact 0').id);
-        await memory.remove(PROJECT, byTitle('Fact 2').id);
-        await memory.update(PROJECT, byTitle('Fact 3').id, { body: 'True now.' });
+        await memoryAction('memory.save', { memoryId: byTitle('Fact 1').id, title: 'Fact 1', body: 'Facts 0 and 1 together.' });
+        await memoryAction('memory.delete', { memoryId: byTitle('Fact 0').id });
+        await memoryAction('memory.delete', { memoryId: byTitle('Fact 2').id });
+        await memoryAction('memory.save', { memoryId: byTitle('Fact 3').id, title: 'Fact 3', body: 'True now.' });
       },
     });
     await createDreaming({ openCode, hiddenSessions }).check();
@@ -214,7 +359,7 @@ describe('a pass', () => {
     await fill(12);
     const openCode = createOpenCode({ hangWait: true, onPrompt: async () => {
       const entries = (await memory.read(PROJECT)).entries;
-      await memory.remove(PROJECT, entries[0].id);
+      await memoryAction('memory.delete', { memoryId: entries[0].id });
     } });
     await createDreaming({ openCode, passTimeoutMs: 20 }).check();
 

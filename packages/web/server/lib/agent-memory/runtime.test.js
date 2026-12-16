@@ -584,3 +584,210 @@ describe('dreaming state', () => {
     expect(await runtime.undoDream(GLOBAL)).toBeNull();
   });
 });
+
+describe('symlinked memory file', () => {
+  test('a write goes through the link to the shared file', async () => {
+    const shared = path.join(rootDir, 'shared');
+    await fsPromises.mkdir(shared, { recursive: true });
+    const target = path.join(shared, 'memory.json');
+    await writeJson(target, { version: 1, entries: [] });
+    await fsPromises.chmod(target, 0o600);
+    await fsPromises.mkdir(path.dirname(globalPath()), { recursive: true });
+    await fsPromises.symlink(path.join('..', 'shared', 'memory.json'), globalPath());
+    await runtime.create(GLOBAL, { title: 'Build', body: 'Use the default target.' });
+    expect((await fsPromises.lstat(globalPath())).isSymbolicLink()).toBe(true);
+    const stored = JSON.parse(await fsPromises.readFile(target, 'utf8'));
+    expect(stored.entries.map((entry) => entry.title)).toEqual(['Build']);
+    expect((await fsPromises.stat(target)).mode & 0o777).toBe(0o600);
+    expect(await fsPromises.readdir(shared)).toEqual(['memory.json']);
+  });
+
+  test('a dangling link creates its target', async () => {
+    const target = path.join(rootDir, 'shared', 'nested', 'memory.json');
+    await fsPromises.mkdir(path.dirname(globalPath()), { recursive: true });
+    await fsPromises.symlink(path.join('..', 'shared', 'nested', 'memory.json'), globalPath());
+    await runtime.create(GLOBAL, { title: 'Build', body: 'Use the default target.' });
+    expect((await fsPromises.lstat(globalPath())).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(await fsPromises.readFile(target, 'utf8')).entries).toHaveLength(1);
+  });
+
+  test('a chain of links ending in a missing file creates the final target', async () => {
+    const shared = path.join(rootDir, 'shared');
+    await fsPromises.mkdir(shared, { recursive: true });
+    await fsPromises.symlink('memory.json', path.join(shared, 'link.json'));
+    await fsPromises.mkdir(path.dirname(globalPath()), { recursive: true });
+    await fsPromises.symlink(path.join(shared, 'link.json'), globalPath());
+    await runtime.create(GLOBAL, { title: 'Build', body: 'Use the default target.' });
+    expect((await fsPromises.lstat(path.join(shared, 'link.json'))).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(await fsPromises.readFile(path.join(shared, 'memory.json'), 'utf8')).entries).toHaveLength(1);
+  });
+
+  test('first saves reserve both spellings of a dangling target on case-insensitive volumes', async () => {
+    const shared = path.join(rootDir, 'shared');
+    await fsPromises.mkdir(shared);
+    await fsPromises.mkdir(path.dirname(projectPath()), { recursive: true });
+    await fsPromises.symlink(path.join(shared, 'Shared.json'), globalPath());
+    await fsPromises.symlink(path.join(shared, 'shared.json'), projectPath());
+    const readyToCommit = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const firstWriter = createAgentMemoryRuntime({
+      fsPromises: {
+        ...fsPromises,
+        async rename(from, to) {
+          readyToCommit.resolve();
+          await release.promise;
+          await fsPromises.rename(from, to);
+        },
+      },
+      path, userConfigRoot: path.dirname(globalPath()), projectsDirPath: path.dirname(path.dirname(projectPath())),
+    });
+    const first = firstWriter.create(GLOBAL, { title: 'Build', body: 'Use the default target.' });
+    try {
+      await Promise.race([readyToCommit.promise, first]);
+      await expect(runtime.create(PROJECT, { title: 'Database', body: 'Enable foreign keys.' })).rejects.toMatchObject({ status: 409 });
+      expect(await runtime.read(PROJECT)).toMatchObject({ entries: [] });
+    } finally {
+      release.resolve();
+      await first;
+    }
+    expect(await fsPromises.readdir(shared)).toEqual(['Shared.json']);
+  });
+
+  test('a link cycle fails without replacing either link', async () => {
+    const shared = path.join(rootDir, 'shared');
+    await fsPromises.mkdir(shared, { recursive: true });
+    await fsPromises.symlink('b.json', path.join(shared, 'a.json'));
+    await fsPromises.symlink('a.json', path.join(shared, 'b.json'));
+    await fsPromises.mkdir(path.dirname(globalPath()), { recursive: true });
+    await fsPromises.symlink(path.join(shared, 'a.json'), globalPath());
+    await expect(runtime.create(GLOBAL, { title: 'Build', body: 'Use the default target.' })).rejects.toThrow();
+    expect((await fsPromises.lstat(path.join(shared, 'a.json'))).isSymbolicLink()).toBe(true);
+    expect((await fsPromises.lstat(path.join(shared, 'b.json'))).isSymbolicLink()).toBe(true);
+  });
+
+  test('a dangling target traverses an intermediate link before resolving dot-dot', async () => {
+    const shared = path.join(rootDir, 'shared');
+    await fsPromises.mkdir(path.join(shared, 'actual', 'child'), { recursive: true });
+    await fsPromises.symlink(path.join('actual', 'child'), path.join(shared, 'jump'), 'dir');
+    await fsPromises.mkdir(path.dirname(globalPath()), { recursive: true });
+    const link = ['..', 'shared', 'jump', '..', 'memory.json'].join(path.sep);
+    await fsPromises.symlink(link, globalPath());
+    await runtime.create(GLOBAL, { title: 'Build', body: 'Use the default target.' });
+    const target = path.join(shared, 'actual', 'memory.json');
+    expect(await fsPromises.readlink(globalPath())).toBe(link);
+    expect(JSON.parse(await fsPromises.readFile(target, 'utf8')).entries).toHaveLength(1);
+    await expect(fsPromises.stat(path.join(shared, 'memory.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  test('an unexpected resolution error refuses the save without changing disk', async () => {
+    await runtime.create(GLOBAL, { title: 'Keep', body: 'Original text.' });
+    const before = await fsPromises.readFile(globalPath(), 'utf8');
+    const denied = createAgentMemoryRuntime({
+      fsPromises: {
+        ...fsPromises,
+        realpath: async () => { throw Object.assign(new Error('Access denied'), { code: 'EACCES' }); },
+      },
+      path,
+      userConfigRoot: path.dirname(globalPath()),
+      projectsDirPath: path.join(path.dirname(globalPath()), 'projects'),
+    });
+    await expect(denied.update(GLOBAL, 'mem-1', { body: 'Replaced text.' })).rejects.toMatchObject({ code: 'EACCES' });
+    expect(await fsPromises.readFile(globalPath(), 'utf8')).toBe(before);
+    expect(await fsPromises.readdir(path.dirname(globalPath()))).toEqual(['memory.json']);
+  });
+
+  test('global memory cannot save a truncated snapshot over an aliased project store', async () => {
+    const entries = Array.from({ length: 61 }, (_, index) => ({
+      id: `seed-${index}`, title: `Title ${index}`, body: `Body ${index}`, createdAt: index, updatedAt: index,
+    }));
+    await writeJson(projectPath(), { version: 1, entries });
+    await fsPromises.symlink(projectPath(), globalPath());
+    const before = await fsPromises.readFile(projectPath(), 'utf8');
+    expect((await runtime.read(GLOBAL)).entries).toHaveLength(60);
+    await expect(runtime.update(GLOBAL, 'seed-0', { body: 'Replacement text.' })).rejects.toThrow('exceeds the global limit');
+    expect(await fsPromises.readFile(projectPath(), 'utf8')).toBe(before);
+    await runtime.update(PROJECT, 'seed-0', { body: 'Project edit.' });
+    expect((await runtime.read(PROJECT)).entries).toHaveLength(61);
+  });
+
+  test('global and project saves to a shared file cannot commit competing snapshots', async () => {
+    const target = projectPath();
+    await writeJson(target, { version: 1, entries: [] });
+    await fsPromises.symlink(target, globalPath());
+    const readyToCommit = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const blocked = createAgentMemoryRuntime({
+      fsPromises: {
+        ...fsPromises,
+        async rename(from, to) {
+          readyToCommit.resolve();
+          await release.promise;
+          await fsPromises.rename(from, to);
+        },
+      },
+      path, userConfigRoot: path.dirname(globalPath()), projectsDirPath: path.dirname(path.dirname(target)),
+      createId: () => `mem-${++idCounter}`,
+    });
+    const firstSave = blocked.create(GLOBAL, { title: 'Build', body: 'Use the default target.' });
+    const projectEdit = { title: 'Database', body: 'Enable foreign keys.' };
+    try {
+      await Promise.race([readyToCommit.promise, firstSave]);
+      await expect(blocked.create(PROJECT, projectEdit)).rejects.toMatchObject({ status: 409 });
+      expect((await runtime.read(PROJECT)).entries).toEqual([]);
+    } finally {
+      release.resolve();
+      await firstSave;
+    }
+    await blocked.create(PROJECT, projectEdit);
+    expect((await runtime.read(GLOBAL)).entries.map((entry) => entry.title).sort()).toEqual(['Build', 'Database']);
+  });
+
+  test('project adoption moves dream state through a dangling destination link', async () => {
+    const targetProject = { scope: 'project', projectId: 'other-project' };
+    const sourceDream = path.join(path.dirname(projectPath()), 'memory-dream.json');
+    const { entry } = await runtime.create(PROJECT, { title: 'Build', body: 'Use the default target.' });
+    await runtime.remove(PROJECT, entry.id);
+    await runtime.recordDream(PROJECT, { lastRunAt: 123, record: { finishedAt: 123, removed: 1 }, snapshot: [entry], after: [] });
+    await fsPromises.chmod(sourceDream, 0o600);
+    const destination = path.join(path.dirname(runtime.resolveTarget(targetProject).filePath), 'memory-dream.json');
+    const target = path.join(rootDir, 'shared', 'dream.json');
+    await fsPromises.mkdir(path.dirname(destination), { recursive: true });
+    await fsPromises.symlink(target, destination);
+
+    await runtime.adoptProjectMemory(PROJECT_ID, targetProject.projectId);
+    expect(await fsPromises.readlink(destination)).toBe(target);
+    expect((await runtime.readDreamState(targetProject)).lastRunAt).toBe(123);
+    expect((await fsPromises.stat(target)).mode & 0o777).toBe(0o600);
+    await expect(fsPromises.stat(sourceDream)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect((await runtime.undoDream(targetProject)).entries).toEqual([entry]);
+  });
+
+  test('legacy dream state keeps its history without offering unverified undo', async () => {
+    const { entry } = await runtime.create(PROJECT, { title: 'Build', body: 'Use the default target.' });
+    await runtime.remove(PROJECT, entry.id);
+    await writeJson(path.join(path.dirname(projectPath()), 'memory-dream.json'), {
+      version: 1, lastRunAt: 123, record: { finishedAt: 123, removed: 1 }, snapshot: [entry], after: [],
+    });
+    expect(await runtime.readDreamState(PROJECT)).toMatchObject({ lastRunAt: 123, record: { removed: 1 }, snapshot: null });
+    expect(await runtime.undoDream(PROJECT)).toBeNull();
+    expect((await runtime.read(PROJECT)).entries).toEqual([]);
+  });
+
+  test('an aliased dream record cannot restore or replace another memory store’s undo state', async () => {
+    const source = PROJECT;
+    const peer = { scope: 'project', projectId: 'other-project' };
+    const { entry } = await runtime.create(source, { title: 'Build', body: 'Use the default target.' });
+    await runtime.create(peer, { title: 'Database', body: 'Enable foreign keys.' });
+    await runtime.remove(source, entry.id);
+    const dreamPath = (target) => path.join(path.dirname(runtime.resolveTarget(target).filePath), 'memory-dream.json');
+    const change = { lastRunAt: 123, record: { finishedAt: 123, removed: 1 }, snapshot: [entry], after: [] };
+    await runtime.recordDream(source, change);
+    await fsPromises.symlink(dreamPath(source), dreamPath(peer));
+    const before = await fsPromises.readFile(dreamPath(source), 'utf8');
+    expect(await runtime.undoDream(peer)).toBeNull();
+    expect((await runtime.read(peer)).entries.map((item) => item.title)).toEqual(['Database']);
+    await expect(runtime.recordDream(peer, change)).rejects.toMatchObject({ status: 409 });
+    expect(await fsPromises.readFile(dreamPath(source), 'utf8')).toBe(before);
+    expect((await runtime.undoDream(source)).entries).toEqual([entry]);
+  });
+});

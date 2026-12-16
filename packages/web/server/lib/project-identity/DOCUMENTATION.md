@@ -93,7 +93,10 @@ project data when a checkout is registered.
   still in a checkout file is first written there); the source folder is
   then renamed to
   `<projectsDir>/.identity-backup/<stem>-<ms>`, so what a clash dropped can
-  still be read there. A move that fails is recorded as `pendingFrom`
+  still be read there. The server leaves the source directory in place if
+  resolving the new context, memory, or dream-state path still traverses it.
+  The new identity remains active and its links still work.
+  A move that fails is recorded as `pendingFrom`
   with `pendingStep`, the number of stores already moved, and the next
   reconcile resumes at that store, so an edit made after a store moved is not
   overwritten by moving it again. A pending move whose source another listed

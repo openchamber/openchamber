@@ -104,7 +104,7 @@ export interface ControlDependencies {
   browserUploads?: ReturnType<typeof createUploadStore> | null;
   fileOpen?: ReturnType<typeof createFileOpenRequester> | null;
   notifyUser?: ((input: { title: unknown; body: unknown; showWhenFocused: unknown; sessionId: string | undefined; directory: string | undefined }) => Promise<{ status: number; body: { error?: string } }>) | null;
-  agentMemoryActions?: { execute: (action: string, input: ControlInput, directory: ControlInput['directory']) => ReturnType<ReturnType<typeof createAgentMemoryActions>['execute']> } | null;
+  agentMemoryActions?: Pick<ReturnType<typeof createAgentMemoryActions>, 'execute'> | null;
   sessionLinks?: ReturnType<typeof createSessionLinker> | null;
   workNaming?: Omit<Parameters<typeof createWorkNamer>[0], 'getSession' | 'createError'> | null;
   projectContextRuntime?: KnowledgeDependencies['projectContextRuntime'];
@@ -959,7 +959,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
         if (!agentMemoryActions) {
           throw new OpenChamberControlError('Agent memory is not available on this server', 503);
         }
-        return agentMemoryActions.execute(action, input, contextDirectory);
+        return agentMemoryActions.execute(action, input, contextDirectory, asNonEmptyString(options.contextSessionId) ?? undefined);
       }
       if (action.startsWith('browser.')) {
         if (!browserControl) {

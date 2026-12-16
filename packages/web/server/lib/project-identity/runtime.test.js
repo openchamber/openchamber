@@ -172,6 +172,37 @@ describe('project identity runtime', () => {
     expect((await stack.seen(a)).notes).toEqual(['a note']);
   });
 
+  it.each(['context.json', 'memory.json'])('keeps the old directory when adopting a %s link that needs it', async (file) => {
+    const stack = await createStack();
+    const project = stack.project('a');
+    const remote = 'github.com/openchamber/renamed';
+    stack.remotes.set(project.path, REPO);
+    await stack.identity.reconcile([project]);
+    await stack.remember(project, 'a');
+    const before = await stack.seen(project);
+    const oldDirectory = path.join(stack.projectsDirPath, gitIdentity().id);
+    const newDirectory = path.join(stack.projectsDirPath, gitIdentity(remote).id);
+    const oldFile = path.join(oldDirectory, file);
+    const newFile = path.join(newDirectory, file);
+    await fsPromises.mkdir(newDirectory);
+    if (file === 'memory.json') {
+      // The final target is outside the old directory, but an intermediate link is inside it.
+      const shared = path.join(stack.root, 'shared-memory.json');
+      await fsPromises.rename(oldFile, shared);
+      await fsPromises.symlink(shared, oldFile);
+    }
+    await fsPromises.symlink(path.join('..', gitIdentity().id, file), newFile);
+    stack.remotes.set(project.path, remote);
+
+    await stack.identity.reconcile([project]);
+    expect(stack.identity.storageIdOf(project.id)).toBe(gitIdentity(remote).id);
+    expect(await stack.seen(project)).toEqual(before);
+    expect((await fsPromises.lstat(newFile)).isSymbolicLink()).toBe(true);
+    expect((await fsPromises.stat(oldDirectory)).isDirectory()).toBe(true);
+    const registry = JSON.parse(await fsPromises.readFile(path.join(stack.root, 'project-identities.json'), 'utf8'));
+    expect(registry.projects[project.id]).not.toHaveProperty('pendingFrom');
+  });
+
   it('keeps what it knew when git fails, and skips git while the repository config is unchanged', async () => {
     const stack = await createStack();
     const a = stack.project('a');

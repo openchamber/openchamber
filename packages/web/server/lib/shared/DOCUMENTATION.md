@@ -91,6 +91,25 @@ the shared functions, so existing importers are unaffected:
 - When a guard's answer changes, update the behavior matrix test beside this
   file; the test is the contract.
 
+## Atomic JSON writes
+
+App-data JSON writes follow symlinks, create dangling targets when the path
+can be resolved unambiguously, and preserve existing target permissions even
+under a restrictive umask. The temporary file lives beside the target so the
+final rename stays on the same filesystem. Resolution errors other than
+missing paths abort the save.
+
+### Why saves reserve the resolved path
+
+Logical stores keep their own write queues and limits. A symlink can give
+two of those stores the same file, so the app-data runtimes also reserve the
+resolved path before reading a snapshot they will modify. A concurrent save
+that hits a reserved target in this server process gets a conflict and leaves
+the file alone. External editors and other server processes do not share the
+reservation. Reservation keys fold case and normalize Unicode so two first
+saves cannot claim differently cased names for the same missing file on a
+case-insensitive volume.
+
 ## Bounded mapping
 
 `map-limited.ts` owns the identical worker loop used by Gitea and Gerrit resource
