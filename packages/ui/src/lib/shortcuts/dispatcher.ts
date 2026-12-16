@@ -16,6 +16,8 @@ const MODIFIER_KEYS = new Set(['alt', 'control', 'meta', 'shift']);
 export interface ShortcutDispatcherOptions {
   registry: ShortcutRegistry;
   getBinding: (actionId: ShortcutActionId) => ShortcutCombo;
+  actionIds?: readonly ShortcutActionId[];
+  canStartSequence?: (event: KeyboardEvent) => boolean;
   now?: () => number;
   timeoutMs?: number;
 }
@@ -80,7 +82,7 @@ export class ShortcutDispatcher {
     const leader = matches.find((match) => (
       match.chords.length === 2 && eventMatchesShortcut(event, match.chords[0])
     ));
-    if (leader) {
+    if (leader && this.options.canStartSequence?.(event) !== false) {
       this.prefix = leader.chords[0];
       this.prefixHandlers = new Set(matches
         .filter((match) => match.chords.length === 2 && match.chords[0] === this.prefix)
@@ -169,7 +171,7 @@ export class ShortcutDispatcher {
 
   private getMatches(): BindingMatch[] {
     const matches: BindingMatch[] = [];
-    for (const actionId of this.options.registry.actionIds()) {
+    for (const actionId of this.options.actionIds ?? this.options.registry.actionIds()) {
       const handlers = this.options.registry.getAll(actionId);
       if (handlers.length === 0) continue;
 

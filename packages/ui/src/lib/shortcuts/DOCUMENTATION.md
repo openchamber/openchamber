@@ -73,6 +73,8 @@ Shared `DropdownMenu` and `Select` can opt into this boundary with `disableGloba
 
 Terminal capture, Escape abort priming, and the shifted reverse-agent chord are input-boundary exceptions. They preserve their target-specific semantics and invoke the registered application handler rather than duplicating command behavior. Permission replies are the fourth: each pending request matches its `singleChord` bindings in a window capture listener, ahead of the composer, which takes the default Alt+Enter as a new line.
 
+The built-in terminal dispatches Add selection to chat in capture with a dispatcher restricted to that action. It shares the application registry and suspension rules. Terminal input never arms unrelated commands that share its leader, and the leader needs an attachable selection before it can take a key from the shell. The terminal must still have a selection when the second chord arrives.
+
 Escape abort priming listens in the window bubble phase and only counts an Escape whose target is a chat composer editor (`[data-chat-input="true"]`) and that nothing prevented first. Escape from anywhere else, an Escape the composer spent on its own state (a picker, shell mode, the expanded input, a selection), IME composition, an open dropdown, or an open overlay clears the priming. `[data-btw-composer="true"]` owns Escape instead of main-session abort priming.
 
 A key the application route leaves unhandled, a paste, and the window regaining focus go through the composer input redirect (`components/chat/composer/editor/inputRedirect.ts`) last, so text typed with nothing focused lands in a chat composer. It never takes a key a shortcut or sequence consumed.

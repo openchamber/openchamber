@@ -1,6 +1,7 @@
 import { collectWrappedTerminalLinkLine, extractTerminalLinks } from './terminalLinks';
 import { canvasFontFamilies, isMonospaceFamily } from './fonts';
 import { observeTerminalViewport } from './hiddenBitmap';
+import { CapturedTerminalKeys, isTerminalAltGraphText } from './keyboardOwnership';
 import {
   GhosttyTerminalCore,
   type GhosttyScrollbar,
@@ -426,12 +427,6 @@ function isTerminalCompositionKey(
   return event.isComposing || composing || event.key === 'Process' || event.keyCode === 229;
 }
 
-function isTerminalAltGraphText(
-  event: Pick<KeyboardEvent, 'getModifierState' | 'key'>,
-): boolean {
-  return event.getModifierState('AltGraph') && [...event.key].length === 1;
-}
-
 function shouldReportTerminalMouse(
   tracking: boolean,
   event: Pick<MouseEvent, 'ctrlKey' | 'metaKey' | 'shiftKey'>,
@@ -649,6 +644,7 @@ export class GhosttyTerminalSurface {
   private canvasConfigured = false;
   private theme: GhosttyTheme;
   private readonly suppressedKeyCodes = new Set<string>();
+  private readonly capturedKeys = new CapturedTerminalKeys();
   private readonly pasteArbiter = new TerminalPasteArbiter();
   private middleClickPasteAt: number | null = null;
   private copyShortcutToken = 0;
@@ -1084,6 +1080,7 @@ export class GhosttyTerminalSurface {
     this.middleClickPasteAt = null;
     this.restoreRestingCaret();
     this.updateLinkModifier(event);
+    if (this.capturedKeys.consumePress(event)) return;
     if (isTerminalAltGraphText(event) || this.options.beforeKey?.(event) === false) {
       this.suppressedKeyCodes.add(event.code);
       return;
@@ -1184,7 +1181,7 @@ export class GhosttyTerminalSurface {
 
   private readonly onKeyUp = (event: KeyboardEvent) => {
     this.updateLinkModifier(event);
-    if (this.suppressedKeyCodes.delete(event.code)) return;
+    if (this.capturedKeys.consumeRelease(event.code) || this.suppressedKeyCodes.delete(event.code)) return;
     if (isTerminalCompositionKey(event, this.composing)) {
       return;
     }
