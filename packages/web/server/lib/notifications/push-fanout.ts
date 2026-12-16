@@ -104,9 +104,9 @@ export const createPushFanout = ({
 
   return async ({ phoneBody, scenarioTitle, claim, ...pushPayload }: FanoutPayload & { claim?: PushClaim | undefined }, options: PushOptions): Promise<boolean> => {
     const tag = pushPayload.tag ?? '';
-    const settings = readSettings && await readSettings().catch(() => null);
+    const suppressWhileActive = options?.suppressMobilePushWhileDesktopActive
+      ?? ((await readSettings?.().catch(() => null))?.suppressMobilePushWhileDesktopActive === true);
     if (claim && !pushTags.isCurrent(tag, claim)) return false;
-    const suppressWhileActive = settings?.suppressMobilePushWhileDesktopActive === true;
     const interactiveVisible = isAnyInteractiveClientVisible?.(suppressWhileActive) === true;
     const webOptions = suppressWhileActive ? { ...options, suppressMobilePushWhileDesktopActive: true } : options;
     const clear = pushTags.clearEntriesForPush(tag, !interactiveVisible);

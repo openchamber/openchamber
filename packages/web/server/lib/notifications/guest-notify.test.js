@@ -131,7 +131,8 @@ describe('createGuestNotificationEmitter', () => {
     const pushPluginNotification = createPluginPush({
       pushTags,
       fanoutPush,
-      isPushSuppressed: async () => false,
+      readSettings: async () => ({}),
+      isWindowFocused: () => false,
       readSessionSummary: async () => ({ found: false, name: '' }),
       phoneBodyOf: (title, body) => (body ? `${title}: ${body}` : title),
       buildSessionDeepLinkUrl: () => '/',
