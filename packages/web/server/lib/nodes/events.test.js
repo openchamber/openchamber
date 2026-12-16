@@ -176,6 +176,11 @@ describe('createNodeEventSources', () => {
     send(streams.control, { type: 'openchamber:message-queue.updated', properties: { revision: 3, session: { sessionId: 'ses_1', directory: '/home/me/repo', items: [], sendingId: null } } });
     const queue = await ui.next((event) => event.type === 'openchamber:message-queue.updated');
     expect(queue.properties).toEqual({ revision: 3, nodeId: NODE, session: { sessionId: 'ses_1', directory: KEY, items: [], sendingId: null } });
+    send(streams.control, { type: 'openchamber:terminal-sessions-changed', properties: { nodeId: '0f0f0f0f0f0f', spaceId: 'f0f00f5875a1' } });
+    await vi.waitFor(() => expect(ui.seen.filter((event) => event.type === 'openchamber:terminal-sessions-changed')).toEqual([
+      { type: 'openchamber:terminal-sessions-changed', properties: { nodeId: NODE } },
+      { type: 'openchamber:terminal-sessions-changed', properties: { nodeId: NODE } },
+    ]), { timeout: 3_000 });
     send(streams.control, { type: 'openchamber:node.status', properties: { v: 1, slots: { total: 1, busy: 0, free: 1 } } });
     await vi.waitFor(() => expect(statuses).toHaveLength(1));
     expect(ui.seen.some((event) => event.type === 'openchamber:node-status')).toBe(false);

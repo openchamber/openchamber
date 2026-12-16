@@ -8,6 +8,7 @@ What the host does the same way for every other server it forwards a client to: 
 - `sockets.ts`: the user-side checks of an upgrade bound for an upstream: authentication as the host's own twin of that socket, the refusal answer, and the per-upstream count of open sockets. How the two sockets are joined belongs to each kind: bytes for a space (`spaces/websocket.ts`).
 - `session-index.ts`: which session records and events an upstream may speak for, and the list of each upstream with its `complete`, `partial`, `stale` or `unknown` mark. The rules are the ones `spaces/space-sessions.ts` had; a kind supplies the directory rule, its drop codes and whether a claim outlives a list.
 - `event-sources.ts`: one event connection and, optionally, one control-stream connection per upstream, the backoff, the stall timers and the status seed. A kind supplies what an event becomes; `spaces/space-events.ts` and `nodes/events.ts` are the two.
+- `notice-pacer.ts`: paces terminal lifecycle and control-connect notices together, once a second per upstream. It sends the first notice immediately and coalesces changes during that second into one trailing notice. Closing the event sources cancels their pending notices.
 - `own-origin.ts`: whether a request or a control-stream client asked for this server's own state only (`origin=own`, or a request a hub's token made), and `withoutOwnOriginQuery` so OpenCode never sees the parameter.
 - `contracts.ts`: `UpstreamConnections` (an agent per upstream and the `Host` it presents), `UpstreamRequester` (a request function per upstream), `UpstreamAuth` (the credential headers and their renewal), `UpstreamPolicy` (codes, messages, log tag, which ids exist).
 - `remote-directory.ts`: the `/spaces` directory spellings the server reads in more than one place.
@@ -27,6 +28,10 @@ The route lists, the directory rules and the transport of a space stay in `space
 - A failed status seed gets two retries on the same event connection, since that stream can stay healthy while the snapshot is unavailable. An incomplete snapshot can't seed pending requests and is retried too. Once the connection ends, its reads can't publish a seed.
 
 ## Decisions
+
+### Why pace terminal notices before broadcasting
+
+One notice can prompt a terminal read for every watched directory on the named upstream in every open window. A per-upstream pace on the host bounds that fan-out, and a trailing notice keeps an action exit from being lost in a burst. Reconnects use the same pace to cover changes made while the control stream was down.
 
 ### Why the policy supplies the errors and not the forwarder
 

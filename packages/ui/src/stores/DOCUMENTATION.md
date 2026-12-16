@@ -1025,8 +1025,10 @@ Invariants to preserve when editing:
   slow machine must not hold up this computer's refresh. A sidebar subscriber reconciles the
   complete list, including omitted known action directories on this computer's server.
   Initial observation, control-stream connection, terminal lifecycle invalidation, runtime
-  switch, focus, visibility and online recovery request a coalesced refresh. Hidden/offline
-  clients pause, failed reads preserve state, and the last consumer unsubscribes.
+  switch, focus, visibility and online recovery request a coalesced refresh. An upstream's
+  terminal notice refreshes each watched directory on that upstream. A notice from this
+  computer still refreshes every observation, including machines whose relay streams are idle.
+  Hidden/offline clients pause, failed reads preserve state, and the last consumer unsubscribes.
   A failed invalidation remains pending and retries after 2 seconds, doubling up
   to 60 seconds while a visible online observer remains. Success resets the backoff;
   disposing the observation cancels it. There is no periodic listing timer. Replaced runtimes cannot publish old
