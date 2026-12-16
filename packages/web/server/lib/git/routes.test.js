@@ -596,13 +596,22 @@ describe('git routes index mutations', () => {
     expect(gitLibraries.unstageFiles).toHaveBeenCalledWith('/repo', ['a.ts', 'b.ts']);
   });
 
+  it.each([['stage', 'stageFiles'], ['unstage', 'unstageFiles']])('accepts a file name made only of spaces to %s', async (action, library) => {
+    const { app, getRoute } = createRouteRegistry();
+    registerGitRoutes(app);
+    const response = createMockResponse();
+    await getRoute('POST', `/api/git/${action}`)({ query: { directory: '/repo' }, body: { path: '  ' } }, response);
+    expect(response.statusCode).toBe(200);
+    expect(gitLibraries[library]).toHaveBeenCalledWith('/repo', ['  ']);
+  });
+
   it('rejects invalid path payloads before calling git', async () => {
     const { app, getRoute } = createRouteRegistry();
     registerGitRoutes(app);
     const response = createMockResponse();
 
     await getRoute('POST', '/api/git/stage')(
-      { query: { directory: '/repo' }, body: { paths: [' ', null] } },
+      { query: { directory: '/repo' }, body: { paths: ['', null] } },
       response,
     );
 

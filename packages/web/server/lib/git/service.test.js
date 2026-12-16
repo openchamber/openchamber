@@ -99,6 +99,7 @@ import {
   refreshRemoteRef,
   inspectContributorCheckoutActions,
   getConflictDetails,
+  getIntegrateConflictDetails,
   continueMerge,
   abortRebase,
   continueRebase,
@@ -614,15 +615,48 @@ describe.runIf(canRunGit())('file actions on a name that reads as a pattern', ()
     expect(staged(repo)).toHaveLength(count);
   });
 
-  it.runIf(path.sep === '/')('fails without committing another staged file whose status name lost its trailing space', async () => {
+  it.runIf(path.sep === '/')('lists names that start or end with a space as their own rows, on the side Git gives them', async () => {
+    const repo = await repoWith({ note: 'committed\n', 'note ': 'committed\n', ' lead': 'committed\n', 'old ': 'renamed\n' });
+    for (const name of ['note', 'note ', ' lead']) write(repo, name, 'edited\n');
+    runGit(repo, ['mv', 'old ', 'new ']);
+    expect((await getStatus(repo)).files).toEqual([
+      { path: ' lead', index: ' ', working_dir: 'M' },
+      { path: 'new ', index: 'R', working_dir: ' ', previousPath: 'old ' },
+      { path: 'note', index: ' ', working_dir: 'M' },
+      { path: 'note ', index: ' ', working_dir: 'M' },
+    ]);
+  });
+
+  it.runIf(path.sep === '/')('commits only the selected file and keeps another staged file whose name ends with a space staged', async () => {
     const repo = await repoWith({});
-    const head = runGit(repo, ['rev-parse', 'HEAD']).trim();
     write(repo, PLAIN, 'new plain\n');
     write(repo, 'notes ', 'notes\n');
     runGit(repo, ['add', '--', PLAIN, 'notes ']);
-    await expect(commit(repo, 'Add the plain page', { files: [PLAIN], stageFiles: [] })).rejects.toThrow(/did not match/);
-    expect(runGit(repo, ['rev-parse', 'HEAD']).trim()).toBe(head);
-    expect(staged(repo)).toEqual(['notes ', PLAIN].sort());
+    await commit(repo, 'Add the plain page', { files: [PLAIN], stageFiles: [] });
+    expect([committed(repo), staged(repo)]).toEqual([[PLAIN], ['notes ']]);
+  });
+
+  const conflictingOnSpacedName = async () => {
+    const repo = await repoWith({ 'note ': 'base\n' });
+    runGit(repo, ['switch', '--quiet', '-c', 'other']);
+    write(repo, 'note ', 'other\n');
+    runGit(repo, ['commit', '--quiet', '-am', 'Edit on other']);
+    runGit(repo, ['switch', '--quiet', 'main']);
+    write(repo, 'note ', 'main\n');
+    runGit(repo, ['commit', '--quiet', '-am', 'Edit on main']);
+    return repo;
+  };
+
+  it.runIf(path.sep === '/')('reports a merge conflict on a name that ends with a space by that name', async () => {
+    const repo = await conflictingOnSpacedName();
+    expect(await merge(repo, { branch: 'other' })).toEqual({ success: false, conflict: true, conflictFiles: ['note '] });
+    expect((await getConflictDetails(repo)).unmergedFiles).toEqual(['note ']);
+  });
+
+  it.runIf(path.sep === '/')('reports an integrate cherry-pick conflict on a name that ends with a space by that name', async () => {
+    const repo = await conflictingOnSpacedName();
+    expect(() => runGit(repo, ['cherry-pick', 'other'])).toThrow();
+    expect((await getIntegrateConflictDetails(repo)).unmergedFiles).toEqual(['note ']);
   });
 
   it.runIf(path.sep === '/')('fails without committing another staged file whose name is not UTF-8', async () => {
@@ -639,16 +673,15 @@ describe.runIf(canRunGit())('file actions on a name that reads as a pattern', ()
     expect(staged(repo)).toHaveLength(71);
   });
 
-  it.runIf(path.sep === '/')('fails without committing a deletion when a staged rename has a newline in its name', async () => {
+  it.runIf(path.sep === '/')('commits only the selected file and keeps a staged rename with a newline in its name staged', async () => {
     const repo = await repoWith({ old: 'renamed\n' });
-    const head = runGit(repo, ['rev-parse', 'HEAD']).trim();
     runGit(repo, ['mv', 'old', 'new\nname']);
     // More other staged paths than the server narrows by pathspec.
     for (let index = 0; index < 70; index += 1) write(repo, `other-${index}`, 'other\n');
     runGit(repo, ['add', '--', '.']);
     write(repo, PLAIN, 'new plain\n');
-    await expect(commit(repo, 'Add the plain page', { files: [PLAIN], stageFiles: [PLAIN] })).rejects.toThrow();
-    expect(runGit(repo, ['rev-parse', 'HEAD']).trim()).toBe(head);
+    await commit(repo, 'Add the plain page', { files: [PLAIN], stageFiles: [PLAIN] });
+    expect(committed(repo)).toEqual([PLAIN]);
     expect(runGit(repo, ['ls-files', '-z', '--', 'old', 'new\nname'])).toBe('new\nname\0');
   });
 
@@ -703,7 +736,7 @@ describe.runIf(canRunGit())('file actions on a name that reads as a pattern', ()
     expect(staged(repo)).toEqual(['dir\\file.ts']);
   });
 
-  it.runIf(path.sep === '/')('stages and unstages only the named file beside one that lacks its trailing space, and never commits that one', async () => {
+  it.runIf(path.sep === '/')('stages, unstages and commits only the named file beside one that lacks its trailing space', async () => {
     const repo = await repoWith({});
     write(repo, 'note', 'plain\n');
     write(repo, 'note ', 'spaced\n');
@@ -715,8 +748,8 @@ describe.runIf(canRunGit())('file actions on a name that reads as a pattern', ()
     expect(staged(repo)).toEqual(['note']);
 
     await stageFiles(repo, ['note ']);
-    await expect(commit(repo, 'Add the spaced note', { files: ['note '] })).rejects.toThrow('No selected files are available to commit');
-    expect(staged(repo)).toEqual(['note', 'note ']);
+    await commit(repo, 'Add the spaced note', { files: ['note '] });
+    expect([committed(repo), staged(repo)]).toEqual([['note '], ['note']]);
   });
 });
 

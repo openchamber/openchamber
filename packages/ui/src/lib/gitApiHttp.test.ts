@@ -464,31 +464,31 @@ test('nested repository discovery scopes the workspace to the requested root and
 });
 
 describe('gitApiHttp index mutations', () => {
-  test('sends bulk stage payloads as paths', async () => {
+  test('sends bulk stage payloads as paths, each by its exact name', async () => {
     installWindowMock();
     const calls = installFetchMock();
     try {
-      await stageGitFiles('/repo', ['a.ts', 'b.ts']);
+      await stageGitFiles('/repo', ['note', 'note ', ' lead', '  ']);
 
       expect(calls).toHaveLength(1);
       expect(String(calls[0].input)).toBe('/api/git/stage?directory=%2Frepo');
       expect(calls[0].init?.method).toBe('POST');
-      expect(JSON.parse(String(calls[0].init?.body))).toEqual({ paths: ['a.ts', 'b.ts'] });
+      expect(JSON.parse(String(calls[0].init?.body))).toEqual({ paths: ['note', 'note ', ' lead', '  '] });
     } finally {
       restoreMocks();
     }
   });
 
-  test('sends bulk unstage payloads as paths', async () => {
+  test('sends bulk unstage payloads as paths, each by its exact name', async () => {
     installWindowMock();
     const calls = installFetchMock();
     try {
-      await unstageGitFiles('/repo', ['a.ts', 'b.ts']);
+      await unstageGitFiles('/repo', ['note', 'note ', ' lead', '  ']);
 
       expect(calls).toHaveLength(1);
       expect(String(calls[0].input)).toBe('/api/git/unstage?directory=%2Frepo');
       expect(calls[0].init?.method).toBe('POST');
-      expect(JSON.parse(String(calls[0].init?.body))).toEqual({ paths: ['a.ts', 'b.ts'] });
+      expect(JSON.parse(String(calls[0].init?.body))).toEqual({ paths: ['note', 'note ', ' lead', '  '] });
     } finally {
       restoreMocks();
     }
@@ -512,7 +512,7 @@ describe('gitApiHttp index mutations', () => {
     installWindowMock();
     const calls = installFetchMock();
     try {
-      const stageError = await captureError(() => stageGitFiles('/repo', [' ', '']));
+      const stageError = await captureError(() => stageGitFiles('/repo', ['', '']));
       const unstageError = await captureError(() => unstageGitFiles('/repo', []));
 
       expect(stageError).toBeInstanceOf(Error);
