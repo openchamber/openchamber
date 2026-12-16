@@ -10,7 +10,7 @@ import type { Session } from '@/lib/opencode/model';
 import { buildSidebarWorkFacts, EMPTY_SIDEBAR_LIVE_FACTS } from './workFacts';
 
 import { useSidebarPlanSessions } from './useSidebarLiveFacts';
-import { useSidebarPlanKnownProjects } from './useSidebarPlanKnownProjects';
+import { useSidebarPlanKnownProjects } from '@/hooks/useSidebarMachinePlans';
 const project: ProjectRef = { id: 'sidebar-project', path: '/fixture/project' };
 const projects: readonly ProjectRef[] = [project];
 const disabledProjects: readonly ProjectRef[] = [];
