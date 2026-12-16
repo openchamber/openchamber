@@ -814,6 +814,9 @@ out. Callers retain their own policy for unknown activity.
   - `getRunningTurnStart(sessionId)`: the running turn's start, or null.
   - `getSessionActivitySnapshot()`
   - `getActiveSessionCount()`
+  - `hasRunnableSession()` checks the active IDs for a local turn with no pending question, permission or page. `onWorkChanged` lets the desktop recheck when a turn starts, stops or changes its waiting state. Remote activity still counts for the stream watchdog.
+  - The desktop work feed reconciles permissions and forms by active local session ID using OpenCode's session-scoped request lists. Idle local sessions with cached forms also get a form-only read so a settlement missed during disconnect cannot block their next turn. OpenCode can list forms without starting an idle location. The snapshot leaves waiting pages alone because OpenChamber owns them. Live asks and replies observed during the read win by request ID. A failed read leaves that session's previous requests in place.
+  - Deletion removes the status but retains its timestamp long enough to reject an active-session read that started before the deletion, including a deletion of a session the server had not tracked.
   - `getSessionStateSnapshot()`
   - `resetAllSessionActivityToIdle()`
   - `interruptBusySessionsAfterRestart()`: settles busy/retry sessions, broadcasts idle status and an OpenCode-shaped `session.error`, clears host pending requests and turn starts, and resets activity. Returns `{ sessionIds, autoResumeSessionIds }` in stable order; only host sessions with an unused recovery budget and injected OpenCode access enter `autoResumeSessionIds`.

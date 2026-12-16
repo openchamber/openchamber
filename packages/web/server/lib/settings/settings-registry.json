@@ -1244,6 +1244,13 @@
         "desktop"
       ]
     },
+    "desktopKeepAwakeMode": {
+      "scope": "instance",
+      "owner": "desktop-shell",
+      "surfaces": [
+        "desktop"
+      ]
+    },
     "desktopKeepServerRunning": {
       "scope": "instance",
       "owner": "desktop-shell",

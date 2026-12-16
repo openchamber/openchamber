@@ -48,6 +48,7 @@ interface SandboxOptions {
   onAgent: (call: WorkflowAgentCall) => Promise<WorkflowAgent['result']>;
   onAsk: (call: WorkflowAskCall) => Promise<WorkflowAnswerValue>;
   onReply: (call: WorkflowReplyCall) => Promise<WorkflowReplyResult>;
+  onRunnableChange?: (runnable: boolean) => void;
   onStep?: (step: WorkflowStepReport) => void;
   onStepReused?: (key: string) => void;
   onSnapshotRejected?: (message: string) => void;
@@ -63,6 +64,7 @@ type WorkerMessage =
   | { type: 'call'; callKey: string; op: 'agent'; payload: WorkflowAgentCall }
   | { type: 'call'; callKey: string; op: 'ask'; payload: WorkflowAskCall }
   | { type: 'call'; callKey: string; op: 'reply'; payload: WorkflowReplyCall }
+  | { type: 'runnable'; value: boolean }
   | { type: 'step'; step: WorkflowStepReport }
   | { type: 'step-reused'; key: string }
   | { type: 'snapshot-rejected'; message: string }
@@ -131,6 +133,8 @@ const durable = (Host, op) => Host.durableFn({
 
 const start = async ({ url, code, runId, args, steps, snapshot }) => {
   const { Host, Runtime, SnapshotError, toBytes } = await import(url);
+  const { parking } = await import(new URL('./runtime/driver.js', url));
+  parking.onPark = () => post({ type: 'runnable', value: false });
   const journal = new Map(Object.entries(steps || {}));
   const stepKey = ({ name, occurrence }) => 'step-' + hash(name) + '-' + occurrence;
   const runtime = Runtime.make({
@@ -203,7 +207,10 @@ parentPort.on('message', (message) => {
   if (message.type === 'reply') {
     const resolve = pending.get(message.callKey);
     pending.delete(message.callKey);
-    if (resolve) resolve(message.value);
+    if (resolve) {
+      post({ type: 'runnable', value: true });
+      resolve(message.value);
+    }
   } else if (message.type === 'start') {
     start(message).catch((error) => post({ type: 'error', message: describe(error) }));
   } else if (message.type === 'suspend') {
@@ -218,7 +225,7 @@ const stoppedError = () => Object.assign(new Error('The workflow was stopped'), 
 
 export const runWorkflowSandbox = ({
   body, args, runId, steps, snapshot = null,
-  onAgent, onAsk, onReply, onStep = () => {}, onStepReused = () => {}, onSnapshotRejected = () => {}, onPhase = () => {}, onLog = () => {},
+  onAgent, onAsk, onReply, onRunnableChange = () => {}, onStep = () => {}, onStepReused = () => {}, onSnapshotRejected = () => {}, onPhase = () => {}, onLog = () => {},
 }: SandboxOptions) => {
   const worker = new Worker(WORKER_SOURCE, {
     eval: true,
@@ -256,6 +263,7 @@ export const runWorkflowSandbox = ({
         else if (message.op === 'ask') void reply(message.callKey, () => onAsk(message.payload));
         else void reply(message.callKey, () => onReply(message.payload));
         return;
+      case 'runnable': onRunnableChange(message.value); return;
       case 'step': onStep(message.step); return;
       case 'step-reused': onStepReused(message.key); return;
       case 'snapshot-rejected': onSnapshotRejected(message.message); return;

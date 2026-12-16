@@ -38,6 +38,8 @@
 - **Some fields stay one value for every surface.** `sidebarSessionBatchSize` is one number for every surface; the phone has no control for it and follows the desktop.
 - **Local device keys and shell keys are accounted for, not parsed.** `LOCAL_DEVICE_KEYS` name store keys that never cross the wire and therefore carry no parser; `globalDraftStarters` is the store's name for `draftStarters` and is deliberately absent. `DESKTOP_SHELL_KEYS` are written by the Electron main process straight into `settings.json` and never accepted from a client; `desktopSplashColors` arrives over the window-theme IPC and replaces the flat `splash*` keys older builds wrote.
 
+`desktopKeepAwakeMode` belongs to the desktop shell. Electron reads the older `desktopKeepAwakeEnabled` flag when the mode is absent. The local desktop settings picker writes both values together through IPC.
+
 ## Adding a setting
 
 `notifyOnPullRequests` is a profile preference, default on in `useUIStore` and the server defaults. The Notifications page exposes it on clients of an OpenChamber server; VS Code does not run that server follower. The server checks the preference at delivery time, including when no UI is connected.

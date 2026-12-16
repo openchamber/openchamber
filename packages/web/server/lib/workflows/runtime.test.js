@@ -776,6 +776,7 @@ describe('workflow runtime', () => {
     await runtime.approve({ runId });
     // The run reads as completed while it is still settling; the report goes out after.
     await waitFor(() => reportSent);
+    expect(runtime.hasRunnableWork(() => false)).toBe(true);
 
     await runtime.remove({ runId });
     release();
@@ -1277,12 +1278,45 @@ const askScript = script(`
 `);
 
 describe('durable workflow runs', () => {
+  it('can advance through a local handoff with no runnable session for longer than the sleep delay', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const agents = fakeAgentSessions();
+    const handoff = deferred();
+    let handingOff = false;
+    const readUsage = agents.readUsage;
+    agents.readUsage = async (input) => {
+      if (input.sessionId === 'ses_agent1') {
+        handingOff = true;
+        await handoff.promise;
+      }
+      return readUsage(input);
+    };
+    const { runtime, act, finished } = await setup(agents);
+    const { runId } = await act('workflow.run', { script: script(`
+      const first = await agent('first')
+      const next = step('local work', () => first + ' then second')
+      return agent(next)
+    `) });
+    expect(runtime.hasRunnableWork(() => false)).toBe(false);
+    await runtime.approve({ runId });
+    await waitFor(() => handingOff);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(agents.started).toEqual(['first']);
+    expect(runtime.hasRunnableWork(() => false)).toBe(true);
+
+    handoff.resolve();
+    expect(await finished(runId)).toMatchObject({ state: 'completed' });
+    await waitFor(() => !runtime.hasRunnableWork(() => true));
+    expect(agents.started).toEqual(['first', 'done: first then second']);
+  });
+
   it('parks on a question, shows it as waiting for the user, and finishes once it is answered', async () => {
     const agents = fakeAgentSessions();
     const { runtime, act, pages, parked, finished, dataDir } = await questionSetup(agents);
     const { runId } = await act('workflow.run', { script: askScript });
     await runtime.approve({ runId });
     await parked(runId);
+    expect(runtime.hasRunnableWork(() => true)).toBe(false);
 
     const status = await act('workflow.status', { runId });
     expect(status).toMatchObject({
@@ -1425,6 +1459,8 @@ describe('durable workflow runs', () => {
     });
     expect(await act('workflow.status', { runId })).toMatchObject({ state: 'running' });
     expect(runtime.hasLiveRun()).toBe(true);
+    await waitFor(() => !runtime.hasRunnableWork(() => false));
+    expect(runtime.hasRunnableWork(() => true)).toBe(true);
     await runtime.answer({ runId, key: status.questions[0].key, note: 'Ada' });
     await runtime.stop({ runId });
     expect(await finished(runId)).toMatchObject({ state: 'stopped' });

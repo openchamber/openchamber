@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { agentDirectory, seedCallNames } from '../agent-call.js';
 import { WORKFLOW_PARKED } from '../agent-session.js';
-import type { Ending, Execution, WorkflowRuntimeOptions } from '../contracts.js';
+import type { Ending, Execution, WorkflowCallActivity, WorkflowCallWork, WorkflowRuntimeOptions } from '../contracts.js';
 import { createLimiter } from '../limiter.js';
 import { runWorkflowSandbox } from '../sandbox.js';
 import type { WorkflowAgentCall, WorkflowAskCall, WorkflowReplyCall, WorkflowReplyResult, WorkflowStepReport } from '../sandbox.js';
@@ -17,7 +17,7 @@ interface ExecutionEngineOptions {
   active: Map<string, Execution>;
   agentSessions: WorkflowRuntimeOptions['agentSessions'];
   questions: ReturnType<typeof createWorkflowQuestions>;
-  runAgent: (run: WorkflowRun, execution: Execution, call: WorkflowAgentCall) => Promise<WorkflowAgent['result']>;
+  runAgent: (run: WorkflowRun, execution: Execution, call: WorkflowAgentCall, reportWork: (state: WorkflowCallWork) => void) => Promise<WorkflowAgent['result']>;
   reply: (run: WorkflowRun, call: WorkflowReplyCall) => Promise<WorkflowReplyResult>;
   persist: (run: WorkflowRun, options?: { immediate?: boolean }) => Promise<void>;
   withRollback: (run: WorkflowRun, transition: () => Promise<void>) => Promise<void>;
@@ -31,6 +31,7 @@ interface ExecutionEngineOptions {
   pid: number;
   readProcessStart: (pid: number) => Promise<string | null>;
   maxConcurrentAgents: number;
+  onWorkChanged: () => void;
 }
 
 const byKey = <T extends { key: string }>(items: readonly T[]) => [...new Map(items.map((item) => [item.key, item])).values()];
@@ -58,7 +59,23 @@ const stepJournal = (run: WorkflowRun) => Object.fromEntries(
 );
 
 export const createExecutionEngine = (options: ExecutionEngineOptions) => {
-  const { store, active, agentSessions, questions, runAgent, reply, persist, withRollback, announce, log, settleRun, deliverReport, now, pid } = options;
+  const { store, active, agentSessions, questions, runAgent, reply, persist, withRollback, announce, log, settleRun, deliverReport, now, pid, onWorkChanged } = options;
+  let reportsInFlight = 0;
+
+  const trackWork = async <T>(execution: Execution, run: (report: (state: WorkflowCallWork) => void) => Promise<T>) => {
+    const call: WorkflowCallActivity = { state: 'local' };
+    execution.callWork.add(call);
+    onWorkChanged();
+    try {
+      return await run((state) => {
+        call.state = state;
+        onWorkChanged();
+      });
+    } finally {
+      execution.callWork.delete(call);
+      onWorkChanged();
+    }
+  };
 
   const recordStep = (run: WorkflowRun, report: WorkflowStepReport) => {
     const step = { ...report, state: report.error === undefined ? 'completed' as const : 'failed' as const };
@@ -84,8 +101,10 @@ export const createExecutionEngine = (options: ExecutionEngineOptions) => {
     if (as === 'waiting' && (execution.askWaiters.size === 0 || execution.inflight.size > 0)) return false;
     execution.parkAs = as;
     execution.parkedOn = new Set(execution.askWaiters.keys());
+    onWorkChanged();
     if (await execution.sandbox.suspend()) return true;
     execution.parkAs = null;
+    onWorkChanged();
     return false;
   };
 
@@ -116,6 +135,7 @@ export const createExecutionEngine = (options: ExecutionEngineOptions) => {
       console.warn(`[workflows] parked run ${run.id} could not be saved:`, error?.message ?? error);
     });
     active.delete(run.id);
+    onWorkChanged();
   };
 
   const track = <T>(run: WorkflowRun, execution: Execution, running: Promise<T>) => {
@@ -137,9 +157,16 @@ export const createExecutionEngine = (options: ExecutionEngineOptions) => {
         runId: run.id,
         steps: stepJournal(run),
         snapshot,
-        onAgent: (call) => track(run, execution, runAgent(run, execution, call)),
-        onAsk: (call: WorkflowAskCall) => questions.ask(run, execution, call, () => scheduleParking(run, execution)),
-        onReply: (call) => track(run, execution, reply(run, call)),
+        onAgent: (call) => track(run, execution, trackWork(execution, (report) => runAgent(run, execution, call, report))),
+        onAsk: (call: WorkflowAskCall) => trackWork(execution, (report) => questions.ask(run, execution, call, () => {
+          scheduleParking(run, execution);
+          report('blocked');
+        })),
+        onReply: (call) => track(run, execution, trackWork(execution, () => reply(run, call))),
+        onRunnableChange: (runnable) => {
+          execution.runnable = runnable;
+          onWorkChanged();
+        },
         onStep: (step) => recordStep(run, step),
         onStepReused: (key) => reuseStep(run, key),
         onSnapshotRejected: (message) => log(run, `The saved run state does not fit this version of OpenChamber (${message}); the script replays from the start and reuses what it already did`),
@@ -168,6 +195,8 @@ export const createExecutionEngine = (options: ExecutionEngineOptions) => {
     }
 
     try {
+      execution.runnable = true;
+      onWorkChanged();
       if (execution.parkTimer) clearTimeout(execution.parkTimer);
       execution.controller.abort();
       await Promise.allSettled([...execution.sessions].map((sessionId) => agentSessions.interrupt(agentDirectory(run, run.agents.find((agent) => agent.sessionId === sessionId)), sessionId)));
@@ -176,6 +205,7 @@ export const createExecutionEngine = (options: ExecutionEngineOptions) => {
       questions.hideOpen(run);
       await store.removeState(run.id);
       await settleRun(run, ending.state, ending);
+      reportsInFlight += 1;
     } catch (error) {
       console.warn(`[workflows] run ${run.id} ended; completion report withheld:`, error instanceof Error ? error.message : error);
       log(run, 'Could not save workflow completion; completion report withheld.');
@@ -183,8 +213,14 @@ export const createExecutionEngine = (options: ExecutionEngineOptions) => {
       return;
     } finally {
       active.delete(run.id);
+      onWorkChanged();
     }
-    await deliverReport(run);
+    try {
+      await deliverReport(run);
+    } finally {
+      reportsInFlight -= 1;
+      onWorkChanged();
+    }
   };
 
   const admit = async (run: WorkflowRun, { attempt, note = '' }: { attempt: boolean; note?: string }) => {
@@ -194,6 +230,8 @@ export const createExecutionEngine = (options: ExecutionEngineOptions) => {
       limiter: createLimiter(options.maxConcurrentAgents),
       sessions: new Set(),
       inflight: new Set(),
+      runnable: true,
+      callWork: new Set(),
       calls: new Map(),
       named: new Map(),
       askWaiters: new Map(),
@@ -206,6 +244,8 @@ export const createExecutionEngine = (options: ExecutionEngineOptions) => {
     };
     if (!attempt) seedCallNames(execution.named, run.agents);
     active.set(run.id, execution);
+    onWorkChanged();
+    let snapshot: Uint8Array | null = null;
     try {
       await withRollback(run, async () => {
         if (attempt) {
@@ -229,13 +269,13 @@ export const createExecutionEngine = (options: ExecutionEngineOptions) => {
         else console.warn(`[workflows] Cannot read process start time for owner PID ${pid}; run ${run.id} uses PID-only recovery`);
         await persist(run, { immediate: true });
       });
+      if (attempt) await store.removeState(run.id);
+      else snapshot = await store.takeState(run.id);
     } catch (error) {
       active.delete(run.id);
+      onWorkChanged();
       throw error;
     }
-    let snapshot: Uint8Array | null = null;
-    if (attempt) await store.removeState(run.id);
-    else snapshot = await store.takeState(run.id);
     execution.finished = execute(run, execution, body, snapshot).catch((error) => {
       console.warn(`[workflows] run ${run.id} ended with an internal error:`, error?.message ?? error);
     });
@@ -263,5 +303,5 @@ export const createExecutionEngine = (options: ExecutionEngineOptions) => {
     await store.flush();
   };
 
-  return { admit, shutdown };
+  return { admit, shutdown, hasReportsInFlight: () => reportsInFlight > 0 };
 };

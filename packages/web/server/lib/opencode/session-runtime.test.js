@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createSessionRuntime } from './session-runtime.js';
 import { createNodeStatusReader } from '../node-self/status.js';
+import { createDesktopUpdateActiveSessionReadiness } from '../desktop-update-idle-status.js';
 
 describe('session runtime', () => {
   const runtimes = [];
@@ -29,6 +30,7 @@ describe('session runtime', () => {
       readModels: async () => [],
     });
     expect(runtime.getSessionStateSnapshot().ses_remote.status).toBe('busy');
+    expect(runtime.hasRunnableSession()).toBe(false);
     const confirmedAt = runtime.getSessionStateSnapshot().ses_remote.lastUpdateAt + 1;
     expect(runtime.confirmRemoteStatus('machine', 'ses_remote', 'busy', confirmedAt)).toBe(true);
     expect(runtime.getSessionStateSnapshot().ses_remote.lastUpdateAt).toBe(confirmedAt);
@@ -37,6 +39,7 @@ describe('session runtime', () => {
     const reserved = await slots.reserveSlot();
     reserved.bind('ses_local');
     runtime.processOpenCodeSsePayload({ type: 'session.status', properties: { sessionID: 'ses_local', status: { type: 'busy' } } });
+    expect(runtime.hasRunnableSession()).toBe(true);
     expect(await slots.readSlots()).toEqual({ total: 1, busy: 1, free: 0 });
   });
 
@@ -50,17 +53,85 @@ describe('session runtime', () => {
     const permission = { id: 'perm-1', sessionID: 'session-1', action: 'bash', resources: ['rm *'], metadata: {} };
     const form = { id: 'form-1', sessionID: 'session-2', title: 'Pick one', fields: {} };
 
+    runtime.adoptRunningSessions(['session-1', 'session-2'], Date.now());
     runtime.processOpenCodeSsePayload({ type: 'permission.asked', properties: permission });
+    expect(runtime.hasRunnableSession()).toBe(true);
     runtime.processOpenCodeSsePayload({ type: 'permission.asked', properties: permission });
     runtime.processOpenCodeSsePayload({ type: 'form.created', properties: { sessionID: 'session-2', form } });
+    expect(runtime.hasRunnableSession()).toBe(false);
     expect(runtime.getPendingBlockingRequestsSnapshot()).toEqual({
       'session-1': { permissions: [permission], forms: [], pages: [] },
       'session-2': { permissions: [], forms: [form], pages: [] },
     });
 
     runtime.processOpenCodeSsePayload({ type: 'permission.replied', properties: { sessionID: 'session-1', requestID: 'perm-1' } });
+    expect(runtime.hasRunnableSession()).toBe(true);
     runtime.processOpenCodeSsePayload({ type: 'form.settled', properties: { sessionID: 'session-2' } });
     expect(runtime.getPendingBlockingRequestsSnapshot()).toEqual({});
+  });
+
+  it.each(['permissions', 'forms'])('reconciles %s asked and answered while the connection was down', async (kind) => {
+    const runtime = createSessionRuntime({ writeSseEvent() {}, getNotificationClients: () => [] });
+    runtimes.push(runtime);
+    const sessionID = 'ses_local';
+    runtime.adoptRunningSessions([sessionID], Date.now());
+    runtime.processOpenCodeSsePayload({ type: 'session.status', properties: { sessionID: 'ses_remote', status: { type: 'busy' } } }, { spaceId: 'machine' });
+    const request = { id: 'request', sessionID };
+    const read = vi.fn().mockResolvedValue(new Map([[sessionID, { permissions: [], forms: [], [kind]: [request] }]]));
+    const signal = new AbortController().signal;
+    expect(await runtime.reconcileLocalPendingRequests(read, signal)).toEqual(new Set());
+    expect(read.mock.calls[0][0]).toEqual([sessionID]);
+    expect(runtime.hasRunnableSession()).toBe(false);
+    expect(runtime.getPendingBlockingRequestsSnapshot()[sessionID][kind]).toEqual([request]);
+
+    read.mockResolvedValue(new Map([[sessionID, { permissions: [], forms: [] }]]));
+    expect(await runtime.reconcileLocalPendingRequests(read, signal)).toEqual(new Set());
+    expect(runtime.hasRunnableSession()).toBe(true);
+    expect(runtime.getPendingBlockingRequestsSnapshot()[sessionID]).toBeUndefined();
+  });
+
+  it('keeps live replies and waiting pages when an older pending read returns', async () => {
+    const runtime = createSessionRuntime({ writeSseEvent() {}, getNotificationClients: () => [] });
+    runtimes.push(runtime);
+    const sessionID = 'ses_local';
+    runtime.adoptRunningSessions([sessionID], Date.now());
+    const pending = Promise.withResolvers();
+    const read = runtime.reconcileLocalPendingRequests(() => pending.promise, new AbortController().signal);
+    runtime.processOpenCodeSsePayload({ type: 'permission.replied', properties: { sessionID, requestID: 'answered' } });
+    runtime.trackWaitingPage({ type: 'waiting', sessionId: sessionID, callId: 'page', title: 'Review' });
+    pending.resolve(new Map([[sessionID, { permissions: [{ id: 'answered', sessionID }], forms: [] }]]));
+    expect(await read).toEqual(new Set());
+    expect(runtime.getPendingBlockingRequestsSnapshot()[sessionID].permissions).toEqual([]);
+    expect(runtime.hasRunnableSession()).toBe(false);
+    runtime.trackWaitingPage({ type: 'settled', sessionId: sessionID, callId: 'page' });
+    expect(runtime.hasRunnableSession()).toBe(true);
+  });
+
+  it('clears an answered form after a missed idle and preserves a form created during reconciliation', async () => {
+    const runtime = createSessionRuntime({ writeSseEvent() {}, getNotificationClients: () => [] });
+    runtimes.push(runtime);
+    const former = 'ses_finished';
+    const live = 'ses_waiting';
+    const form = (id, sessionID) => ({ type: 'form.created', properties: { form: { id, sessionID } } });
+    runtime.adoptRunningSessions([former, live], Date.now());
+    runtime.processOpenCodeSsePayload(form('answered', former));
+    runtime.processOpenCodeSsePayload(form('previous', live));
+    runtime.processOpenCodeSsePayload(form('remote', 'ses_remote'), { spaceId: 'machine' });
+    runtime.adoptRunningSessions([], Date.now() + 1);
+    expect(runtime.hasRunnableSession()).toBe(false);
+
+    const pending = Promise.withResolvers();
+    const request = vi.fn(() => pending.promise);
+    const signal = new AbortController().signal;
+    const read = runtime.reconcileLocalPendingRequests(request, signal);
+    expect(request.mock.calls).toEqual([[[former, live], signal, new Set([former, live])]]);
+    runtime.processOpenCodeSsePayload(form('live', live));
+    pending.resolve(new Map([[former, { permissions: [], forms: [] }], [live, { permissions: [], forms: [] }]]));
+    expect(await read).toEqual(new Set());
+    expect(runtime.getPendingBlockingRequestsSnapshot()[former]).toBeUndefined();
+    expect(runtime.getPendingBlockingRequestsSnapshot()[live].forms).toEqual([{ id: 'live', sessionID: live }]);
+    runtime.processOpenCodeSsePayload({ type: 'session.status', properties: { sessionID: former, status: { type: 'busy' } } });
+    expect(runtime.hasRunnableSession()).toBe(true);
   });
 
   it('knows a downstream session from its first pending request or context reading, before any status', () => {
@@ -581,6 +652,25 @@ describe('session runtime', () => {
       expect(readTurnStart).not.toHaveBeenCalled();
     });
 
+    it('leaves a deleted session absent when the earlier active read returns', async () => {
+      const { runtime, status } = setup();
+      status('busy', { turnStartedAt: 5000 });
+      const active = Promise.withResolvers();
+      const readiness = createDesktopUpdateActiveSessionReadiness({
+        readStatuses: () => active.promise,
+        isConnected: () => true,
+        adoptRunning: runtime.adoptRunningSessions,
+        onReconciled: () => {},
+      });
+      const reading = readiness.connect();
+      runtime.processOpenCodeSsePayload({ type: 'session.deleted', properties: { sessionID: 'session-1' } });
+      active.resolve({ 'session-1': { type: 'running' } });
+      await reading;
+      expect(runtime.getSessionStateSnapshot()['session-1']).toBeUndefined();
+      expect(runtime.getActiveSessionCount()).toBe(0);
+      expect(runtime.hasRunnableSession()).toBe(false);
+    });
+
     it('settles a host session whose turn ended while the stream was down', async () => {
       const { runtime, status, statusEvents } = setup(vi.fn(async () => 3000));
       status('busy', { turnStartedAt: 5000 });
@@ -629,6 +719,7 @@ describe('session runtime', () => {
       status('busy', { turnStartedAt: 5000 });
       runtime.processOpenCodeSsePayload({ type: 'session.deleted', properties: { sessionID: 'session-1', info: { id: 'session-1' } } });
       expect(runtime.getRunningTurnStart('session-1')).toBeNull();
+      expect(runtime.hasRunnableSession()).toBe(false);
 
       status('busy', { turnStartedAt: 6000 });
       runtime.interruptBusySessionsAfterRestart();

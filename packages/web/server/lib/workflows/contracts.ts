@@ -167,11 +167,18 @@ export interface NamedCall {
   seeded?: boolean;
 }
 
+export type WorkflowCallWork = 'local' | 'blocked' | { localSessionId: string };
+export interface WorkflowCallActivity {
+  state: WorkflowCallWork;
+}
+
 export interface Execution {
   controller: AbortController;
   limiter: ReturnType<typeof createLimiter>;
   sessions: Set<string>;
   inflight: Set<Promise<WorkflowAgent['result']>>;
+  runnable: boolean;
+  callWork: Set<WorkflowCallActivity>;
   calls: Map<string, Promise<WorkflowAgent['result']>>;
   named: Map<string, NamedCall>;
   askWaiters: Map<string, (answer: WorkflowAnswerValue) => void>;
@@ -221,6 +228,7 @@ export interface WorkflowRuntimeOptions {
   isEnabled?: () => Promise<boolean>;
   startsWithoutApproval?: (sessionId: string) => Promise<boolean>;
   onQuestionChange?: (change: WorkflowQuestionChange) => void;
+  onWorkChanged?: () => void;
   onTriggeredRunEnded?: (key: string) => void;
   webhooksForcedReadOnly?: () => boolean;
   postWebhookReply?: PostWebhookReply;

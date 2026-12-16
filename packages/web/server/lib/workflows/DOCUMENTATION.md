@@ -977,6 +977,12 @@ No psychoscript `timeoutMs` is set: it counts wall-clock time, waits on host
 calls included, so a run of long agents would time out while it does nothing.
 A runaway loop is stopped as before, by the user's stop.
 
+### Why desktop sleep follows the interpreter and its local work
+
+An admitted workflow can work before, between, and after its agent sessions. The desktop feed follows the live engine through admission and cleanup and uses the pinned psychoscript driver's `parking.onPark` hook to distinguish an interpreter with runnable code from one waiting on its host calls. The worker reports runnable again when a call's reply reaches it. A dependency update needs to preserve this signal; a host call can be pending while a parallel branch is still executing code.
+
+When the interpreter is waiting, the host's call state decides whether the run can still advance here. Local admission, runnable local turns, and result handling count. A local turn with a pending permission, form, or page does not count on its own. Questions and machine-agent results contribute only once they can be handled here. A stored run state never keeps the computer awake. A trigger starts contributing when the engine admits its run.
+
 ### Why a run parks only while it waits on the user
 
 Parking on every wait would end and restart the worker each time an agent

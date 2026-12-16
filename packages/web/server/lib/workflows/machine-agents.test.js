@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createOutboxReader } from '../nodes/outbox-reader.js';
 import { workflowAgentResults } from '../nodes/workflow-agents.js';
@@ -622,6 +622,8 @@ describe('placement in a workflow run', () => {
       await machine.when('workflow-agent.start');
       const current = await localDone;
       expect(current.agents.find((agent) => agent.label === 'remote')?.state).toBe('queued');
+      await vi.waitFor(() => expect(runtime.hasRunnableWork(() => true)).toBe(false));
+      expect(runtime.hasLiveRun()).toBe(true);
     } finally {
       await runtime.stop({ runId: proposed.runId });
       await reported;

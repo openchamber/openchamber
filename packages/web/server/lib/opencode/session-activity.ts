@@ -185,8 +185,10 @@ export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHe
   const fetchBackgroundJobs = (sessionId: string): Promise<SessionJob[] | null | undefined> =>
     fetchBackgroundJobsByQuery(new URLSearchParams({ sessionID: sessionId, descendants: 'true' }));
 
-  const fetchAllRunningBackgroundJobs = async (): Promise<RunningSessionJob[] | null | undefined> =>
-    await runningOnly(await fetchBackgroundJobsByQuery(new URLSearchParams({ status: 'running' })));
+  const fetchAllRunningBackgroundJobs = async ({ includeSubagents = true } = {}): Promise<RunningSessionJob[] | null | undefined> => {
+    const jobs = await fetchBackgroundJobsByQuery(new URLSearchParams({ status: 'running' }));
+    return runningOnly(includeSubagents ? jobs : jobs?.filter(({ kind }) => kind !== 'subagent') ?? jobs);
+  };
 
   return {
     fetchActiveSessionStatuses,

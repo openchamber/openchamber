@@ -64,6 +64,7 @@ export const createWorkflowRuntime = ({
   isEnabled = async () => true,
   startsWithoutApproval = async (_sessionId: string) => false,
   onQuestionChange = () => {},
+  onWorkChanged = () => {},
   onTriggeredRunEnded = () => {},
   webhooksForcedReadOnly = () => false,
   postWebhookReply = async () => { throw new Error('This server cannot post replies'); },
@@ -313,24 +314,36 @@ export const createWorkflowRuntime = ({
   const runAgent = createAgentRunner({ agentSessions, answerSlots, persist, announce, log, now, maxAgentsPerRun });
 
   const stopping = new Set<string>();
+  const hasRunnableWork = (canContinueSession: (sessionId: string) => boolean) => {
+    if (stopping.size || engine.hasReportsInFlight()) return true;
+    for (const execution of active.values()) {
+      if (execution.runnable || execution.parkAs || execution.stopReason) return true;
+      for (const { state } of execution.callWork) {
+        if (state === 'local' || (state !== 'blocked' && canContinueSession(state.localSessionId))) return true;
+      }
+    }
+    return false;
+  };
 
   const stopParked = async (run: WorkflowRun, reason: string) => {
     if (stopping.has(run.id)) return { runId: run.id, state: run.state };
     stopping.add(run.id);
-    await Promise.allSettled(run.agents.filter((agent) => agent.state === 'running' || agent.state === 'queued').map(async (agent) => {
-      if (agent.sessionId) await agentSessions.interrupt(agentDirectory(run, agent), agent.sessionId);
-      Object.assign(agent, { state: 'stopped', endedAt: now(), error: 'The run was stopped' });
-    }));
-    fileCarried(run);
-    questions.hideOpen(run);
-    await store.removeState(run.id);
+    onWorkChanged();
     try {
+      await Promise.allSettled(run.agents.filter((agent) => agent.state === 'running' || agent.state === 'queued').map(async (agent) => {
+        if (agent.sessionId) await agentSessions.interrupt(agentDirectory(run, agent), agent.sessionId);
+        Object.assign(agent, { state: 'stopped', endedAt: now(), error: 'The run was stopped' });
+      }));
+      fileCarried(run);
+      questions.hideOpen(run);
+      await store.removeState(run.id);
       delete run.wakePending;
       await withRollback(run, () => settleRun(run, 'stopped', { error: reason, resume: false }));
+      await deliverReport(run);
     } finally {
       stopping.delete(run.id);
+      onWorkChanged();
     }
-    await deliverReport(run);
     return { runId: run.id, state: run.state };
   };
 
@@ -353,6 +366,7 @@ export const createWorkflowRuntime = ({
     pid,
     readProcessStart,
     maxConcurrentAgents,
+    onWorkChanged,
   });
 
   const check = async (input: WorkflowInput, { directory }: WorkflowScope = {}) => {
@@ -444,6 +458,7 @@ export const createWorkflowRuntime = ({
       throw new OpenChamberControlError(`The run is ${run.state}, not running`, 409);
     }
     execution.stopReason ??= reason;
+    onWorkChanged();
     execution.sandbox?.terminate();
     return { runId: run.id, state: 'stopping' };
   };
@@ -730,5 +745,5 @@ export const createWorkflowRuntime = ({
     }
   };
 
-  return { executeAction, approve, decline, stop, resume, answer: answerQuestion, holdAnswer, receiveAgentTurn, pendingWorkflowNodes, remove, list, listByDirectory, listSaved, startSaved, startTriggered, rerun, openTriggeredRuns, saved, detail, agentDetail, start, deliverPending, resumeInterrupted, hasLiveRun: () => active.size > 0, shutdown: engine.shutdown };
+  return { executeAction, approve, decline, stop, resume, answer: answerQuestion, holdAnswer, receiveAgentTurn, pendingWorkflowNodes, remove, list, listByDirectory, listSaved, startSaved, startTriggered, rerun, openTriggeredRuns, saved, detail, agentDetail, start, deliverPending, resumeInterrupted, hasLiveRun: () => active.size > 0, hasRunnableWork, shutdown: engine.shutdown };
 };
