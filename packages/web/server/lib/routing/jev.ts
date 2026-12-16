@@ -113,6 +113,19 @@ export const toOpenAIDecisionsRequest = ({ state, questions }: JevRequest) => ({
   }),
 });
 
+const requestForEndpoint = (request: JevRequest, format: ClassifierEndpoint['format']) => {
+  if (format === 'gemini') return toGeminiDecisionsRequest(request);
+  if (format === 'decisions') return toOpenAIDecisionsRequest(request);
+  if (format !== 'copilot') return request;
+  return {
+    ...request,
+    questions: Object.fromEntries(Object.entries(request.questions).map(([name, question]) => [name, {
+      ...question,
+      instructions: Array.isArray(question.instructions) ? question.instructions.join('\n') : question.instructions,
+    }])),
+  };
+};
+
 const choiceAnswerSchema = z.object({ choice: z.string(), confidence: z.number() });
 
 export const isProbeAnswer = (answer: unknown): answer is z.infer<typeof choiceAnswerSchema> => choiceAnswerSchema.safeParse(answer).success;
@@ -208,20 +221,18 @@ export const createJevClient = ({
     const started = Date.now();
     const call = (async () => {
       let response;
-      const payload = endpoint.format === 'gemini'
-        ? toGeminiDecisionsRequest(request)
-        : endpoint.format === 'decisions'
-          ? toOpenAIDecisionsRequest(request)
-          : request;
+      const payload = requestForEndpoint(request, endpoint.format);
       try {
         response = await fetchWithRequestTimeout(fetchImpl, endpoint.url, {
           method: 'POST',
           headers: { ...endpoint.headers, 'content-type': 'application/json' },
           body: JSON.stringify({ ...payload, model: endpoint.model }),
           signal,
+          ...(endpoint.format === 'copilot' ? { redirect: 'error' as const } : {}),
         }, options.timeoutMs);
       } catch (error) {
         if (endpoint.format === 'gemini') throw new Error('Could not reach Google Gemini');
+        if (endpoint.format === 'copilot') throw new Error('Could not reach GitHub Copilot');
         throw error;
       }
       const text = await response.text();

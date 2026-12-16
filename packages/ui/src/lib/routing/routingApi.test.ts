@@ -45,6 +45,22 @@ describe('routingStateSchema', () => {
     expect(parseClassifierTestResult({ ok: true, source: 'gemini', model: 'gemini-decision-1', ms: 160 })).toMatchObject({ source: 'gemini' });
   });
 
+  test('keeps a Copilot classification choice and its successful connection test', () => {
+    const state = routingStateSchema.parse({
+      ...base,
+      classification: {
+        selected: 'copilot',
+        effective: 'copilot',
+        sources: [...legacySources, { id: 'copilot', usable: true }],
+      },
+    });
+    expect(state.classifier?.selected).toBe('copilot');
+    expect(state.classifier?.effective).toBe('copilot');
+    expect(state.classifier?.sources.at(-1)).toEqual({ id: 'copilot', usable: true });
+    expect(parseClassifierTestResult({ ok: true, source: 'copilot', model: 'microsoft-decision-1-1', ms: 120 }))
+      .toEqual({ ok: true, source: 'copilot', model: 'microsoft-decision-1-1', ms: 120 });
+  });
+
   test('reads a v2.0.2 server, which sends only the classifier view', () => {
     const state = routingStateSchema.parse({ ...base, classifier: { selected: 'zen-promo', effective: 'zen-promo', sources: legacySources } });
     expect(state.classifier?.selected).toBe('zen-promo');

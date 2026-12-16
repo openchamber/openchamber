@@ -190,7 +190,9 @@ export function createRoutingRuntime({
       ? customEndpoint ? classifierEndpoint(source, { ...keys, customEndpoint }) : null
       : source === 'gemini'
         ? keys.geminiKey ? classifierEndpoint(source, { ...keys, geminiKey: keys.geminiKey }) : null
-        : source ? classifierEndpoint(source, keys) : null;
+        : source === 'copilot'
+          ? keys.copilot ? classifierEndpoint(source, { ...keys, copilot: keys.copilot }) : null
+          : source ? classifierEndpoint(source, keys) : null;
     return {
       classifier, endpoint, tokenPresent: Boolean(typesafeKey), geminiKeyPresent: Boolean(ownGeminiKey), customEndpoint, pinned: pinned !== null,
     };

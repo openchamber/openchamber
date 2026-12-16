@@ -1,4 +1,6 @@
+import { z } from 'zod';
 import {
+  COPILOT_DECISIONS_MODEL,
   GEMINI_DECISIONS_API_URL,
   GEMINI_DECISIONS_MODEL,
   JEV_API_URL,
@@ -16,7 +18,7 @@ import { readEnterprisePolicy } from '../enterprise-mode.js';
 import type { EnterprisePolicyOptions } from '../enterprise-mode.js';
 import type { CustomEndpoint } from './store.js';
 
-export const CLASSIFIER_SOURCES = ['off', 'zen-promo', 'zen-key', 'openrouter', 'vercel', 'gemini', 'typesafe', 'custom'] as const;
+export const CLASSIFIER_SOURCES = ['off', 'zen-promo', 'zen-key', 'openrouter', 'vercel', 'copilot', 'gemini', 'typesafe', 'custom'] as const;
 export type ClassifierSource = typeof CLASSIFIER_SOURCES[number];
 export interface ClassifierKeys {
   typesafeKey?: string | null;
@@ -24,6 +26,7 @@ export interface ClassifierKeys {
   openrouterKey?: string | null;
   vercelKey?: string | null;
   geminiKey?: string | null;
+  copilot?: { token: string; baseURL: string } | null;
   customEndpoint?: CustomEndpoint | null;
 }
 export interface Classifier {
@@ -35,9 +38,28 @@ export interface ClassifierEndpoint {
   url: string;
   model: string;
   headers: Record<string, string>;
-  format?: 'gemini' | 'decisions';
+  format?: 'gemini' | 'decisions' | 'copilot';
 }
 const FALLBACK_ORDER: Exclude<ClassifierSource, 'off'>[] = ['typesafe', 'custom', 'openrouter', 'vercel', 'zen-key'];
+
+const copilotAuthSchema = z.object({
+  token: z.string().regex(/^[\x21-\x7e]{1,4000}$/),
+  baseURL: z.string().trim().min(1),
+});
+
+const validatedCopilotAuth = (input: ClassifierKeys['copilot']) => {
+  const parsed = copilotAuthSchema.safeParse(input);
+  if (!parsed.success) return null;
+  try {
+    const url = new URL(parsed.data.baseURL);
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) return null;
+    if (url.username || url.password || url.search || url.hash) return null;
+    return { token: parsed.data.token, baseURL: url.toString().replace(/\/+$/, '') };
+  } catch {
+    return null;
+  }
+};
 
 export const parseCustomEndpointUrl = (input: string | null | undefined) => {
   const invalid = (message: string) => Object.assign(new Error(message), { status: 400 });
@@ -80,7 +102,7 @@ export const readPinnedCustomEndpoint = (options?: EnterprisePolicyOptions): Cus
 
 const LEGACY_SOURCES: ClassifierSource[] = ['zen-promo', 'zen-key', 'typesafe'];
 
-export const resolveClassifier = ({ selected, typesafeKey, zenKey, openrouterKey, vercelKey, geminiKey, customEndpoint, zenPromotionActive }: ClassifierKeys & { selected: ClassifierSource | null; zenPromotionActive: boolean }): Classifier => {
+export const resolveClassifier = ({ selected, typesafeKey, zenKey, openrouterKey, vercelKey, geminiKey, copilot, customEndpoint, zenPromotionActive }: ClassifierKeys & { selected: ClassifierSource | null; zenPromotionActive: boolean }): Classifier => {
   const chosen = selected ?? (typesafeKey ? 'typesafe' : 'off');
   const usable = {
     off: true,
@@ -88,6 +110,7 @@ export const resolveClassifier = ({ selected, typesafeKey, zenKey, openrouterKey
     'zen-key': Boolean(zenKey),
     openrouter: Boolean(openrouterKey),
     vercel: Boolean(vercelKey),
+    copilot: validatedCopilotAuth(copilot) !== null,
     gemini: Boolean(geminiKey),
     typesafe: Boolean(typesafeKey),
     custom: Boolean(customEndpoint),
@@ -111,7 +134,8 @@ export const legacyClassifier = (classifier: Classifier) => {
 export const classifierEndpoint = (...args:
   | [source: 'custom', keys: ClassifierKeys & { customEndpoint: CustomEndpoint }]
   | [source: 'gemini', keys: ClassifierKeys & { geminiKey: string }]
-  | [source: Exclude<ClassifierSource, 'custom' | 'gemini'>, keys: ClassifierKeys]
+  | [source: 'copilot', keys: ClassifierKeys & { copilot: NonNullable<ClassifierKeys['copilot']> }]
+  | [source: Exclude<ClassifierSource, 'custom' | 'gemini' | 'copilot'>, keys: ClassifierKeys]
 ): ClassifierEndpoint => {
   const [source, keys] = args;
   if (source === 'custom') {
@@ -134,6 +158,21 @@ export const classifierEndpoint = (...args:
   }
   if (source === 'gemini') {
     return { url: GEMINI_DECISIONS_API_URL, model: GEMINI_DECISIONS_MODEL, headers: { 'x-goog-api-key': keys.geminiKey }, format: 'gemini' };
+  }
+  if (source === 'copilot') {
+    const copilot = validatedCopilotAuth(keys.copilot);
+    if (!copilot) throw new Error('GitHub Copilot credentials are unavailable');
+    return {
+      url: `${copilot.baseURL}/v1/systemone`,
+      model: COPILOT_DECISIONS_MODEL,
+      headers: {
+        authorization: `Bearer ${copilot.token}`,
+        'user-agent': 'OpenChamber',
+        'x-github-api-version': '2026-08-01',
+        'x-initiator': 'agent',
+      },
+      format: 'copilot',
+    };
   }
   if (source === 'zen-key') {
     return { url: ZEN_JEV_API_URL, model: ZEN_JEV_PAID_MODEL, headers: { authorization: `Bearer ${zenKey}`, 'x-opencode-client': ZEN_CLIENT_ID } };

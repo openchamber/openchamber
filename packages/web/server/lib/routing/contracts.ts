@@ -2,7 +2,7 @@ import type { OpenCode } from '@opencode/client';
 import type { JsonObject, JsonValue } from '../shared/json-values.js';
 import type { ToolCallInput } from './safety-action.js';
 import type { CustomEndpoint, RoutingCategory, RoutingConfig, createRoutingStore } from './store.js';
-import type { readPinnedCustomEndpoint } from './classifier.js';
+import type { ClassifierKeys, readPinnedCustomEndpoint } from './classifier.js';
 import type { RoutingHistory } from './history.js';
 import type { createJevClient } from './jev.js';
 
@@ -88,6 +88,7 @@ export interface ProviderKeys {
   openrouterKey: string | null;
   vercelKey: string | null;
   geminiKey: string | null;
+  copilot?: ClassifierKeys['copilot'];
 }
 
 export interface RoutingRuntimeOptions {

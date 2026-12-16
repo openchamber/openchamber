@@ -5,6 +5,7 @@ import { excerptHead, excerptHeadTail, turnsToHistory } from './history.js';
 import { createJevClient, decidePermission, decideRouting } from './jev.js';
 import { SAFETY_RISKY_CATEGORIES } from './defaults.js';
 import { classifierEndpoint, parseCustomEndpointUrl, readPinnedCustomEndpoint, resolveClassifier } from './classifier.js';
+import { projectCredentialEntries } from '../opencode/auth.js';
 
 const AUTO = { providerID: 'openchamber', id: 'auto' };
 const FALLBACK = { model: { providerID: 'anthropic', modelID: 'claude-sonnet-5' }, variant: 'medium' };
@@ -583,6 +584,27 @@ describe('resolveClassifier', () => {
 
 describe('readOpenCodeKeys', () => {
   const env = { OPENROUTER_API_KEY: 'or-env', AI_GATEWAY_API_KEY: ' gw-env ' };
+
+  it('uses the active Copilot account and preserves its inference endpoint', async () => {
+    const accounts = [
+      {
+        integrationID: 'github-copilot', active: false, label: 'Other account',
+        value: { type: 'oauth', methodID: 'device', access: 'other', refresh: 'other', expires: 0, metadata: { apiEndpoint: 'https://other.example.com' } },
+      },
+      {
+        integrationID: 'github-copilot', active: true, label: 'Selected account',
+        value: { type: 'oauth', methodID: 'device', access: 'unused-access', refresh: 'copilot-selected', expires: 0, metadata: { apiEndpoint: 'https://api.business.githubcopilot.com' } },
+      },
+    ];
+    const readAuth = () => projectCredentialEntries(accounts);
+    const keys = await readOpenCodeKeys({ readAuth, env: { GH_TOKEN: 'unrelated-github-token' } });
+    expect(keys.copilot).toEqual({ token: 'copilot-selected', baseURL: 'https://api.business.githubcopilot.com' });
+
+    accounts[0].active = true;
+    accounts[1].active = false;
+    const switched = await readOpenCodeKeys({ readAuth, env: {} });
+    expect(switched.copilot).toEqual({ token: 'other', baseURL: 'https://other.example.com' });
+  });
 
   it('prefers a key saved in OpenCode and falls back to the variable OpenCode reads', async () => {
     const readAuth = () => ({
