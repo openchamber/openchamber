@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { OPENCHAMBER_SDK_MANIFEST_API_VERSIONS } from './api-version.ts';
+import { blocksSchema } from './block-contribution-schema.ts';
 import { sourceControlCapabilitiesSchema } from './source-control-capabilities.ts';
 import { GUEST_URL_SCHEMES_MAX, isApprovableOrigin, isAppUrlScheme, isHttpsOrigin } from './external-addresses.ts';
 import { OPENCHAMBER_ENGINE_PATTERN } from './host-version.ts';
@@ -11,10 +12,7 @@ import {
   GUEST_ACTION_LABEL_MAX,
   GUEST_BLOCKS_MAX,
   GUEST_BLOCK_ARGS_MAX,
-  GUEST_BLOCK_ARG_NAME,
   GUEST_BLOCK_DESCRIPTION_MAX,
-  GUEST_BLOCK_HEIGHT_MAX,
-  GUEST_BLOCK_NAME,
   GUEST_COMMANDS_MAX,
   GUEST_COMMAND_DESCRIPTION_MAX,
   GUEST_COMMAND_NAME,
@@ -501,16 +499,6 @@ const fileEditorSchema = z.object({
 const fileEditorsSchema = z.array(fileEditorSchema).min(1).max(GUEST_FILE_EDITORS_MAX)
   .refine((editors) => uniqueBy(editors, (editor) => editor.id), { message: 'file editor ids must be unique' });
 
-const blockSchema = z.object({
-  name: z.string().trim().regex(GUEST_BLOCK_NAME),
-  description: z.string().trim().min(1).max(GUEST_BLOCK_DESCRIPTION_MAX),
-  args: z.array(z.string().trim().regex(GUEST_BLOCK_ARG_NAME)).max(GUEST_BLOCK_ARGS_MAX)
-    .refine((args) => new Set(args).size === args.length, { message: 'argument names must be unique' }),
-  entry: z.string().trim().refine((value) => isSafeAssetPath(value) && value.toLowerCase().endsWith('.html')),
-  height: z.number().int().min(24).max(GUEST_BLOCK_HEIGHT_MAX).optional(),
-  answers: z.boolean().optional(),
-}).strict();
-
 const IPV4_HOSTNAME = /^\d+(?:\.\d+){3}$/;
 const isLinkOrigin = linkOriginValidator((value) => isApprovableOrigin(value) && !IPV4_HOSTNAME.test(new URL(value).hostname));
 
@@ -553,8 +541,6 @@ export const guestLinksSchema = z.object({
   }
 });
 
-const blocksSchema = z.array(blockSchema).min(1).max(GUEST_BLOCKS_MAX)
-  .refine((blocks) => uniqueBy(blocks, (block) => block.name), { message: 'block names must be unique' });
 const waitSchema = z.object({
   id: z.string().regex(GUEST_WAIT_ID),
   title: z.string().trim().min(1).max(GUEST_WAIT_TITLE_MAX),
@@ -1001,6 +987,7 @@ const failureFromIssue = (issue: ManifestIssue): ParseManifestFailure => {
     return fail('invalid-mentions', issue.code === 'custom' ? issue.message : `contributes.mentions is { label: 1 to ${GUEST_MENTIONS_LABEL_MAX} characters }.`);
   }
   if (path === 'contributes.blocks' || path.startsWith('contributes.blocks')) {
+    if (path.endsWith('.jsonArgs')) return fail('invalid-blocks', `${path} must list unique names from args.`);
     return fail(
       'invalid-blocks',
       `contributes.blocks lists 1 to ${GUEST_BLOCKS_MAX} components, each with a unique PascalCase name, a description of 1 to ${GUEST_BLOCK_DESCRIPTION_MAX} characters, up to ${GUEST_BLOCK_ARGS_MAX} unique camelCase args, an entry ending in .html inside the package, and an optional height.`,

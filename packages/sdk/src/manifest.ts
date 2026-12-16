@@ -555,6 +555,7 @@ export type GuestBlockContribution = {
   name: string;
   description: string;
   args: string[];
+  jsonArgs?: string[];
   entry: string;
   height?: number;
   answers?: boolean;

@@ -18,6 +18,7 @@ import { MarkdownPresentationContext } from '../markdown/MarkdownPresentationCon
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { axisTicks } from './axisTicks';
 import { ExtensionBlockFrame } from './ExtensionBlockFrame';
+import { extensionArgs } from './extensionArgs';
 import { useExtensionBlocks } from './useExtensionBlocks';
 import { NotDrawn } from './NotDrawn';
 import { NoteField, NoteOnlyButton, NoteToggle, ShortTextarea } from './NoteField';
@@ -1160,16 +1161,12 @@ const ExtensionBlocksContext = React.createContext<{
   answer: (name: string, text: string) => Promise<void>;
 }>({ blocks: NO_EXTENSION_BLOCKS, complete: false, answered: () => null, answer: () => Promise.reject(new Error('This block cannot take an answer.')) });
 
-const extensionArgs = (props: Record<string, BlockValue>): Record<string, string> => Object.fromEntries(
-  Object.entries(props).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
-);
-
 function Node({ value }: { value: BlockValue }) {
   const extensions = React.useContext(ExtensionBlocksContext);
   const node = blockNode.safeParse(value);
   const extension = node.data ? extensions.blocks.get(node.data.typeName) : undefined;
   const nodeProps = node.data?.props;
-  const args = React.useMemo(() => (extension && nodeProps ? extensionArgs(nodeProps) : null), [extension, nodeProps]);
+  const args = React.useMemo(() => (extension && nodeProps ? extensionArgs(extension, nodeProps) : null), [extension, nodeProps]);
   if (extension && args) return <ExtensionBlockFrame block={extension} args={args} complete={extensions.complete} answered={extensions.answered(extension.name)} answer={extensions.answer} />;
   const name = drawn.safeParse(node.data?.typeName);
   if (!node.success || !name.success) return null;

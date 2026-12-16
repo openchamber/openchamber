@@ -2232,6 +2232,16 @@ describe('contributes.blocks', () => {
     expect(parse([block]).ok).toBe(true);
   });
 
+  test('JSON arguments opt in by name without changing argument order', () => {
+    const declared = { ...block, args: ['key', 'spec'], jsonArgs: ['spec'] };
+    const accepted = parse([declared]);
+    if (!accepted.ok) throw new Error(accepted.message);
+    expect(accepted.manifest.contributes.blocks).toEqual([declared]);
+    for (const jsonArgs of [['missing'], ['spec', 'spec'], 'spec']) {
+      expect(parse([{ ...declared, jsonArgs }])).toMatchObject({ ok: false, code: 'invalid-blocks' });
+    }
+  });
+
   test('refuses a name an agent could not write, and repeated names or arguments', () => {
     expect(parse([{ ...block, name: 'jira-issue' }])).toMatchObject({ ok: false, code: 'invalid-blocks' });
     expect(parse([block, block])).toMatchObject({ ok: false, code: 'invalid-blocks' });
