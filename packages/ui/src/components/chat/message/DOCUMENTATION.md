@@ -10,6 +10,11 @@ turn projection and scroll-follow policy.
 
 ## Invariants
 
+- A sent non-image attachment keeps its tile unless the same file has a
+  visible prose chip that opens it. Both bodies check the rendered chip
+  against the text clamp and the sticky header's scroll cutoff. If a focused
+  tile is replaced, its chip takes focus. Later files with the same name keep
+  their tiles because the chip opens the first matching file.
 - A dispatched session's transcript row shows the status its child reported, which describes where the work stands; if the child made no report, the row shows how the turn ended.
 - Quote highlights use the CSS Custom Highlight API without modifying rendered
   Markdown. Each column publishes and removes only its own marks; named browser

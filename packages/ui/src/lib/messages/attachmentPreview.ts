@@ -1,5 +1,6 @@
 import { getLanguageFromExtension } from '@/lib/toolHelpers';
 import { attachmentBasename } from '@/lib/attachmentIdentity';
+import { findAttachmentCitationRanges } from '@/components/chat/attachmentCitations';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { normalizeDroppedPath } from '@/components/chat/composer/attachments/filePaths';
 import type { ToolPopupContent } from '@/components/chat/message/types';
@@ -177,3 +178,19 @@ export const collectOpenableAttachmentNames = (files: readonly AttachmentFile[])
 export const isOpenableAttachmentName = (openable: ReadonlySet<string>, filename: string): boolean => (
     openable.has(filenameKey(filename))
 );
+
+export const attachmentCitationsOutsideCode = (
+    text: string, filenames: string[], code: ReadonlyArray<readonly [number, number]>,
+): Map<string, boolean[]> => {
+    const citations = new Map<string, boolean[]>();
+    let codeIndex = 0;
+    for (const { start, end } of findAttachmentCitationRanges(text, filenames)) {
+        while (codeIndex < code.length && code[codeIndex][1] <= start) codeIndex++;
+        const name = filenameKey(text.slice(start + 1, end - 1));
+        const outsideCode = codeIndex === code.length || end <= code[codeIndex][0];
+        const occurrences = citations.get(name);
+        if (occurrences) occurrences.push(outsideCode);
+        else citations.set(name, [outsideCode]);
+    }
+    return citations;
+};
