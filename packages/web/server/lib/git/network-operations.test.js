@@ -9,9 +9,11 @@ import https from 'node:https';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fingerprintRemoteUrl } from '../source-control/url-redaction.js';
+import { directoryReachability } from '../directory-reachability/index.js';
 import { createHttpsCredentialReference, createSshCredentialReference } from './credential-resolver.js';
 import { createNetworkOperations, createTrustedDirectoriesConfig } from './network-operations.js';
 import { createGitNetworkOperationStore } from './network-operation-storage.js';
@@ -2390,6 +2392,134 @@ process.exit(safe ? 0 : 1);
     const checkout = setupValue.calls.findLast((call) => call.args.includes('checkout'));
     expect(checkout.args.at(-1)).toBe(gitlink);
     expect(checkout.options.cwd).toBe(childDirectory);
+  });
+
+  it.each(['shared', 'sibling', 'offline sibling', 'failed reference', 'timed-out reference'])('hydrates independently of a %s store', async (kind) => {
+    const { parent: temporaryParent, directory, env, git } = await createLocalRepository();
+    const parent = await fs.realpath(temporaryParent);
+    const source = await createLocalRepository();
+    const gitlink = await source.git('rev-parse', 'HEAD');
+    await source.git('commit', '--allow-empty', '-m', 'newer remote tip');
+    const modulePath = 'vendor/alpha';
+    const endpoint = 'https://example.com/owner/alpha.git';
+    await fs.writeFile(path.join(directory, '.gitmodules'), `[submodule "alpha"]\n\tpath = ${modulePath}\n\turl = ${endpoint}\n`);
+    await git('add', '.gitmodules');
+    await git('update-index', '--add', '--cacheinfo', `160000,${gitlink},${modulePath}`);
+    await git('commit', '-m', 'pin older submodule commit');
+    const target = path.join(parent, 'target');
+    await git('worktree', 'add', '--detach', target);
+    const sibling = path.join(parent, 'sibling');
+    const shared = kind !== 'sibling' && kind !== 'offline sibling';
+    const store = shared ? path.join(directory, '.git', 'modules', 'alpha') : path.join(sibling, modulePath);
+    if (!shared) await git('worktree', 'add', '--detach', sibling);
+    await fs.mkdir(path.dirname(store), { recursive: true });
+    await git('clone', '--no-local', ...(shared ? ['--bare'] : []), source.directory, store);
+    const packetTrace = path.join(parent, 'packets');
+    let privateTip;
+    let missingTip;
+    if (kind === 'sibling') {
+      await git('-C', store, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+        'commit', '--no-gpg-sign', '--allow-empty', '-m', 'private sibling commit');
+      privateTip = await git('-C', store, 'rev-parse', 'HEAD');
+      await source.git('commit', '--allow-empty', '-m', 'only on remote');
+      missingTip = await source.git('rev-parse', 'HEAD');
+    }
+
+    const auditStore = { plan: vi.fn(async () => {}), start: vi.fn(async () => {}), finish: vi.fn(async () => {}) };
+    const clones = [];
+    const failedClone = createSpawn([{ code: 128, stderr: 'error: could not repack borrowed objects' }]);
+    const stalledClone = createSpawn([{ manual: true }]);
+    let stalledClosed = false;
+    let staging;
+    let timedOut;
+    const operations = createNetworkOperations({
+      runtimeIdentity: { id: 'fixture', platform: 'web' },
+      platform: kind === 'timed-out reference' ? 'darwin' : process.platform,
+      inheritedEnv: env,
+      auditStore,
+      validateGitTransportContext: vi.fn(),
+      credentialResolver: { resolve: vi.fn() },
+      validateGitAuxiliaryContext: async ({ rawEndpoint }) => ({
+        endpoint: rawEndpoint, endpointFingerprint: fingerprintRemoteUrl(rawEndpoint),
+        transportMode: 'anonymous', transportRevision: 'transport_one',
+      }),
+      spawnImpl: (binary, args, options) => {
+        const cloning = args.includes('clone');
+        const assisted = cloning && args.includes('--reference-if-able');
+        if (!cloning && !args.includes('ls-remote')) return spawn(binary, args, options);
+        if (cloning) clones.push({ args, auditStarts: auditStore.start.mock.calls.length });
+        if (assisted && kind === 'failed reference') return failedClone.spawnImpl(binary, args, options);
+        if (assisted && kind === 'timed-out reference') {
+          staging = args.at(-1);
+          fsSync.mkdirSync(path.join(staging, '.git'));
+          const child = stalledClone.spawnImpl(binary, args, options);
+          child.once('close', () => { stalledClosed = true; });
+          timedOut = Promise.resolve().then(() => vi.advanceTimersByTimeAsync(30_001));
+          return child;
+        }
+        if (cloning && kind === 'timed-out reference') {
+          expect(stalledClosed).toBe(true);
+          expect(fsSync.existsSync(staging)).toBe(false);
+        }
+        return spawn(binary, args.map((arg) => arg === endpoint ? pathToFileURL(source.directory).href : arg), {
+          ...options, env: { ...options.env, GIT_ALLOW_PROTOCOL: 'file', GIT_TRACE_PACKET: packetTrace },
+        });
+      },
+    });
+    const check = directoryReachability.check.bind(directoryReachability);
+    const reachability = vi.spyOn(directoryReachability, 'check').mockImplementation(
+      (root) => kind === 'offline sibling' && root === sibling ? Promise.resolve('unreachable') : check(root),
+    );
+    let result;
+    if (kind === 'timed-out reference') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      result = await operations.hydrateBoundCheckout({
+        directory: target, parentRemoteName: 'publish', parentEndpoint: ENDPOINT,
+        repositoryAuthority: { repositoryId: 'repo_one', bindingRevision: 2, configRevision: 'config_one' },
+      });
+      await timedOut;
+    } finally {
+      vi.useRealTimers();
+      reachability.mockRestore();
+    }
+    expect(result, JSON.stringify(result)).toMatchObject({
+      status: 'succeeded', submodules: [{ path: modulePath, status: 'succeeded' }],
+    });
+    const retried = kind === 'failed reference' || kind === 'timed-out reference';
+    expect(clones).toHaveLength(retried ? 2 : 1);
+    if (kind === 'offline sibling') {
+      expect(clones[0].args).not.toContain('--reference-if-able');
+    } else {
+      const reference = clones[0].args[clones[0].args.indexOf('--reference-if-able') + 1];
+      expect(reference).toBeDefined();
+      await expect(fs.realpath(reference)).resolves.toBe(await fs.realpath(store));
+    }
+    if (retried) {
+      expect(clones[1].args).not.toContain('--reference-if-able');
+      expect(clones[1].auditStarts).toBe(clones[0].auditStarts + 1);
+    }
+    if (kind === 'sibling') {
+      const packets = await fs.readFile(packetTrace, 'utf8');
+      expect(packets).toContain(`want ${missingTip}`);
+      expect(packets).not.toContain(privateTip);
+    }
+    if (kind === 'shared') {
+      const packets = await fs.readFile(packetTrace, 'utf8');
+      expect(packets).not.toContain('> want ');
+    }
+
+    if (shared) {
+      await git('-C', store, 'update-ref', '-d', 'refs/heads/published');
+      await git('-C', store, 'gc', '--prune=now');
+      await expect(git('-C', store, 'cat-file', '-e', gitlink)).rejects.toThrow();
+    } else {
+      await git('worktree', 'remove', '--force', sibling);
+      await expect(fs.stat(store)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+    const child = path.join(target, modulePath);
+    await expect(git('-C', child, 'rev-parse', 'HEAD')).resolves.toBe(gitlink);
+    await expect(git('-C', child, 'fsck', '--full')).resolves.toBe('');
+    await expect(fs.stat(path.join(child, '.git', 'objects', 'info', 'alternates'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('quarantines and removes an operation-created child after clone failure', async () => {

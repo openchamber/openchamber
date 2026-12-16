@@ -96,10 +96,10 @@ const parseWorktreePorcelain = (raw: string) => {
   return entries;
 };
 
-export const readWorktreeRecords = async (gitCommonDirectory: string, { skipOffline = false } = {}): Promise<WorktreeRecord[]> => {
+export const readWorktreeRecords = async (gitCommonDirectory: string, { skipOffline = false, limit = Infinity } = {}): Promise<WorktreeRecord[]> => {
   const administration = await assertPathReachable(path.join(gitCommonDirectory, 'worktrees'));
   const entries = await fs.readdir(administration, { withFileTypes: true }).catch(unlessAbsent([]));
-  const records = await Promise.all(entries.map(async (entry) => {
+  const records = await Promise.all(entries.slice(0, limit).map(async (entry) => {
     const gitDirectory = path.join(administration, entry.name);
     if (entry.isSymbolicLink()) {
       const answers = await assertPathReachable(gitDirectory).catch((error) => {
