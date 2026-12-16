@@ -1,6 +1,7 @@
 // The OpenCode server the desktop app bundles, staged from this checkout, for dev tooling that needs the
 // pinned OpenCode rather than whatever `opencode` is on PATH. The web server runs it when
 // OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR names the folder (packages/electron/opencode-server).
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,20 +13,32 @@ const PREPARE_TIMEOUT_MS = 180_000;
 
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
-const stagedFor = (dir, version) => {
+export const bundledOpenCodeSourceFingerprint = (repoRoot) => {
+  const hash = createHash('sha256');
+  for (const name of ['web', 'electron']) {
+    hash.update(createHash('sha256').update(fs.readFileSync(path.join(repoRoot, 'packages', name, 'scripts', 'prepare-opencode-server.mjs'))).digest());
+  }
+  return hash.digest('hex');
+};
+
+export const isBundledOpenCodeServerCurrent = (repoRoot) => {
+  const electronDir = path.join(repoRoot, 'packages', 'electron');
+  const dir = path.join(electronDir, 'resources', 'opencode-server');
   const manifestPath = path.join(dir, 'assets', 'manifest.json');
   if (!fs.existsSync(path.join(dir, 'serve.mjs')) || !fs.existsSync(manifestPath)) return false;
   const manifest = readJson(manifestPath);
-  return manifest.version === version && manifest.platform === process.platform && manifest.arch === process.arch;
+  const version = readJson(path.join(electronDir, 'package.json')).devDependencies['@opencode/server'];
+  return manifest.version === version && manifest.platform === process.platform && manifest.arch === process.arch
+    && manifest.sourceFingerprint === bundledOpenCodeSourceFingerprint(repoRoot);
 };
 
-// Stages the server for this machine when the checkout has none, or one for another version or target.
+// Stages the server for this machine when the existing bundle is missing or stale.
 // A failure throws at once with what to run by hand: preparing downloads the native packages from npm.
 export const ensureBundledOpenCodeServer = (repoRoot) => {
   const electronDir = path.join(repoRoot, 'packages', 'electron');
   const dir = path.join(electronDir, 'resources', 'opencode-server');
   const version = readJson(path.join(electronDir, 'package.json')).devDependencies['@opencode/server'];
-  if (stagedFor(dir, version)) return dir;
+  if (isBundledOpenCodeServerCurrent(repoRoot)) return dir;
   const env = { ...process.env };
   delete env.OPENCHAMBER_TARGET_ARCH;
   delete env.ELECTRON_BUILDER_ARCH;
@@ -37,7 +50,7 @@ export const ensureBundledOpenCodeServer = (repoRoot) => {
     timeout: PREPARE_TIMEOUT_MS,
     windowsHide: true,
   });
-  if (result.status !== 0 || !stagedFor(dir, version)) {
+  if (result.status !== 0 || !isBundledOpenCodeServerCurrent(repoRoot)) {
     const reason = result.error?.code === 'ETIMEDOUT'
       ? `it did not finish in ${PREPARE_TIMEOUT_MS / 1000} s`
       : (result.error?.message ?? (result.stderr || result.stdout || `exit ${result.status}`).trim().split('\n').slice(-3).join(' '));

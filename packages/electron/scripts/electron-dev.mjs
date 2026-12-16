@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { configureDevDataDir } from '../dev-data-dir.mjs';
 import { createShellEnvironmentLoader } from '../shell-environment.mjs';
 import { injectedEnvKeys } from '@openchamber/web/server/lib/injected-env.js';
+import { isBundledOpenCodeServerCurrent } from '../../../scripts/lib/bundled-opencode-server.mjs';
 import { waitForHmrApi } from './hmr-readiness.mjs';
 import { buildMacOSProcessProbe } from './opencode-server-staging.mjs';
 
@@ -62,6 +63,8 @@ function resolveBundledOpenCodeServerEnv() {
         'Run `bun run --cwd packages/electron prepare:opencode-server` to stage it.',
     );
     if (process.platform !== 'darwin') return {};
+  } else if (!isBundledOpenCodeServerCurrent(repoRoot)) {
+    throw new Error('The staged OpenCode server is out of date. Run `bun run --cwd packages/electron prepare:opencode-server`.');
   }
   return { OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR: bundledOpenCodeServerDir };
 }

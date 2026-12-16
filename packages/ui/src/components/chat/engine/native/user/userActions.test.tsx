@@ -24,7 +24,7 @@ test('a steer waiting in the inbox offers to edit, defer or delete it; an unecho
         const view = createNativeUserMessage({ message: input }, context);
         try {
             await harness.commit(() => harness.native.append(view.element));
-            const trigger = view.element.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]');
+            const trigger = view.element.querySelector<HTMLButtonElement>('[aria-label="More actions"]');
             await act(async () => { trigger?.click(); });
             await settle();
             return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((item) => item.textContent);
@@ -61,7 +61,7 @@ test('pressing the more trigger of an open prompt menu closes it and does not op
     }, context);
     try {
         await harness.commit(() => harness.native.append(view.element));
-        const trigger = view.element.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]');
+        const trigger = view.element.querySelector<HTMLButtonElement>('[aria-label="More actions"]');
         if (!trigger) throw new Error('No menu trigger');
         await act(async () => { trigger.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })); });
         await settle();

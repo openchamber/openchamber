@@ -180,6 +180,13 @@ generic rendering.
   those snapshots and paths restored from an already staged revert's original
   tree. A missing boundary fails the check. Restore without staging a new
   boundary needs only the original snapshot paths.
+- Conversation-only rewind uses the bundled server's
+  `/api/session/:id/revert/conversation-only` route. The runtime transport carries it
+  through the normal OpenCode bridge; an unsupported response never falls back
+  to `session.revert.stage` with `files: false`. The OpenCode 2 wire format
+  preserves the legacy `partID` field across restarts and stock CLI reads.
+  The reserved `openchamber:conversation-revert:v1` value is distinct from
+  legacy `prt_` IDs and identifies a conversation-only boundary.
 - Context records are admitted before their prompt or slash command. Visible
   context IDs precede the prompt ID. A staged revert commits before any context
   is admitted because committing deletes records beyond its boundary. The

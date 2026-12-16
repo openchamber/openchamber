@@ -123,7 +123,7 @@ Every step waits up to 20 s (`"timeout"` in seconds changes it) and fails with w
 
 | Step | Does |
 |---|---|
-| `session.create` `as`, `title` | Creates a session in the project; `as` names the variable holding its id |
+| `session.create` `as`, `title`, `parent` | Creates a session in the project; `as` names the variable holding its id. `parent` creates an OpenCode subsession in the named parent's workspace. |
 | `session.seedMetadata` `session`, `patch` | Writes synthetic metadata through the stand's session API. `session` must name a session created in this scenario. Use for preconditions such as a lead's already-written digest. |
 | `session.notice` `session`, `text`, `description` | Adds a plugin notice to the session as a plugin would (a synthetic message steered into a running turn, without starting one); the transcript labels it with `description` |
 | `session.send` `session`, `prompt`, `model`, `wait`, `goal` | Sends a prompt as another client would; waits for the answer unless `wait` is false; `goal` sends it as a goal the agent keeps working toward |
@@ -132,7 +132,7 @@ Every step waits up to 20 s (`"timeout"` in seconds changes it) and fails with w
 | `file.write` `path`, `content`, `times`; `file.delete` `path` | Changes the project on disk; `content` may be an array of lines; with `times` it writes that many files, `{n}` in the path numbered 01, 02, ... |
 | `file.expect` `path`, `contains`, `equals` or `exists` | Waits for the file's content, or for the path to exist (`true`) or be gone (`false`) |
 | `repository.create` `path`, `files` | Makes the folder at `path` inside the project a Git repository of its own on `main`, with `files` (path to content, relative to it) as its first commit, so it starts clean. Its changes come from `file.write` and `file.delete` on paths under it afterwards. A path inside another such repository gives a repository inside a repository. The reset removes it with the project's other untracked files |
-| `open` `session`, `phone` | Loads the app, at that session when given; `"phone": true` loads the phone layout (`/mobile.html`) at a phone's size with touch, and every later click is a tap |
+| `open` `session`, `phone`, `subsession` | Loads the app, at that session when given. `"phone": true` loads the phone layout (`/mobile.html`) at a phone's size with touch, and every later click is a tap. `subsession` waits for the parent button and read-only composer banner because a child has no editable composer and may have no sidebar row. |
 | `reload` `ready` | Reloads the page and waits for the composer; `"ready": false` does not wait, for a reload while the server is stopped |
 | `click`, `hover` `on`, `mods`; `button`, `clicks` on a click | Moves the real mouse to the element's centre, once it stands still and nothing covers it; `"button": "right"` opens a context menu, `"button": "long"` presses a finger for 0.8 s (a phone row's menu), `"clicks": 2` double-clicks; `mods` (as on `press`) are held during the move and the click; fails when something still covers it at the timeout |
 | `drag` `on`, `to` | Presses on the element, moves to the centre of `to` (an object with its own `on`, `text`, `index`) with the button held, and releases there; both ends must be on screen together |
