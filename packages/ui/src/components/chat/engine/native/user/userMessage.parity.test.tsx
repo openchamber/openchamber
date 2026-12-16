@@ -130,8 +130,7 @@ function NativeFixture({ value, hub }: { value: UserMessageInput; hub: IslandHub
     return <div ref={host} data-fixture="native"><IslandHost hub={hub} /></div>;
 }
 
-const mount = async (value: UserMessageInput) => {
-    const hub = new IslandHub();
+const mount = async (value: UserMessageInput, hub = new IslandHub()) => {
     await act(async () => {
         root.render(<RuntimeAPIContext.Provider value={runtimeApis}>
             <SyncProvider sdk={sdk} directory="">
@@ -189,9 +188,10 @@ test('image and file tiles plus inline attachment citations match ChatMessage', 
 test('a citation inside code keeps a keyboard-accessible tile in both renderers', async () => {
     await loadMarkdownRendererModule();
     const value = input([text('```text\n~~~\n[note.txt]\n```'), ...attachments]);
+    const hub = new IslandHub();
     for (const mode of ['plain', 'markdown'] as const) {
         await act(async () => { useUIStore.setState({ userMessageRenderingMode: mode }); });
-        const { native, react } = await mount(value);
+        const { native, react } = await mount(value, hub);
         for (const frame of [native, react]) {
             const tile = frame.querySelector<HTMLButtonElement>('button[aria-label="note.txt"]');
             expect(tile?.disabled).toBe(false);
