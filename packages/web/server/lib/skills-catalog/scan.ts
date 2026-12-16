@@ -3,10 +3,10 @@ import os from 'os';
 import path from 'path';
 import yaml from 'yaml';
 
-import { assertGitAvailable, looksLikeAuthError, runGit, sparseFolderPattern } from './git.js';
+import { assertGitAvailable, looksLikeAuthError, runGit } from './git.js';
 import { literalPathspec } from '../git/directory-entry.js';
 import { parseSkillRepoSource } from './source.js';
-import { isInstallableSkillDir, listedEntries, skillDirRefusals } from './skill-dirs.js';
+import { isInstallableSkillDir, listedEntries, skillDirRefusals, sparseFolderPattern } from './skill-dirs.js';
 import { removeDirectory, removeStaleCatalogFolders } from './remove-directory.js';
 import type { CatalogGitOptions, GitResult } from './git.js';
 import type { JsonValue } from '../shared/json-values.js';
@@ -231,7 +231,9 @@ export async function scanSkillsRepository({
         if (!validName) {
           warnings.push('Skill directory name is not a valid OpenCode skill name');
         }
-        const installable = validName && isInstallableSkillDir(skillDir) && !refusals.has(skillDir);
+        const refusal = isInstallableSkillDir(skillDir) ? refusals.get(skillDir) : 'Invalid skill repository path';
+        if (refusal) warnings.push(refusal);
+        const installable = validName && !refusal;
 
         items.push({
           repoSource: source,

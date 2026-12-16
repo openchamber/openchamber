@@ -75,8 +75,6 @@ export function looksLikeAuthError(message: string) {
   );
 }
 
-export const sparseFolderPattern = (folder: string) => `/${folder.replace(/[\\*?[]/g, '\\$&')}/`;
-
 export async function runGit(args: string[], options: CatalogGitOptions = {}): Promise<GitResult> {
   const cwd = options.cwd;
   const timeoutMs = options.timeoutMs !== undefined && Number.isFinite(options.timeoutMs) ? options.timeoutMs : DEFAULT_TIMEOUT_MS;

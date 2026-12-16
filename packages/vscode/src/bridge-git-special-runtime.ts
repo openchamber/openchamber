@@ -253,7 +253,7 @@ export const generateBridgeCommitMessage = async ({
     trust,
   });
   let selectedFiles = Array.isArray(files)
-    ? files.map((file) => file.trim()).filter(Boolean)
+    ? files.filter(Boolean)
     : [];
   const status = await gitService.getGitStatus(directory, { mode: 'light' });
   if (selectedFiles.length === 0) {

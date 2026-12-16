@@ -13,7 +13,7 @@ import { SKILL_INSTALLATION_MARKER } from './installed-skill-files.js';
 
 afterEach(() => { vi.unstubAllEnvs(); });
 
-const withRepository = async (prepare: (local: string) => Promise<void>, check: (skills: string) => Promise<void>) => {
+const withRepository = async (prepare: (local: string) => Promise<void>, check: (skills: string) => Promise<void>, addIndexEntries?: (local: string) => void) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'skills-install-'));
   const git = async (...args: string[]) => (await promisify(execFile)('git', args, { cwd: root })).stdout.trim();
   try {
@@ -21,6 +21,7 @@ const withRepository = async (prepare: (local: string) => Promise<void>, check: 
     await git('init', '-b', 'main', 'source');
     await prepare(local);
     await git('-C', local, 'add', '.');
+    addIndexEntries?.(local);
     await git('-C', local, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'skills');
     await git('clone', '--bare', local, 'repository.git');
     vi.stubEnv('GIT_CONFIG_COUNT', '1');
@@ -64,6 +65,9 @@ it('refuses a skill that holds a link where Git checks links out as plain files,
     vi.stubEnv('GIT_CONFIG_COUNT', '2');
     vi.stubEnv('GIT_CONFIG_KEY_1', 'core.symlinks');
     vi.stubEnv('GIT_CONFIG_VALUE_1', 'false');
+    expect(await scanSkillsRepository({ source: 'https://library.invalid/example/repository#main' })).toMatchObject({
+      ok: true, items: [{ skillDir: 'team/review', installable: false, warnings: ['Symlinks are not supported in skills'] }],
+    });
     const refused = { ok: true, installed: [], skipped: [{ skillName: 'review', reason: 'Symlinks are not supported in skills' }] };
     expect(await install(skills, 'team/review')).toMatchObject(refused);
     await expect(fs.access(path.join(skills, 'review'))).rejects.toThrow();
@@ -73,6 +77,45 @@ it('refuses a skill that holds a link where Git checks links out as plain files,
       selections: [{ skillDir: 'team/review' }], conflictPolicy: 'overwriteAll',
     })).toMatchObject(refused);
     expect(await fs.readFile(path.join(skills, 'review', 'SKILL.md'), 'utf8')).toBe('Kept\n');
+  });
+});
+
+it('isolates a nested checkout failure without rejecting an unselected non-ASCII twin', async () => {
+  await withRepository((local) => writeFiles(local, {
+    'bundle/SKILL.md': plain('Bundle'),
+    'bundle/review/SKILL.md': plain('Nested'),
+    'other/review/SKILL.md': plain('Duplicate'),
+    'Équipe/healthy/SKILL.md': plain('Healthy'),
+    'Team/collision/SKILL.md': plain('Collision'),
+  }), async (skills) => {
+    vi.stubEnv('GIT_CONFIG_COUNT', '2');
+    vi.stubEnv('GIT_CONFIG_KEY_1', 'core.ignoreCase');
+    vi.stubEnv('GIT_CONFIG_VALUE_1', 'true');
+    await writeFiles(skills, { 'bundle/SKILL.md': 'Kept bundle\n', 'review/SKILL.md': 'Kept review\n', 'collision/SKILL.md': 'Kept collision\n' });
+    const result = await installSkillsFromRepository({
+      source: 'https://library.invalid/example/repository#main', scope: 'user', userSkillDir: skills,
+      selections: ['bundle', 'bundle/review', 'other/review', 'Équipe/healthy', 'Team/collision'].map((skillDir) => ({ skillDir })),
+      conflictPolicy: 'overwriteAll',
+    });
+    expect(result).toMatchObject({
+      ok: true, installed: [{ skillName: 'healthy', skillDir: 'Équipe/healthy' }],
+      skipped: [
+        { skillName: 'bundle', reason: 'Failed to check out selected skill' },
+        { skillName: 'review', reason: 'Multiple selected folders have this skill name' },
+        { skillName: 'review', reason: 'Multiple selected folders have this skill name' },
+        { skillName: 'collision', reason: 'Selected skill path is not a plain directory' },
+      ],
+    });
+    expect(await fs.readFile(path.join(skills, 'bundle', 'SKILL.md'), 'utf8')).toBe('Kept bundle\n');
+    expect(await fs.readFile(path.join(skills, 'review', 'SKILL.md'), 'utf8')).toBe('Kept review\n');
+    expect(await fs.readFile(path.join(skills, 'collision', 'SKILL.md'), 'utf8')).toBe('Kept collision\n');
+    expect(await fs.readFile(path.join(skills, 'healthy', 'SKILL.md'), 'utf8')).toContain('Healthy');
+  }, (local) => {
+    const git = (args: string[]) => execFileSync('git', args, { cwd: local, encoding: 'utf8' }).trim();
+    const blob = git(['hash-object', '-w', 'bundle/SKILL.md']);
+    git(['update-index', '--add', '--cacheinfo', `100644,${blob},bundle/review/${'y'.repeat(300)}.md`]);
+    git(['update-index', '--add', '--cacheinfo', `100644,${blob},équipe/healthy/SKILL.md`]);
+    git(['update-index', '--add', '--cacheinfo', `100644,${blob},team/collision/helper.md`]);
   });
 });
 
