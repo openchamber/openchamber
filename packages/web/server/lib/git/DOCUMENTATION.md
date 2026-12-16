@@ -551,6 +551,11 @@ above.
 
 ### Worktree removal and the folder's OpenCode location
 
+The server and VS Code match Windows paths without regard to case, then
+evict each spelling returned by OpenCode, including aliases of the root.
+OpenCode keeps separate locations and MCP processes for paths that differ
+only by case. Sending only Git's spelling leaves the others running.
+
 Any directory-scoped OpenCode request for a folder inside a worktree starts that
 folder's location, with its local MCP servers, whose working directory is the
 folder. On Windows a process whose working directory is a folder keeps that
