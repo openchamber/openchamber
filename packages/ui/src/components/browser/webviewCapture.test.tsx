@@ -13,7 +13,7 @@ const deferred = <T,>() => {
   return { promise, resolve };
 };
 
-const setup = async (initiallyVisible = true) => {
+const setup = async (initiallyVisible = true, userAgent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)') => {
   const dom = new Window();
   const request = deferred<{ command: string; args: unknown }>();
   const reply = deferred<{ image: typeof jpeg } | { error: Error }>();
@@ -35,6 +35,7 @@ const setup = async (initiallyVisible = true) => {
   };
   const originals = Object.getOwnPropertyDescriptors(globalThis);
   Object.assign(globalThis, globals);
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent } });
   const imagePrototype = dom.HTMLImageElement.prototype;
   const originalDecode = Object.getOwnPropertyDescriptor(imagePrototype, 'decode');
   Object.defineProperty(imagePrototype, 'decode', { configurable: true, value: async () => {} });
@@ -63,7 +64,7 @@ const setup = async (initiallyVisible = true) => {
     } finally {
       if (originalDecode) Object.defineProperty(imagePrototype, 'decode', originalDecode);
       else Reflect.deleteProperty(imagePrototype, 'decode');
-      for (const key of Object.keys(globals)) {
+      for (const key of [...Object.keys(globals), 'navigator']) {
         const original = originals[key];
         if (original) Object.defineProperty(globalThis, key, original);
         else Reflect.deleteProperty(globalThis, key);
@@ -154,6 +155,31 @@ test('a React resize before capture IPC updates the preview while the guest stay
     await fixture.dispose();
   }
 });
+
+for (const userAgent of ['Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Mozilla/5.0 (X11; Linux x86_64)']) {
+  test(`a fitted capture stays live and rejects a late JPEG after switching tabs on ${userAgent}`, async () => {
+    const fixture = await setup(true, userAgent);
+    try {
+      const originalStyle = fixture.webview.style.cssText;
+      fixture.webview.capturePage = async () => { throw new Error('A fitted capture should not take a temporary frame'); };
+      const result = fixture.capture();
+      expect(await fixture.request.promise).toEqual({
+        command: 'desktop_browser_capture_page',
+        args: { webContentsId: 7 },
+      });
+      await fixture.setPreview(0.5);
+      expect(fixture.webview.style.cssText).toBe(originalStyle);
+      expect(fixture.stage.querySelector('img')).toBeNull();
+      expect(fixture.stage.style.getPropertyValue('--browser-preview-transform')).toBe('scale(0.5)');
+      await fixture.setPreview(0.5, true, false);
+      expect(fixture.stage.style.position).toBe('');
+      fixture.reply.resolve({ image: jpeg });
+      await expect(result).rejects.toThrow('visibility changed during capture');
+    } finally {
+      await fixture.dispose();
+    }
+  });
+}
 
 test('an IPC failure releases the held preview frame and temporary styles', async () => {
   const fixture = await setup();

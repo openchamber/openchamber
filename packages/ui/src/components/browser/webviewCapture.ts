@@ -1,5 +1,6 @@
 import type { PageCapture } from '@/lib/browser/annotationSession';
 import { invokeDesktopCommand } from '@/lib/desktopNative';
+import { isMacOS } from '@/lib/utils';
 import { isStageShown } from './useWebviewFocusGuard';
 
 const CAPTURE_FRAME_WAIT_MAX_MS = 1_000;
@@ -83,6 +84,7 @@ export const captureAgentWebview = async ({ webview, fixedViewport, showPreview,
   waitForQuiet: () => Promise<void>;
 }): Promise<PageCapture> => {
   signal.throwIfAborted();
+  const unscale = fixedViewport && isMacOS();
   const restoreStage = prepareStage();
   const drawingError = 'The OpenChamber window is not being drawn (minimized, on a workspace or tab that is not shown, or the screen is locked or off), so nothing can be captured. browser.snapshot still reads the page.';
   let cover: HTMLImageElement | undefined;
@@ -107,7 +109,7 @@ export const captureAgentWebview = async ({ webview, fixedViewport, showPreview,
     await requireFrame();
     await waitForQuiet();
     signal.throwIfAborted();
-    if (fixedViewport) {
+    if (unscale) {
       if (showPreview) {
         const frame = await webview.capturePage();
         signal.throwIfAborted();
@@ -136,7 +138,7 @@ export const captureAgentWebview = async ({ webview, fixedViewport, showPreview,
       await requireFrame();
     }
     signal.throwIfAborted();
-    const capture = await captureWebview(webview, fixedViewport);
+    const capture = await captureWebview(webview, unscale);
     signal.throwIfAborted();
     if (!capture) throw new Error('The page could not be captured');
     return capture;
