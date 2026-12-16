@@ -9149,8 +9149,9 @@ describe('carry path validation and stashing', () => {
   });
 
   // Every worktree of a repository shares one stash list, so a stash pushed
-  // elsewhere moves the one the caller listed from stash@{0} to stash@{1}.
-  it('drops and pops the listed stash after another worktree pushed one', async () => {
+  // elsewhere moves the one the caller listed. Apply may restore any entry,
+  // while Drop and Pop by hash stay unavailable until one entry is listed.
+  it('applies a listed stash by hash while several are listed and leaves the list alone', async () => {
     if (!canRunGit()) return;
     const repo = createTempDir();
     runGit(repo, ['init', '-b', 'main']);
@@ -9167,24 +9168,38 @@ describe('carry path validation and stashing', () => {
     };
     const messages = async () => (await listStashes(repo)).map((entry) => entry.message);
 
-    const dropped = await stashFile(repo, 'dropped.txt');
-    await stashFile(other, 'other-one.txt');
-    await stashDrop(repo, { ref: dropped.hash });
-    await expect(messages()).resolves.toEqual(['On other-task: other-one.txt']);
+    const mine = await stashFile(repo, 'mine.txt');
+    await stashFile(other, 'other.txt');
 
-    const popped = await stashFile(repo, 'popped.txt');
-    await stashFile(other, 'other-two.txt');
-    await stashPop(repo, { ref: popped.hash });
-    expect(fs.existsSync(path.join(repo, 'popped.txt'))).toBe(true);
-    expect(fs.existsSync(path.join(repo, 'other-two.txt'))).toBe(false);
-    await expect(messages()).resolves.toEqual(['On other-task: other-two.txt', 'On other-task: other-one.txt']);
+    await stashApply(repo, { ref: mine.hash });
+    expect(fs.readFileSync(path.join(repo, 'mine.txt'), 'utf8')).toBe('mine.txt\n');
+    await expect(messages()).resolves.toEqual(['On other-task: other.txt', 'On main: mine.txt']);
+  });
 
-    // Gone from the list already: nothing is applied and nothing else is dropped.
-    fs.rmSync(path.join(repo, 'popped.txt'));
-    await expect(stashPop(repo, { ref: popped.hash })).rejects.toThrow('no longer in the list');
-    await expect(stashDrop(repo, { ref: popped.hash })).rejects.toThrow('no longer in the list');
-    expect(fs.existsSync(path.join(repo, 'popped.txt'))).toBe(false);
-    await expect(messages()).resolves.toHaveLength(2);
+  it('refuses dropping or popping by hash when several stashes are listed and preserves every stash', async () => {
+    if (!canRunGit()) return;
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Initial commit']);
+    const other = createTempDir();
+    fs.rmSync(other, { recursive: true, force: true });
+    runGit(repo, ['worktree', 'add', '-b', 'other-task', other, 'HEAD']);
+    const stashFile = async (directory, name) => {
+      fs.writeFileSync(path.join(directory, name), `${name}\n`);
+      await stashPush(directory, { message: name });
+      return (await listStashes(directory))[0];
+    };
+    const messages = async () => (await listStashes(repo)).map((entry) => entry.message);
+
+    const mine = await stashFile(repo, 'mine.txt');
+    await stashFile(other, 'other.txt');
+
+    await expect(stashDrop(repo, { ref: mine.hash })).rejects.toThrow('needs it to be the only stash listed');
+    await expect(stashPop(repo, { ref: mine.hash })).rejects.toThrow('nothing was applied and the stash is still listed');
+    expect(fs.existsSync(path.join(repo, 'mine.txt'))).toBe(false);
+    await expect(messages()).resolves.toEqual(['On other-task: other.txt', 'On main: mine.txt']);
   });
 
   it('keeps a stash identity intact when its message holds the field separator', async () => {
@@ -9222,9 +9237,12 @@ describe('carry path validation and stashing', () => {
     await expect(listStashes(repo)).resolves.toHaveLength(1);
     expect(fs.existsSync(path.join(repo, 'kept.txt'))).toBe(false);
 
-    // Only an omitted target means the newest stash.
-    await stashDrop(repo, {});
-    await expect(listStashes(repo)).resolves.toEqual([]);
+    for (const options of [{}, { ref: 'stash@{0}' }]) {
+      await expect(stashDrop(repo, options)).rejects.toThrow('Invalid stash reference');
+      await expect(stashPop(repo, options)).rejects.toThrow('Invalid stash reference');
+    }
+    await expect(listStashes(repo)).resolves.toHaveLength(1);
+    expect(fs.existsSync(path.join(repo, 'kept.txt'))).toBe(false);
   });
 
   it('refuses a stash commit listed twice instead of guessing the row', async () => {

@@ -5,7 +5,8 @@ import * as os from 'os';
 import * as fs from 'fs';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { execGit as executeGit } from './bridge-git-process-runtime';
+import { execGit as executeGit, startInteractiveGit } from './bridge-git-process-runtime';
+import { createStashOperations } from '../../web/server/lib/git/stash.js';
 import { readWorktreeDirectorySetting } from '../../web/server/lib/opencode/config-files.js';
 import { listWorktreeRows } from './gitWorktreeRows';
 import { createWorktreeRegistry } from '../../web/server/lib/git/worktree-registry.js';
@@ -2680,14 +2681,23 @@ export async function applyGitHunk(
   }
 }
 
-export async function listGitStashes(directory: string): Promise<Array<{ ref: string; message: string; relativeTime: string; hash: string }>> {
-  const result = await execGit(['stash', 'list', '--format=%gd%x1f%gs%x1f%cr%x1f%H'], directory);
-  if (result.exitCode !== 0) throw new Error(result.stderr.trim() || 'Failed to list stashes');
-  return result.stdout.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
-    const [ref = '', message = '', relativeTime = '', hash = ''] = line.split('\x1f');
-    return { ref, message, relativeTime, hash };
-  }).filter((entry) => entry.ref);
-}
+export const {
+  listStashesWithActions: listGitStashes,
+  stashApply: applyGitStash,
+  stashDrop: dropGitStash,
+  stashPop: popGitStash,
+} = createStashOperations(
+  async (directory) => ({
+    git: {
+      raw: async (args: string[]) => {
+        const result = await execGit(args, directory);
+        if (result.exitCode !== 0) throw new Error(result.stderr.trim() || result.stdout.trim() || 'Git stash operation failed');
+        return result.stdout;
+      },
+    },
+  }),
+  (directory, args) => startInteractiveGit(gitApi?.git.path || 'git', args, normalizePath(directory)),
+);
 
 export async function countGitStashFiles(directory: string, refs: string[]): Promise<Record<string, number>> {
   const uniqueRefs = Array.from(new Set(refs.map((ref) => String(ref || '').trim()).filter(Boolean)));
@@ -2714,31 +2724,6 @@ export async function stashGitChanges(directory: string, options: { message?: st
   if (result.exitCode !== 0) throw new Error(result.stderr.trim() || 'Failed to stash changes');
   const output = result.stdout.trim() || result.stderr.trim();
   return { success: true, created: !/no local changes/i.test(output), message, output };
-}
-
-export async function applyGitStash(directory: string, options: { ref: string }): Promise<{ success: boolean; ref: string }> {
-  const ref = options.ref || 'stash@{0}';
-  const withIndex = await execGit(['stash', 'apply', '--index', ref], directory);
-  if (withIndex.exitCode === 0) {
-    return { success: true, ref };
-  }
-  const result = await execGit(['stash', 'apply', ref], directory);
-  if (result.exitCode !== 0) throw new Error(result.stderr.trim() || result.stdout.trim() || 'Failed to apply stash');
-  return { success: true, ref };
-}
-
-export async function dropGitStash(directory: string, options: { ref: string }): Promise<{ success: boolean; ref: string }> {
-  const ref = options.ref || 'stash@{0}';
-  const result = await execGit(['stash', 'drop', ref], directory);
-  if (result.exitCode !== 0) throw new Error(result.stderr.trim() || result.stdout.trim() || 'Failed to drop stash');
-  return { success: true, ref };
-}
-
-export async function popGitStash(directory: string, options: { ref: string }): Promise<{ success: boolean; ref: string }> {
-  const ref = options.ref || 'stash@{0}';
-  await applyGitStash(directory, { ref });
-  await dropGitStash(directory, { ref });
-  return { success: true, ref };
 }
 
 

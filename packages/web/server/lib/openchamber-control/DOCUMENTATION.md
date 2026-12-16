@@ -592,9 +592,13 @@ constructor retains its existing `Object.assign` behavior.
   bootstrap, then the uncommitted changes of the files named in `carry`
   travel in one git stash applied by hash (nothing moves without it), and the
   session is moved last through OpenCode's
-  `session.move`. A failure after the worktree exists removes it again and
-  puts the changes back; when restoring fails too, the error names the stash
-  so nothing is lost. A 409 means the changes did not apply on the start ref.
+  `session.move`. A failed move restores the source from the stash and keeps
+  the destination worktree to protect any files created there. The error names
+  its exact path. If restoration fails, the error also names
+  the stash for recovery. If only Drop fails, the error says that restoration
+  succeeded and reports the Drop failure. A successful move reports a failed
+  Drop in `stashNotDropped`.
+  A 409 means the changes did not apply on the start ref.
 - A new worktree from `session.create` (`worktree` or `pullRequest`) or
   `session.moveToWorktree` runs the project's setup commands, as one from the
   New worktree dialog does. The server resolves them itself

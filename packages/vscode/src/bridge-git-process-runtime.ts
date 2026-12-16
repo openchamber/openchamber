@@ -87,6 +87,15 @@ export const stopGitProcesses = (): Promise<void> => {
   return shutdown;
 };
 
+export const startInteractiveGit = async (binary: string, args: string[], cwd: string) => {
+  const env = await buildGitEnv();
+  if (shutdown) throw new Error('Git runtime is shutting down');
+  const process = spawnOwnedProcess(binary, args, { cwd, env, stdinLeaseGraceMs: 1000 });
+  activeProcesses.add(process);
+  void process.closed.then(() => activeProcesses.delete(process));
+  return process.child;
+};
+
 export const execGit = async (
   args: string[], cwd: string, options: { binary?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; input?: string } = {},
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> => {

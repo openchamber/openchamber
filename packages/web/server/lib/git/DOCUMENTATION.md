@@ -232,7 +232,7 @@ This module provides Git repository operations for the web server runtime, inclu
 
 - A failed project create command still marks any worktree it leaves behind. A tool-created locked checkout remains removable after that failure.
 - Branch metadata writes retry bounded config-lock conflicts because background worktree creation writes the same shared Git configuration concurrently.
-- Stash application first restores the saved index with `--index`, preserving the staged/unstaged split, and falls back to plain application when the index cannot be reinstated.
+- Stash application uses `--index` to preserve the staged/unstaged split. Git can restore some files before returning an error, so Apply never retries without `--index`.
 - Batch staging retries unmatched paths individually and skips paths already staged by an earlier queued mutation. One stale selection must not abort every other file in the batch.
 - Bootstrap storage persists fixed failure sentences because raw Git messages can contain paths and endpoints. A repaired checkout releases its cached OpenCode location before its failed gate opens, so the next request discovers complete files.
 - The proxy checkout gate loads persisted state once per folder and then reads memory to avoid a cross-process lock on every request. A failed initial store read warns and retains the memory answer, and is repeated when the folder did not answer; the store refuses such a folder, gives a path 3 seconds to resolve, counted from the call so queued reads of one hung folder wait together, and takes the lock shared with other processes only after that; the explicit bootstrap-status read still inspects recovery and fails closed on an unreadable store. A bootstrap started during the load takes precedence over the older persisted state.
@@ -873,13 +873,11 @@ checks every named carry path for uncommitted changes in the session's directory
 before creating anything, rejecting unchanged or unresolvable paths with 400. It
 then moves the uncommitted changes of the files the agent named over with
 `stashPush` (`paths`, resolved against the session directory to absolute literal pathspecs),
-`stashApply` by commit hash and `stashDrop`, and removes the worktree again
-with `removeWorktree` when a later step fails, deleting the local branch only
-when the move made it, as `createWorktree` reports in `branchCreated`, and only that branch (`createdBranch`).
-
-#### Why the move asks `createWorktree` whether it made the branch
-
-`existingBranch` comes in many spellings (`feature`, `heads/feature`, `refs/heads/feature`, `origin/feature`), and `createWorktree` resolves each to a local branch itself. A lookup of the raw request in the `git branch` list matches only the names that list prints, so a failed move with a spelling such as `refs/heads/feature` would delete the `feature` the user already had. `createWorktree` makes the branch, so it reports whether it did.
+`stashApply` by commit hash once, and then `stashDrop` by commit hash when that
+drop is available; a refused or unconfirmed Drop is reported in `stashNotDropped`.
+If the move fails after worktree creation, the mover keeps the worktree and
+reports its path. See [Session invariants](../openchamber-sessions/DOCUMENTATION.md)
+for the rollback rules.
 
 ### Commit and Remote Operations
 - `commit(directory, message, options)`: Create a commit from the current index. An applied identity writes the repository's own `user.name` and `user.email`, and those decide. A repository on the System identity has none on purpose — it says no override applies — so the machine's own author answers, the way Git itself resolves it, and the panel names that author before the commit. With no author anywhere the commit is refused with the two ways to set one. `options.stageFiles` may be provided with `options.files` by older callers to stage only selected unstaged rows before committing, but the shared Git panel now stages/unstages explicitly before commit. With `stageFiles`, the other staged paths are set aside for the commit and put back after it (`index-snapshot.ts`): their index entries are read, they are set to their HEAD entries, and both lists go back to `git update-index` on stdin, so any number of paths stays under the argument limit. A path in neither the index nor HEAD, or one holding a NUL or a byte that is not UTF-8 (read back as U+FFFD), fails the commit before anything is written, as `git restore --staged` did for an unmatched pathspec: status paths come through simple-git, which trims a trailing space and joins a rename with a newline in its name into one string, and `update-index` would otherwise skip such a path silently and commit the file it should have set aside. Git matches every entry against every pathspec, so a listing narrowed by thousands of pathspecs costs their product (15,000 staged paths took seconds per command); past 64 paths the reads list the whole index or HEAD tree once and filter in the server.
@@ -1140,31 +1138,67 @@ VS Code runs existing-repository network operations as plain Git commands on the
 
 ### Stash Operations
 - `listStashes(directory)`: List stash entries with ref, message, relative time, and hash.
+- `listStashesWithActions(directory)`: List stash entries plus `hashActions`, whether Drop and Pop by hash are available (`multiple-stashes`, `git-too-old` with the version, or `git-version-unknown` otherwise); the Git view uses it for the reason shown beside the disabled actions.
 - `countStashFiles(directory, refs)`: Batch-count tracked and untracked files for stash refs with bounded concurrency.
   `stash show --include-untracked --name-only` includes the third parent's files
   in the same Git process per ref; the VS Code runtime uses the same command.
 - `stashPush(directory, options)`: Stash changes, always including untracked files, with optional message.
-- `stashApply(directory, options)`: Apply a stash by ref without removing it.
-- `stashPop(directory, options)`: Apply a stash by ref and drop it only after a successful apply.
-- `stashDrop(directory, options)`: Drop a stash by ref.
+- `stashApply(directory, options)`: Apply a stash by ref without removing it; available for every stash, including when several are listed or Git is older than 2.33.1.
+- `stashPop(directory, options)`: Requires a full commit hash. Under the checked transaction below, apply the single listed stash once and commit its deletion. A deletion failure after a successful apply marks the error `applied: true`.
+- `stashDrop(directory, options)`: Requires a full commit hash. Delete through the checked transaction below or refuse without changing the list.
 
 #### Why the Stashes dialog names a stash by commit hash and not by `stash@{N}`
 
 All worktrees of a repository share one stash list, and `stash@{N}` is a position
 git resolves when the command runs. A stash pushed from another worktree while
 the dialog is open takes position 0, so Drop and Pop by position hit it (#7942).
-`ref` therefore also takes a full commit hash. `git stash drop` accepts only a
-position, so `stashDrop` looks it up by hash right before dropping and fails when
-the stash is no longer listed; `stashPop` checks that before applying, because
-git still applies a removed stash by hash. When `git stash store` has listed the
-same commit twice, the hash cannot say which row was picked, so both refuse
-before changing anything. A `ref` that is given must be a
-position or a full hash: a blank or malformed one fails with 400 and never falls
-back to `stash@{0}`, which only a missing `ref` means. `listStashes` reads the
-message as the last field, so a separator inside it cannot shift the ref or hash,
-and the dialog disables the actions of a row without a full hash. These
-operations and `listStashes` live in `stash.ts`. VS Code does not mount the Git view, so its bridge
-handlers still take positions only.
+Drop and Pop reject missing and positional refs with 400. Apply accepts a
+position or full hash, and an omitted Apply ref defaults to `stash@{0}`.
+`listStashes` reads the message as
+the last field, so a separator inside it cannot shift the ref or hash, and the
+dialog disables every action of a row without a full hash. The VS Code bridge
+shares these stash operations.
+
+#### Why Drop and Pop by hash require one stash and a checked Git transaction
+
+`git stash apply <hash>` never mutates the stash list and works for any listed
+stash, so Apply is always available and simply restores the changes; it keeps
+the entry. Drop and Pop mutate `refs/stash`, and `git stash drop` accepts only a
+position. A hash-to-position lookup followed by `git stash drop` can remove a
+different entry when another worktree pushes or drops between the lookup and the
+command. `stashDrop` and `stashPop` therefore never convert a hash into a
+position and never write under `.git` directly. A hash Drop or Pop is available
+only when exactly one stash is listed and Git is 2.33.1 or later, read through
+the same `startGit` wrapper as the transaction. Older or unreadable Git and
+several listed entries refuse before applying or changing anything, with a
+message naming the reason; `listStashesWithActions` gives the UI the same facts
+so Pop and Drop are disabled with a visible reason while Apply remains usable.
+
+When the single-stash rule holds, Drop and Pop run `git update-ref --stdin` with
+`start`, `delete refs/stash <hash>` and `prepare`. Git 2.33.1 and later report
+`prepare: ok` only after the ref lock is held, so the drop re-reads the stash
+list under that lock, requires exactly one entry with the same hash and label,
+and then commits; a changed list, a different label, an unreadable list, a
+refusing hook, a failed prepare or a timeout aborts and leaves every stash
+listed. The deletion removes the ref and its reflog through Git's own
+transaction, with no temporary files or direct reflog edits. Pop applies once
+after the locked recheck, so concurrent Pops cannot both apply before deletion.
+An apply error aborts deletion and keeps the stash. Drop and Pop wait for Git's
+commit acknowledgement because a committed hook can still run after the ref
+has been deleted. A missing acknowledgement leaves the outcome unconfirmed;
+after a successful Apply, Pop marks that error `applied: true`. Update branch
+and session moves apply by hash separately from Drop so they can restore
+changes even when safe deletion is unavailable.
+
+#### Why a refused drop names the remaining stash instead of forcing it
+
+With several stashes or an older Git, the safe state is to leave the entry
+listed rather than guess a position or rewrite the shared stack. The Stashes
+dialog keeps Apply enabled and disables Drop and Pop with the reason; a move
+succeeds with the changes already applied and reports the stash it kept, and a
+failed move restores the changes and names the stash that remains. The person
+can still remove a listed stash through Git once one entry is left or after
+updating Git, or recover any commit with Git's own tools.
 
 ## Git from any shell
 
