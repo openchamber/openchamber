@@ -96,7 +96,7 @@ The repository credential helper is compared with `originalUrl` without its quer
   - `GET /api/system/info`: open before login, because the CLI matches `pid` against its pid file to recognise its own server. `port` and `tunnelUrl` are included only for a caller `isRequestAuthorized` accepts.
 - `isRequestAuthorized(req, res, { tunnelAuthController, uiAuthController })`: whether a request carries credentials `/api` would accept, without refusing it. Routes open before login use it to leave private details out.
  - `registerAuthAndAccessRoutes(app, dependencies)`: registers browser auth/session exchange and API access middleware, and returns `{ requireApiAuth }`, the gate it mounts on `/api`, so a route registered later can carry the same check instead of relying on mount order. The `/api` mount lets `POST /api/notifications/emit` and `GET /api/system/free-port` through to their routes, which carry this gate themselves, so the request's credentials are read once:
-   - `GET /auth/session`
+   - `GET /auth/session`: UI, tunnel and unknown-public scopes return current session status without cache validators (see `../ui-auth/DOCUMENTATION.md`, *Why the session status answer has no validator*).
    - `POST /auth/session`
    - `GET /auth/passkey/status`
    - `POST /auth/passkey/authenticate/options`

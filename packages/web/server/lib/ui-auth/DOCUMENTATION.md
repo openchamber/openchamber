@@ -189,6 +189,16 @@ accepts Node's header representation and permits a missing request or headers.
 The string guard preserves the existing rejection of array-valued forwarded
 hosts and the fallback to `Host`. No internal value needs a `typeof` check.
 
+### Why the session status answer has no validator
+
+`GET /auth/session` checks the credentials on each request. The UI auth
+controllers and the tunnel and unknown-public branches in `core-routes.ts`
+share `sendSessionStatus`. It writes the 200 or 401 JSON with `res.end` and
+`Cache-Control: no-store`. Express's `res.json` would generate an ETag and
+could answer a conditional request with a bodyless 304, which some browsers
+and WebViews treat as a failed session check. Pending account access still
+returns 503 with `Retry-After: 2`.
+
 ## Public exports (ui-auth.js)
 - `readSessionTtlMs(raw, unitMs, fallbackMs)`: parses a positive session lifetime from an environment value, else the fallback. Defaults come from `OPENCHAMBER_UI_SESSION_TTL_HOURS` (12) and `OPENCHAMBER_UI_TRUSTED_SESSION_TTL_DAYS` (7, used when the user ticks "trust this device").
 - `createUiAuth({ password, cookieName, sessionTtlMs, trustedSessionTtlMs, readSettingsFromDiskMigrated, accountLogin })`: creates UI auth controller with methods:

@@ -29,6 +29,10 @@ const createResponse = () => {
       body = payload;
       return this;
     },
+    end(payload) {
+      body = JSON.parse(payload);
+      return this;
+    },
     setHeader(name, value) {
       headers.set(name.toLowerCase(), value);
       return this;

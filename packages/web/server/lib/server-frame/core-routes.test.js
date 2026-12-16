@@ -1188,6 +1188,79 @@ describe('client auth routes', () => {
     };
   };
 
+  const expectFreshSessionStatus = async (pending, status, body) => {
+    const response = await pending
+      .expect('Content-Type', /application\/json/)
+      .expect('Cache-Control', 'no-store')
+      .expect(status, body);
+    expect(response.headers.etag).toBeUndefined();
+    return response;
+  };
+
+  it('returns the current password session status on conditional requests', async () => {
+    const app = express();
+    const uiAuthController = createUiAuth({ password: 'secret' });
+    app.use(express.json());
+    registerAuthAndAccessRoutes(app, { ...createDependencies(), uiAuthController });
+    const status = () => request(app).get('/auth/session').set('Host', 'localhost');
+
+    try {
+      const login = await request(app).post('/auth/session').set('Host', 'localhost').send({ password: 'secret' }).expect(200);
+      const cookie = login.headers['set-cookie'][0].split(';')[0];
+      for (const validator of ['*', 'W/"16-sJz8uwjdDv0wvm7//BYdNw8vMbU"']) {
+        await expectFreshSessionStatus(
+          status().set('Cookie', cookie).set('If-None-Match', validator), 200, { authenticated: true },
+        );
+      }
+
+      const locked = await expectFreshSessionStatus(
+        status().set('Cookie', 'oc_ui_session=expired').set('If-None-Match', '*'), 401,
+        { authenticated: false, locked: true, accountLogin: { available: false } },
+      );
+      expect(locked.headers['set-cookie'][0]).toMatch(/^oc_ui_session=;.*Max-Age=0/);
+    } finally {
+      uiAuthController.dispose();
+    }
+  });
+
+  it('returns the passwordless session status on a conditional request', async () => {
+    const app = express();
+    registerAuthAndAccessRoutes(app, { ...createDependencies(), uiAuthController: createUiAuth() });
+
+    await expectFreshSessionStatus(
+      request(app).get('/auth/session').set('If-None-Match', '*'), 200,
+      { authenticated: true, disabled: true },
+    );
+  });
+
+  it('returns fresh JSON for valid and locked tunnel sessions on conditional requests', async () => {
+    const app = express();
+    const tunnelAuthController = createTunnelAuth();
+    const tunnelHost = 'tunnel.example.com';
+    tunnelAuthController.setActiveTunnel({ tunnelId: 'tunnel-1', publicUrl: `https://${tunnelHost}` });
+    registerAuthAndAccessRoutes(app, {
+      ...createDependencies(),
+      tunnelAuthController,
+      uiAuthController: createUiAuth(),
+      normalizeTunnelSessionTtlMs: () => 60_000,
+    });
+    const status = (host) => request(app).get('/auth/session').set('Host', host).set('If-None-Match', '*');
+
+    const { token } = tunnelAuthController.issueBootstrapToken({ ttlMs: 60_000 });
+    const connected = await request(app).get(`/connect?t=${token}`).set('Host', tunnelHost).expect(302);
+    const cookie = connected.headers['set-cookie'][0].split(';')[0];
+    await expectFreshSessionStatus(
+      status(tunnelHost).set('Cookie', cookie), 200, { authenticated: true, scope: 'tunnel' },
+    );
+
+    for (const host of [tunnelHost, 'other.example.com']) {
+      const locked = await expectFreshSessionStatus(status(host), 401, {
+        authenticated: false, locked: true, tunnelLocked: true, accountLogin: { available: false },
+      });
+      expect(locked.headers['set-cookie'][0]).toMatch(/^oc_tunnel_session=;.*Max-Age=0/);
+    }
+  });
+
   it('creates, lists, and revokes remote client tokens', async () => {
     const app = express();
     const dependencies = createDependencies();
