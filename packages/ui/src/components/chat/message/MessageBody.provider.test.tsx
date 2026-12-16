@@ -1,5 +1,5 @@
 import React, { act } from 'react';
-import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { OpenCode } from '@opencode/client';
@@ -99,11 +99,18 @@ describe('message footer provider mark', () => {
 
   test('shows the agent icon when the provider logo fails', async () => {
     useUIStore.setState({ customProviderIcons: {} });
-    const footer = await renderMessage();
-    const image = footer?.querySelector('img');
-    expect(image?.getAttribute('alt')).toBe('');
-    await act(async () => { image?.dispatchEvent(new Event('error')); });
-    expect(footer?.querySelector('img')).toBeNull();
-    expect(footer?.querySelector('use')?.getAttribute('href')).toBe('#oc-brain-ai-3');
+    const fetch = globalThis.fetch;
+    const unavailableLogo = spyOn(globalThis, 'fetch').mockImplementation((input, init) => (
+      String(input) === 'https://models.dev/logos/sharellm.svg'
+        ? Promise.resolve(new Response(null, { status: 503 }))
+        : fetch(input, init)
+    ));
+    try {
+      const footer = await renderMessage();
+      expect(footer?.querySelector('img, [role="img"]')).toBeNull();
+      expect(footer?.querySelector('use')?.getAttribute('href')).toBe('#oc-brain-ai-3');
+    } finally {
+      unavailableLogo.mockRestore();
+    }
   });
 });

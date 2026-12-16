@@ -1,7 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import { providerLogoIds, useProviderLogo } from './useProviderLogo';
+import { providerLogoIds, providerLogoSources } from './useProviderLogo';
 
 // Bun does not transform the Vite asset glob, so every provider resolves through the
 // remote fallback URL here. Local asset resolution is covered by the Vite smoke check.
@@ -29,12 +27,7 @@ const expected: [string, string, string?][] = [
     ['cohere-ai', 'cohere'],
 ];
 
-function LogoSource({ providerId }: { providerId: string }) {
-    return useProviderLogo(providerId).src;
-}
-
-const renderLogoSrc = (providerId: string) =>
-    renderToStaticMarkup(createElement(LogoSource, { providerId }));
+const remoteSrc = (providerId: string) => providerLogoSources(providerId).remoteLogoSrc;
 
 describe('provider logo aliases', () => {
     test('maps rotating exe.dev proxy provider IDs to the local exe.dev logo', () => {
@@ -57,7 +50,7 @@ describe('provider logo lookup order', () => {
         test(id + ' uses ' + target + ' across case and spacing variants', () => {
             const variants = new Set([id, id.toUpperCase(), id.charAt(0).toUpperCase() + id.slice(1), id.replaceAll('-', ' ')]);
             for (const variant of variants) {
-                expect(renderLogoSrc(variant)).toBe('https://models.dev/logos/' + remote + '.svg');
+                expect(remoteSrc(variant)).toBe('https://models.dev/logos/' + remote + '.svg');
             }
         });
     }
@@ -70,13 +63,13 @@ describe('provider logo lookup order', () => {
     });
 
     test('keeps decorated provider IDs and existing aliases', () => {
-        expect(renderLogoSrc('my-glm')).toBe('https://models.dev/logos/my-glm.svg');
-        expect(renderLogoSrc('my-minimax')).toBe('https://models.dev/logos/my-minimax.svg');
-        expect(renderLogoSrc('copilot')).toBe('https://models.dev/logos/github-copilot.svg');
-        expect(renderLogoSrc('exe-example')).toBe('https://models.dev/logos/exe-dev.svg');
+        expect(remoteSrc('my-glm')).toBe('https://models.dev/logos/my-glm.svg');
+        expect(remoteSrc('my-minimax')).toBe('https://models.dev/logos/my-minimax.svg');
+        expect(remoteSrc('copilot')).toBe('https://models.dev/logos/github-copilot.svg');
+        expect(remoteSrc('exe-example')).toBe('https://models.dev/logos/exe-dev.svg');
     });
 
     test('shows the Alibaba Token Plan logo for the CN Token Plan', () => {
-        expect(renderLogoSrc('alibaba-token-plan-cn')).toBe('https://models.dev/logos/alibaba-token-plan.svg');
+        expect(remoteSrc('alibaba-token-plan-cn')).toBe('https://models.dev/logos/alibaba-token-plan.svg');
     });
 });
