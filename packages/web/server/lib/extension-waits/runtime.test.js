@@ -1372,6 +1372,8 @@ return args.trigger`;
       const answer = await startTimer(runtime, { minutes: 5 });
       expect(answer.waiting).toMatchObject({ source: 'timer', extension: 'OpenChamber', title: 'Timer', label: '5 min', args: { minutes: 5 }, status: 'waiting' });
       expect(answer.next).toContain('in 5 minutes');
+      expect(answer.next).toContain('call wait.start again only for something still pending that will not wake you itself');
+      expect(answer.next).not.toContain('call wait.start again to keep waiting');
 
       await advance(4 * MINUTE);
       expect(openCode.state.admitted).toHaveLength(0);
@@ -1387,6 +1389,8 @@ return args.trigger`;
       });
       expect(openCode.state.admitted[0].text).toContain('<openchamber-wait source="timer"');
       expect(openCode.state.admitted[0].text).toContain('Timer (5 min) fired: 5 minutes passed.');
+      expect(openCode.state.admitted[0].text).toContain('start another wait only for something still pending that will not wake you itself');
+      expect(openCode.state.admitted[0].text).not.toContain('call wait.start again when you need to wait once more');
       await removed();
       expect(runtime.snapshot().waits).toHaveLength(0);
       expect(service.calls).toHaveLength(0);

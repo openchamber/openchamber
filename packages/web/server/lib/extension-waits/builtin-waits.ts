@@ -124,7 +124,7 @@ export function createBuiltInWaits({ request, owner, storedWaits, isSessionArchi
     const minutes = checked.data;
     return {
       record: recordOf(input, { type: TIMER_SOURCE, title: TIMER.title, label: `${minutes} min`, args: parsed.data, state: null, firstCheckInMs: minutes * 60_000 }),
-      next: `A message arrives in this session in ${minutesText(minutes)}. One wake ends the wait: call wait.start again to keep waiting. End your turn now if you have nothing else to do; never wait with a sleep loop.`,
+      next: `A message arrives in this session in ${minutesText(minutes)}. One wake ends the wait: call wait.start again only for something still pending that will not wake you itself. End your turn now if you have nothing else to do; never wait with a sleep loop.`,
     };
   };
 

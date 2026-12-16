@@ -514,6 +514,10 @@ describe('managed agent tool runtime', () => {
     // A pull request is waited on through wait.start; pr.watch stays off the agent's list.
     expect(controlActions).toContain('wait.start');
     expect(controlActions).not.toContain('pr.watch');
+    const waitDescription = tool.openchamber.input.properties.action.description.split('; ').find((entry) => entry.startsWith('wait.start:'));
+    expect(waitDescription).toContain('Start another wait only for something still pending that will not wake you itself.');
+    expect(waitDescription).toContain('A background subagent or an ownWork session that reports back wakes you with its result.');
+    expect(waitDescription).not.toContain('call wait.start again to keep waiting');
     expect(Object.keys(tool.openchamber.input.properties.parameters.properties)).toContain('sessionId');
     expect(Object.keys(tool.openchamber.input.properties.parameters.properties)).toContain('path');
     expect(Object.keys(tool.openchamber_web.input.properties.parameters.properties)).not.toContain('path');

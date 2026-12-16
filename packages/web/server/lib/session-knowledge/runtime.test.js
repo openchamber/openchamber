@@ -238,6 +238,8 @@ describe('when to link', () => {
     const entries = await entriesFor(runtime, NO_PINS);
 
     expect(entries[GUIDANCE]).toBe(`${SESSION_LINK_GUIDANCE}\n\n${WAIT_GUIDANCE}\n\n${DISPATCH_GUIDANCE}\n\n${WAKE_REPLY_GUIDANCE}`);
+    expect(entries[GUIDANCE]).toContain('A background subagent or an ownWork session that reports back wakes you with its result.');
+    expect(entries[GUIDANCE]).toContain('Use wait.start only for pending work that will not wake you itself.');
     expect(entries[PINNED]).toBe('');
     expect(entries[MEMORY]).toBe('');
   });
