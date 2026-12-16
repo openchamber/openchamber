@@ -466,12 +466,15 @@ describe('createUpstreamSseReader', () => {
     vi.useFakeTimers();
     const steps = [];
     const errors = [];
+    const cancellation = Promise.withResolvers();
+    let cancellationStarted = false;
     const body = new Stream({
       start(controller) {
         controller.enqueue(new TextEncoder().encode('data: {"type":"fixture.first"}\n\n'));
       },
       async cancel() {
-        await new Promise(resolve => setTimeout(resolve, 10));
+        cancellationStarted = true;
+        await cancellation.promise;
         steps.push('cancelled first response');
       },
     });
@@ -504,6 +507,10 @@ describe('createUpstreamSseReader', () => {
     });
 
     const running = reader.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cancellationStarted).toBe(true);
+    expect(steps).toEqual([]);
+    cancellation.resolve();
     await vi.runAllTimersAsync();
     await running;
 
