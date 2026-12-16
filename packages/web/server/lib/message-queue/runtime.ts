@@ -205,7 +205,7 @@ const queuedItemInputSchema = z.unknown().transform((value): QueuedItemInput => 
   item.sendConfig = sendConfig ?? {};
   if (goal) item.goal = goal;
   if (provenance) {
-    item.scheduledTask = { projectId, taskId };
+    item.scheduledTask = provenance.scheduled === true ? { projectId, taskId, scheduled: true } : { projectId, taskId };
     const agent = asNonEmptyString(hasReadableFields(raw.sendConfig) ? raw.sendConfig.agent : undefined);
     if (agent) item.sendConfig.agent = agent;
   }
@@ -248,7 +248,7 @@ const toPublicItem = (item: QueuedItem) => {
   }
   publicItem.sendConfig = { ...item.sendConfig };
   if (item.goal) publicItem.goal = { ...item.goal };
-  if (item.scheduledTask) publicItem.scheduledTask = { ...item.scheduledTask };
+  if (item.scheduledTask) publicItem.scheduledTask = { projectId: item.scheduledTask.projectId, taskId: item.scheduledTask.taskId };
   return Object.assign(publicItem, { attachments: publicItem.attachments, sendConfig: publicItem.sendConfig });
 };
 

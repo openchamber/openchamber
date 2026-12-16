@@ -68,7 +68,7 @@ const createSharedProjectConfigRuntime = (initialTask) => {
       updatedAt: Date.now(),
     };
     // Mirror normalizeState: explicit undefined clears optional numeric fields.
-    for (const key of ['nextRunAt', 'lastRunAt', 'lastDurationMs', 'lastScheduledFor', 'lastError', 'lastSessionId']) {
+    for (const key of ['nextRunAt', 'lastRunAt', 'lastDurationMs', 'lastScheduledFor', 'lastError', 'lastSessionId', 'runningOwner']) {
       if (Object.prototype.hasOwnProperty.call(patch, key) && patch[key] === undefined) {
         delete nextState[key];
       }
@@ -77,21 +77,28 @@ const createSharedProjectConfigRuntime = (initialTask) => {
       ...currentTask,
       state: nextState,
     };
+    if (currentTask.state.lastStatus !== 'running') delete currentTask.state.runningOwner;
     return currentTask;
   };
 
   return {
+    getTask: () => structuredClone(currentTask),
     listScheduledTasks: vi.fn(async () => [structuredClone(currentTask)]),
     reconcileLoopTasks: vi.fn(async () => [structuredClone(currentTask)]),
     updateScheduledTaskState: vi.fn(async (_pid, _tid, patch) => {
       const task = applyPatch(patch);
       return { task: structuredClone(task), updated: true };
     }),
-    updateScheduledTaskStateIf: vi.fn(async (_pid, _tid, predicate, patch) => {
+    updateScheduledTaskStateIf: vi.fn(async (_pid, _tid, predicate, patch, options) => {
       if (!predicate(currentTask)) {
         return { task: structuredClone(currentTask), updated: false };
       }
+      const consumedOnce = currentTask.enabled && currentTask.schedule.kind === 'once' && options?.consumeOnce(currentTask);
       const task = applyPatch(patch);
+      if (consumedOnce) {
+        task.enabled = false;
+        delete task.state.nextRunAt;
+      }
       return { task: structuredClone(task), updated: true };
     }),
     upsertScheduledTask: vi.fn(async (_pid, input) => {
@@ -108,6 +115,7 @@ const createRuntimeDeps = (projectConfigRuntime) => ({
   buildOpenCodeUrl: () => 'http://127.0.0.1:9999/',
   getOpenCodeAuthHeaders: () => ({}),
   waitForOpenCodeReady: async () => {},
+  readProcessInstance: async (pid) => (pid === process.pid ? 'local-server' : null),
   emitTaskRunEvent: vi.fn(),
   setSessionAutoAccept: async () => {},
   logger: { info: () => {}, warn: () => {}, error: () => {} },
@@ -579,5 +587,286 @@ describe('issue 8196: a task armed before the machine slept runs on time after w
     expect(opencode.sessionCreates[0]).toBeLessThanOrEqual(UTC(2026, 0, 2, 10, 0, 3));
 
     runtimes.forEach((runtime) => runtime.stop());
+  });
+});
+
+describe('issue 8602: cold-start slack preservation and interrupted running task reconciliation', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    opencode.sessionCreates.length = 0;
+    installOpenCodeFetch();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ['once (with persisted nextRunAt)', { kind: 'once', date: '2026-01-01', time: '15:00' }, UTC(2026, 0, 1, 15, 0, 0)],
+    ['once (without persisted nextRunAt)', { kind: 'once', date: '2026-01-01', time: '15:00' }, undefined],
+    ['daily', { kind: 'daily', times: ['15:00'] }, UTC(2026, 0, 1, 15, 0, 0)],
+    ['weekly', { kind: 'weekly', times: ['15:00'], weekdays: [4] }, UTC(2026, 0, 1, 15, 0, 0)],
+  ])('preserves an imminent future %s task inside the 5s slack window on cold startup', async (_label, schedule, persistedNext) => {
+    // 2026-01-01 is Thursday (weekday 4). Cold start at 14:59:58 (2s before 15:00:00).
+    vi.setSystemTime(UTC(2026, 0, 1, 14, 59, 58));
+    const task = makeTask(schedule);
+    if (persistedNext !== undefined) task.state.nextRunAt = persistedNext;
+    const projectConfigRuntime = createSharedProjectConfigRuntime(task);
+
+    const runtime = createScheduledTasksRuntime(createRuntimeDeps(projectConfigRuntime));
+    await runtime.start();
+
+    expect(projectConfigRuntime.getTask().state.nextRunAt).toBe(UTC(2026, 0, 1, 15, 0, 0));
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(opencode.sessionCreates).toHaveLength(1);
+    runtime.stop();
+  });
+
+  it.each([0, 2])('does not catch up a once or daily slot at +%ss on cold start', async (lateSeconds) => {
+    vi.setSystemTime(UTC(2026, 0, 1, 15, 0, lateSeconds));
+    const onceTask = makeTask({ kind: 'once', date: '2026-01-01', time: '15:00' });
+    onceTask.state.nextRunAt = UTC(2026, 0, 1, 15, 0, 0);
+    const onceStore = createSharedProjectConfigRuntime(onceTask);
+    const onceRuntime = createScheduledTasksRuntime(createRuntimeDeps(onceStore));
+    await onceRuntime.start();
+    expect(onceStore.getTask().state.nextRunAt).toBeUndefined();
+
+    const dailyTask = makeTask({ kind: 'daily', times: ['15:00'] });
+    dailyTask.state.nextRunAt = UTC(2026, 0, 1, 15, 0, 0);
+    const dailyStore = createSharedProjectConfigRuntime(dailyTask);
+    const dailyRuntime = createScheduledTasksRuntime(createRuntimeDeps(dailyStore));
+    await dailyRuntime.start();
+    expect(dailyStore.getTask().state.nextRunAt).toBe(UTC(2026, 0, 2, 15, 0, 0));
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(opencode.sessionCreates).toHaveLength(0);
+
+    onceRuntime.stop();
+    dailyRuntime.stop();
+  });
+
+  it('does not mistake a persisted slot for an armed timer when the task list loads during startup', async () => {
+    const due = UTC(2026, 0, 1, 15, 0, 0);
+    vi.setSystemTime(due + 2_000);
+    const task = makeTask({ kind: 'once', date: '2026-01-01', time: '15:00' });
+    task.state.nextRunAt = due;
+    const store = createSharedProjectConfigRuntime(task);
+    const write = store.updateScheduledTaskState.getMockImplementation();
+    const enteredWrite = Promise.withResolvers();
+    const finishWrite = Promise.withResolvers();
+    store.updateScheduledTaskState.mockImplementationOnce(async (...args) => {
+      enteredWrite.resolve();
+      await finishWrite.promise;
+      return write(...args);
+    });
+    const runtime = createScheduledTasksRuntime(createRuntimeDeps(store));
+    const startup = runtime.start();
+    try {
+      await enteredWrite.promise;
+      const [listed] = await runtime.syncProject('p1');
+      expect(listed.state.nextRunAt).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(opencode.sessionCreates).toHaveLength(0);
+    } finally {
+      finishWrite.resolve();
+      await startup;
+      runtime.stop();
+    }
+  });
+
+  it.each([-2, 0])('uses the snapshot clock at %s seconds from due while an earlier task waits for owner inspection', async (offset) => {
+    const due = UTC(2026, 0, 1, 15, 0);
+    vi.setSystemTime(due + offset * 1_000);
+    const pending = makeTask({ kind: 'once', date: '2026-01-01', time: '15:00' });
+    const interrupted = { ...makeTask({ kind: 'daily', time: '14:00' }), id: 'interrupted' };
+    interrupted.state = { ...interrupted.state, lastStatus: 'running', runningOwner: { pid: 77777, instance: 'old' } };
+    const pendingStore = createSharedProjectConfigRuntime(pending);
+    const interruptedStore = createSharedProjectConfigRuntime(interrupted);
+    const storeFor = (id) => id === interrupted.id ? interruptedStore : pendingStore;
+    const list = async () => [interruptedStore.getTask(), pendingStore.getTask()];
+    const runtime = createScheduledTasksRuntime({
+      ...createRuntimeDeps({
+        listScheduledTasks: list, reconcileLoopTasks: list,
+        updateScheduledTaskState: (pid, id, patch) => storeFor(id).updateScheduledTaskState(pid, id, patch),
+        updateScheduledTaskStateIf: (pid, id, ...args) => storeFor(id).updateScheduledTaskStateIf(pid, id, ...args),
+        upsertScheduledTask: (pid, task) => storeFor(task.id).upsertScheduledTask(pid, task),
+      }),
+      readProcessInstance: async (pid) => {
+        if (pid === process.pid) return 'local-server';
+        vi.setSystemTime(due + 2_000);
+        return null;
+      },
+    });
+    try {
+      await runtime.start();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(opencode.sessionCreates).toHaveLength(offset < 0 ? 1 : 0);
+    } finally {
+      runtime.stop();
+    }
+  });
+
+  it.each(['unchanged', 'retargeted', 'retargeted and rescheduled'])('reconciles an interrupted new-session once task (%s) after PID reuse', async (edit) => {
+    vi.setSystemTime(UTC(2026, 0, 1, 15, 1, 0));
+    const due = UTC(2026, 0, 1, 15, 0, 0);
+    const task = makeTask({ kind: 'once', date: '2026-01-01', time: '15:00' });
+    task.state = {
+      ...task.state,
+      lastStatus: 'running',
+      lastRunAt: due,
+      lastScheduledFor: due,
+      runningOwner: { pid: 77777, instance: 'linux:boot:old-start' },
+    };
+    if (edit === 'retargeted') task.targetSessionId = 'ses_new_target';
+    const projectConfigRuntime = createSharedProjectConfigRuntime(task);
+
+    // PID 77777 is now reused by a different process instance.
+    const runtime = createScheduledTasksRuntime({
+      ...createRuntimeDeps(projectConfigRuntime),
+      readProcessInstance: async () => {
+        if (edit === 'retargeted and rescheduled') {
+          await projectConfigRuntime.upsertScheduledTask('p1', {
+            ...task, targetSessionId: 'ses_new_target', schedule: { ...task.schedule, time: '16:00' },
+          });
+        }
+        return 'linux:boot:reused-start';
+      },
+    });
+    await runtime.start();
+
+    const reconciled = projectConfigRuntime.getTask();
+    const rescheduled = edit === 'retargeted and rescheduled';
+    expect(reconciled.enabled).toBe(rescheduled);
+    expect(reconciled.targetSessionId).toBe(edit === 'unchanged' ? undefined : 'ses_new_target');
+    expect(reconciled.state.lastStatus).toBe('error');
+    expect(reconciled.state.lastError).toMatch(/interrupted/i);
+    expect(reconciled.state.runningOwner).toBeUndefined();
+    expect(reconciled.state.nextRunAt).toBe(rescheduled ? UTC(2026, 0, 1, 16, 0) : undefined);
+    expect(projectConfigRuntime.upsertScheduledTask).toHaveBeenCalledTimes(rescheduled ? 1 : 0);
+    expect(runtime.getStatus().runningScheduledTasksCount).toBe(0);
+    runtime.stop();
+  });
+
+  it('reconciles an interrupted recurring task and keeps it enabled for its next cycle', async () => {
+    vi.setSystemTime(UTC(2026, 0, 1, 15, 1, 0));
+    const due = UTC(2026, 0, 1, 15, 0, 0);
+    const task = makeTask({ kind: 'daily', times: ['15:00'] });
+    task.state = {
+      ...task.state,
+      lastStatus: 'running',
+      lastRunAt: due,
+      lastScheduledFor: due,
+      runningOwner: { pid: 77777, instance: 'linux:boot:dead' },
+    };
+    const projectConfigRuntime = createSharedProjectConfigRuntime(task);
+
+    const runtime = createScheduledTasksRuntime({
+      ...createRuntimeDeps(projectConfigRuntime),
+      readProcessInstance: async () => null,
+    });
+    await runtime.start();
+
+    const reconciled = projectConfigRuntime.getTask();
+    expect(reconciled.enabled).toBe(true);
+    expect(reconciled.state.lastStatus).toBe('error');
+    expect(reconciled.state.lastError).toMatch(/interrupted/i);
+    expect(reconciled.state.runningOwner).toBeUndefined();
+    expect(reconciled.state.nextRunAt).toBe(UTC(2026, 0, 2, 15, 0, 0));
+    runtime.stop();
+  });
+
+  it.each(['linux:boot:live-peer', undefined])('preserves a live owner with fingerprint %s and skips unreadable owners', async (instance) => {
+    vi.setSystemTime(UTC(2026, 0, 1, 16, 0, 0));
+    const due = UTC(2026, 0, 1, 15, 0, 0);
+    const baseState = {
+      createdAt: UTC(2026, 0, 1, 0, 0, 0),
+      updatedAt: due,
+      lastStatus: 'running',
+      lastRunAt: due,
+      lastScheduledFor: due,
+      runningOwner: { pid: 55555, instance },
+    };
+
+    const liveStore = createSharedProjectConfigRuntime({ ...makeTask({ kind: 'once', date: '2026-01-01', time: '15:00' }), state: { ...baseState } });
+    const liveRuntime = createScheduledTasksRuntime({
+      ...createRuntimeDeps(liveStore),
+      readProcessInstance: async (pid) => (pid === 55555 ? 'linux:boot:live-peer' : null),
+    });
+    await liveRuntime.start();
+    expect(liveStore.getTask().enabled).toBe(true);
+    expect(liveStore.getTask().state.lastStatus).toBe('running');
+    expect(liveStore.getTask().state.runningOwner).toEqual({ pid: 55555, instance });
+    liveRuntime.stop();
+
+    const warn = vi.fn();
+    const unreadableStore = createSharedProjectConfigRuntime({ ...makeTask({ kind: 'once', date: '2026-01-01', time: '15:00' }), state: { ...baseState } });
+    const unreadableRuntime = createScheduledTasksRuntime({
+      ...createRuntimeDeps(unreadableStore),
+      logger: { warn, info: vi.fn() },
+      readProcessInstance: async () => { throw new Error('EPERM'); },
+    });
+    await unreadableRuntime.start();
+    expect(unreadableStore.getTask().enabled).toBe(true);
+    expect(unreadableStore.getTask().state.lastStatus).toBe('running');
+    expect(warn).toHaveBeenCalled();
+    unreadableRuntime.stop();
+  });
+
+  it('uses maxRunDurationMs fallback for legacy running state without runningOwner', async () => {
+    const due = UTC(2026, 0, 1, 15, 0, 0);
+    const makeLegacyTask = () => ({
+      ...makeTask({ kind: 'once', date: '2026-01-01', time: '15:00' }),
+      state: {
+        createdAt: UTC(2026, 0, 1, 0, 0, 0),
+        updatedAt: due,
+        lastStatus: 'running',
+        lastRunAt: due,
+        lastScheduledFor: due,
+      },
+    });
+
+    // Within maxRunDurationMs (10 min < 30 min): leave untouched so an older live build is not clobbered.
+    vi.setSystemTime(due + 10 * MINUTE);
+    const freshStore = createSharedProjectConfigRuntime(makeLegacyTask());
+    const freshRuntime = createScheduledTasksRuntime(createRuntimeDeps(freshStore));
+    await freshRuntime.start();
+    expect(freshStore.getTask().state.lastStatus).toBe('running');
+    expect(freshStore.getTask().enabled).toBe(true);
+    freshRuntime.stop();
+
+    // Past maxRunDurationMs (31 min > 30 min): reconcile and consume.
+    vi.setSystemTime(due + 31 * MINUTE);
+    const staleStore = createSharedProjectConfigRuntime(makeLegacyTask());
+    const staleRuntime = createScheduledTasksRuntime(createRuntimeDeps(staleStore));
+    await staleRuntime.start();
+    expect(staleStore.getTask().state.lastStatus).toBe('error');
+    expect(staleStore.getTask().enabled).toBe(false);
+    staleRuntime.stop();
+  });
+
+  it('does not consume a future once task when only a manual run was interrupted', async () => {
+    vi.setSystemTime(UTC(2026, 0, 1, 14, 0, 0));
+    const task = makeTask({ kind: 'once', date: '2026-01-01', time: '15:00' });
+    task.state = {
+      ...task.state,
+      lastStatus: 'running',
+      lastRunAt: UTC(2026, 0, 1, 13, 59, 0),
+      runningOwner: { pid: 77777, instance: 'linux:boot:dead' },
+    };
+    const projectConfigRuntime = createSharedProjectConfigRuntime(task);
+
+    const runtime = createScheduledTasksRuntime({
+      ...createRuntimeDeps(projectConfigRuntime),
+      readProcessInstance: async () => null,
+    });
+    await runtime.start();
+
+    const reconciled = projectConfigRuntime.getTask();
+    expect(reconciled.enabled).toBe(true);
+    expect(reconciled.state.lastStatus).toBe('error');
+    expect(reconciled.state.nextRunAt).toBe(UTC(2026, 0, 1, 15, 0, 0));
+    runtime.stop();
   });
 });

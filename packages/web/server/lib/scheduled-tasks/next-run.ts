@@ -175,3 +175,9 @@ export const unstartedRunAt = (task: ScheduledTask, nowMs = Date.now()) => {
   const due = computeNextRunAt(task, nowMs - 2 * TASK_DUE_SLACK_MS);
   return due !== null && due > nowMs - TASK_DUE_SLACK_MS && due === task.state.nextRunAt && due !== task.state.lastScheduledFor ? due : null;
 };
+
+export const imminentFutureRunAt = (task: ScheduledTask, nowMs = Date.now()) => {
+  if (task.schedule.kind === 'cron') return null;
+  const due = computeNextRunAt(task, nowMs - TASK_DUE_SLACK_MS);
+  return due !== null && due > nowMs && due <= nowMs + TASK_DUE_SLACK_MS && due !== task.state.lastScheduledFor ? due : null;
+};

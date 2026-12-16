@@ -213,6 +213,11 @@ other devices without changing their local `enabled` flag. Consuming a
 one-time occurrence changes local run state only. The task subscription
 announces authored changes and imports after the write.
 
+- Client saves preserve the current run state when either the saved or stored
+  task says it is running. A stale toggle cannot erase an active run's owner
+  or restore a completed run. Only server state writes can set `runningOwner`.
+  Interrupted one-time runs are marked failed and consumed in one conditional
+  write under the project lock; an intervening save keeps its definition.
 - `project-id`, `project-config`, `project-setup`, `worktree-setup`, `session-directory`, `routes`, and `project-directory-runtime` have TypeScript
   implementations and retain their `.js` import specifiers. Setup contracts live
   in `contracts.ts`. Raw shared documents have arbitrary, unvalidated values;

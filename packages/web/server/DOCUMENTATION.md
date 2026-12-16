@@ -40,7 +40,8 @@ it imports.
   recover after missing a patch.
 - Metadata writes arm the goal loop directly, independently of event-stream
   connectivity. A restored connection also settles goals whose idle event was
-  missed. Hidden session ids are learned before their events reach clients.
+  missed. A disconnect cancels the session-list recovery for that connection.
+  Hidden session ids are learned before their events reach clients.
 - The event hub translates the upstream wire vocabulary once. Browser bridges
   forward raw wire payloads and derive synthetic client frames from the
   translated event, using the event's turn start if it precedes local state.

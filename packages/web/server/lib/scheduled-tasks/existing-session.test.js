@@ -757,3 +757,94 @@ describe('eligible targets route', () => {
     expect(listEligibleTargets).not.toHaveBeenCalled();
   });
 });
+
+describe('existing-session waitForOpenCodeReady on scheduled runs', () => {
+  it('awaits waitForOpenCodeReady before validating the target on recurring scheduled runs', async () => {
+    let openCodeReady = false;
+    const waiting = Promise.withResolvers();
+    const ready = Promise.withResolvers();
+    const waitForOpenCodeReady = vi.fn(async () => {
+      waiting.resolve();
+      await ready.promise;
+      openCodeReady = true;
+    });
+    const sessionGet = vi.fn(async ({ sessionID }) => {
+      if (!openCodeReady) throw new Error('OpenCode port is not available');
+      return { id: sessionID, location: { directory: '/repo' } };
+    });
+    const { runtime, messageQueueRuntime, stored } = setup({
+      waitForOpenCodeReady,
+      createClient: () => ({ session: { get: sessionGet } }),
+    });
+
+    const due = Date.parse('2026-10-07T09:00:00Z');
+    const run = runtime.run('project-1', task, 'scheduled', due);
+    await Promise.race([waiting.promise, run]);
+    expect(sessionGet).not.toHaveBeenCalled();
+    expect(messageQueueRuntime.enqueue).not.toHaveBeenCalled();
+    ready.resolve();
+
+    expect(await run).toMatchObject({ ok: true, sessionID: 'ses_target', directory: '/repo' });
+    expect(sessionGet).toHaveBeenCalledOnce();
+    expect(messageQueueRuntime.enqueue).toHaveBeenCalledOnce();
+    expect(stored().state.lastStatus).toBe('queued');
+  });
+
+  it('records failed and releases the admission slot when waitForOpenCodeReady rejects', async () => {
+    const waitForOpenCodeReady = vi.fn(async () => {
+      throw new Error('OpenCode did not become ready');
+    });
+    const sessionGet = vi.fn();
+    const { runtime, messageQueueRuntime, stored } = setup({
+      waitForOpenCodeReady,
+      createClient: () => ({ session: { get: sessionGet } }),
+    });
+
+    const result = await runtime.run('project-1', task, 'scheduled', Date.parse('2026-10-07T09:00:00Z'));
+
+    expect(result).toMatchObject({ ok: false, error: 'OpenCode did not become ready' });
+    expect(sessionGet).not.toHaveBeenCalled();
+    expect(messageQueueRuntime.enqueue).not.toHaveBeenCalled();
+    expect(stored().state.lastStatus).toBe('failed');
+    expect(runtime.pendingAdmissions()).toBe(0);
+  });
+
+  it.each([false, true])('Pause cancels an admission waiting for OpenCode even if resumed before readiness (%s)', async (resume) => {
+    const waiting = Promise.withResolvers();
+    const ready = Promise.withResolvers();
+    const { runtime, projectConfigRuntime, messageQueueRuntime, stored } = setup({
+      waitForOpenCodeReady: () => {
+        waiting.resolve();
+        return ready.promise;
+      },
+    });
+    const service = createScheduledTaskService({
+      projectConfigRuntime,
+      scheduledTasksRuntime: { validateTarget: runtime.validateTarget, cancelWaitingPrompt: runtime.cancel, syncProject: () => projectConfigRuntime.listScheduledTasks() },
+      readSettingsFromDiskMigrated: async () => ({ projects: [{ id: 'project-1', path: '/repo' }] }), sanitizeProjects: (projects) => projects,
+    });
+    const run = runtime.run('project-1', task, 'scheduled', Date.parse('2026-10-07T09:00:00Z'));
+    try {
+      await waiting.promise;
+      expect(await service.setEnabled('project-1', task.id, false)).toMatchObject({ enabled: false });
+      if (resume) await service.setEnabled('project-1', task.id, true);
+    } finally {
+      ready.resolve();
+    }
+    expect(await run).toMatchObject({ ok: false, skipped: true });
+    expect(messageQueueRuntime.enqueue).not.toHaveBeenCalled();
+    if (!resume) {
+      expect(await runtime.run('project-1', stored(), 'manual')).toMatchObject({ ok: true });
+      await expect(runtime.beforeSend('ses_target', '/repo', messageQueueRuntime.enqueue.mock.calls[0][2])).resolves.toBeUndefined();
+    }
+  });
+
+  it('refuses an automatic item before send if another server paused the task', async () => {
+    const { runtime, projectConfigRuntime, messageQueueRuntime, stored } = setup();
+    expect(await runtime.run('project-1', task, 'scheduled', Date.parse('2026-10-07T09:00:00Z'))).toMatchObject({ ok: true });
+    await projectConfigRuntime.upsertScheduledTask('project-1', { ...stored(), enabled: false });
+    await expect(runtime.beforeSend('ses_target', '/repo', messageQueueRuntime.enqueue.mock.calls[0][2])).rejects.toMatchObject({
+      statusCode: 409, message: 'Scheduled task is paused',
+    });
+  });
+});

@@ -255,6 +255,32 @@ describe('scheduled task items', () => {
     await second.runtime.flush();
   });
 
+  it('passes a timer item to the paused-task send guard after restart', async () => {
+    const first = createRuntime();
+    first.openCode.state.active = { [SESSION]: { type: 'running' } };
+    await first.runtime.enqueue(SESSION, DIRECTORY, scheduled('project-1', {
+      scheduledTask: { projectId: 'project-1', taskId: 'task-1', scheduled: true },
+    }));
+    first.runtime.stop();
+    await first.runtime.flush();
+
+    const second = createRuntime({
+      dataDir: first.dataDir,
+      beforeScheduledTaskSend: async (_session, _directory, item) => {
+        if (item.scheduledTask.scheduled) throw Object.assign(new Error('Scheduled task is paused'), { statusCode: 409 });
+      },
+    });
+    await second.runtime.load();
+    second.runtime.start();
+    try {
+      await vi.waitFor(() => expect(second.runtime.sessionSnapshot(SESSION).items).toEqual([]));
+      expect(second.openCode.state.sent).toEqual([]);
+    } finally {
+      second.runtime.stop();
+      await second.runtime.flush();
+    }
+  });
+
   it.each([404, 409])('drops a target refusal %s without holding ordinary items behind it', async (statusCode) => {
     const results = [];
     const { runtime, openCode } = createRuntime({

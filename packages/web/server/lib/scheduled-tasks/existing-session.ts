@@ -3,12 +3,14 @@ import path from 'node:path';
 import { z } from 'zod';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { asNonEmptyString } from '../shared/guards.js';
+import { isString } from '../shared/object-guards.js';
 import { expandSnippets } from '../snippets/snippets.js';
 import type { OpenCode } from '@opencode/client';
 import type { ScheduledTask, ScheduledTaskConfig, ScheduledTaskInput, ScheduledTaskStatePatch, ScheduledTaskStatus, SessionProject } from '../projects/contracts.js';
 import type { createMessageQueueRuntime } from '../message-queue/runtime.js';
 import type { createChatsScope } from './chats-scope.js';
 import type { resolvePrimaryWorktreeRoot } from '../git/service.js';
+import type { createOpenCodeLifecycleRuntime } from '../opencode/lifecycle.js';
 import { retryNote } from './once-delivery.js';
 import { isCommandPrompt, runTaskCheck, withCheckContext, type RunCheckCommand } from './run-check.js';
 
@@ -21,6 +23,7 @@ export interface ExistingSessionDependencies {
   resolvePrimaryWorktreeRoot?: typeof resolvePrimaryWorktreeRoot | null;
   isSessionArchived?: (sessionID: string) => boolean | Promise<boolean>;
   isTrustedDirectory?: ((directory: string) => Promise<boolean>) | undefined;
+  waitForOpenCodeReady?: ReturnType<typeof createOpenCodeLifecycleRuntime>['waitForOpenCodeReady'] | null;
   emitTaskRunEvent?: (event: ExistingSessionTaskRunEvent) => void;
   runCheckCommand?: RunCheckCommand | null;
   assertCheckAllowed?: (projectId: string, task: ScheduledTask) => Promise<void>;
@@ -37,6 +40,7 @@ export interface ExistingSessionTaskRunEvent {
 export interface ScheduledTaskProvenance {
   projectId: string;
   taskId: string;
+  scheduled?: true;
 }
 
 export interface EligibleScheduledTarget {
@@ -54,8 +58,10 @@ const hasReadableError = (value: unknown): value is {
 const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
 const isTargetCandidate = (value: unknown): value is { sessionId?: unknown; directory?: unknown } => value !== null && value !== undefined;
 
-export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueRuntime, createClient, listProjects, chatsScope, resolvePrimaryWorktreeRoot, isSessionArchived, emitTaskRunEvent, runCheckCommand = null, assertCheckAllowed, isTrustedDirectory }: ExistingSessionDependencies) => {
-  const admissions = new Set<string>();
+export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueRuntime, createClient, listProjects, chatsScope, resolvePrimaryWorktreeRoot, isSessionArchived, waitForOpenCodeReady = null, emitTaskRunEvent, runCheckCommand = null, assertCheckAllowed, isTrustedDirectory }: ExistingSessionDependencies) => {
+  const admissions = new Map<string, { cancelled: boolean }>();
+  const readTask = async (projectId: string, taskId: string) =>
+    (await projectConfigRuntime.listScheduledTasks(projectId)).find((task) => task.id === taskId);
 
   const ownsDirectory = async (project: SessionProject | undefined, directory: string) => {
     if (!project || !directory) return false;
@@ -144,21 +150,36 @@ export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueR
       }
       return { ok: false, queued: true, error: 'task is already queued' };
     }
-    admissions.add(key);
+    const admission = { cancelled: false };
+    admissions.set(key, admission);
+    const scheduled = reason === 'scheduled';
+    const canAdmit = (candidate: ScheduledTask) => !admission.cancelled
+      && candidate.targetSessionId === task.targetSessionId && (!scheduled || candidate.enabled);
+    const stillCurrent = async () => {
+      const current = await readTask(projectId, task.id);
+      return current !== undefined && canAdmit(current);
+    };
     let admitted = false;
     try {
-      if (reason === 'scheduled') {
+      if (scheduled) {
         const claim = await projectConfigRuntime.updateScheduledTaskStateIf(projectId, task.id,
-          (candidate) => candidate.enabled && (task.schedule.kind !== 'once' || sameSchedule(candidate, task)) && (!isFiniteNumber(candidate.state?.lastScheduledFor) || Math.abs(candidate.state.lastScheduledFor - (scheduledFor === undefined ? Number.NaN : scheduledFor)) > 5_000),
+          (candidate) => canAdmit(candidate) && (task.schedule.kind !== 'once' || sameSchedule(candidate, task)) && (!isFiniteNumber(candidate.state?.lastScheduledFor) || Math.abs(candidate.state.lastScheduledFor - (scheduledFor === undefined ? Number.NaN : scheduledFor)) > 5_000),
           { lastScheduledFor: scheduledFor, waitingForFolder: undefined, nextRunAt: undefined, ...claimed });
         if (!claim.updated) return { ok: false, skipped: true };
       }
+      if (waitForOpenCodeReady) {
+        await waitForOpenCodeReady(10_000, 250);
+      }
+      if (admission.cancelled) return { ok: false, skipped: true };
       const { directory } = await validateTarget(projectId, task.targetSessionId);
+      if (!await stillCurrent()) return { ok: false, skipped: true };
       let checkContext: string | null = null;
       if (task.execution.check) {
         if (!runCheckCommand) throw new OpenChamberControlError('Scheduled task checks are unavailable on this server', 503);
         await assertCheckAllowed?.(projectId, task);
+        if (admission.cancelled) return { ok: false, skipped: true };
         const check = await runTaskCheck(runCheckCommand, task.execution.check, directory);
+        if (!await stillCurrent()) return { ok: false, skipped: true };
         if (check.kind === 'skip') {
           const updated = await record(projectId, task.id, 'skipped', check.reason, triggeredAt);
           return { ok: false, status: 'skipped' as const, error: check.reason, task: updated };
@@ -170,7 +191,8 @@ export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueR
         providerID: task.execution.providerID, modelID: task.execution.modelID,
         agent: task.execution.agent, variant: task.execution.variant,
       };
-      const scheduledTask = { projectId, taskId: task.id };
+      const scheduledTask: ScheduledTaskProvenance = { projectId, taskId: task.id };
+      if (scheduled) scheduledTask.scheduled = true;
       const expanded = expandSnippets(task.execution.prompt, directory);
       await messageQueueRuntime.enqueue(task.targetSessionId, directory, {
         content: task.execution.prompt,
@@ -183,11 +205,16 @@ export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueR
         lastSessionId: task.targetSessionId, updatedAt: Date.now(),
       };
       if (claimed.sendRetry) admittedState.nextRunAt = undefined;
-      const result = await projectConfigRuntime.updateScheduledTaskState(projectId, task.id, admittedState);
+      const result = await projectConfigRuntime.updateScheduledTaskStateIf(projectId, task.id, canAdmit, admittedState);
+      if (!result.updated || admission.cancelled) {
+        await messageQueueRuntime.cancelScheduledTask(projectId, task.id);
+        return { ok: false, skipped: true };
+      }
       emitTaskRunEvent?.({ projectID: projectId, taskID: task.id, status: 'queued', ranAt: Date.now(), sessionID: task.targetSessionId });
       return { ok: true, task: result.task, sessionID: task.targetSessionId, directory };
     } catch (error) {
       if (admitted) await messageQueueRuntime.cancelScheduledTask(projectId, task.id);
+      if (admission.cancelled) return { ok: false, skipped: true };
       const queued = hasReadableError(error) && error.status === 409 && error.message === 'task is already queued';
       let updated: ScheduledTask | null = task;
       try {
@@ -204,17 +231,26 @@ export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueR
   };
 
   const beforeSend = async (sessionId: string, directory: string, item: { scheduledTask: ScheduledTaskProvenance }) => {
-    const { projectId, taskId } = item.scheduledTask;
-    const task = (await projectConfigRuntime.listScheduledTasks(projectId)).find((entry) => entry.id === taskId);
-    if (!task || task.targetSessionId !== sessionId) throw new OpenChamberControlError('Scheduled task target changed or was removed', 409);
+    const { projectId, taskId, scheduled } = item.scheduledTask;
+    const assertCurrent = async () => {
+      const task = await readTask(projectId, taskId);
+      if (!task || task.targetSessionId !== sessionId) throw new OpenChamberControlError('Scheduled task target changed or was removed', 409);
+      if (scheduled && !task.enabled) throw new OpenChamberControlError('Scheduled task is paused', 409);
+    };
+    await assertCurrent();
     const target = await validateTarget(projectId, sessionId);
     if (target.directory !== directory) throw new OpenChamberControlError('Scheduled target moved', 409);
+    if (scheduled) await assertCurrent();
   };
 
   return {
     validateTarget, listEligibleTargets, run, beforeSend,
     pendingAdmissions: () => admissions.size,
     result: ({ projectId, taskId }: ScheduledTaskProvenance, status: ScheduledTaskStatus, cause?: unknown) => record(projectId, taskId, status, status === 'queued' && cause ? retryNote(String(cause)) : cause),
-    cancel: (projectId: string, taskId: ScheduledTaskInput['id']) => messageQueueRuntime.cancelScheduledTask(projectId, taskId),
+    cancel: (projectId: string, taskId: ScheduledTaskInput['id']) => {
+      const admission = isString(taskId) ? admissions.get(`${projectId}:${taskId}`) : undefined;
+      if (admission) admission.cancelled = true;
+      return messageQueueRuntime.cancelScheduledTask(projectId, taskId);
+    },
   };
 };

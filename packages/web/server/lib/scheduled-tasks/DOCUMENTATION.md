@@ -93,9 +93,13 @@ needs nothing from OpenCode, reaches any CLI the user has (`gh`, `sentry-cli`,
 
 A run starts up to two seconds after it is due, `computeNextRunAt` skips times
 less than five seconds away, and every read of the task list syncs the project
-and replaces its timers. A sync in that gap keeps the run that was armed and not
-claimed yet (`unstartedRunAt`); computing only the next future run moved a
-recurring task to its next time and dropped a one-time task for good.
+and replaces its timers. A live sync in that gap keeps the run that was armed
+and not claimed yet (`unstartedRunAt`); computing only the next future run moved
+a recurring task to its next time and dropped a one-time task for good. When
+there is no armed slot to keep, including on cold startup, the sync preserves
+an unclaimed slot inside the five-second slack window only if it is strictly in
+the future when the project task list is loaded. A slow owner check on another
+task cannot make that slot count as downtime.
 
 ### Why a task timer wakes every minute
 
@@ -323,6 +327,21 @@ in shared project config under the project write lock:
   set from a prior claim).
 - Claiming always writes `nextRunAt` (including `undefined`) so a past once-slot
   is cleared when there is no following occurrence.
+- New-session runs record `state.runningOwner` (`pid` and native `instance`
+  fingerprint from `process-instance.ts`) while `lastStatus` is `'running'`. The
+  field is server-owned (ignored on client saves and cleared whenever
+  `lastStatus` leaves `'running'`). During project sync, a task left in
+  `lastStatus: 'running'` outside `runningTaskKeys` is reconciled to `'error'`
+  when its owning process is dead or its PID was reused, leaving live peer
+  owners untouched and failing closed if process inspection throws. An owner
+  whose fingerprint could not be recorded must have an absent PID. Legacy runs
+  with no owner need a recorded start older than `maxRunDurationMs`.
+  The recorded owner still identifies the run after a task is retargeted. A
+  claimed `once` occurrence is disabled in the same conditional write that
+  records the error, if the current schedule still names that occurrence. The
+  task's synced enablement intent is preserved.
+  Recurring tasks and interrupted manual runs of future `once` tasks keep their
+  next slot.
 
 Manual `runNow` does not claim a schedule occurrence. It also runs paused
 (`enabled: false`) tasks — that is the point of the button — while scheduled
@@ -332,7 +351,11 @@ dispatches still skip disabled tasks, and completion never re-arms a paused task
 
 `targetSessionId` sends to an existing session instead of creating one.
 `existing-session.ts` validates changed or enabled targets on save, and all
-targets on admission and send. A paused task can keep a stale target. The
+targets on admission and send. Admission waits for OpenCode to publish its
+port and pass its readiness check before validating the target, so a task due
+during boot can still reach its session. Pausing invalidates a pending admission
+and cancels queued prompts. Run now can still admit a new prompt on a paused task.
+A paused task can keep a stale target. The
 target must be active and belong to the task project or its linked worktree.
 Another registered project owns its exact checkout. Chats targets must remain
 inside the chats scope. Missing targets return 404; archived or foreign targets
