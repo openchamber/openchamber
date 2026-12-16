@@ -33,7 +33,6 @@ import { useChatColumnControls } from './column/useChatColumnControls';
 import { useChatSearch } from './column/useChatSearch';
 import { useColumnAutoReadAloud } from './column/useColumnAutoReadAloud';
 import { useColumnHistory } from './column/useColumnHistory';
-import { LeadWatchHistory } from './column/LeadActivity';
 import { useSeekLeadConversation } from '@/hooks/useLeadView';
 import { LivePartsVisible } from '@/sync/session-message-hooks';
 import { MobileWorkspaceContext } from '@/lib/mobileWorkspaceTabs';
@@ -118,7 +117,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         streamingMessageId,
         activeStreamingPhase,
         hasRenderableSessionSnapshot,
-        activityKey,
         projection,
         allMessages,
         sessionMessages,
@@ -428,9 +426,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                         registerParentSessionBack={registerParentSessionBack}
                     />
                     {!pinned && !draftOpen ? <LeadDigestRow key={currentSessionId ?? ''} visible={visible} sessionId={currentSessionId} directory={effectiveSessionDirectory} compact={useCompactDraftLayout} /> : null}
-                    {activityKey && currentSessionId && active && !draftOpen ? (
-                        <LeadWatchHistory key={activityKey} sessionId={currentSessionId} records={allMessages} />
-                    ) : null}
                     <LivePartsVisible.Provider value={visible}>{sessionSurface}</LivePartsVisible.Provider>
                     {chatSearch.open && currentSessionId && messageSearchEnabled ? (
                         <div className="pointer-events-none absolute inset-e-3 top-2 z-20">

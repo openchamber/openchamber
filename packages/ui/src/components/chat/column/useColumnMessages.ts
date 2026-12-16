@@ -59,7 +59,7 @@ export const useColumnMessages = ({
         if (!currentSessionId) return EMPTY_MESSAGES;
         return isPageWaiting ? holdPendingSynthetic(sessionMessageRecords) : sessionMessageRecords;
     }, [currentSessionId, isPageWaiting, sessionMessageRecords]);
-    const { key, activity, conversation } = useLeadView(currentSessionId, effectiveSessionDirectory);
+    const { conversation } = useLeadView(currentSessionId, effectiveSessionDirectory);
     const live = useSessionSelector(conversation ? currentSessionId : null, effectiveSessionDirectory, selectPublished);
     const published = useGlobalSessionsStore((state) => live === undefined && conversation && currentSessionId
         ? leadPublications(state.entityById.get(currentSessionId)?.metadata) : live ?? undefined);
@@ -104,7 +104,6 @@ export const useColumnMessages = ({
     return {
         streamingMessageId: projection?.background ? null : streamingMessageId,
         activeStreamingPhase: projection?.background ? null : activeStreamingPhase,
-        activityKey: activity ? key : null,
         projection,
         allMessages,
         hasRenderableSessionSnapshot,

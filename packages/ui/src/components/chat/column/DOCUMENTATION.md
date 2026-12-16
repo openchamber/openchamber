@@ -62,7 +62,7 @@ The column binds one shown session to its transcript, composer, navigation, load
 
 ### Why a lead filters inputs before turn projection
 
-The history and streaming projections attach reports to steps and fold earlier answers. A report during the user's turn must not hide that answer, and a later autonomous answer must not replace it. `leadConversation` reads ordered input metadata before either pass. The transcript store, request state and session status keep the full history. The Activity toggle shows that history in the same viewport and reads deferred Watch events while open. The transcript owns events with matching message IDs. Batch IDs only identify excerpts, so their full reports remain readable. Conversation history keeps paging until it reaches a human exchange or the end, even when the latest pages only contain prompts from other sessions.
+The history and streaming projections attach reports to steps and fold earlier answers. A report during the user's turn must not hide that answer, and a later autonomous answer must not replace it. `leadConversation` reads ordered input metadata before either pass. The transcript store, request state and session status keep the full history. Activity shows that history in the same viewport. Neither view fetches or displays a separate Watch report list above the transcript. Conversation history keeps paging until it reaches a human exchange or the end, even when the latest pages only contain prompts from other sessions.
 
 ### Why the digest sends one reply and not one message per click
 
