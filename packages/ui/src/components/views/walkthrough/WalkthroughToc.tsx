@@ -3,7 +3,7 @@ import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { useI18n } from '@/lib/i18n';
-import { summarizeHunkFiles } from '@/lib/walkthrough/model';
+import { summarizeHunkFiles, walkthroughFileIdentity } from '@/lib/walkthrough/model';
 import { changedPathName } from '@/components/views/git/changesTree';
 import type { WalkthroughStopView, WalkthroughView } from '@/lib/walkthrough/model';
 import type { WalkthroughChapterIcon } from '@/lib/walkthrough/types';
@@ -47,7 +47,7 @@ const TocStop = ({
 }) => {
   const { t } = useI18n();
   const files = summarizeHunkFiles(stopView.hunks);
-  const allReviewed = files.length > 0 && Boolean(reviewedPaths) && files.every((file) => reviewedPaths?.has(file.path));
+  const allReviewed = files.length > 0 && stopView.hunks.every((hunk) => reviewedPaths?.has(walkthroughFileIdentity(hunk)));
   const done = allReviewed || isVisited;
 
   return (

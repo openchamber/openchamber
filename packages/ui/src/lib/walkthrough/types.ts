@@ -57,6 +57,8 @@ export interface Walkthrough {
 export interface WalkthroughHunk {
   id: string;
   path: string;
+  fileKey?: string;
+  legacyPath?: string;
   oldPath: string | null;
   status: 'added' | 'deleted' | 'modified' | 'renamed';
   scope: string;

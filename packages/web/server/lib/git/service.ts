@@ -16,7 +16,7 @@ import { fingerprintRemoteUrl } from '../source-control/url-redaction.js';
 import { readWorktreeDirectorySetting } from '../opencode/config-files.js';
 import { readProjectStartCommand } from '../opencode/project-start-command.js';
 import { carryProjectFiles } from '../node-self/project-files.js';
-import { normalizeGitOutputPath } from './output-path.js';
+import { normalizeGitOutputPath, readUtf8Names } from './output-path.js';
 import { readStatusLayoutSeparately, runRepositoryProbe } from './status-layout.js';
 import { stripGitStartupWarnings } from './startup-warnings.js';
 import { DIRECTORY_UNREACHABLE, directoryReachability, directoryUnreachableError } from '../directory-reachability/index.js';
@@ -45,6 +45,7 @@ import { createRemoteProvisioning } from './remote-provisioning.js';
 import { contributorProvenanceResult, createWorktreeResume } from './worktree-resume.js';
 import { assertValidBranchName, cleanBranchName, existingBranchLocalRefs, parseRemoteBranchRef } from './existing-branch-refs.js';
 import { createStashOperations } from './stash.js';
+import { patchLinePath } from './patch-paths.js';
 import { decodeDetectedText } from '../fs/text-encoding.js';
 import { RESOLVED_WORKTREE_START_COMMIT } from './service-contracts.js';
 import { assertPathHasNoMergeConflict, readPathDiffShowingConflictAgainstHead } from './conflict-diff.js';
@@ -3054,16 +3055,14 @@ async function readDiff({ repoRoot, git }: RepositoryGitContext, fileContext: Gi
 
 export async function listUntrackedPaths(directory: string) {
   const { repoRoot } = await createRepositoryGitContext(directory);
-  const result = await runGitCommand(repoRoot, [
+  const result = await execFileAsync(getGitBinary(), [
     'ls-files',
     '--others',
     '--exclude-standard',
-  ]);
-  if (!result.success) return [];
-  return String(result.stdout || '')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean);
+    '-z',
+  ], { cwd: repoRoot, env: await buildGitEnv(repoRoot), encoding: 'buffer', windowsHide: true, maxBuffer: 20 * 1024 * 1024 }).catch(() => null);
+  if (!result) return [];
+  return readUtf8Names(result.stdout);
 }
 
 export async function getUntrackedDiffs(directory: string, filePaths: string[] = [], { concurrency = 8, contextLines = 3 } = {}) {
@@ -3679,39 +3678,6 @@ const HUNK_ACTION_FLAGS = {
   discard: ['--reverse'],
 } satisfies Record<HunkAction, string[]>;
 
-const parsePatchPathToken = (line: string): string | null => {
-  const value = String(line || '').replace(/^(?:-{3}|\+{3})\s+/, '');
-  if (!value || value === '/dev/null') {
-    return null;
-  }
-
-  if (value.startsWith('"')) {
-    let token = '"';
-    let escaped = false;
-    for (let index = 1; index < value.length; index += 1) {
-      const char = value[index];
-      token += char;
-      if (escaped) {
-        escaped = false;
-      } else if (char === '\\') {
-        escaped = true;
-      } else if (char === '"') {
-        break;
-      }
-    }
-
-    try {
-      const parsed: unknown = JSON.parse(token);
-      if (isPrimitiveString(parsed)) return parsed;
-      throw new TypeError('Invalid quoted patch path');
-    } catch {
-      return token.slice(1, token.endsWith('"') ? -1 : undefined);
-    }
-  }
-
-  return value.split('\t', 1)[0] || null;
-};
-
 const normalizePatchTargetPath = (value: string | null) => {
   if (!value || value === '/dev/null') {
     return null;
@@ -3724,7 +3690,7 @@ const extractPatchTargetPath = (patch: string) => {
   const header = firstHunk < 0 ? patch : patch.slice(0, firstHunk);
   const matches = [...header.matchAll(/^(?:-{3}|\+{3})\s+.+$/gm)];
   const realTargets = matches
-    .map((match) => normalizePatchTargetPath(parsePatchPathToken(match[0])))
+    .map((match) => normalizePatchTargetPath(patchLinePath(match[0])))
     .filter(Boolean);
   return realTargets.at(-1) || null;
 };

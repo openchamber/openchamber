@@ -222,7 +222,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
     [branchSource, isCommitScope, isPrScope, readContext, readsChangeRequests, requestedTarget, scope, selectedCommitHash, selectedPr]
   );
   const source = target.source;
-  const commentOrigin = useMemo(() => diffCommentOriginFromTarget(target), [target]);
+  const commentOrigin = useMemo(() => diffCommentOriginFromTarget(target, directory), [directory, target]);
   const { review: changeRequestReview, provider: reviewProvider } = useComparisonReview(prComparison, directory, visible && isPrScope);
   const choosingBranchBase = pendingSourceSelection?.directory === directory
     && pendingSourceSelection.kind === 'branch' && !requestedTarget;
@@ -687,6 +687,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
                 renderSideBySide={renderSideBySide}
                 wrapLines={wrapLines}
                 commentOrigin={commentOrigin}
+                commentDirectory={directory}
                 summary={showToc ? undefined : view.walkthrough.focus}
                 revealRequest={findInWalkthrough.revealRequest}
                 reviewedPaths={walkthroughState.reviewedPaths}

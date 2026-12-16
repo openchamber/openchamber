@@ -9,6 +9,7 @@ interface WalkthroughFindRun {
   key: string;
   stopId: string;
   path: string;
+  identity: string;
   hunks: WalkthroughHunk[];
 }
 
@@ -22,6 +23,7 @@ const runsForStop = (stopId: string, hunks: WalkthroughHunk[]): WalkthroughFindR
     key: findRunKey(stopId, index, run.hunks),
     stopId,
     path: run.path,
+    identity: run.identity,
     hunks: run.hunks,
   }));
 

@@ -217,6 +217,41 @@ describe('generation jobs', () => {
     expect(generateSmallModelText).not.toHaveBeenCalled();
   });
 
+  // A name that is not UTF-8 shows in git's quotes, as a file literally named with them does.
+  it('sends each hunk with the key of its file, so two files shown under one name stay apart', async () => {
+    const patch = [String.raw`"a/\"bad\\200.ts\"" "b/\"bad\\200.ts\""`, String.raw`"a/bad\200.ts" "b/bad\200.ts"`]
+      .map((names) => `diff --git ${names}\n@@ -1 +1 @@\n-one\n+two\n`).join('');
+    getDiff.mockImplementation(async (_dir, options) => (options?.staged ? '' : patch));
+
+    const { hunks } = await getWalkthrough({ directory: '/repo', source: SOURCE });
+
+    expect(hunks.map(({ path, fileKey, legacyPath }) => [path, fileKey, legacyPath])).toEqual([
+      [String.raw`"bad\200.ts"`, String.raw`\"bad\\200.ts\"`, undefined],
+      [String.raw`"bad\200.ts"`, String.raw`bad\200.ts`, undefined],
+    ]);
+  });
+
+  it('offers the previous spelling only for an unchanged file identity', async () => {
+    const escaped = String.raw`caf\303\251.ts`;
+    const hunk = '@@ -1 +1 @@\n-one\n+two\n';
+    const ordinary = `diff --git "a/${escaped}" "b/${escaped}"\n${hunk}`;
+    const compare = async (patch) => {
+      getDiff.mockImplementation(async (_dir, options) => (options?.staged ? '' : patch));
+      const result = await getWalkthrough({ directory: '/repo', source: SOURCE });
+      return result.hunks[0]?.legacyPath;
+    };
+    expect(await compare(ordinary)).toBe(escaped);
+
+    const literal = String.raw`caf\\303\\251.ts`;
+    const modeOnly = `diff --git "a/${literal}" "b/${literal}"\nold mode 100644\nnew mode 100755\n`;
+    expect(await compare(ordinary + modeOnly)).toBeUndefined();
+
+    for (const operation of ['rename', 'copy']) {
+      const moved = `diff --git a/old.ts "b/${escaped}"\n${operation} from old.ts\n${operation} to "${escaped}"\n${hunk}`;
+      expect(await compare(moved)).toBeUndefined();
+    }
+  });
+
   it('passes shallowly checked cache metadata through and keeps malformed anchor failures', async () => {
     generateSmallModelText.mockResolvedValue({ text: RESPONSE });
     await generateWalkthrough({ directory: '/repo', source: SOURCE });

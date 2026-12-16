@@ -1,9 +1,8 @@
 import crypto from 'node:crypto';
-import { constants, createReadStream } from 'node:fs';
+import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import readline from 'node:readline';
 
 import {
   EXT_UNCARRIABLE, INNER_MARGIN_SECONDS, SNAPSHOT_IDENTITY, buildExtUrl, createTransferSession, innerSeconds, line,
@@ -17,6 +16,7 @@ import { SpaceError } from './errors.js';
 import { tail } from './exec-http.js';
 import { requireSpaceId } from './labels.js';
 import { IMAGE_GIT, IMAGE_ONLY_PATH, IMAGE_SH, IMAGE_TIMEOUT, requireSpaceProjectPath } from './layout.js';
+import { conflictedPaths } from './patch-conflicts.js';
 
 const FETCH_TIMEOUT_MS = 10 * 60_000;
 const SNAPSHOT_TIMEOUT_MS = 5 * 60_000;
@@ -295,24 +295,6 @@ export function nameNotAllowedHere(created: string[], all: string[], { platform 
     }
   }
   return null;
-}
-
-async function conflictedPaths(patch: string) {
-  const paths = [];
-  let file = '';
-  const lines = readline.createInterface({ input: createReadStream(patch), crlfDelay: Infinity });
-  try {
-    for await (const text of lines) {
-      if (text.startsWith('+++ b/')) file = text.slice('+++ b/'.length);
-      else if (file !== '' && text.startsWith('+<<<<<<< ')) {
-        paths.push(file);
-        file = '';
-      }
-    }
-  } finally {
-    lines.close();
-  }
-  return reported(paths);
 }
 
 const reported = (paths: string[]): ReportedPaths => {
@@ -1214,7 +1196,7 @@ export function createCodeOut({ git, place, temporaryDirectory = os.tmpdir(), re
       appliedPaths: change.changedPaths,
       remembered: remembered.code === 0,
       nestedRepositories: change.nestedRepositories,
-      conflicted: await conflictedPaths(patch),
+      conflicted: reported(await conflictedPaths(patch)),
     };
   };
 

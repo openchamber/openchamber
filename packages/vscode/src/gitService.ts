@@ -11,6 +11,7 @@ import { readWorktreeDirectorySetting } from '../../web/server/lib/opencode/conf
 import { listWorktreeRows } from './gitWorktreeRows';
 import { createWorktreeRegistry } from '../../web/server/lib/git/worktree-registry.js';
 import { readIsLinkedWorktree } from '../../web/server/lib/git/worktree-type.js';
+import { extractPatchTargetPath } from './gitHunkTarget';
 import { directoryReachability } from '../../web/server/lib/directory-reachability/index.js';
 import { assertPathReachable, directoryExists, realpathOf } from '../../web/server/lib/git/reachable-disk.js';
 import { isContributorForkGitDirectory } from '../../web/server/lib/git/contributor-provenance-storage.js';
@@ -2468,56 +2469,10 @@ const HUNK_ACTION_ARGS: Record<'stage' | 'unstage' | 'discard', string[]> = {
   discard: ['--reverse'],
 };
 
-const parsePatchPathToken = (line: string): string | null => {
-  const value = String(line || '').replace(/^(?:-{3}|\+{3})\s+/, '');
-  if (!value || value === '/dev/null') {
-    return null;
-  }
-
-  if (value.startsWith('"')) {
-    let token = '"';
-    let escaped = false;
-    for (let index = 1; index < value.length; index += 1) {
-      const char = value[index];
-      token += char;
-      if (escaped) {
-        escaped = false;
-      } else if (char === '\\') {
-        escaped = true;
-      } else if (char === '"') {
-        break;
-      }
-    }
-
-    try {
-      return JSON.parse(token) as string;
-    } catch {
-      return token.slice(1, token.endsWith('"') ? -1 : undefined);
-    }
-  }
-
-  return value.split('\t', 1)[0] || null;
-};
-
-const normalizePatchTargetPath = (value: string | null): string | null => {
-  if (!value || value === '/dev/null') {
-    return null;
-  }
-  return value.replace(/^[ab]\//, '').replace(/\\/g, '/');
-};
-
-const extractPatchTargetPath = (patch: string): string | null => {
-  const matches = [...patch.matchAll(/^(?:-{3}|\+{3})\s+.+$/gm)];
-  const realTargets = matches
-    .map((match) => normalizePatchTargetPath(parsePatchPathToken(match[0] ?? '')))
-    .filter((value): value is string => Boolean(value));
-  return realTargets[0] || null;
-};
-
 const getRepoRelativePath = async (directory: string, filePath: string): Promise<string> => {
-  const normalizedFilePath = normalizePath(filePath).replace(/\\/g, '/');
+  const normalizedFilePath = path.normalize(filePath);
   if (!path.isAbsolute(normalizedFilePath)) {
-    return normalizedFilePath.replace(/^\.?\//, '');
+    return normalizedFilePath.split(path.sep).join('/');
   }
 
   const rootResult = await execGit(['rev-parse', '--show-toplevel'], directory);
@@ -2525,8 +2480,8 @@ const getRepoRelativePath = async (directory: string, filePath: string): Promise
     throw new Error(rootResult.stderr || 'Failed to resolve repository root');
   }
 
-  const repoRoot = normalizePath(rootResult.stdout.trim());
-  return path.relative(repoRoot, normalizedFilePath).replace(/\\/g, '/');
+  const repoRoot = rootResult.stdout.replace(/\r?\n$/, '');
+  return path.relative(repoRoot, normalizedFilePath).split(path.sep).join('/');
 };
 
 export async function applyGitHunk(
@@ -2550,7 +2505,7 @@ export async function applyGitHunk(
 
   const repoRelativePath = await getRepoRelativePath(directory, filePath);
   const targetPath = extractPatchTargetPath(patch);
-  if (targetPath && targetPath !== repoRelativePath && targetPath !== filePath.replace(/\\/g, '/')) {
+  if (!targetPath || targetPath !== repoRelativePath) {
     throw new Error('patch target path does not match the requested file');
   }
 

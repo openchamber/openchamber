@@ -138,8 +138,8 @@ export function fileWithDiffCommentOrigin(file: string, origin: DiffCommentOrigi
     return label ? `${file} (${label})` : file;
 }
 
-export function diffCommentOriginFromTarget(target: WalkthroughTarget): DiffCommentOrigin | undefined {
+export function diffCommentOriginFromTarget(target: WalkthroughTarget, directory?: string): DiffCommentOrigin | undefined {
     return 'context' in target
-        ? diffCommentOriginFromSource(target.source, { provider: target.context.provider })
-        : diffCommentOriginFromSource(target.source);
+        ? diffCommentOriginFromSource(target.source, { provider: target.context.provider }, directory)
+        : diffCommentOriginFromSource(target.source, undefined, directory);
 }

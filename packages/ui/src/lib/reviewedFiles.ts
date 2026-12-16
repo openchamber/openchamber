@@ -1,4 +1,5 @@
 import { normalizePath } from '@/lib/pathNormalization';
+import { walkthroughFileIdentity } from '@/lib/walkthrough/model';
 import type { WalkthroughHunk, WalkthroughSource } from '@/lib/walkthrough/types';
 
 export type WorkingTreeSide = 'working' | 'staged';
@@ -14,6 +15,7 @@ export interface ReviewedFileFingerprint {
   meta?: string;
   patchHash?: string;
   walkthroughHash?: string;
+  walkthroughPathVerified?: true;
 }
 
 interface DiffFileLike {
@@ -80,16 +82,22 @@ export const buildWalkthroughFileFingerprints = (
 ): Map<string, ReviewedFileFingerprint> => {
   const byPath = new Map<string, WalkthroughHunk[]>();
   for (const hunk of hunks) {
-    const list = byPath.get(hunk.path);
+    const identity = walkthroughFileIdentity(hunk);
+    const list = byPath.get(identity);
     if (list) list.push(hunk);
-    else byPath.set(hunk.path, [hunk]);
+    else byPath.set(identity, [hunk]);
   }
   const result = new Map<string, ReviewedFileFingerprint>();
   for (const [path, fileHunks] of byPath) {
     const payload = fileHunks
       .map((hunk) => `${hunk.status}\0${hunk.oldPath ?? ''}\0${hunk.patch}`)
       .join('\0\0');
-    result.set(path, { walkthroughHash: hashReviewedContent(payload) });
+    const fingerprint: ReviewedFileFingerprint = { walkthroughHash: hashReviewedContent(payload) };
+    const key = fileHunks[0]?.fileKey;
+    if ((path.includes('\0') || path.includes('\\')) && key !== undefined && fileHunks.every((hunk) => hunk.fileKey === key)) {
+      fingerprint.walkthroughPathVerified = true;
+    }
+    result.set(path, fingerprint);
   }
   return result;
 };
@@ -132,7 +140,7 @@ export const buildDiffFileFingerprint = (
   return patchHash ? { meta, patchHash } : { meta };
 };
 
-export const doesReviewedFingerprintMatch = (
+const doesReviewedFingerprintMatch = (
   stored: ReviewedFileFingerprint,
   current?: ReviewedFileFingerprint,
 ): boolean => {
@@ -153,6 +161,13 @@ export const doesReviewedFingerprintMatch = (
   return true;
 };
 
+export const isUnverifiedEscapedMark = (path: string, stored: ReviewedFileFingerprint) =>
+  path.includes('\\') && stored.walkthroughHash !== undefined && stored.walkthroughPathVerified !== true;
+
+export const isReviewedFile = (path: string, stored: ReviewedFileFingerprint, current: ReviewedFileFingerprint) =>
+  (!isUnverifiedEscapedMark(path, stored) || stored.walkthroughHash === current.walkthroughHash)
+  && doesReviewedFingerprintMatch(stored, current);
+
 export const mergeReviewedFingerprint = (
   stored: ReviewedFileFingerprint,
   current: ReviewedFileFingerprint,
@@ -169,6 +184,10 @@ export const mergeReviewedFingerprint = (
   }
   if (next.walkthroughHash === undefined && current.walkthroughHash !== undefined) {
     next.walkthroughHash = current.walkthroughHash;
+    changed = true;
+  }
+  if (!next.walkthroughPathVerified && current.walkthroughPathVerified) {
+    next.walkthroughPathVerified = true;
     changed = true;
   }
   return changed ? next : null;

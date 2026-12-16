@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
+import { useWalkthroughCommitDraftMigration } from '@/hooks/useWalkthroughCommitDraftMigration';
 import { useReviewedFilesSubscription } from '@/hooks/useReviewedFiles';
 import {
   buildWalkthroughFileFingerprints,
@@ -8,7 +9,7 @@ import {
   type ReviewedFileFingerprint,
 } from '@/lib/reviewedFiles';
 import type { Walkthrough, WalkthroughResult, WalkthroughSource } from '@/lib/walkthrough/types';
-import type { WalkthroughView } from '@/lib/walkthrough/model';
+import { walkthroughLegacyPaths, type WalkthroughView } from '@/lib/walkthrough/model';
 import { useGitStore } from '@/stores/useGitStore';
 import { useReviewedFilesStore } from '@/stores/useReviewedFilesStore';
 
@@ -42,6 +43,11 @@ export function useWalkthroughReviewedFiles({
   }, [directory, isCombinedWorkingTree, runtimeKey]);
 
   const hunks = result?.hunks;
+  const legacyPaths = useMemo(() => walkthroughLegacyPaths(hunks ?? []), [hunks]);
+
+  const commitHash = source.kind === 'commit' && result?.source.kind === 'commit' && source.hash === result.source.hash
+    && view && !view.isStale ? source.hash : null;
+  useWalkthroughCommitDraftMigration(directory, runtimeKey, commitHash, legacyPaths);
   const { primaryFingerprints, secondaryFingerprints, totalFileCount } = useMemo(() => {
     if (!hunks?.length) {
       return { primaryFingerprints: EMPTY_FINGERPRINTS, secondaryFingerprints: EMPTY_FINGERPRINTS, totalFileCount: 0 };
@@ -60,12 +66,12 @@ export function useWalkthroughReviewedFiles({
   }, [hunks, isCombinedWorkingTree]);
 
   const primaryLane = useMemo(
-    () => ({ scopeKey: primaryScopeKey, fingerprints: primaryFingerprints }),
-    [primaryFingerprints, primaryScopeKey],
+    () => ({ scopeKey: primaryScopeKey, fingerprints: primaryFingerprints, legacyPaths }),
+    [legacyPaths, primaryFingerprints, primaryScopeKey],
   );
   const secondaryLane = useMemo(
-    () => (secondaryScopeKey ? { scopeKey: secondaryScopeKey, fingerprints: secondaryFingerprints } : undefined),
-    [secondaryFingerprints, secondaryScopeKey],
+    () => (secondaryScopeKey ? { scopeKey: secondaryScopeKey, fingerprints: secondaryFingerprints, legacyPaths } : undefined),
+    [legacyPaths, secondaryFingerprints, secondaryScopeKey],
   );
 
   const { reviewedPaths } = useReviewedFilesSubscription({
