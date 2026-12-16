@@ -17,6 +17,10 @@ This module owns locale selection, message formatting, locale loading and shared
 - Prose direction counts words instead of letters so long quoted Latin terms do not override RTL prose; ties favor RTL, and inline code and URLs do not count. This avoids first-letter direction errors for paragraphs beginning with a product name.
 - Numeric display uses Western digits alongside code, token counts and identifiers.
 - Translation calls use the English dictionary's `I18nKey` union. Dynamic labels preserve literal types or declare an `I18nKey` map at their source. The changed-files gate checks key parity across the assembled dictionaries.
+- Linked item statuses use short labels so titles have space in narrow rows.
+  A draft change reads "WIP" in English. Other locales use a short local
+  term for draft or work in progress. The draft and running-checks labels
+  must be distinguishable without color in every locale.
 
 ## Decisions
 
