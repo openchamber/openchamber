@@ -74,7 +74,7 @@ import {
   readSettingsRoot,
   readPreferredLocale,
   readThemeSource,
-  resolveMainWindowBounds,
+  resolveMainWindowBounds, resolveRestoredWindowBounds,
   resolveBrowserPanelPreloadPath,
   resolvePreloadPath,
   resolveSplashBackgroundColor,
@@ -106,7 +106,7 @@ import { createTrackerItemClicks } from './notification-tracker-item.mjs';
 import { createWorkflowRunClicks } from './notification-workflow-run.mjs';
 import { isPackagedUiRuntimeRequest } from './packaged-ui-routing.mjs';
 import { openWindowProjectInSshEditor } from './ssh-editor-url.mjs';
-import { RUNTIME_CONFIG_SCRIPT, RUNTIME_CONFIG_SCRIPT_PATHNAME, createRuntimeConfigGate, injectRuntimeConfig, isRuntimeConfigFrame, windowCredentials } from './packaged-runtime-config.mjs';
+import { RUNTIME_CONFIG_SCRIPT, RUNTIME_CONFIG_SCRIPT_PATHNAME, createRuntimeConfigGate, injectRuntimeConfig, isRuntimeConfigFrame, readPackagedWindowRuntimeConfig, windowCredentials } from './packaged-runtime-config.mjs';
 import { settleMainProcessCompileCache } from './compile-cache.mjs';
 import { probeDirectHostWithRetry } from './host-probe-policy.mjs';
 import { probeElectronHostWithDeadline } from './electron-host-probe.mjs';
@@ -3399,7 +3399,7 @@ const closeAllDevTunnels = () => {
 const trayLocaleRouter = createTrayLocaleRouter((locale) => state.trayController?.setLocale(locale));
 
 const clientTokenSharing = createClientTokenSharing({ readLocalServer: () => ({ url: state.localOrigin || state.sidecarUrl || '', clientToken: readDesktopLocalClientToken() }), readHostsConfig: readDesktopHostsConfig, writeHostsConfig: writeDesktopHostsConfig, appWindows: () => BrowserWindow.getAllWindows().filter((window) => !window.isDestroyed() && isLocalSender(window.webContents)), emitToWindow });
-const contextWindows = createContextWindowController({ BrowserWindow, createBrowserWindow, nextWindowLabel, resolveRuntimeConfig: resolveMiniChatRuntimeConfig, mutateSettingsRoot, emitToWindow, isQuitting: () => state.quitRequested, isMainWindow: (browserWindow) => browserWindow === state.mainWindow, isBrowserPanelPopup: (browserWindow) => isBrowserPanelPopup(browserWindow), log });
+const contextWindows = createContextWindowController({ BrowserWindow, createBrowserWindow, nextWindowLabel, resolveRuntimeConfig: resolveMiniChatRuntimeConfig, readHosts: () => readDesktopHostsConfig().hosts, readSettingsRoot, resolveRestoredWindowBounds, minWidth: MIN_WINDOW_WIDTH, minHeight: MIN_WINDOW_HEIGHT, mutateSettingsRoot, emitToWindow, isQuitting: () => state.quitRequested, isMainWindow: (browserWindow) => browserWindow === state.mainWindow, isBrowserPanelPopup: (browserWindow) => isBrowserPanelPopup(browserWindow), log });
 
 const fileDownloadSink = createFileDownloadSink({
   showSaveDialog: (browserWindow, options) => dialog.showSaveDialog(browserWindow || undefined, options),
@@ -4874,15 +4874,7 @@ ipcMain.on('openchamber:take-boot-session-status', (event) => {
 
 ipcMain.on('openchamber:read-runtime-config', (event) => {
   const senderWindow = BrowserWindow.fromWebContents(event.sender);
-  const windowConfig = senderWindow?.__ocRuntimeConfig;
-  event.returnValue = isRuntimeConfigFrame(event.senderFrame) ? {
-    localOrigin: state.localOrigin || state.sidecarUrl || '', apiBaseUrl: windowConfig?.apiBaseUrl || state.apiBaseUrl || state.sidecarUrl || '',
-    localServerStarted: Boolean(state.sidecarUrl),
-    clientToken: windowConfig ? windowConfig.clientToken || '' : state.clientToken || '',
-    requestHeaders: sanitizeRuntimeRequestHeaders(windowConfig?.requestHeaders || {}), runtimeKey: windowConfig?.runtimeKey || '', explicitRuntime: windowConfig?.explicitRuntime === true, relayHostId: windowConfig?.relayHostId || '',
-    bootOutcome: !state.startupResolved && senderWindow === state.mainWindow ? state.bootOutcome ?? null : null,
-    serverService: serverServiceEnabled(),
-  } : null;
+  event.returnValue = readPackagedWindowRuntimeConfig(event.senderFrame, senderWindow, state, serverServiceEnabled);
 });
 
 ipcMain.handle('openchamber:dialog:open', async (event, options) => {

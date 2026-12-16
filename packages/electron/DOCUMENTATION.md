@@ -117,6 +117,10 @@ The main process owns one `prevent-app-suspension` blocker. A phone can start a 
 
 Settings take effect after the locked write succeeds. With no `desktopKeepAwakeMode`, `desktopKeepAwakeEnabled` maps true to Always and false or missing to Off. Only Always writes the old flag as true. macOS and Windows report power source changes. Other platforms offer Off, While working and Always. Quitting releases the blocker even when the server keeps running.
 
+### Why a detached panel checks the saved address before inheriting the runtime
+
+A direct panel keeps its selected API URL and credentials. It takes the owner's reported `host:` or `url:` key only when it resolves to a saved host whose normalized `apiUrl` or `url` matches the panel's API URL, including the path. Before the owner reports a key, its creation-time key can qualify if its creation-time API URL also matches. The panel's explicit runtime or relay selection takes precedence. An unknown key or mismatched address leaves bootstrap unchanged; borrowing a stale key can hide the owner's worktree sessions or scope data to a different host.
+
 ### Why the detached panel follows explicit macOS window changes
 
 On macOS, covering a window can emit `hide` while it is still visible, and hiding an already covered window may emit no event. The detached panel ignores the first case, follows `minimize` and `restore` directly, and receives the app's own window visibility changes from `window-hide.mjs` so it also follows a hidden or reopened owner when AppKit reports no occlusion change.
