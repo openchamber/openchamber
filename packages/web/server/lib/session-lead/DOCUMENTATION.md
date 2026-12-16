@@ -51,7 +51,8 @@ entries (`../session-knowledge/`), the control service routes the actions
   confirm the same batch transactionally. After reconnect, pending batches
   are compared with the synthetic inbox item or stored message by session,
   message ID and reply contents. A missing or unreadable message cannot
-  confirm a batch. Rollback checks admission first.
+  confirm a batch. Rollback checks admission first and clears only revisions
+  staged under the message ID it reconciles.
   A lost response cannot reopen a confirmed card. Older clients can still
   send revision keys alone. A user note stays a note, since it can add a
   condition without giving a reason.

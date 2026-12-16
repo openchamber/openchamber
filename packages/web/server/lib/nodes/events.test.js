@@ -255,6 +255,18 @@ describe('createNodeEventSources', () => {
     expect(taken).toEqual({ nodeId: NODE, sessionId: 'ses_machine', messageId: 'msg_1', turnId: 'turn_1', kind: 'error', hub: 'hub-server-id', replyId: 'msg_reply', announcedAt: 1_000 });
   });
 
+  it('tells the window a machine lead\'s Overview changed, and drops one for a hub session', async () => {
+    const { events, streams, ui, sessions } = start();
+    await events.follow();
+    await ui.next((event) => event.type === 'openchamber:node-queue-stream');
+    sessions.index.observeHostRecords([{ id: 'ses_hub' }]);
+    const type = 'openchamber:lead-overview-changed';
+    send(streams.control, { type, properties: { sessionId: 'ses_hub' } });
+    send(streams.control, { type, properties: { sessionId: 'ses_lead', extra: 'not forwarded' } });
+    await ui.next((event) => event.type === type);
+    expect(ui.seen.filter((event) => event.type === type)).toEqual([{ type, properties: { sessionId: 'ses_lead' } }]);
+  });
+
   it('opens no streams for a relay-only machine nobody wants', async () => {
     const { events, streams } = start({ route: 'relay' });
     await events.follow();

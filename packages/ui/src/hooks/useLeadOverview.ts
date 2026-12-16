@@ -1,6 +1,7 @@
 import React from 'react';
 import { create } from 'zustand';
 import { EMPTY_DIGEST_DRAFT, keepDigestItems, type DigestDraft } from '@/components/chat/column/leadDigestDraft';
+import { nodeIdOfLocation, spaceIdOfLocation } from '@/lib/locations/location';
 import type { getLeadDigest } from '@/lib/sessionLead';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { afterDelay } from '@/lib/timing/afterDelay';
@@ -56,9 +57,15 @@ export function useLeadOverviewSync({ sessionId, directory, digestAt, sent, dead
   const [revision, reload] = React.useReducer((n: number) => n + 1, 0);
   React.useEffect(() => {
     if (!viewing) return;
+    const nodeId = nodeIdOfLocation(directory);
+    const spaceId = spaceIdOfLocation(directory);
     let cancel: (() => void) | undefined;
     const unsubscribe = subscribeOpenchamberEvents((event) => {
-      if (event.type !== 'event-stream-ready' && !(event.type === 'lead-overview-changed' && event.sessionId === sessionId)) return;
+      const shouldReload = event.type === 'event-stream-ready'
+        || (event.type === 'lead-overview-changed' && event.sessionId === sessionId)
+        || (event.type === 'node-queue-stream' && event.nodeId === nodeId)
+        || (event.type === 'space-queue-stream' && event.spaceId === spaceId);
+      if (!shouldReload) return;
       cancel ??= afterDelay(150, () => {
         cancel = undefined;
         reload();

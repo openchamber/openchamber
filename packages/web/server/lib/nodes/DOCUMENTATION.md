@@ -262,6 +262,11 @@ The hub also forwards a machine's own `openchamber:project-context-changed`
 with the sender's machine ID and project ID, so the sidebar can refresh that
 project's plan links. It does not forward a notice already tagged by another hub.
 
+A machine's `openchamber:lead-overview-changed` passes, with only its
+`sessionId`, for a session the machine speaks for, so a window on the hub
+reads that lead's Overview again. A visible Overview or Brief also re-reads
+on `openchamber:node-queue-stream` for its machine to recover a missed notice.
+
 ## Push notifications
 
 One push per turn, sent by the side that carried the turn's prompt, and one decider: the machine that runs the session (`push-rule.ts`, `turn-messages.ts`). The hub never decides for a machine's session from that machine's raw idle or error event; it pushes only when the machine asks it to.

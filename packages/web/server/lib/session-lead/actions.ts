@@ -248,8 +248,12 @@ export const createLeadActions = ({ getSession, updateMetadata, briefs, handOver
       const stored = readLead(current);
       if (!stored) return null;
       if (messageId && remove && journal.confirmed(session.id, messageId)) return null;
+      const pending = messageId && remove ? journal.pendingDecisions(session.id, messageId) : null;
+      const removing = messageId && remove
+        ? remove.filter((key) => pending?.some((decision) => decision.questionRevision === key))
+        : remove ?? [];
       if (messageId && reply) journal.stage(session.id, stored, messageId, reply, now());
-      const answered = answeredAfter(stored, reply?.answers.map(answeredKey) ?? parsed.data.add ?? [], remove ?? []);
+      const answered = answeredAfter(stored, reply?.answers.map(answeredKey) ?? parsed.data.add ?? [], removing);
       outcome.answered = answered;
       const unchanged = answered.length === (stored.answered ?? []).length && answered.every((key, index) => stored.answered?.[index] === key);
       return unchanged ? null : { openchamber: { lead: { answered } } };

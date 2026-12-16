@@ -102,10 +102,13 @@ export const createLeadJournal = (dataDir: string, error: (message: string, stat
   const pending = () => database().all('SELECT owner,id FROM lead_pending_answers').map((row) => ({
     owner: text.parse(row.owner), id: text.parse(row.id),
   }));
-  const matches = (owner: string, id: string, reply: z.infer<typeof replySchema>) => {
+  const pendingDecisions = (owner: string, id: string) => {
     const row = database().get('SELECT body FROM lead_pending_answers WHERE owner=? AND id=?', [owner, id]);
-    if (!row) return false;
-    const decisions = z.array(decisionSchema).parse(JSON.parse(z.string().parse(row.body)));
+    return row ? z.array(decisionSchema).parse(JSON.parse(z.string().parse(row.body))) : null;
+  };
+  const matches = (owner: string, id: string, reply: z.infer<typeof replySchema>) => {
+    const decisions = pendingDecisions(owner, id);
+    if (!decisions) return false;
     return decisions.length === reply.answers.length + reply.suggestions.length && decisions.every((entry, i) => {
       const answer = reply.answers[i];
       if (answer) return entry.questionRevision === answeredKey(answer) && entry.topic === answer.question
@@ -143,6 +146,6 @@ export const createLeadJournal = (dataDir: string, error: (message: string, stat
     database().run('INSERT OR IGNORE INTO lead_publications VALUES(?,?,?)', [owner, anchor, mark]);
     publications.add(owner);
   };
-  return { database, publications, stagePublication, add, page, index, stage, pending, matches, confirm, confirmed, discard, remove, rememberObjective, close: () => { connection?.close(); connection = undefined; } };
+  return { database, publications, stagePublication, add, page, index, stage, pending, pendingDecisions, matches, confirm, confirmed, discard, remove, rememberObjective, close: () => { connection?.close(); connection = undefined; } };
 };
 export type LeadJournal = ReturnType<typeof createLeadJournal>;

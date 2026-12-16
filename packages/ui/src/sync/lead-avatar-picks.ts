@@ -2,7 +2,7 @@ import { create } from "zustand"
 import type { LeadAvatar } from "@/lib/leadAvatar"
 import { captureRuntimeInstance } from "@/lib/runtime-switch"
 
-export type LeadAvatarPick = { at: number; avatar: LeadAvatar }
+export type LeadAvatarPick = { at: number; avatar: LeadAvatar; directory: string }
 
 type ShownPick = { avatar: LeadAvatar; isCurrent: () => boolean }
 

@@ -19,7 +19,7 @@ export const taskSchema = base.extend({
 export type PoolRequest = z.infer<typeof base>;
 
 export function usePoolDetails<T extends PoolRequest & { key?: string }>(
-  { sessionId, poolId, revision }: PoolRequest, schema: z.ZodType<T>, key?: string,
+  { sessionId, poolId, revision }: PoolRequest, directory: string, schema: z.ZodType<T>, key?: string,
 ) {
   const [data, setData] = React.useState<T>();
   const [failed, setFailed] = React.useState(false);
@@ -29,7 +29,7 @@ export function usePoolDetails<T extends PoolRequest & { key?: string }>(
     const { signal } = controller;
     const read = async () => {
       const response = await runtimeFetch('/api/openchamber/control', {
-        method: 'POST', signal, headers: { 'content-type': 'application/json' },
+        method: 'POST', signal, directory, headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ action: 'lead.poolDetails', input: { sessionId, poolId, key } }),
       });
       if (!response.ok) throw new Error(`Pool: ${response.status}`);
@@ -42,6 +42,6 @@ export function usePoolDetails<T extends PoolRequest & { key?: string }>(
     setFailed(false);
     void read().catch(() => { if (!signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [sessionId, poolId, revision, schema, key, retry]);
+  }, [sessionId, directory, poolId, revision, schema, key, retry]);
   return { data, failed, reload };
 }
