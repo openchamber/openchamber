@@ -335,3 +335,12 @@ Extension waits already allow several per session, up to the 20-wait cap, and
 each one shows in `wait.list` and the composer row with a Stop. Replacing the
 session's running timer, as watching the same pull request again replaces
 its watch, would end a wait the agent still counts on without a wake.
+
+### Why the guidance limits when to start another wait
+
+A background subagent or an `ownWork` session with result delivery wakes its
+parent with its result. Telling the parent to wait again after every wake led
+it to arm redundant timers. The `wait.start` description, timer reply and
+fired-wake footer say to start another wait only for something still pending
+that will not wake the session itself. A child report leaves running timers in
+place; they may be waiting on an independent event.

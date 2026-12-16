@@ -44,7 +44,7 @@ export const buildWakeMessage = (wait: WakingWait, source: string, builtIn: stri
       ? [`${subject} fired. What your script returned:`, shown]
       : [`${subject} fired. What the extension "${wait.guestId}" reports, its own words and not the user's:`, summary];
   const lines = fired
-    ? [...report, 'The wait is over. Act on it; call wait.start again when you need to wait once more.']
+    ? [...report, 'The wait is over. Act on it; start another wait only for something still pending that will not wake you itself, never to watch a subagent or session that reports back.']
     : [
       `${subject} ended without firing: ${shown}.`,
       script
