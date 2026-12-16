@@ -3,7 +3,7 @@ import { getClientPlatform } from '@/lib/platform';
 
 type PictureActionPlan = { download: 'device' | 'link' | null; share: 'native' | 'web' | null };
 
-const EXTENSION_BY_IMAGE_MIME = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/gif', 'gif'], ['image/webp', 'webp'], ['image/svg+xml', 'svg'], ['image/heic', 'heic']]);
+const EXTENSION_BY_IMAGE_MIME = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/gif', 'gif'], ['image/webp', 'webp'], ['image/avif', 'avif'], ['image/svg+xml', 'svg'], ['image/heic', 'heic']]);
 
 const MAX_NAME_LENGTH = 120;
 
