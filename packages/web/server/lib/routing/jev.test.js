@@ -8,7 +8,7 @@ import {
   toGeminiDecisionsRequest,
   toOpenAIDecisionsRequest,
 } from './jev.js';
-import { classifierEndpoint, resolveClassifier } from './classifier.js';
+import { classifierEndpoint, resolveClassifier, validatedCopilotAuth } from './classifier.js';
 import { buildTurnEndRequest } from '../session-work/questions.js';
 import { buildJevAuditRequest } from '../session-goal/audit.js';
 
@@ -36,6 +36,29 @@ afterEach(() => {
 });
 
 describe('Copilot classification requests', () => {
+  it('uses Copilot only when explicitly selected and keeps it out of fallback destinations', () => {
+    const copilot = { token: 'test-token', baseURL: 'https://api.githubcopilot.com' };
+    const chosen = resolveClassifier({ selected: 'copilot', copilot, zenPromotionActive: false });
+    expect(chosen.effective).toBe('copilot');
+    expect(chosen.sources.find((source) => source.id === 'copilot')?.usable).toBe(true);
+    expect(resolveClassifier({ selected: null, copilot, zenPromotionActive: false }).effective).toBeNull();
+    expect(resolveClassifier({ selected: 'off', copilot, zenPromotionActive: false }).effective).toBeNull();
+    expect(resolveClassifier({ selected: 'vercel', copilot, zenPromotionActive: false }).effective).toBeNull();
+  });
+
+  it('uses the Copilot public or enterprise default when an older login has no saved endpoint', () => {
+    expect(validatedCopilotAuth({ token: 'test-token' })).toEqual({
+      token: 'test-token', baseURL: 'https://api.githubcopilot.com',
+    });
+    expect(validatedCopilotAuth({ token: 'test-token', enterpriseUrl: 'https://ghe.example' })).toEqual({
+      token: 'test-token', baseURL: 'https://copilot-api.ghe.example',
+    });
+    expect(validatedCopilotAuth({ token: 'test-token', baseURL: 'https://account.example/prefix/', enterpriseUrl: 'ghe.example' }))
+      .toEqual({ token: 'test-token', baseURL: 'https://account.example/prefix' });
+    expect(validatedCopilotAuth({ token: 'test-token', enterpriseUrl: 'https://user:password@ghe.example' })).toBeNull();
+    expect(validatedCopilotAuth({ token: 'test-token', enterpriseUrl: 'https://ghe.example/path' })).toBeNull();
+  });
+
   it('refuses credentials with an unsafe endpoint or an invalid authorization header', () => {
     const invalid = [
       { token: 'test-token', baseURL: 'https://user:password@example.com' },

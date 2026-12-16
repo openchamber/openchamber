@@ -26,7 +26,7 @@ export interface ClassifierKeys {
   openrouterKey?: string | null;
   vercelKey?: string | null;
   geminiKey?: string | null;
-  copilot?: { token: string; baseURL: string } | null;
+  copilot?: { token: string; baseURL?: string | undefined; enterpriseUrl?: string | undefined } | null;
   customEndpoint?: CustomEndpoint | null;
 }
 export interface Classifier {
@@ -44,14 +44,23 @@ const FALLBACK_ORDER: Exclude<ClassifierSource, 'off'>[] = ['typesafe', 'custom'
 
 const copilotAuthSchema = z.object({
   token: z.string().regex(/^[\x21-\x7e]{1,4000}$/),
-  baseURL: z.string().trim().min(1),
+  baseURL: z.string().trim().min(1).optional(),
+  enterpriseUrl: z.string().trim().min(1).optional(),
 });
 
 export const validatedCopilotAuth = (input: ClassifierKeys['copilot']) => {
   const parsed = copilotAuthSchema.safeParse(input);
   if (!parsed.success) return null;
   try {
-    const url = new URL(parsed.data.baseURL);
+    let baseURL = parsed.data.baseURL;
+    if (baseURL === undefined && parsed.data.enterpriseUrl !== undefined) {
+      const domain = parsed.data.enterpriseUrl;
+      const enterprise = new URL(domain.includes('://') ? domain : `https://${domain}`);
+      if (enterprise.protocol !== 'https:' || enterprise.username || enterprise.password
+        || enterprise.pathname !== '/' || enterprise.search || enterprise.hash) return null;
+      baseURL = `https://copilot-api.${enterprise.host}`;
+    }
+    const url = new URL(baseURL ?? 'https://api.githubcopilot.com');
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) return null;
     if (url.username || url.password || url.search || url.hash) return null;

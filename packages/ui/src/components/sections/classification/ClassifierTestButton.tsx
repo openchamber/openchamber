@@ -48,6 +48,9 @@ export const ClassifierTestButton: React.FC<{
       return { text: t('settings.classification.test.network', { provider: providerName, error: result.message ?? '' }), ok: false };
     }
     const status = result.status ?? 0;
+    if ((status === 401 || status === 403) && result.source === 'copilot') {
+      return { text: t('settings.classification.test.copilotAuthRejected', { status }), ok: false };
+    }
     if (status === 401 || status === 403) return { text: t('settings.classification.test.keyRejected', { provider: providerName, status }), ok: false };
     if (status === 404) return { text: t('settings.classification.test.notFound', { provider: providerName }), ok: false };
     return { text: t('settings.classification.test.http', { provider: providerName, status }), ok: false };

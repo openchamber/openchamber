@@ -1290,6 +1290,11 @@ that deletes the tunnels the page never read.
 
 Jev answers OpenChamber classification requests and the server owns its selection and keys. A dedicated Gemini key enables Jev without enabling Gemini chat models.
 
+Copilot classification reuses the active OpenCode connection and has no separate
+key field. Its disabled option opens the Copilot provider page for setup. A
+refused probe names account and decision-model access, since there may be no API
+key for the person to edit.
+
 ### Why settings links use text color and not the accent
 
 Underlining identifies links while the accent remains reserved for primary actions. Hover and focus strengthen the underline.
