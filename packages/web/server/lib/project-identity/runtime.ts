@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { GitConfigStamp, IdentityProbe } from './git-probe.js';
 import { isGitIdentityId, type ProjectIdentity } from './identity.js';
+import { resolveWriteTarget } from '../shared/atomic-json.js';
 
 const REGISTRY_VERSION = 1;
 const BACKUP_DIR = '.identity-backup';
@@ -49,7 +50,7 @@ export type StorageAdopter = (change: { projectId: string; source: string; targe
 export interface ProjectIdentityDependencies {
   registryFilePath: string;
   projectsDirPath: string;
-  fsPromises: Pick<typeof import('node:fs/promises'), 'readFile' | 'writeFile' | 'rename' | 'rm' | 'mkdir' | 'stat'>;
+  fsPromises: Pick<typeof import('node:fs/promises'), 'readFile' | 'writeFile' | 'rename' | 'rm' | 'mkdir' | 'stat' | 'lstat' | 'realpath' | 'readlink'>;
   path: Pick<typeof import('node:path'), 'join' | 'dirname'>;
   probe: (directory: string, projectId: string) => Promise<IdentityProbe>;
   statGitConfig: (configPath: string) => Promise<GitConfigStamp | null>;
@@ -119,7 +120,7 @@ export const createProjectIdentityRuntime = (deps: ProjectIdentityDependencies) 
     return () => { listeners.delete(listener); };
   };
 
-  const setAside = async (storageId: string) => {
+  const setAside = async (storageId: string, targetId: string) => {
     const from = path.join(projectsDirPath, storageStemOf(storageId));
     const to = path.join(projectsDirPath, BACKUP_DIR, `${storageStemOf(storageId)}-${now()}`);
     try {
@@ -127,6 +128,16 @@ export const createProjectIdentityRuntime = (deps: ProjectIdentityDependencies) 
     } catch (error) {
       if (hasErrorCode(error) && error.code === 'ENOENT') return;
       throw error;
+    }
+    const parent = await fsPromises.realpath(path.dirname(from));
+    const sourcePath = path.join(parent, storageStemOf(storageId)).toUpperCase().normalize('NFC');
+    const target = path.join(projectsDirPath, storageStemOf(targetId));
+    for (const file of ['context.json', 'memory.json', 'memory-dream.json']) {
+      let dependsOnSource = false;
+      await resolveWriteTarget(fsPromises, path.join(target, file), (component) => {
+        if (component.toUpperCase().normalize('NFC') === sourcePath) dependsOnSource = true;
+      });
+      if (dependsOnSource) return;
     }
     await fsPromises.mkdir(path.dirname(to), { recursive: true });
     await fsPromises.rename(from, to);
@@ -142,7 +153,7 @@ export const createProjectIdentityRuntime = (deps: ProjectIdentityDependencies) 
         records.set(projectId, { ...record, pendingStep: step + 1 });
         await persist();
       }
-      await setAside(source);
+      await setAside(source, record.identity.id);
       const { pendingFrom: _moved, pendingStep: _steps, ...settled } = record;
       records.set(projectId, settled);
     } catch (error) {

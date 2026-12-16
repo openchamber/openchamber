@@ -1574,7 +1574,8 @@ describe('managed agent tool runtime', () => {
     const result = await runtime.execute({
       input: { action: 'read', title: 'Uses bun' },
       contextDirectory: '/work/project',
-      contextSessionId: 'ses_1',
+      sessionID: 'ses_1',
+      contextSessionId: 'ses_other',
       tool: 'openchamber_memory',
     });
 
@@ -1640,6 +1641,14 @@ describe('managed agent tool runtime', () => {
     expect(result.ok).toBe(false);
     expect(result.error.message).toContain('memory.read');
     expect(result.error.message).not.toContain('browser.open');
+  });
+
+  it('uses the calling session for memory mutations even when another context was supplied', async () => {
+    const executeAction = vi.fn(async () => ({}));
+    const { runtime } = await createRuntime({ executeAction });
+    const input = { action: 'delete', scope: 'global', memoryId: 'mem-1' };
+    await runtime.execute({ tool: 'openchamber_memory', input, sessionID: 'ses_dream', contextSessionId: 'ses_other' });
+    expect(executeAction).toHaveBeenCalledWith('memory.delete', { ...input, action: 'memory.delete' }, undefined, { contextSessionId: 'ses_dream' });
   });
 
   it('does not let one tool reach another tool\'s actions', async () => {

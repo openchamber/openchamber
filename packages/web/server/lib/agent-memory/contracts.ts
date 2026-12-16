@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 const memoryRecordSchema = z.record(z.string(), z.unknown());
-type MemoryRecord = z.infer<typeof memoryRecordSchema>;
+export type MemoryRecord = z.infer<typeof memoryRecordSchema>;
 
 export type MemoryScope = 'global' | 'project';
 
