@@ -619,9 +619,8 @@ export const createUiAuth = ({
       return sendSessionStatus(res, 200, { authenticated: true, scope: 'client' });
     }
     clearSessionCookie(req, res, true);
-    if (!answerPendingAccountAccess(req, res)) {
-      sendSessionStatus(res, 401, { authenticated: false, locked: true, accountLogin: lockedAccountLogin(accountLoginStatus(), req) });
-    }
+    if (answerPendingAccountAccess(req, res)) return;
+    sendSessionStatus(res, 401, { authenticated: false, locked: true, accountLogin: lockedAccountLogin(accountLoginStatus(), req) });
   };
 
   const resolveAuthenticatedSessionToken = async (req: AuthRequest, { allowUrlToken = true } = {}) => {
