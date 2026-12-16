@@ -71,6 +71,7 @@ import { subagentCancellationNote } from "./subagent-run"
 import { toJsonRecord } from "./json"
 import { projectProviderCatalog, type ProviderCatalog } from "./provider-catalog"
 import { readMessageThroughAncestors } from "./message-ownership"
+import { readRevertRestorePaths } from "./revert-restore-paths"
 import {
   mergeConfigDocuments,
   projectAgent,
@@ -1419,6 +1420,7 @@ class OpencodeService {
     return id
   }
 
+  readRevertRestorePaths = readRevertRestorePaths
   async stageRevert(sessionId: string, messageId: string, options?: { files?: boolean; directory?: string | null }): Promise<SessionRevert> {
     return call("session.revert.stage", () =>
       this.clientFor(options?.directory).session.revert.stage({
@@ -1428,11 +1430,9 @@ class OpencodeService {
       }),
     )
   }
-
   async clearRevert(sessionId: string, directory?: string | null): Promise<void> {
     await call("session.revert.clear", () => this.clientFor(directory).session.revert.clear({ sessionID: sessionId }))
   }
-
   async commitRevert(sessionId: string, directory?: string | null): Promise<void> {
     await call("session.revert.commit", () => this.clientFor(directory).session.revert.commit({ sessionID: sessionId }))
   }
