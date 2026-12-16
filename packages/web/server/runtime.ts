@@ -1434,7 +1434,10 @@ globalMessageStreamHub.subscribeStatus((status) => {
     openCodeTrust.followLocations(true);
     quietCompaction.reset();
     void sessionGoalRuntime.recoverActiveGoals();
-  } else if (status?.type === 'disconnect' || status?.type === 'error') openCodeTrust.followLocations(false);
+  } else if (status?.type === 'disconnect' || status?.type === 'error') {
+    sessionGoalRuntime.cancelRecovery();
+    openCodeTrust.followLocations(false);
+  }
 });
 
 console.log('[session-assist] listening for session events');
@@ -1894,7 +1897,11 @@ const scheduledTasksRuntime = createScheduledTasksRuntime({
   },
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
-  waitForOpenCodeReady,
+  waitForOpenCodeReady: async (timeoutMs = 20_000, intervalMs) => {
+    const deadline = Date.now() + timeoutMs;
+    await waitForOpenCodePort(timeoutMs);
+    await waitForOpenCodeReady(Math.max(1, deadline - Date.now()), intervalMs);
+  },
   sessionKnowledgeRuntime,
   persistSessionGoal: (sessionID, directory, goal) =>
     persistSessionMetadataPatch(sessionID, { openchamber: { goal } }, { directory }),

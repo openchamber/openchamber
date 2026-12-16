@@ -200,7 +200,9 @@ context text. This optional field needs no queue-file migration.
 
 Scheduled tasks use the same items with an optional `scheduledTask` field
 containing `projectId` and `taskId`. Reuse does not change the target's goal or
-auto-accept policy.
+auto-accept policy. The queue file also records `scheduled: true` for items
+admitted by a timer. Their send guard refuses a paused task. Run now items and
+older queue entries without that marker retain their previous behavior.
 Only the server can enqueue this provenance. Enqueue deduplicates the project
 and task across all session queues. A scheduled item can omit its model to
 keep the target session selection. Normal composer items still require their

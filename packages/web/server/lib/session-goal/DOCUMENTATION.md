@@ -362,6 +362,11 @@ kickoff for each one whose goal is active and has no timer or tick. The tick
 re-reads the goal from the store and checks the session is idle, so a busy
 session or a settled goal costs one read.
 
+If the session list fails or is malformed, recovery retries up to 6 times on
+an unref'd timer, beginning at 1 second and doubling the delay each time. An
+authoritative empty list ends recovery. A disconnect, new connection or
+runtime stop aborts the current read and clears the retry timer.
+
 ## UI consumers (packages/ui)
 
 - `lib/sessionGoalMetadata.ts` — payload parsing/types.
