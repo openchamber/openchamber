@@ -7,7 +7,7 @@ Turn an unbounded PR queue into a short list of maintainer decisions. The pipeli
 
 Companion: each substantive review inside phase 3 applies the `pr-review` skill; this skill owns only the batch mechanics around it.
 
-`pr-triage-review` in `.openchamber/workflows/` runs the phase 1 sweep, phase 3 reviews and report. Agree the models with the maintainer before starting any workflow. GitHub writes and merges stay with the orchestrating session. Follow *Landing a PR ourselves* for approved fixes.
+For a round, follow [Start, control and resume a round](references/round.md). Agree the models with the maintainer first. The lead starts `scripts/round.py` once. It releases jobs into one approved `pr-triage` workflow as slots open, keeps the fixed roster and publishes only within explicit grants. Never run `pr-triage-review`, `pr-triage-finish` or a second publisher alongside it.
 
 **The timeline outranks the snapshot.** Before any verdict or comment on a PR, read its issue comments, reviews (`gh pr view --json comments,reviews` or `gh api repos/{owner}/{repo}/pulls/N/reviews`; a maintainer's *Changes requested* is a review and never appears in the comments list), and commits since the last human event. Never post the generic rebase-request on a PR that already carries a substantive review comment; the author already has their instructions.
 
@@ -34,7 +34,7 @@ Team members' PRs (`deatheros`, `JosueGalRe`, `Galnaz`, `AlexKutas` and the rest
 
 Then detect **duplicate clusters** across the survivors: pairs with high title-token overlap or high changed-file overlap. For each cluster recommend one keeper (prefer: mergeable over conflicted, references an issue, smaller diff, earlier author — a later near-identical body is likely a regenerated copy of the earlier PR, and the earlier author keeps the credit); the rest close with **duplicate-close**.
 
-Deliver the sweep as one report (counts per bucket, per-bucket tables with number/title/author/size/last-commit-age/areas, clusters with keeper recommendations) and stop for approval.
+Deliver the sweep as one report (counts per bucket, per-bucket tables with number/title/author/size/last-commit-age/areas, clusters with keeper recommendations). Reviews and already authorized local work continue while the lead settles open decisions. Drafts stay out even with `include`.
 
 ## Phase 2 — Approved batch actions
 
@@ -76,7 +76,7 @@ A PR whose verdict needs more than a review — deep investigation of a core pat
 
 ### Landing a PR ourselves
 
-**One batch per independent pool.** Run the entire independent pool through `pr-triage-finish`; queue dependent PRs separately until their prerequisites land. Use `workers-pool` from the start and count all active Mac work against one shared budget. The workflow prepares commits and returns `PENDING_CI` with a `pending-ci-<commit>.json` receipt for each prepared PR. It runs no local gates, dependency installs or tests. Do not use `finish.sh` for push-only work; it pushes and merges in one call.
+**One round.** Follow [the launch instructions](references/round.md). Give the coordinator the full pool and prioritize by number. Hold dependencies until their prerequisites land. With explicit delegation, `finishActionable` assigns only actionable verdicts to editors and `repairCI` assigns one confirmed CI repair per PR. Neither grants permission to publish. Workflow agents never run checks, install dependencies, build, launch apps or benchmark. Never launch the individual commands alongside the coordinator or use `finish.sh` for push-only work.
 
 **Create the commit and receipt first.** Use a separate worktree and state directory per PR. If using `scripts/prep.sh`, set `TRIAGE_SKIP_INSTALL=1` and preserve existing dirty or unpushed work. Review the final delta and use `staged-finish.sh commit` to preserve the PR author's credit and write its `PENDING_CI` receipt. A successful command and its matching receipt are both required. If any step fails, including metadata parsing or writing the receipt, stop that PR. Do not substitute `HEAD`, the base SHA or another commit, and do not write a receipt by hand.
 
@@ -88,12 +88,12 @@ A PR whose verdict needs more than a review — deep investigation of a core pat
 
 **Recover an unconfirmed push without pushing again.** If a push reports success but the fork branch cannot be confirmed, run `python3 .agents/skills/triage-prs/scripts/push-pending.py --confirm-only <PR>:<commit>` using the same receipt and exact SHA. This records `pushed.txt` only if the live PR head and the exact fork ref both match the candidate. It never pushes or polls. If either check fails, leave the state as it is and investigate before publishing any revision.
 
-Run necessary checks unavailable in GitHub CI on exe.dev or Windows through `workers-pool`, against the same candidate SHA. Run live checks only when needed to verify the behavior, with isolated app data, OpenCode data and ports. Do not run benchmarks during triage.
+For additional checks on the exact candidate SHA, the lead follows `workers-pool`. Never start heavy local checks automatically.
 
 - **Take the essence.** When `main` has moved under a PR, or the PR bundles extras, land the part that fixes the problem and leave the rest: the 6-line fix out of 250 lines of instrumentation, the concurrency cap without the profiler scenario, the bug fix without the limit bump. A PR that mixes a fix with a change to how the app looks lands the fix; the look goes to the maintainer as a decision. The comment to the author names what was left out and why.
 - **A dropped concern is checked in the whole diff.** Conflict hunks are not the whole PR: auto-merged hunks of a concern you decided to leave out still land. Before finishing, grep the staged diff for that concern by its own terms.
 - **Review findings on the branch are verified, not obeyed.** Read every unresolved bot and reviewer comment against the current head: one a later push fixed or made moot is done, the rest stand however old they are. Answer each finding the way `openchamber-change-discipline` (*Answering Review Findings*) says, and a finding you decline gets a written reason in the PR, so the next reader does not raise it again.
-- **Diagnose red checks on the candidate SHA.** A review bot `automation` failure means the bot did not run. A pass on `main` can help diagnose a PR failure; it does not count as green CI for the PR.
+- **Diagnose red checks on the candidate SHA.** A review bot `automation` failure means the bot did not run. A pass on `main` can help diagnose a PR failure; it does not count as green CI for the PR. The coordinator sends proven failures to the editor only with a repair mandate. The lead resolves other red checks through `control`, grants retry publication separately, and defers exhausted repairs. Keep the same run open for decisions.
 - **A PR that must not close its issue says `Part of #N`.** `Fixes #N` closes the issue on merge; `Part of` keeps the link without closing it.
 - **A PR body is edited from its live text.** Fetch it right before the edit (`gh pr view <N> --json body -q .body`) and change that, because the maintainer adds screenshots to the body on GitHub and a body rebuilt from an earlier copy wipes them.
 - **Renovate PRs that touch the same file conflict with each other once one lands.** Merge them one at a time; for the rest tick the rebase checkbox in the PR body (`gh pr edit --body-file`) and come back.

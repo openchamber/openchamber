@@ -841,8 +841,8 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
     if (!executeAction) {
       return createResult({ ok: false, action, error: { message: 'OpenChamber control service is unavailable', kind: 'runtime' } });
     }
-    const knowledgeAction = OPENCHAMBER_KNOWLEDGE_ACTIONS.includes(action);
-    let contextDirectory = knowledgeAction ? undefined : asNonEmptyString(payload.contextDirectory) ?? undefined;
+    const sessionBound = OPENCHAMBER_KNOWLEDGE_ACTIONS.includes(action) || action === 'workflow.advance' || 'roundPlan' in input;
+    let contextDirectory = sessionBound ? undefined : asNonEmptyString(payload.contextDirectory) ?? undefined;
     const sessionID = asNonEmptyString(payload.sessionID);
     if (!contextDirectory && sessionID && resolveSessionDirectory) {
       contextDirectory = await Promise.resolve(resolveSessionDirectory(sessionID))
@@ -851,7 +851,7 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
     }
     try {
       const ownedAction = action === 'lead.publish' || action.startsWith('watch.') || action.startsWith('pool.') || OPENCHAMBER_SECRET_ACTIONS.includes(action) || OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.includes(action) || action === 'report.send';
-      const contextSessionId = knowledgeAction || ownedAction || action.startsWith('memory.') ? sessionID : asNonEmptyString(payload.contextSessionId) ?? sessionID;
+      const contextSessionId = sessionBound || ownedAction || action.startsWith('memory.') ? sessionID : asNonEmptyString(payload.contextSessionId) ?? sessionID;
       const actionOptions = callContext(action, payload, contextSessionId, options);
       if (OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.includes(action) && !projectActions) throw new Error('Project actions are not available on this server');
       const data = projectActions && OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.includes(action)

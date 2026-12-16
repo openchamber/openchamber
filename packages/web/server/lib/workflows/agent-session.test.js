@@ -5,7 +5,7 @@ import { WorkflowAgentStopped, createWorkflowAgentSessions } from './agent-sessi
 import { createSessionDirectoryCanonicalizer } from '../opencode/directory-canonicalization.js';
 
 /** Creates an agent's session and stops before its prompt, to read the request. */
-const createSessionRequest = async ({ parent, allowTools, model, getSessionDirectoryCanonicalizer, runId }) => {
+const createSessionRequest = async ({ parent, allowTools, model, getSessionDirectoryCanonicalizer, runId, approvedRound }) => {
   const created = [];
   const sessions = createWorkflowAgentSessions({
     getSessionDirectoryCanonicalizer,
@@ -27,6 +27,7 @@ const createSessionRequest = async ({ parent, allowTools, model, getSessionDirec
     directory: '/repo',
     parentSessionId: 'ses_parent',
     runId,
+    approvedRound,
     title: 'agent',
     model,
     allowTools,
@@ -38,6 +39,12 @@ const createSessionRequest = async ({ parent, allowTools, model, getSessionDirec
 };
 
 describe('workflow agent sessions', () => {
+  it('pins the approved round to its original directory and disables model failover', async () => {
+    const request = await createSessionRequest({ parent: { id: 'ses_parent', location: { directory: '/moved' } },
+      approvedRound: true, runId: 'wf_round', model: 'fixture/reviewer' });
+    expect(request.location.directory).toBe('/repo');
+    expect(request.metadata.openchamber.roundId).toBe('wf_round');
+  });
   it.each([false, true])('awaits the child-id checkpoint before prompting, rejection=%s', async (rejectCheckpoint) => {
     let release;
     let seen;

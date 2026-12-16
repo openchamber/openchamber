@@ -10,6 +10,7 @@ import { agentDirectory, agentTurnRequestId } from './agent-call.js';
 import { createAgentRunner } from './engine/agent-runner.js';
 import { createExecutionEngine, fileCarried } from './engine/execution.js';
 import { createWorkflowQuestions } from './engine/questions.js';
+import { readRound, roundDescription } from './engine/round.js';
 import { reportText, summarizeRun, truncate } from './engine/report.js';
 import { WorkflowArgsError, applyWorkflowArgs } from './args.js';
 import type { WorkflowArgsSpec } from './args.js';
@@ -387,6 +388,7 @@ export const createWorkflowRuntime = ({
       description: parsed.meta.description,
       phases: plannedPhases(parsed),
       limits: { concurrentAgents: maxConcurrentAgents, agentsPerRun: maxAgentsPerRun },
+      round: input.roundPlan === undefined ? undefined : roundDescription(readRound(input.roundPlan, maxAgentsPerRun)),
     };
   };
 
@@ -399,13 +401,18 @@ export const createWorkflowRuntime = ({
     }
     const script = await readScript(input, scriptDirectory);
     const parsed = parse(script);
+    const round = input.roundPlan === undefined ? undefined : readRound(input.roundPlan, maxAgentsPerRun);
+    if (round && (!sessionId || trigger || origin || !input.script || parseNodeKey(directory))) {
+      throw new OpenChamberControlError('A round requires an inline proposal from its owning session', 400);
+    }
     const run: WorkflowRun = {
       version: store.version,
       id: createRunId(),
       parentSessionId: sessionId ?? null,
       directory,
       name: parsed.meta.name,
-      description: parsed.meta.description,
+      description: round ? `${roundDescription(round)} ${parsed.meta.description}` : parsed.meta.description,
+      round,
       phases: plannedPhases(parsed),
       script,
       args: fitArgs(parsed.meta.args, readArgs(input.args, argsLimit), argsMode),
@@ -528,7 +535,8 @@ export const createWorkflowRuntime = ({
       path: path.relative(directory, saved.pathOf(directory, source.name)),
       status: source.current === null ? 'missing' : source.current.trim() === run.script.trim() ? 'same' : 'changed',
     };
-    return { runId: run.id, logs: run.logs, script: run.script, args: run.args, result: run.result, saved: savedFile };
+    return { runId: run.id, logs: run.logs, script: run.script, args: run.args, result: run.result, saved: savedFile,
+      roundPlan: run.round?.plan };
   };
 
   const agentDetail = async ({ runId, key }: RunInput & { key: string }) => {
@@ -585,6 +593,7 @@ export const createWorkflowRuntime = ({
   const rerun = async ({ runId, scriptDirectory, args }: RunInput & { scriptDirectory?: string | undefined; args?: unknown }) => {
     await assertEnabled();
     const run = await requireRun(runId);
+    if (run.round) throw new OpenChamberControlError('Start a new round from the coordinator', 409);
     if (run.state === 'running' || run.state === 'waiting' || run.state === 'awaiting-approval') {
       throw new OpenChamberControlError('The run is still open; stop it before running it again', 409);
     }
@@ -739,6 +748,17 @@ export const createWorkflowRuntime = ({
     switch (action) {
       case 'workflow.check': return check(input, scope);
       case 'workflow.run': return propose(input, scope, { approved: await startsWithoutApproval(sessionId) });
+      case 'workflow.advance': {
+        await assertEnabled();
+        const run = await requireRun(input.runId, sessionId);
+        const execution = active.get(run.id);
+        if (!run.round || run.directory !== directory) throw new OpenChamberControlError('Expected a round in this directory', 403);
+        if (run.state !== 'running') return { state: run.state, agents: [] };
+        if (!execution?.round || execution.stopReason || execution.parkAs) {
+          throw new OpenChamberControlError('Round unavailable', 503);
+        }
+        return execution.round.advance(input.args, postSynthetic, now());
+      }
       case 'workflow.status': return status(input, scope);
       case 'workflow.result': return result(input, scope);
       case 'workflow.stop': return stop(input, scope);

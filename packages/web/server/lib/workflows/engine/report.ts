@@ -88,11 +88,34 @@ export const summarizeRun = (run: WorkflowRun) => ({
   resultPreview: run.result === undefined ? undefined : truncate(asText(run.result), PREVIEW_CHAR_LIMIT),
 });
 
+const prSummary = (round: NonNullable<WorkflowRun['round']>) => {
+  if (!round.outcomes) return [];
+  const counts = new Map<string, number[]>();
+  const unfinished = [];
+  for (const [number, outcome] of round.outcomes) {
+    const group = counts.get(outcome) ?? [];
+    group.push(number);
+    counts.set(outcome, group);
+    if (!['merged', 'draft', 'skip'].includes(outcome)) unfinished.push(number);
+  }
+  const list = (numbers: number[]) => `${numbers.length}${numbers.length ? ` (${numbers.map(n => `#${n}`).join(', ')})` : ''}`;
+  const labels = new Map([
+    ['push', 'Missing push permission'], ['merge', 'Missing merge permission'], ['red', 'Red CI'], ['blocked', 'Blocked'],
+    ['close', 'Proposed closure'], ['decline', 'Proposed decline'], ['unfinished', 'Incomplete work'],
+  ]);
+  return [
+    `PRs: ${round.outcomes.length} total, ${counts.get('merged')?.length ?? 0} merged, ${counts.get('draft')?.length ?? 0} drafts, ${counts.get('skip')?.length ?? 0} skipped.`,
+    `Unfinished PRs: ${list(unfinished)}.`,
+    ...Array.from(counts, ([stage, numbers]) => ['merged', 'draft', 'skip'].includes(stage) ? [] : [`${labels.get(stage) ?? stage}: ${list(numbers)}.`]).flat(),
+    '',
+  ];
+};
+
 export const reportText = (run: WorkflowRun) => {
   const attributes = `runId="${run.id}" name="${escapeAttribute(run.name)}" state="${run.state}"`;
   const counts = run.agents.reduce<Partial<Record<WorkflowAgent['state'], number>>>((total, agent) => ({ ...total, [agent.state]: (total[agent.state] ?? 0) + 1 }), {});
   const tally = Object.entries(counts).map(([state, count]) => `${count} ${state}`).join(', ') || 'no agents';
-  const lines: (string | WorkflowText)[] = [`Agents: ${tally}.`];
+  const lines: (string | WorkflowText)[] = [...(run.round ? prSummary(run.round) : []), `Agents: ${tally}.`];
   if (run.state === 'completed') {
     const result = asText(run.result);
     lines.push('', result.length > RESULT_CHAR_LIMIT

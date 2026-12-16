@@ -276,7 +276,7 @@ export const createWorkflowAgentSessions = ({
     await client.session.update({ sessionID: sessionId, permissions: readOnlyAgentRules(permissions, allowTools) });
   };
 
-  const start: AgentSessions['start'] = async ({ directory, parentSessionId, runId = '', remoteOwner, defaults, forkFromSessionId, createId, existingForkId, title, agent, model, allowTools = [], readOnly = false, text, signal, onSession, onPrompt, admission }) => {
+  const start: AgentSessions['start'] = async ({ directory, parentSessionId, runId = '', approvedRound, remoteOwner, defaults, forkFromSessionId, createId, existingForkId, title, agent, model, allowTools = [], readOnly = false, text, signal, onSession, onPrompt, admission }) => {
     const client = await getClient(directory);
     let modelRef = model ? parseModelRef(model) : null;
     if (model && !modelRef) throw new OpenChamberControlError(`model must be provider/model or provider/model#variant, got ${model}`, 400, { code: 'invalid_workflow_model' });
@@ -320,11 +320,13 @@ export const createWorkflowAgentSessions = ({
     if (!modelRef && parent.model) modelRef = parent.model;
     const request: WorkflowSessionRequest = {
       title,
-      metadata: runId.startsWith('pool_')
+      metadata: approvedRound
+        ? { openchamber: { ...workflowAgentMetadata(parentSessionId).openchamber, roundId: runId } }
+        : runId.startsWith('pool_')
         ? { openchamber: { ...workflowAgentMetadata(parentSessionId).openchamber, poolId: runId } }
         : workflowAgentMetadata(parentSessionId),
       location: {
-        directory: await canonicalizeWith(getSessionDirectoryCanonicalizer?.(), runId.startsWith('pool_') ? directory : parent.location?.directory || directory),
+        directory: await canonicalizeWith(getSessionDirectoryCanonicalizer?.(), approvedRound || runId.startsWith('pool_') ? directory : parent.location?.directory || directory),
       },
     };
     if (agent) request.agent = agent;

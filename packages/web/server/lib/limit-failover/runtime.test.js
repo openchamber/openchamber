@@ -889,10 +889,10 @@ describe('limit failover plugin', () => {
     });
   });
 
-  it('keeps a pool worker on the explicitly approved model', async () => {
+  it.each([{ poolId: 'pool_1' }, { roundId: 'wf_1' }])('keeps a worker on the explicitly approved model: %j', async (openchamber) => {
     const plugin = await loadPlugin();
     const { ctx, hooks } = createContext();
-    ctx.session.get.mockResolvedValue({ metadata: { openchamber: { poolId: 'pool_1' } } });
+    ctx.session.get.mockResolvedValue({ metadata: { openchamber } });
     await plugin.setup(ctx);
     await withCallbackEnv(async () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ action: 'switch-model', model: { providerID: 'other', id: 'fallback' } }))));

@@ -8,6 +8,7 @@ import { findSchemaContradiction, parseJsonAnswer, validateJsonSchema } from '..
 import type { WorkflowAgentCall } from '../sandbox.js';
 import type { WorkflowAgent, WorkflowRun } from '../store.js';
 import { truncate } from './report.js';
+import { checkRoundCall, roundBudget } from './round.js';
 
 const SCHEMA_ATTEMPTS = 3;
 const STORED_PROMPT_LIMIT = 20_000;
@@ -124,9 +125,10 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
       if (forkFromSessionId && options.target) throw new Error('forkFrom runs on the machine of the agent it forks; drop target');
       if (routed) reportWork('blocked');
       if (reattach || !routed) release = await acquire(targetNode);
-      if (!counted && (run.agentsStarted ?? 0) >= maxAgentsPerRun) {
-        Object.assign(record, { state: 'failed', endedAt: now(), error: `A run starts at most ${maxAgentsPerRun} agents across its attempts` });
-        log(run, `agent() refused: a run starts at most ${maxAgentsPerRun} agents across its attempts. Split the work into several runs.`);
+      const budget = run.round ? roundBudget(run.round) : maxAgentsPerRun;
+      if (!counted && (run.agentsStarted ?? 0) >= budget) {
+        Object.assign(record, { state: 'failed', endedAt: now(), error: `A run starts at most ${budget} agents across its attempts` });
+        log(run, `agent() refused: a run starts at most ${budget} agents across its attempts. Split the work into several runs.`);
         return null;
       }
       if (!routed) charge();
@@ -184,6 +186,7 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
           title: record.label,
           agent: options.agent,
           model: options.model,
+          approvedRound: Boolean(run.round),
           allowTools: slot ? [WORKFLOW_ANSWER_TOOL] : [],
           readOnly: run.readOnly === true,
           text,
@@ -283,7 +286,7 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
     }
 
     let reused = findCarried(run, key);
-    if (reused && options.id && reused.sessionId
+    if (!run.round && reused && options.id && reused.sessionId
       && await agentSessions.sessionGone({ directory: agentDirectory(run, reused), sessionId: reused.sessionId, signal: execution.controller.signal })
       && !execution.controller.signal.aborted) {
       dropCarried(run, reused);
@@ -323,6 +326,7 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
 
   return (run: WorkflowRun, execution: Execution, call: WorkflowAgentCall, reportWork: (state: WorkflowCallWork) => void): Promise<WorkflowAgent['result']> => {
     const options = readAgentOptions(call.options);
+    if (run.round) checkRoundCall(run.round, options);
     const forkFromSessionId = resolveForkSource(execution.named, options);
     const key = agentCallKey(call, forkFromSessionId);
     const inflight = execution.calls.get(key);

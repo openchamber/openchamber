@@ -83,7 +83,7 @@ account out it switched accounts first.
 
 ## Invariants
 
-- A session with `metadata.openchamber.poolId` keeps its owner-approved model.
+- A session with `metadata.openchamber.poolId` or `metadata.openchamber.roundId` keeps its owner-approved model.
   A model switch ticket is settled as unapplied before changing the session.
 
 - The plugin's error filter is generated from `LIMIT_ERROR_TYPES` in

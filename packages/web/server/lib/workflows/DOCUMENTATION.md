@@ -1154,8 +1154,33 @@ would have.
 ### Why a run caps its agents
 
 A script with a loop must not be able to spend a subscription in a minute, so
-a run works at most 8 agents at once and starts at most 200 across its
-attempts. A run that needs more is split into several.
+an ordinary run works at most 8 agents at once and starts at most 200 across
+its attempts.
+
+An inline, local, session-owned proposal may supply `roundPlan` with one to
+eight groups of at most 200 globally unique job IDs each. A group is one
+assignment or `{ parts: [...] }` with up to four assignments sharing the
+same 200-ID limit. Each assignment pins its own role, lane and model. The stored script,
+arguments and group assignments (agent, model and light/edit lane) belong to
+the same approval. The sum of the group sizes is the run budget. A round
+cannot fork, target another machine, rerun from the panel or change models on
+quota exhaustion. A saved script or a trigger cannot grant itself this budget.
+
+`engine/round.ts` owns a durable ordered release log. Only the originating
+session and directory can `workflow.advance` with `args.release`, `args.read`
+or `args.close`. `args.needs` takes only released job IDs and a sequence
+number. It sends a decision notice to the owner while other work continues,
+at most once a minute. The message ID survives a lost acknowledgement.
+Release is idempotent and only wakes `nextJob()` after the
+save. At most six light and two edit calls can remain outstanding. The
+coordinator reads completed results without waiting for unrelated agents.
+The sandbox restores its cursor on restart or replays the log and reuses
+agent records. Close can persist `outcomes` as one `[number, status]` per
+approved PR, validated against the roster, in the same write that ends
+the queue. The report lists unfinished PRs separately from agent failures.
+Close makes remaining cursors return null. The script returns
+once and the usual report reaches the parent. The coordinator owns its own
+checkpoint and any separate authority for external writes.
 
 ### Why the Linux process start ticks are read after the last `)`
 
