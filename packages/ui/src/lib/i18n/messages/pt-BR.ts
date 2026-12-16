@@ -3993,6 +3993,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.alwaysAllow': 'Permitir sempre',
   'chat.permissionCard.alwaysAllowPatterns': 'Sempre: {patterns}',
   'chat.permissionCard.deny': 'Negar',
+  'chat.permissionCard.denyReasonPlaceholder': 'Diga ao agente o que fazer em vez disso (opcional)',
   'chat.permissionCard.replaceAll': 'Substitui todas as ocorrências',
   'chat.compaction.running': 'Compactando a conversa',
   'chat.compaction.completed': 'Conversa compactada',

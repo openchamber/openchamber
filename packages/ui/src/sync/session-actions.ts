@@ -1920,6 +1920,7 @@ export async function respondToPermission(
   requestId: string,
   response: "once" | "always" | "reject",
   directoryOverride?: string,
+  message?: string,
 ): Promise<void> {
   await waitForConnectionOrThrow()
   const directory = directoryOverride || (await resolveBlockingRequestTarget(
@@ -1927,7 +1928,8 @@ export async function respondToPermission(
     resolveDirectoryForBlockingRequest("permission", sessionId, requestId) || getSessionDirectory(sessionId),
   )).directory
   try {
-    if (await opencodeClient.replyToPermission(sessionId, requestId, response, { directory }) !== true) {
+    const feedback = response === "reject" ? message?.trim() || undefined : undefined
+    if (await opencodeClient.replyToPermission(sessionId, requestId, response, { directory, message: feedback }) !== true) {
       throw new Error("Permission reply failed")
     }
   } catch (error) {
@@ -1938,10 +1940,7 @@ export async function respondToPermission(
   }
 }
 
-export async function dismissPermission(
-  sessionId: string,
-  requestId: string,
-): Promise<void> {
+export async function dismissPermission(sessionId: string, requestId: string): Promise<void> {
   await waitForConnectionOrThrow()
   const { directory } = await resolveBlockingRequestTarget(
     sessionId,

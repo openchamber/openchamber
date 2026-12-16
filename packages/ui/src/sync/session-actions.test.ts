@@ -222,11 +222,11 @@ mock.module("@/lib/opencode/client", () => ({
       sessionId: string,
       requestId: string,
       reply: string,
-      options?: { directory?: string | null },
+      options?: { directory?: string | null; message?: string },
     ) => {
       replyCalls.push({
         method: "permission.reply",
-        params: { sessionID: sessionId, requestID: requestId, reply, directory: options?.directory },
+        params: { sessionID: sessionId, requestID: requestId, reply, directory: options?.directory, message: options?.message },
       })
       if (permissionReplyError) throw permissionReplyError
       return true
@@ -2988,6 +2988,26 @@ describe("respondToPermission passes directory", () => {
 
     expect(replyCalls.filter((call) => call.method === "permission.reply").map((call) => call.params.directory)).toContain("/event/project")
     expect(replyCalls[0].params.directory).toBe("/event/project")
+  })
+
+  test("passes a rejection reason and leaves it out when blank", async () => {
+    const permission: PermissionRequest = {
+      id: "perm-reason",
+      sessionID: "session-a",
+      action: "bash",
+      resources: [],
+      metadata: {},
+    }
+    const store = createStore({ "session-a": [permission] })
+
+    const { setActionRefs, respondToPermission } = await import("./session-actions")
+    setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
+
+    await respondToPermission("session-a", "perm-reason", "reject", undefined, "  use ./docs instead  ")
+    await respondToPermission("session-a", "perm-reason", "reject", undefined, "   ")
+
+    const replies = replyCalls.filter((call) => call.method === "permission.reply")
+    expect(replies.map((call) => call.params.message)).toEqual(["use ./docs instead", undefined])
   })
 
   test("a worktree permission whose record no store holds is answered on the record's own directory (#6555)", async () => {
