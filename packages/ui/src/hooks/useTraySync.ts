@@ -50,6 +50,7 @@ import type { WorktreeMetadata } from '@/types/worktree';
 import { toast } from '@/components/ui';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { isChatListedInPinSections, resolveVisibleSidebarSections } from '@/components/session/sidebar/sections/sectionMembership';
+import { sidebarSectionReadsActivity } from '@/lib/sidebarSections';
 import { buildSidebarWorkFacts, type SidebarLiveFacts } from '@/components/session/sidebar/sections/workFacts';
 
 const TRAY_ACTION_EVENT = 'openchamber:tray-action';
@@ -505,7 +506,7 @@ export const useTraySync = (): void => {
       if (trayEnabled || cancelActivityClock !== null) return;
       const { sections, hiddenSections } = useSessionDisplayStore.getState();
       if (!sections.some((entry) => entry.kind === 'custom' && !hiddenSections.includes(entry.id) && entry.grouping === 'time'
-        && entry.filter.pins.length > 0 && entry.filter.activity !== 'any')) return;
+        && entry.filter.pins.length > 0 && sidebarSectionReadsActivity(entry.filter))) return;
       const nextHour = new Date();
       nextHour.setMinutes(60, 0, 0);
       cancelActivityClock = afterDelay(nextHour.getTime() - Date.now(), () => {

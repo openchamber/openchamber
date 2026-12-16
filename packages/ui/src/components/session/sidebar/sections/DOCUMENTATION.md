@@ -47,11 +47,39 @@ with its named pin lists. How the rows are drawn stays with the row model
 - Facts derived from session metadata cache by record identity because records
   replace on updates and a sidebar can contain thousands of them. Subagent work
   state does not count as the user's work state.
+- Custom time-grouped sections support `filter.exclude`, with the same values
+  as the positive filter. Every positive category must match one of its values.
+  Any matching excluded value rejects the work, including a value also included.
+  An exclusion-only section is valid. Empty exclusions have no effect.
+- Clicking a selected chip's label toggles its exclusion. Excluded chips show
+  "Not" and expose the pressed state. The separate cross removes either kind.
+  The editor normally selects one activity, included or excluded. Imported
+  positive and negative activity bounds are both shown; removing either bound
+  preserves the other. Whole-project grouping still keeps only positive project
+  IDs. Built-in filters do not change.
+- Exclusions use the same live, plan, and hourly activity dependencies as
+  included conditions. Running and Needs an answer can both match one work.
+  Excluding Running therefore excludes that work even while it needs an answer.
+  A separate Needs an answer section can still show it.
+- "Not Plan" requires a successful plan snapshot for the work's project.
+  Loading, a failed first read, and an unresolved project do not prove absence.
+  A failed refresh keeps the last successful snapshot. A project marked loaded
+  by a note or todo write has not read its plans: Not Plan matches there only
+  once `plansLoaded` is set, and a shown plan section reads them. Plan knowledge uses
+  sidebar project IDs, while the context store uses path-derived storage IDs.
+  The project-context reader is local to the current server. A virtual machine
+  project path cannot prove the machine has no plans. A machine project uses
+  the complete plan snapshot from its owning machine; an offline machine,
+  failed read, or partial shared-plan listing does not match Not Plan.
+- The UI and server validate excluded values at their existing settings
+  boundaries. Existing positive-only settings need no migration. Older builds
+  do not understand exclusions and can drop them when saving sections.
+
 - A section of the user's own lists every work that matches its filter, so one
   work can show in several. In work lists what no shown section of the user's
   own lists, so it holds what is not sorted yet; the work stays in work
-  everywhere else. A section filtered by state (`states`) takes nothing from In
-  work, nor does a group of projects. Hidden sections take nothing, and the
+  everywhere else. A section filtered by state (`states`, included or excluded)
+  takes nothing from In work, nor does a group of projects. Hidden sections take nothing, and the
   order does not matter. The section's one choice is about projects: with "Also show
   under projects" off (`claims`), its works leave their projects; on, they stay
   there too and leave them only during a search. Pinned and In work have the
@@ -146,6 +174,9 @@ with its named pin lists. How the rows are drawn stays with the row model
   It is read only for the projects a shown section asks plans of (every project
   when it names none), once each through the background gate, and again when
   the server sends `project-context-changed` for one of them; nothing polls.
+  Machine reads use the paired route and that machine's own project ID.
+  Changes carry their machine ID so an identical local path does not refresh
+  a different project's plans.
 - A pin's list lives where the pin does: `openchamber.pinned.list` in session
   metadata, `<at> <list>` in the branch's `openchamberPinned` for a worktree.
   Pinned lists the pins with no list. Deleting a list takes it out of every
@@ -163,6 +194,13 @@ noise and what was not sorted yet could not be seen (#6220; maintainer,
 mean something else; first match by order was tried and removed on 2026-10-31,
 because dragging a section then changed what others listed. State sections are
 excluded because their rows come and go with every turn.
+
+### Why exclusion chips keep separate removal controls
+
+The label toggles inclusion and exclusion, while the cross removes the value.
+This preserves explicit removal and gives keyboard users a named exclusion toggle.
+Exclusions reuse the existing filter categories, without adding nested rules or
+changing section order, claims, or the work facts.
 
 ### Why sections are filters over works and not a second list of sessions
 

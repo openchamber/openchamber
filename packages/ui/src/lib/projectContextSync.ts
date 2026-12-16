@@ -3,12 +3,18 @@ import { subscribeOpenchamberEvents } from './openchamberEvents';
 import { resolveProjectContextId, type ProjectRef } from './projectContextApi';
 import { getRuntimeKey } from './runtime-switch';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
+import { locationOf } from './locations/location';
+import { createProjectIdFromPath } from './projectId';
 
 export const observeProjectContext = (
   project: ProjectRef,
   read: () => Promise<void> = () => useProjectContextStore.getState().load(project, { force: true }),
+  { machine = false }: { machine?: boolean } = {},
 ): (() => void) => {
-  const projectId = resolveProjectContextId(project);
+  const location = locationOf(project.path);
+  if (machine && location.kind !== 'node') return () => {};
+  const nodeId = machine && location.kind === 'node' ? location.nodeId : undefined;
+  const projectId = machine ? createProjectIdFromPath(location.path) : resolveProjectContextId(project);
   if (!projectId) return () => {};
   const runtimeKey = getRuntimeKey();
   let stopped = false;
@@ -36,7 +42,7 @@ export const observeProjectContext = (
   };
 
   const releaseEvents = subscribeOpenchamberEvents(event => {
-    if ((event.type === 'project-context-changed' && event.projectId === projectId)
+    if ((event.type === 'project-context-changed' && event.nodeId === nodeId && event.projectId === projectId)
       || event.type === 'event-stream-ready') refresh();
   });
   window.addEventListener('focus', refresh);

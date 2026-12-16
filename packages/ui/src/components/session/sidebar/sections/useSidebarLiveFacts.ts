@@ -97,10 +97,10 @@ export const useSidebarPlanSessions = (projects: readonly ProjectRef[]): Readonl
     const store = useProjectContextStore.getState();
     for (const [contextId, project] of byContextId) {
       const entry = store.entries[contextId];
-      if (!entry || (!entry.loaded && !entry.loading && !entry.error)) read(project, false);
+      if (!entry || (!entry.plansLoaded && !entry.loading && (entry.loaded || !entry.error))) read(project, entry?.loaded === true);
     }
     return subscribeOpenchamberEvents((event) => {
-      if (event.type !== 'project-context-changed') return;
+      if (event.type !== 'project-context-changed' || event.nodeId !== undefined) return;
       const project = byContextId.get(event.projectId);
       if (project) read(project, true);
     });
@@ -114,3 +114,5 @@ export const useSidebarPlanSessions = (projects: readonly ProjectRef[]): Readonl
     return ids;
   }, [entries, projects]);
 };
+
+export { useSidebarPlanKnownProjects } from './useSidebarPlanKnownProjects';

@@ -11,7 +11,7 @@ const here = (path: string) => createProjectIdFromPath(`/nodes/${ID}${path}`);
 const ref = (id: string, projectId: string): SidebarWorkRef => ({ kind: 'session', key: `session:${id}`, projectId, rootSessionId: id });
 const factsOf = (work: SidebarWorkRef): SidebarWorkFacts => ({
   kind: 'session', projectId: work.projectId, folderId: null, pins: [], inWork: false, done: false, running: true, needsAnswer: false,
-  unread: false, failed: false, looksDone: false, hasPr: false, hasIssue: false, hasTrackerItem: false, hasPlan: false, hasGoal: false, lastActivityAt: 0, texts: [], lead: false, scheduled: false,
+  unread: false, failed: false, looksDone: false, hasPr: false, hasIssue: false, hasTrackerItem: false, hasPlan: false, planKnown: false, hasGoal: false, lastActivityAt: 0, texts: [], lead: false, scheduled: false,
 });
 const ownSection = (id: string, projectIds: string[]) => ({
   kind: 'custom', id, name: id, grouping: 'project', filter: { ...EMPTY_SIDEBAR_SECTION_FILTER, projectIds }, claims: true, hideWhenEmpty: false,
@@ -52,4 +52,35 @@ test("each machine's projects and pinned sessions are listed under its own headi
     { kind: 'pinned', machine: { id: `${ID}/pinned`, nodeId: ID, name: 'Pinned', entries: [] } },
     { kind: 'project-group', id: `${ID}/projects`, name: 'Projects', projectIds: [here('/srv/app')], hideWhenEmpty: true, preview: false },
   ]);
+});
+
+test('machine section excludes projects by machine-local ID and follows live turns', () => {
+  const marks = parseNodeMarks([{
+    id: ID, name: 'island', state: 'complete', reach: 'online',
+    sidebar: { sections: [{
+      ...ownSection('Idle', []),
+      grouping: 'time',
+      filter: { exclude: { projectIds: ['there-notes'], states: ['running'] } },
+    }], hiddenSections: [] },
+    projects: [
+      { projectId: 'there-app', directory: `/nodes/${ID}/srv/app`, path: '/srv/app' },
+      { projectId: 'there-notes', directory: `/nodes/${ID}/srv/notes`, path: '/srv/notes' },
+    ],
+  }]) ?? [];
+  const computers = machineSidebarsOf(new Map(marks.map((mark) => [mark.id, mark])))
+    .map((machine) => resolveSidebarComputer(machine, { work: true, keepWorkInPlace: true, keepPinnedInPlace: true }));
+  const app = ref('app', here('/srv/app'));
+  const notes = ref('notes', here('/srv/notes'));
+  const resolve = (running: boolean) => resolveComputersMembership({
+    sections: [], computers, projectIds: new Set([here('/srv/app'), here('/srv/notes')]),
+    candidates: { pinned: [], work: [app, notes], all: [app, notes] },
+    isPinned: () => false, computerOf: () => ID,
+    factsOf: (work) => ({ ...factsOf(work), running: running && work === app }),
+    now: 0,
+  });
+
+  expect(resolve(false).custom.get(`${ID}/Idle`)).toEqual([app]);
+  expect(resolve(true).custom.get(`${ID}/Idle`)).toEqual([]);
+  expect(resolve(true).custom.get(`${ID}/work`)).toEqual([app, notes]);
+  expect(resolve(false).custom.get(`${ID}/Idle`)).toEqual([app]);
 });

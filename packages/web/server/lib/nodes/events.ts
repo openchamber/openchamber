@@ -32,6 +32,7 @@ const AUTO_REVIEW_UPDATED = 'openchamber:auto-review.updated';
 const WORKTREE_CHANGED = 'openchamber:worktree-changed';
 const GUESTS_CHANGED = 'openchamber:guests-changed';
 const SETTINGS_CHANGED = 'openchamber:settings-changed';
+const PROJECT_CONTEXT_CHANGED = 'openchamber:project-context-changed';
 const GUEST_SERVICE_EVENT = 'openchamber:guest-service-event';
 
 const SYNC_INTERVAL_MS = 15_000;
@@ -46,6 +47,7 @@ const isShallow = (value: JsonValue | undefined, levels = EVENT_DEPTH_MAX): bool
 const typeOf = (payload: JsonValue) => (isJsonObject(payload) && isString(payload.type) ? payload.type : null);
 const statusEventSchema = z.object({ type: z.literal(NODE_STATUS_EVENT), properties: z.unknown() });
 const settingsEventSchema = z.object({ properties: z.object({ changedKeys: z.array(z.string()) }) });
+const projectContextEventSchema = z.object({ properties: z.object({ projectId: z.string().min(1), nodeId: z.never().optional() }) });
 const turnEndEventSchema = z.object({
   type: z.literal(TURN_END_EVENT),
   properties: z.object({ sessionID: z.string().min(1), messageID: z.string().min(1), turnID: z.string().min(1), kind: z.enum(['ready', 'error']), hub: z.string().min(1), replyID: z.string().min(1).nullish().catch(null), announcedAt: z.number().nullish().catch(null) }),
@@ -224,7 +226,10 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
         else if (type === WORKTREE_CHANGED) host.rereadProjects(nodeId);
         else if (type === GUESTS_CHANGED) broadcastUiEvent({ type: 'openchamber:node-guests-changed', properties: { nodeId } });
         else if (type === GUEST_SERVICE_EVENT) forwardGuestServiceEvent(nodeId, payload);
-        else if (type === SETTINGS_CHANGED) {
+        else if (type === PROJECT_CONTEXT_CHANGED) {
+          const parsed = projectContextEventSchema.safeParse(payload);
+          if (parsed.success) broadcastUiEvent({ type: PROJECT_CONTEXT_CHANGED, properties: { nodeId, projectId: parsed.data.properties.projectId } });
+        } else if (type === SETTINGS_CHANGED) {
           const parsed = settingsEventSchema.safeParse(payload);
           if (parsed.success && changesNodeSidebar(parsed.data.properties.changedKeys)) host.rereadProjects(nodeId);
         } else if (type === TURN_END_EVENT) forwardTurnEnd(nodeId, payload);

@@ -325,6 +325,7 @@ export const buildSidebarSessionProjection = ({
 };
 
 type UseSessionProjectCollectionArgs = {
+  machineFiltersByActivity?: boolean;
   knownDirectories: Set<string>;
   isVSCode: boolean;
   isVisible: boolean;
@@ -389,10 +390,11 @@ export const useSessionProjectCollection = ({
   isVisible,
   searchActive,
   projectSortOrder,
+  machineFiltersByActivity = false,
 }: UseSessionProjectCollectionArgs) => {
   const nestedSessionOwners = useSessionUIStore((state) => state.nestedSessionOwners);
   const readsActivityTime = useSidebarReadsActivityTime(searchActive, projectSortOrder);
-  const storedActiveSessions = useStructurallyStableSessions(useGlobalSessionsStore((state) => state.activeSessions), readsActivityTime);
+  const storedActiveSessions = useStructurallyStableSessions(useGlobalSessionsStore((state) => state.activeSessions), readsActivityTime || machineFiltersByActivity);
   const globalActiveSessions = useWithoutPendingRemovals(storedActiveSessions);
   const globalStructure = useStableHierarchy(useGlobalSessionsStore((state) => state.structure));
   const storedArchivedSessions = useGlobalSessionsStore((state) => state.archivedSessions);

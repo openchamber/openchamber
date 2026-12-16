@@ -167,7 +167,7 @@ beforeEach(() => {
 
 describe('getEntry', () => {
   test('returns a stable empty entry for an unknown project', () => {
-    expect(entry()).toEqual({ notes: [], todos: [], plans: [], sharedPlansDir: null, sharedPlansError: null, notesTodosStore: null, loaded: false, loading: false, error: null });
+    expect(entry()).toEqual({ notes: [], todos: [], plans: [], sharedPlansDir: null, sharedPlansError: null, notesTodosStore: null, loaded: false, plansLoaded: false, loading: false, error: null });
   });
 
   test('returns the empty entry for a project without a path', () => {
@@ -210,6 +210,20 @@ describe('load', () => {
     await store().load(PROJECT, { force: true });
     expect(entry().plans.map((plan) => plan.id)).toEqual(['p2']);
     expect(entry().sharedPlansError).toBeNull();
+  });
+
+  test('knows the plans only from a read that returned them whole', async () => {
+    await store().createNote(PROJECT, { body: 'first' });
+    expect(entry().loaded).toBe(true);
+    expect(entry().plansLoaded).toBe(false);
+
+    handlers.fetch = async () => ({ notes: [], todos: [], plans: [], sharedPlansDir: null, sharedPlansError: 'project.json is invalid' });
+    await store().load(PROJECT, { force: true });
+    expect(entry().plansLoaded).toBe(false);
+
+    handlers.fetch = async () => emptyPayload();
+    await store().load(PROJECT, { force: true });
+    expect(entry().plansLoaded).toBe(true);
   });
 
   test('does not refetch once loaded', async () => {
