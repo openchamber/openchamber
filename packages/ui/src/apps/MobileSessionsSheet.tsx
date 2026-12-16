@@ -32,7 +32,7 @@ import type { ContentSearchStatus } from '@/hooks/useConversationSearch';
 import { searchScopeQuery } from '@/lib/search/omniQuery';
 import type { SessionProjectListProps } from '@/components/session/sidebar/projects/SessionProjectScroller';
 import { sortProjectsByOrder } from '@/components/session/sidebar/list/projectSort';
-import { useHasSidebarProjects } from '@/components/session/sidebar/list/useMachineProjects';
+import { useMobileSidebarProjects } from '@/components/session/sidebar/list/useMachineProjects';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -192,7 +192,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
   const hiddenSections = useSessionDisplayStore((state) => state.hiddenSections);
   const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
   const hasChats = useGlobalSessionsStore(selectHasChats);
-  const hasProjects = useHasSidebarProjects(projects);
+  const { hasProjects, hasMachines } = useMobileSidebarProjects(projects);
   const attentionFocused = useSidebarSectionsUiStore((state) => state.focus !== null);
   const [searchStatus, setSearchStatus] = React.useState<ContentSearchStatus>(IDLE_SEARCH_STATUS);
   const [editingProjectId, setEditingProjectId] = React.useState<string | null>(null);
@@ -306,7 +306,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
 
   const canEditOrder = !searchText && projects.length > 1 && projectSortOrder === 'manual' && grouping === 'project';
 
-  const displayMenu = !editingOrder && projects.length > 0 ? (
+  const displayMenu = !editingOrder && (projects.length > 0 || hasMachines) ? (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
@@ -349,7 +349,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
         {sessionWorkEnabled && showWorkSection ? renderMenuChoice('in-place', 'sessions.sidebar.header.displayMode.keepWorkInPlace', keepWorkInPlace, toggleSetting(keepWorkInPlace, setKeepWorkInPlace, (next) => {
           void updateDesktopSettings({ sidebarKeepWorkInPlace: next });
         })) : null}
-        <MobileRowDisplayItems />
+        <MobileRowDisplayItems hasMachines={hasMachines} />
         <DropdownMenuSeparator />
         {canEditOrder ? (
           <DropdownMenuItem onClick={() => setEditingOrder(true)} className={MOBILE_MENU_ITEM_CLASS}>

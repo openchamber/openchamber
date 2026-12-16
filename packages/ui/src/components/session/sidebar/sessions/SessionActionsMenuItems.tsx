@@ -336,13 +336,11 @@ export function SessionActionsMenuItems({
     );
   };
 
-  const machineCheckoutScopesOf = (projectRoot: string): string[] => (
-    isSplitByComputer(useSessionDisplayStore.getState()) ? [] : machineCheckoutScopesOfNodes(useNodesStore.getState().nodes, useProjectsStore.getState().projects.map((entry) => entry.path), projectRoot)
-  );
-
   const renderFolderMenu = (placement: SessionMenuFolders, sessionDirectory: string) => {
     const workScope = getWorkFolderScope(placement.ownerKey);
+    const display = useSessionDisplayStore.getState();
     const scopes: string[] = [];
+    let machineScopes: string[] = [];
     const pushScope = (candidate: string | null | undefined) => {
       const normalized = normalizePath(candidate ?? null);
       if (normalized && !scopes.includes(normalized)) scopes.push(normalized);
@@ -354,12 +352,16 @@ export function SessionActionsMenuItems({
     if (workScope) pushScope(workScope);
     else if (projectRoot) {
       pushScope(projectRoot);
-      machineCheckoutScopesOf(projectRoot).forEach(pushScope);
+      if (!display.showOtherMachines || !isSplitByComputer(display)) {
+        machineScopes = machineCheckoutScopesOfNodes(useNodesStore.getState().nodes, useProjectsStore.getState().projects.map((entry) => entry.path), projectRoot);
+        if (display.showOtherMachines) machineScopes.forEach(pushScope);
+      }
     } else {
       pushScope(getChatsRootFromDirectory(sessionDirectory));
       pushScope(sessionDirectory);
     }
     const offeredScopes = [...scopes];
+    machineScopes.forEach(pushScope);
     pushScope(projectRoot);
     pushScope(sessionDirectory);
     if (projectRoot) {
@@ -370,7 +372,8 @@ export function SessionActionsMenuItems({
       getFoldersForScope(scope).map((folder) => ({ scope, folder })));
     const currentEntry = allEntries.find(({ scope, folder }) =>
       getSessionFolderId(scope, session.id) === folder.id) ?? null;
-    const folderEntries = allEntries.filter((entry) => offeredScopes.includes(entry.scope) || entry === currentEntry);
+    const folderEntries = allEntries.filter((entry) => offeredScopes.includes(entry.scope)
+      || (entry === currentEntry && (display.showOtherMachines || nodeIdOfLocation(entry.scope) === null)));
     const defaultScope = offeredScopes[0] ?? sessionDirectory;
     const fileInNewFolder = (folderId: string): void => {
       for (const scope of scopes) {

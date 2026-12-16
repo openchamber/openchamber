@@ -7,6 +7,7 @@ import { opencodeClient } from '@/lib/opencode/client';
 import { useFolderPresenceStore } from '@/lib/locations/folderPresence';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { learnChildSessionsWindow, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 import { useSessionWarmingStore } from '@/stores/useSessionWarmingStore';
 import { resetSessionOrdering } from '@/sync/session-ordering';
 import { noteSessionChildEvent } from '@/sync/session-children-window';
@@ -53,9 +54,9 @@ type Collection = ReturnType<typeof useSessionProjectCollection>;
 let directoryStore: ReturnType<typeof useDirectoryStore> | null = null;
 let collection: Collection | null = null;
 
-const Probe = () => {
+const Probe = ({ showOtherMachines }: { showOtherMachines: boolean }) => {
   directoryStore = useDirectoryStore(DIRECTORY, { bootstrap: false });
-  collection = useSessionProjectCollection({ knownDirectories: KNOWN_DIRECTORIES, isVSCode: false, isVisible: false, searchActive: false, projectSortOrder: 'manual' });
+  collection = useSessionProjectCollection({ knownDirectories: KNOWN_DIRECTORIES, isVSCode: false, showOtherMachines, isVisible: false, searchActive: false, projectSortOrder: 'manual' });
   return null;
 };
 
@@ -71,10 +72,10 @@ describe('useSessionProjectCollection archive coverage', () => {
   let initialGlobalState: ReturnType<typeof useGlobalSessionsStore.getState>;
   let previousSurface: typeof window.__OPENCHAMBER_SURFACE__;
 
-  const render = async () => {
+  const render = async (showOtherMachines = true) => {
     await act(async () => root.render(
       <SyncProvider sdk={createSdk()} directory="">
-        <Probe />
+        <Probe showOtherMachines={showOtherMachines} />
       </SyncProvider>,
     ));
   };
@@ -113,12 +114,36 @@ describe('useSessionProjectCollection archive coverage', () => {
 
   afterEach(async () => {
     await act(async () => root.unmount());
+    useSessionMultiSelectStore.getState().clear();
     useGlobalSessionsStore.setState(initialGlobalState, true);
     resetSessionOrdering();
     restoreSpies.forEach((restore) => restore());
     restoreWarmingRefresh();
     window.__OPENCHAMBER_SURFACE__ = previousSurface;
     dom.restore();
+  });
+
+  test('When other machines are hidden then the sidebar should omit remote active, live and archived sessions until restored', async () => {
+    const remote = '/nodes/a1b2c3d4e5f6/project';
+    await render();
+    await seedGlobal(
+      [session(ACTIVE_ID, 10), session('remote', 20, false, remote), session('space', 30, false, '/spaces/a1b2c3d4e5f6/project')],
+      [session(ARCHIVED_ID, 40, true), session('remoteArchive', 50, true, remote)],
+    );
+    await seedDirectory([session('remoteLive', 60, false, remote)]);
+    const original = collectionIds('orderedSessions');
+    expect(original).toContain('remoteLive');
+    expect(original).toContain('remote');
+    useSessionMultiSelectStore.getState().replaceAll([ACTIVE_ID, 'remote', 'remoteLive'], 'project');
+
+    await render(false);
+
+    expect([...useSessionMultiSelectStore.getState().selectedIds]).toEqual([ACTIVE_ID]);
+    expect(collectionIds('orderedSessions').sort()).toEqual([ACTIVE_ID, 'space']);
+    expect(collection?.archivedSessions.map((entry) => entry.id)).toEqual([ARCHIVED_ID]);
+    await render(true);
+    expect(collectionIds('orderedSessions')).toEqual(original);
+    expect(collection?.archivedSessions.map((entry) => entry.id)).toContain('remoteArchive');
   });
 
   test('omits an archived global session when a directory store retains its active copy', async () => {

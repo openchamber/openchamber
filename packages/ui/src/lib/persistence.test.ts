@@ -643,6 +643,7 @@ describe('updateDesktopSettings', () => {
       sidebarViewMode: 'projects',
       projectSortOrder: 'manual',
       showChatsSection: true,
+      showOtherMachines: true,
       singleProjectId: 'local-project',
     });
     registerSettingsApi(async () => ({}), async () => ({
@@ -651,6 +652,7 @@ describe('updateDesktopSettings', () => {
         sidebarViewMode: 'timeline',
         sidebarProjectSortOrder: 'recent',
         sidebarShowChatsSection: false,
+        sidebarShowOtherMachines: false,
         autoSaveEnabled: true,
         draftStartersCraftGoalAdded: true,
         draftStartersScheduleTaskAdded: true,
@@ -666,14 +668,31 @@ describe('updateDesktopSettings', () => {
       sidebarViewMode: state.sidebarViewMode,
       projectSortOrder: state.projectSortOrder,
       showChatsSection: state.showChatsSection,
+      showOtherMachines: state.showOtherMachines,
       singleProjectId: state.singleProjectId,
     }).toEqual({
       projectDisplayMode: 'single',
       sidebarViewMode: 'timeline',
       projectSortOrder: 'recent',
       showChatsSection: false,
+      showOtherMachines: false,
       singleProjectId: 'local-project',
     });
+
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://other.example', runtimeKey: 'other' });
+    expect(useSessionDisplayStore.getState().showOtherMachines).toBe(true);
+  });
+
+  test('reconnecting the mobile shell to the cached preference owner keeps machines hidden', () => {
+    getWindow();
+    switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: 'mobile-disconnected' });
+    // This is what store hydration supplies before the shell selects its server.
+    useSessionDisplayStore.setState({ showOtherMachines: false, showOtherMachinesOwner: 'server:home' });
+
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://home.example', runtimeKey: 'server:home' });
+    expect(useSessionDisplayStore.getState().showOtherMachines).toBe(false);
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://other.example', runtimeKey: 'server:other' });
+    expect(useSessionDisplayStore.getState().showOtherMachines).toBe(true);
   });
 
   test('keeps hydrated sidebar preferences the server omits and writes nothing back', async () => {

@@ -2,6 +2,7 @@
 export const machinesInWindowI18n = {
   en: {
     "machines.extension.chatAccess": "Allow {extension} to add items and text to chats on {machine}, use its models, and start chats there, including in a new worktree?",
+    "sessions.sidebar.header.displayMode.showOtherMachines": "Show other machines",
     "settings.providers.endpoint.replace": "Replace connection",
     "settings.providers.endpoint.interrupted": "The address did not change. Some accounts may have been removed. Reopen the form to retry, or reconnect the accounts you still need.",
     "settings.providers.endpoint.warning": "Enter the key for the new address. Replacing this connection removes its saved accounts and headers.",
@@ -37,6 +38,7 @@ export const machinesInWindowI18n = {
   },
   de: {
     "machines.extension.chatAccess": "Darf {extension} Einträge und Text zu Chats auf {machine} hinzufügen, deren Modelle verwenden und dort Chats starten, auch in einem neuen Worktree?",
+    "sessions.sidebar.header.displayMode.showOtherMachines": "Andere Rechner anzeigen",
     "settings.providers.endpoint.replace": "Verbindung ersetzen",
     "settings.providers.endpoint.interrupted": "Die Adresse wurde nicht geändert. Einige Konten wurden möglicherweise entfernt. Öffne das Formular erneut oder verbinde die benötigten Konten wieder.",
     "settings.providers.endpoint.warning": "Gib den Schlüssel für die neue Adresse ein. Beim Ersetzen werden gespeicherte Konten und Header dieser Verbindung entfernt.",
@@ -72,6 +74,7 @@ export const machinesInWindowI18n = {
   },
   fr: {
     "machines.extension.chatAccess": "Autoriser {extension} à ajouter des éléments et du texte aux discussions sur {machine}, à utiliser ses modèles et à y ouvrir des discussions, y compris dans un nouvel arbre de travail ?",
+    "sessions.sidebar.header.displayMode.showOtherMachines": "Afficher les autres machines",
     "settings.providers.endpoint.replace": "Remplacer la connexion",
     "settings.providers.endpoint.interrupted": "L’adresse n’a pas changé. Certains comptes ont peut-être été supprimés. Rouvrez le formulaire pour réessayer ou reconnectez les comptes nécessaires.",
     "settings.providers.endpoint.warning": "Saisissez la clé de la nouvelle adresse. Le remplacement supprime les comptes et les en-têtes enregistrés pour cette connexion.",
@@ -107,6 +110,7 @@ export const machinesInWindowI18n = {
   },
   nl: {
     "machines.extension.chatAccess": "Mag {extension} items en tekst toevoegen aan chats op {machine}, de modellen ervan gebruiken en er chats starten, ook in een nieuwe worktree?",
+    "sessions.sidebar.header.displayMode.showOtherMachines": "Andere machines tonen",
     "settings.providers.endpoint.replace": "Verbinding vervangen",
     "settings.providers.endpoint.interrupted": "Het adres is niet gewijzigd. Mogelijk zijn er accounts verwijderd. Open het formulier opnieuw of verbind de benodigde accounts opnieuw.",
     "settings.providers.endpoint.warning": "Voer de sleutel voor het nieuwe adres in. Bij vervanging worden de opgeslagen accounts en headers van deze verbinding verwijderd.",
@@ -142,6 +146,7 @@ export const machinesInWindowI18n = {
   },
   es: {
     "machines.extension.chatAccess": "¿Permitir que {extension} añada elementos y texto a los chats de {machine}, use sus modelos e inicie chats allí, incluso en un worktree nuevo?",
+    "sessions.sidebar.header.displayMode.showOtherMachines": "Mostrar otras máquinas",
     "settings.providers.endpoint.replace": "Reemplazar conexión",
     "settings.providers.endpoint.interrupted": "La dirección no ha cambiado. Puede que se hayan eliminado algunas cuentas. Abre el formulario para reintentar o vuelve a conectar las cuentas necesarias.",
     "settings.providers.endpoint.warning": "Introduce la clave de la nueva dirección. Al reemplazar la conexión se eliminan sus cuentas y cabeceras guardadas.",
@@ -177,6 +182,7 @@ export const machinesInWindowI18n = {
   },
   ja: {
     "machines.extension.chatAccess": "{extension} が {machine} のチャットに項目やテキストを追加し、そのモデルを使用し、新しいワークツリーを含めてそこでチャットを開始することを許可しますか？",
+    "sessions.sidebar.header.displayMode.showOtherMachines": "他のマシンを表示",
     "settings.providers.endpoint.replace": "接続を置き換える",
     "settings.providers.endpoint.interrupted": "アドレスは変更されていません。一部のアカウントが削除された可能性があります。フォームを開き直して再試行するか、必要なアカウントを再接続してください。",
     "settings.providers.endpoint.warning": "新しいアドレスのキーを入力してください。接続を置き換えると、保存済みのアカウントとヘッダーが削除されます。",
@@ -212,6 +218,7 @@ export const machinesInWindowI18n = {
   },
   'pt-BR': {
     "machines.extension.chatAccess": "Permitir que {extension} adicione itens e texto às conversas em {machine}, use seus modelos e inicie conversas nessa máquina, inclusive em uma nova árvore de trabalho?",
+    "sessions.sidebar.header.displayMode.showOtherMachines": "Mostrar outras máquinas",
     "settings.providers.endpoint.replace": "Substituir conexão",
     "settings.providers.endpoint.interrupted": "O endereço não mudou. Algumas contas podem ter sido removidas. Reabra o formulário para tentar novamente ou reconecte as contas necessárias.",
     "settings.providers.endpoint.warning": "Insira a chave do novo endereço. A substituição remove as contas e os cabeçalhos salvos desta conexão.",
@@ -247,6 +254,7 @@ export const machinesInWindowI18n = {
   },
   uk: {
     "machines.extension.chatAccess": "Дозволити {extension} додавати елементи й текст до чатів на {machine}, використовувати моделі цієї машини та починати там чати, зокрема в новому робочому дереві?",
+    "sessions.sidebar.header.displayMode.showOtherMachines": "Показувати інші машини",
     "settings.providers.endpoint.replace": "Замінити підключення",
     "settings.providers.endpoint.interrupted": "Адреса не змінилася. Деякі акаунти могли бути видалені. Відкрий форму ще раз або повторно підключи потрібні акаунти.",
     "settings.providers.endpoint.warning": "Введи ключ для нової адреси. Після заміни збережені акаунти й заголовки цього підключення буде видалено.",
@@ -282,6 +290,7 @@ export const machinesInWindowI18n = {
   },
   ko: {
     "machines.extension.chatAccess": "{extension}에서 {machine}의 채팅에 항목과 텍스트를 추가하고, 이 기기의 모델을 사용하고, 새 워크트리를 포함하여 이 기기에서 채팅을 시작하도록 허용할까요?",
+    "sessions.sidebar.header.displayMode.showOtherMachines": "다른 머신 표시",
     "settings.providers.endpoint.replace": "연결 교체",
     "settings.providers.endpoint.interrupted": "주소가 변경되지 않았습니다. 일부 계정이 삭제되었을 수 있습니다. 양식을 다시 열어 재시도하거나 필요한 계정을 다시 연결하세요.",
     "settings.providers.endpoint.warning": "새 주소의 키를 입력하세요. 연결을 교체하면 저장된 계정과 헤더가 삭제됩니다.",
@@ -317,6 +326,7 @@ export const machinesInWindowI18n = {
   },
   pl: {
     "machines.extension.chatAccess": "Czy zezwolić rozszerzeniu {extension} na dodawanie elementów i tekstu do czatów na komputerze {machine}, używanie jego modeli i rozpoczynanie na nim czatów, również w nowym drzewie roboczym?",
+    "sessions.sidebar.header.displayMode.showOtherMachines": "Pokaż inne maszyny",
     "settings.providers.endpoint.replace": "Zastąp połączenie",
     "settings.providers.endpoint.interrupted": "Adres nie został zmieniony. Niektóre konta mogły zostać usunięte. Otwórz formularz ponownie lub połącz potrzebne konta.",
     "settings.providers.endpoint.warning": "Podaj klucz dla nowego adresu. Zastąpienie połączenia usuwa jego zapisane konta i nagłówki.",
@@ -352,6 +362,7 @@ export const machinesInWindowI18n = {
   },
   'zh-CN': {
     "machines.extension.chatAccess": "允许 {extension} 在 {machine} 的聊天中添加条目和文本、使用该机器的模型，并在该机器上发起聊天（包括在新工作树中）吗？",
+    "sessions.sidebar.header.displayMode.showOtherMachines": "显示其他机器",
     "settings.providers.endpoint.replace": "替换连接",
     "settings.providers.endpoint.interrupted": "地址未更改。部分账号可能已移除。请重新打开表单重试，或重新连接所需账号。",
     "settings.providers.endpoint.warning": "请输入新地址的密钥。替换连接将移除其已保存的账号和请求头。",
@@ -387,6 +398,7 @@ export const machinesInWindowI18n = {
   },
   'zh-TW': {
     "machines.extension.chatAccess": "允許 {extension} 在 {machine} 的聊天中加入項目和文字、使用該機器的模型，並在該機器上發起聊天（包括在新的工作樹中）嗎？",
+    "sessions.sidebar.header.displayMode.showOtherMachines": "顯示其他機器",
     "settings.providers.endpoint.replace": "取代連線",
     "settings.providers.endpoint.interrupted": "位址未變更。部分帳號可能已移除。請重新開啟表單再試一次，或重新連接所需帳號。",
     "settings.providers.endpoint.warning": "請輸入新位址的金鑰。取代連線會移除已儲存的帳號和標頭。",
@@ -422,6 +434,7 @@ export const machinesInWindowI18n = {
   },
   tr: {
     "machines.extension.chatAccess": "{extension} uzantısının {machine} üzerindeki sohbetlere öğe ve metin eklemesine, makinenin modellerini kullanmasına ve yeni bir çalışma ağacı dahil bu makinede sohbet başlatmasına izin verilsin mi?",
+    "sessions.sidebar.header.displayMode.showOtherMachines": "Diğer makineleri göster",
     "settings.providers.endpoint.replace": "Bağlantıyı değiştir",
     "settings.providers.endpoint.interrupted": "Adres değişmedi. Bazı hesaplar kaldırılmış olabilir. Yeniden denemek için formu açın veya gereken hesapları yeniden bağlayın.",
     "settings.providers.endpoint.warning": "Yeni adresin anahtarını girin. Bağlantı değiştirildiğinde kayıtlı hesapları ve başlıkları silinir.",
@@ -457,6 +470,7 @@ export const machinesInWindowI18n = {
   },
   ar: {
     "machines.extension.chatAccess": "هل تسمح لـ {extension} بإضافة عناصر ونصوص إلى المحادثات على {machine} واستخدام نماذج هذا الجهاز وبدء محادثات عليه، بما في ذلك في شجرة عمل جديدة؟",
+    "sessions.sidebar.header.displayMode.showOtherMachines": "إظهار الأجهزة الأخرى",
     "settings.providers.endpoint.replace": "استبدال الاتصال",
     "settings.providers.endpoint.interrupted": "لم يتغير العنوان. ربما أُزيلت بعض الحسابات. أعد فتح النموذج للمحاولة مجددًا أو أعد ربط الحسابات المطلوبة.",
     "settings.providers.endpoint.warning": "أدخل مفتاح العنوان الجديد. يؤدي استبدال الاتصال إلى إزالة حساباته وترويساته المحفوظة.",
@@ -492,6 +506,7 @@ export const machinesInWindowI18n = {
   },
   he: {
     "machines.extension.chatAccess": "לאפשר ל־{extension} להוסיף פריטים וטקסט לצ׳אטים במחשב {machine}, להשתמש במודלים שלו ולפתוח בו צ׳אטים, גם בעץ עבודה חדש?",
+    "sessions.sidebar.header.displayMode.showOtherMachines": "הצגת מחשבים אחרים",
     "settings.providers.endpoint.replace": "החלפת החיבור",
     "settings.providers.endpoint.interrupted": "הכתובת לא השתנתה. ייתכן שחלק מהחשבונות הוסרו. אפשר לפתוח מחדש את הטופס ולנסות שוב, או לחבר מחדש את החשבונות הנחוצים.",
     "settings.providers.endpoint.warning": "יש להזין את המפתח לכתובת החדשה. החלפת החיבור תסיר את החשבונות והכותרות שנשמרו עבורו.",
@@ -527,6 +542,7 @@ export const machinesInWindowI18n = {
   },
   it: {
     "machines.extension.chatAccess": "Consentire a {extension} di aggiungere elementi e testo alle chat su {machine}, usare i modelli di questa macchina e avviarvi chat, anche in un nuovo albero di lavoro?",
+    'sessions.sidebar.header.displayMode.showOtherMachines': "Mostra le altre macchine",
     'settings.providers.endpoint.replace': "Sostituisci connessione",
     'settings.providers.endpoint.interrupted': "L'indirizzo non è cambiato. Alcuni account potrebbero essere stati rimossi. Riapri il modulo per riprovare, oppure riconnetti gli account che ti servono ancora.",
     'settings.providers.endpoint.warning': "Inserisci la chiave per il nuovo indirizzo. Sostituire questa connessione rimuove gli account e le intestazioni salvati.",
@@ -562,6 +578,7 @@ export const machinesInWindowI18n = {
   },
   gl: {
     "machines.extension.chatAccess": "Permitir que {extension} engada elementos e texto ás conversas de {machine}, use os seus modelos e inicie conversas nela, mesmo nunha árbore de traballo nova?",
+    "sessions.sidebar.header.displayMode.showOtherMachines": "Amosar outras máquinas",
     "settings.providers.endpoint.replace": "Substituír a conexión",
     "settings.providers.endpoint.interrupted": "O enderezo non cambiou. Pode que se eliminasen algunhas contas. Abre o formulario para tentalo de novo ou volve conectar as contas necesarias.",
     "settings.providers.endpoint.warning": "Introduce a chave do novo enderezo. Ao substituír a conexión elimínanse as súas contas e cabeceiras gardadas.",

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { parseNodeMarks } from '@/lib/locations/nodes-store';
 import { createProjectIdFromPath } from '@/lib/projectId';
-import { machineCheckoutScopesOf, unmatchedMachineProjects } from './machineProjects';
+import { machineCheckoutScopesOf, machineWorksOf, unmatchedMachineProjects } from './machineProjects';
 
 const ID = 'a1b2c3d4e5f6';
 
@@ -16,6 +16,12 @@ test("a project's folder scopes on other machines are the checkouts the sidebar 
   const nodes = new Map(marks.map((mark) => [mark.id, mark]));
   expect(machineCheckoutScopesOf(nodes, ['/Users/me/app', '/Users/me/tool'], '/Users/me/app')).toEqual([`/nodes/${ID}/srv/app`]);
   expect(machineCheckoutScopesOf(nodes, ['/Users/me/tool'], '/Users/me/app')).toEqual([]);
+
+  const hidden = machineWorksOf(nodes, new Set(['/Users/me/app']), false);
+  expect(hidden.worksByProject.size).toBe(0);
+  expect(hidden.ownership).toEqual([]);
+  expect(hidden.hiddenFolderScopes.get('/Users/me/app')).toEqual([{ scopeKey: `/nodes/${ID}/srv/app`, directory: `/nodes/${ID}/srv/app` }]);
+  expect(hidden.hiddenFolderScopes.has('/Users/me/tool')).toBe(false);
 });
 
 test("a machine's project that this computer does not have is listed as its own, until this computer gets the repository", () => {

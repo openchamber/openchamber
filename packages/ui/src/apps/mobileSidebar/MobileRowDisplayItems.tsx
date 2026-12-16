@@ -1,27 +1,27 @@
 import React from 'react';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Icon } from '@/components/icon/Icon';
+import { toggleSidebarMachines } from '@/components/session/sidebar/list/useMachineProjects';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { setPinnedInWork } from '@/lib/pinnedInWork';
 import { updateDesktopSettings } from '@/lib/persistence';
-import { useNodesStore } from '@/lib/locations/nodes-store';
 import { resolveSidebarGrouping, useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useUIStore } from '@/stores/useUIStore';
 
 const MENU_ITEM_CLASS = 'min-h-10 items-center justify-between';
 
-export const MobileRowDisplayItems: React.FC = () => {
+export const MobileRowDisplayItems: React.FC<{ hasMachines: boolean }> = ({ hasMachines }) => {
   const { t } = useI18n();
   const detailedZoneRows = useSessionDisplayStore((state) => state.detailedZoneRows);
   const setDetailedZoneRows = useSessionDisplayStore((state) => state.setDetailedZoneRows);
   const worktreeNameByBranch = useSessionDisplayStore((state) => state.worktreeNameByBranch);
   const setWorktreeNameByBranch = useSessionDisplayStore((state) => state.setWorktreeNameByBranch);
   const showSubagentSessions = useSessionDisplayStore((state) => state.showSubagentSessions);
+  const showOtherMachines = useSessionDisplayStore((state) => state.showOtherMachines);
   const setShowSubagentSessions = useSessionDisplayStore((state) => state.setShowSubagentSessions);
   const splitByComputer = useSessionDisplayStore((state) => state.splitByComputer);
   const setSplitByComputer = useSessionDisplayStore((state) => state.setSplitByComputer);
   const groupedByProject = useSessionDisplayStore((state) => resolveSidebarGrouping(state) === 'project');
-  const hasMachines = useNodesStore((state) => state.nodes.size > 0);
   const pinnedInWork = useSessionDisplayStore((state) => state.pinnedInWork);
   const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);
 
@@ -51,6 +51,7 @@ export const MobileRowDisplayItems: React.FC = () => {
         setShowSubagentSessions(!showSubagentSessions);
         void updateDesktopSettings({ sidebarShowSubagentSessions: !showSubagentSessions });
       })}
+      {hasMachines ? item('machines', 'sessions.sidebar.header.displayMode.showOtherMachines', showOtherMachines, toggleSidebarMachines) : null}
     </>
   );
 };

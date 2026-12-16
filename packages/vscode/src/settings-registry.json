@@ -429,6 +429,10 @@
       "scope": "profile",
       "perSurface": true
     },
+    "sidebarShowOtherMachines": {
+      "scope": "profile",
+      "perSurface": true
+    },
     "sidebarWorktreeNameByBranch": {
       "scope": "profile"
     },

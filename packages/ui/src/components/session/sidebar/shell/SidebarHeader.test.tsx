@@ -35,6 +35,7 @@ const { TooltipProvider } = await import('@/components/ui/tooltip');
 const { SidebarHeader } = await import('./SidebarHeader');
 const { closeSectionsManager, useSidebarSectionsUiStore } = await import('../sections/sectionActions');
 const { useSessionDisplayStore } = await import('@/stores/useSessionDisplayStore');
+const { applyNodeMarks, parseNodeMarks, useNodesStore } = await import('@/lib/locations/nodes-store');
 const { useUIStore } = await import('@/stores/useUIStore');
 
 type HeaderProps = React.ComponentProps<typeof SidebarHeader>;
@@ -92,6 +93,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  useNodesStore.getState().resetForRuntimeSwitch();
+  useSessionDisplayStore.setState({ showOtherMachines: true });
   host.remove();
 });
 
@@ -134,8 +137,21 @@ describe('SidebarHeader', () => {
     expect(items[0]).toBe('Select sessions');
     expect(items).toContain('Collapse all');
     expect(items).toContain('Mark all as read');
+    expect(items).not.toContain('Show other machines');
     for (const page of ['Issues and PRs', 'Scheduled tasks', 'Archive', 'Stats', 'Overview']) expect(items).not.toContain(page);
     expect(items.some((item) => item?.startsWith('Customize sections'))).toBe(false);
+  });
+
+  test('When a hidden machine is offline then the display menu should still offer to show it', async () => {
+    applyNodeMarks(parseNodeMarks([{ id: 'a1b2c3d4e5f6', state: 'stale', reach: 'unreachable' }]));
+    useSessionDisplayStore.setState({ showOtherMachines: false });
+    await render(<SidebarHeader {...baseProps} />);
+
+    const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Display mode"]');
+    await act(async () => { trigger?.click(); });
+
+    expect(menuItems()).toContain('Show other machines');
+    expect(menuItems()).toContain('Separate by machine');
   });
 
   test('the field shows its own controls only while there is text', async () => {
