@@ -7,8 +7,10 @@ import { spawn } from 'node:child_process';
 
 import { createGracefulShutdownRuntime } from './shutdown-runtime.js';
 import { trackFinalWrite } from '../nodes/final-writes.js';
+import { linuxManagedProcessRecovery } from '../opencode/linux-managed-process.js';
 
 const isAlive = (pid) => {
+  if (process.platform === 'linux' && linuxManagedProcessRecovery.readIdentity(pid)?.exited) return false;
   try {
     process.kill(pid, 0);
     return true;
