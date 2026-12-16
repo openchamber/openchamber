@@ -18,6 +18,7 @@ import { setContextObligatoryMessage } from '@/sync/session-actions';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { assistantImageActions } from '../../../message/body/useAssistantImageShare';
 import { reviewTransferAction } from '../../../message/body/useReviewTransferAction';
+import { imageExportActionKey } from '../../../message/imageExportTarget';
 import { copyMessageLinkAction } from '../../../message/useCopyMessageLink';
 import { el, iconElement, syncAttribute, syncChildren, syncClass } from '../dom';
 import type { OverlayHandle } from '../islandHub';
@@ -176,7 +177,8 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
         const transfer = reviewTransferAction({ sessionId, effectiveDirectory: env.effectiveDirectory, assistantPlanText,
             effectiveReviewTransferDirection: !context.device.isMobile && !env.isVSCode ? row.reviewTransferDirection ?? null : null }, t);
         const image = assistantImageActions({ messageId, messageContentRef: contentRef, messageTextContentRef: textRef, assistantTextParts: input.parts,
-            earlierAssistantText: row.turnGroupingContext?.earlierAssistantText }, { t, theme: context.assistant?.theme, vscode: env.vscode, sliced: Boolean(row.slice) });
+            earlierAssistantText: row.turnGroupingContext?.earlierAssistantText }, { t, theme: context.assistant?.theme, vscode: env.vscode, sliced: Boolean(row.slice),
+            imageExportTarget: env.imageExportTarget });
         const onCopyLink = copyMessageLinkAction(sessionId, messageId, t);
         const onCopyFooter = row.turnGroupingContext?.earlierAssistantText ? copyTurn : copyMessage;
         const turnId = row.turnGroupingContext?.turnId;
@@ -233,7 +235,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
                 handleForkClick: () => { if (assistantPlanText.trim()) dialog('fork'); },
                 handleForkFromHere: () => { if (sessionId) void useSessionUIStore.getState().forkAfterMessage(sessionId, messageId); },
                 handleSaveAsPlanClick: () => { if (assistantPlanText.trim()) dialog('plan'); },
-                hasCopyableText: copyable, isFooterTTSPlaying, isMiniChatSurface, isReviewSessionView,
+                hasCopyableText: copyable, imageExportTarget: env.imageExportTarget, isFooterTTSPlaying, isMiniChatSurface, isReviewSessionView,
                 onCopyFooter, onCopyLink, onSelectMessages, onToggleContextPin,
                 playFooterTTS: toggleReading, reviewTransferAction: transfer, shareTurnAsImage: image.shareTurnAsImage,
                 showMessageTTSButtons: env.showTTS, stopFooterTTS: () => stopReadingUnderKey(messageId),
@@ -296,9 +298,11 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
                     className: reviewPending ? `h-6 w-6 ${muted} bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring opacity-50` : undefined,
                     label: transfer.ariaLabel, tooltip: transfer.tooltip, disabled: reviewPending,
                     click: () => { void runPending('review', transfer.onClick); } });
-                controls.push({ id: 'image', icon: imagePending ? 'loader-4' : 'image-download', iconClass: imagePending ? `${smallIcon} animate-spin` : smallIcon,
+                const imageLabel = t(imageExportActionKey(env.imageExportTarget));
+                const imageIcon = env.imageExportTarget === 'clipboard' ? 'file-copy' : 'image-download';
+                controls.push({ id: 'image', icon: imagePending ? 'loader-4' : imageIcon, iconClass: imagePending ? `${smallIcon} animate-spin` : smallIcon,
                     className: imagePending ? `h-6 w-6 ${muted} bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring opacity-50` : undefined,
-                    tooltip: t(imagePending ? 'chat.messageBody.actions.savingImage' : 'chat.messageBody.actions.saveAsImage'), disabled: imagePending,
+                    label: imageLabel, tooltip: imagePending && env.imageExportTarget === 'file' ? t('chat.messageBody.actions.savingImage') : imageLabel, disabled: imagePending,
                     click: (button) => { void runPending('image', () => image.shareShownMessageAsImage(button.closest('[data-message-text-export-root]')?.querySelector<HTMLElement>('[data-message-text-export-source]'))); } });
                 if (env.showTTS && copyable) controls.push({ id: 'tts', icon: 'volume-up', iconClass: isFooterTTSPlaying ? `${smallIcon} ${playingClass}` : smallIcon,
                     className: `h-6 w-6 ${focusClass} ${isFooterTTSPlaying ? playingClass : `${muted} hover:text-foreground`}`,

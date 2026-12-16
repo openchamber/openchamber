@@ -76,6 +76,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setTableCellWrap'
   | 'setSelectionApprovalText'
   | 'setCopyMessagesAsPlainText'
+  | 'setImageExportTarget'
   | 'setShowToolFileIcons'
   | 'setShowTurnChangedFiles'
   | 'setKeepEarlierReplies'
@@ -399,6 +400,10 @@ export const createPreferenceActions: UIStoreSlice<
 
   setCopyMessagesAsPlainText: (value) => {
     set({ copyMessagesAsPlainText: value });
+  },
+
+  setImageExportTarget: (value) => {
+    set({ imageExportTarget: value });
   },
 
   setShowToolFileIcons: (value) => {
