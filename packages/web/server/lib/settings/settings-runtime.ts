@@ -17,6 +17,7 @@ import type { createManagedTunnelConfigRuntime } from '../tunnels/managed-config
 import type { PreferenceReadResult, SettingsSurface } from './settings-files.js';
 import { directoryReachability } from '../directory-reachability/index.js';
 import { createProjectValidation } from './project-validation.js';
+import { projectMembershipPaths, readProjectMembershipChanges } from './settings-projects.js';
 import { createMigratedSettingsReader } from './settings-migrated-reader.js';
 import { isBoolean, isString } from '../shared/object-guards.js';
 import type fsModule from 'node:fs/promises';
@@ -976,6 +977,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     const { settings: current, profileUnreadable } = await readSettingsWithStatus({ surface });
     const changes = resolveChanges(current);
     console.log('[persistSettings] Updating fields:', Object.keys(changes || {}).join(', ') || '(none)');
+    const projectMembership = readProjectMembershipChanges(changes);
     const sanitized = sanitizeSettingsUpdate(changes);
     const refusedKeys: string[] = [];
     for (const key of Object.keys(sanitized)) {
@@ -986,22 +988,14 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
         Reflect.deleteProperty(sanitized, key);
       }
     }
-    let next = mergePersistedSettings(current, sanitized);
+    let next = mergePersistedSettings(current, sanitized, projectMembership);
 
     const normalizedState = normalizeSettingsPaths(next);
-    if (normalizedState.changed) {
-      next = normalizedState.settings;
-    }
-
+    if (normalizedState.changed) next = normalizedState.settings;
     const deterministicProjectIdMigration = await migrateSettingsToDeterministicProjectIds(next);
-    if (deterministicProjectIdMigration.changed) {
-      next = deterministicProjectIdMigration.settings;
-    }
-
+    if (deterministicProjectIdMigration.changed) next = deterministicProjectIdMigration.settings;
     const approvedDirectoriesMigration = migrateSettingsRemoveApprovedDirectories(next);
-    if (approvedDirectoriesMigration.changed) {
-      next = approvedDirectoriesMigration.settings;
-    }
+    if (approvedDirectoriesMigration.changed) next = approvedDirectoriesMigration.settings;
 
     if (Object.prototype.hasOwnProperty.call(sanitized, 'projects') && isList(next.projects)) {
       const validated = await validateProjectEntries(next.projects);
@@ -1057,6 +1051,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     }
 
     const changedKeys = Object.keys(sanitized);
+    if ((projectMembership.removedProjectIds.length > 0 || Object.keys(projectMembership.projectRemovals).length > 0) && !changedKeys.includes('projects')) changedKeys.push('projects');
     await writeSettingsToDisk(next, { surface, changedKeys, profileUnreadable });
     return { current, next, changedKeys, refusedKeys };
   };
@@ -1064,7 +1059,11 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
   const profileSync = createProfileSync({ enqueue, exclusive, settingsFileState, readPreferenceFields, writeJsonFileAtomic, applyRuntimeSettings, settingsFilePath: SETTINGS_FILE_PATH, preferencesFilePath: PREFERENCES_FILE_PATH });
   const persistResolvedSettings = async (resolveChanges: (current: SettingsDocument) => SettingsDocument, { surface = null, client = null }: SettingsReadOptions = {}, pathsIn: SettingsDocument = {}) => {
     return enqueue(async () => {
-      await refreshCanonicalPaths(await readSettingsFromDisk({ surface }), pathsIn);
+      await refreshCanonicalPaths(
+        await readSettingsFromDisk({ surface }),
+        pathsIn,
+        { projects: projectMembershipPaths(pathsIn) },
+      );
       const { current, next, changedKeys, refusedKeys, retried } = await exclusive.exclusiveSave(async (attempt) => ({ ...await applyChanges(resolveChanges, surface), retried: attempt > 1 }));
       await applyRuntimeSettings(retried ? {} : current, next, changedKeys);
       profileSync.notify(changeOfSave(changedKeys, client));

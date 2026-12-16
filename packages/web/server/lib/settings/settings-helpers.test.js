@@ -10,6 +10,8 @@ import {
   DEFAULT_INPUT_HISTORY_LIMIT,
 } from './input-history-scope.js';
 import { createSettingsHelpers, isMessageSearchEnabled } from './settings-helpers.js';
+import { createProjectIdFromPath } from '../projects/project-id.js';
+import { isRecord, isString } from '../shared/object-guards.js';
 import { createSettingsNormalizationRuntime } from './settings-normalization-runtime.js';
 
 const testFilePath = fileURLToPath(import.meta.url);
@@ -1273,5 +1275,190 @@ describe('message search default', () => {
     // An unrelated save does not write the default into the file.
     expect('messageSearchEnabled' in helpers.mergePersistedSettings({}, helpers.sanitizeSettingsUpdate({ inputHistoryLimit: 40 }))).toBe(false);
     expect(helpers.formatSettingsResponse({ messageSearchEnabled: true }).messageSearchEnabled).toBe(true);
+  });
+});
+
+describe('project registry merge', () => {
+  const createProjectHelpers = (sanitizeProjects = (value) => value) => createSettingsHelpers({
+    normalizePathForPersistence: (value) => value,
+    normalizeDirectoryPath: (value) => value,
+    normalizeTunnelBootstrapTtlMs: (value) => value,
+    normalizeTunnelSessionTtlMs: (value) => value,
+    normalizeTunnelProvider: (value) => value,
+    normalizeTunnelMode: (value) => value,
+    normalizeOptionalPath: (value) => value,
+    normalizeManagedRemoteTunnelHostname: (value) => value,
+    normalizeManagedRemoteTunnelPresets: () => undefined,
+    normalizeManagedRemoteTunnelPresetTokens: () => undefined,
+    normalizeStringArray: (input) => (Array.isArray(input) ? input : []),
+    sanitizeModelRefs: () => undefined,
+    sanitizeSkillCatalogs: () => undefined,
+    sanitizeProjects: (value) => (Array.isArray(value) ? sanitizeProjects(value) : undefined),
+  });
+
+  const project = (id, path, extra = {}) => ({ id, path, ...extra });
+
+  it('preserves omitted stored projects on stale fold, rename, reorder, and empty saves', () => {
+    const helpers = createProjectHelpers();
+    const alpha = project('a', '/work/alpha', { label: 'Alpha', addedAt: 10, lastOpenedAt: 50 });
+    const beta = project('b', '/work/beta', { label: 'Beta', addedAt: 20, lastOpenedAt: 60 });
+    const gamma = project('c', '/work/gamma', { label: 'Gamma', addedAt: 30, lastOpenedAt: 70 });
+    const delta = project('d', '/work/delta', { label: 'Delta', addedAt: 40, lastOpenedAt: 80 });
+
+    // Stale fold keeps projects added at the end and at the front in their stored slots.
+    const stored = { projects: [gamma, alpha, beta, delta] };
+    const afterFold = helpers.mergePersistedSettings(stored, helpers.sanitizeSettingsUpdate({
+      projects: [{ ...alpha, sidebarCollapsed: true }, { ...beta, label: 'Beta Renamed', labelSource: 'manual' }],
+    }));
+    expect(afterFold.projects.map((entry) => entry.id)).toEqual(['c', 'a', 'b', 'd']);
+    expect(afterFold.projects.find((entry) => entry.id === 'a')?.sidebarCollapsed).toBe(true);
+    expect(afterFold.projects.find((entry) => entry.id === 'b')?.label).toBe('Beta Renamed');
+
+    // Stale reorder keeps later appended projects after the reordered prefix.
+    const afterReorder = helpers.mergePersistedSettings(
+      { projects: [alpha, beta, gamma, delta] },
+      helpers.sanitizeSettingsUpdate({ projects: [beta, alpha] }),
+    );
+    expect(afterReorder.projects.map((entry) => entry.id)).toEqual(['b', 'a', 'c', 'd']);
+
+    // An empty list without explicit removal intent cannot wipe stored projects.
+    const afterEmpty = helpers.mergePersistedSettings(
+      { projects: [alpha, beta] },
+      helpers.sanitizeSettingsUpdate({ projects: [] }),
+    );
+    expect(afterEmpty.projects.map((entry) => entry.id)).toEqual(['a', 'b']);
+  });
+
+  it('applies explicit clears on matched entries while preserving metadata and newer icons', () => {
+    const helpers = createProjectHelpers();
+    const storedIcon = { mime: 'image/png', updatedAt: 200, source: 'custom' };
+    const staleIcon = { mime: 'image/svg+xml', updatedAt: 100, source: 'auto' };
+    const stored = {
+      projects: [project('a', '/work/alpha', {
+        label: 'Alpha',
+        defaultModel: 'anthropic/claude',
+        defaultVariant: 'high',
+        color: '#ff0000',
+        addedAt: 10,
+        lastOpenedAt: 500,
+        iconImage: storedIcon,
+      })],
+    };
+
+    const cleared = helpers.mergePersistedSettings(stored, helpers.sanitizeSettingsUpdate({
+      projects: [project('a', '/work/alpha', { label: 'Alpha', lastOpenedAt: 300, iconImage: staleIcon })],
+    }));
+    expect(cleared.projects[0]).toEqual({
+      id: 'a',
+      path: '/work/alpha',
+      label: 'Alpha',
+      addedAt: 10,
+      lastOpenedAt: 500,
+      iconImage: storedIcon,
+    });
+
+    // A stale client's older addedAt does not move a stored project in the recently-added order.
+    const staleAddedAt = helpers.mergePersistedSettings(stored, helpers.sanitizeSettingsUpdate({
+      projects: [project('a', '/work/alpha', { addedAt: 900 })],
+    }));
+    expect(staleAddedAt.projects[0].addedAt).toBe(10);
+
+    // Explicit icon removal sends iconImage: null and clears the stored icon.
+    const iconRemoved = helpers.mergePersistedSettings(stored, helpers.sanitizeSettingsUpdate({
+      projects: [project('a', '/work/alpha', { iconImage: null })],
+    }));
+    expect(iconRemoved.projects[0].iconImage).toBeNull();
+
+    // Matching by canonical path avoids duplicating an entry across an ID change.
+    const byPath = helpers.mergePersistedSettings(
+      { projects: [project('legacy-a', '/work/alpha', { addedAt: 10, iconImage: storedIcon })] },
+      helpers.sanitizeSettingsUpdate({ projects: [project('path-a', '/work/alpha', { label: 'Alpha' })] }),
+    );
+    expect(byPath.projects).toEqual([{
+      id: 'path-a',
+      path: '/work/alpha',
+      label: 'Alpha',
+      addedAt: 10,
+      iconImage: storedIcon,
+    }]);
+  });
+
+  it('deletes only projects named in removedProjectIds and keeps removedProjectIds transient', () => {
+    const helpers = createProjectHelpers();
+    const alpha = project('a', '/work/alpha');
+    const beta = project('b', '/work/beta');
+    const gamma = project('c', '/work/gamma');
+
+    expect(helpers.sanitizeSettingsUpdate({ removedProjectIds: ['a'], projects: [beta] })).toEqual({ projects: [beta] });
+
+    // Stale client removes alpha while gamma was added on another client.
+    const afterRemove = helpers.mergePersistedSettings(
+      { projects: [alpha, beta, gamma] },
+      helpers.sanitizeSettingsUpdate({ projects: [beta] }),
+      { removedProjectIds: ['a'] },
+    );
+    expect(afterRemove.projects.map((entry) => entry.id)).toEqual(['b', 'c']);
+    expect(afterRemove).not.toHaveProperty('removedProjectIds');
+    expect(helpers.formatSettingsResponse(afterRemove)).not.toHaveProperty('removedProjectIds');
+
+    // Removal-only save without a projects array still removes the named IDs.
+    const removalOnly = helpers.mergePersistedSettings(
+      { projects: [alpha, beta, gamma] },
+      {},
+      { removedProjectIds: ['b'] },
+    );
+    expect(removalOnly.projects.map((entry) => entry.id)).toEqual(['a', 'c']);
+
+    // Re-adding the same ID in the same save keeps it instead of deleting it.
+    const readded = helpers.mergePersistedSettings(
+      { projects: [alpha, beta] },
+      helpers.sanitizeSettingsUpdate({ projects: [alpha, beta] }),
+      { removedProjectIds: ['a'] },
+    );
+    expect(readded.projects.map((entry) => entry.id)).toEqual(['a', 'b']);
+
+    // Removing a stored project with an unmigrated legacy ID matches its canonical path-derived ID.
+    const legacyAlpha = project('legacy-alpha-id', '/work/alpha');
+    const canonicalAlphaId = createProjectIdFromPath('/work/alpha');
+    const removedLegacy = helpers.mergePersistedSettings(
+      { projects: [legacyAlpha, beta] },
+      helpers.sanitizeSettingsUpdate({ projects: [beta] }),
+      { removedProjectIds: [canonicalAlphaId] },
+    );
+    expect(removedLegacy.projects.map((entry) => entry.id)).toEqual(['b']);
+
+    const removedLegacyOnly = helpers.mergePersistedSettings(
+      { projects: [legacyAlpha, beta] },
+      {},
+      { removedProjectIds: [canonicalAlphaId] },
+    );
+    expect(removedLegacyOnly.projects.map((entry) => entry.id)).toEqual(['b']);
+
+    // A stale client's path spelling (/tmp vs /private/tmp on macOS) still removes the stored canonical project.
+    const canonicalHelpers = createProjectHelpers((entries) => entries.map((entry) => {
+      if (!isRecord(entry) || !isString(entry.path) || !entry.path.startsWith('/tmp/')) return entry;
+      const path = `/private${entry.path}`;
+      return { ...entry, id: createProjectIdFromPath(path), path };
+    }));
+    const canonicalPath = '/private/tmp/work/alpha';
+    const canonicalProject = project(createProjectIdFromPath(canonicalPath), canonicalPath);
+    const removedByStalePath = canonicalHelpers.mergePersistedSettings(
+      { projects: [canonicalProject, beta] },
+      {},
+      { removedProjectIds: [createProjectIdFromPath('/tmp/work/alpha')] },
+    );
+    expect(removedByStalePath.projects.map((entry) => entry.id)).toEqual(['b']);
+    const aliasId = createProjectIdFromPath('/tmp/work/alpha');
+    const alias = { ...canonicalProject, id: aliasId, path: '/tmp/work/alpha' };
+    const staleAlias = canonicalHelpers.sanitizeSettingsUpdate({ projects: [alias, beta] });
+    const reopened = canonicalHelpers.mergePersistedSettings(removedByStalePath, staleAlias, {
+      projectAdditions: { [aliasId]: 1 },
+    });
+    expect(reopened.projects.map((entry) => entry.path)).toEqual([canonicalPath, beta.path]);
+    const delayedAliasClose = canonicalHelpers.mergePersistedSettings(reopened, { projects: [beta] }, {
+      removedProjectIds: [aliasId],
+      projectRemovals: { [aliasId]: 0 },
+    });
+    expect(delayedAliasClose.projects.map((entry) => entry.path)).toEqual([canonicalPath, beta.path]);
   });
 });

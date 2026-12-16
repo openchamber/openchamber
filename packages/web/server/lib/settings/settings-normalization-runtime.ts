@@ -24,6 +24,7 @@ export interface SettingsNormalizationDependencies {
 export interface SettingsProject {
   id: string;
   path: string;
+  membershipVersion?: number;
   label?: string;
   labelSource?: 'manual' | 'auto';
   icon?: string;
