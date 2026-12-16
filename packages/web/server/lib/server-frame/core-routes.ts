@@ -2,6 +2,7 @@ import { buildExternalManualRestartResponse } from '../opencode/config-mutation-
 import { collectLocalFileDiagnostics } from '../diagnostics/local-files.js';
 import { serverDiagnosticJournal } from '../diagnostics/server-journal.js';
 import { getBearerTokenFromRequest } from '../ui-auth/ui-auth.js';
+import { sendSessionStatus } from '../ui-auth/session-status-response.js';
 import { candidateUrlType, isLocalOnlyCandidateSet, isLoopbackCandidateUrl, normalizeCandidateUrl } from '../client-auth/pairing-candidates.js';
 import { isBoolean, isString } from '../shared/object-guards.js';
 import { resolveClientCreation } from '../client-auth/hub-clients.js';
@@ -430,10 +431,10 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
       const tunnelSession = tunnelAuthController.getTunnelSessionFromRequest(req);
       if (tunnelSession) {
-        return res.json({ authenticated: true, scope: 'tunnel' });
+        return sendSessionStatus(res, 200, { authenticated: true, scope: 'tunnel' });
       }
       tunnelAuthController.clearTunnelSessionCookie(req, res);
-      return res.status(401).json({ authenticated: false, locked: true, tunnelLocked: true, accountLogin: uiAuthController.accountLoginStatus() });
+      return sendSessionStatus(res, 401, { authenticated: false, locked: true, tunnelLocked: true, accountLogin: uiAuthController.accountLoginStatus() });
     }
 
     try {
