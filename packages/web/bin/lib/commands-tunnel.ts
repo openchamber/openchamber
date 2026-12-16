@@ -34,7 +34,7 @@ import {
   resolveTunnelTtlOverrides,
 } from './cli-tunnel-utils.js';
 import { DEFAULT_TUNNEL_PROVIDER_CAPABILITIES } from './cli-tunnel-capabilities.js';
-import { assertSafeBrowserPort, buildLocalUrl, generateUiPassword, hasUiPasswordConfigured, isUnsafeBrowserPort } from './cli-network.js';
+import { assertSafeBrowserPort, buildLocalUrl, hasUiPasswordConfigured, isUnsafeBrowserPort, resolveTunnelAutoStartPassword } from './cli-network.js';
 import {
   readLastManagedLocalConfigPath,
   writeLastManagedLocalConfigPath,
@@ -1629,8 +1629,8 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
 
         let generatedUiPassword: string | null = null;
         const serveProtected = (serveOptions: ServeOptions) => {
-          if (hasUiPasswordConfigured(serveOptions.uiPassword)) return serveCommand(serveOptions);
-          generatedUiPassword = generateUiPassword();
+          generatedUiPassword = resolveTunnelAutoStartPassword(hasUiPasswordConfigured(serveOptions.uiPassword));
+          if (generatedUiPassword === null) return serveCommand(serveOptions);
           options.uiPassword = generatedUiPassword;
           return serveCommand({ ...serveOptions, uiPassword: generatedUiPassword });
         };

@@ -137,6 +137,7 @@ The repository credential helper is compared with `originalUrl` without its quer
 
 ## Public exports (cli-entry-runtime.js)
 - `runCliEntryIfMain(dependencies)`: detects direct CLI execution and runs server startup with parsed CLI options.
+  A configured `OPENCHAMBER_UI_PASSWORD_FILE` is passed as a path. The server reads and validates the credential before listening.
 
 ## Public exports (server-utils-runtime.js)
 - `createServerUtilsRuntime(dependencies)`: creates server utility runtime for OpenCode orchestration helpers.

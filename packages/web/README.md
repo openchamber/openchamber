@@ -163,10 +163,49 @@ OPENCHAMBER_OPENCODE_HOSTNAME=0.0.0.0 openchamber --port 3000
 **Optional env vars:**
 ```yaml
 environment:
-  UI_PASSWORD: your_secure_password
+  OPENCHAMBER_UI_PASSWORD: your_secure_password
   OPENCHAMBER_TUNNEL_MODE: quick # quick | managed-remote | managed-local
   OPENCHAMBER_TUNNEL_PROVIDER: cloudflare
 ```
+
+To keep the UI password in a file, create `./data/secrets/openchamber_ui_password`
+with the password on the Docker host. Git and the Docker build both exclude
+`./data`. The image runs as UID and GID 1000:
+
+```bash
+sudo chown 1000:1000 ./data/secrets/openchamber_ui_password
+sudo chmod 0400 ./data/secrets/openchamber_ui_password
+```
+
+In `docker-compose.yml`, remove the required `OPENCHAMBER_UI_PASSWORD` line,
+set `OPENCHAMBER_UI_PASSWORD_FILE` and add the read-only bind mount to the
+existing `openchamber` service:
+
+```yaml
+services:
+  openchamber:
+    environment:
+      OPENCHAMBER_UI_PASSWORD_FILE: /run/secrets/openchamber_ui_password
+    volumes:
+      - type: bind
+        source: ./data/secrets/openchamber_ui_password
+        target: /run/secrets/openchamber_ui_password
+        read_only: true
+        bind:
+          create_host_path: false
+```
+
+The file takes precedence over `--ui-password` and the password environment
+variables. With no file, Docker uses `OPENCHAMBER_UI_PASSWORD`, or the legacy
+`UI_PASSWORD` if the canonical variable is unset or empty. The server reads the
+file at startup, trims surrounding whitespace, and keeps the value out of
+process arguments and the environment. A configured file that is missing,
+unreadable or blank stops startup, even with
+`OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN=true`.
+
+With a password file, start OpenChamber first, then sign in to the UI and start
+the tunnel there. `openchamber tunnel start` cannot auto-start a file-backed
+server.
 
 For `managed-remote` mode, also set:
 
