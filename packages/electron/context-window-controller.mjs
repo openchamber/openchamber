@@ -1,8 +1,7 @@
-import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, readSettingsRoot, resolveRestoredWindowBounds } from './early-startup.mjs';
 import { getWindowStateSnapshot } from './window-state.mjs';
 import { createWindowGeometryState } from './window-geometry-state.mjs';
 import { followWindowVisibility, showWindow } from './window-hide.mjs';
-import { buildContextWindowUrl, isContextWindowOwnerId, readContextWindowState } from './context-window.mjs';
+import { buildContextWindowUrl, inheritContextWindowRuntime, isContextWindowOwnerId, readContextWindowState } from './context-window.mjs';
 
 const COMMANDS = new Set(['desktop_open_context_window', 'desktop_reveal_context_window', 'desktop_take_context_window_restore']);
 
@@ -11,6 +10,11 @@ export const createContextWindowController = ({
   createBrowserWindow,
   nextWindowLabel,
   resolveRuntimeConfig,
+  readHosts,
+  readSettingsRoot,
+  resolveRestoredWindowBounds,
+  minWidth,
+  minHeight,
   mutateSettingsRoot,
   emitToWindow,
   isQuitting,
@@ -29,7 +33,7 @@ export const createContextWindowController = ({
 
   const geometry = createWindowGeometryState({
     persist: async (panel) => {
-      const bounds = getWindowStateSnapshot(panel, { minWidth: MIN_WINDOW_WIDTH, minHeight: MIN_WINDOW_HEIGHT });
+      const bounds = getWindowStateSnapshot(panel, { minWidth, minHeight });
       if (bounds) saveState({ bounds });
     },
   });
@@ -72,11 +76,16 @@ export const createContextWindowController = ({
       return;
     }
     const saved = readContextWindowState(readSettingsRoot().desktopContextWindow);
+    const runtimeConfig = inheritContextWindowRuntime(resolveRuntimeConfig(owner, args), {
+      ownerRuntime: owner.__ocRuntimeConfig,
+      reportedRuntimeKey: owner.__ocRuntimeKey,
+      readHosts,
+    });
     const panel = createBrowserWindow({
       label: nextWindowLabel(),
       restoreGeometry: false,
       url: buildContextWindowUrl(owner.webContents.getURL(), ownerId),
-      runtimeConfig: { ...resolveRuntimeConfig(owner, args), explicitRuntime: true },
+      runtimeConfig: { ...runtimeConfig, explicitRuntime: true },
     });
     panel.__ocContextWindowOwnerId = ownerId;
     if (saved.bounds) {

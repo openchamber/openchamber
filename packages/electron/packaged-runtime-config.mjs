@@ -66,3 +66,20 @@ export const isRuntimeConfigFrame = (frame) => {
     return false;
   }
 };
+
+export const readPackagedWindowRuntimeConfig = (frame, senderWindow, state, isServerServiceEnabled) => {
+  if (!isRuntimeConfigFrame(frame)) return null;
+  const windowConfig = senderWindow?.__ocRuntimeConfig;
+  return {
+    localOrigin: state.localOrigin || state.sidecarUrl || '',
+    apiBaseUrl: windowConfig?.apiBaseUrl || state.apiBaseUrl || state.sidecarUrl || '',
+    localServerStarted: Boolean(state.sidecarUrl),
+    clientToken: windowConfig ? windowConfig.clientToken || '' : state.clientToken || '',
+    requestHeaders: sanitizeRuntimeRequestHeaders(windowConfig?.requestHeaders || {}),
+    runtimeKey: windowConfig?.runtimeKey || '',
+    explicitRuntime: windowConfig?.explicitRuntime === true,
+    relayHostId: windowConfig?.relayHostId || '',
+    bootOutcome: !state.startupResolved && senderWindow === state.mainWindow ? state.bootOutcome ?? null : null,
+    serverService: isServerServiceEnabled(),
+  };
+};
