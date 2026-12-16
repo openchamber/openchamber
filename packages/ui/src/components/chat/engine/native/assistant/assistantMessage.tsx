@@ -30,6 +30,7 @@ import { GROW_DURATION_S, HeightMotion, prefersReducedMotion } from '../../heigh
 
 export type AssistantMessageInput = {
     slice?: MessageSlice | null;
+    rollingPreview?: boolean;
     message: ChatMessageEntry;
     nextMessage?: ChatMessageEntry;
     turnGroupingContext?: TurnGroupingContext;

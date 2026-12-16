@@ -54,7 +54,7 @@ export const extractTextContent = (part: Part): string => {
 };
 
 export const isEmptyTextPart = (part: Part): boolean => {
-    if (part.type !== 'text') {
+    if (part.type !== 'text' && part.type !== 'reasoning') {
         return false;
     }
     return isInvisibleText(part.text);

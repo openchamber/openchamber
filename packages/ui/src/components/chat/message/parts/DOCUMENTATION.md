@@ -596,13 +596,11 @@ settings that chose them. A stored `chatRenderMode: 'sorted'` has one effect
 left: it stops a stored Expanded mode from turning `keepEarlierReplies` on
 (`parseKeepEarlierReplies` in `lib/settings/parsers.ts`).
 
-When the window of a still growing group moves down a row, the new row grows
-in at its end (`engine/native/assistant/partMotion.ts`, skipped with reduced
-motion) and the row that leaves its top goes at once. It used to shrink out
-on the same spring: that wrote a height and cost a layout on every moving
-frame of a tool-heavy turn (main thread 4.7% to 6.8%, layouts 7 to 30 a
-second on a 40-tool fixture) for a 16 px line, and the maintainer chose the
-one-frame step instead.
+Rows grow in until the preview fills. Then the oldest calls leave and the
+new ones take their place in the same frame. A batch can replace both a
+whole step and part of the next step. Growing the incoming calls from zero
+after dropping the old ones briefly shortened the group and moved the chat
+above it. Shrinking the old calls also cost a layout on every moving frame.
 
 A long turn is several list rows: a row per piece of a step, a step that ran
 dozens of calls cut every 24 parts, and a long answer cut between its blocks
@@ -1063,8 +1061,8 @@ contains the body the highlighter needs.
 
 The header needs only the opening words. Repeated unmatched Markdown delimiters
 make stripping a complete long trace expensive, so the preview bounds its input
-before applying those patterns. A genuinely live reasoning block still mounts
-its busy header before its first complete block is committed.
+before applying those patterns. The busy header appears with the first visible
+text, even before a complete block is committed. Empty traces take no space.
 
 ### Why code views tokenize whole blocks and not individual lines
 

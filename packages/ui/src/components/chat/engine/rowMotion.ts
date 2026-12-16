@@ -21,6 +21,7 @@ type Region<S> = {
     readonly slots: readonly S[];
     readonly element: HTMLElement;
     readonly wrapper: boolean;
+    readonly fold: boolean;
     afterKey: string | null;
     motion: HeightMotion | null;
 };
@@ -126,19 +127,29 @@ export class RowMotions<S extends MotionSlot> {
         return nodes;
     }
 
-    plan(change: RowsChange<S>): ReadonlySet<S> {
+    plan(change: RowsChange<S>, promptHeights?: Map<S, number>): ReadonlySet<S> {
         const intents = this.intents;
         this.intents = [];
         const kept = new Set<S>();
         const cut = new Set<S>();
-        const listed = new Set(change.next);
+        const listed = new Set<S>();
+        const rolling = new Set<string>();
+        for (const slot of change.next) {
+            listed.add(slot);
+            const { row } = slot;
+            if (row.kind === 'turn-group' && row.preview && row.more) rolling.add(row.key);
+        }
         const removed = new Set(change.removed);
         this.reverseRevived(listed);
         const still = !change.live || prefersReducedMotion() || intents.some((intent) => intent.kind === 'still');
+        const replaces = ({ row }: S) => row.kind === 'turn-message' && row.previewGroup !== undefined && rolling.has(row.previewGroup);
+        for (const [slot, region] of this.regionOf) {
+            if (!region.fold && replaces(slot) && region.motion?.open) region.motion.finish();
+        }
         for (const slot of change.removed) {
             const region = this.regionOf.get(slot);
             if (!region) continue;
-            if (still || region.slots.some((member) => listed.has(member))) {
+            if (still || replaces(slot) || region.slots.some((member) => listed.has(member))) {
                 region.motion?.finish();
                 cut.add(slot);
                 continue;
@@ -148,19 +159,28 @@ export class RowMotions<S extends MotionSlot> {
         }
         if (still) return kept;
         const claimed = new Set<S>(kept);
+        for (const slot of change.removed) if (replaces(slot)) claimed.add(slot);
         for (const intent of intents) {
             if (intent.kind === 'fold') this.fold(intent, change, { listed, removed, claimed, kept });
         }
         const firstOld = change.next.findIndex((slot) => !change.fresh.has(slot));
-        const growing = (slot: S, index: number) => firstOld >= 0 && index > firstOld && change.fresh.has(slot) && !claimed.has(slot) && slot.built && growsIn(slot.row);
-        for (const run of runs(change.next, growing)) this.start(run, true, false, null, this.handedOver(change.next, run));
+        const growing = (slot: S, index: number) => firstOld >= 0 && index > firstOld && change.fresh.has(slot) && !claimed.has(slot) && slot.built
+            && !(slot.row.kind === 'turn-message' && slot.row.rollingPreview) && growsIn(slot.row);
+        for (const run of runs(change.next, growing)) {
+            const above = change.next[change.next.indexOf(run[0]) - 1];
+            const gap = this.handedOver(above?.row, run);
+            const from = promptHeights?.get(above);
+            if (gap && from !== undefined) promptHeights?.set(above, Math.max(0, from - gap));
+            this.start(run, true, false, null, gap);
+        }
         const shrinking = (slot: S) => removed.has(slot) && !claimed.has(slot) && !this.regionOf.has(slot) && growsIn(slot.row);
         for (const run of runs(change.previous, shrinking)) this.startClosing(run, false, change.previous, listed, kept, run.some((slot) => cut.has(slot)));
+        if (promptHeights) for (const [slot, from] of promptHeights) this.regrow(slot, from);
         return kept;
     }
 
-    regrow(slot: S, from: number): void {
-        if (this.regionOf.has(slot) || prefersReducedMotion() || !slot.carrier.isConnected || Math.abs(slot.node.offsetHeight - from) < 1) return;
+    private regrow(slot: S, from: number): void {
+        if (this.regionOf.has(slot) || !slot.carrier.isConnected || Math.abs(slot.node.offsetHeight - from) < 1) return;
         this.start([slot], true, false, null, from);
     }
 
@@ -222,8 +242,7 @@ export class RowMotions<S extends MotionSlot> {
         }
     }
 
-    private handedOver(next: readonly S[], run: readonly S[]): number {
-        const above = next[next.indexOf(run[0]) - 1]?.row;
+    private handedOver(above: TimelineRow | undefined, run: readonly S[]): number {
         const last = run[run.length - 1];
         if (!above || above.kind === 'ungrouped' || last.row.kind === 'ungrouped' || above.gapBelow || !last.row.gapBelow || turnOf(above) !== turnOf(last.row)) return 0;
         const wrapper = last.node.querySelector<HTMLElement>('[data-row-key]');
@@ -235,7 +254,7 @@ export class RowMotions<S extends MotionSlot> {
         const wrapper = slots.length > 1;
         const element = wrapper ? document.createElement('div') : slots[0].carrier;
         if (wrapper) element.setAttribute('data-row-motion', '');
-        const region: Region<S> = { slots, element, wrapper, afterKey, motion: null };
+        const region: Region<S> = { slots, element, wrapper, fold, afterKey, motion: null };
         for (const slot of slots) this.regionOf.set(slot, region);
         const natural = wrapper
             ? () => slots.reduce((total, slot) => total + slot.carrier.offsetHeight, 0)

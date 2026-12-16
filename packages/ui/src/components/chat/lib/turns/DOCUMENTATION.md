@@ -62,6 +62,9 @@ height estimates.
   live parts, the error and the footer belong to it. A notice or report row
   after the last group does not end it (`liveSegmentOf`): the group keeps its
   live rows until the next group or the answer replaces them.
+- A preview step carries its group key so the engine can match outgoing
+  steps to a group that still shows a preview. Once calls overflow, the
+  incoming steps and their parts replace the outgoing calls in one frame.
 - The running group has three views (`groupView`): the preview of its latest 7
   rows (the default, header open), every row, and closed. When the preview
   leaves rows out, a muted control at the end of the group's header line
@@ -165,6 +168,13 @@ height estimates.
   supply sticky headers; notice-opened turns have no prompt to pin.
 
 ## Decisions
+
+### Why reasoning starts at the first visible character
+
+A provider can open and close a reasoning part without sending any text.
+The message bodies, row estimates and group preview all skip invisible
+reasoning before splitting a message into rows. Otherwise an empty trace
+briefly lifts the transcript and pushes a real call out of a full preview.
 
 ### Why turn details are lazy and not eager
 

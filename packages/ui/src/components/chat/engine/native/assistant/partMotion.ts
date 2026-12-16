@@ -33,8 +33,12 @@ export const createPartMotions = <V extends View>() => {
             view.dispose();
             node.remove();
         },
-        settle(): void {
-            for (const node of arrived) grow(node);
+        settle(rollingPreview = false): void {
+            if (rollingPreview) {
+                for (const motion of moving.values()) motion.finish();
+            } else {
+                for (const node of arrived) grow(node);
+            }
             arrived = [];
             shown = true;
         },

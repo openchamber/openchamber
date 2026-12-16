@@ -5,7 +5,6 @@ import type { TurnGroupingContext } from '../../lib/turns/types';
 import ToolPart from '../parts/ToolPart';
 import AssistantTextPart from '../parts/AssistantTextPart';
 import ReasoningPart from '../parts/ReasoningPart';
-import { isInvisibleText } from '@/lib/invisibleText';
 import { FadeInOnReveal } from '../FadeInOnReveal';
 import { SessionNoticeBlock, SessionReportBlock } from '../SessionNoticeBlock';
 import { readSessionNoticePart, readSessionReportPart } from '@/lib/opencode/session-notices';
@@ -115,9 +114,7 @@ export const useAssistantRenderedParts = ({
             }
 
             if (part.type === 'reasoning') {
-                const reasoningEnded = part.time?.end !== undefined
-                    || (effectiveStreamPhase !== 'streaming' && effectiveStreamPhase !== 'cooldown');
-                if (showReasoningTraces && !(reasoningEnded && isInvisibleText(part.text))) {
+                if (showReasoningTraces) {
                     if (!collapsibleThinkingBlocks) {
                         rendered.push(
                             <AssistantTextPart

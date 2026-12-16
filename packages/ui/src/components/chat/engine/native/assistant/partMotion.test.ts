@@ -28,7 +28,12 @@ test('a part that leaves goes at once, without holding its place', () => {
     const motions = partMotion.createPartMotions<{ node: ChildNode; dispose(): void }>();
     motions.settle();
     motions.leave({ node: leaving, dispose: () => { disposed = true; } });
-    domModule.patchChildren(content, [first, last], end);
-    expect([...content.children].map((node) => (node instanceof HTMLElement ? node.dataset.part : ''))).toEqual(['a', 'b']);
+    const incoming = document.createElement('div');
+    incoming.dataset.part = 'c';
+    motions.enter(incoming);
+    domModule.patchChildren(content, [first, last, incoming], end);
+    motions.settle(true);
+    expect([...content.children].map((node) => (node instanceof HTMLElement ? node.dataset.part : ''))).toEqual(['a', 'b', 'c']);
+    expect(incoming.style.height).toBe('');
     expect(disposed).toBe(true);
 });
