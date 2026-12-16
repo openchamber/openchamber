@@ -1006,6 +1006,11 @@ describe('managed agent tool runtime', () => {
     expect(later).toContain('there, ask in text.');
     expect(later).not.toContain('use awaitAnswer');
     expect(later).toContain('not with a script');
+    const awaitDescription = tool.openchamber_render.input.properties.parameters.properties.awaitAnswer.description;
+    expect(awaitDescription).toContain('In an ownWork session, awaitAnswer and answerLater are refused.');
+    expect(awaitDescription).toContain('Ask your parent agent in plain text in a needs-decision report');
+    expect(awaitDescription).toContain('With result delivery active, the report can wake the parent');
+    expect(awaitDescription).not.toMatch(/nobody answers/i);
     expect(Object.keys(tool.openchamber.input.properties.parameters.properties)).not.toContain('html');
     // How to write the page rides on its input, which no client cuts short.
     expect(tool.openchamber_render.input.properties.parameters.properties.html.description).toContain('--chart-1');

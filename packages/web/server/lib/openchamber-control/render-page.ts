@@ -262,7 +262,7 @@ export const createPageAnswers = ({ onWaitChange = () => {} }: PageAnswersOption
   return { wait, answer, release };
 };
 
-const OPERATOR_CHILD_REFUSAL = 'Nobody answers pages in this session: the user does not interact with it, and your final answer goes to the agent that started it. Show the page without awaitAnswer or answerLater, and write your question in plain text in your answer';
+const OPERATOR_CHILD_REFUSAL = 'The user does not interact with this session. Show the page without awaitAnswer or answerLater. Ask your parent agent in plain text in a needs-decision report and end your turn. With result delivery active, the report can wake the parent so it can reply with a follow-up message.';
 
 const isOperatorChild = async (readSession: NonNullable<RenderPageDependencies['readSession']>, sessionId: string) => {
   try {
