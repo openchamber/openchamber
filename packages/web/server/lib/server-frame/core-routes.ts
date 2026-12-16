@@ -45,6 +45,7 @@ export interface ServerStatusDependencies {
   openchamberVersion: string;
   runtimeName: string;
   serverStartedAt: string;
+  containerInstanceId?: string | undefined;
   gracefulShutdown: (options: { exitProcess: boolean }) => Promise<void>;
   getHealthSnapshot: () => object;
   getServerPort?: () => number | null;
@@ -99,14 +100,8 @@ interface ServerIdentity {
   serverId?: string;
 }
 
-interface ServerInfo {
-  openchamberVersion: string;
-  runtime: string;
-  pid: number;
-  startedAt: string;
-  port?: number | null;
-  tunnelUrl?: string | null;
-}
+type ServerInfo = Pick<ServerStatusDependencies, 'openchamberVersion' | 'containerInstanceId'> &
+  { runtime: string; pid: number; startedAt: string; port?: number | null; tunnelUrl?: string | null };
 
 const hasRouteInput = (value: unknown): value is RouteInput => value != null;
 const readBody = (req: Request) => hasRouteInput(req.body) ? req.body : undefined;
@@ -168,6 +163,7 @@ export const registerServerStatusRoutes = (app: Application, dependencies: Serve
     openchamberVersion,
     runtimeName,
     serverStartedAt,
+    containerInstanceId,
     gracefulShutdown,
     getHealthSnapshot,
     getServerPort = () => null,
@@ -281,6 +277,7 @@ export const registerServerStatusRoutes = (app: Application, dependencies: Serve
       runtime: runtimeName,
       pid: process.pid,
       startedAt: serverStartedAt,
+      containerInstanceId,
     };
     if (await isRequestAuthorized(req, res, { tunnelAuthController, uiAuthController }).catch(() => false)) {
       info.port = getServerPort();

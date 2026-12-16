@@ -31,6 +31,22 @@ Knip loads workspace package manifests while loading config files such as `packa
 
 When a declared root entry is missing from the staged snapshot but exists in the checkout, the gate copies that entry's output directory into the snapshot (for `dist/index.js`, the whole `dist` tree). Tracked source entries such as `packages/ui`'s `src/main.tsx` are already staged and are not re-copied; wildcard subpath exports and entries escaping the package directory are excluded. The copied root `.gitignore` and `knip.json` `ignore` still mark these build trees as ignored, so they satisfy module resolution without entering Knip's analysis or changing its findings.
 
+# Container healthcheck
+
+`docker-entrypoint.sh` clears the previous health target and passes its path
+to the server, including when a command override runs it in the foreground.
+After binding, the server records its actual address, port and per-start ID.
+`docker-healthcheck.sh` reads the target and matches that ID against
+`/api/system/info`, which works before UI login. Wildcard binds use the
+matching loopback address. Another server can reuse both the port and the PID
+in a separate namespace, so neither identifies the launch. The check does not
+run CLI discovery, write instance state, or check OpenCode readiness.
+
+The CLI log follower can keep the container running after the server exits.
+Compose inherits the image's healthcheck and reports `unhealthy` once the
+probe fails enough times. `restart: unless-stopped` acts on container exits.
+Compose does not restart a running container solely because it is unhealthy.
+
 # Remote web deployment
 
 `bun run oc-dev remote-deploy-web --remote-id <id>` builds committed
