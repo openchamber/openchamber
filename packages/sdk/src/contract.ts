@@ -3,6 +3,7 @@ import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-vers
 import type { FileEditorChange, FileEditorDocument, FileSnapshotRequest, FileSnapshotResultPayload } from './file-editor.ts';
 import type { GuestMicrophoneEndReason, MicrophoneOpenRequest, MicrophoneOpenResult } from './microphone.ts';
 import type { GuestModelPickerFeatures, GuestPickModelMessage, PickModelResult } from './model-picker.ts';
+import type { GuestNotifyFeatures, GuestNotifyMessage, GuestNotifyResult } from './notify.ts';
 import type { OpenCommitRequest, OpenSurfaceOptions, OpenWalkthroughRequest } from './navigation.ts';
 import type { GuestSessionLinkFeatures, GuestSessionLinkMessages } from './session-links.ts';
 import type { GuestServiceRequest, GuestServiceResult } from './service-bytes.ts';
@@ -180,7 +181,8 @@ export type HostResultPayload =
   | GenerateResult
   | MicrophoneOpenResult
   | PickModelResult
-  | GuestTrackerResult;
+  | GuestTrackerResult
+  | GuestNotifyResult;
 
 export const isStartSessionResult = (
   value: HostResultPayload | undefined,
@@ -206,7 +208,7 @@ export type HostReadyContext = {
   item: GuestItem | null;
   block?: GuestBlockCall;
   popover?: GuestPopoverContext;
-  features?: GuestSessionLinkFeatures & GuestModelPickerFeatures & Partial<Record<
+  features?: GuestSessionLinkFeatures & GuestModelPickerFeatures & GuestNotifyFeatures & Partial<Record<
     'deviceStorage' | 'statusControls' | 'popovers' | 'lateGenerateResults' | 'microphone' | 'openSessionAnchor' | 'serviceBytes' | 'urlSchemes', true
   >>;
   device?: HostDevice;
@@ -344,6 +346,7 @@ export const HOST_REQUEST_ERROR_CODES = [
   'DENIED',
   'NO_MODEL',
   'MODEL_FAILED',
+  'TOO_MANY_NOTIFICATIONS',
   'UNSUPPORTED',
 ] as const;
 
@@ -584,6 +587,7 @@ export type GuestMessage =
   | GuestCall<'open-session', { sessionId: string; messageId?: string }>
   | GuestHelloMessage
   | GuestToastMessage
+  | GuestNotifyMessage
   | GuestOpenUrlMessage
   | GuestOpenSurfaceMessage
   | GuestBlockAnswerMessage

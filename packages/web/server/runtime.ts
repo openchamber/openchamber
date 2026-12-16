@@ -236,7 +236,7 @@ import { createModelCatalogReader } from './lib/scheduled-tasks/model-catalog.js
 import { createOpenChamberControlService, type ControlOptions } from './lib/openchamber-control/service.js';
 import { createSessionDraftsStore } from './lib/session-drafts/routes.js';
 import { createSessionFoldersStore } from './lib/session-folders/store.js';
-import { createPluginNotificationEmitter } from './lib/notifications/emit-route.js';
+import { createNotificationEmitters } from './lib/notifications/guest-notify.js';
 import { OpenChamberControlError } from './lib/openchamber-control/error.js';
 import { createSessionLinker } from './lib/openchamber-sessions/session-link.js';
 import { createFileOpenRequester } from './lib/openchamber-control/file-open.js';
@@ -2049,9 +2049,9 @@ const fileOpenRequester = createFileOpenRequester({
   emit: (request) => writeToUiSseClients({ type: 'openchamber:file-open-request', properties: request }),
 });
 
-const pluginNotificationEmitter = createPluginNotificationEmitter({
-  readSettingsFromDiskMigrated, emitDesktopNotification, broadcastUiNotification,
-  pushPluginNotification: notificationTriggerRuntime.pushPluginNotification,
+const { pluginNotificationEmitter, guestNotificationEmitter } = createNotificationEmitters({
+  listGuests: () => listInstalledGuests({ persistPath: extensionsPersistPath(OPENCHAMBER_DATA_DIR) }), readSettingsFromDiskMigrated,
+  emitDesktopNotification, broadcastUiNotification, pushPluginNotification: notificationTriggerRuntime.pushPluginNotification,
 });
 
 const secretFiles = createSecretFiles({ directory: path.join(OPENCHAMBER_DATA_DIR, 'secrets') });
@@ -2078,7 +2078,7 @@ const providerAccounts = createProviderAccounts({
 registerServiceHostApi({
   dataDir: OPENCHAMBER_DATA_DIR,
   broadcast: broadcastOpenChamberUiEvent,
-  providerAccounts,
+  providerAccounts, notify: guestNotificationEmitter,
   control: {
     execute: executeServiceControl,
     resolveSessionDirectory: (sessionID) => openChamberControlService.resolveSessionDirectory(sessionID),
@@ -2774,7 +2774,7 @@ async function main(options: WebUiServerOptions = {}) {
     },
     onExtensionWaitsChanged: () => extensionWaitsRuntime.reconcile(),
     getOpenCodePluginDelivery,
-    extensionNotificationChannels,
+    extensionNotificationChannels, guestNotifier: guestNotificationEmitter,
     surfaceViewerHeaders: (guestId, viewerId) => guestSurfaceRuntime?.viewerHeaders(guestId, viewerId) ?? null,
     builtInExtensionsDir: options.builtInExtensionsDir,
     openchamberUserConfigRoot: OPENCHAMBER_USER_CONFIG_ROOT,

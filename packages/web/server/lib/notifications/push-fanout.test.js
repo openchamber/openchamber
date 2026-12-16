@@ -36,4 +36,29 @@ describe('createPushFanout', () => {
     expect(await fanout(async () => false, async () => false)(payload, { requireNoSse: true })).toBe(false);
     expect(await fanout(async () => { throw new Error('down'); }, async () => false)(payload, { requireNoSse: true })).toBe(false);
   });
+
+  it('sends generic extension notifications without sealed text in enterprise mode', async () => {
+    const previous = process.env.OPENCHAMBER_ENTERPRISE_MODE;
+    process.env.OPENCHAMBER_ENTERPRISE_MODE = 'true';
+    try {
+      const webSent = [];
+      const apnsSent = [];
+      const send = fanout(
+        async (item) => { webSent.push(item); return true; },
+        async (item) => { apnsSent.push(item); return true; },
+      );
+      await send({
+        title: 'Codex Forecast: Reset in 24h',
+        body: '12% remaining',
+        phoneBody: 'Codex Forecast: Reset in 24h: 12% remaining',
+        tag: 'plugin-ext-0123456789abcdef',
+        data: { url: '/', type: 'plugin' },
+      }, { requireNoSse: true });
+      expect(webSent[0]).toMatchObject({ title: 'Agent update', body: '', data: { url: '/', type: 'plugin' } });
+      expect(apnsSent[0]).toMatchObject({ title: 'Agent update', body: '', sealed: undefined });
+    } finally {
+      if (previous === undefined) delete process.env.OPENCHAMBER_ENTERPRISE_MODE;
+      else process.env.OPENCHAMBER_ENTERPRISE_MODE = previous;
+    }
+  });
 });

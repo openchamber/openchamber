@@ -94,6 +94,7 @@ const persistGuest = async (guest: GuestPackage, root: string, source: 'path' | 
         path: root,
         capabilityGrants: stored.capabilityGrants?.[guest.id] ?? [],
         enabled: !stored.disabledGuests?.[guest.id],
+        notifyEnabled: stored.notifyEnabledGuests?.[guest.id] === true,
         storageId: stored.storageIds?.[guest.id],
         folders: folders ? [...folders] : stored.guestFolders?.[guest.id],
       }),
@@ -443,6 +444,8 @@ const unregisterGuest = async (id: string, persistPath: string, preserveStorageI
     delete capabilityScopes[id];
     const disabledGuests = { ...(stored.disabledGuests ?? {}) };
     delete disabledGuests[id];
+    const notifyEnabledGuests = { ...(stored.notifyEnabledGuests ?? {}) };
+    delete notifyEnabledGuests[id];
     const guestFolders = { ...(stored.guestFolders ?? {}) };
     if (!preserveStorageId) delete guestFolders[id];
     const serviceSocketOverrides = { ...(stored.serviceSocketOverrides ?? {}) };
@@ -455,7 +458,7 @@ const unregisterGuest = async (id: string, persistPath: string, preserveStorageI
     delete importedApprovals[id];
     const pendingSyncRemovals = { ...stored.pendingSyncRemovals };
     delete pendingSyncRemovals[id];
-    return { ...stored, paths: kept, sources, gitOrigins, capabilityGrants, capabilityScopes, disabledGuests, guestFolders, serviceSocketOverrides, storageIds, syncApprovals, importedApprovals, pendingSyncRemovals };
+    return { ...stored, paths: kept, sources, gitOrigins, capabilityGrants, capabilityScopes, disabledGuests, notifyEnabledGuests, guestFolders, serviceSocketOverrides, storageIds, syncApprovals, importedApprovals, pendingSyncRemovals };
   }, 'user');
   if (removedRoot === undefined) return { ok: false, code: 'not-found' };
   return { ok: true, root: removedRoot };

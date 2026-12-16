@@ -75,6 +75,7 @@ export type InstalledGuest = {
   source?: GuestSource;
   path?: string | null;
   enabled?: boolean;
+  notifyEnabled?: boolean;
   folders?: string[];
   origin?: GuestGitOrigin;
   update?: GuestUpdate;

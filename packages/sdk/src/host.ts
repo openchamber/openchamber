@@ -2,6 +2,7 @@ import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-vers
 import { GUEST_STORAGE_KEY_MAX, GUEST_STORAGE_VALUE_BYTES, type GuestProjectsSnapshot, type GuestWorktreesSnapshot, type GuestSessionsSnapshot, type GuestWorkspaceQuery, type GuestWorkspaceSnapshot, type GuestStorageOptions, type GuestStorageRequest, type GuestStorageResult } from './workspace.ts';
 import { isGuestStatusControls, type GuestStatusControl, type GuestStatusControlEvent } from './status-controls.ts';
 import { guestModelPickerCalls, type GuestModelPickerClient } from './model-picker.ts';
+import { guestNotifyCalls, type GuestNotifyClient } from './notify.ts';
 import { guestReadyCalls, type GuestLocaleClient } from './host-ready.ts';
 import type { GuestBlockCall, JsonValue } from './contract.ts';
 import { isGuestPopoverRequest, type GuestPopoverClosedEvent, type GuestPopoverRequest } from './popover.ts';
@@ -167,11 +168,10 @@ export type HostClient = {
   requestFileSave: () => void;
   reportFileUnsupported: () => void;
   dispose: () => void;
-} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & GuestKnowledgeClient & GuestLocaleClient;
+} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & GuestKnowledgeClient & GuestLocaleClient & GuestNotifyClient;
 
 // external: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/instanceof#instanceof_and_multiple_realms Event constructors belong to their realm; non-browser runtimes may have none.
 const isKeyEvent = (event: Event): event is KeyboardEvent => 'key' in event && 'metaKey' in event && 'ctrlKey' in event;
-
 const isSaveShortcut = (event: KeyboardEvent): boolean => (
   (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 's'
 );
@@ -185,7 +185,6 @@ type Pending = {
 const rejectBadPath = (): Promise<never> => Promise.reject(
   new HostRequestError('BAD_PATH', 'Request path must start with "/" and stay on the declared origin.'),
 );
-
 const rejectBadFilePath = (): Promise<never> => Promise.reject(
   new HostRequestError('BAD_PATH', `File path must be 1 to ${GUEST_FILE_PATH_MAX} characters without NUL or backslash.`),
 );
@@ -880,6 +879,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     }),
     ...guestSessionLinkCalls(request, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.sessionLinks === true),
     ...guestModelPickerCalls(send, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.modelPicker === true),
+    ...guestNotifyCalls(send, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.notify === true),
     close: () => request({
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: OPENCHAMBER_SDK_API_VERSION,

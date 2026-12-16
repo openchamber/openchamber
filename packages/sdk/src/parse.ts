@@ -594,7 +594,7 @@ const contributesSchema = z.object({
     defaultExpanded: z.boolean().optional(),
     requiresProject: z.boolean().optional(),
   }).refine((section) => section.entry !== undefined || section.source !== undefined)]).optional(),
-  capabilities: z.array(z.enum(DECLARED_GUEST_CAPABILITIES)).max(8).optional(),
+  capabilities: z.array(z.enum(DECLARED_GUEST_CAPABILITIES)).max(DECLARED_GUEST_CAPABILITIES.length).optional(),
   integration: integrationSchema.optional(),
   service: serviceSchema.optional(),
   filesystem: z.array(

@@ -18,6 +18,7 @@ import type { SessionControlExecute, SessionReadAction } from '../openchamber-co
 import type { createGuestInstructions } from './instructions.js';
 import type { createGuestMarks } from './marks.js';
 import { ProviderAccountsError, type createProviderAccounts } from './provider-accounts.js';
+import type { GuestNotificationEmitter } from '../notifications/guest-notify.js';
 import { hasErrorMessage } from './input-guards.js';
 
 export type ServiceHostControl = Pick<ReturnType<typeof createOpenChamberControlService>,
@@ -32,6 +33,7 @@ export interface ServiceHostApiOptions {
   emitToFrames: (guestId: string, topic: string, data: Extract<ServiceHostCall, { method: 'panels.emit' }>['input']['data']) => void;
   setConfigurationNote: (guestId: string, message: string | null) => void;
   marks: Pick<ReturnType<typeof createGuestMarks>, 'set'>;
+  notify?: Pick<GuestNotificationEmitter, 'send'>;
   providerAccounts: Pick<ReturnType<typeof createProviderAccounts>, 'list' | 'activate'>;
   guestIdOfToken?: (token: string) => string | null;
   now?: () => number;
@@ -84,7 +86,7 @@ const providerAccountsFailureReason = (error: Error) => {
   return `OpenCode ${_tag ?? name}${status === undefined ? '' : ` (status ${status})`}`;
 };
 
-export const createServiceHostApi = ({ listGuests, control, instructions, readSettings, readLocale = () => readGuestServiceLocale(), emitToFrames, setConfigurationNote, marks, providerAccounts, guestIdOfToken = guestIdOfServiceToken, now = Date.now }: ServiceHostApiOptions) => {
+export const createServiceHostApi = ({ listGuests, control, instructions, readSettings, readLocale = () => readGuestServiceLocale(), emitToFrames, setConfigurationNote, marks, notify, providerAccounts, guestIdOfToken = guestIdOfServiceToken, now = Date.now }: ServiceHostApiOptions) => {
   const underRateLimit = createEventRate({ events: SERVICE_EVENT_RATE_MAX, chars: SERVICE_EVENT_CHARS_PER_SECOND }, now);
 
   const needs = (guest: GuestRecord, capability: GuestCapability) => (guest.capabilityGrants?.includes(capability) === true
@@ -215,6 +217,19 @@ export const createServiceHostApi = ({ listGuests, control, instructions, readSe
         if (outcome === 'full') return fail(409, 'TOO_MANY_MARKS', `A service holds at most ${SERVICE_MARKS_MAX} marks; remove one first.`);
         return ok({ saved: true });
       }
+      case 'notifications.send': {
+        const refused = needs(guest, 'notify');
+        if (refused) return refused;
+        if (!requestedGuestCapabilities(guest).includes('notify')) {
+          return fail(403, 'NOT_GRANTED', 'Sending notifications needs notify in contributes.capabilities.');
+        }
+        if (!notify) return fail(503, 'HOST_UNAVAILABLE', 'Extension notifications are unavailable.');
+        const outcome = await notify.send(guest.id, input, {
+          verifyActive: () => guestIdOfToken(bearer) === guest.id,
+        });
+        if (!outcome.ok) return fail(outcome.status, outcome.code, outcome.message);
+        return ok(outcome.result);
+      }
       case 'providerAccounts.list':
       case 'providerAccounts.activate': {
         const refused = needs(guest, 'providerAccounts');
@@ -272,7 +287,7 @@ type ServiceHostUiEvent =
 
 export const registerServiceHostApi = ({
   dataDir, broadcast, ...options
-}: Pick<ServiceHostApiOptions, 'control' | 'instructions' | 'marks' | 'providerAccounts'> & {
+}: Pick<ServiceHostApiOptions, 'control' | 'instructions' | 'marks' | 'notify' | 'providerAccounts'> & {
   dataDir: string;
   broadcast: (event: ServiceHostUiEvent) => void;
 }) => {

@@ -40,6 +40,19 @@ test('background action messages round-trip and reject invalid payloads', () => 
   expect(guestMessageSchema.safeParse({ ...reply, payload: { ok: false, error: 'x'.repeat(501) } }).success).toBe(false);
 });
 
+test('notify guest message and results round-trip and reject invalid payloads', () => {
+  const req = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'notify', id: 'n1', payload: { title: 'Reset in 24h', body: '15% left', tag: 'codex-reset' } };
+  expect(guestMessageSchema.parse(req)).toEqual(req);
+  expect(guestMessageSchema.safeParse({ ...req, payload: { title: '  ' } }).success).toBe(false);
+  expect(guestMessageSchema.safeParse({ ...req, payload: { title: 'Ok', extra: true } }).success).toBe(false);
+
+  const delivered = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: 'n1', ok: true, payload: { delivered: true } };
+  const disabled = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: 'n1', ok: true, payload: { delivered: false, reason: 'extension-disabled' } };
+  expect(hostMessageSchema.parse(delivered)).toEqual(delivered);
+  expect(hostMessageSchema.parse(disabled)).toEqual(disabled);
+  expect(hostMessageSchema.safeParse({ ...disabled, payload: { delivered: false, reason: 'other' } }).success).toBe(false);
+});
+
 test('session opens keep a message anchor and ignore unusable optional values', () => {
   const open = { channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'open-session', id: '1', payload: { sessionId: 'ses_1' } };
   expect(parseGuestMessage(open)).toEqual(open);

@@ -222,6 +222,19 @@ export const setGuestEnabled = async (id: string, enabled: boolean): Promise<boo
   }
 };
 
+export const setGuestNotifyEnabled = async (id: string, enabled: boolean): Promise<boolean> => {
+  try {
+    const response = await runtimeFetch(`/api/guests/${encodeURIComponent(id)}/notify-enabled`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+};
+
 export const setGuestFolders = async (id: string, folders: readonly string[]): Promise<boolean> => {
   try {
     const response = await runtimeFetch(`/api/guests/${id}/folders`, {

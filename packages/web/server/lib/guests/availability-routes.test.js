@@ -129,6 +129,28 @@ describe('resolveGuestFolders', () => {
   });
 });
 
+describe('extension notification preference', () => {
+  it('starts muted after approval and saves each change through the catalog', async () => {
+    const { app, packageRoot, row } = await fixture();
+    const manifestPath = path.join(packageRoot, 'package.json');
+    const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+    manifest.openchamber.contributes.capabilities = ['notify'];
+    await fs.writeFile(manifestPath, JSON.stringify(manifest));
+    await request(app).post('/api/guests').send({ path: packageRoot }).expect(201);
+
+    const extension = '/api/guests/folders-test';
+    const setNotify = (enabled) => request(app).put(`${extension}/notify-enabled`).send({ enabled });
+    await setNotify(true).expect(403);
+    await request(app).put(`${extension}/capabilities`).send({ granted: ['notify'] }).expect(200);
+    expect((await row()).notifyEnabled).toBeUndefined();
+
+    await setNotify(true).expect(200);
+    expect((await row()).notifyEnabled).toBe(true);
+    await setNotify(false).expect(200);
+    expect((await row()).notifyEnabled).toBeUndefined();
+  });
+});
+
 describe('PUT /api/guests/:id/folders', () => {
   it('stores absolute folders, puts them on the catalog row and announces the change', async () => {
     const { root, onGuestsChanged, setFolders, row } = await installed();

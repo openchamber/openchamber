@@ -414,6 +414,7 @@ export type PublicGuest = Omit<GuestRecord, 'source' | 'packageRoot' | 'service'
   source: string | undefined;
   path: string | null;
   enabled: boolean;
+  notifyEnabled?: boolean;
   service?: NonNullable<ReturnType<typeof toPublicService>>;
   sourceControl?: ReturnType<typeof toPublicSourceControl>;
   sessionEvents?: ReturnType<typeof toPublicSessionEvents>;
@@ -442,6 +443,9 @@ export const toPublicGuest = (guest: GuestRecord, toolLinkSettings: Record<strin
     path: guest.path ?? null,
     enabled: guest.enabled !== false,
   };
+  if (guest.notifyEnabled === true) {
+    row.notifyEnabled = true;
+  }
   if (guest.enterpriseBlocked?.length) {
     row.enterpriseBlocked = [...guest.enterpriseBlocked];
   }
@@ -702,6 +706,7 @@ const listInstalledGuestsUncached = async (persistPath: string, stored: Extensio
         ...withSource(guest, 'bundled', null),
         capabilityGrants: requestedGuestCapabilities(guest),
         enabled: !stored.disabledGuests?.[guest.id],
+        notifyEnabled: stored.notifyEnabledGuests?.[guest.id] === true,
         folders: stored.guestFolders?.[guest.id],
         socketBindings,
         storageDescriptor: { id: guest.id, storedPath: null, builtIn: true },
@@ -748,6 +753,7 @@ const listInstalledGuestsUncached = async (persistPath: string, stored: Extensio
         guestGrantScope(guest),
       ),
       enabled: !stored.disabledGuests?.[guest.id],
+      notifyEnabled: stored.notifyEnabledGuests?.[guest.id] === true,
       folders: stored.guestFolders?.[guest.id],
       socketBindings,
       revision: packageRevisions.get(persistPath)?.get(guest.id) ?? 0,

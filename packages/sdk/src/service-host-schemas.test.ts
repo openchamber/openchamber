@@ -116,3 +116,28 @@ describe('marks.set', () => {
     for (const url of urls) expect(parse({ target: { sessionId: 's' }, mark: { ...mark, url } }).success, JSON.stringify(url)).toBe(false);
   });
 });
+
+describe('notifications.send service host schema', () => {
+  const parse = (input: unknown) => serviceHostCallSchema.safeParse({ method: 'notifications.send', input });
+
+  test('accepts bounded notification input and rejects empty, oversized, or unknown fields', () => {
+    expect(parse({ title: '  Reset in 24h  ', body: '  90% chance  ', tag: 'codex-reset', showWhenFocused: false })).toMatchObject({
+      success: true,
+      data: { method: 'notifications.send', input: { title: 'Reset in 24h', body: '90% chance', tag: 'codex-reset', showWhenFocused: false } },
+    });
+    expect(parse({ title: 'Reset soon' }).success).toBe(true);
+    for (const bad of [
+      {},
+      { title: '   ' },
+      { title: 'x'.repeat(121) },
+      { title: 'Ok', body: '   ' },
+      { title: 'Ok', body: 'x'.repeat(501) },
+      { title: 'Ok', tag: '' },
+      { title: 'Ok', tag: 'x'.repeat(129) },
+      { title: 'Ok', showWhenFocused: 'yes' },
+      { title: 'Ok', extra: true },
+    ]) {
+      expect(parse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+});
