@@ -13,6 +13,7 @@
 # main checkout's node_modules would resolve the workspace packages
 # (@openchamber/web and the rest) to the main checkout, so tests would run the
 # PR's files against main's code. Links left by older runs are removed.
+# TRIAGE_SKIP_INSTALL=1 leaves installation to the caller.
 #
 # An existing worktree is reset for the new PR only when nothing in it would be
 # lost: no uncommitted change and no commit that finish.sh has not pushed.
@@ -64,6 +65,8 @@ else
   git diff --name-only --diff-filter=U
 fi
 find . -maxdepth 3 -name node_modules -type l -exec rm {} +
-bun install --frozen-lockfile > "$STATE/install.log" 2>&1 \
-  || echo "INSTALL FAILED: see $STATE/install.log (rerun bun install after resolving bun.lock)"
+if [ "${TRIAGE_SKIP_INSTALL:-}" != 1 ]; then
+  bun install --frozen-lockfile > "$STATE/install.log" 2>&1 \
+    || echo "INSTALL FAILED: see $STATE/install.log (rerun bun install after resolving bun.lock)"
+fi
 echo "$owner:$branch maintainerCanModify=$mcm"
