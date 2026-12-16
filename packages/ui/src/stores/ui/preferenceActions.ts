@@ -74,7 +74,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setChatWidth'
   | 'setCodeBlockLineWrap'
   | 'setTableCellWrap'
-  | 'setSelectionApprovalText'
+  | 'setSelectionQuickReplies'
   | 'setCopyMessagesAsPlainText'
   | 'setImageExportTarget'
   | 'setShowToolFileIcons'
@@ -394,8 +394,8 @@ export const createPreferenceActions: UIStoreSlice<
     set({ tableCellWrap: value });
   },
 
-  setSelectionApprovalText: (value) => {
-    set({ selectionApprovalText: value });
+  setSelectionQuickReplies: (value) => {
+    set({ selectionQuickReplies: value });
   },
 
   setCopyMessagesAsPlainText: (value) => {

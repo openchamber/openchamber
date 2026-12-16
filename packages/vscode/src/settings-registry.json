@@ -531,6 +531,9 @@
     "selectionApprovalText": {
       "scope": "profile"
     },
+    "selectionQuickReplies": {
+      "scope": "profile"
+    },
     "keepEarlierReplies": {
       "scope": "profile"
     },
