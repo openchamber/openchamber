@@ -361,6 +361,29 @@ describe('viewport scroll chords', () => {
 });
 
 describe('shell shortcut boundaries', () => {
+  test('a captured app shortcut sends no press, repeat or release to a Kitty program', async () => {
+    const { field, sent, key, write } = await createSurface(MAC_UA, 'Linux x86_64');
+    const chord = { key: 'l', code: 'KeyL', keyCode: 76, ctrlKey: true };
+    write('\x1b[>11u');
+
+    const capture = (event: KeyboardEvent) => event.preventDefault();
+    field.parentElement!.addEventListener('keydown', capture, { capture: true, once: true });
+    key('keydown', chord);
+    key('keydown', { ...chord, repeat: true });
+    key('keyup', chord);
+    expect(sent).toEqual([]);
+
+    key('keydown', chord);
+    key('keyup', chord);
+    expect(sent).toEqual(['\x1b[108;5u', '\x1b[108;5:3u']);
+    sent.length = 0;
+
+    write('\x1b[<u');
+    key('keydown', chord);
+    key('keyup', chord);
+    expect(sent).toEqual(['\x0c']);
+  });
+
   for (const signal of ['compositionstart', 'keyCode']) {
     for (const platform of ['MacIntel', 'Linux x86_64']) {
       test(`${platform} leaves ${signal} composition keys alone`, async () => {

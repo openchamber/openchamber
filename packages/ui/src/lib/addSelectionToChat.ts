@@ -69,6 +69,23 @@ export const dismissActiveSelectionToolbar = (): boolean => {
   return true;
 };
 
+type TerminalSelectionForChat = (target: EventTarget | null) => (() => void) | null;
+
+const terminalSelectionsForChat = new Set<TerminalSelectionForChat>();
+
+export const registerTerminalSelectionForChat = (readAttachment: TerminalSelectionForChat): (() => void) => {
+  terminalSelectionsForChat.add(readAttachment);
+  return () => { terminalSelectionsForChat.delete(readAttachment); };
+};
+
+export const readTerminalSelectionAttachment: TerminalSelectionForChat = (target) => {
+  for (const readAttachment of terminalSelectionsForChat) {
+    const attach = readAttachment(target);
+    if (attach) return attach;
+  }
+  return null;
+};
+
 const isInsideChatComposer = (node: Node | null): boolean => {
   if (!node) {
     return false;
