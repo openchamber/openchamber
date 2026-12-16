@@ -413,3 +413,38 @@ test('a click approaches the target then holds the press', async () => {
   assert.equal(mouse.at(-1).params.type, 'mouseReleased');
   assert.equal(mouse.at(-1).params.force, 0);
 });
+
+test('full viewport capture selects CDP and returns the measured JPEG dimensions', async () => {
+  const fullImage = Buffer.from('full-viewport').toString('base64');
+  const debuggerSession = new EventEmitter();
+  debuggerSession.isAttached = () => true;
+  debuggerSession.sendCommand = async (method, params) => {
+    if (method === 'Page.getLayoutMetrics') {
+      return { cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 1440, clientHeight: 900 } };
+    }
+    if (method === 'Page.captureScreenshot') {
+      assert.equal(params.captureBeyondViewport, true);
+      assert.deepEqual(params.clip, { x: 0, y: 0, width: 1440, height: 900, scale: 1 });
+      return { data: fullImage };
+    }
+    return {};
+  };
+  const contents = {
+    debugger: debuggerSession,
+    capturePage: async () => ({
+      isEmpty: () => false,
+      toJPEG: () => Buffer.from('clipped-viewport'),
+      getSize: () => ({ width: 820, height: 900 }),
+    }),
+  };
+  const driver = createBrowserPanelDriver({ measureCapture: (data) => {
+    assert.equal(data, fullImage);
+    return { width: 2880, height: 1800 };
+  } });
+  assert.deepEqual(await driver.captureViewport(contents, true), {
+    mime: 'image/jpeg', base64: fullImage, width: 2880, height: 1800,
+  });
+  assert.deepEqual(await driver.captureViewport(contents), {
+    mime: 'image/jpeg', base64: Buffer.from('clipped-viewport').toString('base64'), width: 820, height: 900,
+  });
+});

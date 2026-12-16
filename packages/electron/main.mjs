@@ -1,5 +1,5 @@
 import { canReuseManagedOpenCodePreflight } from './opencode-readiness.mjs';
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeTheme, net as electronNet, Notification, powerMonitor, powerSaveBlocker, protocol, screen, session, shell, systemPreferences, webContents } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, nativeTheme, net as electronNet, Notification, powerMonitor, powerSaveBlocker, protocol, screen, session, shell, systemPreferences, webContents } from 'electron';
 import contextMenu from 'electron-context-menu';
 import log from 'electron-log/main.js';
 import dgram from 'node:dgram';
@@ -165,7 +165,7 @@ import { unsupportedAppSpecificOpenError, validateLocalPath } from './path-open-
 import { keepSessionCookies } from './browser-panel-cookies.mjs';
 import {
   applyBrowserPanelUserAgent, browserPanelUserAgentOptions, keepCameraFromAppWindows,
-  browserPanelPermissionAuditDetails,
+  browserPanelPermissionAuditDetails, resolveBrowserPanelContents as requireBrowserPanelContents,
   shouldAllowBrowserPanelPermission,
 } from './browser-panel-security.mjs';
 import { browserPanelKeyAction, browserPanelMouseAction, runBrowserPanelAction } from './browser-panel-navigation.mjs';
@@ -825,18 +825,11 @@ const FAVICON_MIME_TYPES = new Set([
   'image/svg+xml',
 ]);
 
-const resolveBrowserPanelContents = (rawId) => {
-  const id = Number.isFinite(rawId) ? Math.trunc(rawId) : null;
-  if (id === null || id < 0) throw new Error('webContentsId is required');
-  const target = webContents.fromId(id);
-  if (!target || target.isDestroyed()) throw new Error('WebContents not found');
-  if (!isPanelSession(target.session)) {
-    throw new Error('That view is not a browser panel page');
-  }
-  return target;
-};
+const resolveBrowserPanelContents = (rawId) => requireBrowserPanelContents(rawId, (id) => webContents.fromId(id), isPanelSession);
 
-const browserPanelDriver = createBrowserPanelDriver();
+const browserPanelDriver = createBrowserPanelDriver({
+  measureCapture: (base64) => nativeImage.createFromBuffer(Buffer.from(base64, 'base64')).getSize(),
+});
 
 const browserPanelAgentActions = createBrowserPanelAgentActions();
 const browserPanelWindowOpen = createBrowserPanelWindowOpen({ BrowserWindow, log, isBrowsingSession, agentActions: browserPanelAgentActions });
@@ -3749,7 +3742,7 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
 
     case 'desktop_browser_capture_page': {
       const wc = resolveBrowserPanelContents(args.webContentsId);
-      return browserPanelDriver.captureViewport(wc);
+      return browserPanelDriver.captureViewport(wc, args.fullViewport === true);
     }
 
     case 'desktop_capture_page_rect': {

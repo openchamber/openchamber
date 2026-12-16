@@ -36,6 +36,7 @@ declare global {
     closeDevTools(): void;
     isDevToolsOpened(): boolean;
     executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>;
+    capturePage(): Promise<{ toDataURL(): string }>;
   }
 
   namespace JSX {

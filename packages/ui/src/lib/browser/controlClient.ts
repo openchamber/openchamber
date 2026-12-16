@@ -96,17 +96,30 @@ const claimRequest = async ({ requestId, context, action }: BrowserControlReques
   }
 };
 
-const postResult = async ({ requestId, context, action }: BrowserControlRequest, outcome: { ok: boolean; data?: unknown; error?: string }): Promise<void> => {
+type ActionOutcome = { ok: boolean; data?: unknown; error?: string };
+
+const postResult = async ({ requestId, context, action }: BrowserControlRequest, outcome: ActionOutcome): Promise<void> => {
   try {
     const remote = nodeIdOfLocation(context.directory) !== null;
-    const capturesOnMachine = action === 'browser.capture' && remote;
-    const response = await runtimeFetch(capturesOnMachine ? '/api/browser-control/capture-result' : '/api/browser-control/result', {
+    const captureRoute = action === 'browser.capture' && (outcome.ok || remote);
+    const post = (path: string, result: ActionOutcome) => runtimeFetch(path, {
       method: 'POST',
       directory: remote ? context.directory : null,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(remote ? { requestId, sessionId: context.sessionId, action, ...outcome } : { requestId, ...outcome }),
+      body: JSON.stringify(remote ? { requestId, sessionId: context.sessionId, action, ...result } : { requestId, ...result }),
     });
-    if (!response.ok) {
+    let response = await post(captureRoute ? '/api/browser-control/capture-result' : '/api/browser-control/result', outcome).catch((error: unknown) => {
+      if (!captureRoute) throw error;
+      return null;
+    });
+    if (!response?.ok && captureRoute) {
+      const deliveryError = response
+        ? `The server rejected the browser screenshot (HTTP ${response.status}). No screenshot was saved.`
+        : 'The browser screenshot could not be delivered.';
+      const error = outcome.ok ? deliveryError : outcome.error ?? deliveryError;
+      response = await post('/api/browser-control/result', { ok: false, error });
+    }
+    if (response && !response.ok) {
       console.warn(
         `[browser-control] the server rejected the result for ${requestId} (HTTP ${response.status}); `
         + 'the agent will see this action time out',
@@ -239,7 +252,7 @@ const noSessionCloseError = (): string => (
   'This browser.close did not come from a session, so there is no tab it opened to close. Nothing was closed.'
 );
 
-const answer = (request: BrowserControlRequest, outcome: { ok: boolean; data?: unknown; error?: string }): Promise<void> => (
+const answer = (request: BrowserControlRequest, outcome: ActionOutcome): Promise<void> => (
   postResult(request, request.action === 'browser.open' && outcome.ok
     ? { ...outcome, data: Object.assign({}, outcome.data, { drivable: canDriveBrowserPage() }) }
     : outcome)
@@ -444,7 +457,7 @@ const runAction = async (
   caller: Caller,
   action: string,
   parameters: BrowserControlRequest['parameters'],
-): Promise<{ ok: boolean; data?: unknown; error?: string }> => {
+): Promise<ActionOutcome> => {
   activityListener?.(controller.directory, controller.tabId);
   try {
     const data = await controller.run(action, parameters, caller.sessionId);

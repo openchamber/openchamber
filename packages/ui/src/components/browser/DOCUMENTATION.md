@@ -52,6 +52,10 @@ Lazy chunks can replace a splash after loading completes, so agent answers wait 
 
 Hidden, clipped and off-window webviews can lack a composited surface and fail capture with `UnknownVizError`. A fixed, transparent stage inside the window provides a drawable surface without moving the node, which would reload its webview; input additionally enables pointer events underneath app content so cross-origin presses reach the page without exposing it to the user's pointer.
 
+### Why macOS fixed viewport screenshots hold the last preview frame
+
+A fitted preset can shrink the guest raster before capture on macOS. There, a visible fixed viewport holds a decoded frame at the live fitted scale while Chromium draws the guest at native scale and captures the full viewport. The capture override and the preview scale are separate properties, so a resize updates the visible frame without changing capture scale. The frame stays until the guest redraws at the current fit. Windows uses the regular fitted capture: unscaling can clip or repeat viewport edges even when the JPEG dimensions are correct. Other platforms retain the regular path as well. Switching viewport or closing the guest aborts the capture; fixed viewport captures also abort when their tab is shown or hidden, since the original stage setup no longer applies. An aborted capture cannot return a late JPEG.
+
 ### Why frame waits distinguish a stopped compositor from a busy thread
 
 Capture and real input require 2 drawn frames. A timely interval with no frames reports that drawing is unavailable; partial frame progress or a late timer restarts the wait because either can occur while the app is still drawing.
