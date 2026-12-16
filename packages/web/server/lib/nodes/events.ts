@@ -241,10 +241,7 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
           const parsed = settingsEventSchema.safeParse(payload);
           if (parsed.success && changesNodeSidebar(parsed.data.properties.changedKeys)) host.rereadProjects(nodeId);
         } else if (type === TURN_END_EVENT) forwardTurnEnd(nodeId, payload);
-        else if (type === LEAD_OVERVIEW_CHANGED) {
-          const sessionId = leadChangeEventSchema.safeParse(payload).data?.properties.sessionId;
-          if (sessionId && speaksFor(nodeId, 'a lead overview change', sessionId, null)) broadcastUiEvent({ type: LEAD_OVERVIEW_CHANGED, properties: { sessionId } });
-        } else if (type === LEAD_BRIEF_CHANGED) {
+        else if (type === LEAD_OVERVIEW_CHANGED || type === LEAD_BRIEF_CHANGED) {
           const sessionId = leadChangeEventSchema.safeParse(payload).data?.properties.sessionId;
           if (sessionId && index.claimedBy(sessionId) === keyOf(nodeId)) broadcastUiEvent({ type, properties: { sessionId } });
         }

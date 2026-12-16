@@ -262,13 +262,11 @@ The hub also forwards a machine's own `openchamber:project-context-changed`
 with the sender's machine ID and project ID, so the sidebar can refresh that
 project's plan links. It does not forward a notice already tagged by another hub.
 
-A machine's `openchamber:lead-overview-changed` passes, with only its
-`sessionId`, for a session the machine speaks for, so a window on the hub
-reads that lead's Overview again. A visible Overview or Brief also re-reads
-on `openchamber:node-queue-stream` for its machine to recover a missed notice.
-The hub forwards `openchamber:lead-brief-changed` only when its session index
-already assigns the session to the source machine. The notice carries only
-`sessionId`; the visible Brief fetches the content from its own machine.
+The hub forwards `openchamber:lead-overview-changed` and
+`openchamber:lead-brief-changed` only when its session index already assigns
+the session to the source machine. Each notice carries only `sessionId`.
+The visible view fetches its content from that machine and also rereads on
+its machine's `openchamber:node-queue-stream` to recover a missed notice.
 
 ## Push notifications
 
