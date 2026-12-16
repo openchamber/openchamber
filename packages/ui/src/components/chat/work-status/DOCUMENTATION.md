@@ -64,7 +64,7 @@ own data fetching and reconciliation; the layout's right slot owns column width.
 - A total is shown only when every session under it has a known cost. A child
   the server's index lists and the window has not loaded, and a record restored
   from the saved session list (it carries no cost), make the total unknown
-  (`isSubtreeCostKnown`): the readouts then show no cost, as for a session with
+  (`computeRollup`): the readouts then show no cost, as for a session with
   no spend, until the child window has read those children
   (`sync/DOCUMENTATION.md`, *Child sessions on demand*). A subagent row whose
   own subtree is unknown shows no cost either. Summing the unread children as

@@ -12,13 +12,6 @@ export type SessionTree = {
 
 export const hasKnownCost = (session: Session | undefined): session is Session => session?.cost !== undefined;
 
-export function isSubtreeCostKnown(id: string, tree: SessionTree, visited: Set<string> = new Set()): boolean {
-  if (visited.has(id)) return true;
-  visited.add(id);
-  if (!hasKnownCost(tree.readSession(id))) return false;
-  return (tree.childIdsOf(id) ?? []).every((childId) => isSubtreeCostKnown(childId, tree, visited));
-}
-
 export function computeSubtreeCost(id: string, tree: SessionTree, visited: Set<string> = new Set()): number {
   if (visited.has(id)) return 0;
   visited.add(id);

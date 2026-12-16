@@ -130,8 +130,10 @@ test('a small change on top of a large total keeps its sign and magnitude', asyn
 });
 
 test('a history cell keeps the readings for copying and preserves Markdown in ordinary cells', async () => {
+  await loadMarkdownRendererModule();
   await draw('root = Stack([Table(["Load","History"],[["**Build**",[4,null,9]],["Lint","[4,null,9]"]])])');
   const cells = host.querySelectorAll('td');
+  expect(cells).toHaveLength(4);
   expect(cells[0].querySelector('strong')?.textContent).toBe('Build');
   expect(cells[1].querySelector('svg')).not.toBeNull();
   expect(cells[1].textContent).toBe('4, –, 9');

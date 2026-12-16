@@ -13,7 +13,7 @@ export type FetchedPage = {
   complete: boolean
 }
 
-export const isUserMessage = (message: Message): boolean => message.role === "user"
+const isUserMessage = (message: Message): boolean => message.role === "user"
 
 export const hasUserMessage = (messages: Message[]): boolean => messages.some(isUserMessage)
 
