@@ -156,6 +156,12 @@ export const diffDataToFileDiff = (
     return parseDiffFromFile({ name: filePath, contents: data.original }, { name: filePath, contents: data.modified });
 };
 
+export const findDataToFileDiff = (filePath: string, data: DiffData): FileDiffMetadata | null => {
+    if (data.isBinary || data.submodule) return null;
+    if (data.contextMode === 'full' && data.patch) return fileDiffFromPatch(filePath, data.patch);
+    return diffDataToFileDiff(filePath, data);
+};
+
 const findPayloadIds = new WeakMap<ComparisonDiffResult | DiffData, number>();
 let nextFindPayloadId = 0;
 export const findPayloadRevision = (payload: ComparisonDiffResult | DiffData | undefined): string => {

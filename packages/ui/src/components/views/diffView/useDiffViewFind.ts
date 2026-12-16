@@ -8,7 +8,7 @@ import { useDiffFindSurface } from '../diffFind/useDiffFindSurface';
 import { createFindDiffBatchReader } from '../diffFind/findDiffBatch';
 import type { FileEntry, DiffFindReveal, DiffScope, DiffData, ComparisonDiffResult } from './types';
 import {
-    isStagedStatusFile, isWorkingStatusFile, toAbsolutePath, createTextDiffDataFromPatch, diffDataToFileDiff,
+    isStagedStatusFile, isWorkingStatusFile, toAbsolutePath, createTextDiffDataFromPatch, diffDataToFileDiff, findDataToFileDiff,
     comparisonResultDiffData, findPayloadRevision, isFindRevealFor, toNestedFileEntries,
 } from './diffData';
 import { FULL_CONTEXT_DIFF_LINES, DEFAULT_CONTEXT_DIFF_LINES } from './diffContextLines';
@@ -141,7 +141,7 @@ export function useDiffViewFind({
                 : await fetchComparisonDiffEntry(filePath);
             const data = comparisonResultDiffData(filePath, result);
             if (!data) throw new Error(result.status === 'error' ? result.message : 'Diff not loaded');
-            return resolveFindDiff(diffDataToFileDiff(filePath, data), diffHideWhitespace);
+            return resolveFindDiff(findDataToFileDiff(filePath, data), diffHideWhitespace, fullContext);
         }
         const directory = directoryOf?.(findKey) ?? effectiveDirectory;
         if (!directory || hasFileVersionsDiff(filePath)) return null;
@@ -163,7 +163,7 @@ export function useDiffViewFind({
             return null;
         }
         const next = { ...createTextDiffDataFromPatch(filePath, response.diff, fullContext ? 'full' : 'patch'), submodule: response.submodule };
-        return resolveFindDiff(diffDataToFileDiff(filePath, next), diffHideWhitespace);
+        return resolveFindDiff(findDataToFileDiff(filePath, next), diffHideWhitespace, fullContext);
     }, [activeDiffScope, comparisonDiffData, diffHideWhitespace, directoryOf, effectiveDirectory, fetchComparisonDiffEntry, findFullContextFiles, findKeyOf, getFileStaged, getLayoutForFile, git, lastTurnDiffData, loadFullComparisonDiff, readBatchedDiffForFind, readNestedRepositoryForFind]);
 
     const loadFileDiffForFindRef = React.useRef(loadFileDiffForFind);
