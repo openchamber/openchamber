@@ -1,6 +1,6 @@
 {
   "name": "@openchamber/web",
-  "version": "2.10.1",
+  "version": "2.10.2",
   "private": false,
   "type": "module",
   "main": "./build/server/index.js",
