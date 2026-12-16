@@ -250,8 +250,9 @@ const setupRun = async (machine, dataDir, { fsPromises = fs, maxConcurrentAgents
   const saves = [];
   const save = store.save;
   store.save = async (run) => {
-    await save(run);
+    const pruned = await save(run);
     for (const watcher of saves) watcher.check(run);
+    return pruned;
   };
   const savedWhen = (check) => {
     const watcher = signalWhen(check);

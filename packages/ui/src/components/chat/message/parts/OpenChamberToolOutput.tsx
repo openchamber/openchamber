@@ -717,7 +717,7 @@ const useOpenWorkflowRun = (isMobile: boolean, sessionId: string, runId: string 
     const panels = usePanelsAvailable(isMobile);
     const directory = useWorkflowRun(sessionId, runId ?? '')?.directory;
     return panels && directory && runId
-        ? { label: t('chat.toolPart.openchamber.open.workflow'), icon: 'flow-chart', onOpen: () => openWorkflowRunInPanel(directory, sessionId, runId) }
+        ? { label: t('chat.toolPart.openchamber.open.workflow'), icon: 'flow-chart', onOpen: () => void openWorkflowRunInPanel(directory, sessionId, runId) }
         : null;
 };
 

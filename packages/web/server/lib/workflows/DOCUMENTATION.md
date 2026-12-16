@@ -706,7 +706,8 @@ delivery-id header of a `generic` sender.
   by its own name. When a save pushes a workflow past that, its oldest finished
   runs are dropped, by end time; another workflow's runs, a running, waiting or
   awaiting run, the one just saved, and one whose report has not gone out are
-  never dropped.
+  never dropped. Retention uses the same removal event as explicit deletion,
+  with the pruned run's parent session so its live list updates.
 - An agent waits for its session's idle event and falls back to a poll when an
   event is missed, such as across a reconnect of the event hub. An unknown
   status is never taken as the turn being over.
@@ -746,8 +747,8 @@ delivery-id header of a `generic` sender.
   accepts them and a missing agent count reads as 0. A version 1 file loads
   with empty `steps` and `questions` and keeps version 1 when saved again;
   new runs are version 2. A file is never upgraded in place.
-- Pruning runs after a committed save, so a retention failure is logged and
-  never turns that save into a failed one.
+- Pruning runs after a committed save. If a run file cannot be removed, the
+  run stays listed and the failure is logged without failing the save.
 - A settled run read through `get()` is held whole until the next save makes it
   light again, so a resume, a delete and retention see the same working object.
   Concurrent first reads share one read, and the full record is published only

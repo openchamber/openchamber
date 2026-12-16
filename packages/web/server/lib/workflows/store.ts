@@ -142,7 +142,7 @@ const runSchema = z.union([
 export interface WorkflowRunStore {
   version: typeof FILE_VERSION;
   load: () => Promise<void>;
-  save: (run: WorkflowRun) => Promise<void>;
+  save: (run: WorkflowRun) => Promise<Array<Pick<WorkflowRun, 'id' | 'parentSessionId'>>>;
   get: (id: string) => Promise<WorkflowRun | null>;
   list: () => Promise<WorkflowRun[]>;
   remove: (id: string) => Promise<boolean>;
@@ -226,18 +226,26 @@ export const createWorkflowRunStore = ({ fsPromises, path, dataDir, now = Date.n
   };
 
   const prune = async (saved: WorkflowRun) => {
+    const removed: Array<Pick<WorkflowRun, 'id' | 'parentSessionId'>> = [];
     const workflow = workflowOfRun(saved);
     const finished = [...runs.values()].filter((run) => isFinished(run) && workflowOfRun(run) === workflow);
     const excess = finished.length - finishedPerWorkflow;
-    if (excess <= 0) return;
+    if (excess <= 0) return removed;
     const droppable = finished
       .filter((run) => run.id !== saved.id && (!run.report || run.report.delivered))
       .sort((left, right) => (left.endedAt ?? left.createdAt) - (right.endedAt ?? right.createdAt));
     for (const run of droppable.slice(0, excess)) {
+      try {
+        await fsPromises.rm(fileFor(run.id), { force: true });
+      } catch (error) {
+        console.warn(`[workflows] failed to prune run ${run.id}:`, error);
+        continue;
+      }
       runs.delete(run.id);
-      await fsPromises.rm(fileFor(run.id), { force: true }).catch(() => undefined);
       await fsPromises.rm(stateFileFor(run.id), { force: true }).catch(() => undefined);
+      removed.push({ id: run.id, parentSessionId: run.parentSessionId });
     }
+    return removed;
   };
 
   const save = async (run: WorkflowRun) => {
@@ -246,11 +254,12 @@ export const createWorkflowRunStore = ({ fsPromises, path, dataDir, now = Date.n
     const writing = writeChain.then(async () => {
       await writeRun(snapshot);
       runs.set(snapshot.id, held(run));
-      await prune(snapshot).catch((error) => {
+      return prune(snapshot).catch((error) => {
         console.warn('[workflows] failed to prune runs:', error?.message ?? error);
+        return [];
       });
     });
-    writeChain = writing.catch((error) => {
+    writeChain = writing.then(() => undefined, (error) => {
       console.warn(`[workflows] failed to save run ${snapshot.id}:`, error?.message ?? error);
     });
     return writing;

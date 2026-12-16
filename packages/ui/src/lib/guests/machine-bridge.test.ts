@@ -88,6 +88,20 @@ describe('what a page of another machine may ask', () => {
     for (const type of refused) expect([type, await refusal({ type, payload: {} })]).toEqual([type, 'UNSUPPORTED']);
   });
 
+  test('a paired machine extension cannot read or open workflow runs', async () => {
+    const sessionId = 'machine';
+    const messages: Asked[] = [
+      { type: 'workflow-runs-list', payload: { sessionId, runsOffset: 0 } },
+      { type: 'workflow-runs-subscribe', payload: { sessionId, subscriptionId: 'watch' } },
+      { type: 'workflow-runs-unsubscribe', payload: { subscriptionId: 'watch' } },
+      { type: 'workflow-run-open', payload: { sessionId, runId: 'run' } },
+    ];
+    for (const message of messages) {
+      expect(await refusal(message)).toBe('UNSUPPORTED');
+    }
+    expect(posted).toEqual([]);
+  });
+
   test('device storage, which lives in this window, is refused', async () => {
     expect(await refusal({ type: 'storage', payload: { op: 'get', key: 'a', scope: 'device' } })).toBe('UNSUPPORTED');
   });

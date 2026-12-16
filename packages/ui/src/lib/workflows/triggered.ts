@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { isVSCodeRuntime } from '@/lib/desktop';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { selectWorkflowsShown } from '@/lib/workflows/availability';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -35,8 +36,10 @@ export const useTriggeredRunsAskingYou = (): WorkflowRun[] => {
 const LINK_WAIT_MS = 10_000;
 
 const openRunNow = (directory: string, runId: string) => {
-  useSessionUIStore.getState().openNewSessionDraft({ directoryOverride: directory });
-  openWorkflowRunInPanel(directory, `directory:${directory}`, runId);
+  guardGuestPageLeave(() => {
+    useSessionUIStore.getState().openNewSessionDraft({ directoryOverride: directory });
+    void openWorkflowRunInPanel(directory, `directory:${directory}`, runId);
+  });
 };
 
 export const openTriggeredRunFromLink = (directory: string, runId: string): void => {

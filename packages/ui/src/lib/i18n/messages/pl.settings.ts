@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -17,6 +18,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'Nie zapisuj',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Tylko wklejone obrazy',
   'settings.openchamber.visual.field.attachmentSaveMode.all': 'Wszystkie załączniki',
+  ...workflowRunsSettingsI18n.pl,
   'settings.machines.title': "Maszyny",
   'settings.machines.description': "Inne komputery z OpenChamber. Ich sesje są widoczne w tym oknie, a w aplikacji desktopowej możesz też przełączyć na nie okno lub otworzyć je w osobnym oknie.",
   'settings.machines.empty': "Nie ma jeszcze maszyn. Dodaj maszynę za pomocą jej linku do parowania, adresu i hasła lub przez SSH.",

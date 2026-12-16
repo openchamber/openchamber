@@ -41,12 +41,17 @@ test(`${variant.name}: actions and commands use the execution entry and clean up
   const originals = new Map<string, PropertyDescriptor | undefined>();
   for (const [key, value] of Object.entries({ window: dom, document: dom.document, navigator: dom.navigator,
     localStorage: dom.localStorage, getComputedStyle: dom.getComputedStyle.bind(dom), Event: dom.Event, MessageEvent: dom.MessageEvent,
-    IS_REACT_ACT_ENVIRONMENT: true })) {
+    IS_REACT_ACT_ENVIRONMENT: true, WebSocket: undefined })) {
     originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
   }
-  const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-    const target = String(input instanceof Request ? input.url : input);
+  const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const request = input instanceof Request ? input : null;
+    const target = request?.url ?? String(input);
+    const method = init?.method ?? request?.method ?? 'GET';
+    if (method.toUpperCase() === 'GET' && new URL(target, dom.location.href).pathname === '/api/session-warming') {
+      return Response.json({ revision: 0, enabled: false, minutes: 60, sessions: [] });
+    }
     if (target.includes('/frame-grant')) return Response.json({ grant: 'grant-test', expiresAt: Date.now() + 60_000 });
     if (target.includes('/auth/url-token')) return Response.json({ token: 'scoped-test', expiresAt: Date.now() + 60_000 });
     // The sync bootstrap runs on the shared `opencodeClient`, not the provider's

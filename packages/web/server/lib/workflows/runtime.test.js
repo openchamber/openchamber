@@ -746,6 +746,21 @@ describe('workflow runtime', () => {
     expect((await runtime.list({ sessionId: 'ses_parent' })).map((run) => run.id)).toEqual([waiting.runId]);
   });
 
+  it('announces retention removals to the session that owned the run', async () => {
+    const { runtime, act, events, dataDir } = await setup(fakeAgentSessions(), { finishedPerWorkflow: 1 });
+    const input = { script: script('return 1') };
+    const older = await act('workflow.run', input);
+    await runtime.decline(older);
+    const newer = await runtime.executeAction('workflow.run', input, { sessionId: 'ses_other', directory: dataDir });
+    await runtime.decline(newer);
+
+    expect(await runtime.list({ sessionId: 'ses_parent' })).toEqual([]);
+    expect((await runtime.list({ sessionId: 'ses_other' })).map(({ id }) => id)).toEqual([newer.runId]);
+    expect(events.filter((event) => event.type === 'openchamber:workflow-run-removed')).toEqual([
+      { type: 'openchamber:workflow-run-removed', properties: { runId: older.runId, parentSessionId: 'ses_parent' } },
+    ]);
+  });
+
   it('takes an answer as a JSON object, and as { value } for a schema that is not an object', async () => {
     let runtimeRef = null;
     const agents = fakeAgentSessions({

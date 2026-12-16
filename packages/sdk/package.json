@@ -47,6 +47,8 @@
     "scripts/check-guest.ts",
     "README.md",
     "API.md",
+    "PROJECT_KNOWLEDGE.md",
+    "WORKFLOW_RUNS.md",
     "DOCUMENTATION.md",
     "GUEST_SERVICES.md",
     "LICENSE"

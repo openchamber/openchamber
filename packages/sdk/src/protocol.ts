@@ -16,6 +16,7 @@ import {
 } from './opencode-plugin-schemas.ts';
 import { GUEST_SHELL_END_STATUSES, GUEST_SHELL_ID_MAX, GUEST_SHELLS_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
 import { guestKnowledgeMessages, hostKnowledgeMessage, knowledgeResults } from './knowledge-schemas.ts';
+import { guestWorkflowMessages, hostWorkflowRunsMessage, workflowRunsSnapshot } from './workflows-schemas.ts';
 import { guestTrackerRequestSchema, guestTrackerResultSchema } from './tracker-reads-schemas.ts';
 import { attachPayloadSchema, guestActionItemSchema, guestItemSchema } from './item-schemas.ts';
 
@@ -208,7 +209,7 @@ export const guestNotifyResultSchema = z.discriminatedUnion('delivered', [
 
 const hostResultPayloadSchema = z.union([
   pickModelResultSchema, openCodePluginOptionsResultSchema, guestStorageResultSchema,
-  guestWorkspaceSnapshotSchema, guestProjectIconSchema, ...knowledgeResults,
+  guestWorkspaceSnapshotSchema, guestProjectIconSchema, ...knowledgeResults, workflowRunsSnapshot,
   shellOutputResultPayloadSchema,
   shellStopResultPayloadSchema,
   startSessionResultPayloadSchema,
@@ -312,7 +313,7 @@ export const hostMessageSchema = z.union([
     type: z.literal('shells'),
     payload: z.object({ subscriptionId: z.string().min(1).max(128), snapshot: guestRunningShellsSnapshotSchema }),
   }),
-  hostKnowledgeMessage,
+  hostKnowledgeMessage, hostWorkflowRunsMessage,
   z.object({
     ...envelope,
     type: z.literal('ready'),
@@ -451,6 +452,7 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
   z.object({ ...envelope, type: z.literal('shells-subscribe'), id: z.string().min(1), payload: z.object({ subscriptionId: z.string().min(1).max(128), scope: guestShellsScopeSchema }).strict() }),
   z.object({ ...envelope, type: z.literal('shells-unsubscribe'), id: z.string().min(1), payload: z.object({ subscriptionId: z.string().min(1).max(128) }).strict() }),
   ...guestKnowledgeMessages,
+  ...guestWorkflowMessages,
   z.object({ ...envelope, type: z.literal('shell-output'), id: z.string().min(1), payload: z.object({ shellId: z.string().min(1).max(GUEST_SHELL_ID_MAX), cursor: z.number().int().nonnegative().optional(), tailBytes: z.number().int().positive().max(GUEST_SHELL_OUTPUT_TAIL_MAX).optional() }).strict() }),
   z.object({ ...envelope, type: z.literal('shell-stop'), id: z.string().min(1), payload: z.object({ shellId: z.string().min(1).max(GUEST_SHELL_ID_MAX) }).strict() }),
   z.object({ ...envelope, type: z.literal('storage'), id: z.string().min(1), payload: guestStorageRequestSchema }),

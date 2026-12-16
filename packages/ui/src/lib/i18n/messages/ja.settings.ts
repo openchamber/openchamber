@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -17,6 +18,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode.none': '保存しない',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': '貼り付けた画像のみ',
   'settings.openchamber.visual.field.attachmentSaveMode.all': 'すべての添付ファイル',
+  ...workflowRunsSettingsI18n.ja,
   'settings.machines.title': "マシン",
   'settings.machines.description': "OpenChamber が動作している別のコンピューターです。そのセッションはこのウィンドウに表示され、デスクトップ版ではウィンドウを切り替えたり、別ウィンドウで開いたりもできます。",
   'settings.machines.empty': "マシンはまだありません。ペアリングリンク、アドレスとパスワード、または SSH で追加してください。",
