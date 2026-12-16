@@ -5,6 +5,17 @@ const CLIPBOARD_READ_HOSTNAME = 'localhost';
 const CLIPBOARD_WRITE_PERMISSION = 'clipboard-sanitized-write';
 const CLIPBOARD_READ_PERMISSION = 'clipboard-read';
 
+export const resolveBrowserPanelContents = (rawId, lookupContents, isPanelSession) => {
+  const id = Number.isFinite(rawId) ? Math.trunc(rawId) : null;
+  if (id === null || id < 0) throw new Error('webContentsId is required');
+  const target = lookupContents(id);
+  if (!target || target.isDestroyed()) throw new Error('WebContents not found');
+  if (!isPanelSession(target.session)) {
+    throw new Error('That view is not a browser panel page');
+  }
+  return target;
+};
+
 const isLocalhostHttpUrl = (url) => {
   try {
     const parsed = new URL(url);

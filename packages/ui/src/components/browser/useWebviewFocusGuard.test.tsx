@@ -71,6 +71,7 @@ describe('webview focus guard', () => {
       closeDevTools: () => {},
       isDevToolsOpened: () => false,
       executeJavaScript: async () => undefined,
+      capturePage: async () => ({ toDataURL: () => '' }),
     });
     stage.appendChild(webview);
 
