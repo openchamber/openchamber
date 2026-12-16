@@ -6,6 +6,7 @@ import { Window } from 'happy-dom';
 import { clearRuntimeUrlAuthToken, setRuntimeUrlAuthToken } from '@/lib/runtime-auth';
 import { createRuntimeUrlResolver, getRuntimeUrlResolver, setRuntimeUrlResolver } from '@/lib/runtime-url';
 import { useRawAssetUrl } from './useRawAssetUrl';
+import { usePdfAssetUpdate } from './view/usePdfAssetUpdate';
 
 const browser = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, {
@@ -47,7 +48,7 @@ const refreshUrlToken = async () => {
 const reportError = (message: string | null) => { errors.push(message); };
 
 const Probe: React.FC<{ request: Request }> = ({ request: current }) => {
-  latest = useRawAssetUrl(current, reportError, 'read failed', refreshUrlToken);
+  latest = useRawAssetUrl(current, reportError, refreshUrlToken);
   return null;
 };
 
@@ -131,6 +132,41 @@ describe('useRawAssetUrl', () => {
     expect(errors).toEqual(['mint refused']);
     expect(latest?.loading).toBe(false);
     expect(new URL(latest?.src ?? '').searchParams.get('path')).toBe('/repo/book.pdf');
+  });
+
+  test('Retry after a failed native PDF request loads the latest revision', async () => {
+    const PdfProbe = ({ revision }: { revision: number }) => {
+      const [fileError, setFileError] = React.useState<string | null>(null);
+      const [retryCount, retry] = React.useReducer((count: number) => count + 1, 0);
+      const current = request();
+      const fileKey = JSON.stringify([current.runtime, current.directory, current.path]);
+      const pdf = usePdfAssetUpdate(fileKey, String(revision + retryCount), Boolean(fileError));
+      const asset = useRawAssetUrl({ ...current, revision: pdf.rawAssetRevision }, setFileError, refreshUrlToken);
+      if (fileError) {
+        return <button type="button" onClick={() => { setFileError(null); retry(); }}>Retry</button>;
+      }
+      if (asset.loading) return null;
+      return <iframe title="book.pdf" src={asset.src} />;
+    };
+    const mount = document.createElement('div');
+    reactRoot = createRoot(mount);
+    failMint = true;
+    await act(async () => reactRoot?.render(<PdfProbe revision={0} />));
+    expect(mount.querySelector('button')?.textContent).toBe('Retry');
+    expect(mints).toBe(1);
+
+    failMint = false;
+    await act(async () => mount.querySelector('button')?.click());
+    const frame = mount.querySelector('iframe');
+    const src = frame?.getAttribute('src') ?? '';
+    expect(mints).toBe(2);
+    expect(tokenOf(src)).toBe('oc_url_token-2');
+    expect(new URL(src).searchParams.get('path')).toBe('/repo/book.pdf');
+
+    await act(async () => reactRoot?.render(<PdfProbe revision={2} />));
+    expect(mount.querySelector('iframe')).toBe(frame);
+    expect(frame?.getAttribute('src')).toBe(src);
+    expect(mints).toBe(2);
   });
 
   test('no file means no URL and no mint', async () => {

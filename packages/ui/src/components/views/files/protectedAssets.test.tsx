@@ -6,7 +6,7 @@ import { serveTestHttp } from '@/lib/test-http-server';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { readAssetBlob } from '@/lib/runtime-asset';
 import { MarkdownMediaOwner } from '@/components/chat/markdown/markdown-media-context';
-import { useRawAssetUrl } from './useRawAssetUrl';
+import { RAW_ASSET_READ_FAILED, useRawAssetUrl } from './useRawAssetUrl';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
 
@@ -69,7 +69,7 @@ test('protected Files media and prepared chat images load through header-aware H
   const reportError = (error: string | null) => { errors.push(error); };
   const root = createRoot(document.createElement('div'));
   const Probe = ({ path, runtime = 'first' }: { path: string; runtime?: string }) => {
-    latest = useRawAssetUrl({ path, runtime, directory: '/repo', revision: '0', outsideWorkspace: false }, reportError, 'read failed');
+    latest = useRawAssetUrl({ path, runtime, directory: '/repo', revision: '0', outsideWorkspace: false }, reportError);
     return null;
   };
   const settle = async () => {
@@ -120,7 +120,7 @@ test('protected Files media and prepared chat images load through header-aware H
     await act(async () => root.render(<Probe path="/repo/denied.pdf" />));
     await settle();
     expect(latest?.src).toBe('');
-    expect(errors.at(-1)).toBe('read failed');
+    expect(errors.at(-1)).toBe(RAW_ASSET_READ_FAILED);
     expect(revoke.mock.calls.flat()).toContain(finalUrl);
     await act(async () => root.unmount());
     expect(revoke.mock.calls.flat()).toContain(finalUrl);
@@ -152,7 +152,7 @@ test('the Android shell reads Files media and chat images from a plain-http serv
   let markLoaded = () => {};
   const reportError = (error: string | null) => { if (error === null) markLoaded(); };
   const Probe = ({ runtime = 'lan' }: { runtime?: string }) => {
-    latest = useRawAssetUrl({ path: '/repo/book.pdf', runtime, directory: '/repo', revision: '0', outsideWorkspace: false }, reportError, 'read failed', syntheticUrlToken);
+    latest = useRawAssetUrl({ path: '/repo/book.pdf', runtime, directory: '/repo', revision: '0', outsideWorkspace: false }, reportError, syntheticUrlToken);
     return null;
   };
   const renderLoaded = async (runtime?: string) => {

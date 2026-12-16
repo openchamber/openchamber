@@ -7,6 +7,7 @@ const dom = new Window({ url: 'http://localhost' });
 const globals = {
   window: dom, document: dom.document, navigator: dom.navigator, location: dom.location, localStorage: dom.localStorage,
   sessionStorage: dom.sessionStorage, Element: dom.Element, HTMLElement: dom.HTMLElement, Node: dom.Node, Event: dom.Event,
+  customElements: dom.customElements,
   CustomEvent: dom.CustomEvent, requestAnimationFrame: (callback: (time: number) => void) => { queueMicrotask(() => callback(0)); return 0; },
   cancelAnimationFrame: () => {}, IS_REACT_ACT_ENVIRONMENT: true,
   // The app stores ask the server for settings and sessions on import; no server runs here, so they wait.
@@ -32,12 +33,20 @@ const { useFileCloseState, useFileClosing } = await import('./useFileClosing');
 const { useFileOpening } = await import('./useFileOpening');
 const { useFilePreviewModes } = await import('./useFilePreviewModes');
 const { useFileFreshness } = await import('./useFileFreshness');
+const { useFileAssets } = await import('./useFileAssets');
+const { useFileKinds } = await import('./useFileKinds');
+const { PdfArtifact } = await import('../previews/PdfArtifact');
+const { I18nProvider, useI18n, useI18nStore } = await import('@/lib/i18n');
+const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
+const { clearRuntimeUrlAuthToken, setRuntimeUrlAuthToken } = await import('@/lib/runtime-auth');
+const { createRuntimeUrlResolver, getRuntimeUrlResolver, setRuntimeUrlResolver } = await import('@/lib/runtime-url');
 const { notifyWatchedFileChanged } = await import('@/lib/watchedFiles');
 
 const ROOT = '/repo';
 const A = '/repo/notes/a.txt';
 const B = '/repo/notes/b.txt';
 const D = '/repo/notes/d.drawio';
+const PDF = '/repo/notes/book.pdf';
 
 const disk = new Map<string, string>();
 const writes: Array<[string, string]> = [];
@@ -49,7 +58,8 @@ let holdStats = false;
 const heldStats: Array<() => void> = [];
 const stat = async (path: string) => {
   if (holdStats) await new Promise<void>((resolve) => heldStats.push(resolve));
-  const content = disk.get(path) ?? '';
+  const content = disk.get(path);
+  if (content === undefined) throw new Error('File not found');
   return { path, isFile: true, size: content.length, mtimeMs: writes.length };
 };
 const web = createWebAPIs();
@@ -80,9 +90,9 @@ let editor: Editor | null = null;
 
 const noop = () => {};
 const Harness = () => {
-  const t = (key: string) => key;
+  const { t } = useI18n();
   const fileScopeRef = React.useRef('scope');
-  const scope = { root: ROOT, fileScopeRef, treeActive: false };
+  const scope = { root: ROOT, fileScopeRef, treeActive: false, runtimeKey: 'local' };
   const tabs = useFileTabs({ scope });
   const fileDocument = useFileDocument({ scope });
   const draft = useFileDraft();
@@ -102,14 +112,26 @@ const Harness = () => {
     canvasState, closeState, draft, fileDocument, fileOpening, fileSaving, layout, scope, tabs,
     isMobile: false, onCloseFile: undefined, visible: true,
   });
-  useFileFreshness({ diagram, draft, fileDocument, fileSaving, scope, tabs, t, visible: true });
+  const fileKinds = useFileKinds({ canvasState, draft, fileDocument, scope, tabs, viewModes, files });
+  const fileAssets = useFileAssets({
+    draft, fileDocument, fileKinds, fileSaving, scope, tabs, viewModes, files, isMobile: false, runtime: web.runtime, t,
+  });
+  useFileFreshness({ diagram, draft, fileDocument, fileSaving, scope, tabs, t, visible: true, keepsPdfPreview: fileAssets.keepsPdfPreview });
   const previewModes = useFilePreviewModes({
     canvasState, diagram, draft, fileDocument,
     fileKinds: { canEdit: true, canMountCanvas: false, guestFileEditor: null, isDrawio: tabs.selectedFile?.path === D, isMarkdown: false },
     fileSaving, markdownPreview: { focusMdPreviewContainer: noop }, scope, tabs, viewModes, files, isMobile: false, t,
   });
   editor = { draft, document: fileDocument, closing, saving: fileSaving, previewModes };
-  return null;
+  return fileKinds.isSelectedPdf && !fileDocument.fileError && !fileDocument.fileLoading && !fileAssets.isPdfAssetAuthLoading ? (
+    <PdfArtifact
+      name="book.pdf"
+      sizeBytes={null}
+      src={fileAssets.pdfSrc}
+      updateAvailable={fileAssets.pdfUpdateAvailable}
+      onReload={fileAssets.reloadPdfAsset}
+    />
+  ) : null;
 };
 
 const current = (): Editor => {
@@ -134,6 +156,7 @@ const type = async (text: string) => {
 };
 
 let root: ReturnType<typeof createRoot>;
+let container: HTMLElement;
 beforeEach(async () => {
   disk.clear();
   disk.set(A, 'alpha\n');
@@ -154,8 +177,9 @@ beforeEach(async () => {
   useFilesViewTabsStore.getState().addOpenPath(ROOT, B);
   useFilesViewTabsStore.getState().addOpenPath(ROOT, A);
   useFilesViewTabsStore.getState().setSelectedPath(ROOT, A);
-  root = createRoot(document.createElement('div'));
-  await act(async () => root.render(<Harness />));
+  container = document.createElement('div');
+  root = createRoot(container);
+  await act(async () => root.render(<I18nProvider><ThemeSystemProvider><Harness /></ThemeSystemProvider></I18nProvider>));
   await settle();
 });
 
@@ -340,6 +364,77 @@ test('a tab without unsaved text closes without asking', async () => {
   closeFilesKeepingDrafts([A, B], () => { closed = true; });
   expect(closed).toBe(true);
   expect(useFileDraftsStore.getState().pendingClose).toBeNull();
+});
+
+const withOpenPdf = async (check: () => Promise<void>) => {
+  const resolver = getRuntimeUrlResolver();
+  const locale = useI18nStore.getState().locale;
+  const viewerCapability = Object.getOwnPropertyDescriptor(dom.navigator, 'pdfViewerEnabled');
+  Object.defineProperty(dom.navigator, 'pdfViewerEnabled', { configurable: true, value: true });
+  setRuntimeUrlResolver(createRuntimeUrlResolver({ apiBaseUrl: 'http://localhost' }));
+  setRuntimeUrlAuthToken('first', Date.now() + 60_000);
+  files.statFile = stat;
+  disk.set(PDF, 'old PDF');
+  try {
+    await act(async () => { await useI18nStore.getState().setLocale('en'); });
+    await show(PDF);
+    await check();
+  } finally {
+    await act(async () => { await useI18nStore.getState().setLocale(locale); });
+    clearRuntimeUrlAuthToken();
+    setRuntimeUrlResolver(resolver);
+    if (viewerCapability) Object.defineProperty(dom.navigator, 'pdfViewerEnabled', viewerCapability);
+    else Reflect.deleteProperty(dom.navigator, 'pdfViewerEnabled');
+  }
+};
+
+const reportPdfChange = async () => {
+  await act(async () => notifyWatchedFileChanged(PDF));
+  await settle();
+};
+
+test('a PDF removed and recreated at the same path keeps its frame until Reload', async () => {
+  await withOpenPdf(async () => {
+    const frame = container.querySelector('iframe');
+    if (!frame) throw new Error('Expected the native PDF frame');
+    const src = frame.getAttribute('src');
+    expect(container.querySelector('button')).toBeNull();
+
+    disk.delete(PDF);
+    await reportPdfChange();
+    expect(container.querySelector('iframe')).toBe(frame);
+    expect(container.querySelector('button')).toBeNull();
+
+    // The observed absence counts as a change even if stat metadata matches.
+    disk.set(PDF, 'new PDF');
+    await reportPdfChange();
+    expect(container.querySelector('iframe')).toBe(frame);
+    expect(frame.getAttribute('src')).toBe(src);
+    expect(container.querySelector('button')?.textContent).toBe('Reload');
+
+    setRuntimeUrlAuthToken('replacement', Date.now() + 60_000);
+    await act(async () => container.querySelector('button')?.click());
+    expect(container.querySelector('iframe')?.getAttribute('src')).toContain('oc_url_token=replacement');
+    expect(container.querySelector('button')).toBeNull();
+  });
+});
+
+test('changing the language translates a pending PDF notice without using the renewed asset token', async () => {
+  await withOpenPdf(async () => {
+    disk.set(PDF, 'updated PDF');
+    await reportPdfChange();
+    const frame = container.querySelector('iframe');
+    if (!frame) throw new Error('Expected the native PDF frame');
+    const src = frame.getAttribute('src');
+    expect(src).toContain('oc_url_token=first');
+    expect(container.querySelector('button')?.textContent).toBe('Reload');
+
+    setRuntimeUrlAuthToken('renewed', Date.now() + 60_000);
+    await act(async () => { await useI18nStore.getState().setLocale('uk'); });
+    expect(container.querySelector('button')?.textContent).toBe('Перезавантажити');
+    expect(container.querySelector('iframe')).toBe(frame);
+    expect(frame.getAttribute('src')).toBe(src);
+  });
 });
 
 process.on('exit', () => {
