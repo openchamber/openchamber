@@ -79,6 +79,12 @@ before each mode and stop if swap has grown by more than 1 GiB.
    over already rasterized rows can be much faster. If frames stop while
    timers run, inspect GPU raster flushes in a Chromium trace before blaming
    the input driver or React. The CPU sampler alone cannot see those stalls.
+   On macOS the replay's write sandbox can reproduce cold GPU costs on every
+   launch. Check `Display::DrawAndSwap` gaps separately from animation
+   callbacks. A fresh Electron profile does not guarantee a cold GPU cache,
+   and the first draw can stall even outside the sandbox. Compare synthetic
+   rows across fresh processes and report the first pass separately. Never
+   relax the replay sandbox for a run with local history.
    Older `scroll` samples paired a pending wheel with an arbitrary later
    scroll, even across a boundary where the wheel had no effect. Do not compare
    those samples to the new fields. Null means no sample. Switch times
