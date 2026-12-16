@@ -4,6 +4,12 @@ import type { FileEditorChange, FileEditorDocument, FileSnapshotRequest, FileSna
 import type { GuestMicrophoneEndReason, MicrophoneOpenRequest, MicrophoneOpenResult } from './microphone.ts';
 import type { GuestModelPickerFeatures, GuestPickModelMessage, PickModelResult } from './model-picker.ts';
 import type { GuestNotifyFeatures, GuestNotifyMessage, GuestNotifyResult } from './notify.ts';
+import type {
+  GuestOpenCodePluginOptionsFeatures,
+  GuestOpenCodePluginOptionsMessage,
+  HostOpenCodePluginOptionsMessage,
+  OpenCodePluginOptionsResult,
+} from './opencode-plugin.ts';
 import type { OpenCommitRequest, OpenSurfaceOptions, OpenWalkthroughRequest } from './navigation.ts';
 import type { GuestSessionLinkFeatures, GuestSessionLinkMessages } from './session-links.ts';
 import type { GuestServiceRequest, GuestServiceResult } from './service-bytes.ts';
@@ -181,6 +187,7 @@ export type HostResultPayload =
   | GenerateResult
   | MicrophoneOpenResult
   | PickModelResult
+  | OpenCodePluginOptionsResult
   | GuestTrackerResult
   | GuestNotifyResult;
 
@@ -208,7 +215,7 @@ export type HostReadyContext = {
   item: GuestItem | null;
   block?: GuestBlockCall;
   popover?: GuestPopoverContext;
-  features?: GuestSessionLinkFeatures & GuestModelPickerFeatures & GuestNotifyFeatures & Partial<Record<
+  features?: GuestSessionLinkFeatures & GuestModelPickerFeatures & GuestNotifyFeatures & GuestOpenCodePluginOptionsFeatures & Partial<Record<
     'deviceStorage' | 'statusControls' | 'popovers' | 'lateGenerateResults' | 'microphone' | 'openSessionAnchor' | 'serviceBytes' | 'urlSchemes', true
   >>;
   device?: HostDevice;
@@ -514,6 +521,7 @@ export type HostMessage =
   | HostSessionMessage
   | HostConnectionMessage
   | HostSettingsMessage
+  | HostOpenCodePluginOptionsMessage
   | HostSessionLifecycleMessage
   | HostItemMessage
   | HostServiceEventMessage
@@ -583,6 +591,7 @@ export type GuestMessage =
   | GuestMicrophoneOpenMessage
   | GuestMicrophoneCloseMessage
   | GuestPickModelMessage
+  | GuestOpenCodePluginOptionsMessage
   | GuestCall<'storage', GuestStorageRequest>
   | GuestCall<'open-session', { sessionId: string; messageId?: string }>
   | GuestHelloMessage
@@ -657,7 +666,7 @@ export const isGenerateResult = (
 
 const HOST_PUSH_TYPES: ReadonlySet<string> = new Set([
   'workspace', 'shells', 'knowledge',
-  'ready', 'directory', 'session', 'connection', 'settings', 'session-lifecycle', 'item', 'resolve', 'action', 'service-event',
+  'ready', 'directory', 'session', 'connection', 'settings', 'opencode-plugin-options', 'session-lifecycle', 'item', 'resolve', 'action', 'service-event',
   'status-control-event', 'popover-closed',
   'file-open', 'file-snapshot', 'file-saved',
   'generate-late',

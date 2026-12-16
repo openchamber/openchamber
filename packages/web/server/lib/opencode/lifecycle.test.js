@@ -1579,6 +1579,8 @@ describe('OpenCode lifecycle', () => {
       PATH: '/opt/tools/bin',
       OPENCODE_PASSWORD: 'user-password',
       OPENCHAMBER_AGENT_TOOL_TOKEN: 'user-token',
+      OPENCHAMBER_PLUGIN_KEY_FILE: '/unmanaged/key',
+      OPENCHAMBER_PLUGIN_SECRETS_DIR: '/unmanaged/data',
     }));
     const getManagedOpenCodeEnv = vi.fn(async () => ({ OPENCHAMBER_AGENT_TOOL_TOKEN: 'ephemeral' }));
 
@@ -1587,6 +1589,8 @@ describe('OpenCode lifecycle', () => {
     const [, , options] = spawnMock.mock.calls[0];
 
     expect(options.env.DATABASE_URL).toBe('postgres://db');
+    expect(options.env.OPENCHAMBER_PLUGIN_KEY_FILE).toBeUndefined();
+    expect(options.env.OPENCHAMBER_PLUGIN_SECRETS_DIR).toBeUndefined();
     expect(options.env.PATH).toBe('/opt/tools/bin:/home/user/.bun/bin:/usr/local/bin:/usr/bin');
     expect(options.env.OPENCODE_PASSWORD).toBe('password');
     expect(options.env.OPENCHAMBER_AGENT_TOOL_TOKEN).toBe('ephemeral');
@@ -1612,6 +1616,8 @@ describe('OpenCode lifecycle', () => {
     });
     const getManagedOpenCodeEnv = vi.fn(async () => ({
       OPENCODE_CONFIG_CONTENT: '{"plugin":["file:///tool.js"]}',
+      OPENCHAMBER_PLUGIN_KEY_FILE: '/run/secrets/plugin-key',
+      OPENCHAMBER_PLUGIN_SECRETS_DIR: '/managed/data',
       OPENCHAMBER_AGENT_TOOL_TOKEN: 'ephemeral',
       PATH: '/untrusted/path',
       OPENCODE_PASSWORD: 'untrusted-password',
@@ -1624,6 +1630,8 @@ describe('OpenCode lifecycle', () => {
 
     expect(getManagedOpenCodeEnv).toHaveBeenCalledOnce();
     expect(options.env.OPENCODE_CONFIG_CONTENT).toBe('{"plugin":["file:///tool.js"]}');
+    expect(options.env.OPENCHAMBER_PLUGIN_KEY_FILE).toBe('/run/secrets/plugin-key');
+    expect(options.env.OPENCHAMBER_PLUGIN_SECRETS_DIR).toBe('/managed/data');
     expect(options.env.OPENCHAMBER_AGENT_TOOL_TOKEN).toBe('ephemeral');
     expect(options.env.PATH).toBe('/home/user/.bun/bin:/usr/local/bin:/usr/bin');
     expect(options.env.OPENCODE_PASSWORD).toBe('password');

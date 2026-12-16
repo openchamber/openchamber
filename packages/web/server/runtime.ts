@@ -2069,15 +2069,16 @@ onGuestServiceEnded((guestId) => {
   if (guestMarks.dropEnded(guestId)) announceGuestMarksChanged();
 });
 
+const getOpenCodePluginDelivery = () => openCodePluginDelivery({ external: isExternalOpenCode || ENV_SKIP_OPENCODE_START, origin: ENV_CONFIGURED_OPENCODE_HOST?.origin || openCodeBaseUrl || null, ownsConfigFile: managedConfigRuntime?.ownsConfigFile() ?? true });
+const getOpenCodePluginSecretSupport = () => !isExternalOpenCode && !ENV_SKIP_OPENCODE_START && resolvedOpencodeBinarySource === 'bundled';
+const refreshManagedPluginConfig = async (): Promise<{ updated: boolean }> => (managedConfigRuntime && getOpenCodePluginDelivery() === 'file' ? managedConfigRuntime.refreshManagedConfigFile({ pluginOptions: true }) : { updated: false });
 const providerAccounts = createProviderAccounts({
-  buildOpenCodeUrl, getOpenCodeAuthHeaders,
-  getDefaultDirectory: () => openCodeLifecycleRuntime.getDefaultOpenCodeDirectory(),
+  buildOpenCodeUrl, getOpenCodeAuthHeaders, getDefaultDirectory: () => openCodeLifecycleRuntime.getDefaultOpenCodeDirectory(),
   getAccountWrites: () => limitFailoverRuntime,
 });
 registerServiceHostApi({
-  dataDir: OPENCHAMBER_DATA_DIR,
-  broadcast: broadcastOpenChamberUiEvent,
-  providerAccounts, notify: guestNotificationEmitter,
+  dataDir: OPENCHAMBER_DATA_DIR, broadcast: broadcastOpenChamberUiEvent, providerAccounts,
+  notify: guestNotificationEmitter, refreshManagedConfig: refreshManagedPluginConfig, supportsSecrets: getOpenCodePluginSecretSupport,
   control: {
     execute: executeServiceControl,
     resolveSessionDirectory: (sessionID) => openChamberControlService.resolveSessionDirectory(sessionID),
@@ -2190,11 +2191,10 @@ const bootstrapOpenCodeAtStartup = async (...args: Parameters<typeof openCodeLif
   finishOpenCodeBootstrap();
 };
 const finishOpenCodeBootstrap = () => {
+  broadcastOpenChamberUiEvent({ type: 'openchamber:guests-changed' });
   void watchRuntime.reconcile();
   scheduleOpenCodeApiDetection();
-  if (openCodeLifecycleState.openCodeProcess && !openCodeLifecycleState.isExternalOpenCode) {
-    startHealthMonitoring();
-  }
+  if (openCodeLifecycleState.openCodeProcess && !openCodeLifecycleState.isExternalOpenCode) startHealthMonitoring();
   void ensureGlobalWatcherStarted().catch((error) => {
     console.warn(`Global event watcher startup failed: ${error?.message || error}`);
   });
@@ -2318,7 +2318,6 @@ async function main(options: WebUiServerOptions = {}) {
     },
     broadcastUiEvent: (event) => broadcastOpenChamberUiEvent(event),
   });
-  const getOpenCodePluginDelivery = () => openCodePluginDelivery({ external: isExternalOpenCode || ENV_SKIP_OPENCODE_START, origin: ENV_CONFIGURED_OPENCODE_HOST?.origin || openCodeBaseUrl || null, ownsConfigFile: managedConfigRuntime?.ownsConfigFile() ?? true });
   managedConfigRuntime = createManagedConfigRuntime({
     fsPromises,
     path,
@@ -2328,12 +2327,12 @@ async function main(options: WebUiServerOptions = {}) {
     agentToolRuntime,
     limitFailoverRuntime,
     readSettings: async () => withAgentPolicy(await readSettingsFromDiskMigrated()),
-    listExtensionSkillDirectories: guestAgentContext.skillDirectories,
-    listExtensionPluginDirectories: guestAgentContext.pluginDirectories,
+    listExtensionSkillDirectories: guestAgentContext.skillDirectories, listExtensionPlugins: guestAgentContext.pluginEntries,
     openchamberVersion: OPENCHAMBER_VERSION,
     materializeAuthoringCommands: themeRuntime.materializeAuthoringCommands,
     readPluginDenials: () => pluginSwitchStore.denials(),
     getOpenCodePluginDelivery,
+    getOpenCodePluginSecretSupport,
   });
   stopEnterprisePolicyWatch = watchEnterprisePolicy({
     onChange: () => {
@@ -2772,8 +2771,9 @@ async function main(options: WebUiServerOptions = {}) {
       ]);
     },
     onExtensionWaitsChanged: () => extensionWaitsRuntime.reconcile(),
-    getOpenCodePluginDelivery,
+    getOpenCodePluginDelivery, refreshManagedConfig: refreshManagedPluginConfig,
     openCodeSharesFilesystem: openCodeLifecycleRuntime.sharesLocalFilesystem,
+    getOpenCodePluginSecretSupport: () => !isExternalOpenCode && !ENV_SKIP_OPENCODE_START && !resolvedOpencodeBinarySource && !lastOpenCodeError ? null : getOpenCodePluginSecretSupport(),
     extensionNotificationChannels, guestNotifier: guestNotificationEmitter,
     surfaceViewerHeaders: (guestId, viewerId) => guestSurfaceRuntime?.viewerHeaders(guestId, viewerId) ?? null,
     builtInExtensionsDir: options.builtInExtensionsDir,

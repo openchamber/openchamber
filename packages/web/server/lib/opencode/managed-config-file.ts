@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { appendManagedCommand, appendManagedPermissions, appendManagedPolicies, appendManagedPlugin, appendManagedSkills } from './managed-plugin-config.js';
+import { appendManagedCommand, appendManagedPermissions, appendManagedPolicies, appendManagedPlugin, appendManagedSkills, type ManagedPluginEntry } from './managed-plugin-config.js';
 import { managedPermissionRules } from '../agent-tool/runtime.js';
 import { isLimitFailoverConfigured } from '../limit-failover/policy.js';
 import { isSharingAvailable } from '../share-pages/relay-client.js';
@@ -10,6 +10,8 @@ import { materializeAgentShellPlugin } from '../environment/agent-shell.js';
 export { retireClaudePlugin } from './retired-plugins.js';
 import { collectSkillEntriesFromRoots, createExternalPluginBridgeRuntime, registerExternalPluginBridgeRoutes } from './external-plugin-bridge.js';
 import { EXTENSION_AUTHORING_COMMAND, materializeAuthoringSkill } from '../guests/agent-context.js';
+import { isString } from '../guests/input-guards.js';
+import { PLUGIN_SECRETS_DIR_ENV, isPluginSecretMarker } from '../guests/plugin-secret-vault.js';
 import type { OpenCodePluginDelivery } from '../guests/opencode-plugin.js';
 import type { Application } from '../shared/http-contracts.js';
 import type { createAgentToolRuntime } from '../agent-tool/runtime.js';
@@ -42,14 +44,16 @@ export interface ManagedConfigDependencies {
   readSettings: () => ManagedConfigSettings | null | Promise<ManagedConfigSettings | null>;
   listExtensionSkillDirectories?: () => Promise<string[]>;
   listExtensionPluginDirectories?: () => Promise<string[]>;
+  listExtensionPlugins?: () => Promise<ManagedPluginEntry[]>;
   openchamberVersion?: string;
   materializeAuthoringCommands?: (targetDir: string) => Promise<Record<string, { description: string; template: string }>>;
   readPluginDenials?: () => Array<{ action: string; resource: string; effect: string }>;
   getOpenCodePluginDelivery?: () => OpenCodePluginDelivery;
+  getOpenCodePluginSecretSupport?: () => boolean;
 }
 
 interface ManagedConfigFile {
-  plugins: string[];
+  plugins: ManagedPluginEntry[];
   skills: string[];
   commands: Record<string, { description: string; template: string }>;
   permissions?: ReturnType<typeof managedPermissionRules>;
@@ -66,6 +70,12 @@ const BUILTIN_AUTOMATION_PLUGIN = '-opencode.tool.automation';
 
 const PLUGIN_RELOAD_GRACE_MS = 5_000;
 
+const withoutPluginSecretMarkers = (entries: ManagedPluginEntry[]): ManagedPluginEntry[] => entries.map((entry) => {
+  if (isString(entry)) return entry;
+  const options = Object.fromEntries(Object.entries(entry.options).filter(([, value]) => !isPluginSecretMarker(value)));
+  return Object.keys(options).length > 0 ? { package: entry.package, options } : entry.package;
+});
+
 export const createManagedConfigRuntime = ({
   fsPromises,
   path,
@@ -77,10 +87,12 @@ export const createManagedConfigRuntime = ({
   readSettings,
   listExtensionSkillDirectories = async () => [],
   listExtensionPluginDirectories = async () => [],
+  listExtensionPlugins,
   openchamberVersion,
   materializeAuthoringCommands = async () => ({}),
   readPluginDenials = () => [],
   getOpenCodePluginDelivery,
+  getOpenCodePluginSecretSupport,
 }: ManagedConfigDependencies) => {
   const spacePermissionDefaultFile = env.OPENCHAMBER_SPACE_PERMISSION_DEFAULT_FILE;
   const permissionLimitFiles = spacePermissionDefaultFile ? [...policyFilePaths(), spacePermissionDefaultFile] : undefined;
@@ -164,16 +176,22 @@ export const createManagedConfigRuntime = ({
     ];
     const authoring = await materializeAuthoring(targetDir);
     const skills = [authoring.skillsRoot, ...await listExtensionSkillDirectories()];
-    const extensionPlugins = await listExtensionPluginDirectories();
+    const listedExtensionPlugins: ManagedPluginEntry[] = listExtensionPlugins
+      ? await listExtensionPlugins()
+      : await listExtensionPluginDirectories();
+    const extensionPlugins = getOpenCodePluginSecretSupport?.() === false
+      ? withoutPluginSecretMarkers(listedExtensionPlugins)
+      : listedExtensionPlugins;
     return { disabled, directories, extensionPlugins, permissions, policies: readPluginDenials(), skills, commands: authoring.commands };
   };
 
   let writing: Promise<void> | null = null;
   let writeAgain = false;
   let fileMutations: Promise<unknown> = Promise.resolve();
-  const writtenExtensionPlugins = new Map<string, string[]>();
-  let matchedExtensionPlugins: string[] | undefined;
+  const writtenExtensionPlugins = new Map<string, ManagedPluginEntry[]>();
+  let matchedExtensionPlugins: ManagedPluginEntry[] | undefined;
   let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+  let pluginOptionsChanged = false;
   let closed = false;
 
   const mutateConfigFile = <T>(operation: () => Promise<T>) => {
@@ -218,7 +236,9 @@ export const createManagedConfigRuntime = ({
         await writeConfigFile(targetDir, enabled);
         const previous = writtenExtensionPlugins.get(targetDir);
         writtenExtensionPlugins.set(targetDir, enabled.extensionPlugins);
-        if (previous && managedDir === targetDir && !isDeepStrictEqual(previous, enabled.extensionPlugins)) {
+        const reload = pluginOptionsChanged || (previous && !isDeepStrictEqual(previous, enabled.extensionPlugins));
+        pluginOptionsChanged = false;
+        if (reload && managedDir === targetDir) {
           schedulePluginReload(targetDir);
         }
       } while (writeAgain);
@@ -231,7 +251,11 @@ export const createManagedConfigRuntime = ({
   const buildManagedChildEnv = async () => {
     managedDir = instanceDir;
     cancelPluginReload();
-    const childEnv = agentToolRuntime ? agentToolRuntime.createChildEnv() : {};
+    const childEnv: Record<string, string> = agentToolRuntime ? agentToolRuntime.createChildEnv() : {};
+    if (dataDir && getOpenCodePluginSecretSupport?.() !== false) {
+      childEnv[PLUGIN_SECRETS_DIR_ENV] = dataDir;
+      if (env.OPENCHAMBER_PLUGIN_KEY_FILE !== undefined) childEnv.OPENCHAMBER_PLUGIN_KEY_FILE = env.OPENCHAMBER_PLUGIN_KEY_FILE;
+    }
     if (ownsConfigFile()) {
       await writeLatestConfigFile();
       cancelPluginReload();
@@ -239,8 +263,8 @@ export const createManagedConfigRuntime = ({
     }
     const enabled = await mutateConfigFile(() => materializeEnabledPlugins(instanceDir));
     let content = env.OPENCODE_CONFIG_CONTENT;
-    for (const directory of [...enabled.disabled, ...enabled.directories, ...enabled.extensionPlugins]) {
-      content = appendManagedPlugin(content, directory, 'managed plugin');
+    for (const entry of [...enabled.disabled, ...enabled.directories, ...enabled.extensionPlugins]) {
+      content = appendManagedPlugin(content, entry, 'managed plugin');
     }
     if (enabled.policies.length > 0) content = appendManagedPolicies(content, enabled.policies);
     if (agentToolRuntime) content = appendManagedPermissions(content, managedPermissionRules({ includeControl: true, includeWorkflow: true }));
@@ -302,7 +326,8 @@ export const createManagedConfigRuntime = ({
     });
   };
 
-  const refreshManagedConfigFile = async () => {
+  const refreshManagedConfigFile = async ({ pluginOptions = false } = {}) => {
+    if (pluginOptions) pluginOptionsChanged = true;
     await externalBridge?.syncBridge().catch(() => {});
     await writeLatestConfigFile();
     return ownsConfigFile() ? { updated: true } : { updated: false, reason: 'external-config' };

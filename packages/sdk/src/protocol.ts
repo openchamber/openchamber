@@ -9,6 +9,11 @@ import { deviceContextSchema, hostFeaturesSchema } from './ready-schemas.ts';
 import { GUEST_MICROPHONE_END_REASONS, GUEST_MICROPHONE_FRAME_MAX, GUEST_MICROPHONE_SAMPLE_RATE_MAX, GUEST_MICROPHONE_SAMPLE_RATE_MIN } from './microphone.ts';
 import { pickModelRequestSchema, pickModelResultSchema } from './model-picker-schemas.ts';
 import { GUEST_NOTIFY_BODY_MAX, GUEST_NOTIFY_TAG_MAX, GUEST_NOTIFY_TITLE_MAX } from './notify.ts';
+import {
+  openCodePluginOptionsResultSchema,
+  openCodePluginOptionsSetPayloadSchema,
+  openCodePluginOptionsSnapshotSchema,
+} from './opencode-plugin-schemas.ts';
 import { GUEST_SHELL_END_STATUSES, GUEST_SHELL_ID_MAX, GUEST_SHELLS_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
 import { guestKnowledgeMessages, hostKnowledgeMessage, knowledgeResults } from './knowledge-schemas.ts';
 import { guestTrackerRequestSchema, guestTrackerResultSchema } from './tracker-reads-schemas.ts';
@@ -201,7 +206,7 @@ export const guestNotifyResultSchema = z.discriminatedUnion('delivered', [
 ]);
 
 const hostResultPayloadSchema = z.union([
-  pickModelResultSchema, guestStorageResultSchema,
+  pickModelResultSchema, openCodePluginOptionsResultSchema, guestStorageResultSchema,
   guestWorkspaceSnapshotSchema, guestProjectIconSchema, ...knowledgeResults,
   shellOutputResultPayloadSchema,
   shellStopResultPayloadSchema,
@@ -339,6 +344,11 @@ export const hostMessageSchema = z.union([
     payload: z.object({
       settings: guestSettingsSchema,
     }),
+  }),
+  z.object({
+    ...envelope,
+    type: z.literal('opencode-plugin-options'),
+    payload: openCodePluginOptionsSnapshotSchema,
   }),
   z.object({
     ...envelope,
@@ -682,6 +692,8 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
   z.object({ ...envelope, type: z.literal('microphone-close'), id: z.string().min(1) }),
   z.object({ ...envelope, type: z.literal('pick-model'), id: z.string().min(1), payload: pickModelRequestSchema }),
   z.object({ ...envelope, type: z.literal('notify'), id: z.string().min(1), payload: guestNotifyRequestSchema }),
+  z.object({ ...envelope, type: z.literal('opencode-plugin-options-get'), id: z.string().min(1) }),
+  z.object({ ...envelope, type: z.literal('opencode-plugin-options-set'), id: z.string().min(1), payload: openCodePluginOptionsSetPayloadSchema }),
 ]);
 
 export const guestTrackerEnvelopeSchema = z.object({

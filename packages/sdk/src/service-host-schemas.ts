@@ -4,6 +4,7 @@ import { GUEST_NOTIFY_BODY_MAX, GUEST_NOTIFY_TAG_MAX, GUEST_NOTIFY_TITLE_MAX } f
 import { GUEST_TONES } from './manifest.ts';
 import { isHttpsUrl } from './links.ts';
 import { GUEST_STATUS_VIEW_ICON } from './status-view.ts';
+import { openCodePluginOptionsSetPayloadSchema } from './opencode-plugin-schemas.ts';
 import {
   MENTION_ID_MAX,
   MENTION_TEXT_MAX,
@@ -88,6 +89,8 @@ export const serviceHostCallSchema = z.discriminatedUnion('method', [
   }).strict(),
   z.object({ method: z.literal('settings.read'), input: z.object({}).strict() }).strict(),
   z.object({ method: z.literal('locale.read'), input: z.object({}).strict() }).strict(),
+  z.object({ method: z.literal('opencodePlugin.getOptions'), input: z.object({}).strict() }).strict(),
+  z.object({ method: z.literal('opencodePlugin.setOptions'), input: openCodePluginOptionsSetPayloadSchema }).strict(),
   z.object({
     method: z.literal('status.set'),
     input: z.object({ needsConfiguration: z.string().trim().min(1).max(SERVICE_STATUS_MESSAGE_MAX).nullable() }).strict(),

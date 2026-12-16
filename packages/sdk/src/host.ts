@@ -3,6 +3,7 @@ import { GUEST_STORAGE_KEY_MAX, GUEST_STORAGE_VALUE_BYTES, type GuestProjectsSna
 import { isGuestStatusControls, type GuestStatusControl, type GuestStatusControlEvent } from './status-controls.ts';
 import { guestModelPickerCalls, type GuestModelPickerClient } from './model-picker.ts';
 import { guestNotifyCalls, type GuestNotifyClient } from './notify.ts';
+import { guestOpenCodePluginOptionsCalls, type GuestOpenCodePluginOptionsClient } from './opencode-plugin-client.ts';
 import { guestReadyCalls, type GuestLocaleClient } from './host-ready.ts';
 import type { GuestBlockCall, JsonValue } from './contract.ts';
 import { isGuestPopoverRequest, type GuestPopoverClosedEvent, type GuestPopoverRequest } from './popover.ts';
@@ -81,10 +82,7 @@ import {
   isStartSessionResult,
 } from './contract.ts';
 import { guestWorkspaceCalls, type GuestWorkspaceClient } from './workspace-client.ts';
-import {
-  createGuestMicrophoneHost,
-  type GuestMicrophone,
-} from './microphone.ts';
+import { createGuestMicrophoneHost, type GuestMicrophone } from './microphone.ts';
 import { GUEST_SHELL_ID_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX, type GuestRunningShellsSnapshot, type GuestShellOutputResult, type GuestShellStopResult, type GuestShellsScope } from './shells.ts';
 import { guestKnowledgeCalls, type GuestKnowledgeClient } from './knowledge-client.ts';
 import { HostRequestError, requireIdentity } from './host-errors.ts';
@@ -94,9 +92,7 @@ import { createGuestTrackerReadClient, type GuestTrackerClient } from './tracker
 export type HostFrame = {
   addEventListener: Window['addEventListener'];
   removeEventListener: Window['removeEventListener'];
-  parent: {
-    postMessage: (message: GuestMessage, targetOrigin: string) => void;
-  };
+  parent: { postMessage: (message: GuestMessage, targetOrigin: string) => void };
 };
 
 export type HostClientOptions = {
@@ -168,7 +164,7 @@ export type HostClient = {
   requestFileSave: () => void;
   reportFileUnsupported: () => void;
   dispose: () => void;
-} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & GuestKnowledgeClient & GuestLocaleClient & GuestNotifyClient;
+} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & Partial<GuestOpenCodePluginOptionsClient> & GuestKnowledgeClient & GuestLocaleClient & GuestNotifyClient;
 
 // external: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/instanceof#instanceof_and_multiple_realms Event constructors belong to their realm; non-browser runtimes may have none.
 const isKeyEvent = (event: Event): event is KeyboardEvent => 'key' in event && 'metaKey' in event && 'ctrlKey' in event;
@@ -289,6 +285,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     }
 
     if (message.type === 'knowledge') return knowledge.push(message);
+    if (message.type === 'opencode-plugin-options') return opencodePluginOptions.push(message);
     if (message.type === 'microphone-audio' || message.type === 'microphone-ended') {
       microphone.handleMessage(message);
       return;
@@ -623,6 +620,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       : request({ ...envelope, type: 'popover-anchor', id: nextId(ids), payload: { id, active } })
   );
   const knowledge = guestKnowledgeCalls({ send, post, emit, nextId: () => nextId(ids), isDisposed: () => disposed });
+  const opencodePluginOptions = guestOpenCodePluginOptionsCalls({ send, emit, nextId: () => nextId(ids), refuse: (code, message) => Promise.reject(new HostRequestError(code, message)), hostSupportsOptions: () => lastReady?.features?.opencodePluginOptions === true });
   target.addEventListener('message', onMessage);
   post({ ...envelope, type: 'hello' });
   target.addEventListener('keydown', onPopoverEscape, true);
@@ -880,6 +878,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     ...guestSessionLinkCalls(request, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.sessionLinks === true),
     ...guestModelPickerCalls(send, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.modelPicker === true),
     ...guestNotifyCalls(send, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.notify === true),
+    ...opencodePluginOptions.calls,
     close: () => request({
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: OPENCHAMBER_SDK_API_VERSION,
@@ -1072,6 +1071,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       }
       shellsListeners.clear();
       knowledge.dispose();
+      opencodePluginOptions.dispose();
       microphone.release();
       disposed = true;
       resolveHandler = null;

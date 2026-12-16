@@ -164,6 +164,29 @@ const generateLocationPlugin = (rewritten) => ({
   },
 });
 
+
+const PLUGIN_OPTIONS_REVISION_EXPR = 'JSON.stringify([operation, server ? server.version : installed?.revision])';
+const PLUGIN_OPTIONS_REVISION_ANCHOR = `const revision = ${PLUGIN_OPTIONS_REVISION_EXPR};`;
+const PLUGIN_OPTIONS_EFFECT_ANCHOR = 'effect: (host) => plugin.effect({ ...host, options: operation.options })';
+
+const pluginOptionsPlugin = (rewritten, pluginSecretsEntry) => ({
+  name: 'opencode-plugin-options',
+  setup(build) {
+    build.onResolve({ filter: /^openchamber:plugin-secrets$/ }, () => ({ path: pluginSecretsEntry }));
+    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async (args) => {
+      const code = await Bun.file(args.path).text();
+      if (!code.includes(PLUGIN_OPTIONS_REVISION_ANCHOR) || !code.includes(PLUGIN_OPTIONS_EFFECT_ANCHOR)) return undefined;
+      const resolved = `const __ocPluginOptionsResolved = yield* Effect.promise(() => __ocResolvePluginOptions(operation.target, operation.options));\n  const __ocPluginOptions = __ocPluginOptionsResolved && __ocPluginOptionsResolved.options !== undefined ? __ocPluginOptionsResolved.options : operation.options;\n  const revision = __ocPluginOptionsResolved && __ocPluginOptionsResolved.revision !== undefined ? JSON.stringify([operation, server ? server.version : installed?.revision, __ocPluginOptionsResolved.revision]) : ${PLUGIN_OPTIONS_REVISION_EXPR};`;
+      const next = `import { resolveOpenChamberPluginOptions as __ocResolvePluginOptions } from "openchamber:plugin-secrets";\n${code}`
+        .replace(PLUGIN_OPTIONS_REVISION_ANCHOR, resolved)
+        .replace(PLUGIN_OPTIONS_EFFECT_ANCHOR, 'effect: (host) => plugin.effect({ ...host, options: __ocPluginOptions })');
+      if (next === code) throw new Error('Failed to rewrite OpenCode plugin option resolution');
+      rewritten.add(args.path);
+      return { loader: 'js', contents: next };
+    });
+  },
+});
+
 const CLIENT_TLS_AGENT = 'new Agent({ connect: {';
 
 const clientTlsHttp1Plugin = (rewritten) => ({
@@ -311,6 +334,7 @@ export const bundleOpenCodeServer = async ({
   const generateLocations = new Set();
   const workerUrls = new Set();
   const clientTlsAgents = new Set();
+  const rewrittenPluginOptions = new Set();
   const pacoteGitFallbacks = new Set();
   const result = await Bun.build({
     entrypoints: [entry],
@@ -331,6 +355,7 @@ export const bundleOpenCodeServer = async ({
       headWatchPlugin(headWatches),
       mcpPoolCwdPlugin(mcpPoolCwds),
       generateLocationPlugin(generateLocations),
+      pluginOptionsPlugin(rewrittenPluginOptions, path.join(webRoot, 'opencode-server', 'plugin-secrets.mjs')),
       workerUrlPlugin(workerUrls),
       clientTlsHttp1Plugin(clientTlsAgents),
       pacoteGitFallbackPlugin(pacoteGitFallbacks),
@@ -345,6 +370,7 @@ export const bundleOpenCodeServer = async ({
   if (headWatches.size === 0) throw new Error('Failed to rewrite the HEAD watch');
   if (generateLocations.size === 0) throw new Error('Failed to rewrite GenerateHandler location resolution');
   if (clientTlsAgents.size === 0) throw new Error('Failed to keep the client-certificate agent on HTTP/1.1');
+  if (rewrittenPluginOptions.size === 0) throw new Error('Failed to rewrite OpenCode plugin option resolution');
   if (pacoteGitFallbacks.size === 0) throw new Error("Failed to rewrite pacote's git clone fallback");
   for (const part of ['defaults', 'shared-directory', 'pool-key']) {
     if (!mcpPoolCwds.has(part)) throw new Error(`Failed to rewrite MCP pooling ${part}`);

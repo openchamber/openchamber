@@ -92,6 +92,7 @@ const browserProviderResetSchema = z.object({
 type BrowserProviderResetEvent = { type: 'browser-provider-reset' } & z.infer<typeof browserProviderResetSchema>;
 
 type GuestServiceEvent = { type: 'guest-service-event'; guestId: string; topic: string; data: JsonValue };
+type GuestPluginOptionsChangedEvent = { type: 'guest-plugin-options-changed'; guestId: string };
 type NodeGuestServiceEvent = Omit<GuestServiceEvent, 'type'> & { type: 'node-guest-service-event'; nodeId: string };
 
 const limitFailoverSchema = z.discriminatedUnion('kind', [
@@ -210,6 +211,7 @@ type OpenChamberEvent =
   | BrowserProviderResetEvent
   | SignalEvent
   | GuestServiceEvent
+  | GuestPluginOptionsChangedEvent
   | NodeGuestServiceEvent
   | LimitFailoverEvent
   | ProjectContextChangedEvent
@@ -359,6 +361,7 @@ const getEventProperties = (properties: unknown): Record<string, unknown> | null
 };
 
 const guestServiceEventSchema = z.object({ guestId: z.string().min(1), topic: z.string().min(1), data: z.json() });
+const guestPluginOptionsChangedSchema = z.object({ guestId: z.string().min(1) });
 const nodeGuestServiceEventSchema = guestServiceEventSchema.extend({ nodeId: z.string().min(1) });
 
 export const dispatchToolViewEvent = (envelope: { type: string; properties: unknown }) => dispatchFromEnvelope(envelope);
@@ -545,6 +548,13 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     const parsed = guestServiceEventSchema.safeParse(envelope.properties);
     if (!parsed.success || !isJsonValue(parsed.data.data)) return;
     for (const listener of listeners) listener({ type: 'guest-service-event', ...parsed.data });
+    return;
+  }
+
+  if (envelope.type === 'openchamber:guest-plugin-options-changed') {
+    const parsed = guestPluginOptionsChangedSchema.safeParse(envelope.properties);
+    if (!parsed.success) return;
+    for (const listener of listeners) listener({ type: 'guest-plugin-options-changed', guestId: parsed.data.guestId });
     return;
   }
 

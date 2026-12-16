@@ -706,12 +706,12 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     } else if (buildAugmentedPath) {
       envPath = buildAugmentedPath();
     }
-    const shellEnv = getManagedOpenCodeShellEnvSnapshot
-      ? getManagedOpenCodeShellEnvSnapshot() || {}
-      : {};
+    const shellEnv = getManagedOpenCodeShellEnvSnapshot?.() ?? {};
     const managedOpenCodeEnv = await getManagedOpenCodeEnv();
     const userEnvironment = getUserEnvironment();
     const inheritedEnv = overlayEnvironment(dropOverriddenProxyVariables({ ...shellEnv, ...process.env, PATH: envPath }, userEnvironment), userEnvironment);
+    delete inheritedEnv.OPENCHAMBER_PLUGIN_KEY_FILE;
+    delete inheritedEnv.OPENCHAMBER_PLUGIN_SECRETS_DIR;
     const processEnv = stripAppImageLauncherEnv(stripAppImageArgv0Leak(prepareManagedOpenCodeEnv(assignInjectedEnv(
       { ...inheritedEnv },
       {

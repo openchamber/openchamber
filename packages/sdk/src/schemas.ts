@@ -16,6 +16,15 @@ export { guestStorageRequestSchema, guestStorageResultSchema, guestWorkspaceSnap
 export { guestStatusControlsSchema, guestStatusControlEventSchema } from './status-control-schemas.ts';
 export { guestStatusViewSchema } from './status-view-schemas.ts';
 export { mentionItemSchema, mentionsResolveResultSchema, serviceHostCallSchema } from './service-host-schemas.ts';
+export {
+  openCodePluginContributionObjectSchema,
+  openCodePluginContributionSchema,
+  openCodePluginOptionFieldSchema,
+  openCodePluginOptionsObjectSchema,
+  openCodePluginOptionsResultSchema,
+  openCodePluginOptionsSetPayloadSchema,
+  openCodePluginOptionsSnapshotSchema,
+} from './opencode-plugin-schemas.ts';
 export type { ServiceHostCall } from './service-host-schemas.ts';
 export { guestPopoverClosedEventSchema, guestPopoverRequestSchema } from './popover-schemas.ts';
 export { guestTrackerRequestSchema, guestTrackerResultSchema } from './tracker-reads-schemas.ts';

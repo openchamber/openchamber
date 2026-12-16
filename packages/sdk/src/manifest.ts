@@ -14,6 +14,7 @@ import type { ServiceScheduleEntry } from './service-host.ts';
 import type { WaitContribution } from './waits.ts';
 import type { GuestToolContribution } from './tool-presentation-schemas.ts';
 export type { GuestToolContribution } from './tool-presentation-schemas.ts';
+import type { OpenCodePluginContribution } from './opencode-plugin.ts';
 
 export const PANEL_ID = /^[a-z][a-z0-9-]*$/;
 
@@ -587,7 +588,7 @@ export type OpenChamberContributes = {
   marks?: true;
   providerAccounts?: true;
   skills?: string;
-  opencodePlugin?: string;
+  opencodePlugin?: OpenCodePluginContribution;
   mentions?: MentionsContribution;
   blocks?: GuestBlockContribution[];
   links?: LinksContribution;

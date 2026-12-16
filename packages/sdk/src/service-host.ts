@@ -2,6 +2,12 @@
 import type { JsonValue } from './contract.ts';
 import type { GuestNotifyRequest, GuestNotifyResult } from './notify.ts';
 import type { GuestTone } from './manifest.ts';
+import type {
+  GuestOpenCodePluginOptionsSetOptions,
+  GuestOpenCodePluginOptionsSnapshot,
+  GuestOpenCodePluginOptionsUpdate,
+  OpenCodePluginOptionsObject,
+} from './opencode-plugin.ts';
 
 export const SERVICE_HOST_PATH = '/service/call';
 export const OPENCHAMBER_HOST_CALLBACK_URL_ENV = 'OPENCHAMBER_HOST_CALLBACK_URL';
@@ -144,6 +150,8 @@ export type ServiceHostCalls = {
   'panels.emit': { input: { topic: string; data?: JsonValue }; result: { delivered: true } };
   'settings.read': { input: Record<string, never>; result: { settings: Record<string, string> } };
   'locale.read': { input: Record<string, never>; result: { locale: string } };
+  'opencodePlugin.getOptions': { input: Record<string, never>; result: GuestOpenCodePluginOptionsSnapshot };
+  'opencodePlugin.setOptions': { input: GuestOpenCodePluginOptionsUpdate; result: GuestOpenCodePluginOptionsSnapshot };
   'status.set': { input: { needsConfiguration: string | null }; result: { saved: true } };
   'marks.set': { input: { target: ServiceMarkTarget; mark: ServiceMark | null }; result: { saved: true } };
   'notifications.send': { input: GuestNotifyRequest; result: GuestNotifyResult };
@@ -156,7 +164,9 @@ export type ServiceHostMethod = keyof ServiceHostCalls;
 export const SERVICE_HOST_METHODS = [
   'sessions.start', 'sessions.send', 'sessions.retry', 'sessions.status', 'sessions.lastReply',
   'sessions.stop', 'sessions.answerPermission', 'sessions.answerForm',
-  'instructions.set', 'panels.emit', 'settings.read', 'locale.read', 'status.set', 'marks.set', 'notifications.send',
+  'instructions.set', 'panels.emit', 'settings.read', 'locale.read',
+  'opencodePlugin.getOptions', 'opencodePlugin.setOptions',
+  'status.set', 'marks.set', 'notifications.send',
   'providerAccounts.list', 'providerAccounts.activate',
 ] as const satisfies readonly ServiceHostMethod[];
 
@@ -189,6 +199,13 @@ export type ServiceHost = {
   emit: (topic: string, data?: JsonValue) => Promise<{ delivered: true }>;
   readSettings: () => Promise<Record<string, string>>;
   readLocale?: () => Promise<string>;
+  opencodePlugin?: {
+    getOptions: () => Promise<GuestOpenCodePluginOptionsSnapshot>;
+    setOptions: (
+      options: OpenCodePluginOptionsObject,
+      update?: GuestOpenCodePluginOptionsSetOptions,
+    ) => Promise<GuestOpenCodePluginOptionsSnapshot>;
+  };
   needsConfiguration: (message: string | null) => Promise<{ saved: true }>;
   setMark: (target: ServiceMarkTarget, mark: ServiceMark | null) => Promise<{ saved: true }>;
   notify: (input: GuestNotifyRequest) => Promise<GuestNotifyResult>;
@@ -237,6 +254,15 @@ export const createServiceHost = ({ env }: { env: ServiceHostEnv }): ServiceHost
     emit: (topic, data) => call('panels.emit', { topic, data }),
     readSettings: () => call('settings.read', {}).then(({ settings }) => settings),
     readLocale: () => call('locale.read', {}).then(({ locale }) => locale),
+    opencodePlugin: {
+      getOptions: () => call('opencodePlugin.getOptions', {}),
+      setOptions: (options, update) => {
+        const input: GuestOpenCodePluginOptionsUpdate = { options };
+        if (update?.unset !== undefined) input.unset = update.unset;
+        if (update?.replace !== undefined) input.replace = update.replace;
+        return call('opencodePlugin.setOptions', input);
+      },
+    },
     needsConfiguration: (message) => call('status.set', { needsConfiguration: message }),
     setMark: (target, mark) => call('marks.set', { target, mark }),
     notify: (input) => call('notifications.send', input),
