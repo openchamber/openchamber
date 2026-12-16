@@ -660,7 +660,6 @@ export const DESKTOP_SHELL_KEYS = [
 const isSettingsKey = (key: string): key is SettingsKey => Object.prototype.hasOwnProperty.call(SETTINGS_REGISTRY, key);
 
 export const SETTINGS_KEYS: SettingsKey[] = Object.keys(SETTINGS_REGISTRY).filter(isSettingsKey);
-
 export const isDeviceSettingsKey = (key: SettingsKey): boolean => SETTINGS_REGISTRY[key].scope === 'device';
 
 type SettingsValue = DesktopSettings[SettingsKey];
