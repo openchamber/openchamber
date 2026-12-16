@@ -1,5 +1,5 @@
 import { readOpenCodeInfo, readExternalOpenCodeVersion, isSupportedOpenCodeVersion, requireOpenCodeV2, UnsupportedOpenCodeVersionError } from './compatibility.js';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createDefaultDirectory } from './default-directory.js';
 import { readManagedLaunch, readManagedPreflight, sharesLocalFilesystem } from './lifecycle-filesystem.js';
 import { createStartRetrySchedule } from './start-retry.js';
@@ -9,7 +9,7 @@ import { orphanSweepSignal, type ManagedProcessRegistry } from './managed-proces
 import { canUseDarwinProcessLease, spawnDarwinLeasedProcess } from './darwin-process-lease.js';
 import { managedLaunchFingerprint, managedLaunchEnvironmentKeys, managedUserEnvironmentKeyList, recoverManagedOpenCode, type ManagedOpenCodeAdoptionOptions } from './managed-process-adoption.js';
 import { resolveManagedOpenCodePort, waitForManagedPortRelease } from './network-runtime.js';
-import { hasChildProcessExited, isManagedOpenCodeProcessAlive, stopOpenCodeByClosingStdin, waitForChildProcessClose } from './managed-process-stop.js';
+import { hasChildProcessExited, isManagedOpenCodeProcessAlive, terminateManagedOpenCodeChild } from './managed-process-stop.js';
 import { prepareManagedOpenCodeEnv } from './managed-opencode-env.js';
 import { overlayEnvironment } from '../environment/variables.js';
 import { recordStartupPerformance } from '../diagnostics/startup-performance.js';
@@ -318,69 +318,11 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
 
   const waitForPortRelease = (port: number | null, timeoutMs: number, hostname = env.ENV_CONFIGURED_OPENCODE_HOSTNAME) => waitForManagedPortRelease(port, timeoutMs, hostname);
 
-  const terminateChildProcess = async (child: ChildProcess | null, darwinLease: boolean, darwinDirect: boolean) => {
-    if (!child) {
-      return;
-    }
-
-    if (darwinLease) {
-      child.stdin?.end();
-      await waitForChildProcessClose(child, 3500);
-      if (!hasChildProcessExited(child)) throw new Error('Managed OpenCode lease did not close');
-      return;
-    }
-
-    const pid = child.pid;
-    if (!pid || (process.platform === 'win32' && hasChildProcessExited(child))) {
-      await waitForChildProcessClose(child, 250);
-      return;
-    }
-
-    const signalProcessTree = (signal: NodeJS.Signals) => {
-      if (process.platform !== 'win32' && !darwinDirect) {
-        try {
-          process.kill(-pid, signal);
-        } catch {
-          void 0;
-        }
-      }
-
-      try {
-        if (!hasChildProcessExited(child)) child.kill(signal);
-      } catch {
-        void 0;
-      }
-    };
-
-    if (process.platform === 'win32') {
-      await stopOpenCodeByClosingStdin(child, {
-        forceKillTree: (treePid: number | undefined) => {
-          try {
-            spawnSync('taskkill', ['/pid', String(treePid), '/f', '/t'], {
-              stdio: 'ignore',
-              timeout: 5000,
-              windowsHide: true,
-            });
-          } catch {
-            void 0;
-          }
-        },
-      });
-      return;
-    }
-
-    signalProcessTree('SIGTERM');
-    await waitForChildProcessClose(child, 2500);
-    signalProcessTree('SIGKILL');
-
-    await waitForChildProcessClose(child, 1000);
-  };
-
   const closeManagedOpenCodeChild = async (child: ChildProcess, darwinLease: boolean, darwinDirect: boolean) => {
     const pid = child?.pid;
     setActiveOpenCodeProxy(null);
     try {
-      await terminateChildProcess(child, darwinLease, darwinDirect);
+      await terminateManagedOpenCodeChild(child, darwinLease, darwinDirect);
     } finally {
       if (!darwinLease && !darwinDirect && Number.isInteger(pid) && hasChildProcessExited(child)) {
         await managedProcessRegistry?.unregisterManagedProcess(pid, child).catch(() => {

@@ -9,8 +9,10 @@ import { once } from 'node:events';
 import { connect, createServer } from 'node:net';
 import { createInterface } from 'node:readline';
 import { darwinProcessLeaseCommand, spawnDarwinLeasedProcess } from './darwin-process-lease.js';
+import { linuxManagedProcessRecovery } from './linux-managed-process.js';
 
 const alive = (pid) => {
+  if (process.platform === 'linux' && linuxManagedProcessRecovery.readIdentity(pid)?.exited) return false;
   try { process.kill(pid, 0); return true; } catch { return false; }
 };
 
@@ -164,6 +166,7 @@ describe('managed process lifecycle with real children', () => {
       if (failure === 'startup-timeout' || failure === 'shutdown-during-startup') readinessMessage = '';
       // Node is an isolated stand-in for the native OpenCode binary. Lifecycle
       // still launches its real `serve --hostname ... --port ...` command.
+      await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ type: 'commonjs' }));
       await fs.writeFile(path.join(root, 'serve'), `
         const fs = require('node:fs');
         fs.appendFileSync(${JSON.stringify(marker)}, process.pid + '\\n');

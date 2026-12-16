@@ -2196,7 +2196,7 @@ const finishOpenCodeBootstrap = () => {
 };
 
 const setupProxy: typeof serverUtilsRuntime.setupProxy = (...args) => serverUtilsRuntime.setupProxy(...args);
-const gracefulShutdownRuntime = createGracefulShutdownRuntime({
+const { gracefulShutdown, trackServerConnections } = createGracefulShutdownRuntime({
   process,
   shutdownTimeoutMs: SHUTDOWN_TIMEOUT,
   getExitOnShutdown: () => exitOnShutdown,
@@ -2264,11 +2264,8 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   stopFolderWatches: async () => { await accountSync.stop(); stopEnterprisePolicyWatch(); featureRoutesRuntime.stopFolderWatches(); await managedConfigRuntime?.close(); },
 });
 
-const gracefulShutdown: typeof gracefulShutdownRuntime.gracefulShutdown = (...args) => gracefulShutdownRuntime.gracefulShutdown(...args);
-
 async function main(options: WebUiServerOptions = {}) {
-  let startGuestOrphanSweep: (signal: AbortSignal) => void = () => {};
-  const guestSweep = new Promise<AbortSignal>((resolve) => { startGuestOrphanSweep = resolve; });
+  const { promise: guestSweep, resolve: startGuestOrphanSweep } = Promise.withResolvers<AbortSignal>();
   beginGuestServiceHost({ registryDir: guestServiceRegistryDir(OPENCHAMBER_DATA_DIR), readSettings: readSettingsFromDiskMigrated, orphanSignal: guestSweep });
   await applyOutboundProxyAtStartup(readSettingsFromDiskMigrated);
   const port = isNumber(options.port) && Number.isFinite(options.port) && options.port >= 0 ? Math.trunc(options.port) : DEFAULT_PORT;
@@ -2475,7 +2472,7 @@ async function main(options: WebUiServerOptions = {}) {
   expressApp = app;
   server = requestSecurityRuntime.guardPasswordlessHosts(http.createServer(app), () => uiAuthController?.enabled === true);
   const containerInstanceId = configureHttpServer(server, process.env.OPENCHAMBER_DOCKER_HEALTH_TARGET);
-  gracefulShutdownRuntime.trackServerConnections(server);
+  trackServerConnections(server);
   if (isNetworkExposedBindHost(effectiveBindHost)) {
     server.on('connection', (socket) => {
       if (!isLoopbackBindHost(socket.remoteAddress ?? '') && isNetworkAccessBlocked()) socket.destroy();
