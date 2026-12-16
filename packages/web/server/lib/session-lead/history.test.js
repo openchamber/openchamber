@@ -379,7 +379,7 @@ describe('lead history', () => {
     }
   });
 
-  it('keeps an admitted answer when the response to its send was lost', async () => {
+  it.each([true, false])('reconciles only the staged answer after a lost response (admitted: %s)', async (admitted) => {
     const card = { id: 'q', title: 'Layout', about: 'The layout', question: 'Which layout?', at: 1, options: [{ label: 'List' }] };
     let metadata = { openchamber: { lead: { at: 1, digest: { questions: [card], tracks: [], suggestions: [], news: [], updatedAt: 1 } } } };
     const actions = createLeadActions({
@@ -389,14 +389,18 @@ describe('lead history', () => {
         if (patch) metadata = mergeMetadataPatch(metadata, patch);
         return { changed: Boolean(patch) };
       },
-      answerAdmitted: async () => true,
+      answerAdmitted: async (_session, _directory, messageId) => admitted && messageId === 'msg',
     });
     const send = (params) => actions.execute('lead.answer', { sessionId: owner, messageId: 'msg', ...params }, null);
     await send({ reply: { answers: [{ id: 'q', at: 1, question: 'Layout', answer: 'List' }], suggestions: [] } });
-    expect(await send({ remove: ['q@1'] })).toMatchObject({ confirmed: true });
-    expect(await send({ remove: ['q@1'] })).toMatchObject({ confirmed: true });
+    await send({ messageId: 'unrelated', remove: ['q@1'] });
     expect(metadata.openchamber.lead.answered).toEqual(['q@1']);
-    expect(journal.page(owner).decisions).toHaveLength(1);
+    const result = admitted ? { confirmed: true } : { answered: [] };
+    expect(await send({ remove: ['q@1'] })).toMatchObject(result);
+    expect(await send({ remove: ['q@1'] })).toMatchObject(result);
+    expect(metadata.openchamber.lead.answered).toEqual(admitted ? ['q@1'] : []);
+    expect(journal.pending()).toEqual([]);
+    expect(journal.page(owner).decisions).toHaveLength(admitted ? 1 : 0);
   });
 
   it('resumes quota history at the committed cursor across pages and read failure', () => {

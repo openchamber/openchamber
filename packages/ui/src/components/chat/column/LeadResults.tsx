@@ -56,7 +56,7 @@ export function LeadSettings({ overview }: { overview: OverviewState }) {
   );
 }
 
-export function LeadResults(props: { overview: OverviewState; sessionId: string; direction?: LeadDirection; presentation: ReturnType<typeof leadPresentation>; onNavigate?: () => void; children: React.ReactNode }) {
+export function LeadResults(props: { overview: OverviewState; sessionId: string; directory: string; direction?: LeadDirection; presentation: ReturnType<typeof leadPresentation>; onNavigate?: () => void; children: React.ReactNode }) {
   const { t } = useI18n();
   const date = useLeadDate();
   const { data, busy, failed, reload, run } = props.overview;
@@ -131,7 +131,7 @@ export function LeadResults(props: { overview: OverviewState; sessionId: string;
       </> : <>
         {!data && busy ? <Spinner className="size-3.5" /> : null}
       </>}
-      {scope?.pools.map(pool => <LeadPool key={`${props.sessionId}:${pool.poolId}`} pool={pool} sessionId={props.sessionId} status={status} open={open} />)}
+      {scope?.pools.map(pool => <LeadPool key={`${props.sessionId}:${pool.poolId}`} pool={pool} sessionId={props.sessionId} directory={props.directory} status={status} open={open} />)}
       <div>
         {props.children}
         {scope?.decisions.length ? <LeadSection kind="decisions" count={scope.decisions.length} more={!!before}>

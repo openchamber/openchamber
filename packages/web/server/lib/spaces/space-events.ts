@@ -19,11 +19,12 @@ type UiEvent =
   | { type: 'openchamber:space-queue-stream'; properties: { spaceId: string; status: 'connected' } }
   | { type: typeof TERMINAL_SESSIONS_CHANGED; properties: { spaceId: string } }
   | WithSpace<z.infer<typeof queueUpdateSchema>>
-  | WithSpace<z.infer<typeof autoReviewUpdateSchema>>;
+  | WithSpace<z.infer<typeof autoReviewUpdateSchema>>
+  | { type: typeof LEAD_OVERVIEW_CHANGED; properties: { sessionId: string; spaceId: string } };
 
 export interface SpaceEventSourcesOptions {
   requestInside: RequestInside;
-  index: Pick<ReturnType<typeof createSpaceSessionIndex>, 'acceptSpaceEvent' | 'spaceSessionDropCode' | 'forget'>;
+  index: Pick<ReturnType<typeof createSpaceSessionIndex>, 'acceptSpaceEvent' | 'spaceSessionDropCode' | 'claimedBy' | 'forget'>;
   hub: Pick<ReturnType<typeof createGlobalMessageStreamHub>, 'injectEvent'>;
   broadcastUiEvent?: ((event: UiEvent) => void) | null;
   onTaskTitle?: ((spaceId: string, title: string) => void) | null;
@@ -42,6 +43,7 @@ const STATUS_PATH = '/api/sessions/status';
 const QUEUE_UPDATED = 'openchamber:message-queue.updated';
 const AUTO_REVIEW_UPDATED = 'openchamber:auto-review.updated';
 const TERMINAL_SESSIONS_CHANGED = 'openchamber:terminal-sessions-changed';
+const LEAD_OVERVIEW_CHANGED = 'openchamber:lead-overview-changed';
 const SPACE_PROGRESS = 'openchamber:space-progress';
 const SPACE_STATE_STALL_TIMEOUT_MS = UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS;
 const STATUS_TIMEOUT_MS = 10_000;
@@ -72,6 +74,7 @@ const autoReviewRunSchema = z.object({
   error: z.string().transform((error) => error.slice(0, 2_000)).optional(),
   dispute: z.string().transform((dispute) => dispute.slice(0, 2_000)).optional(),
 });
+const leadOverviewChangedSchema = z.object({ properties: z.object({ sessionId: z.string().min(1) }) });
 export const autoReviewUpdateSchema = z.object({
   type: z.literal(AUTO_REVIEW_UPDATED),
   properties: z.object({
@@ -182,6 +185,15 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
         if (type === QUEUE_UPDATED) forwardQueueUpdate(spaceId, payload);
         else if (type === AUTO_REVIEW_UPDATED) forwardAutoReviewUpdate(spaceId, payload);
         else if (type === TERMINAL_SESSIONS_CHANGED) terminalNotices.note(spaceId);
+        else if (type === LEAD_OVERVIEW_CHANGED) {
+          const sessionId = leadOverviewChangedSchema.safeParse(payload).data?.properties.sessionId;
+          if (!sessionId || !speaksFor(spaceId, 'a lead overview change', sessionId)) return;
+          if (index.claimedBy(sessionId) !== spaceId) {
+            logger.warn?.(`[spaces] dropped a lead overview change of space ${spaceId}: space_session_unclaimed`);
+            return;
+          }
+          broadcastUiEvent({ type: LEAD_OVERVIEW_CHANGED, properties: { sessionId, spaceId } });
+        }
         else if (type === SPACE_TASK_TITLE_EVENT && onTaskTitle) {
           const proposal = titleProposalSchema.safeParse(payload);
           if (!proposal.success || proposal.data.properties.spaceId !== spaceId) return;

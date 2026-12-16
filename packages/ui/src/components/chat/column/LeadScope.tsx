@@ -124,7 +124,7 @@ export function LeadScope({ overview, sessionId, directory, onNavigate, count, q
           {brief ? <LeadBrief key={sessionId} sessionId={sessionId} directory={directory} /> : null}
           {!direction && !brief ? questions : null}
           {overall ? children : null}
-          {!needs && !brief ? <LeadResults sessionId={sessionId} overview={overview} direction={direction} presentation={presentation} onNavigate={onNavigate}>
+          {!needs && !brief ? <LeadResults sessionId={sessionId} directory={directory} overview={overview} direction={direction} presentation={presentation} onNavigate={onNavigate}>
             {overall && directions.length ? <Directions directions={directions} select={select} intro={intro} /> : null}
           </LeadResults> : null}
         </ScrollableOverlay>

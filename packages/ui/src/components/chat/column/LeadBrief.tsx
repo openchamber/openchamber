@@ -21,7 +21,7 @@ export function LeadBrief({ sessionId, directory }: { sessionId: string; directo
     const { signal } = controller;
     try {
       const response = await runtimeFetch('/api/openchamber/control', {
-        method: 'POST', signal, headers: { 'content-type': 'application/json' },
+        method: 'POST', signal, directory, headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ action: 'lead.readBrief', input: { sessionId } }),
       });
       if (!response.ok) throw new Error(`Brief: ${response.status}`);
@@ -33,7 +33,7 @@ export function LeadBrief({ sessionId, directory }: { sessionId: string; directo
     } catch {
       if (!signal.aborted) setFailed(true);
     }
-  }, [sessionId]);
+  }, [sessionId, directory]);
   const reload = useLeadOverviewSync({ sessionId, directory, sent: 0, active: true, deadline: null }, read, abort);
   return (
     <article data-lead-document="" aria-label={t('lead.brief')} className="typography-ui">

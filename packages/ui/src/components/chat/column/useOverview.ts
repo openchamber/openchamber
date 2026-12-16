@@ -53,9 +53,9 @@ const overviewSchema = records.extend({
 });
 type Overview = z.infer<typeof overviewSchema>;
 
-async function readOverview(sessionId: string, action: 'lead.overview' | 'lead.refreshOverview' | 'lead.strategy', signal: AbortSignal, input?: { before: number } | { enabled: boolean }) {
+async function readOverview(sessionId: string, directory: string, action: 'lead.overview' | 'lead.refreshOverview' | 'lead.strategy', signal: AbortSignal, input?: { before: number } | { enabled: boolean }) {
   const response = await runtimeFetch('/api/openchamber/control', {
-    method: 'POST', signal, headers: { 'content-type': 'application/json' },
+    method: 'POST', signal, directory, headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ action, input: { sessionId, ...input } }),
   });
   if (!response.ok) throw new Error(`Overview: ${response.status}`);
@@ -86,7 +86,7 @@ export function useOverview({ sessionId, directory, digestAt, sent, agents }: Pr
     setBusy(older ? 'older' : strategy ? 'strategy' : 'read');
     setFailed(false);
     try {
-      const page = await readOverview(sessionId, strategy ? 'lead.strategy' : 'lead.overview', signal, input);
+      const page = await readOverview(sessionId, directory, strategy ? 'lead.strategy' : 'lead.overview', signal, input);
       if (signal.aborted) return;
       if (older) {
         setData((previous) => previous && ({ ...previous, decisions: [...previous.decisions, ...page.decisions], nextBefore: page.nextBefore }));
@@ -110,7 +110,7 @@ export function useOverview({ sessionId, directory, digestAt, sent, agents }: Pr
       setBusy('refresh');
       if (!refresh.current) {
         const controller = new AbortController();
-        const result = readOverview(sessionId, 'lead.refreshOverview', controller.signal).finally(() => {
+        const result = readOverview(sessionId, directory, 'lead.refreshOverview', controller.signal).finally(() => {
           if (refresh.current?.controller === controller) refresh.current = null;
         });
         refresh.current = { controller, result };
@@ -128,7 +128,7 @@ export function useOverview({ sessionId, directory, digestAt, sent, agents }: Pr
     } finally {
       if (!signal.aborted) setBusy(null);
     }
-  }, [sessionId, agents]);
+  }, [sessionId, directory, agents]);
   const abort = React.useCallback(() => request.current?.abort(), []);
   const reload = useLeadOverviewSync({ sessionId, directory, digestAt, sent, deadline: agents || busy ? null : deadline, active: !agents || settingsOpen }, run, abort, stopRefresh);
   return { data, busy, failed, reload, run, settingsOpen, setSettingsOpen };
