@@ -60,8 +60,9 @@ test('a window joining an idle server learns the job state and ignores reads fro
 test('job events coalesce, and a missed completion only polls while a job is known or unknown', async () => {
   vi.useFakeTimers();
   const stale = deferred<(typeof job)[]>();
+  const fresh = deferred<(typeof job)[]>();
   const readJobs = vi.fn().mockResolvedValueOnce([])
-    .mockReturnValueOnce(stale.promise).mockResolvedValueOnce([job])
+    .mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise)
     .mockResolvedValueOnce([]).mockResolvedValueOnce([job]).mockResolvedValue([]);
   let jobChanged = () => {};
   const work = createDesktopWork({
@@ -82,20 +83,25 @@ test('job events coalesce, and a missed completion only polls while a job is kno
   void work.refreshJobs();
   void work.refreshJobs();
   expect(readJobs).toHaveBeenCalledTimes(2);
-  stale.resolve([]);
+  stale.resolve([job]);
   await refreshing;
   expect(readJobs).toHaveBeenCalledTimes(3);
+  expect(seen).toEqual([null, false]);
+
+  fresh.resolve([job]);
+  await vi.advanceTimersByTimeAsync(0);
   expect(seen).toEqual([null, false, true]);
 
   jobChanged();
   await vi.advanceTimersByTimeAsync(0);
-  expect(seen.at(-1)).toBe(false);
+  expect(seen).toEqual([null, false, true, false]);
   await work.refreshJobs(); // Another job starts, but we miss its completion event.
   await vi.advanceTimersByTimeAsync(14_999);
-  expect(seen.at(-1)).toBe(true);
+  expect(seen).toEqual([null, false, true, false, true]);
   await vi.advanceTimersByTimeAsync(1);
-  expect(seen.at(-1)).toBe(false);
+  expect(seen).toEqual([null, false, true, false, true, false]);
   await vi.advanceTimersByTimeAsync(30_000);
+  expect(seen).toEqual([null, false, true, false, true, false]);
   expect(readJobs).toHaveBeenCalledTimes(6);
   unsubscribe();
 });
