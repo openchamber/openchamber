@@ -8,11 +8,11 @@ import { createFsSearchRuntime } from './search.js';
 import { registerFsRoutes } from './routes.js';
 
 // Use real OS pipes. A mocked data event cannot reproduce a full stderr pipe.
-const noisyGit = (separator) => `
+const noisyGit = (answer) => `
   const fs = require('node:fs');
   const chunk = Buffer.alloc(65536, 'x');
   for (let i = 0; i < 32; i++) fs.writeSync(2, chunk);
-  fs.writeSync(1, ${JSON.stringify(`ignored.txt${separator}`)});
+  fs.writeSync(1, ${JSON.stringify(answer)});
 `;
 
 describe('filesystem Git process ownership', () => {
@@ -23,15 +23,14 @@ describe('filesystem Git process ownership', () => {
       const exits = [];
       const launch = (binary, args, options) => {
         expect(binary).toBe('git');
+        const command = args.slice(2);
         if (operation === 'workspace-search') {
-          expect(args.slice(0, 1).concat(args.slice(2))).toEqual(['-C', 'ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']);
-        } else if (operation === 'search') {
-          expect(args.slice(0, 1).concat(args.slice(2))).toEqual(['-C', 'check-ignore', '--stdin', '-z']);
+          expect(command).toEqual(['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']);
         } else {
-          expect(args).toContain('check-ignore');
-          expect(args).toContain('ignored.txt');
+          expect(command).toEqual(['check-ignore', '--stdin', '-z']);
         }
-        const child = spawn(process.execPath, ['-e', noisyGit(operation === 'list' ? '\n' : '\0')], options);
+        const answer = operation === 'workspace-search' ? 'ignored.txt\0' : './ignored.txt\0';
+        const child = spawn(process.execPath, ['-e', noisyGit(answer)], options);
         children.push(child);
         exits.push(new Promise((resolve) => child.once('close', (code) => resolve(code))));
         return child;

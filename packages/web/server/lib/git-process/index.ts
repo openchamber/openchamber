@@ -21,7 +21,11 @@ const describe = (error) => {
 };
 const start = ({ id, kind, file, args, options }) => {
   if (kind === 'exec') {
-    const { input, ...execOptions } = options;
+    const { input, deadline, ...execOptions } = options;
+    if (deadline !== undefined && (execOptions.timeout = Math.ceil(deadline - Date.now())) <= 0) {
+      send({ kind: 'done', id, error: { message: 'Git ran out of time before it started', killed: true }, stdout: '', stderr: '' });
+      return;
+    }
     let child;
     try {
       child = cp.execFile(file, args, execOptions, (error, stdout, stderr) => {
@@ -42,6 +46,7 @@ const start = ({ id, kind, file, args, options }) => {
   }
   let child;
   try {
+    if (options.deadline !== undefined && options.deadline <= Date.now()) throw Object.assign(new Error('Git ran out of time before it started'), { killed: true });
     child = cp.spawn(file, args, options);
   } catch (error) {
     send({ kind: 'error', id, error: describe(error) });
@@ -85,10 +90,13 @@ export type GitExecOptions = Pick<ExecFileOptions, 'env' | 'windowsHide' | 'maxB
   cwd?: string | undefined;
   encoding?: BufferEncoding | 'buffer';
   input?: string;
+  deadline?: number;
+  signal?: AbortSignal | undefined;
 };
 
 export type GitSpawnOptions = Pick<ExecFileOptions, 'env' | 'windowsHide'> & {
   cwd?: string | undefined;
+  deadline?: number | undefined;
   stdio?: StdioOptions;
   detached?: boolean;
   shell?: false;
@@ -268,11 +276,13 @@ export class GitProcessHost {
     this.idleStopMs = idleStopMs;
   }
 
-  execFile(file: string, args: string[], options: GitExecOptions = {}) {
+  execFile(file: string, args: string[], { signal, ...options }: GitExecOptions = {}) {
     return new Promise<GitOutput>((resolve, reject) => {
+      if (signal?.aborted) throw stoppedBeforeStart();
       const id = this.begin();
       this.execs.set(id, { resolve, reject });
       this.send({ kind: 'exec', id, file, args, options: plainOptions(options) });
+      signal?.addEventListener('abort', () => { if (this.execs.has(id)) this.send({ kind: 'kill', id, signal: 'SIGKILL' }); }, { once: true });
     });
   }
 
@@ -432,14 +442,19 @@ export interface GitProcess extends EventEmitter {
 export type StartGit = (file: string, args: readonly string[], options?: GitSpawnOptions) => GitProcess;
 
 const forksTheServer = !process.versions.bun;
+const stoppedBeforeStart = () => Object.assign(new Error('Git was stopped before it started'), { killed: true });
 
 const gitProcesses = new GitProcessHost();
 
-const execInServer = (file: string, args: string[], { input, ...options }: GitExecOptions) => (
+const execInServer = (file: string, args: string[], { input, deadline, signal, ...options }: GitExecOptions) => (
   new Promise<GitOutput>((resolve, reject) => {
-    const child = execFileInServer(file, args, { ...options, windowsHide: true }, (error, stdout, stderr) => (
+    if (signal?.aborted) return reject(stoppedBeforeStart());
+    const timeout = deadline === undefined ? options.timeout : Math.ceil(deadline - Date.now());
+    if (deadline !== undefined && timeout !== undefined && timeout <= 0) return reject(Object.assign(new Error('Git ran out of time before it started'), { killed: true }));
+    const child = execFileInServer(file, args, { ...options, timeout, windowsHide: true }, (error, stdout, stderr) => (
       error ? reject(Object.assign(error, { stdout, stderr })) : resolve({ stdout, stderr })
     ));
+    signal?.addEventListener('abort', () => child.kill('SIGKILL'), { once: true });
     if (input === undefined || !child.stdin) return;
     child.stdin.on('error', () => {});
     child.stdin.end(input);
@@ -454,6 +469,7 @@ export async function execGit(file: string, args: string[], options: GitExecOpti
   return forksTheServer ? gitProcesses.execFile(file, args, withEncoding) : execInServer(file, args, withEncoding);
 }
 
-export const spawnGit: StartGit = (file, args, options = {}) => (
-  forksTheServer ? gitProcesses.spawn(file, args, options) : spawnInServer(file, args, { ...options, windowsHide: true })
-);
+export const spawnGit: StartGit = (file, args, options = {}) => {
+  if (!forksTheServer && options.deadline !== undefined && options.deadline <= Date.now()) throw Object.assign(new Error('Git ran out of time before it started'), { killed: true });
+  return forksTheServer ? gitProcesses.spawn(file, args, options) : spawnInServer(file, args, { ...options, windowsHide: true });
+};

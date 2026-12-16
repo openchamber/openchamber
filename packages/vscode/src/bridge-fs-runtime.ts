@@ -58,6 +58,7 @@ type FsDeps = {
   listDirectoryEntries: (directoryPath: string) => Promise<DirectoryEntry[]>;
   normalizeFsPath: (value: string) => string;
   execGit: (args: string[], cwd: string) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
+  listGitIgnored: (cwd: string, paths: string[]) => Promise<Set<string>>;
   searchDirectory: (
     directory: string,
     query: string,
@@ -154,28 +155,9 @@ export async function handleFsBridgeMessage(
         return { id, type, success: true, data: { entries, directory: normalized, path: normalized } };
       }
 
-      const pathsToCheck = entries.map((entry) => entry.name).filter(Boolean);
-      if (pathsToCheck.length === 0) {
-        return { id, type, success: true, data: { entries, directory: normalized, path: normalized } };
-      }
-
-      try {
-        const result = await runGitWithinTimeout(deps.execGit, ['check-ignore', '--', ...pathsToCheck], normalized);
-        if (!result) {
-          return { id, type, success: true, data: { entries, directory: normalized, path: normalized } };
-        }
-        const ignoredNames = new Set(
-          result.stdout
-            .split('\n')
-            .map((name) => name.trim())
-            .filter(Boolean)
-        );
-
-        const filteredEntries = entries.filter((entry) => !ignoredNames.has(entry.name));
-        return { id, type, success: true, data: { entries: filteredEntries, directory: normalized, path: normalized } };
-      } catch {
-        return { id, type, success: true, data: { entries, directory: normalized, path: normalized } };
-      }
+      const ignoredNames = await deps.listGitIgnored(resolvedPath, entries.map((entry) => entry.name).filter(Boolean));
+      const filteredEntries = entries.filter((entry) => !ignoredNames.has(entry.name));
+      return { id, type, success: true, data: { entries: filteredEntries, directory: normalized, path: normalized } };
     }
 
     case 'api:fs:search': {

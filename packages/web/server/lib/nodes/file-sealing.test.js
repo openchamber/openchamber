@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 import express from 'express';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { isGitIgnored } from '../git/ignored-paths.js';
 import { runGitCommand } from '../git/service.js';
 import { createProjectSender } from '../machine-work/send-project.js';
 import { createMachineFileSeal, MACHINE_FILE_KEY_ROUTE, machineFileKeyProof, openMachineFilePayload, PROJECT_FILES_SEAL_PURPOSE, SEALED_PROJECT_FILES_CAPABILITY, SEALED_PROJECT_FILES_ROUTE, verifyMachineFileKey } from '../node-self/file-seal.js';
@@ -145,7 +146,7 @@ it('delivers one-time and kept .env files as ciphertext over plain network HTTP'
     next();
   });
   app.post(SEALED_PROJECT_FILES_ROUTE, express.json({ limit: '16mb' }), (req, _res, next) => { posted.push(req.body); next(); });
-  const isIgnored = async (dir, file) => (await runGitCommand(dir, ['check-ignore', '-q', '--', file])).success;
+  const isIgnored = (dir, file) => isGitIgnored(runGitCommand, dir, file);
   registerSatelliteRoutes(app, {
     satellites: { apply: async () => [ready] },
     hubOf: async () => ({ hub: 'test-hub', hubLabel: 'Test hub' }),

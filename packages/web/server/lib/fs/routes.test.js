@@ -3212,6 +3212,8 @@ describe('fs stat directory error handling', () => {
         ...helpers.map((name) => fileURLToPath(new URL(`./${name}.ts`, import.meta.url))),
         fileURLToPath(new URL('../git/redaction.ts', import.meta.url)),
         fileURLToPath(new URL('../git/git-launch.ts', import.meta.url)),
+        fileURLToPath(new URL('../git/ignored-paths.ts', import.meta.url)),
+        fileURLToPath(new URL('../git/directory-entry.ts', import.meta.url)),
         fileURLToPath(new URL('../git-process/index.ts', import.meta.url)),
          fileURLToPath(new URL('../shared/object-guards.ts', import.meta.url)),
          fileURLToPath(new URL('../path-realpath-cache.ts', import.meta.url)),
@@ -3911,6 +3913,62 @@ describe('GET /api/fs/find-by-name', () => {
     expect((await ask('Missing.ts')).body).toEqual({ paths: [] });
     for (const bad of ['src/util.ts', '*.ts', '', '..']) {
       expect((await ask(bad)).statusCode, bad).toBe(400);
+    }
+  });
+});
+
+describe('GET /api/fs/list with gitignored files hidden', () => {
+  it('leaves out ignored files whose names git reads as a pattern or quotes, also with pathspec settings inherited', async () => {
+    const repo = await mkdtemp(path.join(tmpdir(), 'oc-file-list-route-'));
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: repo });
+      await nativeFs.writeFile(path.join(repo, '.gitignore'), 'page*.ts\n*.log\n');
+      for (const name of ['page1.ts', 'page[1].ts', 'é.log', 'visible.txt']) await nativeFs.writeFile(path.join(repo, name), '');
+      execFileSync('git', ['add', '-f', '.gitignore', 'page1.ts'], { cwd: repo });
+      for (const name of ['Git_Glob_Pathspecs', 'GIT_ICASE_PATHSPECS']) vi.stubEnv(name, '1');
+      const { app, getRoute } = createRouteRegistry();
+      registerFsRoutes(app, {
+        os: { homedir: () => '/home/user' }, path, fsPromises: nativeFs,
+        crypto: { randomUUID: () => 'job-0' }, normalizeDirectoryPath: (p) => p,
+        resolveProjectDirectory: async () => ({ directory: repo }),
+        buildAugmentedPath: () => '/usr/bin', resolveGitBinaryForSpawn: () => 'git',
+        openchamberUserConfigRoot: '/home/user/.config',
+      });
+      const response = createMockResponse();
+      await getRoute('GET', '/api/fs/list')({ query: { path: repo, respectGitignore: 'true' } }, response);
+      expect(response.body.entries.map((entry) => entry.name).sort()).toEqual(['.git', '.gitignore', 'page1.ts', 'visible.txt']);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  it('leaves out a file below an ignored folder that a sparse checkout keeps only in the index', async () => {
+    const repo = await mkdtemp(path.join(tmpdir(), 'oc-file-list-route-'));
+    try {
+      const git = (...args) => execFileSync('git', args, { cwd: repo });
+      git('init', '-q');
+      await nativeFs.mkdir(path.join(repo, 'out/hidden'), { recursive: true });
+      await nativeFs.writeFile(path.join(repo, 'out/.gitignore'), 'hidden/\n');
+      await nativeFs.writeFile(path.join(repo, 'out/hidden/file1.env'), '');
+      git('add', '-f', 'out');
+      git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Init');
+      git('sparse-checkout', 'set', '--no-cone', '/*', '!/out/');
+      await nativeFs.mkdir(path.join(repo, 'out/hidden'), { recursive: true });
+      for (const name of ['file1.env', 'file[1].env']) await nativeFs.writeFile(path.join(repo, 'out/hidden', name), '');
+      const { app, getRoute } = createRouteRegistry();
+      registerFsRoutes(app, {
+        os: { homedir: () => '/home/user' }, path, fsPromises: nativeFs,
+        crypto: { randomUUID: () => 'job-0' }, normalizeDirectoryPath: (p) => p,
+        resolveProjectDirectory: async () => ({ directory: repo }),
+        buildAugmentedPath: () => '/usr/bin', resolveGitBinaryForSpawn: () => 'git',
+        openchamberUserConfigRoot: '/home/user/.config',
+      });
+      const response = createMockResponse();
+      await getRoute('GET', '/api/fs/list')({ query: { path: path.join(repo, 'out/hidden'), respectGitignore: 'true' } }, response);
+      expect(response.body.entries.map((entry) => entry.name)).toEqual(['file1.env']);
+    } finally {
+      await rm(repo, { recursive: true, force: true });
     }
   });
 });

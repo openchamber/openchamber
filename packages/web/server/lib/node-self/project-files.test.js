@@ -41,7 +41,7 @@ const repository = async () => {
 describe('project files a hub sends', () => {
   it('take only relative paths inside the project, never into .git', () => {
     expect(relativeProjectPath('.env')).toBe('.env');
-    expect(relativeProjectPath('apps\\web\\.env.local')).toBe('apps/web/.env.local');
+    expect(relativeProjectPath('apps\\web\\.env.local')).toBeNull();
     expect(relativeProjectPath('./config/.dev.vars')).toBe('config/.dev.vars');
     expect(relativeProjectPath('../.env')).toBeNull();
     expect(relativeProjectPath('a/../../.env')).toBeNull();

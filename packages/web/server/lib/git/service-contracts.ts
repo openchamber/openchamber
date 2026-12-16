@@ -18,6 +18,9 @@ export interface GitCommandOptions {
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
   input?: string;
+  indexFile?: string;
+  local?: boolean;
+  signal?: AbortSignal;
 }
 export interface GitCommandResult {
   success: boolean;
