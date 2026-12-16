@@ -247,7 +247,7 @@ const BtwFrame: React.FC<{
         {children ? (
             <>
                 {children}
-                <div className="h-2" />
+                <div className="h-2 shrink-0" />
             </>
         ) : null}
     </ComposerFloatingPanel>
@@ -360,7 +360,7 @@ const BtwExpandedSheet: React.FC<{
     const data = useBtwSessionData(sessionRef.btwSessionId, sessionRef.directory, boundaryMessageID);
     const bodyRef = React.useRef<HTMLDivElement | null>(null);
     const BTW_FRAME_CHROME_PX = 48;
-    const frameMaxHeight = useMobileAutocompleteMaxHeight(bodyRef, true, 520 + BTW_FRAME_CHROME_PX, 0, true);
+    const frameMaxHeight = useMobileAutocompleteMaxHeight(bodyRef, true, 520 + BTW_FRAME_CHROME_PX, 0, 'btw');
 
     return (
         <BtwFrame actions={actions} onTitleClick={onTitleClick} titleClickLabel={titleClickLabel} collapsed={false} maxHeight={frameMaxHeight}>
@@ -434,7 +434,7 @@ const BtwMessages: React.FC<{
         <div
             ref={bodyRef}
             data-selection-menu-boundary="true"
-            className="overlay-scrollbar-wrapper relative flex min-h-0 w-full flex-col overflow-hidden"
+            className="overlay-scrollbar-wrapper relative flex min-h-0 w-full flex-1 flex-col overflow-hidden"
             style={BTW_BODY_STYLE}
         >
             <MessageList

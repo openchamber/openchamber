@@ -171,9 +171,13 @@ OpenCode access.
   already supplies bounds, and downward-growing lists would feed their changed
   bottom back into measurement. Bounds include visual-viewport panning, with a
   minimum visible height during transient keyboard geometry.
-- Only the expanded `/btw` panel is bounded by the lead digest row
-  (`belowLeadDigest`); autocompletes, the form and permission docks and prompt
-  history search keep the `<main>` top as their bound.
+- The expanded `/btw` panel and the form and permission docks use the measured
+  floating frame. Only `/btw` uses the lead digest row and reconstructs the
+  body's bottom from the frame anchor. Both measurements give the same bottom
+  while the body has height. The docks, autocompletes, and prompt history search
+  still measure their own bottom edge against `<main>` and the visual viewport.
+  VS Code mounts `/btw`, but its layout has no `<main>` ancestor, so the clamp
+  does not run there.
 - Snippet creation always opens its dialog before writing. An unmatched token
   such as `#42` cannot save a snippet through an accidental Enter.
 - Starter fit sums fractional rendered widths without rounding individual chips.
