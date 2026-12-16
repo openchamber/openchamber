@@ -93,6 +93,37 @@ describe('jev client timeout', () => {
     expect(calls.map((call) => call.signal.aborted)).toEqual([false, false]);
   });
 
+  it('accepts a response at 330 seconds with a 360-second deadline', async () => {
+    vi.useFakeTimers();
+    const { calls, fetchImpl } = pendingFetch();
+    const pending = client(fetchImpl).ask({}, ENDPOINT, { timeoutMs: 360_000 });
+    await vi.advanceTimersByTimeAsync(330_000);
+    expect(calls[0].signal.aborted).toBe(false);
+    calls[0].respond();
+    await expect(pending).resolves.toMatchObject({ answers: ANSWER.answers });
+  });
+
+  it('applies a per-call deadline instead of the client default', async () => {
+    vi.useFakeTimers();
+    const { calls, fetchImpl } = pendingFetch();
+    const pending = client(fetchImpl).ask({}, ENDPOINT, { timeoutMs: 30_000 });
+    const failed = expect(pending).rejects.toMatchObject({ code: 'timeout', message: expect.stringContaining('30000ms') });
+    await vi.advanceTimersByTimeAsync(29_000);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await failed;
+    expect(calls[0].signal.aborted).toBe(true);
+  });
+
+  it.each([undefined, 360_000])('aborts the request when the caller cancels with deadline %s', async (timeoutMs) => {
+    const { calls, fetchImpl } = pendingFetch();
+    const cancel = new AbortController();
+    const pending = client(fetchImpl).ask({}, ENDPOINT, { timeoutMs, signal: cancel.signal });
+    const failed = expect(pending).rejects.toThrow();
+    cancel.abort();
+    await failed;
+    expect(calls[0].signal.aborted).toBe(true);
+  });
+
   it('reports an HTTP error before the timeout as it is', async () => {
     const fetchImpl = async () => ({ ok: false, status: 401, text: async () => '' });
     await expect(client(fetchImpl).ask({}, ENDPOINT)).rejects.toMatchObject({ status: 401 });

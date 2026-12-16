@@ -902,6 +902,22 @@
         "mobile"
       ]
     },
+    "sessionGoalAuditTimeout": {
+      "scope": "profile",
+      "surfaces": [
+        "web",
+        "desktop",
+        "mobile"
+      ]
+    },
+    "sessionGoalAuditTimeoutSeconds": {
+      "scope": "profile",
+      "surfaces": [
+        "web",
+        "desktop",
+        "mobile"
+      ]
+    },
     "sessionGoalDefaultBudgetEnabled": {
       "scope": "profile"
     },

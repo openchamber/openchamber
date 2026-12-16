@@ -1373,6 +1373,30 @@ describe('updateDesktopSettings', () => {
     expect(saveCalls).toEqual([]);
   });
 
+  test('shows the new runtime’s Goal audit defaults without saving them', async () => {
+    const saveCalls: Array<Partial<SettingsPayload>> = [];
+    const save = async (changes: Partial<SettingsPayload>) => {
+      saveCalls.push(changes);
+      return changes;
+    };
+    const draftMarkers = { draftStartersCraftGoalAdded: true, draftStartersScheduleTaskAdded: true };
+    startAppearanceAutoSave();
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://goal-a.example', runtimeKey: 'goal-a' });
+    registerSettingsApi(save, async () => ({
+      settings: { ...draftMarkers, sessionGoalAuditTimeout: 'custom', sessionGoalAuditTimeoutSeconds: 360 },
+      source: 'web',
+    }));
+    await syncDesktopSettings();
+    expect(useUIStore.getState()).toMatchObject({ sessionGoalAuditTimeout: 'custom', sessionGoalAuditTimeoutSeconds: 360 });
+
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://goal-b.example', runtimeKey: 'goal-b' });
+    registerSettingsApi(save, async () => ({ settings: draftMarkers, source: 'web' }));
+    await syncDesktopSettings();
+    expect(useUIStore.getState()).toMatchObject({ sessionGoalAuditTimeout: 'default', sessionGoalAuditTimeoutSeconds: 60 });
+    await delay(500);
+    expect(saveCalls).toEqual([]);
+  });
+
   test('a bootstrap that adopts server values produces zero writes even with the auto-savers running', async () => {
     getWindow();
     invalidateSettingsCache();

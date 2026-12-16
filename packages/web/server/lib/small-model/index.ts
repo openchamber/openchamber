@@ -318,12 +318,10 @@ const extractJsonText = (raw: string) => {
   }
 };
 
-const requestOptions = ({ timeoutMs, promptChars, signal }: {
-  timeoutMs: unknown;
-  promptChars: number;
+const requestOptions = ({ budgetMs, signal }: {
+  budgetMs: number;
   signal: AbortSignal | undefined;
 }) => {
-  const budgetMs = Number(timeoutMs) > 0 ? Number(timeoutMs) : generationBudgetMs(promptChars);
   const deadline = AbortSignal.timeout(budgetMs);
   return {
     budgetMs,
@@ -338,8 +336,10 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
   }
 
   const directory = isString(rawDirectory) ? rawDirectory : undefined;
-  const client = getSmallModelClient(directory);
+  const explicitBudget = Number(timeoutMs) > 0 ? Number(timeoutMs) : undefined;
+  const client = getSmallModelClient(directory, { signal, timeoutMs: signal ? explicitBudget : undefined });
   if (!client) throw noClientError();
+  signal?.throwIfAborted();
 
   const resolved = await resolveSmallModel({
     client,
@@ -350,6 +350,7 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
     preferredProviderID,
     preferredModelID,
   });
+  signal?.throwIfAborted();
 
   if (!resolved) {
     throw Object.assign(
@@ -361,6 +362,7 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
   }
 
   const models = await listModelInfos(client, directory);
+  signal?.throwIfAborted();
   const modelInfo = findModelInfo(models, resolved.providerID, resolved.modelID);
   const variant = resolveModelVariant(modelInfo, resolved.variant);
   if (selection && (!modelInfo || !isUsableTextModel(modelInfo) || variant !== resolved.variant)) {
@@ -385,7 +387,7 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
   const withInstructions = (text: string) => [systemText, text, schemaText].filter(Boolean).join('\n\n');
   let fullPrompt = withInstructions(clamped.prompt);
 
-  const generationOptions = requestOptions({ timeoutMs, promptChars: fullPrompt.length, signal });
+  const generationOptions = requestOptions({ budgetMs: explicitBudget ?? generationBudgetMs(fullPrompt.length), signal });
   const unavailableMessage = `Model unavailable: ${resolved.providerID}/${resolved.modelID}`;
 
   const deadlineError = (cause: unknown) => Object.assign(
@@ -394,12 +396,14 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
   );
 
   const send = async () => {
+    generationOptions.signal.throwIfAborted();
     const model: NonNullable<ForwardedGenerationInput['model']> = { id: resolved.modelID, providerID: resolved.providerID };
     if (variant) model.variant = variant;
     const result = await client.experimental.generate.text(
       { prompt: fullPrompt, model },
       generationOptions,
     );
+    generationOptions.signal.throwIfAborted();
     return isString(result?.text) ? result.text : '';
   };
 
@@ -409,6 +413,7 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
         return await send();
       } catch (error) {
         if (generationOptions.deadline.aborted) throw deadlineError(error);
+        signal?.throwIfAborted();
         const refusal = getTrustRefusal(error);
         if (refusal) throw refusal;
         if (isProviderFailure(error) && isInputOverflow(error)) {
