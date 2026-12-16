@@ -1098,7 +1098,9 @@ caret). There are no thumbnails above the input.
   (`MessageFilesDisplay`, compact) of tiles of one height, images as
   thumbnails and files as small pages: the name on up to two lines, then the
   type and the size when the part carries it, scrolled sideways when they
-  do not fit. Everything else the message carries is its chip in the text.
+  do not fit. A visible prose chip that opens a non-image file replaces its
+  tile. Images keep their thumbnails, and a citation clipped by collapse
+  leaves the file reachable from its tile.
 An Android image paste arrives from the input method rather than from a paste event, because
 a WebView declares no content types on its `EditorInfo` and the IME refuses the paste before
 the page can hear about it. The Capacitor Android shell declares image content on the editor
@@ -2198,11 +2200,6 @@ attached. It is a chip in the annotation's own row and leaves with it. The
 chip's own remove button, shown on hover and always on a touch screen, drops
 only the screenshot: the row keeps its comment and selection, and its prompt
 says `Screenshot: not attached`.
-
-### Why a sent message keeps its image and file previews
-
-Every other attachment shows in a sent message only as its chip, but images
-and files keep their strip: people rely on the quick look at what they sent.
 
 ## Paste routing
 

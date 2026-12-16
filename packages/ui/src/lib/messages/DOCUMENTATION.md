@@ -61,6 +61,12 @@ Negative vertical margins keep a chip from increasing the text line's height. Cl
 
 By-path attachments open from disk through the file viewer regardless of MIME because that is where the server reads their content.
 
+### Why plain citations track code by occurrence
+
+Plain text can show a chip inside typed code. Only a prose occurrence can
+replace a tile. A fence closes with the same marker and at least its opening
+length, so a tilde line inside backtick code leaves the code range intact.
+
 ### Why inline PDFs stay labels in VS Code
 
 The app's webview policy excludes the PDF viewer frame and the blob URL read by pdf.js, so an inline PDF has no preview target there.

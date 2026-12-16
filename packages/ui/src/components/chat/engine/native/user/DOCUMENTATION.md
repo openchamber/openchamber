@@ -27,6 +27,8 @@ origin. The transcript owns the row, its position and its lifetime.
 - Native row views receive live presentation state through `NativeContext`.
   Attachment citations and the attachment tiles resolve the same preview
   target before opening a file, navigating to an item, or showing a dialog.
+  The tile strip follows the same rendered-chip visibility check as the
+  React message body, including when the clamp changes after mount.
   The row owns the preview overlay separately from the action strip.
 - A caller can pass already projected `visibleParts`. During collapse,
   unchanged parts keep their DOM nodes so text selection and focus survive.

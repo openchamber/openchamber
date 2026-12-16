@@ -127,6 +127,7 @@ export const ActiveEditorFileSuggestion = memo(() => {
 ActiveEditorFileSuggestion.displayName = 'ActiveEditorFileSuggestion';
 
 interface FilePart {
+  id?: string;
   inlineImage?: Blob;
   type: string;
   mime?: string;
@@ -188,10 +189,11 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
         ? (event: React.MouseEvent<HTMLButtonElement>) => openAttachment(openTarget, issueLinkKind ? event : undefined, event.currentTarget)
         : undefined;
       return (
-        <Tooltip key={`attachment-${index}`}>
+        <Tooltip key={file.id ? `file-part-${file.id}` : `attachment-${index}`}>
           <TooltipTrigger asChild>
             <button
               type="button"
+              data-attachment-tile-part={file.id}
               onClick={open}
               disabled={!open}
               aria-label={fileName}

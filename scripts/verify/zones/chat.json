@@ -2621,10 +2621,12 @@
             {"do": "click", "on": "composer.agentSuggestion", "text": "@prompt-helper", "exact": true},
             {"do": "click", "on": "composer.send"},
             {"do": "see", "on": "chat.answer", "text": "The review prompt arrived.", "timeout": 60},
-            {"do": "see", "on": "chat.promptAttachment", "name": "review-notes.txt", "text": "review-notes.txt"},
+            {"do": "gone", "on": "chat.promptAttachment", "name": "review-notes.txt"},
+            {"do": "see", "on": "chat.promptAttachmentChip", "name": "review-notes.txt", "text": "review-notes.txt", "count": 1, "exact": true},
             {"do": "see", "on": "chat.promptSkill", "name": "prompt-guide", "text": "prompt-guide", "exact": true},
             {"do": "see", "on": "chat.promptAgent", "text": "@prompt-helper", "exact": true},
             {"do": "style", "on": "chat.promptProse", "text": "בבקשה קראו את ההערות לפני הסקירה", "property": "direction", "equals": "rtl"},
+            {"do": "screenshot", "name": "sent-prompt"},
             {"do": "click", "on": "chat.promptAttachmentChip", "name": "review-notes.txt", "text": "review-notes.txt", "exact": true},
             {"do": "see", "on": "dialog", "text": "review-notes.txt"},
             {"do": "see", "on": "dialog", "text": "The notes are ready for review."}
