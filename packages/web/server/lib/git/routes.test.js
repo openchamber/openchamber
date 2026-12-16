@@ -37,6 +37,8 @@ const gitLibraries = {
   deleteWorktreeArchive: vi.fn(),
   deleteBranch: vi.fn(),
   inspectContributorCheckoutActions: vi.fn(),
+  listStashesWithActions: vi.fn(),
+  stashPop: vi.fn(),
 };
 
 vi.mock('./index.js', () => ({
@@ -75,6 +77,8 @@ vi.mock('./index.js', () => ({
   deleteWorktreeArchive: gitLibraries.deleteWorktreeArchive,
   deleteBranch: gitLibraries.deleteBranch,
   inspectContributorCheckoutActions: gitLibraries.inspectContributorCheckoutActions,
+  listStashesWithActions: gitLibraries.listStashesWithActions,
+  stashPop: gitLibraries.stashPop,
 }));
 
 const { registerGitRoutes } = await import('./routes.js');
@@ -202,6 +206,38 @@ describe('git diff failures', () => {
       await getRoute('GET', `/api/git/${endpoint}`)({ query: { directory: '/repo', path: 'file.txt' } }, response);
       expect(response.statusCode).toBe(status);
       expect(response.body).toEqual({ code, error: 'Path unavailable' });
+    }
+  });
+});
+
+describe('stash routes', () => {
+  it('lists stashes with their hash-action availability', async () => {
+    const { app, getRoute } = createRouteRegistry();
+    registerGitRoutes(app);
+    const state = { stashes: [{ ref: 'stash@{0}', hash: 'a'.repeat(40), message: 'On main: one', relativeTime: 'now' }], hashActions: { available: false, reason: 'git-too-old', version: '2.33.0' } };
+    gitLibraries.listStashesWithActions.mockResolvedValueOnce(state);
+    const response = createMockResponse();
+
+    await getRoute('GET', '/api/git/stashes')({ query: { directory: '/repo' } }, response);
+
+    expect(gitLibraries.listStashesWithActions).toHaveBeenCalledWith('/repo');
+    expect(response.body).toEqual(state);
+  });
+
+  it('reports when a pop applied the changes before its drop failed', async () => {
+    const { app, getRoute } = createRouteRegistry();
+    registerGitRoutes(app);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const [error, applied] of [[Object.assign(new Error('dropping failed'), { applied: true }), true], [new Error('apply failed'), false]]) {
+        gitLibraries.stashPop.mockRejectedValueOnce(error);
+        const response = createMockResponse();
+        await getRoute('POST', '/api/git/stash/pop')({ query: { directory: '/repo' }, body: { ref: 'a'.repeat(40) } }, response);
+        expect(response.statusCode).toBe(500);
+        expect(response.body).toEqual({ error: error.message, applied });
+      }
+    } finally {
+      log.mockRestore();
     }
   });
 });

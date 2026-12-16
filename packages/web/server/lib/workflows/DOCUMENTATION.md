@@ -336,7 +336,11 @@ its triggers started.
   the approved fingerprint, so a wait of an earlier version that outlives its
   stop wakes no trigger and is dropped. Those runtimes hand a wake for such an id to
   `routeWake` instead of posting it to a session; the trigger fires and starts
-  the wait again a second later, since one wake ends a wait. A wait that cannot
+  the wait again a second later, since one wake ends a wait. When the
+  service answers `complete`, the wait runtime tells the trigger only after
+  saving the removal. The trigger re-arms the same approved owner without
+  launching or queueing a run or changing its last fire. The next event can
+  start a run even if the Workflows panel stays closed. A wait that cannot
   be started (an extension paused, a pull request already merged) shows its
   error on the trigger and is tried again every 5 minutes. A wake that ends
   without firing is a failed fire with the reason. The server arms approved

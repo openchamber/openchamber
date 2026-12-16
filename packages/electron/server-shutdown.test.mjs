@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { on, once } from 'node:events';
 import { test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 import { launchDetachedOpenCodeKiller } from './opencode-killer.mjs';
 import { stopEmbeddedServer } from './server-shutdown.mjs';
 
@@ -70,25 +69,23 @@ test('the fallback killer stops the managed process group and leaves a client of
     const clientExit = once(client, 'exit').then(([code, signal]) => signal ?? `exit ${code}`, () => 'not started');
     await once(client.stdout, 'data', within());
 
-    let closeDeadline;
+    let killerClosed;
     await stopEmbeddedServer({
       stop: () => Promise.reject(new Error('fixture')),
       // Even given the port, the killer stops only the process group.
       getOpenCodeProcessInfo: () => ({ managed: true, pid: opencode.pid, port }),
     }, {
       launchFallback: (info) => {
-        closeDeadline = once(AbortSignal.timeout(5_000), 'abort').then(() => 'still open');
-        launchDetachedOpenCodeKiller(info);
+        const killer = launchDetachedOpenCodeKiller(info);
+        assert.ok(killer, 'the managed process must launch a fallback killer');
+        killerClosed = once(killer, 'close', within());
       },
       warn() {},
     });
 
+    await killerClosed;
+    const closeDeadline = once(AbortSignal.timeout(5_000), 'abort').then(() => 'still open');
     assert.deepEqual(await Promise.race([opencodeClosed, closeDeadline]), [null, 'SIGKILL']);
-    // The killer is a detached shell this test does not own, so its exit shows only in the process table.
-    for (const deadline = Date.now() + 5_000; execFileSync('ps', ['-A', '-o', 'args='], { encoding: 'utf8' }).includes(`openchamber-opencode-killer ${opencode.pid} `);) {
-      assert.ok(Date.now() < deadline, 'the killer is still running');
-      await delay(25);
-    }
     client.stdin.write('\n');
     assert.equal(await Promise.race([clientExit, once(client.stdout, 'data', within()).then(([chunk]) => String(chunk).trim(), () => 'no answer')]), 'alive');
   } finally {

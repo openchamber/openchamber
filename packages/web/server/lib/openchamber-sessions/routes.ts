@@ -11,7 +11,6 @@ import {
   getWorktreeBootstrapStatus as getWorktreeBootstrapStatusDefault,
   listStashes as listStashesDefault,
   listWorktreeArchives as listWorktreeArchivesDefault,
-  removeWorktree as removeWorktreeDefault,
   resolvePrimaryWorktreeRoot,
   resolveWorktreeTopLevel as resolveWorktreeTopLevelDefault,
   stashApply as stashApplyDefault,
@@ -133,7 +132,6 @@ export interface SessionServiceDependencies {
   createWorktree?: typeof createWorktreeDefault;
   getWorktreeBootstrapStatus?: typeof getWorktreeBootstrapStatusDefault;
   waitForActiveWorktreeBootstrap?: typeof waitForActiveWorktreeBootstrapDefault;
-  removeWorktree?: typeof removeWorktreeDefault;
   getBranches?: typeof getBranchesDefault;
   isExistingBranchAvailableLocally?: typeof isExistingBranchAvailableLocallyDefault;
   stashPush?: typeof stashPushDefault;
@@ -597,7 +595,6 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     createWorktree = createWorktreeDefault,
     getWorktreeBootstrapStatus = getWorktreeBootstrapStatusDefault,
     waitForActiveWorktreeBootstrap = waitForActiveWorktreeBootstrapDefault,
-    removeWorktree = removeWorktreeDefault,
     getBranches = getBranchesDefault,
     isExistingBranchAvailableLocally = isExistingBranchAvailableLocallyDefault,
     stashPush = stashPushDefault,
@@ -1431,7 +1428,6 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
 
   const worktreeMover = createSessionWorktreeMover({
     createWorktree,
-    removeWorktree,
     getBranches,
     stashPush,
     getPathsWithoutChanges,

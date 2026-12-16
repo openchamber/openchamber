@@ -13,11 +13,12 @@ import {
   requestedGuestCapabilities,
   resolveWaitInterval,
 } from '@openchamber/sdk';
-import { waitArgsSchema, waitCheckOutcomeSchema, waitCheckResultSchema, waitStartResultSchema } from '@openchamber/sdk/schemas';
+import { waitArgsSchema, waitCheckResultSchema, waitStartResultSchema } from '@openchamber/sdk/schemas';
 
 import { assertOpenCodeApiResponse } from '../opencode/prompt-response.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createMessageId } from '../dispatch-results/runtime.js';
+import { applyCheckResults } from './check-results.js';
 import { EXTENSION_WAIT_SOURCE, buildWakeMessage, subjectOf } from './wake-message.js';
 import { createStopWaits } from './stop-notices.js';
 import { BUILT_IN_EXTENSION, createBuiltInWaits, isBuiltIn } from './builtin-waits.js';
@@ -147,6 +148,7 @@ export interface ExtensionWaitsOptions extends Pick<SessionActivityOptions, 'bui
   }) => void) | null;
   isSessionArchived?: (sessionID: string) => boolean | Promise<boolean>;
   routeWake?: (sessionID: string, wake: ReturnType<typeof buildWakeMessage>, deliveryKey: string) => Promise<boolean>;
+  onComplete?: (sessionID: string) => Promise<void>;
   insideSpace?: boolean;
   fetchImpl?: typeof fetch;
   now?: () => number;
@@ -178,8 +180,6 @@ const failureCode = (cause: unknown) => hasFailureCode(cause) ? cause.code : und
 const failureStatus = (cause: unknown) => hasFailureStatus(cause) ? cause.status : undefined;
 const isTextInput = (value: unknown): value is string => typeof value === 'string';
 const isWakingWait = (wait: Wait): wait is Wait & WakingWait => Boolean(wait.wake);
-const hasCheckId = (value: unknown): value is { id: string } => value !== null
-  && typeof value === 'object' && 'id' in value && typeof value.id === 'string';
 
 const parse = <S extends z.ZodType>(schema: S, value: Parameters<S['safeParse']>[0]): z.output<S> | null => {
   const parsed = schema.safeParse(value);
@@ -245,6 +245,7 @@ export function createExtensionWaitsRuntime({
   broadcastUiEvent = null,
   isSessionArchived = () => false,
   routeWake = async () => false,
+  onComplete = async () => undefined,
   insideSpace = false,
   fetchImpl = fetch,
   now = Date.now,
@@ -449,20 +450,19 @@ export function createExtensionWaitsRuntime({
       }
       checkFailures.delete(key);
       for (const wait of batch) wait.failingSince = null;
-      const byId = new Map(batch.map((wait) => [wait.id, wait]));
-      for (const entry of parsed.data.results) {
-        const wait = hasCheckId(entry) ? byId.get(entry.id) : undefined;
-        if (!wait || !isCurrent(wait) || wait.wake) continue;
-        const outcome = waitCheckOutcomeSchema.safeParse(entry);
-        if (!outcome.success) {
-          endWaits([wait], ENDED_REASONS.unreadable);
-        } else if (outcome.data.fired) {
-          wait.wake = { outcome: 'fired', summary: outcome.data.summary, messageID: null };
-        } else {
-          if (outcome.data.state !== undefined) wait.state = outcome.data.state;
-          if (outcome.data.label !== undefined) wait.label = outcome.data.label;
-        }
-      }
+      await applyCheckResults(batch, parsed.data.results, {
+        isCurrent,
+        endUnreadable: (wait) => endWaits([wait], ENDED_REASONS.unreadable),
+        removeCompleted: async (wait) => {
+          try {
+            if ((await drop([wait], { pendingOnly: true })).length === 0) return;
+          } catch (error) {
+            warn(`[extension-waits] ${wait.id} completed but could not be removed; trying again: ${failureMessage(error) ?? error}`);
+            return;
+          }
+          void onComplete(wait.sessionID).catch((error) => warn(`[extension-waits] could not notify the owner of completed wait ${wait.id}:`, failureMessage(error) ?? error));
+        },
+      });
       for (const wait of batch) if (isCurrent(wait) && !wait.wake) wait.nextCheckAt = now() + interval;
     }
   };
@@ -550,7 +550,7 @@ export function createExtensionWaitsRuntime({
     owner: createHash('sha256').update(dataDir).digest('hex').slice(0, 8),
     storedWaits: () => Array.from(waits.values()),
     isSessionArchived,
-    dropWait: (wait) => drop(wait).then(() => undefined),
+    dropWait: (wait) => drop([wait]).then(() => undefined),
     timers,
     now,
     createId,
@@ -578,14 +578,14 @@ export function createExtensionWaitsRuntime({
     wakeTimers.set(sessionID, timer);
   };
 
-  const drop = async (...ending: Wait[]): Promise<Wait[]> => {
+  const drop = async (ending: Wait[], { pendingOnly = false } = {}): Promise<Wait[]> => {
     const [first] = ending;
     if (!first) return [];
     const { sessionID } = first;
     let removed: Wait[] = [];
     try {
       const changed = await mutate(() => {
-        const current = ending.filter(isCurrent);
+        const current = ending.filter((wait) => isCurrent(wait) && !(pendingOnly && wait.wake));
         if (current.length === 0) return null;
         removed = current;
         const before = Array.from(waits);
@@ -601,8 +601,8 @@ export function createExtensionWaitsRuntime({
       if (hasWake(sessionID) && !wakeTimers.has(sessionID)) arm(sessionID);
       throw error;
     }
-    for (const wait of ending) deliveryFailures.delete(wait.id);
-    builtIns.release(ending);
+    for (const wait of removed) deliveryFailures.delete(wait.id);
+    builtIns.release(removed);
     if (!hasWake(sessionID)) clearWakeTimer(sessionID);
     else if (!wakeTimers.has(sessionID)) arm(sessionID);
     scheduleChecks();
@@ -615,13 +615,13 @@ export function createExtensionWaitsRuntime({
     deliveryFailures.set(wait.id, count);
     if (count >= MAX_DELIVERY_FAILURES) {
       warn(`[extension-waits] giving up waking ${wait.sessionID}: ${cause}`);
-      return drop(wait);
+      return drop([wait]);
     }
     arm(wait.sessionID, retryDelayMs(count));
     return undefined;
   };
 
-  const settle = (wait: Wait, ...ending: Wait[]) => drop(...ending).catch((error) => retry(wait, `the wait could not be removed: ${failureMessage(error) ?? error}`));
+  const settle = (wait: Wait, ...ending: Wait[]) => drop(ending).catch((error) => retry(wait, `the wait could not be removed: ${failureMessage(error) ?? error}`));
 
   async function deliver(sessionID: string) {
     if (delivering.has(sessionID)) {
@@ -820,7 +820,7 @@ export function createExtensionWaitsRuntime({
     return { waiting: toPublicWait(record), next };
   };
 
-  const stopWaits = createStopWaits({ waitsOf, load, drop, toPublicWait, listProviders, ask, createId, warn, requireSession });
+  const stopWaits = createStopWaits({ waitsOf, load, drop: (...ending) => drop(ending), toPublicWait, listProviders, ask, createId, warn, requireSession });
 
   const reconcile = async () => {
     if (stopped) return;
@@ -852,7 +852,7 @@ export function createExtensionWaitsRuntime({
     if (deleted) {
       deletedSessions.add(deleted.properties.sessionID);
       if (deletedSessions.size > MAX_WAITS) deletedSessions.delete(deletedSessions.values().next().value ?? '');
-      void drop(...waitsOf(deleted.properties.sessionID)).catch(() => undefined);
+      void drop(waitsOf(deleted.properties.sessionID)).catch(() => undefined);
       return;
     }
     const status = parse(statusEventSchema, payload);

@@ -825,7 +825,7 @@ export const git = {
   },
 };
 
-export async function listGitStashes(directory: string): Promise<{ stashes: import('./api/types').GitStashEntry[] }> {
+export async function listGitStashes(directory: string): Promise<{ stashes: import('./api/types').GitStashEntry[]; hashActions?: import('./api/gitStash').GitStashHashActions }> {
   const runtime = getRuntimeGit();
   if (runtime) return runtime.listGitStashes(directory);
   return gitHttp.listGitStashes(directory);
@@ -845,13 +845,13 @@ export async function stashGitChanges(directory: string, options: { message?: st
 
 export async function applyGitStash(directory: string, options: { ref: string }): Promise<{ success: boolean; ref: string }> {
   const runtime = getRuntimeGit();
-  if (runtime) return runtimeStatusMutation(directory, runtime.applyGitStash(directory, options));
+  if (runtime) return runtime.applyGitStash(directory, options).finally(() => notifyGitStatusInvalidated(directory));
   return gitHttp.applyGitStash(directory, options);
 }
 
 export async function popGitStash(directory: string, options: { ref: string }): Promise<{ success: boolean; ref: string }> {
   const runtime = getRuntimeGit();
-  if (runtime) return runtimeStatusMutation(directory, runtime.popGitStash(directory, options));
+  if (runtime) return runtime.popGitStash(directory, options).finally(() => notifyGitStatusInvalidated(directory));
   return gitHttp.popGitStash(directory, options);
 }
 

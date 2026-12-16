@@ -367,6 +367,24 @@ export const createWorkflowTriggers = ({
     return true;
   };
 
+  const receiveCompletion = async (owner: string) => {
+    if (!isWorkflowTriggerOwner(owner)) return;
+    await ready;
+    for (const [key, current] of armed) {
+      if (!current.owners.has(owner)) continue;
+      await serialize(key, async () => {
+        if (armed.get(key) !== current) return;
+        const entry = await store.get(key);
+        if (entry?.approved === current.fingerprint) await armEvent(entry, current, owner);
+      }, async (error) => {
+        if (armed.get(key) !== current) return;
+        eventErrors.set(owner, failureText(error));
+        schedule(current, RETRY_DELAY_MS, () => void receiveCompletion(owner));
+      });
+      return;
+    }
+  };
+
   const approvalOf = (entry: TriggerEntry | null, script: string): TriggerApproval => {
     if (!entry?.approved) return 'off';
     return entry.approved === savedFingerprint(script) ? 'on' : 'outdated';
@@ -438,5 +456,5 @@ export const createWorkflowTriggers = ({
     armed.clear();
   };
 
-  return { start, stop, describe, setEnabled, receiveWake, fireWebhook, drain, drainAll, flush: async () => { await Promise.all(firing.values()); } };
+  return { start, stop, describe, setEnabled, receiveWake, receiveCompletion, fireWebhook, drain, drainAll, flush: async () => { await Promise.all(firing.values()); } };
 };

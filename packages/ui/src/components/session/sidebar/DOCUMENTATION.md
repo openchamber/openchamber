@@ -2195,6 +2195,19 @@ group order reads those ranks too.
 
 ## Machines
 
+The display menu offers "Show other machines" when a machine is paired, even
+if it is offline or the list is empty. `sidebarShowOtherMachines` defaults to
+on for each surface. Turning it off hides other machines throughout the sidebar,
+including search, drafts and pins or folder entries reported by account sync.
+The saved choice paints from local storage before settings sync. Connecting to
+the same saved server on launch keeps it; switching to a different server
+resets it until that server's preference arrives.
+The sidebar filters its inputs before grouping and pagination. The session
+cache and machine list still serve open tabs, notifications and the machine
+picker. Switching the window to a server makes that server's own work local.
+Hidden sessions leave the bulk selection. Folder moves still check every
+matching checkout because a local session can belong to a folder there.
+
 The Projects tree lists registered projects. Sessions of a matching machine
 checkout are ordinary rows of their project's root group, ordered by time with
 the local sessions and capped by the same Show more. If the preferred hub
@@ -2272,6 +2285,8 @@ sections first, then each machine that has projects
 (`sections/sidebarComputers.ts`). It works while all projects are listed by
 project (`isSplitByComputer`); the list by time, one project at a time and a
 focused section stay as they are.
+With other machines hidden, their headings and projects stay out of the list,
+and showing them again restores the selected layout.
 
 A machine's list holds every project it has, with the icon and color set there.
 A repository both computers have is then listed under each, so no hub root
