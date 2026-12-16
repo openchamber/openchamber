@@ -200,7 +200,7 @@ type RouteDependencies =
     isAgentMemoryEnabled: NonNullable<Parameters<typeof registerAgentMemoryRoutes>[1]['isAgentMemoryEnabled']>;
     sessionKnowledgeRuntime: Parameters<typeof registerSessionKnowledgeRoutes>[1]['sessionKnowledgeRuntime'];
     openChamberSessionService: NonNullable<SessionOptions['sessionService']>;
-    openChamberControlService: Parameters<typeof registerOpenChamberControlRoutes>[1]['controlService'];
+    openChamberControlService: Parameters<typeof registerOpenChamberControlRoutes>[1]['controlService'] & Pick<NonNullable<GuestOptions['workflowReads']>, 'resolveSessionDirectory'>;
     sessionFoldersStore?: SessionFoldersStore; sessionDraftsStore?: ReturnType<typeof createSessionDraftsStore>;
     getOpenChamberEventClients: () => Set<EventClient>;
     writeSseEvent: ReturnType<typeof createNotificationEmitterRuntime>['writeSseEvent'];
@@ -215,8 +215,8 @@ type RouteDependencies =
     routingRuntime: Parameters<typeof registerRoutingRoutes>[1];
     globalEventHub: GlobalMessageStreamHub | null;
     workflowRuntime?: Parameters<typeof registerWorkflowRoutes>[1] | null;
+    guestWorkflowScope?: Pick<NonNullable<GuestOptions['workflowReads']>, 'resolveProjectId' | 'isEnabled'>;
   };
-
 export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependencies) => {
   const {
     clientReloadDelayMs,
@@ -338,7 +338,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       onGuestDeactivated,
       onExtensionSessionEventsChanged = () => {},
       onExtensionWaitsChanged = () => {},
-      extensionNotificationChannels = null, guestNotifier = null,
+      extensionNotificationChannels = null, guestNotifier = null, guestWorkflowScope,
       surfaceViewerHeaders,
       getOpenCodePluginDelivery = () => 'file', getOpenCodePluginSecretSupport, refreshManagedConfig,
       openCodeSharesFilesystem,
@@ -873,6 +873,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       watchFolderInstalls: true,
       surfaceViewerHeaders, trackers, gitAccounts: { readAccount: resolveSourceControlAccount, credentialResolver: gitCredentialResolver },
       opencodePlugins: { delivery: getOpenCodePluginDelivery, supportsSecrets: getOpenCodePluginSecretSupport, readGlobalEntries: readGlobalPluginEntries, addGlobalEntry: addGlobalPluginEntry, refreshManagedConfig }, guestNotifier,
+      workflowReads: workflowRuntime && guestWorkflowScope ? { ...guestWorkflowScope, list: workflowRuntime.list, resolveSessionDirectory: openChamberControlService.resolveSessionDirectory } : undefined,
     }));
     await extensionSourceControlProviders.reconcile().catch((error) => {
       console.warn('Failed to load extension Git hosts:', error?.message ?? error);
@@ -946,7 +947,6 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       setGlobalWarming: setWarmingEnabled,
       setGlobalWarmingDuration: setWarmingDuration,
     });
-
     registerSessionFoldersRoutes(app, sessionFoldersStore ? { store: sessionFoldersStore } : { fsPromises, path, openchamberDataDir });
     registerSessionDraftRoutes(app, sessionDraftsStore ? { store: sessionDraftsStore } : {
       fsPromises,

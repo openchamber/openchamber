@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -17,6 +18,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'Не зберігати',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Лише вставлені зображення',
   'settings.openchamber.visual.field.attachmentSaveMode.all': 'Усі вкладення',
+  ...workflowRunsSettingsI18n.uk,
   'settings.machines.title': "Машини",
   'settings.machines.description': "Інші комп’ютери з OpenChamber. Їхні сесії видно в цьому вікні, а на десктопі можна ще й перемкнути на машину вікно або відкрити її в окремому вікні.",
   'settings.machines.empty': "Машин ще немає. Додайте машину за посиланням для з’єднання, її адресою й паролем або через SSH.",

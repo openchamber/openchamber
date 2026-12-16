@@ -98,7 +98,7 @@ import { connectMobileWorkspaceOpener, MobileWorkspaceContext } from '@/lib/mobi
 import { useMobileWorkspaceTab } from './useMobileWorkspaceTab';
 import { GuestHosts } from '@/components/layout/GuestHosts';
 import { useOpenGuestPage } from '@/hooks/useGuestSurfaces';
-import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
+import { runAfterGuestPageLeave } from '@/lib/guests/page-dirty';
 import { pluginModeFromId } from '@/lib/surfaces/modes';
 import { MobileAppScope, type MobileAppActions } from './MobileAppScope';
 import { autoConnectLastInstance, getAutoConnectTargetLabel, logMobileConnectEvent, reprobeActiveConnection, resumeMobileConnection, suppressAutoConnectUntilManualConnect, type AutoConnectOutcome } from './mobileConnections';
@@ -206,24 +206,20 @@ const MobileShell: React.FC<{
     if (isTabletLayout) setSidebarOpen(true);
     else setSessionsSheetOpen(true);
   });
-
   const toggleSidebar = React.useCallback(() => {
     setSidebarOpen((current: boolean) => !current);
   }, []);
-
   const wasTabletLayoutRef = React.useRef(isTabletLayout);
   React.useEffect(() => {
     if (!isTabletLayout) setSidebarOpen(false);
     else if (!wasTabletLayoutRef.current && !workspaceOpen) setSidebarOpen(true);
     wasTabletLayoutRef.current = isTabletLayout;
   }, [isTabletLayout, workspaceOpen]);
-
   const openFilesSurface = React.useCallback(() => {
     setChangesRequest(null);
     setWorkspaceTab('files');
     setWorkspaceOpen(true);
   }, []);
-
   React.useEffect(() => subscribeOpenchamberEvents((event) => {
     if (event.type !== 'file-open-request') return;
     const directory = event.directory ?? useDirectoryStore.getState().currentDirectory;
@@ -266,22 +262,27 @@ const MobileShell: React.FC<{
       });
     });
   }), [closeSurface, openFilesSurface, t]);
-
   React.useEffect(() => subscribeMobilePlanRequests(setOpenPlan), []);
-
   const openChangesSurface = React.useCallback((diff: MobileChangesInitialDiff | null = null) => {
     setChangesRequest(diff ? { diff } : null);
     setWorkspaceTab('changes');
     setWorkspaceOpen(true);
   }, []);
-
-  React.useEffect(() => connectMobileWorkspaceOpener((request) => guardGuestPageLeave(() => {
-    useUIStore.getState().setOpenGuestPage(null);
-    if (request.tab === 'changes' && request.commit) setChangesRequest({ commit: { scope: 'commit', directory: request.commit.directory } });
-    setWorkspaceTab(request.tab);
-    setWorkspaceOpen(true);
-  })), []);
-
+  React.useEffect(() => {
+    let mounted = true;
+    const disconnect = connectMobileWorkspaceOpener((request, revalidate) => runAfterGuestPageLeave(() => {
+      if (!mounted) return false;
+      useUIStore.getState().setOpenGuestPage(null);
+      if (request.tab === 'changes' && request.commit) setChangesRequest({ commit: { scope: 'commit', directory: request.commit.directory } });
+      setWorkspaceTab(request.tab);
+      setWorkspaceOpen(true);
+      return true;
+    }, revalidate));
+    return () => {
+      mounted = false;
+      disconnect();
+    };
+  }, []);
   const leftResize = useIpadSidebarResize('left', 'openchamber.ipad.leftSidebarWidth', IPAD_LEFT_SIDEBAR_WIDTH);
   const rightResize = useIpadSidebarResize(
     'right',
@@ -290,7 +291,6 @@ const MobileShell: React.FC<{
     IPAD_WORKSPACE_SIDEBAR_MAX_WIDTH,
   );
   const workspaceAsPanel = roomyForPanels || roomyForOnePanel;
-
   const displacedPanelRef = React.useRef<'sidebar' | 'workspace' | null>(null);
   const previousPanelsRef = React.useRef({ sidebarOpen, workspaceOpen });
   React.useLayoutEffect(() => {

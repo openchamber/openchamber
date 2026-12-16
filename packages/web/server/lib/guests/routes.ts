@@ -43,6 +43,7 @@ import { guestMarks, mayGuestShowMarks } from './marks.js';
 import { createGuestPackageWatch } from './package-watch.js';
 import { runGuestFileOperation } from './files.js';
 import { createGuestFrameGrants } from './frame-grants.js';
+import { registerGuestWorkflowReads } from './workflow-reads.js';
 import { injectGuestAssetTokens, parseGuestUrlToken } from './html-tokens.js';
 import { injectGuestDocumentStyles } from './html-styles.js';
 import { installGuest, installGuestFromZipBuffer, parseInstallRequest, uninstallGuest } from './install.js';
@@ -262,8 +263,8 @@ export type GuestRoutesOptions = {
     refreshManagedConfig?: (() => Promise<{ updated: boolean }>) | undefined;
   };
   marks?: typeof guestMarks; guestNotifier?: Parameters<typeof registerGuestAvailabilityRoutes>[1]['guestNotifier'];
+  workflowReads?: Omit<Parameters<typeof registerGuestWorkflowReads>[1], 'loadGuest'> | undefined;
 };
-
 export const registerGuestRoutes = (app: Application, {
   openchamberDataDir,
   openchamberVersion,
@@ -284,7 +285,7 @@ export const registerGuestRoutes = (app: Application, {
     addGlobalEntry: () => { throw new Error('No global OpenCode config here.'); },
   },
   pluginSecretVault,
-  marks = guestMarks, guestNotifier = null,
+  marks = guestMarks, guestNotifier = null, workflowReads,
 }: GuestRoutesOptions) => {
   const persistPath = extensionsPersistPath(openchamberDataDir);
   const authPath = guestAuthPersistPath(openchamberDataDir);
@@ -348,14 +349,13 @@ export const registerGuestRoutes = (app: Application, {
     })
     : null;
   void packageWatch?.sync();
-
   const loadGuest = async (id: string | undefined) => {
     if (!isGuestPanelId(id)) {
       return null;
     }
     return findInstalledGuest(id, persistPath);
   };
-
+  if (workflowReads) registerGuestWorkflowReads(app, { ...workflowReads, loadGuest });
   app.post('/api/guests/mentions/search', json16, async (req, res) => {
     const body = isRecord(req.body) ? req.body : {};
     const query = isString(body.query) ? body.query.slice(0, 200) : '';

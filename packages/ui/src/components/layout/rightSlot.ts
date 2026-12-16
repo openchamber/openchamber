@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { ContextZone } from '@/lib/workspace/zones';
 
 
 type RightSlotState = {
@@ -22,6 +23,9 @@ export const setWorkStatusHost = (node: HTMLElement | null): void => {
 export const setChatCovered = (covered: boolean): void => {
   if (useRightSlotStore.getState().chatCovered !== covered) useRightSlotStore.setState({ chatCovered: covered });
 };
+
+export const isZoneCoveredByPage = (zone: ContextZone, chatCovered: boolean): boolean =>
+  zone === 'bottom' && chatCovered;
 
 export const setWorkStatusColumn = (reserved: boolean, besidePanel: boolean): void => {
   const state = useRightSlotStore.getState();

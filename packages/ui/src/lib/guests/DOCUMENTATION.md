@@ -7,6 +7,7 @@ This module is the client half of installed extensions: the catalog and its pars
 ## Invariants
 
 - `knowledge.ts` pages plans and todos from the context store for any registered project. A one-shot list waits for a refresh. The host shares one observer per runtime and project and compares the first-page snapshots before pushing. A refresh keeps loaded data `ready` until an error or a new snapshot arrives. A shared plans folder error keeps the snapshot partial even with cached shared plans present. Plan bodies use the existing plan read. Directly listed shared plans expose their file name as `shared:<file>.md`. Absolute paths, notes and agent memory stay in the host.
+- `workflows.ts` projects the workflow store for sessions on the connected server. The local extension frame used by `ExtensionBlockFrame` shares the same approval check as other local extension frames. A list or open superseded by a newer read waits for that read to settle. Subscribers share one observer per server and session and keep their ready state during a refresh. A store reset leaves the snapshot incomplete. When a session leaves this server's known sessions, the observer sends an empty terminal snapshot and releases its frame subscription slot. Guest reads and opens follow the run panel's feature and tool flags. Mini Chat refuses opens before reading or changing panel state. `machine-bridge.ts` answers `UNSUPPORTED` for workflow calls.
 
 - A guest takes part only when it is not paused and every capability its package asks for is approved (`isGuestActive`). Rail icons, attach rows, integration cards, actions, commands, tools, file editors, links, marks, mentions and the pane itself all use that one definition, and the server applies the same test before acting, so what the UI lists is what answers.
 - A catalog row this build cannot read is listed in `unreadable` and every other row still loads; only a response without a guest list is a failure. An unknown value inside a known field drops that field only, never the row: a newer server must not hide extensions a build already knows.
@@ -83,6 +84,9 @@ The outer frame's activation stays fresh for seconds after a click, and a short 
 ### Why a machine's page unloads when it leaves the screen
 
 This computer's panels stay mounted while hidden, so they keep their state. A machine's page does not: a page in a frame can take the keyboard focus while it is hidden (Firefox, and the Chromium in the desktop app, without any click in it), and no browser tells the app when focus moves from one frame to another, so a hidden page could read what is typed into the in-app browser or another extension's panel, where the keyboard check cannot see. Unloading costs the page what it had not saved to its storage: a half-typed field, its scroll position, and one more read of its document from the machine when it comes back.
+### Why open a run using the panel's project scope
+
+The Workflows panel lists the visible chat directory, project root and known worktrees, so an extension can select a run in that scope without changing chats. A pinned chat's frame keeps its own scope; opening checks both that scope and the window's visible project after the read. A page covering the bottom zone prevents opening a run there. On phones the run opens in the Workflows tab. With a detached side panel, `openWorkflowRun` resolves once the request is forwarded. The detached window runs the action without sending back an open confirmation.
 
 ### Why plan IDs cannot be dot segments
 
@@ -130,7 +134,7 @@ A frame that navigates inside its own document keeps the `srcDoc` it already has
 
 ### Why the iframe bridge follows the server and not the transport
 
-Only the mobile app keeps the guest document mounted when the same server switches between direct and relay connections (`MobileApp.tsx` reconnects without a reset when the runtime key stays the same). There the bridge and its workspace, shell and knowledge subscriptions stay with that document (a knowledge watch ends only when the runtime key changes, `observeGuestKnowledge`), so fresh service requests use the active transport without reloading the guest's in-memory state. The host never resends a guest request on a switch. A different server retires the old bridge before the endpoint changes.
+Only the mobile app keeps the guest document mounted when the same server switches between direct and relay connections (`MobileApp.tsx` reconnects without a reset when the runtime key stays the same). Its workspace, shell, knowledge and workflow subscriptions stay with that document, and fresh service requests use the active transport without reloading the guest's in-memory state. The host never resends a guest request on a switch. A different server retires the old bridge before the endpoint changes.
 
 Web and desktop still reset the app and remount the tree on any endpoint change (`installRuntimeEndpointReset` from `main.tsx`, the endpoint epoch in `App.tsx`), so a guest frame loads again there and Work Status reads its state again after that reset.
 

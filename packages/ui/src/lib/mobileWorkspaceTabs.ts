@@ -94,7 +94,7 @@ export type MobileWorkspaceRequest =
   | { tab: Exclude<MobileWorkspaceTab, 'changes'> }
   | { tab: 'changes'; commit?: { directory: string } };
 
-type MobileWorkspaceOpener = (request: MobileWorkspaceRequest) => void;
+type MobileWorkspaceOpener = (request: MobileWorkspaceRequest, revalidate?: () => Promise<void>) => void | Promise<boolean>;
 
 let workspaceOpener: MobileWorkspaceOpener | null = null;
 
@@ -107,6 +107,10 @@ export const connectMobileWorkspaceOpener = (opener: MobileWorkspaceOpener): (()
 
 export const openMobileWorkspace = (request: MobileWorkspaceRequest): boolean => {
   if (!workspaceOpener) return false;
-  workspaceOpener(request);
+  void workspaceOpener(request);
   return true;
 };
+
+export const openMobileWorkspaceAfterLeave = (request: MobileWorkspaceRequest, revalidate?: () => Promise<void>): Promise<boolean> | null => (
+  workspaceOpener ? workspaceOpener(request, revalidate) ?? Promise.resolve(true) : null
+);

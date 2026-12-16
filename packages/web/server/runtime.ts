@@ -2831,7 +2831,7 @@ async function main(options: WebUiServerOptions = {}) {
     laterPagesRuntime,
     routingRuntime,
     mergeFollowRuntime,
-    workflowRuntime,
+    workflowRuntime, guestWorkflowScope: { resolveProjectId: resolveMemoryProjectId, isEnabled: isWorkflowToolEnabled },
   });
   for (const runtime of [autoReviewRuntime, messageQueueRuntime, dispatchResultsRuntime]) runtime.start();
   for (const runtime of [prWatchRuntime, extensionWaitsRuntime, laterPagesRuntime]) runtime.start(globalMessageStreamHub);

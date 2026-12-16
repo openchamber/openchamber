@@ -239,6 +239,16 @@ export const cancelGuestPageLeave = (): void => {
   pending.resolve({ allowed: false });
 };
 
+export const runAfterGuestPageLeave = async (proceed: () => boolean, revalidate?: () => Promise<void>): Promise<boolean> => {
+  const runtimeKey = getRuntimeKey();
+  const documentToken = getActiveDirtyGuestPage()?.documentToken;
+  const decision = await requestGuestPageLeave();
+  if (!decision.allowed) return false;
+  if (revalidate) await revalidate();
+  if (getRuntimeKey() !== runtimeKey || getActiveDirtyGuestPage()?.documentToken !== documentToken) return false;
+  return decision.run(proceed);
+};
+
 export const guardGuestPageLeave = (proceed: () => void): boolean => {
   const active = getActiveDirtyGuestPage();
   if (!active || approvedDocumentToken === active.documentToken) {

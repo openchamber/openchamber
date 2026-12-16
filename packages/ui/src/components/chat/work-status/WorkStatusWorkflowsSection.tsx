@@ -88,7 +88,7 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
                 label={run.name}
                 labelDir="auto"
                 tooltip={run.error ?? run.description}
-                onClick={() => openWorkflowRunInPanel(directory, sessionId, run.id)}
+                 onClick={() => void openWorkflowRunInPanel(directory, sessionId, run.id)}
                 ariaLabel={[t('chat.workStatus.workflow.openRun', { name: run.name }), t(look.labelKey)].join('. ')}
                 value={run.state === 'awaiting-approval' ? (
                   <>

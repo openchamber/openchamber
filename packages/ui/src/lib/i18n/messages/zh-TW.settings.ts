@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -17,6 +18,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode.none': '不儲存',
   'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': '僅儲存貼上的圖片',
   'settings.openchamber.visual.field.attachmentSaveMode.all': '所有附件',
+  ...workflowRunsSettingsI18n['zh-TW'],
   'settings.machines.title': "機器",
   'settings.machines.description': "執行 OpenChamber 的其他電腦。它們的工作階段會顯示在此視窗中；在桌面版中，你也可以將視窗切換到它們，或在獨立視窗中開啟。",
   'settings.machines.empty': "還沒有機器。可使用機器的配對連結、位址和密碼，或透過 SSH 新增。",

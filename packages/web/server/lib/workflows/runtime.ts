@@ -100,10 +100,20 @@ export const createWorkflowRuntime = ({
 
   const removedRuns = new Set<string>();
 
+  const announceRemoval = ({ id, parentSessionId }: Pick<WorkflowRun, 'id' | 'parentSessionId'>) => {
+    clearTimeout(broadcastTimers.get(id));
+    broadcastTimers.delete(id);
+    broadcast({ type: 'openchamber:workflow-run-removed', properties: { runId: id, parentSessionId } });
+  };
+
+  const saveRun = async (run: WorkflowRun) => {
+    for (const pruned of await store.save(run)) announceRemoval(pruned);
+  };
+
   const persist = async (run: WorkflowRun, options?: { immediate?: boolean }) => {
     if (removedRuns.has(run.id)) return;
     try {
-      await store.save(run);
+      await saveRun(run);
     } catch {
       throw new OpenChamberControlError('Could not save workflow run', 500);
     }
@@ -299,7 +309,7 @@ export const createWorkflowRuntime = ({
       const previous = record.delivered;
       record.delivered = { turn, outcome, usage };
       try {
-        await store.save(run);
+        await saveRun(run);
       } catch (error) {
         record.delivered = previous;
         throw error;
@@ -494,9 +504,7 @@ export const createWorkflowRuntime = ({
       if (report) run.report = report;
       throw error;
     }
-    clearTimeout(broadcastTimers.get(run.id));
-    broadcastTimers.delete(run.id);
-    broadcast({ type: 'openchamber:workflow-run-removed', properties: { runId: run.id, parentSessionId: run.parentSessionId } });
+    announceRemoval(run);
     return { runId: run.id, removed: true };
   };
 

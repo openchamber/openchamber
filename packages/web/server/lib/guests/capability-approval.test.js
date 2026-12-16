@@ -10,11 +10,11 @@ import { registerGuestRoutes } from './routes.js';
 const roots = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true }))); });
 
-const writeManifest = (packageRoot, urlSchemes) => fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({ name: 'app-links', version: '1.0.0', openchamber: {
+const writeManifest = (packageRoot, urlSchemes, capabilities = ['files']) => fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({ name: 'app-links', version: '1.0.0', openchamber: {
   apiVersion: 1, contributes: {
     panel: { id: 'app-links', name: 'App Links', icon: 'apps' },
     background: { entry: 'index.html' },
-    capabilities: ['files'],
+    capabilities,
     urlSchemes,
   },
 } }));
@@ -55,4 +55,18 @@ test('an approval from a dialog that showed an older scheme list is refused with
   expect(await grants(app)).toEqual(before);
   await request(app).put('/api/guests/app-links/capabilities').send({ granted: requested, urlSchemes: ['zoommtg', 'slack'] }).expect(200);
   expect(await grants(app)).toEqual(requested);
+});
+
+test('adding workflow reads requires a fresh server approval', async () => {
+  const { app, packageRoot, requested } = await installed();
+  const approval = { granted: requested, urlSchemes: ['slack'] };
+  await request(app).put('/api/guests/app-links/capabilities').send(approval).expect(200);
+  await writeManifest(packageRoot, ['slack'], ['files', 'workflows']);
+  invalidateGuestCatalog();
+
+  await request(app).put('/api/guests/app-links/capabilities').send(approval).expect(400, { error: 'invalid-request' });
+  expect(await grants(app)).not.toContain('workflows');
+
+  await request(app).put('/api/guests/app-links/capabilities').send({ ...approval, granted: [...requested, 'workflows'] }).expect(200);
+  expect(await grants(app)).toContain('workflows');
 });
