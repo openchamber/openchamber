@@ -785,7 +785,6 @@ let exitOnShutdown = true;
 let uiAuthController: BootstrapResult['uiAuthController'] | null = null;
 let spacesHost: Awaited<ReturnType<typeof createSpacesHost>> | null = null;
 let activeTunnelController: ReturnType<TunnelWiringDependencies['getActiveTunnelController']> = null;
-let globalWatcherStartPromise: ReturnType<typeof openCodeWatcherRuntime.start> | null = null;
 const tunnelProviderRegistry = createTunnelProviderRegistry([
   createCloudflareTunnelProvider(),
   createNgrokTunnelProvider(),
@@ -2165,16 +2164,7 @@ const openChamberControlService = createOpenChamberControlService({
 });
 
 const ensureGlobalWatcherStarted = async () => {
-  if (globalWatcherStartPromise) {
-    return globalWatcherStartPromise;
-  }
-
-  globalWatcherStartPromise = openCodeWatcherRuntime.start().catch((error) => {
-    globalWatcherStartPromise = null;
-    throw error;
-  });
-
-  return globalWatcherStartPromise;
+  if (!isShuttingDown) await openCodeWatcherRuntime.start();
 };
 const bootstrapOpenCodeAtStartup = async (...args: Parameters<typeof openCodeLifecycleRuntime.bootstrapOpenCodeAtStartup>) => {
   await openCodeLifecycleRuntime.bootstrapOpenCodeAtStartup(...args);
