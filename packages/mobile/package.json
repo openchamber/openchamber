@@ -7,6 +7,7 @@
     "build": "bun run --cwd ../web build && bun run build:assets",
     "build:assets": "node scripts/prepare-web-assets.mjs",
     "sync": "node scripts/with-mobile-env.mjs \"bun run build && cap sync\"",
+    "sync:assets": "node scripts/with-mobile-env.mjs \"bun run build:assets && cap sync\"",
     "add:ios": "cap add ios",
     "add:android": "cap add android",
     "build:android:debug": "node scripts/with-mobile-env.mjs \"bun run sync && ./android/gradlew -p android assembleDebug\"",

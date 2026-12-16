@@ -17,6 +17,11 @@ This package owns the browser build, Vite plugins, development launchers and web
 - `build:server` emits JavaScript, declarations and inline-source maps into
   `build/{server,bin}`. The UI build owns `dist` and cannot erase server output.
   `build` and `prepack` run the server build; development and tests read sources.
+- The shared release artifact contains only `build/{server,bin}` and `dist`.
+  The producer uses the SDK built by `bun install` and skips the separate web
+  OpenCode bundle. Consumers keep their own installed dependencies and SDK.
+  Restoration checks the source commit, web version and archive checksum;
+  consumers that request the artifact fail if verification or extraction fails.
 - The server compiler program is checked before type-checking or deleting the
   previous build. Only implementation sources physically inside this package
   may participate; dependency declarations can remain external.

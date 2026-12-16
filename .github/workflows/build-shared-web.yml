@@ -1,0 +1,76 @@
+name: Build shared web assets
+on:
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
+      app_version:
+        type: string
+        default: ''
+    outputs:
+      artifact_id:
+        value: ${{ jobs.build.outputs.artifact_id }}
+      web_digest:
+        value: ${{ jobs.build.outputs.web_digest }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ github.repository == 'openchamber/openchamber' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      web_digest: ${{ steps.bundle.outputs.web_digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Install dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: bun install --frozen-lockfile
+
+      - name: Set the Canary version
+        if: inputs.app_version != ''
+        env:
+          VERSION: ${{ inputs.app_version }}
+        run: |
+          npm pkg set version="$VERSION" \
+            --workspace @openchamber/electron \
+            --workspace @openchamber/web \
+            --workspace @openchamber/ui \
+            --include-workspace-root
+
+      - name: Build portable web outputs
+        id: bundle
+        env:
+          OPENCHAMBER_SKIP_BUNDLED_OPENCODE_SERVER: '1'
+        run: |
+          set -euo pipefail
+          bun run build:web
+          test -s packages/web/dist/index.html
+          test -s packages/web/dist/mobile.html
+          mkdir -p "$RUNNER_TEMP/shared-web"
+          tar -cf "$RUNNER_TEMP/shared-web/web.tar" packages/web/build/server packages/web/build/bin packages/web/dist
+          git rev-parse HEAD > "$RUNNER_TEMP/shared-web/source"
+          node -p "require('./packages/web/package.json').version" > "$RUNNER_TEMP/shared-web/version"
+          (cd "$RUNNER_TEMP/shared-web"; sha256sum web.tar > web.sha256)
+          read -r digest _ < "$RUNNER_TEMP/shared-web/web.sha256"
+          echo "web_digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: shared-web-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/shared-web/
+          if-no-files-found: error
