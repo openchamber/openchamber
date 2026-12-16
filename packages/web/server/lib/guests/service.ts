@@ -126,6 +126,13 @@ export const beginGuestServiceHost = ({ registryDir = null, readSettings = noSet
   };
 };
 
+export const beginGuestServiceHostWithDeferredSweep = (options: Parameters<typeof beginGuestServiceHost>[0]) => {
+  let startSweep: (signal: AbortSignal) => void = () => {};
+  const orphanSignal = new Promise<AbortSignal>((resolve) => { startSweep = resolve; });
+  beginGuestServiceHost({ ...options, orphanSignal });
+  return startSweep;
+};
+
 export const readGuestServiceLocale = async (requested?: string): Promise<string> => {
   if (isOpenChamberLocale(requested)) return requested;
   const { locale: configured } = await hostLifecycle.readSettings().catch(() => ({ locale: undefined }));
