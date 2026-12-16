@@ -53,6 +53,7 @@ function createSseResponse({ blocks = [], signal, holdOpen = false }) {
     body: {
       getReader() {
         return {
+          async cancel() {},
           async read() {
             if (index < blocks.length) {
               const next = blocks[index++];
@@ -214,6 +215,7 @@ describe('rebindUpstream (#2638)', () => {
           ok: true,
           body: {
             getReader: () => ({
+              async cancel() {},
               async read() {
                 if (!sent) {
                   sent = true;

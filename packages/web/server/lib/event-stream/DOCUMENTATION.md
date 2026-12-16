@@ -131,6 +131,10 @@ JavaScript subscribers can return incidental values, such as the length returned
 
 The runtime imports the `ws` constructor at runtime and its socket types from `shared/websocket-contracts.js`. The shared declaration includes disabled client tracking, so shutdown checks the client collection inside the existing catch boundary. An absent collection still skips server close and clears the broadcast clients. Request URLs retain a string guard at the HTTP boundary; internal routing options use their declared string-or-null contract. Broadcaster payloads remain generic because serialization also accepts caller-owned objects with `toJSON`.
 
+### Why an upstream reader cancels its response before reconnecting
+
+A read or callback can fail while the upstream response is still open. Each attempt cancels its own reader, or the response body if no reader was acquired, so a later attempt cannot leave the old connection behind when it replaces the abort controller.
+
 ### Why a managed restart rebinds readers and does not wait for them to notice
 A managed OpenCode restart can land on a new port while the old process, or an orphaned survivor of it, still holds the previous one. An SSE reader stays pinned to the URL it connected to and a healthy stream never notices, so the UI would stop receiving events until the app restarts (#2638). `rebindUpstream` restarts the shared hub, which re-dials `buildOpenCodeUrl` and reads the current port on its next attempt, and closes the directory-scoped client sockets. Those clients reconnect with `Last-Event-ID` and establish the stream against the new port. The runtime tracks directory sockets because a per-connection reader otherwise keeps streaming from the orphaned process. Each reader the hub starts carries a generation, and callbacks of a stopped one change nothing: the old reader's loop can end after the replacement connected, and its late disconnect would otherwise mark the live upstream lost, so clients would hear `upstream-unavailable` while events still flowed.
 
@@ -145,7 +149,7 @@ The busy status goes out with `session.execution.started`, before any event says
 - Keep global replay bounded; do not turn it into an unbounded event log.
 
 ## Testing
-- Run `bunx vitest run server/lib/event-stream` from `packages/web` for the whole module, including `delta-coalescer.test.js` and the resume-from-any-cursor cases in `global-hub.test.js`.
+- Run `bunx vitest run server/lib/event-stream server/lib/opencode/watcher.test.js` from `packages/web` for the whole module and the watcher that shares its upstream reader.
 - Run `bun test packages/web/server/lib/event-stream/protocol.test.js`
 - Run `bun test packages/web/server/lib/event-stream/translate-v2.test.js`
 - Run `bun test packages/web/server/lib/event-stream/upstream-reader.test.js`

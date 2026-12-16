@@ -96,6 +96,7 @@ function createSseResponse({ blocks = [] } = {}) {
     body: {
       getReader() {
         return {
+          async cancel() {},
           async read() {
             if (index < blocks.length) {
               return { value: encoder.encode(blocks[index++]), done: false };
