@@ -128,10 +128,30 @@ describe('createSpaceSessionIndex', () => {
     expect(index.snapshot()[1]).toEqual({ spaceId: OTHER, state: 'unknown', records: [] });
   });
 
-  it('marks a list that had more pages than were read as partial', () => {
+  it('keeps existing claims across a partial list without calling omitted sessions listed', () => {
     const index = createSpaceSessionIndex({ logger: quiet });
-    index.acceptSpaceList(ID, [record('s1', `/spaces/${ID}/repo`)], { complete: false });
+    const directory = `/spaces/${ID}/repo`;
+    index.acceptSpaceList(ID, [record('older', directory), record('deleted', directory), record('host', directory)], { complete: true });
+    index.acceptSpaceList(ID, [record('newer', directory)], { complete: false });
     expect(index.snapshot()[0].state).toBe('partial');
+    expect(index.snapshot()[0].records.map(({ id }) => id)).toEqual(['newer']);
+    expect(index.claimedBy('older')).toBe(ID);
+    expect(index.claimedBy('unknown')).toBeNull();
+    expect(index.acceptSpaceEvent(OTHER, { type: 'session.created', data: { sessionID: 'older', location: { directory: `/spaces/${OTHER}/repo` } } })).toBe(false);
+    expect(index.acceptSpaceList(OTHER, [record('older', `/spaces/${OTHER}/repo`)], { complete: false }).records).toEqual([]);
+    expect(index.claimedBy('older')).toBe(ID);
+
+    expect(index.acceptSpaceEvent(ID, { type: 'session.deleted', data: { sessionID: 'deleted' } })).toBe(true);
+    expect(index.claimedBy('deleted')).toBeNull();
+    index.observeHostRecords([record('host', '/home/me')]);
+    expect(index.claimedBy('host')).toBeNull();
+    expect(index.acceptSpaceList(ID, [record('host', directory)], { complete: false }).records).toEqual([]);
+    index.acceptSpaceList(ID, [record('newer', directory)], { complete: true });
+    expect(index.claimedBy('older')).toBeNull();
+    index.acceptSpaceList(OTHER, [record('older', `/spaces/${OTHER}/repo`)], { complete: true });
+    expect(index.claimedBy('older')).toBe(OTHER);
+    index.forget(OTHER);
+    expect(index.claimedBy('older')).toBeNull();
   });
 
   it('drops the catalog events of OpenCode\'s own locations inside the space without a log line', () => {

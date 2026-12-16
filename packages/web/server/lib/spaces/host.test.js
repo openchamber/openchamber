@@ -379,6 +379,7 @@ describe('createSpacesHost: sessions and events', () => {
     first.state.heldLists[1]('fail');
     first.state.heldLists = null;
     expect((await later).spaces[0].state).toBe('stale');
+    expect(host.index.claimedBy('a1')).toBe(ID);
     const readsBefore = first.state.listRequests;
     expect((await host.mergeSessionList(hostList)).spaces[0].state).toBe('complete');
     expect(first.state.listRequests).toBeGreaterThan(readsBefore);
@@ -476,6 +477,7 @@ describe('createSpacesHost: a place that cannot be asked', () => {
     await host.startEvents(hub);
     await sleep(1_500);
     expect(space.state.eventStreams.length).toBe(0);
+    expect(host.index.claimedBy('a1')).toBe(ID);
     // Nothing was asked of the space meanwhile: no connection for its sessions, its events or a request.
     const app = express();
     app.use(host.middleware);

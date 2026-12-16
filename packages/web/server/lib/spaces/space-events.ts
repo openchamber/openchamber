@@ -17,10 +17,10 @@ type RequestInside = ReturnType<typeof createSpaceDispatcher>['requestInside'];
 type WithSpace<Event extends { properties: object }> = Omit<Event, 'properties'> & { properties: Event['properties'] & { spaceId: string } };
 type UiEvent =
   | { type: 'openchamber:space-queue-stream'; properties: { spaceId: string; status: 'connected' } }
+  | { type: typeof LEAD_OVERVIEW_CHANGED; properties: { sessionId: string; spaceId: string } }
   | { type: typeof TERMINAL_SESSIONS_CHANGED; properties: { spaceId: string } }
   | WithSpace<z.infer<typeof queueUpdateSchema>>
-  | WithSpace<z.infer<typeof autoReviewUpdateSchema>>
-  | { type: typeof LEAD_OVERVIEW_CHANGED; properties: { sessionId: string; spaceId: string } };
+  | WithSpace<z.infer<typeof autoReviewUpdateSchema>>;
 
 export interface SpaceEventSourcesOptions {
   requestInside: RequestInside;
@@ -42,13 +42,14 @@ const CONTROL_PATH = '/api/openchamber/events';
 const STATUS_PATH = '/api/sessions/status';
 const QUEUE_UPDATED = 'openchamber:message-queue.updated';
 const AUTO_REVIEW_UPDATED = 'openchamber:auto-review.updated';
-const TERMINAL_SESSIONS_CHANGED = 'openchamber:terminal-sessions-changed';
 const LEAD_OVERVIEW_CHANGED = 'openchamber:lead-overview-changed';
+const TERMINAL_SESSIONS_CHANGED = 'openchamber:terminal-sessions-changed';
 const SPACE_PROGRESS = 'openchamber:space-progress';
 const SPACE_STATE_STALL_TIMEOUT_MS = UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS;
 const STATUS_TIMEOUT_MS = 10_000;
 
 const eventPayloadSchema = z.object({ location: z.object({ directory: z.string() }).passthrough().optional() }).passthrough();
+const leadOverviewChangedSchema = z.object({ properties: z.object({ sessionId: z.string().min(1) }) });
 export const queueUpdateSchema = z.object({
   type: z.literal(QUEUE_UPDATED),
   properties: z.object({
@@ -74,7 +75,6 @@ const autoReviewRunSchema = z.object({
   error: z.string().transform((error) => error.slice(0, 2_000)).optional(),
   dispute: z.string().transform((dispute) => dispute.slice(0, 2_000)).optional(),
 });
-const leadOverviewChangedSchema = z.object({ properties: z.object({ sessionId: z.string().min(1) }) });
 export const autoReviewUpdateSchema = z.object({
   type: z.literal(AUTO_REVIEW_UPDATED),
   properties: z.object({
@@ -184,16 +184,17 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
         const type = payloadType(payload) ? payload.type : undefined;
         if (type === QUEUE_UPDATED) forwardQueueUpdate(spaceId, payload);
         else if (type === AUTO_REVIEW_UPDATED) forwardAutoReviewUpdate(spaceId, payload);
-        else if (type === TERMINAL_SESSIONS_CHANGED) terminalNotices.note(spaceId);
         else if (type === LEAD_OVERVIEW_CHANGED) {
-          const sessionId = leadOverviewChangedSchema.safeParse(payload).data?.properties.sessionId;
-          if (!sessionId || !speaksFor(spaceId, 'a lead overview change', sessionId)) return;
+          const parsed = leadOverviewChangedSchema.safeParse(payload);
+          if (!parsed.success) return;
+          const { sessionId } = parsed.data.properties;
+          if (!speaksFor(spaceId, 'a lead overview change', sessionId)) return;
           if (index.claimedBy(sessionId) !== spaceId) {
             logger.warn?.(`[spaces] dropped a lead overview change of space ${spaceId}: space_session_unclaimed`);
             return;
           }
-          broadcastUiEvent({ type: LEAD_OVERVIEW_CHANGED, properties: { sessionId, spaceId } });
-        }
+          broadcastUiEvent({ type, properties: { sessionId, spaceId } });
+        } else if (type === TERMINAL_SESSIONS_CHANGED) terminalNotices.note(spaceId);
         else if (type === SPACE_TASK_TITLE_EVENT && onTaskTitle) {
           const proposal = titleProposalSchema.safeParse(payload);
           if (!proposal.success || proposal.data.properties.spaceId !== spaceId) return;
@@ -208,10 +209,11 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
     if (sources.stop(spaceId)) bumpTitle(spaceId);
   };
 
+  let followedSpaces = new Set<string>();
   return {
     sync(spaceIds: Iterable<string>, { paused = new Set<string>() }: { paused?: ReadonlySet<string> } = {}) {
       const wanted = new Set(spaceIds);
-      for (const spaceId of sources.keys()) {
+      for (const spaceId of followedSpaces) {
         if (!wanted.has(spaceId)) {
           stop(spaceId);
           index.forget(spaceId);
@@ -219,6 +221,7 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
           stop(spaceId);
         }
       }
+      followedSpaces = wanted;
       for (const spaceId of wanted) {
         if (!paused.has(spaceId)) sources.start(spaceId);
       }
