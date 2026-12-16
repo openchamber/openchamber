@@ -1,4 +1,4 @@
-Temporary OpenChamber patch for @codemirror/view 6.44.2 (issue #5746).
+Temporary OpenChamber patch for @codemirror/view 6.44.3 (issue #5746).
 
 An iOS keyboard cleaning up dictation inserts a paragraph DIV and keeps writing
 into it. Since 6.44 CodeMirror defers reading such a paragraph by one frame,
@@ -13,10 +13,10 @@ bumping @codemirror/view before then, carry it over and rerun
 packages/ui/src/components/chat/composer/editor/__tests__/iosNativeParagraph.test.ts.
 
 diff --git a/dist/index.cjs b/dist/index.cjs
-index a16387f46d565aa3716de5650757b6d593683207..b29f7228207a98122d847f8c23559aa2f3bb441c 100644
+index 472714603988533bff6a1ff122b5035962f80a84..d3941babc207c6750301101e475d60ee1f1004c8 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -7288,6 +7288,7 @@ class DOMObserver {
+@@ -7331,6 +7331,7 @@ class DOMObserver {
          // Set when a selection change is detected, cleared on flush
          this.selectionChanged = false;
          this.delayedFlush = -1;
@@ -24,7 +24,7 @@ index a16387f46d565aa3716de5650757b6d593683207..b29f7228207a98122d847f8c23559aa2
          this.resizeTimeout = -1;
          this.queue = [];
          this.delayedAndroidKey = null;
-@@ -7320,8 +7321,15 @@ class DOMObserver {
+@@ -7363,8 +7364,15 @@ class DOMObserver {
                      m.type == "characterData" && m.oldValue.length > m.target.nodeValue.length))
                  this.flushSoon();
              else if (browser.ios && mutations.some(m => m.type == "childList" &&
@@ -41,7 +41,7 @@ index a16387f46d565aa3716de5650757b6d593683207..b29f7228207a98122d847f8c23559aa2
              else
                  this.flush();
          });
-@@ -7504,6 +7512,10 @@ class DOMObserver {
+@@ -7555,6 +7563,10 @@ class DOMObserver {
          }
      }
      ignore(f) {
@@ -52,7 +52,7 @@ index a16387f46d565aa3716de5650757b6d593683207..b29f7228207a98122d847f8c23559aa2
          if (!this.active)
              return f();
          try {
-@@ -7598,6 +7610,7 @@ class DOMObserver {
+@@ -7649,6 +7661,7 @@ class DOMObserver {
          return this.queue;
      }
      processRecords() {
@@ -60,7 +60,7 @@ index a16387f46d565aa3716de5650757b6d593683207..b29f7228207a98122d847f8c23559aa2
          let records = this.pendingRecords();
          if (records.length) {
              this.queue = [];
-@@ -8236,7 +8249,7 @@ class EditorView {
+@@ -8295,7 +8308,7 @@ class EditorView {
                  if (dispatchFocus && this.state == dispatchFocus.startState)
                      this.dispatch(dispatchFocus);
                  if (domChange) {
@@ -69,7 +69,7 @@ index a16387f46d565aa3716de5650757b6d593683207..b29f7228207a98122d847f8c23559aa2
                          dispatchKey(this.contentDOM, pendingKey.key, pendingKey.keyCode);
                  }
              });
-@@ -8336,7 +8349,8 @@ class EditorView {
+@@ -8399,7 +8412,8 @@ class EditorView {
              return;
          }
          this.measureScheduled = 0; // Prevent requestMeasure calls from scheduling another animation frame
@@ -80,10 +80,10 @@ index a16387f46d565aa3716de5650757b6d593683207..b29f7228207a98122d847f8c23559aa2
          let updated = null;
          let scroll = this.viewState.scrollParent, scrollOffset = this.viewState.getScrollOffset();
 diff --git a/dist/index.js b/dist/index.js
-index 66dd7d59910ead8521b4f287baa4d51b0ae2632b..681b1c4f479943eab48471f6032f5b3764f83706 100644
+index 71fdc3208232c21d0133c49f8f67f8be66557395..8176ca86a7fa5765109d7a9162658f1c167fe485 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -7283,6 +7283,7 @@ class DOMObserver {
+@@ -7326,6 +7326,7 @@ class DOMObserver {
          // Set when a selection change is detected, cleared on flush
          this.selectionChanged = false;
          this.delayedFlush = -1;
@@ -91,7 +91,7 @@ index 66dd7d59910ead8521b4f287baa4d51b0ae2632b..681b1c4f479943eab48471f6032f5b37
          this.resizeTimeout = -1;
          this.queue = [];
          this.delayedAndroidKey = null;
-@@ -7315,8 +7316,15 @@ class DOMObserver {
+@@ -7358,8 +7359,15 @@ class DOMObserver {
                      m.type == "characterData" && m.oldValue.length > m.target.nodeValue.length))
                  this.flushSoon();
              else if (browser.ios && mutations.some(m => m.type == "childList" &&
@@ -108,7 +108,7 @@ index 66dd7d59910ead8521b4f287baa4d51b0ae2632b..681b1c4f479943eab48471f6032f5b37
              else
                  this.flush();
          });
-@@ -7499,6 +7507,10 @@ class DOMObserver {
+@@ -7550,6 +7558,10 @@ class DOMObserver {
          }
      }
      ignore(f) {
@@ -119,7 +119,7 @@ index 66dd7d59910ead8521b4f287baa4d51b0ae2632b..681b1c4f479943eab48471f6032f5b37
          if (!this.active)
              return f();
          try {
-@@ -7593,6 +7605,7 @@ class DOMObserver {
+@@ -7644,6 +7656,7 @@ class DOMObserver {
          return this.queue;
      }
      processRecords() {
@@ -127,7 +127,7 @@ index 66dd7d59910ead8521b4f287baa4d51b0ae2632b..681b1c4f479943eab48471f6032f5b37
          let records = this.pendingRecords();
          if (records.length) {
              this.queue = [];
-@@ -8231,7 +8244,7 @@ class EditorView {
+@@ -8290,7 +8303,7 @@ class EditorView {
                  if (dispatchFocus && this.state == dispatchFocus.startState)
                      this.dispatch(dispatchFocus);
                  if (domChange) {
@@ -136,7 +136,7 @@ index 66dd7d59910ead8521b4f287baa4d51b0ae2632b..681b1c4f479943eab48471f6032f5b37
                          dispatchKey(this.contentDOM, pendingKey.key, pendingKey.keyCode);
                  }
              });
-@@ -8331,7 +8344,8 @@ class EditorView {
+@@ -8394,7 +8407,8 @@ class EditorView {
              return;
          }
          this.measureScheduled = 0; // Prevent requestMeasure calls from scheduling another animation frame
