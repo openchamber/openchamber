@@ -18,6 +18,7 @@ const seedScope = (partial: Partial<QuotaScope>) => useQuotaStore.setState((stat
   scopes: { ...state.scopes, [quotaScopeKey(null)]: { ...quotaScopeOf(state), ...partial } },
 }));
 const loadUsageSection = async () => (await import('./WorkStatusUsageSection')).WorkStatusUsageSection;
+const isRemoteLogo = (url: URL) => url.origin === 'https://models.dev' && url.pathname.startsWith('/logos/');
 
 const withWebRuntime = async (node: React.ReactNode) => {
   const { createWebAPIs } = await import('../../../../../web/src/api/index');
@@ -125,7 +126,9 @@ test('provider folds are independent, remembered, and leave the active headline 
   const dropdownProviderIds = results.map(({ providerId }) => providerId);
   const requests: string[] = [];
   const network = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-    const path = new URL(input instanceof Request ? input.url : input.toString(), dom.location.href).pathname;
+    const url = new URL(input instanceof Request ? input.url : input.toString(), dom.location.href);
+    if (isRemoteLogo(url)) return new Response(null, { status: 404 });
+    const path = url.pathname;
     requests.push(path);
     if (path === '/api/quota/providers') return Response.json({ providers: dropdownProviderIds });
     const answer = results.find(({ providerId }) => path === `/api/quota/${providerId}`);
@@ -507,6 +510,7 @@ test('Reconnect on a local account opens Providers on this computer, not the mac
   const requests: string[] = [];
   const network = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = new URL(input instanceof Request ? input.url : input.toString(), dom.location.href);
+    if (isRemoteLogo(url)) return new Response(null, { status: 404 });
     requests.push(url.pathname);
     if (url.pathname === '/api/quota/accounts/readable') return Response.json({ readable: { codex: 2 } });
     if (url.pathname === '/api/quota/accounts/usage') {

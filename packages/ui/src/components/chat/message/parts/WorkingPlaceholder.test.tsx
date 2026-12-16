@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, jest, spyOn, test } from 'bun:test';
+import { setImmediate } from 'node:timers';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Window } from 'happy-dom';
@@ -57,7 +58,6 @@ describe('WorkingPlaceholder provider mark', () => {
   });
 
   test('a failed remote logo leaves the chip empty and unannounced through retries', async () => {
-    const realSetTimeout = setTimeout;
     jest.useFakeTimers();
     const requests = spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 503 }));
     useUIStore.setState({ customProviderIcons: {} });
@@ -84,7 +84,7 @@ describe('WorkingPlaceholder provider mark', () => {
       for (const delay of [1_500, 5_000, 30_000]) {
         await act(async () => {
           jest.advanceTimersByTime(delay);
-          await new Promise((resolve) => realSetTimeout(resolve, 0));
+          await new Promise<void>((resolve) => setImmediate(resolve));
         });
         expectEmptyMark();
       }

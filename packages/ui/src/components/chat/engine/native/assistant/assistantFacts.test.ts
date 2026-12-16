@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, jest, spyOn, test } from 'bun:test';
+import { setImmediate } from 'node:timers';
 
 import type { I18nContextValue } from '@/lib/i18n/react-context';
 import type { NativeContext } from '../types';
@@ -11,8 +12,7 @@ let getDeviceInfo: typeof import('@/lib/device')['getDeviceInfo'];
 let logoStatus = 503;
 let requests = 0;
 let restoreDecode: () => void;
-const realSetTimeout = setTimeout;
-const settle = () => new Promise((resolve) => realSetTimeout(resolve, 0));
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 beforeEach(async () => {
     logoStatus = 503;
@@ -25,6 +25,9 @@ beforeEach(async () => {
                 status: logoStatus,
                 headers: { 'content-type': 'image/png' },
             });
+        }
+        if (new URL(url, 'http://localhost').pathname.endsWith('/location')) {
+            return Response.json({ directory: '/project', project: { directory: '/project' } });
         }
         return Response.json([]);
     });

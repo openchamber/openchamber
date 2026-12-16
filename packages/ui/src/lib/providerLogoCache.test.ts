@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, jest, mock, spyOn, test } from 'bun:test';
+import { setImmediate } from 'node:timers';
 import { Window } from 'happy-dom';
 import { getCachedProviderLogo, subscribeProviderLogo } from './providerLogoCache';
 
-const realSetTimeout = setTimeout;
-const settle = () => new Promise((resolve) => realSetTimeout(resolve, 0));
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 const urlFor = (name: string) => `https://models.dev/logos/${name}.svg`;
 let browser: Window;
 let release: (() => void) | undefined;

@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { setImmediate } from 'node:timers';
 import { pathToFileURL } from 'node:url';
 import React, { act } from 'react';
 import { plugin } from 'bun';
@@ -45,8 +46,7 @@ const { preloadProviderLogos } = await import('@/hooks/useProviderLogo');
 const { ProviderLogo } = await import('./ProviderLogo');
 
 const originalFetch = globalThis.fetch;
-const realSetTimeout = setTimeout;
-const settle = () => act(async () => { await new Promise((resolve) => realSetTimeout(resolve, 0)); });
+const settle = () => act(async () => { await new Promise<void>((resolve) => setImmediate(resolve)); });
 const remoteImage = () => new Response('remote mark', { headers: { 'content-type': 'image/png' } });
 const REMOTE_SRC = `data:image/png;base64,${btoa('remote mark')}`;
 const requests: string[] = [];
