@@ -133,7 +133,7 @@ describe('useComposerFileIntake with office documents', () => {
         for (const spy of spies.splice(0)) spy.mockRestore();
         useUIStore.getState().setDocumentAttachBehavior('ask');
         await act(async () => root.unmount());
-        useUIStore.getState().setSavePastedImagesAsFiles(false);
+        useUIStore.getState().setAttachmentSaveMode('none');
         windowInstance.close();
     });
 
@@ -200,10 +200,10 @@ describe('useComposerFileIntake with office documents', () => {
         expect(infoToasts).toEqual(['chat.fileAttachment.toast.documentAttachedAsPath{"name":"huge.docx"}']);
     });
 
-    describe('with "Save pasted images as files" on', () => {
+    describe('with "Only pasted images" selected', () => {
         const png = () => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'image.png', { type: 'image/png' });
         const paste = async () => {
-            await act(async () => { useUIStore.getState().setSavePastedImagesAsFiles(true); });
+            await act(async () => { useUIStore.getState().setAttachmentSaveMode('pasted-images'); });
             await act(async () => { await intake?.attachFilesWithCitation([png()], 'look'); });
         };
 

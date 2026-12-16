@@ -13,6 +13,10 @@ import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 export const settingsDict = {
+  'settings.openchamber.visual.field.attachmentSaveMode': '將附件儲存為檔案',
+  'settings.openchamber.visual.field.attachmentSaveMode.none': '不儲存',
+  'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': '僅儲存貼上的圖片',
+  'settings.openchamber.visual.field.attachmentSaveMode.all': '所有附件',
   'settings.machines.title': "機器",
   'settings.machines.description': "執行 OpenChamber 的其他電腦。它們的工作階段會顯示在此視窗中；在桌面版中，你也可以將視窗切換到它們，或在獨立視窗中開啟。",
   'settings.machines.empty': "還沒有機器。可使用機器的配對連結、位址和密碼，或透過 SSH 新增。",
@@ -2523,6 +2527,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.showSplitAssistantMessageActionsTooltip': '在同一則回覆中，如果助理文字區塊後方還有工具呼叫，則顯示「複製回答」「儲存為圖片」和「朗讀」操作。',
   'settings.openchamber.visual.field.allowPromptingSubagentSessionsAria': '允許向子 Agent 工作階段傳送提示',
   'settings.openchamber.visual.field.allowPromptingSubagentSessions': '允許向子 Agent 工作階段傳送提示',
+  'settings.openchamber.visual.field.saveAllAttachmentsAsFiles': '將所有附件儲存為檔案',
+  'settings.openchamber.visual.field.saveAllAttachmentsAsFilesInfo': '傳送訊息或將訊息加入佇列時，會在執行 OpenCode 的裝置上暫存每個附件的副本。Agent 會收到檔案路徑以及模型能讀取的內容。',
   'settings.openchamber.visual.field.savePastedImagesAsFiles': '將貼上的圖片儲存為檔案',
   'settings.openchamber.visual.field.savePastedImagesAsFilesInfo': '貼上或附加的圖片會儲存到執行 OpenCode 的機器上，並把路徑放進訊息，Agent 可以開啟、傳送或編輯該檔案。無法讀取圖片的模型即使在此設定關閉時，也會以路徑形式收到圖片。',
   'settings.openchamber.visual.field.keepModelOnAgentSwitch': '切換 Agent 時保留模型與思考等級',

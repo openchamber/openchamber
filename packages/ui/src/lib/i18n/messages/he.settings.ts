@@ -13,6 +13,10 @@ import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 export const settingsDict = {
+  'settings.openchamber.visual.field.attachmentSaveMode': 'שמירת קבצים מצורפים כקבצים',
+  'settings.openchamber.visual.field.attachmentSaveMode.none': 'לא לשמור',
+  'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'רק תמונות שהודבקו',
+  'settings.openchamber.visual.field.attachmentSaveMode.all': 'כל הקבצים המצורפים',
   'settings.machines.title': "מחשבים",
   'settings.machines.description': "מחשבים אחרים שמריצים OpenChamber. הסשנים שלהם מופיעים בחלון הזה, ובאפליקציית שולחן העבודה אפשר גם להעביר אליהם חלון או לפתוח אותם בחלון נפרד.",
   'settings.machines.empty': "אין עדיין מחשבים. אפשר להוסיף מחשב באמצעות קישור הצימוד שלו, הכתובת והסיסמה שלו או SSH.",
@@ -2672,6 +2676,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.showSplitAssistantMessageActionsTooltip': 'הצגת העתקת תשובה, שמירה כתמונה והקראה בקול גם בבלוקי טקסט של העוזר שמופיעים לפני קריאות לכלים בהמשך אותה תגובה.',
   'settings.openchamber.visual.field.allowPromptingSubagentSessionsAria': 'אפשר שליחת הנחיות להפעלות של סוכני משנה',
   'settings.openchamber.visual.field.allowPromptingSubagentSessions': 'אפשר שליחת הנחיות להפעלות של סוכני משנה',
+  'settings.openchamber.visual.field.saveAllAttachmentsAsFiles': 'שמירת כל הקבצים המצורפים בדיסק',
+  'settings.openchamber.visual.field.saveAllAttachmentsAsFilesInfo': 'בעת שליחת הודעה או הוספתה לתור, עותק זמני של כל קובץ מצורף נשמר במחשב שבו פועל OpenCode. הסוכן מקבל את נתיב הקובץ לצד התוכן שהמודל יכול לקרוא.',
   'settings.openchamber.visual.field.savePastedImagesAsFiles': 'שמירת תמונות שהודבקו כקבצים',
   'settings.openchamber.visual.field.savePastedImagesAsFilesInfo': 'תמונה שהודבקה או צורפה נשמרת במחשב שבו OpenCode פועל, והנתיב שלה נוסף להודעה, כדי שהסוכן יוכל לפתוח, לשלוח או לערוך אותה. מודל שלא קורא תמונות מקבל אותן כנתיבים גם כשההגדרה כבויה.',
   'settings.openchamber.visual.field.keepModelOnAgentSwitch': 'שמירת המודל ורמת החשיבה בעת החלפת סוכן',

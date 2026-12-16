@@ -13,6 +13,10 @@ import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 export const settingsDict = {
+  'settings.openchamber.visual.field.attachmentSaveMode': '添付ファイルを保存',
+  'settings.openchamber.visual.field.attachmentSaveMode.none': '保存しない',
+  'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': '貼り付けた画像のみ',
+  'settings.openchamber.visual.field.attachmentSaveMode.all': 'すべての添付ファイル',
   'settings.machines.title': "マシン",
   'settings.machines.description': "OpenChamber が動作している別のコンピューターです。そのセッションはこのウィンドウに表示され、デスクトップ版ではウィンドウを切り替えたり、別ウィンドウで開いたりもできます。",
   'settings.machines.empty': "マシンはまだありません。ペアリングリンク、アドレスとパスワード、または SSH で追加してください。",
@@ -2687,6 +2691,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.showSplitAssistantMessageActionsTooltip': '同じ応答内の後のツール呼び出しの前に表示されるアシスタントテキストブロックに、回答コピー、画像保存、読み上げを表示します。',
   'settings.openchamber.visual.field.allowPromptingSubagentSessionsAria': 'サブエージェントセッションへのプロンプトを許可',
   'settings.openchamber.visual.field.allowPromptingSubagentSessions': 'サブエージェントセッションへのプロンプトを許可',
+  'settings.openchamber.visual.field.saveAllAttachmentsAsFiles': 'すべての添付ファイルを保存',
+  'settings.openchamber.visual.field.saveAllAttachmentsAsFilesInfo': 'メッセージを送信するかキューに追加すると、OpenCode が動作するマシンに各添付ファイルのコピーが一時保存されます。エージェントには、モデルが読み取れる内容とともにファイルのパスが渡されます。',
   'settings.openchamber.visual.field.savePastedImagesAsFiles': '貼り付けた画像をファイルとして保存',
   'settings.openchamber.visual.field.savePastedImagesAsFilesInfo': '貼り付けまたは添付した画像を OpenCode が動作するマシンに保存し、そのパスをメッセージに入れます。エージェントがそのファイルを開いたり、送信・編集したりできます。画像を読めないモデルには、この設定がオフでも画像がパスとして渡されます。',
   'settings.openchamber.visual.field.keepModelOnAgentSwitch': 'エージェントを切り替えてもモデルと思考レベルを維持する',

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { opencodeClient } from "@/lib/opencode/client"
 import { useConfigStore } from "@/stores/useConfigStore"
+import { useUIStore } from "@/stores/useUIStore"
 import type { AttachedFile } from "@/stores/types/sessionTypes"
 import { serverAttachmentSchema, toAttachedFile, withOriginalAttachment } from "@/stores/messageQueueAttachments"
 import { attachmentWireName } from "@/lib/attachmentIdentity"
@@ -81,12 +82,37 @@ describe("attachments sent to a model without their input type", () => {
     expect(write).not.toHaveBeenCalled()
   })
 
-  test("a model that supports PDFs receives the PDF attachment unchanged", async () => {
+  test("readable uploads stay inline and optionally include one tool path per file", async () => {
     withInputs(["TEXT", "PDF"])
     const write = mockWrite()
-    const [sent] = await filesForModel(model, [pdf], "/repo", current)
-    expect(sent).toBe(pdf)
+    const reference = { ...text, url: "file:///repo/guide.txt", filename: "guide.txt" }
+    const files = [pdf, text, reference]
+    expect(await filesForModel(model, files, "/repo", current)).toEqual(files)
     expect(write).not.toHaveBeenCalled()
+
+    const { attachmentSaveMode, setAttachmentSaveMode } = useUIStore.getState()
+    restores.push(() => setAttachmentSaveMode(attachmentSaveMode))
+    setAttachmentSaveMode("pasted-images")
+    expect(await filesForModel(model, files, "/repo", current)).toEqual(files)
+    expect(write).not.toHaveBeenCalled()
+    setAttachmentSaveMode("all")
+    const sent = await filesForModel(model, files, "/repo", current)
+    expect(sent).toEqual([pdf, sent[1], text, sent[3], reference])
+    expect(noteText(sent[1].url)).toContain("[manual.pdf](/tmp/opencode/openchamber/test/manual.pdf)")
+    expect(noteText(sent[3].url)).toContain("[notes.txt](/tmp/opencode/openchamber/test/notes.txt)")
+    expect(await filesForModel(model, sent, "/repo", current)).toEqual(sent)
+    expect(write).toHaveBeenCalledTimes(2)
+
+    withInputs()
+    const upload: AttachedFile = {
+      id: "upload", file: new File(["notes"], text.filename, { type: text.mime }),
+      dataUrl: text.url, mimeType: text.mime, filename: text.filename, size: 5, source: "local",
+    }
+    const queued = await attachedFilesForModel(model, [upload], "/repo", current)
+    expect(queued[0]).toBe(upload)
+    expect(noteText(queued[1].dataUrl)).toContain("[notes.txt](/tmp/opencode/openchamber/test/notes.txt)")
+    expect(await attachedFilesForModel(model, queued, "/repo", current)).toEqual(queued)
+    expect(write).toHaveBeenCalledTimes(3)
   })
 
   test("a model that reads images but not PDFs receives images normally", async () => {

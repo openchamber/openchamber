@@ -13,6 +13,10 @@ import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 export const settingsDict = {
+  'settings.openchamber.visual.field.attachmentSaveMode': 'حفظ المرفقات كملفات',
+  'settings.openchamber.visual.field.attachmentSaveMode.none': 'عدم الحفظ',
+  'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'الصور الملصقة فقط',
+  'settings.openchamber.visual.field.attachmentSaveMode.all': 'كل المرفقات',
   'settings.machines.title': "الأجهزة",
   'settings.machines.description': "أجهزة كمبيوتر أخرى تشغّل OpenChamber. تظهر جلساتها في هذه النافذة، وفي تطبيق سطح المكتب يمكنك أيضًا تبديل نافذة إليها أو فتحها في نافذة مستقلة.",
   'settings.machines.empty': "لا توجد أجهزة بعد. أضف جهازًا باستخدام رابط الاقتران الخاص به أو عنوانه وكلمة مروره أو عبر SSH.",
@@ -2672,6 +2676,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.showSplitAssistantMessageActionsTooltip': 'إظهار «نسخ الإجابة» و«حفظ كصورة» و«القراءة بصوت عالٍ» على كتل نص المساعد التي تظهر قبل استدعاءات أدوات لاحقة في الرد نفسه.',
   'settings.openchamber.visual.field.allowPromptingSubagentSessionsAria': 'السماح بإرسال طلبات إلى جلسات الوكلاء الفرعيين',
   'settings.openchamber.visual.field.allowPromptingSubagentSessions': 'السماح بإرسال طلبات إلى جلسات الوكلاء الفرعيين',
+  'settings.openchamber.visual.field.saveAllAttachmentsAsFiles': 'حفظ كل المرفقات كملفات',
+  'settings.openchamber.visual.field.saveAllAttachmentsAsFilesInfo': 'عند إرسال الرسالة أو إضافتها إلى قائمة الانتظار، تُحفظ نسخة مؤقتة من كل مرفق على الجهاز الذي يشغّل OpenCode. يتلقى الوكيل مسار الملف إلى جانب المحتوى الذي يستطيع النموذج قراءته.',
   'settings.openchamber.visual.field.savePastedImagesAsFiles': 'حفظ الصور الملصقة كملفات',
   'settings.openchamber.visual.field.savePastedImagesAsFilesInfo': 'تُحفظ الصورة الملصقة أو المرفقة على الجهاز الذي يعمل عليه OpenCode، ويُضاف مسارها إلى الرسالة ليتمكن الوكيل من فتحها أو إرسالها أو تعديلها. النموذج الذي لا يقرأ الصور يتلقاها كمسارات حتى عند إيقاف هذا الخيار.',
   'settings.openchamber.visual.field.keepModelOnAgentSwitch': 'الاحتفاظ بالنموذج ومستوى التفكير عند تبديل الوكيل',

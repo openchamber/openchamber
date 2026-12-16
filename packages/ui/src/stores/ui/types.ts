@@ -41,6 +41,7 @@ export type FileEditorKeymap = 'default' | 'vim';
 export type LargeTextPasteBehavior = 'ask' | 'attach' | 'inline' | 'inline-double-paste';
 
 export type DocumentAttachBehavior = 'ask' | 'save' | 'convert';
+export type AttachmentSaveMode = 'none' | 'pasted-images' | 'all';
 
 export type ImageExportTarget = 'file' | 'clipboard' | 'both';
 
@@ -368,7 +369,7 @@ export interface UIStore {
   promptNavigatorEnabled: boolean;
   showSplitAssistantMessageActions: boolean;
   allowPromptingSubagentSessions: boolean;
-  savePastedImagesAsFiles: boolean;
+  attachmentSaveMode: AttachmentSaveMode;
   snippetPickerEnabled: boolean;
   keepModelOnAgentSwitch: boolean;
   isExpandedInput: boolean;
@@ -658,7 +659,7 @@ export interface UIStore {
   setPromptNavigatorEnabled: (value: boolean) => void;
   setShowSplitAssistantMessageActions: (value: boolean) => void;
   setAllowPromptingSubagentSessions: (value: boolean) => void;
-  setSavePastedImagesAsFiles: (value: boolean) => void;
+  setAttachmentSaveMode: (value: AttachmentSaveMode) => void;
   setSnippetPickerEnabled: (value: boolean) => void;
   setKeepModelOnAgentSwitch: (value: boolean) => void;
   viewPagerPage: 'left' | 'center' | 'right';

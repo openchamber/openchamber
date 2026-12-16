@@ -42,7 +42,7 @@ const SEARCH_TARGET_TABS = new Map<string, ChatSettingsTab>([
   ['chat.large-text-paste', 'composer'],
   ['chat.document-attach', 'composer'],
   ['chat.subagent-read-only-banner', 'composer'],
-  ['chat.save-pasted-images', 'composer'],
+  ['chat.attachment-save-mode', 'composer'],
   ['chat.keep-model-on-agent-switch', 'composer'],
   ['chat.spellcheck', 'composer'],
   ['chat.snippet-picker', 'composer'],

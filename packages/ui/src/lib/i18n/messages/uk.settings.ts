@@ -13,6 +13,10 @@ import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 export const settingsDict = {
+  'settings.openchamber.visual.field.attachmentSaveMode': 'Зберігати вкладення як файли',
+  'settings.openchamber.visual.field.attachmentSaveMode.none': 'Не зберігати',
+  'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Лише вставлені зображення',
+  'settings.openchamber.visual.field.attachmentSaveMode.all': 'Усі вкладення',
   'settings.machines.title': "Машини",
   'settings.machines.description': "Інші комп’ютери з OpenChamber. Їхні сесії видно в цьому вікні, а на десктопі можна ще й перемкнути на машину вікно або відкрити її в окремому вікні.",
   'settings.machines.empty': "Машин ще немає. Додайте машину за посиланням для з’єднання, її адресою й паролем або через SSH.",
@@ -2654,6 +2658,8 @@ export const settingsDict = {
   "settings.openchamber.visual.field.showSplitAssistantMessageActionsTooltip": "Показує «Скопіювати відповідь», «Зберегти як зображення» та озвучення для текстових блоків асистента, які з’являються перед пізнішими викликами інструментів у тій самій відповіді.",
   "settings.openchamber.visual.field.allowPromptingSubagentSessionsAria": "Дозволити надсилати запити в сесії субагентів",
   "settings.openchamber.visual.field.allowPromptingSubagentSessions": "Дозволити запити в сесіях субагентів",
+  "settings.openchamber.visual.field.saveAllAttachmentsAsFiles": "Зберігати всі вкладення як файли",
+  "settings.openchamber.visual.field.saveAllAttachmentsAsFilesInfo": "Під час надсилання повідомлення або додавання його до черги на комп’ютері, де працює OpenCode, зберігається тимчасова копія кожного вкладення. Агент отримує шлях до файлу разом із вмістом, який може прочитати модель.",
   "settings.openchamber.visual.field.savePastedImagesAsFiles": "Зберігати вставлені зображення як файли",
   "settings.openchamber.visual.field.savePastedImagesAsFilesInfo": "Вставлене чи вкладене зображення зберігається на машині, де працює OpenCode, а його шлях потрапляє в повідомлення, щоб агент міг його відкрити, надіслати чи змінити. Модель, яка не читає зображення, отримує їх шляхами навіть з вимкненим налаштуванням.",
   "settings.openchamber.visual.field.keepModelOnAgentSwitch": "Зберігати модель і рівень мислення при зміні агента",

@@ -13,6 +13,10 @@ import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 export const settingsDict = {
+  'settings.openchamber.visual.field.attachmentSaveMode': 'Anhänge als Dateien speichern',
+  'settings.openchamber.visual.field.attachmentSaveMode.none': 'Nicht speichern',
+  'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Nur eingefügte Bilder',
+  'settings.openchamber.visual.field.attachmentSaveMode.all': 'Alle Anhänge',
   'settings.machines.title': "Maschinen",
   'settings.machines.description': "Andere Computer mit OpenChamber. Ihre Sitzungen erscheinen in diesem Fenster, und am Desktop kannst du ein Fenster auch darauf umschalten oder sie in einem eigenen Fenster öffnen.",
   'settings.machines.empty': "Noch keine Maschinen. Füge eine über ihren Kopplungslink, ihre Adresse mit Passwort oder per SSH hinzu.",
@@ -2603,6 +2607,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.showSplitAssistantMessageActionsTooltip': 'Kopieren Sie Antwort, Speichern als Bild und Vorlesen in Assistant-Textblöcken anzeigen, die vor späteren Tool-Aufrufen in derselben Antwort erscheinen.',
   'settings.openchamber.visual.field.allowPromptingSubagentSessionsAria': 'Erlaube Prompting von Subagent-Sitzungen',
   'settings.openchamber.visual.field.allowPromptingSubagentSessions': 'Erlaube Prompting von Subagent-Sitzungen',
+  'settings.openchamber.visual.field.saveAllAttachmentsAsFiles': 'Alle Anhänge als Dateien speichern',
+  'settings.openchamber.visual.field.saveAllAttachmentsAsFilesInfo': 'Beim Senden oder Einreihen einer Nachricht wird jeder Anhang auf dem Rechner, auf dem OpenCode läuft, vorübergehend gespeichert. Der Agent erhält den Dateipfad und den Inhalt, den das Modell lesen kann.',
   'settings.openchamber.visual.field.savePastedImagesAsFiles': 'Eingefügte Bilder als Dateien speichern',
   'settings.openchamber.visual.field.savePastedImagesAsFilesInfo': 'Ein eingefügtes oder angehängtes Bild wird auf dem Rechner gespeichert, auf dem OpenCode läuft, und sein Pfad kommt in die Nachricht, damit der Agent es öffnen, senden oder bearbeiten kann. Ein Modell, das keine Bilder lesen kann, bekommt seine Bilder auch bei ausgeschalteter Option als Pfade.',
   'settings.openchamber.visual.field.keepModelOnAgentSwitch': 'Modell und Denkstufe beim Agentenwechsel beibehalten',

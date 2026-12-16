@@ -86,13 +86,10 @@ turn projection and scroll-follow policy.
   large inline image strings in V8 during session switches.
 - A note to a saved copy ("File saved on disk: [name](path)", from
   `savedFileNoteText`) is dropped from display when the same message carries a
-  file of that name, so audio, video or an image saved as a copy shows once
-  and its citation opens nothing rather than the note. A path note that stands
-  in for its file stays. A note is a `text/plain` data URL; a file mentioned by
-  path is also `text/plain` until OpenCode reads it, but its URL is `file://`,
-  so it counts as the carried file. Only `text/plain` data URLs whose name
-  matches a carried file are decoded, so large inline attachments are never
-  read.
+  file of that name. A path note that stands in for its file stays. Both a text
+  upload and its note have type `text/plain`. Check the path marker or the
+  short prefix OpenCode retains before decoding a matching note, so the chat
+  shows the text upload once and skips decoding its full contents.
 - Message comparison includes assistant error identity, tool output, synthetic
   shell-action state, pending inbox state and compaction summaries, so
   error-only, delivery-only and streamed changes reach memoized rows.

@@ -93,7 +93,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setPromptNavigatorEnabled'
   | 'setShowSplitAssistantMessageActions'
   | 'setAllowPromptingSubagentSessions'
-  | 'setSavePastedImagesAsFiles'
+  | 'setAttachmentSaveMode'
   | 'setSnippetPickerEnabled'
   | 'setKeepModelOnAgentSwitch'
   | 'setReportUsage'
@@ -470,8 +470,8 @@ export const createPreferenceActions: UIStoreSlice<
     set({ allowPromptingSubagentSessions: value });
   },
 
-  setSavePastedImagesAsFiles: (value) => {
-    set({ savePastedImagesAsFiles: value });
+  setAttachmentSaveMode: (value) => {
+    set({ attachmentSaveMode: value });
   },
 
   setSnippetPickerEnabled: (value) => {

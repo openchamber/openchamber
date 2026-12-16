@@ -704,7 +704,7 @@
     "documentAttachBehavior": {
       "scope": "profile"
     },
-    "savePastedImagesAsFiles": {
+    "attachmentSaveMode": {
       "scope": "profile"
     },
     "snippetPickerEnabled": {

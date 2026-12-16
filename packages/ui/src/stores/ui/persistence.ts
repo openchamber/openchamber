@@ -16,6 +16,7 @@ import {
 } from './preferences';
 import { withoutForeignComparisons, sanitizeContextPanelByDirectory } from './contextPanelState';
 import type { LegacyZoneSizes, UIStore } from './types';
+import { parseAttachmentSaveMode } from '@/lib/settings/attachmentSaveMode';
 
 let adoptingDepth = 0;
 
@@ -46,6 +47,11 @@ const uiStorePersistOptions = {
       return persistedState;
     }
     const state = persistedState as Record<string, unknown>;
+    if (version < 34) {
+      state.attachmentSaveMode = parseAttachmentSaveMode(state.attachmentSaveMode, state) ?? 'none';
+      delete state.savePastedImagesAsFiles;
+      delete state.saveAllAttachmentsAsFiles;
+    }
 
     if (version < 23) {
       state.tableCellWrap = true;
@@ -486,7 +492,7 @@ const uiStorePersistOptions = {
     promptNavigatorEnabled: state.promptNavigatorEnabled,
     showSplitAssistantMessageActions: state.showSplitAssistantMessageActions,
     allowPromptingSubagentSessions: state.allowPromptingSubagentSessions,
-    savePastedImagesAsFiles: state.savePastedImagesAsFiles,
+    attachmentSaveMode: state.attachmentSaveMode,
     snippetPickerEnabled: state.snippetPickerEnabled,
     keepModelOnAgentSwitch: state.keepModelOnAgentSwitch,
     draftStartersVisible: state.draftStartersVisible,

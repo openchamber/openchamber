@@ -13,6 +13,10 @@ import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 export const settingsDict = {
+  'settings.openchamber.visual.field.attachmentSaveMode': 'Guardar adjuntos como archivos',
+  'settings.openchamber.visual.field.attachmentSaveMode.none': 'No guardar',
+  'settings.openchamber.visual.field.attachmentSaveMode.pasted-images': 'Solo imágenes pegadas',
+  'settings.openchamber.visual.field.attachmentSaveMode.all': 'Todos los adjuntos',
   'settings.machines.title': "Máquinas",
   'settings.machines.description': "Otros equipos con OpenChamber. Sus sesiones aparecen en esta ventana y, en el escritorio, también puedes cambiar una ventana a uno de ellos o abrirlo en su propia ventana.",
   'settings.machines.empty': "Todavía no hay máquinas. Añade una con su enlace de vinculación, su dirección y contraseña, o por SSH.",
@@ -2654,6 +2658,8 @@ export const settingsDict = {
   "settings.openchamber.visual.field.showSplitAssistantMessageActionsTooltip": "Muestra Copiar respuesta, Guardar como imagen y Leer en voz alta en bloques de texto del asistente que aparecen antes de llamadas a herramientas posteriores dentro de la misma respuesta.",
   "settings.openchamber.visual.field.allowPromptingSubagentSessionsAria": "Permitir enviar solicitudes a sesiones de subagentes",
   "settings.openchamber.visual.field.allowPromptingSubagentSessions": "Permitir solicitudes en sesiones de subagentes",
+  "settings.openchamber.visual.field.saveAllAttachmentsAsFiles": "Guardar todos los adjuntos como archivos",
+  "settings.openchamber.visual.field.saveAllAttachmentsAsFilesInfo": "Al enviar un mensaje o ponerlo en cola, se guarda una copia temporal de cada adjunto en el equipo que ejecuta OpenCode. El agente recibe la ruta del archivo junto con el contenido que el modelo puede leer.",
   "settings.openchamber.visual.field.savePastedImagesAsFiles": "Guardar las imágenes pegadas como archivos",
   "settings.openchamber.visual.field.savePastedImagesAsFilesInfo": "Una imagen pegada o adjunta se guarda en la máquina donde se ejecuta OpenCode y su ruta se añade al mensaje, para que el agente pueda abrirla, enviarla o editarla. Un modelo que no lee imágenes las recibe como rutas aunque esta opción esté desactivada.",
   "settings.openchamber.visual.field.keepModelOnAgentSwitch": "Mantener el modelo y el nivel de razonamiento al cambiar de agente",

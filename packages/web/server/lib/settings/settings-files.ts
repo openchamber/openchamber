@@ -5,6 +5,7 @@ import type { SettingsDocument } from './settings-helpers.js';
 import type { Query } from '../shared/http-contracts.js';
 import { isString } from '../shared/object-guards.js';
 import { parseJsonFileText } from '../shared/json-values.js';
+import { attachmentSaveModeSchema, legacyAttachmentSaveMode, sanitizeAttachmentSaveMode, toLegacyPastedImageSetting } from './attachment-save-mode.js';
 
 const registry: { fields: Record<string, {
   scope?: string;
@@ -158,6 +159,10 @@ export const serializePreferencesDocument = (fields: PreferenceFields) => JSON.s
 
 export const flattenPreferences = (fields: PreferenceFields, surface: SettingsSurface | null = null) => {
   const values: SettingsDocument = {};
+  const legacy = legacyAttachmentSaveMode.safeParse(fields.savePastedImagesAsFiles?.value);
+  if (!Object.hasOwn(fields, 'attachmentSaveMode') && legacy.success) {
+    values.attachmentSaveMode = legacy.data;
+  }
   for (const [key, entry] of Object.entries(fields)) {
     if (!isProfileSettingsKey(key)) continue;
     const own = surface && entry.surfaces ? entry.surfaces[surface] : undefined;
@@ -181,6 +186,14 @@ export const buildPreferencesFields = (previousFields: PreferenceFields, documen
   for (const [key, value] of Object.entries(document)) {
     if (value === undefined || !isProfileSettingsKey(key)) continue;
     const previous = previousFields[key];
+    if (key === 'attachmentSaveMode' && !previous) {
+      const legacy = previousFields.savePastedImagesAsFiles;
+      const mode = legacyAttachmentSaveMode.safeParse(legacy?.value);
+      if (legacy && mode.success && value === mode.data) {
+        fields[key] = { value, updatedAt: legacy.updatedAt };
+        continue;
+      }
+    }
     if (isPerSurfaceSettingsKey(key) && surface) {
       if (changed && !changed.has(key)) {
         if (previous) fields[key] = previous;
@@ -205,13 +218,16 @@ export const buildPreferencesFields = (previousFields: PreferenceFields, documen
     const visibleToWriter = 'value' in previous || Boolean(surface && previous.surfaces?.[surface]);
     if (!visibleToWriter) fields[key] = previous;
   }
+  const mode = fields.attachmentSaveMode;
+  const parsed = attachmentSaveModeSchema.safeParse(mode?.value);
+  if (mode && parsed.success) fields.savePastedImagesAsFiles = { value: toLegacyPastedImageSetting(parsed.data), updatedAt: mode.updatedAt };
   return fields;
 };
 
 export const instancePartOf = (document: SettingsDocument) => {
   const instance: SettingsDocument = {};
   for (const [key, value] of Object.entries(document)) {
-    if (value === undefined || isProfileSettingsKey(key)) continue;
+    if (value === undefined || isProfileSettingsKey(key) || key === 'savePastedImagesAsFiles') continue;
     instance[key] = value;
   }
   return instance;
@@ -225,12 +241,17 @@ export const profilePartOf = (document: SettingsDocument) => {
   return profile;
 };
 
-export const legacySettingsDocumentOf = (document: SettingsDocument, preferenceFields: PreferenceFields) => ({
-  ...instancePartOf(document),
-  ...flattenPreferences(preferenceFields),
-});
+export const legacySettingsDocumentOf = (document: SettingsDocument, preferenceFields: PreferenceFields) => {
+  const profile = flattenPreferences(preferenceFields);
+  const mode = attachmentSaveModeSchema.safeParse(profile.attachmentSaveMode);
+  delete profile.attachmentSaveMode;
+  if (mode.success) profile.savePastedImagesAsFiles = toLegacyPastedImageSetting(mode.data);
+  return { ...instancePartOf(document), ...profile };
+};
 
-export const seedPreferencesFrom = (document: SettingsDocument, now: number) => buildPreferencesFields({}, document, now);
+export const seedPreferencesFrom = (document: SettingsDocument, now: number) => {
+  return buildPreferencesFields({}, { ...document, ...sanitizeAttachmentSaveMode(document) }, now);
+};
 
 export const readMergedSettingsSync = ({ fs, path, settingsFilePath }: {
   fs: Pick<typeof fsModule, 'readFileSync'>;
