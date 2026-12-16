@@ -38,5 +38,11 @@ export const createSendFailures = ({ now, retryDelayMs = getQueuedSendRetryDelay
     return delayMs;
   };
 
-  return { backoffMs, record, clear: (sessionId: string) => { failures.delete(sessionId); }, firstDelayMs: () => retryDelayMs(1) };
+  return {
+    backoffMs,
+    record,
+    clear: (sessionId: string) => { failures.delete(sessionId); },
+    clearAll: () => { failures.clear(); },
+    firstDelayMs: () => retryDelayMs(1),
+  };
 };

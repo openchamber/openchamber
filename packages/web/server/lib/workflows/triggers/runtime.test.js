@@ -17,7 +17,7 @@ const enable = async (triggers, directory, name) => {
   return triggers.setEnabled({ directory, name, enabled: true, fingerprint: listed.fingerprint });
 };
 
-const setup = async ({ dataDir, project, openRuns = async () => 0, isEnabled = async () => true } = {}) => {
+const setup = async ({ dataDir, project, openRuns = async () => 0, isEnabled = async () => true, openCodeReady } = {}) => {
   const counter = { open: null };
   const data = dataDir ?? await fs.mkdtemp(path.join(os.tmpdir(), 'wf-triggers-data-'));
   const directory = project ?? await fs.mkdtemp(path.join(os.tmpdir(), 'wf-triggers-project-'));
@@ -25,8 +25,8 @@ const setup = async ({ dataDir, project, openRuns = async () => 0, isEnabled = a
   const started = [];
   const waits = new Map();
   const events = {
-    has: async (owner) => waits.has(owner),
-    start: async (owner, input) => { waits.set(owner, input); },
+    has: vi.fn(async (owner) => waits.has(owner)),
+    start: vi.fn(async (owner, input) => { waits.set(owner, input); }),
     stop: async (owner) => { waits.delete(owner); },
   };
   const triggers = createWorkflowTriggers({
@@ -38,6 +38,7 @@ const setup = async ({ dataDir, project, openRuns = async () => 0, isEnabled = a
     },
     openRuns: async (key) => counter.open ?? openRuns(key),
     isEnabled,
+    openCodeReady,
     events,
   });
   const write = async (name, text) => {
@@ -46,7 +47,7 @@ const setup = async ({ dataDir, project, openRuns = async () => 0, isEnabled = a
   };
   await triggers.start();
   await triggers.drainAll();
-  return { triggers, started, waits, write, directory, dataDir: data, counter };
+  return { triggers, started, waits, write, directory, dataDir: data, counter, hasWait: events.has, startWait: events.start };
 };
 
 beforeEach(() => {
@@ -60,6 +61,60 @@ afterEach(async () => {
 });
 
 describe('workflow triggers', () => {
+  it('rechecks readiness after looking up an event wait and resumes the same fingerprint once', async () => {
+    let connected = true;
+    const { triggers, waits, write, directory, hasWait, startWait } = await setup({ openCodeReady: () => connected });
+    await write('on-merge', EVENT);
+    await enable(triggers, directory, 'on-merge');
+    const [owner] = waits.keys();
+    waits.delete(owner);
+    startWait.mockClear();
+    hasWait.mockImplementationOnce(async () => {
+      connected = false;
+      return false;
+    });
+
+    await triggers.receiveCompletion(owner);
+    await triggers.receiveCompletion(owner);
+    expect(startWait).not.toHaveBeenCalled();
+
+    connected = true;
+    await Promise.all([triggers.start(), triggers.receiveCompletion(owner), triggers.start()]);
+    expect(startWait).toHaveBeenCalledTimes(1);
+    expect(waits.has(owner)).toBe(true);
+  });
+
+  it('does not start an event wait from a retry timer while OpenCode is disconnected', async () => {
+    let connected = true;
+    const { triggers, write, directory, startWait } = await setup({ openCodeReady: () => connected });
+    await write('on-merge', EVENT);
+    startWait.mockRejectedValueOnce(new Error('wait service unavailable'));
+    await enable(triggers, directory, 'on-merge');
+    expect(startWait).toHaveBeenCalledTimes(1);
+
+    connected = false;
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(startWait).toHaveBeenCalledTimes(1);
+
+    connected = true;
+    await triggers.start();
+    expect(startWait).toHaveBeenCalledTimes(2);
+  });
+
+  it('lists and approves while disconnected, then arms the trigger once after connect', async () => {
+    let connected = false;
+    const { triggers, write, directory, dataDir, startWait } = await setup({ openCodeReady: () => connected });
+    await write('on-merge', EVENT);
+    await expect(enable(triggers, directory, 'on-merge')).resolves.toMatchObject({ approval: 'on' });
+    expect(await triggers.describe(directory)).toMatchObject([{ approval: 'on' }]);
+    expect(startWait).not.toHaveBeenCalled();
+    await expect(fs.readdir(path.join(dataDir, 'workflow-trigger-claims'))).rejects.toMatchObject({ code: 'ENOENT' });
+
+    connected = true;
+    await Promise.all([triggers.start(), triggers.describe(directory)]);
+    expect(startWait).toHaveBeenCalledTimes(1);
+  });
+
   it('does not start a saved workflow until this machine turned its triggers on', async () => {
     const { triggers, started, write, directory } = await setup();
     await write('nightly', CRON);
@@ -101,6 +156,24 @@ describe('workflow triggers', () => {
     await triggers.flush();
     expect(started).toHaveLength(1);
     expect(started[0].args.trigger.scheduledFor).toBe('2026-12-03T09:00:00.000Z');
+  });
+
+  it('leaves a slot unclaimed during an OpenCode outage and runs the next slot after reconnect', async () => {
+    let connected = true;
+    const { triggers, started, write, directory, dataDir } = await setup({ openCodeReady: () => connected });
+    await write('nightly', CRON.replace('0 9 * * *', '* * * * *'));
+    await enable(triggers, directory, 'nightly');
+
+    connected = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    await triggers.flush();
+    expect(started).toEqual([]);
+    await expect(fs.readdir(path.join(dataDir, 'workflow-trigger-claims'))).rejects.toMatchObject({ code: 'ENOENT' });
+
+    connected = true;
+    await vi.advanceTimersByTimeAsync(60_000);
+    await triggers.flush();
+    expect(started.map((run) => run.args.trigger.scheduledFor)).toEqual(['2026-12-03T09:01:00.000Z']);
   });
 
   it('refuses to approve a file that changed after the user saw it', async () => {
@@ -158,7 +231,8 @@ describe('workflow triggers', () => {
   });
 
   it('queues events past the limit on disk, starts them as runs end, and drops the oldest past five', async () => {
-    const { triggers, started, waits, write, directory, dataDir, counter } = await setup();
+    let connected = true;
+    const { triggers, started, waits, write, directory, dataDir, counter } = await setup({ openCodeReady: () => connected });
     await write('on-merge', EVENT);
     await enable(triggers, directory, 'on-merge');
     const [owner] = waits.keys();
@@ -170,10 +244,40 @@ describe('workflow triggers', () => {
     const [listed] = await triggers.describe(directory);
     expect(listed).toMatchObject({ queued: 5, lastFire: { outcome: 'skipped', reason: expect.stringContaining('the oldest one') } });
 
+    connected = false;
+    counter.open = 0;
+    await triggers.drain(triggerKeyOf(directory, 'on-merge'));
+    expect(started).toEqual([]);
+    expect((await triggers.describe(directory))[0].queued).toBe(5);
+
     const restarted = await setup({ dataDir, project: directory });
     await restarted.triggers.flush();
     expect(restarted.started.map((run) => run.args.trigger.summary)).toEqual(['#3 merged', '#4 merged', '#5 merged', '#6 merged', '#7 merged']);
     expect((await restarted.triggers.describe(directory))[0].queued).toBe(0);
+  });
+
+  it('can retry the same wake when OpenCode disconnects during trigger admission', async () => {
+    let connected = true;
+    let disconnectOnRead = true;
+    const { triggers, started, waits, write, directory } = await setup({
+      openCodeReady: () => connected,
+      openRuns: async () => {
+        if (disconnectOnRead) connected = false;
+        return 0;
+      },
+    });
+    await write('on-merge', EVENT);
+    await enable(triggers, directory, 'on-merge');
+    const [owner] = waits.keys();
+    const wake = { description: 'PR merged: #4', metadata: { outcome: 'fired' } };
+
+    await expect(triggers.receiveWake(owner, wake, 'wait_1')).rejects.toThrow('OpenCode is not ready');
+    expect(started).toEqual([]);
+
+    disconnectOnRead = false;
+    connected = true;
+    await expect(triggers.receiveWake(owner, wake, 'wait_1')).resolves.toBe(true);
+    expect(started).toHaveLength(1);
   });
 
   it('drops a waiting event when the file changed and was allowed again before a slot freed', async () => {

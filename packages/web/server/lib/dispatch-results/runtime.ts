@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
+import { createHubSubscription } from '../event-stream/hub-subscription.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { createDispatchResultStore } from './store.js';
 import { combinedOutcome, DELETED_OUTCOME, joinBodies, NOTHING_LEFT_NOTICE, NEXT_TURN_NOTICE, outcomeBody, stillRunningNotice, WAIT_LIMIT_MS } from './result-text.js';
@@ -101,6 +102,7 @@ export interface DispatchResultsOptions {
   globalEventHub: {
     subscribeEvent: (listener: (event: DispatchEventSource) => void) => () => void;
     subscribeStatus: (listener: (status: { type: string }) => void) => () => void;
+    isConnected?: () => boolean;
   };
   buildOpenCodeUrl: (fetchPath: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
@@ -229,6 +231,8 @@ export function createDispatchResultsRuntime({
 
   const entries = new Map<string, DispatchEntry>();
   let stopped = false;
+  const hub = createHubSubscription();
+  const isOpenCodeConnected = () => globalEventHub.isConnected?.() ?? true;
 
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const failures = new Map<string, number>();
@@ -431,7 +435,7 @@ export function createDispatchResultsRuntime({
   };
 
   const arm = (sessionId: string, delayMs = quietMs) => {
-    if (stopped || pendingFor(sessionId).length === 0) return;
+    if (stopped || pendingFor(sessionId).length === 0 || !isOpenCodeConnected()) return;
     clearTimer(sessionId);
     const timer = setTimeout(() => {
       timers.delete(sessionId);
@@ -555,7 +559,7 @@ export function createDispatchResultsRuntime({
   };
 
   async function tick(sessionId: string): Promise<void> {
-    if (stopped || pendingFor(sessionId).length === 0) return;
+    if (stopped || !isOpenCodeConnected() || pendingFor(sessionId).length === 0) return;
     if (ticking.has(sessionId)) return arm(sessionId);
     ticking.add(sessionId);
     try {
@@ -660,11 +664,13 @@ export function createDispatchResultsRuntime({
     }
   }
 
-  const reconcileAll = () => {
+  const reconcileAll = ({ resetRetries = false } = {}) => {
+    if (stopped || !isOpenCodeConnected()) return;
     statusDelivery.forgetShellChecks();
     upgradeChildren();
     for (const sessionId of new Set(Array.from(entries.values(), (entry) => entry.sessionId))) {
-      if (!timers.has(sessionId)) arm(sessionId);
+      const hadFailure = resetRetries && failures.delete(sessionId);
+      if (hadFailure || !timers.has(sessionId)) arm(sessionId);
     }
   };
 
@@ -734,16 +740,10 @@ export function createDispatchResultsRuntime({
     }
   };
 
-  const processEvent = (event: DispatchEventSource) => {
-    for (const payload of event?.translated?.() ?? []) {
-      if (isDispatchEvent(payload)) processPayload(payload);
-    }
-  };
-
   const start = () => {
-    const unsubscribeEvent = globalEventHub.subscribeEvent(processEvent);
-    const unsubscribeStatus = globalEventHub.subscribeStatus((status) => {
-      if (status?.type === 'connect') reconcileAll();
+    const unsubscribe = hub.attach(globalEventHub, {
+      onPayload: (payload) => { if (isDispatchEvent(payload)) processPayload(payload); },
+      onConnect: () => reconcileAll({ resetRetries: true }),
     });
     void load()
       .then(() => {
@@ -753,10 +753,7 @@ export function createDispatchResultsRuntime({
       .catch((cause: unknown) => {
         console.warn('[dispatch-results] failed to load pending results:', (hasMessage(cause) ? cause.message : undefined) ?? cause);
       });
-    return () => {
-      unsubscribeEvent();
-      unsubscribeStatus();
-    };
+    return unsubscribe;
   };
 
   const unregister = async (id: string) => {
@@ -769,6 +766,7 @@ export function createDispatchResultsRuntime({
 
   const stop = () => {
     stopped = true;
+    hub.stop();
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
   };

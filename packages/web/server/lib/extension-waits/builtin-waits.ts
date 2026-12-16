@@ -232,10 +232,17 @@ export function createBuiltInWaits({ request, owner, storedWaits, isSessionArchi
     }
   }
 
+  const onConnected = () => {
+    for (const wait of storedWaits()) {
+      if (isScript(wait) && !wait.wake && wait.failingSince !== null) wait.nextCheckAt = Math.min(wait.nextCheckAt, now());
+    }
+    void collectOrphans();
+  };
+
   const stop = () => {
     if (collectTimer) timers.clearTimeout(collectTimer);
     collectTimer = null;
   };
 
-  return { sources, prepare, markTimers, checkScripts, release, collectOrphans, stop };
+  return { sources, prepare, markTimers, checkScripts, release, collectOrphans, onConnected, stop };
 }

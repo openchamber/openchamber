@@ -147,8 +147,11 @@ answer itself, so no agent waits for a message that cannot come.
 ## When the turn is over
 
 Event-driven like `../message-queue`: `session.status` idle for a watched
-session arms a 500 ms quiet timer, busy clears it, a hub reconnect and startup
-re-arm everything. `register` arms once too, because a short turn can end
+session arms a 500 ms quiet timer, busy clears it, and startup and hub
+reconnects reconcile watched sessions once the hub is connected (`isConnected()`
+when provided). On hub `connect`, retry backoff timers and failure counts are
+cleared so failed sessions re-arm immediately without clobbering intentional
+`holdMs` wait timers. `register` arms once too, because a short turn can end
 before its entry exists. An idle event that lands while a tick is reading
 re-arms that session: the tick may have seen the session busy a moment earlier,
 and the event would otherwise be lost. The tick then asks OpenCode, and unknown

@@ -306,6 +306,8 @@ describe('graceful shutdown runtime', () => {
     const timer = setInterval(reconcile, 100);
     const runtime = createRuntime(null, {
       beginGuestServiceShutdown: gate,
+      laterPagesRuntime: { stop: cleanup('later pages') },
+      sessionLead: { stop: cleanup('session lead') },
       stopAllGuestServices: guests,
       getGuestSurfaceRuntime: () => viewers,
       getRealtimeProxyRuntime: () => proxy,
@@ -314,11 +316,11 @@ describe('graceful shutdown runtime', () => {
       getRelayReconcileTimer: () => timer,
     });
     const first = runtime.gracefulShutdown();
-    expect(gate).toHaveBeenCalledTimes(1);
+    expect(order.slice(0, 3)).toEqual(['gate', 'later pages', 'session lead']);
     expect(runtime.gracefulShutdown()).toBe(first);
     await first;
     await runtime.gracefulShutdown();
-    expect(order).toEqual(['gate', 'viewers', 'proxy', 'relay', 'dictation', 'guests']);
+    expect(order).toEqual(['gate', 'later pages', 'session lead', 'viewers', 'proxy', 'relay', 'dictation', 'guests']);
     await vi.advanceTimersByTimeAsync(200);
     expect(reconcile).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);

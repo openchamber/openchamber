@@ -31,6 +31,13 @@ it imports.
 - Runtime dependencies declared later in startup are resolved when called.
   Capturing them during composition reads an uninitialized binding or retains
   a null runtime after startup or a live feature switch.
+- Background runtimes (`autoReviewRuntime`, `messageQueueRuntime`,
+  `dispatchResultsRuntime`, `prWatchRuntime`, `extensionWaitsRuntime`,
+  `laterPagesRuntime`, and `workflowRuntime`) start inside `main()` after
+  `beginGuestServiceHost`, `prWatchRuntime.attach`, and
+  `configureGuestOpenCodeProvider` complete, and before the global event hub
+  connects. Each gates OpenCode-dependent work on hub readiness (`isConnected`)
+  and resets transient retry backoff on hub `connect`.
 - OpenCode process state survives HMR and stays synchronized with the
   module-local bindings, so a reload cannot orphan a managed child.
 - OpenChamber events use one control-stream broadcaster and the WebSocket

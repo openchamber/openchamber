@@ -1524,4 +1524,214 @@ return args.trigger`;
       expect(runtime.snapshot().waits).toHaveLength(20);
     });
   });
+
+  describe('OpenCode readiness and reconnect recovery', () => {
+    function controlledTimers() {
+      const pending = new Set();
+      return {
+        pending,
+        timers: {
+          setTimeout(callback, delay) {
+            const timer = { callback, delay };
+            pending.add(timer);
+            return timer;
+          },
+          clearTimeout(timer) { pending.delete(timer); },
+        },
+        async fire(delay) {
+          const timer = [...pending].find((entry) => entry.delay === delay);
+          expect(timer).toBeDefined();
+          pending.delete(timer);
+          await timer.callback();
+        },
+      };
+    }
+
+    it('saves an expired timer locally and waits for OpenCode before delivery and script checks', async () => {
+      const dataDir = await makeDataDir();
+      const nowMs = 1_000_000;
+      const extensionWait = (id, guestId) => ({
+        id, guestId, sessionID: SESSION, directory: DIRECTORY, extensionName: guestId,
+        type: 'timer', title: 'Timer', label: '5 s', args: { seconds: 5 }, state: null,
+        startedAt: nowMs - 5_000, nextCheckAt: nowMs, failingSince: null, wake: null,
+      });
+      await fs.writeFile(path.join(dataDir, 'extension-waits.json'), JSON.stringify({
+        version: 1,
+        revision: 1,
+        waits: [
+          extensionWait('wait_local0001', 'local-kit'),
+          extensionWait('wait_remote001', 'opencode-kit'),
+          {
+            id: 'wait_waking001',
+            sessionID: SESSION,
+            directory: DIRECTORY,
+            guestId: null,
+            extensionName: null,
+            type: 'timer',
+            title: 'Timer',
+            label: '1 min',
+            args: { minutes: 1 },
+            state: null,
+            startedAt: nowMs - 60_000,
+            nextCheckAt: nowMs,
+            failingSince: null,
+            wake: null,
+          },
+          {
+            id: 'wait_script001',
+            sessionID: 'ses_script_1',
+            directory: DIRECTORY,
+            guestId: null,
+            extensionName: null,
+            type: 'script',
+            title: 'Script',
+            label: 'every 1 minute',
+            args: { code: 'return "ok";', minutes: 1, hours: 24 },
+            state: { automationID: 'aut_1' },
+            startedAt: nowMs - 60_000,
+            nextCheckAt: nowMs - 1_000,
+            failingSince: null,
+            wake: null,
+          },
+        ],
+      }));
+
+      const openCode = createOpenCode();
+      const clock = controlledTimers();
+      const service = createService();
+      openCode.state.automations.set('aut_1', { id: 'aut_1', name: 'Fixture automation', time: { created: 0 }, status: 'done', lastOutcome: 'fired', state: { s: null, wake: 'script done' } });
+      let connected = false;
+      let statusHandler = () => {};
+      const hub = {
+        isConnected: () => connected,
+        subscribeEvent: () => () => {},
+        subscribeStatus: (handler) => { statusHandler = handler; return () => {}; },
+      };
+      const runtime = createExtensionWaitsRuntime({
+        listGuests: async () => [
+          guest({ id: 'local-kit' }),
+          guest({
+            id: 'opencode-kit',
+            service: { entry: 'service/main.js', runtime: 'host', provides: ['opencode'] },
+            capabilityGrants: ['service', 'wake', 'opencode'],
+          }),
+        ],
+        proxyServiceRequest: service.proxyServiceRequest,
+        persistPath: path.join(dataDir, 'extensions.json'),
+        buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+        getOpenCodeAuthHeaders: () => ({}),
+        dataDir,
+        fetchImpl: openCode.fetchImpl,
+        now: () => nowMs,
+        timers: clock.timers,
+        quietMs: 0,
+        retryDelayMs: () => 5,
+        warn: () => {},
+      });
+      runtimes.push(runtime);
+      runtime.start(hub);
+      await runtime.load();
+      await runtime.runChecks();
+
+      expect(runtime.snapshot().waits).toHaveLength(4);
+      expect(openCode.fetchImpl).not.toHaveBeenCalled();
+      expect(service.calls.map(({ guestId }) => guestId)).toEqual(['local-kit']);
+      const stored = JSON.parse(await fs.readFile(path.join(dataDir, 'extension-waits.json'), 'utf8'));
+      expect(stored.waits.find((wait) => wait.id === 'wait_waking001').wake).toMatchObject({ outcome: 'fired', messageID: null });
+
+      connected = true;
+      statusHandler({ type: 'connect' });
+      await runtime.load();
+      await runtime.runChecks();
+      await clock.fire(0);
+      await clock.fire(0);
+      expect(service.calls.map(({ guestId }) => guestId)).toEqual(['local-kit', 'opencode-kit']);
+      expect(openCode.state.admitted).toEqual(expect.arrayContaining([
+        expect.objectContaining({ sessionID: SESSION, metadata: expect.objectContaining({ outcome: 'fired' }) }),
+        expect.objectContaining({ sessionID: 'ses_script_1', metadata: expect.objectContaining({ outcome: 'fired', summary: 'script done' }) }),
+      ]));
+    });
+
+    it('resets deliveryFailures and re-arms immediately on hub connect', async () => {
+      const dataDir = await makeDataDir();
+      const nowMs = 1_000_000;
+      await fs.writeFile(path.join(dataDir, 'extension-waits.json'), JSON.stringify({
+        version: 1,
+        revision: 1,
+        waits: [{
+          id: 'wait_retry0001',
+          sessionID: SESSION,
+          directory: DIRECTORY,
+          guestId: null,
+          extensionName: null,
+          type: 'timer',
+          title: 'Timer',
+          label: '1 min',
+          args: { minutes: 1 },
+          state: null,
+          startedAt: nowMs - 60_000,
+          nextCheckAt: nowMs,
+          failingSince: null,
+          wake: { outcome: 'fired', summary: '1 minute passed.', messageID: null },
+        }],
+      }));
+
+      const openCode = createOpenCode();
+      const clock = controlledTimers();
+      const backoff = vi.fn((count) => (count >= 7 ? 60_000 : 1));
+      const respond = openCode.fetchImpl.getMockImplementation();
+      let failuresLeft = 7;
+      let failAfterConnect = false;
+      openCode.fetchImpl.mockImplementation(async (url, init) => {
+        if (new URL(url).pathname.endsWith('/synthetic')) {
+          if (failuresLeft > 0) {
+            failuresLeft -= 1;
+            return json({ error: 'unavailable' }, 503);
+          }
+          if (failAfterConnect) {
+            failAfterConnect = false;
+            return json({ error: 'unavailable' }, 503);
+          }
+        }
+        return respond(url, init);
+      });
+      let statusHandler = () => {};
+      const hub = {
+        isConnected: () => true,
+        subscribeEvent: () => () => {},
+        subscribeStatus: (handler) => { statusHandler = handler; return () => {}; },
+      };
+      const runtime = createExtensionWaitsRuntime({
+        listGuests: async () => [],
+        proxyServiceRequest: vi.fn(),
+        persistPath: path.join(dataDir, 'extensions.json'),
+        buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+        getOpenCodeAuthHeaders: () => ({}),
+        dataDir,
+        fetchImpl: openCode.fetchImpl,
+        now: () => nowMs,
+        timers: clock.timers,
+        quietMs: 0,
+        retryDelayMs: backoff,
+        warn: () => {},
+      });
+      runtimes.push(runtime);
+      runtime.start(hub);
+      await runtime.load();
+      await clock.fire(0);
+      for (let attempt = 2; attempt <= 7; attempt += 1) await clock.fire(1);
+      expect(failuresLeft).toBe(0);
+      expect(backoff.mock.calls.map(([attempt]) => attempt)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+      expect([...clock.pending].map(({ delay }) => delay)).toEqual([60_000]);
+      expect(openCode.state.admitted).toEqual([]);
+      failAfterConnect = true;
+      statusHandler({ type: 'connect' });
+      await runtime.load();
+      expect([...clock.pending].map(({ delay }) => delay)).toEqual([0]);
+      await clock.fire(0);
+      expect(backoff).toHaveBeenLastCalledWith(1);
+      await clock.fire(1);
+      expect(openCode.state.admitted).toHaveLength(1);
+    });
+  });
 });

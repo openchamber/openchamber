@@ -35,6 +35,8 @@ interface ShutdownDependencies {
   autoReviewRuntime?: OptionalStop;
   prWatchRuntime?: OptionalStop;
   extensionWaitsRuntime?: OptionalStop;
+  laterPagesRuntime?: OptionalStop;
+  sessionLead?: OptionalStop;
   mergeFollowRuntime?: OptionalStop;
   messageQueueRuntime?: OptionalStop;
   dispatchResultsRuntime?: OptionalStop;
@@ -95,6 +97,8 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     autoReviewRuntime,
     prWatchRuntime,
     extensionWaitsRuntime = null,
+    laterPagesRuntime,
+    sessionLead,
     mergeFollowRuntime,
     messageQueueRuntime,
     dispatchResultsRuntime,
@@ -158,6 +162,8 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     extensionSessionEvents?.stop?.();
     extensionServiceLifetime?.stop?.();
     extensionWaitsRuntime?.stop?.();
+    laterPagesRuntime?.stop?.();
+    sessionLead?.stop?.();
     syncToHmrState();
     console.log('Starting graceful shutdown...');
     const exitProcess = isBoolean(options.exitProcess) ? options.exitProcess : getExitOnShutdown();

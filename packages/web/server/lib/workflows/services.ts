@@ -41,7 +41,10 @@ interface WorkflowServicesOptions extends Pick<WorkflowRuntimeOptions, 'agentSes
   extensionWaits: ReturnType<typeof createExtensionWaitsRuntime>;
   prWatch: ReturnType<typeof createPrWatchRuntime>;
   webhooks: ReturnType<typeof createWebhookServerOptions>;
-  openCodeHub: { subscribeStatus: (subscriber: (status: GlobalStreamStatus) => void) => () => void };
+  openCodeHub: {
+    subscribeStatus: (subscriber: (status: GlobalStreamStatus) => void) => () => void;
+    isConnected?: () => boolean;
+  };
   machines?: () => MachineAgentPort | null;
 }
 
@@ -96,6 +99,7 @@ export const createWorkflowServices = ({ dataDir, fsPromises, path, agentSession
     },
   };
 
+  let triggerStartupReady = false;
   const triggerStore = createTriggerStore({ fsPromises, path, dataDir });
   const triggers = createWorkflowTriggers({
     store: triggerStore,
@@ -109,6 +113,8 @@ export const createWorkflowServices = ({ dataDir, fsPromises, path, agentSession
     startRun: runtime.startTriggered,
     openRuns: runtime.openTriggeredRuns,
     isEnabled: options.isEnabled ?? (async () => true),
+    startupReady: () => triggerStartupReady,
+    openCodeReady: () => openCodeHub.isConnected?.() ?? true,
     events,
   });
 
@@ -126,33 +132,49 @@ export const createWorkflowServices = ({ dataDir, fsPromises, path, agentSession
   let markOpenCodeConnected = () => {};
   const openCodeConnected = new Promise<void>((resolve) => { markOpenCodeConnected = resolve; });
   let started = false;
-  void runtime.start()
-    .catch((error) => console.warn('[workflows] failed to restore runs:', error?.message ?? error))
-    .then(() => triggers.start())
-    .then(() => openCodeConnected)
-    .then(async () => {
-      started = true;
-      await triggers.drainAll();
-      await webhooks.start();
-    })
-    .catch((error) => console.warn('[workflows] failed to start triggers and webhooks:', error?.message ?? error));
+  let stopped = false;
+  let startPromise: Promise<void> | null = null;
+  let unsubscribeOpenCode: (() => void) | null = null;
 
-  const unsubscribeOpenCode = openCodeHub.subscribeStatus((status) => {
-    if (status.type !== 'connect') return;
-    markOpenCodeConnected();
-    if (!started) return;
-    void triggers.drainAll();
-    void webhooks.poll();
-  });
+  const start = () => {
+    if (startPromise) return startPromise;
+    if (openCodeHub.isConnected?.()) markOpenCodeConnected();
+    unsubscribeOpenCode = openCodeHub.subscribeStatus((status) => {
+      if (status.type !== 'connect') return;
+      markOpenCodeConnected();
+      if (!triggerStartupReady || stopped) return;
+      void triggers.start().then(() => triggers.drainAll())
+        .catch((error) => console.warn('[workflows] failed to resume triggers:', error?.message ?? error));
+      if (started) void webhooks.poll();
+    });
+    startPromise = runtime.start()
+      .catch((error) => console.warn('[workflows] failed to restore runs:', error?.message ?? error))
+      .then(() => openCodeConnected)
+      .then(async () => {
+        if (stopped) return;
+        triggerStartupReady = true;
+        await triggers.start();
+        if (stopped) return;
+        started = true;
+        await triggers.drainAll();
+        if (stopped) return;
+        await webhooks.start();
+      })
+      .catch((error) => console.warn('[workflows] failed to start triggers and webhooks:', error?.message ?? error));
+    return startPromise;
+  };
 
   const shutdown = async () => {
-    unsubscribeOpenCode();
+    stopped = true;
+    markOpenCodeConnected();
+    unsubscribeOpenCode?.();
+    unsubscribeOpenCode = null;
     webhooks.stop();
     triggers.stop();
     await runtime.shutdown();
   };
 
-  return { ...runtime, shutdown, triggers, webhooks };
+  return { ...runtime, start, shutdown, triggers, webhooks };
 };
 
 export type WorkflowServices = ReturnType<typeof createWorkflowServices>;
