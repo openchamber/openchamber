@@ -604,7 +604,9 @@ to one line, and the user does not open them. Prose a lead wrote there was
 never read, and a later "see the cards above" pointed at nothing the user had
 seen. So in those turns the lead updates the digest and ends with the one
 line the chat shows, and everything that waits on the user is a question
-card.
+card. The rules have it settle who the reply is for first: leads greeted the
+user in such notes and later counted the result as told. A finished answer to
+a user's request goes out through `lead.publish`, also while other work runs.
 
 ### Why the lead rules name wait.start and leave its children to the server
 
