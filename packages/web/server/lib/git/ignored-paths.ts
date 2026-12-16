@@ -74,7 +74,6 @@ const literalBatches = function* (names: readonly string[]) {
   let size = 0;
   for (const name of names) {
     const spec = literalPathspec(name);
-    // Allow for Windows quoting and leave room for Git's executable, cwd and flags.
     const cost = 2 * Buffer.byteLength(spec) + 3;
     if (size + cost > LITERAL_ARGV_BUDGET && args.length > 0) {
       yield args;

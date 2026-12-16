@@ -1068,10 +1068,7 @@ export const runGitCommand = async (cwd: string, args: string[], { env: envOverr
       maxBuffer: 20 * 1024 * 1024,
     };
     if (input !== undefined) options.input = input;
-    if (timeoutMs > 0) {
-      options.deadline = readsEnd;
-      options.killSignal = 'SIGKILL';
-    }
+    if (timeoutMs > 0) Object.assign(options, { deadline: readsEnd, killSignal: 'SIGKILL' });
     const { stdout, stderr } = await execFileAsync(getGitBinary(), args, { ...options, signal });
     return {
       success: true,
