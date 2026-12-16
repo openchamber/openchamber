@@ -88,7 +88,8 @@ export class RowMotions<S extends MotionSlot> {
 
     intend(intent: RowsMotionIntent): void {
         this.intents.push(intent);
-        this.cancelIntents ??= onNextFrame(() => {
+        if (this.cancelIntents !== null) return;
+        this.cancelIntents = onNextFrame(() => {
             this.cancelIntents = null;
             this.intents = [];
         });

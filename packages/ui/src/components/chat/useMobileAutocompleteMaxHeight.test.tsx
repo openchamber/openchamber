@@ -26,9 +26,13 @@ class ResizeObserverStub {
     unobserve(): void {}
     disconnect(): void {}
 
+    notifyResize(target: Element): void {
+        if (this.observed.includes(target)) this.callback();
+    }
+
     static resize(target: Element): void {
         for (const observer of ResizeObserverStub.instances) {
-            if (observer.observed.includes(target)) observer.callback();
+            observer.notifyResize(target);
         }
     }
 }
@@ -188,6 +192,11 @@ describe('useMobileAutocompleteMaxHeight', () => {
         // transcript and window keep their sizes; only the composer slot resizes.
         await act(async () => {
             setBodyBottom(BODY_BOTTOM - 200);
+            ResizeObserverStub.resize(document.body);
+        });
+        expect(body.textContent).toBe('528');
+
+        await act(async () => {
             ResizeObserverStub.resize(composer);
         });
 
