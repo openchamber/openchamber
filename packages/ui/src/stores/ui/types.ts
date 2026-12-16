@@ -13,6 +13,7 @@ import type { ContextZone, ContextZonePlacement, MovedZoneViews, RailDock } from
 import type { WorkStatusPanelSectionId } from '@/components/chat/work-status/sections';
 import type { CommentLocationRequest } from '@/lib/commentLocation';
 import type { UpstreamKey } from '@/lib/locations/location';
+import type { SelectionQuickReply } from '@/lib/selectionQuickReplies';
 import type { StateCreator } from 'zustand';
 
 export type PendingDiffScope = 'working' | 'staged' | 'turn' | 'branch' | 'commit' | 'pr';
@@ -350,7 +351,7 @@ export interface UIStore {
   tableCellWrap: boolean;
   copyMessagesAsPlainText: boolean;
   imageExportTarget: ImageExportTarget;
-  selectionApprovalText: string;
+  selectionQuickReplies: SelectionQuickReply[];
   showToolFileIcons: boolean;
   showTurnChangedFiles: boolean;
   keepEarlierReplies: boolean;
@@ -640,7 +641,7 @@ export interface UIStore {
   setTableCellWrap: (value: boolean) => void;
   setCopyMessagesAsPlainText: (value: boolean) => void;
   setImageExportTarget: (value: ImageExportTarget) => void;
-  setSelectionApprovalText: (value: string) => void;
+  setSelectionQuickReplies: (value: SelectionQuickReply[]) => void;
   setShowToolFileIcons: (value: boolean) => void;
   setShowTurnChangedFiles: (value: boolean) => void;
   setKeepEarlierReplies: (value: boolean) => void;

@@ -4,6 +4,7 @@ import { createContextWindowUIStorage } from '@/lib/contextWindow/storage';
 import type { ContextWindowRecord } from '@/lib/contextWindow/layoutState';
 import { EMPTY_NOTIFICATION_TEMPLATES, isLegacyDefaultTemplates } from '../utils/notificationTemplates';
 import { zonePlacementSchema } from '@/lib/workspace/zones';
+import { selectionQuickRepliesFromApprovalText } from '@/lib/selectionQuickReplies';
 import { sanitizeWorkStatusSectionOrder } from '@/components/chat/work-status/sections';
 import type { PersistOptions } from 'zustand/middleware';
 import {
@@ -39,7 +40,7 @@ const skippingAdoptions = <S>(storage: DeferredPersistStorage<S> | undefined): D
 
 const uiStorePersistOptions = {
   name: 'ui-store',
-  version: 33,
+  version: 34,
   migrate: (persistedState, version) => {
     if (!persistedState || typeof persistedState !== 'object') {
       return persistedState;
@@ -65,6 +66,12 @@ const uiStorePersistOptions = {
     if (version < 31) delete state.activityRenderMode;
 
     if (version < 33) state.keepEarlierReplies = true;
+
+    if (version < 34) {
+      const replies = selectionQuickRepliesFromApprovalText(state.selectionApprovalText);
+      if (replies && state.selectionQuickReplies === undefined) state.selectionQuickReplies = replies;
+      delete state.selectionApprovalText;
+    }
 
     if (version < 30) {
       state.chatWidth = state.wideChatLayoutEnabled === true ? 'full' : 'default';
@@ -461,7 +468,7 @@ const uiStorePersistOptions = {
     tableCellWrap: state.tableCellWrap,
     copyMessagesAsPlainText: state.copyMessagesAsPlainText,
     imageExportTarget: state.imageExportTarget,
-    selectionApprovalText: state.selectionApprovalText,
+    selectionQuickReplies: state.selectionQuickReplies,
     showToolFileIcons: state.showToolFileIcons,
     showTurnChangedFiles: state.showTurnChangedFiles,
     keepEarlierReplies: state.keepEarlierReplies,

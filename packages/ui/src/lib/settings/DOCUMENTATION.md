@@ -58,11 +58,18 @@
 
 `referencePreviewNewestFirst` and `referencePreviewCollapseDescription` are the item preview's display switches, profile preferences off by default. Their registry entries live in `referencePreviewDisplayFields.ts`. Their live copy is `useReferencePreviewDisplayStore`, which remembers the host the same way and drops its values when another host becomes current, so a host whose read carries neither key, a fresh one or one returned to after its profile was reset, shows both off; the preview's display menu writes them through `updateDesktopSettings`.
 
-`selectionApprovalText` is a shared profile preference for the selection approval shortcut. An empty string means no custom text; older documents can omit the field. The setting stores only the override and does not define fallback message text or dispatch behavior.
+`selectionQuickReplies` is a shared profile preference edited in Chat → Composer → Sending. It starts with one thumbs-up reply, `Sounds good`, and holds up to five `{ icon, prompt }` entries. Each button attaches the selected text and its trimmed prompt as a `chat-quote` draft. An explicit empty list hides all quick replies. The sanitizer keeps only known icons and caps the prompt length.
 
 The chat has one activity view, so no setting chooses a mode. `activityRenderMode` and `chatRenderMode` are legacy keys with no store binding: nothing shows or writes them, and they are parsed only so `keepEarlierReplies` can be derived. `keepEarlierReplies` is on by default. A document sets it through its own `keepEarlierReplies`, or by still saying `activityRenderMode: 'text'`, the removed Show notes mode, unless `chatRenderMode` is `sorted`. The default was off until store version 33: a slice saved before it gets the setting turned on once, because a stored `false` there was the old default far more often than a choice, and a document's own `false` still wins. The stale mode leaves a slice saved before version 31. `updateDesktopSettings` never drops `keepEarlierReplies` as unchanged: the value the server returned may be the derived one, and writing it makes the choice the document's own.
 
 ## Decisions
+
+### Why the old approval prompt stays readable
+
+`selectionApprovalText` supplies the single thumbs-up reply for profiles and
+local UI snapshots saved before the list existed. An explicit list takes
+precedence, including an empty one, so removing all replies does not restore
+the legacy prompt. New edits save only `selectionQuickReplies`.
 
 ### Why an omitted instance field shows the default and not the remembered value
 
