@@ -22,8 +22,6 @@ interface ReviewedScopeRecord {
 
 const EMPTY_FILES: Readonly<Record<string, ReviewedFileFingerprint>> = Object.freeze({});
 
-// A filename cannot contain NUL. Keep the literal file's new mark beside an
-// unresolved legacy record without changing the latter's key or fingerprint.
 const literalReviewKey = (path: string) => `\0${path}`;
 const literalPath = (key: string) => key.startsWith('\0') ? key.slice(1) : undefined;
 
@@ -136,7 +134,6 @@ export const useReviewedFilesStore = create<ReviewedFilesState>()(
               delete nextFiles[key];
               changed = true;
             } else if (pruneMissing && !unverified && !path.includes('\0')) {
-              // Changes cannot tell a missing legacy spelling from a different file.
               delete nextFiles[key];
               changed = true;
             }

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useComposerDraftTarget } from '@/hooks/useComposerAddress';
+import { useCallback, useMemo, useState } from 'react';
+import { useWalkthroughCommitDraftMigration } from '@/hooks/useWalkthroughCommitDraftMigration';
 import { useReviewedFilesSubscription } from '@/hooks/useReviewedFiles';
 import {
   buildWalkthroughFileFingerprints,
@@ -11,9 +11,7 @@ import {
 import type { Walkthrough, WalkthroughResult, WalkthroughSource } from '@/lib/walkthrough/types';
 import { walkthroughLegacyPaths, type WalkthroughView } from '@/lib/walkthrough/model';
 import { useGitStore } from '@/stores/useGitStore';
-import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
 import { useReviewedFilesStore } from '@/stores/useReviewedFilesStore';
-import { useSessionUIStore } from '@/sync/session-ui-store';
 
 const EMPTY_STOP_IDS: ReadonlySet<string> = new Set();
 const EMPTY_FINGERPRINTS: ReadonlyMap<string, ReviewedFileFingerprint> = new Map();
@@ -47,16 +45,9 @@ export function useWalkthroughReviewedFiles({
   const hunks = result?.hunks;
   const legacyPaths = useMemo(() => walkthroughLegacyPaths(hunks ?? []), [hunks]);
 
-  const sessionDirectory = useSessionUIStore((state) => state.currentSessionId
-    ? state.getDirectoryForSession(state.currentSessionId)
-    : null);
-  const draftTarget = useComposerDraftTarget(sessionDirectory);
   const commitHash = source.kind === 'commit' && result?.source.kind === 'commit' && source.hash === result.source.hash
     && view && !view.isStale ? source.hash : null;
-  useEffect(() => {
-    if (!commitHash || !draftTarget || draftTarget.directory !== directory) return;
-    useInlineCommentDraftStore.getState().migrateCommitDraftLabels({ ...draftTarget, runtimeKey }, commitHash, legacyPaths);
-  }, [commitHash, directory, draftTarget, legacyPaths, runtimeKey]);
+  useWalkthroughCommitDraftMigration(directory, runtimeKey, commitHash, legacyPaths);
   const { primaryFingerprints, secondaryFingerprints, totalFileCount } = useMemo(() => {
     if (!hunks?.length) {
       return { primaryFingerprints: EMPTY_FINGERPRINTS, secondaryFingerprints: EMPTY_FINGERPRINTS, totalFileCount: 0 };

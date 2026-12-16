@@ -17,7 +17,7 @@ export interface DiffHunk {
 export interface DiffFile {
   path: string;
   key: string;
-  legacyPath?: string;
+  legacyPath: string | undefined;
   oldPath: string | null;
   status: 'added' | 'deleted' | 'renamed' | 'modified';
   binary: boolean;
