@@ -92,7 +92,7 @@ import { createSettingsRuntime } from './lib/settings/settings-runtime.js';
 import { createOpenCodeResolutionRuntime } from './lib/opencode/opencode-resolution-runtime.js';
 import { runOpenCodeCliUpgrade } from './lib/opencode/cli-upgrade.js';
 import { resolveOpenCodeUpgradeCapability } from './lib/opencode/upgrade-capability.js';
-import { createBootstrapRuntime } from './lib/server-frame/bootstrap-runtime.js';
+import { configureHttpServer, createBootstrapRuntime } from './lib/server-frame/bootstrap-runtime.js';
 import { createSessionRuntime } from './lib/opencode/session-runtime.js';
 import { configureOpenCodeRuntimeProviders, resetOpenCodeRuntimeProviders } from './lib/small-model/client.js';
 import { configureOpenCodeCredentials, openCodeCredentialSource } from './lib/opencode/auth.js';
@@ -2475,8 +2475,7 @@ async function main(options: WebUiServerOptions = {}) {
   }));
   expressApp = app;
   server = requestSecurityRuntime.guardPasswordlessHosts(http.createServer(app), () => uiAuthController?.enabled === true);
-  server.keepAliveTimeout = 125_000;
-  server.headersTimeout = 126_000;
+  const containerInstanceId = configureHttpServer(server, process.env.OPENCHAMBER_DOCKER_HEALTH_TARGET);
   gracefulShutdownRuntime.trackServerConnections(server);
   if (isNetworkExposedBindHost(effectiveBindHost)) {
     server.on('connection', (socket) => {
@@ -2503,6 +2502,7 @@ async function main(options: WebUiServerOptions = {}) {
     openchamberVersion: OPENCHAMBER_VERSION,
     runtimeName: process.env.OPENCHAMBER_RUNTIME || 'web',
     serverStartedAt,
+    containerInstanceId,
     gracefulShutdown,
     isHubCaller: async (req) => (await identifyHubCaller(req)) !== null,
     readOpenCodeLoad: () => readOpenCodeLoad({ buildOpenCodeUrl, getOpenCodeAuthHeaders }),
