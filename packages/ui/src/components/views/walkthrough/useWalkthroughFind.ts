@@ -25,7 +25,7 @@ export interface WalkthroughFindRevealRequest {
 
 export const useWalkthroughFind = ({ view, hiddenPaths, renderSideBySide, visible, rootRef, selectStop, markStopActive }: UseWalkthroughFindOptions) => {
   const runs = useMemo(() => (view ? enumerateFindRuns(view) : []), [view]);
-  const searchableRuns = useMemo(() => hiddenPaths ? runs.filter((run) => !hiddenPaths.has(run.path)) : runs, [hiddenPaths, runs]);
+  const searchableRuns = useMemo(() => hiddenPaths ? runs.filter((run) => !hiddenPaths.has(run.identity)) : runs, [hiddenPaths, runs]);
   const layout: DiffFindLayout = renderSideBySide ? 'side-by-side' : 'inline';
   const sources = useMemo(() => buildFindSources(searchableRuns, layout), [layout, searchableRuns]);
   const find = useDiffFind({ sources });
@@ -39,7 +39,7 @@ export const useWalkthroughFind = ({ view, hiddenPaths, renderSideBySide, visibl
       setRevealRequest((previous) => ({
         stopId: run.stopId,
         runKey: run.key,
-        path: run.path,
+        path: run.identity,
         nonce: (previous?.nonce ?? 0) + 1,
       }));
     }

@@ -1,3 +1,4 @@
+import { splitPatchByFile } from '../git/patch-paths.js';
 import { isPlainObject, isString } from '../shared/guards.js';
 import { splitProjectPath } from '../source-control/project-path.js';
 import type { GerritJson } from './contracts.js';
@@ -268,22 +269,7 @@ export function diffOfPatch(patch: string) {
 }
 
 export function splitUnifiedDiff(diff: string) {
-  const parts = new Map<string, string>();
-  if (!isString(diff) || !diff) return parts;
-  const chunks = diff.split(/^(?=diff --git )/m).filter((chunk) => chunk.startsWith('diff --git '));
-  for (const chunk of chunks) {
-    const lines = chunk.split('\n');
-    const plus = lines.find((line) => line.startsWith('+++ '));
-    const minus = lines.find((line) => line.startsWith('--- '));
-    const renamed = lines.find((line) => line.startsWith('rename to '));
-    let path = '';
-    if (plus && plus !== '+++ /dev/null') path = plus.slice(4).replace(/^b\//, '');
-    else if (renamed) path = renamed.slice('rename to '.length);
-    else if (minus && minus !== '--- /dev/null') path = minus.slice(4).replace(/^a\//, '');
-    else path = lines[0]?.match(/^diff --git a\/.+? b\/(.+)$/)?.[1] ?? '';
-    if (path) parts.set(path.replace(/\t.*$/, ''), chunk.endsWith('\n') ? chunk : `${chunk}\n`);
-  }
-  return parts;
+  return isString(diff) ? splitPatchByFile(diff) : new Map<string, string>();
 }
 
 export function mapGerritRelatedStack(related: Input, { origin, project, base }: { origin: string; project: string; base: string }) {

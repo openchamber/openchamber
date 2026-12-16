@@ -1277,6 +1277,20 @@ describe('applyHunk', () => {
     );
   });
 
+  // Git quotes the name of café.ts in the patch header.
+  it('asks to refresh a stale hunk of a file whose name git quotes', async () => {
+    if (!canRunGit()) return;
+    const { tmpDir, git } = await createTempRepo();
+    await writeFile(tmpDir, 'café.ts', ORIGINAL_FILE);
+    await git.add('café.ts');
+    await git.commit('Initial');
+    await writeFile(tmpDir, 'café.ts', makeFile('CHANGED', 'line20'));
+    const [hunk] = splitHunks(await getDiff(tmpDir, { path: 'café.ts' }));
+    await writeFile(tmpDir, 'café.ts', makeFile('CHANGED AGAIN', 'line20'));
+
+    await expect(applyHunk(tmpDir, 'café.ts', { patch: hunk, action: 'stage' })).rejects.toThrow('Hunk no longer applies');
+  });
+
   it.each(['file name.txt', 'зміни.txt'])('accepts hunk patches for %s', async (filePath) => {
     if (!canRunGit()) return;
     const { tmpDir, git } = await createTempRepo();
@@ -1480,6 +1494,20 @@ describe.runIf(canRunGit())('diff output with diff.external configured', () => {
         expect(files.map((file) => file.path)).toEqual(expectedPaths);
       }
     }
+  });
+});
+
+describe.runIf(canRunGit())('walkthrough sections of files whose names git quotes', () => {
+  it('names a changed file and a new file with accents by their real names', async () => {
+    const { tmpDir, git } = await createTempRepo();
+    await writeFile(tmpDir, 'café.ts', 'one\n');
+    await git.add('.');
+    await git.commit('Initial');
+    await writeFile(tmpDir, 'café.ts', 'two\n');
+    await writeFile(tmpDir, 'résumé.md', 'new\n');
+
+    const { sections } = await loadSourceSections(tmpDir, { kind: 'working-tree', scope: 'all' });
+    expect(sections.flatMap((section) => parseDiffFiles(section.patch, section.scope).files.map((file) => file.path))).toEqual(['café.ts', 'résumé.md']);
   });
 });
 

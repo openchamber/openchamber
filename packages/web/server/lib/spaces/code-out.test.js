@@ -3489,6 +3489,20 @@ describe.skipIf(WIN)('bringCodeOut from a local stand-in for a space', () => {
     });
   });
 
+  // Git quotes a name with a character outside ASCII in the patch and puts a tab
+  // after a name with a space; a line of content that reads like a file header,
+  // also after a bare carriage return, names no file.
+  it('reports conflict markers in a file whose name git quotes or follows with a tab by its real name', async () => {
+    const host = createTestHost();
+    const space = await spaceWithCode(host);
+    const markers = '<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> side\n';
+    space.write('crème brûlée.md', `++ "b/decoy.md"\n${markers}`);
+    space.write('two words.md', `++ b/decoy.md\nx\rdiff --git a/decoy.md b/decoy.md\r+++ b/decoy.md\n${markers}`);
+    await space.out();
+    const applied = await space.codeOut.applyAsChanges({ repository: space.repo, spaceId: SPACE_ID });
+    expect(applied.conflicted).toEqual({ count: 2, paths: ['crème brûlée.md', 'two words.md'] });
+  });
+
   it.each([
     ['a file of zeros that compresses to almost nothing', (space) => space.write('zeros.bin', Buffer.alloc(24 * 1024 * 1024))],
     ['a large file committed and deleted again', (space) => {
