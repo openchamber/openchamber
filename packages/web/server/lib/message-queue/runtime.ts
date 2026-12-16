@@ -205,8 +205,7 @@ const queuedItemInputSchema = z.unknown().transform((value): QueuedItemInput => 
   item.sendConfig = sendConfig ?? {};
   if (goal) item.goal = goal;
   if (provenance) {
-    item.scheduledTask = { projectId, taskId };
-    if (provenance.scheduled === true) item.scheduledTask.scheduled = true;
+    item.scheduledTask = provenance.scheduled === true ? { projectId, taskId, scheduled: true } : { projectId, taskId };
     const agent = asNonEmptyString(hasReadableFields(raw.sendConfig) ? raw.sendConfig.agent : undefined);
     if (agent) item.sendConfig.agent = agent;
   }

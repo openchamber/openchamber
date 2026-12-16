@@ -131,6 +131,7 @@ import { createStartupPipelineRuntime } from './lib/server-frame/startup-pipelin
 import { createHiddenSessionRegistry } from './lib/opencode/hidden-sessions.js';
 import { createSessionIndexRuntime } from './lib/session-index/runtime.js';
 import { createQuietCompaction } from './lib/event-stream/quiet-compaction.js';
+import { onOpenCodeStreamStatus } from './lib/server-frame/open-code-stream-status.js';
 import { runCliEntryIfMain } from './lib/server-frame/cli-entry-runtime.js';
 import { registerNotificationRoutes } from './lib/notifications/routes.js';
 import { createNotificationEmitterRuntime } from './lib/notifications/emitter-runtime.js';
@@ -1427,18 +1428,7 @@ globalMessageStreamHub.subscribeEvent((event) => {
   const directory = (isRecord(payload.location) ? payload.location.directory : undefined) ?? event.directory;
   if (isString(directory) && directory && directory !== 'global') void openCodeTrust.forget(directory);
 });
-globalMessageStreamHub.subscribeStatus((status) => {
-  sessionLead.onStreamStatus(status);
-  if (status?.type === 'connect') {
-    void watchRuntime.reconcile();
-    openCodeTrust.followLocations(true);
-    quietCompaction.reset();
-    void sessionGoalRuntime.recoverActiveGoals();
-  } else if (status?.type === 'disconnect' || status?.type === 'error') {
-    sessionGoalRuntime.cancelRecovery();
-    openCodeTrust.followLocations(false);
-  }
-});
+globalMessageStreamHub.subscribeStatus((status) => onOpenCodeStreamStatus(status, { sessionLead, watchRuntime, openCodeTrust, quietCompaction, sessionGoalRuntime }));
 
 console.log('[session-assist] listening for session events');
 globalMessageStreamHub.subscribeEvent((event) => {

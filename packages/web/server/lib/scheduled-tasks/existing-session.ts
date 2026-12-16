@@ -3,6 +3,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { asNonEmptyString } from '../shared/guards.js';
+import { isString } from '../shared/object-guards.js';
 import { expandSnippets } from '../snippets/snippets.js';
 import type { OpenCode } from '@opencode/client';
 import type { ScheduledTask, ScheduledTaskConfig, ScheduledTaskInput, ScheduledTaskStatePatch, ScheduledTaskStatus, SessionProject } from '../projects/contracts.js';
@@ -247,7 +248,7 @@ export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueR
     pendingAdmissions: () => admissions.size,
     result: ({ projectId, taskId }: ScheduledTaskProvenance, status: ScheduledTaskStatus, cause?: unknown) => record(projectId, taskId, status, status === 'queued' && cause ? retryNote(String(cause)) : cause),
     cancel: (projectId: string, taskId: ScheduledTaskInput['id']) => {
-      const admission = typeof taskId === 'string' ? admissions.get(`${projectId}:${taskId}`) : undefined;
+      const admission = isString(taskId) ? admissions.get(`${projectId}:${taskId}`) : undefined;
       if (admission) admission.cancelled = true;
       return messageQueueRuntime.cancelScheduledTask(projectId, taskId);
     },

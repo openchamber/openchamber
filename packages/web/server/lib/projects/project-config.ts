@@ -632,17 +632,11 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
 
       const consumedOnce = currentTask.enabled && currentTask.schedule.kind === 'once' && options?.consumeOnce(currentTask) === true;
       const patchObject = hasStateFields(statePatch) ? statePatch : {};
+      const state = { ...currentTask.state, ...patchObject, updatedAt: Date.now() };
+      if (consumedOnce) state.nextRunAt = undefined;
       const nextTask: ScheduledTask = {
         ...currentTask,
-        state: normalizeState(
-          {
-            ...currentTask.state,
-            ...patchObject,
-            ...(consumedOnce ? { nextRunAt: undefined } : {}),
-            updatedAt: Date.now(),
-          },
-          currentTask.state,
-        ),
+        state: normalizeState(state, currentTask.state),
       };
       if (consumedOnce) {
         nextTask.enabled = false;
