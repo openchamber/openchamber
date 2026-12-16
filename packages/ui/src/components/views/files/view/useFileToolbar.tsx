@@ -39,9 +39,9 @@ export function useFileToolbar({ fileAssets, draft, fileKinds, canvasState, view
   markdownPreview: Pick<ReturnType<typeof useFileMarkdownPreview>, 'mdPreviewFindOpen' | 'mdPreviewOutlineOpen' | 'setMdPreviewFindFocusNonce' | 'setMdPreviewFindOpen' | 'setMdPreviewOutlineOpen'>;
   tabs: Pick<ReturnType<typeof useFileTabs>, 'selectedFile' | 'selectedFileReadOptions'>;
   fileComments: Pick<ReturnType<typeof useFileComments>, 'wholeFileComment'>;
-  files: ReturnType<typeof useRuntimeAPIs>['files'];
+  files: Pick<ReturnType<typeof useRuntimeAPIs>['files'], 'downloadFile'>;
   isMobile: boolean;
-  runtime: ReturnType<typeof useRuntimeAPIs>['runtime'];
+  runtime: Pick<ReturnType<typeof useRuntimeAPIs>['runtime'], 'isVSCode'>;
   t: ReturnType<typeof useI18n>['t'];
 }) {
   const { annotateWhenLoadedRef, canAnnotateHtmlPreview, htmlPreviewAnnotation } = fileAssets;
@@ -100,7 +100,7 @@ export function useFileToolbar({ fileAssets, draft, fileKinds, canvasState, view
       onSelect: wholeFileComment.toggle,
     };
     const fileActions = buildFileActions({
-      clipboard, fileAssets, fileKinds, tabs, copyPathLabel, files, isMobile, openInAppMenuItems, pathLabelCopies, t,
+      clipboard, fileAssets, fileKinds, tabs, copyPathLabel, files, isMobile, openInAppMenuItems, t,
     });
 
     const autoSaveAction: ToolbarAction | null = canEdit && isTextFile ? {

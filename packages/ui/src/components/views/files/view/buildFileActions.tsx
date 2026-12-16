@@ -9,16 +9,15 @@ import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useI18n } from '@/lib/i18n';
 import type React from 'react';
 
-export function buildFileActions({ clipboard, fileAssets, fileKinds, tabs, copyPathLabel, files, isMobile, openInAppMenuItems, pathLabelCopies, t }: {
+export function buildFileActions({ clipboard, fileAssets, fileKinds, tabs, copyPathLabel, files, isMobile, openInAppMenuItems, t }: {
   clipboard: Pick<ReturnType<typeof useFileClipboard>, 'copiedContent' | 'copiedPath' | 'copyContents' | 'copyPath'>;
   fileAssets: Pick<ReturnType<typeof useFileAssets>, 'exportDocument'>;
   fileKinds: Pick<ReturnType<typeof useFileKinds>, 'canCopy' | 'canCopyPath' | 'isMarkdown' | 'isTable'>;
   tabs: Pick<ReturnType<typeof useFileTabs>, 'selectedFile' | 'selectedFileReadOptions'>;
   copyPathLabel: string;
-  files: ReturnType<typeof useRuntimeAPIs>['files'];
+  files: Pick<ReturnType<typeof useRuntimeAPIs>['files'], 'downloadFile'>;
   isMobile: boolean;
   openInAppMenuItems: React.ReactNode;
-  pathLabelCopies: boolean;
   t: ReturnType<typeof useI18n>['t'];
 }) {
   const { copiedContent, copiedPath, copyContents, copyPath } = clipboard;
@@ -46,7 +45,7 @@ export function buildFileActions({ clipboard, fileAssets, fileKinds, tabs, copyP
         onSelect: () => void copyContents(false),
         onMenuSelect: () => void copyContents(true),
       },
-      canCopyPath && !pathLabelCopies && {
+      canCopyPath && {
         id: 'copy-path',
         label: copyPathLabel,
         icon: 'link',
