@@ -23,6 +23,18 @@
 # (conflicts resolved once, not per commit) and pr<N>-head at the PR's tip.
 # Prints CLEAN or CONFLICTS plus the conflicted files.
 set -u
+fingerprint() {
+  local index files
+  index=$(git ls-files -s | git hash-object --stdin) || return 1
+  files=$(git diff --binary --no-ext-diff | git hash-object --stdin) || return 1
+  [ -z "$(git ls-files --others --exclude-standard)" ] || return 1
+  echo "$index $files"
+}
+if [ "$1" = --fingerprint ]; then
+  set -eo pipefail
+  fingerprint
+  exit
+fi
 WT=${TRIAGE_WT:-/tmp/triage/wt}
 STATE=${TRIAGE_STATE:-/tmp/triage}
 REPO=openchamber/openchamber
@@ -70,3 +82,10 @@ if [ "${TRIAGE_SKIP_INSTALL:-}" != 1 ]; then
     || echo "INSTALL FAILED: see $STATE/install.log (rerun bun install after resolving bun.lock)"
 fi
 echo "$owner:$branch maintainerCanModify=$mcm"
+if [ -n "${TRIAGE_PREPARATION:-}" ]; then
+  set -eo pipefail
+  base=$(git rev-parse HEAD)
+  fingerprint=$(fingerprint)
+  printf '%s %s %s\n' "$TRIAGE_PREPARATION" "$base" "$fingerprint" > "$STATE/prepared.tmp"
+  mv "$STATE/prepared.tmp" "$STATE/prepared.txt"
+fi

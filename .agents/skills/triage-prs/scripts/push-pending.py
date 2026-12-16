@@ -38,7 +38,7 @@ def github(number):
       repository(owner: "openchamber", name: "openchamber") {
         ref(qualifiedName: "refs/heads/main") { target { __typename oid } }
         pullRequest(number: $number) {
-          number state maintainerCanModify headRefName headRefOid
+          number state isDraft maintainerCanModify headRefName headRefOid
           baseRef { name repository { nameWithOwner } }
           headRepository { nameWithOwner isArchived viewerPermission owner { __typename } }
         }
@@ -110,6 +110,7 @@ def checked_pr(number, owner, branch, repository):
     remote = pr.get("headRepository") or {}
     base = pr.get("baseRef") or {}
     require(pr.get("number") == number and pr.get("state") == "OPEN", "PR is no longer open")
+    require(pr.get("isDraft") is False, "PR is a draft or draft state is unknown")
     require(pr.get("headRefName") == branch
             and remote.get("nameWithOwner", "").casefold() == f"{owner}/openchamber".casefold(),
             "Current GitHub head branch or repository differs from cur.txt")

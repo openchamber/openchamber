@@ -209,7 +209,9 @@ the user can want independently:
   default: enabled only while `agentWorkflowToolEnabled` is `true`, and the
   workflow runtime refuses every action while it is not. How to write a script is the `script`
   input's description, read while the agent writes one, for the same reason
-  render's page rules sit on `html`.
+  render's page rules sit on `html`. With `roundPlan` or `workflow.advance`,
+  the managed callback takes the calling session ID and resolves its directory
+  itself. A context override cannot redirect a round to another owner.
 - `openchamber_workflow_answer` — `workflow.answer`, how a workflow agent
   asked for a schema answer hands it over. The `answer` input is a JSON object
   rather than JSON text in a string: as text, models escaped JSON inside JSON

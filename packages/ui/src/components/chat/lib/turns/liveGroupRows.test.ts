@@ -50,9 +50,9 @@ test('a running group draws its latest seven rows, cutting inside a step', () =>
     ]);
 });
 
-test('a blank thought of a finished step takes no row', () => {
-    const steps = rowsOf(8, { blankFirst: true }).flatMap((row) => (row.kind === 'turn-message' ? [row.slice?.from?.partId ?? row.key] : []));
-    expect(steps).toEqual(['step:m4', 'step:m5', 'step:m6', 'm7-call']);
+test('a blank thought without an end time takes no preview slot', () => {
+    const rows = rowsOf(8, { blankFirst: true });
+    expect(groupView(rows)).toEqual({ open: true, more: 'Show 8 earlier', steps: ['step:m4', 'step:m5', 'step:m6', 'step:m7'] });
 });
 
 test('a running group is open on its preview and offers the rows it leaves out', () => {

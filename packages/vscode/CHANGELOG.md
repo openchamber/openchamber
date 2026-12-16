@@ -1,3 +1,34 @@
+## [2.10.2] - 2026-12-16
+
+### New
+
+- **Chat:** select text and pick a quick reply to quote it in your draft. Customize up to 5 replies in Settings > Chat > Composer (thanks to @gaojunran).
+- Chat: include a reason when you deny an agent permission (thanks to @white0521).
+- Chat: choose All attachments under Save attachments as files to give agent tools a path to each upload (thanks to @Edigorin).
+- Chat: save a message as a PNG, copy it to the clipboard or do both in one step (thanks to @gaojunran).
+- Chat: replies can include heatmaps, waterfall charts, Gantt charts and trends in table cells.
+- Chat: when connected to OpenChamber's bundled OpenCode server, choose Rewind conversation only to keep your files. The standard OpenCode CLI doesn't support this option (thanks to @herbkk).
+- Sidebar: click a selected filter again to exclude it from a custom section (thanks to @EgilSandfeld).
+
+### Improvements
+
+- Chat: zoom pictures in the sidebar or an editor tab, browse thumbnails and open images from pages an agent draws (thanks to @deatheros and @mv2sa).
+- Composer: paste formatted text as Markdown. Code copied from the editor stays plain text (thanks to @sergiopadure).
+
+### Fixes
+
+- **OpenCode:** the extension now tells you when the server it started stops responding and reconnects after a restart (thanks to @IbrahimKhan12).
+- Rewind: the extension asks before deleting an ignored folder that contains files (thanks to @KonTy).
+- Security: embedded pages can't issue editor commands or trigger app shortcuts. Removing a skill deletes only the copy you selected.
+- Chat: questions and permission requests from subagents in other folders appear in the parent chat (thanks to @Cyneric).
+- Chat: quoted comments, delayed replies and changing tool previews no longer make the conversation jump.
+- Chat: a file linked in a sent message no longer appears twice (thanks to @D0ktay).
+- Chat: interactive blocks render even when the agent puts the language label inside the code block (thanks to @itzrnvr).
+- Chat: provider logos stay visible after a temporary connection failure (thanks to @Hayston1001).
+- Git: generating a commit message or installing a skill no longer picks up the wrong files when names contain brackets (thanks to @IbrahimKhan12).
+- Files: the extension refuses file reads over 50 MiB that could freeze the extension host (thanks to @DeryFerd).
+- OpenCode: startup cleanup leaves unrelated server processes running (thanks to @IbrahimKhan12).
+
 ## [2.10.1] - 2026-12-14
 
 ### New

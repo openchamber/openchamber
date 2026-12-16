@@ -440,8 +440,10 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Install rpmbuild for the .rpm package
-        run: sudo apt-get update && sudo apt-get install -y rpm
+      - name: Install rpmbuild and Electron test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm xvfb xauth libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1
 
       - name: Get build versions
         id: versions

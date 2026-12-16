@@ -3,6 +3,7 @@ import type fs from 'node:fs/promises';
 import type pathModule from 'node:path';
 
 import { isString } from '../shared/guards.js';
+import { roundSchema } from './engine/round.js';
 
 const DIRECTORY_NAME = 'workflow-runs';
 const FILE_VERSION = 2;
@@ -113,6 +114,7 @@ const carriedSchema = z.object({
 });
 
 const currentRunSchema = z.object({
+  round: roundSchema.optional(),
   version: z.union([z.literal(1), z.literal(FILE_VERSION)]),
   ...runFields,
   state: z.enum(RUN_STATES),

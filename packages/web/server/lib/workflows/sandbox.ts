@@ -40,6 +40,7 @@ export type WorkflowReplyResult = { url: string } | { error: string };
 export type WorkflowStepReport = Pick<WorkflowStep, 'key' | 'name' | 'phase' | 'startedAt' | 'endedAt' | 'result' | 'error'>;
 
 interface SandboxOptions {
+  onNextJob?: ((index: number) => Promise<string | null>) | undefined;
   body: string;
   args?: unknown;
   runId: string;
@@ -61,6 +62,7 @@ export type SandboxEnd = { kind: 'done'; value: unknown } | { kind: 'suspended';
 type SandboxOutcome = { ok: true; value: SandboxEnd } | { ok: false; error: unknown };
 
 type WorkerMessage =
+  | { type: 'call'; callKey: string; op: 'nextJob'; payload: number }
   | { type: 'call'; callKey: string; op: 'agent'; payload: WorkflowAgentCall }
   | { type: 'call'; callKey: string; op: 'ask'; payload: WorkflowAskCall }
   | { type: 'call'; callKey: string; op: 'reply'; payload: WorkflowReplyCall }
@@ -89,6 +91,7 @@ const PRELUDE = [
   "const __wfNameError = (options) => { if (options === null || typeof options !== 'object') return null; for (const name of ['id', 'forkFrom']) { const value = options[name]; if (value === undefined) continue; if (typeof value !== 'string' || !value.trim() || value.trim().length > " + MAX_CALL_NAME_LENGTH + ") return name + ' must be a non-empty string of at most " + MAX_CALL_NAME_LENGTH + " characters'; } return null; };",
   "const __wfAgentCall = async (prompt, options) => { if (typeof prompt !== 'string' || !prompt.trim()) throw new TypeError('agent(prompt, options) needs a non-empty prompt string'); const given = options === undefined || options === null ? {} : options; const nameError = __wfNameError(given); if (nameError) { __wfFatal(nameError); return new Promise(() => {}); } let text; try { text = JSON.stringify([prompt, given]); } catch (error) { if (given.id !== undefined || given.forkFrom !== undefined) { __wfFatal('agent options with id or forkFrom must be JSON-serializable'); return new Promise(() => {}); } throw new TypeError('agent options must be JSON-serializable: ' + __wfDescribe(error)); } const own = typeof given.phase === 'string' && given.phase.trim() ? given.phase.trim() : null; const occurrence = __wfOccurrence('agent', text); return __wfAgent({ prompt, options: given, phase: own === null ? __wfPhase : own, occurrence }); };",
   "const agent = (prompt, options) => { __wfOutsideStep('agent()'); return __wfAgentCall(prompt, options); };",
+  "let __wfCursor = 0; const nextJob = () => { __wfOutsideStep('nextJob()'); return __wfNextJob(__wfCursor++); };",
   "const __wfAskCall = async (question, options) => { if (typeof question !== 'string' || !question.trim() || question.length > " + MAX_QUESTION_LENGTH + ") throw new TypeError('ask(question, { choices }) needs a question of at most " + MAX_QUESTION_LENGTH + " characters'); const given = options === undefined || options === null ? {} : options; let choices = null; if (given.choices !== undefined) { if (!Array.isArray(given.choices) || given.choices.length === 0 || given.choices.length > " + MAX_CHOICES + " || !given.choices.every((choice) => typeof choice === 'string' && choice.trim() && choice.trim().length <= " + MAX_CHOICE_LENGTH + ")) throw new TypeError('choices is a list of 1 to " + MAX_CHOICES + " answers of at most " + MAX_CHOICE_LENGTH + " characters'); choices = given.choices.map((choice) => choice.trim()); if (new Set(choices).size !== choices.length) throw new TypeError('choices must differ from each other'); } const text = question.trim(); const occurrence = __wfOccurrence('ask', JSON.stringify([text, choices])); return __wfAsk({ question: text, choices, phase: __wfPhase, occurrence }); };",
   "const ask = (question, options) => { __wfOutsideStep('ask()'); return __wfAskCall(question, options); };",
   "const __wfReplyCall = async (text) => { if (typeof text !== 'string' || !text.trim() || text.trim().length > " + MAX_REPLY_LENGTH + ") throw new TypeError('reply(text) needs a non-empty text of at most " + MAX_REPLY_LENGTH + " characters'); const body = text.trim(); const occurrence = __wfOccurrence('reply', body); const out = await __wfReply({ text: body, phase: __wfPhase, occurrence }); if (typeof out.error === 'string') throw new Error(out.error); return { url: out.url }; };",
@@ -141,6 +144,7 @@ const start = async ({ url, code, runId, args, steps, snapshot }) => {
     translate: { functions: 'drop', promises: 'error' },
     globals: () => ({
       __wfAgent: durable(Host, 'agent'),
+      __wfNextJob: durable(Host, 'nextJob'),
       __wfAsk: durable(Host, 'ask'),
       __wfReply: durable(Host, 'reply'),
       __wfHash: Host.fn(([text]) => hash(text)),
@@ -224,6 +228,7 @@ const resolvePsychoscript = () => pathToFileURL(createRequire(import.meta.url).r
 const stoppedError = () => Object.assign(new Error('The workflow was stopped'), { stopped: true });
 
 export const runWorkflowSandbox = ({
+  onNextJob,
   body, args, runId, steps, snapshot = null,
   onAgent, onAsk, onReply, onRunnableChange = () => {}, onStep = () => {}, onStepReused = () => {}, onSnapshotRejected = () => {}, onPhase = () => {}, onLog = () => {},
 }: SandboxOptions) => {
@@ -259,6 +264,10 @@ export const runWorkflowSandbox = ({
     if (settled) return;
     switch (message.type) {
       case 'call':
+        if (message.op === 'nextJob') {
+          if (!onNextJob) return settle({ ok: false, error: new Error('nextJob() needs an approved round') });
+          return void reply(message.callKey, () => onNextJob(message.payload));
+        }
         if (message.op === 'agent') void reply(message.callKey, () => onAgent(message.payload));
         else if (message.op === 'ask') void reply(message.callKey, () => onAsk(message.payload));
         else void reply(message.callKey, () => onReply(message.payload));

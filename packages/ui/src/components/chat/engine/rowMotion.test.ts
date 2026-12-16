@@ -87,18 +87,55 @@ describe('RowMotions', () => {
         expect(arrived.carrier.style.height).toBe('0px');
     });
 
+    test('a full preview replaces entire steps in place even when the last step started empty', () => {
+        const { motions } = planner();
+        const group = slot('group', 'turn-group');
+        const old = slot('old');
+        const incoming = slot('incoming');
+        if (group.row.kind !== 'turn-group' || old.row.kind !== 'turn-message' || incoming.row.kind !== 'turn-message') throw new Error('Expected grouped steps');
+        old.row = { ...old.row, previewGroup: group.key };
+        motions.plan(change([group, old], [group, old, incoming]));
+        expect(moving(incoming)).toBe(true);
+        group.row = { ...group.row, preview: true, more: { hidden: 1, open: false } };
+        incoming.row = { ...incoming.row, previewGroup: group.key, rollingPreview: true };
+        const kept = motions.plan(change([group, old, incoming], [group, incoming]));
+        expect(kept.has(old)).toBe(false);
+        expect(moving(incoming)).toBe(false);
+        expect(moving(old)).toBe(false);
+    });
+
     test('a built prompt whose cards arrive later moves from the height it had, once', () => {
         const { motions } = planner();
         const head = slot('head', 'turn-head');
         document.body.append(head.carrier);
-        motions.regrow(head, 40);
+        motions.plan(change([head], [head]), new Map([[head, 40]]));
         expect(moving(head)).toBe(true);
         expect(head.carrier.style.height).toBe('40px');
         expect(motions.holds(head)).toBe(true);
-        motions.regrow(head, 10);
+        motions.plan(change([head], [head]), new Map([[head, 10]]));
         expect(head.carrier.style.height).toBe('40px');
         motions.finishAll();
         head.carrier.remove();
+    });
+
+    test('confirming a comment as the reply arrives transfers the gap without moving the prompt twice', () => {
+        const { motions } = planner();
+        const head = slot('head', 'turn-head');
+        const reply = slot('reply');
+        if (reply.row.kind !== 'turn-message') throw new Error('Expected a reply');
+        reply.row = { ...reply.row, gapBelow: true };
+        const wrapper = document.createElement('div');
+        wrapper.dataset.rowKey = reply.key;
+        wrapper.style.paddingBottom = '8px';
+        reply.node.append(wrapper);
+        Object.defineProperty(head.node, 'offsetHeight', { value: 169 });
+        document.body.append(head.carrier, reply.carrier);
+        motions.plan(change([head], [head, reply]), new Map([[head, 177]]));
+        expect(moving(head)).toBe(false);
+        expect(reply.carrier.style.height).toBe('8px');
+        motions.finishAll();
+        head.carrier.remove();
+        reply.carrier.remove();
     });
 
     test('a prepend, a list not shown, a line and the turn header click do not move', () => {
@@ -137,13 +174,17 @@ describe('RowMotions', () => {
     test('a fold opened again while it closes reverses instead of starting over', () => {
         const { motions } = planner();
         const [header, first, second, after] = [slot('group:g', 'turn-group'), slot('x'), slot('y'), slot('z')];
+        if (header.row.kind !== 'turn-group' || first.row.kind !== 'turn-message') throw new Error('Expected a group and step');
+        first.row = { ...first.row, previewGroup: header.key, rollingPreview: true };
         motions.intend({ kind: 'fold', headerKey: header.key, play: true });
         motions.plan(change([header, first, second, after], [header, after]));
         const wrapper = motions.arrange([header, after])[1];
+        header.row = { ...header.row, preview: true, more: { hidden: 2, open: false } };
         motions.intend({ kind: 'fold', headerKey: header.key, play: true });
         const kept = motions.plan(change([header, after], [header, first, second, after], true, [first, second]));
         expect(kept.size).toBe(0);
         expect(wrapper.style.height).toBe('60px');
+        motions.plan(change([header, first, second, after], [header, first, second, after]));
         expect(motions.arrange([header, first, second, after])[1] === wrapper).toBe(true);
     });
 

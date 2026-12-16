@@ -65,6 +65,9 @@ class PendingTests(unittest.TestCase):
     def test_requires_canonical_pr_target(self):
         pr = self.live(self.commit)["pullRequest"]
         pending.checked_pr(9, "example", "branch", {"pullRequest": pr})
+        for draft in (True, None):
+            with self.assertRaisesRegex(ValueError, "draft"):
+                pending.checked_pr(9, "example", "branch", {"pullRequest": {**pr, "isDraft": draft}})
         for ref, repo in (("other", pending.REPO), ("main", "example/openchamber")):
             pr["baseRef"] = {"name": ref, "repository": {"nameWithOwner": repo}}
             with self.assertRaisesRegex(ValueError, "no longer targets"):
@@ -74,7 +77,7 @@ class PendingTests(unittest.TestCase):
         return {
             "ref": {"target": {"__typename": "Commit", "oid": main or self.base}},
             "pullRequest": {
-                "number": 9, "state": "OPEN", "maintainerCanModify": True,
+                "number": 9, "state": "OPEN", "isDraft": False, "maintainerCanModify": True,
                 "headRefName": branch, "headRefOid": head,
                 "headRepository": {"nameWithOwner": "example/openchamber", "isArchived": False,
                                    "owner": {"__typename": "User"}},

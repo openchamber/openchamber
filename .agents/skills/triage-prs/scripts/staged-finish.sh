@@ -58,7 +58,7 @@ case "$action" in
     printf '%s %s\n' "$base" "$head" > "$state/finish-port.txt"
     printf '%s\n' "$base"
     ;;
-  check|commit)
+  check|commit|revision)
     mode=$4 base=$5 tree=$6
     [[ "$base" =~ ^[0-9a-f]{40}$ && "$tree" =~ ^[0-9a-f]{40}$ ]] \
       || blocked "Expected full base and reviewed tree SHAs."
@@ -66,10 +66,16 @@ case "$action" in
       || blocked "Expected a base commit and a reviewed tree object."
     check_staged
     if [ "$action" = check ]; then exit 0; fi
-    [ "$#" -eq 7 ] || blocked "Expected CI metadata on stdin."
+    if [ "$action" = revision ]; then
+      [ "$#" -eq 8 ] && [ "$mode" = fresh ] && [[ "$8" =~ ^[0-9a-f]{40}$ ]] \
+        && [ "$(cat "$state/pushed.txt")" = "$base" ] && [ "$(git rev-parse "$base^")" = "$8" ] \
+        && [ "$(git rev-parse "$8^{tree}")" != "$tree" ] || blocked "Invalid revision base, lease or delta."
+    else
+      [ "$#" -eq 7 ] || blocked "Expected CI metadata on stdin."
+      [ ! -e "$state/pushed.txt" ] || blocked "A prior push is recorded; use push-pending.py --reissue after review."
+    fi
     number=$7
     [[ "$number" =~ ^[1-9][0-9]*$ ]] || blocked "Expected a positive PR number."
-    [ ! -e "$state/pushed.txt" ] || blocked "A prior push is recorded; use push-pending.py --reissue after review."
     read -r owner branch may_modify lease extra < "$state/cur.txt" \
       || blocked "Missing prepared PR source."
     [[ "$owner" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}$ && "$lease" =~ ^[0-9a-f]{40}$ \
@@ -104,6 +110,10 @@ case "$action" in
       || blocked "The landing commit does not match the validated delta."
     [ "$(git log -1 --format='%an <%ae>')" = "$author" ] || blocked "The landing commit author changed."
     commit=$(git rev-parse HEAD)
+    if [ "$action" = revision ]; then
+      exec python3 "$(dirname "${BASH_SOURCE[0]}")/push-pending.py" --reissue "$number:$commit" \
+        --worktree "$wt" --tree "$tree" --base "$8" --previous-lease "$base" <<< "$metadata"
+    fi
     subject=$(git log -1 --format=%s)
     destination="$state/pending-ci-$commit.json"
     receipt=$(mktemp "$state/finish-pending-ci.XXXXXXXX")

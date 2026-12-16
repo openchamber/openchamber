@@ -190,7 +190,7 @@ export class TranscriptList {
         const fresh = new Set<Slot>();
         const seen = new Set<string>();
         const renderer = this.options.renderer;
-        const live = this.initialized && this.connected, regrown: Array<[Slot, number]> = [];
+        const live = this.initialized && this.connected, promptHeights = new Map<Slot, number>();
         rows.forEach((row, index) => {
             seen.add(row.key);
             let slot = this.slotByKey.get(row.key);
@@ -202,7 +202,7 @@ export class TranscriptList {
                 slot.row = row;
                 this.refreshShellHeight(slot);
                 if (slot.built) renderer.update(slot);
-                if (from !== null) regrown.push([slot, from]);
+                if (from !== null) promptHeights.set(slot, from);
             }
             const shouldStick = sticky.has(index);
             if (slot.sticky !== shouldStick) {
@@ -224,9 +224,8 @@ export class TranscriptList {
         } else if (fresh.size > 0) {
             this.buildBesideBuilt(fresh);
         }
-        const leaving = this.motions.plan({ previous, next, fresh, removed, live });
+        const leaving = this.motions.plan({ previous, next, fresh, removed, live }, promptHeights);
         for (const slot of removed) if (!leaving.has(slot)) this.destroySlot(slot);
-        for (const [slot, from] of regrown) this.motions.regrow(slot, from);
         if (this.motions.moving()) this.placeSlots();
         renderer.commit();
         this.layoutPending = true;

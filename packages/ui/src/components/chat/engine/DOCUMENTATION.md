@@ -134,9 +134,8 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   scroll to the end in the frame the height changes, so a row growing in at
   the end lifts the transcript above it (see *Why the follow pins and the
   content moves* in `lib/scroll/DOCUMENTATION.md`). Rows that leave the tail
-  in the same change shrink out on that spring, so a group preview that takes
-  a new row at the bottom and drops an old one above it keeps the end where it
-  is. A fold
+  in the same change shrink out on that spring. A full group preview swaps
+  rows and parts at their natural height in one frame. A fold
   the reader toggles, and a fold that closes by itself, springs the height of
   the region below its header (0.20 s). Only the one box that moves gets a
   height: the row's carrier when one row moves, a `[data-row-motion]` wrapper
@@ -447,7 +446,10 @@ A new row at the end of a turn takes the 8 px gap below the turn from the row
 above it (`gapBelow`), so its growth starts at that gap: started at 0, the
 transcript shrank by 8 px and grew back on every step, and the follow moved
 the chat down and up with it. The gap is read from the computed padding, which
-costs a style recalculation and no layout.
+costs a style recalculation and no layout. When the server confirms a comment
+in the same update, subtract that gap from the prompt's starting height too.
+Otherwise both rows hold it until the prompt shrinks, lifting the chat a
+second time before the first word arrives.
 
 A fold toggle and a fold that closes by itself tell the list before the rows
 change (`hooks/useFoldMotion.ts`, `RowsMotionIntent`); the list finds the rows

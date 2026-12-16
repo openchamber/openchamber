@@ -8,6 +8,7 @@ import { runWorkflowSandbox } from '../sandbox.js';
 import type { WorkflowAgentCall, WorkflowAskCall, WorkflowReplyCall, WorkflowReplyResult, WorkflowStepReport } from '../sandbox.js';
 import type { WorkflowAgent, WorkflowRun, WorkflowRunStore } from '../store.js';
 import type { createWorkflowQuestions } from './questions.js';
+import { createRoundQueue } from './round.js';
 
 const PARK_DELAY_MS = 1_000;
 const SHUTDOWN_PARK_MS = 3_000;
@@ -157,6 +158,7 @@ export const createExecutionEngine = (options: ExecutionEngineOptions) => {
         runId: run.id,
         steps: stepJournal(run),
         snapshot,
+        onNextJob: execution.round?.next,
         onAgent: (call) => track(run, execution, trackWork(execution, (report) => runAgent(run, execution, call, report))),
         onAsk: (call: WorkflowAskCall) => trackWork(execution, (report) => questions.ask(run, execution, call, () => {
           scheduleParking(run, execution);
@@ -226,6 +228,7 @@ export const createExecutionEngine = (options: ExecutionEngineOptions) => {
   const admit = async (run: WorkflowRun, { attempt, note = '' }: { attempt: boolean; note?: string }) => {
     const body = options.parseBody(run.script);
     const execution: Execution = {
+      round: run.round ? createRoundQueue(run, persist) : undefined,
       controller: new AbortController(),
       limiter: createLimiter(options.maxConcurrentAgents),
       sessions: new Set(),

@@ -16,7 +16,6 @@ import {
     normalizeToolName,
     opencodeNamespaceTool,
 } from '@/lib/opencode/tools';
-import { isInvisibleText } from '@/lib/invisibleText';
 import { filterVisibleParts, isEmptyTextPart } from '../../message/partUtils';
 import { isStandaloneTool } from '../../message/parts/toolRenderUtils';
 import { hasShownStreamedText } from '../streamTextCommit';
@@ -54,8 +53,8 @@ const phaseOf = (part: ToolPart): ActivityPhase => {
     return 'other';
 };
 
-export const isActivityRowDrawn = (part: Part, messageDone: boolean): boolean => {
-    if (part.type === 'reasoning') return (part.time?.end === undefined && !messageDone) || !isInvisibleText(part.text);
+export const isActivityRowDrawn = (part: Part): boolean => {
+    if (part.type === 'reasoning') return true;
     return part.type === 'tool' && isToolRowShown(part);
 };
 
@@ -159,7 +158,7 @@ export const segmentActivity = (messages: readonly ChatMessageEntry[], showReaso
     return segments.map(({ phase, items }, index) => ({
         key: `group:${items[0].part.id}`,
         phase,
-        grouped: phase !== null && (index === growing || items.filter(({ part }) => isActivityRowDrawn(part, false)).length > 1),
+        grouped: phase !== null && (index === growing || items.filter(({ part }) => isActivityRowDrawn(part)).length > 1),
         parts: items.map(({ part }) => part),
         messageIds: [...new Set(items.map(({ messageId }) => messageId))],
     }));
