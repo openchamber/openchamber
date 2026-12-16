@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { SETTINGS_REGISTRY_FIELDS } from './settings-registry-gate';
 import { parseJsonFileText } from '../../web/server/lib/shared/json-values.js';
-import { legacyAttachmentSaveMode, sanitizeAttachmentSaveMode } from '../../web/server/lib/settings/attachment-save-mode.js';
+import { attachmentSaveModeSchema, legacyAttachmentSaveMode, sanitizeAttachmentSaveMode, toLegacyPastedImageSetting } from '../../web/server/lib/settings/attachment-save-mode.js';
 
 const PREFERENCES_FILE_NAME = 'preferences.json';
 const PREFERENCES_DOCUMENT_VERSION = 1;
@@ -169,6 +169,9 @@ export const buildPreferencesFields = (
     const visibleToWriter = 'value' in previous || Boolean(surface && previous.surfaces?.[surface]);
     if (!visibleToWriter) fields[key] = previous;
   }
+  const mode = fields.attachmentSaveMode;
+  const parsed = attachmentSaveModeSchema.safeParse(mode?.value);
+  if (mode && parsed.success) fields.savePastedImagesAsFiles = { value: toLegacyPastedImageSetting(parsed.data), updatedAt: mode.updatedAt };
   return fields;
 };
 
@@ -194,7 +197,9 @@ export const legacySettingsDocumentOf = (
   preferenceFields: PreferenceFields,
 ): Record<string, unknown> => {
   const profile = flattenPreferences(preferenceFields);
+  const mode = attachmentSaveModeSchema.safeParse(profile.attachmentSaveMode);
   delete profile.attachmentSaveMode;
+  if (mode.success) profile.savePastedImagesAsFiles = toLegacyPastedImageSetting(mode.data);
   return { ...instancePartOf(document), ...profile };
 };
 

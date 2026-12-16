@@ -82,10 +82,15 @@ describe('settings runtime', () => {
         expect((await runtime.readSettingsFromDisk()).attachmentSaveMode).toBe(mode);
         const saved = JSON.parse(await fsPromises.readFile(preferences, 'utf8'));
         expect(saved.fields.attachmentSaveMode).toEqual({ value: mode, updatedAt: 42 });
-        expect(saved.fields).not.toHaveProperty('savePastedImagesAsFiles');
+        expect(saved.fields.savePastedImagesAsFiles).toEqual({ value: legacy, updatedAt: 42 });
         const instance = JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8'));
         expect(instance).not.toHaveProperty('attachmentSaveMode');
-        expect(instance).not.toHaveProperty('savePastedImagesAsFiles');
+        expect(instance.savePastedImagesAsFiles).toBe(legacy);
+        await runtime.persistSettings({ attachmentSaveMode: 'all' });
+        expect((await runtime.readSettingsFromDisk()).attachmentSaveMode).toBe('all');
+        const rollback = JSON.parse(await fsPromises.readFile(settingsFilePath, 'utf8'));
+        expect(rollback.savePastedImagesAsFiles).toBe(true);
+        expect(rollback).not.toHaveProperty('saveAllAttachmentsAsFiles');
       } finally {
         await cleanup();
       }

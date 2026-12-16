@@ -1111,7 +1111,8 @@ temp folder (`saveAttachmentsHeldForSend`, through
 reads the file by path; OpenCode's agents may read that folder without asking.
 The legacy pasted-image choice maps to `pasted-images` or `none`. A value
 stored in `preferences.json` is converted before profile filtering and kept
-in that file on the next settings write, without mirroring it to `settings.json`.
+in that file on the next settings write. Older builds receive only the legacy
+image switch in both settings files: `all` falls back to saving images alone.
 `imageSaveModeForModel` picks one of three cases when the image lands. A model
 whose metadata lists no `image` input gets only the path note, since it could
 not read the attachment (#5087): the image is held with `saveOnSend:

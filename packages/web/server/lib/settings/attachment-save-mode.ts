@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-const attachmentSaveMode = z.enum(['none', 'pasted-images', 'all']);
-type AttachmentSaveMode = z.infer<typeof attachmentSaveMode>;
+export const attachmentSaveModeSchema = z.enum(['none', 'pasted-images', 'all']);
+type AttachmentSaveMode = z.infer<typeof attachmentSaveModeSchema>;
 export type AttachmentSettings = { attachmentSaveMode?: AttachmentSaveMode };
 type StoredAttachmentSettings = {
   attachmentSaveMode?: unknown;
@@ -11,10 +11,12 @@ type StoredAttachmentSettings = {
 export const legacyAttachmentSaveMode = z.boolean().transform((value): AttachmentSaveMode =>
   value ? 'pasted-images' : 'none');
 
+export const toLegacyPastedImageSetting = (mode: AttachmentSaveMode): boolean => mode !== 'none';
+
 export const sanitizeAttachmentSaveMode = (settings: StoredAttachmentSettings): AttachmentSettings => {
   const parsed = settings.attachmentSaveMode === undefined
     ? legacyAttachmentSaveMode.safeParse(settings.savePastedImagesAsFiles)
-    : attachmentSaveMode.safeParse(settings.attachmentSaveMode);
+    : attachmentSaveModeSchema.safeParse(settings.attachmentSaveMode);
   return parsed.success ? { attachmentSaveMode: parsed.data } : {};
 };
 

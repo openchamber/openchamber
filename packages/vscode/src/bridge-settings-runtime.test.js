@@ -104,10 +104,15 @@ test.skipIf(!settingsHome)('a VS Code read migrates the old attachment preferenc
       expect(readSettings().attachmentSaveMode).toBe(mode);
       const saved = JSON.parse(fs.readFileSync(preferences, 'utf8'));
       expect(saved.fields.attachmentSaveMode).toEqual({ value: mode, updatedAt: 42 });
-      expect(saved.fields).not.toHaveProperty('savePastedImagesAsFiles');
+      expect(saved.fields.savePastedImagesAsFiles).toEqual({ value: legacy, updatedAt: 42 });
       const instance = JSON.parse(fs.readFileSync(file, 'utf8'));
       expect(instance).not.toHaveProperty('attachmentSaveMode');
-      expect(instance).not.toHaveProperty('savePastedImagesAsFiles');
+      expect(instance.savePastedImagesAsFiles).toBe(legacy);
+      await persistSettings({ attachmentSaveMode: 'all' });
+      expect(readSettings().attachmentSaveMode).toBe('all');
+      const rollback = JSON.parse(fs.readFileSync(file, 'utf8'));
+      expect(rollback.savePastedImagesAsFiles).toBe(true);
+      expect(rollback).not.toHaveProperty('saveAllAttachmentsAsFiles');
     }
   } finally {
     await rm(path.join(settingsHome, '.config'), { recursive: true, force: true });
