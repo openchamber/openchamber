@@ -203,6 +203,7 @@ function Probe({ text, sessionPhase, queuedMessages = [] }: ProbeProps) {
             },
             migrateDraft: () => {},
         },
+        mobileShell: { mobileShell: { holdSend: () => {} } },
         props: {},
         mentionAttachments: {
             prepareReadOnSendMentions: async () => ({ status: 'ready', prepared: new Map() }),

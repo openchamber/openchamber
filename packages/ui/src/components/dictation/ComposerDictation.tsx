@@ -181,11 +181,12 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
     }, [onSendStart]);
 
     const confirmWith = React.useCallback((action: 'insert' | 'send') => {
-        pendingActionRef.current = action;
-        if (action === 'send') {
-            onSendStartRef.current?.();
-        }
-        void confirmDictation();
+        void confirmDictation(() => {
+            pendingActionRef.current = action;
+            if (action === 'send') {
+                onSendStartRef.current?.();
+            }
+        });
     }, [confirmDictation]);
 
     const wasIdleRef = React.useRef(true);

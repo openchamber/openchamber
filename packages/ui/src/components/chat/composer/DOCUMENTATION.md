@@ -806,6 +806,12 @@ with it when the user switches drafts or closes the composer, an app write
 made meanwhile builds on it, and after a switch what the input method types
 is not saved under the new draft.
 
+On iOS, tapping Send blurs the editor and commits the input method. A native
+keyboard-hide intent can arrive before the editor reads the committed text.
+Collapsing then unmounts the editor, so Send or Queue ends without acting.
+Both actions keep the editor mounted during that read. Native keyboard hide
+waits for the holds to end; hosted mobile uses the idle collapse after blur.
+
 A draft switch is held as the whole new draft, not as a change mapped through
 the composition: what the input method types after the switch belongs to the
 draft that was left, and mapped, its last word would land in the new one. The
@@ -992,7 +998,11 @@ the row's head states the file and line it anchors to.
   content below them. A cancelled exit leaves a popup that reopened mounted.
 - Non-interactive history-search padding retains field focus; otherwise a press
   inside the panel can close it before its pointer interaction finishes.
-- Mobile dictation submit holds the editor until send assembly settles. Expansion
+- An accepted mobile dictation submit holds the editor until send assembly
+  settles. Ordinary Send and Queue have separate holds while they read the
+  last editor input. Dictation cleanup can release only its own hold.
+  A native keyboard-hide intent waits for the last hold, and renewed editor
+  focus cancels that deferred collapse. Expansion
   and overlay-close focus holds bridge delayed React focus state, while the DOM's
   focused field prevents an idle collapse from unmounting an active editor.
 - Overlay close uses a count because portal nodes can still exist during layout

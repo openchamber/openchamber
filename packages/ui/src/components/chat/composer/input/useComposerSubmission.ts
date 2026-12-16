@@ -19,6 +19,7 @@ import type { useComposerExpansion } from './useComposerExpansion';
 import type { useComposerEditorState } from './useComposerEditorState';
 import type { useComposerDraftText } from './useComposerDraftText';
 import type { useComposerDraftHistory } from './useComposerDraftHistory';
+import type { MobileComposerShell } from '../state/useMobileComposerShell';
 import type { useComposerColumn } from './useComposerColumn';
 import type { useComposerAttachmentWork } from './useComposerAttachmentWork';
 import type { useComposerLargePasteState } from './useComposerLargePasteState';
@@ -101,6 +102,7 @@ type Dependencies = {
     permissionSettings: Pick<ReturnType<typeof useComposerPermissionSettings>, 'pendingBtwPermissionMode'>;
     runtime: Pick<ReturnType<typeof useComposerRuntime>, 'runtimeTrackers'>;
     draftHistory: Pick<ReturnType<typeof useComposerDraftHistory>, 'handoffDraft' | 'restoreDraft' | 'persistDraftImmediately' | 'clearDraft' | 'messageHistory' | 'migrateDraft'>;
+    mobileShell: { mobileShell: Pick<MobileComposerShell, 'holdSend'> };
     props: Pick<ChatInputProps, 'scrollToBottom'>;
     mentionAttachments: Pick<ReturnType<typeof useComposerMentionAttachments>, 'prepareReadOnSendMentions' | 'mentionableAgents' | 'extractInlineFileMentions' | 'sanitizeAttachmentsForSend'>;
     referenceDrafts: Pick<ReturnType<typeof useComposerReferenceDrafts>, 'updateLinkedReferencesFor'>;
@@ -110,7 +112,7 @@ type Dependencies = {
 export function useComposerSubmission({
     i18n, attachmentWork, largePasteState, draftText, historySearchState, editorState, column, sending, inlineContext,
     sendHandlers, sendAvailability, sessionScope, parallelRun, sessionLifecycle, queueState, selection,
-    language, preferences, expansion, permissionSettings, runtime, draftHistory, props,
+    language, preferences, expansion, permissionSettings, runtime, draftHistory, mobileShell: mobile, props,
     mentionAttachments, referenceDrafts, queueActions,
 }: Dependencies) {
     const { t } = i18n;
@@ -144,6 +146,7 @@ export function useComposerSubmission({
         referenceLinksIn, sessionMentionsIn,
     } = language;
     const { isMobile } = preferences;
+    const { holdSend } = mobile.mobileShell;
     const { setExpandedInput } = expansion;
     const { pendingBtwPermissionMode } = permissionSettings;
     const { runtimeTrackers } = runtime;
@@ -180,7 +183,10 @@ export function useComposerSubmission({
         const pendingPartsAtStart = useInputStore.getState().getPendingSyntheticParts(mailboxTarget) ?? [];
         const composerTextAtStart = options?.composerTextAtStart ?? composerText.get();
         const resumed = { ...options, startedInDraft: draftKey, composerTextAtStart };
-        const input = await composerRef.current?.waitForPendingInput();
+        const editor = composerRef.current;
+        if (isMobile && editor) holdSend(true);
+        const input = await editor?.waitForPendingInput();
+        if (isMobile && editor) holdSend(false);
         if (input === 'gone') return;
         if (input === 'read') {
             void handleSubmitRef.current({ ...options, startedInDraft: draftKey });

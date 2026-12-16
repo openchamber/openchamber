@@ -68,7 +68,7 @@ describe('rich paste in a mounted composer', () => {
             fileIntake: { attachFilesWithCitation: async () => {} },
             mobileShell: { mobileShell: {
                 expanded: false, focused: false, overlayHostBusy: false, dictationActive: false,
-                expand() {}, onDictationActiveChange() {}, holdDictationSend() {}, onEditorFocus() {}, onEditorBlur() {},
+                expand() {}, onDictationActiveChange() {}, holdSend() {}, holdDictationSend() {}, onEditorFocus() {}, onEditorBlur() {},
                 skipNextOverlayCloseRestore() {}, cancelOverlayCloseRestore() {},
             } },
         });
