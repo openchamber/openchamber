@@ -90,7 +90,8 @@ function pageTools(client) {
   };
   const shown = (filename) => until(`(() => {
     const image = [...document.querySelectorAll('[data-image-frame] img')].find((img) => !img.closest('[aria-hidden="true"]'));
-    return image?.alt === ${JSON.stringify(filename)} && image.complete && image.naturalWidth > 0 && !!image.parentElement?.style.transform;
+    return image?.alt === ${JSON.stringify(filename)} && image.complete && image.naturalWidth > 0
+      && getComputedStyle(image).visibility === 'visible' && !!image.parentElement?.style.transform;
   })()`, `${filename} to show`);
   const state = () => evaluate(`(() => {
     const image = [...document.querySelectorAll('[data-image-frame] img')].find((img) => !img.closest('[aria-hidden="true"]'));
@@ -198,7 +199,7 @@ test('the card zooms with Ctrl + wheel around the pointer, pans and steps with t
     await wait(400);
     const refit = await page.state();
     assert.deepEqual(refit.openChanges, [], 'the first Escape on a zoomed picture returns to fit and keeps the viewer');
-    assert.ok(Math.abs(refit.picture.width - fit.picture.width) < 1, 'Escape returns the picture to fit');
+    assert.ok(Math.abs(refit.picture.width - fit.picture.width) < 1, `Escape returns the picture to fit: ${refit.picture.width}px vs ${fit.picture.width}px`);
 
     await page.key('ArrowRight', { keyCode: 39 });
     await page.shown('tall.png');

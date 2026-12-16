@@ -44,7 +44,8 @@ const holdingCommand = (marker: string) => `
 test('a Git process terminated by a signal is never reported as successful', { skip: process.platform === 'win32' }, async () => {
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-vscode-git-'));
   try {
-    const result = await execGit(['-c', 'alias.oc-interrupt=!kill -TERM "$PPID"', 'oc-interrupt'], cwd);
+    const result = await execGit(['-c', 'alias.oc-interrupt=!kill -TERM "$PPID"', 'oc-interrupt'], cwd, { local: true });
+    assert.equal(result.stderr, 'Git terminated by SIGTERM');
     assert.notEqual(result.exitCode, 0);
   } finally {
     await fs.rm(cwd, { recursive: true, force: true });

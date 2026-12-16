@@ -134,7 +134,7 @@ export const createWorktreeCreation = ({
     return Object.freeze({ ...source, requestedRemoteName: primary.name, remoteUrl: primary.fetchUrl });
   };
 
-  const validationInput = async (directory: string, input: WorktreeCreationInput) => {
+  const validationInput = async (directory: string, input: WorktreeCreationInput): Promise<WorktreeCreationInput> => {
     if (!input.changeRequestSource) return input;
     if (!(resolveChangeRequestSource instanceof Function)) {
       throw new WorktreeCreationError('Contributor worktrees are unavailable', 501, 'RUNTIME_UNSUPPORTED');
