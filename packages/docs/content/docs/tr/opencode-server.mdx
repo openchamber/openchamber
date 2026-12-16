@@ -154,6 +154,12 @@ openchamber tunnel stop --port 3000
 
 Tüneli durdurmak hizmeti veya uygulamayı yeniden başlatmaz.
 
+## Windows'ta bir eklenti OpenCode CLI'da çalışıyor ama OpenChamber'da çalışmıyor
+
+Bağımsız OpenCode CLI, Bun üzerinde çalışır. OpenChamber ile gelen OpenCode sunucusu ise Node.js üzerinde çalışır. Windows'ta bir aracı başlatmak için yalnızca bir `.cmd` veya `.bat` dosyası varsa ve eklenti aracı doğrudan başlatmaya çalışırsa komut terminalde çalışsa bile eklenti yüklenemeyebilir.
+
+Eklenti **Ayarlar → Plugin'ler** altında görünüyorsa OpenCode'un bu eklenti için yükleme hatası bildirip bildirmediğini kontrol edin.
+
 ## "OpenCode yanıt vermiyor"
 
 OpenChamber yavaş başladığında OpenCode hazır olana kadar **Başlatma beklenenden uzun sürüyor…** mesajını gösterir. OpenCode daha sonra yanıt vermeyi bırakırsa OpenChamber **OpenCode yanıt vermiyor** durumunu **OpenCode'u yeniden başlat**, **Yeniden kontrol et** ve **Günlükleri kopyala** düğmeleriyle gösterir. Bu sırada okumaya ve yazmaya devam edebilirsiniz; gönderme, OpenCode geri gelene kadar bekler. Geri gelmezse [OpenCode bağlantısı](/tr/troubleshooting/opencode-connection/) sayfasına bakın.
