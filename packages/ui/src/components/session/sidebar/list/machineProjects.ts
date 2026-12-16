@@ -69,13 +69,20 @@ export const machineSidebarsOf = (nodes: ReadonlyMap<string, NodeMark>): Machine
     }
     if (idHere.size === 0) return [];
     const sections = node.sidebar?.sections ?? DEFAULT_SIDEBAR_SECTIONS;
+    const projectIdsHere = (ids: readonly string[]) => ids.map((id) => idHere.get(id) ?? id);
     return [{
       nodeId: node.id,
       name: node.name,
       hubName: node.hubName,
       projectIds: new Set(idHere.values()),
       sections: sections.map((entry) => (entry.kind === 'builtin' ? entry : {
-        ...entry, hideWhenEmpty: true, filter: { ...entry.filter, projectIds: entry.filter.projectIds.map((id) => idHere.get(id) ?? id) },
+        ...entry,
+        hideWhenEmpty: true,
+        filter: {
+          ...entry.filter,
+          projectIds: projectIdsHere(entry.filter.projectIds),
+          ...(entry.filter.exclude && { exclude: { ...entry.filter.exclude, projectIds: projectIdsHere(entry.filter.exclude.projectIds) } }),
+        },
       })),
       hiddenSections: node.sidebar?.hiddenSections ?? [],
     }];

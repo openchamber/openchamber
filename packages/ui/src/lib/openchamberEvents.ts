@@ -76,7 +76,7 @@ type AgentMemoryChangedEvent = {
   projectId?: string;
 };
 
-const projectContextChangedSchema = z.object({ projectId: z.string().min(1) });
+const projectContextChangedSchema = z.object({ projectId: z.string().min(1), nodeId: z.string().regex(/^[0-9a-f]{12}$/).optional() });
 type ProjectContextChangedEvent = { type: 'project-context-changed' } & z.infer<typeof projectContextChangedSchema>;
 
 const sessionFoldersChangedSchema = z.object({ updatedAt: z.number().finite() });

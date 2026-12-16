@@ -212,6 +212,17 @@ describe('createNodeEventSources', () => {
     expect(event.properties).toEqual({ nodeId: NODE, guestId: 'tasks', topic: 'saved', data: { id: 8 } });
   });
 
+  it('forwards only own project knowledge changes with the authenticated machine ID', async () => {
+    const { events, streams, ui } = start();
+    await events.follow();
+    await ui.next((event) => event.type === 'openchamber:node-queue-stream');
+    const type = 'openchamber:project-context-changed';
+    send(streams.control, { type, properties: { projectId: 'foreign-project', nodeId: 'ffffffffffff' } });
+    send(streams.control, { type, properties: { projectId: 'own-project', ignored: 'not forwarded' } });
+    const event = await ui.next((entry) => entry.type === type);
+    expect(event.properties).toEqual({ nodeId: NODE, projectId: 'own-project' });
+  });
+
   it('drops a service event that no extension could have sent, and counts it toward the rate', async () => {
     const { events, streams, ui } = start({ now: () => 1_000 });
     await events.follow();

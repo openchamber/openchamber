@@ -73,7 +73,7 @@ type SidebarSectionMembership = {
   claimedProjectIds: ReadonlySet<string>;
 };
 
-const takesFromWork = (filter: SidebarSectionFilter): boolean => filter.states.length === 0;
+const takesFromWork = (filter: SidebarSectionFilter): boolean => filter.states.length === 0 && !filter.exclude?.states.length;
 const isChatWork = (ref: SidebarWorkRef): boolean => ref.kind === 'session' && ref.chat === true;
 
 export const isChatListedInPinSections = (
