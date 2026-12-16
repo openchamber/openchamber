@@ -2,7 +2,7 @@
 
 Run from the repository root on the Mac that holds the dataset. Use Node 24,
 the workspace's existing Electron distribution and a local APFS volume. Keep
-the display awake and the replay window focused, with the same monitor, scale,
+the display awake, with the same monitor, scale,
 refresh setting and power mode throughout. Pause other builds and measurements.
 
 ```sh
@@ -70,6 +70,9 @@ before each mode and stop if swap has grown by more than 1 GiB.
   at 100%. RSS is per process in MiB, not unique memory. The driver includes
   the simulator. `loopP99`, upstream schedule lag, backpressure, subscriber
   gaps, socket frames, load and focus help identify contaminated comparisons.
+  The hidden window uses CDP focus emulation with background throttling disabled.
+  Expect native `focused` to be false. Check `rendererFocused` and `focusLosses`;
+  moving between controls does not count as losing window focus.
 * Compare `--variants closed,opened` on fresh runs with the same seed and
   foreground. `nsh` and `nsh-background` use the same chat with targeted or
   background traffic. `other` is a different chat. `startup` includes new

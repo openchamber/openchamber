@@ -35,7 +35,9 @@ function watcher() {
   observer.observe({ type: 'longtask' })
   const controller = new AbortController()
   const opts = { capture: true, passive: true, signal: controller.signal }
-  window.addEventListener('blur', () => focusLosses++, opts)
+  window.addEventListener('blur', event => {
+    if (event.target === window) focusLosses++
+  }, opts)
   window.addEventListener('wheel', e => { pending ??= e.timeStamp }, opts)
   window.addEventListener('scroll', e => {
     if (!e.target?.matches?.('[data-scrollbar="chat"]')) return

@@ -46,6 +46,7 @@ const allowed = (request, port) => {
 async function boot({ port, token, storage, dist, machines, bounds }) {
   if (!app.isPackaged || win) throw new Error()
   await app.whenReady()
+  app.setActivationPolicy('prohibited')
   const origin = `http://127.0.0.1:${port}`
   const config = { localOrigin: origin, apiBaseUrl: origin, localServerStarted: true, clientToken: token,
     requestHeaders: {}, runtimeKey: '', explicitRuntime: false, relayHostId: '',
@@ -73,7 +74,8 @@ async function boot({ port, token, storage, dist, machines, bounds }) {
   ipcMain.on('openchamber:take-boot-session-status', event => { event.returnValue = null })
   ipcMain.on('openchamber:take-safe-start', event => { event.returnValue = false })
   ipcMain.handle('openchamber:invoke', () => null)
-  win = new BrowserWindow({ width: bounds?.width || 1280, height: bounds?.height || 820, show: false, webPreferences: {
+  win = new BrowserWindow({ width: bounds?.width || 1280, height: bounds?.height || 820, show: false, focusable: false, webPreferences: {
+    backgroundThrottling: false,
     preload: join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false,
     additionalArguments: [`--openchamber-local-origin=${origin}`, `--openchamber-api-base-url=${origin}`,
       `--openchamber-home=${process.env.HOME}`, '--openchamber-tray-enabled=0'],
@@ -116,11 +118,7 @@ async function boot({ port, token, storage, dist, machines, bounds }) {
     }
   }` })
   await win.loadURL('openchamber-ui://app/')
-  win.show()
-  await app.dock.show()
-  app.focus({ steal: true })
-  win.focus()
-  wc.focus()
+  await command('focus')
   const display = screen.getDisplayMatching(win.getBounds())
   return { renderer: wc.getOSProcessId(), packaged: app.isPackaged, hz: display.displayFrequency, scale: display.scaleFactor, size: win.getContentSize() }
 }
@@ -128,10 +126,7 @@ async function boot({ port, token, storage, dist, machines, bounds }) {
 async function command(method, params) {
   if (method === 'boot') return boot(params)
   if (method === 'focus') {
-    app.focus({ steal: true })
-    win.focus()
-    win.webContents.focus()
-    return win.isFocused()
+    return win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
   }
   if (method === 'counts') {
     ;[events, eventBytes, nodesRead] = await win.webContents.executeJavaScript('[window.__nshFrames||0,window.__nshBytes||0,!!window.__nshNodesRead]')
