@@ -1300,9 +1300,11 @@ store that never needs refreshing. A repository row opens its link in the
 Tracker. Its live colour comes from the same repository thread the sidebar
 follows (`getRepositoryThreadRef`, `repositoryThread`), whatever the provider,
 and the heading speaks a provider's word for change requests only when every
-attached change shares it, else pull requests. A tracker row (a Linear issue)
-wears its tracker's mark and, once the server follows it, the tracker's own
-state name in the colour of its category (`getTrackerItemStateLook`). It opens
+attached change shares it, else pull requests. Repository rows share compact
+status labels with session and group references, leaving more room for titles.
+A tracker row (a Linear issue) wears its tracker's mark and, once the server
+follows it, the tracker's own state name in the colour of its category
+(`getTrackerItemStateLook`). It opens
 as a Tracker tab beside the chat on desktop and web, on the issues and PRs
 board on the phone, and in the browser otherwise (VS Code, a tracker the
 server does not serve, or one that is disconnected).
