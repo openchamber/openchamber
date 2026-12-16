@@ -1,16 +1,12 @@
 import { EventEmitter } from 'node:events';
-import { spawn } from 'child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServeCommand } from './commands-serve.js';
 
-vi.mock('child_process', async (importOriginal) => ({
-  ...await importOriginal(),
-  spawn: vi.fn(),
-}));
-
 describe('serve passwordless LAN output', () => {
+  const spawnDaemon = vi.fn();
   const serve = createServeCommand({
     serverPath: 'missing-server.js',
+    spawnDaemon,
     checkOpenCodeCLI: async () => undefined,
     getServerRuntimeBinary: () => process.execPath,
     setForegroundServerActive: () => {},
@@ -22,7 +18,7 @@ describe('serve passwordless LAN output', () => {
   let stderr;
 
   const daemonStartup = (ready, unauthenticatedLan = true) => {
-    spawn.mockImplementationOnce(() => {
+    spawnDaemon.mockImplementationOnce(() => {
       const child = Object.assign(new EventEmitter(), {
         pid: ready ? process.pid : undefined,
         connected: false,
@@ -43,7 +39,7 @@ describe('serve passwordless LAN output', () => {
   });
 
   afterEach(() => {
-    spawn.mockReset();
+    spawnDaemon.mockReset();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
   });
@@ -67,7 +63,7 @@ describe('serve passwordless LAN output', () => {
     vi.stubEnv('OPENCODE_UI_PASSWORD', 'test-password');
     daemonStartup(true, false);
     await serve({ ...lanOptions, json: true });
-    expect(spawn.mock.calls[0][2].env.OPENCODE_UI_PASSWORD).toBe('test-password');
+    expect(spawnDaemon.mock.calls[0][2].env.OPENCODE_UI_PASSWORD).toBe('test-password');
     expect(JSON.parse(stdout.mock.calls.map(([chunk]) => chunk).join(''))).toMatchObject({
       port: daemonPort,
       messages: [],
@@ -95,7 +91,7 @@ describe('serve passwordless LAN output', () => {
   it('still refuses a passwordless LAN start without the opt-in', async () => {
     vi.stubEnv('OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN', '');
     await expect(serve(lanOptions)).rejects.toThrow('refuses to bind');
-    expect(spawn).not.toHaveBeenCalled();
+    expect(spawnDaemon).not.toHaveBeenCalled();
   });
 
   it('does not print a LAN warning when the daemon exits before listening', async () => {

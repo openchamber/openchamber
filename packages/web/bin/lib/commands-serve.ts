@@ -44,6 +44,7 @@ interface GeneratedPasswordResult {
 
 export interface ServeDependencies {
   serverPath: string;
+  spawnDaemon?: typeof spawn;
   checkOpenCodeCLI: (onNotice: (notice: CliNotice) => void) => Promise<string | undefined>;
   getServerRuntimeBinary: () => string;
   setForegroundServerActive: (active: boolean) => void;
@@ -77,6 +78,7 @@ const DAEMON_READY_TIMEOUT_MS = 30000;
 
 function createServeCommand({
   serverPath,
+  spawnDaemon = spawn,
   checkOpenCodeCLI,
   getServerRuntimeBinary,
   setForegroundServerActive,
@@ -307,7 +309,7 @@ async function serveCommand(options: ServeOptions) {
       childBaseEnv.OPENCODE_BINARY = opencodeBinary;
     }
 
-    const child = spawn(runtimeBin, serverArgs, {
+    const child = spawnDaemon(runtimeBin, serverArgs, {
       detached: true,
       windowsHide: true,
       stdio: ['ignore', logFd, logFd, 'ipc'],
