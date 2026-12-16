@@ -7,6 +7,8 @@ type ApiProxyResponsePayload = {
   bodyBase64: string;
 };
 
+const MAX_LOCAL_FS_READ_BYTES = 50 * 1024 * 1024;
+
 export const base64EncodeUtf8 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
 
 export const collectHeaders = (headers: Headers): Record<string, string> => {
@@ -45,6 +47,21 @@ const normalizeFsProxyPath = (pathname: string): '/api/fs/stat' | '/api/fs/read'
   if (pathname === '/api/fs/read' || pathname === '/fs/read') return '/api/fs/read';
   if (pathname === '/api/fs/raw' || pathname === '/fs/raw') return '/api/fs/raw';
   return null;
+};
+
+const readLocalFileWithinLimit = async (filePath: string): Promise<Buffer | null> => {
+  const chunks: Buffer[] = [];
+  let bytesRead = 0;
+  const stream = fs.createReadStream(filePath, { start: 0, end: MAX_LOCAL_FS_READ_BYTES });
+
+  for await (const chunk of stream) {
+    bytesRead += chunk.length;
+    if (bytesRead > MAX_LOCAL_FS_READ_BYTES) {
+      return null;
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, bytesRead);
 };
 
 export const tryHandleLocalFsProxy = async (method: string, requestPath: string): Promise<ApiProxyResponsePayload | null> => {
@@ -112,26 +129,33 @@ export const tryHandleLocalFsProxy = async (method: string, requestPath: string)
       };
     }
 
+    if (stats.size > MAX_LOCAL_FS_READ_BYTES) {
+      return buildProxyJsonError(413, 'File is too large to read');
+    }
+
+    const content = await readLocalFileWithinLimit(resolution.resolvedPath);
+    if (content === null) {
+      return buildProxyJsonError(413, 'File is too large to read');
+    }
+
     if (fsProxyPath === '/api/fs/read') {
-      const content = await fs.promises.readFile(resolution.resolvedPath, 'utf8');
       return {
         status: 200,
         headers: {
           'content-type': 'text/plain; charset=utf-8',
           'cache-control': 'no-store',
         },
-        bodyBase64: base64EncodeUtf8(content),
+        bodyBase64: base64EncodeUtf8(content.toString('utf8')),
       };
     }
 
-    const raw = await fs.promises.readFile(resolution.resolvedPath);
     return {
       status: 200,
       headers: {
         'content-type': getFsMimeType(resolution.resolvedPath),
         'cache-control': 'no-store',
       },
-      bodyBase64: Buffer.from(raw).toString('base64'),
+      bodyBase64: content.toString('base64'),
     };
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
