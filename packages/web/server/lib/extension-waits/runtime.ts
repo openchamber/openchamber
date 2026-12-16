@@ -19,6 +19,7 @@ import { assertOpenCodeApiResponse } from '../opencode/prompt-response.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createMessageId } from '../dispatch-results/runtime.js';
 import { applyCheckResults } from './check-results.js';
+import { groupExtensionChecks, type WaitProvider } from './extension-check-groups.js';
 import { EXTENSION_WAIT_SOURCE, buildWakeMessage, subjectOf } from './wake-message.js';
 import { createStopWaits } from './stop-notices.js';
 import { BUILT_IN_EXTENSION, createBuiltInWaits, isBuiltIn, isScript } from './builtin-waits.js';
@@ -89,7 +90,6 @@ const deletedEventSchema = z.object({
 });
 
 export type Wait = Omit<z.output<typeof waitSchema>, 'args'> & { args: WaitArgs };
-type WaitProvider = GuestRecord & { waits: WaitContribution[] };
 type WaitTimer = ReturnType<typeof setTimeout>;
 type Release = () => void;
 type ProxyRequest = Omit<Parameters<typeof proxyGuestServiceRequest>[0], 'service'> & { service: GuestRecord['service'] };
@@ -514,26 +514,13 @@ export function createExtensionWaitsRuntime({
       for (const wait of due) wait.nextCheckAt = now() + 60_000;
       return;
     }
-    const groups = new Map<string, { guest: WaitProvider; type: WaitContribution; waits: Wait[] }>();
-    const unavailable: Wait[] = [];
-    const dropped: Wait[] = [];
-    for (const wait of due) {
-      const guest = wait.guestId === null ? undefined : providers.get(wait.guestId);
-      const type = guest?.waits.find((entry) => entry.id === wait.type);
-      if (!guest) unavailable.push(wait);
-      else if (!type) dropped.push(wait);
-      else if (!hub.isConnected() && restored.has(wait) && guest.service?.provides?.includes('opencode')) {
+    const { groups, unavailable, dropped } = groupExtensionChecks(due, providers, sourceOf, (wait, guest) => {
+      if (!hub.isConnected() && restored.has(wait) && guest.service?.provides?.includes('opencode')) {
         waitingForOpenCode.add(wait);
-      } else {
-        const key = sourceOf(wait);
-        let group = groups.get(key);
-        if (!group) {
-          group = { guest, type, waits: [] };
-          groups.set(key, group);
-        }
-        group.waits.push(wait);
+        return true;
       }
-    }
+      return false;
+    });
     endWaits(unavailable, ENDED_REASONS.unavailable);
     endWaits(dropped, ENDED_REASONS.dropped);
     await Promise.all(Array.from(groups.values(), ({ guest, type, waits: group }) => checkType(guest, type, group)));
