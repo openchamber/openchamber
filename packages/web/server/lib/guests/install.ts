@@ -14,7 +14,7 @@ import {
 import { forgetServiceFailure, stopGuestService } from './service.js';
 import { cloneGitRepository, isAllowedInstallHost, isHttpsZipUrl, parseGitInstallUrl, resolveInstallAddresses } from './clone.js';
 import { isReservedBuiltInId } from './builtins.js';
-import { hasPendingSwap } from './checkout-swap.js';
+import { hasPendingSwap, isGuestSwapArtifactPath, isRestoredGuestCheckout } from './checkout-swap.js';
 import { isMissingOwner } from './installation-owners.js';
 import { enterpriseBlockedCapabilities } from './enterprise.js';
 import { extractZipBuffer, unwrapGuestRoot } from './extract-zip.js';
@@ -173,7 +173,9 @@ const installCopiedGuest = async ({ source, prepare, persistPath, openchamberVer
     const publish = async (): Promise<InstallResult> => {
       const dest = path.join(copies, inspected.guest.id);
       const store = await readExtensionStore(persistPath);
-      const destReal = await fs.realpath(dest).catch(() => dest);
+      const destReal = await fs.realpath(dest).catch(async () => (
+        path.join(await fs.realpath(copies).catch(() => copies), inspected.guest.id)
+      ));
       const registered = store.paths.some((entry) => path.resolve(entry) === dest || path.resolve(entry) === destReal);
       if (registered) {
         if (!replace) return { ok: false, code: 'already-installed', id: inspected.guest.id };
@@ -348,7 +350,7 @@ export const installGuestFromPath = async (rawPath: string, persistPath: string,
   }
 
   const root = await resolveGuestPackageRoot(rawPath);
-  if (!root) {
+  if (!root || await isGuestSwapArtifactPath(persistPath, root)) {
     return { ok: false, code: 'not-found' };
   }
   const inspected = await inspectGuestPackage(root, { openchamberVersion });
@@ -424,8 +426,11 @@ const unregisterGuest = async (id: string, persistPath: string, preserveStorageI
     const gitOrigins: ExtensionStore['gitOrigins'] = {};
     for (const entry of stored.paths) {
       const ownsId = stored.installedIds?.[entry] === id;
-      const root = ownsId && guest ? await resolveGuestPackageRoot(entry) : null;
-      if (ownsId && !await hasPendingSwap(persistPath, id, entry) && (root ? root === guest?.packageRoot : await isMissingOwner(entry))) {
+      const root = ownsId ? await resolveGuestPackageRoot(entry) : null;
+      const canRemove = root
+        ? guest?.packageRoot === root || (!guest && await isRestoredGuestCheckout(persistPath, id, root))
+        : ownsId && await isMissingOwner(entry) && !await hasPendingSwap(persistPath, id, entry);
+      if (canRemove) {
         removedRoot = root;
         continue;
       }
