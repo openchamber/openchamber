@@ -1,15 +1,19 @@
 import { isElementNode, isReactiveAssign, type ASTNode, type ElementNode } from '@openuidev/lang-core';
+import { z } from 'zod';
+import { isRecord } from '@/lib/utils';
 
 import type { ExtensionBlocks } from './catalog';
 
-const astKinds = new Set<string>([
+type ElementProp = ElementNode['props'][string];
+
+const astKind = z.enum([
   'Comp', 'Ref', 'StateRef', 'RuntimeRef', 'BinOp', 'UnaryOp', 'Ternary', 'Member', 'Index',
   'Assign', 'Str', 'Num', 'Bool', 'Null', 'Arr', 'Obj', 'Ph',
 ] satisfies ASTNode['k'][]);
 
-function isDynamic(value: unknown, stepsAreData: boolean): boolean {
-  if (!value || typeof value !== 'object') return false;
-  if ('k' in value && typeof value.k === 'string' && astKinds.has(value.k)) return true;
+function isDynamic(value: ElementProp, stepsAreData: boolean): boolean {
+  if (!isRecord(value)) return false;
+  if (astKind.safeParse(value.k).success) return true;
   if (Array.isArray(value)) return value.some((item) => isDynamic(item, stepsAreData));
   if (isElementNode(value)) return stepsAreData || (value.hasDynamicProps ?? Object.values(value.props).some((prop) => isDynamic(prop, false)));
   if (stepsAreData ? isReactiveAssign(value) : 'steps' in value && Array.isArray(value.steps)) return true;
@@ -29,7 +33,7 @@ export function protectLiteralExtensionArgs(root: ElementNode, extensions: Exten
   return { ...root, props, hasDynamicProps: Object.values(props).some((value) => isDynamic(value, false)) };
 }
 
-function protectChildren(value: unknown, extensions: ExtensionBlocks): unknown {
+function protectChildren(value: ElementProp, extensions: ExtensionBlocks): ElementProp {
   if (isElementNode(value)) return protectLiteralExtensionArgs(value, extensions);
   if (!Array.isArray(value)) return value;
   const items = value.map((item) => protectChildren(item, extensions));

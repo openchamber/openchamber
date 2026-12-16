@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { createLibrary, createParser, defineComponent, evaluateRoot, tokenize, type ElementNode, type OpenUIError, type ParseResult } from '@openuidev/lang-core';
 import type { GuestBlockContribution } from '@openchamber/sdk';
+import { isRecord } from '@/lib/utils';
 import { STRAY_QUOTE_ERROR, escapeStrayQuotes } from './strayQuote';
 import { DANGLING_CALL_ERROR, closeDanglingCalls } from './danglingCall';
 import { protectLiteralExtensionArgs } from './literalExtensionArgs';
@@ -246,7 +247,7 @@ const parserFor = (blocks: ExtensionBlocks): typeof parser => {
     for (const block of blocks.values()) {
       const props = schema.$defs?.[block.name]?.properties ?? {};
       for (const [arg, prop] of Object.entries(props)) {
-        if (!block.jsonArgs?.includes(arg) && prop && typeof prop === 'object') props[arg] = { ...prop, default: null };
+        if (!block.jsonArgs?.includes(arg) && isRecord(prop)) props[arg] = { ...prop, default: null };
       }
     }
     extended = createParser(schema, 'Stack');
