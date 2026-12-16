@@ -471,9 +471,11 @@ export const setGuestNotifyEnabled = async (
   guest: { id: string; source: string; storageId?: unknown },
   enabled: boolean,
 ) => {
+  const identity = z.string().uuid().safeParse(guest.storageId);
+  if (!identity.success) return false;
   let saved = false;
   await updateExtensionStore(persistPath, (current) => {
-    if (typeof guest.storageId !== 'string' || current.storageIds?.[guest.id] !== guest.storageId) return null;
+    if (current.storageIds?.[guest.id] !== identity.data) return null;
     if (guest.source !== 'bundled' && !Object.values(current.installedIds ?? {}).includes(guest.id)) return null;
     const notifyEnabledGuests = { ...current.notifyEnabledGuests };
     if (enabled) notifyEnabledGuests[guest.id] = true;
