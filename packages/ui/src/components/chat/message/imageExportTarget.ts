@@ -9,7 +9,8 @@ export const canCopyImageToClipboard = (): boolean => {
     return typeof clipboard?.write === 'function';
 };
 
-export const resolveImageExportTarget = (target: ImageExportTarget, canCopy: boolean): ImageExportTarget => (canCopy ? target : 'file');
+export const resolveImageExportTarget = (target: unknown, canCopy: boolean): ImageExportTarget =>
+    canCopy && (target === 'clipboard' || target === 'both') ? target : 'file';
 
 export const useImageExportTarget = (): ImageExportTarget => {
     const target = useUIStore((state) => state.imageExportTarget);

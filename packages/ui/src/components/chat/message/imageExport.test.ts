@@ -3,7 +3,7 @@ import { Window } from 'happy-dom';
 import { getDefaultTheme } from '@/lib/theme/themes';
 
 import { buildTurnImageExportSource, cloneMessageImageExportSource, collapseMessageImageExportTables, fitMessageImageExportLayout, imageDeliveryPlan, MESSAGE_IMAGE_EXPORT_EXCLUDE_ATTRIBUTE, resolveMessageImageExportPixelRatio, resolveMessageImageExportWidth, widenMessageImageExportOverflow } from './imageExport';
-import { imageDeliveryToast, resolveImageExportTarget } from './imageExportTarget';
+import { imageDeliveryToast, imageExportActionKey, resolveImageExportTarget, selectionImageExportLabelKey } from './imageExportTarget';
 
 const browser = new Window({ url: 'http://localhost/' });
 browser.document.write('<!doctype html><html><head></head><body></body></html>');
@@ -392,5 +392,13 @@ describe('image delivery destination', () => {
         expect(resolveImageExportTarget('file', false)).toBe('file');
         expect(resolveImageExportTarget('clipboard', true)).toBe('clipboard');
         expect(resolveImageExportTarget('both', true)).toBe('both');
+    });
+
+    test('an invalid saved choice labels and delivers both exports as file only', () => {
+        const target = resolveImageExportTarget('unknown', true);
+        expect(imageExportActionKey(target)).toBe('chat.messageBody.actions.saveAsImage');
+        expect(selectionImageExportLabelKey(target, false)).toBe('chat.messageSelection.saveImage');
+        expect(selectionImageExportLabelKey(target, true)).toBe('chat.messageSelection.saveImageShort');
+        expect(imageDeliveryPlan(target)).toEqual({ save: true, copy: false });
     });
 });

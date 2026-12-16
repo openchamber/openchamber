@@ -299,7 +299,8 @@ can take longer than a request normally may.
 
 `imageExportTarget` is a profile preference shared by the message menu, the
 split action, and selected-message export. It defaults to `file` and also
-accepts `clipboard` and `both`. The label follows the effective destination.
+accepts `clipboard` and `both`. An unrecognized saved value resolves to
+`file` for both the action label and delivery.
 A second menu item would repeat a choice most users make once.
 
 With `both`, the export copies the PNG before opening the save dialog, which
