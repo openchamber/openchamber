@@ -144,6 +144,15 @@ jobs:
         env:
           NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
 
+  shared-web:
+    needs: create-release
+    if: ${{ github.event.inputs.finish_published_release != 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-shared-web.yml
+    with:
+      ref: ${{ github.sha }}
+
   build-desktop-electron-macos:
     needs: create-release
     runs-on: ${{ matrix.runner }}
@@ -310,7 +319,7 @@ jobs:
           retention-days: 1
 
   build-desktop-electron-windows:
-    needs: create-release
+    needs: [create-release, shared-web]
     if: ${{ github.event.inputs.finish_published_release != 'true' }}
     # windows-latest currently resolves to a runner with Visual Studio 18,
     # which this electron/node-gyp stack does not detect correctly.
@@ -354,7 +363,15 @@ jobs:
           restore-keys: |
             opencode-server-${{ runner.os }}-${{ matrix.arch }}-
 
+      - name: Restore shared web assets
+        uses: ./.github/actions/restore-shared-web
+        with:
+          artifact_id: ${{ needs.shared-web.outputs.artifact_id }}
+          web_digest: ${{ needs.shared-web.outputs.web_digest }}
+
       - name: Build web assets
+        env:
+          OPENCHAMBER_REUSE_WEB_ASSETS: '1'
         working-directory: packages/electron
         run: bun run build:web-assets
 
@@ -414,7 +431,7 @@ jobs:
           retention-days: 1
 
   build-desktop-electron-linux:
-    needs: create-release
+    needs: [create-release, shared-web]
     if: ${{ github.event.inputs.finish_published_release != 'true' }}
     strategy:
       fail-fast: false
@@ -490,10 +507,17 @@ jobs:
           bun run test:architecture
           bun run test:updater
 
+      - name: Restore shared web assets
+        uses: ./.github/actions/restore-shared-web
+        with:
+          artifact_id: ${{ needs.shared-web.outputs.artifact_id }}
+          web_digest: ${{ needs.shared-web.outputs.web_digest }}
+
       - name: Build and package Linux AppImage, .deb and .rpm
         working-directory: packages/electron
         env:
           OPENCHAMBER_TARGET_ARCH: ${{ matrix.arch }}
+          OPENCHAMBER_REUSE_WEB_ASSETS: '1'
         run: |
           set -euo pipefail
           bun run build:web-assets
@@ -627,7 +651,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   finalize-release:
-    needs: [create-release, build-desktop-electron-macos, build-desktop-electron-windows, build-desktop-electron-linux, publish-electron-linux, publish-npm, combine-electron-manifests]
+    needs: [create-release, shared-web, build-desktop-electron-macos, build-desktop-electron-windows, build-desktop-electron-linux, publish-electron-linux, publish-npm, combine-electron-manifests]
     # Jobs a finishing run skips count as done; any failure still stops the release.
     if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
@@ -835,7 +859,7 @@ jobs:
   # public. A failed image build does not hold back the release.
   build-container-image:
     needs: create-release
-    if: ${{ github.repository == 'openchamber/openchamber' }}
+    if: ${{ github.repository == 'openchamber/openchamber' && github.event.inputs.finish_published_release != 'true' }}
     strategy:
       fail-fast: false
       matrix:
