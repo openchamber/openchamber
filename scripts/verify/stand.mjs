@@ -387,7 +387,6 @@ export const startStand = async ({ log, logsDir, onStop }) => {
   let api = null
   let ui = null
   let logStream = null
-  let uiPort = null
   let stopped = false
   let stopping = null
   let processes = null
@@ -402,7 +401,6 @@ export const startStand = async ({ log, logsDir, onStop }) => {
         logStream = null
       }
       if (errors.length) throw new AggregateError(errors, errors.map((error) => error.message).join("; "))
-      if (uiPort) rmSync(join(REPO_ROOT, `packages/web/node_modules/.vite-dev-${uiPort}`), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
       rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
       await processes?.release()
     })().finally(() => { stopping = null })
@@ -422,13 +420,10 @@ export const startStand = async ({ log, logsDir, onStop }) => {
   const projectId = writeSettings(dirs.data, dirs.home, dirs.project)
 
   const [fixturePort, deadPort, apiPort] = [await reservePort(), await reservePort(), await reservePort()]
-  uiPort = await reservePort()
-  processes.setUiPort(uiPort)
   const apiUrl = `http://localhost:${apiPort}`
-  const uiUrl = `http://localhost:${uiPort}`
   const serverLog = join(dirs.logs, "dev.log")
   const info = {
-    ...dirs, projectId, apiUrl, uiUrl, apiPort, uiPort, fixturePort, deadPort, serverLog,
+    ...dirs, projectId, apiUrl, apiPort, fixturePort, deadPort, serverLog,
     guardLog: join(dirs.logs, "guard.log"),
     initialCommit: gitIn(dirs.project, ["rev-parse", "HEAD"]).trim(),
     initialBranch: "main",
@@ -469,19 +464,26 @@ export const startStand = async ({ log, logsDir, onStop }) => {
 
   {
     if (api.pid) prioritizeWindowsProcess(api.pid)
-    log(`stand at ${root}: api ${apiPort}, ui ${uiPort}, fixture ${fixturePort}`)
+    log(`stand at ${root}: api ${apiPort}, fixture ${fixturePort}`)
     await waitUntil(() => portAnswers(`${apiUrl}/health`), 180_000, "the API", api, serverLog)
     await waitUntil(() => assertIsolated(apiUrl), 120_000, "the session list", api, serverLog)
     await waitUntilGuarded(launchedAt)
     await abortIfStopped()
-    const viteArgs = ["--force", "--host", "127.0.0.1", "--port", String(uiPort), "--strictPort"]
-    const windows = process.platform === "win32"
-    ui = launch(windows ? [join(webRoot, "node_modules/vite/bin/vite.js"), ...viteArgs] : ["x", "vite", ...viteArgs], webRoot, {
+    const preferredPort = await reservePort()
+    await abortIfStopped()
+    const uiReady = join(root, "vite-port")
+    ui = launch([join(REPO_ROOT, "scripts/verify/vite-stand.mjs"), String(preferredPort), uiReady], webRoot, {
       OPENCHAMBER_PORT: String(apiPort),
       OPENCHAMBER_DISABLE_PWA_DEV: "1",
-      OPENCHAMBER_VITE_CACHE_DIR: join(webRoot, `node_modules/.vite-dev-${uiPort}`),
-    }, windows ? process.execPath : bun)
+      OPENCHAMBER_VITE_CACHE_DIR: join(root, "vite-cache"),
+    }, process.execPath)
     if (ui.pid) prioritizeWindowsProcess(ui.pid)
+    await waitUntil(() => existsSync(uiReady), 120_000, "Vite to bind its UI port", ui, serverLog)
+    const uiPort = Number(readFileSync(uiReady, "utf8"))
+    if (!Number.isInteger(uiPort) || uiPort < 1 || uiPort > 65535) throw new Error("Vite reported an invalid UI port")
+    const uiUrl = `http://localhost:${uiPort}`
+    Object.assign(info, { uiPort, uiUrl })
+    log(`stand UI at ${uiUrl} (Vite preferred ${preferredPort})`)
     await waitUntil(() => portAnswers(`${uiUrl}/`), 120_000, "the UI", ui, serverLog)
     await waitUntil(modelsListed, 120_000, "OpenCode to list the fixture models", api, serverLog)
     // A scenario can change a setting the server keeps (Don't ask again on a

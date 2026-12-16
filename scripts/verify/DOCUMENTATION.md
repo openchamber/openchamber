@@ -16,6 +16,8 @@ The stand reuses `scripts/perf`: `cdp.mjs` for Chrome, `fixture-provider.mjs` fo
 
 The API and its children get a stand-local `GH_CONFIG_DIR` so GitHub CLI and OpenChamber resolve the same empty login directory on every platform. The launcher allowlists the child environment and disables Bun's automatic dotenv loading so host token variables do not reach either. Temporary files from processes that use the stand environment live under the stand root, which is removed after the processes stop. Chrome's profile has its own cleanup.
 
+Vite can bind the next available port if its preferred port is occupied. The stand waits for its own Vite child to publish the bound port before probing the UI or handing the `localhost` URL to Chrome and `--attach`. The Vite cache and the port record live under the stand root so they are cleaned up even if startup fails before Vite publishes its port.
+
 ## Running it
 
 ```bash
