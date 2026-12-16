@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import { z } from 'zod';
 import { ProjectFilePathError, readProjectFile, stageProjectFile } from './project-files-disk.js';
+import { isGitIgnored } from '../git/ignored-paths.js';
 import type { runGitCommand } from '../git/service.js';
 
 export const MAX_PROJECT_FILES = 100;
@@ -39,11 +40,10 @@ export const projectFilesSchema = z.object({
 export type ProjectFilesRequest = z.infer<typeof projectFilesSchema>;
 
 export const relativeProjectPath = (value: string) => {
-  const normalized = value.replace(/\\/g, '/');
-  if (normalized.startsWith('/') || /^[a-z]:/i.test(normalized) || normalized.includes('\0')) return null;
-  const segments = normalized.split('/').filter((segment) => segment !== '' && segment !== '.');
+  if (value.startsWith('/') || /^[a-z]:/i.test(value) || value.includes('\0')) return null;
+  const segments = value.split('/').filter((segment) => segment !== '' && segment !== '.');
   if (segments.length === 0 || segments.some((segment) => segment === '..')) return null;
-  if (segments.some((segment) => segment.includes(':') || [...segment].some((character) => character.charCodeAt(0) < 32) || /[. ]$/u.test(segment) || /^(?:\.git|git~1)$/i.test(segment))) return null;
+  if (segments.some((segment) => /[:\\]/u.test(segment) || [...segment].some((character) => character.charCodeAt(0) < 32) || /[. ]$/u.test(segment) || /^(?:\.git|git~1)$/i.test(segment))) return null;
   return segments.join('/');
 };
 
@@ -127,7 +127,7 @@ export async function carryProjectFiles(projectDirectory: string, worktreeDirect
   if (!destination) return;
   for (const relative of relatives) {
     try {
-      if (!(await git(destination.top, ['check-ignore', '-q', '--', relative], { timeoutMs: 2_000 })).success) continue;
+      if (!await isGitIgnored(git, destination.top, relative, 2_000)) continue;
       const file = await readProjectFile(source.top, relative, MAX_PROJECT_FILE_BYTES, source.excluded);
       if (file) await stageProjectFile(destination.top, relative, destination.excluded, file.content, file.mode & 0o777, false);
     } catch (error) {

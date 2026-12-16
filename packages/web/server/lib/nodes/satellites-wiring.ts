@@ -5,6 +5,7 @@ import path from 'node:path';
 import { z } from 'zod';
 
 import { REMOTE_MACHINE_FILES_BLOCKED_ERROR, REMOTE_MACHINES_BLOCKED_ERROR, areRemoteMachineFilesBlocked, areRemoteMachinesBlocked, watchEnterprisePolicy } from '../enterprise-mode.js';
+import { isGitIgnored } from '../git/ignored-paths.js';
 import { getRemotes, resolveWorktreeTopLevel, runGitCommand, validateWorktreeDirectory, waitForActiveWorktreeBootstrap } from '../git/service.js';
 import type { NodeProject } from '../node-self/projects.js';
 import { SEALED_PROJECT_FILES_ROUTE } from '../node-self/file-seal.js';
@@ -51,7 +52,7 @@ export const upsertSatelliteProject = (updateSettings: UpdateSettingsFromDisk, d
   return { ...current, projects: [...projects, { id: createProjectIdFromPath(directory), path: directory, label, addedAt: Date.now() }] };
 });
 
-const isIgnored = async (root: string, relative: string) => (await runGitCommand(root, ['check-ignore', '-q', '--', relative], { timeoutMs: 2_000 })).success;
+const isIgnored = (root: string, relative: string) => isGitIgnored(runGitCommand, root, relative, 2_000);
 
 const parseAnswer = (text: string): JsonValue | null => {
   try {

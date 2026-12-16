@@ -219,9 +219,10 @@ on the next search. The stderr pipe is read to the end, for the reason below.
 Both search and directory listing discard Git ignore-read stderr at spawn.
 They consume stdout for ignore matches. Never create an unread stderr pipe:
 Git diagnostics can fill it and block the child indefinitely, so repeated
-searches accumulate live Git processes. Both also kill a `check-ignore` child
-that has not exited within `OPENCHAMBER_GIT_CHECK_IGNORE_TIMEOUT_MS` (default
-2500 ms, `0` disables it) and continue with no ignored names.
+searches accumulate live Git processes. Both also kill a Git ignore read
+(`check-ignore`, or the `ls-files` of a name that reads as a pattern) that has
+not exited within `OPENCHAMBER_GIT_CHECK_IGNORE_TIMEOUT_MS` (default 2500 ms,
+`0` disables it) and continue without the answer it would have given.
 `git-process.test.js` exercises both
 paths with real OS pipes, twelve concurrent checks, and 2 MiB of diagnostics
 per child. Successful completion must preserve ignore filtering and reap all
@@ -420,6 +421,7 @@ The Git service validates a selected commit identity before planning or spawning
 - `GET /api/fs/stat?optional=true` answers `{ path, exists: false }` without error logging for `ENOENT`, `ENOTDIR`, `EINVAL`, and `ENAMETOOLONG` from the target's `realpath` or `stat`. Chat-token probes can produce invalid paths or invalid ASAR names, so these expected misses stay quiet. Unexpected failures such as `EIO`, `EMFILE`, and internal errors still log and return `500`; OS permission errors remain `403`. Without `optional=true`, a missing path returns `404` and other non-permission failures log and return `500`. VS Code's local filesystem proxy is unchanged and retains its own error mapping.
 - If adding new `/api/fs/*` endpoints, add them in `routes.js` and extend this document.
 - `routes.js` and the sibling modules it imports load with Node built-ins only: `routes.test.js` imports a copy of them in a bare Node process without `node_modules`, the way a packaged desktop build once failed to load them. A new sibling module goes into that test's copy list and takes its value guards from `../shared/guards.js` rather than from a dependency.
+- `GET /api/fs/list?respectGitignore=true` and icon discovery leave out the entries `listIgnoredPathsWithin` in `../git/ignored-paths.ts` names, all reads of one folder within one time limit: each entry is checked against the ignore rules by its own name, and a tracked file or a folder that holds one stays listed. See *Why a name that reads as a pattern gets a second, literal check* in `../git/DOCUMENTATION.md`.
 - `GET /api/fs/list` may resolve symlinks with `realpath` to read directory contents, but the response `path` and each entry `path` must stay in the caller's requested path space (`path.join(requestedPath, name)`). Returning real paths breaks file-tree expansion for directories reached through workspace symlinks.
 - `POST /api/fs/upload` accepts one `application/octet-stream` body with `path` and optional `overwrite=true` query parameters. The body streams into a same-directory temp file with a 100 MiB default cap configurable through `OPENCHAMBER_FS_UPLOAD_MAX_BYTES`; failed and oversized uploads clean up that temp file. An oversized body is rejected with `413` carrying `reason: 'too-large'` and the effective `maxBytes`, so a client can name the limit it hit. A path that resolves outside the workspace is rejected with `403` carrying `reason: 'outside-workspace'`. New files commit through an atomic no-replace link, existing files return `409` unless overwrite is explicit, directory targets are rejected, and the destination parent resolves before writing so uploads cannot escape through workspace symlinks.
 

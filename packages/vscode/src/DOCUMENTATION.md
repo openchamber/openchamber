@@ -147,7 +147,7 @@ unchanged; raw global session records remain available for cleanup.
 
 - `bridge-git-process-runtime.ts`
   - Git process execution and environment setup (`execGit`), including SSH agent socket resolution. Both bridge helpers and `gitService.ts` use this executor; the latter passes the Git binary selected by VS Code's Git extension.
-  - Reads both output streams and gives commands EOF on stdin, after optional `input` bytes. A signal exit is a failure, never exit code zero. File ignore checks pass their deadline to this executor so timeout terminates the child tree rather than abandoning a live command behind `Promise.race`. Other Git commands have no new time limit.
+  - Reads both output streams as UTF-8, also when a character's bytes arrive in two reads, and gives commands EOF on stdin, after optional `input` bytes. A signal exit is a failure, never exit code zero. A run Git did not finish (timeout, cancel, spawn error, signal, shutdown) also returns `failed: true`, so a caller can tell it from Git's own exit 1. An aborted `signal` stops the command the way a timeout does. `local: true` skips the SSH agent lookup for reads that never reach a remote, such as the ignore checks. File ignore checks pass their deadline to this executor so timeout terminates the child tree rather than abandoning a live command behind `Promise.race`. Other Git commands have no new time limit.
   - Tracks outstanding commands through completion and timeout cleanup. Extension deactivation awaits `stopGitProcesses`, which terminates active work and rejects later launches. Operations delegated to VS Code's built-in Git API remain owned by that extension.
 
 - `owned-process.ts`
@@ -189,7 +189,7 @@ unchanged; raw global session records remain available for cleanup.
   - Uses shared FS helpers via injected dependencies.
 
 - `bridge-fs-helpers-runtime.ts`
-  - Search ignore checks use `git check-ignore --stdin -z` to match original Unicode, whitespace and newline-containing names. Quoted line output would miss those ignored entries.
+  - File list and search ignore checks use the server's `listIgnoredPathsWithin` (`packages/web/server/lib/git/ignored-paths.ts`), which checks each name against the ignore rules by its own spelling: Unicode, whitespace, newlines, `[` and a leading `:` included. Both go through `listGitIgnored` in `bridge-fs-helpers-runtime.ts`, so they run Git the same way. A file search passes its cancel signal to every walk, to `listGitIgnored` and, as a cancellation token, to `workspace.findFiles`, so a search the webview cancelled starts no Git, no index copy and no fuzzy pass after the cancel.
   - Filesystem/path/search helper functions:
     - path normalization and resolution
     - directory listing
