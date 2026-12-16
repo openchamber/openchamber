@@ -1,8 +1,6 @@
 import { execFile, spawn, type ChildProcessByStdio, type SpawnOptions } from 'node:child_process';
 import type { Readable, Writable } from 'node:stream';
 
-// Ruby is supplied by macOS. Keep the program inline so the Web package and
-// the VS Code bundle use the same launcher without a build-time native helper.
 const ruby = '/usr/bin/ruby';
 const rubyOptions = ['--disable=rubyopt,gems'];
 const loadWaitid = String.raw`

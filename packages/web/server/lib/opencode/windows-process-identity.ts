@@ -1,9 +1,16 @@
 import { execFile, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { z } from 'zod';
 
 const execute = promisify(execFile);
 const identityPattern = /^[a-f0-9]{32}:[0-9]{1,20}$/;
+export const windowsLaunchProofSchema = z.object({
+  ownerPid: z.number().int().min(2).max(0x7fffffff),
+  identity: z.string().regex(identityPattern),
+  ownerIdentity: z.string().regex(identityPattern),
+});
+type WindowsLaunchProof = z.infer<typeof windowsLaunchProofSchema>;
 const validPid = (pid: unknown): pid is number => typeof pid === 'number' && Number.isInteger(pid) && pid > 1 && pid <= 0x7fffffff;
 
 const helper = `
@@ -113,9 +120,8 @@ export const captureWindowsLaunch = async (child: SpawnedChild | undefined, pid:
   return { identity, ownerIdentity };
 };
 
-export const reapWindowsLaunch = async (pid: number, owner: unknown, identity: unknown, ownerIdentity: unknown, signal?: AbortSignal) => {
-  if (!validPid(owner) || typeof identity !== 'string' || !identityPattern.test(identity)
-    || typeof ownerIdentity !== 'string' || !identityPattern.test(ownerIdentity)) return 'unknown';
-  const result = await run(pid, owner, identity, ownerIdentity, signal);
+export const reapWindowsLaunch = async (pid: number, proof: WindowsLaunchProof | undefined, signal?: AbortSignal) => {
+  if (!proof) return 'unknown';
+  const result = await run(pid, proof.ownerPid, proof.identity, proof.ownerIdentity, signal);
   return result === 'stopped' || result === 'gone' || result === 'owned' ? result : 'unknown';
 };

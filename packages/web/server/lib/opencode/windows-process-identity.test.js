@@ -7,7 +7,7 @@ import { expect, test } from 'bun:test';
 
 import { createManagedProcessRegistry } from './managed-process-registry.js';
 import { createGuestServiceRegistry } from '../guests/service-registry.js';
-import { reapWindowsLaunch } from './windows-process-identity.js';
+import { reapWindowsLaunch, windowsLaunchProofSchema } from './windows-process-identity.js';
 
 const guard = path.resolve(import.meta.dirname, '../../../../../scripts/verify/network-guard.cjs');
 const fixture = ['--preload', guard, '-e', 'setTimeout(() => {}, 30_000)'];
@@ -69,7 +69,7 @@ for (const kind of ['managed', 'guest']) {
       expect(await fs.readFile(foreignPath, 'utf8')).toBe(substituted);
     } finally {
       if (ownRecord && running(ownRecord.pid)) {
-        await reapWindowsLaunch(ownRecord.pid, ownRecord.ownerPid, ownRecord.identity, ownRecord.ownerIdentity);
+        await reapWindowsLaunch(ownRecord.pid, windowsLaunchProofSchema.parse(ownRecord));
       }
       foreign.kill();
       await foreignExit;

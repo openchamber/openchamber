@@ -378,7 +378,7 @@ that host lifecycle waits for it before spawning, so a verified leftover
 holding a socket or a lock can be stopped first. Shutdown aborts outstanding
 checks and releases waiting requests. For each record the reaper decides:
 
-- Process confirmed gone: drop the record.
+- Process confirmed gone (including an exited Linux process awaiting reaping): drop the record.
 - Still ours and its host is alive: leave both.
 - Still ours and its host is gone: SIGTERM, then SIGKILL after 5 s only if the
   PID is still ours. Remove the record only after confirming the service

@@ -101,7 +101,7 @@ afterEach(() => {
 });
 
 describe('reapOrphanedProcesses', () => {
-  it('leaves a foreign data directory alone and lets the owner reap after restart', async () => {
+  it('leaves a foreign data directory alone and drops the owner record after confirmed exit', async () => {
     setPlatform('darwin');
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-registry-scope-'));
     const ownerDirectory = path.join(root, 'owner', 'managed-opencode', 'desktop');
@@ -122,17 +122,12 @@ describe('reapOrphanedProcesses', () => {
       expect(await other.reapOrphanedProcesses()).toEqual({ inspected: 0, reaped: 0 });
       expect(killMock).not.toHaveBeenCalled();
       const restarted = createManagedProcessRegistry({ directory: ownerDirectory, execFileAsync });
-      killMock.mockImplementation((pid, signal) => {
-        if (pid === 777 && signal === 'SIGTERM') {
-          killAliveFor([]);
-          return true;
-        }
-        if (pid === 777 && signal === 0) return true;
-        if (signal !== 0) return true;
-        throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
-      });
-      expect(await restarted.reapOrphanedProcesses()).toEqual({ inspected: 1, reaped: 1 });
-      expect(killMock).toHaveBeenCalledWith(777, 'SIGTERM');
+      killAliveFor([777]);
+      expect(await restarted.reapOrphanedProcesses()).toEqual({ inspected: 1, reaped: 0 });
+      expect(await fs.readdir(ownerDirectory)).toEqual([recorded]);
+      killAliveFor([]);
+      expect(await restarted.reapOrphanedProcesses()).toEqual({ inspected: 1, reaped: 0 });
+      expect(killMock.mock.calls.every(([, signal]) => signal === 0)).toBe(true);
       expect(await fs.readdir(ownerDirectory)).toEqual([]);
     } finally {
       await fs.rm(root, { recursive: true, force: true });
@@ -450,6 +445,7 @@ describe('registerManagedProcess', () => {
     expect(writeFileMock).toHaveBeenCalledWith(
       expect.stringMatching(/4242-[0-9a-f-]+\.json\.tmp-/),
       expect.any(String),
+      undefined,
     );
     expect(renameMock).toHaveBeenCalledWith(
       expect.stringMatching(/4242-[0-9a-f-]+\.json\.tmp-/),

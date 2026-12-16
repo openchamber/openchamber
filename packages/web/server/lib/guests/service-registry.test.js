@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { vi } from 'vitest';
+import { linuxManagedProcessRecovery } from '../opencode/linux-managed-process.js';
 
 import {
   SERVICE_TOKEN_ENV,
@@ -23,6 +24,7 @@ const ENTRY = '/fixture/docker/service/main.js';
 const recordName = (pid) => expect.stringMatching(new RegExp(`^${pid}-[0-9a-f-]+\\.json$`));
 
 const alive = (pid) => {
+  if (process.platform === 'linux' && linuxManagedProcessRecovery.readIdentity(pid)?.exited) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -271,7 +273,7 @@ describe('reapOrphanedGuestServices decisions', () => {
     const log = vi.fn();
     expect(await registry.reapOrphanedGuestServices(dir, { signal: startup.signal, log })).toEqual({ inspected: 1, reaped: 0 });
     expect(signals.filter(([, signal]) => signal !== 0).map(([, signal]) => signal)).toEqual(['SIGTERM']);
-    expect((await fs.readdir(dir)).sort()).toEqual(['4242.json', '4243.json']);
+    expect((await fs.readdir(dir)).sort()).toEqual([recordName(4242), recordName(4243)]);
     expect(log).not.toHaveBeenCalled();
   });
 

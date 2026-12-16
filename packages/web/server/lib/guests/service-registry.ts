@@ -9,7 +9,8 @@ import { z } from 'zod';
 import type { ChildProcess, ExecFileOptionsWithStringEncoding } from 'node:child_process';
 import { hasErrorCode, hasErrorMessage } from './input-guards.js';
 import { orphanSweepSignal, waitForOrphanSweep } from '../opencode/managed-process-registry.js';
-import { captureWindowsLaunch, reapWindowsLaunch } from '../opencode/windows-process-identity.js';
+import { captureWindowsLaunch, reapWindowsLaunch, windowsLaunchProofSchema } from '../opencode/windows-process-identity.js';
+import { linuxManagedProcessRecovery } from '../opencode/linux-managed-process.js';
 
 export interface GuestServiceRegistryOptions {
   fs?: typeof fsp;
@@ -61,6 +62,7 @@ export const createGuestServiceRegistry = ({
   signalProcess = (pid, signal) => process.kill(pid, signal),
 }: GuestServiceRegistryOptions = {}) => {
   const isPidAlive = (pid: number) => {
+    if (platform === 'linux' && linuxManagedProcessRecovery.readIdentity(pid)?.exited) return false;
     try {
       signalProcess(pid, 0);
       return true;
@@ -177,7 +179,7 @@ export const createGuestServiceRegistry = ({
         const recordName = `${record.pid}-${record.launchId ?? record.startedAt}.json`;
         if (name !== `${record.pid}.json` && name !== recordName) return false;
         const windowsResult = platform === 'win32'
-          ? await reapWindowsLaunch(record.pid, record.ownerPid, record.identity, record.ownerIdentity, signal)
+          ? await reapWindowsLaunch(record.pid, windowsLaunchProofSchema.safeParse(record).data, signal)
           : null;
         const state = windowsResult === null ? await inspect(record) : windowsResult;
         if (signal.aborted || state === 'owned') return false;

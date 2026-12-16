@@ -5,12 +5,13 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { execFile, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
+import { z } from 'zod';
 import { isString } from '../shared/object-guards.js';
 import type {} from './dependency-options.js';
 import { linuxManagedProcessRecovery } from './linux-managed-process.js';
 import { createDarwinManagedProcessRecovery } from './darwin-managed-process.js';
 import { isManagedInstanceId } from './instance-dir.js';
-import { captureWindowsLaunch, reapWindowsLaunch } from './windows-process-identity.js';
+import { captureWindowsLaunch, reapWindowsLaunch, windowsLaunchProofSchema } from './windows-process-identity.js';
 import type { ProcessEnvironment } from '../environment/variables.js';
 
 const defaultExecFileAsync = promisify(execFile);
@@ -81,11 +82,10 @@ const hasFields = (value: unknown): value is { pid?: unknown; code?: unknown; me
 const isInteger = (value: unknown): value is number => Number.isInteger(value);
 const isProcessPid = (value: unknown): value is number => isInteger(value) && value > 1 && value <= 0x7fffffff;
 const isStoredEntry = (value: unknown): value is StoredProcessEntry => Boolean(value) && hasFields(value) && isProcessPid(value.pid);
+const launchIdSchema = z.uuid();
+const missingFileSchema = z.object({ code: z.literal('ENOENT') });
 const launchRecordName = (entry: StoredProcessEntry) => {
-  const launchId = entry.launchId;
-  const suffix = typeof launchId === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(launchId)
-    ? launchId
-    : Date.parse(String(entry.startedAt));
+  const suffix = launchIdSchema.safeParse(entry.launchId).data ?? Date.parse(String(entry.startedAt));
   return `${entry.pid}-${suffix}.json`;
 };
 
@@ -294,16 +294,12 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
     const ownerGone = isProcessPid(entry.ownerPid) && !isPidAlive(entry.ownerPid);
 
     if (process.platform === 'darwin' && entry.darwinLease === true && ownerGone) {
-      // This hint only delays startup while the launch's own pipe closes.
-      // No registry field can authorize sending a signal on macOS fallback.
       while (!signal?.aborted && isPidAlive(entry.pid)) await sleep(100);
-      // The lease proves ownership of the original group, not detached groups
-      // started by OpenCode. Supervisor exit is not a receipt for the tree.
       return false;
     }
 
     if (process.platform === 'win32') {
-      const result = await reapWindowsLaunch(entry.pid, entry.ownerPid, entry.identity, entry.ownerIdentity, signal);
+      const result = await reapWindowsLaunch(entry.pid, windowsLaunchProofSchema.safeParse(entry).data, signal);
       if (result === 'stopped') {
         log?.(`[lifecycle] reaped orphaned OpenCode pid ${entry.pid}`);
         return true;
@@ -392,10 +388,12 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
       if (signal.aborted) return snapshot();
       if (claimToRestore) {
         const { previous, claimed } = claimToRestore;
-        const current = await fs.readFile(entryFilePath(previous.pid), { encoding: 'utf8', signal }).catch((error: unknown) => {
-          if (hasFields(error) && error.code === 'ENOENT') return null;
-          throw error;
-        });
+        let current: string | null = null;
+        try {
+          current = await fs.readFile(entryFilePath(previous.pid), { encoding: 'utf8', signal });
+        } catch (error) {
+          if (!missingFileSchema.safeParse(error).success) throw error;
+        }
         if (signal.aborted) return snapshot();
         if (current === JSON.stringify(claimed, null, 2) && !await writeEntryFile(previous, signal)) {
           if (signal.aborted) return snapshot();
@@ -474,8 +472,6 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
                 throw new Error('Could not claim managed OpenCode process in registry');
               }
               if (signal.aborted) {
-                // rename cannot be cancelled once submitted. Keep the lock
-                // until the original owner is restored; the caller has timed out.
                 claimToRestore = { previous: entry, claimed };
                 if (await writeEntryFile(entry)) claimToRestore = undefined;
                 break;
