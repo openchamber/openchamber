@@ -2273,6 +2273,8 @@ export const settingsDict = {
   "settings.github.page.toast.ghCliEnabled": "Cuenta de gh CLI visible",
   "settings.github.page.toast.ghCliDisabled": "Cuenta de gh CLI oculta",
   "settings.github.page.toast.ghCliUpdateFailed": "No se pudo actualizar la configuración de gh CLI",
+  "settings.notifications.desktopActive.label": "Silenciar los avisos push del móvil mientras usas el ordenador",
+  "settings.notifications.desktopActive.info": "Pausa los avisos push del móvil mientras usas el ordenador que ejecuta la aplicación de escritorio de OpenChamber. Los avisos del escritorio siguen apareciendo.",
   "settings.notifications.page.delivery.title": "Entrega de notificaciones",
   "settings.notifications.page.delivery.enableAria": "Habilitar notificaciones",
   "settings.notifications.page.delivery.enableLabel": "Habilitar notificaciones",

@@ -2156,6 +2156,8 @@ export const settingsDict = {
   'settings.github.page.toast.ghCliEnabled': 'gh CLI hesabı gösteriliyor',
   'settings.github.page.toast.ghCliDisabled': 'gh CLI hesabı gizlendi',
   'settings.github.page.toast.ghCliUpdateFailed': 'gh CLI ayarı güncellenemedi',
+  'settings.notifications.desktopActive.label': 'Bilgisayar kullanılırken telefondaki anlık bildirimleri sustur',
+  'settings.notifications.desktopActive.info': 'OpenChamber masaüstü uygulamasının çalıştığı bilgisayarı kullanırken telefonuna gelen anlık bildirimleri duraklatır. Masaüstü bildirimleri görünmeye devam eder.',
   'settings.notifications.page.delivery.title': 'Bildirim Teslimi',
   'settings.notifications.page.delivery.enableAria': 'Bildirimleri etkinleştir',
   'settings.notifications.page.delivery.enableLabel': 'Bildirimleri Etkinleştir',

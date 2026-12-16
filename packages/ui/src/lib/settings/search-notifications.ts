@@ -8,6 +8,14 @@ export const NOTIFICATION_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['desktop notifications', 'system notifications'],
   },
   {
+    id: 'notifications.desktop-active',
+    page: 'notifications',
+    titleKey: 'settings.notifications.desktopActive.label',
+    descriptionKey: 'settings.notifications.desktopActive.info',
+    keywords: ['mobile push', 'phone', 'desktop idle'],
+    isAvailable: (ctx) => !ctx.isVSCode,
+  },
+  {
     id: 'notifications.events',
     page: 'notifications',
     titleKey: 'settings.notifications.page.events.title',

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { isPluginTag, OPEN_PUSH_TAGS_LIMIT, type createPushTags } from './push-tags.js';
 import type { createPushFanout } from './push-fanout.js';
+import type { JsonValue } from '../shared/json-values.js';
 
 export interface PluginNotice {
   title: string;
@@ -29,14 +30,15 @@ const PLUGIN_PUSH_CLAIMS_TOTAL = 100;
 interface PluginPushDependencies {
   pushTags: ReturnType<typeof createPushTags>;
   fanoutPush: ReturnType<typeof createPushFanout>;
-  isPushSuppressed: () => Promise<boolean>;
+  readSettings: () => Promise<{ notificationMode?: JsonValue | undefined; suppressMobilePushWhileDesktopActive?: JsonValue | undefined }>;
+  isWindowFocused: () => boolean;
   readSessionSummary: (sessionId: string) => Promise<{ found: boolean; name: string }>;
   phoneBodyOf: (title: string, body: string) => string;
   buildSessionDeepLinkUrl: (sessionId: string | undefined) => string;
 }
 
 export const createPluginPush = ({
-  pushTags, fanoutPush, isPushSuppressed, readSessionSummary, phoneBodyOf, buildSessionDeepLinkUrl,
+  pushTags, fanoutPush, readSettings, isWindowFocused, readSessionSummary, phoneBodyOf, buildSessionDeepLinkUrl,
 }: PluginPushDependencies) => {
   const latestArrival = new Map<string, number>();
   let arrivals = 0;
@@ -64,7 +66,8 @@ export const createPluginPush = ({
   };
 
   return async ({ title, body = '', tag, pushTag: precomputedTag, sessionId: requestedSessionId }: PluginNotice) => {
-    if (await isPushSuppressed()) return;
+    const settings = await readSettings();
+    if (settings.notificationMode !== 'always' && isWindowFocused()) return;
     const pushTag = precomputedTag && isPluginTag(precomputedTag) ? precomputedTag : resolvePluginPushTag(tag);
     const arrival = ++arrivals;
     latestArrival.set(pushTag, arrival);
@@ -88,7 +91,7 @@ export const createPluginPush = ({
         type: 'plugin',
         nid: claim ? undefined : pushTags.nextNotificationId(),
       },
-    }, { requireNoSse: true });
+    }, { requireNoSse: true, suppressMobilePushWhileDesktopActive: settings.suppressMobilePushWhileDesktopActive === true });
     if (claim && verifiedSessionId) trimClaimsToFit(verifiedSessionId, '', 0);
     await sent;
   };

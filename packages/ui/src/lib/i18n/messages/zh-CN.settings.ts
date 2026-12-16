@@ -2273,6 +2273,8 @@ export const settingsDict = {
   'settings.github.page.toast.ghCliEnabled': '已显示 gh CLI 账户',
   'settings.github.page.toast.ghCliDisabled': '已隐藏 gh CLI 账户',
   'settings.github.page.toast.ghCliUpdateFailed': '更新 gh CLI 设置失败',
+  'settings.notifications.desktopActive.label': '使用电脑时静音手机推送通知',
+  'settings.notifications.desktopActive.info': '使用运行 OpenChamber 桌面版的电脑时，暂停向手机发送推送通知。电脑上的通知横幅仍会显示。',
   'settings.notifications.page.delivery.title': '通知投递',
   'settings.notifications.page.delivery.enableAria': '启用通知',
   'settings.notifications.page.delivery.enableLabel': '启用通知',

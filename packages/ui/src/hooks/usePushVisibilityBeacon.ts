@@ -1,7 +1,9 @@
 import React from 'react';
-import { isWebRuntime } from '@/lib/desktop';
+import { isDesktopShell, isWebRuntime } from '@/lib/desktop';
+import { getDesktopSystemIdleState } from '@/lib/desktopSystemIdle';
 import { getClientPlatform, isCapacitorApp } from '@/lib/platform';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
+import { useUIStore } from '@/stores/useUIStore';
 
 const HEARTBEAT_MS = 20000;
 
@@ -26,7 +28,7 @@ const resolveVisibilityState = (): 'visible' | 'hidden' => {
   return document.visibilityState === 'visible' && document.hasFocus() ? 'visible' : 'hidden';
 };
 
-const sendVisibility = (visible: boolean) => {
+const sendVisibility = (visible: boolean, desktopActive?: boolean) => {
   if (!isWebRuntime() && !isCapacitorApp()) {
     return;
   }
@@ -36,11 +38,13 @@ const sendVisibility = (visible: boolean) => {
     return;
   }
 
-  void apis.push.setVisibility({ visible, platform: getClientPlatform(), clientId: getClientId() });
+  const payload = { visible, platform: getClientPlatform(), clientId: getClientId() };
+  void apis.push.setVisibility(desktopActive === undefined ? payload : { ...payload, desktopActive });
 };
 
 export const usePushVisibilityBeacon = (options?: { enabled?: boolean }) => {
   const enabled = options?.enabled ?? true;
+  const trackDesktopActivity = useUIStore((state) => state.suppressMobilePushWhileDesktopActive) && isDesktopShell();
   React.useEffect(() => {
     if (!enabled || (!isWebRuntime() && !isCapacitorApp()) || typeof window === 'undefined') {
       return;
@@ -50,8 +54,8 @@ export const usePushVisibilityBeacon = (options?: { enabled?: boolean }) => {
     const renewVisible = isCapacitorApp()
       ? () => sendVisibility(true)
       : () => { if (resolveVisibilityState() === 'visible') sendVisibility(true); };
-    const setBeating = (beating: boolean) => {
-      if (beating && interval === null) interval = window.setInterval(renewVisible, HEARTBEAT_MS);
+    const setBeating = (beating: boolean, beat: () => void = renewVisible) => {
+      if (beating && interval === null) interval = window.setInterval(beat, HEARTBEAT_MS);
       if (!beating && interval !== null) {
         window.clearInterval(interval);
         interval = null;
@@ -95,6 +99,82 @@ export const usePushVisibilityBeacon = (options?: { enabled?: boolean }) => {
       return;
     }
 
+    if (trackDesktopActivity) {
+      let reportSeq = 0;
+      let lastDesktopActive: boolean | null = null;
+      let systemInactive = false;
+
+      const post = (visible: boolean, desktopActive: boolean) => {
+        lastDesktopActive = desktopActive;
+        sendVisibility(visible, desktopActive);
+      };
+
+      const report = () => {
+        const visible = resolveVisibilityState() === 'visible';
+        const seq = ++reportSeq;
+        setBeating(true, report);
+        if (visible) {
+          if (!systemInactive) post(true, true);
+          return;
+        }
+
+        void getDesktopSystemIdleState().then((state) => {
+          if (seq !== reportSeq) return;
+          if (state?.active === true) {
+            post(false, true);
+          } else if (lastDesktopActive !== false) {
+            post(false, false);
+          }
+        });
+      };
+
+      const reportWindowState = () => {
+        if (resolveVisibilityState() === 'visible') systemInactive = false;
+        report();
+      };
+
+      const handleSystemIdleState = (event: Event) => {
+        // SAFETY: preload dispatches this DOM event with a CustomEvent detail.
+        const detail = (event as CustomEvent<{ active?: boolean; reason?: string }>).detail;
+        if (detail?.reason === 'resume' || detail?.active === true) {
+          systemInactive = false;
+          report();
+          return;
+        }
+        if (detail?.active === false) {
+          systemInactive = true;
+          reportSeq += 1;
+          if (lastDesktopActive !== false) post(false, false);
+        }
+      };
+
+      const reportPageHidden = () => {
+        reportSeq += 1;
+        setBeating(false);
+        post(false, false);
+      };
+
+      report();
+
+      document.addEventListener('visibilitychange', reportWindowState);
+      window.addEventListener('pagehide', reportPageHidden);
+      window.addEventListener('pageshow', reportWindowState);
+      window.addEventListener('focus', reportWindowState);
+      window.addEventListener('blur', reportWindowState);
+      window.addEventListener('openchamber:system-idle-state', handleSystemIdleState);
+
+      return () => {
+        reportSeq += 1;
+        setBeating(false);
+        document.removeEventListener('visibilitychange', reportWindowState);
+        window.removeEventListener('pagehide', reportPageHidden);
+        window.removeEventListener('pageshow', reportWindowState);
+        window.removeEventListener('focus', reportWindowState);
+        window.removeEventListener('blur', reportWindowState);
+        window.removeEventListener('openchamber:system-idle-state', handleSystemIdleState);
+      };
+    }
+
     const report = () => {
       const visible = resolveVisibilityState() === 'visible';
       setBeating(visible);
@@ -122,5 +202,5 @@ export const usePushVisibilityBeacon = (options?: { enabled?: boolean }) => {
       window.removeEventListener('focus', report);
       window.removeEventListener('blur', report);
     };
-  }, [enabled]);
+  }, [enabled, trackDesktopActivity]);
 };

@@ -14,6 +14,7 @@ import { promisify } from 'node:util';
 import updaterPkg from 'electron-updater';
 import { createDesktopIdleUpdate } from './idle-update-window.mjs';
 import { createKeepAwake, watchLocalWork } from './keep-awake.mjs';
+import { attachSystemIdleMonitor, readSystemIdleState } from './system-idle.mjs';
 import { installDownloadedDesktopUpdate } from './update-install.mjs';
 import { z } from 'zod';
 import { ElectronSshManager } from './ssh-manager.mjs';
@@ -4490,6 +4491,9 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
         visible: isNativeWindowVisible(browserWindow),
       };
 
+    case 'desktop_get_system_idle_state':
+      return readSystemIdleState(powerMonitor);
+
     case 'desktop_set_tray_locale': {
       trayLocaleRouter.setLocale(browserWindow, parseTrayLocale(args?.locale));
       return null;
@@ -5312,13 +5316,7 @@ app.whenReady().then(async () => {
       .catch((error) => log.warn('[electron] failed to reconcile AppImage launcher entry', error));
   }
 
-  powerMonitor.on('suspend', () => {
-    void idleUpdateController.noteSuspend();
-  });
-  powerMonitor.on('resume', () => {
-    emitToAllWindows('openchamber:system-resume', { timestamp: Date.now() });
-    void idleUpdateController.noteResume();
-  });
+  attachSystemIdleMonitor({ powerMonitor, emitToAllWindows, onSuspend: () => void idleUpdateController.noteSuspend(), onResume: () => void idleUpdateController.noteResume() });
   systemShutdown.attachApp({ app, BrowserWindow, powerMonitor });
 
   if (isBackgroundStart) {

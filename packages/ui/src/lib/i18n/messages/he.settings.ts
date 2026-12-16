@@ -2294,6 +2294,8 @@ export const settingsDict = {
   'settings.github.page.toast.ghCliEnabled': 'חשבון ה-gh CLI מוצג',
   'settings.github.page.toast.ghCliDisabled': 'חשבון ה-gh CLI מוסתר',
   'settings.github.page.toast.ghCliUpdateFailed': 'לא ניתן היה לעדכן את הגדרת ה-gh CLI',
+  'settings.notifications.desktopActive.label': 'השתקת התראות לטלפון בזמן שימוש במחשב',
+  'settings.notifications.desktopActive.info': 'משהה התראות דחיפה לטלפון בזמן השימוש במחשב שבו פועלת אפליקציית OpenChamber למחשב. התראות שולחן העבודה ממשיכות להופיע.',
   'settings.notifications.page.delivery.title': 'שליחת התראות',
   'settings.notifications.page.delivery.enableAria': 'הפעל התראות',
   'settings.notifications.page.delivery.enableLabel': 'הפעל התראות',

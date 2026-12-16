@@ -827,6 +827,8 @@ export const settingsDict = {
   'settings.notifications.page.delivery.permissionDenied': 'Odmówiono uprawnień do powiadomień. Włącz je w ustawieniach przeglądarki.',
   'settings.notifications.page.delivery.permissionGrantedButDisabled': 'Uprawnienia przyznano, ale powiadomienia są wyłączone.',
   'settings.notifications.page.delivery.testAction': 'Wyślij powiadomienie testowe',
+  'settings.notifications.desktopActive.label': 'Wycisz powiadomienia push na telefonie podczas korzystania z komputera',
+  'settings.notifications.desktopActive.info': 'Wstrzymuje powiadomienia push na telefonie, gdy używasz komputera z uruchomioną aplikacją OpenChamber. Banery na komputerze nadal się pojawiają.',
   'settings.notifications.page.delivery.title': 'Dostarczanie powiadomień',
   'settings.notifications.page.delivery.vscodeHint': 'Jeśli jest włączone, powiadomienia są dostarczane za pomocą natywnych powiadomień VS Code.',
   'settings.notifications.page.events.completionAria': 'Zakończenie pracy agenta',

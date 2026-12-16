@@ -2273,6 +2273,8 @@ export const settingsDict = {
   "settings.github.page.toast.ghCliEnabled": "Акаунт gh CLI показано",
   "settings.github.page.toast.ghCliDisabled": "Акаунт gh CLI приховано",
   "settings.github.page.toast.ghCliUpdateFailed": "Не вдалося оновити налаштування gh CLI",
+  "settings.notifications.desktopActive.label": "Приглушувати пуші на телефоні, поки комп’ютер активний",
+  "settings.notifications.desktopActive.info": "Призупиняє пуші на телефоні, поки ти користуєшся комп’ютером із запущеною десктопною апкою OpenChamber. Банери на комп’ютері й далі з’являються.",
   "settings.notifications.page.delivery.title": "Доставка сповіщень",
   "settings.notifications.page.delivery.enableAria": "Увімкнути сповіщення",
   "settings.notifications.page.delivery.enableLabel": "Увімкнути сповіщення",
