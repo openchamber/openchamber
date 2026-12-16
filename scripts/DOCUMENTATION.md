@@ -67,3 +67,11 @@ Without a service, the existing launcher must restart the app.
 same service. It leaves application data and OpenCode configuration in place.
 If a source deploy fails on any host, use its printed `--ref` and `--archive`
 arguments to retry that host without rebuilding.
+
+# Docker startup
+
+The entrypoint maps the legacy `UI_PASSWORD` environment variable to
+`OPENCHAMBER_UI_PASSWORD` when the canonical variable is unset or empty. It
+passes no password argument. For `OPENCHAMBER_UI_PASSWORD_FILE`, only the
+server opens the mounted file, so its contents never become an environment
+variable.

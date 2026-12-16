@@ -41,6 +41,16 @@ Pairing v2 is implemented by `packages/web/server/lib/client-auth/pairing.js`. I
 - An empty passkey label restores its registration-time generated name, so
   clearing a custom name does not erase the device's identifiable label.
 
+## Mounted UI password
+
+The web server reads a configured password file before startup work or binding.
+The file takes precedence over a supplied password or the environment.
+An explicitly blank path, blank contents or a failed read aborts startup even
+when passwordless LAN is allowed. The file value stays in the server, so the
+ordinary auth controller can use it without exposing it in process arguments,
+inherited environment or the CLI instance record. The embedded desktop server
+still uses its own startup credential, and VS Code has a separate host.
+
 ## Account sign-in
 
 A browser that has no session can open the server by signing in with the OpenChamber account that owns it. `/auth/account/start` answers 404 while `AccountLogin.target()` is null (no owner account with a live lease, no instance yet, or enterprise mode), and 400 when the request's own origin (`getCurrentRequestOrigin`, the passkey rule) is not one of the origins the host advertises to the account service: `publicOrigin`, the tunnel URL, the server's LAN URLs and `http://localhost:<port>`. The account service redirects only to an exact advertised callback, so another origin could only end on its error page. The heartbeat advertises one LAN URL while this check accepts every LAN address of the server, so a request on a second network interface still ends on that error page. Otherwise it keeps a transaction (state, PKCE verifier, return path) in memory under a random id, sets the HttpOnly `oc_account_login` cookie (path `/auth/account`, `SameSite=Lax` so the top-level redirect back from the account service carries it) and redirects to `${apiUrl}/v1/auth/instance-login` with the S256 challenge.

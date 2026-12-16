@@ -14,6 +14,7 @@ import os from 'os';
 import crypto from 'crypto';
 import http2 from 'node:http2';
 import { createUiAuth, getBearerTokenFromRequest } from './lib/ui-auth/ui-auth.js';
+import { resolveStartupUiPassword, type StartupUiPasswordOptions } from './lib/ui-auth/ui-password-file.js';
 import { createPairingTransports } from './lib/client-auth/pairing-transports.js';
 import { createTunnelAuth, hubBearerCheck } from './lib/tunnels/tunnel-auth.js';
 import { createManagedTunnelConfigRuntime } from './lib/tunnels/managed-config.js';
@@ -280,10 +281,9 @@ interface SessionCreatedProperties {
   title?: string;
 }
 
-interface WebUiServerOptions extends DesktopHostOptions {
+interface WebUiServerOptions extends DesktopHostOptions, StartupUiPasswordOptions {
   port?: number | undefined;
   host?: string | undefined;
-  uiPassword?: string | null | undefined;
   tryCfTunnel?: boolean | undefined;
   apiOnly?: boolean | undefined;
   tunnelMode?: string | undefined;
@@ -2265,6 +2265,7 @@ const { gracefulShutdown, trackServerConnections } = createGracefulShutdownRunti
 });
 
 async function main(options: WebUiServerOptions = {}) {
+  const uiPassword = await resolveStartupUiPassword(options, process.env.OPENCHAMBER_UI_PASSWORD);
   const startGuestOrphanSweep = beginGuestServiceHostWithDeferredSweep({ registryDir: guestServiceRegistryDir(OPENCHAMBER_DATA_DIR), readSettings: readSettingsFromDiskMigrated });
   await applyOutboundProxyAtStartup(readSettingsFromDiskMigrated);
   const port = isNumber(options.port) && Number.isFinite(options.port) && options.port >= 0 ? Math.trunc(options.port) : DEFAULT_PORT;
@@ -2340,9 +2341,6 @@ async function main(options: WebUiServerOptions = {}) {
   const { resolvePairingTransports, resolveDirectLanUrls } = createPairingTransports(
     effectiveBindHost, () => tunnelRuntimeContext.getActivePort() || port, relayBlockedByEnterprise,
   );
-  const uiPassword = isString(options.uiPassword)
-    ? options.uiPassword
-    : (isString(process.env.OPENCHAMBER_UI_PASSWORD) ? process.env.OPENCHAMBER_UI_PASSWORD : null);
   const unauthenticatedLan = isNetworkExposedBindHost(effectiveBindHost) && !uiPassword?.trim();
   if (unauthenticatedLan && !isUnsafeUnauthenticatedLanAllowed(process.env)) {
     throw new Error(getUnauthenticatedLanErrorMessage(effectiveBindHost));

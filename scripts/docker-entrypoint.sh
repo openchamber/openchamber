@@ -39,14 +39,13 @@ if [ -f "${SSH_PUBLIC_KEY_PATH}" ]; then
   cat "${SSH_PUBLIC_KEY_PATH}"
 fi
 
-# Handle UI password environment variables. UI_PASSWORD is kept as a legacy
-# alias; OPENCHAMBER_UI_PASSWORD is the canonical runtime variable.
-if [ -z "${OPENCHAMBER_UI_PASSWORD:-}" ] && [ -n "${UI_PASSWORD:-}" ]; then
+# The server reads mounted credentials. Only forward the legacy env alias.
+if [ -z "${OPENCHAMBER_UI_PASSWORD:-}" ] && [ "${UI_PASSWORD+x}" = x ]; then
   OPENCHAMBER_UI_PASSWORD="$UI_PASSWORD"
   export OPENCHAMBER_UI_PASSWORD
 fi
 
-if [ -n "${OPENCHAMBER_UI_PASSWORD:-}" ]; then
+if [ "${OPENCHAMBER_UI_PASSWORD_FILE+x}" != x ] && [ -n "${OPENCHAMBER_UI_PASSWORD:-}" ]; then
   echo "[entrypoint] UI password set, enabling authentication"
 fi
 
@@ -66,9 +65,6 @@ fi
 set -- bun packages/web/build/bin/cli.js
 if [ -n "${OPENCHAMBER_PORT:-}" ]; then
   set -- "$@" --port "$OPENCHAMBER_PORT"
-fi
-if [ -n "${OPENCHAMBER_UI_PASSWORD:-}" ]; then
-  set -- "$@" --ui-password "$OPENCHAMBER_UI_PASSWORD"
 fi
 
 if startup=$("$@" --json); then
