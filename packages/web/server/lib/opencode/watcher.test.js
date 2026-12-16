@@ -577,51 +577,60 @@ describe('createOpenCodeWatcherRuntime', () => {
     let waitCalls = 0;
     const events = new Set();
     const statuses = new Set();
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
 
-    const watcher = createOpenCodeWatcherRuntime({
-      waitForOpenCodePort: () => {
-        waitCalls += 1;
-        return waitCalls === 1 ? firstGate.promise : secondGate.promise;
-      },
-      buildOpenCodeUrl: (path) => `http://127.0.0.1:4096${path}`,
-      getOpenCodeAuthHeaders: () => ({}),
-      onPayload: () => {},
-      globalEventHub: {
-        start() {},
-        isConnected: () => false,
-        subscribeEvent(listener) {
-          events.add(listener);
-          return () => events.delete(listener);
+    try {
+      const watcher = createOpenCodeWatcherRuntime({
+        waitForOpenCodePort: () => {
+          waitCalls += 1;
+          return waitCalls === 1 ? firstGate.promise : secondGate.promise;
         },
-        subscribeStatus(listener) {
-          statuses.add(listener);
-          return () => statuses.delete(listener);
+        buildOpenCodeUrl: (path) => `http://127.0.0.1:4096${path}`,
+        getOpenCodeAuthHeaders: () => ({}),
+        onPayload: () => {},
+        globalEventHub: {
+          start() {},
+          isConnected: () => false,
+          subscribeEvent(listener) {
+            events.add(listener);
+            return () => events.delete(listener);
+          },
+          subscribeStatus(listener) {
+            statuses.add(listener);
+            return () => statuses.delete(listener);
+          },
         },
-      },
-    });
+      });
 
-    const p1 = watcher.start();
-    const p2 = watcher.start();
-    expect(p2).toBe(p1);
-    expect(waitCalls).toBe(1);
+      const p1 = watcher.start();
+      const p2 = watcher.start();
+      expect(p2).toBe(p1);
+      expect(waitCalls).toBe(1);
 
-    firstGate.reject(new Error('OpenCode not ready yet'));
-    await expect(p1).rejects.toThrow('OpenCode not ready yet');
-    expect(events.size).toBe(0);
-    expect(statuses.size).toBe(0);
+      firstGate.reject(new Error('OpenCode not ready yet'));
+      await expect(p1).rejects.toThrow('OpenCode not ready yet');
+      await Promise.resolve();
+      expect(unhandled).toEqual([]);
+      expect(events.size).toBe(0);
+      expect(statuses.size).toBe(0);
 
-    const p3 = watcher.start();
-    const p4 = watcher.start();
-    expect(p4).toBe(p3);
-    expect(waitCalls).toBe(2);
+      const p3 = watcher.start();
+      const p4 = watcher.start();
+      expect(p4).toBe(p3);
+      expect(waitCalls).toBe(2);
 
-    secondGate.resolve();
-    await Promise.all([p3, p4]);
-    expect(events.size).toBe(1);
-    expect(statuses.size).toBe(1);
+      secondGate.resolve();
+      await Promise.all([p3, p4]);
+      expect(events.size).toBe(1);
+      expect(statuses.size).toBe(1);
 
-    watcher.stop();
-    expect(events.size).toBe(0);
-    expect(statuses.size).toBe(0);
+      watcher.stop();
+      expect(events.size).toBe(0);
+      expect(statuses.size).toBe(0);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 });

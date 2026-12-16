@@ -205,12 +205,12 @@ export const createOpenCodeWatcherRuntime = (deps: OpenCodeWatcherDependencies) 
           stop();
         }
         throw error;
+      } finally {
+        if (abortController === controller) {
+          startPromise = null;
+        }
       }
-    })().finally(() => {
-      if (startPromise === run) {
-        startPromise = null;
-      }
-    });
+    })();
 
     if (isActive()) {
       startPromise = run;
