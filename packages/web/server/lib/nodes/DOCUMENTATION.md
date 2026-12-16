@@ -266,6 +266,9 @@ A machine's `openchamber:lead-overview-changed` passes, with only its
 `sessionId`, for a session the machine speaks for, so a window on the hub
 reads that lead's Overview again. A visible Overview or Brief also re-reads
 on `openchamber:node-queue-stream` for its machine to recover a missed notice.
+The hub forwards `openchamber:lead-brief-changed` only when its session index
+already assigns the session to the source machine. The notice carries only
+`sessionId`; the visible Brief fetches the content from its own machine.
 
 ## Push notifications
 

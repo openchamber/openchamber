@@ -37,6 +37,7 @@ const PROJECT_CONTEXT_CHANGED = 'openchamber:project-context-changed';
 const GUEST_SERVICE_EVENT = 'openchamber:guest-service-event';
 const TERMINAL_SESSIONS_CHANGED = 'openchamber:terminal-sessions-changed';
 const LEAD_OVERVIEW_CHANGED = 'openchamber:lead-overview-changed';
+const LEAD_BRIEF_CHANGED = 'openchamber:lead-brief-changed';
 
 const SYNC_INTERVAL_MS = 15_000;
 
@@ -51,7 +52,7 @@ const typeOf = (payload: JsonValue) => (isJsonObject(payload) && isString(payloa
 const statusEventSchema = z.object({ type: z.literal(NODE_STATUS_EVENT), properties: z.unknown() });
 const settingsEventSchema = z.object({ properties: z.object({ changedKeys: z.array(z.string()) }) });
 const projectContextEventSchema = z.object({ properties: z.object({ projectId: z.string().min(1), nodeId: z.never().optional() }) });
-const leadOverviewEventSchema = z.object({ properties: z.object({ sessionId: z.string().min(1) }) });
+const leadChangeEventSchema = z.object({ properties: z.object({ sessionId: z.string().min(1) }) });
 const turnEndEventSchema = z.object({
   type: z.literal(TURN_END_EVENT),
   properties: z.object({ sessionID: z.string().min(1), messageID: z.string().min(1), turnID: z.string().min(1), kind: z.enum(['ready', 'error']), hub: z.string().min(1), replyID: z.string().min(1).nullish().catch(null), announcedAt: z.number().nullish().catch(null) }),
@@ -241,8 +242,11 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
           if (parsed.success && changesNodeSidebar(parsed.data.properties.changedKeys)) host.rereadProjects(nodeId);
         } else if (type === TURN_END_EVENT) forwardTurnEnd(nodeId, payload);
         else if (type === LEAD_OVERVIEW_CHANGED) {
-          const sessionId = leadOverviewEventSchema.safeParse(payload).data?.properties.sessionId;
+          const sessionId = leadChangeEventSchema.safeParse(payload).data?.properties.sessionId;
           if (sessionId && speaksFor(nodeId, 'a lead overview change', sessionId, null)) broadcastUiEvent({ type: LEAD_OVERVIEW_CHANGED, properties: { sessionId } });
+        } else if (type === LEAD_BRIEF_CHANGED) {
+          const sessionId = leadChangeEventSchema.safeParse(payload).data?.properties.sessionId;
+          if (sessionId && index.claimedBy(sessionId) === keyOf(nodeId)) broadcastUiEvent({ type, properties: { sessionId } });
         }
       },
     },

@@ -18,6 +18,7 @@ type WithSpace<Event extends { properties: object }> = Omit<Event, 'properties'>
 type UiEvent =
   | { type: 'openchamber:space-queue-stream'; properties: { spaceId: string; status: 'connected' } }
   | { type: typeof LEAD_OVERVIEW_CHANGED; properties: { sessionId: string; spaceId: string } }
+  | { type: typeof LEAD_BRIEF_CHANGED; properties: { sessionId: string } }
   | { type: typeof TERMINAL_SESSIONS_CHANGED; properties: { spaceId: string } }
   | WithSpace<z.infer<typeof queueUpdateSchema>>
   | WithSpace<z.infer<typeof autoReviewUpdateSchema>>;
@@ -43,13 +44,14 @@ const STATUS_PATH = '/api/sessions/status';
 const QUEUE_UPDATED = 'openchamber:message-queue.updated';
 const AUTO_REVIEW_UPDATED = 'openchamber:auto-review.updated';
 const LEAD_OVERVIEW_CHANGED = 'openchamber:lead-overview-changed';
+const LEAD_BRIEF_CHANGED = 'openchamber:lead-brief-changed';
 const TERMINAL_SESSIONS_CHANGED = 'openchamber:terminal-sessions-changed';
 const SPACE_PROGRESS = 'openchamber:space-progress';
 const SPACE_STATE_STALL_TIMEOUT_MS = UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS;
 const STATUS_TIMEOUT_MS = 10_000;
 
 const eventPayloadSchema = z.object({ location: z.object({ directory: z.string() }).passthrough().optional() }).passthrough();
-const leadOverviewChangedSchema = z.object({ properties: z.object({ sessionId: z.string().min(1) }) });
+const leadChangeEventSchema = z.object({ properties: z.object({ sessionId: z.string().min(1) }) });
 export const queueUpdateSchema = z.object({
   type: z.literal(QUEUE_UPDATED),
   properties: z.object({
@@ -184,16 +186,18 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
         const type = payloadType(payload) ? payload.type : undefined;
         if (type === QUEUE_UPDATED) forwardQueueUpdate(spaceId, payload);
         else if (type === AUTO_REVIEW_UPDATED) forwardAutoReviewUpdate(spaceId, payload);
-        else if (type === LEAD_OVERVIEW_CHANGED) {
-          const parsed = leadOverviewChangedSchema.safeParse(payload);
+        else if (type === LEAD_OVERVIEW_CHANGED || type === LEAD_BRIEF_CHANGED) {
+          const parsed = leadChangeEventSchema.safeParse(payload);
           if (!parsed.success) return;
           const { sessionId } = parsed.data.properties;
-          if (!speaksFor(spaceId, 'a lead overview change', sessionId)) return;
+          const change = type === LEAD_OVERVIEW_CHANGED ? 'a lead overview change' : 'a lead brief change';
+          if (!speaksFor(spaceId, change, sessionId)) return;
           if (index.claimedBy(sessionId) !== spaceId) {
-            logger.warn?.(`[spaces] dropped a lead overview change of space ${spaceId}: space_session_unclaimed`);
+            logger.warn?.(`[spaces] dropped ${change} of space ${spaceId}: space_session_unclaimed`);
             return;
           }
-          broadcastUiEvent({ type, properties: { sessionId, spaceId } });
+          if (type === LEAD_OVERVIEW_CHANGED) broadcastUiEvent({ type, properties: { sessionId, spaceId } });
+          else broadcastUiEvent({ type, properties: { sessionId } });
         } else if (type === TERMINAL_SESSIONS_CHANGED) terminalNotices.note(spaceId);
         else if (type === SPACE_TASK_TITLE_EVENT && onTaskTitle) {
           const proposal = titleProposalSchema.safeParse(payload);

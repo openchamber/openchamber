@@ -221,11 +221,15 @@ describe('createSpaceEventSources: the queue connection', () => {
   let index;
   let sources;
   let broadcast;
+  let received;
 
   const start = () => {
     index = createSpaceSessionIndex({ logger });
     broadcast = [];
-    sources = createSpaceEventSources({ requestInside, index, hub: makeHub(), broadcastUiEvent: (event) => broadcast.push(event), logger, stallTimeoutMs: 0 });
+    received = [];
+    const hub = makeHub();
+    hub.subscribeEvent((event) => received.push(event), { spaces: true });
+    sources = createSpaceEventSources({ requestInside, index, hub, broadcastUiEvent: (event) => broadcast.push(event), logger, stallTimeoutMs: 0 });
   };
   const controlStream = () => streams.filter((entry) => entry.spaceId === ID && entry.path === '/api/openchamber/events').at(-1)?.stream;
   const queueUpdate = (sessionId, directory, extra = {}) => ({
@@ -313,7 +317,7 @@ describe('createSpaceEventSources: the queue connection', () => {
     expect(logs.join('\n')).not.toContain('/home/me/project');
   });
 
-  it('relays Overview changes only for sessions already claimed by the source space', async () => {
+  it.each(['overview', 'brief'])('relays %s changes only for sessions already claimed by the source space', async (view) => {
     start();
     const directory = `/spaces/${ID}/repo`;
     index.observeHostRecords([{ id: 'host-1' }]);
@@ -322,24 +326,27 @@ describe('createSpaceEventSources: the queue connection', () => {
     sources.sync([ID]);
     expect(await until(() => Boolean(controlStream()))).toBe(true);
     const write = (payload) => controlStream().write(`data: ${JSON.stringify(payload)}\n\n`);
-    const overview = (sessionId, extra = {}) => ({
-      type: 'openchamber:lead-overview-changed',
+    const type = `openchamber:lead-${view}-changed`;
+    const notice = (sessionId, extra = {}) => ({
+      type,
       properties: { sessionId, ...extra },
     });
-    write(overview('host-1', { spaceId: ID, directory }));
-    write(overview('other-1', { spaceId: OTHER, directory: `/spaces/${OTHER}/repo` }));
-    write(overview('unknown', { spaceId: ID, directory }));
-    write(overview(''));
-    write(overview(42));
-    write(overview('own-1', { spaceId: OTHER, directory: '/home/me', summary: 'untrusted' }));
+    write(notice('host-1', { spaceId: ID, directory }));
+    write(notice('other-1', { spaceId: OTHER, directory: `/spaces/${OTHER}/repo` }));
+    write(notice('unknown', { spaceId: ID, directory }));
+    write(notice(''));
+    write(notice(42));
+    write(notice('own-1', { spaceId: OTHER, directory: '/home/me', brief: 'private', summary: 'untrusted' }));
     write(queueUpdate('sentinel', directory));
     expect(await until(() => broadcast.some((event) => event.properties.session?.sessionId === 'sentinel'))).toBe(true);
-    expect(broadcast.filter(({ type }) => type === 'openchamber:lead-overview-changed')).toEqual([
-      { type: 'openchamber:lead-overview-changed', properties: { sessionId: 'own-1', spaceId: ID } },
+    const properties = view === 'overview' ? { sessionId: 'own-1', spaceId: ID } : { sessionId: 'own-1' };
+    expect(broadcast.filter((event) => event.type.startsWith('openchamber:lead-'))).toEqual([
+      { type, properties },
     ]);
+    expect(received.some((event) => event.payload.type === type)).toBe(false);
     expect(index.claimedBy('unknown')).toBeNull();
-    expect(logs.filter((line) => line.includes('dropped a lead overview change'))).toHaveLength(3);
-    expect(logs).toContain(`[spaces] dropped a lead overview change of space ${ID}: space_session_unclaimed`);
+    expect(logs.filter((line) => line.includes(`dropped a lead ${view} change`))).toHaveLength(3);
+    expect(logs).toContain(`[spaces] dropped a lead ${view} change of space ${ID}: space_session_unclaimed`);
   });
 
   it('forwards an auto-review change only when the space speaks for both of its sessions', async () => {
