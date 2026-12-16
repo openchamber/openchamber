@@ -1,5 +1,6 @@
 
 import type { JsonValue } from './contract.ts';
+import type { GuestNotifyRequest, GuestNotifyResult } from './notify.ts';
 import type { GuestTone } from './manifest.ts';
 
 export const SERVICE_HOST_PATH = '/service/call';
@@ -145,6 +146,7 @@ export type ServiceHostCalls = {
   'locale.read': { input: Record<string, never>; result: { locale: string } };
   'status.set': { input: { needsConfiguration: string | null }; result: { saved: true } };
   'marks.set': { input: { target: ServiceMarkTarget; mark: ServiceMark | null }; result: { saved: true } };
+  'notifications.send': { input: GuestNotifyRequest; result: GuestNotifyResult };
   'providerAccounts.list': { input: Record<string, never>; result: { providers: ServiceProviderAccounts[] } };
   'providerAccounts.activate': { input: ServiceProviderAccountActivation; result: ServiceProviderAccountActivationResult };
 };
@@ -154,7 +156,7 @@ export type ServiceHostMethod = keyof ServiceHostCalls;
 export const SERVICE_HOST_METHODS = [
   'sessions.start', 'sessions.send', 'sessions.retry', 'sessions.status', 'sessions.lastReply',
   'sessions.stop', 'sessions.answerPermission', 'sessions.answerForm',
-  'instructions.set', 'panels.emit', 'settings.read', 'locale.read', 'status.set', 'marks.set',
+  'instructions.set', 'panels.emit', 'settings.read', 'locale.read', 'status.set', 'marks.set', 'notifications.send',
   'providerAccounts.list', 'providerAccounts.activate',
 ] as const satisfies readonly ServiceHostMethod[];
 
@@ -189,6 +191,7 @@ export type ServiceHost = {
   readLocale?: () => Promise<string>;
   needsConfiguration: (message: string | null) => Promise<{ saved: true }>;
   setMark: (target: ServiceMarkTarget, mark: ServiceMark | null) => Promise<{ saved: true }>;
+  notify: (input: GuestNotifyRequest) => Promise<GuestNotifyResult>;
   providerAccounts: {
     list: () => Promise<ServiceProviderAccounts[]>;
     activate: (input: ServiceProviderAccountActivation) => Promise<ServiceProviderAccountActivationResult>;
@@ -236,6 +239,7 @@ export const createServiceHost = ({ env }: { env: ServiceHostEnv }): ServiceHost
     readLocale: () => call('locale.read', {}).then(({ locale }) => locale),
     needsConfiguration: (message) => call('status.set', { needsConfiguration: message }),
     setMark: (target, mark) => call('marks.set', { target, mark }),
+    notify: (input) => call('notifications.send', input),
     providerAccounts: {
       list: () => call('providerAccounts.list', {}).then(({ providers }) => providers),
       activate: (input) => call('providerAccounts.activate', input),

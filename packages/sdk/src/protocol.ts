@@ -8,6 +8,7 @@ import { guestOpenSessionPayloadSchema, guestOpenSurfacePayloadSchema } from './
 import { deviceContextSchema, hostFeaturesSchema } from './ready-schemas.ts';
 import { GUEST_MICROPHONE_END_REASONS, GUEST_MICROPHONE_FRAME_MAX, GUEST_MICROPHONE_SAMPLE_RATE_MAX, GUEST_MICROPHONE_SAMPLE_RATE_MIN } from './microphone.ts';
 import { pickModelRequestSchema, pickModelResultSchema } from './model-picker-schemas.ts';
+import { GUEST_NOTIFY_BODY_MAX, GUEST_NOTIFY_TAG_MAX, GUEST_NOTIFY_TITLE_MAX } from './notify.ts';
 import { GUEST_SHELL_END_STATUSES, GUEST_SHELL_ID_MAX, GUEST_SHELLS_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
 import { guestKnowledgeMessages, hostKnowledgeMessage, knowledgeResults } from './knowledge-schemas.ts';
 import { guestTrackerRequestSchema, guestTrackerResultSchema } from './tracker-reads-schemas.ts';
@@ -187,6 +188,18 @@ const microphoneOpenResultPayloadSchema = z.object({
   opened: z.literal(true),
 });
 
+export const guestNotifyRequestSchema = z.object({
+  title: z.string().trim().min(1).max(GUEST_NOTIFY_TITLE_MAX),
+  body: z.string().trim().min(1).max(GUEST_NOTIFY_BODY_MAX).optional(),
+  tag: z.string().trim().min(1).max(GUEST_NOTIFY_TAG_MAX).optional(),
+  showWhenFocused: z.boolean().optional(),
+}).strict();
+
+export const guestNotifyResultSchema = z.discriminatedUnion('delivered', [
+  z.object({ delivered: z.literal(true) }).strict(),
+  z.object({ delivered: z.literal(false), reason: z.literal('extension-disabled') }).strict(),
+]);
+
 const hostResultPayloadSchema = z.union([
   pickModelResultSchema, guestStorageResultSchema,
   guestWorkspaceSnapshotSchema, guestProjectIconSchema, ...knowledgeResults,
@@ -204,6 +217,7 @@ const hostResultPayloadSchema = z.union([
   generateResultPayloadSchema,
   microphoneOpenResultPayloadSchema,
   guestTrackerResultSchema,
+  guestNotifyResultSchema,
 ]);
 
 const linkTargetSchema = z.string().min(1).max(1024).optional();
@@ -667,6 +681,7 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
   }),
   z.object({ ...envelope, type: z.literal('microphone-close'), id: z.string().min(1) }),
   z.object({ ...envelope, type: z.literal('pick-model'), id: z.string().min(1), payload: pickModelRequestSchema }),
+  z.object({ ...envelope, type: z.literal('notify'), id: z.string().min(1), payload: guestNotifyRequestSchema }),
 ]);
 
 export const guestTrackerEnvelopeSchema = z.object({

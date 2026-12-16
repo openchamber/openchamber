@@ -18,6 +18,7 @@ export const hostFeaturesSchema = z.object({
   lateGenerateResults: z.literal(true).optional(),
   modelPicker: z.literal(true).optional(),
   microphone: z.literal(true).optional(),
+  notify: z.literal(true).optional(),
   sessionLinks: z.literal(true).optional(),
   serviceBytes: z.literal(true).optional(),
   openSessionAnchor: z.literal(true).optional(),

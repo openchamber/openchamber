@@ -18,6 +18,7 @@ import {
   type SessionSnapshot,
 } from './contract.ts';
 import { GUEST_SERVICE_BYTES_MAX, type GuestServiceBytesResult } from './service-bytes.ts';
+import { GUEST_NOTIFY_BODY_MAX, GUEST_NOTIFY_TAG_MAX, GUEST_NOTIFY_TITLE_MAX } from './notify.ts';
 import { GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
 import { createFrame } from '../test-support/host-frame.ts';
 
@@ -180,6 +181,48 @@ describe('connectHost', () => {
       await expect(host.toast({ kind: 'info', message: 'Summary', copy: { text } })).rejects.toMatchObject({ code: 'HOST_REJECTED' });
     }
     expect(frame.posted.map((message) => message.type)).toEqual(['hello']);
+    host.dispose();
+  });
+
+  test('notify validates bounds locally, checks host feature support, and returns delivery status', async () => {
+    const frame = createFrame();
+    const host = connectHost({ target: frame, acceptSource: () => true });
+    const beforeReady = host.notify({ title: 'Reset soon' });
+    expect(frame.posted.map((message) => message.type)).toEqual(['hello']);
+    await expect(beforeReady).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+
+    frame.dispatch(new MessageEvent('message', { data: ready }));
+    await expect(host.notify({ title: 'Reset soon' })).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+
+    frame.dispatch(new MessageEvent('message', { data: {
+      ...ready,
+      payload: { ...ready.payload, features: { notify: true } },
+    } }));
+    for (const bad of [
+      { title: '' },
+      { title: '   ' },
+      { title: 'x'.repeat(GUEST_NOTIFY_TITLE_MAX + 1) },
+      { title: 'Ok', body: '  ' },
+      { title: 'Ok', body: 'x'.repeat(GUEST_NOTIFY_BODY_MAX + 1) },
+      { title: 'Ok', tag: '' },
+      { title: 'Ok', tag: 'x'.repeat(GUEST_NOTIFY_TAG_MAX + 1) },
+    ]) {
+      await expect(host.notify(bad)).rejects.toMatchObject({ code: 'HOST_REJECTED' });
+    }
+    expect(frame.posted.map((message) => message.type)).toEqual(['hello']);
+
+    const sent = host.notify({ title: '  Reset in 24h  ', body: '  12% left  ', tag: '  codex-reset  ', showWhenFocused: true });
+    const req = frame.posted.at(-1);
+    if (!req || req.type !== 'notify') throw new Error('Expected notify request');
+    expect(req.payload).toEqual({ title: 'Reset in 24h', body: '12% left', tag: 'codex-reset', showWhenFocused: true });
+    frame.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: req.id, ok: true, payload: { delivered: true } } }));
+    await expect(sent).resolves.toEqual({ delivered: true });
+
+    const muted = host.notify({ title: 'Reset in 48h' });
+    const mutedReq = frame.posted.at(-1);
+    if (!mutedReq || mutedReq.type !== 'notify') throw new Error('Expected notify request');
+    frame.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: mutedReq.id, ok: true, payload: { delivered: false, reason: 'extension-disabled' } } }));
+    await expect(muted).resolves.toEqual({ delivered: false, reason: 'extension-disabled' });
     host.dispose();
   });
 

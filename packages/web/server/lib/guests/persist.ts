@@ -19,6 +19,7 @@ const storeSchema = z.object({
   capabilityGrants: z.record(z.string(), z.array(z.string())).optional(),
   capabilityScopes: z.record(z.string(), z.unknown()).optional(),
   disabledGuests: z.record(z.string(), z.literal(true)).optional(),
+  notifyEnabledGuests: z.record(z.string(), z.literal(true)).optional(),
   guestFolders: z.record(z.string(), z.array(z.string().min(1).refine((entry) => !entry.includes('\0')))).optional(),
   serviceSocketOverrides: z.record(
     z.string(),
@@ -185,6 +186,7 @@ export type ExtensionStore = {
   capabilityGrants: Record<string, GuestCapability[]>;
   capabilityScopes: Record<string, CapabilityScope>;
   disabledGuests: Record<string, true>;
+  notifyEnabledGuests?: Record<string, true>;
   guestFolders: Record<string, string[]>;
   serviceSocketOverrides: Record<string, Record<string, string>>;
   storageIds?: NonNullable<z.infer<typeof storeSchema>['storageIds']>;
@@ -232,6 +234,7 @@ export const readExtensionStore = async (persistPath: string): Promise<Extension
       serviceSocketOverrides: parsed.serviceSocketOverrides ?? {},
     };
     if (parsed.installedIds) store.installedIds = parsed.installedIds;
+    if (parsed.notifyEnabledGuests) store.notifyEnabledGuests = parsed.notifyEnabledGuests;
     if (parsed.storageIds) store.storageIds = knownStorageIdsOnly(parsed.storageIds);
     if (parsed.portableSources) store.portableSources = parsed.portableSources;
     if (parsed.syncApprovals) store.syncApprovals = z.record(z.string(), syncApprovalSchema).parse(parsed.syncApprovals);
@@ -256,6 +259,7 @@ const writeExtensionStoreUnlocked = async (
     capabilityGrants = {},
     capabilityScopes = {},
     disabledGuests = {},
+    notifyEnabledGuests = {},
     guestFolders = {},
     serviceSocketOverrides = {},
     storageIds = {},
@@ -297,6 +301,12 @@ const writeExtensionStoreUnlocked = async (
       disabled[id] = true;
     }
   }
+  const notifyEnabled: ExtensionStore['notifyEnabledGuests'] = {};
+  for (const [id, isNotifyEnabled] of Object.entries(notifyEnabledGuests)) {
+    if (isNotifyEnabled) {
+      notifyEnabled[id] = true;
+    }
+  }
   const socketOverrides: ExtensionStore['serviceSocketOverrides'] = {};
   for (const [guestId, bySocket] of Object.entries(serviceSocketOverrides)) {
     const cleanedSockets: Record<string, string> = {};
@@ -326,6 +336,9 @@ const writeExtensionStoreUnlocked = async (
   }
   if (Object.keys(disabled).length > 0) {
     payload.disabledGuests = disabled;
+  }
+  if (Object.keys(notifyEnabled).length > 0) {
+    payload.notifyEnabledGuests = notifyEnabled;
   }
   const folders = Object.fromEntries(
     Object.entries(guestFolders).filter(([, list]) => Array.isArray(list) && list.length > 0),
@@ -452,6 +465,26 @@ export const withGuestFolders = (current: ExtensionStore['guestFolders'], guestI
 export const setGuestFolders = (guestId: string, persistPath: string, folders: readonly string[]) => updateExtensionStore(persistPath, (current) => (
   { ...current, guestFolders: withGuestFolders(current.guestFolders, guestId, folders) }
 ));
+
+export const setGuestNotifyEnabled = async (
+  persistPath: string,
+  guest: { id: string; source: string; storageId?: unknown },
+  enabled: boolean,
+) => {
+  const identity = z.string().uuid().safeParse(guest.storageId);
+  if (!identity.success) return false;
+  let saved = false;
+  await updateExtensionStore(persistPath, (current) => {
+    if (current.storageIds?.[guest.id] !== identity.data) return null;
+    if (guest.source !== 'bundled' && !Object.values(current.installedIds ?? {}).includes(guest.id)) return null;
+    const notifyEnabledGuests = { ...current.notifyEnabledGuests };
+    if (enabled) notifyEnabledGuests[guest.id] = true;
+    else delete notifyEnabledGuests[guest.id];
+    saved = true;
+    return { ...current, notifyEnabledGuests };
+  });
+  return saved;
+};
 
 export const withCapabilityGrants = (current: ExtensionStore, guestId: string, granted: GuestCapability[], scope: CapabilityScope | null) => {
   const capabilityGrants = { ...current.capabilityGrants };

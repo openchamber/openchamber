@@ -184,7 +184,7 @@ type RouteDependencies =
     usageHistoryRuntime: Parameters<typeof registerUsageHistoryRoutes>[1]['usageHistoryRuntime'];
     onExtensionSessionEventsChanged?: () => void | Promise<void>;
     onExtensionWaitsChanged?: () => void | Promise<void>;
-    extensionNotificationChannels?: ReturnType<typeof createExtensionNotificationChannels> | null;
+    extensionNotificationChannels?: ReturnType<typeof createExtensionNotificationChannels> | null; guestNotifier?: GuestOptions['guestNotifier'];
     getOpenCodePluginDelivery?: NonNullable<NonNullable<GuestOptions['opencodePlugins']>['delivery']>;
     builtInExtensionsDir?: string | undefined;
     customThemesDir?: string | null;
@@ -338,7 +338,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       onGuestDeactivated,
       onExtensionSessionEventsChanged = () => {},
       onExtensionWaitsChanged = () => {},
-      extensionNotificationChannels = null,
+      extensionNotificationChannels = null, guestNotifier = null,
       surfaceViewerHeaders,
       getOpenCodePluginDelivery = () => 'file',
       openCodeSharesFilesystem,
@@ -872,7 +872,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       onGuestsChanged: () => announceChange('openchamber:guests-changed'),
       watchFolderInstalls: true,
       surfaceViewerHeaders, trackers, gitAccounts: { readAccount: resolveSourceControlAccount, credentialResolver: gitCredentialResolver },
-      opencodePlugins: { delivery: getOpenCodePluginDelivery, readGlobalEntries: readGlobalPluginEntries, addGlobalEntry: addGlobalPluginEntry },
+      opencodePlugins: { delivery: getOpenCodePluginDelivery, readGlobalEntries: readGlobalPluginEntries, addGlobalEntry: addGlobalPluginEntry }, guestNotifier,
     }));
     await extensionSourceControlProviders.reconcile().catch((error) => {
       console.warn('Failed to load extension Git hosts:', error?.message ?? error);

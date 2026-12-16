@@ -44,6 +44,7 @@ const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
   setStatusControls: overrides.setStatusControls ?? (() => {}),
   openSession: overrides.openSession ?? (() => {}),
   toast: overrides.toast ?? (() => {}),
+  notify: overrides.notify ?? (async () => ({ ok: true, result: { delivered: true } })),
   openUrl: overrides.openUrl ?? (async () => true),
   openSurface: overrides.openSurface ?? (() => ({ ok: true })),
   writeClipboard: overrides.writeClipboard ?? (async () => true),
@@ -311,6 +312,45 @@ describe('answerGuestMessage', () => {
       writeClipboard: async () => false,
     }));
     expect(reply && reply.type === 'result' && reply.ok).toBe(false);
+  });
+
+  test('forwards notify calls and maps delivery status and host errors', async () => {
+    const delivered = await answerGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'notify',
+      id: 'oc-n1',
+      payload: { title: 'Reset in 24h', body: '12% left', tag: 'codex-reset' },
+    }, effects({
+      notify: async () => ({ ok: true, result: { delivered: true } }),
+    }));
+    expect(delivered).toEqual({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'result',
+      id: 'oc-n1',
+      ok: true,
+      payload: { delivered: true },
+    });
+
+    const limited = await answerGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'notify',
+      id: 'oc-n2',
+      payload: { title: 'Too fast' },
+    }, effects({
+      notify: async () => ({ ok: false, code: 'TOO_MANY_NOTIFICATIONS', message: 'Slow down.' }),
+    }));
+    expect(limited).toEqual({
+      channel: OPENCHAMBER_SDK_CHANNEL,
+      v: 1,
+      type: 'result',
+      id: 'oc-n2',
+      ok: false,
+      code: 'TOO_MANY_NOTIFICATIONS',
+      error: 'Slow down.',
+    });
   });
 
   test('composes with append when the guest omits mode', async () => {

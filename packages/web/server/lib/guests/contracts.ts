@@ -33,6 +33,7 @@ export type GuestRecord = GuestPackage & {
   source?: string;
   path?: string | null;
   enabled?: boolean;
+  notifyEnabled?: boolean;
   capabilityGrants?: GuestCapability[];
   gitOrigin?: GitOrigin | undefined;
   socketBindings?: PublicSocketBinding[] | undefined;

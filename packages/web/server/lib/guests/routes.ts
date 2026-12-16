@@ -254,7 +254,7 @@ export type GuestRoutesOptions = {
     readGlobalEntries: () => { path: string; targets: string[] };
     addGlobalEntry: (directory: string) => { path: string; added: boolean };
   };
-  marks?: typeof guestMarks;
+  marks?: typeof guestMarks; guestNotifier?: Parameters<typeof registerGuestAvailabilityRoutes>[1]['guestNotifier'];
 };
 
 export const registerGuestRoutes = (app: Application, {
@@ -275,7 +275,7 @@ export const registerGuestRoutes = (app: Application, {
     readGlobalEntries: () => ({ path: '', targets: [] }),
     addGlobalEntry: () => { throw new Error('No global OpenCode config here.'); },
   },
-  marks = guestMarks,
+  marks = guestMarks, guestNotifier = null,
 }: GuestRoutesOptions) => {
   const persistPath = extensionsPersistPath(openchamberDataDir);
   const authPath = guestAuthPersistPath(openchamberDataDir);
@@ -970,7 +970,7 @@ export const registerGuestRoutes = (app: Application, {
     }
   });
 
-  registerGuestAvailabilityRoutes(app, { persistPath, loadGuest, activated, deactivated, announce });
+  registerGuestAvailabilityRoutes(app, { persistPath, loadGuest, activated, deactivated, announce, guestNotifier });
 
   app.put('/api/guests/:id/service/sockets', json16, async (req, res) => {
     try {

@@ -12,6 +12,7 @@ import { getClientPlatform } from '@/lib/platform';
 import { useI18n } from '@/lib/i18n';
 import { JevAccessNote } from '@/components/sections/classification/JevAccessNote';
 import { useJevBlockedByEnterprise } from '@/stores/useEnterprisePolicyStore';
+import { useExtensionNotificationSettings } from './useExtensionNotificationSettings';
 import {
   SettingsSection,
   SettingsTwoColumn,
@@ -94,6 +95,7 @@ export const NotificationSettings: React.FC = () => {
   const [pushSubscribed, setPushSubscribed] = React.useState(false);
   const [pushBusy, setPushBusy] = React.useState(false);
   const pushBusyBlink = useWaitingBlink(pushBusy);
+  const { notifyGuests, busyGuestId, toggleGuestNotify } = useExtensionNotificationSettings(isVSCode);
 
   React.useEffect(() => {
     if (!isBrowser) {
@@ -606,6 +608,29 @@ export const NotificationSettings: React.FC = () => {
                 label={t('settings.notifications.page.events.questionLabel')}
                 ariaLabel={t('settings.notifications.page.events.questionAria')}
               />
+            </div>
+          </SettingsSection>
+        )}
+
+        {notifyGuests.length > 0 && (
+          <SettingsSection
+            settingsItem="notifications.extensions"
+            title={t('settings.notifications.extensions.title')}
+            info={t('settings.notifications.extensions.info')}
+          >
+            <div className={SETTINGS_OPTION_STACK_CLASS}>
+              {notifyGuests.map((guest) => (
+                <SettingsCheckboxRow
+                  key={guest.id}
+                  checked={guest.notifyEnabled === true}
+                  disabled={busyGuestId === guest.id}
+                  onChange={(checked) => {
+                    void toggleGuestNotify(guest.id, checked);
+                  }}
+                  label={guest.name}
+                  ariaLabel={t('settings.notifications.extensions.toggleAria', { name: guest.name })}
+                />
+              ))}
             </div>
           </SettingsSection>
         )}

@@ -156,6 +156,7 @@ var createServiceHost = ({ env }) => {
     readLocale: () => call("locale.read", {}).then(({ locale }) => locale),
     needsConfiguration: (message) => call("status.set", { needsConfiguration: message }),
     setMark: (target, mark) => call("marks.set", { target, mark }),
+    notify: (input) => call("notifications.send", input),
     providerAccounts: {
       list: () => call("providerAccounts.list", {}).then(({ providers }) => providers),
       activate: (input) => call("providerAccounts.activate", input)
@@ -188,6 +189,7 @@ var HOST_REQUEST_ERROR_CODES = [
   "DENIED",
   "NO_MODEL",
   "MODEL_FAILED",
+  "TOO_MANY_NOTIFICATIONS",
   "UNSUPPORTED"
 ];
 var SERVICE_STATUS_VALUES = ["stopped", "starting", "ready", "failed"];

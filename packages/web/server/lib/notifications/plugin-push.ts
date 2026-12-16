@@ -6,8 +6,22 @@ export interface PluginNotice {
   title: string;
   body?: string | undefined;
   tag?: string | undefined;
+  pushTag?: string | undefined;
   sessionId?: string | undefined;
 }
+
+export const resolvePluginPushTag = (tag?: string, namespace?: string): string => {
+  if (namespace) {
+    const suffix = tag
+      ? createHash('sha256').update(`${namespace}\0${tag}`).digest('hex').slice(0, 16)
+      : randomBytes(8).toString('hex');
+    return `plugin-ext-${suffix}`;
+  }
+  const suffix = tag
+    ? createHash('sha256').update(tag).digest('hex').slice(0, 16)
+    : randomBytes(8).toString('hex');
+  return `plugin-${suffix}`;
+};
 
 const PLUGIN_PUSH_CLAIMS_PER_SESSION = 10;
 const PLUGIN_PUSH_CLAIMS_TOTAL = 100;
@@ -49,9 +63,9 @@ export const createPluginPush = ({
     return pushTags.claimRestoredTag(pushTag, { sessionId });
   };
 
-  return async ({ title, body = '', tag, sessionId: requestedSessionId }: PluginNotice) => {
+  return async ({ title, body = '', tag, pushTag: precomputedTag, sessionId: requestedSessionId }: PluginNotice) => {
     if (await isPushSuppressed()) return;
-    const pushTag = `plugin-${tag ? createHash('sha256').update(tag).digest('hex').slice(0, 16) : randomBytes(8).toString('hex')}`;
+    const pushTag = precomputedTag && isPluginTag(precomputedTag) ? precomputedTag : resolvePluginPushTag(tag);
     const arrival = ++arrivals;
     latestArrival.set(pushTag, arrival);
     const session = requestedSessionId ? await readSessionSummary(requestedSessionId) : null;

@@ -221,6 +221,21 @@ describe('parseManifest', () => {
     }
   });
 
+  test('accepts notify in capabilities and keeps it in the requested list', () => {
+    const result = parseManifest({
+      apiVersion: 1,
+      contributes: {
+        panel: validBlock.contributes.panel,
+        capabilities: ['notify'],
+      },
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.manifest.contributes.capabilities).toEqual(['notify']);
+      expect(requestedGuestCapabilities(result.manifest.contributes)).toEqual(['notify']);
+    }
+  });
+
   test('rejects filesystem patterns that are relative, escape, or are empty', () => {
     const attempt = (filesystem: unknown) => parseManifest({
       apiVersion: 1,

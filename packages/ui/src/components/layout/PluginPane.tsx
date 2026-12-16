@@ -45,7 +45,7 @@ import { guestFileOperation } from '@/lib/guests/files';
 import { guestWorkspaceEffects } from '@/lib/guests/workspace-effects';
 import { useHostDevice } from '@/lib/guests/useHostDevice';
 import { useHostTheme } from '@/lib/guests/useHostTheme';
-import { guestGenerate } from '@/lib/guests/generate';
+import { guestGenerate } from '@/lib/guests/generate'; import { guestNotifyEffect } from '@/lib/guests/notify';
 import { guestGenerateResults, lateGenerateResult, type GenerateOwner } from '@/lib/guests/generate-results';
 import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { guestNavigationEffects } from '@/lib/guests/navigation';
@@ -213,7 +213,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       && (surface === 'panel' || surface === 'page' || surface === 'status')) features.popovers = true;
     if (!headless) features.lateGenerateResults = true;
     if (!headless && canCaptureGuestMicrophone()) features.microphone = true;
-    if (!isVSCodeRuntime()) { features.sessionLinks = true; if (!popoverHost && !popover && !headless) features.modelPicker = true; }
+    if (!isVSCodeRuntime()) { features.notify = true; features.sessionLinks = true; if (!popoverHost && !popover && !headless) features.modelPicker = true; }
     return {
     theme,
     locale,
@@ -830,7 +830,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
               modelID: useConfigStore.getState().currentModelId || null,
             },
           );
-        },
+        }, ...guestNotifyEffect(() => ({ guestId: guestIdRef.current, enabled: guestEnabledRef.current, guest: guestRef.current })),
         setBadge: (count) => {
           if (!guestEnabledRef.current) return;
           useGuestBadgeStore.getState().setBadge(guestIdRef.current, count);

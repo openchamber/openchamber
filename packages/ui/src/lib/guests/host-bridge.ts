@@ -48,12 +48,14 @@ import {
   type SessionSnapshot,
   type StartSessionResult,
   type ToastRequest,
+  type GuestNotifyRequest,
   type GuestTrackerRequest,
 } from '@openchamber/sdk';
 import { guestTrackerEnvelopeSchema, guestTrackerRequestSchema, guestTrackerResultSchema } from '@openchamber/sdk/schemas';
 
 import type { GuestFileProxyResult, GuestFileRequest } from '@/lib/guests/files';
 import type { GuestGenerateProxyResult } from '@/lib/guests/generate';
+import type { GuestNotifyProxyResult } from '@/lib/guests/notify';
 import type { GuestOpenCommitResult } from '@/lib/guests/open-commit';
 import type { GuestOpenSurfaceResult } from '@/lib/guests/open-surface';
 import type { GuestOpenWalkthroughResult } from '@/lib/guests/open-walkthrough';
@@ -84,6 +86,7 @@ type HostBridgeEffects = {
   setStatusControls: (controls: GuestStatusControl[]) => void;
   openSession: (sessionId: string, messageId?: string) => void | Promise<void>;
   toast: (request: ToastRequest) => void;
+  notify: (request: GuestNotifyRequest) => Promise<GuestNotifyProxyResult>;
   openUrl: (url: string) => Promise<boolean>;
   openSurface: (mode: ContextPanelMode, options?: OpenSurfaceOptions) => GuestOpenSurfaceResult | Promise<GuestOpenSurfaceResult>;
   writeClipboard: (text: string) => Promise<boolean>;
@@ -339,6 +342,12 @@ export const answerGuestMessage = async (
     case 'toast':
       effects.toast(message.payload);
       return okResult(message.id);
+    case 'notify': {
+      const outcome = await effects.notify(message.payload);
+      return outcome.ok
+        ? okResult(message.id, outcome.result)
+        : errorResult(message.id, outcome.message, outcome.code);
+    }
     case 'open-url': {
       if (!isHttpUrl(message.payload.url) && !isAppSchemeUrl(message.payload.url)) {
         return errorResult(message.id, 'URL must be http, https or use a scheme from contributes.urlSchemes.');
