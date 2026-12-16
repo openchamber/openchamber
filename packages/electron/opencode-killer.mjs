@@ -47,7 +47,7 @@ Stop-ProcessTree $targetPid $true
       windowsHide: true,
     });
     child.unref();
-    return;
+    return child;
   }
 
   try {
@@ -72,4 +72,5 @@ Stop-ProcessTree $targetPid $true
     windowsHide: true,
   });
   child.unref();
+  return child;
 };

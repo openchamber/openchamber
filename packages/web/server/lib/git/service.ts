@@ -3809,31 +3809,8 @@ async function _collectDiffs(directory: string, files: string[] = []) {
   return results;
 }
 
-export const { listStashes, stashApply, stashDrop, stashPop } = createStashOperations(createRepositoryGitContext);
+export const { listStashes, listStashesWithActions, countStashFiles, stashApply, stashDrop, stashPop } = createStashOperations(createRepositoryGitContext, async (directory, args) => { await directoryReachability.assertReachable(directory); return spawnGit(getGitBinary(), gitArgsIn(directory, args), { cwd: GIT_LAUNCH_DIRECTORY, env: await buildGitEnv(directory) }); });
 
-export async function countStashFiles<Refs>(directory: string, refs?: Refs) {
-  const { git } = await createRepositoryGitContext(directory);
-  const uniqueRefs = Array.from(new Set((Array.isArray(refs) ? refs : []).map((ref) => String(ref || '').trim()).filter(Boolean)));
-  const counts: Record<string, number> = {};
-  const concurrency = 4;
-  let cursor = 0;
-
-  const worker = async () => {
-    while (cursor < uniqueRefs.length) {
-      const ref = uniqueRefs[cursor++];
-      if (!ref) continue;
-      try {
-        const names = await git.raw(['stash', 'show', '--include-untracked', '--name-only', ref]);
-        counts[ref] = String(names || '').split('\n').map((line) => line.trim()).filter(Boolean).length;
-      } catch {
-        counts[ref] = 0;
-      }
-    }
-  };
-
-  await Promise.all(Array.from({ length: Math.min(concurrency, uniqueRefs.length) }, () => worker()));
-  return counts;
-}
 export async function stashPush(directory: string, options: { message?: unknown; paths?: unknown } = {}) {
   const { git } = await createRepositoryGitContext(directory);
   const message = isPrimitiveString(options.message) && options.message.trim()

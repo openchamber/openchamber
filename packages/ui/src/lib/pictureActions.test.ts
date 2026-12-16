@@ -78,6 +78,7 @@ describe('how a picture is named', () => {
         expect(savedPictureName('folder/diagram', 'image/png')).toBe('diagram.png');
         expect(savedPictureName('photo\u202E.jpg', 'image/jpeg')).toBe('photo.jpg');
         expect(savedPictureName(undefined, 'image/webp')).toBe('image.webp');
+        expect(savedPictureName(undefined, 'image/avif')).toBe('image.avif');
     });
 });
 

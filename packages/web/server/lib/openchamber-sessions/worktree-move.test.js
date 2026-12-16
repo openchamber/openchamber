@@ -9,7 +9,6 @@ import {
   getBranches,
   getPathsWithoutChanges,
   listStashes,
-  removeWorktree,
   resolvePrimaryWorktreeRoot,
   stashApply,
   stashDrop,
@@ -22,6 +21,7 @@ const ROOT = '/repo/app';
 const SOURCE = '/repo/app';
 const WORKTREE = { name: 'fix-login', branch: 'fix-login', path: '/repo/worktrees/fix-login' };
 const STASH = { ref: 'stash@{0}', message: 'On main: OpenChamber: session ses_1 moved to worktree fix-login', hash: 'abc123' };
+const KEPT_WORKTREE = `The worktree was kept at ${WORKTREE.path} to preserve any files created there.`;
 
 /**
  * A git that records what happened: one stash list shared by every worktree,
@@ -29,7 +29,7 @@ const STASH = { ref: 'stash@{0}', message: 'On main: OpenChamber: session ses_1 
  */
 const NO_SETUP = { startCommand: '', untrustedSkipped: [] };
 
-const createMover = ({ changes = true, applyFails = false, moveFails = false, restoreFails = false, removeFails = false, unchanged = [], start = null, setup = NO_SETUP, setupStillRunning = false, removal = null } = {}) => {
+const createMover = ({ changes = true, applyFails = false, moveFails = false, restoreFails = false, dropFails = false, dropError = null, unchanged = [], start = null, setup = NO_SETUP, setupStillRunning = false } = {}) => {
   const stashes = [];
   const calls = [];
   const getPathsWithoutChanges = vi.fn(async () => unchanged);
@@ -40,11 +40,6 @@ const createMover = ({ changes = true, applyFails = false, moveFails = false, re
       calls.push(['createWorktree', directory, input]);
       await options.hydrateCheckout({ directory: WORKTREE.path, parentRemoteName: '' });
       return { ...WORKTREE, branchCreated: true };
-    }),
-    removeWorktree: vi.fn(async (directory, input) => {
-      calls.push(['removeWorktree', directory, input]);
-      if (removeFails) throw new Error('worktree is locked');
-      await removal?.promise;
     }),
     waitForWorktreeReady: vi.fn(async (directory) => { calls.push(['waitForWorktreeReady', directory]); return { setupStillRunning: setupStillRunning instanceof Function ? setupStillRunning() : setupStillRunning }; }),
     // `start` is the project's folder inside the worktree, where the session starts.
@@ -68,8 +63,9 @@ const createMover = ({ changes = true, applyFails = false, moveFails = false, re
     }),
     stashDrop: vi.fn(async (directory, { ref }) => {
       calls.push(['stashDrop', directory, ref]);
-      const index = stashes.findIndex((entry) => entry.ref === ref);
-      if (index === -1) throw new Error(`no stash ${ref}`);
+      if (dropFails) throw dropError ?? new Error('Dropping a stash by hash needs it to be the only stash listed, but several stashes are listed; the stash is still listed.');
+      const index = stashes.findIndex((entry) => entry.hash === ref);
+      if (index === -1) throw Object.assign(new Error(`no stash ${ref}`), { code: 'STASH_NOT_LISTED' });
       stashes.splice(index, 1);
     }),
     listStashes: vi.fn(async () => stashes.map((entry) => ({ ...entry }))),
@@ -108,6 +104,7 @@ describe('moving a session into a new worktree', () => {
     expect(calls[4]).toEqual(['stashPush', SOURCE, ['/repo/app/src/a.ts', '/repo/app/src/b.ts']]);
     // Applied by hash: a stash pushed in between would otherwise be the one applied.
     expect(calls[5]).toEqual(['stashApply', WORKTREE.path, STASH.hash]);
+    expect(calls.at(-1)).toEqual(['stashDrop', ROOT, STASH.hash]);
     expect(stashes).toEqual([]);
   });
 
@@ -232,44 +229,28 @@ describe('moving a session into a new worktree', () => {
     expect(calls).toEqual([]);
   });
 
-  it('removes the worktree and puts the changes back when they do not apply there', async () => {
+  it('keeps the worktree and puts the changes back when they do not apply there', async () => {
     const { mover, calls, stashes } = createMover({ applyFails: true });
 
     await expect(mover.move({ sessionId: 'ses_1', directory: SOURCE, name: 'fix-login', carry: ['src/a.ts'] })).rejects.toMatchObject({
       statusCode: 409,
-      message: 'The uncommitted changes do not apply in the new worktree: CONFLICT (content): src/a.ts',
+      message: `The uncommitted changes do not apply in the new worktree: CONFLICT (content): src/a.ts. ${KEPT_WORKTREE}`,
     });
 
     expect(calls.filter(([step]) => step === 'moveSession')).toEqual([]);
-    expect(calls).toContainEqual(['removeWorktree', ROOT, { directory: WORKTREE.path, deleteLocalBranch: true, createdBranch: WORKTREE.branch, cancelSetup: true }]);
     expect(calls).toContainEqual(['stashApply', SOURCE, STASH.hash]);
     expect(stashes).toEqual([]);
   });
 
-  it('removes the worktree and puts the changes back when the session cannot be moved', async () => {
+  it('puts the changes back when the session cannot be moved', async () => {
     const { mover, calls, stashes } = createMover({ moveFails: true });
 
     await expect(mover.move({ sessionId: 'ses_1', directory: SOURCE, name: 'fix-login', carry: ['src/a.ts'] })).rejects.toMatchObject({
-      message: 'session not found',
+      message: `session not found. ${KEPT_WORKTREE}`,
     });
 
-    const steps = calls.map(([step]) => step);
-    expect(steps.indexOf('removeWorktree')).toBeGreaterThan(steps.indexOf('moveSession'));
     expect(calls).toContainEqual(['stashApply', SOURCE, STASH.hash]);
     expect(stashes).toEqual([]);
-  });
-
-  it('puts the changes back without waiting for the cleanup, and answers after it', async () => {
-    const removal = Promise.withResolvers();
-    const { mover, calls, stashes } = createMover({ moveFails: true, removal });
-
-    const move = mover.move({ sessionId: 'ses_1', directory: SOURCE, name: 'fix-login', carry: ['src/a.ts'] });
-    const failure = expect(move).rejects.toMatchObject({ message: 'session not found' });
-
-    await vi.waitFor(() => expect(calls).toContainEqual(['stashApply', SOURCE, STASH.hash]));
-    await vi.waitFor(() => expect(stashes).toEqual([]));
-    removal.resolve();
-    await failure;
   });
 
   it('moves nothing and keeps the worktree while the setup commands still run', async () => {
@@ -296,7 +277,6 @@ describe('moving a session into a new worktree', () => {
 
     expect(moved.directory).toBe(WORKTREE.path);
     expect(calls.filter(([step]) => step === 'createWorktree')).toHaveLength(1);
-    expect(calls.some(([step]) => step === 'removeWorktree')).toBe(false);
   });
 
   it('keeps a held-back worktree for the same call only, and a failed retry leaves it in place', async () => {
@@ -314,7 +294,29 @@ describe('moving a session into a new worktree', () => {
     setupRunning = false;
     await expect(failingMover.mover.move({ sessionId: 'ses_1', directory: SOURCE, name: 'fix-login' })).rejects.toThrow('session not found');
     expect(failingMover.calls.filter(([step]) => step === 'createWorktree')).toHaveLength(1);
-    expect(failingMover.calls.some(([step]) => step === 'removeWorktree')).toBe(false);
+  });
+
+  it('reports a stash that stays listed after the changes moved', async () => {
+    const { mover, stashes } = createMover({ dropFails: true });
+
+    const result = await mover.move({ sessionId: 'ses_1', directory: SOURCE, name: 'fix-login', carry: ['src/a.ts'] });
+
+    expect(result).toMatchObject({
+      changesMoved: true,
+      carried: ['src/a.ts'],
+      stashNotDropped: `The changes moved, but their stash ${STASH.hash} (${STASH.message}) could not be dropped: Dropping a stash by hash needs it to be the only stash listed, but several stashes are listed; the stash is still listed.`,
+    });
+    expect(stashes).toHaveLength(1);
+  });
+
+  it('puts the changes back and reports the remaining stash when rollback can apply but not drop it', async () => {
+    const { mover, calls, stashes } = createMover({ moveFails: true, dropFails: true });
+
+    await expect(mover.move({ sessionId: 'ses_1', directory: SOURCE, name: 'fix-login', carry: ['src/a.ts'] })).rejects.toMatchObject({
+      message: `session not found. ${KEPT_WORKTREE} The uncommitted changes are back in ${SOURCE}, but their stash ${STASH.hash} (${STASH.message}) could not be dropped: Dropping a stash by hash needs it to be the only stash listed, but several stashes are listed; the stash is still listed.`,
+    });
+    expect(calls).toContainEqual(['stashApply', SOURCE, STASH.hash]);
+    expect(stashes).toHaveLength(1);
   });
 
   it('keeps the stash and names it when the changes cannot be put back either', async () => {
@@ -322,7 +324,7 @@ describe('moving a session into a new worktree', () => {
 
     await expect(mover.move({ sessionId: 'ses_1', directory: SOURCE, name: 'fix-login', carry: ['src/a.ts'] })).rejects.toMatchObject({
       statusCode: 500,
-      message: `session not found. The uncommitted changes are kept in git stash ${STASH.hash} (${STASH.message}); restoring them failed: index locked`,
+      message: `session not found. ${KEPT_WORKTREE} The uncommitted changes are kept in git stash ${STASH.hash} (${STASH.message}); restoring them failed: index locked`,
     });
 
     expect(stashes).toHaveLength(1);
@@ -332,7 +334,7 @@ describe('moving a session into a new worktree', () => {
     let listings = 0;
     const failingMover = createSessionWorktreeMover({
       resolveStartDirectory: vi.fn(async ({ worktreeRoot }) => ({ directory: worktreeRoot, fallback: null })),
-      ...Object.fromEntries(['createWorktree', 'removeWorktree', 'waitForWorktreeReady', 'hydrateCheckout', 'stashApply', 'stashDrop', 'moveSession'].map((name) => [name, vi.fn(async () => (name === 'createWorktree' ? WORKTREE : { setupStillRunning: false }))])),
+      ...Object.fromEntries(['createWorktree', 'waitForWorktreeReady', 'hydrateCheckout', 'stashApply', 'stashDrop', 'moveSession'].map((name) => [name, vi.fn(async () => (name === 'createWorktree' ? WORKTREE : { setupStillRunning: false }))])),
       bootstrapStore: {},
       getPathsWithoutChanges: vi.fn(async () => []),
       stashPush: vi.fn(async () => ({})),
@@ -344,15 +346,8 @@ describe('moving a session into a new worktree', () => {
 
     await expect(failingMover.move({ sessionId: 'ses_1', directory: SOURCE, name: 'fix-login', carry: ['src/a.ts'] })).rejects.toMatchObject({
       statusCode: 500,
-      message: 'The stash list could not be read after stashing the uncommitted changes: index.lock exists. If git stash list shows "OpenChamber: session ses_1 moved to worktree fix-login", the changes are there',
+      message: `The stash list could not be read after stashing the uncommitted changes: index.lock exists. If git stash list shows "OpenChamber: session ses_1 moved to worktree fix-login", the changes are there. ${KEPT_WORKTREE}`,
     });
-  });
-
-  it('still reports the move failure when the worktree cannot be removed', async () => {
-    const { mover, calls } = createMover({ changes: false, moveFails: true, removeFails: true });
-
-    await expect(mover.move({ sessionId: 'ses_1', directory: SOURCE, name: 'fix-login' })).rejects.toMatchObject({ message: 'session not found' });
-    expect(calls).toContainEqual(['removeWorktree', ROOT, { directory: WORKTREE.path, deleteLocalBranch: true, createdBranch: WORKTREE.branch, cancelSetup: true }]);
   });
 
   it('refuses a call without a session, a directory, or a worktree name before creating anything', async () => {
@@ -368,7 +363,7 @@ describe('moving a session into a new worktree', () => {
 describe('the default start ref', () => {
   const resolveWith = async (branches) => {
     const resolver = createSessionWorktreeMover({
-      ...Object.fromEntries(['createWorktree', 'removeWorktree', 'waitForWorktreeReady', 'hydrateCheckout', 'stashPush', 'stashApply', 'stashDrop', 'listStashes', 'resolvePrimaryWorktreeRoot', 'moveSession'].map((name) => [name, vi.fn()])),
+      ...Object.fromEntries(['createWorktree', 'waitForWorktreeReady', 'hydrateCheckout', 'stashPush', 'stashApply', 'stashDrop', 'listStashes', 'resolvePrimaryWorktreeRoot', 'moveSession'].map((name) => [name, vi.fn()])),
       bootstrapStore: {},
       getBranches: vi.fn(async () => branches),
     });
@@ -427,7 +422,6 @@ describe('a setup command that writes a carried file after the wait ended', () =
     const moveSession = vi.fn();
     const mover = createSessionWorktreeMover({
       createWorktree: (directory, input, options) => createWorktree(directory, { ...input, returnAfterDirectoryCreated: true }, options),
-      removeWorktree,
       waitForWorktreeReady: async () => {
         await vi.waitFor(() => expect(fs.existsSync(started)).toBe(true), { timeout: 10_000 });
         return { setupStillRunning: true };
@@ -486,7 +480,6 @@ describe('a move that fails after the worktree exists', () => {
 
   const moveInto = (repo, worktree, startCommand = '') => createSessionWorktreeMover({
     createWorktree,
-    removeWorktree,
     waitForWorktreeReady: async (directory) => {
       await waitForActiveWorktreeBootstrap(directory);
       return { setupStillRunning: false };
@@ -507,19 +500,19 @@ describe('a move that fails after the worktree exists', () => {
   }).move({ sessionId: 'ses_1', directory: repo, name: 'feature-wt', carry: ['a.txt'], ...worktree });
 
   for (const existingBranch of ['refs/heads/feature', 'heads/feature']) {
-    it(`keeps the branch it checked out when the request names it ${existingBranch}`, async () => {
+    it(`keeps the conflicted checkout and original branch for ${existingBranch}`, async () => {
       const repo = createRepo();
       const tip = git(repo, 'rev-parse', 'feature').trim();
 
-      await expect(moveInto(repo, { existingBranch })).rejects.toMatchObject({ statusCode: 409 });
+      await expect(moveInto(repo, { existingBranch })).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('The worktree was kept at ') });
 
       expect(tipOf(repo, 'feature')).toBe(tip);
-      expect(git(repo, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1);
+      expect(git(repo, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(2);
     }, 30_000);
   }
 
   for (const existingBranch of ['origin/feature', 'remotes/origin/feature']) {
-    it(`deletes the local branch it made from the remote branch ${existingBranch}`, async () => {
+    it(`keeps the conflicted checkout of the new branch from ${existingBranch}`, async () => {
       const repo = createRepo();
       git(repo, 'remote', 'add', 'origin', repo);
       git(repo, 'fetch', '-q', 'origin');
@@ -527,11 +520,11 @@ describe('a move that fails after the worktree exists', () => {
 
       await expect(moveInto(repo, { existingBranch })).rejects.toMatchObject({ statusCode: 409 });
 
-      expect(tipOf(repo, 'feature')).toBe('');
+      expect(tipOf(repo, 'feature')).toBe(git(repo, 'rev-parse', 'origin/feature').trim());
     }, 30_000);
   }
 
-  it('deletes the branch heads/feature it made and keeps the branch feature', async () => {
+  it('keeps the conflicted checkout of heads/feature and the independent feature branch', async () => {
     const repo = createRepo();
     const tip = tipOf(repo, 'feature');
     git(repo, 'branch', '-q', 'heads/heads/feature', 'feature');
@@ -542,10 +535,10 @@ describe('a move that fails after the worktree exists', () => {
     await expect(moveInto(repo, { existingBranch: 'origin/heads/heads/feature' })).rejects.toMatchObject({ statusCode: 409 });
 
     expect(tipOf(repo, 'feature')).toBe(tip);
-    expect(tipOf(repo, 'heads/feature')).toBe('');
+    expect(tipOf(repo, 'heads/feature')).toBe(tip);
   }, 30_000);
 
-  it('deletes only the branch it made when setup switched the worktree to another local branch', async () => {
+  it('keeps the conflicted worktree when setup switched it to another local branch', async () => {
     const repo = createRepo();
     git(repo, 'branch', 'other', 'feature');
     const tip = tipOf(repo, 'other');
@@ -554,15 +547,151 @@ describe('a move that fails after the worktree exists', () => {
       .rejects.toMatchObject({ statusCode: 409 });
 
     expect(tipOf(repo, 'other')).toBe(tip);
-    expect(tipOf(repo, 'made')).toBe('');
-    expect(git(repo, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1);
+    expect(tipOf(repo, 'made')).toBe(git(repo, 'rev-parse', 'main').trim());
+    expect(git(repo, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(2);
   }, 30_000);
 
-  it('deletes the new branch it made', async () => {
+  it('keeps the new branch checked out in a conflicted worktree', async () => {
     const repo = createRepo();
 
     await expect(moveInto(repo, { branchName: 'made', startRef: 'feature' })).rejects.toMatchObject({ statusCode: 409 });
 
-    expect(tipOf(repo, 'made')).toBe('');
+    expect(tipOf(repo, 'made')).toBe(tipOf(repo, 'feature'));
+  }, 30_000);
+});
+
+describe('a move with stash drop restrictions', () => {
+  const createFixture = () => {
+    process.env.XDG_DATA_HOME = tempDir();
+    const repo = tempDir();
+    git(repo, 'init', '-q', '-b', 'main');
+    git(repo, 'config', 'user.email', 'test@example.com');
+    git(repo, 'config', 'user.name', 'Test User');
+    fs.writeFileSync(path.join(repo, 'carried.txt'), 'committed\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-qm', 'Initial commit');
+    fs.writeFileSync(path.join(repo, 'carried.txt'), 'the agent edit\n');
+    const other = tempDir();
+    fs.rmSync(other, { recursive: true, force: true });
+    git(repo, 'worktree', 'add', '-q', '-b', 'other-task', other);
+    const moveSession = vi.fn();
+    const mover = createSessionWorktreeMover({
+      createWorktree,
+      waitForWorktreeReady: async (directory) => {
+        await waitForActiveWorktreeBootstrap(directory);
+        return { setupStillRunning: false };
+      },
+      resolveStartDirectory: async ({ worktreeRoot }) => ({ directory: worktreeRoot, fallback: null }),
+      hydrateCheckout: async () => ({ status: 'not-needed', submodules: [], lfs: [] }),
+      bootstrapStore: { read: async () => null, write: async (_directory, state) => state, remove: async () => true },
+      stashPush,
+      getPathsWithoutChanges,
+      stashApply,
+      stashDrop,
+      listStashes,
+      getBranches,
+      resolvePrimaryWorktreeRoot,
+      moveSession,
+      resolveWorktreeSetup: async () => NO_SETUP,
+      warn: vi.fn(),
+    });
+    const listed = () => git(repo, 'stash', 'list', '--format=%gs').trim().split('\n').filter(Boolean);
+    const pushOther = () => {
+      fs.writeFileSync(path.join(other, 'other.txt'), 'other work\n');
+      git(other, 'add', 'other.txt');
+      git(other, 'stash', 'push', '-q', '-u', '-m', 'other work');
+    };
+    const move = (carry = ['carried.txt']) => mover.move({ sessionId: 'ses_1', directory: repo, name: 'carry-wt', carry });
+    return { repo, other, move, moveSession, listed, pushOther };
+  };
+
+  it('moves the changes once and leaves both stashes listed when another stash exists', async () => {
+    if (process.platform === 'win32') return;
+    const { repo, move, listed, pushOther } = createFixture();
+    pushOther();
+
+    const result = await move();
+
+    expect(fs.readFileSync(path.join(result.directory, 'carried.txt'), 'utf8')).toBe('the agent edit\n');
+    expect(fs.readFileSync(path.join(repo, 'carried.txt'), 'utf8')).toBe('committed\n');
+    expect(listed()).toEqual([
+      'On main: OpenChamber: session ses_1 moved to worktree carry-wt',
+      'On other-task: other work',
+    ]);
+    expect(result.stashNotDropped).toMatch(/^The changes moved, but their stash [0-9a-f]{40} \(.*\) could not be dropped: Dropping a stash by hash needs it to be the only stash listed, but several stashes are listed; the stash is still listed\.$/);
+    expect(git(repo, 'stash', 'show', '--name-only', 'stash@{0}')).toContain('carried.txt');
+    expect(git(repo, 'stash', 'show', '--name-only', 'stash@{1}')).toContain('other.txt');
+  }, 30_000);
+
+  it('restores the changes once and keeps both stashes when the move rolls back while another stash exists', async () => {
+    if (process.platform === 'win32') return;
+    const { repo, move, moveSession, listed, pushOther } = createFixture();
+    pushOther();
+    moveSession.mockRejectedValue(new Error('session not found'));
+
+    const failure = await move().catch((error) => error);
+
+    expect(failure.message).toContain('The worktree was kept at ');
+    expect(failure.message).toMatch(/The uncommitted changes are back in .*, but their stash [0-9a-f]{40} \(.*\) could not be dropped: Dropping a stash by hash needs it to be the only stash listed, but several stashes are listed; the stash is still listed\./);
+    expect(fs.readFileSync(path.join(repo, 'carried.txt'), 'utf8')).toBe('the agent edit\n');
+    expect(listed()).toEqual([
+      'On main: OpenChamber: session ses_1 moved to worktree carry-wt',
+      'On other-task: other work',
+    ]);
+    expect(git(repo, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(3);
+  }, 30_000);
+
+  it('keeps the original stash when an edit in the source blocks rollback', async () => {
+    if (process.platform === 'win32') return;
+    const { repo, move, moveSession, listed } = createFixture();
+    moveSession.mockImplementation(async () => {
+      fs.writeFileSync(path.join(repo, 'carried.txt'), 'new source edit\n');
+      throw new Error('session not found');
+    });
+
+    await expect(move()).rejects.toThrow(/The uncommitted changes are kept in git stash [0-9a-f]{40} .*; restoring them failed:/);
+    expect(fs.readFileSync(path.join(repo, 'carried.txt'), 'utf8')).toBe('new source edit\n');
+    expect(listed()).toEqual(['On main: OpenChamber: session ses_1 moved to worktree carry-wt']);
+    expect(git(repo, 'show', 'refs/stash:carried.txt')).toBe('the agent edit\n');
+  }, 30_000);
+
+  it.each([false, true])('keeps a failed move worktree containing an independent file (ignored: %s)', async (ignored) => {
+    if (process.platform === 'win32') return;
+    const { repo, move, moveSession } = createFixture();
+    let keptDirectory = '';
+    moveSession.mockImplementation(async (_sessionId, directory) => {
+      keptDirectory = directory;
+      if (ignored) {
+        const exclude = git(directory, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude').trim();
+        fs.appendFileSync(exclude, '\n/local-output.txt\n');
+      }
+      fs.writeFileSync(path.join(directory, 'local-output.txt'), 'independent work\n');
+      throw new Error('session not found');
+    });
+
+    const failure = await move([]).catch((error) => error);
+    expect(keptDirectory).not.toBe('');
+    expect(failure.message).toContain(`The worktree was kept at ${keptDirectory} to preserve any files created there.`);
+    expect(fs.readFileSync(path.join(keptDirectory, 'local-output.txt'), 'utf8')).toBe('independent work\n');
+    expect(fs.readFileSync(path.join(repo, 'carried.txt'), 'utf8')).toBe('the agent edit\n');
+  }, 30_000);
+
+  it('keeps even a currently clean checkout after a failed move', async () => {
+    if (process.platform === 'win32') return;
+    const { repo, move, moveSession } = createFixture();
+    let checkout = '';
+    let branch = '';
+    moveSession.mockImplementation(async (_sessionId, directory) => {
+      checkout = directory;
+      branch = git(directory, 'branch', '--show-current').trim();
+      throw new Error('session not found');
+    });
+
+    const failure = await move([]).catch((error) => error);
+    expect(checkout).not.toBe('');
+    expect(branch).not.toBe('');
+    expect(failure.message).toContain(`The worktree was kept at ${checkout} to preserve any files created there.`);
+    expect(git(checkout, 'status', '--porcelain')).toBe('');
+    expect(git(checkout, 'branch', '--show-current').trim()).toBe(branch);
   }, 30_000);
 });

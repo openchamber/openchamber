@@ -1,6 +1,7 @@
 import type { createSettingsFileState } from './settings-file-state.js';
 import type { SettingsDocument } from './settings-helpers.js';
 import type { SettingsProject } from './settings-normalization-runtime.js';
+import { projectWithMembershipVersion, readProjectRemovalVersions } from './settings-projects.js';
 
 type ResolveProject = (projects: SettingsProject[]) => SettingsProject | Promise<SettingsProject>;
 
@@ -21,5 +22,5 @@ export const createSessionProjectRegistrar = ({ save, settingsFileState, readSet
   if (!projects.some((entry) => entry.id === project.id)) {
     await writeSettings(JSON.stringify({ ...current, projects: [...(current.projects || []), project] }, null, 2), snapshot.revision ?? 0);
   }
-  return project;
+  return projectWithMembershipVersion(project, readProjectRemovalVersions(current.projectRemovalVersions));
 });

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import { MessageChannel } from 'node:worker_threads';
 import { createRelayDevTunnelBridge, tunnelTargetOf } from './relay-dev-tunnel.mjs';
@@ -105,6 +106,18 @@ describe('relay dev tunnel bridge', () => {
     const again = await bridge.open({ targetKey: 'host:exe', remotePort: 4322, upstream: 'space:84369ed6edda', webContents });
     onDestroyed?.();
     expect(closed[2]).toEqual({ spaceId: '84369ed6edda', localPort: again.localPort });
+  });
+
+  test('removes the window-destruction listener it added when a tunnel closes', async () => {
+    const webContents = Object.assign(new EventEmitter(), { id: 30, isDestroyed: () => false, postMessage: () => {} });
+    const bridge = createRelayDevTunnelBridge({ createMessageChannel: () => new MessageChannel() });
+    bridges.push(bridge);
+    await bridge.open({ targetKey: 'host:one', remotePort: 4321, webContents });
+    await bridge.open({ targetKey: 'host:two', remotePort: 4322, webContents });
+    expect(webContents.listenerCount('destroyed')).toBe(2);
+
+    expect(bridge.closeForWebContents(webContents.id)).toBe(2);
+    expect(webContents.listenerCount('destroyed')).toBe(0);
   });
 
   test('tells the renderer when the local browser connection closes', async () => {

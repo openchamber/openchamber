@@ -48,6 +48,9 @@ type SessionDisplayStore = {
   showPinnedSection: boolean;
   detailedZoneRows: boolean;
   showSubagentSessions: boolean;
+  showOtherMachines: boolean;
+  showOtherMachinesOwner: string | null;
+  setShowOtherMachines: (show: boolean) => void;
   worktreeNameByBranch: boolean;
   sections: SidebarSectionEntry[];
   pinLists: SidebarPinList[];
@@ -150,6 +153,12 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
       showPinnedSection: true,
       detailedZoneRows: getSettingsSurface() === 'mobile',
       showSubagentSessions: true,
+      showOtherMachines: true,
+      showOtherMachinesOwner: null,
+      setShowOtherMachines: (showOtherMachines) => set({
+        showOtherMachines,
+        showOtherMachinesOwner: showOtherMachines ? null : getRuntimeKey(),
+      }),
       worktreeNameByBranch: false,
       sections: [...DEFAULT_SIDEBAR_SECTIONS],
       pinLists: [],

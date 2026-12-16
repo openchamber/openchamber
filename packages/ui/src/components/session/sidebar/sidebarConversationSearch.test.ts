@@ -42,4 +42,10 @@ test("another machine's sessions listed under a project are found by title, arch
   const metadata = sidebarSearchMetadata({ sessions, isAdmitted: scope.isSessionAdmitted, owners: new Map(), projects: [], worktrees: new Map() });
 
   expect(rankConversationMetadata(metadata, 'Login fix').map((match) => match.sessionId).sort()).toEqual(['ses_old', 'ses_root', 'ses_tree']);
+
+  const hidden = resolveSidebarSearchScope({
+    projects: [], worktrees: new Map(), knownDirectories: new Set([checkout, '/Users/me/app']), isVSCode: false, showOtherMachines: false,
+  });
+  expect(hidden.isSessionAdmitted(checkout, 'ses_root')).toBe(false);
+  expect(hidden.isSessionAdmitted('/Users/me/app')).toBe(true);
 });

@@ -53,6 +53,10 @@
     "projects": {
       "scope": "instance"
     },
+    "projectMembershipRevision": {
+      "scope": "instance",
+      "computed": true
+    },
     "activeProjectId": {
       "scope": "instance",
       "adopt": "bootstrap-only"
@@ -422,6 +426,10 @@
       "perSurface": true
     },
     "sidebarShowSubagentSessions": {
+      "scope": "profile",
+      "perSurface": true
+    },
+    "sidebarShowOtherMachines": {
       "scope": "profile",
       "perSurface": true
     },

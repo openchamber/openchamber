@@ -21,6 +21,7 @@ import { keepOmittedBuiltinSections, sanitizeSidebarSections, sanitizeSidebarSet
 import { sanitizeUsageDisplaySettings, type UsageDisplaySettings } from '../quota/usage-display-settings.js';
 import { sanitizeSessionWorkSettings, sessionWorkResponseFields } from './settings-session-work.js';
 import { keepOrderedSessionCostAmounts, sanitizeSessionLimitSettings } from './settings-session-limits.js';
+import { mergePersistedProjects, withProjectMembership, type SettingsMergeOptions } from './settings-projects.js';
 
 const settingsDocumentSchema = z.looseObject({});
 export type SettingsDocument = z.infer<typeof settingsDocumentSchema>;
@@ -108,7 +109,7 @@ type BooleanSettingsKey =
   | 'desktopLanAccessEnabled' | 'desktopKeepAwakeEnabled' | 'desktopMinimizeToTrayEnabled' | 'desktopMacMenuBarEnabled'
   | 'desktopLinuxNativeFrame' | 'messageSearchEnabled'
   | 'sidebarKeepWorkInPlace' | 'sidebarKeepPinnedInPlace' | 'sidebarSplitByComputer' | 'sidebarShowChatsSection' | 'sidebarShowWorkSection'
-  | 'sidebarShowPinnedSection' | 'sidebarDetailedZoneRows' | 'sidebarShowSubagentSessions' | 'sidebarWorktreeNameByBranch'
+  | 'sidebarShowPinnedSection' | 'sidebarDetailedZoneRows' | 'sidebarShowSubagentSessions' | 'sidebarShowOtherMachines' | 'sidebarWorktreeNameByBranch'
   | 'draftStartersVisible' | 'draftStartersCraftGoalAdded' | 'draftStartersScheduleTaskAdded'
   | 'showReasoningTraces' | 'expandReasoningWhileStreaming'
   | 'codeBlockLineWrap' | 'tableCellWrap' | 'copyMessagesAsPlainText' | 'autoSaveEnabled' | 'fileEditorWrapLines'
@@ -569,15 +570,12 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (isSetMember(SIDEBAR_PROJECT_SORT_ORDER_VALUES, candidate.sidebarProjectSortOrder)) {
       result.sidebarProjectSortOrder = candidate.sidebarProjectSortOrder;
     }
-    if (isBoolean(candidate.sidebarShowChatsSection)) {
-      result.sidebarShowChatsSection = candidate.sidebarShowChatsSection;
+    for (const key of [
+      'sidebarShowChatsSection', 'sidebarShowWorkSection', 'sidebarShowPinnedSection',
+      'sidebarDetailedZoneRows', 'sidebarShowSubagentSessions', 'sidebarShowOtherMachines',
+    ] as const) {
+      if (isBoolean(candidate[key])) result[key] = candidate[key];
     }
-    if (isBoolean(candidate.sidebarShowWorkSection)) {
-      result.sidebarShowWorkSection = candidate.sidebarShowWorkSection;
-    }
-    if (isBoolean(candidate.sidebarShowPinnedSection)) result.sidebarShowPinnedSection = candidate.sidebarShowPinnedSection;
-    if (isBoolean(candidate.sidebarDetailedZoneRows)) result.sidebarDetailedZoneRows = candidate.sidebarDetailedZoneRows;
-    if (isBoolean(candidate.sidebarShowSubagentSessions)) result.sidebarShowSubagentSessions = candidate.sidebarShowSubagentSessions;
     if (candidate.sidebarWorktreeNameByBranch === true || candidate.sidebarWorktreeNameByBranch === false) {
       result.sidebarWorktreeNameByBranch = candidate.sidebarWorktreeNameByBranch;
     }
@@ -1268,28 +1266,20 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     return result;
   };
 
-  const mergePersistedSettings = (current: SettingsDocument, changes: SettingsDocument) => {
+  const mergePersistedSettings = (current: SettingsDocument, changes: SettingsDocument, options?: SettingsMergeOptions) => {
     const baseBookmarks = Array.isArray(changes.securityScopedBookmarks)
       ? changes.securityScopedBookmarks
-      : Array.isArray(current.securityScopedBookmarks)
-        ? current.securityScopedBookmarks
-        : [];
-
+      : (Array.isArray(current.securityScopedBookmarks) ? current.securityScopedBookmarks : []);
     const next: SettingsDocument = {
       ...current,
       ...changes,
-      securityScopedBookmarks: Array.from(
-        new Set(
-          baseBookmarks.filter((entry) => isString(entry) && entry.length > 0)
-        )
-      ),
+      securityScopedBookmarks: Array.from(new Set(baseBookmarks.filter((entry) => isString(entry) && entry.length > 0))),
     };
-
     if (Array.isArray(changes.sidebarSections) && Array.isArray(current.sidebarSections)) {
       next.sidebarSections = keepOmittedBuiltinSections(sanitizeSidebarSections(current.sidebarSections), changes.sidebarSections);
     }
+    mergePersistedProjects(current, next, changes, sanitizeProjects, options);
     keepOrderedSessionCostAmounts(current, next);
-
     return next;
   };
 
@@ -1320,7 +1310,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     }
 
     return {
-      ...withAgentPolicy(sanitized),
+      ...withProjectMembership(withAgentPolicy(sanitized), settings),
       hasManagedRemoteTunnelToken,
       hasDesktopUiPassword,
       agentMemoryFeatureAvailable: true,

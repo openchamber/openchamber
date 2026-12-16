@@ -18,6 +18,7 @@ import {
 import { repositoryBindingOwner } from '@/lib/source-control/repository-binding';
 import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import type { SourceControlReadContext } from '@/lib/api/types';
 import { limitSourceControlDiscoveryCandidates, readWithConcurrency, RELAY_BINDING_READ_CONCURRENCY, sourceControlDiscoverySignature } from '../sourceControlDiscovery';
 import { isRelayModeActive } from '@/lib/relay/runtime-tunnel';
@@ -58,8 +59,7 @@ import { deriveTimelineActivityItems } from '../recent/activitySections';
 import { resolveSidebarSessionLocations, type SidebarSessionLocation } from '../recent/sessionLocation';
 import { ACTIVITY_TITLE_KEY } from '../sessionSidebarActivityLabels';
 import { sidebarComputerKey } from '../sessionSidebarBlocks';
-import { nodeIdOfLocation } from '@/lib/locations/location';
-import { buildSessionSidebarRowModel, PROJECTS_CAPTION_COLLAPSE_KEY, sidebarSectionActivityKey, type SearchResultSection, type SessionSidebarOwnerAuthority, type SessionSidebarTimelineEntry, type SessionSidebarWorkEntry } from '../sessionSidebarRowModel';
+import { buildSessionSidebarRowModel, PROJECTS_CAPTION_COLLAPSE_KEY, sidebarSectionActivityKey, type SearchResultSection, type SessionSidebarTimelineEntry, type SessionSidebarWorkEntry } from '../sessionSidebarRowModel';
 import { useSidebarBlockDragStore } from './blockDrag';
 import { retainSidebarRows } from '../retainSidebarRows';
 import { resolveVisibleSidebarSections } from '../sections/sectionMembership';
@@ -75,7 +75,6 @@ import { buildTimelineEntries } from './timelineEntries';
 import { getSessionLifecycleOrderValue } from '@/sync/session-ordering';
 import { useSessionDraftsStore, type SessionDraft } from '@/stores/useSessionDraftsStore';
 import { useSidebarGroupStatus } from './useSidebarGroupStatus';
-import { getGroupFolderOwnerKey, getSessionFolderOwnerKey, getSessionFolderScopes } from '../sessions/sessionFolderIdentity';
 import { SessionRowOrderProvider } from '../sessions/sessionRowOrder';
 import { canRequestNativeDirectoryAccess } from '@/lib/desktop';
 import { useSidebarRemoteWorks } from './useSidebarRemoteWorks';
@@ -181,7 +180,8 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const { alwaysShowActions, projectViewActions, rowActions, ...scrollerActions } = actions;
   const foldersMap = useSessionFoldersStore((state) => state.foldersMap);
   const collapsedFolderIds = useSessionFoldersStore((state) => state.collapsedFolderIds);
-  const remoteSessions = useSessionFoldersStore((state) => state.remoteSessions);
+  const showOtherMachines = useSessionDisplayStore((state) => !topology.isVSCode && state.showOtherMachines);
+  const remoteSessions = useSessionFoldersStore((state) => showOtherMachines ? state.remoteSessions : undefined);
   const { createFolder, addSessionToFolder } = useSessionFoldersStore.getState();
   const projectView = view.projectView;
   const { toggleGroup, toggleWork, toggleProject, setCollapsedActivities } = projectViewActions;
@@ -192,7 +192,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
       && !machine.hiddenSections.includes(section.id) && sidebarSectionReadsActivity(section.filter))
   ));
   const collection = useSessionProjectCollection({
-    knownDirectories: topology.knownDirectories, isVSCode: topology.isVSCode, isVisible: true,
+    knownDirectories: topology.knownDirectories, isVSCode: topology.isVSCode, showOtherMachines, isVisible: true,
     searchActive: view.isVisible && view.hasSessionSearchQuery, projectSortOrder: view.projectSortOrder, machineFiltersByActivity,
   });
   const authoritativeProjects = useGlobalSyncStore((state) => state.projects);
@@ -210,8 +210,9 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     return directories;
   }, [allSearchSessions, collection.knownDirectories, knownChatsRoot, topology.isVSCode, topology.knownDirectories]);
   const searchScope = React.useMemo(() => resolveSidebarSearchScope({
-    projects: topology.projects, worktrees: topology.availableWorktreesByProject, knownDirectories: searchKnownDirectories, isVSCode: topology.isVSCode, nestedSessionOwners: collection.nestedSessionOwners, machineCheckouts: machineWorks.ownership,
-  }), [topology.projects, topology.availableWorktreesByProject, searchKnownDirectories, topology.isVSCode, collection.nestedSessionOwners, machineWorks.ownership]);
+    projects: topology.projects, worktrees: topology.availableWorktreesByProject, knownDirectories: searchKnownDirectories, isVSCode: topology.isVSCode,
+    nestedSessionOwners: collection.nestedSessionOwners, machineCheckouts: machineWorks.ownership, showOtherMachines,
+  }), [topology.projects, topology.availableWorktreesByProject, searchKnownDirectories, topology.isVSCode, collection.nestedSessionOwners, machineWorks.ownership, showOtherMachines]);
   const searchMetadata = React.useMemo(() => searchActive ? sidebarSearchMetadata({ sessions: allSearchSessions,
     isAdmitted: searchScope.isSessionAdmitted, owners: ownership.bySessionId, projects: topology.projects, worktrees: topology.availableWorktreesByProject, goneArchivedIds: collection.goneArchivedIds,
   }) : [], [searchActive, allSearchSessions, searchScope, ownership.bySessionId, topology.projects, topology.availableWorktreesByProject, collection.goneArchivedIds]);
@@ -413,8 +414,11 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   )), [source, view.showInlineArchived]);
   const getFolderScopesForProject = React.useCallback((projectId: string) => {
     const section = flatSectionsForRender.find((entry) => entry.project.id === projectId);
-    return section?.groups.find((group) => !group.isArchivedBucket)?.folderScopes ?? [];
-  }, [flatSectionsForRender]);
+    if (!section) return [];
+    const scopes = section.groups.find((group) => !group.isArchivedBucket)?.folderScopes ?? [];
+    const hidden = machineWorks.hiddenFolderScopes.get(section.project.normalizedPath);
+    return hidden ? [...scopes, ...hidden] : scopes;
+  }, [flatSectionsForRender, machineWorks.hiddenFolderScopes]);
   useArchivedAutoFolders({
     enabled: true,
     normalizedProjects: topology.projects,
@@ -514,7 +518,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     const drafts = [...storedDrafts].sort((left, right) => right.updatedAt - left.updatedAt);
     for (const draft of drafts) {
       const directory = normalizePath(draft.directory);
-      if (!directory) continue;
+      if (!directory || (!showOtherMachines && nodeIdOfLocation(directory))) continue;
       const section = projectSections.find((entry) => entry.project.id === draft.projectId)
         ?? projectSections
           .filter((entry) => isPathWithinProject(directory, entry.project.normalizedPath))
@@ -528,7 +532,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
       if (!worktreeGroup) rootDrafts.push({ draft, projectId: section.project.id });
     }
     return { byGroupKey, rootDrafts };
-  }, [projectSections, storedDrafts, topology.isVSCode]);
+  }, [projectSections, showOtherMachines, storedDrafts, topology.isVSCode]);
   const removingWorktreePaths = useRemovingWorktreePaths();
   const lastWorkKeysRef = React.useRef<readonly string[]>([]);
   const isPinnedWork = React.useCallback((ref: SidebarWorkRef): boolean => {
@@ -991,9 +995,10 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   ], [branchPulls, shownPrs]);
   useTrackedItems(shownTrackedItems);
 
-  const { groupStatusByKey, bootstrapSnapshot } = useSidebarGroupStatus({
+  const { groupStatusByKey, folderAuthorityByOwner } = useSidebarGroupStatus({
     childStores,
     sections: orderedSectionsForRender,
+    hiddenFolderScopes: machineWorks.hiddenFolderScopes,
     chatGroup,
     canGrantAccess: canRequestNativeDirectoryAccess(),
   });
@@ -1069,29 +1074,6 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     scrollerActions.setActiveProjectIdOnly,
     scrollerActions.setSessionSwitcherOpen,
   ]);
-  const folderAuthorityByOwner = React.useMemo(() => {
-    void bootstrapSnapshot;
-    const nextFolderAuthorityByOwner = new Map<string, SessionSidebarOwnerAuthority>();
-    for (const section of orderedSectionsForRender) {
-      for (const group of section.groups) {
-        const ownerKey = getGroupFolderOwnerKey(section.project.id, group);
-        if (!ownerKey) continue;
-        const scopes = getSessionFolderScopes(group);
-        const current = nextFolderAuthorityByOwner.get(ownerKey);
-        const scopeKeys = [...new Set([...(current?.scopeKeys ?? []), ...scopes.map((scope) => scope.scopeKey)])];
-        const incompleteScopeKeys = [...new Set([...(current?.incompleteScopeKeys ?? []), ...scopes.flatMap((scope) => {
-          const directory = normalizePath(scope.directory);
-          return directory && childStores.getBootstrapState(directory) !== 'complete' ? [scope.scopeKey] : [];
-        })])];
-        nextFolderAuthorityByOwner.set(ownerKey, { scopeKeys, complete: collection.hasAuthoritativeGlobalSessions, incompleteScopeKeys });
-      }
-    }
-    if (chatGroup) {
-      const ownerKey = getSessionFolderOwnerKey(null, chatGroup.directory);
-      if (ownerKey) nextFolderAuthorityByOwner.set(ownerKey, { scopeKeys: getSessionFolderScopes(chatGroup).map((scope) => scope.scopeKey), complete: collection.hasAuthoritativeGlobalSessions });
-    }
-    return nextFolderAuthorityByOwner;
-  }, [bootstrapSnapshot, chatGroup, childStores, collection.hasAuthoritativeGlobalSessions, orderedSectionsForRender]);
   const visibleCountByContainer = React.useMemo(() => new Map([
     ...visibleSessionCountByGroup,
     ...visibleActivityCountByKey,
