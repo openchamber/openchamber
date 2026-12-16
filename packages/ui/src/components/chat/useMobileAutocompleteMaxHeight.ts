@@ -39,8 +39,6 @@ export const useMobileAutocompleteMaxHeight = (
             let measuredBottom = rect.bottom;
             if (panelRoot) {
                 const rootBottom = panelRoot.getBoundingClientRect().bottom;
-                // At zero height the body edge moves with the cap. Keep the
-                // last measured offset of the fixed rows below the body.
                 if (rect.height > 0) bodyBottomOffsetRef.current = rootBottom - rect.bottom;
                 measuredBottom = rootBottom - bodyBottomOffsetRef.current;
             }
