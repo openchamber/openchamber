@@ -62,6 +62,7 @@ The animated logo already indicates startup activity, so normal connection state
 - Repository probes use English Git diagnostics to distinguish a missing repository from an execution failure. Bare repositories still own linked worktrees, but their bare list entry is never a session checkout. A separate Git directory has no inferred primary checkout.
 - Raw status deliberately lists individual untracked files with `-uall`; this runtime does not use the web server's collapsed-directory bound. The Git API accepts the shared status-options shape without computing heavyweight diff statistics.
 - Status-path classification distinguishes missing files, nested repositories and submodules from an empty successful diff. Exact index entries alone count because a directory pathspec also matches children; a nested repository needs its own `.git` or `rev-parse` answers for its parent.
+- File pathspecs use the server's `literalPathspec`, so `page[1].ts` matches only itself. The Git service and catalog strip inherited pathspec-mode variables case-insensitively through `baseGitEnv`, because Git for Windows also reads lowercase names. Stage, Unstage and Generate commit message preserve names verbatim, including names made only of spaces. A backslash is a separator only on Windows.
 - Patch reconstruction restores the common indentation OpenCode strips from stored edit diffs, using the current file to recover a consistent prefix. Unaligned patches retain the stored old lines, and a deleted file compares its old content with an empty right side.
 - Creation propagates worktree-root config failures so it cannot choose a directory the user did not select. Read-only and removal paths can tolerate the failure and use the managed root. A configured root can contain unrelated projects, so orphan deletion there requires this repository's prior Git registration.
 - Worktree create commands own checkout population and hooks, can resolve to a symlink-backed path, and finish before the request returns that actual path. Their admin-folder marker survives a failed command so a locked checkout stays removable; both runtimes interpret the marker and extra force flag identically.
@@ -680,7 +681,29 @@ Bridge surface (`bridge-config-runtime.ts`), matching the web routes:
   `{ sourceId, refresh }` scans that one source (`skillsCatalog.ts`) and answers
   `{ ok, items }` or `{ ok: false, error }`. Results stay cached for 30 minutes,
   and requests for a source whose scan is still running wait for that scan,
-  `refresh` included.
+  `refresh` included. Preview and saved scans prefer a separate subpath field
+  over the trimmed suffix in `owner/repo/<subpath>`. The cache uses the same
+  resolved subpath verbatim, so `team` and ` team ` are separate catalogs.
+  The scan normalizes the subpath once for
+  sparse checkout, Git listing and comparison. It lists only `SKILL.md`
+  entries after checkout; a failed checkout or a subpath with a line break
+  uses the literal tree listing. It reads from disk only after checkout,
+  under an installable folder name and at the exact listed real path.
+- `api:config/skills:install` validates folder names before cloning, keeps one
+  selection per exact path and skips colliding skill names before sparse
+  checkout. Both scan and install use the shared Git listing and folder checks
+  in [the server catalog](../../web/server/lib/skills-catalog/DOCUMENTATION.md).
+  The VS Code catalog allows literal `:` and `\` in folder names on POSIX.
+  It uses escaped no-cone patterns for literal backslashes, space-edged names
+  and names cone mode treats as patterns.
+
+### Why catalog installs stage the copy beside the destination
+
+The clone and destination can fold names differently. Exclusive copies and
+directory creation stop the install before two distinct entries can merge.
+The existing skill stays in place until the copy is complete. If the swap and
+rollback both fail, the skip reason gives the retained copy's path and the
+installer proceeds with the other selections.
 
 ### Why the catalog list does not scan the sources
 Until #5446 `api:config/skills:catalog` scanned every source one after another

@@ -1,6 +1,11 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
 type ListGit = (args: string[], options: { timeoutMs: number; maxBuffer: number }) => Promise<{ ok: boolean; stdout: string }>;
 
 export const listedEntries = (listing: string) => listing.split('\0').filter(Boolean).map((record) => ({ mode: record.slice(0, 6), path: record.slice(record.indexOf('\t') + 1) }));
+
+export const sparseFolderPattern = (folder: string) => `/${folder.replace(/[\\*?[]/g, '\\$&')}/`;
 
 export const isInstallableSkillDir = (dir: string, windowsNames = true) => dir.split('/').every((part) => (
   part && part !== '.' && part !== '..' && !part.startsWith('-')
@@ -9,7 +14,45 @@ export const isInstallableSkillDir = (dir: string, windowsNames = true) => dir.s
   && (process.platform !== 'win32' || !/[. ]$/.test(part))
 ));
 
-export async function skillDirRefusals(git: ListGit, repoDir: string, dirs: string[], tree?: { listing: string; subpath: string }) {
+export function repeatedNames(names: string[]): Set<string> {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const name of names) {
+    if (seen.has(name)) repeated.add(name);
+    else seen.add(name);
+  }
+  return repeated;
+}
+
+export async function retrySkillCheckouts(git: ListGit, repoDir: string, ref: string, selected: string[], eligible: string[]) {
+  const options = { timeoutMs: 60_000, maxBuffer: 64 * 1024 * 1024 };
+  const tree = await git(['-C', repoDir, 'ls-tree', '-r', '-z', ref], options);
+  const refusals = tree.ok
+    ? await skillDirRefusals(git, repoDir, selected, { listing: tree.stdout, subpath: '', selectedOnly: true })
+    : new Map(selected.map((dir) => [dir, 'Failed to read SKILL.md']));
+  for (const dir of eligible) {
+    if (refusals.has(dir)) continue;
+    const result = await git(['-C', repoDir, 'checkout', '--ignore-skip-worktree-bits', ref, '--', `:(literal)${dir}`], options);
+    if (!result.ok) refusals.set(dir, 'Failed to check out selected skill');
+  }
+  return refusals;
+}
+
+export async function selectedSkillDir(repoDir: string, repoRelPosixPath: string): Promise<{ reason: string } | { dir: string }> {
+  let current = repoDir;
+  for (const part of repoRelPosixPath.split('/')) {
+    current = path.join(current, part);
+    const stat = await fs.promises.lstat(current).catch(() => null);
+    if (!stat) return { reason: 'SKILL.md not found in selected directory' };
+    if (!stat.isDirectory()) return { reason: 'Selected skill path is not a plain directory' };
+  }
+  const [root, resolved] = await Promise.all([fs.promises.realpath(repoDir), fs.promises.realpath(current)]);
+  const relative = path.relative(root, resolved);
+  if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return { reason: 'Selected skill path leaves the repository' };
+  return { dir: resolved };
+}
+
+export async function skillDirRefusals(git: ListGit, repoDir: string, dirs: string[], tree?: { listing: string; subpath: string; selectedOnly?: boolean }) {
   const options = { timeoutMs: 30_000, maxBuffer: 64 * 1024 * 1024 };
   const flag = async (name: string) => (await git(['-C', repoDir, 'config', '--bool', name], options)).stdout.trim() === 'true';
   const ignoreCase = await flag('core.ignoreCase');
@@ -17,6 +60,8 @@ export async function skillDirRefusals(git: ListGit, repoDir: string, dirs: stri
   const normalize = (value: string) => (precompose || process.platform === 'darwin' ? value.normalize('NFC') : value);
   const foldPath = (value: string) => normalize(ignoreCase ? normalize(value).toLowerCase().toUpperCase().toLowerCase() : value);
   const pathspec = (dir: string) => `:(literal${ignoreCase ? ',icase' : ''})${dir}`;
+  const matchPathspec = (value: string) => ignoreCase ? value.replace(/[A-Z]/g, (letter) => letter.toLowerCase()) : value;
+  const selectedPaths = tree?.selectedOnly ? new Set(dirs.map(matchPathspec)) : null;
   const chunks: string[][] = [];
   for (const dir of tree ? [] : dirs) {
     const last = chunks.at(-1);
@@ -54,9 +99,9 @@ export async function skillDirRefusals(git: ListGit, repoDir: string, dirs: stri
   const owned = new Map(dirs.map((dir): [string, ReturnType<typeof listedEntries>] => [spell(dir), []]));
   for (const entry of listings.flatMap(listedEntries)) {
     const parts = entry.path.split('/');
-    for (let depth = 1; depth <= parts.length; depth += 1) {
-      owned.get(spell(parts.slice(0, depth).join('/')))?.push(entry);
-    }
+    const prefixes = parts.map((_, index) => parts.slice(0, index + 1).join('/'));
+    if (selectedPaths && !prefixes.some((prefix) => selectedPaths.has(matchPathspec(prefix)))) continue;
+    for (const prefix of prefixes) owned.get(spell(prefix))?.push(entry);
   }
   for (const dir of dirs) {
     if (refusals.has(dir)) continue;

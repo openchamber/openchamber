@@ -1242,7 +1242,7 @@ that deletes the tunnels the page never read.
 - Exact plugin pins update through npm; reinstallable names, ranges, tags and Git targets update through OpenCode. Runtime matching keeps package strings verbatim and resolves relative local paths against their declaring config file.
 - A failed plugin revision outranks a still-active older revision so its failed update remains visible.
 - Failed catalog-list reads disable mutations because an assumed empty list would overwrite other sources. Only identities with their own credential change cloning; System transport uses ordinary Git setup.
-- Catalog skill paths already include their source subpath; prepending it again breaks repository links.
+- Catalog skill paths already include their source subpath. View on GitHub encodes each path segment as listed, including spaces at either end and URL delimiters within names.
 
 ### Isolated spaces and remote connections
 

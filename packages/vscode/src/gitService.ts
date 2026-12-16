@@ -15,7 +15,7 @@ import { directoryReachability } from '../../web/server/lib/directory-reachabili
 import { assertPathReachable, directoryExists, realpathOf } from '../../web/server/lib/git/reachable-disk.js';
 import { isContributorForkGitDirectory } from '../../web/server/lib/git/contributor-provenance-storage.js';
 import { readProjectStartCommand } from '../../web/server/lib/opencode/project-start-command.js';
-import { readSubmoduleState, resolveGitPathTarget, type GitPathUnavailable, type GitSubmoduleState } from './gitPathDiff';
+import * as gitFileCommands from './gitFileCommands';
 import { parseGitRemoteListing, type GitRemote } from './gitRemoteListing';
 import { recordWorktreeBranchParent } from './worktreeBranchParent';
 import {
@@ -406,7 +406,7 @@ function mapStatus(status: Status): string {
 }
 
 function getRepositoryRelativePath(repo: Repository, uri: vscode.Uri): string {
-  return path.relative(repo.rootUri.fsPath, uri.fsPath).replace(/\\/g, '/');
+  return path.relative(repo.rootUri.fsPath, uri.fsPath).split(path.sep).join('/');
 }
 
 export async function getGitStatus(directory: string, options?: GitStatusOptions): Promise<GitStatusResult> {
@@ -2457,111 +2457,10 @@ export async function snapshotWorktree(directory: string, input: { ref?: string 
 }
 
 
-export async function getGitDiff(
-  directory: string, 
-  filePath: string, 
-  staged = false,
-  contextLines?: number
-): Promise<{ kind: 'diff'; diff: string; submodule: GitSubmoduleState | null } | GitPathUnavailable> {
-  const target = await resolveGitPathTarget(execGit, directory, filePath);
-  if (target.kind === 'unavailable') return target;
-
-  const args = ['diff'];
-  if (staged) args.push('--cached');
-  if (typeof contextLines === 'number') args.push(`-U${contextLines}`);
-  args.push('--', target.repoPath);
-
-  const result = await execGit(args, directory);
-  if (result.exitCode !== 0) {
-    throw new Error(result.stderr.trim() || 'Failed to get Git diff');
-  }
-  const submodule = target.kind === 'submodule' ? await readSubmoduleState(execGit, directory, target) : null;
-  return { kind: 'diff', diff: result.stdout, submodule };
-}
-
-export async function revertGitFile(
-  directory: string,
-  filePath: string,
-  options: { scope?: 'all' | 'working' } = {},
-): Promise<void> {
-  const scope = options.scope === 'working' ? 'working' : 'all';
-  const tracked = await execGit(['ls-files', '--error-unmatch', '--', filePath], directory);
-  if (tracked.exitCode !== 0) {
-    const clean = await execGit(['clean', '-f', '-d', '--', filePath], directory);
-    if (clean.exitCode !== 0) {
-      const root = path.resolve(directory);
-      const target = path.resolve(directory, filePath);
-      if (target !== root && !target.startsWith(root + path.sep)) {
-        throw new Error(`Path is outside repository: ${filePath}`);
-      }
-      await fs.promises.rm(target, { recursive: true, force: true });
-    }
-    return;
-  }
-
-  if (scope === 'all') {
-    const unstage = await execGit(['restore', '--staged', '--', filePath], directory);
-    if (unstage.exitCode !== 0) {
-      await execGit(['reset', 'HEAD', '--', filePath], directory);
-    }
-  }
-
-  const restore = await execGit(['restore', '--', filePath], directory);
-  if (restore.exitCode === 0) {
-    return;
-  }
-
-  const fallback = await execGit(['checkout', '--', filePath], directory);
-  if (fallback.exitCode !== 0) {
-    throw new Error(fallback.stderr || restore.stderr || 'Failed to revert git file');
-  }
-}
-
-export async function stageGitFiles(directory: string, filePaths: string[]): Promise<void> {
-  const paths = filePaths.map((path) => path.trim()).filter(Boolean);
-
-  if (paths.length === 0) {
-    throw new Error('path is required');
-  }
-  const result = await execGit(['add', '--', ...paths], directory);
-  if (result.exitCode === 0) {
-    return;
-  }
-
-  const isPathspecError =
-    /pathspec/.test(result.stderr) && /did not match any files/.test(result.stderr);
-  if (!isPathspecError) {
-    throw new Error(result.stderr || 'Failed to stage git file');
-  }
-
-  for (const path of paths) {
-    const perPath = await execGit(['add', '--', path], directory);
-    if (perPath.exitCode === 0) {
-      continue;
-    }
-    const perPathIsPathspecError =
-      /pathspec/.test(perPath.stderr) && /did not match any files/.test(perPath.stderr);
-    if (!perPathIsPathspecError) {
-      throw new Error(perPath.stderr || 'Failed to stage git file');
-    }
-  }
-}
-
-export async function unstageGitFiles(directory: string, filePaths: string[]): Promise<void> {
-  const paths = filePaths.map((path) => path.trim()).filter(Boolean);
-
-  if (paths.length === 0) {
-    throw new Error('path is required');
-  }
-  const result = await execGit(['restore', '--staged', '--', ...paths], directory);
-  if (result.exitCode === 0) {
-    return;
-  }
-  const fallback = await execGit(['reset', 'HEAD', '--', ...paths], directory);
-  if (fallback.exitCode !== 0) {
-    throw new Error(fallback.stderr || result.stderr || 'Failed to unstage git file');
-  }
-}
+export const getGitDiff = (directory: string, filePath: string, staged?: boolean, contextLines?: number) => gitFileCommands.getGitDiff(execGit, directory, filePath, staged, contextLines);
+export const revertGitFile = (directory: string, filePath: string, options?: { scope?: 'all' | 'working' }) => gitFileCommands.revertGitFile(execGit, directory, filePath, options);
+export const stageGitFiles = (directory: string, filePaths: string[]) => gitFileCommands.stageGitFiles(execGit, directory, filePaths);
+export const unstageGitFiles = (directory: string, filePaths: string[]) => gitFileCommands.unstageGitFiles(execGit, directory, filePaths);
 
 const HUNK_ACTION_ARGS: Record<'stage' | 'unstage' | 'discard', string[]> = {
   stage: ['--cached'],

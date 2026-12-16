@@ -8,6 +8,5 @@ export const skillCatalogUrl = (item: SkillsCatalogItem): string | null => {
     return null;
   }
   const repoUrl = `https://github.com/${repoSource}`;
-  const skillDir = item.skillDir.trim();
-  return skillDir ? `${repoUrl}/tree/HEAD/${skillDir}` : repoUrl;
+  return item.skillDir ? `${repoUrl}/tree/HEAD/${item.skillDir.split('/').map(encodeURIComponent).join('/')}` : repoUrl;
 };

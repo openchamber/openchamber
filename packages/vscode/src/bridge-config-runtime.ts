@@ -124,7 +124,7 @@ const parseSkillsCatalogSources = (settings: Record<string, unknown>): SkillsCat
       const id = typeof candidate.id === 'string' ? candidate.id.trim() : '';
       const label = typeof candidate.label === 'string' ? candidate.label.trim() : '';
       const source = typeof candidate.source === 'string' ? candidate.source.trim() : '';
-      const subpath = typeof candidate.subpath === 'string' ? candidate.subpath.trim() : '';
+      const subpath = typeof candidate.subpath === 'string' ? candidate.subpath : '';
       if (!id || !label || !source) return null;
       const normalized: SkillsCatalogSourceConfig = {
         id,

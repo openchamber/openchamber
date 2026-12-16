@@ -59,14 +59,13 @@ export const selectCommitFilePaths = (files: GitStatusFileLike[]): string[] => {
   const staged: string[] = [];
   const unstaged: string[] = [];
   for (const file of files) {
-    const filePath = file.path.trim();
-    if (!filePath) continue;
+    if (!file.path) continue;
     if (isMeaningfulStatus(file.index)) {
-      staged.push(filePath);
+      staged.push(file.path);
       continue;
     }
     if (file.working_dir.trim().length > 0 && file.working_dir.trim() !== '!') {
-      unstaged.push(filePath);
+      unstaged.push(file.path);
     }
   }
   const chosen = staged.length > 0 ? staged : unstaged;
