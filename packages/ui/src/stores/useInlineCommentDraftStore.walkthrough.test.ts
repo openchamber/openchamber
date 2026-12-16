@@ -20,7 +20,9 @@ const comment = {
 const store = () => useInlineCommentDraftStore.getState();
 
 describe('persisted Walkthrough draft labels', () => {
-  afterEach(() => useInlineCommentDraftStore.setState({ drafts: {} }));
+  afterEach(() => {
+    useInlineCommentDraftStore.setState({ drafts: {} });
+  });
 
   test('keeps an unsent café.ts comment attached to its original commit', () => {
     store().addDraft(target, comment);

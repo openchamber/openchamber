@@ -43,7 +43,9 @@ const result: WalkthroughResult = {
   generatedAt: '2026-01-01T00:00:00.000Z',
 };
 
-test.each(['reviewed mark', 'safe commit draft', 'colliding commit draft'] as const)('the phone Walkthrough preserves a %s saved under Git spelling', async (scenario) => {
+const scenarios = ['reviewed mark', 'safe commit draft', 'colliding commit draft'] as const;
+
+const assertSavedGitSpelling = async (scenario: (typeof scenarios)[number]) => {
   const target = scenario === 'reviewed mark' ? workingTree : commit;
   const literalKey = String.raw`caf\\303\\251.ts`;
   const literalHunk = { ...hunk, id: 'literal', path: saved, fileKey: literalKey, legacyPath: undefined, patch: hunk.patch.replaceAll(saved, literalKey) };
@@ -86,6 +88,7 @@ test.each(['reviewed mark', 'safe commit draft', 'colliding commit draft'] as co
     customElements: dom.customElements,
     CSSStyleSheet: dom.CSSStyleSheet,
     Event: dom.Event,
+    InputEvent: dom.InputEvent,
     CustomEvent: dom.CustomEvent,
     KeyboardEvent: dom.KeyboardEvent,
     MouseEvent: dom.MouseEvent,
@@ -213,4 +216,8 @@ test.each(['reviewed mark', 'safe commit draft', 'colliding commit draft'] as co
       else Reflect.deleteProperty(globalThis, name);
     }
   }
-});
+};
+
+for (const scenario of scenarios) {
+  test(`the phone Walkthrough preserves a ${scenario} saved under Git spelling`, () => assertSavedGitSpelling(scenario));
+}

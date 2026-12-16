@@ -140,7 +140,7 @@ export const buildDiffFileFingerprint = (
   return patchHash ? { meta, patchHash } : { meta };
 };
 
-export const doesReviewedFingerprintMatch = (
+const doesReviewedFingerprintMatch = (
   stored: ReviewedFileFingerprint,
   current?: ReviewedFileFingerprint,
 ): boolean => {

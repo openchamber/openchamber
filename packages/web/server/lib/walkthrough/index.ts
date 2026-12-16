@@ -256,7 +256,6 @@ function resolveAgainstCurrent(walkthrough: CachedWalkthrough, hunkIndex: Return
 }
 
 const serializeHunks = (files: DigestFile[]) => {
-  // Include files without hunks: they can still own a spelling in the diff.
   const pathOwners = new Map<string, Set<string>>();
   const keyOwners = new Map<string, Set<string>>();
   const movedKeys = new Set<string>();
