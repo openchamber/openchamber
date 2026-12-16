@@ -54,7 +54,7 @@
     "@opencode/client": "2.5.1",
     "@opencode/schema": "2.5.1",
     "@openuidev/lang-core": "1.3.0",
-    "@pierre/diffs": "1.6.4",
+    "@pierre/diffs": "1.7.3",
     "@pierre/highlights": "0.5.0",
     "@replit/codemirror-vim": "^6.4.0",
     "@simplewebauthn/browser": "13.3.0",
