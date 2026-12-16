@@ -171,6 +171,14 @@ existing ES2022 emit target and browser web API types. Native fetch's explicit
 undefined body and the DOM/Node `Readable.fromWeb` type mismatch remain separate
 platform declaration boundaries.
 
+## Request-local fetch deadlines
+
+`request-timeout.ts` adjusts native fetch's transport for a caller that already
+enforces a finite total deadline. Node delegates to fetch's own dispatcher with
+per-request header and body timeouts. Bun lets the caller's signal bound the
+request. Native fetch still decides the proxy and bypass rules, and the helper
+does not install a dispatcher or alter unrelated requests.
+
 ## luxon
 
 `luxon.ts` hands the server's own modules luxon's `DateTime` and `IANAZone`

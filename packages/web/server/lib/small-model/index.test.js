@@ -299,6 +299,14 @@ describe('generateSmallModelText', () => {
       });
   });
 
+  it('completes a request with a custom budget through the OpenCode client', async () => {
+    state.generateDelayMs = 20;
+    const signal = AbortSignal.timeout(360_000);
+    await expect(generateSmallModelText({ prompt: 'hi', directory: '/proj', timeoutMs: 360_000, signal }))
+      .resolves.toMatchObject({ text: 'generated' });
+    expect(state.requests.filter((entry) => entry.path === '/api/experimental/generate/text')).toHaveLength(1);
+  });
+
   it('sends the prompt to /api/generate on the resolved model', async () => {
     const result = await generateSmallModelText({ prompt: 'summarize this', directory: '/proj' });
 

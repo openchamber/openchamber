@@ -117,10 +117,13 @@ Auto. There is no env gate — the feature shipped dark behind
 - A Jev call fails as a timeout whatever the endpoint does next: after
   `JEV_TIMEOUT_MS` (4 s) where a send or a permission waits for it, and after
   `JEV_BACKGROUND_TIMEOUT_MS` (15 s) in the checks after a turn (session work,
-  goals). At most one timed-out request per endpoint URL and model
-  stays open in the process, across routing, session work and goals, and it is
+  goals). Outside Goal, at most one timed-out request per endpoint URL and model
+  stays open in the process, across routing and session work, and it is
   aborted at `JEV_LINGER_MS` (5 minutes) from its start. Its answer is never
   used.
+- The Goal audit passes a cancellation signal and, for Custom, the remaining
+  budget as `timeoutMs`. Jev uses that budget on the request's transport as well.
+  Goal checks abort on timeout so fallback never starts beside a lingering check.
 - The routing and safety-net questions send `ROUTING_INSTRUCTIONS` and
   `SAFETY_CATEGORY_INSTRUCTIONS` as one string each, the same form as the Test
   probe. TypeSafe and Ollama's `kev` runner accept a list for `instructions`,

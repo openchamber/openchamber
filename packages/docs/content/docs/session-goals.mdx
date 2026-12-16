@@ -61,6 +61,10 @@ While a goal is active, the per-turn "agent is ready" notifications are suppress
 
 In **Settings → Chat → Goal** you can set a default token budget for new goals. When a goal reaches its budget it stops as "budget reached" instead of spending more — you can raise the budget and resume from the goal dialog.
 
+## Progress check deadline
+
+In **Settings → Chat → Assistance → Goal**, **Progress check wait** controls how long OpenChamber waits for the model that checks a goal's progress after each turn. **Default** keeps the built-in limits. **Custom** sets one limit for the check and its fallback, from 1 to 3600 seconds. OpenCode, the connection or the provider can still end a request sooner. Pausing, stopping or editing the goal cancels the current check.
+
 ## Keep in mind
 
 - The goal loop runs in the OpenChamber server, not in your browser tab. Close the tab, lock the phone — the agent keeps working, and you get a notification when the goal settles. The server (desktop app or `openchamber` process) must stay running.

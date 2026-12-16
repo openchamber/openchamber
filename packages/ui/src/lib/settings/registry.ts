@@ -17,7 +17,7 @@ import { useInputHistoryStore } from '@/stores/useInputHistoryStore';
 import { useMessageQueueStore } from '@/stores/messageQueueStore';
 import { STT_PROMPT_MAX_LENGTH, readTranscriptionPrompt, setTranscriptionPrompt } from '@/stores/useTranscriptionPromptStore';
 import { useUIStore, type DocumentAttachBehavior, type FileEditorKeymap, type ImageExportTarget, type LargeTextPasteBehavior } from '@/stores/useUIStore';
-import { isSessionGoalMaxAutoTurns } from '@/lib/sessionGoalTurnLimit';
+import { isSessionGoalAuditTimeoutSeconds, isSessionGoalMaxAutoTurns } from '@/lib/sessionGoalTurnLimit';
 import { z } from 'zod';
 import {
   fromSchema,
@@ -94,6 +94,7 @@ export type SettingsFieldSpec<T> = {
   ui?: SettingsUiBinding<T>;
   perSurface?: true;
   surfaces?: readonly SettingsSurface[];
+  defaultOnRead?: true;
   adopt?: 'bootstrap-only';
   derived?: true;
   secret?: true;
@@ -539,6 +540,8 @@ export const SETTINGS_REGISTRY = {
     parse: fromSchema(z.number().refine(isSessionGoalMaxAutoTurns)),
     ui: uiStore('sessionGoalMaxAutoTurns', (v) => useUIStore.getState().setSessionGoalMaxAutoTurns(v)),
   }),
+  sessionGoalAuditTimeout: field({ scope: 'profile', surfaces: ['web', 'desktop', 'mobile'], defaultOnRead: true, parse: parseOneOf(['default', 'custom']), ui: uiStore('sessionGoalAuditTimeout', (v) => useUIStore.getState().setSessionGoalAuditTimeout(v)) }),
+  sessionGoalAuditTimeoutSeconds: field({ scope: 'profile', surfaces: ['web', 'desktop', 'mobile'], defaultOnRead: true, parse: fromSchema(z.number().refine(isSessionGoalAuditTimeoutSeconds)), ui: uiStore('sessionGoalAuditTimeoutSeconds', (v) => useUIStore.getState().setSessionGoalAuditTimeoutSeconds(v)) }),
   sessionGoalDefaultBudgetEnabled: field({ scope: 'profile', parse: parseBoolean, ui: uiStore('sessionGoalDefaultBudgetEnabled', (v) => useUIStore.getState().setSessionGoalDefaultBudgetEnabled(v)) }),
   sessionGoalDefaultBudget: field({ scope: 'profile', parse: parsePositiveInteger, ui: uiStore('sessionGoalDefaultBudget', (v) => useUIStore.getState().setSessionGoalDefaultBudget(v)) }),
   ...SESSION_COST_FIELDS,
@@ -702,11 +705,12 @@ const isSameValue = (left: SettingsValue, right: SettingsValue): boolean => {
   return JSON.stringify(left) === JSON.stringify(right);
 };
 
-export const applySettingsToStores = (snapshot: DesktopSettings): void => {
+export const applySettingsToStores = (snapshot: DesktopSettings, source?: 'read'): void => {
   for (const key of SETTINGS_KEYS) {
     const spec = specOf(key);
     if (!spec.ui) continue;
-    const value = snapshot[key] === undefined && spec.scope === 'instance' ? spec.ui.initial?.() : snapshot[key];
+    const useInitial = spec.scope === 'instance' || (source === 'read' && spec.defaultOnRead);
+    const value = snapshot[key] === undefined && useInitial ? spec.ui.initial?.() : snapshot[key];
     if (value === undefined) continue;
     if (isSameValue(spec.ui.read(), value)) continue;
     spec.ui.write(value, snapshot);

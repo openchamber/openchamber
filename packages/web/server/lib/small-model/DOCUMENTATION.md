@@ -273,7 +273,10 @@ structured-output retries together. The deadline is a hang guard, not a
 pace-setter: prefill dominates, and issue #5017 measured local-model prefill at
 94-187 tok/s on 4 GB-VRAM hardware (~10.6 ms/token worst observed), so 40 ms/token
 is ~4x headroom that also absorbs the answer decode and one structured-output
-retry. A blown deadline (not caller cancellation) throws `504` with
+retry. Goal's Custom audit passes both its remaining budget and the shared
+abort signal. The SDK fetch keeps that budget on the server-to-OpenCode
+transport; OpenCode and the provider keep their own deadlines.
+A blown generation deadline throws `504` with
 `code: 'generation-timeout'`, naming the model and the budget; the route maps it
 to that message instead of the generic "choose another model" text. The check
 reads the deadline signal, whose reason is always the timeout, because a

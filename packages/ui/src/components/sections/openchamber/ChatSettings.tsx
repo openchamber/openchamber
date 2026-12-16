@@ -35,7 +35,7 @@ import { ChatImageSettingsSection } from './ChatImageSettings';
 
 import { MessageSearchSettings } from './MessageSearchSettings';
 import { SelectionQuickRepliesField } from './SelectionQuickRepliesField';
-import { SessionGoalCheckerField, SessionGoalMaxTurnsField } from './SessionGoalCheckerField';
+import { SessionGoalAuditTimeoutField, SessionGoalCheckerField, SessionGoalMaxTurnsField } from './SessionGoalCheckerField';
 import { chatSettingsTabAnchors, useChatSettingsTabStore, type ChatSettingsTab } from './chatSettingsTabs';
 
 type ChipOption<T extends string> = { id: T; labelKey: I18nKey };
@@ -690,6 +690,7 @@ const AssistanceTab: React.FC = () => {
           <div>
             <SessionGoalCheckerField disabled={!sessionGoalEnabled} />
             <SessionGoalMaxTurnsField disabled={!sessionGoalEnabled} />
+            <SessionGoalAuditTimeoutField disabled={!sessionGoalEnabled} />
             <SettingsFieldRow
               label={(
                 <SettingsCheckboxRow

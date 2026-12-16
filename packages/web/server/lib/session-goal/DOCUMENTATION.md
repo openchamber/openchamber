@@ -242,6 +242,11 @@ before touching the filesystem). Rationale: metadata rides every
     - terminal checks, cheapest first: assistant turn error → `blocked`;
       `tokensUsed >= tokenBudget` → `budgetLimited`;
       `turnsUsed >= ` the turn limit (Settings → Goal, `sessionGoalMaxAutoTurns`, 1–200, default 20; read on every tick) → `blocked`;
+    - the progress audit's deadline is Settings → Goal, `sessionGoalAuditTimeout` (`default` or `custom`) with
+      `sessionGoalAuditTimeoutSeconds` (1–3600), read on every tick. `default` keeps today's deadlines (15 s on the
+      classifier path, the prompt-size budget on the small-model path); `custom` sets one
+      budget for the primary check and any fallback, starting at 60 s if only
+      the mode was saved;
     - error classification is independent of `finish`: `aborted` and `MessageAbortedError`
       keeps the pause/resume behavior; only a `finish: "length"` with no
       error, or `MessageOutputLengthError`, is an in-progress truncation that
@@ -590,3 +595,20 @@ The predicate also rejects a retry window invalidated by a goal change, session
 status event, user abort or runtime stop.
 A rejected write returns `false` and emits no settlement notification. Direct
 OpenCode writes outside this store still lack a cross-process compare-and-set.
+
+### Why the audit deadline is configurable and not longer by default
+
+A local, single-slot evaluator endpoint queues the audit behind other work for
+longer than the default deadline (#7383). Custom gives the goal audit a single
+budget. It starts before evaluator selection, and fallback receives only the
+remaining time after an early failure or unusable answer. A goal's Jev request
+does not linger after a timeout. The connection to OpenCode or the classifier
+uses a request-local transport deadline for Custom; upstream providers and
+proxies may still end a request sooner. Default keeps the built-in budgets.
+
+Pausing, stopping, clearing or editing the goal invalidates the current audit.
+Its signal aborts the evaluator request, and a late answer cannot settle the
+goal or start fallback. Only audit failures or expiration count toward the
+two-failure rule. Expiration or cancellation stops waiting for the classifier
+endpoint without cancelling the underlying credential read. A late lookup
+cannot start an evaluator or keep the next tick parked.

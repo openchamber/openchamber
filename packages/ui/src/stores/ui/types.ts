@@ -48,6 +48,7 @@ export type ImageExportTarget = 'file' | 'clipboard' | 'both';
 export type ChatWidth = 'default' | 'wider' | 'full';
 
 export type SessionGoalChecker = 'classifier' | 'small-model';
+import type { SessionGoalAuditTimeout } from '@/lib/sessionGoalTurnLimit';
 
 export type ContextPanelTab = {
   id: string;
@@ -206,6 +207,8 @@ export interface UIStore {
   sessionGoalEnabled: boolean;
   sessionGoalChecker: SessionGoalChecker;
   sessionGoalMaxAutoTurns: number;
+  sessionGoalAuditTimeout: SessionGoalAuditTimeout;
+  sessionGoalAuditTimeoutSeconds: number;
   sessionGoalDefaultBudgetEnabled: boolean;
   sessionGoalDefaultBudget: number;
   collapsibleThinkingBlocks: boolean;
@@ -495,6 +498,8 @@ export interface UIStore {
   setSessionGoalEnabled: (value: boolean) => void;
   setSessionGoalChecker: (value: SessionGoalChecker) => void;
   setSessionGoalMaxAutoTurns: (value: number) => void;
+  setSessionGoalAuditTimeout: (value: SessionGoalAuditTimeout) => void;
+  setSessionGoalAuditTimeoutSeconds: (value: number) => void;
   setSessionGoalDefaultBudgetEnabled: (value: boolean) => void;
   setSessionGoalDefaultBudget: (value: number) => void;
   setCollapsibleThinkingBlocks: (value: boolean) => void;
