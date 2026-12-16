@@ -69,6 +69,36 @@ The bundle splits into chunks, and an entry's statically imported chunks run bef
 
 `ffi-rs`, FFF's binary finder, photon's wasm loader and Turndown look for files next to their own package at run time, which a bundle no longer has; `jsonc-parser`'s `main` is a UMD build that requires its parts at run time. The plugin in `prepare-opencode-server.mjs` makes the same rewrites as OpenCode's Node build (`packages/cli/vite.node.config.ts`) and takes `jsonc-parser`'s ESM entry, so each loader reads the staged file or bundled module instead.
 
+### Why the bundled server releases Windows worktrees after Git unregisters them
+
+OpenCode's `worktree_remove` and a terminal's `git worktree remove` bypass
+OpenChamber's Git routes. Git for Windows can remove the registration but
+fail to delete the directory because a local MCP server still runs there.
+OpenCode then treats the missing repository as a reason to require force.
+
+`worktreeReleasePlugin` runs after a move has committed, whether applied
+immediately or by a running session at its next step. Only the last
+unarchived session leaving a linked checkout releases its locations. Open
+terminals and client connections that retain a location keep it running.
+The watch on Git's registration stays outside the checkout after the move
+so a later terminal removal also clears OpenCode's saved entry.
+
+For removal without a move, a clean status or explicit force lets the
+tool release the open folder first. This keeps Git from stopping halfway
+through a checkout when an MCP server runs in a subdirectory. Git still
+decides whether removal is allowed. On failure the service checks the missing `.git` marker and a
+successful listing of the primary checkout before recovering. For external
+Git, both the registration and the marker must disappear. Git can
+already have printed a permission error by the time the watch fires.
+
+Release only local locations at or below that checkout. Use `rmdir` on
+empty directories left on their paths, never recursive deletion. A
+replacement directory keeps its contents. If another process still holds
+the folder, the tool reports the leftover and drops the stale Git entry.
+When updating OpenCode, check `session/move`, `session/execution`, `instance`, `worktree` and the built-in
+tool's `removeFailure` together. Drop the patch when upstream covers
+both removal paths. External OpenCode binaries do not use this bundle.
+
 ### Why the server closes a Windows folder watch itself
 
 On Windows, `fs.watch` on a folder that is then deleted reports the folder's own absolute path without end, in Node and in Bun, and takes a whole core, mostly in the kernel (measured on 2026-11-25: Node 24.20, Bun 1.4.3, OpenCode 2.3.0). OpenCode watches `.git` and the parents of its config files this way, so deleting a project or worktree it has open was enough. `windows-folder-watch.mjs` wraps `fs.watch` before OpenCode loads and closes the watch at the first such event; ordinary events carry a relative name. A folder recreated at the same path is not watched again by that subscription, which matches a deleted folder on other platforms. Turning OpenCode's watcher off instead (`OPENCODE_DISABLE_FILEWATCHER`) would lose live config, skill and branch updates. The wrapper works on Node, which runs the bundle, and leaves watches with a non-UTF-8 encoding alone, where a relative name can decode to an absolute-looking one. An OpenCode the app does not bundle, including the Bun CLI, is not covered.

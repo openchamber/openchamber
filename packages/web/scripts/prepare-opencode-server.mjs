@@ -65,6 +65,72 @@ const claudeAgentSdkPlugin = (sdkEntry) => ({
   },
 });
 
+const worktreeReleasePlugin = (rewritten) => ({
+  name: 'opencode-windows-worktrees',
+  setup(build) {
+    build.onResolve({ filter: /^openchamber:windows-worktrees$/ }, () => ({ path: path.join(webRoot, 'opencode-server', 'windows-worktrees.mjs') }));
+    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]instance\.js$/ }, async (args) => {
+      const code = await Bun.file(args.path).text();
+      const boot = 'Layer.tap(() => Effect.logInfo("location services booted",';
+      if (!code.includes(boot)) throw new Error('Cannot find OpenCode location boot');
+      rewritten.add('boot');
+      return {
+        loader: 'js',
+        contents: `import { Service as OCWorktree } from "./worktree.js";
+import { Service as OCLocation } from "./location.js";
+import { Service as OCLifecycle } from "./location-lifecycle.js";
+import { Service as OCShell } from "./shell.js";
+import { Service as OCPty } from "./pty.js";\n${code}`
+          .replace(boot, `Layer.tap((context) => process.platform === "win32" && options.host && !ref.workspaceID
+            ? Context.get(options.host.context, OCWorktree).windows?.observe(Context.get(context, OCLocation), {
+                lifecycle: Context.get(context, OCLifecycle),
+                shell: Context.get(context, OCShell),
+                pty: Context.get(context, OCPty),
+              }) ?? Effect.void
+            : Effect.void), ${boot}`),
+      };
+    });
+    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async (args) => {
+      const code = await Bun.file(args.path).text();
+      const moved = 'Moved: (result) => drain(sessionID, result.at, promotable),';
+      const children = 'const children = yield* store.list({ directory: session.location.directory, parentID: session.id });';
+      if (code.includes(moved) || (code.includes('Effect.fn("SessionMove.move")') && code.includes(children))) {
+        const release = 'afterWorktreeMove(Effect, bus, store, session)';
+        rewritten.add(code.includes(moved) ? 'active' : 'idle');
+        return {
+          loader: 'js',
+          contents: `import { afterWorktreeMove } from "openchamber:windows-worktrees";\n${code}`
+            .replace(moved, `Moved: (result) => ${release}.pipe(Effect.andThen(() => drain(sessionID, result.at, promotable))),`)
+            .replace(children, `if (!admitted) yield* ${release};\n${children}`),
+        };
+      }
+      const failure = 'function removeFailure(directory, error) {';
+      if (code.includes(failure) && code.includes('it has modified or untracked files.')) {
+        rewritten.add('failure');
+        return {
+          loader: 'js',
+          contents: `import { leftoverMessage } from "openchamber:windows-worktrees";\n${code}`
+            .replace(failure, `${failure}\n  if (error.message === leftoverMessage) return directory + ": " + leftoverMessage;`),
+        };
+      }
+      const remove = 'const remove = Effect.fn("Worktree.remove")';
+      if (!code.includes(remove)) return undefined;
+      const call = 'const removed = yield* strategy.remove({';
+      const service = 'list: Effect.fn("Worktree.list")';
+      if (!code.includes(call) || !code.includes(service)) throw new Error('Cannot find OpenCode worktree strategy removal');
+      rewritten.add('remove');
+      return {
+        loader: 'js',
+        contents: `import { windowsWorktrees } from "openchamber:windows-worktrees";\n${code}`
+          .replace(remove, `const windows = process.platform === "win32" && local ? yield* windowsWorktrees({ Effect, bus, locations, ops, changed, Worktree, processService, ChildProcess }) : undefined;\n${remove}`)
+          .replace(call, `const removeCheckout = windows ? (request) => windows.remove(row, strategy, request) : (request) => strategy.remove(request);
+    const removed = yield* removeCheckout({`)
+          .replace(service, `windows, ${service}`),
+      };
+    });
+  },
+});
+
 const headWatchPlugin = (rewritten) => ({
   name: 'opencode-head-watch',
   setup(build) {
@@ -421,6 +487,7 @@ export const bundleOpenCodeServer = async ({
   const claudeAgentSdkEntry = path.join(claudeAgentSdkDir, readManifest(claudeAgentSdkDir).exports['.'].default);
 
   const headWatches = new Set();
+  const worktreeReleases = new Set();
   const mcpPoolCwds = new Set();
   const generateLocations = new Set();
   const preserveRevertFiles = new Set();
@@ -445,6 +512,7 @@ export const bundleOpenCodeServer = async ({
     plugins: [
       claudeAgentSdkPlugin(claudeAgentSdkEntry),
       headWatchPlugin(headWatches),
+      worktreeReleasePlugin(worktreeReleases),
       mcpPoolCwdPlugin(mcpPoolCwds),
       generateLocationPlugin(generateLocations),
       pluginOptionsPlugin(rewrittenPluginOptions, path.join(webRoot, 'opencode-server', 'plugin-secrets.mjs')),
@@ -461,6 +529,7 @@ export const bundleOpenCodeServer = async ({
     throw new Error('Bundling the OpenCode server failed');
   }
   if (headWatches.size === 0) throw new Error('Failed to rewrite the HEAD watch');
+  if (worktreeReleases.size !== 5) throw new Error('Failed to bundle Windows worktree release');
   if (preserveRevertFiles.size !== 6) throw new Error('Failed to bundle conversation-only revert staging');
   if (generateLocations.size === 0) throw new Error('Failed to rewrite GenerateHandler location resolution');
   if (clientTlsAgents.size === 0) throw new Error('Failed to keep the client-certificate agent on HTTP/1.1');
