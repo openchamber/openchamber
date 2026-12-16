@@ -993,7 +993,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
         {isLoading ? (
           <div className="pointer-events-none absolute inset-x-0 top-0 h-0.5 overflow-hidden"><div className="h-full w-1/3 bg-[var(--primary)]" /></div>
         ) : null}
-        <BrowserAuthPrompt webview={webviewElement} />
+        <BrowserAuthPrompt webview={webviewElement} visible={visible} />
       </div>
     </div>
   );
