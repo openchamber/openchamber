@@ -149,21 +149,51 @@ export function createCostSnapshot(sessionId: string | null, unloaded = getUnloa
   };
 }
 
+type CostReader = ReturnType<typeof createCostSnapshot>;
+type MountedReader = { read: CostReader; subscribers: number };
+type CostScope = Pick<ReturnType<typeof useSyncRuntime>['childStores'], 'children'>;
+const mountedReaders = new WeakMap<CostScope, Map<string, MountedReader>>();
+
+export function createCostConsumer(scope: CostScope, sessionId: string | null, unloaded = getUnloadedChildIds) {
+  let local = createCostSnapshot(sessionId, unloaded);
+  return {
+    read: (...args: Parameters<CostReader>) => {
+      const shared = sessionId ? mountedReaders.get(scope)?.get(sessionId) : undefined;
+      return (shared?.read ?? local)(...args);
+    },
+    mount: () => {
+      if (!sessionId) return () => {};
+      const readers = mountedReaders.get(scope) ?? new Map<string, MountedReader>();
+      mountedReaders.set(scope, readers);
+      const entry = readers.get(sessionId) ?? { read: local, subscribers: 0 };
+      local = entry.read;
+      readers.set(sessionId, entry);
+      entry.subscribers++;
+      return () => {
+        if (--entry.subscribers === 0) readers.delete(sessionId);
+        if (!readers.size) mountedReaders.delete(scope);
+      };
+    },
+  };
+}
+
 export function useSubagentCostRollup(sessionId: string | null): SubagentCostRollup {
   const { childStores } = useSyncRuntime();
+  const consumer = React.useMemo(() => createCostConsumer(childStores, sessionId), [childStores, sessionId]);
   const getSnapshot = React.useMemo(() => {
-    const read = createCostSnapshot(sessionId);
+    const { read } = consumer;
     return () => {
       const next = Array.from(childStores.children, ([directory, store]) => [directory, store.getState().session] as const);
       return read(useGlobalSessionsStore.getState(), next, readDeferredGlobalUpdates(), getRuntimeKey(), getChildLinkVersion());
     };
-  }, [childStores, sessionId]);
+  }, [childStores, consumer]);
   const subscribe = React.useCallback((notify: () => void) => {
     const stops = [
+      consumer.mount(),
       useGlobalSessionsStore.subscribe(notify), subscribeDeferredGlobalUpdates(notify), subscribeChildLinks(notify),
       childStores.subscribeAllSelected((state) => state.session, notify),
     ];
     return () => stops.forEach(stop => stop());
-  }, [childStores]);
+  }, [childStores, consumer]);
   return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
