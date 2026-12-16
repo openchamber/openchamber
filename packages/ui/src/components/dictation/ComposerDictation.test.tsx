@@ -17,7 +17,8 @@ mock.module('@/hooks/useDictation', () => ({
             status, partialTranscript: '', duration: 0, error: null, errorReason: null,
             subscribeLevel: () => () => {},
             startDictation: async () => { starts.push(id); setStatus('recording'); },
-            confirmDictation: async () => {
+            confirmDictation: async (onAccepted?: () => void) => {
+                onAccepted?.();
                 setStatus('uploading');
                 completions.push(() => { setStatus('idle'); options.onTranscript?.('transcript'); });
                 return null;

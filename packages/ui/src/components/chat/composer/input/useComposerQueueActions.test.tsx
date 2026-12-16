@@ -112,6 +112,7 @@ function Probe({ session }: { session: Session }) {
         },
         referenceDrafts: { setLinkedReferencesFor: () => {}, updateLinkedReferencesFor: () => {}, updateLinkedReferences: () => {} },
         preferences: { isMobile: false },
+        mobileShell: { mobileShell: { holdSend: () => {} } },
     });
     sendHandlers.handleQueueMessageRef.current = queueActions.handleQueueMessage;
     return null;

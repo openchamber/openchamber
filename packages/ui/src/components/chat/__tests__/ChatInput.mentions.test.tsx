@@ -132,6 +132,9 @@ const { getSyncChildStores } = await import('@/sync/sync-refs');
 const { rememberEffort } = await import('@/lib/modelEfforts');
 const { useSelectionStore } = await import('@/sync/selection-store');
 const { useUIStore } = await import('@/stores/useUIStore');
+const { observeNativeKeyboardHeight } = await import('@/lib/hardwareKeyboard');
+const dictationAudio = await import('@/lib/dictation/use-dictation-audio-source');
+const { DictationStreamSender } = await import('@/lib/dictation/dictation-stream-sender');
 const { useMessageQueueStore, getMessageQueueKey } = await import('@/stores/messageQueueStore');
 const { isQueuedDelivered } = await import('@/stores/messageQueuePanels');
 const { registerRuntimeAPIs } = await import('@/contexts/runtimeAPIRegistry');
@@ -681,6 +684,193 @@ test('a Send click before the editor read the last committed character sends it 
       expect(send.mock.calls.length).toBe(2);
       expect(send.mock.calls[1]?.[0].text).toBe('日本\n\nfirst message');
       expect(view.state.doc.toString()).toBe('');
+    });
+  } finally {
+    send.mockRestore();
+  }
+});
+
+const withPhoneComposer = async (run: (composer: Composer) => Promise<void>) => {
+  // SAFETY: the shell reads window.Capacitor to tell the native app from a browser page, as the iOS shell provides it.
+  const host = window as typeof window & { Capacitor?: unknown };
+  const isMobile = useUIStore.getState().isMobile;
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  browser.happyDOM.setViewport({ width: 390, height: 844 });
+  try {
+    await withComposer(async (composer) => {
+      const { container } = composer;
+      useUIStore.setState({ isMobile: true });
+      host.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'ios' };
+      observeNativeKeyboardHeight(336);
+      document.documentElement.classList.add('oc-keyboard-open');
+      await settle();
+      await act(async () => container.querySelector<HTMLButtonElement>('[data-composer-morph-prompt]')!.click());
+      await settle();
+      await run(composer);
+    });
+  } finally {
+    useUIStore.setState({ isMobile });
+    document.documentElement.classList.remove('oc-keyboard-open');
+    browser.happyDOM.setViewport(viewport);
+    Reflect.deleteProperty(host, 'Capacitor');
+  }
+};
+
+const hideNativeKeyboard = () => window.dispatchEvent(new CustomEvent('oc:keyboard-intent', { detail: { open: false } }));
+
+const composeOnPhone = async (container: HTMLElement) => {
+  const content = container.querySelector<HTMLElement>('.cm-content')!;
+  const view = EditorView.findFromDOM(content)!;
+  const ime = compose(content);
+  await ime.start();
+  await ime.write('世');
+  await settle();
+  return () => {
+    content.blur();
+    content.dispatchEvent(new FocusEvent('blur'));
+    holdDomReadForAFrame(view);
+    content.querySelector('.cm-line')!.textContent = '世界';
+    content.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: '世界' }));
+    content.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '世界' }));
+    expect(view.state.doc.toString()).toBe('世');
+  };
+};
+
+const tapSendOnPhone = (setup: (sessionId: string) => Promise<void>, check: (container: HTMLElement) => void) =>
+  withPhoneComposer(async ({ container, sessionId }) => {
+    await setup(sessionId);
+    await settle();
+    const commitInput = await composeOnPhone(container);
+    await act(async () => {
+      commitInput();
+      container.querySelector<HTMLButtonElement>('button[aria-label="Send message"], button[aria-label="Queue message"]')!.click();
+      hideNativeKeyboard();
+    });
+    await settle();
+    check(container);
+  });
+
+const expectComposerCollapsedToPill = (container: HTMLElement) => {
+  expect(container.querySelector('.cm-content')).toBeNull();
+  expect(container.querySelector('[data-composer-morph-prompt]')).not.toBeNull();
+};
+
+test('on a phone, a Send tap that commits an input method sends once the editor has read it, then the composer collapses', async () => {
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
+  try {
+    await tapSendOnPhone(async () => {}, (container) => {
+      expect(send.mock.calls.length).toBe(1);
+      expect(send.mock.calls[0]?.[0].text).toBe('世界');
+      expectComposerCollapsedToPill(container);
+    });
+  } finally {
+    send.mockRestore();
+  }
+});
+
+test('on a phone, a Send tap that queues a follow-up while an input method commits queues it once the editor has read it', async () => {
+  const queued: string[] = [];
+  const add = spyOn(useMessageQueueStore.getState(), 'addToQueue').mockImplementation(async (_target, message) => { queued.push(message.content); });
+  const { followUpBehavior } = useMessageQueueStore.getState();
+  try {
+    await tapSendOnPhone(async (sessionId) => {
+      useMessageQueueStore.setState({ followUpBehavior: 'queue' });
+      getSyncChildStores().ensureChild(DIRECTORY, { bootstrap: false }).setState({ session_status: { [sessionId]: { type: 'busy' } } });
+    }, (container) => {
+      expect(queued).toEqual(['世界']);
+      expectComposerCollapsedToPill(container);
+    });
+  } finally {
+    await act(async () => useMessageQueueStore.setState({ followUpBehavior }));
+    add.mockRestore();
+  }
+});
+
+const withPhoneDictation = async (run: (composer: Composer, finishAudioStop: () => void) => Promise<void>) => {
+  const { dictationEnabled } = useConfigStore.getState();
+  let finishAudioStop!: () => void;
+  const audioStop = new Promise<void>((resolve) => { finishAudioStop = resolve; });
+  const audio = {
+    start: async () => true,
+    stop: () => audioStop,
+    subscribeLevel: () => () => {},
+  };
+  const capture = spyOn(dictationAudio, 'useDictationAudioSource');
+  capture.mockReturnValue(audio);
+  const supported = spyOn(dictationAudio, 'isDictationCaptureSupported');
+  supported.mockReturnValue(true);
+  const restart = spyOn(DictationStreamSender.prototype, 'restartStream').mockResolvedValue(undefined);
+  const sequence = spyOn(DictationStreamSender.prototype, 'getFinalSeq');
+  sequence.mockReturnValue(0);
+  const transcript = spyOn(DictationStreamSender.prototype, 'finish').mockResolvedValue({ dictationId: 'test', text: 'dictated' });
+  useConfigStore.setState({ dictationEnabled: true });
+  try {
+    await withPhoneComposer(async (composer) => {
+      const form = composer.container.querySelector('form')!;
+      try {
+        await act(async () => window.dispatchEvent(new CustomEvent('openchamber:dictation-toggle', { detail: { composer: form, startOnly: true } })));
+        await run(composer, finishAudioStop);
+      } finally {
+        await act(async () => finishAudioStop());
+      }
+    });
+  } finally {
+    useConfigStore.setState({ dictationEnabled });
+    transcript.mockRestore();
+    sequence.mockRestore();
+    restart.mockRestore();
+    supported.mockRestore();
+    capture.mockRestore();
+  }
+};
+
+test('two mobile Insert and send taps while audio stops send one transcript and let the composer collapse', async () => {
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
+  try {
+    await withPhoneDictation(async ({ container }, finishAudioStop) => {
+      const content = container.querySelector<HTMLElement>('.cm-content')!;
+      const confirm = container.querySelector<HTMLButtonElement>('button[aria-label="Insert and send"]')!;
+      await act(async () => {
+        confirm.click();
+        confirm.click();
+        content.blur();
+        content.dispatchEvent(new FocusEvent('blur'));
+        hideNativeKeyboard();
+      });
+      expect(send).not.toHaveBeenCalled();
+      expect(container.querySelector('.cm-content')).toBe(content);
+      await act(async () => finishAudioStop());
+      await settle();
+      expect({
+        sends: send.mock.calls.length,
+        text: send.mock.calls[0]?.[0].text,
+        editorClosed: container.querySelector('.cm-content') === null,
+        pillVisible: container.querySelector('[data-composer-morph-prompt]') !== null,
+      }).toEqual({ sends: 1, text: 'dictated ', editorClosed: true, pillVisible: true });
+    });
+  } finally {
+    send.mockRestore();
+  }
+});
+
+test('mobile dictation cleanup leaves an ordinary Send holding the editor until it reads the committed text', async () => {
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
+  try {
+    await withPhoneDictation(async ({ container }) => {
+      const discard = container.querySelector<HTMLButtonElement>('button[aria-label="Discard dictation"]')!;
+      const commitInput = await composeOnPhone(container);
+      await act(async () => {
+        commitInput();
+        container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        discard.click();
+      });
+      expect(container.querySelector('button[aria-label="Discard dictation"]')).toBeNull();
+      expect(send).not.toHaveBeenCalled();
+      await act(async () => hideNativeKeyboard());
+      expect(container.querySelector('.cm-content')).not.toBeNull();
+      await settle();
+      expect(send.mock.calls.map(([message]) => message.text)).toEqual(['世界']);
+      expectComposerCollapsedToPill(container);
     });
   } finally {
     send.mockRestore();
