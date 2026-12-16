@@ -40,6 +40,10 @@ The webview renders the shared OpenChamber UI inside a VS Code webview frame. `m
 
 ## Decisions
 
+### Why models.dev logos use the webview fetch
+
+Only `GET https://models.dev/api.json` goes to the host's metadata bridge. Logo GETs keep the browser's image response and abort signal so the renderer can bound, decode and cache their bytes.
+
 ### Why the webview projects remotes as a System binding and not providers
 
 VS Code has no source-control binding store and manages Git hosting providers itself. Shared Git surfaces read a repository context and a binding before any network operation, so the webview builds a ready System-transport binding from the repository's remotes and system Git transfers with the user's own credentials. Provider operations stay unsupported and never reach the OpenCode proxy. The GitHub identity gives shared auth consumers an explicit checked state.

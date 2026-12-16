@@ -220,7 +220,7 @@ React keeps content that replaces a fallback hidden for at least 300 ms. Loading
 
 ### Why the provider logo glob is failable
 
-Vite rewrites `import.meta.glob` at build time; a runtime without that transform, such as the Bun test runner, throws on the call. Keeping the call failable lets the hook fall back to the remote logo URL.
+Vite rewrites `import.meta.glob` at build time; a runtime without that transform, such as the Bun test runner, throws on the call. When the glob is unavailable, the source lookup still resolves a remote URL. Mounted logos subscribe by that URL through `providerLogoCache`; speculative preloads only warm bundled assets.
 
 ### Why brand aliases stay out of the extension logo lookup
 

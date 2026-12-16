@@ -1361,7 +1361,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     return response;
   }
 
-  if (targetUrl && targetUrl.hostname.includes('models.dev')) {
+  if (targetUrl?.origin === 'https://models.dev' && pathname === '/api.json' && method === 'GET') {
     try {
       const data = await sendBridgeMessage('api:models/metadata');
       return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });

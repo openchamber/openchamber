@@ -13,7 +13,7 @@ import {
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
-import { useProviderLogo } from '@/hooks/useProviderLogo';
+import { providerLogoSources } from '@/hooks/useProviderLogo';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -109,7 +109,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
   const logoProviderId = form.providerID.trim() || 'custom';
   const savedId = form.providerID.trim();
   const canOpenSaved = remote && directory && existingProviderIDs.has(savedId) && providerCreationAttempt(directory, savedId).pending();
-  const logo = useProviderLogo(remote ? '' : logoProviderId);
+  const { localLogoSrc, remoteLogoSrc } = providerLogoSources(logoProviderId);
   const storedLogo = useUIStore((state) => !remote && state.customProviderLogos[logoProviderId]);
   const pickedLogoFile = form.logo instanceof File ? form.logo : null;
   const [pickedLogoUrl, setPickedLogoUrl] = React.useState<string | null>(null);
@@ -384,7 +384,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
               aria-pressed={form.icon === null}
               onClick={() => setForm((previous) => ({ ...previous, icon: null }))}
             >
-              {!remote && logo.hasLogo
+              {!remote && (localLogoSrc || remoteLogoSrc)
                 ? <ProviderLogo providerId={logoProviderId} className="size-4" ignoreCustomIcon />
                 : <Icon name="checkbox-blank-circle" className="size-4 text-muted-foreground" />}
             </Button>

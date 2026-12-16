@@ -72,10 +72,11 @@ existing sheet and menu primitives only when requested.
 
 ### Why most model marks are native
 
-Bundled, remote and custom icon marks need only the shared source lookup and
-an image error listener. Uploaded and guest marks keep `ProviderLogo` for its
-runtime asset loader, object URL lifetime and fallback behavior. Both renderers
-use the same facts fitting logic and refit on changes in text, size or fonts.
+The native footer draws bundled and custom marks directly. It subscribes to
+`providerLogoCache` for decoded remote marks, so rows share the React renderer's
+retry and recovery work without mounting an island. Uploaded and guest marks
+keep `ProviderLogo` for its runtime asset loader, object URL lifetime and
+fallback behavior. Both renderers refit facts when text, size or fonts change.
 
 ### Why some island hosts use `display: contents`
 

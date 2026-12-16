@@ -4,6 +4,7 @@ import { AgentModelIcon } from '../../../message/body/AgentModelIcon';
 import { customProviderIconName } from '@/lib/customProviderIcons';
 import { providerLogoUploadSupported } from '@/lib/customProviderLogos';
 import { providerLogoIds, providerLogoSources } from '@/hooks/useProviderLogo';
+import { getCachedProviderLogo, subscribeProviderLogo } from '@/lib/providerLogoCache';
 import { cn } from '@/lib/utils';
 import { shallow } from 'zustand/shallow';
 import { fitFacts, observeFactsResizes } from '../../../message/useFactsFit';
@@ -36,6 +37,12 @@ export function createAssistantFacts(root: HTMLElement) {
     let effortNodes: Node[] = [];
     let fittedText: string | null = null;
     let cancelFit: (() => void) | null = null;
+    let cancelCacheSubscription: (() => void) | undefined;
+
+    const clearCacheSubscription = () => {
+        cancelCacheSubscription?.();
+        cancelCacheSubscription = undefined;
+    };
 
     function updateLogo(provider: string | undefined, agentName: string | undefined, context: NativeContext) {
         const env = context.assistant?.controls;
@@ -45,6 +52,7 @@ export function createAssistantFacts(root: HTMLElement) {
         const color = env?.agentColor?.(agentName).color;
         const key = [provider, agentName, color, uploaded, custom, guest];
         if (shallow(logoKey, key)) return;
+        clearCacheSubscription();
         logoKey = key;
         logoIsland?.dispose();
         logoIsland = undefined;
@@ -58,20 +66,21 @@ export function createAssistantFacts(root: HTMLElement) {
             logoNodes = nodes;
             syncChildren(model, [...nodes, modelLabel, ...effortNodes]);
         };
-        const paintSource = (src: string, next: string | null) => {
-            const probe = el('img', undefined, { alt: '', 'aria-hidden': 'true', hidden: '', crossorigin: 'anonymous' });
+        const makeMask = (src: string) => {
             const mask = el('span', cn('inline-block bg-current', logoClass), { 'aria-hidden': 'true' });
             Object.assign(mask.style, {
                 maskImage: `url("${src}")`, WebkitMaskImage: `url("${src}")`, maskSize: 'contain', WebkitMaskSize: 'contain',
                 maskRepeat: 'no-repeat', WebkitMaskRepeat: 'no-repeat', maskPosition: 'center', WebkitMaskPosition: 'center',
             });
-            probe.addEventListener('error', () => {
-                if (logoKey !== key) return;
-                if (next) paintSource(next, null);
-                else setLogo(fallback());
-            }, { once: true });
-            setLogo([probe, mask]);
-            probe.src = src;
+            return mask;
+        };
+        const paintRemote = (url: string) => {
+            const paint = () => {
+                const src = getCachedProviderLogo(url);
+                setLogo(src ? [makeMask(src)] : fallback());
+            };
+            cancelCacheSubscription = subscribeProviderLogo(url, paint);
+            paint();
         };
         if (provider && (uploaded || guest)) {
             const host = islandHost('span');
@@ -82,9 +91,20 @@ export function createAssistantFacts(root: HTMLElement) {
             setLogo([iconElement(customProviderIconName(custom), logoClass)]);
         } else {
             const { localLogoSrc, remoteLogoSrc } = providerLogoSources(provider);
-            if (localLogoSrc) paintSource(localLogoSrc, remoteLogoSrc);
-            else if (remoteLogoSrc) paintSource(remoteLogoSrc, null);
-            else setLogo(fallback());
+            if (localLogoSrc) {
+                const probe = el('img', undefined, { alt: '', 'aria-hidden': 'true', hidden: '', crossorigin: 'anonymous' });
+                probe.addEventListener('error', () => {
+                    if (logoKey !== key) return;
+                    if (remoteLogoSrc) paintRemote(remoteLogoSrc);
+                    else setLogo(fallback());
+                }, { once: true });
+                setLogo([probe, makeMask(localLogoSrc)]);
+                probe.src = localLogoSrc;
+            } else if (remoteLogoSrc) {
+                paintRemote(remoteLogoSrc);
+            } else {
+                setLogo(fallback());
+            }
         }
     }
 
@@ -97,6 +117,7 @@ export function createAssistantFacts(root: HTMLElement) {
                 syncText(modelLabel, info.modelName);
                 syncChildren(model, [...logoNodes, modelLabel, ...effortNodes]);
             } else if (logoKey.length) {
+                clearCacheSubscription();
                 logoKey = [];
                 logoNodes = [];
                 logoIsland?.dispose();
@@ -129,6 +150,7 @@ export function createAssistantFacts(root: HTMLElement) {
         dispose() {
             cancelFit?.();
             cancelFit = null;
+            clearCacheSubscription();
             logoKey = [];
             release?.();
             logoIsland?.dispose();
