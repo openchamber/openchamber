@@ -14,6 +14,7 @@ import {
   parseCustomEndpointUrl,
   readPinnedCustomEndpoint,
   resolveClassifier,
+  validatedCopilotAuth,
 } from './classifier.js';
 import { loadRoutingHistory } from './history.js';
 import { PROMPT_CACHE_TTL_MS, cacheHoldCategory, warmWindowMs } from './cache.js';
@@ -125,6 +126,10 @@ export const readOpenCodeKeys = async ({ readAuth = readOpenCodeCredentials, env
     auth = {};
   }
   const saved = (providerId: string) => apiKeySchema.safeParse(auth[providerId]).data?.key ?? null;
+  const copilotEntry = auth['github-copilot'];
+  const copilot = copilotEntry?.type === 'oauth'
+    ? validatedCopilotAuth({ token: copilotEntry.refresh ?? '', baseURL: copilotEntry.apiEndpoint ?? '' })
+    : null;
   const fromEnv = (providerId: keyof typeof PROVIDER_ENV_KEYS, parse: (value: string | undefined) => string | null | undefined = (value) => envKeySchema.safeParse(value).data) => PROVIDER_ENV_KEYS[providerId]
     .map((name) => parse(env[name]))
     .find(Boolean) ?? null;
@@ -133,6 +138,7 @@ export const readOpenCodeKeys = async ({ readAuth = readOpenCodeCredentials, env
     openrouterKey: saved('openrouter') ?? fromEnv('openrouter'),
     vercelKey: saved('vercel') ?? fromEnv('vercel'),
     geminiKey: usableGeminiKey(saved('google')) ?? fromEnv('google', usableGeminiKey),
+    ...(copilot ? { copilot } : {}),
   };
 };
 

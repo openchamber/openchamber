@@ -47,7 +47,7 @@ const copilotAuthSchema = z.object({
   baseURL: z.string().trim().min(1),
 });
 
-const validatedCopilotAuth = (input: ClassifierKeys['copilot']) => {
+export const validatedCopilotAuth = (input: ClassifierKeys['copilot']) => {
   const parsed = copilotAuthSchema.safeParse(input);
   if (!parsed.success) return null;
   try {
