@@ -9,6 +9,7 @@ import { search, openSearchPanel, closeSearchPanel, searchPanelOpen, getSearchQu
 import { createPortal } from 'react-dom';
 
 import { AttachedOverlayScrollbar } from '@/components/ui/AttachedOverlayScrollbar';
+import { guardEditorLanguage } from '@/lib/codemirror/safeSyntaxParsing';
 import { searchPanelSpace } from '@/lib/codemirror/searchPanelSpace';
 import { createVimModeExtensions } from '@/lib/codemirror/vimModeExtension';
 import { cn } from '@/lib/utils';
@@ -163,7 +164,6 @@ const vimCompartment = new Compartment();
 
 const createSearchExtensions = () => [search({ top: true }), searchPanelSpace(), searchKeymapWithFindShortcut()];
 
-const forceParsingCompat = forceParsing as unknown as (view: EditorView, upto?: number, timeout?: number) => boolean;
 const openSearchPanelCompat = openSearchPanel as unknown as (view: EditorView) => void;
 const closeSearchPanelCompat = closeSearchPanel as unknown as (view: EditorView) => void;
 
@@ -458,7 +458,7 @@ export function CodeMirrorEditor({
           syncPortalWidgets(blockWidgetsRef.current);
         }),
         editableCompartment.of(readOnlyExtensions(readOnly)),
-        externalExtensionsCompartment.of(extensions ?? []),
+        externalExtensionsCompartment.of(guardEditorLanguage(extensions ?? [])),
         highlightLinesCompartment.of(createHighlightLinesExtension(highlightLines)),
         blockWidgetsCompartment.of(createBlockWidgetsExtension(blockWidgets, widgetContainersRef.current)),
         searchCompartment.of(enableSearch ? createSearchExtensions() : []),
@@ -479,7 +479,7 @@ export function CodeMirrorEditor({
     scrolledView.scrollDOM.addEventListener('scroll', recordScroll, { passive: true });
     setScroller(scrolledView.scrollDOM);
 
-    forceParsingCompat(viewRef.current, viewRef.current.state.doc.length, 200);
+    forceParsing(viewRef.current, viewRef.current.state.doc.length, 200);
     viewRef.current.requestMeasure();
     requestAnimationFrame(() => {
       syncEditorCssVars(viewRef.current);
@@ -517,7 +517,7 @@ export function CodeMirrorEditor({
       effects.push(editableCompartment.reconfigure(readOnlyExtensions(readOnly)));
     }
     if (applied.extensions !== extensions) {
-      effects.push(externalExtensionsCompartment.reconfigure(extensions ?? []));
+      effects.push(externalExtensionsCompartment.reconfigure(guardEditorLanguage(extensions ?? [])));
     }
     if (applied.highlightLines?.start !== highlightLines?.start || applied.highlightLines?.end !== highlightLines?.end) {
       effects.push(highlightLinesCompartment.reconfigure(createHighlightLinesExtension(highlightLines)));
@@ -534,7 +534,7 @@ export function CodeMirrorEditor({
 
     view.dispatch({ effects });
 
-    forceParsingCompat(view, view.state.doc.length, 200);
+    forceParsing(view, view.state.doc.length, 200);
     view.requestMeasure();
     requestAnimationFrame(() => {
       syncEditorCssVars(view);
@@ -607,7 +607,7 @@ export function CodeMirrorEditor({
       view.dispatch({
         changes: { from: 0, to: current.length, insert: value },
       });
-      forceParsingCompat(view, view.state.doc.length, 300);
+      forceParsing(view, view.state.doc.length, 300);
       view.requestMeasure();
       requestAnimationFrame(() => syncEditorCssVars(view));
     }
