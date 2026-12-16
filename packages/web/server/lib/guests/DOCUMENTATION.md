@@ -365,32 +365,40 @@ The common graceful-shutdown runtime stops surface viewers before the services.
 
 A host that dies without a shutdown (SIGKILL, an OOM kill, power loss) leaves
 its services running with no parent. `service-registry.ts` covers that case.
-Every spawn writes `{openchamberDataDir}/guest-services/<pid>.json` (mode
-`0o600`) with the pid, the host's pid, the guest id, the host binary, the
-absolute entry script, and the SHA-256 of the service token; the token itself
-is never written. The record goes once the child exits, whatever ended it.
+Every spawn writes `{openchamberDataDir}/guest-services/<pid>-<launch UUID>.json` (mode
+`0o600`) with the pid, the host's pid, the guest id, the executable the service
+runs (`OpenChamber Extension.exe` beside the desktop app), the
+absolute entry script, the SHA-256 of the service token and the time it was
+written; the token itself is never written. The record goes once the child exits, whatever ended it.
 Shutdown awaits that removal for a child that exited; one that outlived SIGKILL
 keeps its record.
 
 `beginGuestServiceHost({ registryDir })` starts the reaper, and every start in
-that host lifecycle waits for it before spawning, so a leftover holding a
-socket or a lock is gone first. For each record the reaper decides:
+that host lifecycle waits for it before spawning, so a verified leftover
+holding a socket or a lock can be stopped first. Shutdown aborts outstanding
+checks and releases waiting requests. For each record the reaper decides:
 
-- Process gone, or the pid now runs something else: drop the record.
+- Process confirmed gone: drop the record.
 - Still ours and its host is alive: leave both.
-- Still ours and its host is gone: SIGTERM, SIGKILL after 5 s, drop the record.
-- Unreadable process: leave both for the next start.
+- Still ours and its host is gone: SIGTERM, then SIGKILL after 5 s only if the
+  PID is still ours. Remove the record only after confirming the service
+  exited, and leave a replacement record written during the check alone.
+- Legacy record, unreadable identity or identity mismatch: leave the live
+  process and its record alone.
 
 "Still ours" is the recorded token digest found in the process environment on
-Linux (`/proc/<pid>/environ`) and macOS (`ps -E`). Windows exposes no other
-process's environment, so there the CIM command line must contain the recorded
-entry script and the executable must be the recorded host binary. "Host gone"
-on Unix is a parent pid other than the recorded owner, since a parent pid
-changes only when the parent dies; Windows never reparents, so there the owner
-pid must be dead. Records that do not parse, including a non-positive pid that
+Linux (`/proc/<pid>/environ`) and macOS (`ps -E`), checked before each signal.
+Windows records the boot ID and kernel process sequence for both the service
+and its owner while the spawned child is live. Cleanup terminates and waits on
+the same handle it verified. It never chases a PID tree; unrecorded descendants
+are not attributed to the service. A legacy record
+without `startedAt` cannot authorize a stop. The registry shares the ten-second
+sweep budget with managed-process cleanup; expiry leaves unprocessed records
+and services whose exit could not be confirmed. "Host gone" on Unix is a parent
+PID other than the recorded owner. Records that do not parse, including a non-positive PID that
 would signal a process group, are dropped without signalling anything. A temp
 file a host left between writing a record and renaming it
-(`<pid>.json.tmp-<writer pid>-<hex>`) is removed once its writer pid is dead.
+(`<record>.json.tmp-<writer pid>-<hex>`) is removed once its writer pid is dead.
 Tests call `beginGuestServiceHost()` without a directory, which records nothing
 and reaps nothing.
 

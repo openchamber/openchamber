@@ -42,7 +42,7 @@ for (const mode of ['timeout', 'malformed', 'abort', 'ready', 'ready-stdio', 'ex
       setInterval(() => {}, 1000);
     `;
     const controller = new AbortController();
-    const server = spawnManagedOpenCodeProcess(process.execPath, ['-e', script], {
+    const server = await spawnManagedOpenCodeProcess(process.execPath, ['-e', script], {
       registry: createManagedProcessRegistry({ directory: registry }),
       cwd, env: process.env, port: 45678, timeoutMs: 1500,
       signal: controller.signal, sourceBinary: process.execPath, appBundleHint: '',
@@ -54,7 +54,12 @@ for (const mode of ['timeout', 'malformed', 'abort', 'ready', 'ready-stdio', 'ex
       assert.equal(pids.length, 2, 'both fixture processes must run');
       if (mode === 'abort' || mode === 'timeout') {
         assert.equal(server.url, null);
-        assert.ok(await fs.stat(path.join(registry, `${pids[0]}.json`)), 'ownership must exist before readiness');
+        const records = await fs.readdir(registry);
+        assert.equal(records.length, 1, 'ownership must exist before readiness');
+        const record = JSON.parse(await fs.readFile(path.join(registry, records[0]), 'utf8'));
+        assert.match(records[0], new RegExp(`^${record.pid}-\\d+\\.json$`));
+        if (process.platform === 'darwin') assert.equal(record.darwinLease, true);
+        else assert.equal(record.pid, pids[0]);
       }
       if (mode === 'abort') controller.abort();
       const error = await result;
@@ -67,16 +72,20 @@ for (const mode of ['timeout', 'malformed', 'abort', 'ready', 'ready-stdio', 'ex
         assert.equal(error, null);
         assert.deepEqual(await server.unexpectedExit, { code: 3 });
         assert.equal(server.exited, true);
-        process.kill(pids[1], 'SIGUSR2');
-        await until(async () => (await readLines(signals)).includes('usr2'));
-        assert.deepEqual(await readLines(signals), ['usr2'], 'nothing may signal the group before a stop or restart');
+        if (process.platform !== 'darwin') {
+          process.kill(pids[1], 'SIGUSR2');
+          await until(async () => (await readLines(signals)).includes('usr2'));
+          assert.deepEqual(await readLines(signals), ['usr2'], 'nothing may signal the group before a stop or restart');
+        }
         await server.close();
       } else {
         assert.ok(error);
       }
       await until(() => !pids.some(alive));
       assert.deepEqual(pids.filter(alive), []);
-      assert.deepEqual(await fs.readdir(registry), []);
+      const records = await fs.readdir(registry);
+      if (process.platform === 'darwin') assert.equal(records.length, 1, 'detached cleanup is unverified');
+      else assert.deepEqual(records, []);
     } finally {
       await server.close().catch(() => {});
       for (const pid of await readPids(marker)) if (alive(pid)) process.kill(pid, 'SIGKILL');

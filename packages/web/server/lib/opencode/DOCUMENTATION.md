@@ -112,7 +112,21 @@ Startup stops verified incompatible workers. An inconclusive probe leaves the pr
 
 Restart waits for initial recovery and resolves a pending orphan before spawning. It keeps the old handle and credentials when it cannot confirm a stop. A switch to the shared service publishes its credentials together with its address after the managed worker stops. Once that worker is gone, a registry cleanup failure can wait for the next startup. If Electron cannot finish shutdown on a recovery-enabled runtime, the registry remains available for recovery and the detached fallback does not signal a bare PID or port.
 
-External and shared-service connections keep their existing selection rules. Hosted mobile and Capacitor reconnect through their chosen backend. Windows managed web and desktop workers use a stdin lease, so losing the parent normally ends them. Standalone macOS web does not ship the native probe. VS Code uses its own scoped registry and extension-host lifecycle; it keeps its orphan cleanup and leaves workers from web and Electron alone.
+External and shared-service connections keep their existing selection rules. Hosted mobile and Capacitor reconnect through their chosen backend. Windows managed web and desktop workers use a stdin lease, so losing the parent normally ends them. Standalone macOS Web and VS Code use an inherited stdin pipe to a per-launch supervisor when system Ruby and Fiddle are available. The supervisor holds its worker unreaped until its last group signal, including on observation errors when the child relationship is still known. Without the supervisor, OpenCode starts directly and the host can stop only its live child. OpenCode shell commands can start detached groups. The supervisor cannot claim those groups, and the registry retains the record without counting the stop as a complete reap, even after the supervisor exits.
+
+### Why the cleanup without recovery still needs proof of the process's start
+
+A recorded PID can belong to another process at startup, including the user's own `opencode`. Linux records the `/proc` boot ID and start ticks at spawn, and the packaged macOS recovery path uses its native process probe. Windows records the boot ID and kernel process sequence for both the live child and its owner. It checks the stored identity on the same Windows process handle it uses to terminate and wait for exit. It does not infer ownership of descendants from PID ancestry or accept a creation time, image name or command line as identity. If the kernel cannot supply an identity, the record cannot authorize a stop. The macOS fallback without the native probe cannot use `ps -o lstart=` because it has one-second resolution.
+
+Those fallbacks leave live records and their processes alone, including when a recorded worker may be holding the configured port. They report the unverifiable process and recorded port rather than trying to reclaim it. The sweep does not launch PowerShell or attempt descendant cleanup based on a reused PID. Older timestamp records and sidecars cannot authorize a stop.
+
+The Web startup sweeps share one ten-second budget after the HTTP listener and its setup are ready. Cancellation or expiry leaves unprocessed records and any stop that could not be confirmed for a later sweep. Native recovery that times out defers managed startup. A claim rename already submitted to the filesystem can finish late; it is rolled back under the registry lock before a retry can claim or replace that worker.
+
+Non-native recovery stores each launch as `<pid>-<launch UUID>.json` and still scans older PID-only and PID-plus-timestamp records. Shutdown removes the file registered for that launch, even if another launch reuses the same PID and wall time. Native adoption retains its PID-keyed record so it can replace or restore ownership under the registry lock.
+
+### Why a cold start on a fixed port sweeps before it probes the port
+
+With a fixed OpenCode port, bootstrap first reuses a tracked child that is still healthy. Otherwise recovery or the sweep runs, then an OpenCode that answers on that port is used as an external server, and only then does it spawn one. So a leftover the sweep can prove is ours is stopped before the port is probed, while one it cannot prove, or whose check timed out within the hour, keeps the port and is used as an external server.
 
 ### Why conversion inputs keep unchecked fields
 
