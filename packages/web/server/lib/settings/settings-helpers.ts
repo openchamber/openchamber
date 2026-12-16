@@ -23,6 +23,7 @@ import { sanitizeUsageDisplaySettings, type UsageDisplaySettings } from '../quot
 import { sanitizeSessionWorkSettings, sessionWorkResponseFields } from './settings-session-work.js';
 import { keepOrderedSessionCostAmounts, sanitizeSessionLimitSettings } from './settings-session-limits.js';
 import { mergePersistedProjects, withProjectMembership, type SettingsMergeOptions } from './settings-projects.js';
+import { removeMigratedAttachmentSettings, sanitizeAttachmentSaveMode, type AttachmentSettings } from './attachment-save-mode.js';
 
 const settingsDocumentSchema = z.looseObject({});
 export type SettingsDocument = z.infer<typeof settingsDocumentSchema>;
@@ -175,10 +176,9 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
   & Partial<Record<ClearableStringSettingsKey, string | undefined>>
   & Partial<Record<NumberSettingsKey, number>>
   & Partial<Record<StringArraySettingsKey, string[]>>
-  & UsageDisplaySettings
+  & UsageDisplaySettings & AttachmentSettings
   & ChatEnumSettings
   & {
-    attachmentSaveMode?: 'none' | 'pasted-images' | 'all';
     themeVariant?: 'light' | 'dark';
     inputHistoryScope?: 'session' | 'global';
     desktopUpdateChannel?: 'stable' | 'canary';
@@ -695,12 +695,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (isBoolean(candidate.allowPromptingSubagentSessions)) {
       result.allowPromptingSubagentSessions = candidate.allowPromptingSubagentSessions;
     }
-    const attachmentSaveMode = candidate.attachmentSaveMode;
-    if (attachmentSaveMode === 'none' || attachmentSaveMode === 'pasted-images' || attachmentSaveMode === 'all') {
-      result.attachmentSaveMode = attachmentSaveMode;
-    } else if (attachmentSaveMode === undefined && isBoolean(candidate.savePastedImagesAsFiles)) {
-      result.attachmentSaveMode = candidate.savePastedImagesAsFiles ? 'pasted-images' : 'none';
-    }
+    Object.assign(result, sanitizeAttachmentSaveMode(candidate));
     if (isBoolean(candidate.showOpenCodeRestartConfirm)) {
       result.showOpenCodeRestartConfirm = candidate.showOpenCodeRestartConfirm;
     }
@@ -1270,11 +1265,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
       securityScopedBookmarks: Array.from(new Set(baseBookmarks.filter((entry) => isString(entry) && entry.length > 0))),
     };
 
-    if (next.attachmentSaveMode !== undefined) {
-      delete next.savePastedImagesAsFiles;
-      delete next.saveAllAttachmentsAsFiles;
-    }
-
+    removeMigratedAttachmentSettings(next);
     if (Array.isArray(changes.sidebarSections) && Array.isArray(current.sidebarSections)) {
       next.sidebarSections = keepOmittedBuiltinSections(sanitizeSidebarSections(current.sidebarSections), changes.sidebarSections);
     }

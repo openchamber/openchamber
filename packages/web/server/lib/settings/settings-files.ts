@@ -5,6 +5,7 @@ import type { SettingsDocument } from './settings-helpers.js';
 import type { Query } from '../shared/http-contracts.js';
 import { isString } from '../shared/object-guards.js';
 import { parseJsonFileText } from '../shared/json-values.js';
+import { legacyAttachmentSaveMode, sanitizeAttachmentSaveMode } from './attachment-save-mode.js';
 
 const registry: { fields: Record<string, {
   scope?: string;
@@ -158,9 +159,9 @@ export const serializePreferencesDocument = (fields: PreferenceFields) => JSON.s
 
 export const flattenPreferences = (fields: PreferenceFields, surface: SettingsSurface | null = null) => {
   const values: SettingsDocument = {};
-  const legacy = fields.savePastedImagesAsFiles?.value;
-  if (!Object.hasOwn(fields, 'attachmentSaveMode') && typeof legacy === 'boolean') {
-    values.attachmentSaveMode = legacy ? 'pasted-images' : 'none';
+  const legacy = legacyAttachmentSaveMode.safeParse(fields.savePastedImagesAsFiles?.value);
+  if (!Object.hasOwn(fields, 'attachmentSaveMode') && legacy.success) {
+    values.attachmentSaveMode = legacy.data;
   }
   for (const [key, entry] of Object.entries(fields)) {
     if (!isProfileSettingsKey(key)) continue;
@@ -187,7 +188,8 @@ export const buildPreferencesFields = (previousFields: PreferenceFields, documen
     const previous = previousFields[key];
     if (key === 'attachmentSaveMode' && !previous) {
       const legacy = previousFields.savePastedImagesAsFiles;
-      if (typeof legacy?.value === 'boolean' && value === (legacy.value ? 'pasted-images' : 'none')) {
+      const mode = legacyAttachmentSaveMode.safeParse(legacy?.value);
+      if (legacy && mode.success && value === mode.data) {
         fields[key] = { value, updatedAt: legacy.updatedAt };
         continue;
       }
@@ -243,11 +245,7 @@ export const legacySettingsDocumentOf = (document: SettingsDocument, preferenceF
 };
 
 export const seedPreferencesFrom = (document: SettingsDocument, now: number) => {
-  const legacy = document.savePastedImagesAsFiles;
-  const settings = document.attachmentSaveMode === undefined && typeof legacy === 'boolean'
-    ? { ...document, attachmentSaveMode: legacy ? 'pasted-images' : 'none' }
-    : document;
-  return buildPreferencesFields({}, settings, now);
+  return buildPreferencesFields({}, { ...document, ...sanitizeAttachmentSaveMode(document) }, now);
 };
 
 export const readMergedSettingsSync = ({ fs, path, settingsFilePath }: {

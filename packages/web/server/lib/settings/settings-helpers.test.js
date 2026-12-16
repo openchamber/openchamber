@@ -72,7 +72,7 @@ const createTestHelpersWithRealSanitizers = () => {
 };
 
 describe('settings helpers', () => {
-  test('migrates the legacy attachment setting and persists one explicit mode', () => {
+  it('migrates the legacy attachment setting and persists one explicit mode', () => {
     const helpers = createTestHelpers();
     expect(helpers.formatSettingsResponse({ savePastedImagesAsFiles: true }).attachmentSaveMode).toBe('pasted-images');
     expect(helpers.formatSettingsResponse({ savePastedImagesAsFiles: false }).attachmentSaveMode).toBe('none');
