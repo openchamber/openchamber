@@ -40,7 +40,7 @@ export const CHAT_SENDING_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'chat',
     titleKey: 'settings.openchamber.visual.field.attachmentSaveMode',
     descriptionKey: 'settings.openchamber.visual.field.saveAllAttachmentsAsFilesInfo',
-    keywords: ['attachment', 'file', 'path', 'server', 'upload', 'pdf', 'text', 'image', 'tools'],
+    keywords: ['attachment', 'file', 'path', 'server', 'upload', 'pdf', 'text', 'image', 'tools', 'screenshot', 'paste', 'vision', 'text-only', 'model', 'link'],
   },
   {
     id: 'chat.enter-to-send',
