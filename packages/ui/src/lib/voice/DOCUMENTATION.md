@@ -13,6 +13,7 @@
 - On desktop Linux, browser speech rejects an empty voice list after voice discovery, before taking playback ownership. Callers finish the reading on rejection so a missing speech-dispatcher backend cannot leave it marked as playing. Other platforms, Android included, go on to speak with the default voice, because an empty list there does not prove synthesis is unavailable.
 - Android WebViews can report a Linux platform. Desktop Linux detection excludes Android so its empty voice list does not prevent default-voice playback.
 - Only 1 reading is active across the app. Whole-message, mobile action-sheet, and selection controls for the same message share a key, so each can show and stop the reading regardless of which control starts it. Completion of a replaced or stopped reading cannot clear its successor.
+- The OpenCode source uses the same playback and audio focus as other server voices. A missing or refused OpenCode model ends the reading with an error. It never switches to another voice source.
 - Conversation mode requires an explicit microphone start. Enabling it only permits listening to resume after speech; playback pauses recognition to prevent the microphone from transcribing synthesized speech.
 
 ## Decisions

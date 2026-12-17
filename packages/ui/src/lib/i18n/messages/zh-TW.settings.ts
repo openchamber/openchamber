@@ -1789,6 +1789,11 @@ export const settingsDict = {
 
 
   'settings.providers.page.custom.models.title': '模型',
+  'settings.providers.page.custom.discovery.mode': '模型清單',
+  'settings.providers.page.custom.discovery.automatic': '自動',
+  'settings.providers.page.custom.discovery.manual': '手動',
+  'settings.providers.page.custom.discovery.format': '清單格式',
+  'settings.providers.page.custom.discovery.autoInfo': '自動模式會從供應商更新清單，並保留手動新增的模型。手動模式只使用你新增的模型。',
   'settings.providers.page.custom.models.idLabel': '模型 ID',
   'settings.providers.page.custom.models.idPlaceholder': 'gpt-4o',
   'settings.providers.page.custom.models.nameLabel': '模型名稱',

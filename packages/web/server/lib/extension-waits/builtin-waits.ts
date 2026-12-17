@@ -133,10 +133,10 @@ export function createBuiltInWaits({ request, owner, storedWaits, isSessionArchi
     if (!parsed.ok) throw httpError(parsed.error, 400);
     const { args } = parsed;
     const current = await openCodeVersion();
-    if (!supportsScripts(current)) throw httpError(scriptsUnsupported(current), 400);
+    if (current === null || !supportsScripts(current)) throw httpError(scriptsUnsupported(current), 400);
     let automationID;
     try {
-      automationID = await createScriptAutomation(request, { sessionID: input.sessionID, args, owner });
+      automationID = await createScriptAutomation(request, { sessionID: input.sessionID, args, owner, version: current });
     } catch (error) {
       throw httpError(`OpenCode refused the script: ${openCodeRefusal(error)}`, failureStatusOf(error) === 403 ? 403 : 400);
     }

@@ -8,6 +8,7 @@ import { z } from 'zod';
 
 import { DictationWorkerClient, WorkerBackedTranscriptionSession } from './local/worker-client.js';
 import { OpenAICompatibleTranscriptionSession } from './openai-compatible-session.js';
+import { OpenCodeTranscriptionSession } from './opencode-session.js';
 import {
   DEFAULT_LOCAL_STT_MODEL,
   DEFAULT_LOCAL_TTS_MODEL,
@@ -57,6 +58,11 @@ interface OpenAICompatibleWireConfig {
   prompt?: unknown;
   keyProvider?: unknown;
 }
+
+const openCodeWireConfig = z.object({
+  model: z.string().catch(''),
+  prompt: z.string().trim().optional().catch(undefined),
+}).catch({ model: '' });
 
 function hasConfigFields(value: unknown): value is OpenAICompatibleWireConfig {
   return Boolean(value);
@@ -130,6 +136,25 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
 
   const createSttSession = async (options: DictationStartOptions = {}): Promise<DictationSessionResult> => {
     const provider = options.provider === 'openai-compatible' ? 'openai-compatible' : 'local';
+
+    if (options.provider === 'opencode') {
+      const { model, prompt } = openCodeWireConfig.parse(options.opencode);
+      const session = new OpenCodeTranscriptionSession({
+        model,
+        prompt,
+        language: z.string().trim().safeParse(options.language).data,
+      });
+      try {
+        await session.connect();
+      } catch (error) {
+        return {
+          error: (hasMessage(error) && error.message) || String(error),
+          retryable: false,
+          reasonCode: 'stt_not_configured',
+        };
+      }
+      return { session };
+    }
 
     if (provider === 'openai-compatible') {
       const wireConfig = options.openaiCompatible;

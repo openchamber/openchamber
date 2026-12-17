@@ -59,6 +59,9 @@ response carries `X-Speech-Model` and `X-Speech-Language`.
     remote host in enterprise mode — fails before the user dictates. A
     configured `endpointPath` replaces the fixed resource path on each
     committed segment.
+  - `opencode`: each committed segment is WAV sent to the chosen provider
+    and model through OpenCode 2.6's `experimental.generate.transcription`.
+    The OpenCode connection owns credentials. Only the text is inserted.
 - `local/` — worker process + client (IPC, idle shutdown TTL), sherpa
   recognizer engine and segment session (one decode per committed segment),
   model catalog and downloader. The native `sherpa-onnx-node` and
@@ -76,9 +79,16 @@ Server → client: `ready`, `ack {ackSeq}`, `partial {text}`,
 `finish_accepted {timeoutMs}`, `final {text}`,
 `error {error, retryable, reasonCode?}`, `pong`.
 
+`ready.opencodeVoice` announces support for the `opencode` wire option.
+A client checks this at start and on reconnect: an older server would
+interpret the unknown provider as local dictation.
+
 `options` in `start` carries the client-selected provider config:
-`{ provider: 'local' | 'openai-compatible', language?, localModel?,
-openaiCompatible?: { baseUrl, model, apiKey, endpointPath, keyProvider, prompt }, correct? }`. With
+`{ provider: 'local' | 'openai-compatible' | 'opencode', language?, localModel?,
+openaiCompatible?: { baseUrl, model, apiKey, endpointPath, keyProvider, prompt },
+opencode?: { model, prompt }, correct? }`. OpenCode resume identity includes
+the selected provider/model and prompt. Enterprise mode refuses the OpenCode
+source at start and on each commit. With
 `correct: true` the final text goes through the correction pass first, and
 `finish_accepted.timeoutMs` includes its budget (`CORRECTION_TIMEOUT_MS`).
 An empty or absent `endpointPath` keeps the OpenAI `/v1/audio/transcriptions`
@@ -142,7 +152,7 @@ the released stream from touching its replacement. After `finish` the finalizati
 
 A dictation is one segment unless it runs long. For local models the manager
 cuts at the first pause after 15 s, or at 25 s without a pause. For the
-OpenAI-compatible provider those bounds are 60 s and 120 s, so its transcription
+server providers those bounds are 60 s and 120 s, so transcription
 has more context. At 16 kHz PCM16, 120 s is under 4 MB of WAV audio, below
 OpenAI's 25 MB upload limit. Other compatible servers may have lower limits.
 The finalization deadline includes audio already committed but still awaiting a

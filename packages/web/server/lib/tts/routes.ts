@@ -11,6 +11,7 @@ import { ENTERPRISE_MODE_ERROR, isEnterpriseMode } from '../enterprise-mode.js';
 import { approveProviderServer, approveSpeechServer, describeVoiceKeys, readSpeechServerKey, readVoiceKey, speechServerKeyId, updateVoiceKeys, voiceKeysPatchSchema } from './voice-keys.js';
 import { approvedProviderKey, describeKeyProviders, findKeyProvider } from './provider-keys.js';
 import { listCustomServerVoices } from './voices.js';
+import { generateOpenCodeSpeech, OpenCodeVoiceError, readOpenCodeVoiceModels } from './opencode-voice.js';
 
 const optionalText = z.string().optional().catch(undefined);
 const optionalNumber = z.number().optional().catch(undefined);
@@ -25,6 +26,12 @@ const speakBodySchema = z.object({
   keyProvider: optionalText,
   baseURL: z.unknown().optional(),
   endpointPath: z.unknown().optional(),
+}).catch({});
+
+const openCodeSpeechBodySchema = z.object({
+  text: optionalText,
+  model: optionalText,
+  voice: optionalText,
 }).catch({});
 
 const sayBodySchema = z.object({
@@ -94,6 +101,36 @@ export function registerTtsRoutes(app: Application, { sayTTSCapability }: { sayT
     } catch (error) {
       console.warn('[voice] OpenCode providers are unreadable:', error instanceof Error ? error.message : error);
       res.status(503).json({ error: 'The OpenCode providers could not be read' });
+    }
+  });
+
+  app.get('/api/voice/opencode/models', async (_req, res) => {
+    try {
+      res.json(await readOpenCodeVoiceModels());
+    } catch (error) {
+      console.warn('[voice] OpenCode voice models are unreadable:', error instanceof Error ? error.message : error);
+      res.status(503).json({ error: 'The OpenCode voice models could not be read' });
+    }
+  });
+
+  app.post('/api/voice/opencode/speech', async (req, res) => {
+    if (!req.is('application/json')) {
+      return res.status(415).json({ error: 'Send the speech request as JSON' });
+    }
+    const { text, model, voice } = openCodeSpeechBodySchema.parse(bodyOf(req.body));
+    if (!text?.trim()) return res.status(400).json({ error: 'Text is required' });
+    const left = new AbortController();
+    res.once('close', () => left.abort());
+    try {
+      const { buffer, contentType } = await generateOpenCodeSpeech({ model, text: text.trim(), voice, signal: left.signal });
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Content-Length', buffer.length);
+      return res.send(buffer);
+    } catch (error) {
+      if (left.signal.aborted) return undefined;
+      const message = error instanceof Error ? error.message : 'Speech generation failed';
+      return res.status(error instanceof OpenCodeVoiceError ? error.status : 500).json({ error: message });
     }
   });
 

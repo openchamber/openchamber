@@ -3,6 +3,7 @@ import { isBoolean, isRecord, isString } from '../shared/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 import type { OpenCodeConfigLayer } from './config-files.js';
 import { toModelModalities } from './model-modalities.js';
+import { providerDiscoverySchema } from './provider-discovery-schema.js';
 import type {
   AgentEntity, AgentMode, AgentRequest, CommandEntity, ConfigField, DefinedFields,
   EffectivePermissionRule, JsonPluginEntity, McpEntity, McpOAuth, McpProtocol, McpTimeout,
@@ -566,6 +567,7 @@ export function toProviderEntity<Raw>(raw: Raw): ProviderEntity {
     : undefined;
   const body = source.body ?? legacyBody;
   return pickDefined({
+    discovery: providerDiscoverySchema.safeParse(source.discovery).data,
     canonical: trimmedString(source.canonical),
     name: trimmedString(source.name),
     package: toProviderPackage(source.package ?? source.npm),

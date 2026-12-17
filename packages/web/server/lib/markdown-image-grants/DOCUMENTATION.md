@@ -33,6 +33,7 @@ the UI is on a different machine.
   plugin revives it, with the call's own fields first, so the route grants the
   same page the chat draws (`renderedPage` in
   `packages/ui/src/lib/opencode/tools.ts`).
+- A completed OpenCode image generator's synthetic message authorizes only the exact absolute paths in its saved-image result. The number of paths must match the reported number saved. Markdown, page calls and other synthetic messages grant nothing through this branch.
 - The files a finished `openchamber_image` call saved are referenced too
   (`generatedImageSources`): the paths its stored result envelope names
   (`generatedImagePaths` in `../openchamber-control/generate-image.js`). The

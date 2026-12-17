@@ -1922,6 +1922,11 @@ export const settingsDict = {
 
 
   'settings.providers.page.custom.models.title': '모델',
+  'settings.providers.page.custom.discovery.mode': '모델 목록',
+  'settings.providers.page.custom.discovery.automatic': '자동',
+  'settings.providers.page.custom.discovery.manual': '수동',
+  'settings.providers.page.custom.discovery.format': '목록 형식',
+  'settings.providers.page.custom.discovery.autoInfo': '자동 모드는 제공업체에서 목록을 갱신하고 직접 추가한 모델도 유지합니다. 수동 모드는 직접 추가한 모델만 사용합니다.',
   'settings.providers.page.custom.models.idLabel': '모델 ID',
   'settings.providers.page.custom.models.idPlaceholder': 'gpt-4o',
   'settings.providers.page.custom.models.nameLabel': '모델 이름',

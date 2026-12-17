@@ -92,6 +92,11 @@ A config save announces several catalog kinds. `refreshStoresForCatalogKinds` un
 
 ### Why provider refreshes keep the composer's directory
 
+Providers with no project selected reads the global catalog (`null`).
+Keep it in the refresh while that page is open, including the delayed
+credential read. Account-only listeners omit the directory: they need the
+notification but do not own a model catalog.
+
 An untargeted Chat draft reads the Chats root while Settings can show a project. Refreshing only the active catalog left the mounted Settings list stale after a successful provider connection. Refreshes now include the event locations while retaining the composer's catalog owner; using the ambient project alone would leave the Chat draft stale. OpenCode announces a credential change without a location, so an open Providers page also registers its Settings directory with `subscribeCredentialChanges`, and that directory takes part in both credential reads. Deriving it from the stored Settings project was rejected: it would start that project's MCP servers while no page shows it. The delayed credential read also covers a catalog activated during the wait, once, because its first load can precede model discovery. Reading every known catalog was rejected because each OpenCode read starts that directory's MCP servers.
 
 A global config event also refreshes the provider catalog of the open

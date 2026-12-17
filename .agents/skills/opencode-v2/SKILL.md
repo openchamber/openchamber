@@ -256,7 +256,8 @@ gap.
   registry, `automation.list` in Code Mode) and session tools sit under
   `opencode.session` (`opencode_session_rename`, `opencode.session.rename`).
   `opencodeNamespaceTool` reads every form; plugin IDs did not change.
-- **MCP skills** (2.4.2, flag `mcp_skills`, off in releases): `skill.list`
+- **MCP skills** (always on since 2.6.0, `experimental.mcp_skills` on
+  2.4.2 through 2.5.x): `skill.list`
   returns a server's skill as `<server>:<skill>` with path
   `skill://<id>/SKILL.md` and an empty `content`; the body comes from
   `experimental.skill.file`, and a prompt that attaches one can fail with

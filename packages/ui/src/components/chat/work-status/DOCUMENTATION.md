@@ -1388,3 +1388,7 @@ animation frame.
 
 - Test/build/dev-server status and LSP diagnostics — a separate track. Note
   that `state.lsp` already exists in the sync state.
+
+## Session images
+
+Context sources reads one distinct image count while the gallery is collapsed. If other sources already establish the section's presence, opening Context sources starts that read. Only the expanded grid pages through the image index. OpenCode 2.6 applies `distinct` before reversing the order, so the grid deduplicates the descending results by key to keep the newest message link. Visible cells use the background network lane for previews. The viewer snapshots the gallery at open. A missing or disabled index never triggers a transcript scan.

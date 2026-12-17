@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { getConfigForPath, readConfigLayers, throwIfLayerError, writeConfig } from './config-files.js';
 import { deleteSectionEntry, readSectionEntry } from './config-v2.js';
+import { providerDiscoverySchema } from './provider-discovery-schema.js';
 import { getProviderAuth } from './auth.js';
 import { ENTERPRISE_MODE_ERROR, isEnterpriseMode } from '../enterprise-mode.js';
 import { upsertProviderConfig } from './providers.js';
@@ -13,6 +14,7 @@ const text = z.string().refine((value) => !/\{(?:env|file):/i.test(value));
 export const machineProviderID = z.string().regex(/^[a-z0-9][a-z0-9_-]*$/).refine((value) => !['constructor', 'prototype', '__proto__'].includes(value));
 export const machineProviderKey = text.pipe(z.string().min(1));
 export const machineConnectionConfig = z.strictObject({
+    discovery: providerDiscoverySchema.optional(),
     name: text, package: text, canonical: z.null().optional(),
     settings: z.strictObject({ baseURL: z.url({ protocol: /^https?$/ }), tls: z.null().optional() }),
     models: z.record(z.string(), z.record(z.string(), z.json())), headers: z.record(text, text).optional(),

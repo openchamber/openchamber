@@ -1568,7 +1568,7 @@ describe("messages and config", () => {
 
   test("lists only image models from a pluginless backend", async () => {
     const location = { directory: "/repo/app" }
-    const model = { id: "openai/image", modelID: "image", providerID: "openai", name: "Image" }
+    const model = { id: "image", modelID: "image-real-name", providerID: "openai", name: "Image" }
     pluginList = () => json({ location, data: [] })
     responses.push((request: CapturedRequest) => request.url.pathname === "/api/debug/location" ? json([]) : json({}, 404))
     responses.push((request: CapturedRequest) => request.url.pathname === "/api/model" ? json({ location, data: [model] }) : json({}, 404))

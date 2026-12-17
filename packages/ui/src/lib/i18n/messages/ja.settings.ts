@@ -1955,6 +1955,11 @@ export const settingsDict = {
 
 
   'settings.providers.page.custom.models.title': 'モデル',
+  'settings.providers.page.custom.discovery.mode': 'モデル一覧',
+  'settings.providers.page.custom.discovery.automatic': '自動',
+  'settings.providers.page.custom.discovery.manual': '手動',
+  'settings.providers.page.custom.discovery.format': '一覧の形式',
+  'settings.providers.page.custom.discovery.autoInfo': '自動ではプロバイダーから一覧を更新し、手動で追加したモデルも残します。手動では追加したモデルだけを使います。',
   'settings.providers.page.custom.models.idLabel': 'モデル ID',
   'settings.providers.page.custom.models.idPlaceholder': 'gpt-4o',
   'settings.providers.page.custom.models.nameLabel': 'モデル名',

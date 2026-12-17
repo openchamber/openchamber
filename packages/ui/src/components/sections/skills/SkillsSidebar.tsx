@@ -32,7 +32,7 @@ import { matchesRankQuery } from '@/lib/search/fuzzySearch';
 import { SidebarGroup } from '@/components/sections/shared/SidebarGroup';
 import { Icon } from "@/components/icon/Icon";
 import { useI18n } from '@/lib/i18n';
-import { SETTINGS_SECTION_TITLE_CLASS } from '@/components/sections/shared/SettingsSection';
+import { SETTINGS_SECTION_TITLE_CLASS, SettingsAnchorGate } from '@/components/sections/shared/SettingsSection';
 
 interface SkillsSidebarProps {
   onItemSelect?: () => void;
@@ -245,7 +245,9 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
           </Button>
         </div>
         {skills.length > 0 ? <SettingsSidebarSearch value={query} onChange={setQuery} /> : null}
-        <McpSkillsCheckbox onChanged={() => { invalidateSkillsLoadCache(settingsDirectory); void loadSkills(settingsDirectory); }} />
+        <SettingsAnchorGate id="skills.mcp">
+          <McpSkillsCheckbox onChanged={() => { invalidateSkillsLoadCache(settingsDirectory); void loadSkills(settingsDirectory); }} />
+        </SettingsAnchorGate>
       </div>
 
       <ScrollableOverlay outerClassName="flex-1 min-h-0" className="space-y-1 px-3 py-2 overflow-x-hidden">

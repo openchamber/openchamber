@@ -99,6 +99,7 @@ export const WorkStatusPanel: React.FC<Props> = ({ sessionId, directory, visible
   React.useEffect(() => {
     if (!overlay || !visible || sectionsDialogOpen) return undefined;
     const onPointerDown = (event: PointerEvent) => {
+      if (useUIStore.getState().isImagePreviewOpen) return;
       const target = event.target instanceof Element ? event.target : null;
       if (overlayRef.current?.contains(target)) return;
       if (target?.closest('[data-work-status-toggle]')) return;
@@ -106,7 +107,7 @@ export const WorkStatusPanel: React.FC<Props> = ({ sessionId, directory, visible
       setOverlayOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOverlayOpen(false);
+      if (event.key === 'Escape' && !event.defaultPrevented && !useUIStore.getState().isImagePreviewOpen) setOverlayOpen(false);
     };
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown);

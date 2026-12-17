@@ -6,7 +6,7 @@ export const VOICE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     id: 'voice.playback',
     page: 'voice',
     titleKey: 'settings.voice.page.section.playbackAndSummary',
-    keywords: ['tts', 'read aloud', 'voice', 'provider', 'speech rate', 'speech pitch', 'speech volume', 'tts input mode', 'markdown'],
+    keywords: ['tts', 'read aloud', 'voice', 'provider', 'speech rate', 'speech pitch', 'speech volume', 'tts input mode', 'markdown', 'opencode', 'speech model'],
   },
   {
     id: 'voice.auto-read-aloud',
@@ -19,7 +19,7 @@ export const VOICE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     id: 'voice.speech-recognition',
     page: 'voice',
     titleKey: 'settings.voice.page.section.speechRecognition',
-    keywords: ['stt', 'dictation', 'voice input', 'transcribe', 'whisper', 'parakeet', 'qwen', 'microphone', 'misheard', 'correct', 'fix', 'small model'],
+    keywords: ['stt', 'dictation', 'voice input', 'transcribe', 'whisper', 'parakeet', 'qwen', 'microphone', 'misheard', 'correct', 'fix', 'small model', 'opencode', 'transcription model'],
   },
   {
     id: 'voice.dictation-auto-send',
@@ -37,6 +37,26 @@ export const VOICE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     isAvailable: (ctx) => {
       const state = ctx.voiceSettings ?? useConfigStore.getState();
       return (state.showMessageTTSButtons || state.autoReadAloudEnabled) && state.voiceProvider === 'openai-compatible';
+    },
+  },
+  {
+    id: 'voice.opencode-speech-model',
+    page: 'voice',
+    titleKey: 'settings.voice.page.field.model',
+    keywords: ['opencode', 'tts', 'speech model', 'read aloud', 'voice'],
+    isAvailable: (ctx) => {
+      const state = ctx.voiceSettings ?? useConfigStore.getState();
+      return (state.showMessageTTSButtons || state.autoReadAloudEnabled) && state.voiceProvider === 'opencode';
+    },
+  },
+  {
+    id: 'voice.opencode-transcription-model',
+    page: 'voice',
+    titleKey: 'settings.voice.page.field.model',
+    keywords: ['opencode', 'stt', 'transcription model', 'dictation', 'voice'],
+    isAvailable: (ctx) => {
+      const state = ctx.voiceSettings ?? useConfigStore.getState();
+      return state.dictationEnabled && state.sttProvider === 'opencode';
     },
   },
   {
@@ -58,7 +78,7 @@ export const VOICE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['stt', 'dictation', 'prompt', 'vocabulary', 'terms', 'languages', 'whisper'],
     isAvailable: (ctx) => {
       const state = ctx.voiceSettings ?? useConfigStore.getState();
-      return state.dictationEnabled && state.sttProvider === 'openai-compatible';
+      return state.dictationEnabled && state.sttProvider !== 'local';
     },
   },
 ];

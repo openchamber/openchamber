@@ -534,6 +534,7 @@ describe('custom stt endpoint path setting', () => {
 describe('stt key provider setting', () => {
   test('is an instance setting that keeps none as an empty choice and caps the id', () => {
     expect(SETTINGS_REGISTRY.sttKeyProvider.scope).toBe('instance');
+    expect(parseSettingsDocument({ sttProvider: 'opencode', sttOpencodeModel: ' openai/whisper-1 ' })).toEqual({ sttProvider: 'opencode', sttOpencodeModel: 'openai/whisper-1' });
     expect(parseSettingsDocument({ sttKeyProvider: ' gateway ' })).toEqual({ sttKeyProvider: 'gateway' });
     expect(parseSettingsDocument({ sttKeyProvider: '' })).toEqual({ sttKeyProvider: '' });
     expect(parseSettingsDocument({ sttKeyProvider: 'a'.repeat(257) })).toEqual({});

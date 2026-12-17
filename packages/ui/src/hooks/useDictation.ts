@@ -41,6 +41,13 @@ export const getDictationStartOptions = (): DictationStartOptions => {
     const state = useConfigStore.getState();
     const language = state.sttLanguage?.trim();
     const correct = state.sttCorrectTranscript ? { correct: true } : {};
+    const prompt = readTranscriptionPrompt().trim();
+    if (state.sttProvider === 'opencode') {
+        const options: DictationStartOptions = { provider: 'opencode', opencode: { model: state.sttOpencodeModel }, ...correct };
+        if (language) options.language = language;
+        if (prompt) options.opencode = { model: state.sttOpencodeModel, prompt };
+        return options;
+    }
     if (state.sttProvider === 'openai-compatible') {
         const openaiCompatible: NonNullable<DictationStartOptions['openaiCompatible']> = {
             baseUrl: state.sttServerUrl,
@@ -48,7 +55,6 @@ export const getDictationStartOptions = (): DictationStartOptions => {
             endpointPath: state.sttEndpointPath || undefined,
             keyProvider: state.sttKeyProvider,
         };
-        const prompt = readTranscriptionPrompt().trim();
         if (prompt) openaiCompatible.prompt = prompt;
         return {
             provider: 'openai-compatible',

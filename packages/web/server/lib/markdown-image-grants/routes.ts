@@ -229,6 +229,18 @@ const decodeComparablePath = (value: string) => {
   }
 };
 
+const savedImagePaths = (message: JsonObject) => {
+  const metadata = message.metadata;
+  if (message.type !== 'synthetic' || !isJsonRecord(metadata) || metadata.state !== 'completed'
+    || (metadata.source !== 'generate_image' && metadata.source !== 'experimental_image_generate')
+    || !isString(message.text)) return null;
+  const match = /Saved (?:image|(\d+)(?: of \d+)? images): (.+?) \([^()\r\n]+\)(?:\.$|; stopped at )/m.exec(message.text);
+  if (!match?.[2]) return null;
+  const files = match[2].split(', ');
+  if (files.length !== Number(match[1] ?? 1) || !files.every((file) => /^(?:\/|[a-z]:[\\/])/i.test(file))) return null;
+  return new Set(files);
+};
+
 const comparablePath = (value: string) => {
   let text = value;
   if (/^file:\/\//i.test(text)) {
@@ -320,7 +332,8 @@ export const registerMarkdownImageGrantRoutes = (app: Application, dependencies:
           buildOpenCodeUrl,
           getOpenCodeAuthHeaders,
         });
-        if (!message || message.id !== messageId || message.type !== 'assistant') {
+        const saved = message && !callId ? savedImagePaths(message) : null;
+        if (!message || message.id !== messageId || (message.type !== 'assistant' && !saved)) {
           return res.status(404).json({ error: 'Assistant message not found' });
         }
         const inspect = (source: string) => inspectLocalImage({
@@ -330,7 +343,9 @@ export const registerMarkdownImageGrantRoutes = (app: Application, dependencies:
           path,
         }).catch((): LocalImageInspection => ({ status: 'error' }));
         let check: (source: string) => LocalImageInspection | PageImageInspection | Promise<LocalImageInspection>;
-        if (callId) {
+        if (saved) {
+          check = (source) => saved.has(source) ? inspect(encodeURIComponent(source)) : { status: 'error' };
+        } else if (callId) {
           const html = renderPages(message).get(callId);
           if (html === undefined) return res.status(404).json({ error: 'Page not found' });
           const { images } = await fitRenderPageImages(html, inspect);

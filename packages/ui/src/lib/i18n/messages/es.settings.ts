@@ -1922,6 +1922,11 @@ export const settingsDict = {
 
 
   "settings.providers.page.custom.models.title": "Modelos",
+  "settings.providers.page.custom.discovery.mode": "Lista de modelos",
+  "settings.providers.page.custom.discovery.automatic": "Automática",
+  "settings.providers.page.custom.discovery.manual": "Manual",
+  "settings.providers.page.custom.discovery.format": "Formato de la lista",
+  "settings.providers.page.custom.discovery.autoInfo": "La lista automática se actualiza desde el proveedor y conserva los modelos que añades a mano. La manual solo incluye los modelos que añades.",
   "settings.providers.page.custom.models.idLabel": "ID del modelo",
   "settings.providers.page.custom.models.idPlaceholder": "gpt-4o",
   "settings.providers.page.custom.models.nameLabel": "Nombre del modelo",

@@ -175,6 +175,13 @@ back to the draft's `new-skill` in User when a list read landed mid-form.
 
 ## Providers
 
+New custom providers default to Automatic on OpenCode 2.6 and later. The
+selected machine supplies the version. Existing entries without `discovery`
+stay Manual, including the one-shot Find models flow. Automatic reads only
+stored model overrides into the editor: copying the live list into config
+would keep removed gateway models forever. The built-in Bifrost, Kong,
+LiteLLM and Portkey IDs have their own discovery plugins.
+
 Source-control cards whose descriptor carries `auth.login` show its service-owned sign-in hint when that instance has no account. With no PAT method, the instance renders its signed-in user without token, add-account or CLI-switch controls. The service owns sign-in outside the app. Opening that card rechecks status; a failed read keeps the auth store's prior account metadata and reports an error, while only a successful empty result removes the displayed login. The same card is used by the web, desktop and mobile Integrations pages.
 
 `providers/` is not an autosave page. Connecting a provider is an action, not a

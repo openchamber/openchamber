@@ -31,7 +31,7 @@ export interface DictationRuntimeDependencies {
   service?: ReturnType<typeof createDictationService>;
 }
 
-type DictationWireMessage = { type: 'ready' | 'pong' } | {
+type DictationWireMessage = { type: 'ready'; opencodeVoice: true } | { type: 'pong' } | {
   type: string;
   dictationId: string;
   text?: string;
@@ -300,7 +300,7 @@ export function createDictationRuntime({
   wsServer.on('connection', (socket) => {
     const send = (msg: DictationWireMessage) => sendToSocket(socket, msg);
 
-    send({ type: 'ready' });
+    send({ type: 'ready', opencodeVoice: true });
 
     const heartbeatInterval = setInterval(() => {
       if (socket.readyState !== 1) {

@@ -71,6 +71,7 @@ export type ClientCertificateFields = {
 };
 
 export type CustomProviderFormState = {
+  discovery?: StoredProviderSource['discovery'] | null;
   providerID: string;
   name: string;
   icon: CustomProviderIcon | null;
@@ -106,6 +107,7 @@ export type HeaderFieldErrors = {
 };
 
 export type CustomProviderConfig = {
+  discovery?: StoredProviderSource['discovery'] | null;
   package: string;
   name: string;
   canonical?: string | null;
@@ -530,9 +532,10 @@ export function providerToEditFormState(
     package: keptStoredPackage(stored.package),
     baseURL: storedState.baseURL || liveState.baseURL,
     apiKey: storedState.apiKey,
+    discovery: stored.discovery,
     models: stored.models && Object.keys(stored.models).length > 0
       ? storedState.models.map((model) => withInheritedCapabilities(model, liveRows.find((entry) => entry.id === model.id)))
-      : liveRows,
+      : stored.discovery ? [] : liveRows,
     headers: storedState.headers,
     tls: storedState.tls,
     canonical: storedState.canonical,
@@ -594,7 +597,8 @@ export function validateCustomProvider(input: ValidateCustomProviderInput): Vali
     return { id: modelIdError, name: modelNameError, ...modelNumberErrors(model, input.t) };
   });
 
-  const modelsValid = modelErrors.every((entry) => Object.values(entry).every((message) => !message));
+  const modelsValid = (Boolean(input.form.discovery) || modelErrors.length > 0)
+    && modelErrors.every((entry) => Object.values(entry).every((message) => !message));
   const packageToSave = packageForSave(input.form.package, input.form.protocol);
   const newVariantOverlay = (id: string): ModelVariantOverlay =>
     knownProtocolOf(packageToSave) ? customVariantOverlay(input.form.protocol, id) : {};
@@ -685,6 +689,7 @@ export function validateCustomProvider(input: ValidateCustomProviderInput): Vali
       apiKey: key,
       ...(!env && !key ? { keepsStoredCredential: true } : {}),
       config: buildCustomProviderConfig({
+        discovery: input.form.discovery,
         package: packageToSave,
         name,
         env,
@@ -714,6 +719,7 @@ export function withPickedProtocol(form: CustomProviderFormState, protocol: Cust
 }
 
 function buildCustomProviderConfig(input: {
+  discovery?: CustomProviderConfig['discovery'];
   package: string;
   name: string;
   env?: string;
@@ -730,6 +736,7 @@ function buildCustomProviderConfig(input: {
     models: input.models,
   };
   if (input.tls !== undefined) config.settings.tls = input.tls;
+  if (input.discovery !== undefined) config.discovery = input.discovery;
   if (input.canonical !== undefined) config.canonical = input.canonical;
   if (input.env) config.env = [input.env];
   if (Object.keys(input.headers).length > 0) config.headers = input.headers;

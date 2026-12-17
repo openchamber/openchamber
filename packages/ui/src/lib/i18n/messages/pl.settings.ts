@@ -2016,6 +2016,11 @@ export const settingsDict = {
 
 
   'settings.providers.page.custom.models.title': 'Modele',
+  'settings.providers.page.custom.discovery.mode': 'Lista modeli',
+  'settings.providers.page.custom.discovery.automatic': 'Automatyczna',
+  'settings.providers.page.custom.discovery.manual': 'Ręczna',
+  'settings.providers.page.custom.discovery.format': 'Format listy',
+  'settings.providers.page.custom.discovery.autoInfo': 'Lista automatyczna pobiera aktualizacje od dostawcy i zachowuje modele dodane ręcznie. Lista ręczna zawiera tylko dodane przez Ciebie modele.',
   'settings.providers.page.custom.models.idLabel': 'ID modelu',
   'settings.providers.page.custom.models.idPlaceholder': 'gpt-4o',
   'settings.providers.page.custom.models.nameLabel': 'Nazwa modelu',

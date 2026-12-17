@@ -9,7 +9,6 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
-import { Radio } from '@/components/ui/radio';
 import { Button } from '@/components/ui/button';
 import { NumberInput } from '@/components/ui/number-input';
 import { Icon } from "@/components/icon/Icon";
@@ -40,265 +39,11 @@ import { Spinner } from '@/components/ui/spinner';
 import { CompatibleVoiceField, VOICE_TEXT_INPUT_CLASS } from './CompatibleVoiceField';
 import { CompatibleKeyProviderField, SttKeyProviderField } from './KeyProviderField';
 import { VoiceApiKeyField } from './VoiceApiKeyField';
-
-const LOCAL_STT_MODELS = [
-    {
-        id: 'parakeet-tdt-0.6b-v2-int8',
-        labelKey: 'settings.voice.page.stt.model.parakeetV2',
-        badgeKey: 'settings.voice.page.stt.badge.bestForEnglish',
-        accuracy: 5,
-        speed: 5,
-        size: '460 MB',
-        languageHint: false,
-    },
-    {
-        id: 'parakeet-ultra-int8',
-        labelKey: 'settings.voice.page.stt.model.parakeetUltra',
-        badgeKey: 'settings.voice.page.stt.badge.bestForMultilingual',
-        accuracy: 5,
-        speed: 4,
-        size: '485 MB',
-        languageHint: false,
-    },
-    {
-        id: 'parakeet-tdt-0.6b-v3-int8',
-        labelKey: 'settings.voice.page.stt.model.parakeetV3',
-        badgeKey: null,
-        accuracy: 4,
-        speed: 4,
-        size: '465 MB',
-        languageHint: false,
-    },
-    {
-        id: 'whisper-large-v3-turbo-int8',
-        labelKey: 'settings.voice.page.stt.model.whisperTurbo',
-        badgeKey: null,
-        accuracy: 4,
-        speed: 1,
-        size: '1 GB',
-        languageHint: true,
-    },
-    {
-        id: 'qwen3-asr-0.6b-int8',
-        labelKey: 'settings.voice.page.stt.model.qwen3Asr',
-        badgeKey: null,
-        accuracy: 4,
-        speed: 3,
-        size: '1 GB',
-        languageHint: true,
-    },
-    {
-        id: 'whisper-tiny-int8',
-        labelKey: 'settings.voice.page.stt.model.whisperTiny',
-        badgeKey: null,
-        accuracy: 2,
-        speed: 4,
-        size: '115 MB',
-        languageHint: true,
-    },
-] as const;
-
-interface DictationModelState {
-    id: string;
-    description?: string;
-    installed: boolean;
-    downloading: boolean;
-    downloadProgress: number | null;
-    downloadError: string | null;
-}
-
-const RatingBar = ({ value, label }: { value: number; label: string }) => (
-    <span className="flex items-center gap-1.5" title={`${label}: ${value}/5`}>
-        <span className="typography-micro text-muted-foreground">{label}</span>
-        <span
-            className="h-1.5 w-8 flex-shrink-0 overflow-hidden rounded-full bg-[var(--interactive-border)]"
-            aria-hidden="true"
-        >
-            <span
-                className="block h-full rounded-full bg-[var(--primary-base)]"
-                style={{ width: `${(value / 5) * 100}%` }}
-            />
-        </span>
-    </span>
-);
-
-const LocalModelPicker = ({
-    savedModelId,
-    onSelect,
-}: {
-    savedModelId: string;
-    onSelect: (modelId: string) => void;
-}) => {
-    const { t } = useI18n();
-    const [models, setModels] = useState<Map<string, DictationModelState>>(new Map());
-    const [activeModelId, setActiveModelId] = useState<string | null>(null);
-    const [requestingId, setRequestingId] = useState<string | null>(null);
-
-    const refresh = useCallback(async () => {
-        try {
-            const response = await runtimeFetch('/api/dictation/status', {
-                query: { provider: 'local', localModel: savedModelId },
-            });
-            if (!response.ok) {
-                return;
-            }
-            const data = await response.json();
-            if (Array.isArray(data?.models)) {
-                setModels(new Map(data.models.map((m: DictationModelState) => [m.id, m])));
-            }
-            setActiveModelId(data?.activeModel ?? null);
-        } catch {
-            // Display-only status; keep the previous state on fetch failure.
-        }
-    }, [savedModelId]);
-
-    const selectedModelId = LOCAL_STT_MODELS.some((entry) => entry.id === savedModelId) ? savedModelId : activeModelId;
-
-    useEffect(() => {
-        void refresh();
-    }, [refresh]);
-
-    const anyDownloading = Array.from(models.values()).some((m) => m.downloading);
-    useEffect(() => {
-        if (!anyDownloading) {
-            return;
-        }
-        const interval = setInterval(() => {
-            void refresh();
-        }, 2000);
-        return () => clearInterval(interval);
-    }, [anyDownloading, refresh]);
-
-    const handleDownload = async (modelId: string) => {
-        setRequestingId(modelId);
-        try {
-            await runtimeFetch(`/api/dictation/models/${encodeURIComponent(modelId)}/download`, {
-                method: 'POST',
-            });
-            await refresh();
-        } catch {
-            // Status refresh reports errors.
-        } finally {
-            setRequestingId(null);
-        }
-    };
-
-    const handleDelete = async (modelId: string) => {
-        setRequestingId(modelId);
-        try {
-            await runtimeFetch(`/api/dictation/models/${encodeURIComponent(modelId)}`, {
-                method: 'DELETE',
-            });
-            await refresh();
-        } catch {
-            // Status refresh reports errors.
-        } finally {
-            setRequestingId(null);
-        }
-    };
-
-    return (
-        <div
-            role="radiogroup"
-            aria-label={t('settings.voice.page.field.model')}
-            className="grid w-full grid-cols-1 gap-2 @3xl:grid-cols-2"
-        >
-            {LOCAL_STT_MODELS.map((entry) => {
-                const selected = selectedModelId === entry.id;
-                const state = models.get(entry.id) ?? null;
-                return (
-                    <div
-                        key={entry.id}
-                        className={cn(
-                            'flex items-start gap-2 rounded-lg px-3 py-2.5',
-                            selected ? 'bg-interactive-selection text-interactive-selection-foreground' : 'oc-tile',
-                        )}
-                    >
-                        <div
-                            className="flex min-w-0 flex-1 cursor-pointer items-start gap-2"
-                            role="button"
-                            tabIndex={0}
-                            onClick={() => onSelect(entry.id)}
-                            onKeyDown={(e) => {
-                                if (e.key === ' ' || e.key === 'Enter') {
-                                    e.preventDefault();
-                                    onSelect(entry.id);
-                                }
-                            }}
-                        >
-                            <div className="pt-0.5">
-                                <Radio
-                                    checked={selected}
-                                    onChange={() => onSelect(entry.id)}
-                                    ariaLabel={t(entry.labelKey)}
-                                />
-                            </div>
-                            <div className="min-w-0 flex-1 space-y-1">
-                                <div className="typography-ui-label truncate text-foreground" title={t(entry.labelKey)}>
-                                    {t(entry.labelKey)}
-                                </div>
-                                {entry.badgeKey ? (
-                                    <span className="inline-block rounded-full bg-[var(--status-success)]/15 px-2 py-px text-[0.625rem] font-medium text-[var(--status-success)]">
-                                        {t(entry.badgeKey)}
-                                    </span>
-                                ) : null}
-                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                                    <RatingBar value={entry.accuracy} label={t('settings.voice.page.stt.meta.accuracy')} />
-                                    <RatingBar value={entry.speed} label={t('settings.voice.page.stt.meta.speed')} />
-                                    <span className="typography-micro tabular-nums text-muted-foreground">{entry.size}</span>
-                                </div>
-                                {state?.downloadError ? (
-                                    <p className="typography-meta text-[var(--status-error)]">{state.downloadError}</p>
-                                ) : null}
-                            </div>
-                        </div>
-                        <div className="flex h-6 shrink-0 items-center gap-1">
-                            {state?.installed ? (
-                                <>
-                                    <Icon
-                                        name="checkbox-circle"
-                                        className="h-4 w-4 flex-shrink-0 text-[var(--status-success)]"
-                                        aria-label={t('settings.voice.page.stt.modelInstalled')}
-                                    />
-                                    <Button
-                                        variant="ghost"
-                                        size="xs"
-                                        className="h-6 w-6 p-0 text-muted-foreground hover:text-[var(--status-error)]"
-                                        disabled={requestingId === entry.id}
-                                        onClick={() => { void handleDelete(entry.id); }}
-                                        title={t('settings.voice.page.stt.modelDelete')}
-                                        aria-label={t('settings.voice.page.stt.modelDelete')}
-                                    >
-                                        <Icon name="delete-bin" className="h-4 w-4" />
-                                    </Button>
-                                </>
-                            ) : state?.downloading ? (
-                                <span className="flex items-center gap-1.5">
-                                    <Spinner className="h-3.5 w-3.5 text-muted-foreground" />
-                                    <span className="typography-ui-compact tabular-nums text-muted-foreground">
-                                        {typeof state.downloadProgress === 'number' ? `${state.downloadProgress}%` : ''}
-                                    </span>
-                                </span>
-                            ) : (
-                                <Button
-                                    variant="ghost"
-                                    size="xs"
-                                    className="h-6 w-6 p-0"
-                                    disabled={requestingId === entry.id}
-                                    onClick={() => { void handleDownload(entry.id); }}
-                                    title={t('settings.voice.page.stt.modelDownload')}
-                                    aria-label={t('settings.voice.page.stt.modelDownload')}
-                                >
-                                    <Icon name="download" className="h-4 w-4" />
-                                </Button>
-                            )}
-                        </div>
-                    </div>
-                );
-            })}
-        </div>
-    );
-};
+import { LocalSttFields } from './LocalSttFields';
+import type { DictationModelState } from '@/hooks/useLocalSttModels';
+import { OpenCodeModelField, OpenCodeVoiceField } from './OpenCodeVoiceFields';
+import { useOpenCodeVoiceModels } from '@/hooks/useOpenCodeVoiceModels';
+import { z } from 'zod';
 
 const KOKORO_VOICE_OPTIONS = [
     { id: 0, label: 'Alloy (af)' },
@@ -614,6 +359,9 @@ export const VoiceSettings: React.FC = () => {
     }, [isLocalTtsPlaying, localTtsModelId, localTtsVoiceId, localTtsVoiceOptions, speakLocalTts, stopLocalTts, beginPreview, t]);
     const browserVoice = useConfigStore((state) => state.browserVoice);
     const setBrowserVoice = useConfigStore((state) => state.setBrowserVoice);
+    const opencodeTtsModel = useConfigStore((state) => state.opencodeTtsModel);
+    const opencodeTtsVoice = useConfigStore((state) => state.opencodeTtsVoice);
+    const setOpencodeTtsModel = useConfigStore((state) => state.setOpencodeTtsModel);
     const openaiVoice = useConfigStore((state) => state.openaiVoice);
     const setOpenaiVoice = useConfigStore((state) => state.setOpenaiVoice);
     const hasOpenaiApiKey = useConfigStore((state) => state.voiceApiKeys.openai);
@@ -640,8 +388,8 @@ export const VoiceSettings: React.FC = () => {
     const setSttModel = useConfigStore((state) => state.setSttModel);
     const sttEndpointPath = useConfigStore((state) => state.sttEndpointPath);
     const setSttEndpointPath = useConfigStore((state) => state.setSttEndpointPath);
-    const sttLocalModel = useConfigStore((state) => state.sttLocalModel);
-    const setSttLocalModel = useConfigStore((state) => state.setSttLocalModel);
+    const sttOpencodeModel = useConfigStore((state) => state.sttOpencodeModel);
+    const setSttOpencodeModel = useConfigStore((state) => state.setSttOpencodeModel);
     const sttLanguage = useConfigStore((state) => state.sttLanguage);
     const setSttLanguage = useConfigStore((state) => state.setSttLanguage);
     const setShowMessageTTSButtons = useConfigStore((state) => state.setShowMessageTTSButtons);
@@ -664,6 +412,10 @@ export const VoiceSettings: React.FC = () => {
     const { committedUrl: committedCompatibleUrl, commitUrl: setCommittedCompatibleUrl, keyRevision: compatibleKeyRevision, keyServer, reloadVoices, approveAddress } = useCustomServerAddress(openaiCompatibleUrl);
     const sttUrlInputRef = useRef<HTMLInputElement>(null);
     const { committedUrl: committedSttUrl, commitUrl: setCommittedSttUrl } = useCustomServerAddress(sttServerUrl, sttUrlInputRef);
+
+    const { catalog: openCodeModels, reload: reloadOpenCodeModels } = useOpenCodeVoiceModels();
+    const [isOpenCodePreviewPlaying, setIsOpenCodePreviewPlaying] = useState(false);
+    const [openCodePreviewError, setOpenCodePreviewError] = useState<string | null>(null);
 
     const [browserVoices, setBrowserVoices] = useState<SpeechSynthesisVoice[]>([]);
     const [isBrowserPreviewPlaying, setIsBrowserPreviewPlaying] = useState(false);
@@ -791,10 +543,14 @@ export const VoiceSettings: React.FC = () => {
         path: string,
         body: Record<string, unknown>,
         setPlaying: (playing: boolean) => void,
+        onFailed?: (message: string) => void,
+        playbackRate = 1,
     ) => {
         let audio: HTMLAudioElement | null = null;
         let started = false;
+        const controller = new AbortController();
         const preview = beginPreview(() => {
+            controller.abort();
             disposePreviewAudio(audio);
             setPlaying(false);
         });
@@ -809,10 +565,16 @@ export const VoiceSettings: React.FC = () => {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
+                signal: controller.signal,
             });
-            if (!response.ok) throw new Error('Preview failed');
+            if (!response.ok) {
+                const failure = z.object({ error: z.string() }).safeParse(await response.json().catch(() => null));
+                throw new Error(failure.data?.error ?? 'Preview failed');
+            }
             const blob = await response.blob();
+            if (controller.signal.aborted) return;
             const player = new Audio(URL.createObjectURL(blob));
+            player.playbackRate = playbackRate;
             audio = player;
             player.onended = finish;
             player.onerror = finish;
@@ -833,8 +595,10 @@ export const VoiceSettings: React.FC = () => {
             });
             started = true;
             await play();
-        } catch {
+        } catch (error) {
+            const current = previewRef.current === preview;
             finish();
+            if (current) onFailed?.(error instanceof Error ? error.message : String(error));
         }
     }, [beginPreview]);
 
@@ -884,6 +648,36 @@ export const VoiceSettings: React.FC = () => {
     const sliderValueClass = 'typography-ui-label w-12 shrink-0 text-end tabular-nums text-muted-foreground';
     const previewIcon = (playing: boolean) => (playing ? <Icon name="stop" className="w-3.5 h-3.5" /> : <Icon name="play" className="w-3.5 h-3.5" />);
 
+    const previewOpenCodeVoice = () => {
+        if (isOpenCodePreviewPlaying) {
+            previewRef.current?.stop();
+            return;
+        }
+        setOpenCodePreviewError(null);
+        void playAudioPreview('/api/voice/opencode/speech', {
+            text: t('settings.voice.opencode.previewLine'),
+            model: opencodeTtsModel,
+            voice: opencodeTtsVoice || undefined,
+        }, setIsOpenCodePreviewPlaying, setOpenCodePreviewError, speechRate);
+    };
+
+    const sttLanguageField = (
+        <SettingsStackedField
+            label={t('settings.voice.page.field.language')}
+            info={t('settings.voice.page.field.sttLanguageHint')}
+            controlClassName="max-w-[8rem]"
+        >
+            <input
+                type="text"
+                value={sttLanguage}
+                onChange={(e) => setSttLanguage(e.target.value)}
+                placeholder="auto"
+                className={VOICE_TEXT_INPUT_CLASS}
+            />
+        </SettingsStackedField>
+    );
+    const openCodeHidden = openCodeModels.status === 'unsupported' || openCodeModels.status === 'loading';
+
     return (
         <>
             <SettingsSection
@@ -914,6 +708,7 @@ export const VoiceSettings: React.FC = () => {
                                 <ul className="space-y-1">
                                     <li><strong>{t('settings.voice.page.provider.local')}</strong> {t('settings.voice.page.tooltip.sttLocal')}</li>
                                     <li><strong>{t('settings.voice.page.provider.server')}</strong> {t('settings.voice.page.tooltip.sttServer')}</li>
+                                    <li><strong>{t('settings.voice.page.provider.opencode')}</strong> {t('settings.voice.opencode.sttTooltip')}</li>
                                 </ul>
                             )}
                         >
@@ -924,30 +719,27 @@ export const VoiceSettings: React.FC = () => {
                                 options={[
                                     { value: 'local', label: t('settings.voice.page.provider.local') },
                                     { value: 'openai-compatible', label: t('settings.voice.page.provider.server') },
+                                    ...(openCodeHidden && sttProvider !== 'opencode'
+                                        ? []
+                                        : [{ value: 'opencode' as const, label: t('settings.voice.page.provider.opencode') }]),
                                 ]}
                             />
                         </SettingsFieldRow>
 
-                        {sttProvider === 'local' && (
-                            <SettingsStackedField label={t('settings.voice.page.field.model')} controlClassName="max-w-none">
-                                <LocalModelPicker savedModelId={sttLocalModel} onSelect={setSttLocalModel} />
-                            </SettingsStackedField>
-                        )}
+                        {sttProvider === 'local' && <LocalSttFields languageField={sttLanguageField} />}
 
-                        {sttProvider === 'local' && LOCAL_STT_MODELS.find((entry) => entry.id === sttLocalModel)?.languageHint && (
-                            <SettingsStackedField
-                                label={t('settings.voice.page.field.language')}
-                                info={t('settings.voice.page.field.sttLanguageHint')}
-                                controlClassName="max-w-[8rem]"
-                            >
-                                <input
-                                    type="text"
-                                    value={sttLanguage}
-                                    onChange={(e) => setSttLanguage(e.target.value)}
-                                    placeholder="auto"
-                                    className={VOICE_TEXT_INPUT_CLASS}
+                        {sttProvider === 'opencode' && (
+                            <div className="space-y-3">
+                                <OpenCodeModelField
+                                    catalog={openCodeModels}
+                                    kind="transcription"
+                                    value={sttOpencodeModel}
+                                    onSelect={(model) => setSttOpencodeModel(model.id)}
+                                    onRetry={reloadOpenCodeModels}
                                 />
-                            </SettingsStackedField>
+                                {sttLanguageField}
+                                <TranscriptionPromptField />
+                            </div>
                         )}
 
                         {sttProvider === 'openai-compatible' && (
@@ -1014,19 +806,7 @@ export const VoiceSettings: React.FC = () => {
                                         className={VOICE_TEXT_INPUT_CLASS}
                                     />
                                 </SettingsStackedField>
-                                <SettingsStackedField
-                                    label={t('settings.voice.page.field.language')}
-                                    info={t('settings.voice.page.field.sttLanguageHint')}
-                                    controlClassName="max-w-[8rem]"
-                                >
-                                    <input
-                                        type="text"
-                                        value={sttLanguage}
-                                        onChange={(e) => setSttLanguage(e.target.value)}
-                                        placeholder="auto"
-                                        className={VOICE_TEXT_INPUT_CLASS}
-                                    />
-                                </SettingsStackedField>
+                                {sttLanguageField}
                                 <TranscriptionPromptField />
                             </div>
                         )}
@@ -1067,6 +847,7 @@ export const VoiceSettings: React.FC = () => {
                                     <li><strong>{t('settings.voice.page.provider.local')}</strong> {t('settings.voice.page.tooltip.localTts')}</li>
                                     <li><strong>{t('settings.voice.page.provider.openai')}</strong> {t('settings.voice.page.tooltip.openai')}</li>
                                     <li><strong>{t('settings.voice.page.provider.custom')}</strong> {t('settings.voice.page.tooltip.custom')}</li>
+                                    <li><strong>{t('settings.voice.page.provider.opencode')}</strong> {t('settings.voice.opencode.ttsTooltip')}</li>
                                     <li><strong>{t('settings.voice.page.provider.say')}</strong> {t('settings.voice.page.tooltip.say')}</li>
                                 </ul>
                             )}
@@ -1080,6 +861,9 @@ export const VoiceSettings: React.FC = () => {
                                     { value: 'local', label: t('settings.voice.page.provider.local') },
                                     { value: 'openai', label: t('settings.voice.page.provider.openai') },
                                     { value: 'openai-compatible', label: t('settings.voice.page.provider.custom') },
+                                    ...(openCodeHidden && voiceProvider !== 'opencode'
+                                        ? []
+                                        : [{ value: 'opencode' as const, label: t('settings.voice.page.provider.opencode') }]),
                                     ...(isSayAvailable
                                         ? [{
                                             value: 'say' as const,
@@ -1187,10 +971,30 @@ export const VoiceSettings: React.FC = () => {
                             </div>
                         )}
 
+                        {voiceProvider === 'opencode' && (
+                            <div className="space-y-3">
+                                <OpenCodeModelField
+                                    catalog={openCodeModels}
+                                    kind="speech"
+                                    value={opencodeTtsModel}
+                                    onSelect={(model) => {
+                                        setOpenCodePreviewError(null);
+                                        setOpencodeTtsModel(model.id, model.voices[0] ?? '');
+                                    }}
+                                    onRetry={reloadOpenCodeModels}
+                                />
+                                <OpenCodeVoiceField catalog={openCodeModels} error={openCodePreviewError}>
+                                    <Button size="sm" variant="ghost" className={SETTINGS_ICON_BUTTON_CLASS} onClick={previewOpenCodeVoice} title={t('settings.voice.page.actions.preview')} aria-label={t('settings.voice.page.actions.preview')} disabled={openCodeModels.status !== 'ready' || !openCodeModels.speech.some((model) => model.id === opencodeTtsModel)}>
+                                        {previewIcon(isOpenCodePreviewPlaying)}
+                                    </Button>
+                                </OpenCodeVoiceField>
+                            </div>
+                        )}
+
                         {voiceProvider === 'local' && <LocalTtsModelStatus {...localTtsModels} />}
 
                         <div>
-                            {voiceProvider === 'openai-compatible' ? null : (
+                            {voiceProvider === 'openai-compatible' || voiceProvider === 'opencode' ? null : (
                                 <SettingsFieldRow label={t('settings.voice.page.field.voice')}>
                                     {voiceProvider === 'local' && (
                                         <>
@@ -1331,7 +1135,7 @@ export const VoiceSettings: React.FC = () => {
                             </SettingsFieldRow>
                         </div>
 
-                        {(voiceProvider === 'local' || voiceProvider === 'say' || voiceProvider === 'openai' || voiceProvider === 'openai-compatible') && (
+                        {voiceProvider !== 'browser' && (
                             <div className={SETTINGS_OPTION_STACK_CLASS}>
                                 {(voiceProvider === 'local' || voiceProvider === 'say') && (
                                     <SettingsCheckboxRow
@@ -1342,7 +1146,7 @@ export const VoiceSettings: React.FC = () => {
                                         info={t('settings.voice.page.field.followTextLanguageInfo')}
                                     />
                                 )}
-                                {(voiceProvider === 'openai' || voiceProvider === 'openai-compatible') && (
+                                {(voiceProvider === 'openai' || voiceProvider === 'openai-compatible' || voiceProvider === 'opencode') && (
                                     <SettingsCheckboxRow
                                         checked={ttsChunkedMode}
                                         onChange={setTtsChunkedMode}

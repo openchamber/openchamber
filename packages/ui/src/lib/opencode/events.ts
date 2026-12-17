@@ -1,4 +1,3 @@
-
 import type { OpenchamberNotification } from "@/lib/notifications/notificationShapes"
 import type { OpenCodeEvent } from "@opencode/client"
 import type { WorkflowRun } from "@/lib/workflows/model"
@@ -25,7 +24,6 @@ import { runningShellFromWire, type RunningShell, type ShellEnd } from "./backgr
 import { imageJobUpdate, type ImageJobUpdate } from "./background-image"
 import type { CatalogKind } from "./catalog-kind"
 export type { CatalogKind } from "./catalog-kind"
-
 
 export type SessionPatch = {
   title?: string
@@ -103,6 +101,7 @@ export type SyncEvent =
   | { type: "shell.started"; properties: { shell: RunningShell } }
   | { type: "shell.ended"; properties: { shellID: string; end: ShellEnd; endedAt: number } }
   | { type: "image.job.updated"; properties: ImageJobUpdate }
+  | { type: "session.images.changed"; properties: { sessionID: string } }
   | { type: "vcs.branch.updated"; properties: { branch?: string } }
   | { type: "filesystem.changed"; properties: { file: string } }
   | { type: "mcp.status.changed"; properties: { server: string } }
@@ -123,7 +122,6 @@ export type RoutedSyncEvent = {
 }
 
 export const GLOBAL_EVENT_DIRECTORY = "global"
-
 
 const ZERO_TOKENS: TokenUsageInfo = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }
 
@@ -154,7 +152,6 @@ const toolTransition = (sessionID: string, messageID: string, callID: string, tr
 const finiteExit = (exit: number | "Infinity" | "-Infinity" | "NaN" | undefined): number | undefined =>
   exit === "Infinity" || exit === "-Infinity" || exit === "NaN" ? undefined : exit
 
-
 export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
   switch (event.type) {
     case "server.connected":
@@ -162,7 +159,6 @@ export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
 
     case "installation.update-available":
       return [{ type: "installation.update-available", properties: { version: event.data.version } }]
-
 
     case "session.created": {
       const info: Session = compact({
@@ -750,6 +746,12 @@ export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
     case "persistent-pty.updated":
     case "artifact.updated":
       return []
+    case "session.asset.added":
+    case "session.asset.updated":
+      if (event.data.asset.type !== "image") return []
+      return [{ type: "session.images.changed", properties: { sessionID: event.data.sessionID } }]
+    case "session.asset.removed":
+      return [{ type: "session.images.changed", properties: { sessionID: event.data.sessionID } }]
     case "experimental.job.updated": {
       const update = imageJobUpdate(event.data?.info)
       return update ? [{ type: "image.job.updated", properties: update }] : []
@@ -760,12 +762,9 @@ export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
     case "tui.session.select":
     case "tui.toast.show":
       return []
-
-    default: {
-      const remaining: `rpc.${string}` | `experimental.space.${string}` | "experimental.push.updated" | "env_secret.updated" | "session.tool.durable" = event.type
-      void remaining
+    default:
+      void (event.type satisfies `rpc.${string}` | `experimental.space.${string}` | "experimental.push.updated" | "env_secret.updated" | "session.tool.durable")
       return []
-    }
   }
 }
 
@@ -788,6 +787,7 @@ export function syncEventSessionID(event: SyncEvent): string | undefined {
     case "session.deleted":
     case "session.forked":
     case "session.revert.committed":
+    case "session.images.changed":
     case "session.status":
     case "session.idle":
     case "session.error":

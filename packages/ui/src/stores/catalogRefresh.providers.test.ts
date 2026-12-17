@@ -263,6 +263,18 @@ describe('provider catalog refresh directories', () => {
     expect(providerReads().sort()).toEqual([CHATS, SETTINGS]);
   });
 
+  test('Settings without a project follows model discovery while the composer owns a Chats directory', async () => {
+    const close = subscribeCredentialChanges(() => {}, null);
+    try {
+      catalogs.set('', ['gateway']);
+      await refreshStoresForCatalogKind('model', [CHATS]);
+      expect(selectProvidersForDirectory(useConfigStore.getState(), null).map(provider => provider.id)).toEqual(['gateway']);
+      expect(providerReads().sort()).toEqual(['', CHATS]);
+    } finally {
+      close();
+    }
+  });
+
   test('a config, provider and model burst reads each affected provider catalog once', async () => {
     catalogs.set(SETTINGS, ['settings-provider', 'custom-provider']);
 

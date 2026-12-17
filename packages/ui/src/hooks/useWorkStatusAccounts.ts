@@ -31,7 +31,7 @@ export function useWorkStatusAccounts(enabled: boolean, providers: string, machi
   React.useEffect(() => {
     if (!enabled) return;
     load(false);
-    const unsubscribe = subscribeCredentialChanges(() => load(false), null);
+    const unsubscribe = subscribeCredentialChanges(() => load(false));
     return () => {
       unsubscribe();
       pending.current?.abort();
@@ -64,7 +64,7 @@ export function useHasSeveralReadableAccounts(enabled: boolean, providers: strin
       });
     };
     load();
-    const unsubscribe = subscribeCredentialChanges(load, null);
+    const unsubscribe = subscribeCredentialChanges(load);
     return () => {
       unsubscribe();
       controller?.abort();

@@ -19,6 +19,7 @@ import {
   toProviderPackage,
 } from './config-v2.js';
 import { withUnprojectedProviderFields } from './provider-unprojected-fields.js';
+import { providerDiscoverySchema } from './provider-discovery-schema.js';
 import { isBoolean, isRecord, isString } from '../shared/object-guards.js';
 import type { OpenCodeConfigLayers } from './config-files.js';
 import { canonicalSourceConnectionError, readInheritedProviderCanonical, type ProviderConfigLayers } from './inherited-canonical.js';
@@ -27,6 +28,7 @@ import type { SectionLookup } from './config-v2-contracts.js';
 import { isModelModality, toModelModalities } from './model-modalities.js';
 
 export interface CustomProviderConfig {
+  discovery?: ProviderEntity['discovery'] | null;
   package: string;
   name: string;
   canonical?: string | null;
@@ -167,8 +169,12 @@ function validateCustomProviderConfig<Config>(providerId: string, config: Config
     return { ok: false, error: 'Base URL must start with http:// or https://' };
   }
 
+  const discovery = providerDiscoverySchema.nullish().safeParse(config.discovery);
+  if (!discovery.success || (discovery.data && ['bifrost', 'kong', 'litellm', 'portkey'].includes(providerId))) {
+    return { ok: false, error: 'Invalid model discovery settings for this provider' };
+  }
   const models = isRecord(config.models) ? config.models : null;
-  if (!models || Object.keys(models).length === 0) {
+  if (!models || (!discovery.data && Object.keys(models).length === 0)) {
     return { ok: false, error: 'At least one model is required' };
   }
 
@@ -257,6 +263,7 @@ function validateCustomProviderConfig<Config>(providerId: string, config: Config
     models: normalizedModels,
   };
   if (tls.value !== undefined) normalized.settings.tls = tls.value;
+  if (discovery.data !== undefined) normalized.discovery = discovery.data;
   if (canonical !== undefined) normalized.canonical = canonical;
 
   let env: string[] = [];
@@ -373,7 +380,9 @@ function mergeCustomProviderConfig(stored: Pick<SectionLookup, 'value' | 'legacy
   if (!Object.prototype.hasOwnProperty.call(normalizedConfig, 'env')) {
     delete merged.env;
   }
-  return withUnprojectedProviderFields(stored, toProviderEntity(merged));
+  const entity = withUnprojectedProviderFields(stored, toProviderEntity(merged));
+  if (merged.discovery === null) delete entity.discovery;
+  return entity;
 }
 
 function upsertProviderConfig<Config>(providerId: string, config: Config, workingDirectory: string | null, scope: string = 'user', options: ProviderValidationOptions = {}, beforeWrite?: (entry: ProviderEntity) => void) {

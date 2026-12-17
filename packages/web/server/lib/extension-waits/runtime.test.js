@@ -1169,6 +1169,7 @@ return args.trigger`;
 
     it('runs the script as an OpenCode automation and wakes the session with what it returned', async () => {
       const { runtime, openCode, advance, removed } = await createRuntime({ catalog: [] });
+      openCode.state.version = '2.6.0';
 
       const answer = await startScript(runtime, { code: CODE, minutes: 5 });
       expect(answer.waiting).toMatchObject({ source: 'script', extension: 'OpenChamber', title: 'Script', label: 'every 5 minutes', args: { code: CODE, minutes: 5, hours: 24 }, status: 'waiting' });
@@ -1176,6 +1177,7 @@ return args.trigger`;
         sessionID: SESSION,
         trigger: { type: 'every', every: '5 minutes' },
         action: { type: 'code', code: expect.stringContaining(CODE) },
+        timeout: '30 seconds',
         expires: 'in 24 hours',
       }]);
 

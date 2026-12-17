@@ -310,6 +310,9 @@
     "sttProvider": {
       "scope": "instance"
     },
+    "sttOpencodeModel": {
+      "scope": "instance"
+    },
     "sttServerUrl": {
       "scope": "instance"
     },

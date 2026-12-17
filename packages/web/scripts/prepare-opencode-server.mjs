@@ -227,7 +227,7 @@ const preserveRevertFilesPlugin = (rewritten) => ({
             ? Effect.fail({ code: ${JSON.stringify(STAGED_FILE_REVERT)} })
             : Effect.failCause(cause)), `);
       rewritten.add('handler');
-      return { loader: 'js', contents: `import { Cause as __ocCause } from "effect";\n${code.replace(handler, `${match[0]}${conversation}`)}` };
+      return { loader: 'js', contents: `import { Cause as __ocCause } from "effect";\n${scopeSessionAssets(code).replace(handler, `${match[0]}${conversation}`)}` };
     });
     build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async ({ path }) => {
       const code = await Bun.file(path).text();
@@ -281,6 +281,20 @@ const preserveRevertFilesPlugin = (rewritten) => ({
     });
   },
 });
+
+// external: https://github.com/anomalyco/opencode/blob/v2.6.0/packages/server/src/handlers/session.ts The flag check starts a second fleet of MCP servers in global.config.
+const scopeSessionAssets = (code) => {
+  const check = 'const assetsEnabled = Flag.enabled("session_asset").pipe(Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(global.config) }))), Effect.orElseSucceed(() => false));';
+  const guard = 'if (!(yield* assetsEnabled))';
+  const list = 'assets.list(yield* requireSession(ctx.params.sessionID), ctx.query)';
+  if (![check, guard, list].every((anchor) => code.includes(anchor))) throw new Error('Cannot find session.asset flag check');
+  return code.replace(check, `const assetsEnabled = (info) => Flag.all.pipe(
+    Effect.map(({ session_asset }) => session_asset.source === "default" || session_asset.enabled),
+    instances.provide(info),
+    Effect.orElseSucceed(() => false)
+  );`).replace(guard, 'const info = yield* requireSession(ctx.params.sessionID); if (!(yield* assetsEnabled(info)))')
+    .replace(list, 'assets.list(info, ctx.query)');
+};
 
 const GENERATE_SERVICES_ANCHOR = 'const services = locations.get(Location.Ref.make({ directory: AbsolutePath.make(global.config) }));';
 const GENERATE_TEXT_ANCHOR = 'Effect.fn("server.generate.text")';

@@ -295,7 +295,9 @@ own change; until then this copy follows pr-watch line for line.
 Running a script with tools and no model is OpenCode's Code Mode, and
 OpenChamber has no executor of its own for it. An OpenCode code automation
 runs exactly that on a trigger, with the session's permission rules, a
-30-second and 32 KB cap per run, and state kept between runs. The script is
+30-second and 32 KB cap per run, and state kept between runs. OpenCode 2.6
+removed the default execution limit, so we set `timeout` on creation from
+2.6 onward. Earlier versions enforce 30 seconds themselves. The script is
 wrapped (`wrapScript`) so the agent writes a plain check: its own `return`
 ends a run, a non-empty string or `{ wake }` becomes OpenCode's `done` with
 the wake text in `state.wake`, and `{ state }` is kept under `state.s`. A

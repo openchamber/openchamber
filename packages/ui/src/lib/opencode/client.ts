@@ -747,7 +747,7 @@ class OpencodeService {
     const client = this.clientFor(this.currentDirectory)
     await requireModelCatalogLocations([client], captureRuntimeInstance())
     const models = await call("model.list", () => client.model.list({ types: ["image"] }).then((r) => r.data))
-    return models.map((model) => ({ value: `${model.providerID}/${model.modelID}`, name: model.name, providerID: model.providerID }))
+    return models.map((model) => ({ value: `${model.providerID}/${model.id}`, name: model.name, providerID: model.providerID }))
   }
 
   async writeHeapSnapshot(): Promise<{ path: string }> {

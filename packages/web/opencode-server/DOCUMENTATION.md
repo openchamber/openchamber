@@ -37,6 +37,10 @@ The web server owns starting and stopping it. `lib/opencode/env-runtime.js` reso
 
 ## Decisions
 
+### Why session assets use the session's location
+
+The bundle defaults `session_asset` to on while respecting explicit config and environment overrides. OpenCode 2.6 checks the flag in `global.config`, which starts another copy of every local MCP server just to list images. `scopeSessionAssets` resolves it in the session's own location. The rewrite shares Bun's one load hook for the session handler with conversation rewind. External servers decide their own flag.
+
 ### Why plugin secrets resolve inside the bundled OpenCode loader
 
 OpenCode originally only passes plugin `ctx.options` from config text, which forced a secret into a `{file:…}` reference and a plaintext file on disk. The bundler's `pluginOptionsPlugin` now wraps the loader's option handoff with a module-local import: minimal markers stay in `opencode.managed.json`, the plugin directory identity and plugin id do not change, and the values live only in OpenChamber and OpenCode memory and the OS-protected vault. The marker carries no identity or grant; the resolver requires the host's authoritative binding for the loaded directory, declared field, and current installation. Resolving in the child rather than streaming a map from the parent also keeps rotation working after managed process adoption and across a separate desktop `server-service`, where no parent IPC survives. External OpenCode builds are not patched and the managed config strips markers for a non-bundled binary, so they receive no secret.

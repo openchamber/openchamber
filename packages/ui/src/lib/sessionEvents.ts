@@ -28,12 +28,20 @@ const deleteListeners = new Set<DeleteListener>();
 const createListeners = new Set<CreateListener>();
 const directoryListeners = new Set<DirectoryListener>();
 const gitRefreshListeners = new Set<GitRefreshListener>();
+const imageListeners = new Set<(sessionId: string) => void>();
 const isGitMutatingTool = (tool: string): boolean =>
   isFileChangeTool(tool) || isShellTool(tool) || isExecuteTool(tool);
 const TOOL_GIT_REFRESH_WINDOW_MS = 250;
 const pendingToolGitRefreshes = new Map<string, ReturnType<typeof setTimeout>>();
 
 export const sessionEvents = {
+  onImagesChanged(listener: (sessionId: string) => void) {
+    imageListeners.add(listener);
+    return () => { imageListeners.delete(listener); };
+  },
+  imagesChanged(sessionId: string) {
+    imageListeners.forEach((listener) => listener(sessionId));
+  },
   onDeleteRequest(listener: DeleteListener) {
     deleteListeners.add(listener);
     return () => {

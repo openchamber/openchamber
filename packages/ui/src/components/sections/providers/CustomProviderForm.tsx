@@ -48,6 +48,8 @@ import {
 import { CanonicalProviderPicker } from './CanonicalProviderPicker';
 import { providerCreationAttempt } from './provider-creation-attempt';
 import { CustomProviderModelDiscovery } from './CustomProviderModelDiscovery';
+import { ProviderDiscoveryMode } from './ProviderDiscoveryMode';
+import { useProviderDiscovery } from '@/hooks/useProviderDiscovery';
 import type { ConnectableProvider } from './connectableProviders';
 import { CustomProviderModelRow, type ModelCapabilityList, type ModelTextField } from './CustomProviderModelRow';
 
@@ -94,6 +96,12 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
   const [form, setForm] = React.useState<CustomProviderFormState>(
     () => initialValues ?? createEmptyCustomProviderForm(),
   );
+  const supportsDiscovery = useProviderDiscovery(directory ?? null, form.providerID);
+  const discovery = supportsDiscovery && !isEdit && form.discovery === undefined
+    ? { format: 'openai' as const } : supportsDiscovery || isEdit ? form.discovery : undefined;
+  const [placeholderRow, setPlaceholderRow] = React.useState(() => isEdit ? undefined : form.models[0]?.row);
+  const automaticPlaceholder = Boolean(discovery && placeholderRow && form.models.length === 1
+    && form.models[0].row === placeholderRow && !form.models[0].id && !form.models[0].name);
   const [err, setErr] = React.useState<FieldErrors>({});
   const unsupportedReference = remote && [form.apiKey, ...form.headers.flatMap(({ key, value }) => [key, value])].some((field) => /\{(?:env|file):/i.test(field));
   const [modelErrors, setModelErrors] = React.useState<ModelFieldErrors[]>([]);
@@ -263,7 +271,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
     }
 
     const output = validateCustomProvider({
-      form,
+      form: { ...form, discovery: isEdit ? discovery : discovery ?? undefined, models: automaticPlaceholder ? [] : form.models },
       t,
       existingProviderIDs,
       disabledProviders,
@@ -468,6 +476,23 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
         title={t('settings.providers.page.custom.models.title')}
         contentClassName={SETTINGS_FIELDS_STACK_CLASS}
       >
+        {supportsDiscovery && <ProviderDiscoveryMode
+          discovery={discovery}
+          disabled={busy}
+          onChange={(value) => {
+            const blank = !value && !form.models.length ? createModelRow() : null;
+            if (blank) {
+              setPlaceholderRow(blank.row);
+              setExpandedRows(new Set([blank.row]));
+            }
+            setForm((previous) => ({
+              ...previous,
+              discovery: value ? { ...initialValues?.discovery, ...value } : null,
+              models: blank ? [blank] : previous.models,
+            }));
+            setModelErrors([]);
+          }}
+        />}
         {!remote && <SettingsStackedField
           label={t('settings.providers.page.custom.field.canonical.label')}
           info={t('settings.providers.page.custom.field.canonical.info')}
@@ -486,7 +511,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
           />
         </SettingsStackedField>}
 
-        <div className={`${SETTINGS_CONTROL_CLUSTER_CLASS} space-y-2`}>
+        {!discovery && <div className={`${SETTINGS_CONTROL_CLUSTER_CLASS} space-y-2`}>
           <div className="flex items-center gap-1.5">
             <Button
               type="button"
@@ -512,10 +537,10 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
               onCancel={() => setDiscoveredModels(null)}
             />
           ) : null}
-        </div>
+        </div>}
 
         <div className={SETTINGS_CONTROL_CLUSTER_CLASS}>
-          {form.models.map((model, index) => (
+          {!automaticPlaceholder && form.models.map((model, index) => (
             <CustomProviderModelRow
               key={model.row}
               model={model}
@@ -532,7 +557,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
                 ...previous,
                 models: previous.models.map((entry, rowIndex) => rowIndex === index ? { ...entry, type: imageGeneration ? 'image' : 'chat' } : entry),
               }))}
-              onRemove={form.models.length > 1 ? () => {
+              onRemove={discovery || form.models.length > 1 ? () => {
                 setForm((prev) => ({
                   ...prev,
                   models: prev.models.filter((_, rowIndex) => rowIndex !== index),
@@ -549,7 +574,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
           className="!font-normal"
           onClick={() => {
             const row = createModelRow();
-            setForm((prev) => ({ ...prev, models: [...prev.models, row] }));
+            setForm((prev) => ({ ...prev, models: automaticPlaceholder ? [row] : [...prev.models, row] }));
             setModelErrors((prev) => [...prev, {}]);
             setExpandedRows((previous) => new Set([...previous, row.row]));
           }}

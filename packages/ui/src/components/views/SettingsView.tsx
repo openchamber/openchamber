@@ -1,6 +1,5 @@
 import { SETTINGS_DETAIL_HISTORY_KEY, getSettingsDetailHistoryEntry, getCurrentHistoryState } from './settings-detail-history';
 import React from 'react';
-import { useShallow } from 'zustand/react/shallow';
 import { cn } from '@/lib/utils';
 import {
   formatShortcutForDisplay,
@@ -57,7 +56,7 @@ import { RoutingPage } from '@/components/sections/routing/RoutingPage';
 import { ExtensionsPage } from '@/components/sections/extensions/ExtensionsPage';
 import type { OpenChamberSection } from '@/components/sections/openchamber/types';
 import { OpenChamberPage } from '@/components/sections/openchamber/OpenChamberPage';
-import { useOutboundProxyAvailability } from '@/hooks/useOutboundProxySetting';
+import { useSettingsSearchAvailability } from '@/lib/settings/search-availability';
 import { AboutSettings } from '@/components/sections/openchamber/AboutSettings';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import { SettingsScrollbarTopClearanceContext } from '@/components/sections/shared/settingsScrollbarClearance';
@@ -67,7 +66,7 @@ import {
   SettingsBadge,
 } from '@/components/sections/shared/SettingsSection';
 import { useDeviceInfo } from '@/lib/device';
-import { isDesktopLocalOriginActive, isDesktopShell } from '@/lib/desktop';
+import { isDesktopShell } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
 import { Icon } from "@/components/icon/Icon";
 import { McpIcon } from '@/components/icons/McpIcon';
@@ -195,20 +194,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
   const isDesktopApp = React.useMemo(() => {
     return isDesktopShell();
   }, []);
-  const isDesktopLocalOrigin = React.useMemo(() => {
-    return isDesktopShell() && isDesktopLocalOriginActive();
-  }, []);
-  const isMac = React.useMemo(() => {
-    return isDesktopShell() && window.__OPENCHAMBER_PLATFORM__ === 'darwin';
-  }, []);
-  const isWindows = React.useMemo(() => {
-    return isDesktopShell() && window.__OPENCHAMBER_PLATFORM__ === 'win32';
-  }, []);
-  const isLinux = React.useMemo(() => {
-    return isDesktopShell() && window.__OPENCHAMBER_PLATFORM__ === 'linux';
-  }, []);
-
-  const overviewFeatureAvailable = useUIStore((state) => state.overviewFeatureAvailable);
   const runtimeCtx = useSettingsRuntimeContext(isDesktopApp, isMobile);
 
   const visiblePages = React.useMemo(() => {
@@ -228,18 +213,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
       .sort((a, b) => (rank.get(a.slug) ?? 999) - (rank.get(b.slug) ?? 999));
   }, [visiblePages]);
 
-  const voiceSettings = useConfigStore(useShallow((state) => ({
-    showMessageTTSButtons: state.showMessageTTSButtons,
-    autoReadAloudEnabled: state.autoReadAloudEnabled,
-    voiceProvider: state.voiceProvider,
-    dictationEnabled: state.dictationEnabled,
-    sttProvider: state.sttProvider,
-  })));
-  const outboundProxySupported = useOutboundProxyAvailability();
-  const searchAvailabilityCtx = React.useMemo(
-    () => ({ ...runtimeCtx, isDesktopLocalOrigin, isMac, isWindows, isLinux, voiceSettings, overviewFeatureAvailable, outboundProxySupported }),
-    [runtimeCtx, isDesktopLocalOrigin, isMac, isWindows, isLinux, voiceSettings, overviewFeatureAvailable, outboundProxySupported],
-  );
+  const searchAvailabilityCtx = useSettingsSearchAvailability(runtimeCtx, isSettingsDialogOpen || isWindowed === true);
   const newSettingPages = getNewSettingPages(searchAvailabilityCtx);
   const hasNewSettings = newSettingPages.some((page) => visiblePages.some((visible) => visible.slug === page));
   React.useEffect(() => {

@@ -1922,6 +1922,11 @@ export const settingsDict = {
 
 
   "settings.providers.page.custom.models.title": "Моделі",
+  "settings.providers.page.custom.discovery.mode": "Список моделей",
+  "settings.providers.page.custom.discovery.automatic": "Автоматично",
+  "settings.providers.page.custom.discovery.manual": "Вручну",
+  "settings.providers.page.custom.discovery.format": "Формат списку",
+  "settings.providers.page.custom.discovery.autoInfo": "В автоматичному режимі список оновлюється з провайдера, а додані вручну моделі залишаються. У ручному режимі доступні лише додані вами моделі.",
   "settings.providers.page.custom.models.idLabel": "ID моделі",
   "settings.providers.page.custom.models.idPlaceholder": "gpt-4o",
   "settings.providers.page.custom.models.nameLabel": "Назва моделі",

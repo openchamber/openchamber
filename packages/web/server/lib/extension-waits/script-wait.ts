@@ -113,7 +113,7 @@ export const scriptsUnsupported = (version: string | null) => (version
   ? `Script waits need OpenCode ${SCRIPT_MINIMUM_OPENCODE} or newer; this one is ${version}`
   : 'Script waits need OpenCode, which could not be asked its version');
 
-export const createScriptAutomation = async (request: ScriptAutomationRequest, input: { sessionID: string; args: ScriptArgs; owner: string }) => {
+export const createScriptAutomation = async (request: ScriptAutomationRequest, input: { sessionID: string; args: ScriptArgs; owner: string; version: string }) => {
   const created = await request('/api/experimental/automation', {
     method: 'POST',
     body: {
@@ -121,6 +121,7 @@ export const createScriptAutomation = async (request: ScriptAutomationRequest, i
       name: scriptAutomationName(input.owner),
       trigger: { type: 'every', every: input.args.minutes === 1 ? '1 minute' : `${input.args.minutes} minutes` },
       action: { type: 'code', code: wrapScript(input.args.code) },
+      timeout: isOpenCodeOlderThan(input.version, '2.6.0') ? undefined : '30 seconds',
       expires: input.args.hours === 1 ? 'in 1 hour' : `in ${input.args.hours} hours`,
     },
   });

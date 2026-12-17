@@ -173,6 +173,33 @@ The server-side TTS approach bypasses mobile Safari's audio context restrictions
 
 ## Decisions
 
+### Why OpenCode voice uses a separate route
+
+The `/api/voice/opencode/models` catalog and `/api/voice/opencode/speech`
+generation route use the running host OpenCode's SDK, configuration and
+credentials. The catalog requires OpenCode 2.6 and lists enabled speech and
+transcription models separately. The catalog and generation use the managed
+process's base configuration directory. Voice settings are instance-wide,
+so a project-specific override cannot change the destination of a recording
+or reading. An external OpenCode server does not report its configuration
+directory, and an unpatched 2.6 server always generates in that directory
+regardless of a request's directory header. OpenChamber declines the voice
+source when it cannot establish the catalog for that location.
+
+Settings stores the provider and catalog
+model IDs together; the upstream model name can differ when the model is
+configured with an alias. The OpenAI and custom server routes keep their own
+settings and key approvals.
+
+The selected voice provider need not be the session's provider. The app keeps
+the existing enterprise speech boundary: its OpenCode option cannot send text
+or audio in enterprise mode. The server checks this on every generation.
+
+OpenCode 2.6 only supports explicit PCM output for Gemini. When the route
+refuses MP3 for that reason, the request asks for PCM and wraps the raw
+samples in WAV. Other unknown audio formats fail. The app applies speech
+rate in playback so it works for providers with no synthesis speed setting.
+
 ### Why request fields that are the wrong type count as absent
 
 `routes.ts` parses each request body and the transcription headers with a Zod
