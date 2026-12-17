@@ -997,6 +997,7 @@ export const dict = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': "Percorso del worktree non disponibile.",
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': "Le modifiche non sottoposte a commit andranno perse.",
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': "Impossibile verificare le modifiche non committate. Andranno perse.",
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': 'I commit non inviati in {paths} andranno persi.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': "Elimina branch remoto",
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': "Informazioni sul branch remoto non disponibili",
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': "Elimina branch locale",

@@ -28,6 +28,7 @@ import { readIsLinkedWorktree } from './worktree-type.js';
 import { createWorktreeRegistry } from './worktree-registry.js';
 import { markCreateCommand, readCreateCommand, removeWithCreateCommandLock } from './create-command-lock.js';
 import { createSubmoduleArchive } from './worktree-archive-submodules.js';
+import { WORKTREE_BUSY_MESSAGE, WORKTREE_BUSY_RETRY_DELAYS_MS, createGitWorktreeRemoval, isWorktreeBusyError } from './worktree-git-removal.js';
 import { createWorktreeSnapshots, type WorktreeState } from './worktree-snapshot.js';
 import {
   WORKTREE_ARCHIVE_REF_PREFIX, assertWorktreeArchiveId, formatWorktreeArchiveMessage, parseArchivedSubmodules, parseWorktreeArchiveMessage, sessionIdListSchema,
@@ -5628,12 +5629,6 @@ export async function waitForWorktreeRemoval(directory: string) {
   await Promise.all(pending);
 }
 
-const WORKTREE_BUSY_RETRY_DELAYS_MS = [250, 500, 1000, 2000];
-const WORKTREE_BUSY_MESSAGE = 'The worktree folder is still in use by another process (a running session, terminal or editor). Stop it and try again.';
-
-const isWorktreeBusyError = <Text>(text: Text) => process.platform === 'win32'
-  && /Permission denied|EBUSY|EPERM|resource busy|being used by another process/i.test(String(text || ''));
-
 const removeBusyDirectory = async (targetDirectory: string) => {
   try {
     await fsp.rm(targetDirectory, { recursive: true, force: true, maxRetries: WORKTREE_BUSY_RETRY_DELAYS_MS.length, retryDelay: WORKTREE_BUSY_RETRY_DELAYS_MS[0] });
@@ -5800,36 +5795,14 @@ const replaceWorktreeGitDirectoryLink = async (primaryWorktree: string, worktree
   };
 };
 
-const removeGitWorktreeWhenFree = async (primaryWorktree: string, worktreePath: string, targetCanonical: string, releaseInstance: () => Promise<void>, forceFlags: string[]) => {
-  const removeArgs = ['-c', 'core.longpaths=true', 'worktree', 'remove', ...forceFlags, worktreePath];
-  for (let attempt = 0; ; attempt += 1) {
+const removeGitWorktreeWhenFree = createGitWorktreeRemoval({
+  runGit: runGitCommand,
+  assertReachable: async (primaryWorktree, worktreePath) => {
     await directoryReachability.assertReachable(worktreePath);
     await worktreeRegistry.assertEnumerable(primaryWorktree);
-    const result = await runGitCommand(primaryWorktree, removeArgs);
-    if (result.success) return true;
-    const busy = isWorktreeBusyError(result.message);
-    if (!busy && result.exitCode === 128) {
-      throw new Error(result.message || 'Failed to remove git worktree');
-    }
-    const stillRegistered = await (async () => {
-      for (const entry of await listWorktreeEntries(primaryWorktree)) {
-        if (entry?.worktree && await canonicalPath(entry.worktree) === targetCanonical) return true;
-      }
-      return false;
-    })();
-    if (!stillRegistered) {
-      await releaseInstance();
-      return false;
-    }
-    if (!busy) {
-      throw new Error(result.message || 'Failed to remove git worktree');
-    }
-    const delay = WORKTREE_BUSY_RETRY_DELAYS_MS[attempt];
-    if (delay === undefined) throw new Error(WORKTREE_BUSY_MESSAGE);
-    await releaseInstance();
-    await wait(delay);
-  }
-};
+  },
+  isRegistered: async (primaryWorktree, targetCanonical) => Boolean(await findRegisteredWorktree(primaryWorktree, targetCanonical)),
+});
 
 const WORKTREE_TEARDOWN_TIMEOUT_MS = 5 * 60 * 1000;
 const WORKTREE_TEARDOWN_OUTPUT_MAX_CHARS = 2000;
@@ -5944,7 +5917,7 @@ export async function removeWorktree(directory: string, input: WorktreeRemovalIn
     const restoreGitDirectoryLink = await replaceWorktreeGitDirectoryLink(context.primaryWorktree, matchedEntry.worktree);
     try {
       const removedByGit = await removeWithCreateCommandLock(createdByCommand?.markPath, () =>
-        removeGitWorktreeWhenFree(context.primaryWorktree, targetDirectory, targetCanonical, releaseInstance, input.keepUncommittedChanges ? [] : ['--force']));
+        removeGitWorktreeWhenFree(context.primaryWorktree, targetDirectory, targetCanonical, releaseInstance, input.keepUncommittedChanges));
       if (!removedByGit) {
         if (input.keepUncommittedChanges && await checkPathExists(targetDirectory)) throw new Error('Git left files in the worktree. Its files were kept.');
         await removeManagedOrphan({ registered: true });

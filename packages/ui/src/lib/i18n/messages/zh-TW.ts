@@ -1110,6 +1110,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'worktree 路徑無法使用。',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': '未提交的變更將被捨棄。',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': '無法檢查未提交的變更。這些變更將會遺失。',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': '{paths} 中未推送的提交將會遺失。',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': '刪除遠端分支',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': '遠端分支資訊無法使用',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': '刪除本地分支',
