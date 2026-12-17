@@ -2673,6 +2673,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.tableCellWrap': 'التفاف خلايا الجداول',
   'settings.openchamber.visual.field.tableCellWrapAria': 'التفاف خلايا الجداول',
   'settings.openchamber.visual.field.tableCellWrapInfo': 'تتلاءم الجداول مع عرض المحادثة ويلتف النص الطويل في الخلايا بدل التمرير أفقيًا.',
+  'settings.openchamber.visual.field.messageHyphenation': 'تقسيم الكلمات عند نهاية السطر في الرسائل',
+  'settings.openchamber.visual.field.messageHyphenationInfo': 'يستخدم قواميس المتصفح. يختلف الدعم حسب اللغة.',
   'settings.openchamber.visual.field.copyMessagesAsPlainText': 'نسخ الرسائل كنص عادي',
   'settings.openchamber.visual.field.copyMessagesAsPlainTextAria': 'نسخ الرسائل كنص عادي',
   'settings.openchamber.visual.field.copyMessagesAsPlainTextInfo': 'نسخ رد أو جزء محدد يعطي النص كما تراه، بدون رموز Markdown مثل ** أو #.',

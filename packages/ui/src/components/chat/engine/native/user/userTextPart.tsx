@@ -16,6 +16,7 @@ import { prepareUserMarkdownContent } from '../../../message/parts/userTextPartC
 import type { AgentMentionInfo } from '../../../message/types';
 import { el, syncAttribute, syncClass } from '../dom';
 import { NativeMarkdownView } from '../markdown';
+import { subscribeAppearance, syncHyphenation } from '../markdown/markdownAppearance';
 import type { NativeContext } from '../types';
 import { openSkill, plainUserText, userMarkdownLink } from './userInlineText';
 
@@ -72,6 +73,9 @@ export function buildUserTextPart(
     const markdownView = markdown
         ? mountMarkdown(text, part, visibleText, mention, deps, context)
         : null;
+    const hyphenation = () => syncHyphenation(text, visibleText);
+    const stopAppearance = markdown ? undefined : subscribeAppearance({ hyphenation });
+    if (!markdown) hyphenation();
     if (!markdown) text.append(...plainUserText(visibleText, mention, deps.filenames, deps.isOpenable, deps.sessions, deps.references, context));
 
     const terminalIslands = contexts.map((terminal, index) => {
@@ -185,6 +189,7 @@ export function buildUserTextPart(
         },
         dispose() {
             stopMeasuring?.();
+            stopAppearance?.();
             markdownView?.dispose();
             for (const island of terminalIslands) island.dispose();
         },

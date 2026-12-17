@@ -269,6 +269,27 @@ for (const [name, source] of Object.entries(corpus)) {
   test(`${name}: streamed Markdown matches React through settlement`, () => fixture(`${name}-live`, source, true));
 }
 
+test('hyphenation follows the setting on an open message without changing its text', async () => {
+  const { useUIStore } = await import('@/stores/useUIStore');
+  const { messageHyphenation, setMessageHyphenation } = useUIStore.getState();
+  const view = new Native.NativeMarkdownView({ messageId: 'wrap', theme }, new IslandHub());
+  try {
+    expect(messageHyphenation).toBe(false);
+    view.update('Автоматические переносы', true);
+    expect(view.element.hasAttribute('data-message-hyphenation')).toBe(false);
+    setMessageHyphenation(true);
+    expect(view.element.hasAttribute('data-message-hyphenation')).toBe(true);
+    view.update('Автоматические переносы слов', false);
+    expect(view.element.textContent).toBe('Автоматические переносы слов');
+    setMessageHyphenation(false);
+    expect(view.element.hasAttribute('data-message-hyphenation')).toBe(false);
+    expect(view.element.hasAttribute('lang')).toBe(false);
+  } finally {
+    view.dispose();
+    setMessageHyphenation(messageHyphenation);
+  }
+});
+
 test('streaming preserves already displayed blocks and ignores a shorter update', () => {
   const view = new Native.NativeMarkdownView({ messageId: 'identity', theme, enableFileReferences: false }, new IslandHub());
   try {

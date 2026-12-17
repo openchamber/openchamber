@@ -136,6 +136,8 @@ const MessagesTab: React.FC = () => {
   const setCodeBlockLineWrap = useUIStore((state) => state.setCodeBlockLineWrap);
   const tableCellWrap = useUIStore((state) => state.tableCellWrap);
   const setTableCellWrap = useUIStore((state) => state.setTableCellWrap);
+  const messageHyphenation = useUIStore((state) => state.messageHyphenation);
+  const setMessageHyphenation = useUIStore((state) => state.setMessageHyphenation);
   const copyMessagesAsPlainText = useUIStore((state) => state.copyMessagesAsPlainText);
   const setCopyMessagesAsPlainText = useUIStore((state) => state.setCopyMessagesAsPlainText);
   const userMessageOptions = useChipOptions(USER_MESSAGE_RENDERING_OPTIONS);
@@ -341,6 +343,14 @@ const MessagesTab: React.FC = () => {
             ariaLabel={t('settings.openchamber.visual.field.tableCellWrapAria')}
             info={t('settings.openchamber.visual.field.tableCellWrapInfo')}
             settingsItem="chat.table-cell-wrap"
+          />
+          <SettingsCheckboxRow
+            checked={messageHyphenation}
+            onChange={setMessageHyphenation}
+            label={t('settings.openchamber.visual.field.messageHyphenation')}
+            ariaLabel={t('settings.openchamber.visual.field.messageHyphenation')}
+            info={t('settings.openchamber.visual.field.messageHyphenationInfo')}
+            settingsItem="chat.message-hyphenation"
           />
           <SettingsCheckboxRow
             checked={copyMessagesAsPlainText}

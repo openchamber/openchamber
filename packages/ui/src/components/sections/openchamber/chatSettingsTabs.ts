@@ -30,6 +30,7 @@ const SEARCH_TARGET_TABS = new Map<string, ChatSettingsTab>([
   ['chat.diff-layout', 'messages'],
   ['chat.code-block-line-wrap', 'messages'],
   ['chat.table-cell-wrap', 'messages'],
+  ['chat.message-hyphenation', 'messages'],
   ['chat.copy-plain-text', 'messages'],
   ['chat.image-export', 'messages'],
   ['chat.message-search', 'messages'],

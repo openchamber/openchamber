@@ -354,6 +354,7 @@ export interface UIStore {
   chatWidth: ChatWidth;
   codeBlockLineWrap: boolean;
   tableCellWrap: boolean;
+  messageHyphenation: boolean;
   copyMessagesAsPlainText: boolean;
   imageExportTarget: ImageExportTarget;
   selectionQuickReplies: SelectionQuickReply[];
@@ -649,6 +650,7 @@ export interface UIStore {
   setChatWidth: (value: ChatWidth) => void;
   setCodeBlockLineWrap: (value: boolean) => void;
   setTableCellWrap: (value: boolean) => void;
+  setMessageHyphenation: (value: boolean) => void;
   setCopyMessagesAsPlainText: (value: boolean) => void;
   setImageExportTarget: (value: ImageExportTarget) => void;
   setSelectionQuickReplies: (value: SelectionQuickReply[]) => void;

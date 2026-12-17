@@ -2685,6 +2685,8 @@ export const settingsDict = {
   "settings.openchamber.visual.field.tableCellWrap": "Переносити текст у клітинках таблиць",
   "settings.openchamber.visual.field.tableCellWrapAria": "Переносити текст у клітинках таблиць",
   "settings.openchamber.visual.field.tableCellWrapInfo": "Таблиці вміщуються в ширину чату, а довгий текст у клітинках переноситься замість прокрутки вбік.",
+  'settings.openchamber.visual.field.messageHyphenation': 'Переносити слова в повідомленнях',
+  'settings.openchamber.visual.field.messageHyphenationInfo': 'Використовує словники браузера. Підтримка залежить від мови.',
   "settings.openchamber.visual.field.copyMessagesAsPlainText": "Копіювати повідомлення як простий текст",
   "settings.openchamber.visual.field.copyMessagesAsPlainTextAria": "Копіювати повідомлення як простий текст",
   "settings.openchamber.visual.field.copyMessagesAsPlainTextInfo": "Скопійована відповідь чи виділений фрагмент — це текст таким, яким ви його бачите, без символів Markdown на кшталт ** чи #.",

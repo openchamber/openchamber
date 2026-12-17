@@ -475,6 +475,7 @@ const uiStorePersistOptions = {
     chatWidth: state.chatWidth,
     codeBlockLineWrap: state.codeBlockLineWrap,
     tableCellWrap: state.tableCellWrap,
+    messageHyphenation: state.messageHyphenation,
     copyMessagesAsPlainText: state.copyMessagesAsPlainText,
     imageExportTarget: state.imageExportTarget,
     selectionQuickReplies: state.selectionQuickReplies,

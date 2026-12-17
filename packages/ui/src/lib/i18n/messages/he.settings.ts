@@ -2673,6 +2673,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.tableCellWrap': 'גלישת טקסט בתאי טבלה',
   'settings.openchamber.visual.field.tableCellWrapAria': 'גלישת טקסט בתאי טבלה',
   'settings.openchamber.visual.field.tableCellWrapInfo': 'טבלאות מתאימות את עצמן לרוחב הצ\'אט, וטקסט ארוך בתאים גולש לשורה הבאה במקום גלילה הצידה.',
+  'settings.openchamber.visual.field.messageHyphenation': 'חלוקת מילים במקף בסוף שורה בהודעות',
+  'settings.openchamber.visual.field.messageHyphenationInfo': 'נעשה שימוש במילוני הדפדפן. התמיכה משתנה לפי השפה.',
   'settings.openchamber.visual.field.copyMessagesAsPlainText': 'העתקת הודעות כטקסט פשוט',
   'settings.openchamber.visual.field.copyMessagesAsPlainTextAria': 'העתקת הודעות כטקסט פשוט',
   'settings.openchamber.visual.field.copyMessagesAsPlainTextInfo': 'העתקה של תגובה או של קטע מסומן נותנת את הטקסט כפי שהוא מוצג, בלי סימני Markdown כמו ** או #.',

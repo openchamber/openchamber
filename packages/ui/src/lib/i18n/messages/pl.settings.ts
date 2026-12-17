@@ -1547,6 +1547,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.tableCellWrap': 'Zawijaj tekst w komórkach tabel',
   'settings.openchamber.visual.field.tableCellWrapAria': 'Zawijaj tekst w komórkach tabel',
   'settings.openchamber.visual.field.tableCellWrapInfo': 'Tabele mieszczą się w szerokości czatu, a długi tekst w komórkach jest zawijany zamiast przewijania w bok.',
+  'settings.openchamber.visual.field.messageHyphenation': 'Dzielenie wyrazów w wiadomościach',
+  'settings.openchamber.visual.field.messageHyphenationInfo': 'Korzysta ze słowników przeglądarki. Obsługa zależy od języka.',
   'settings.openchamber.visual.field.copyMessagesAsPlainText': 'Kopiuj wiadomości jako zwykły tekst',
   'settings.openchamber.visual.field.copyMessagesAsPlainTextAria': 'Kopiuj wiadomości jako zwykły tekst',
   'settings.openchamber.visual.field.copyMessagesAsPlainTextInfo': 'Skopiowana odpowiedź lub zaznaczenie to tekst taki, jak go widzisz, bez symboli Markdown takich jak ** czy #.',

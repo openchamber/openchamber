@@ -12,6 +12,7 @@ import { getSettingsPageMeta } from './metadata';
 import { OPENCHAMBER_TOOLS_SEARCH_ITEMS } from './search-openchamber-tools';
 import { GENERAL_ENVIRONMENT_SEARCH_ITEMS } from './search-general-environment';
 import { CHAT_ACTIVITY_SEARCH_ITEMS } from './search-chat-activity';
+import { CHAT_FORMATTING_SEARCH_ITEMS } from './search-chat-formatting';
 import { CHAT_IMAGE_SEARCH_ITEMS } from './search-chat-images';
 import { CHAT_SENDING_SEARCH_ITEMS } from './search-chat-sending';
 import { SESSION_DEFAULTS_SEARCH_ITEMS } from './search-session-defaults';
@@ -409,26 +410,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.layout.chat.section.reading',
     keywords: ['layout', 'messages', 'appearance'],
   },
-  {
-    id: 'chat.code-block-line-wrap',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.codeBlockLineWrap',
-    keywords: ['code', 'wrap', 'line wrap', 'markdown'],
-  },
-  {
-    id: 'chat.table-cell-wrap',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.tableCellWrap',
-    descriptionKey: 'settings.openchamber.visual.field.tableCellWrapInfo',
-    keywords: ['table', 'wrap', 'cell', 'columns', 'markdown'],
-  },
-  {
-    id: 'chat.copy-plain-text',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.copyMessagesAsPlainText',
-    descriptionKey: 'settings.openchamber.visual.field.copyMessagesAsPlainTextInfo',
-    keywords: ['copy', 'clipboard', 'plain text', 'markdown', 'selection'],
-  },
+  ...CHAT_FORMATTING_SEARCH_ITEMS,
   {
     id: 'chat.selection-quick-replies',
     page: 'chat',

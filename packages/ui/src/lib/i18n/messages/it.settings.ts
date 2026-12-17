@@ -2604,6 +2604,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.tableCellWrap': "Manda a capo il testo delle celle",
   'settings.openchamber.visual.field.tableCellWrapAria': "Manda a capo il testo delle celle",
   'settings.openchamber.visual.field.tableCellWrapInfo': "Le tabelle si adattano alla larghezza della chat e mandano a capo il testo lungo delle celle invece di scorrere lateralmente.",
+  'settings.openchamber.visual.field.messageHyphenation': 'Sillabazione nei messaggi',
+  'settings.openchamber.visual.field.messageHyphenationInfo': 'Usa i dizionari del browser. Il supporto varia in base alla lingua.',
   'settings.openchamber.visual.field.copyMessagesAsPlainText': "Copia i messaggi come testo semplice",
   'settings.openchamber.visual.field.copyMessagesAsPlainTextAria': "Copia i messaggi come testo semplice",
   'settings.openchamber.visual.field.copyMessagesAsPlainTextInfo': "Copiando una risposta o una selezione ottieni il testo come lo vedi, senza i simboli Markdown come ** o #.",

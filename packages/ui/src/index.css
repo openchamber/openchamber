@@ -1819,6 +1819,16 @@ diffs-container {
   line-height: round(1.625em, 1px);
 }
 
+[data-message-hyphenation] {
+  -webkit-hyphens: auto;
+  hyphens: auto;
+}
+
+[data-message-hyphenation] :is(pre, code, a, button, .katex, [data-oc-island]) {
+  -webkit-hyphens: manual;
+  hyphens: manual;
+}
+
 /* Prose sits one small step under the full text colour, so headings, which
    take it in full, read darker (lighter in dark themes) than the paragraphs
    they introduce. Muted grey stays for captions and paths. */
