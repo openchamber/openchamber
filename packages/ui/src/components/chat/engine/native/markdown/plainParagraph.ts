@@ -3,7 +3,7 @@ import type { RootContent } from 'hast';
 const PLAIN_PARAGRAPH_START = /^\s*(?:[#>*+\-`~|]|\d+[.)])/;
 const PLAIN_PARAGRAPH_SYNTAX = /[*_`[\]<\\$~|&\r\n:]|https?:\/\/|www\.|@/;
 
-export const isPlainStreamingParagraph = (source: string): boolean => (
+const isPlainStreamingParagraph = (source: string): boolean => (
   source.length > 0
   && !PLAIN_PARAGRAPH_START.test(source)
   && !PLAIN_PARAGRAPH_SYNTAX.test(source)
