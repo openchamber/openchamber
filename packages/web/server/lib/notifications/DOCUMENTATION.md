@@ -69,7 +69,7 @@ mode lives in its OpenCode session metadata (`../permission-auto-accept/`).
   - `maybeSendPushForTrigger(payload)`
 - Owns:
   - completion/error/question/permission trigger routing (a page an agent shows that waits for the user's answer, `openchamber:page-waiting` from this server, notifies exactly like a form, with the page title as the ask); permission suppression consults the authoritative permission-auto-accept runtime
-  - an interrupted step marked `aborted` after Stop, steering, or question dismissal emits no external error notification. Terminal execution failures through `session.error` still notify, including exhausted auto-resume attempts with error type `aborted`. In-app `SessionErrorNotice` diagnostics and VS Code's separate notification path are unchanged.
+  - an error notification only for a turn that failed (`session.error`, from `session.execution.failed`), including exhausted auto-resume attempts with error type `aborted`. A failed step (`session.step.failed`) notifies nothing, whether OpenCode retries it or it was interrupted by Stop, steering or question dismissal. In-app `SessionErrorNotice` diagnostics and VS Code's separate notification path are unchanged.
   - session parent cache for subtask suppression
   - no ready notification on a `session.idle` while a subagent of that session is still running (a background-subagent pause; OpenCode runs the parent again with the result and its next idle announces). On OpenCode 2.2.6+ the check also reads the job list, which covers nested subagents and background images; background shells do not hold the notification, since a dev server never ends. Running direct child sessions are asked for in any case: OpenChamber's own child sessions (workflow agents) are no OpenCode jobs, an older OpenCode has no job list, and a space reaches only session routes. The check comes from `../opencode/session-activity.js`; when it cannot be made, the idle announces as before
   - an MCP elicitation form (session id `global`, owned by no session) notifies without a session: no session title lookup, and the deep link opens the app
@@ -483,9 +483,9 @@ The `v1.` base64 payload contains a 12-byte nonce, ciphertext and a 16-byte auth
 
 Each window decides from its own focus, and a hidden one shows a notification because it is not focused, so every open tab and device used to alert while the user worked in one of them. The server already keeps every UI's visibility for push, so it skips the window broadcast while any UI is visible; old clients still cached on a phone follow it too. The alternative, sending only to the device used last, was rejected: it drops the notification when the user walks away with the phone. A visible client that disappears without saying so keeps the others quiet until its report expires (30 seconds), as it does for push.
 
-### Why interruption suppression is limited to steps
+### Why an error notifies at the turn's end and not at a failed step
 
-OpenCode uses `aborted` for both interrupted steps and exhausted auto-resume attempts. Only the step event identifies the interruption this filter suppresses; filtering terminal `session.error` events by that type would hide a failure that requires the user's attention.
+OpenCode records a failed step when a provider drops an answer it already started, then retries with a fresh assistant message: up to 10 times, about 90 seconds, for a provider in trouble. Announcing each failed step sent an "error" for turns that went on to succeed and one per attempt for a turn that did not. Every execution ends with exactly one of `succeeded`, `interrupted` or `failed`, so the turn's own end is the one authoritative answer. The type of a step's error cannot tell a retried attempt from a final one, and a filter by type would hide exhausted auto-resume attempts, which OpenCode also marks `aborted`.
 
 ### Adding new notification helpers
 1. Add new helper functions to `packages/web/server/lib/notifications/message.js`.
