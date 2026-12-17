@@ -35,6 +35,8 @@ const { useFilePreviewModes } = await import('./useFilePreviewModes');
 const { useFileFreshness } = await import('./useFileFreshness');
 const { useFileAssets } = await import('./useFileAssets');
 const { useFileKinds } = await import('./useFileKinds');
+const { renderFileContent } = await import('./renderFileContent');
+const { moveWorkspacePath } = await import('../moveWorkspacePath');
 const { PdfArtifact } = await import('../previews/PdfArtifact');
 const { I18nProvider, useI18n, useI18nStore } = await import('@/lib/i18n');
 const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
@@ -47,6 +49,7 @@ const A = '/repo/notes/a.txt';
 const B = '/repo/notes/b.txt';
 const D = '/repo/notes/d.drawio';
 const PDF = '/repo/notes/book.pdf';
+const MD = '/repo/notes/c.md';
 
 const disk = new Map<string, string>();
 const writes: Array<[string, string]> = [];
@@ -87,6 +90,8 @@ type Editor = {
   previewModes: ReturnType<typeof useFilePreviewModes>;
 };
 let editor: Editor | null = null;
+// What the Files view would put on screen at each render: the selected file and the text it shows.
+const shown: Array<{ path: string | undefined; view: string; text: string }> = [];
 
 const noop = () => {};
 const Harness = () => {
@@ -123,6 +128,19 @@ const Harness = () => {
     fileSaving, markdownPreview: { focusMdPreviewContainer: noop }, scope, tabs, viewModes, files, isMobile: false, t,
   });
   editor = { draft, document: fileDocument, closing, saving: fileSaving, previewModes };
+  const record = (view: string, text: string) => { shown.push({ path: tabs.selectedFile?.path, view, text }); return <span />; };
+  const loading = <span />;
+  const view = renderFileContent({
+    artifacts: { artifactPreview: null, fileLoadingState: loading, renderFileErrorState: () => <span /> },
+    diagram, draft, fileAssets, fileCanvas: { canvasElement: null }, fileDocument, fileKinds,
+    filePreviewModes: { ...previewModes, getMdViewMode: () => 'preview' },
+    filePreviewRendering: { renderShikiFileView: (_file, text) => record('code', text), showCanvas: false },
+    tabs, viewModes, t,
+    htmlContent: () => record('html', fileDocument.fileContent),
+    markdownContent: () => record('markdown', fileDocument.fileContent),
+    sourceEditor: () => record('editor', draft.draftContent),
+  });
+  if (view === loading) record('loading', '');
   return fileKinds.isSelectedPdf && !fileDocument.fileError && !fileDocument.fileLoading && !fileAssets.isPdfAssetAuthLoading ? (
     <PdfArtifact
       name="book.pdf"
@@ -171,6 +189,7 @@ beforeEach(async () => {
   heldStats.length = 0;
   files.statFile = undefined;
   editor = null;
+  shown.length = 0;
   useFilesViewTabsStore.setState({ byRoot: {} });
   useFileDraftsStore.setState({ drafts: {}, pendingClose: null });
   useUIStore.setState({ autoSaveEnabled: false });
@@ -357,6 +376,34 @@ test('a large file stays in the editor when the watcher reports its own save bef
   expect(current().saving.isDirty).toBe(false);
   expect(current().document.loadedFilePath).toBe(B);
   expect(reads.length).toBe(readsBefore);
+});
+
+test('a newly shown file never renders with the previous file\'s text', async () => {
+  // Rendering a 2 MB one-line JSON as Markdown froze the app for minutes when its tab gave way to a Markdown tab.
+  disk.set(MD, '# c\n');
+  shown.length = 0;
+  await show(MD);
+
+  const forMarkdown = shown.filter((entry) => entry.path === MD);
+  expect(forMarkdown.some((entry) => entry.text === 'alpha\n')).toBe(false);
+  expect(forMarkdown.at(-1)).toEqual({ path: MD, view: 'markdown', text: '# c\n' });
+});
+
+test('a renamed file keeps its text on screen while the new name takes over', async () => {
+  const renamed = '/repo/notes/renamed.txt';
+  files.rename = async (from: string, to: string) => {
+    disk.set(to, disk.get(from) ?? '');
+    disk.delete(from);
+    return { success: true, path: to };
+  };
+  await type('alpha\nedited\n');
+  shown.length = 0;
+  await act(async () => { await moveWorkspacePath(files, { tabs: ROOT, files: ROOT }, A, renamed); });
+  await settle();
+
+  expect(useFilesViewTabsStore.getState().byRoot[ROOT]?.selectedPath).toBe(renamed);
+  expect(shown.filter((entry) => entry.path === renamed).map((entry) => entry.view)).not.toContain('loading');
+  expect(shown.at(-1)).toEqual({ path: renamed, view: 'editor', text: 'alpha\nedited\n' });
 });
 
 test('a tab without unsaved text closes without asking', async () => {

@@ -6,6 +6,8 @@ type HighlightsModule = typeof import('@pierre/highlights');
 
 type HighlightsInput = { highlights: HighlightsModule; lang: Lang; code: string };
 
+export const MAX_HIGHLIGHTED_LINE_LENGTH = 1000;
+
 let loading: Promise<HighlightsModule | null> | undefined;
 let loaded: HighlightsModule | null | undefined;
 

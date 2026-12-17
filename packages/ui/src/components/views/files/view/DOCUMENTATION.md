@@ -95,6 +95,11 @@ functions.
   defaults before pending navigation.
 - State, refs, effect dependencies, editor keys and lazy preview lifetimes
   survive the split unchanged.
+- The content area shows only the loaded file. A tab switch or close selects
+  the next file one render before its load starts, so until the loaded path
+  matches the selection the viewer shows the loading state; rendering the
+  previous file's text as the new file's kind parsed a 2 MB one-line JSON as
+  Markdown for minutes. A rename keeps the loaded document on screen.
 - The viewer's render functions return the existing element trees. Exactly one
   guest canvas mounts, with its existing remount key.
 - The file position cache remains module-scoped and bounded to 100 entries.
@@ -126,6 +131,13 @@ the text at once.
 was never saved, as it always did for the open file. Persisting file contents
 to local storage would keep source text in the browser profile and needs its
 own decision.
+
+### Why the viewer waits for the loaded path and not every select handler
+
+The tree, the tab strip, a close and a restore change the selection through the
+tab store, and only the tree's handler clears the old content. Checking the
+loaded path where the viewer picks what to show covers every entry point at
+once; clearing the content in each handler would miss the next one added.
 
 ### Why render functions preserve the element tree
 
