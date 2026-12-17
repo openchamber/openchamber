@@ -47,6 +47,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 
 ## Chat
 
+- In the focused transcript, plain Up/Down scroll and Alt+Up/Down step between prompts. No setting ([#4542](https://github.com/openchamber/openchamber/issues/4542)).
 - An address written without a protocol becomes a link only as a lowercase host under `com`, `org`, `net`, `io`, `dev`, `ai` or `ua`, or as `localhost` or `127.0.0.1` with a port. Other endings stay text, because file names such as `README.md` and `main.rs` are valid domains; a new ending is added only when the maintainer names it (decided in session, 2026-12-10).
 - Chat width has three values, Default, Wider and Full. Full was retired in 2026-11 and brought back in 2026-12 because users missed it; it re-wraps once per panel toggle like the others.
 

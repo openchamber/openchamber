@@ -1288,7 +1288,7 @@
         {
           "id": "arrows",
           "kind": "path",
-          "title": "Arrow Up and Down after clicking the transcript step from prompt to prompt",
+          "title": "Plain arrows scroll the transcript and Alt+Up and Alt+Down step between prompts",
           "steps": [
             {"do": "session.create", "as": "s", "title": "Chat prompts"},
             {"do": "session.send", "session": "s", "prompt": "First turn", "model": "perf/code-20000cps"},
@@ -1298,11 +1298,15 @@
             {"do": "see", "on": "chat.message", "text": "Fixture code", "inView": true},
             {"do": "click", "on": "chat.scroller"},
             {"do": "press", "key": "ArrowUp"},
+            {"do": "see", "on": "chat.userBubble", "text": "Second turn", "inView": true, "count": 0},
+            {"do": "press", "key": "ArrowUp", "mods": ["alt"]},
             {"do": "see", "on": "chat.userBubble", "text": "Second turn", "inView": true},
-            {"do": "press", "key": "ArrowUp"},
+            {"do": "press", "key": "ArrowUp", "mods": ["alt"]},
             {"do": "see", "on": "chat.userBubble", "text": "First turn", "inView": true},
             {"do": "see", "on": "chat.userBubble", "text": "Second turn", "inView": true, "count": 0},
             {"do": "press", "key": "ArrowDown"},
+            {"do": "see", "on": "chat.userBubble", "text": "First turn", "inView": true},
+            {"do": "press", "key": "ArrowDown", "mods": ["alt"]},
             {"do": "see", "on": "chat.userBubble", "text": "Second turn", "inView": true},
             {"do": "see", "on": "chat.userBubble", "text": "First turn", "inView": true, "count": 0}
           ]
