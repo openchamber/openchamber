@@ -150,6 +150,7 @@ export const createSessionLeadServer = ({
     listChildren: async (sessionId) => childrenSchema.parse(await executeControl('session.list', { mine: true }, undefined, { contextSessionId: sessionId })).sessions,
     listLeads,
     readArchiveOverlay,
+    inboxEmpty: async (sessionID, directory, signal) => (await openCode(directory).session.inbox.list({ sessionID }, { signal })).length === 0,
     runInArchiveQueue,
     clearInherited: async (sessionId, parentId, directory) => {
       const parent = await readSessionMetadata(parentId, { directory });

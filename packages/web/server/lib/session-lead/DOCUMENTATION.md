@@ -378,7 +378,11 @@ page and lets other clients pay only for the digest they already show.
   instead of compacting, and the next readable read decides. The wait
   follows the model of the last turn, the threshold the one selected when it ends. A turn that starts
   cancels the timer; a session the user keeps warm, one that is running again,
-  one that is archived and one that is no lead any more are left alone. Overflow compaction during
+  one that is archived and one that is no lead any more are left alone.
+  Sleep requires a confirmed empty OpenCode inbox just before the request.
+  Compaction drains queued input, including quiet `waiting` reports sent with
+  `resume: false`, and can start an assistant turn. Leave that input for the
+  next turn, whose idle event schedules sleep again. Overflow compaction during
   a turn stays with the model. A sleep compaction is a quiet turn
   (`../event-stream/quiet-compaction.ts`): the lead shows no activity, no
   notification goes out, and a lead that was read stays read.
