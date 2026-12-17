@@ -444,6 +444,24 @@ test('a question card named by its dock line comes into view, past a card above 
     expect(isWaitingPageRevealPending('session')).toBe(false);
 });
 
+test('a question form in the chat taller than the screen shows its end, where Submit and Cancel are, above the composer', async () => {
+    await render('visible'); await frame();
+    node.scrollTop = 300;
+    const { block, targets } = waitingPage(1100);
+    // In the chat a form sits in the list footer, above the 100 px spacer the composer covers.
+    const footer = document.createElement('div');
+    footer.dataset.listRow = 'footer';
+    const tailReserve = document.createElement('div');
+    tailReserve.dataset.tailReserve = '';
+    Object.defineProperty(tailReserve, 'getBoundingClientRect', { value: () => ({ height: 100 }) });
+    node.append(footer);
+    footer.append(block, tailReserve);
+    act(() => dispatchPageWaiting(block));
+    await frame();
+    // The form's bottom (1800) ends 100 px above the viewport's bottom; its top would aim at 1088.
+    expect(targets).toEqual([1400]);
+});
+
 test('leaves a reader who scrolled up away from a page waiting for an answer', async () => {
     await render('visible'); await frame();
     node.scrollTop = 300;
