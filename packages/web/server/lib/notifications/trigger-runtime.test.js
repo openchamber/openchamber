@@ -186,19 +186,28 @@ describe('error notification on v2 step failures', () => {
     data: { sessionID, assistantMessageID: id, error },
   })[0];
 
-  it('announces a failed turn, but not one the user interrupted', async () => {
+  const wire = (type, sessionID, data = {}) => translateWireEvent({ type, id: `evt_${type}_${sessionID}`, created: 4, data: { sessionID, ...data } });
+  const dropped = { type: 'provider.transport', message: 'Timed out waiting for response data' };
+
+  it('announces only the end of a turn whose failed steps OpenCode retried', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { runtime, emitDesktopNotification } = makeRuntime();
+    const events = [
+      stepFailed('ses_4', 'msg_4', { type: 'aborted', message: 'Step interrupted' }),
+      stepFailed('ses_5', 'msg_5a', dropped),
+      ...wire('session.retry.scheduled', 'ses_5', { attempt: 1, at: 5, error: dropped }),
+      ...wire('session.step.started', 'ses_5', { assistantMessageID: 'msg_5b' }),
+      ...wire('session.step.ended', 'ses_5', { assistantMessageID: 'msg_5b', finish: 'stop' }),
+      ...wire('session.execution.succeeded', 'ses_5'),
+      stepFailed('ses_6', 'msg_6', dropped),
+      ...wire('session.execution.failed', 'ses_6', { error: dropped }),
+    ];
+    for (const event of events) await runtime.maybeSendPushForTrigger(event);
 
-    await runtime.maybeSendPushForTrigger(stepFailed('ses_4', 'msg_4', { type: 'aborted', message: 'Step interrupted' }));
-    expect(emitDesktopNotification).not.toHaveBeenCalled();
-
-    await runtime.maybeSendPushForTrigger(stepFailed('ses_5', 'msg_5', {
-      type: 'provider.transport',
-      message: 'Timed out waiting for response data',
-    }));
-    expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
-    expect(emitDesktopNotification.mock.calls[0][0]).toMatchObject({ kind: 'error' });
+    expect(emitDesktopNotification.mock.calls.map(([payload]) => [payload.kind, payload.sessionId])).toEqual([
+      ['ready', 'ses_5'],
+      ['error', 'ses_6'],
+    ]);
   });
 
   it('announces exhausted auto-resume attempts and provider execution failures', async () => {
