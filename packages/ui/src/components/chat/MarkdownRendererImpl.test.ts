@@ -299,7 +299,30 @@ test('code rows and selection preserve intentional trailing blank lines', async 
   expect(serializeRenderedMarkdown(host, 'markdown')).toContain('first\n\n```');
 });
 
+// Happy DOM doesn't deliver the initial container size after observe().
+function observeTableSizes() {
+  const original = globalThis.ResizeObserver;
+  const pending = new Map<ResizeObserver, ResizeObserverCallback>();
+  globalThis.ResizeObserver = class extends original {
+    constructor(private readonly notify: ResizeObserverCallback) {
+      super(notify);
+    }
+    observe() { pending.set(this, this.notify); }
+    disconnect() { pending.delete(this); }
+  };
+  return {
+    deliver: () => act(() => {
+      for (const [observer, notify] of [...pending]) {
+        pending.delete(observer);
+        notify([], observer);
+      }
+    }),
+    restore: () => { globalThis.ResizeObserver = original; },
+  };
+}
+
 test('table columns preserve short content and allocate remaining width to long content', async () => {
+  const sizes = observeTableSizes();
   const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
   const bounds = spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     // A heading measured at min-content is as wide as its longest word.
@@ -312,10 +335,12 @@ test('table columns preserve short content and allocate remaining width to long 
     // The long heading breaks between its words, so its column stays at the
     // narrow minimum, plus the pixel a heading keeps against subpixel wrapping.
     await render('| long heading over short values | long |\n| --- | --- |\n| `id` | `long description` |');
+    await sizes.deliver();
     expect(Array.from(host.querySelectorAll('col'), (col) => col.style.width)).toEqual(['121px', '379px']);
     expect(host.querySelector('td')?.style.getPropertyValue('--oc-table-code-wrap')).toBe('nowrap');
     expect(host.querySelector<HTMLElement>('td:last-child')?.style.getPropertyValue('--oc-table-code-wrap')).toBe('normal');
   } finally {
+    sizes.restore();
     bounds.mockRestore();
     if (clientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', clientWidth);
     else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
@@ -324,6 +349,7 @@ test('table columns preserve short content and allocate remaining width to long 
 });
 
 test('a streaming table is not measured until the reply settles', async () => {
+  const sizes = observeTableSizes();
   const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 500 });
   let cellReadCount = 0;
@@ -336,13 +362,16 @@ test('a streaming table is not measured until the reply settles', async () => {
   }))));
   try {
     await draw(true);
+    await sizes.deliver();
     const cellReads = () => cellReadCount;
     expect(cellReads()).toBe(0);
     expect(host.querySelector('table')?.getAttribute('data-oc-table-layout')).toBe('pending');
     await draw(false);
+    await sizes.deliver();
     expect(cellReads()).toBeGreaterThan(0);
     expect(host.querySelector('table')?.getAttribute('data-oc-table-layout')).toBe('fixed');
   } finally {
+    sizes.restore();
     bounds.mockRestore();
     if (clientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', clientWidth);
     else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
