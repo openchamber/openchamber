@@ -1366,7 +1366,19 @@ children would read as their deletion and clear their tabs, folders and drafts.
   listed child of a collapsed row (its chevron; children that fail the row's
   filter are not inserted). The open session's ancestors and subtree, and every
   live (busy or blocking) session with its ancestors, are held too. Records
-  loaded for this demand are evicted once nothing above needs them. Whether a
+  loaded for this demand are evicted once nothing above needs them. A directory
+  bootstrap holds the window while it reads its active and open children back,
+  with the same count the whole-set holds below take (`session-children-hold.ts`).
+  Its children are usually not live yet when it reads them, and
+  without the hold a sidebar build in between whose rows do not show their
+  parent (a later page of its list, In work turned off) evicts them, so
+  the bootstrap fails with "Active child record unavailable" on every load. The
+  hold ends without an eviction pass of its own, so the children usually stay
+  until the status commit (or a stream event) makes them live; a pass that lands
+  first only costs a second read once they are, and a pass the hold made wait
+  runs at the next trigger (a sidebar build, a change of the open session, of
+  the busy sessions or of pending requests).
+  Whether a
   collapsed row already shows a child is read from the held records, the same
   way for the load and for the eviction: when the load judged by the map and
   the eviction by the record, a held record whose archived state disagreed with
