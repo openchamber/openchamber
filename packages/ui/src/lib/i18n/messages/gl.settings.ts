@@ -2799,7 +2799,7 @@ export const settingsDict = {
   "settings.magicPrompts.page.group.sessionFeaturePlan.title": "Planificación de funcionalidades",
   "settings.magicPrompts.page.group.sessionFeaturePlan.description": "Prompts usados pola orde /plan-feature: mensaxe visible do usuario + instrucións ocultas. Executa un diálogo guiado que investiga o código e fai preguntas aclaratorias en lotes pequenos antes de producir un plan de implementación.",
   "settings.magicPrompts.page.group.sessionCatchUp.title": "Poñerse ao día",
-  "settings.magicPrompts.page.group.sessionCatchUp.description": "Prompts usados pola orde /catch-up: mensaxe visible do usuario + instrucións ocultas. Constrúe contexto segundo a rama (os commits da rama, a súa PR e o traballo sen confirmar xuntos) para entender que estabas facendo, e despois dá un resumo doado de dixerir e un seguinte paso centrado no produto.",
+  "settings.magicPrompts.page.group.sessionCatchUp.description": "Nun chat novo, /catch-up resume o proxecto e pregunta que sesións marcar como rematadas. Nun existente, pode subir cambios, pechar PR e incidencias obsoletas, comentar a transferencia, liberar recursos e marcar o chat como rematado.",
   "settings.magicPrompts.page.group.sessionDebug.title": "Depuración",
   "settings.magicPrompts.page.group.sessionDebug.description": "Prompts usados pola orde /debug: mensaxe visible do usuario + instrucións ocultas. Executa unha investigación guiada da causa raíz: captura o síntoma, formula hipóteses, verifícaas contra o código e confirma a causa antes de propoñer unha solución.",
   "settings.magicPrompts.page.group.sessionWeigh.title": "Comparar enfoques",

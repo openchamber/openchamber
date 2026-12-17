@@ -2427,7 +2427,7 @@ export const dict = {
   'chat.commandAutocomplete.command.featurePlanDescription': 'Starte eine geführte, hin und her gehende Planungssitzung für eine neue Funktion.',
   'chat.commandAutocomplete.command.craftGoalDescription': 'Verwandelt eine Idee oder Aufgabe in ein klares, überprüfbares Ziel.',
   'chat.chatInput.toast.craftGoalFailed': 'Fehler beim Starten der Ziel-Erstellung',
-  'chat.commandAutocomplete.command.catchUpDescription': 'Kontext wiederherstellen: Was du getan hast und wo du weitermachen sollst.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'Im neuen Chat laufende Arbeit anzeigen. Im bestehenden Chat kann der Agent Änderungen pushen, PRs und Issues schließen und den Chat als erledigt markieren.',
   'chat.commandAutocomplete.command.debugDescription': 'Geführte Ursachenforschung für einen Fehler, bevor eine Lösung vorgeschlagen wird.',
   'chat.commandAutocomplete.command.weighDescription': 'Zwei bis drei Ansätze mit Kompromissen und einer Empfehlung bewerten, bevor du dich entscheidest.',
   'chat.commandAutocomplete.command.btwDescription': 'Stelle eine Neben-Frage in einer temporären Kind-Sitzung, ohne diesen Chat zu unterbrechen.',

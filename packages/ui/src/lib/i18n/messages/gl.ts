@@ -2667,7 +2667,7 @@ export const dict: LocaleDictionary = {
   "chat.commandAutocomplete.command.scheduleTaskDescription": "Define unha tarefa programada mediante un diálogo guiado.",
   "chat.chatInput.toast.craftGoalFailed": "Non se puido iniciar a creación do Goal",
   "chat.chatInput.toast.scheduleTaskFailed": "Non se puido iniciar a configuración da tarefa programada",
-  "chat.commandAutocomplete.command.catchUpDescription": "Recupera o contexto: que estabas facendo e por onde continuar.",
+  "chat.commandAutocomplete.command.catchUpDescription": "Nun chat novo, revisa o traballo en curso. Nun existente, o axente pode subir cambios, pechar PR e incidencias e marcar o chat como rematado.",
   "chat.commandAutocomplete.command.debugDescription": "Investigación guiada da causa raíz dun erro antes de propoñer unha solución.",
   "chat.commandAutocomplete.command.weighDescription": "Compara 2-3 enfoques coas súas vantaxes e desvantaxes e unha recomendación antes de decidir.",
   "chat.commandAutocomplete.command.btwDescription": "Fai unha pregunta paralela nunha sesión filla temporal sen desviar este chat.",

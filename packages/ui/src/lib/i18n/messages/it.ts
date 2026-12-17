@@ -2429,7 +2429,7 @@ export const dict = {
   'chat.commandAutocomplete.command.featurePlanDescription': "Avvia una sessione di pianificazione guidata e interattiva per una nuova funzionalità.",
   'chat.commandAutocomplete.command.craftGoalDescription': "Trasforma un'idea o un'attività in un obiettivo chiaro e verificabile.",
   'chat.chatInput.toast.craftGoalFailed': "Impossibile avviare la creazione dell'obiettivo",
-  'chat.commandAutocomplete.command.catchUpDescription': "Ristabilisci il contesto: cosa stavi facendo e da dove riprendere.",
+  'chat.commandAutocomplete.command.catchUpDescription': "In una nuova chat, riepiloga il lavoro in corso. In una chat esistente, l'agente può inviare modifiche, chiudere PR e issue e segnare la chat come completata.",
   'chat.commandAutocomplete.command.debugDescription': "Indagine guidata sulla causa principale di un bug prima di proporre una correzione.",
   'chat.commandAutocomplete.command.weighDescription': "Valuta 2-3 approcci con relativi compromessi e una raccomandazione prima di procedere.",
   'chat.commandAutocomplete.command.btwDescription': "Fai una domanda collaterale in una sessione figlia temporanea senza deviare questa chat.",

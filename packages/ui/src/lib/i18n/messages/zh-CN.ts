@@ -2665,7 +2665,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': '通过引导式对话定义计划任务。',
   'chat.chatInput.toast.craftGoalFailed': '无法开始创建 Goal',
   'chat.chatInput.toast.scheduleTaskFailed': '无法开始设置计划任务',
-  'chat.commandAutocomplete.command.catchUpDescription': '重新进入上下文：你之前在做什么、从哪里继续。',
+  'chat.commandAutocomplete.command.catchUpDescription': '在新对话中查看进行中的工作。在已有对话中，智能体可以推送更改、关闭 PR 和议题，并将对话标为已完成。',
   'chat.commandAutocomplete.command.debugDescription': '在提出修复方案前，引导式地排查 bug 的根本原因。',
   'chat.commandAutocomplete.command.weighDescription': '在动手前，权衡 2-3 种方案的利弊并给出推荐。',
   'chat.commandAutocomplete.command.btwDescription': '在临时子会话中提问，不打断当前对话',

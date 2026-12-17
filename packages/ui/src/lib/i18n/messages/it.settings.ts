@@ -2741,7 +2741,7 @@ export const settingsDict = {
   'settings.magicPrompts.page.group.sessionFeaturePlan.title': "Pianificazione delle funzionalità",
   'settings.magicPrompts.page.group.sessionFeaturePlan.description': "Prompt usati dal comando slash /plan-feature: messaggio utente visibile + istruzioni nascoste. Avvia un dialogo guidato che esamina il codice e pone domande di chiarimento in piccoli gruppi prima di produrre un piano di implementazione.",
   'settings.magicPrompts.page.group.sessionCatchUp.title': "Mettiti in pari",
-  'settings.magicPrompts.page.group.sessionCatchUp.description': "Prompt usati dal comando slash /catch-up: messaggio utente visibile + istruzioni nascoste. Costruisce un contesto consapevole del branch — i commit del branch, la sua PR e il lavoro non committato insieme — per capire cosa stavi facendo, poi fornisce un riepilogo digeribile e un prossimo passo orientato al prodotto.",
+  'settings.magicPrompts.page.group.sessionCatchUp.description': "In una nuova chat, /catch-up riepiloga il progetto e chiede quali sessioni segnare come completate. In una chat esistente può inviare modifiche, chiudere PR e issue obsolete, commentare il passaggio di consegne, liberare risorse e segnare la chat come completata.",
   'settings.magicPrompts.page.group.sessionDebug.title': "Debug",
   'settings.magicPrompts.page.group.sessionDebug.description': "Prompt usati dal comando slash /debug: messaggio utente visibile + istruzioni nascoste. Conduce un'indagine guidata sulla causa radice: rileva il sintomo, formula ipotesi, le verifica sul codice e conferma la causa prima di proporre una correzione.",
   'settings.magicPrompts.page.group.sessionWeigh.title': "Valuta le opzioni",

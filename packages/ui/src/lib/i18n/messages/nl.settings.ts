@@ -2845,7 +2845,7 @@ export const settingsDict = {
   'settings.magicPrompts.page.group.sessionFeaturePlan.title': 'Functieplanning',
   'settings.magicPrompts.page.group.sessionFeaturePlan.description': 'Prompts die worden gebruikt door de slash-opdracht /plan-feature: zichtbaar gebruikersbericht + verborgen instructies. Voert een begeleid gesprek dat de code onderzoekt en in kleine batches verduidelijkende vragen stelt voordat een implementatieplan wordt opgesteld.',
   'settings.magicPrompts.page.group.sessionCatchUp.title': 'Inhalen',
-  'settings.magicPrompts.page.group.sessionCatchUp.description': 'Prompts die de slash-opdracht /catch-up gebruikt: zichtbaar gebruikersbericht + verborgen instructies. Bouwt branchbewuste context — de commits van de branch, de bijbehorende PR en het ongecommitte werk samen — om te begrijpen waar u mee bezig was, en geeft daarna een overzichtelijke samenvatting en een volgende stap die op het product is gericht.',
+  'settings.magicPrompts.page.group.sessionCatchUp.description': 'In een nieuwe chat vat /catch-up het project samen en vraagt welke sessies klaar zijn. In een bestaande chat kan de agent wijzigingen pushen, achterhaalde PR’s en issues sluiten, een overdrachtsbericht plaatsen, opruimen en de chat als klaar markeren.',
   'settings.magicPrompts.page.group.sessionDebug.title': 'Debuggen',
   'settings.magicPrompts.page.group.sessionDebug.description': 'Prompts die de slash-opdracht /debug gebruikt: zichtbaar gebruikersbericht + verborgen instructies. Voert een begeleid onderzoek naar de grondoorzaak uit — legt het symptoom vast, stelt hypothesen op, toetst ze aan de code en bevestigt de oorzaak voordat er een oplossing wordt voorgesteld.',
   'settings.magicPrompts.page.group.sessionWeigh.title': 'Opties afwegen',

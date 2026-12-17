@@ -2747,7 +2747,7 @@ export const settingsDict = {
   'settings.magicPrompts.page.group.sessionFeaturePlan.title': 'Feature-Planung',
   'settings.magicPrompts.page.group.sessionFeaturePlan.description': 'Von dem /plan-feature-Slash-Befehl verwendete Prompts: sichtbare Benutzer-Nachricht + versteckte Anweisungen. Führt einen geführten Dialog durch, der die Codebasis erforscht und klärende Fragen in kleinen Mengen stellt, bevor ein Implementierungsplan erstellt wird.',
   'settings.magicPrompts.page.group.sessionCatchUp.title': 'Nachholen',
-  'settings.magicPrompts.page.group.sessionCatchUp.description': 'Von dem /catch-up-Slash-Befehl verwendete Prompts: sichtbare Benutzer-Nachricht + versteckte Anweisungen. Erstellt branch-awareen Kontext – die Commits des Branches, seinen PR und uncommittede Arbeit zusammen – um zu verstehen, was du getan hast, dann gibt es eine übersichtliche Zusammenfassung und einen produktorientierten nächsten Schritt.',
+  'settings.magicPrompts.page.group.sessionCatchUp.description': 'Im neuen Chat zeigt /catch-up den Projektstand und fragt, welche Sitzungen erledigt sind. Im bestehenden Chat kann der Agent Änderungen pushen, überholte PRs und Issues schließen, die Übergabe kommentieren, aufräumen und den Chat als erledigt markieren.',
   'settings.magicPrompts.page.group.sessionDebug.title': 'Fehlersuche',
   'settings.magicPrompts.page.group.sessionDebug.description': 'Von dem /debug-Slash-Befehl verwendete Prompts: sichtbare Benutzer-Nachricht + versteckte Anweisungen. Führt eine geführte Ursachenforschung durch – erfasst das Symptom, bildet Hypothesen, prüft diese gegen den Code und bestätigt die Ursache, bevor eine Lösung vorgeschlagen wird.',
   'settings.magicPrompts.page.group.sessionWeigh.title': 'Optionen bewerten',

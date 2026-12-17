@@ -2699,7 +2699,7 @@ export const dict = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': 'Define a scheduled task through a guided dialogue.',
   'chat.chatInput.toast.craftGoalFailed': 'Failed to start Goal crafting',
   'chat.chatInput.toast.scheduleTaskFailed': 'Failed to start scheduled task setup',
-  'chat.commandAutocomplete.command.catchUpDescription': 'Re-establish context: what you were doing and where to pick up.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'Review In work in a new chat. In this chat, the agent can push updates, close PRs and issues, and mark it done.',
   'chat.commandAutocomplete.command.debugDescription': 'Guided root-cause investigation for a bug before proposing a fix.',
   'chat.commandAutocomplete.command.weighDescription': 'Weigh 2-3 approaches with trade-offs and a recommendation before you commit.',
   'chat.commandAutocomplete.command.exploreDescription': 'Get oriented in this codebase: a high-level tour of the architecture and main parts.',

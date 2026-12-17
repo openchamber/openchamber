@@ -2560,7 +2560,7 @@ export const dict = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': 'הגדרת משימה מתוזמנת בשיחה מודרכת.',
   'chat.chatInput.toast.craftGoalFailed': 'לא ניתן היה להתחיל בניסוח היעד',
   'chat.chatInput.toast.scheduleTaskFailed': 'לא ניתן היה להתחיל בהגדרת המשימה המתוזמנת',
-  'chat.commandAutocomplete.command.catchUpDescription': 'שחזור ההקשר: מה עשית ומאיפה להמשיך.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'בשיחה חדשה מוצגת העבודה שמתבצעת. בשיחה קיימת הסוכן יכול לדחוף שינויים, לסגור בקשות משיכה ומשימות ולסמן את השיחה כהושלמה.',
   'chat.commandAutocomplete.command.debugDescription': 'חקירה מודרכת של שורש הבאג לפני הצעת תיקון.',
   'chat.commandAutocomplete.command.weighDescription': 'השוואה בין 2-3 גישות, עם יתרונות, חסרונות והמלצה, לפני שמחליטים.',
   'chat.commandAutocomplete.command.exploreDescription': 'היכרות עם בסיס הקוד: סיור כללי בארכיטקטורה ובחלקים העיקריים.',

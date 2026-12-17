@@ -2704,7 +2704,7 @@ export const settingsDict = {
   'settings.magicPrompts.page.group.sessionFeaturePlan.title': 'Özellik Planlaması',
   'settings.magicPrompts.page.group.sessionFeaturePlan.description': '/plan-feature slash komutunun kullandığı prompt\'lar: görünür kullanıcı mesajı + gizli talimatlar. Kodu araştıran ve bir uygulama planı üretmeden önce netleştirici soruları küçük gruplar halinde soran rehberli bir diyalog yürütür.',
   'settings.magicPrompts.page.group.sessionCatchUp.title': 'Son Durumu Yakala',
-  'settings.magicPrompts.page.group.sessionCatchUp.description': '/catch-up slash komutunun kullandığı prompt\'lar: görünür kullanıcı mesajı + gizli talimatlar. Ne yaptığınızı anlamak için branch\'e duyarlı bağlam oluşturur — branch\'in commit\'leri, PR\'i ve commit\'lenmemiş çalışmalar bir arada — ardından anlaşılır bir özet ve ürüne odaklı bir sonraki adım sunar.',
+  'settings.magicPrompts.page.group.sessionCatchUp.description': 'Yeni sohbette /catch-up projeyi özetler ve hangi oturumların tamamlandı olarak işaretleneceğini sorar. Mevcut sohbette değişiklikleri gönderebilir, geçerliliğini yitirmiş PR ve sorunları kapatabilir, devir yorumu yazabilir, kaynakları temizleyebilir ve sohbeti tamamlandı olarak işaretleyebilir.',
   'settings.magicPrompts.page.group.sessionDebug.title': 'Hata Ayıklama',
   'settings.magicPrompts.page.group.sessionDebug.description': '/debug slash komutunun kullandığı prompt\'lar: görünür kullanıcı mesajı + gizli talimatlar. Rehberli bir kök neden incelemesi yürütür — belirtiyi kaydeder, hipotezler kurar, bunları koda karşı sınar ve bir düzeltme önermeden önce nedeni doğrular.',
   'settings.magicPrompts.page.group.sessionWeigh.title': 'Seçenekleri Değerlendir',

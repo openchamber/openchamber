@@ -2848,7 +2848,7 @@ export const settingsDict = {
   'settings.magicPrompts.page.group.sessionFeaturePlan.title': '機能計画',
   'settings.magicPrompts.page.group.sessionFeaturePlan.description': '/plan-feature スラッシュコマンドで使用するプロンプト: 表示ユーザーメッセージ + 非表示指示。コードを調査し、実装計画を作成する前に少人数のバッチで明確化の質問を行うガイド付き対話を実行します。',
   'settings.magicPrompts.page.group.sessionCatchUp.title': 'キャッチアップ',
-  'settings.magicPrompts.page.group.sessionCatchUp.description': '/catch-up スラッシュコマンドで使用するプロンプト: 表示ユーザーメッセージ + 非表示指示。ブランチの Commit、PR、未コミットの作業をまとめてブランチ認識コンテキストを構築し、何をしていたかを理解した上で、わかりやすいサマリーとプロダクトに焦点を当てた次のステップを提供します。',
+  'settings.magicPrompts.page.group.sessionCatchUp.description': '新しいチャットでは /catch-up がプロジェクトの状況をまとめ、完了にするセッションを尋ねます。既存のチャットでは変更のプッシュ、不要な PR や Issue のクローズ、引き継ぎコメントの投稿、リソースの解放、チャットの完了処理ができます。',
   'settings.magicPrompts.page.group.sessionDebug.title': 'デバッグ',
   'settings.magicPrompts.page.group.sessionDebug.description': '/debug スラッシュコマンドで使用するプロンプト: 表示ユーザーメッセージ + 非表示指示。症状を捉え、仮説を立て、コードで検証し、修正を提案する前に原因を確認するガイド付き根本原因調査を実行します。',
   'settings.magicPrompts.page.group.sessionWeigh.title': '選択肢の比較',

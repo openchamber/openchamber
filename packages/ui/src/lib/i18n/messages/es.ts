@@ -2667,7 +2667,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.commandAutocomplete.command.scheduleTaskDescription": "Define una tarea programada mediante un diálogo guiado.",
   "chat.chatInput.toast.craftGoalFailed": "No se pudo iniciar la creación del Goal",
   "chat.chatInput.toast.scheduleTaskFailed": "No se pudo iniciar la configuración de la tarea programada",
-  "chat.commandAutocomplete.command.catchUpDescription": "Recupera el contexto: qué estabas haciendo y por dónde continuar.",
+  "chat.commandAutocomplete.command.catchUpDescription": "En un chat nuevo, revisa el trabajo en curso. En uno existente, el agente puede subir cambios, cerrar PR e incidencias y marcar el chat como terminado.",
   "chat.commandAutocomplete.command.debugDescription": "Investigación guiada de la causa raíz de un error antes de proponer una solución.",
   "chat.commandAutocomplete.command.weighDescription": "Compara 2-3 enfoques con sus ventajas y desventajas y una recomendación antes de decidir.",
   'chat.commandAutocomplete.command.btwDescription': 'Haz una pregunta paralela en una sesión hija temporal sin desviar este chat.',

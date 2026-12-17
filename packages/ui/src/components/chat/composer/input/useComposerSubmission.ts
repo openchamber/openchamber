@@ -592,7 +592,7 @@ export function useComposerSubmission({
 
             const command = findMagicPromptCommand(commandName);
             if (command) {
-                const variables = buildCommandVariables(command, argument);
+                const variables = buildCommandVariables(command, argument, sendSessionId);
                 try {
                     await sessionActions.waitForConnectionOrThrow();
                     const prompts = await loadMagicPrompts(magicPromptDirectory);

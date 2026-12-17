@@ -2699,7 +2699,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': '안내형 대화를 통해 예약 작업을 정의합니다.',
   'chat.chatInput.toast.craftGoalFailed': 'Goal 만들기를 시작하지 못했습니다',
   'chat.chatInput.toast.scheduleTaskFailed': '예약 작업 설정을 시작하지 못했습니다',
-  'chat.commandAutocomplete.command.catchUpDescription': '맥락을 다시 파악합니다: 무엇을 하고 있었고 어디서 이어서 할지.',
+  'chat.commandAutocomplete.command.catchUpDescription': '새 채팅에서는 진행 중인 작업을 요약합니다. 기존 채팅에서는 에이전트가 변경 사항을 푸시하고 PR과 이슈를 닫고 채팅을 완료로 표시할 수 있습니다.',
   'chat.commandAutocomplete.command.debugDescription': '수정안을 제시하기 전에 버그의 근본 원인을 단계적으로 조사합니다.',
   'chat.commandAutocomplete.command.weighDescription': '결정하기 전에 2~3가지 접근 방식을 장단점과 함께 비교하고 추천을 제시합니다.',
   'chat.commandAutocomplete.command.btwDescription': '이 채팅을 방해하지 않고 임시 하위 세션에서 별도 질문하기',

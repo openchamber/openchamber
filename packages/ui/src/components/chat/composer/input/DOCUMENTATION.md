@@ -21,6 +21,9 @@ preferences are inputs to these owners.
   layers. The file picker stays mounted outside the pill/full-editor branch.
 - Submission captures its target and recovery state before asynchronous work.
   Extracted action and failure handlers receive that same captured state.
+- `/catch-up` chooses its instructions from the send target before a draft
+  becomes a session. A draft receives only the project overview and asks
+  before Done. Only an existing session receives task maintenance instructions.
 - Dependency types select the fields a module consumes. Type-only imports do
   not introduce runtime dependencies between the composing hooks.
 - `useComposerSending` creates and publishes both outgoing handler refs. Queue

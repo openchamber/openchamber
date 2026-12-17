@@ -2826,7 +2826,7 @@ export const settingsDict = {
   'settings.magicPrompts.page.group.sessionFeaturePlan.title': 'תכנון תכונה',
   'settings.magicPrompts.page.group.sessionFeaturePlan.description': 'הנחיות של פקודת הלוכסן /plan-feature: הודעת משתמש גלויה + הוראות נסתרות. מנהלת דיאלוג מודרך שחוקר את הקוד ושואל שאלות הבהרה בקבוצות קטנות לפני שהיא מפיקה תוכנית מימוש.',
   'settings.magicPrompts.page.group.sessionCatchUp.title': 'השלמת פערים',
-  'settings.magicPrompts.page.group.sessionCatchUp.description': 'הנחיות של פקודת הלוכסן /catch-up: הודעת משתמש גלויה + הוראות נסתרות. בונה הקשר לפי הענף - הקומיטים של הענף, ה-PR שלו ועבודה שלא בוצע לה קומיט - כדי להבין על מה עבדת, ואז נותנת סיכום קל לעיכול וצעד הבא ממוקד מוצר.',
+  'settings.magicPrompts.page.group.sessionCatchUp.description': 'בשיחה חדשה הפקודה ‎/catch-up מסכמת את הפרויקט ושואלת אילו שיחות לסמן כהושלמו. בשיחה קיימת היא יכולה לדחוף שינויים, לסגור בקשות משיכה ומשימות לא רלוונטיות, לפרסם תגובת העברה, לפנות משאבים ולסמן את השיחה כהושלמה.',
   'settings.magicPrompts.page.group.sessionDebug.title': 'ניפוי באגים',
   'settings.magicPrompts.page.group.sessionDebug.description': 'הנחיות של פקודת הלוכסן /debug: הודעת משתמש גלויה + הוראות נסתרות. מנהלת חקירה מודרכת של שורש הבעיה - מתעדת את התסמין, מנסחת השערות, בודקת אותן מול הקוד ומאשרת את הסיבה לפני שהיא מציעה תיקון.',
   'settings.magicPrompts.page.group.sessionWeigh.title': 'שקילת אפשרויות',

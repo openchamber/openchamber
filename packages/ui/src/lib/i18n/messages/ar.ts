@@ -2561,7 +2561,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': 'تحديد مهمة مجدولة عبر حوار موجّه.',
   'chat.chatInput.toast.craftGoalFailed': 'تعذّر بدء صياغة الهدف',
   'chat.chatInput.toast.scheduleTaskFailed': 'تعذّر بدء إعداد المهمة المجدولة',
-  'chat.commandAutocomplete.command.catchUpDescription': 'استعادة السياق: ما كنت تعمل عليه ومن أين تكمل.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'في محادثة جديدة، راجع الجلسات قيد العمل. في محادثة قائمة، يمكن للوكيل رفع التغييرات وإغلاق طلبات السحب والمشكلات ووضع علامة الاكتمال على المحادثة.',
   'chat.commandAutocomplete.command.debugDescription': 'تحقيق موجّه في السبب الجذري للخلل قبل اقتراح إصلاح.',
   'chat.commandAutocomplete.command.weighDescription': 'موازنة 2-3 أساليب مع المفاضلات وتوصية قبل أن تلتزم بأحدها.',
   'chat.commandAutocomplete.command.exploreDescription': 'تعرّف على قاعدة الشيفرة هذه: جولة عامة في البنية والأجزاء الرئيسية.',

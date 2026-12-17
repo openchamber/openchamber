@@ -2826,7 +2826,7 @@ export const settingsDict = {
   'settings.magicPrompts.page.group.sessionFeaturePlan.title': 'تخطيط الميزة',
   'settings.magicPrompts.page.group.sessionFeaturePlan.description': 'موجّهات يستخدمها أمر /plan-feature: رسالة مستخدم ظاهرة + تعليمات مخفية. يدير حوارًا موجّهًا يبحث في الشيفرة ويطرح أسئلة توضيحية على دفعات صغيرة قبل إعداد خطة تنفيذ.',
   'settings.magicPrompts.page.group.sessionCatchUp.title': 'اللحاق بالعمل',
-  'settings.magicPrompts.page.group.sessionCatchUp.description': 'موجّهات يستخدمها أمر /catch-up: رسالة مستخدم ظاهرة + تعليمات مخفية. يجمع سياقًا يراعي الفرع — إيداعات الفرع وPR الخاص به والعمل غير المودَع معًا — ليفهم ما كنت تفعله، ثم يقدّم ملخصًا سهل الفهم وخطوة تالية تركّز على المنتج.',
+  'settings.magicPrompts.page.group.sessionCatchUp.description': 'في محادثة جديدة، يلخّص ‎/catch-up المشروع ويسأل عن الجلسات التي تريد تحديدها كمكتملة. في محادثة قائمة، يمكنه رفع التغييرات وإغلاق طلبات السحب والمشكلات المتقادمة ونشر تعليق للتسليم وتحرير الموارد وتحديد المحادثة كمكتملة.',
   'settings.magicPrompts.page.group.sessionDebug.title': 'تصحيح الأخطاء',
   'settings.magicPrompts.page.group.sessionDebug.description': 'موجّهات يستخدمها أمر /debug: رسالة مستخدم ظاهرة + تعليمات مخفية. يدير تحقيقًا موجّهًا في السبب الجذري — يسجّل العَرَض، ويضع فرضيات، ويتحقق منها في الشيفرة، ويؤكد السبب قبل اقتراح إصلاح.',
   'settings.magicPrompts.page.group.sessionWeigh.title': 'موازنة الخيارات',

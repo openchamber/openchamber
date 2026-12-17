@@ -2700,7 +2700,7 @@ export const dict: LocaleDictionary = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': 'Definieer een geplande taak via een begeleid gesprek.',
   'chat.chatInput.toast.craftGoalFailed': 'Kan het opstellen van de goal niet starten',
   'chat.chatInput.toast.scheduleTaskFailed': 'Kan het instellen van de geplande taak niet starten',
-  'chat.commandAutocomplete.command.catchUpDescription': 'Herstel de context: waar u mee bezig was en waar u verdergaat.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'Bekijk lopend werk in een nieuwe chat. In een bestaande chat kan de agent wijzigingen pushen, PR’s en issues sluiten en de chat als klaar markeren.',
   'chat.commandAutocomplete.command.debugDescription': 'Begeleid onderzoek naar de hoofdoorzaak van een bug, vóór het voorstellen van een oplossing.',
   'chat.commandAutocomplete.command.weighDescription': 'Weeg 2-3 aanpakken met afwegingen en een aanbeveling af voordat u commit.',
   'chat.commandAutocomplete.command.exploreDescription': 'Krijg greep op deze codebase: een rondleiding op hoog niveau door de architectuur en de belangrijkste onderdelen.',

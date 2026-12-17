@@ -2556,7 +2556,7 @@ export const dict = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': 'Rehberli bir diyalog aracılığıyla zamanlanmış görev tanımlar.',
   'chat.chatInput.toast.craftGoalFailed': 'Hedef oluşturma başlatılamadı',
   'chat.chatInput.toast.scheduleTaskFailed': 'Zamanlanmış görev kurulumu başlatılamadı',
-  'chat.commandAutocomplete.command.catchUpDescription': 'Bağlamı yeniden kurar: ne yaptığını ve nereden devam edeceğini gösterir.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'Yeni sohbette devam eden işleri özetler. Mevcut sohbette ajan değişiklikleri gönderebilir, PR ve sorunları kapatabilir ve sohbeti tamamlandı olarak işaretleyebilir.',
   'chat.commandAutocomplete.command.debugDescription': 'Düzeltme önermeden önce hatanın kök nedenini rehberli şekilde araştırır.',
   'chat.commandAutocomplete.command.weighDescription': 'Commit etmeden önce 2-3 yaklaşımı ödünleşimleriyle değerlendirir ve bir öneri sunar.',
   'chat.commandAutocomplete.command.exploreDescription': 'Bu kod tabanında yön bulmanı sağlar: mimarinin ve ana bölümlerin üst düzey bir turu.',
