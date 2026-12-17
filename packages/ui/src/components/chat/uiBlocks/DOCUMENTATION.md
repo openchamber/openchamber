@@ -182,7 +182,11 @@ Arguments bind by position, so a missing first argument cannot express a titlele
 
 ### Why guidance shares vocabulary and not repeated signature details
 
-Every session reads the guidance, so child-list rules and tones appear once, and descriptions cover only what signatures leave unclear. Its examples remain valid blocks so the agent learns the same language the parser accepts.
+Every render-enabled session reads the guidance. The catalog supplies argument
+order, optional markers, lists, object shapes and enum values. The compact
+signatures omit simple scalar annotations. Shared rules explain child lists,
+tones and chart data once. Keep examples parseable. The decision example belongs
+with the asking rules so leads get only their own way to ask.
 
 ### Why loaded renderers and parsers stay cached
 

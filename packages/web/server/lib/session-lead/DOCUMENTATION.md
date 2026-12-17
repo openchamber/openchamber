@@ -528,10 +528,17 @@ child's agent may do: users give their subagents permissions on purpose.
 A lead left to pick "a strong one" and "a cheaper one" chose differently from
 one child to the next, a cheap model where the user wanted their strong one,
 and the user saw the mix only in the sidebar. Which model spends whose money
-is the user's call, so the lead settles it once per direction. It brings a
-proposal built from the user's favorites, recent models and limits, so the
+is the user's call, so the lead settles it once per lead session. It brings a
+proposal based on the task, model capabilities, available providers and
+remaining quotas when known, so the
 user answers "yes" or changes one line, and it keeps the agreement in the
-brief, so it survives compaction.
+brief, so it survives compaction. New tasks and tracks reuse the agreement
+unless the user limited its scope. Reopen it only at the user's request, when
+the approved models are unavailable or when the lead can explain why they
+may not handle the work. A different model needs approval before dispatch.
+The instruction to end the turn after asking matters: in live trials a lead
+that was only told to agree on models dispatched immediately, even with a
+reminder on the optional model parameter.
 
 ### Why authority comes first and constraints carry their scope
 
