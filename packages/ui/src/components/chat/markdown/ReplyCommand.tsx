@@ -24,9 +24,18 @@ import { useReplyCommand, type ReplyCommand } from './useReplyCommand';
 function ReplyCommandButton({ command }: { command: ReplyCommand }) {
   const { t } = useI18n();
   const { running, starting, start, stop } = command;
+  const markCodeBlock = React.useCallback((node: HTMLButtonElement | null) => {
+    const block = node?.closest('[data-streamdown="code-block"]');
+    if (!block) return undefined;
+    block.setAttribute('data-has-command-run', '');
+    return () => {
+      block.removeAttribute('data-has-command-run');
+    };
+  }, []);
   return (
     <HoverTooltip label={t(running ? 'markdownRenderer.code.actions.stopTitle' : 'markdownRenderer.code.actions.runTitle')}>
       <Button
+        ref={markCodeBlock}
         variant="ghost"
         size="xs"
         data-export-ignore

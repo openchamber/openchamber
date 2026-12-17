@@ -15,6 +15,24 @@ export class RowWindow<R, S extends WindowSlot<R>> {
     private readonly builtSlots = new Set<S>();
     private readonly stickyByTurn = new Map<string, S>();
     private turnOf: (row: R) => string | null = () => null;
+    private lastScrollHeight = 0;
+
+    get builtCount(): number {
+        return this.builtSlots.size;
+    }
+
+    recordScrollHeight(scrollHeight: number): void {
+        this.lastScrollHeight = scrollHeight;
+    }
+
+    skipResize(slotCount: number, viewport: number, scrollHeight: number, keepViewports: number, slackViewports: number): boolean {
+        return this.builtSlots.size >= slotCount
+            && (scrollHeight <= viewport * (1 + keepViewports) || Math.abs(scrollHeight - this.lastScrollHeight) < viewport * slackViewports);
+    }
+
+    needsWindowOnRows(slotCount: number, scrollerSize: number, keepViewports: number): boolean {
+        return this.builtSlots.size < slotCount || this.lastScrollHeight > Math.max(1, scrollerSize) * (1 + keepViewports);
+    }
 
     built(slot: S): void {
         this.builtSlots.add(slot);

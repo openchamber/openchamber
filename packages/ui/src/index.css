@@ -2335,7 +2335,7 @@ diffs-container {
 
 /* The table keeps its usual flow width while its scroll frame reaches into
    spare transcript space. Release only the message text's horizontal clip. */
-.message-content-text:has(.markdown-content [data-streamdown="table-wrapper"][data-table-expanded="true"]) {
+.message-content-text[data-table-expanded="true"] {
   overflow-x: visible;
   overflow-y: clip;
 }
@@ -2499,7 +2499,7 @@ diffs-container {
 }
 
 /* The run button is a third action in the header. */
-[data-streamdown="code-block"]:has([data-reply-command-run]) [data-streamdown="code-block-header"] {
+[data-streamdown="code-block"][data-has-command-run] [data-streamdown="code-block-header"] {
   padding-inline-end: 7.25rem;
 }
 
@@ -2581,7 +2581,7 @@ diffs-container {
 
 /* Native counters keep numbers out of source text. Only numbered blocks
    reserve a gutter; noLineNumbers fences keep their full content width. */
-.markdown-content [data-streamdown="code-block-body"] code:has(> .before\:content-\[counter\(line\)\]) {
+.markdown-content [data-streamdown="code-block-body"] code.\[counter-reset\:line\] {
   display: block;
   padding-inline-start: 2.75rem;
   background-image: linear-gradient(

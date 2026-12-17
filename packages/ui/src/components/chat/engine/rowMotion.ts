@@ -242,11 +242,26 @@ export class RowMotions<S extends MotionSlot> {
         }
     }
 
+    private cachedPb2Px: number | null = null;
+
+    private pb2Px(element: HTMLElement): number {
+        if (this.cachedPb2Px !== null) return this.cachedPb2Px;
+        const root = element.ownerDocument.documentElement;
+        const rootSize = Number.parseFloat(getComputedStyle(root).fontSize);
+        const value = Number.isFinite(rootSize) && rootSize > 0 ? rootSize * 0.5 : 8;
+        this.cachedPb2Px = value;
+        return value;
+    }
+
     private handedOver(above: TimelineRow | undefined, run: readonly S[]): number {
         const last = run[run.length - 1];
         if (!above || above.kind === 'ungrouped' || last.row.kind === 'ungrouped' || above.gapBelow || !last.row.gapBelow || turnOf(above) !== turnOf(last.row)) return 0;
         const wrapper = last.node.querySelector<HTMLElement>('[data-row-key]');
-        return wrapper ? Number.parseFloat(getComputedStyle(wrapper).paddingBottom) || 0 : 0;
+        if (!wrapper) return 0;
+        const inline = wrapper.style.paddingBottom;
+        if (inline) return Number.parseFloat(inline) || 0;
+        if (wrapper.classList.contains('pb-2')) return this.pb2Px(wrapper);
+        return Number.parseFloat(getComputedStyle(wrapper).paddingBottom) || 0;
     }
 
     private start(slots: readonly S[], open: boolean, fold: boolean, afterKey: string | null, gap = 0, measure = false): Region<S> {

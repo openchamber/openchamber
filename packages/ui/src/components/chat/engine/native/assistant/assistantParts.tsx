@@ -255,7 +255,7 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                 motions.leave(view);
             }
             if (!placedActions && input.actions?.parentNode === content) input.actions.remove();
-            patchChildren(content, answer, end);
+            patchChildren(content, motions.arrange(answer), end);
             motions.settle(input.rollingPreview);
             textRef.current = lastText;
             return lastTextIndex;

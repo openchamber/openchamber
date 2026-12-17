@@ -41,6 +41,8 @@ import { MarkdownDiff } from '../../../markdown/MarkdownDiff';
 import { alertTitleKey } from '../../../markdown/markdownAlertPresentation';
 import { hastString } from '../../../markdown/hastProperty';
 import { plainCodeLines, singleCodeBlock, syncCodeLines, type LiveCode } from './nativeCodeBlock';
+import { plainParagraphTextNode, singlePlainParagraphText, updatePlainParagraph } from './plainParagraph';
+import { subscribeAppearance } from './markdownAppearance';
 import { createCodeActions, syncCommandHosts } from './nativeCodeActions';
 import { markdownAlertKind } from '../../../markdown/remarkAlerts';
 import { fenceReplyUiBlocks, loadProgramCheck, needsProgramCheck } from '../../../uiBlocks/taggedBlocks';
@@ -75,6 +77,7 @@ interface Block {
   navigation: boolean;
   codeNavigation: number;
   code?: LiveCode;
+  plainText?: Text;
 }
 
 
@@ -86,34 +89,6 @@ const fileMetadata = (element: HTMLElement, raw: string, path: string | null) =>
   'data-openchamber-file-path': path ?? undefined,
 });
 const translate: MarkdownActions['t'] = (key, params) => formatMessage(useI18nStore.getState().dictionary, key, params);
-
-type AppearanceObserver = { wrap(): void; locale(): void };
-const appearanceObservers = new Set<AppearanceObserver>();
-let stopAppearance: (() => void) | undefined;
-
-function subscribeAppearance(observer: AppearanceObserver): () => void {
-  appearanceObservers.add(observer);
-  if (!stopAppearance) {
-    const wrap = useUIStore.subscribe((next, previous) => {
-      if (next.codeBlockLineWrap !== previous.codeBlockLineWrap || next.tableCellWrap !== previous.tableCellWrap) {
-        for (const listener of appearanceObservers) listener.wrap();
-      }
-    });
-    const locale = useI18nStore.subscribe((next, previous) => {
-      if (next.dictionary !== previous.dictionary) {
-        for (const listener of appearanceObservers) listener.locale();
-      }
-    });
-    stopAppearance = () => { wrap(); locale(); };
-  }
-  return () => {
-    appearanceObservers.delete(observer);
-    if (appearanceObservers.size === 0) {
-      stopAppearance?.();
-      stopAppearance = undefined;
-    }
-  };
-}
 
 function mediaInside(node: HastElement): boolean {
   return ['img', 'picture', 'source', 'video'].includes(node.tagName)
@@ -203,6 +178,14 @@ export class NativeMarkdownView {
     this.unsubscribe = () => { unsubscribeAppearance(); unsubscribeRuntime(); unsubscribeGuests?.(); unsubscribeGuestScope?.(); };
   }
 
+  get blockCount(): number {
+    return this.blocks.length;
+  }
+
+  get lastBlock(): HTMLElement | null {
+    return this.blocks.at(-1)?.wrapper ?? null;
+  }
+
   private writeSyntaxVars(): void {
     for (const [key, value] of Object.entries(getMarkdownSyntaxVars(this.theme))) {
       this.element.style.setProperty(key, value);
@@ -274,6 +257,15 @@ export class NativeMarkdownView {
         }
         const incomplete = split && streaming && index === sources.length - 1 && hasIncompleteCodeFence(source);
         if (split && previousBlock?.code && hasIncompleteCodeFence(previousBlock.source) && this.updateCode(previousBlock, source, incomplete)) {
+          changed = true;
+          continue;
+        }
+        if (split && previousBlock?.plainText && !isInvisibleText(source) && updatePlainParagraph(
+          previousBlock.plainText, source,
+          streaming && !this.options.guestLinks?.length && !this.options.literalText,
+          (textSource) => parseMarkdownTree(textSource, this.processing).children,
+        )) {
+          previousBlock.source = source;
           changed = true;
           continue;
         }
@@ -454,6 +446,9 @@ export class NativeMarkdownView {
       wrapper.replaceChildren(fragment);
       block.wrapper = wrapper;
       block.nodes = [wrapper];
+      if (block.entries.length === 0 && !block.navigation && !block.code && singlePlainParagraphText(tree.children) !== null) {
+        block.plainText = plainParagraphTextNode(wrapper) ?? undefined;
+      }
     } else {
       block.nodes = Array.from(fragment.childNodes);
     }

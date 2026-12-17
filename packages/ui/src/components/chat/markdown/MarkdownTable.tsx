@@ -158,19 +158,22 @@ function fitColumns(natural: number[], available: number, wrap: boolean): number
 
 function headingWidths(cells: HTMLTableCellElement[], host: HTMLElement): number[] {
   const holder = host.ownerDocument.createElement('div');
-  holder.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;visibility:hidden';
-  const copies = cells.map((cell) => {
-    const copy = cell.ownerDocument.createElement(cell.localName);
-    for (const { name, value } of Array.from(cell.attributes)) copy.setAttribute(name, value);
-    copy.append(...Array.from(cell.childNodes, (node) => node.cloneNode(true)));
-    copy.style.cssText = 'display:block;width:max-content';
-    holder.append(copy);
-    return copy;
+  holder.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;visibility:hidden;contain:layout style';
+  const pairs = cells.map((cell) => {
+    const make = (width: 'max-content' | 'min-content') => {
+      const copy = cell.ownerDocument.createElement(cell.localName);
+      for (const { name, value } of Array.from(cell.attributes)) copy.setAttribute(name, value);
+      copy.append(...Array.from(cell.childNodes, (node) => node.cloneNode(true)));
+      copy.style.cssText = `display:block;width:${width}`;
+      holder.append(copy);
+      return copy;
+    };
+    return { full: make('max-content'), min: make('min-content') };
   });
   host.append(holder);
-  const full = copies.map((copy) => copy.getBoundingClientRect().width);
-  for (const copy of copies) copy.style.width = 'min-content';
-  const widths = copies.map((copy, index) => Math.ceil(Math.max(Math.min(full[index], MIN_COLUMN), copy.getBoundingClientRect().width)) + 1);
+  const widths = pairs.map(({ full, min }) => (
+    Math.ceil(Math.max(Math.min(full.getBoundingClientRect().width, MIN_COLUMN), min.getBoundingClientRect().width)) + 1
+  ));
   holder.remove();
   return widths;
 }
@@ -204,6 +207,19 @@ function serializeMarkdownTable(table: HTMLTableElement, format: TableFormat): s
   return [data.headers, data.headers.map(() => '---'), ...data.rows]
     .map((row) => `| ${row.join(' | ')} |`).join('\n');
 }
+
+const expandedTableCounts = new WeakMap<HTMLElement, number>();
+
+const setExpandedMessageText = (host: HTMLElement, delta: 1 | -1): void => {
+  const next = Math.max(0, (expandedTableCounts.get(host) ?? 0) + delta);
+  if (next > 0) {
+    expandedTableCounts.set(host, next);
+    host.setAttribute('data-table-expanded', 'true');
+  } else {
+    expandedTableCounts.delete(host);
+    host.removeAttribute('data-table-expanded');
+  }
+};
 
 export function MarkdownTable({ node, className, children, ...props }: React.ComponentProps<'table'> & ExtraProps) {
   const { purpose, settled, tableWidthScope, chatTableExpansion } = useMarkdownPresentation();
@@ -355,9 +371,20 @@ export function MarkdownTable({ node, className, children, ...props }: React.Com
     }
     : undefined;
 
+  const wrapperRef = React.useCallback((node: HTMLDivElement | null) => {
+    wrapper.current = node;
+    if (!node || !isExpanded) return undefined;
+    const messageText = node.closest<HTMLElement>('.message-content-text');
+    if (!messageText) return undefined;
+    setExpandedMessageText(messageText, 1);
+    return () => {
+      setExpandedMessageText(messageText, -1);
+    };
+  }, [isExpanded]);
+
   return (
     <div
-      ref={wrapper}
+      ref={wrapperRef}
       dir={props.dir ?? 'ltr'}
       data-streamdown="table-wrapper"
       data-table-wrap={wrap ? 'true' : 'false'}

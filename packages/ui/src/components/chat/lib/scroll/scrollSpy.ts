@@ -44,11 +44,9 @@ export const createScrollSpy = (input: ScrollSpyInput) => {
     const raf = input.raf ?? requestAnimationFrame;
     const caf = input.caf ?? cancelAnimationFrame;
     const CtorRO = input.ResizeObserver ?? globalThis.ResizeObserver;
-    const CtorMO = input.MutationObserver ?? globalThis.MutationObserver;
 
     let root: HTMLDivElement | undefined;
     let ro: ResizeObserver | undefined;
-    let mo: MutationObserver | undefined;
     let frame: number | undefined;
     let active: string | undefined;
     let dirty = true;
@@ -109,14 +107,6 @@ export const createScrollSpy = (input: ScrollSpyInput) => {
             ro = observer;
         }
 
-        mo?.disconnect();
-        mo = undefined;
-        if (CtorMO) {
-            const observer = new CtorMO(schedule);
-            observer.observe(container, { subtree: true, childList: true });
-            mo = observer;
-        }
-
         dirty = true;
         schedule();
     };
@@ -167,9 +157,7 @@ export const createScrollSpy = (input: ScrollSpyInput) => {
         cancelWhenLayoutSettled(schedule);
         clear();
         ro?.disconnect();
-        mo?.disconnect();
         ro = undefined;
-        mo = undefined;
         root = undefined;
     };
 

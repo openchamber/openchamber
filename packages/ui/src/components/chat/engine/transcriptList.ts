@@ -11,11 +11,11 @@ import { placeChildren } from './placeChildren';
 import { promptPartsChanged, RowMotions, type RowsMotionIntent } from './rowMotion';
 
 const DEFAULT_ROW_ESTIMATE_PX = 320;
-const BUILD_VIEWPORTS = 3;
-const KEEP_VIEWPORTS = 6;
+const BUILD_VIEWPORTS = 1.5;
+const KEEP_VIEWPORTS = 3;
 const WINDOW_SLACK_VIEWPORTS = 0.25;
-const INITIAL_BUILD_VIEWPORTS = 3;
-const INSERT_BUILD_VIEWPORTS = 2;
+const INITIAL_BUILD_VIEWPORTS = 1.25;
+const INSERT_BUILD_VIEWPORTS = 1.5;
 const AT_END_BAND_PX = 40;
 const TOUCH_SCROLL_REST_MS = 150;
 const TOUCH_IMMEDIATE_VIEWPORTS = 2;
@@ -229,7 +229,7 @@ export class TranscriptList {
         if (this.motions.moving()) this.placeSlots();
         renderer.commit();
         this.layoutPending = true;
-        this.requestWindow();
+        if (this.window.needsWindowOnRows(this.slots.length, this.scrollerSize, KEEP_VIEWPORTS)) this.requestWindow();
     }
 
     ensureBuilt(index: number): HTMLDivElement | null {
@@ -620,12 +620,10 @@ export class TranscriptList {
         return list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop + this.deferredShift;
     }
 
-    private carrierTop(slot: Slot): number {
+    private carrierTop(slot: Slot, scrollerOrigin?: number): number {
         const { scroller } = this.options;
-        const element = slot.sticky && slot.carrier.parentElement && slot.carrier.parentElement !== this.options.list
-            ? slot.carrier.parentElement
-            : slot.carrier;
-        return element.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop + this.deferredShift;
+        const element = slot.sticky && slot.carrier.parentElement && slot.carrier.parentElement !== this.options.list ? slot.carrier.parentElement : slot.carrier;
+        return element.getBoundingClientRect().top + (scrollerOrigin ?? scroller.scrollTop + this.deferredShift - scroller.getBoundingClientRect().top);
     }
 
     private captureAnchor(): void {
@@ -681,7 +679,7 @@ export class TranscriptList {
         }
         if (changed) {
             this.keepAnchor();
-            this.requestWindow();
+            if (this.slots.length > 0 && !this.window.skipResize(this.slots.length, Math.max(1, this.options.scroller.clientHeight), this.options.scroller.scrollHeight, KEEP_VIEWPORTS, WINDOW_SLACK_VIEWPORTS)) this.requestWindow();
         }
     }
 
@@ -713,7 +711,7 @@ export class TranscriptList {
             }
         }
         if (totalChanged) this.keepAnchor();
-        if (totalChanged || metricsChanged || windowChanged) this.requestWindow();
+        if (metricsChanged || windowChanged || (totalChanged && this.slots.length > 0 && !this.window.skipResize(this.slots.length, Math.max(1, scroller.clientHeight), scroller.scrollHeight, KEEP_VIEWPORTS, WINDOW_SLACK_VIEWPORTS))) this.requestWindow();
         if (metricsChanged) this.options.onMetricsChange(this.readMetrics());
         if (totalChanged || metricsChanged) {
             const total = scroller.scrollHeight;
@@ -742,14 +740,14 @@ export class TranscriptList {
         });
     }
 
-    private indexAtOffset(offset: number): number {
+    private indexAtOffset(offset: number, scrollerOrigin?: number): number {
         const slots = this.slots;
         let low = 0;
         let high = slots.length - 1;
         while (low < high) {
             const middle = (low + high) >> 1;
             const slot = slots[middle];
-            if (this.carrierTop(slot) + slot.carrier.offsetHeight <= offset) low = middle + 1;
+            if (this.carrierTop(slot, scrollerOrigin) + slot.carrier.offsetHeight <= offset) low = middle + 1;
             else high = middle;
         }
         return low;
@@ -760,11 +758,13 @@ export class TranscriptList {
         const { scroller } = this.options;
         const viewport = Math.max(1, scroller.clientHeight);
         const top = scroller.scrollTop + this.deferredShift;
+        const scrollerOrigin = top - scroller.getBoundingClientRect().top;
+        this.window.recordScrollHeight(scroller.scrollHeight);
         const result = this.window.update(this.slots, {
-            nearStart: this.indexAtOffset(top - viewport * BUILD_VIEWPORTS),
-            nearEnd: this.indexAtOffset(top + viewport * (1 + BUILD_VIEWPORTS)),
-            keepStart: this.indexAtOffset(top - viewport * KEEP_VIEWPORTS),
-            keepEnd: this.indexAtOffset(top + viewport * (1 + KEEP_VIEWPORTS)),
+            nearStart: this.indexAtOffset(top - viewport * BUILD_VIEWPORTS, scrollerOrigin),
+            nearEnd: this.indexAtOffset(top + viewport * (1 + BUILD_VIEWPORTS), scrollerOrigin),
+            keepStart: this.indexAtOffset(top - viewport * KEEP_VIEWPORTS, scrollerOrigin),
+            keepEnd: this.indexAtOffset(top + viewport * (1 + KEEP_VIEWPORTS), scrollerOrigin),
         });
         this.windowTop = top;
         this.idleBuilds.take(result.build);

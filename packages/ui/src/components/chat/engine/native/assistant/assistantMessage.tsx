@@ -56,6 +56,7 @@ function growIn(node: HTMLElement): HTMLElement | null {
     const box = el('div', 'flow-root');
     node.replaceWith(box);
     box.append(node);
+    let marginSum: number | null = null;
     new HeightMotion({
         element: box,
         from: 0,
@@ -64,8 +65,11 @@ function growIn(node: HTMLElement): HTMLElement | null {
         fold: false,
         natural: () => {
             if (node.parentNode !== box) return 0;
-            const { marginTop, marginBottom } = getComputedStyle(node);
-            return node.offsetHeight + (Number.parseFloat(marginTop) || 0) + (Number.parseFloat(marginBottom) || 0);
+            if (marginSum === null) {
+                const { marginTop, marginBottom } = getComputedStyle(node);
+                marginSum = (Number.parseFloat(marginTop) || 0) + (Number.parseFloat(marginBottom) || 0);
+            }
+            return node.offsetHeight + marginSum;
         },
         viewport: () => box.closest('[data-transcript]')?.getBoundingClientRect() ?? null,
         onRest: () => {
@@ -80,6 +84,38 @@ function formatDuration(ms: number) {
     if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
     return formatMinutesOrHours(Math.round(ms / 1000));
 }
+
+const sameSlice = (a: MessageSlice | null | undefined, b: MessageSlice | null | undefined): boolean => {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    return a.index === b.index
+        && a.count === b.count
+        && a.from?.partId === b.from?.partId
+        && a.from?.offset === b.from?.offset
+        && a.to?.partId === b.to?.partId
+        && a.to?.offset === b.to?.offset;
+};
+
+const sameTurnGrouping = (a: TurnGroupingContext | undefined, b: TurnGroupingContext | undefined): boolean => {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    return a.turnId === b.turnId
+        && a.snapshotTurnId === b.snapshotTurnId
+        && a.isFirstAssistantInTurn === b.isFirstAssistantInTurn
+        && a.isLastAssistantInTurn === b.isLastAssistantInTurn
+        && a.footerMovesOn === b.footerMovesOn
+        && a.opensAnswerText === b.opensAnswerText
+        && a.earlierAssistantText === b.earlierAssistantText
+        && a.isLatestTurn === b.isLatestTurn
+        && a.summaryBody === b.summaryBody
+        && a.headerMessageId === b.headerMessageId
+        && a.hasTools === b.hasTools
+        && a.hasReasoning === b.hasReasoning
+        && a.changedFiles === b.changedFiles
+        && a.userMessageCreatedAt === b.userMessageCreatedAt
+        && a.assistantVariant === b.assistantVariant
+        && a.isWorking === b.isWorking;
+};
 
 export function createNativeAssistantMessage(initial: AssistantMessageInput, initialContext: NativeContext): NativeView<AssistantMessageInput> {
     const element = el('div');
@@ -151,6 +187,22 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
     }
 
     function update(input: AssistantMessageInput, nextContext: NativeContext) {
+        if (
+            drawn
+            && context === nextContext
+            && input.message === current.message
+            && input.message.parts === rawParts
+            && input.nextMessage === current.nextMessage
+            && input.isInActiveTurn === current.isInActiveTurn
+            && input.activeStreamingPhase === current.activeStreamingPhase
+            && input.reviewTransferDirection === current.reviewTransferDirection
+            && input.rollingPreview === current.rollingPreview
+            && input.assistantHeaderMessageId === current.assistantHeaderMessageId
+            && sameSlice(input.slice, current.slice)
+            && sameTurnGrouping(input.turnGroupingContext, current.turnGroupingContext)
+        ) {
+            return;
+        }
         current = input;
         context = nextContext;
         const { message, nextMessage, slice, turnGroupingContext: turn } = input;

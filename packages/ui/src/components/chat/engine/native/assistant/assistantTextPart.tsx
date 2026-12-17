@@ -54,23 +54,61 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
     let markdownDirectory: string | undefined;
     let markdownLinks: NonNullable<NativeContext['assistant']>['guestLinks'] | null | undefined;
     let growth: HeightMotion | null = null;
+    let growthTarget: HTMLElement | null = null;
+
+    function computeDisplay(): string | undefined {
+        if (!input) return undefined;
+        const committed = resolveAssistantDisplayText({ textContent: source, throttledTextContent: revealed, isStreaming: streaming });
+        return streaming && display !== undefined && committed.length < display.length ? display : committed;
+    }
 
     function paintGrowing(force = false) {
-        const movable = !growth && !prefersReducedMotion();
+        const nextDisplay = computeDisplay();
+        if (nextDisplay === undefined || (!force && nextDisplay === display)) return;
+        const canAnimate = !prefersReducedMotion() && element.closest('[data-timeline-reveal="pending"]') === null;
         const shown = element.isConnected && display !== undefined && !isInvisibleText(display);
-        const before = movable && shown ? element.getBoundingClientRect().height : 0;
+        const prevCount = markdown?.blockCount ?? 0;
+        const prevLast = markdown?.lastBlock ?? null;
+        const measureBefore = canAnimate && shown && !growth;
+        const prevLastHeight = measureBefore && prevLast ? prevLast.getBoundingClientRect().height : 0;
+        const before = measureBefore ? element.getBoundingClientRect().height : 0;
         const shownBefore = display;
-        paint(force);
-        if (!movable || display === shownBefore || !element.isConnected || (shown && before <= 0)) return;
+        paint(force, nextDisplay);
+        if (!canAnimate || display === shownBefore || !element.isConnected) return;
+        const nextCount = markdown?.blockCount ?? 0;
+        const nextLast = markdown?.lastBlock ?? null;
+        if (growth) {
+            if (nextLast && nextLast !== growthTarget && nextCount > prevCount) {
+                growth.finish();
+            } else {
+                return;
+            }
+        }
+        let target: HTMLElement = element;
+        let from = before;
+        if (prevCount > 0 && nextLast && nextCount === prevCount && nextLast === prevLast) {
+            target = nextLast;
+            from = prevLastHeight;
+        } else if (prevCount > 0 && nextLast && nextCount === prevCount + 1 && nextLast !== prevLast) {
+            target = nextLast;
+            from = 0;
+        } else if (shown && before <= 0) {
+            return;
+        }
+        if (target.scrollHeight - from < 1) return;
+        growthTarget = target;
         growth = new HeightMotion({
-            element,
-            from: before,
+            element: target,
+            from,
             open: true,
             durationS: GROW_DURATION_S,
             fold: false,
-            natural: () => element.scrollHeight,
+            natural: () => target.scrollHeight,
             viewport: () => element.closest('[data-transcript]')?.getBoundingClientRect() ?? null,
-            onRest: () => { growth = null; },
+            onRest: () => {
+                growth = null;
+                growthTarget = null;
+            },
         });
     }
 
@@ -87,10 +125,10 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
         resultCard = undefined;
     }
 
-    function paint(force = false) {
+    function paint(force = false, precomputed?: string) {
         if (!input) return;
-        const committed = resolveAssistantDisplayText({ textContent: source, throttledTextContent: revealed, isStreaming: streaming });
-        const nextDisplay = streaming && display !== undefined && committed.length < display.length ? display : committed;
+        const nextDisplay = precomputed ?? computeDisplay();
+        if (nextDisplay === undefined) return;
         if (!force && nextDisplay === display) return;
         display = nextDisplay;
         if (isInvisibleText(display)) {
