@@ -1207,6 +1207,20 @@ the ones already known (`skillsPartialRead.ts`) and may still miss some.
 whether the last successful read was complete; a caller that acts on a skill
 being absent, such as case-insensitive slash lookup, checks it rather than the
 load result.
+`loadSkills(directory, { interactive: true })` is for a read someone is waiting
+on, the composer's `$` picker: it skips the background-network queue, where a
+read stands behind the git reads of every registered project. Every other
+caller stays queued, and a queued read that is admitted
+after an interactive one finds the list fresh and sends nothing.
+The picker's rows come from `selectSkillsForPicker` (`skillPickerRows.ts`). For
+a folder the server has not answered for yet, they are the user-level skills of
+the list that loaded last for any folder, without MCP skills, which belong to a
+folder: every new chat and worktree is a new folder, and its picker would
+otherwise open on a spinner. The folder's own list replaces them when it
+arrives, a failed read keeps them, and a server switch drops them. Nothing else reads them: a folder's
+skills stay unknown to settings, slash lookup and sending until its own list
+loads. The picker resets its highlighted row only when the listed names change,
+so a background refresh that lists the same skills leaves the selection alone.
 Two surfaces read them at once: the app (chat, autocompletes, pickers), which
 wants the active project, and Settings, whose own project selector may point
 somewhere else.

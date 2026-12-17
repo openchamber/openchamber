@@ -30,7 +30,6 @@ import { parseMdFile, parseMdFileAsync, writeMdFile } from './markdown-files.js'
 import { removeSkillDirectories } from '../skills-catalog/installed-skill-files.js';
 import { selectedSkillDirectory } from './skill-deletion.js';
 import { isString } from '../shared/guards.js';
-import type { MarkdownDocument } from './markdown-files.js';
 import type { DiscoveredSkill, SkillSupportingFile } from './skill-files.js';
 import {
   walkSkillMdFiles,
@@ -48,7 +47,6 @@ type Scope = DiscoveredSkill['scope'];
 type Source = DiscoveredSkill['source'];
 type Directory = string | null;
 export interface ListedSkill extends DiscoveredSkill { id?: string; content?: string }
-export type ParsedSkillFiles = Map<string, MarkdownDocument | null>;
 interface SkillLocation { scope: Scope; source: Source; installationId?: string | undefined }
 interface SkillSelection { scope: Scope | null; path: string | null; source: Source | null }
 type MarkdownFields = { name?: unknown; description?: unknown; metadata?: unknown; 'disable-model-invocation'?: unknown };
@@ -59,7 +57,6 @@ interface SkillConfig extends MarkdownFields {
   supportingFiles?: unknown;
   disableModelInvocation?: unknown;
 }
-interface SkillSourceOptions { includeSupportingFiles?: boolean; parsedFiles?: ParsedSkillFiles }
 interface FoundSkillFile {
   exists: boolean | null;
   path: string | null;
@@ -127,7 +124,7 @@ async function getSkillScope(skillName: string, workingDirectory: Directory): Pr
   return { scope: null, path: null, source: null };
 }
 
-async function discoverSkills(workingDirectory: Directory, { parsedFiles = new Map() }: Pick<SkillSourceOptions, 'parsedFiles'> = {}) {
+async function discoverSkills(workingDirectory: Directory) {
   const skills = new Map<string, ListedSkill>();
 
   const walkedRoots = new Map<string, ReturnType<typeof walkSkillMdFiles>>();
@@ -141,10 +138,7 @@ async function discoverSkills(workingDirectory: Directory, { parsedFiles = new M
   };
   const addSkills = async (root: string, scope: Scope, source: Source) => {
     for (const skillMdPath of await walkRoot(root)) {
-      if (!parsedFiles.has(skillMdPath)) {
-        parsedFiles.set(skillMdPath, await parseMdFileAsync(skillMdPath).catch(() => null));
-      }
-      addSkillFromMdFile(skills, skillMdPath, parsedFiles.get(skillMdPath), scope, source);
+      addSkillFromMdFile(skills, skillMdPath, await parseMdFileAsync(skillMdPath).catch(() => null), scope, source);
     }
   };
 
@@ -285,7 +279,7 @@ function applyModelInvocation(frontmatter: MarkdownFields, disabled: boolean) {
   }
 }
 
-async function getSkillSources(skillName: string, workingDirectory: Directory, discoveredSkill: ListedSkill | null = null, { includeSupportingFiles = true, parsedFiles = new Map() }: SkillSourceOptions = {}): Promise<SkillSources> {
+async function getSkillSources(skillName: string, workingDirectory: Directory, discoveredSkill: ListedSkill | null = null): Promise<SkillSources> {
   const isReadableFile = async (filePath: string | null) => {
     if (!filePath) return false;
     try {
@@ -316,7 +310,7 @@ async function getSkillSources(skillName: string, workingDirectory: Directory, d
 
   const matchedDiscovered = discoveredSkill && discoveredSkill.name === skillName
     ? discoveredSkill
-    : (await discoverSkills(workingDirectory, { parsedFiles })).find((skill) => skill.name === skillName);
+    : (await discoverSkills(workingDirectory)).find((skill) => skill.name === skillName);
   const discoveredDescription =
     matchedDiscovered && isString(matchedDiscovered.description)
       ? matchedDiscovered.description
@@ -420,7 +414,7 @@ async function getSkillSources(skillName: string, workingDirectory: Directory, d
   };
 
   if (mdExists && mdDir && mdPath) {
-    const { frontmatter, body } = parsedFiles.get(mdPath) ?? await parseMdFileAsync(mdPath);
+    const { frontmatter, body } = await parseMdFileAsync(mdPath);
     if (!hasMarkdownFields(frontmatter)) throw new TypeError('Cannot read skill frontmatter');
     sources.md.fields = Object.keys(frontmatter);
     sources.md.description = frontmatter.description || '';
@@ -433,9 +427,7 @@ async function getSkillSources(skillName: string, workingDirectory: Directory, d
       sources.md.instructions = '';
     }
   }
-  if (includeSupportingFiles) {
-    sources.md.supportingFiles = mdExists && mdDir ? await listSkillSupportingFiles(mdDir) : [];
-  }
+  sources.md.supportingFiles = mdExists && mdDir ? await listSkillSupportingFiles(mdDir) : [];
 
   return sources;
 }

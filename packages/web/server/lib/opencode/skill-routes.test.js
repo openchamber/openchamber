@@ -304,6 +304,7 @@ describe('skill-routes directory soft fallback', () => {
       // A `skill://` built-in has no file: it is marked built-in, so Settings
       // shows the content OpenCode sent, read-only.
       expect(byName.get('Report')).toMatchObject({ id: 'report', path: '<built-in>', renamable: false });
+      expect(byName.get('Report')).not.toHaveProperty('content');
       const detailResponse = await fetch(
         `${appHandle.baseUrl}/api/config/skills/Report?directory=${encodeURIComponent(projectRoot)}`,
       );
@@ -452,7 +453,7 @@ describe('skill-routes directory soft fallback', () => {
     const exists = vi.spyOn(fs, 'existsSync');
     const stat = vi.spyOn(fs, 'statSync');
 
-    const sources = await getSkillSources('probe-skill', projectRoot, discovered, { includeSupportingFiles: false });
+    const sources = await getSkillSources('probe-skill', projectRoot, discovered);
 
     expect(sources.projectMd.path).toBe(skillPath);
     expect(sources.projectMd.exists).toBe(true);
@@ -486,13 +487,13 @@ describe('skill-routes directory soft fallback', () => {
 
     fs.writeFileSync(paths[0], '---\nname: read-once-0\ndescription: Updated\n---\nNew body\n');
     const refreshed = await (await fetch(url)).json();
-    expect(refreshed.skills.find((skill) => skill.name === 'read-once-0').sources.md.instructions).toBe('New body');
+    expect(refreshed.skills.find((skill) => skill.name === 'read-once-0').description).toBe('Updated');
     for (const skillPath of paths) {
       expect(read.mock.calls.filter(([file]) => file === skillPath)).toHaveLength(2);
     }
   });
 
-  it('keeps the serialized list response for duplicate names in different roots', async () => {
+  it('lists one light row without the skill body for duplicate names in different roots', async () => {
     projectRoot = createTempProject();
     const name = 'duplicate-response';
     const claudePath = path.join(projectRoot, '.claude', 'skills', name, 'SKILL.md');
@@ -510,22 +511,11 @@ describe('skill-routes directory soft fallback', () => {
     });
     const response = await fetch(`${appHandle.baseUrl}/api/config/skills`);
     expect(response.status).toBe(200);
-    // Captured against the unchanged implementation; key order is intentional.
+    // `sources.md.description` stays for clients that read the description there.
     const expected = {
       skills: [{
         name, path: projectPath, scope: 'project', source: 'opencode', description: 'Project copy',
-        sources: {
-          md: {
-            exists: true, path: projectPath, dir: path.dirname(projectPath), scope: 'project', source: 'opencode',
-            fields: ['name', 'description', 'disable-model-invocation', 'instructions'], name,
-            description: 'Project copy', instructions: 'Project copy body', disableModelInvocation: true,
-          },
-          projectMd: { exists: true, path: projectPath, dir: path.dirname(projectPath) },
-          claudeMd: { exists: true, path: claudePath, dir: path.dirname(claudePath) },
-          userMd: { exists: false, path: path.join(SKILL_DIR, name, 'SKILL.md'), dir: null },
-          userClaudeMd: { exists: false, path: path.join(os.homedir(), '.claude', 'skills', name, 'SKILL.md'), dir: null },
-          userAgentsMd: { exists: false, path: path.join(os.homedir(), '.agents', 'skills', name, 'SKILL.md'), dir: null },
-        },
+        sources: { md: { description: 'Project copy' } },
         renamable: true,
       }],
       externalSkills: {
@@ -555,7 +545,7 @@ describe('skill-routes directory soft fallback', () => {
     expect(await read()).toBeUndefined();
   });
 
-  it('reuses the parsed copy at OpenCode\'s path when local discovery selects another root', async () => {
+  it('reads the copy at OpenCode\'s path when local discovery selects another root', async () => {
     projectRoot = createTempProject();
     const name = 'authoritative-copy';
     const claudePath = path.join(projectRoot, '.claude', 'skills', name, 'SKILL.md');
@@ -564,19 +554,16 @@ describe('skill-routes directory soft fallback', () => {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, `---\nname: ${name}\ndescription: ${description}\n---\n${description} body\n`);
     }
-    const parsedFiles = new Map();
-    const local = (await discoverSkills(projectRoot, { parsedFiles })).find((skill) => skill.name === name);
+    const local = (await discoverSkills(projectRoot)).find((skill) => skill.name === name);
     expect(local.path).toBe(projectPath);
     const authoritative = { ...local, path: claudePath, source: 'claude' };
-    const read = vi.spyOn(fs.promises, 'readFile');
-    const sources = await getSkillSources(name, projectRoot, authoritative, { includeSupportingFiles: false, parsedFiles });
+    const sources = await getSkillSources(name, projectRoot, authoritative);
     expect(sources.md.path).toBe(claudePath);
     expect(sources.md.description).toBe('Claude copy');
     expect(sources.md.instructions).toBe('Claude copy body');
-    expect(read).not.toHaveBeenCalled();
 
     fs.unlinkSync(claudePath);
-    const missing = await getSkillSources(name, projectRoot, authoritative, { includeSupportingFiles: false, parsedFiles });
+    const missing = await getSkillSources(name, projectRoot, authoritative);
     expect(missing.md.exists).toBe(false);
     expect(missing.md.path).toBeNull();
   });
@@ -607,7 +594,7 @@ describe('skill-routes directory soft fallback', () => {
     }]);
   });
 
-  it('flags the list as partial when OpenCode skill list fails, and not when it succeeds', async () => {
+  it('flags the list as partial when OpenCode skill list fails, and keeps the built-in skills it listed before', async () => {
     projectRoot = createTempProject();
     fs.mkdirSync(path.join(projectRoot, '.agents', 'skills', 'disk-skill'), { recursive: true });
     fs.writeFileSync(
@@ -622,7 +609,7 @@ describe('skill-routes directory soft fallback', () => {
         res.status(500).json({ error: 'boom' });
         return;
       }
-      res.json({ data: [] });
+      res.json({ data: [{ id: 'report', name: 'Report', path: 'skill://report/SKILL.md', description: 'Built in' }] });
     });
     const stubServer = await new Promise((resolve) => {
       const server = stub.listen(0, '127.0.0.1', () => resolve(server));
@@ -643,10 +630,17 @@ describe('skill-routes directory soft fallback', () => {
       expect(failed.openCodeSkillsUnavailable).toBe(true);
       expect(failed.skills.map((skill) => skill.name)).toContain('disk-skill');
 
+      expect(failed.skills.map((skill) => skill.name)).not.toContain('Report');
+
       failing = false;
       const complete = await (await fetch(url)).json();
       expect(complete.openCodeSkillsUnavailable).toBeUndefined();
-      expect(complete.skills.map((skill) => skill.name)).toContain('disk-skill');
+      expect(complete.skills.map((skill) => skill.name)).toEqual(expect.arrayContaining(['disk-skill', 'Report']));
+
+      failing = true;
+      const failedAgain = await (await fetch(url)).json();
+      expect(failedAgain.openCodeSkillsUnavailable).toBe(true);
+      expect(failedAgain.skills.map((skill) => skill.name)).toEqual(expect.arrayContaining(['disk-skill', 'Report']));
     } finally {
       stubServer.close();
     }
