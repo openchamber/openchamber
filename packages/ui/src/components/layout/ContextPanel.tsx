@@ -1009,7 +1009,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
   return (
     <aside
       ref={panelRef}
-      data-context-panel="true" data-theme-part="context-panel"
+      data-context-panel="true"
       data-context-zone={zone}
       data-right-slot={zone === 'right' ? '' : undefined}
       data-context-panel-open={isOpen ? 'true' : 'false'}
@@ -1038,7 +1038,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
       )}
       <div
         ref={cardRef}
-        data-zone-card=""
+        data-zone-card="" data-theme-part="context-panel"
         className={cn(
           'relative z-10 flex min-h-0 shrink-0 flex-col motion-reduce:transition-none',
           variant === 'center' ? 'mb-2' : geometry.gutter,

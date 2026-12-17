@@ -13,13 +13,11 @@
 }
 @end
 
-static void clearBackdrop(NSWindow *owner) {
-  for (NSWindow *panel in [owner.childWindows copy]) {
-    if (![panel isKindOfClass:OCBackdropPanel.class]) continue;
-    [NSNotificationCenter.defaultCenter removeObserver:panel];
-    [owner removeChildWindow:panel];
-    [panel orderOut:nil];
+static OCBackdropPanel *backdropFor(NSWindow *owner) {
+  for (NSWindow *panel in owner.childWindows) {
+    if ([panel isKindOfClass:OCBackdropPanel.class]) return (OCBackdropPanel *)panel;
   }
+  return nil;
 }
 
 static OCBackdropPanel *createBackdrop(NSWindow *owner) {
@@ -72,9 +70,19 @@ static napi_value update(napi_env env, napi_callback_info info) {
   NSWindow *owner = view.window;
   const auto *points = static_cast<const int32_t *>(data);
   bool ok = owner != nil;
+  OCBackdropPanel *panel = nil;
   @try {
-    clearBackdrop(owner);
-    OCBackdropPanel *panel = ok && count ? createBackdrop(owner) : nil;
+    // Empty geometry is a temporary return to Electron's full-window blur.
+    // Keep the child ordered so window switchers don't see another window open.
+    panel = backdropFor(owner);
+    if (panel) {
+      panel.contentView.subviews = @[];
+      if (count && !NSEqualRects(panel.frame, owner.frame)) {
+        [panel setFrame:owner.frame display:NO];
+      }
+    } else if (ok && count) {
+      panel = createBackdrop(owner);
+    }
     if (count && !panel) ok = false;
     NSSize size = owner.frame.size;
     CGFloat radius = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 ? 18 : 10;
@@ -86,7 +94,7 @@ static napi_value update(napi_env env, napi_callback_info info) {
       }
       addStrip(panel, NSMakeRect(x, size.height - y - height, width, height), radius);
     }
-    if (ok && panel) {
+    if (ok && panel && !panel.parentWindow) {
       [NSNotificationCenter.defaultCenter addObserver:panel selector:@selector(ownerClosed:)
           name:NSWindowWillCloseNotification object:owner];
       [owner addChildWindow:panel ordered:NSWindowBelow];
@@ -94,7 +102,7 @@ static napi_value update(napi_env env, napi_callback_info info) {
   } @catch (NSException *exception) {
     ok = false;
   }
-  if (!ok) clearBackdrop(owner);
+  if (!ok) panel.contentView.subviews = @[];
   napi_get_boolean(env, ok, &result);
   return result;
 }

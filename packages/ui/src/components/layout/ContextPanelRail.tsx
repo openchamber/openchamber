@@ -500,7 +500,6 @@ export const ContextPanelRail: React.FC = () => {
     <nav
       ref={railRef}
       aria-label={t('contextRail.aria.rail')}
-      data-theme-part="icon-rail"
       data-rail-dock={horizontal ? 'bottom' : 'right'}
       className={cn(
         'flex flex-shrink-0 items-center gap-2',

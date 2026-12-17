@@ -60,6 +60,12 @@ layout, a transition, fullscreen or an unavailable addon uses Electron's
 full-window effect. AppKit moves the panel with its owner. It must never
 take focus, appear in the window menu, or outlive its owner.
 
+Keep that panel attached until the owner closes. An empty layout clears
+the effect views while Electron covers the transition. Recreating or
+reordering the panel on theme and sidebar changes makes window switchers
+discover it as a new window. Resize it to the owner's current frame before
+installing the next set of strips.
+
 Separate panels leave visible seams at the sidebar and rail even when each
 has the owner's frame. Overlapping their blur regions darkens the overlap on
 light desktops. Verify with a display crop of the composited window over

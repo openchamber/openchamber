@@ -23,6 +23,20 @@ describe('theme look', () => {
     expect(look({})).toBe('');
   });
 
+  test('paints a translucent context panel once even when its content fills the canvas', () => {
+    const css = look({ parts: { contextPanel: { background: '#25252780' } } });
+    expect(css).toContain('background-color: #25252780 !important;');
+    expect(css).toContain('--background: transparent !important;');
+  });
+
+  test('keeps the window tint through a cache round trip and scopes activity overrides', () => {
+    const theme = requireTheme({ ...minimal, windowTint: '#18406080', states: { activity: { busy: { windowTint: 'rgba(20, 40, 60, 0.75)' } } } });
+    const css = look(JSON.parse(JSON.stringify(theme)));
+    expect(css).toContain(':root .oc-workspace {\n  --oc-window-tint: #18406080;');
+    expect(css).toContain(':root[data-oc-activity="busy"] .oc-workspace {\n  --oc-window-tint: rgba(20, 40, 60, 0.75);');
+    expect(css).toContain('color-mix(in srgb, #14283c 75%, var(--oc-shell-default))');
+  });
+
   test('keeps custom chat backgrounds visible through the scrolling layer', () => {
     expect(look({ parts: { chat: { background: '#112233' } } })).toContain('--oc-transcript-fill: transparent;');
     expect(look({ states: { activity: { busy: { background: { dim: 0.5 } } } } }))
@@ -67,14 +81,17 @@ describe('theme look', () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
-  test('old themes keep their sidebar fill without a divider beside the chat frame', () => {
+  test('old themes keep their sidebar fill without a divider or separate icon rail fill', () => {
     const theme = requireTheme({
       ...minimal,
-      parts: { sidebar: { background: '#123456', edge: { color: '#ff0000', width: 4 } } },
+      parts: { sidebar: { background: '#123456', edge: { color: '#ff0000', width: 4 } }, iconRail: { background: '#191a1c' } },
+      states: { activity: { busy: { parts: { iconRail: { background: '#eff0f3' } } } } },
     });
     expect(theme.parts?.sidebar).toEqual({ background: '#123456' });
     const css = themeLookCss(theme, (value) => generator.generate(value));
     expect(css).toContain(':root [data-theme-part="sidebar"] {\n  background-color: #123456 !important;\n}');
+    expect(css).not.toContain('#191a1c');
+    expect(css).not.toContain('#eff0f3');
   });
 
   test('scales corners and draws the parts from their values', () => {

@@ -132,6 +132,7 @@ export interface Theme {
   };
 
   corners?: number;
+  windowTint?: string;
   background?: ThemeBackground;
   parts?: ThemeParts;
   states?: ThemeStates;
@@ -175,7 +176,6 @@ export interface ThemeRowLook {
 
 export interface ThemeParts {
   header?: { background?: string };
-  iconRail?: { background?: string };
   sidebar?: { background?: string };
   chat?: { background?: string };
   contextPanel?: { background?: string };
@@ -205,6 +205,7 @@ export interface ThemeParts {
 }
 
 export interface ThemeStateVariant {
+  windowTint?: string;
   colors?: Theme['colors'];
   background?: Pick<ThemeBackground, 'dim' | 'dimColor' | 'pattern'>;
   parts?: ThemeParts;

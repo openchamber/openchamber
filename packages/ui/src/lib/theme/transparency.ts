@@ -77,7 +77,7 @@ export function translucentWindowCSS(theme: Theme): string {
 }
 
 #root .oc-workspace {
-  background: transparent;
+  background: var(--oc-window-tint, transparent);
   --sidebar: ${surface.muted};
 }
 

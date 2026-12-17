@@ -29,6 +29,10 @@ The `pages` surface keeps its tab strip while the header has at least 24rem for 
 
 ## Context panel window
 
+`data-theme-part="context-panel"` belongs to the rounded zone card. The
+outer slot includes the gutters and stays mounted even when closed. Giving
+it the card fill paints stripes beside and below the chat.
+
 `ContextWindowLayout.tsx` is the context panel in a window of its own: the
 rail and three zones, with the bottom zone as the center column where a main
 window has the chat. `ContextPanel` `variant="center"` fills that column with

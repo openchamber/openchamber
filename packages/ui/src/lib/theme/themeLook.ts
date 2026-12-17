@@ -1,5 +1,5 @@
 import type { Theme, ThemeBackground, ThemeEdge, ThemeParts, ThemeShadow, ThemeStateVariant } from '@/types/theme';
-import { colorAlpha } from './color';
+import { colorAlpha, opaqueColor } from './color';
 import { themes } from './themes';
 
 const POSITIONS = {
@@ -52,9 +52,12 @@ function partRules(parts: ThemeParts): Rule[] {
     if (list.length > 0) rules.push([selector, list]);
   };
   add(part('header'), [['background-color', parts.header?.background]]);
-  add(part('icon-rail'), [['background-color', parts.iconRail?.background]]);
   add(part('chat'), [['background-color', parts.chat?.background]]);
-  add(part('context-panel'), [['background-color', parts.contextPanel?.background]]);
+  const panel = parts.contextPanel?.background;
+  if (panel) {
+    // The card paints the tint once. Nested canvas fills must not stack its alpha.
+    add(part('context-panel'), [['background-color', panel], ['--background', colorAlpha(panel) === 1 ? panel : 'transparent']]);
+  }
   add(part('sidebar'), [['background-color', parts.sidebar?.background]]);
 
   const workStatus = parts.workStatus?.background;
@@ -126,6 +129,13 @@ function lookRules(theme: Theme, look: ThemeStateVariant & { background?: Partia
     if (variables.length > 0) rules.push(['', variables]);
   }
   const variables = look.background ? backgroundVariables(look.background) : [];
+  if (look.windowTint) {
+    const alpha = colorAlpha(look.windowTint) ?? 1;
+    rules.push(['.oc-workspace', [
+      `--oc-window-tint: ${look.windowTint};`,
+      `--oc-shell-base: color-mix(in srgb, ${opaqueColor(look.windowTint)} ${alpha * 100}%, var(--oc-shell-default));`,
+    ]]);
+  }
   if (paintsBackdrop(look.background)) {
     rules.push([`.oc-chat-frame .oc-status-column${part('work-status')}`, [
       'background-color: color-mix(in srgb, var(--oc-status-fill, var(--background)) 40%, transparent) !important;',
@@ -173,7 +183,7 @@ export function themeLookCss(theme: Theme, generate: (theme: Theme) => string): 
   if (paintsBackdrop(theme.background) || variants.some(({ variant }) => paintsBackdrop(variant.background))) {
     blocks.push(`:root ${part('backdrop')} {\n  background: ${BACKDROP};\n}`);
   }
-  const base = scoped('', lookRules(theme, { background: theme.background, parts: theme.parts }, generate));
+  const base = scoped('', lookRules(theme, { windowTint: theme.windowTint, background: theme.background, parts: theme.parts }, generate));
   if (base) blocks.push(base);
   for (const { scope, variant } of variants) {
     const css = scoped(scope, lookRules(theme, variant, generate));

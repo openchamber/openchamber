@@ -598,7 +598,8 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
 
 .oc-workspace {
   /* Sticky section headings must paint exactly the same fill as the sidebar. */
-  --oc-shell-base: color-mix(in srgb, var(--surface-foreground) 4%, var(--oc-chat-background));
+  --oc-shell-default: color-mix(in srgb, var(--surface-foreground) 4%, var(--oc-chat-background));
+  --oc-shell-base: var(--oc-shell-default);
   --sidebar: var(--oc-shell-base);
   background: var(--oc-shell-base);
 }
@@ -606,7 +607,7 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
 /* The system blurs the desktop behind the window. Tint only the shell. */
 @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
   .oc-glass-workspace .oc-workspace {
-    background: color-mix(in srgb, var(--oc-shell-base) 55%, transparent);
+    background: var(--oc-window-tint, color-mix(in srgb, var(--oc-shell-base) 55%, transparent));
   }
 
   .oc-glass-workspace [data-left-sidebar] {
