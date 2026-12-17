@@ -49,7 +49,7 @@ export interface SessionKnowledgeSummary {
 
 const EMPTY_SUMMARY: SessionKnowledgeSummary = { notes: [], plans: [], memory: { global: 0, project: 0 } };
 
-const SUMMARY_FRESH_MS = 5_000;
+const SUMMARY_FRESH_MS = 60_000;
 const summaryCache = new Map<string, { at: number; request: Promise<SessionKnowledgeSummary> }>();
 const summaryCacheKey = (directory: string, sessionId: string | null | undefined): string => (
   `${directory}\u0000${sessionId ?? ''}`

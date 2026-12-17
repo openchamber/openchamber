@@ -54,17 +54,28 @@ export const useComposerPresentation = ({
         const slot = composerSlotNode;
         const column = slot?.parentElement;
         if (!floatingComposer || !slot || !column || !globalThis.ResizeObserver) return;
-        const update = () => {
-            const height = Math.round(slot.getBoundingClientRect().height);
+        let cachedHeight: number | null = null;
+        const applyHeight = (height: number) => {
+            cachedHeight = height;
             const transient = slot.style.height !== '' || slot.querySelector('[data-composer-transient]') !== null;
             const { tailInset, grown } = recordComposerSlotHeight(column, height, !transient);
             publishComposerInsets(column, { inset: height, tailInset: workingTailInset(column, tailInset, height, workingRef.current) });
             column.toggleAttribute('data-composer-grown', grown);
         };
-        publishSlotRef.current = update;
-        const observer = new ResizeObserver(update);
+        const measureAndApply = () => {
+            applyHeight(Math.round(slot.getBoundingClientRect().height));
+        };
+        publishSlotRef.current = () => {
+            if (cachedHeight !== null) applyHeight(cachedHeight);
+            else measureAndApply();
+        };
+        const observer = new ResizeObserver((entries) => {
+            const entry = entries[entries.length - 1];
+            const boxHeight = entry?.borderBoxSize?.[0]?.blockSize;
+            applyHeight(Math.round(boxHeight !== undefined ? boxHeight : slot.getBoundingClientRect().height));
+        });
         observer.observe(slot);
-        update();
+        measureAndApply();
         return () => {
             publishSlotRef.current = null;
             observer.disconnect();

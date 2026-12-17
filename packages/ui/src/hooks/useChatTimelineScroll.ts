@@ -66,6 +66,7 @@ export interface TimelineListHandle {
         readonly contentLength: number;
         readonly listen?: (listenerType: 'totalSize', callback: (value: number) => void) => () => void;
     };
+    readonly listenTotalSize?: (callback: (value: number) => void) => () => void;
     getScrollableNode: () => HTMLElement | null;
     readonly rows?: () => readonly unknown[];
     readonly releaseEnd?: () => void;
@@ -257,11 +258,10 @@ export const useChatTimelineScroll = ({
     const rememberOutgoingPosition = React.useCallback((node: HTMLElement, list: TimelineListHandle | null) => {
         const sessionKey = listSessionKeyRef.current;
         if (!sessionKey || handledEntryRef.current?.key !== sessionKey || restoreRef.current) return;
+        if (modeRef.current === 'following-end' && isAtEndRef.current) { if (list) rememberSessionViewport(sessionKey, node, true); return; }
         const state = list?.getState();
         if (!state || state.scrollLength <= 0) return;
-        const atEnd = (modeRef.current === 'following-end' && isAtEndRef.current)
-            || resolveTimelineIsAtEnd(state);
-        rememberSessionViewport(sessionKey, node, atEnd);
+        rememberSessionViewport(sessionKey, node, resolveTimelineIsAtEnd(state));
     }, []);
 
     const captureOutgoingPosition = React.useCallback(() => {
@@ -723,7 +723,7 @@ export const useChatTimelineScroll = ({
         if (widthResizingRef.current) return;
         const node = scrollRef.current;
         const key = currentSessionKeyRef.current;
-        const unread = node ? takeLateUnreadTarget(lateUnreadRef, { key, generation: userGenerationRef.current, running: sessionIsWorkingRef.current }, messageListRef.current?.unreadReplyStart?.(), listRef.current?.getState(), node, listFooterSizeRef.current) : null;
+        const unread = node && lateUnreadRef.current ? takeLateUnreadTarget(lateUnreadRef, { key, generation: userGenerationRef.current, running: sessionIsWorkingRef.current }, messageListRef.current?.unreadReplyStart?.(), listRef.current?.getState(), node, listFooterSizeRef.current) : null;
         if (unread && node && key && showPositionTarget(unread, node, key, null, null)) return;
         revealWaitingPage();
         if (!isLiveFollowActive()) offerEndIfLeftBehind();
@@ -734,12 +734,12 @@ export const useChatTimelineScroll = ({
     onTimelineDataChangeRef.current = onTimelineDataChange;
     React.useEffect(() => {
         if (!scrollNode) return;
-        const listen = listRef.current?.getState().listen;
-        if (!listen) return;
-        const unsubscribe = listen('totalSize', () => {
-            onTimelineDataChangeRef.current();
-        });
-        return unsubscribe;
+        const list = listRef.current;
+        if (!list) return;
+        const cb = () => { onTimelineDataChangeRef.current(); };
+        if (list.listenTotalSize) return list.listenTotalSize(cb);
+        const listen = list.getState().listen;
+        return listen ? listen('totalSize', cb) : undefined;
     }, [scrollNode]);
 
     const onManualNavigationRef = React.useRef(onManualNavigation);
@@ -1003,8 +1003,8 @@ export const useChatTimelineScroll = ({
         };
         let cancelMutationFrame: (() => void) | null = null;
         const mutations = new MutationObserver(() => { cancelMutationFrame ??= onNextFrame(() => { cancelMutationFrame = null; pin(); }); });
-        mutations.observe(content, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
-        const resizes = globalThis.ResizeObserver ? new ResizeObserver(pin) : null;
+        mutations.observe(content, { childList: true, subtree: true });
+        const resizes = globalThis.ResizeObserver ? new ResizeObserver(() => { cancelMutationFrame?.(); cancelMutationFrame = null; pin(); }) : null;
         resizes?.observe(content);
         resizes?.observe(scrollNode);
         return () => {

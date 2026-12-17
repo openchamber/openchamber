@@ -647,7 +647,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         areModelChoicesEqual,
     );
     const latestReplyChoice = useSessionMessagesSelector(
-        currentSessionId ?? '',
+        selection || sessionRecordChoice ? '' : (currentSessionId ?? ''),
         currentSessionDirectory,
         selectLatestReplyModelChoice,
         areModelChoicesEqual,
@@ -849,14 +849,14 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         selection,
     ]);
 
-    const applyModelSelectionWithVariant = React.useCallback((providerId: string, modelId: string, variant: string | null | undefined, agentNameOverride?: string | null) => {
+    const applyModelSelectionWithVariant = React.useCallback((providerId: string, modelId: string, variant: string | null | undefined, agentNameOverride?: string | null, options?: { recordRecent?: boolean }) => {
         const effectiveAgentName = agentNameOverride ?? resolveLiveAgentName() ?? undefined;
         const result = tryApplyModelSelection(providerId, modelId, effectiveAgentName);
         if (result !== 'applied') {
             return result;
         }
 
-        if (!selection) addRecentModel(providerId, modelId);
+        if (!selection && options?.recordRecent !== false) addRecentModel(providerId, modelId);
         commitVariantSelectionForModel(providerId, modelId, variant, effectiveAgentName);
         return 'applied';
     }, [addRecentModel, commitVariantSelectionForModel, resolveLiveAgentName, tryApplyModelSelection, selection]);
@@ -913,12 +913,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             candidate: latestLoadedUserChoice,
         })) {
             if (savedSessionModel) {
-                applyModelSelectionWithVariant(
-                    savedSessionModel.providerId,
-                    savedSessionModel.modelId,
-                    resolveModelVariantSelection(savedSessionModel.providerId, savedSessionModel.modelId, { includeInherited: false }),
-                    restoreAgentName,
-                );
+                applyModelSelectionWithVariant(savedSessionModel.providerId, savedSessionModel.modelId, resolveModelVariantSelection(savedSessionModel.providerId, savedSessionModel.modelId, { includeInherited: false }), restoreAgentName, { recordRecent: false });
             }
             recordModel.follow();
             latestLoadedUserChoiceRestoreRef.current = restoreKey;
@@ -943,12 +938,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             : undefined;
         let restoredVariant: string | null | undefined = savedVariant !== undefined ? savedVariant : historicalVariant;
         if (recordModel.outranksSaved && historicalVariant) restoredVariant = historicalVariant;
-        const applyResult = applyModelSelectionWithVariant(
-            latestLoadedUserChoice.providerID,
-            latestLoadedUserChoice.modelID,
-            restoredVariant,
-            restoreAgentName,
-        );
+        const applyResult = applyModelSelectionWithVariant(latestLoadedUserChoice.providerID, latestLoadedUserChoice.modelID, restoredVariant, restoreAgentName, { recordRecent: false });
         if (applyResult !== 'applied') {
             return;
         }

@@ -1,7 +1,7 @@
 import React from 'react';
 import type { TimelineRevealGate } from '../timelineRevealGate';
 
-const TIMELINE_SETTLE_STABLE_FRAMES = 2;
+const TIMELINE_SETTLE_STABLE_FRAMES = 1;
 const TIMELINE_SETTLE_CAP_MS = 300;
 
 export const useTimelineReveal = ({
@@ -10,15 +10,19 @@ export const useTimelineReveal = ({
     revealGate,
     showingTranscript,
     endPinningReleased,
+    skipSettle = false,
 }: {
     timelineRootRef: React.RefObject<HTMLDivElement | null>;
     scrollRef: React.RefObject<HTMLDivElement | null>;
     revealGate: TimelineRevealGate;
     showingTranscript: boolean;
     endPinningReleased: boolean;
+    skipSettle?: boolean;
 }): void => {
     const endPinningReleasedRef = React.useRef(endPinningReleased);
     endPinningReleasedRef.current = endPinningReleased;
+    const skipSettleRef = React.useRef(skipSettle);
+    skipSettleRef.current = skipSettle;
     React.useLayoutEffect(() => {
         const root = timelineRootRef.current;
         if (!showingTranscript) {
@@ -47,6 +51,10 @@ export const useTimelineReveal = ({
                         const end = height - node.clientHeight;
                         if (end - node.scrollTop > 1) node.scrollTop = end;
                     }
+                }
+                if (skipSettleRef.current) {
+                    root.removeAttribute('data-timeline-reveal');
+                    return;
                 }
                 stableFrames = height === lastHeight ? stableFrames + 1 : 0;
                 lastHeight = height;

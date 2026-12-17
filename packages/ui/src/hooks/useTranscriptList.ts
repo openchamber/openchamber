@@ -114,6 +114,7 @@ export const useTranscriptList = ({
         let engine = engineRef.current;
         const created = !engine;
         if (!engine) {
+            const totalSizeListeners = new Set<(value: number) => void>();
             engine = new TranscriptList({
                 scroller,
                 list,
@@ -122,7 +123,7 @@ export const useTranscriptList = ({
                 memoryScope: `${getRuntimeKey()}\u0000${sessionKey}`,
                 renderer: rendererRef.current ??= new NativeRowRenderer(hub, environmentRef.current.rowContext, environmentRef.current.nativeContext),
                 sizeAnchoring: () => endPinningReleasedRef.current || releasedAheadRef.current,
-                onTotalSize: () => {},
+                onTotalSize: () => { for (const listener of totalSizeListeners) listener(0); },
                 onIsAtEndChange: reportAtEnd,
                 onMetricsChange: reportMetrics,
                 sizeMetrics: () => sizeMetricsRef.current,
@@ -133,6 +134,7 @@ export const useTranscriptList = ({
             motionRef.current = (intent) => built.intendMotion(intent);
             listRef.current = {
                 getState: () => built.getState(),
+                listenTotalSize: (callback) => { totalSizeListeners.add(callback); return () => { totalSizeListeners.delete(callback); }; },
                 getScrollableNode: () => scroller,
                 rows: () => rowsRef.current.rows,
                 resumeEnd: () => {
