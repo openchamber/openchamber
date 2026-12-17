@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import updaterPkg from 'electron-updater';
 import { createDesktopIdleUpdate } from './idle-update-window.mjs';
-import { createKeepAwake, watchLocalWork } from './keep-awake.mjs';
+import { createKeepAwake, createWindowsStayAwake, watchLocalWork } from './keep-awake.mjs';
 import { attachSystemIdleMonitor, readSystemIdleState } from './system-idle.mjs';
 import { installDownloadedDesktopUpdate } from './update-install.mjs';
 import { z } from 'zod';
@@ -345,7 +345,7 @@ const state = {
 };
 
 const keepAwake = createKeepAwake({
-  blocker: powerSaveBlocker,
+  blocker: process.platform === 'win32' ? createWindowsStayAwake({ log }) : powerSaveBlocker,
   power: powerMonitor,
   watch: (report) => watchLocalWork(() => state.sidecarUrl, readDesktopLocalClientToken, report),
   save: (mutate) => mutateSettingsRoot(mutate),

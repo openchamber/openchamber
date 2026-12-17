@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
-import { createKeepAwake, watchLocalWork } from './keep-awake.mjs';
+import { createKeepAwake, createWindowsStayAwake, watchLocalWork } from './keep-awake.mjs';
 
 test('a silent open work stream goes unknown and reconnects after its last heartbeat', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -208,4 +208,74 @@ test('resume drops old responses and starts the delay from the fresh idle snapsh
   assert.equal(app.held.size, 1);
   t.mock.timers.tick(1);
   assert.equal(app.held.size, 0);
+});
+
+const helperProcesses = () => {
+  const children = [];
+  const spawn = (command, args, options) => {
+    const child = Object.assign(new EventEmitter(), {
+      command,
+      args,
+      options,
+      stdin: new EventEmitter(),
+      killed: false,
+      kill() {
+        this.killed = true;
+        this.emit('exit', null);
+      },
+    });
+    children.push(child);
+    return child;
+  };
+  return { children, spawn };
+};
+
+test('holds a hidden system-required helper until stopped', () => {
+  const { children, spawn } = helperProcesses();
+  const warnings = [];
+  const blocker = createWindowsStayAwake({ log: { warn: (...args) => warnings.push(args) }, spawn });
+
+  const id = blocker.start('prevent-app-suspension');
+  const [helper] = children;
+  assert.match(helper.command, /powershell\.exe$/);
+  assert.equal(helper.options.windowsHide, true);
+  assert.equal(helper.options.stdio[0], 'pipe');
+  const script = Buffer.from(helper.args.at(-1), 'base64').toString('utf16le');
+  assert.match(script, /SetThreadExecutionState\(0x80000001\)/);
+  assert.equal(blocker.isStarted(id), true);
+
+  blocker.stop(id);
+  assert.equal(helper.killed, true);
+  assert.equal(blocker.isStarted(id), false);
+  assert.deepEqual(warnings, []);
+});
+
+test('reports inactive and logs when the helper ends on its own', () => {
+  const { children, spawn } = helperProcesses();
+  const warnings = [];
+  const blocker = createWindowsStayAwake({ log: { warn: (...args) => warnings.push(args) }, spawn });
+
+  const failed = blocker.start();
+  children[0].emit('exit', 1);
+  assert.equal(blocker.isStarted(failed), false);
+  assert.equal(warnings.length, 1);
+
+  const next = blocker.start();
+  assert.notEqual(next, failed);
+  assert.equal(blocker.isStarted(next), true);
+  children[0].emit('exit', 1);
+  assert.equal(blocker.isStarted(next), true);
+});
+
+test('a helper that cannot start leaves the app running and reports inactive', () => {
+  const warnings = [];
+  const blocker = createWindowsStayAwake({
+    log: { warn: (...args) => warnings.push(args) },
+    spawn: () => { throw Object.assign(new Error('spawn UNKNOWN'), { code: 'UNKNOWN' }); },
+  });
+
+  const id = blocker.start();
+  assert.equal(blocker.isStarted(id), false);
+  assert.equal(warnings.length, 1);
+  blocker.stop(id);
 });
