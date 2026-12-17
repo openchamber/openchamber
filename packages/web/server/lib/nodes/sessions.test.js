@@ -182,6 +182,24 @@ describe('createNodeSessions', () => {
     expect(merged.nodes[0].projects[0]).toMatchObject({ hubProjectDirectory: '/Users/me/repo', hubProjectDirectories: ['/Users/me/repo', '/Users/me/repo-copy'] });
   });
 
+  it('files a machine\'s folder under the hub project at the same path from the repository root, whatever order they were added in', async () => {
+    const { host } = standIn({ lists: { [A]: [] }, known: [node(A, 'island')] });
+    const root = { directory: '/Users/me/repo', identity: 'github.com/me/repo', prefix: '' };
+    const docs = { directory: '/Users/me/repo/docs', identity: 'github.com/me/repo', prefix: 'docs' };
+    const matchOf = async (hubProjects, machinePrefix) => {
+      const liveOf = (id) => ({ ...host.liveOf(id), projects: host.liveOf(id).projects.map(({ prefix: _prefix, ...entry }) => ({ ...entry, ...(machinePrefix !== undefined && { prefix: machinePrefix }) })) });
+      const sessions = createNodeSessions({ host: { ...host, liveOf }, hubHolds: async () => false, readHubProjects: async () => hubProjects, logger: { warn: () => undefined } });
+      const { hubProjectDirectory, hubProjectDirectories } = (await sessions.mergeSessionList({ data: [] })).nodes[0].projects[0];
+      return { hubProjectDirectory, hubProjectDirectories };
+    };
+    for (const order of [[docs, root], [root, docs]]) {
+      expect(await matchOf(order, '')).toEqual({ hubProjectDirectory: '/Users/me/repo', hubProjectDirectories: ['/Users/me/repo'] });
+      expect(await matchOf(order, 'docs')).toEqual({ hubProjectDirectory: '/Users/me/repo/docs', hubProjectDirectories: ['/Users/me/repo/docs'] });
+    }
+    expect(await matchOf([docs], '')).toEqual({ hubProjectDirectory: '/Users/me/repo/docs', hubProjectDirectories: ['/Users/me/repo/docs'] });
+    expect((await matchOf([docs, root], undefined)).hubProjectDirectories).toEqual(['/Users/me/repo/docs', '/Users/me/repo']);
+  });
+
   it("tells this computer's name and the machine's own sidebar, with the icons and colors set there", async () => {
     const { host } = standIn({ lists: {}, known: [node(A, 'island'), node(B, 'atoll')] });
     const sidebar = { sections: [{ kind: 'builtin', id: 'projects' }], hiddenSections: ['work'] };

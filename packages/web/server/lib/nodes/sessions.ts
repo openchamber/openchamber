@@ -62,7 +62,10 @@ export interface HubProject {
   directory: string;
   identity: string | null;
   identityUnread?: boolean;
+  prefix?: string;
 }
+
+const atSamePathInRepository = (left: string | undefined, right: string | undefined) => left === undefined || right === undefined || left === right;
 
 const isIdentityUnread = (project: { identity: string | null; identityUnread?: boolean | undefined }) => project.identityUnread ?? project.identity === null;
 
@@ -251,22 +254,29 @@ export function createNodeSessions({ host, hubName, readHubProjects, hubHolds, c
 
   const readHubProjectsByIdentity = async () => {
     const byIdentity = new Map<string, string[]>();
+    const prefixes = new Map<string, string>();
     const unread: string[] = [];
     try {
       for (const project of await readHubProjects()) {
         if (project.identityUnread) unread.push(project.directory);
         if (!project.identity) continue;
         byIdentity.set(project.identity, [...(byIdentity.get(project.identity) ?? []), project.directory]);
+        if (project.prefix !== undefined) prefixes.set(project.directory, project.prefix);
       }
     } catch {
       return null;
     }
-    return { byIdentity, unread };
+    return { byIdentity, prefixes, unread };
   };
 
   const markOf = async (nodes: NodeRecord[]) => {
     const read = await readHubProjectsByIdentity();
     const byIdentity = read?.byIdentity ?? new Map<string, string[]>();
+    const hubDirectoriesOf = (project: NodeProjectEntry) => {
+      const sameRepository = project.identity ? byIdentity.get(project.identity) ?? [] : [];
+      const samePath = sameRepository.filter((directory) => atSamePathInRepository(read?.prefixes.get(directory), project.prefix));
+      return samePath.length > 0 ? samePath : sameRepository;
+    };
     const lists = new Map(index.snapshot().map((entry) => [entry.key, entry]));
     return nodes.map((node) => {
       const live = host.liveOf(node.id);
@@ -282,12 +292,13 @@ export function createNodeSessions({ host, hubName, readHubProjects, hubHolds, c
         route: live.route === null ? null : publicKind(live.route),
         slots: live.status?.slots ?? null,
         ...(live.projects === null && { projectsKnown: false }),
-        ...(read && (live.projects === null || live.projects.some(isIdentityUnread)) && { hubProjects: Object.fromEntries(byIdentity) }),
+        ...(read && (live.projects === null || live.projects.some(isIdentityUnread)) && { hubProjects: Object.fromEntries(byIdentity), hubProjectPrefixes: Object.fromEntries(read.prefixes) }),
         ...((!read || read.unread.length > 0) && { hubProjectsUnread: read?.unread ?? true }),
         ...(live.sidebar && { sidebar: live.sidebar }),
         ...(hubName && { hubName: hubName() }),
         projects: (live.projects ?? []).flatMap((project) => {
           try {
+            const hubDirectories = hubDirectoriesOf(project);
             return [{
               directory: nodeKeyOf(node.id, project.directory),
               ...(project.projectId && { projectId: project.projectId }),
@@ -297,8 +308,9 @@ export function createNodeSessions({ host, hubName, readHubProjects, hubHolds, c
               color: project.color,
               identity: project.identity,
               ...(isIdentityUnread(project) && { identityUnread: true }),
-              hubProjectDirectory: project.identity ? byIdentity.get(project.identity)?.[0] ?? null : null,
-              hubProjectDirectories: project.identity ? byIdentity.get(project.identity) ?? [] : [],
+              ...(project.prefix !== undefined && { prefix: project.prefix }),
+              hubProjectDirectory: hubDirectories[0] ?? null,
+              hubProjectDirectories: hubDirectories,
               ...(kept.has(project.directory) && { startsInWorktree: true }),
               worktreeDetails: project.worktrees.flatMap(({ directory, ...details }) => {
                 try {

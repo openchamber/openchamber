@@ -18,6 +18,7 @@ const nodeProjectSchema = z.object({
   color: z.string().optional(),
   identity: z.string().nullable().default(null),
   identityUnread: z.literal(true).optional(),
+  prefix: z.string().optional(),
   hubProjectDirectory: z.string().nullable().default(null),
   hubProjectDirectories: z.array(z.string()).default([]),
   startsInWorktree: z.literal(true).optional(),
@@ -38,6 +39,7 @@ const nodeMarkSchema = z.object({
   projects: z.array(z.unknown()).default([]),
   projectsKnown: z.boolean().optional(),
   hubProjects: z.record(z.string(), z.array(z.string())).optional(),
+  hubProjectPrefixes: z.record(z.string(), z.string()).optional().catch(undefined),
   hubProjectsUnread: z.union([z.literal(true), z.array(z.string())]).optional(),
   hubName: z.string().optional(),
   sidebar: z.object({ sections: sidebarSectionsSchema, hiddenSections: hiddenSidebarSectionsSchema }).optional().catch(undefined),
@@ -123,7 +125,13 @@ const matchedAgain = (project: NodeProject, before: NodeProject, mark: NodeMark)
   const remembered = project === before;
   if (remembered ? !mark.hubProjects : !project.identityUnread && !mark.hubProjectsUnread) return project;
   const identity = project.identityUnread ? before.identity : project.identity;
-  const read = remembered || project.identityUnread ? (identity ? mark.hubProjects?.[identity] : undefined) ?? [] : project.hubProjectDirectories;
+  const prefix = project.identityUnread ? before.prefix : project.prefix;
+  const sameRepository = (identity ? mark.hubProjects?.[identity] : undefined) ?? [];
+  const hubPrefixOf = (directory: string) => mark.hubProjectPrefixes?.[directory];
+  const samePath = sameRepository.filter((directory) => hubPrefixOf(directory) === undefined || prefix === undefined || hubPrefixOf(directory) === prefix);
+  const read = remembered || project.identityUnread
+    ? (samePath.length > 0 ? samePath : sameRepository)
+    : project.hubProjectDirectories;
   const unread = mark.hubProjectsUnread ?? [];
   const isUnread = (directory: string) => unread === true || unread.includes(directory);
   const kept = identity === before.identity && before.hubProjectDirectories.some(isUnread)
@@ -131,7 +139,7 @@ const matchedAgain = (project: NodeProject, before: NodeProject, mark: NodeMark)
   const directories = [...new Set([...kept, ...read])];
   const directory = directories[0] ?? null;
   if (project.identity === identity && project.hubProjectDirectory === directory && JSON.stringify(project.hubProjectDirectories) === JSON.stringify(directories)) return project;
-  return { ...project, identityUnread: undefined, identity, hubProjectDirectory: directory, hubProjectDirectories: directories };
+  return { ...project, identityUnread: undefined, identity, prefix, hubProjectDirectory: directory, hubProjectDirectories: directories };
 };
 
 const acceptedMark = (mark: NodeMark, previous?: NodeMark): NodeMark => {
