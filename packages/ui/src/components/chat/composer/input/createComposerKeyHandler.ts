@@ -34,7 +34,7 @@ type Dependencies = {
     editorActions: Pick<ReturnType<typeof useComposerEditorActions>, 'handleCycleAgent'>;
     queueState: Pick<ReturnType<typeof useComposerQueueState>, 'queuedMessages' | 'followUpBehavior'>;
     queueActions: Pick<ReturnType<typeof useComposerQueueActions>, 'handleQueuedMessageEdit' | 'handleQueueMessage'>;
-    draftHistory: Pick<ReturnType<typeof useComposerDraftHistory>, 'messageHistory' | 'applyHistoryValue'>;
+    draftHistory: Pick<ReturnType<typeof useComposerDraftHistory>, 'messageHistory' | 'applyHistoryValue' | 'canBrowsePrompts'>;
     sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'pendingFirstSend' | 'isPageWaiting' | 'getCurrentInputSnapshot'>;
     submission: Pick<ReturnType<typeof useComposerSubmission>, 'handleSubmit'>;
 };
@@ -61,7 +61,7 @@ export function createComposerKeyHandler({
     const { handleCycleAgent } = editorActions;
     const { queuedMessages, followUpBehavior } = queueState;
     const { handleQueuedMessageEdit, handleQueueMessage } = queueActions;
-    const { messageHistory, applyHistoryValue } = draftHistory;
+    const { messageHistory, applyHistoryValue, canBrowsePrompts } = draftHistory;
     const { pendingFirstSend, isPageWaiting, getCurrentInputSnapshot } = sendAvailability;
     const { handleSubmit } = submission;
 
@@ -160,10 +160,6 @@ export function createComposerKeyHandler({
         }
 
         const isAnyAutocompleteOpen = activeAutocomplete !== null;
-        const cursorAtStart = composerRef.current?.getSelection().start === 0 && composerRef.current?.getSelection().end === 0;
-        const cursorAtEnd = composerRef.current?.getSelection().start === message.length && composerRef.current?.getSelection().end === message.length;
-        const canNavigateHistoryUp = !isAnyAutocompleteOpen && (message.length === 0 || cursorAtStart);
-        const canNavigateHistoryDown = !isAnyAutocompleteOpen && (message.length === 0 || cursorAtEnd);
 
         if (inputMode === 'normal' && !isAnyAutocompleteOpen && !e.metaKey && !e.ctrlKey && !e.altKey) {
             const ta = composerRef.current;
@@ -201,25 +197,26 @@ export function createComposerKeyHandler({
             }
         }
 
-        if (e.key === 'ArrowUp' && canNavigateHistoryUp) {
+        if (!isAnyAutocompleteOpen && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+            const older = e.key === 'ArrowUp';
+            const selection = composerRef.current?.getSelection();
+            if (inputMode === 'normal') {
+                if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || !canBrowsePrompts()) return;
+                if (selection && (selection.start !== selection.end || (selection.start !== 0 && selection.start !== message.length))) return;
+            } else {
+                const boundary = older ? 0 : message.length;
+                if (message.length && (selection?.start !== boundary || selection.end !== boundary)) return;
+            }
             e.preventDefault();
             const lastQueued = queuedMessages[queuedMessages.length - 1];
-            if (inputMode === 'normal' && lastQueued && message.length === 0 && attachedFiles.length === 0) {
+            if (older && inputMode === 'normal' && lastQueued && message.length === 0 && attachedFiles.length === 0) {
                 handleQueuedMessageEdit(lastQueued.id);
                 return;
             }
-            const recalled = messageHistory.older({ text: message, attachments: attachedFiles });
+            const step = older ? messageHistory.older : messageHistory.newer;
+            const recalled = step({ text: message, attachments: attachedFiles });
             if (recalled !== null) {
-                applyHistoryValue(recalled, 'start');
-            }
-            return;
-        }
-
-        if (e.key === 'ArrowDown' && canNavigateHistoryDown) {
-            e.preventDefault();
-            const recalled = messageHistory.newer({ text: message, attachments: attachedFiles });
-            if (recalled !== null) {
-                applyHistoryValue(recalled, 'end');
+                applyHistoryValue(recalled, older ? 'start' : 'end');
             }
             return;
         }

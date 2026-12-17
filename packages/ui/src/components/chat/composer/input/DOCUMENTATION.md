@@ -54,6 +54,12 @@ preferences are inputs to these owners.
   until the composition ends.
 - Shell-mode entry consumes its trigger in the same transaction, including
   mobile keyboard and paste paths, so a later caret write cannot use stale text.
+- Plain Up starts prompt recall only in an empty composer with no files or
+  pending comments. Up and Down step at either end of an unchanged recall.
+  Editing the text or attachments ends browsing so the arrows move the caret.
+  Clearing the draft starts the next recall at the newest prompt. History
+  skips entries without text or restorable files, including old comment-only
+  sends. Only the draft endpoint can restore a blank field.
 - In normal mode, empty-composer history recall edits the newest queued message
   when present; recalling a copy would queue it twice. Shell mode leaves the
   queue alone and recalls the session's shell commands, and a shell submission

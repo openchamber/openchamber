@@ -36,6 +36,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 
 ## Composer
 
+- Up starts prompt history in an empty composer. Editing a recalled prompt returns the arrows to the editor. Skip entries with no text or restorable files. No toggle.
 - No prompt optimizer. Mid-session the agent already sees more than a rewriter would, and that is the reason to give.
 - Autocomplete: no resizing, no favorites, no word completion.
 - The composer is moving off CodeMirror, so nothing new builds on CodeMirror.

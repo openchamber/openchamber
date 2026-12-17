@@ -60,9 +60,10 @@ export function buildComposerHistoryValues({
   entries,
 }: BuildComposerHistoryValuesArgs): Array<MessageHistoryValue<AttachedFile>> {
   if (inputMode === 'shell') return commands.map((command) => ({ text: command.text, attachments: [] }));
-  return scope === 'session'
+  const values = scope === 'session'
     ? mergeSessionInputHistory(prompts, entries)
     : mapInputHistoryEntriesToValues(entries);
+  return values.filter((value) => value.attachments.length > 0 || value.text.trim().length > 0);
 }
 
 function materializeHistoryAttachment(attachment: InputHistoryAttachment): AttachedFile | null {

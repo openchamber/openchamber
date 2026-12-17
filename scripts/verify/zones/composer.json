@@ -332,14 +332,28 @@
         {
           "id": "arrow-up",
           "kind": "path",
-          "title": "Arrow Up recalls the last prompt",
+          "title": "Arrow Up recalls prompts until the user edits one or starts a draft",
           "steps": [
             {"do": "session.create", "as": "s", "title": "Composer history"},
             {"do": "session.send", "session": "s", "prompt": "First prompt in history"},
+            {"do": "session.send", "session": "s", "prompt": "Latest prompt"},
             {"do": "open", "session": "s"},
             {"do": "click", "on": "composer.editor"},
+            {"do": "type", "text": "Draft"},
+            {"do": "press", "key": "ArrowUp", "times": 2},
+            {"do": "editor", "equals": "Draft", "caret": "start"},
+            {"do": "press", "key": "a", "mods": ["mod"]},
+            {"do": "press", "key": "Backspace"},
             {"do": "press", "key": "ArrowUp"},
-            {"do": "editor", "equals": "First prompt in history"}
+            {"do": "editor", "equals": "Latest prompt", "caret": "start"},
+            {"do": "press", "key": "ArrowUp"},
+            {"do": "editor", "equals": "First prompt in history", "caret": "start"},
+            {"do": "press", "key": "ArrowDown"},
+            {"do": "editor", "equals": "Latest prompt", "caret": "end"},
+            {"do": "type", "text": " edited"},
+            {"do": "press", "key": "ArrowDown"},
+            {"do": "press", "key": "ArrowUp", "times": 2},
+            {"do": "editor", "equals": "Latest prompt edited"}
           ]
         },
         {
