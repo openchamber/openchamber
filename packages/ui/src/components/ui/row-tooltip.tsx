@@ -28,9 +28,11 @@ type HoverTargetProps = {
   onBlur?: React.FocusEventHandler<HTMLElement>;
 };
 
-export function HoverTooltip({ label, side = 'top', children }: {
+export function HoverTooltip({ label, side = 'top', sideOffset = 6, className, children }: {
   label: React.ReactNode;
   side?: 'top' | 'bottom';
+  sideOffset?: number;
+  className?: string;
   children: React.ReactElement<HoverTargetProps>;
 }) {
   const { anchor, close, enter, focus } = useHoverTooltipAnchor();
@@ -65,7 +67,7 @@ export function HoverTooltip({ label, side = 'top', children }: {
       {trigger}
       {anchor?.isConnected ? (
         <Tooltip open onOpenChange={close}>
-          <TooltipContent anchor={anchor} side={side} sideOffset={6}>{label}</TooltipContent>
+          <TooltipContent anchor={anchor} side={side} sideOffset={sideOffset} className={className}>{label}</TooltipContent>
         </Tooltip>
       ) : null}
     </>

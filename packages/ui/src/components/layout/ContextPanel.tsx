@@ -679,6 +679,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
   const trackerBranch = useGitStatus(activeTab?.mode === 'pr' && directoryKey ? directoryKey : null)?.current ?? null;
 
   const activeTabId = activeTab?.id;
+  const tabIconsVisible = activeTab?.mode === 'pr' ? isOpen : true;
   const { closeTabsKeepingDrafts, unsavedMark } = useContextFileTabDrafts(directoryKey, tabs);
   const tabItems = React.useMemo(() => {
     const fileFolders = getDisambiguatingFolders(activeModeTabs
@@ -693,7 +694,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
         id: tab.id,
         label,
         labelFolder: tab.mode === 'file' ? fileFolders.get(tabPathLabel) : undefined,
-        icon: getTabIcon(tab, faviconByOrigin, tab.id === activeTabId, isOpen),
+        icon: getTabIcon(tab, faviconByOrigin, tab.id === activeTabId, tabIconsVisible),
         title: tabPathLabel ? `${rawLabel}: ${tabPathLabel}` : rawLabel,
         closeLabel: t('contextPanel.tab.closeTabAria', { label }),
         closeShortcut: tab.id === activeTabId && isDesktopShell() ? formatShortcutForDisplay('mod+w', '') : undefined,
@@ -702,31 +703,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
         accessory: unsavedMark(tab),
       };
     });
-  }, [activeModeTabs, activeTabId, effectiveDirectory, faviconByOrigin, isOpen, sessionTitleById, t, tabT, trackerBranch, unsavedMark]);
-
-  const activeNonChatContent = activeTab?.mode === 'context'
-        ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><ContextPanelContent visible={isOpen} /></ContextPanelHeaderSlotProvider>
-        : activeTab?.mode === 'pr'
-                ? (activeTab.targetPath
-                    ? (
-                      <TrackerItemView
-                        key={activeTab.id}
-                        url={activeTab.targetPath}
-                        directory={activeTab.targetDirectory ?? effectiveDirectory}
-                        panelDirectory={effectiveDirectory}
-                        tabId={activeTab.id}
-                        foreign={Boolean(activeTab.targetDirectory)}
-                        visible={isOpen}
-                      />
-                    )
-                    : <PullRequestPanelContent directory={effectiveDirectory} />)
-            : activeTab?.mode === 'notes'
-                ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><ProjectContextPanel visible={isOpen} /></ContextPanelHeaderSlotProvider>
-            : activeTab?.mode === 'workflows'
-                ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><WorkflowsPanel directory={effectiveDirectory || null} /></ContextPanelHeaderSlotProvider>
-            : activeTab?.mode === 'pages' && !activeTab.targetPath
-                ? <ReceivedPagesTab />
-        : null;
+  }, [activeModeTabs, activeTabId, effectiveDirectory, faviconByOrigin, sessionTitleById, t, tabIconsVisible, tabT, trackerBranch, unsavedMark]);
 
   const isFileTabActive = activeTab?.mode === 'file';
 
@@ -990,6 +967,31 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
 
   const contentHidden = !isZoneExposed(isOpen, useOpenWhenSettled(isOpen), activeTab?.mode);
   const contentShown = useOpenUntilSettled(isOpen);
+  const panelInert = isOpen ? contentHidden : !contentShown;
+  const activeNonChatContent = activeTab?.mode === 'context'
+        ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><ContextPanelContent visible={contentShown} /></ContextPanelHeaderSlotProvider>
+        : activeTab?.mode === 'pr'
+                ? (activeTab.targetPath
+                    ? (
+                      <TrackerItemView
+                        key={activeTab.id}
+                        url={activeTab.targetPath}
+                        directory={activeTab.targetDirectory ?? effectiveDirectory}
+                        panelDirectory={effectiveDirectory}
+                        tabId={activeTab.id}
+                        foreign={Boolean(activeTab.targetDirectory)}
+                        visible={isOpen}
+                      />
+                    )
+                    : <PullRequestPanelContent directory={effectiveDirectory} />)
+            : activeTab?.mode === 'notes'
+                ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><ProjectContextPanel visible={isOpen} /></ContextPanelHeaderSlotProvider>
+            : activeTab?.mode === 'workflows'
+                ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><WorkflowsPanel directory={effectiveDirectory || null} /></ContextPanelHeaderSlotProvider>
+            : activeTab?.mode === 'pages' && !activeTab.targetPath
+                ? <ReceivedPagesTab />
+        : null;
+
   const panelStyle: React.CSSProperties = {
     ...(variant === 'center' ? null : isVertical
       ? { height: slotSize, maxHeight: '100%' }
@@ -1045,7 +1047,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
           'oc-panel-edge oc-workspace-panel overflow-hidden bg-background',
           isVertical ? 'transition-[height,opacity]' : 'transition-[width,opacity]',
           !isOpen && 'opacity-0',
-          contentHidden && 'pointer-events-none select-none'
+          panelInert && 'pointer-events-none select-none'
         )}
         style={{
           ...(isVertical
@@ -1054,11 +1056,11 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
           transitionDuration: isResizing ? '0ms' : `${layoutAnimationMs}ms`,
           transitionTimingFunction: LAYOUT_ANIMATION_EASING,
         }}
-        inert={contentHidden || undefined}
+        inert={panelInert || undefined}
       >
       {header}
       <div ref={registerBody} className="relative min-h-0 flex-1 overflow-hidden">
-        {activeTab?.mode === 'subagents' ? (isOpen ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><LeadContextPanel directory={effectiveDirectory || null} /></ContextPanelHeaderSlotProvider> : null)
+        {activeTab?.mode === 'subagents' ? (contentShown ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><LeadContextPanel directory={effectiveDirectory || null} /></ContextPanelHeaderSlotProvider> : null)
           : activeTab && (activeTab.mode !== 'workflows' || contentShown) && (isRemountedSurface(activeTab.mode) || (activeTab.mode === 'pages' && !activeTab.targetPath)) ? activeNonChatContent : null}
       </div>
       </div>

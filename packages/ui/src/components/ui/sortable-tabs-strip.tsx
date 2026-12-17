@@ -310,11 +310,11 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
     };
   }, [activeId, items.length, updateActivePillRect, usesIndicator]);
 
+  const itemOrderKey = itemIDs.join('\u0000');
+
   React.useLayoutEffect(() => {
     updateActivePillRect();
-  });
-
-  const itemOrderKey = itemIDs.join('\u0000');
+  }, [activeId, itemOrderKey, updateActivePillRect, usesIndicator]);
 
   React.useLayoutEffect(() => {
     if (!usesIndicator) {

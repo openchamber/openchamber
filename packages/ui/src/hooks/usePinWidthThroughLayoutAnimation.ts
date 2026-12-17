@@ -93,7 +93,7 @@ export function usePinWidthThroughLayoutAnimation(): React.RefCallback<HTMLEleme
       }
       repin();
       runWhenLayoutSettled(settle);
-    });
+    }, { phase: 'write' });
     const stopDrag = onWidthDragStart(() => {
       dragging = true;
       unpin();

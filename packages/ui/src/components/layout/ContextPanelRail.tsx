@@ -47,6 +47,8 @@ const restrictToHorizontalRail: Modifier = ({ transform, draggingNodeRect, conta
   }
   return { ...transform, x, y: 0 };
 };
+const VERTICAL_RAIL_MODIFIERS: Modifier[] = [restrictToVerticalRail];
+const HORIZONTAL_RAIL_MODIFIERS: Modifier[] = [restrictToHorizontalRail];
 import type { IconName } from '@/components/icon/icons';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -517,7 +519,7 @@ export const ContextPanelRail: React.FC = () => {
             : 'min-h-0 w-full flex-col overflow-y-auto overflow-x-hidden pt-2',
         )}
       >
-      <DndContext sensors={sensors} collisionDetection={collisionDetection} modifiers={[horizontal ? restrictToHorizontalRail : restrictToVerticalRail]} onDragStart={handleDragStart} onDragCancel={handleDragCancel} onDragEnd={handleDragEnd}>
+      <DndContext sensors={sensors} collisionDetection={collisionDetection} modifiers={horizontal ? HORIZONTAL_RAIL_MODIFIERS : VERTICAL_RAIL_MODIFIERS} onDragStart={handleDragStart} onDragCancel={handleDragCancel} onDragEnd={handleDragEnd}>
         {groups.map((group, groupIndex) => (
           <React.Fragment key={contextSurfaceGroup(group[0])}>
           {groupIndex > 0 ? <div aria-hidden="true" className={cn('shrink-0', horizontal ? 'w-1.5' : 'h-1.5')} /> : null}

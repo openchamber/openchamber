@@ -9,7 +9,8 @@ import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { computeCacheHitRate, findLatestContextFill } from '@/stores/utils/tokenUtils';
-import { useSessions, useSessionMessageRecords } from '@/sync/sync-context';
+import { useSession, useSessionMessageRecords } from '@/sync/sync-context';
+import { cancelWhenLayoutSettled, isLayoutAnimating, runWhenLayoutSettled } from '@/lib/layoutAnimation';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
 import { formatMoney } from '@/lib/money';
@@ -442,19 +443,29 @@ function RawMessageList({ scrollElement, messages, expanded, copiedId, ...action
     if (!pinned.length) return indexes;
     return [...new Set([...indexes, ...pinned])].sort((a, b) => a - b);
   }, [pinned]);
-  const windowed = rows.length > 64;
+  const windowed = rows.length > 24;
   const measureList = React.useCallback((node: HTMLDivElement | null) => {
     const content = node?.parentElement?.parentElement;
     if (!node || !content || !scrollElement) return;
-    const update = () => {
+    const runUpdate = () => {
       if (!scrollElement.clientHeight) return;
       setMargin(node.getBoundingClientRect().top - scrollElement.getBoundingClientRect().top + scrollElement.scrollTop);
+    };
+    const update = () => {
+      if (isLayoutAnimating()) {
+        runWhenLayoutSettled(runUpdate);
+        return;
+      }
+      runUpdate();
     };
     const observer = new ResizeObserver(update);
     observer.observe(content);
     observer.observe(scrollElement);
     update();
-    return () => observer.disconnect();
+    return () => {
+      cancelWhenLayoutSettled(runUpdate);
+      observer.disconnect();
+    };
   }, [scrollElement]);
   const virtualizer = useVirtualizer<HTMLElement, HTMLDivElement>({
     enabled: windowed && scrollElement !== null,
@@ -463,7 +474,7 @@ function RawMessageList({ scrollElement, messages, expanded, copiedId, ...action
     getItemKey,
     ...shownRowsOf(34),
     scrollMargin: margin,
-    overscan: 12,
+    overscan: 8,
     rangeExtractor,
   });
   const row = (message: SessionMessage) => (
@@ -482,7 +493,7 @@ function RawMessageList({ scrollElement, messages, expanded, copiedId, ...action
         <div
           key={key}
           data-index={index}
-          ref={virtualizer.measureElement}
+          ref={expanded[rows[index].info.id] ? virtualizer.measureElement : undefined}
           className={cn('absolute inset-x-0 top-0', index < rows.length - 1 && 'pb-1')}
           style={{ transform: `translateY(${start - margin}px)` }}
           onFocus={() => setFocused(rows[index].info.id)}
@@ -505,7 +516,7 @@ export const ContextPanelContent: React.FC<{ visible: boolean }> = ({ visible })
   const copyResetTimeoutRef = React.useRef<number | null>(null);
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const currentSessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
-  const sessions = useSessions(currentSessionDirectory ?? undefined);
+  const currentSession = useSession(currentSessionId ?? '', currentSessionDirectory ?? undefined) ?? null;
   const sessionMessages = useSessionMessageRecords(
     currentSessionId ?? '',
     currentSessionDirectory ?? undefined,
@@ -555,8 +566,6 @@ export const ContextPanelContent: React.FC<{ visible: boolean }> = ({ visible })
   }, []);
 
   const viewModel = React.useMemo(() => {
-    const currentSession = currentSessionId ? sessions.find((session) => session.id === currentSessionId) ?? null : null;
-
     const assistantMessages = sessionMessages.filter((entry) => entry.info.role === 'assistant');
     const userMessages = sessionMessages.filter((entry) => entry.info.role === 'user');
 
@@ -621,7 +630,7 @@ export const ContextPanelContent: React.FC<{ visible: boolean }> = ({ visible })
       breakdown,
       breakdownTotal: breakdown.total,
     };
-  }, [currentSessionId, providers, sessionMessages, sessions, t]);
+  }, [currentSession, providers, sessionMessages, t]);
 
   if (!currentSessionId) {
     return (
