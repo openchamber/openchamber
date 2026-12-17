@@ -1,5 +1,7 @@
 import { listGitIdentitiesForResponse, registerCatalogIdentityRoute } from './catalog-git-identities.js';
 import { createSkillClientFactory, withSkillBody } from './skill-body.js';
+import { createSkillListReader } from './skill-list-read.js';
+import { waitForLocationPlugins } from './location-plugins.js';
 import { buildAppliedResponse } from './config-mutation-response.js';
 import { OPENCODE_CONFIG_DIR } from './config-files.js';
 import { skillSwitchRequestSchema } from './config-v2.js';
@@ -27,7 +29,7 @@ import type { parseSkillRepoSource } from '../skills-catalog/source.js';
 import type { SKILL_SCOPE } from './config-files.js';
 import type { createOpenCodeLifecycleRuntime } from './lifecycle.js';
 import type { readSkillSupportingFile, writeSkillSupportingFile, deleteSkillSupportingFile } from './skill-files.js';
-import type { ListedSkill, ParsedSkillFiles, createSkill, deleteSkill, discoverSkills, getSkillSources, isManagedSkillPath, mergeDiscoveredSkills, renameSkill, updateSkill } from './skills.js';
+import type { ListedSkill, createSkill, deleteSkill, discoverSkills, getSkillSources, isManagedSkillPath, mergeDiscoveredSkills, renameSkill, updateSkill } from './skills.js';
 
 type Directory = string | null;
 type SkillSource = ListedSkill['source'];
@@ -328,6 +330,7 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
   };
 
   const openCodeClient = createSkillClientFactory(getOpenCodeAuthHeaders, buildOpenCodeUrl);
+  const readSkillList = createSkillListReader({ discoverSkills, mergeDiscoveredSkills, isManagedSkillPath });
   const fetchOpenCodeDiscoveredSkills = async (workingDirectory: Directory, req: Pick<Request, 'query'>) => {
     if (!getOpenCodePort()) {
       return null;
@@ -408,27 +411,12 @@ export const registerSkillRoutes = (app: Application, dependencies: SkillRouteOp
       if (error) {
         return res.status(400).json({ error });
       }
-      const openCodeSkills = await fetchOpenCodeDiscoveredSkills(directory, req);
-      const parsedFiles: ParsedSkillFiles = new Map();
-      const localSkills = await discoverSkills(directory, { parsedFiles });
-      const skills = mergeDiscoveredSkills(openCodeSkills ?? [], localSkills);
-
-      const enrichedSkills = [];
-      for (const skill of skills) {
-        const sources = await getSkillSources(skill.name, directory, skill, { includeSupportingFiles: false, parsedFiles });
-        const skillPath = isString(skill.path) ? skill.path : null;
-        enrichedSkills.push({
-          ...skill,
-          sources,
-          renamable: Boolean(
-            skillPath
-            && skillPath !== '<built-in>'
-            && isManagedSkillPath(skillPath, directory)
-          ),
-        });
-      }
-
-      res.json(buildSkillListResponse(enrichedSkills, getManagedOpenCodeProcessEnv(), openCodeSkills === null));
+      const scope = `${req.query.machineOnly === '1' ? 'machine' : 'project'}:${directory ?? ''}`;
+      const list = await readSkillList(scope, directory, async () => {
+        if (getOpenCodePort()) await waitForLocationPlugins(openCodeClient(directory)).catch(() => false);
+        return fetchOpenCodeDiscoveredSkills(directory, req);
+      });
+      res.json(buildSkillListResponse(list.skills, getManagedOpenCodeProcessEnv(), !list.complete));
     } catch (error) {
       console.error('Failed to list skills:', error);
       res.status(500).json({ error: 'Failed to list skills' });
