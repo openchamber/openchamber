@@ -901,8 +901,7 @@ native, unusable-patch and long-diagnostic cases.
   - A `lead.digest` write shows the changes in that call. Its result gives question and track IDs and a news count, so the view reads the input for the changed items. Reads and writes from before question cards carry the digest in the result and show that instead.
   - What the call named (a pull request or issue, a page, a session) is a text row that brightens on hover, with no fill. A web address opens through `ChatExternalLink`, where a link in the chat's text goes: an issue or pull request in the Tracker, a page in the browser panel, as the link settings say. A session opens through the column's `openSession`, so a pinned chat opens it inside itself.
   - Each view ends with one row of quiet text actions (`QuietAction`: muted text that brightens on hover, no fill and no padding, so its icon lines up with the content and no negative margin pushes it out of the row's scroll box, which clips it): where to open what the call made ("Open in Memory", "Open Scheduled tasks"), then "Show the raw answer". An open action shows only where a panel opens beside the chat, never on a phone or in VS Code, and not for an entry the agent saved into or listed from another project, since the panel shows the chat's project.
-  - A script that made several calls names OpenChamber's by their tools' display names ("OpenChamber Web ×3"), never by verbs: Code Mode reports a call as completed even when its envelope says `ok: false`. OpenCode's namespace tools fail their own call, so each of theirs that completed is named by its verb ("Listed worktrees, Renamed the session") and a failed one by the tool's name.
-  - A script whose calls all went to one namespace (`executeNamespace`: `opencode`, one OpenChamber tool, or the part before the dot such as `linear`) is titled by that namespace with its icon in place of "Script", and its calls go by what they did inside it: OpenCode's by verb, OpenChamber's by action ("OpenChamber Web · browser.open, browser.click ×2"), others by their name within the namespace ("Linear · list_issues ×2"). A script mixing namespaces stays "Script".
+  - Code Mode reports a call as completed even when the action failed. `script-calls.ts` checks the call's own versioned OpenChamber report and action before using a success verb. For one call a matching result envelope can confirm the action too. A bare `true` confirms nothing. `session.send` shows the target session and prompt from the input even if the script discarded the answer.
   - The view pieces both families share (fields, lists, link rows, the actions row) live in `ToolResultParts.tsx`; the raw switch context and the panel check in `toolResultContext.ts`.
 - OpenCode's `opencode` namespace tools (sessions, worktrees, models, MCP resources, schedules, artifacts) run behind Code Mode; an `execute` script that made exactly one such call shows as that tool's row (`soleNamedCall`), titled "OpenCode" with OpenCode's own mark (the `opencode` sprite glyph):
   - The description is the tool's verb once the call succeeded ("Renamed the session · Voice models"), else the tool's name. Success is the call's own status in `metadata.toolCalls`, never the script's: a namespace tool fails its call, and a script can catch that and still finish. History pages keep that metadata, so a reloaded row shows the verb without the result.
@@ -914,16 +913,16 @@ native, unusable-patch and long-diagnostic cases.
 - `@pierre/diffs` highlights with `DIFFS_HIGHLIGHTER` from `@/lib/shiki/diffsHighlighter`: `highlights` wherever WebAssembly with SIMD runs, `shiki-js` otherwise. The library allows one highlighter type per thread and throws on a second, so the worker pool in `DiffWorkerProvider.tsx` and every main-thread `File`, `PatchDiff` and `FileDiff` pass that same value. Highlights has no lexer for some languages, and the per-thread rule leaves no Shiki fallback in files and diffs, so `diffsHighlighter.ts` maps the readable ones to a close relative (templates to HTML, ini-style files to TOML, `.env` to bash); the rest render as plain text. Highlights lexers cannot backtrack, so the JS/TS `template-call` hang from openchamber/openchamber#2587 does not reach diffs. On the `shiki-js` fallback the stack is still unprotected: its `langs` accepts `SupportedLanguages` strings only, leaving no place for a sanitized `LanguageRegistration`.
 - OpenCode 2 Code Mode arrives as one tool, `execute`, whose input is a short
   JS script (`input.code`) calling the MCP and integration tools as functions.
-  The row is named **Script** (`toolHelpers.ts`), uses the `braces` icon, and is
-  described by `metadata.toolCalls`: the called tool names deduplicated in
-  first-seen order with a `×N` repeat count, at most four named and the rest
-  counted as `+N more`. That is the `tools` description kind in
-  `@/lib/opencode/tools`; while the script is running, or if it called nothing,
-  the row falls back to the script's first line, capped like a shell command.
-  The expanded body replaces the generic input preview with the script as
-  highlighted JavaScript, then the call list (tool name, its arguments as
-  one-line JSON, error calls in the error colour), then the normal output
-  section. `metadata.truncated` adds a plain note with `metadata.outputPath` as
+  `scriptPresentation` keeps Script for zero calls, names a single call by
+  its tool, and summarizes multiple calls as Actions with repeat counts,
+  active calls, failures and interruptions. The script can fail independently.
+  Both rows open a live group and fold it on completion unless the reader
+  inspected it. `ScriptBody` uses the turn fold's height spring. Children
+  keep their start index across progress updates. Long groups show the first
+  eight plus active, failed and interrupted calls until expanded in full.
+  Calls have inputs but no general per-call output. Never infer one from the
+  script. Shared changes, result and source belong to the parent.
+  `metadata.truncated` adds a plain note with `metadata.outputPath` as
   text: the app has no open-file affordance for a path outside the project.
   The status pill says `running a script`, or `calling <tool>` once
   `metadata.toolCalls` names one (`hooks/useAssistantStatus.ts`).
