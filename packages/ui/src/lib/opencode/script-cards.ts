@@ -1,8 +1,10 @@
 import type { JsonValue, Metadata, ToolPart, ToolState } from './model';
+import { isRecord } from '@/lib/utils';
+import { optionalText } from './toolInputSchemas';
 import { isShownInPlace } from './tools';
 
 const object = (value: JsonValue | undefined): Metadata | undefined =>
-    value && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
+    isRecord(value) && !Array.isArray(value) ? value : undefined;
 
 export function scriptCards(part: ToolPart): ToolPart[] {
     const parent = part.state;
@@ -13,8 +15,8 @@ export function scriptCards(part: ToolPart): ToolPart[] {
     for (const item of calls) {
         const row = object(item);
         const metadata = object(row?.metadata);
-        const callID = metadata?.openchamberCallID;
-        if (!row || !metadata || typeof callID !== 'string' || !callID) continue;
+        const callID = optionalText.parse(metadata?.openchamberCallID);
+        if (!row || !metadata || !callID) continue;
         const tool = row.tool;
         if (tool !== 'openchamber_render' && tool !== 'openchamber_secret'
             && tool !== 'openchamber_image' && tool !== 'openchamber_workflow') continue;
