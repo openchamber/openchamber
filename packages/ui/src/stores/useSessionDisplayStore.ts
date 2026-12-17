@@ -44,6 +44,7 @@ type SessionDisplayStore = {
   animatedActivityIndicators: boolean;
   setAnimatedActivityIndicators: (enabled: boolean) => void;
   showChatsSection: boolean;
+  chatsSectionFollowsChats: string | null;
   showWorkSection: boolean;
   showPinnedSection: boolean;
   detailedZoneRows: boolean;
@@ -149,6 +150,7 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
       sessionBatchSize: null,
       setSessionBatchSize: (size) => set({ sessionBatchSize: clampSessionBatchSize(size) }),
       showChatsSection: true,
+      chatsSectionFollowsChats: null,
       showWorkSection: true,
       showPinnedSection: true,
       detailedZoneRows: getSettingsSurface() === 'mobile',
@@ -173,7 +175,7 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
       setHiddenPages: (ids) => set({ hiddenPages: sidebarPageIdsSchema.parse(ids), sectionsOwner: getRuntimeKey() }),
       showArchivedSessions: false,
       projectSortOrder: 'manual',
-      setShowChatsSection: (show) => set({ showChatsSection: show }),
+      setShowChatsSection: (show) => set({ showChatsSection: show, chatsSectionFollowsChats: null }),
       setShowWorkSection: (show) => set({ showWorkSection: show }),
       setShowPinnedSection: (show) => set({ showPinnedSection: show }),
       setDetailedZoneRows: (detailed) => set({ detailedZoneRows: detailed }),

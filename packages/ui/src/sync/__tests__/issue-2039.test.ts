@@ -191,6 +191,7 @@ mock.module("@/stores/useGlobalSessionsStore", () => ({
       archivedSessions: [],
       entityById: new Map(),
     }),
+    subscribe: () => () => {},
   },
   resolveGlobalSessionDirectory: () => null,
 }))
