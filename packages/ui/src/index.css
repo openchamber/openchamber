@@ -3065,10 +3065,12 @@ html.desktop-runtime .markdown-content [data-openchamber-file-link="true"] {
    every gap inside the viewport drags the window again. The gap box is the
    slot's ::after, apart from the separator's ::before, so it spans the full
    tab height whatever the separator shows. A strip that fits keeps per-tab
-   regions, so its gaps drag through the header. */
+   regions, so its gaps drag through the header. The region is inherited, so
+   the content element, as wide as all tabs, resets it too. */
 html.desktop-runtime .session-tabs-scroll[data-tabs-overflow] {
   -webkit-app-region: no-drag;
 }
+html.desktop-runtime .session-tabs-scroll[data-tabs-overflow] > *,
 html.desktop-runtime .session-tabs-scroll[data-tabs-overflow] .app-region-no-drag {
   -webkit-app-region: initial;
 }
