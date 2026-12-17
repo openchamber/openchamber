@@ -122,9 +122,8 @@ export const DISPATCH_GUIDANCE = "To hand work to another session, call tools.op
 export const WAKE_REPLY_GUIDANCE = "When a background result or another session wakes you, the chat folds your earlier replies to the same user message into one line each."
   + " So the reply you end such a turn with repeats what still waits on the user: an unanswered question, a decision, a step only they can take.";
 
-export const directToolsGuidance = (names: string[]) => (names.length === 1
-  ? `${names[0]} is a direct tool call: never call it from inside a Code Mode execute script, where it does not exist.`
-  : `${names.join(', ')} are direct tool calls: never call them from inside a Code Mode execute script, where they do not exist.`);
+export const directToolsGuidance = (names: string[]) =>
+  `For ${names.join(', ')}, call directly when offered as a direct tool. Otherwise in execute use search({query: name, limit: 1}) with the exact tool name alone (no namespace or keywords), then await the call.`;
 
 const SHOW_PAGE_GUIDANCE = "The openchamber_render tool draws an HTML page inline in the chat, above your reply."
   + " Use it for what UI blocks cannot show: how something looks (a proposed interface change, before and after, layout options),"

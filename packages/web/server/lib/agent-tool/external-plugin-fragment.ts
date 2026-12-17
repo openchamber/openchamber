@@ -1,8 +1,8 @@
 import { LEAD_COMPACTION_HOOK } from '../session-lead/agent-tool-plugin.js';
 import { REPORT_TOOL, WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
+import { toolNamespaces } from './card-tools.js';
 import {
   AGENT_TOOL_DYNAMIC_HELPERS,
-  CODE_MODE_CATALOG_LINES,
   OPENCODE_TOOLS_REPLACED_BY_CONTROL,
   buildAgentToolEntries,
 } from './runtime.js';
@@ -24,10 +24,7 @@ const OPENCODE_TOOLS_REPLACED_BY_SCHEDULE = [
 const OPENCODE_TOOLS_REPLACED_BY_IMAGE = ['experimental_image_generate', 'generate_image'];
 
 export const createDynamicAgentToolPluginFragment = () => {
-  const namespaceLines = Object.entries(CODE_MODE_CATALOG_LINES).map(([name, description]) => {
-    const flag = name === 'openchamber' ? 'control' : name.replace('openchamber_', '');
-    return `      if (enabled.${flag}) tools.namespace(${JSON.stringify({ name, description })})`;
-  });
+  const namespaceLines = toolNamespaces();
 
   const allEntries = buildAgentToolEntries({
     includeControl: true,

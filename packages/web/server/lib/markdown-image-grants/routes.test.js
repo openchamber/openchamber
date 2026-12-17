@@ -303,6 +303,23 @@ describe('session image assets', () => {
     ]);
   });
 
+  it('grants a completed image inside a failed script only from its own result', async () => {
+    const fixture = await createFixture({ sources: [] });
+    const made = path.join(fixture.directory, 'made.png');
+    const failed = path.join(fixture.directory, 'failed.png');
+    await Promise.all([made, failed].map((file) => fs.writeFile(file, PNG)));
+    const image = (id, file, ok) => ({
+      tool: 'openchamber_image', status: 'completed',
+      metadata: { openchamberCallID: id, openchamber: { action: 'image.generate', ok, images: [{ path: file }] } },
+    });
+    fixture.fetchMock.mockResolvedValueOnce(Response.json({
+      id: 'msg_1', type: 'assistant', content: [{ type: 'tool', name: 'execute', id: 'outer',
+        state: { status: 'error', metadata: { toolCalls: [image('a', made, true), image('b', failed, false)] } } }],
+    }));
+    const response = await prepare(fixture.app, fixture.directory, [made, failed]);
+    expect(response.body.results).toEqual([{ source: made, status: 'ready', path: made }, { source: failed, status: 'error' }]);
+  });
+
   it('authorizes the files a finished openchamber_image call saved, and no others', async () => {
     const fixture = await createFixture({ sources: [] });
     const madePath = path.join(fixture.directory, 'made.png');

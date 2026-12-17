@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import type { AssistantMessage, Part, ToolPart, ToolStateCompleted } from '@/lib/opencode/model';
 import { attachSyntheticContext } from '../attachSyntheticContext';
 import { leadConversation, withLeadStream } from '@/lib/leadConversation';
+import { replacesScriptRow, scriptCards } from '@/lib/opencode/script-cards';
+import { scriptCalls } from '@/lib/opencode/script-calls';
 import { markPartAppend } from '@/sync/part-appends';
 import { compareLeadStream } from '../../column/leadStream';
 import { loadProgramCheck, replyBlockFences } from '../../uiBlocks/taggedBlocks';
@@ -135,6 +137,34 @@ function tool(id: string, name: string, options: {
 const diff = '@@ -1,1 +1,2 @@\n-before\n+after\n+added';
 
 describe('live turn boundaries', () => {
+    test('single-action tools report failures even when the script omits action', () => {
+        const calls = scriptCalls({ toolCalls: [
+            { tool: 'openchamber_image', status: 'completed', input: { parameters: { prompt: '' } },
+                metadata: { openchamber: { schemaVersion: 1, action: 'image.generate', ok: false } } },
+            { tool: 'openchamber_render', status: 'completed', input: { parameters: { html: '<p>OK</p>' } },
+                metadata: { openchamber: { schemaVersion: 1, action: 'render.page', ok: true } } },
+        ] });
+        expect(calls.map((call) => call.outcome)).toEqual([false, true]);
+    });
+
+    test('parallel cards keep their child IDs and only completed results survive interruption', () => {
+        const form = { tool: 'openchamber_render', status: 'running', input: { parameters: { html: '<p>Choose</p>', awaitAnswer: true } } };
+        const metadata: ToolStateCompleted['metadata'] = { toolCalls: [
+            { ...form, metadata: { openchamberCallID: 'first' } },
+            { ...form, metadata: { openchamberCallID: 'second' } },
+            { ...form, metadata: {} },
+            { tool: 'openchamber_workflow', status: 'completed', metadata: { openchamberCallID: 'third', openchamber: { ok: true, action: 'workflow.run', runId: 'wf_1' } } },
+            { tool: 'openchamber_secret', status: 'running', input: { action: 'secret.request', parameters: { label: 'Key', reason: 'Demo' } }, metadata: { openchamberCallID: 'fourth' } },
+        ] };
+        const running = tool('script', 'execute', { status: 'running', metadata });
+        const cards = scriptCards(running);
+        expect(cards.map((card) => card.callID)).toEqual(['first', 'second', 'third', 'fourth']);
+        expect(replacesScriptRow(running, cards)).toBe(false);
+        expect(getShownPages([assistant('step', [running])])).toEqual([running]);
+        const stopped = tool('script', 'execute', { status: 'error', metadata });
+        expect(scriptCards(stopped).map((card) => card.state.status)).toEqual(['error', 'error', 'completed']);
+    });
+
     test('a queued user message does not collapse the previous turn', () => {
         const turns = projectTurnRecords([user(), assistant('a', [tool('read', 'read')]), user('next')]).turns;
         expect(getTurnsWithLaterAssistant(turns).size).toBe(0);

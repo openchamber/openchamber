@@ -380,15 +380,18 @@ run.
 
 ## Where the tools are called
 
-The tools whose call the chat draws (`openchamber_render`,
-`openchamber_secret`, `openchamber_workflow`) are direct tools; the rest sit
-behind Code Mode when `execute` is available and are direct tools otherwise
-(`../agent-tool/DOCUMENTATION.md`). A session that has any of
-the direct ones is told, by name, that they are called directly and never from
-inside a Code Mode `execute` script (`directToolsGuidance`). OpenCode's Code
-Mode teaches the model that tools live in `execute`'s catalog: a model that
-called one of our direct tools from a script was answered "Unknown tool" and
-concluded the tool did not exist.
+`directToolsGuidance` names the available render, secret and workflow tools.
+Use a direct call when the model sees that declaration, otherwise look it up
+in `execute` and await it. The bundled server supports nested chat cards;
+an external host can offer the same tools directly.
+
+Search for the exact tool name with `limit: 1`. In a DeepSeek V4.1 Flash
+turn asking for a choice on a page, a namespace guess and a keyword search
+returned 72,045 characters together. The exact search returned 9,744.
+With all four card tools enabled on the isolated OpenCode 2.6 host, a
+one-word reply used 8,585 first-request input tokens including cache reads,
+versus 14,449 with direct declarations. A turn that looks up a schema
+pays for that lookup separately.
 
 ## Entries that read as instructions
 

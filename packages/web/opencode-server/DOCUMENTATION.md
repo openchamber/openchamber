@@ -37,6 +37,18 @@ The web server owns starting and stopping it. `lib/opencode/env-runtime.js` reso
 
 ## Decisions
 
+### Why Code Mode publishes a child ID before the tool returns
+
+OpenCode 2.6 omits the child ID in `toolCalls` and discards nested progress.
+The user needs that ID to answer a page or secret request while the script
+waits. `chatCardsPlugin` marks the foreground call context only after it
+has attached `metadata.openchamberCallID` to the matching row by call key.
+Render and secret cards need the full input, including HTML longer than
+the normal preview. Refuse a card that would exceed the row budget before
+starting it. Keep its ID when the result arrives, even when the script
+discards the result. The plugin runtime advertises this support only in
+the bundle. On upgrades check both the live progress and final metadata.
+
 ### Why session assets use the session's location
 
 The bundle defaults `session_asset` to on while respecting explicit config and environment overrides. OpenCode 2.6 checks the flag in `global.config`, which starts another copy of every local MCP server just to list images. `scopeSessionAssets` resolves it in the session's own location. The rewrite shares Bun's one load hook for the session handler with conversation rewind. External servers decide their own flag.

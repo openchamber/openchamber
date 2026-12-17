@@ -8,6 +8,11 @@ the UI is on a different machine.
 
 ## Contract
 
+- For Code Mode, `imageToolParts` reads the nested render input under the
+  child call ID and saved image paths from a successful image row. A script
+  may discard the result or fail after saving the file. Its source code and
+  arbitrary return value grant no access to generated images.
+
 - Assistant image syntax initially renders as a filename label. Once a text
   part settles and its media nears the viewport, React-owned `MarkdownMedia`
   components load the picture through the scoped `MarkdownMediaProvider`

@@ -833,7 +833,7 @@ describe('managed agent tool runtime', () => {
     expect(Object.keys(await loadTools(plainDir, 'nonotify'))).toEqual(['openchamber', 'openchamber_report']);
   });
 
-  it('exposes image generation as its own tool only when switched on, never behind Code Mode', async () => {
+  it('exposes image generation directly on a host without nested cards', async () => {
     const { runtime, dataDir } = await createRuntime();
     await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false, includeImage: true });
     const tool = await loadTools(dataDir, 'image');
@@ -1021,7 +1021,7 @@ describe('managed agent tool runtime', () => {
     expect(tool.openchamber_render.description).toContain('add no outer card, border or banner title');
   });
 
-  it('exposes secret as its own direct tool whose every call waits for the user', async () => {
+  it('exposes secret directly on a host without nested cards', async () => {
     const { runtime, dataDir } = await createRuntime();
     await prepareManagedEnv(runtime, { includeControl: false, includeWeb: false, includeMemory: false, includeSecret: true });
     const hooks = {};
@@ -1530,7 +1530,29 @@ describe('managed agent tool runtime', () => {
     }
   });
 
-  it('puts the control, schedule, browser, memory, knowledge and notify tools behind Code Mode, and the render tool direct', async () => {
+  it('only moves the four card tools into Code Mode when the host publishes nested calls', async () => {
+    const { runtime, dataDir } = await createRuntime();
+    await prepareManagedEnv(runtime, { includeControl: true, includeRender: true, includeSecret: true, includeWorkflow: true, includeImage: true });
+    const key = Symbol.for('openchamber.codemode.cards');
+    const previous = globalThis[key];
+    try {
+      globalThis[key] = true;
+      const namespaces = [];
+      const tools = await loadTools(dataDir, 'cards', {}, [], namespaces);
+      for (const name of ['openchamber_render', 'openchamber_image', 'openchamber_secret', 'openchamber_workflow']) {
+        expect(tools[name].options.codemode).toBe(true);
+        expect(namespaces.some((item) => item.name === name)).toBe(true);
+        await expect(tools[name].execute({ openchamberChatCard: true }, { codemode: true })).rejects.toThrow('visible chat card');
+      }
+      expect(tools.openchamber_workflow_answer.options.codemode).toBe(false);
+      expect(tools.openchamber_report.options.codemode).toBe(false);
+    } finally {
+      if (previous === undefined) delete globalThis[key];
+      else globalThis[key] = previous;
+    }
+  });
+
+  it('keeps render direct on a host without nested cards', async () => {
     const { runtime, dataDir } = await createRuntime();
     await prepareManagedEnv(runtime, { includeControl: true, includeSchedule: true, includeWeb: true, includeMemory: true, includeKnowledge: true, includeNotify: true, includeRender: true });
     const namespaces = [];

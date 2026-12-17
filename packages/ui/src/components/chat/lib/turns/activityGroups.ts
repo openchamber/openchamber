@@ -2,6 +2,7 @@ import { readBackgroundShellID } from '@/lib/opencode/background-shell';
 import type { Part, ToolPart } from '@/lib/opencode/model';
 import { isSessionNoticePart } from '@/lib/opencode/session-notices';
 import { hasMcpAppViews } from '@/lib/opencode/mcp-apps';
+import { scriptCards } from '@/lib/opencode/script-cards';
 import {
     executeToolCalls,
     isExecuteTool,
@@ -42,6 +43,7 @@ export const isStandalonePart = (part: ToolPart): boolean => (
     || isStandaloneTool(part.tool)
     || isQuestionTool(part.tool)
     || isShownInPlace(part.tool, part.state)
+    || scriptCards(part).length > 0
     || hasMcpAppViews(part)
     || (isShellTool(part.tool) && readBackgroundShellID(part) !== undefined)
 );

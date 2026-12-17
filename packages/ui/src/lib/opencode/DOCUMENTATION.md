@@ -251,6 +251,10 @@ generic rendering.
   server implementations. Waiting pages survive interruption; shared pages
   appear as cards and cannot wait for answers in this chat. User-facing cards
   remain visible with Activity collapsed while they need an answer.
+- `scriptCards` projects only rows carrying a host-issued `openchamberCallID`.
+  A sole card replaces the script row unless the script failed. Multiple cards
+  follow the expandable group in start order. Each has its own status and
+  answer. A stopped parent cannot leave a running secret prompt in history.
 - A Code Mode call can replace a direct tool row only when exactly one completed
   call supplies the successful script's result. The call's own status remains
   authoritative even when its script catches a failure. Direct-name matching

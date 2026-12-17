@@ -1,9 +1,11 @@
 import type { Part } from '@/lib/opencode/model';
 import { renderedPage } from '@/lib/opencode/tools';
+import { scriptCards } from '@/lib/opencode/script-cards';
 import { mayHaveReplyBlock } from '@/lib/leadConversation';
 import { isPartAppend } from '@/sync/part-appends';
 
-const page = (part: Part) => part.type === 'tool' && part.state.status !== 'pending' && renderedPage(part.tool, part.state) !== null;
+const page = (part: Part) => part.type === 'tool' && part.state.status !== 'pending'
+    && (renderedPage(part.tool, part.state) !== null || scriptCards(part).some((card) => card.tool === 'openchamber_render'));
 const closingLine = /^ {0,3}(?:`{3,}|~{3,})[ \t]*$/;
 
 function changedBlock(before: Part, after: Part) {

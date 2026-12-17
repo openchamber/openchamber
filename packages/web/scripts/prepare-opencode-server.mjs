@@ -65,6 +65,43 @@ const claudeAgentSdkPlugin = (sdkEntry) => ({
   },
 });
 
+const chatCardsPlugin = (rewritten) => ({
+  name: 'chat-cards',
+  setup(build) {
+    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async ({ path }) => {
+      const code = await fs.promises.readFile(path, 'utf8');
+      if (!code.includes('function progressHooks(record, keys, shown, settled)')) return;
+      const start = 'const call = nestedCall(context.id, options.executeTool(name, tool, input, {';
+      const finish = 'const args = displayInput(input);';
+      for (const marker of [start, finish]) {
+        if (code.split(marker).length !== 2) throw new Error(`Review Code Mode card handling: ${marker}`);
+      }
+      rewritten.add(path);
+      return { contents: code.replace(start, `
+          let chatCard = false;
+          if (["openchamber_render", "openchamber_secret", "openchamber_image", "openchamber_workflow"].includes(name)) {
+            yield* record((items) => {
+              const row = keys.get(key);
+              if (row === undefined || !items[row]) return;
+              const full = name === "openchamber_render" || name === "openchamber_secret";
+              const size = full ? JSON.stringify(input).length : 0;
+              if (shown.chars + size > ROW_BUDGET_CHARS) return;
+              shown.chars += size;
+              items[row] = { ...items[row], ...(full ? { input } : {}), metadata: { openchamberCallID: id } };
+              chatCard = true;
+            });
+          }
+          ${start}
+            openchamberChatCard: chatCard,`).replace(finish, `
+              if (items[row].metadata?.openchamberCallID === id) {
+                items[row] = { ...items[row], metadata: { ...metadata, openchamberCallID: id } };
+                return;
+              }
+              ${finish}`) };
+    });
+  },
+});
+
 const worktreeReleasePlugin = (rewritten) => ({
   name: 'opencode-windows-worktrees',
   setup(build) {
@@ -502,6 +539,7 @@ export const bundleOpenCodeServer = async ({
 
   const headWatches = new Set();
   const worktreeReleases = new Set();
+  const chatCards = new Set();
   const mcpPoolCwds = new Set();
   const generateLocations = new Set();
   const preserveRevertFiles = new Set();
@@ -525,6 +563,7 @@ export const bundleOpenCodeServer = async ({
     },
     plugins: [
       claudeAgentSdkPlugin(claudeAgentSdkEntry),
+      chatCardsPlugin(chatCards),
       headWatchPlugin(headWatches),
       worktreeReleasePlugin(worktreeReleases),
       mcpPoolCwdPlugin(mcpPoolCwds),
@@ -543,6 +582,7 @@ export const bundleOpenCodeServer = async ({
     throw new Error('Bundling the OpenCode server failed');
   }
   if (headWatches.size === 0) throw new Error('Failed to rewrite the HEAD watch');
+  if (!chatCards.size) throw new Error('Failed to bundle Code Mode chat cards');
   if (worktreeReleases.size !== 5) throw new Error('Failed to bundle Windows worktree release');
   if (preserveRevertFiles.size !== 6) throw new Error('Failed to bundle conversation-only revert staging');
   if (generateLocations.size === 0) throw new Error('Failed to rewrite GenerateHandler location resolution');

@@ -2,6 +2,7 @@ import type { ReactElement, RefObject } from 'react';
 import type { Message, Part, ReasoningPart as ReasoningData, TextPart } from '@/lib/opencode/model';
 import { readSessionNoticePart, readSessionReportPart } from '@/lib/opencode/session-notices';
 import { isShownInPlace } from '@/lib/opencode/tools';
+import { replacesScriptRow, scriptCards } from '@/lib/opencode/script-cards';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useMessageSelectionStore } from '@/stores/useMessageSelectionStore';
 import { isToolRowShown } from '../../../lib/turns/activityRows';
@@ -222,7 +223,12 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                     island(`shown-tool:${part.id}`, part, () => <ShownToolCard part={part} onShowPopup={onShowPopup} />);
                     continue;
                 }
+                const cards = scriptCards(part);
                 const toolName = part.tool?.toLowerCase() ?? '';
+                if (replacesScriptRow(part, cards)) {
+                    for (const card of cards) island(`shown-tool:${card.id}`, card, () => <ShownToolCard part={card} onShowPopup={onShowPopup} />);
+                    continue;
+                }
                 if (isExpandableTool(toolName)) {
                     const props = { part, onShowPopup, animateTailText: false };
                     const view = place(`tool:${part.id}`, () => {
@@ -247,6 +253,7 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                     }
                 }
                 if (hasMcpAppViews(part)) island(`mcp-app:${part.id}`, part, () => <McpAppViews part={part} />);
+                for (const card of cards) island(`shown-tool:${card.id}`, card, () => <ShownToolCard part={card} onShowPopup={onShowPopup} />);
             }
 
             for (const [id, view] of parts) {

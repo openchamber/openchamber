@@ -507,12 +507,12 @@ describe('when to run a project action', () => {
 });
 
 describe('where the managed tools are called', () => {
-  test('names the direct tools the session has, and none for tools behind Code Mode', async () => {
+  test('selects the card tool path by what the server offers', async () => {
     const control = await entriesFor(createRuntime({ isSessionLinkingAvailable: async () => true }));
     expect(control[GUIDANCE]).not.toContain('direct tool');
     const all = await entriesFor(createRuntime({ isPageRenderingAvailable: async () => true, isSecretRequestAvailable: async () => true, isWorkflowAvailable: async () => true }));
-    expect(all[GUIDANCE]).toContain('openchamber_render, openchamber_secret, openchamber_workflow are direct tool calls: never call them from inside a Code Mode execute script');
-    expect(directToolsGuidance(['openchamber_render'])).toBe('openchamber_render is a direct tool call: never call it from inside a Code Mode execute script, where it does not exist.');
+    expect(all[GUIDANCE]).toContain('openchamber_render, openchamber_secret, openchamber_workflow, call directly when offered');
+    expect(directToolsGuidance(['openchamber_render'])).toContain('search({query: name, limit: 1})');
   });
 });
 

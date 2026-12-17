@@ -5,6 +5,7 @@ import type { Message, Metadata, Part } from './opencode/model';
 import { readPromptOrigin } from './opencode/prompt-origin';
 import { readSessionNotice } from './opencode/session-notices';
 import { renderedPage } from './opencode/tools';
+import { scriptCards } from './opencode/script-cards';
 import { UI_BLOCK_ANSWER_METADATA_KEY, uiBlockAnswerRecord } from './uiBlockReply';
 
 const wakes = new Set([
@@ -71,7 +72,8 @@ export const keepsLeadPages = (info: Message) => projected.has(info) || pageOwne
 function directEntry(record: Entry): Entry {
   const cached = directPages.get(record);
   if (cached) return cached;
-  const hasPage = record.parts.some((part) => part.type === 'tool' && renderedPage(part.tool, part.state));
+  const hasPage = record.parts.some((part) => part.type === 'tool' &&
+    (renderedPage(part.tool, part.state) || scriptCards(part).some((card) => card.tool === 'openchamber_render')));
   const entry = hasPage ? { ...record, info: { ...record.info } } : record;
   if (hasPage) pageOwners.add(entry.info);
   directPages.set(record, entry);
@@ -96,6 +98,9 @@ function publication(record: Entry, full: boolean, blocks?: Blocks): Entry[] {
   const parts: Part[] = [];
   for (const part of record.parts) {
     if (part.type === 'tool' && renderedPage(part.tool, part.state)) parts.push(part);
+    if (part.type === 'tool' && part.tool === 'execute') {
+      parts.push(...scriptCards(part).filter((card) => card.tool === 'openchamber_render'));
+    }
     if (part.type !== 'text') continue;
     if (full) parts.push(part);
     else if (blocks && mayHaveReplyBlock(part)) {
