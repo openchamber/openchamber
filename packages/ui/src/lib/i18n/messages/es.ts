@@ -1094,6 +1094,7 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.sessionDialogs.worktree.pathUnavailable": "Ruta de worktree no disponible.",
   "sessions.sidebar.sessionDialogs.worktree.uncommittedWarning": "Los cambios sin commit se perderán.",
   "sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning": "No se pudo comprobar si hay cambios sin commit. Se perderán.",
+  "sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning": "Los commits sin push de {paths} se perderán.",
   "sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch": "Eliminar rama remota",
   "sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable": "Información de rama remota no disponible",
   "sessions.sidebar.sessionDialogs.actions.deleteLocalBranch": "Eliminar rama local",

@@ -1096,6 +1096,7 @@ export const dict: LocaleDictionary = {
   "sessions.sidebar.sessionDialogs.worktree.pathUnavailable": "Ruta do worktree non dispoñible.",
   "sessions.sidebar.sessionDialogs.worktree.uncommittedWarning": "Os cambios sen commit perderanse.",
   "sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning": "Non se puido comprobar se hai cambios sen commit. Perderanse.",
+  "sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning": "Os commits sen push de {paths} perderanse.",
   "sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch": "Eliminar a rama remota",
   "sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable": "Información da rama remota non dispoñible",
   "sessions.sidebar.sessionDialogs.actions.deleteLocalBranch": "Eliminar a rama local",

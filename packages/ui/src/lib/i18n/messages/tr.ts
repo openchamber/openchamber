@@ -1003,6 +1003,7 @@ export const dict = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'Worktree yolu kullanılamıyor.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': 'Commit edilmemiş değişiklikler atılacak.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': 'Commit edilmemiş değişiklikler kontrol edilemedi. Bunlar kaybolacak.',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': "{paths} içindeki push edilmemiş commit'ler kaybolacak.",
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'Uzak branch\'i sil',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'Uzak branch bilgisi kullanılamıyor',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'Yerel branch\'i sil',

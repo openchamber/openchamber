@@ -926,6 +926,7 @@ export const dict: LocaleDictionary = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'Chemin du worktree indisponible.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': 'Les modifications non validées seront ignorées.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': 'Impossible de vérifier les modifications non validées. Elles seront perdues.',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': 'Les commits non poussés de {paths} seront perdus.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'Supprimer la branche du dépôt distant',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'Informations sur la branche du dépôt distant indisponibles',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'Supprimer la branche locale',

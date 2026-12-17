@@ -975,6 +975,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'مسار شجرة العمل غير متاح.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': 'سيتم تجاهل التغييرات غير المودعة.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': 'تعذّر التحقق من التغييرات غير المودعة. ستُفقد.',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': 'ستُفقد الإيداعات التي لم تُدفع في {paths}.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'حذف الفرع البعيد',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'معلومات الفرع البعيد غير متاحة',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'حذف الفرع المحلي',
