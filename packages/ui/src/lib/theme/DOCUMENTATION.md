@@ -82,8 +82,8 @@ made Chromium restyle the entire document several times per panel toggle.
 The icon rail always shows the workspace. Ignore legacy `parts.iconRail`
 even in states: a separate fill leaves a strip beside rounded panels.
 The sidebar, header and rail share a single flat tint, mixed from the chat
-background and 4% foreground. The default tint covers the blur at 55%
-opacity. `windowTint` on the theme or a state replaces both color and
+background and 4% foreground. The default tint covers the blur at 90%
+opacity in light themes and 55% in dark themes. `windowTint` on the theme or a state replaces both color and
 opacity. Without glass, composite it over the default solid fill so the
 sidebar and its sticky headers agree. Never use the tint's alpha to enable
 native transparency. Sticky headers stay transparent and clip the rows beneath them.
@@ -191,8 +191,8 @@ An earlier band capped dark body text at 13.6:1 and light near 9:1, with bold a
 step brighter, against after-images on near-black canvases; beside T3 Code it
 read dim and the light themes read grey, so the maintainer chose T3 Code's level.
 Built-in themes tint selected session rows in the left sidebar and active
-session tabs in the header with 13% of the surface foreground over the actual
-surface. Both use the session row's selected title colour. An opaque selection painted
+session tabs in the header with the surface foreground over the actual
+surface (7% in light themes, 13% in dark themes). Both use the session row's selected title colour. An opaque selection painted
 on the chat canvas can match the desktop showing through the glass. Other
 lists keep their selection pair, as do imported themes, even with the same ID.
 

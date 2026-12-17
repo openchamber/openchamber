@@ -606,8 +606,12 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
 
 /* The system blurs the desktop behind the window. Tint only the shell. */
 @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+  .oc-glass-workspace.light .oc-workspace {
+    --oc-shell-opacity: 90%;
+  }
+
   .oc-glass-workspace .oc-workspace {
-    background: var(--oc-window-tint, color-mix(in srgb, var(--oc-shell-base) 55%, transparent));
+    background: var(--oc-window-tint, color-mix(in srgb, var(--oc-shell-base) var(--oc-shell-opacity, 55%), transparent));
   }
 
   .oc-glass-workspace [data-left-sidebar] {

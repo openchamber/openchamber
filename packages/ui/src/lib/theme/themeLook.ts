@@ -166,7 +166,7 @@ export function themeLookCss(theme: Theme, generate: (theme: Theme) => string): 
     const activeTab = '.session-tabs-scroll [role="tab"][aria-selected="true"]';
     blocks.push(`:root [data-left-sidebar] [data-session-row-box].oc-selected,
 :root ${activeTab} {
-  background-color: color-mix(in srgb, var(--surface-foreground) 13%, transparent);
+  background-color: color-mix(in srgb, var(--surface-foreground) ${theme.metadata.variant === 'light' ? '7%' : '13%'}, transparent);
   background-image: none;
 }`);
     const title = theme.parts?.sessionRow?.selectedForeground;
