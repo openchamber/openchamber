@@ -51,9 +51,12 @@ export const useSessionTabsStore = create<SessionTabsStore>()(
         ensureTab: (sessionId, slotIds) => {
           if (!sessionId) return;
           const { tabIds, previewTabId, pinOnOpenIds } = get();
-          if (tabIds.includes(sessionId)) return;
           const pinned = pinOnOpenIds.includes(sessionId);
           const nextPinOnOpenIds = pinned ? pinOnOpenIds.filter((id) => id !== sessionId) : pinOnOpenIds;
+          if (tabIds.includes(sessionId)) {
+            if (pinned) set({ previewTabId: previewTabId === sessionId ? null : previewTabId, pinOnOpenIds: nextPinOnOpenIds });
+            return;
+          }
           const currentPreview = previewTabId && tabIds.includes(previewTabId) ? previewTabId : null;
 
           const slot = slotIds && slotIds.length > 0 ? new Set(slotIds) : null;
