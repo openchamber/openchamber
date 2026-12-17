@@ -9,6 +9,7 @@ import { getIndexedParentId, getUnloadedChildIds, requestSidebarChildren, subscr
 import { withUnloadedChildren } from './session-cost-tree';
 import { readDeferredGlobalUpdates, readSessionCostTree } from './session-event-router';
 import { useSessionUIStore } from './session-ui-store';
+import { readDirectoryWindowChildren } from './session-lineage-loader';
 
 const PARENT_ID = 'ses_parent';
 const CHILD_ID = 'ses_child';
@@ -60,6 +61,8 @@ describe('the session cost of a parent whose children are windowed', () => {
   let initialGlobalState: ReturnType<typeof useGlobalSessionsStore.getState>;
   let childReads: number;
   let readChild: () => Promise<Session>;
+  let links: [string, string][];
+  let listChildren: () => Session[];
 
   beforeEach(async () => {
     const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -67,20 +70,23 @@ describe('the session cost of a parent whose children are windowed', () => {
     initialGlobalState = useGlobalSessionsStore.getState();
     switchRuntimeEndpoint({ apiBaseUrl: 'https://sync.test', runtimeKey: `cost-window-${Math.random()}` });
     childReads = 0;
+    links = [[CHILD_ID, PARENT_ID]];
+    listChildren = () => [];
     readChild = async () => session(CHILD_ID, 40, PARENT_ID);
     const realFetch = globalThis.fetch.bind(globalThis);
     const realSetTimeout = globalThis.setTimeout;
     const spies = [
       spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
         if (!String(input instanceof Request ? input.url : input).includes('/session-index/children')) return realFetch(input, init);
-        return new Response(JSON.stringify({ children: { [CHILD_ID]: { parentID: PARENT_ID, kind: 'operator-child', archived: false } } }), { headers: { 'content-type': 'application/json' } });
+        const children = Object.fromEntries(links.map(([id, parentID]) => [id, { parentID, kind: 'operator-child', archived: false }]));
+        return new Response(JSON.stringify({ children }), { headers: { 'content-type': 'application/json' } });
       }),
       spyOn(globalThis, 'setTimeout').mockImplementation(Object.assign((...parameters: Parameters<typeof setTimeout>) => {
         const [run, ms, ...rest] = parameters;
         return realSetTimeout(run, ms !== undefined && RETRY_DELAYS.has(ms) ? 0 : ms, ...rest);
       }, realSetTimeout)),
       spyOn(opencodeClient, 'supportsSessionWindow').mockResolvedValue(true),
-      spyOn(opencodeClient, 'listSessionsPage').mockResolvedValue({ sessions: [], cursor: {} }),
+      spyOn(opencodeClient, 'listSessionsPage').mockImplementation(async () => ({ sessions: listChildren(), cursor: {} })),
       spyOn(opencodeClient, 'getSessionUnscoped').mockImplementation(async (id) => {
         if (id !== CHILD_ID) throw new Error(`unexpected read of ${id}`);
         childReads += 1;
@@ -112,6 +118,47 @@ describe('the session cost of a parent whose children are windowed', () => {
     useSessionUIStore.setState({ currentSessionId: sessionId });
   };
   const openParent = (held: Session[]) => open(PARENT_ID, held);
+
+  test('opening a wide tree publishes its children together and leaves unrelated trees out', async () => {
+    links = [];
+    for (let index = 0; index < 60; index++) {
+      links.push([`branch_${index}`, PARENT_ID], [`leaf_branch_${index}`, `branch_${index}`]);
+    }
+    const records = links.map(([id, parent]) => session(id, 1, parent));
+    let pages = 0;
+    listChildren = () => {
+      pages++;
+      return [...records, session('unrelated', 1, 'other')];
+    };
+    const publications: number[] = [];
+    restores.push(useGlobalSessionsStore.subscribe((state, previous) => {
+      if (previous.activeSessions !== state.activeSessions && state.entityById.has('branch_0')) publications.push(state.activeSessions.length);
+    }));
+    openParent([session(PARENT_ID, 2)]);
+    await until(() => useGlobalSessionsStore.getState().entityById.has('leaf_branch_59'));
+    expect(publications).toEqual([121]);
+    expect(pages).toBe(1);
+    expect(shownTotal()).toBe(122);
+    expect(useGlobalSessionsStore.getState().entityById.has('unrelated')).toBe(false);
+  });
+
+  test('leaving a session before its child arrives never puts the child in the sidebar store', async () => {
+    let answer: (record: Session) => void = () => undefined;
+    readChild = () => new Promise((resolve) => { answer = resolve; });
+    const arrivals: string[] = [];
+    restores.push(useGlobalSessionsStore.subscribe((state) => {
+      if (state.entityById.has(CHILD_ID)) arrivals.push(CHILD_ID);
+    }));
+    openParent([session(PARENT_ID, 2), session('other', 1)]);
+    await until(() => childReads === 1);
+    const previousDirectory = useSessionUIStore.getState().currentSessionDirectory;
+    useSessionUIStore.setState({ currentSessionDirectory: '/project' });
+    const demand = readDirectoryWindowChildren('/project', []);
+    useSessionUIStore.setState({ currentSessionId: 'other', currentSessionDirectory: previousDirectory });
+    answer(session(CHILD_ID, 40, PARENT_ID));
+    await demand;
+    expect(arrivals).toEqual([]);
+  });
 
   const restoredChild = (): Session => {
     persistGlobalSessionSnapshot([session(PARENT_ID, 2), session(CHILD_ID, 40, PARENT_ID)]);

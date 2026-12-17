@@ -93,7 +93,7 @@ export const useComposerPresentation = ({
 
     React.useLayoutEffect(() => {
         const composerSlot = composerSlotRef.current;
-        if (!composerSlot) return;
+        if (!composerSlot || (!draftLayoutVisible && !previousDraftLayoutVisibleRef.current)) return;
 
         const composerEditor = composerSlot.querySelector('[data-testid="chat-input"]');
         const currentRect = composerEditor?.getBoundingClientRect() ?? composerSlot.getBoundingClientRect();

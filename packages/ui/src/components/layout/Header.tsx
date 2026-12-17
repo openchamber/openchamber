@@ -591,7 +591,7 @@ export const Header: React.FC = () => {
       return '';
     }
     if (macosMajorVersion >= 26) {
-      return 'h-11';
+      return 'h-10';
     }
     if (macosMajorVersion <= 15) {
       return 'h-14';
@@ -601,13 +601,13 @@ export const Header: React.FC = () => {
 
   const titlebarMinHeight = React.useMemo(() => {
     if (isDesktopApp && isMacPlatform && !isDesktopWindowFullscreen) {
-      return macosMajorVersion !== null && macosMajorVersion <= 15 ? '56px' : '44px';
+      return macosMajorVersion !== null && macosMajorVersion <= 15 ? '56px' : '40px';
     }
     return '0px';
   }, [isDesktopApp, isDesktopWindowFullscreen, isMacPlatform, macosMajorVersion]);
 
   const headerChromeStyle = React.useMemo<React.CSSProperties>(() => {
-    const remFloor = isDesktopApp && isMacPlatform ? '2.75rem' : '3rem';
+    const remFloor = usesFramelessChrome ? '3rem' : '2.5rem';
     const height = `max(${remFloor}, ${titlebarMinHeight}, var(--oc-wco-titlebar-height, 0px))`;
 
     const sizesItsOwnHeader = (isDesktopApp && !usesFramelessChrome) || isVSCode;
@@ -621,7 +621,7 @@ export const Header: React.FC = () => {
       style.paddingInlineEnd = titlebarEndInset;
     }
     return style;
-  }, [endEdgeOwnedByInWindowControls, isDesktopApp, isMacPlatform, isRtl, isVSCode, titlebarEndInset, titlebarMinHeight, usesFramelessChrome]);
+  }, [endEdgeOwnedByInWindowControls, isDesktopApp, isRtl, isVSCode, titlebarEndInset, titlebarMinHeight, usesFramelessChrome]);
 
   const publishedHeaderHeightRef = React.useRef<number | null>(null);
   const publishHeaderHeight = React.useCallback((height: number | undefined) => {
@@ -745,7 +745,7 @@ export const Header: React.FC = () => {
     <div
       onMouseDown={handleDragStart}
       className={cn(
-        'app-region-drag relative flex h-12 select-none items-center',
+        'app-region-drag relative flex h-11 select-none items-center',
         endEdgeOwnedByInWindowControls ? 'pe-0' : 'pe-2.5',
         macosHeaderSizeClass
       )}

@@ -6,6 +6,10 @@ These scripts own desktop asset staging, Electron bundling and native-module rep
 
 ## Invariants
 
+- The macOS vibrancy addon uses the Node-API headers from the build Node
+  installation. `afterPack` compiles for the target architecture into Resources
+  before signing. Development loads its separate build from `.cache`.
+
 - Packaging requires both each unpacked Git helper bootstrap and its sibling
   runtime. The helpers are launched from their physical unpacked paths.
 

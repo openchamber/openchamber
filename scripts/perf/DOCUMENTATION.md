@@ -1068,8 +1068,8 @@ Three phases run in order, each with `--warmup` unrecorded-in-statistics pairs
 button (`data-sidebar-toggle`) and the rail button of `--surface` (default
 `file`; `data-context-surface` carries the registry id), so the UI language
 does not matter. The sidebar is `[data-left-sidebar]`. The right side is the
-slot `[data-right-slot]`, which holds the context panel and the work-status
-card: it can be as wide as the card while the panel is closed, so the panel's
+slot `[data-right-slot]`, which holds the context panel. A closed slot still
+has the outer gutter's width (the Work status width on older builds), so the panel's
 open state is read from `data-context-panel-open`, never from the width.
 Builds older than these hooks are found by icon and class, and the panel is
 open when wider than 1 px, so a baseline from before them still measures. The

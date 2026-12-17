@@ -172,7 +172,7 @@ Panels, cards, the composer and menus have a hairline edge. `colors.surface.edge
 |---|---|
 | `header` | `background`: the bar above the chat. Without it, the bar shows the background |
 | `iconRail` | `background`: the column of panel icons at the window's edge |
-| `sidebar` | `background`; `edge` on the side facing the chat |
+| `sidebar` | `background` |
 | `chat` | `background`: the chat column behind the messages and the composer |
 | `contextPanel` | `background`: a side or bottom panel |
 | `workStatus` | `background`: the work status panel beside the chat (context, usage, tasks, checks) |

@@ -20,11 +20,60 @@ Electron owns native windows, privileged IPC, desktop host credentials, browser-
 - Main and SSH settings mutations share `settings-writer.mjs`. It holds the server's `settings.json.lock` during the read, mutation and atomic replacement. Main's queue preserves submission order and stays usable after a rejection. Only a missing file counts as empty: other read failures are retried for a few seconds and then reject the write, preserving settings the shell does not own, including the project list (#7454). Display reads may fall back to defaults because they write nothing. Saving the local server port and splash colours only logs a failure; a damaged settings file cannot stop the app from opening. Existing directory permissions and ACLs survive.
 - The saved machines a window can switch to (direct, relay and SSH, with their tokens, request headers and SSH settings) live in the machines registry, `<dataDir>/nodes`, read through `desktop-machines.mjs` and `@openchamber/web/server/lib/nodes/windows.js`; `settings.json` keeps only `desktopDefaultHostId`, `desktopInitialHostChoiceCompleted` and the local token. At start, before the local server, `desktopHosts` and `desktopSshInstances` from `settings.json` are imported once and never written again, so an older build after a downgrade still finds its list. Every write of the list asks the local server to link the machines that have no hub half yet (`nodes/DOCUMENTATION.md`, *Saved windows and linking*). The hub reaches an SSH machine through the shell's own forward: `desktopSshForward` (embedded server) or `sshForward.open` (server service) answers the local port of a forward that is already up and never connects an instance itself. Dropping the last window of a machine that has a hub half asks the local server to remove the machine, so removal anywhere removes both halves.
 - Theme intent takes precedence over the last resolved variant. System mode continues following the OS. Desktop-scoped preferences override base preferences, which override legacy settings. Stored splash colours are validated again when read because they enter a trusted page's CSS, including values persisted before validation existed.
-- Splash defaults match the web loading page and the native frame uses the opening theme's background, so startup does not flash a different appearance. Persisted nested splash colours retain the legacy flat-key fallback.
+- Splash defaults match the web loading page. On macOS the splash document paints its own opaque background over the native effect. Other opaque windows use the opening theme's background for the native frame too. Persisted nested splash colours retain the legacy flat-key fallback.
 - The backend's working directory represents a workspace. Using Electron userData makes managed OpenCode appear to have an empty, separate workspace.
 - Compile-cache failure cannot prevent startup. Cache pruning is confined to the known userData cache root and proceeds only when Node's active directory is its direct child. The cache environment never leaks into user tools. Cache flushing runs off the startup path because it writes synchronously.
 
 ### Windows and navigation
+
+#### Why Acrylic is separate from transparent windows
+
+Windows 11 22H2 (build 22621) introduced the system backdrop material.
+Only windows created with that material get the preload capability to clear
+their workspace. DWM owns the effect; Electron's `transparent` option and
+the Linux theme alpha path must stay off on Windows.
+
+When the focused chat covers at least half the window, two non-activating
+`BaseWindow`s sit behind it: Acrylic at the back and an opaque rectangle
+inside the chat bounds. This cuts DWM blending when the transcript scrolls.
+Neither window runs a renderer. Keep the chat, popovers and input together
+in the original window. Reset its transparent background after removing
+the material: Electron otherwise paints an opaque canvas over the blur.
+
+Use the ordinary material while moving or resizing, when unfocused, in
+fullscreen, on top, or without a reliable opaque chat rectangle. A theme
+can make the chat transparent, and a detached context window has no chat.
+The extra layers cost more when the sidebar itself scrolls. Listen once
+on the opposite surface and switch back when the chat next scrolls.
+Check the actual desktop over a patterned background when measuring:
+`capturePage` alone cannot show whether DWM is still drawing Acrylic.
+
+#### Why the macOS backdrop uses one shared panel
+
+WindowServer still blurs the entire window behind an opaque chat, even with
+a cutout mask. Put strip-sized effect views in a single non-interactive
+child panel with the owner's frame and level. AppKit samples one continuous
+backdrop across those views while leaving the card interiors uncovered.
+The isolated preload reports only settled, opaque card bounds. Main checks the
+top frame, origin, viewport and zoom before computing disjoint strips. A stale
+layout, a transition, fullscreen or an unavailable addon uses Electron's
+full-window effect. AppKit moves the panel with its owner. It must never
+take focus, appear in the window menu, or outlive its owner.
+
+Separate panels leave visible seams at the sidebar and rail even when each
+has the owner's frame. Overlapping their blur regions darkens the overlap on
+light desktops. Verify with a display crop of the composited window over
+contrasting stripes at several positions and over solid white. Capturing
+individual windows or filtering the capture by application can replace the
+desktop with a flat tint and hide the defect.
+
+The preload observes card sizes, slot visibility and the end of opacity
+transitions. A detached center card can fade in without resizing. Never
+observe the whole workspace subtree: scrolling, streaming and terminal output
+do not change the backdrop. Compute gaps in native points and round opaque
+bounds inward, leaving the top and bottom corner radii over live blur.
+
+#### Window lifecycle
 
 - Main and mini-chat windows run sandboxed with context isolation and Node integration disabled; their preload (`preload.cjs`) is CommonJS because a sandboxed preload cannot be an ES module, and it may require only what a sandboxed preload gets (`contextBridge`, `ipcRenderer`, `webUtils` and the reduced `process`: `argv`, `platform`, `arch`). An unsandboxed preload boots a whole Node environment in the window (module loader, `fs`, `net`, streams): measured on the 5,652-session stand, sandboxing it took 3.6 MB off the idle V8 heap, about 15 MB off the window's footprint and about 2 M characters of script text (three alternating pairs). Browser-panel pages have a separate sandboxed CommonJS preload that exposes nothing to the page.
 - Native macOS control positions change together with the header and mini-chat titlebar geometry in the shared UI. The plain hidden titlebar avoids the extra inset of `hiddenInset`; accepting the first mouse event lets a background window's controls work on the first click.
@@ -111,6 +160,10 @@ Electron owns native windows, privileged IPC, desktop host credentials, browser-
 - Unpackaged Dock branch badges take precedence over unread counts so worktree copies remain distinguishable. The window's development tape ignores pointer input and is reapplied on document readiness because inserted CSS lasts only until reload.
 
 ## Decisions
+
+### Why macOS uses vibrancy rather than window transparency
+
+AppKit's sidebar material blurs what is behind a main window. The renderer lets it show only through the workspace tint. Both the early window and later windows use the same options. Linux's opt-in alpha channel is a separate feature that lets the theme control individual surfaces.
 
 ### Why keep-awake follows the local server
 

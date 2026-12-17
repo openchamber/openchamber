@@ -502,7 +502,7 @@ export const ContextPanelRail: React.FC = () => {
       data-rail-dock={horizontal ? 'bottom' : 'right'}
       className={cn(
         'flex flex-shrink-0 items-center gap-2',
-        horizontal ? 'h-11 w-full flex-row pe-2' : 'h-full w-11 flex-col pb-2',
+        horizontal ? 'h-11 w-full flex-row pe-2' : 'h-full w-10 flex-col pe-1 pb-2',
       )}
     >
       <div className={cn('relative flex flex-1', horizontal ? 'h-full min-w-0 flex-row' : 'min-h-0 w-full flex-col')}>

@@ -14,6 +14,7 @@ module.exports = async (context) => {
   const { readBinaryArchitecture } = await import('./binary-architecture.mjs');
   verifyPackagedAppContents(resourcesPath, { platform: context.electronPlatformName, arch: Arch[context.arch] }, readBinaryArchitecture);
   if (context.electronPlatformName !== 'darwin') return;
+  require('./build-mac-vibrancy.cjs')(resourcesPath, Arch[context.arch]);
 
   const executablePath = path.join(contentsPath, 'MacOS', appInfo.productFilename);
   setExecutableUuid(executablePath, appInfo.id);

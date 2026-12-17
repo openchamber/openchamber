@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, expect, mock, spyOn, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -81,6 +81,25 @@ test('Windows stays frameless even when the Linux setting is saved', () => {
   const options = mainWindowOptions();
   expect(options.frame).toBe(false);
   expect(options.titleBarStyle).toBe('hidden');
+});
+
+test.each([
+  ['10.0.19045', false],
+  ['10.0.22000', false],
+  ['10.0.22621', true],
+  ['10.0.26300', true],
+])('Windows %s clears the canvas only when the window has Acrylic', (release, supported) => {
+  setPlatform('win32');
+  const version = spyOn(os, 'release').mockReturnValue(release);
+  try {
+    const options = mainWindowOptions();
+    expect(options.backgroundMaterial).toBe(supported ? 'acrylic' : undefined);
+    expect(options.backgroundColor).toBe(supported ? '#00000000' : '#000000');
+    expect(options.webPreferences.additionalArguments.includes('--openchamber-acrylic=1')).toBe(supported);
+    expect(options.transparent).toBe(false);
+  } finally {
+    version.mockRestore();
+  }
 });
 
 test('macOS keeps the hidden title bar with its traffic lights', () => {

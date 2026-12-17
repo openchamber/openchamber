@@ -460,13 +460,19 @@ electron-builder compiles the uninstaller and embeds it in the installer within 
 
 ## Platform Notes
 
+The main and detached context windows use native sidebar vibrancy on macOS
+and Acrylic on Windows 11 22H2 or newer. The sidebar, header and gaps between
+panels show the blurred desktop through a theme tint. The chat and panels keep
+their canvas fill. Turning off transparency in system settings makes the tint
+opaque.
+
 Linux frameless windows can opt into a native alpha channel with
 `OPENCHAMBER_TRANSPARENT_WINDOW=1` at launch. Themes then control background
 alpha through the alpha of their surface colours. The early window,
 additional app windows and Mini Chat share the same eligibility check.
 Preload exposes `transparentWindow` as a read-only window capability. An unset
-variable, any other value, a native Linux title bar or another platform keeps
-the existing opaque behavior. There is no whole-window opacity adjustment.
+variable, any other value or a native Linux title bar keeps Linux windows
+opaque. There is no whole-window opacity adjustment.
 
 macOS packaging needs Xcode/build tools for notarized builds and icon asset compilation.
 

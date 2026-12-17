@@ -186,8 +186,13 @@ export function SessionSidebarRows({
 
   React.useLayoutEffect(() => {
     const last = lastLayoutRef.current;
-    if (!last || last.model.rows === model.rows || !scrollElement || scrollElement.clientHeight === 0) return;
+    if (!last || last.model.rows === model.rows || !scrollElement) return;
     const held = heldRowRef?.current;
+    if (!held && last.items.every(({ index, start, size }) => {
+      const next = virtualizer.measurementsCache[index];
+      return next?.start === start && next.size === size && last.model.rows[index]?.key === model.rows[index]?.key;
+    })) return;
+    if (scrollElement.clientHeight === 0) return;
     if (held && heldRowRef) {
       heldRowRef.current = null;
       const index = model.rowIndexByKey.get(held.key);

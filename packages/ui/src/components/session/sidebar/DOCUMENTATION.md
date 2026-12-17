@@ -412,6 +412,13 @@ A worktree created while the phone was away sends its only `worktree-changed` ev
 
 A ready event that arrives while the page is hidden waits for the first visible return and is coalesced with it, so a quick return after a hidden reconnect still gets one fresh read (`hooks/worktreeTopologyRevalidation.ts`). A window focus that follows neither a hide nor a reconnect reads nothing; each new hide and return reads again, however soon after the last read. The full re-list keeps a checkout's client-tracked `pending` or `invalid` status, as the targeted refresh does, because Git's listing calls every registered checkout ready. Each project's read takes its own slot in the background network lane (`readProjectWorktrees`), so many projects never read at once. A project whose read fails keeps its previous worktrees, and its next read, whatever triggered it, bypasses the cache again (`createWorktreeDiscoveryForce`).
 
+### Why a new model can skip scroll anchoring
+
+Loading child records can replace the model without moving a single mounted
+row. When every candidate has the same key, start and size, reading viewport
+geometry after the commit forces layout for no scroll correction. An explicit
+held row still takes precedence.
+
 ### Why project trees resolve lineage globally
 
 The shared project tree checks parent presence against the global active and archived cache plus the merged active session list. Child expansion uses the lifecycle-ordered global graph. A child whose parent is known renders only beneath that parent, even when its own directory belongs to another project or worktree. An archived parent or intermediate never allows an active descendant to become an independent root. Project buckets contain roots only, so children do not consume root pagination or make a child-only worktree expandable. Temporary `/btw` forks and archived children remain hidden. Workflow agents (`metadata.openchamber.kind === 'workflow-agent'`) stay in the tree but get no rows, and neither does what they started (`listedChildren`): one run can start a hundred, and the run's card and Workflows panel list them. Their pending requests and activity still count for the row above, so an expanded parent's badge scope includes them (`selectBlockingBadgeSessionScopes`). The display option `showSubagentSessions` (sidebar display menu, Settings → Sessions) withholds the same way: every session an agent spawned (`parentID`, `isSubagentSession`) loses its row, and a parent left with no listed children loses the expander, while reviews and promoted btw sessions keep their rows; under a hidden subagent its whole branch goes with it, folders and Pinned included. A row's badge covers its own session and every descendant without a row of its own (`collectRowBadgeNodes`), so a hidden subagent's permission or question shows on the nearest visible parent, expanded or not, on desktop and phone alike, and a listed child still reports its own. Clicking the badge opens the session that holds a request of that kind, in tree order: the row's own session first, then its descendants without a row (`findBlockingRequestTarget` reads the same stores the badge reads). It opens that session in its own directory, which for a worker in another worktree differs from the parent's, and brings the request (`revealRequest`) or the waiting page (`revealWaitingPage`) into view, as a request toast does. While multi-select is on, the badges stay plain marks and a click on them toggles the row. When the open session has no row of its own (a hidden subagent, or a child under a collapsed row), the nearest visible row above it takes the selected look, as a folded work does (`useShowsOpenHiddenSession`); the row's own unread mark and hover prefetch still go by its own session, and the phone's drawer scrolls to that row when it opens, ahead of the worktree header above it; the header stands in only while its group is folded (`apps/mobileSidebar/mobileCurrentRow.ts`). Selection still uses each session's own directory. VS Code applies the same rule after its exact workspace filter.
@@ -429,7 +436,10 @@ preserving its controls and menu state. The global virtualizer keeps the current
 and adjacent project/activity headers mounted and publishes each row's logical
 start for boundary measurement. Row and header resizing or virtual-start changes
 refresh cached boundaries; scrolling only compares those offsets
-and changes the DOM at a zone handoff. An inert, accessibility-hidden snapshot of
+and changes the DOM at a zone handoff. On the translucent macOS sidebar the
+virtual list clips rows at the bottom of the active heading using its measured
+height and the scroll offset. An opaque fill would cover the desktop blur.
+An inert, accessibility-hidden snapshot of
 the outgoing header fades over the incoming header for 150 ms. Reduced motion
 skips the fade. Dragging a project or a section temporarily returns headers to
 their sections without remounting controls. Only headers of the dragged kind

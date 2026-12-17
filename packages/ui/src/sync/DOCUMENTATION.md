@@ -1386,7 +1386,14 @@ children would read as their deletion and clear their tabs, folders and drafts.
   tokens or permissions, and no roots-only list replaces it, so a load for
   demand or for an action reads it like a child that is not held and replaces
   it (`isLoaded`), the open session and its ancestors included; it stays held
-  afterwards. The open session's subtree
+  afterwards. The open session and directory bootstrap share one read of
+  the indexed subtree. Native children can be listed by parent; metadata links
+  cannot. When the tree needs a full walk, one walk answers all levels and only
+  missing records from that tree are published, together. Publishing per parent
+  rebuilt the sidebar for every branch, even after the user had left the tree.
+  Changing selection stops pagination and invalidates the pending publication.
+  Expanded rows and lineage actions have their own demand independent of selection.
+  The open session's subtree
   load is tried again after 1, 2, 4, 8, 15 and 30 seconds when it fails (a
   failed read, a record that changed twice during its read), until the session
   changes (`session-load-retry.ts`; a load that fails because the map is not

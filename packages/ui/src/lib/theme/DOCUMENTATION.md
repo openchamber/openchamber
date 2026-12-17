@@ -22,7 +22,7 @@ A theme describes its whole look as values; it carries no CSS and names no selec
 
 `themeLook.ts` turns those values into one adopted stylesheet after the app's own. Every value is typed (a colour that passed the colour check, a number in range, an enum), so the sheet needs no cleaning. The selectors it writes are internal: `data-theme-part` on the parts below, the root state attributes `data-oc-activity`, `data-oc-agent` and `data-oc-daypart` (`ThemeStateAttributes`, mounted by `SyncAppEffects` and the mini chat), and `.chat-scroll-fade`. Themes never see them, so markup may move. A state's rules hang off its root attribute, and states are written in a fixed order, daypart, agent, activity, so where two hold at once and set the same value the later wins. For a state's colors the sheet carries only the variables the state changes, compared line by line with the theme's own variable sheet; so a later state cannot set a role back to the theme's own value while an earlier state has changed it. States leave `syntax` out because chat code reads syntax variables computed from the base theme (`markdownSyntaxVars.ts`, written inline by the native transcript). The backdrop is one rule over per-layer variables (`--oc-backdrop-pattern`, `-dim`, `-dim-color`, `-image`), and each scope sets only the layers it names, so a night pattern and a busy dim hold together. `corners` sets `--oc-corners`, which every radius token and the app's fixed-radius panels multiply by. `themeBackground.ts` downloads the picture once per runtime, theme and revision into a blob URL held in `--theme-background-image`, which the backdrop layer reads; the previous picture is cleared as soon as the key changes, so it never shows under another theme.
 
-The layers right of the sidebar (the header, the rows under it, the chat `main`, the chat column, the composer-bound column, a docked context panel and the rail) paint no background of their own, so the backdrop shows through; without a theme background, the body and the outer layout paint the same `--background` as before. Only the centre variant of the context panel, which covers the chat, keeps its own fill. The chat's edge fades are painted in `--background`, so they would lie on a picture as dark strips: the look sheet hides them in every scope where it paints the backdrop (a picture, a dim layer or a pattern) or gives the chat its own fill, and only while that scope's state holds.
+Chat and context panels share the canvas fill and corner scale. The sidebar, header and rail share a tinted workspace behind them. The chat frame keeps its canvas under the artwork, including while the picture loads. The docked Work Status column tints that same picture with 40% of its own fill. The floating popover keeps its own surface so text behind it cannot show through. The look sheet hides chat edge fades when it paints the backdrop or supplies a chat fill, since the canvas fades would otherwise look like strips across the picture.
 
 ### Why a theme is values and not CSS
 
@@ -30,7 +30,7 @@ Theme CSS reached the markup through selectors, so every theme would break when 
 
 ### Why pictures go on a backdrop layer and not on the workspace
 
-The workspace (everything right of the sidebar) changes width on every frame while the sidebar or a panel animates, so a `cover` picture on it was rescaled on every frame and visibly stretched and shrank. `backdrop` (`ThemeBackdrop` in `MainLayout`, `ContextWindowLayout` and `MiniChatLayout`) is a window-wide layer anchored at the edge away from the sidebar. It is the workspace's first child, positioned and without a z-index, and every later child of the workspace is positioned, so the content paints over it. The workspace must not become a stacking context (`isolate`, a z-index, a transform): body portals such as the comment highlight in `TextSelectionMenu` sit at `z-[5]` and rely on the composer and header covering them. The animation only uncovers or hides the layer's edge, and the picture holds still. On mobile `backdrop` is the app shell in `MobileApp`, which is the size of the window already: on a tablet the inline sidebar and workspace panel resize the chat column, and they paint their own opaque background over the shell. The pin that keeps the transcript at its end width during the same animation is the same idea. Measured with `profile:toggle` on a production build, the per-frame rescale cost nothing measurable either way (no dropped frames, raster and image paint within noise against a run without a picture), so the layer is for the still picture, not for frame time.
+`ThemeBackdrop` fills the chat frame in `MainLayout` and the main area in `MiniChatLayout`. Its background is fixed to the viewport so opening a panel on either side crops the picture instead of moving or scaling it on every frame. Full-page surfaces and the detached context window have no artwork. The workspace must not become a stacking context (`isolate`, a z-index, a transform): body portals such as the comment highlight in `TextSelectionMenu` sit at `z-[5]` and rely on the composer and header covering them. On mobile `backdrop` is the app shell in `MobileApp`, which is the size of the window already: on a tablet the inline sidebar and workspace panel resize the chat column, and they paint their own opaque background over the shell.
 
 ### Theme packages
 
@@ -67,6 +67,34 @@ retain their exact authored background. Bodies and gutters use the same fill.
 `color.ts` owns alpha composition and readable text selection. A solid status foreground is not the text for a tinted alert. `readableColors.ts` computes the palette used by both `cssGenerator.ts` and the extension host snapshot, including the corrected selection foreground. The SDK receives the computed text colors as required fields and applies them directly, without a second color algorithm. Color calculations run when the theme changes, not on each button render or session update.
 
 For authoring and supported fields, see `docs/CUSTOM_THEMES.md`. Surface semantics belong to `.agents/skills/theme-system/references/tokens-and-examples.md`.
+
+### Why native backdrops tint the workspace once
+
+On Windows the transcript paints the same opaque canvas as its frame so
+Chromium can scroll it without blending the whole layer over Acrylic.
+Set `--oc-transcript-fill` to transparent when a theme or state supplies
+artwork, a chat fill, or a surface that is not known to be opaque.
+
+AppKit or Windows Acrylic blurs the desktop behind the window. The main and detached context
+windows share `WorkspaceFrame`, which clears the document backgrounds and
+marks the root directly: a root `:has()` query
+made Chromium restyle the entire document several times per panel toggle.
+The sidebar, header and rail share a single flat tint, mixed from the chat
+background and 4% foreground. The tint covers the blur at 55%
+opacity. Sticky headers stay transparent and clip the rows beneath them.
+Reduce Transparency
+restores the opaque workspace. This is independent of Linux window alpha.
+
+### Why glass boosts alpha after blur over a native backdrop
+
+Chromium composites a translucent filtered backdrop over its sharp source
+([Chromium 380416865](https://issues.chromium.org/issues/380416865),
+[Electron 39529](https://github.com/electron/electron/issues/39529)). On the
+55% workspace tint this leaves legible sidebar text under menus. Doubling
+the blurred sample's alpha clamps it to opaque without changing its RGB or
+the tint of the popup. Applying it before blur leaves sharp edges. A fully
+clear sample stays clear. The filter lives with the glass workspace, and
+its CSS reference on the root reaches portals outside the workspace.
 
 ### Why native transparency changes background tokens only
 
@@ -157,6 +185,12 @@ no `markdown.bold`. Catppuccin keeps its official Text.
 An earlier band capped dark body text at 13.6:1 and light near 9:1, with bold a
 step brighter, against after-images on near-black canvases; beside T3 Code it
 read dim and the light themes read grey, so the maintainer chose T3 Code's level.
+Built-in themes tint selected session rows in the left sidebar and active
+session tabs in the header with 13% of the surface foreground over the actual
+surface. Both use the session row's selected title colour. An opaque selection painted
+on the chat canvas can match the desktop showing through the glass. Other
+lists keep their selection pair, as do imported themes, even with the same ID.
+
 These authored choices apply to built-ins, not to existing custom theme files.
 Every built-in text role stays at 4.5:1 or more: body and secondary text on
 the canvas, sidebar and elevated surfaces, and markdown links, link hover and

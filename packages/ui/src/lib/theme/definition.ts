@@ -50,7 +50,7 @@ const rowLook = (name: string) => z.object({ background: lenient(color, `parts.s
 const parts = z.object({
   header: lenient(fill('header'), 'parts.header'),
   iconRail: lenient(fill('iconRail'), 'parts.iconRail'),
-  sidebar: lenient(z.object({ background: lenient(color, 'parts.sidebar.background'), edge: lenient(edge, 'parts.sidebar.edge') }), 'parts.sidebar'),
+  sidebar: lenient(z.object({ background: lenient(color, 'parts.sidebar.background') }), 'parts.sidebar'),
   chat: lenient(fill('chat'), 'parts.chat'),
   contextPanel: lenient(fill('contextPanel'), 'parts.contextPanel'),
   workStatus: lenient(fill('workStatus'), 'parts.workStatus'),

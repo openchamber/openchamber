@@ -37,7 +37,7 @@ that window expands, since the center already takes the room. The mode
 itself, routing and following the main window live in `lib/contextWindow`
 (`DOCUMENTATION.md` there). While a main window is detached, `MainLayout`
 mounts no zones, panes, drop overlay or fit arbiter, and keeps only the
-closed right zone, whose slot holds the work-status card. In the rail's place
+closed right zone, which coordinates Work status with the chat width pin. In the rail's place
 it shows `DetachedPanelRail`: a pressed button that brings the panel window
 to the front, and in the slot of the detach control a button that brings the
 panel back to this window, so the panel is never out of reach from the chat
@@ -49,6 +49,9 @@ the panel; in the panel window the rail's control sends it back.
   one header height: the center card takes no top gutter (the side cards
   have none), and without the desktop header the row is padded by the
   cards' bottom gutter so no card touches the window's edge.
+- With macOS vibrancy or Windows Acrylic the detached window tints its whole frame once, including the
+  titlebar, rail and empty center. Only the cards paint the opaque canvas;
+  painting the center slot would hide the native blur even with no tab open.
 - The center is a destination everywhere a zone is chosen: the zone menu
   (`ZoneMoveMenuItems`) names the bottom zone "center" there with its own
   icon, and the drop overlay labels its target the same way.
@@ -161,10 +164,12 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   newest stored save, not the event's copy, and adopts it without saving it
   back, so two windows that saved conflicting moves settle on the later one
   instead of trading them forever.
-- The right slot interpolates one width for the context panel and work-status
-  card. Card eligibility is calculated while the panel is closed too, so opening
-  has its final destination immediately. Gutters belong to card margins and
-  disappear when the slot closes; the slot establishes its own stacking context.
+- The right zone and Work status each animate their own width on the sidebar's
+  clock. The chat pin counts both, so one can replace the other without a
+  second reflow. The right and bottom zones animate from their outer gutter
+  sizes, so opening never nudges the chat the wrong way on the first frame. Avoid
+  `:has()` on the chat area to detect a panel toggle: Chromium invalidates
+  styles across the transcript before the first frame.
 - Full-page surfaces hide the chat, its floating controls, the work-status card
   and the bottom zone. Selecting a session or draft closes the page, including
   switching between drafts whose open boolean stays true. Desktop Close acts
@@ -275,6 +280,16 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
 - The titlebar control cluster mounts once above the sidebar and header. Both
   reserve its measured footprint, including overflow through scrollWidth; its
   width is capped to the sidebar so larger interface text cannot cover the chat.
+- The sidebar resize target occupies the first four pixels of the chat or left
+  panel so the sidebar scrollbar keeps its full hit area. The open sidebar
+  needs no extra gutter. Closing it restores the outer window inset.
+  It sits outside the clipped sidebar and cancels its width with a negative
+  margin, so dragging and opening use the same sidebar width.
+- The chat frame clips the theme backdrop to its own corners, including
+  the docked work-status column. The layout wrappers
+  allow the panel shadows to paint over the sidebar. The left and bottom
+  slots still clip moving content, extending only the sidebar-facing edge
+  for the shadow.
 - Sidebar content stays mounted while closed and skips rendering after its close
   animation. Only its content landmark becomes inert; the surrounding column
   keeps its accessibility state, avoiding transcript accessibility reserialization.
@@ -421,6 +436,14 @@ The file tree column's own width grip ends the same way: the tree ignores the
 pointer while that grip is held, so a release lost to another window would
 otherwise leave the tree dead until reload.
 
+### Why the context message list shares the panel scroller
+
+The summary and raw messages scroll together. Long lists measure the summary's
+offset and each mounted row, retaining expanded JSON and keyboard focus outside
+the visible range. Keeping all the previews mounted made every panel transition
+restyle thousands of elements. A closed panel stops reading message updates
+and catches up when opened.
+
 ### Why settled interactivity and not immediate inert toggles
 
 Most surfaces enter and leave inert after animation, keeping inherited restyles
@@ -438,7 +461,7 @@ zone itself activates descendant focus-visible selectors across a large tree.
 ### Why clip overflow and not a hidden scroll container
 
 The right slot clips both axes so tab reveal cannot scroll its wider hidden
-content and drag the work-status card sideways. A size data attribute conveys
+content sideways. A size data attribute conveys
 the target size without an inherited CSS variable that restyles descendants.
 The zone and its card take their size as literal widths for the same reason:
 the zone's size used to be an inherited custom property, and every expand or

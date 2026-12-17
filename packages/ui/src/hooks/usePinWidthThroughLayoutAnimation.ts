@@ -1,7 +1,7 @@
 import React from 'react';
 import { cancelWhenLayoutSettled, onLayoutAnimationStart, onWidthDragStart, runWhenLayoutSettled } from '@/lib/layoutAnimation';
 
-const ANIMATED_WIDTH_SIBLINGS = '[data-left-sidebar], [data-context-panel][data-zone-axis="width"]';
+const ANIMATED_WIDTH_SIBLINGS = '[data-left-sidebar], [data-context-panel][data-zone-axis="width"], .oc-status-host > .oc-status-column';
 
 const renderedWidthOf = (root: HTMLElement, selector: string): number | null => {
   for (const element of root.querySelectorAll<HTMLElement>(selector)) {
@@ -13,6 +13,9 @@ const renderedWidthOf = (root: HTMLElement, selector: string): number | null => 
 
 const targetWidthOf = (element: HTMLElement): number | null => {
   const declared = element.style.width;
+  if (declared.endsWith('rem')) {
+    return parseFloat(declared) * parseFloat(getComputedStyle(document.documentElement).fontSize);
+  }
   const pixels = /(-?\d+(?:\.\d+)?)px/.exec(declared);
   if (!pixels) return null;
   const width = Number(pixels[1]);

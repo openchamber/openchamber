@@ -1,4 +1,6 @@
 import React from 'react';
+import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
+import { shownRowsOf } from '@/lib/measure-shown-row';
 import type { Message, Part } from '@/lib/opencode/model';
 import { HighlightedCode } from '@/components/code/HighlightedCode';
 
@@ -420,11 +422,85 @@ const RawMessageRow = React.memo(function RawMessageRow({
   );
 });
 
-export const ContextPanelContent: React.FC = () => {
+type RawMessageListProps = Pick<RawMessageRowProps, 'timeFormatPreference' | 'onToggle' | 'onCopy'> & {
+  scrollElement: HTMLElement | null;
+  messages: SessionMessage[];
+  expanded: Record<string, boolean>;
+  copiedId: string | null;
+};
+
+function RawMessageList({ scrollElement, messages, expanded, copiedId, ...actions }: RawMessageListProps) {
+  const [margin, setMargin] = React.useState(0);
+  const [focused, setFocused] = React.useState<string | null>(null);
+  const rows = React.useMemo(() => [...messages].reverse(), [messages]);
+  const getItemKey = React.useCallback((index: number) => rows[index].info.id, [rows]);
+  const pinned = React.useMemo(() => rows.flatMap(({ info }, index) => (
+    expanded[info.id] || focused === info.id ? [index] : []
+  )), [expanded, focused, rows]);
+  const rangeExtractor = React.useCallback((range: Parameters<typeof defaultRangeExtractor>[0]) => {
+    const indexes = defaultRangeExtractor(range);
+    if (!pinned.length) return indexes;
+    return [...new Set([...indexes, ...pinned])].sort((a, b) => a - b);
+  }, [pinned]);
+  const windowed = rows.length > 64;
+  const measureList = React.useCallback((node: HTMLDivElement | null) => {
+    const content = node?.parentElement?.parentElement;
+    if (!node || !content || !scrollElement) return;
+    const update = () => {
+      if (!scrollElement.clientHeight) return;
+      setMargin(node.getBoundingClientRect().top - scrollElement.getBoundingClientRect().top + scrollElement.scrollTop);
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(content);
+    observer.observe(scrollElement);
+    update();
+    return () => observer.disconnect();
+  }, [scrollElement]);
+  const virtualizer = useVirtualizer<HTMLElement, HTMLDivElement>({
+    enabled: windowed && scrollElement !== null,
+    count: rows.length,
+    getScrollElement: () => scrollElement,
+    getItemKey,
+    ...shownRowsOf(34),
+    scrollMargin: margin,
+    overscan: 12,
+    rangeExtractor,
+  });
+  const row = (message: SessionMessage) => (
+    <RawMessageRow
+      key={message.info.id}
+      message={message}
+      isExpanded={expanded[message.info.id] === true}
+      isCopied={copiedId === message.info.id}
+      {...actions}
+    />
+  );
+  if (!windowed) return <div className="mt-2.5 space-y-1">{rows.map(row)}</div>;
+  return (
+    <div ref={measureList} className="relative mt-2.5 [overflow-anchor:none]" style={{ height: virtualizer.getTotalSize() }}>
+      {virtualizer.getVirtualItems().map(({ index, start, key }) => (
+        <div
+          key={key}
+          data-index={index}
+          ref={virtualizer.measureElement}
+          className={cn('absolute inset-x-0 top-0', index < rows.length - 1 && 'pb-1')}
+          style={{ transform: `translateY(${start - margin}px)` }}
+          onFocus={() => setFocused(rows[index].info.id)}
+          onBlur={() => setFocused(null)}
+        >
+          {row(rows[index])}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export const ContextPanelContent: React.FC<{ visible: boolean }> = ({ visible }) => {
   const { t } = useI18n();
   const inPanelHeader = useInContextPanelHeader();
   const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
   const [expandedRawMessages, setExpandedRawMessages] = React.useState<Record<string, boolean>>({});
+  const [scrollElement, setScrollElement] = React.useState<HTMLElement | null>(null);
   const [copiedRawMessageId, setCopiedRawMessageId] = React.useState<string | null>(null);
   const copyResetTimeoutRef = React.useRef<number | null>(null);
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
@@ -433,6 +509,7 @@ export const ContextPanelContent: React.FC = () => {
   const sessionMessages = useSessionMessageRecords(
     currentSessionId ?? '',
     currentSessionDirectory ?? undefined,
+    { enabled: visible },
   );
   const providers = useConfigStore((state) => state.providers);
 
@@ -562,7 +639,7 @@ export const ContextPanelContent: React.FC = () => {
   ];
 
   return (
-    <ScrollableOverlay outerClassName="h-full" className="bg-background">
+    <ScrollableOverlay ref={setScrollElement} outerClassName="h-full" className="bg-background">
       {inPanelHeader ? (
         <ContextPanelHeaderToolbar>
           <div className="flex min-w-0 flex-1 items-center ps-1.5 pe-1">
@@ -672,19 +749,15 @@ export const ContextPanelContent: React.FC = () => {
 
         <div>
           <div className="typography-micro text-muted-foreground">{t('contextSidebar.section.rawMessages')}</div>
-          <div className="mt-2.5 space-y-1">
-            {[...sessionMessages].reverse().map((message) => (
-              <RawMessageRow
-                key={message.info.id}
-                message={message}
-                isExpanded={expandedRawMessages[message.info.id] === true}
-                isCopied={copiedRawMessageId === message.info.id}
-                timeFormatPreference={timeFormatPreference}
-                onToggle={handleToggleRawMessage}
-                onCopy={handleCopyRawMessage}
-              />
-            ))}
-          </div>
+          <RawMessageList
+            scrollElement={scrollElement}
+            messages={sessionMessages}
+            expanded={expandedRawMessages}
+            copiedId={copiedRawMessageId}
+            timeFormatPreference={timeFormatPreference}
+            onToggle={handleToggleRawMessage}
+            onCopy={handleCopyRawMessage}
+          />
         </div>
       </div>
     </ScrollableOverlay>

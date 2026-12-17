@@ -16,12 +16,11 @@ interface SidebarProps {
     isOpen: boolean;
     isMobile: boolean;
     children: React.ReactNode;
-    className?: string;
     topBar?: React.ReactNode;
     peek?: SidebarPeek;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, className, topBar, peek }) => {
+export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, topBar, peek }) => {
     const { t, direction } = useI18n();
     const sidebarWidth = useUIStore((state) => state.sidebarWidth);
     const setSidebarWidth = useUIStore((state) => state.setSidebarWidth);
@@ -192,16 +191,15 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, cl
         : undefined;
 
     return (
+        <>
         <div
             ref={sidebarRef}
             data-left-sidebar=""
             data-theme-part="sidebar"
             className={cn(
-                'relative flex h-full',
+                'relative flex h-full bg-sidebar',
                 !peeking && 'overflow-hidden',
                 isResizing ? 'transition-none' : 'transition-[width,min-width,max-width] motion-reduce:transition-none',
-                'bg-sidebar',
-                className,
             )}
             style={{
                 width: `${currentWidth}px`,
@@ -213,28 +211,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, cl
                 transitionTimingFunction: LAYOUT_ANIMATION_EASING,
             }}
         >
-            {isOpen && (
-                <div
-                    className="pointer-events-none absolute inset-0 z-30 shadow-[inset_-0.5px_0_0_0_var(--oc-edge-strong)] rtl:shadow-[inset_0.5px_0_0_0_var(--oc-edge-strong)]"
-                    aria-hidden="true"
-                />
-            )}
-            {isOpen && (
-                <div
-                    className={cn(
-                        'absolute inset-e-0 top-0 z-20 h-full w-[3px] cursor-col-resize hover:bg-[var(--interactive-border)]/80 transition-colors',
-                        isResizing && 'bg-[var(--interactive-border)]'
-                    )}
-                    onPointerDown={handlePointerDown}
-                    onPointerMove={handlePointerMove}
-                    onPointerUp={handlePointerEnd}
-                    onPointerCancel={handlePointerEnd}
-                    onLostPointerCapture={handlePointerEnd}
-                    role="separator"
-                    aria-orientation="vertical"
-                    aria-label={t('sidebar.resize.leftPanelAria')}
-                />
-            )}
             <aside
                 ref={peek?.overlayRef}
                 data-sidebar-peek={peeking ? peekState : undefined}
@@ -266,5 +242,22 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, cl
                 </ScrollableOverlay>
             </aside>
         </div>
+        {isOpen && (
+            <div
+                className={cn(
+                    'oc-sidebar-resize relative z-20 shrink-0 cursor-col-resize touch-none after:absolute after:inset-y-0 after:inset-s-0 after:w-[3px] after:rounded-full after:transition-colors hover:after:bg-[var(--interactive-border)]/80',
+                    isResizing && 'after:bg-[var(--interactive-border)]'
+                )}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerEnd}
+                onPointerCancel={handlePointerEnd}
+                onLostPointerCapture={handlePointerEnd}
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={t('sidebar.resize.leftPanelAria')}
+            />
+        )}
+        </>
     );
 };
