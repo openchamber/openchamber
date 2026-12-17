@@ -503,7 +503,7 @@ set into the global scope. How the strip itself looks and behaves is in
 A cap that closes the leftmost pinned tab to make room for a new one closes,
 without a word, the long-running session the user keeps coming back to. It made
 sense while every opened session got a tab. With the preview tab only a send, a
-double-click, a drag or a new session pins one, so the set grows only as the
+double-click, a drag, the session menu's New tab or a new session pins one, so the set grows only as the
 user works. A set holds ids only, and the strip scrolls when its tabs overflow.
 Deletion cleanup (`sync/session-deletion-cleanup.ts`) drops a deleted
 session's id from the global set and from every set of the server it was

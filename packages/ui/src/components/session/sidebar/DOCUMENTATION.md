@@ -2010,8 +2010,8 @@ added to the menu reaches every surface at once.
 
 The menu reads top to bottom as: where else to open it, its name, how it is
 marked and where it lives, what leaves the app, and removal. Similar items
-share a submenu only when there are two or more of them: `Open in` (side
-panel, Mini Chat, run overview) and `Export` (Markdown and extension actions)
+share a submenu only when there are two or more of them: `Open in` (new
+tab, side panel, Mini Chat, run overview) and `Export` (Markdown and extension actions)
 fall back to a plain item when only one applies, because a submenu of one only
 adds a hover. In VS Code's opt-in session-tab mode, the run overview opens in
 a member session's editor tab; a run row with a fusion opens its chat tab.
@@ -2023,9 +2023,9 @@ members, as the run itself does; the survivor Keep leaves has no run to show.
 A session row's menu is already as long as it should be. A new session-level
 action goes where actions of its kind already live, such as the chat's
 work-status panel (`components/chat/work-status/`), and not into the row menu;
-a "Link PR" entry there was turned down for this reason. Keep warm, and Take
-over on an agent's worker session only, are the items added since, because the
-maintainer asked for those placements. Add a menu
+a "Link PR" entry there was turned down for this reason. Keep warm, Take
+over on an agent's worker session only, and New tab under `Open in` are the
+items added since, because the maintainer asked for those placements. Add a menu
 item only when the maintainer asks for that placement.
 
 ### Hierarchy ideas that were tried and rejected

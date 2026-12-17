@@ -79,6 +79,11 @@ shortcut opens the same field there; only the chat header on screen takes it,
 so the compact layout's chat header, mounted behind the sessions list, and a
 new-session draft decline it.
 
+- A click in the session list opens a preview tab that the next click
+  replaces. The session menu's "Open in → New tab" opens the session as a kept
+  tab, the same as a double-click on the preview tab or a sent message; the
+  item hides when the session already has a kept tab in the tab set on
+  screen; for a session kept in another project's set it switches to that tab.
 - The store keeps ids and order only. An id whose session is not in the
   loaded list stays stored and does not render, so a partial session list
   never destroys the working set.

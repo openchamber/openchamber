@@ -34,6 +34,8 @@ export const sessionMenuHintsI18n = {
     'sessions.sidebar.session.menu.openInSidePanelTarget': 'Side panel',
     'sessions.sidebar.session.menu.openInMiniChatTarget': 'Mini Chat window',
     'sessions.sidebar.session.menu.openInRunOverviewTarget': 'Run overview',
+    'sessions.sidebar.session.menu.openInNewTabTarget': 'New tab',
+    'sessions.sidebar.session.menuHint.openInNewTab': 'Open this chat in a tab of its own that stays open when you pick another chat.',
   },
   de: {
     'sessions.sidebar.session.menuHint.copySessionLink': "Kopiert einen Link, der diese Sitzung in OpenChamber öffnet. In eine Nachricht eingefügt, verweist er auf die Sitzung.",
@@ -69,6 +71,8 @@ export const sessionMenuHintsI18n = {
     'sessions.sidebar.session.menu.openInSidePanelTarget': 'Seitenleiste',
     'sessions.sidebar.session.menu.openInMiniChatTarget': 'Mini Chat-Fenster',
     'sessions.sidebar.session.menu.openInRunOverviewTarget': 'Laufübersicht',
+    'sessions.sidebar.session.menu.openInNewTabTarget': 'Neuer Tab',
+    'sessions.sidebar.session.menuHint.openInNewTab': 'Öffnet diesen Chat in einem eigenen Tab, der offen bleibt, wenn du einen anderen Chat wählst.',
   },
   fr: {
     'sessions.sidebar.session.menuHint.copySessionLink': "Copie un lien qui ouvre cette session dans OpenChamber. Collez-le dans un message pour mentionner la session.",
@@ -104,6 +108,8 @@ export const sessionMenuHintsI18n = {
     'sessions.sidebar.session.menu.openInSidePanelTarget': 'Panneau latéral',
     'sessions.sidebar.session.menu.openInMiniChatTarget': 'Mini-fenêtre de discussion',
     'sessions.sidebar.session.menu.openInRunOverviewTarget': 'Aperçu de l\'exécution',
+    'sessions.sidebar.session.menu.openInNewTabTarget': 'Nouvel onglet',
+    'sessions.sidebar.session.menuHint.openInNewTab': 'Ouvre ce chat dans son propre onglet, qui reste ouvert quand vous choisissez un autre chat.',
   },
   nl: {
     'sessions.sidebar.session.menuHint.copySessionLink': "Kopieert een link die deze sessie in OpenChamber opent. Plak hem in een bericht om naar de sessie te verwijzen.",
@@ -139,6 +145,8 @@ export const sessionMenuHintsI18n = {
     'sessions.sidebar.session.menu.openInSidePanelTarget': 'Zijpaneel',
     'sessions.sidebar.session.menu.openInMiniChatTarget': 'Mini Chat-venster',
     'sessions.sidebar.session.menu.openInRunOverviewTarget': 'Uitvoeringsoverzicht',
+    'sessions.sidebar.session.menu.openInNewTabTarget': 'Nieuw tabblad',
+    'sessions.sidebar.session.menuHint.openInNewTab': 'Opent deze chat in een eigen tabblad dat open blijft als je een andere chat kiest.',
   },
   es: {
     'sessions.sidebar.session.menuHint.copySessionLink': "Copia un enlace que abre esta sesión en OpenChamber. Pégalo en un mensaje para mencionar la sesión.",
@@ -174,6 +182,8 @@ export const sessionMenuHintsI18n = {
     'sessions.sidebar.session.menu.openInSidePanelTarget': 'Panel lateral',
     'sessions.sidebar.session.menu.openInMiniChatTarget': 'Ventana Mini Chat',
     'sessions.sidebar.session.menu.openInRunOverviewTarget': 'Resumen de la ejecución',
+    'sessions.sidebar.session.menu.openInNewTabTarget': 'Nueva pestaña',
+    'sessions.sidebar.session.menuHint.openInNewTab': 'Abre este chat en su propia pestaña, que sigue abierta cuando eliges otro chat.',
   },
   ja: {
     'sessions.sidebar.session.menuHint.copySessionLink': "このセッションをOpenChamberで開くリンクをコピーします。メッセージに貼ると、このセッションを参照できます。",
@@ -209,6 +219,8 @@ export const sessionMenuHintsI18n = {
     'sessions.sidebar.session.menu.openInSidePanelTarget': 'サイドパネル',
     'sessions.sidebar.session.menu.openInMiniChatTarget': 'Mini Chatウィンドウ',
     'sessions.sidebar.session.menu.openInRunOverviewTarget': '実行の概要',
+    'sessions.sidebar.session.menu.openInNewTabTarget': '新しいタブ',
+    'sessions.sidebar.session.menuHint.openInNewTab': 'このチャットを専用のタブで開きます。別のチャットを選んでもタブは残ります。',
   },
   'pt-BR': {
     'sessions.sidebar.session.menuHint.copySessionLink': "Copia um link que abre esta sessão no OpenChamber. Cole-o em uma mensagem para mencionar a sessão.",
@@ -244,6 +256,8 @@ export const sessionMenuHintsI18n = {
     'sessions.sidebar.session.menu.openInSidePanelTarget': 'Painel lateral',
     'sessions.sidebar.session.menu.openInMiniChatTarget': 'Janela Mini Chat',
     'sessions.sidebar.session.menu.openInRunOverviewTarget': 'Visão geral da execução',
+    'sessions.sidebar.session.menu.openInNewTabTarget': 'Nova aba',
+    'sessions.sidebar.session.menuHint.openInNewTab': 'Abre este chat em uma aba própria, que continua aberta quando você escolhe outro chat.',
   },
   uk: {
     'sessions.sidebar.session.menuHint.copySessionLink': "Копіює посилання, яке відкриває цю сесію в OpenChamber. Встав його в повідомлення, щоб згадати сесію.",
@@ -279,6 +293,8 @@ export const sessionMenuHintsI18n = {
     'sessions.sidebar.session.menu.openInSidePanelTarget': 'Бічна панель',
     'sessions.sidebar.session.menu.openInMiniChatTarget': 'Вікно Mini Chat',
     'sessions.sidebar.session.menu.openInRunOverviewTarget': 'Огляд запуску',
+    'sessions.sidebar.session.menu.openInNewTabTarget': 'Нова вкладка',
+    'sessions.sidebar.session.menuHint.openInNewTab': 'Відкриває цей чат в окремій вкладці, яка лишається, коли ви обираєте інший чат.',
   },
   ko: {
     'sessions.sidebar.session.menuHint.copySessionLink': "OpenChamber에서 이 세션을 여는 링크를 복사합니다. 메시지에 붙여 넣으면 이 세션을 언급할 수 있습니다.",
@@ -314,6 +330,8 @@ export const sessionMenuHintsI18n = {
     'sessions.sidebar.session.menu.openInSidePanelTarget': '사이드 패널',
     'sessions.sidebar.session.menu.openInMiniChatTarget': 'Mini Chat 창',
     'sessions.sidebar.session.menu.openInRunOverviewTarget': '실행 개요',
+    'sessions.sidebar.session.menu.openInNewTabTarget': '새 탭',
+    'sessions.sidebar.session.menuHint.openInNewTab': '이 채팅을 별도 탭으로 엽니다. 다른 채팅을 골라도 탭이 남아 있습니다.',
   },
   pl: {
     'sessions.sidebar.session.menuHint.copySessionLink': "Kopiuje link, który otwiera tę sesję w OpenChamber. Wklej go do wiadomości, żeby wspomnieć o sesji.",
@@ -349,6 +367,8 @@ export const sessionMenuHintsI18n = {
     'sessions.sidebar.session.menu.openInSidePanelTarget': 'Panel boczny',
     'sessions.sidebar.session.menu.openInMiniChatTarget': 'Okno Mini Chat',
     'sessions.sidebar.session.menu.openInRunOverviewTarget': 'Przegląd uruchomienia',
+    'sessions.sidebar.session.menu.openInNewTabTarget': 'Nowa karta',
+    'sessions.sidebar.session.menuHint.openInNewTab': 'Otwiera ten czat we własnej karcie, która zostaje otwarta, gdy wybierzesz inny czat.',
   },
   'zh-CN': {
     'sessions.sidebar.session.menuHint.copySessionLink': "复制一个在 OpenChamber 中打开此会话的链接。粘贴到消息中即可提及该会话。",
@@ -384,6 +404,8 @@ export const sessionMenuHintsI18n = {
     'sessions.sidebar.session.menu.openInSidePanelTarget': '侧边面板',
     'sessions.sidebar.session.menu.openInMiniChatTarget': 'Mini Chat 窗口',
     'sessions.sidebar.session.menu.openInRunOverviewTarget': '运行概览',
+    'sessions.sidebar.session.menu.openInNewTabTarget': '新标签页',
+    'sessions.sidebar.session.menuHint.openInNewTab': '在单独的标签页中打开此聊天，选择其他聊天时它仍保持打开。',
   },
   'zh-TW': {
     'sessions.sidebar.session.menuHint.copySessionLink': "複製一個在 OpenChamber 中開啟此會話的連結。貼到訊息中即可提及該會話。",
@@ -419,6 +441,8 @@ export const sessionMenuHintsI18n = {
     'sessions.sidebar.session.menu.openInSidePanelTarget': '側邊面板',
     'sessions.sidebar.session.menu.openInMiniChatTarget': 'Mini Chat 視窗',
     'sessions.sidebar.session.menu.openInRunOverviewTarget': '執行概覽',
+    'sessions.sidebar.session.menu.openInNewTabTarget': '新分頁',
+    'sessions.sidebar.session.menuHint.openInNewTab': '在獨立的分頁中開啟此聊天，選擇其他聊天時它仍會保持開啟。',
   },
   tr: {
     'sessions.sidebar.session.menuHint.copySessionLink': "Bu session’ı OpenChamber’da açan bir bağlantı kopyalar. Session’dan bahsetmek için bir mesaja yapıştır.",
@@ -454,6 +478,8 @@ export const sessionMenuHintsI18n = {
     'sessions.sidebar.session.menu.openInSidePanelTarget': 'Yan panel',
     'sessions.sidebar.session.menu.openInMiniChatTarget': 'Mini Sohbet Penceresi',
     'sessions.sidebar.session.menu.openInRunOverviewTarget': 'Çalıştırma özeti',
+    'sessions.sidebar.session.menu.openInNewTabTarget': 'Yeni sekme',
+    'sessions.sidebar.session.menuHint.openInNewTab': 'Bu sohbeti kendi sekmesinde açar; başka bir sohbet seçtiğinde sekme açık kalır.',
   },
   ar: {
     'sessions.sidebar.session.menuHint.copySessionLink': "نسخ رابط يفتح هذه الجلسة في OpenChamber. الصقه في رسالة للإشارة إلى الجلسة.",
@@ -489,6 +515,8 @@ export const sessionMenuHintsI18n = {
     'sessions.sidebar.session.menu.openInSidePanelTarget': 'اللوحة الجانبية',
     'sessions.sidebar.session.menu.openInMiniChatTarget': 'نافذة محادثة مصغّرة',
     'sessions.sidebar.session.menu.openInRunOverviewTarget': 'نظرة عامة على التشغيل',
+    'sessions.sidebar.session.menu.openInNewTabTarget': 'علامة تبويب جديدة',
+    'sessions.sidebar.session.menuHint.openInNewTab': 'فتح هذه المحادثة في علامة تبويب خاصة بها تبقى مفتوحة عند اختيار محادثة أخرى.',
   },
   he: {
     'sessions.sidebar.session.menuHint.copySessionLink': "העתקת קישור שפותח את ההפעלה הזו ב-OpenChamber. הדבק אותו בהודעה כדי להפנות להפעלה.",
@@ -524,6 +552,8 @@ export const sessionMenuHintsI18n = {
     'sessions.sidebar.session.menu.openInSidePanelTarget': 'חלונית הצד',
     'sessions.sidebar.session.menu.openInMiniChatTarget': 'חלון מיני צ\'אט',
     'sessions.sidebar.session.menu.openInRunOverviewTarget': 'סקירת הרצה',
+    'sessions.sidebar.session.menu.openInNewTabTarget': 'כרטיסייה חדשה',
+    'sessions.sidebar.session.menuHint.openInNewTab': 'פתיחת הצ\'אט הזה בכרטיסייה משלו שנשארת פתוחה כשבוחרים צ\'אט אחר.',
   },
   it: {
     'sessions.sidebar.session.menuHint.copySessionLink': "Copia un link che apre questa sessione in OpenChamber. Incollalo in un messaggio per citare la sessione.",
@@ -559,6 +589,8 @@ export const sessionMenuHintsI18n = {
     'sessions.sidebar.session.menu.openInSidePanelTarget': "Pannello laterale",
     'sessions.sidebar.session.menu.openInMiniChatTarget': "Finestra Mini Chat",
     'sessions.sidebar.session.menu.openInRunOverviewTarget': "Panoramica esecuzioni",
+    'sessions.sidebar.session.menu.openInNewTabTarget': 'Nuova scheda',
+    'sessions.sidebar.session.menuHint.openInNewTab': 'Apri questa chat in una scheda tutta sua, che resta aperta quando scegli un\'altra chat.',
   },
   gl: {
     'sessions.sidebar.session.menuHint.copySessionLink': "Copia unha ligazón que abre esta sesión en OpenChamber. Pégaa nunha mensaxe para mencionar a sesión.",
@@ -594,5 +626,7 @@ export const sessionMenuHintsI18n = {
     "sessions.sidebar.session.menu.openInSidePanelTarget": "Panel lateral",
     "sessions.sidebar.session.menu.openInMiniChatTarget": "Ventá de Mini Chat",
     "sessions.sidebar.session.menu.openInRunOverviewTarget": "Resumo da execución",
+    "sessions.sidebar.session.menu.openInNewTabTarget": "Nova lapela",
+    "sessions.sidebar.session.menuHint.openInNewTab": "Abre este chat nunha lapela propia, que segue aberta cando escolles outro chat.",
   },
 } as const;

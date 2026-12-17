@@ -46,6 +46,16 @@ describe('useSessionTabsStore', () => {
     expect(state().pinOnOpenIds).toEqual([]);
   });
 
+  test('a pin asked for in another scope keeps the preview tab that scope already has', () => {
+    useSessionTabsStore.setState({ scope: 'rt|/one', tabIds: ['a'], previewTabId: 'a', sets: { 'rt|/two': { tabIds: ['b', 'moved'], previewTabId: 'moved' } } });
+    state().pinTab('moved');
+    state().enterScope('rt|/two', () => []);
+    state().ensureTab('moved');
+    expect(state().tabIds).toEqual(['b', 'moved']);
+    expect(state().previewTabId).toBeNull();
+    expect(state().pinOnOpenIds).toEqual([]);
+  });
+
   test('dragging the preview tab pins it', () => {
     useSessionTabsStore.setState({ tabIds: ['a', 'b'], previewTabId: 'b' });
     state().reorderTabs('b', 'a');
