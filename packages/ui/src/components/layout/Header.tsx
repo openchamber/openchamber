@@ -59,7 +59,7 @@ import { Button } from '@/components/ui/button';
 import { useMultiRunTitle } from '@/lib/multirun/useMultiRuns';
 import { titlebarControlsWidthReaderRef } from './titlebarControlsWidth';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
-import { LAYOUT_ANIMATION_EASING } from '@/lib/layoutAnimation';
+import { SIDEBAR_SPACER_SPRING } from '@/lib/motion/panelSpring';
 import { findWorktreeHoldingDirectory } from '@/lib/worktrees/worktreePaths';
 
 const normalize = (value: string): string => {
@@ -756,13 +756,13 @@ export const Header: React.FC = () => {
       <div
         aria-hidden
         className="shrink-0 self-stretch transition-[width] motion-reduce:transition-none"
-        style={{ width: headerInsetSpacerWidth, transitionDuration: `${layoutAnimationMs}ms`, transitionTimingFunction: LAYOUT_ANIMATION_EASING }}
+        style={{ width: headerInsetSpacerWidth, transitionDuration: layoutAnimationMs > 0 ? `${SIDEBAR_SPACER_SPRING.durationMs}ms` : '0ms', transitionTimingFunction: SIDEBAR_SPACER_SPRING.easing }}
       />
       <div
         ref={titlebarControlsWidthReaderRef}
         aria-hidden
         className="app-region-no-drag shrink-0 self-stretch transition-[width] motion-reduce:transition-none"
-        style={{ width: headerControlsSpacerWidth, transitionDuration: `${layoutAnimationMs}ms`, transitionTimingFunction: LAYOUT_ANIMATION_EASING }}
+        style={{ width: headerControlsSpacerWidth, transitionDuration: layoutAnimationMs > 0 ? `${SIDEBAR_SPACER_SPRING.durationMs}ms` : '0ms', transitionTimingFunction: SIDEBAR_SPACER_SPRING.easing }}
       />
       <div className="flex min-w-0 flex-1 items-center">
         {activeSurfaceHeader ? (

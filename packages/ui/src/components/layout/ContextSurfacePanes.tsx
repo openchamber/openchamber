@@ -56,11 +56,13 @@ import { ZonePane } from './ZonePane';
 import { guestPaneVisibility } from './guestPaneVisibility';
 import { PauseClock } from '@/components/ui/pause-clock';
 
-const GitView = React.memo(lazyWithChunkRecovery(() => import('@/components/views/GitView').then((m) => ({ default: m.GitView }))));
-const WalkthroughView = React.memo(lazyWithChunkRecovery(() => import('@/components/views/walkthrough/WalkthroughView').then((m) => ({ default: m.WalkthroughView }))));
-const DiffView = React.memo(lazyWithChunkRecovery(() => import('@/components/views/DiffView').then((m) => ({ default: m.DiffView }))));
-const FilesView = React.memo(lazyWithChunkRecovery(() => import('@/components/views/FilesView').then((m) => ({ default: m.FilesView }))));
-const GuestPanelContent = React.memo(lazyWithChunkRecovery(() => import('./GuestPanelContent').then((module) => ({ default: module.GuestPanelContent }))));
+import { loadDiffView, loadFilesView, loadGitView, loadGuestPanelContent, loadWalkthroughView } from './contextSurfaceLoaders';
+
+const GitView = React.memo(lazyWithChunkRecovery(loadGitView));
+const WalkthroughView = React.memo(lazyWithChunkRecovery(loadWalkthroughView));
+const DiffView = React.memo(lazyWithChunkRecovery(loadDiffView));
+const FilesView = React.memo(lazyWithChunkRecovery(loadFilesView));
+const GuestPanelContent = React.memo(lazyWithChunkRecovery(loadGuestPanelContent));
 const MemoTerminalView = React.memo(TerminalView);
 
 type PanelBrowserTab = {
@@ -130,14 +132,15 @@ export const ContextSurfacePanes: React.FC = () => {
     right: useOpenWhenSettled(zones.right.isOpen),
     bottom: useOpenWhenSettled(zones.bottom.isOpen),
   };
-  const zoneMountedRef = React.useRef({ dir: directoryKey, left: settledOpen.left, right: settledOpen.right, bottom: settledOpen.bottom });
-  if (zoneMountedRef.current.dir !== directoryKey) {
-    zoneMountedRef.current = { dir: directoryKey, left: settledOpen.left, right: settledOpen.right, bottom: settledOpen.bottom };
+  const surfaceMountedRef = React.useRef<{ dir: string; modes: Set<string> }>({ dir: directoryKey, modes: new Set() });
+  if (surfaceMountedRef.current.dir !== directoryKey) {
+    surfaceMountedRef.current = { dir: directoryKey, modes: new Set() };
   }
   for (const z of ['left', 'right', 'bottom'] as const) {
-    if (settledOpen[z]) zoneMountedRef.current[z] = true;
+    const mode = zones[z].activeTab?.mode;
+    if (zones[z].isOpen && mode) surfaceMountedRef.current.modes.add(mode);
   }
-  const paneReady = (zone: ContextZone): boolean => zoneMountedRef.current[zone];
+  const paneReady = (mode: string): boolean => surfaceMountedRef.current.modes.has(mode);
   const interactive = {
     left: isZoneExposed(zones.left.isOpen, settledOpen.left, zones.left.activeTab?.mode),
     right: isZoneExposed(zones.right.isOpen, settledOpen.right, zones.right.activeTab?.mode),
@@ -434,7 +437,7 @@ export const ContextSurfacePanes: React.FC = () => {
           ) : hasOpenEditorFile || !contextEditorTreeVisible ? (
             <div className={cn('h-full min-w-0 flex-1', hasOpenEditorFile && !showsEditor && 'hidden')}>
               {hasOpenEditorFile ? (
-                paneReady(fileZone.zone) ? <React.Suspense fallback={null}><FilesView visible={!contentHidden(fileZone.zone) && isFileTabActive && showsEditor} onCloseFile={handleCloseEditorFile} /></React.Suspense> : null
+                paneReady('file') ? <React.Suspense fallback={null}><FilesView visible={!contentHidden(fileZone.zone) && isFileTabActive && showsEditor} onCloseFile={handleCloseEditorFile} /></React.Suspense> : null
               ) : (
                 <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
                   <Icon name="file-code" className="h-12 w-12 text-muted-foreground/50" />
@@ -446,7 +449,7 @@ export const ContextSurfacePanes: React.FC = () => {
           ) : null}
           {spacePreparing || folderGonePane ? null : (
             <EditorTreeColumn visible={contextEditorTreeVisible} fill={!showsEditor} stretch={fileZone.zone === 'bottom'} side={fileTreeSide}>
-              {paneReady(fileZone.zone) ? <SidebarFilesTree visible={contextEditorTreeVisible && fileZone.isOpen && isFileTabActive} /> : null}
+              {paneReady('file') ? <SidebarFilesTree visible={contextEditorTreeVisible && fileZone.isOpen && isFileTabActive} /> : null}
             </EditorTreeColumn>
           )}
         </ZonePane>
@@ -511,7 +514,7 @@ export const ContextSurfacePanes: React.FC = () => {
         >
           <React.Suspense fallback={null}>
             <ContextPanelHeaderSlotProvider value={headerSlotFor(gitZone.zone, gitZone.activeTab?.id === gitTab.id)}>
-              {folderGonePane ?? (paneReady(gitZone.zone) ? <GitView
+              {folderGonePane ?? (paneReady('git') ? <GitView
                 isActive={gitZone.isOpen && gitZone.activeTab?.id === gitTab.id}
                 diffScope={gitTab.diffScope ?? (gitTab.stagedDiff ? 'staged' : null)}
                 onDiffScopeChange={handleGitScopeChange}
@@ -535,7 +538,7 @@ export const ContextSurfacePanes: React.FC = () => {
           >
             <React.Suspense fallback={null}>
               <ContextPanelHeaderSlotProvider value={headerSlotFor(diffZone.zone, active)}>
-                {folderGonePane && !tab.targetDirectory ? folderGonePane : spacePreparing && !tab.targetDirectory ? <SpacePreparing /> : paneReady(diffZone.zone) ? <DiffView
+                {folderGonePane && !tab.targetDirectory ? folderGonePane : spacePreparing && !tab.targetDirectory ? <SpacePreparing /> : paneReady('diff') ? <DiffView
                   directory={tab.targetDirectory ?? draftSpaceDirectory}
                   visible={diffZone.isOpen && active}
                   hideStackedFileSidebar
