@@ -140,9 +140,11 @@ function SettingsPageNavItem(props: {
       <View class="pointer-events-none min-w-0 shrink flex-row items-center gap-2.5 sm:gap-2">
         {props.page.slug === "mcp" ? <McpIcon class="size-[18px] shrink-0 sm:size-4" />
           : props.page.icon ? <Image src={icons[props.page.icon]} class="size-[18px] shrink-0 tint-current sm:size-4" accessibilityElementsHidden /> : null}
-        <Text class={`min-w-0 shrink truncate ${props.mobile ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]"} font-normal ${props.selected ? "text-interactive-selection-foreground" : "text-foreground"}`}>{pageTitle(props.page.slug)}</Text>
-        {props.page.slug === "tunnel" ? <SettingsBadge>{t("settings.view.badge.beta")}</SettingsBadge> : null}
-        {props.isNew ? <SettingsBadge>{t("settings.view.badge.new")}</SettingsBadge> : null}
+        <View class="min-w-0 shrink flex-row items-center gap-1.5">
+          <Text class={`min-w-0 shrink truncate ${props.mobile ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]"} font-normal ${props.selected ? "text-interactive-selection-foreground" : "text-foreground"}`}>{pageTitle(props.page.slug)}</Text>
+          {props.page.slug === "tunnel" ? <SettingsBadge>{t("settings.view.badge.beta")}</SettingsBadge> : null}
+          {props.isNew ? <SettingsBadge>{t("settings.view.badge.new")}</SettingsBadge> : null}
+        </View>
       </View>
     </View>
   );
