@@ -136,7 +136,7 @@ beforeEach(async () => {
             return player;
         },
     });
-    URL.createObjectURL = () => 'blob:settings-preview';
+    URL.createObjectURL = mock(() => 'blob:settings-preview');
     URL.revokeObjectURL = (url: string) => { revoked.push(url); };
     host = document.createElement('div');
     document.body.append(host);
@@ -152,15 +152,16 @@ afterEach(async () => {
     URL.revokeObjectURL = originalRevokeURL;
 });
 
-test('Settings Stop during fetch prevents late playback and releases the prepared audio', async () => {
+test('Settings Stop during fetch prevents late audio allocation and playback', async () => {
     await clickPreview();
     expect(requests).toEqual([{ path: '/api/tts/speak', method: 'POST' }]);
     expect(previewButton().querySelector('[data-icon="stop"]')).not.toBeNull();
     await clickPreview();
     await respond();
     expect(playCalls).toBe(0);
-    expect(players[0].getAttribute('src')).toBeNull();
-    expect(revoked).toEqual(['blob:settings-preview']);
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(players).toHaveLength(0);
+    expect(revoked).toEqual([]);
     expect(previewButton().querySelector('[data-icon="play"]')).not.toBeNull();
 });
 

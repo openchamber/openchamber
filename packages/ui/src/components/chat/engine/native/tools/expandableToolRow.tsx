@@ -422,7 +422,7 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
 
         syncAttribute(headerNode, 'aria-expanded', script ? String(expanded) : undefined);
         syncAttribute(body, 'aria-hidden', String(!expanded));
-        body.inert = !expanded;
+        body.inert = isExecuteTool(current.part.tool) && !expanded;
         const height = expanded ? 'auto' : '0px';
         const overflow = expanded ? 'visible' : 'hidden';
         if (!motion && body.style.height !== height) body.style.height = height;
