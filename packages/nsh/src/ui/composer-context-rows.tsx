@@ -9,6 +9,7 @@ import { isWholeFileComment } from "@/components/comments/wholeFileComment";
 import { readBrowserAnnotationPrompt, withoutBrowserAnnotationComment, withoutBrowserAnnotationScreenshot } from "@/lib/browser/annotationPrompt";
 import type { ChatQuoteAnchor } from "@/lib/chatQuoteAnchorContract";
 import type { DiffCommentOrigin } from "@/lib/diffCommentOrigin";
+import { dominantTextDirection } from "@/lib/i18n/textDirection";
 import { chatQuoteExcerpt, quoteDisplayText } from "@/lib/messages/quoteDisplayText";
 import { changeRequestCopy } from "@/lib/source-control/changeRequestCopy";
 import type { ChangeRequestTerm } from "@/lib/source-control/providers/descriptor";
@@ -91,6 +92,8 @@ const basename = (path: string): string => {
 };
 
 const firstLine = (text: string): string => text.trim().split("\n")[0] ?? "";
+
+const textDirection = (text: string) => dominantTextDirection(text.match(/\p{L}/u)?.[0]);
 
 const location = (file: string, start: number, end: number): string => {
   if (start <= 0) return file;
@@ -264,25 +267,26 @@ function DraftRow(props: DraftRowProps) {
               accessibilityLabel={props.openSourceLabel}
               onPress={() => props.onOpenSource?.()}
             >
-              <Text class="min-w-0 truncate text-muted-foreground underline-offset-2 hover:underline">{props.view.snippet}</Text>
+              <Text class="min-w-0 truncate text-muted-foreground underline-offset-2 hover:underline" style={{ direction: textDirection(props.view.snippet) }}>{props.view.snippet}</Text>
             </View>
           </If>
           <If when={!(props.phoneLayout && props.onOpenSource) && !(props.phoneLayout && hasComment())}>
             <Text
               testID={id("snippet")}
               class={cx("min-w-0 truncate text-muted-foreground", props.view.editable ? "max-w-[45%] shrink-0" : "flex-1")}
+              style={{ direction: textDirection(props.view.snippet) }}
             >
               {props.view.snippet}
             </Text>
           </If>
           <If when={props.view.editable && hasComment()}>
-            <View testID={id("comment")} class="flex min-w-0 flex-1 items-center overflow-hidden whitespace-pre text-foreground">
+            <View testID={id("comment")} class="flex min-w-0 flex-1 items-center overflow-hidden whitespace-pre text-foreground" style={{ direction: textDirection(firstLine(props.view.comment)) }}>
               <Each of={commentParts()} key="index">
                 {(node, index) => {
                   const part = node();
                   if (!isTextNode(part)) return <View class="flex min-w-[2.5rem] shrink">{part}</View>;
                   return (
-                    <Text class={cx("min-w-0 truncate whitespace-pre", index() < commentParts().length - 1 && "shrink-0 max-w-[60%]")}>
+                    <Text class={cx("min-w-0 truncate whitespace-pre", index() < commentParts().length - 1 ? "shrink-0 max-w-[60%]" : "shrink")}>
                       {part}
                     </Text>
                   );
