@@ -26,7 +26,7 @@ export function ScheduledTaskProjectSortMenu({ show, label, className }: { show:
   const setProjectSortOrder = useSessionDisplayStore((state) => state.setProjectSortOrder);
 
   if (!show) {
-    return null;
+    return label ? <span className="typography-meta text-muted-foreground">{label}</span> : null;
   }
 
   const currentLabelKey = PROJECT_SORT_OPTIONS.find(([order]) => order === projectSortOrder)?.[1]
