@@ -63,7 +63,7 @@ def turn():
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            print("Another change is landing; waiting for the turn", flush=True)
+            print("Another change is landing; waiting for the turn")
             fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 
@@ -178,7 +178,7 @@ def submit(args):
             paths = git("diff", "--name-only", tip, tree).splitlines()
             if any(path.startswith("changelog/") for path in paths):
                 raise Refused("changelog/ is written only on the maintainer's request")
-            print(f"On {tip[:10]}: {len(paths)} files\n  " + "\n  ".join(paths[:40]), flush=True)
+            print(f"On {tip[:10]}: {len(paths)} files\n  " + "\n  ".join(paths[:40]))
             commit = commit_tree(tree, tip, args.message or "check")
             verify(commit, tip)
             shot = Path(tempfile.gettempdir()) / f"nsh-land-{commit[:10]}.png"
@@ -192,7 +192,7 @@ def submit(args):
                 break
             if fetch() == tip:
                 raise Refused("GitHub refused the push: " + pushed.stderr.decode(errors="replace").strip())
-            print("The branch moved meanwhile; checking again on the new tip", flush=True)
+            print("The branch moved meanwhile; checking again on the new tip")
         else:
             raise Refused("The branch moved three times in a row; run it again")
         fetch()
@@ -286,6 +286,7 @@ def real(args):
 
 
 def main():
+    sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(prog="land", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     copy = commands.add_parser("copy", help="make a private checkout of the branch tip")

@@ -942,7 +942,7 @@
     },
     "land/land.py": {
       "executable": true,
-      "sha256": "cadcfabc7c8f32cfde45eed9f9c1d844719c7a0319f2ba720c47e1cc717fda4c"
+      "sha256": "12ccc20cf887dd9458fdc3acae7f34fee86365e83783f391ad6f8a410530edd7"
     },
     "land/real-preview.mjs": {
       "executable": false,
