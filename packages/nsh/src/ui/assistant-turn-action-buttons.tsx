@@ -118,7 +118,7 @@ export function AssistantTurnActionButtons(props: AssistantTurnActionButtonsProp
             accessibilityLabel={t("chat.messageBody.tts.stopSpeaking")}
             onPress={props.stopFooterTTS}
           >
-            <Icon name="volume-up" class="size-3 text-primary-text" />
+            <Icon name="volume-up" class="size-4 text-primary-text" />
           </Button>
         </Tooltip>
       ) : null}
@@ -136,7 +136,7 @@ export function AssistantTurnActionButtons(props: AssistantTurnActionButtonsProp
                 class={cx(ICON_BUTTON, "text-muted-foreground hover:text-foreground")}
                 accessibilityLabel={t("chat.messageBody.actions.branchMenu")}
               >
-                <Icon name="chat-forward" class="size-3" />
+                <Icon name="chat-forward" class="size-4" />
               </Button>
             </Tooltip>
           )}
@@ -165,7 +165,7 @@ export function AssistantTurnActionButtons(props: AssistantTurnActionButtonsProp
             accessibilityLabel={t(props.contextPinned ? "chat.messageBody.actions.unpinContext" : "chat.messageBody.actions.pinContext")}
             onPress={() => props.onToggleContextPin?.()}
           >
-            <Icon name={props.contextPinned ? "pushpin-2-fill" : "pushpin-2"} class="size-3" />
+            <Icon name={props.contextPinned ? "pushpin-2-fill" : "pushpin-2"} class="size-4" />
           </Button>
         </Tooltip>
       ) : null}
@@ -183,7 +183,7 @@ export function AssistantTurnActionButtons(props: AssistantTurnActionButtonsProp
                 class={cx(ICON_BUTTON, "text-muted-foreground hover:text-foreground")}
                 accessibilityLabel={t("chat.messageBody.actions.moreActions")}
               >
-                <Icon name="more" class="size-3" />
+                <Icon name="more" class="size-4" />
               </Button>
             </Tooltip>
           )}
