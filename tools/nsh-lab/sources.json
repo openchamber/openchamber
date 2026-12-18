@@ -1,5 +1,9 @@
 {
   "files": {
+    ".gitattributes": {
+      "executable": false,
+      "sha256": "72a111d5e9d90afc0d2e90c1988af38edf252db40d05f1ae30eee8c1a42cf961"
+    },
     "DOCUMENTATION.md": {
       "executable": false,
       "sha256": "5ab3352ed35abd0ebc983e28fb14d3083751fa36bcafd381bc15a6b8e004685d"

@@ -1,0 +1,9 @@
+# deploy.py verifies the exact bytes recorded in sources.json.
+native/windows/build.cmd text eol=lf
+native/windows/build.ps1 text eol=lf
+native/windows/guard.ps1 text eol=lf
+native/windows/machine.ps1 text eol=lf
+native/windows/probe.ps1 text eol=lf
+native/windows/stage-caches.ps1 text eol=lf
+native/windows/swarm.ps1 text eol=lf
+native/windows/uia-target.ps1 text eol=lf
