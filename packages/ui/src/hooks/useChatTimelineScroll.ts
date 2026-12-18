@@ -45,7 +45,7 @@ import {
     type TimelineListMeasurementState,
     type TimelineScrollMode,
 } from '@/components/chat/lib/scroll/timelineScrollAnchoring';
-import { aimWaitingPageReveal, followScrollBehavior, pinEndAtRest } from '@/components/chat/lib/scroll/followScroll';
+import { aimWaitingPageReveal, followScrollBehavior, pinEndAtRest, pinEndOnEntry } from '@/components/chat/lib/scroll/followScroll';
 import {
     isFollowReleaseKey,
     isMiddleButtonPan,
@@ -893,19 +893,15 @@ export const useChatTimelineScroll = ({
                 restoredEntryKeyRef.current = currentSessionKey;
                 return () => releaseReveal?.();
             }
-            if (rebuilt && !target) scrollNode.scrollTop = scrollNode.scrollHeight - scrollNode.clientHeight;
+            if (!target) pinEndOnEntry(scrollNode, liveFollowRef.current);
         }
+        const alreadyPinned = !rebuilt && scrollNode.scrollHeight > 0 && !userOwnsScrollRef.current && modeRef.current === 'following-end';
+        if (alreadyPinned) releaseReveal?.();
         const cancelSettle = onNextFrame(() => {
-            if (!userOwnsScrollRef.current && modeRef.current === 'following-end') {
-                const end = scrollNode.scrollHeight - scrollNode.clientHeight;
-                if (end - scrollNode.scrollTop > 1) scrollNode.scrollTop = end;
-            }
-            releaseReveal?.();
+            if (!userOwnsScrollRef.current && modeRef.current === 'following-end') pinEndOnEntry(scrollNode, liveFollowRef.current);
+            if (!alreadyPinned) releaseReveal?.();
         });
-        return () => {
-            cancelSettle();
-            releaseReveal?.();
-        };
+        return () => { cancelSettle(); releaseReveal?.(); };
     }, [currentSessionKey, goToBottom, messageListRef, pinned, revealGate, scrollNode, showPositionTarget]);
 
     React.useEffect(() => {
@@ -968,6 +964,7 @@ export const useChatTimelineScroll = ({
             onStop: releaseFollowAtStop,
         });
         liveFollowRef.current = follow;
+        if (sessionIsWorkingRef.current && !userOwnsScrollRef.current && modeRef.current === 'following-end') follow.passStop();
         return () => {
             follow.dispose();
             if (liveFollowRef.current === follow) liveFollowRef.current = null;

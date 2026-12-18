@@ -69,7 +69,9 @@ const fits = (container: HTMLElement, clippedText: string | undefined, clippedTe
 };
 
 export const fitToolbar = (container: HTMLElement, { steps, clippedText, clippedTextCeilingRem, overflowSteps }: ToolbarFit = DIFF_TOOLBAR_FIT): void => {
-  for (const step of steps) container.removeAttribute(step);
+  for (const step of steps) {
+    if (container.hasAttribute(step)) container.removeAttribute(step);
+  }
   for (const step of steps) {
     if (fits(container, overflowSteps?.includes(step) ? undefined : clippedText, clippedTextCeilingRem)) return;
     container.setAttribute(step, '');

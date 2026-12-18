@@ -266,8 +266,13 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
       return;
     }
 
-    updateOverflow();
     element.addEventListener('scroll', updateOverflow, { passive: true });
+    if (!globalThis.ResizeObserver) {
+      updateOverflow();
+      return () => {
+        element.removeEventListener('scroll', updateOverflow);
+      };
+    }
     const observer = new ResizeObserver(updateOverflow);
     observer.observe(element);
 

@@ -13,6 +13,7 @@ type KeepAliveProps = {
   children: React.ReactNode;
   onBeforeHide?: () => void;
   retention?: React.ComponentType<KeepAliveRetentionProps>;
+  retainedKeysRef?: React.MutableRefObject<ReadonlySet<string>>;
 };
 
 export type KeepAliveRetentionProps = {
@@ -39,7 +40,7 @@ export class KeepAlive extends React.Component<KeepAliveProps> {
   }
 }
 
-function RetainedEntries({ cacheKey, capacity, children, retention: Retention }: KeepAliveProps) {
+function RetainedEntries({ cacheKey, capacity, children, retention: Retention, retainedKeysRef }: KeepAliveProps) {
   if (!Number.isInteger(capacity) || capacity < 1) {
     throw new Error('KeepAlive capacity must be a positive integer');
   }
@@ -61,6 +62,9 @@ function RetainedEntries({ cacheKey, capacity, children, retention: Retention }:
   }
   if (next !== entries) {
     setEntries(next);
+  }
+  if (retainedKeysRef) {
+    retainedKeysRef.current = new Set(next.map((entry) => entry.key));
   }
 
   const ordered = [...next].sort((left, right) => {

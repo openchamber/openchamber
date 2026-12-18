@@ -194,17 +194,9 @@ export const ChatViewport = React.memo(({
     const timelineRootStyle = React.useMemo((): React.CSSProperties => ({
         display: showingTranscript ? undefined : 'none',
     }), [showingTranscript]);
-    const recentRetainedKeysRef = React.useRef<string[]>([]);
-    const warmRetained = Boolean(!desktop && transcriptVisible && currentSessionKey && recentRetainedKeysRef.current.includes(currentSessionKey));
-    if (transcriptVisible && currentSessionKey) {
-        const list = recentRetainedKeysRef.current;
-        const idx = list.indexOf(currentSessionKey);
-        if (idx >= 0) list.splice(idx, 1);
-        list.push(currentSessionKey);
-        const cap = retainedTimelines();
-        if (list.length > cap) list.splice(0, list.length - cap);
-    }
-    useTimelineReveal({ timelineRootRef, scrollRef, revealGate, showingTranscript: transcriptVisible, endPinningReleased, skipSettle: sessionIsWorking || warmRetained });
+    const retainedKeysRef = React.useRef<ReadonlySet<string>>(new Set());
+    const warmRetained = Boolean(transcriptVisible && currentSessionId && retainedKeysRef.current.has(currentSessionId));
+    useTimelineReveal({ timelineRootRef, scrollRef, revealGate, showingTranscript: transcriptVisible, endPinningReleased, skipSettle: sessionIsWorking || warmRetained, skipReveal: warmRetained });
 
     const scrollContainerProps = React.useMemo(() => ({
         className: 'absolute inset-0 overflow-y-auto overflow-x-hidden z-0 chat-scroll overlay-scrollbar-target',
@@ -239,6 +231,7 @@ export const ChatViewport = React.memo(({
                         capacity={retainedTimelines()}
                         retention={desktop ? RetainedDesktopTranscript : undefined}
                         onBeforeHide={captureOutgoingPosition}
+                        retainedKeysRef={retainedKeysRef}
                     >
                         <ChatTranscriptContext.Provider value={tableExpansion}>
                             <ChatColumnSessionContext.Provider value={session}>

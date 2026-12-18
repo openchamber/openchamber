@@ -130,6 +130,14 @@ export const ContextSurfacePanes: React.FC = () => {
     right: useOpenWhenSettled(zones.right.isOpen),
     bottom: useOpenWhenSettled(zones.bottom.isOpen),
   };
+  const zoneMountedRef = React.useRef({ dir: directoryKey, left: settledOpen.left, right: settledOpen.right, bottom: settledOpen.bottom });
+  if (zoneMountedRef.current.dir !== directoryKey) {
+    zoneMountedRef.current = { dir: directoryKey, left: settledOpen.left, right: settledOpen.right, bottom: settledOpen.bottom };
+  }
+  for (const z of ['left', 'right', 'bottom'] as const) {
+    if (settledOpen[z]) zoneMountedRef.current[z] = true;
+  }
+  const paneReady = (zone: ContextZone): boolean => zoneMountedRef.current[zone];
   const interactive = {
     left: isZoneExposed(zones.left.isOpen, settledOpen.left, zones.left.activeTab?.mode),
     right: isZoneExposed(zones.right.isOpen, settledOpen.right, zones.right.activeTab?.mode),
@@ -426,7 +434,7 @@ export const ContextSurfacePanes: React.FC = () => {
           ) : hasOpenEditorFile || !contextEditorTreeVisible ? (
             <div className={cn('h-full min-w-0 flex-1', hasOpenEditorFile && !showsEditor && 'hidden')}>
               {hasOpenEditorFile ? (
-                <React.Suspense fallback={null}><FilesView visible={!contentHidden(fileZone.zone) && isFileTabActive && showsEditor} onCloseFile={handleCloseEditorFile} /></React.Suspense>
+                paneReady(fileZone.zone) ? <React.Suspense fallback={null}><FilesView visible={!contentHidden(fileZone.zone) && isFileTabActive && showsEditor} onCloseFile={handleCloseEditorFile} /></React.Suspense> : null
               ) : (
                 <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
                   <Icon name="file-code" className="h-12 w-12 text-muted-foreground/50" />
@@ -438,7 +446,7 @@ export const ContextSurfacePanes: React.FC = () => {
           ) : null}
           {spacePreparing || folderGonePane ? null : (
             <EditorTreeColumn visible={contextEditorTreeVisible} fill={!showsEditor} stretch={fileZone.zone === 'bottom'} side={fileTreeSide}>
-              <SidebarFilesTree visible={contextEditorTreeVisible && fileZone.isOpen && isFileTabActive} />
+              {paneReady(fileZone.zone) ? <SidebarFilesTree visible={contextEditorTreeVisible && fileZone.isOpen && isFileTabActive} /> : null}
             </EditorTreeColumn>
           )}
         </ZonePane>
@@ -503,12 +511,12 @@ export const ContextSurfacePanes: React.FC = () => {
         >
           <React.Suspense fallback={null}>
             <ContextPanelHeaderSlotProvider value={headerSlotFor(gitZone.zone, gitZone.activeTab?.id === gitTab.id)}>
-              {folderGonePane ?? <GitView
+              {folderGonePane ?? (paneReady(gitZone.zone) ? <GitView
                 isActive={gitZone.isOpen && gitZone.activeTab?.id === gitTab.id}
                 diffScope={gitTab.diffScope ?? (gitTab.stagedDiff ? 'staged' : null)}
                 onDiffScopeChange={handleGitScopeChange}
                 targetFilePath={gitTab.targetPath}
-              />}
+              /> : null)}
             </ContextPanelHeaderSlotProvider>
           </React.Suspense>
         </ZonePane>
@@ -527,7 +535,7 @@ export const ContextSurfacePanes: React.FC = () => {
           >
             <React.Suspense fallback={null}>
               <ContextPanelHeaderSlotProvider value={headerSlotFor(diffZone.zone, active)}>
-                {folderGonePane && !tab.targetDirectory ? folderGonePane : spacePreparing && !tab.targetDirectory ? <SpacePreparing /> : <DiffView
+                {folderGonePane && !tab.targetDirectory ? folderGonePane : spacePreparing && !tab.targetDirectory ? <SpacePreparing /> : paneReady(diffZone.zone) ? <DiffView
                   directory={tab.targetDirectory ?? draftSpaceDirectory}
                   visible={diffZone.isOpen && active}
                   hideStackedFileSidebar
@@ -538,7 +546,7 @@ export const ContextSurfacePanes: React.FC = () => {
                   onDiffScopeChange={handleDiffScopeChange}
                   targetFilePath={tab.targetPath}
                   flushContent
-                />}
+                /> : null}
               </ContextPanelHeaderSlotProvider>
             </React.Suspense>
           </ZonePane>
