@@ -1,0 +1,7 @@
+#!/bin/sh
+# Installed beside its clone. Runs the client committed at the branch tip, so it never goes stale.
+set -eu
+home=${NSH_LAND_HOME:-$HOME/.openchamber-nsh/land}
+branch=refs/remotes/origin/port/nsh
+code=$(git -C "$home/repo" show "${NSH_LAND_SOURCE:-$branch}:tools/nsh-lab/land/land.py"; printf x)
+exec /usr/bin/env python3 -c "${code%x}" "$@"

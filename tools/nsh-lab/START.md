@@ -2,6 +2,51 @@
 
 Use the lab to edit a private copy of NSH, see the change in a synthetic session, and hand a checked version to someone else. The Mac is the client. The Linux build worker (`bb`) holds the sealed source, runs the live preview, and owns the shared workspace. Gallery and replay run on their assigned Linux proof workers; native Core checks normally run on BB. The [command map](README.md) lists the other adapters.
 
+## The whole way
+
+1. Edit: in the lab's live loop ([Edit and see a frame](#edit-and-see-a-frame)) for a screen it can show, or in a landing copy for anything else.
+2. Land: one command checks, builds, opens the result in Chrome, commits, pushes and publishes ([Land a finished change](#land-a-finished-change)).
+
+The operator's Mac already has both tools: the lab in `~/.openchamber-nsh/lab` and the landing command at `~/.openchamber-nsh/land/land`. There, set `LAB=~/.openchamber-nsh/lab` and skip [First installation](#first-installation). That installed lab is older than this source and has no `deploy.py` or `integration/machine.py`; its own `START.md` describes it.
+
+## Land a finished change
+
+Run it on the Mac. It takes about two minutes plus the wait for the changes before yours, so start it as a background command and let its result wake you.
+
+```sh
+land=~/.openchamber-nsh/land/land
+```
+
+**From the lab.** Take the `delta` of your last accepted `./lab work update`:
+
+```sh
+$land submit --delta SHA256 -m "fix(nsh): what the user sees now"
+```
+
+**From a copy.** For `packages/ui`, Rust, patches, several screens, or a file someone already changed on the branch since the lab's sealed base, work in a private checkout of the current tip:
+
+```sh
+$land copy my-topic     # prints the folder; edit the files there
+cd ~/.openchamber-nsh/land/copies/my-topic
+$land check             # optional: gate, build and smoke, nothing is pushed
+$land submit -m "fix(nsh): what the user sees now"
+cd ~ && $land drop my-topic
+```
+
+`submit` takes every edit in the copy, so keep one topic per copy. After landing the copy moves to the new tip, ready for the next edit. The subject is a conventional commit; add a body after an empty line. The copy has no `node_modules`: the worker runs type-check, lint and tests.
+
+What it answers:
+
+- `Landed <commit>` and `Preview: <address>`: the change is on `origin/port/nsh` and in the preview. Open the printed screenshot and the preview, and look at your change there.
+- `FAILED <step>` with the end of its log: nothing was pushed. Fix the edit and run the same command again. With `--delta`, update in the lab first and pass the new delta.
+- `These files changed on the branch in the same places`: make a fresh copy, redo the edit there, land the copy.
+- `Another change is landing; waiting for the turn`: leave it running.
+- `<commit> is not in the preview`: the change is on the branch. Run `$land publish`.
+
+Chrome opens the page against a fixed test server, so a change to the server itself (`packages/web`) is checked only by type-check and lint here. Run it in a development instance before you land it.
+
+Never push to `port/nsh` yourself, and never edit the preview's folder on the worker. `$land status` shows the branch tip, what the preview shows and the worker's free disk. How it works is in [land/README.md](land/README.md).
+
 ## First installation
 
 Skip this section if the operator has already given you an installed Mac client and its machine map. Start at [Edit and see a frame](#edit-and-see-a-frame).

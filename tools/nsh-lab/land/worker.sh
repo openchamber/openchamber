@@ -1,0 +1,244 @@
+#!/usr/bin/env bash
+# Build-worker side of `land`. The client runs the version committed at the branch tip.
+#   worker.sh verify <commit> <parent>   gate, package and smoke one commit; leaves builds/<commit>
+#   worker.sh publish <commit>           show a verified build in the web preview
+#   worker.sh delta <sha256>             print an accepted lab delta with its file contents
+#   worker.sh status                     what the preview shows, and free disk
+# $NSH_LAND_ROOT/env.sh holds the machine's paths and toolchain (README.md, "Build worker").
+set -euo pipefail
+umask 077
+L=${NSH_LAND_ROOT:?}
+verb=${1:?verify, publish, delta or status}
+if [[ $verb != delta && $verb != status ]]; then
+  commit=${2:?commit}
+  [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full commit id" >&2; exit 64; }
+  exec 9>"$L/lock"
+  flock -n 9 || { echo "Waiting for the build that is running on the worker"; flock 9; }
+fi
+# shellcheck source=/dev/null
+. "$L/env.sh"
+app='OpenChamber NSH Test'
+
+free_gib() { df --output=avail -BG "$L" | tail -1 | tr -dc 0-9; }
+
+step() {
+  local name=$1 start=$SECONDS rc=0
+  shift
+  "$@" > "$logs/$name.log" 2>&1 < /dev/null 9>&- || rc=$?
+  if ((rc)); then
+    printf 'FAILED %s (%ss). Full log on the worker: %s\n' "$name" "$((SECONDS - start))" "$logs/$name.log"
+    grep -vE '^warn |Found [0-9]+ warnings and 0 errors|: reaches sync/.*hot path|is not in shared-modules\.json' "$logs/$name.log" | tail -60
+    return 1
+  fi
+  printf 'ok %s %ss\n' "$name" "$((SECONDS - start))"
+}
+
+# Prints how many tests of an NSH file failed; a file that did not run counts as 1000.
+nsh_failures() {
+  local out
+  out=$( (cd packages/nsh && ./scripts/nsh test "${1#packages/nsh/}") 2>&1) || true
+  grep -vE '^(warn|src/|tests/.*shared-modules)' <<< "$out" >&2
+  sed -nE 's/.* tests?: [0-9]+ passed, ([0-9]+) failed.*/\1/p' <<< "$out" | tail -1 | grep . || echo 1000
+}
+
+# The whole NSH suite takes over 13 minutes and 23 GB, so a landing runs the test files it touches.
+# Tests on the shared harness already fail on the worker, so a file may not fail more than it did
+# on the parent; a new file must pass.
+touched_tests() {
+  local file failed=0 now before
+  while IFS= read -r file; do
+    case $file in
+      packages/nsh/*.test.tsx | packages/nsh/*.test.ts)
+        now=$(nsh_failures "$file")
+        before=0
+        if ((now)) && git cat-file -e "$1:$file" 2>/dev/null; then
+          git checkout -q -f --detach "$1"
+          before=$(nsh_failures "$file")
+          git checkout -q -f --detach "$commit"
+        fi
+        if ((now > before)); then echo "FAILED TEST $file: $now failed, $before on the parent"; failed=1; fi
+        ;;
+      packages/ui/*.test.ts | packages/ui/*.test.tsx) bun test "./$file" || { echo "FAILED TEST $file"; failed=1; } ;;
+    esac
+  done < <(git diff --name-only --diff-filter=AMR "$1" "$commit")
+  return "$failed"
+}
+
+# The app script and its lazy chunks load through the page iframe only, so they leave the
+# preload list; the compressed copies of the old index go with it.
+stitch_fetch() {
+  python3 - "$1" <<'PY'
+import json, re, sys
+from pathlib import Path
+index = Path(sys.argv[1]) / "index.html"
+text = index.read_text()
+def tag(name):
+    return re.compile(r'(<script[^>]*id="' + name + r'"[^>]*>)([\s\S]*?)(</script>)')
+app = json.loads(tag("nsh-app").search(text)[2])
+lazy = {app["code"], *app.get("chunks", {}).values()}
+fetch = tag("nsh-fetch")
+kept = [item for item in json.loads(fetch.search(text)[2]) if item not in lazy]
+body = json.dumps(kept, separators=(",", ":")).replace("<", "\\u003c")
+index.write_text(fetch.sub(lambda match: match[1] + body + match[3], text, count=1))
+for suffix in (".gz", ".br"):
+    index.with_name("index.html" + suffix).unlink(missing_ok=True)
+PY
+}
+
+clean_up() {
+  stop_stand
+  rm -rf "$stage"
+}
+
+stop_stand() {
+  local pid
+  for pid in ${stand_pid:-} ${proxy_pid:-}; do kill -TERM -- "-$pid" 2>/dev/null || true; done
+  stand_pid=''
+  proxy_pid=''
+}
+
+smoke() {
+  local site=$1 stand=$L/stand port='' proxy
+  mkdir -p "$stand"
+  rm -rf "$stand/tmp"
+  rsync -a --delete --exclude '/tmp/' --exclude '/.git' "$FIXTURE/" "$stand/"
+  mkdir -p "$stand/tmp/ui-shots"
+  cp -a "$FIXTURE/tmp/ui-shots/seed-extra" "$stand/tmp/ui-shots/"
+  python3 "$FIXTURE_REBASE" "$FIXTURE/tmp/ui-shots" "$stand/tmp/ui-shots"
+  (cd "$stand" && PATH="$STAND_PATH" exec setsid node scripts/design/shots.mjs --hold-only --extra --chrome "$CHROME_BINARY") > "$logs/stand.log" 2>&1 &
+  stand_pid=$!
+  for _ in {1..120}; do
+    port=$(sed -n 's/.*holding: server http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$logs/stand.log" | tail -1)
+    [[ -z $port ]] || break
+    kill -0 "$stand_pid" || { tail -30 "$logs/stand.log"; return 1; }
+    sleep 1
+  done
+  [[ -n $port ]] || { echo "The fixture server did not start"; return 1; }
+  proxy=$(PATH="$STAND_PATH" node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
+  PATH="$STAND_PATH" setsid node "$PREVIEW_PROXY" "$proxy" "static:$site" "$port" > "$logs/proxy.log" 2>&1 &
+  proxy_pid=$!
+  for _ in {1..30}; do curl -fsS "http://127.0.0.1:$proxy/" -o /dev/null 2>/dev/null && break; sleep 0.5; done
+  PATH="$STAND_PATH" SMOKE_SCREENSHOT="$logs/app.png" node packages/nsh/scripts/test-build/web-smoke.mjs "http://127.0.0.1:$proxy/" \
+    "$stand/tmp/ui-shots/project" 'Повтор запиту спрацьовує після скасування' retry.ts README.md 'A small support inbox' | tee "$logs/verdict"
+  grep -Fxq 'VERDICT PASS' "$logs/verdict"
+}
+
+verify() {
+  local parent=$1 build=$L/builds/$commit checks lane=0 types site tree failed=0
+  [[ $parent =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full parent id" >&2; exit 64; }
+  logs=$L/logs/$commit
+  stage=$L/builds/.stage
+  rm -rf "$logs" "$stage"
+  mkdir -p "$logs"
+  if (($(free_gib) < 60)); then
+    echo "Under 60 GiB free: dropping this worker's native debug cache"
+    rm -rf "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug"
+  fi
+  (($(free_gib) >= 20)) || { echo "Under 20 GiB free on the worker; nothing was built"; exit 75; }
+  cd "$L/repo"
+  git checkout -q -f --detach "$commit"
+  git clean -fdq
+  tree=$(git rev-parse "$commit^{tree}")
+  trap clean_up EXIT
+  trap 'exit 130' INT TERM HUP
+  mkdir -p "$OPENCHAMBER_NSH_HOME/ghostty/$(sed -n 's/^const COMMIT: &str = "\([0-9a-f]*\)";$/\1/p' packages/nsh/ext/ghostty-term/build.rs)"
+  step install bun install --frozen-lockfile --ignore-scripts || exit 1
+  step packages bash -c 'bun run --cwd packages/sdk build && bun run --cwd packages/account-core build' || exit 1
+  step check-changed bun run check:changed -- --fast --base "$parent" &
+  checks=$!
+  (
+    cd packages/nsh
+    step native-check ./scripts/nsh check || exit 1
+    step types ../../node_modules/.bin/tsc --noEmit -p tsconfig.json &
+    types=$!
+    step package ./scripts/nsh package --target web --out "$stage" || { wait "$types"; exit 1; }
+    wait "$types"
+  ) || lane=1
+  wait "$checks" || failed=1
+  if ((failed || lane)); then exit 1; fi
+  step touched-tests touched_tests "$parent" || exit 1
+  # `nsh` rewrites the committed Cargo.lock with this host's unused patches.
+  git checkout -q -- .
+  site=$stage/$app
+  [[ -s $site/index.html ]] || { echo "The package has no index.html"; exit 1; }
+  stitch_fetch "$site"
+  (cd "$site" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$stage/web-files.sha256"
+  step smoke smoke "$site" || exit 1
+  stop_stand
+  printf '{"commit":"%s","parent":"%s","tree":"%s","manifest":"%s","smoke":"PASS","at":"%s"}\n' "$commit" "$parent" "$tree" \
+    "$(sha256sum "$stage/web-files.sha256" | cut -d' ' -f1)" "$(date -u +%FT%TZ)" > "$stage/receipt.json"
+  rm -rf "$build"
+  mv -T "$stage" "$build"
+  find "$L/builds" -mindepth 1 -maxdepth 1 -name '[0-9a-f]*' -printf '%T@ %p\n' | sort -rn | tail -n +6 | cut -d' ' -f2- | xargs -r rm -rf --
+  find "$L/logs" -mindepth 1 -maxdepth 1 -type d -mtime +3 -exec rm -rf {} +
+  echo "verified $commit"
+}
+
+check_site() { printf '%s  %s\n' "$2" "$1" | sha256sum --strict --quiet -c - && (cd "$3" && sha256sum --strict --quiet -c "$1"); }
+
+publish() {
+  local build=$L/builds/$commit tree manifest target stage
+  [[ -s $build/receipt.json ]] || { echo "No verified build for $commit"; exit 1; }
+  read -r tree manifest < <(python3 - "$build/receipt.json" "$commit" <<'PY'
+import json, sys
+receipt = json.load(open(sys.argv[1]))
+if receipt["commit"] != sys.argv[2] or receipt["smoke"] != "PASS":
+    sys.exit("The receipt does not confirm this commit")
+print(receipt["tree"], receipt["manifest"])
+PY
+  )
+  [[ $tree =~ ^[0-9a-f]{40}$ && $manifest =~ ^[0-9a-f]{64}$ ]]
+  check_site "$build/web-files.sha256" "$manifest" "$build/$app"
+  cd "$VIEW"
+  target=generations/$commit
+  stage=$(mktemp -d generations/.publish.XXXXXXXX)
+  # shellcheck disable=SC2064
+  trap "rm -rf -- '$VIEW/$stage'" EXIT
+  if [[ ! -d $target ]]; then
+    mkdir "$stage/next"
+    cp -a --reflink=auto "$build/$app" "$build/receipt.json" "$stage/next/"
+    mv -T "$stage/next" "$target"
+  fi
+  check_site "$build/web-files.sha256" "$manifest" "$VIEW/$target/$app"
+  cp "$build/web-files.sha256" "$stage/manifest"
+  ln -s "$target" "$stage/site"
+  mv -Tf "$stage/site" site
+  mv -Tf "$stage/manifest" site.web-files.sha256
+  find generations -mindepth 2 -maxdepth 2 -name receipt.json -printf '%T@ %h\n' | sort -rn | tail -n +6 | cut -d' ' -f2- \
+    | { grep -Fxv "$target" || true; } | xargs -r rm -rf --
+  echo "published $commit"
+}
+
+delta() {
+  python3 - "$LAB_STORES" "${1:?delta}" <<'PY'
+import base64, hashlib, json, re, sys
+from pathlib import Path
+root, key = Path(sys.argv[1]), sys.argv[2]
+if not re.fullmatch(r"[0-9a-f]{64}", key):
+    sys.exit("Expected the 64-character delta")
+stores = [path.parents[1] for path in root.glob("*/*/deltas/" + key)] + [path.parents[1] for path in root.glob("*/deltas/" + key)]
+if not stores:
+    sys.exit("The lab has no such delta")
+def blob(folder, name):
+    data = (stores[0] / folder / name).read_bytes()
+    if hashlib.sha256(data).hexdigest() != name:
+        sys.exit("The lab store does not match its digest: " + name)
+    return data
+changes = json.loads(blob("deltas", key))["changes"]
+base = json.loads((stores[0] / "base.json").read_text())["label"]
+files = {path: item and [item[0], base64.b64encode(blob("blobs", item[1])).decode() if item[0] in ("f", "x") else None]
+         for path, item in changes.items()}
+print(json.dumps({"base": base, "files": files}))
+PY
+}
+
+case $verb in
+  verify) verify "${3:?parent}" ;;
+  publish) publish ;;
+  delta) delta "${2:-}" ;;
+  status)
+    cat "$VIEW/site/receipt.json" 2>/dev/null || echo '{}'
+    echo "{\"freeGiB\": $(free_gib)}"
+    ;;
+  *) echo "Unknown command: $verb" >&2; exit 64 ;;
+esac

@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs"
+
 import { Page } from "../../../../scripts/design/shots.mjs"
 import { launchChrome, reservePort, resolveChrome, resolveProfileDir, wait } from "../../../../scripts/perf/cdp.mjs"
 
@@ -130,6 +132,10 @@ try {
   await waitFor("id", "transcript")
   await waitFor("id", "chat-input")
   await passed()
+  if (process.env.SMOKE_SCREENSHOT) {
+    const { data } = await page.client.send("Page.captureScreenshot", { format: "png" })
+    writeFileSync(process.env.SMOKE_SCREENSHOT, Buffer.from(data, "base64"))
+  }
 
   stage = "draft"
   await click("id", "shell-titlebar-new-session")

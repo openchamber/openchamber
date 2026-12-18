@@ -10,6 +10,7 @@ absolute installed directory. `bb` is the Linux build worker.
 | Need | Where it runs | Details |
 | --- | --- | --- |
 | Install or replace the lab | Mac and each configured worker | [Deployment and machine map](DOCUMENTATION.md), [offline kit and helper rebuild](bootstrap/README.md) |
+| Commit, push and publish a finished change; preview on real data | Mac client; gate and build on BB | [Land a finished change](START.md#land-a-finished-change), [how it works](land/README.md) |
 | Edit a private version or share an accepted revision | Mac client or directly on BB | [Daily workflow](START.md#edit-and-see-a-frame), [transfer](START.md#give-the-accepted-edit-to-the-integrator) |
 | See and interact with live synthetic UI | BB; commands available from Mac | [Live adapter](live/README.md), [draft recovery](START.md#recover-a-live-draft-after-a-failed-thaw) |
 | Find or recreate visual comparisons | Gallery worker, requested from Mac | [Gallery](gallery/README.md), [investigate differences](gallery/CAUSES.md) |
