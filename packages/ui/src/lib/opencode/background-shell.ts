@@ -112,13 +112,13 @@ export function shellCancellationNote(shells: readonly [StoppedShell, ...Stopped
     text: (single
       ? [
         `The user stopped the background command ${describeStoppedShell(shells[0])}.`,
-        "The completion notice for it that follows reports it as cancelled, or on an older server as an error such as Shell.NotFoundError.",
+        "Older servers may report cancellation or Shell.NotFoundError.",
         "That is how the stop shows up: the command did not fail on its own, the user cancelled it.",
         "Do not start it again just because of that notice. The command itself is fine to run later when the task or the user needs it.",
       ]
       : [
         `The user stopped these background commands together: ${shells.map(describeStoppedShell).join(", ")}.`,
-        "The completion notices for them that follow report them as cancelled, or on an older server as errors such as Shell.NotFoundError.",
+        "Older servers may report cancellations or Shell.NotFoundError.",
         "That is how the stop shows up: the commands did not fail on their own, the user cancelled them.",
         "Do not start them again just because of those notices. The commands themselves are fine to run later when the task or the user needs them.",
       ]).join(" "),

@@ -302,10 +302,12 @@ const preserveRevertFilesPlugin = (rewritten) => ({
       });`) };
       }
       if (!code.includes('Effect.fn("SessionRevert.stage")')) return undefined;
-      const stage = /const snapshot = yield\* \w+;\s*const original = input\.session\.revert\?\.snapshot[\s\S]+?yield\* bus\.publish\((\w+\.RevertEvent)\.Staged,/;
-      if (!stage.test(code)) throw new Error('Cannot find the OpenCode revert snapshot restore');
+      const plan = 'const revertFiles = input.files !== false;';
+      const stage = /const snapshot = yield\* \w+;\s*const original = revertFiles \? input\.session\.revert\?\.snapshot[\s\S]+?yield\* bus\.publish\((\w+\.RevertEvent)\.Staged,/;
+      if (!code.includes(plan) || !stage.test(code)) throw new Error('Cannot find the OpenCode revert snapshot restore');
+      const planned = code.replace(plan, 'const revertFiles = input.files === undefined || input.files === true;');
       rewritten.add('stage');
-      return { loader: 'js', contents: code.replace(stage, (original, event) => `
+      return { loader: 'js', contents: planned.replace(stage, (original, event) => `
     if (input.files === "preserve" || input.files === "clear-conversation") {
       const clear = input.files === "clear-conversation";
       const revert = { messageID: input.messageID, partID: ${JSON.stringify(CONVERSATION_REVERT_MARKER)}, files: [] };

@@ -143,7 +143,7 @@ Plugins and their transitive dependencies (such as provider plugins built on `@o
 
 ### Why conversation rewind has a bundled endpoint
 
-OpenCode 2.5.1 stages a revert with `files: false` by first replaying the prior
+OpenCode 2.6.4 still stages a revert with `files: false` by replaying the prior
 file rewind from its original snapshot. The bundler adds
 `POST /api/session/:id/revert/conversation-only` to stage, move or clear a
 transcript boundary without reaching the snapshot service. It stores the mode

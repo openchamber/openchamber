@@ -199,7 +199,8 @@ generic rendering.
   retrying the same message ID without that attachment.
 - Cancellation notes explain the user's stop without forbidding future work or
   resuming the session. Grouped shell stops post one note before concurrent
-  kills. A failed note stops nothing; a failed kill leaves successful kills in
+  kills. `job.cancel` requests `quiet: true` so OpenCode 2.6.4 and later skip
+  the second notice that would wake the agent. A failed note stops nothing; a failed kill leaves successful kills in
   effect. A runtime switch after the note leaves work running on the old server.
 - Synthetic running-subagent entries are client-only and cannot be revert or
   fork boundaries. A completion finishes an existing call's row; command-started
