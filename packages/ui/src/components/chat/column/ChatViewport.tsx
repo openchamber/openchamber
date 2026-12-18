@@ -194,9 +194,7 @@ export const ChatViewport = React.memo(({
     const timelineRootStyle = React.useMemo((): React.CSSProperties => ({
         display: showingTranscript ? undefined : 'none',
     }), [showingTranscript]);
-    const retainedKeysRef = React.useRef<ReadonlySet<string>>(new Set());
-    const warmRetained = Boolean(transcriptVisible && currentSessionId && retainedKeysRef.current.has(currentSessionId));
-    useTimelineReveal({ timelineRootRef, scrollRef, revealGate, showingTranscript: transcriptVisible, endPinningReleased, skipSettle: sessionIsWorking || warmRetained, skipReveal: warmRetained });
+    useTimelineReveal({ timelineRootRef, scrollRef, revealGate, showingTranscript: transcriptVisible, endPinningReleased, skipSettle: sessionIsWorking });
 
     const scrollContainerProps = React.useMemo(() => ({
         className: 'absolute inset-0 overflow-y-auto overflow-x-hidden z-0 chat-scroll overlay-scrollbar-target',
@@ -231,7 +229,6 @@ export const ChatViewport = React.memo(({
                         capacity={retainedTimelines()}
                         retention={desktop ? RetainedDesktopTranscript : undefined}
                         onBeforeHide={captureOutgoingPosition}
-                        retainedKeysRef={retainedKeysRef}
                     >
                         <ChatTranscriptContext.Provider value={tableExpansion}>
                             <ChatColumnSessionContext.Provider value={session}>

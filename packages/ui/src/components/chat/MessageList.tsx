@@ -178,6 +178,9 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
 
     useScrollHoverPause(transcript.scroller);
     const tooltipRoot = React.useMemo(() => ({ current: transcript.scroller }), [transcript.scroller]);
+    const onIslandsCommit = useStableEvent(() => {
+        if (transcript.scroller) onTimelineDataChange?.();
+    });
 
     return (
         <FadeInDisabledProvider disabled>
@@ -190,7 +193,7 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
                     <div ref={transcript.setList} />
                     <div ref={transcript.setFooter} data-list-row="footer">{footerWithApprovals}</div>
                 </div>
-                <IslandHost hub={hub} />
+                <IslandHost hub={hub} onCommit={onIslandsCommit} />
                 <DelegatedTooltip containerRef={tooltipRoot} />
                 <TranscriptSelectionMenu scroller={transcript.scroller} sessionKey={sessionKey} />
             </div>

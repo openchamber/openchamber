@@ -11,7 +11,6 @@ export const useTimelineReveal = ({
     showingTranscript,
     endPinningReleased,
     skipSettle = false,
-    skipReveal = false,
 }: {
     timelineRootRef: React.RefObject<HTMLDivElement | null>;
     scrollRef: React.RefObject<HTMLDivElement | null>;
@@ -19,14 +18,11 @@ export const useTimelineReveal = ({
     showingTranscript: boolean;
     endPinningReleased: boolean;
     skipSettle?: boolean;
-    skipReveal?: boolean;
 }): void => {
     const endPinningReleasedRef = React.useRef(endPinningReleased);
     endPinningReleasedRef.current = endPinningReleased;
     const skipSettleRef = React.useRef(skipSettle);
     skipSettleRef.current = skipSettle;
-    const skipRevealRef = React.useRef(skipReveal);
-    skipRevealRef.current = skipReveal;
     React.useLayoutEffect(() => {
         const root = timelineRootRef.current;
         if (!showingTranscript) {
@@ -34,10 +30,6 @@ export const useTimelineReveal = ({
             return;
         }
         if (!root) return;
-        const deferPending = skipRevealRef.current;
-        if (!deferPending) {
-            root.setAttribute('data-timeline-reveal', 'pending');
-        }
         let finished = false;
         let timer: number | null = null;
         let frame: number | null = null;
@@ -77,17 +69,16 @@ export const useTimelineReveal = ({
             if (finished) return;
             revealGate.close();
             if (revealGate.holds === 0) {
-                if (deferPending) {
-                    finished = true;
-                    root.removeAttribute('data-timeline-reveal');
-                    return;
+                finished = true;
+                const node = scrollRef.current;
+                if (node && !endPinningReleasedRef.current) {
+                    const end = node.scrollHeight - node.clientHeight;
+                    if (end - node.scrollTop > 1) node.scrollTop = end;
                 }
-                reveal();
+                root.removeAttribute('data-timeline-reveal');
                 return;
             }
-            if (deferPending) {
-                root.setAttribute('data-timeline-reveal', 'pending');
-            }
+            root.setAttribute('data-timeline-reveal', 'pending');
             revealGate.onEmpty = reveal;
             timer = window.setTimeout(reveal, revealGate.capMs);
         });

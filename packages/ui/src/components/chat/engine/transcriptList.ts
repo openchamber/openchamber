@@ -681,6 +681,7 @@ export class TranscriptList {
             this.keepAnchor();
             if (this.slots.length > 0 && !this.window.skipResize(this.slots.length, Math.max(1, this.options.scroller.clientHeight), this.options.scroller.scrollHeight, KEEP_VIEWPORTS, WINDOW_SLACK_VIEWPORTS)) this.requestWindow();
         }
+        if (!this.options.sizeAnchoring() && this.options.scroller.scrollHeight - this.options.scroller.clientHeight - this.options.scroller.scrollTop > 1) this.options.onTotalSize();
     }
 
     private onFrameResized(entries: readonly ResizeObserverEntry[]): void {

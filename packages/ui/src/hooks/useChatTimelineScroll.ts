@@ -375,6 +375,7 @@ export const useChatTimelineScroll = ({
                 markMessageFocusShown(target.request);
             }
         };
+        if (first === 'aligned') settle();
         const finish = () => {
             if (finished) return;
             finished = true;
@@ -875,10 +876,10 @@ export const useChatTimelineScroll = ({
     }, [currentSessionId, currentSessionKey, hideScrollButton, pinned]);
 
     React.useLayoutEffect(() => {
-        if (!currentSessionKey || !scrollNode) return;
+        if (!currentSessionKey || !scrollNode || scrollRef.current !== scrollNode) return;
         const releaseReveal = revealGate?.hold() ?? null;
         const rebuilt = handledEntryRef.current?.key === currentSessionKey && handledEntryRef.current.node.deref() !== scrollNode;
-        if (scrollRef.current === scrollNode && (handledEntryRef.current?.key !== currentSessionKey || rebuilt)) {
+        if (handledEntryRef.current?.key !== currentSessionKey || rebuilt) {
             handledEntryRef.current = { key: currentSessionKey, node: new WeakRef(scrollNode) };
             const linkRequest = peekMessageFocus(currentSessionIdRef.current, pinned);
             if (linkRequest?.messageId === null) goToBottom('instant', { takeViewport: true });
@@ -895,7 +896,7 @@ export const useChatTimelineScroll = ({
             }
             if (!target) pinEndOnEntry(scrollNode, liveFollowRef.current);
         }
-        const alreadyPinned = !rebuilt && scrollNode.scrollHeight > 0 && !userOwnsScrollRef.current && modeRef.current === 'following-end';
+        const alreadyPinned = scrollNode.scrollHeight > 0 && !userOwnsScrollRef.current && modeRef.current === 'following-end';
         if (alreadyPinned) releaseReveal?.();
         const cancelSettle = onNextFrame(() => {
             if (!userOwnsScrollRef.current && modeRef.current === 'following-end') pinEndOnEntry(scrollNode, liveFollowRef.current);

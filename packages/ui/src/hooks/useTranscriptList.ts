@@ -12,7 +12,7 @@ import { isTouchLayout } from '@/components/chat/timeline/timelineMetrics';
 import { useStableEvent } from '@/components/chat/timeline/useStableEvent';
 import { TranscriptList } from '@/components/chat/engine/transcriptList';
 import type { RowsMotionIntent } from '@/components/chat/engine/rowMotion';
-import type { IslandHub } from '@/components/chat/engine/native/islandHub';
+import type { Island, IslandHub } from '@/components/chat/engine/native/islandHub';
 import { NativeRowRenderer } from '@/components/chat/engine/native/nativeRowRenderer';
 import type { NativeContext } from '@/components/chat/engine/native/types';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
@@ -174,4 +174,10 @@ export const useTranscriptList = ({
     useTranscriptSelectionHold(engineRef, scroller);
 
     return { setScroller, setHeader, setList, setFooter, scroller };
+};
+
+export const useIslandCommit = (islands: readonly Island[], onCommit?: () => void): void => {
+    React.useLayoutEffect(() => {
+        onCommit?.();
+    }, [islands, onCommit]);
 };
