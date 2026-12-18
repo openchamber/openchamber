@@ -6,9 +6,8 @@ import { toast } from '@/components/ui';
 import { Icon } from "@/components/icon/Icon";
 import { Spinner } from "@/components/ui/spinner";
 import type { IconName } from "@/components/icon/icons";
-import { useUIStore } from '@/stores/useUIStore';
 import { formatTimeForPreference } from '@/lib/timeFormat';
-import type { TimeFormatPreference } from '@/stores/useUIStore';
+import { useUIStore, type TimeFormatPreference } from '@/stores/useUIStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useProjectsInSidebarOrder } from '@/components/session/sidebar/list/useProjectsInSidebarOrder';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -20,6 +19,7 @@ import { PROJECT_ICON_MAP, resolveProjectColor, ProjectIconImage } from '@/lib/p
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { cn, formatDirectoryName } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
+import { ScheduledTaskProjectSortMenu } from './ScheduledTaskProjectSortMenu';
 import type { ProjectEntry } from '@/lib/api/types';
 import {
   deleteScheduledTask,
@@ -47,7 +47,6 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { formatSchedule } from './scheduledTaskSchedule';
 import { RunHereButton, ScheduledTaskRunnerLine } from './ScheduledTaskRunner';
 import { useAccountDevices } from './scheduledTaskDevice';
-
 
 const TaskModelLine: React.FC<{ task: ScheduledTask }> = ({ task }) => {
   const { t } = useI18n();
@@ -467,7 +466,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
 
   const projectSelector = (
     <div className="flex flex-col items-start gap-1">
-      <span className="typography-meta text-muted-foreground">{t('sessions.scheduledTasks.dialog.project.label')}</span>
+      <ScheduledTaskProjectSortMenu show={projects.length > 1} label={t('sessions.scheduledTasks.dialog.project.label')} />
       <Select
         value={selectedProjectID || '__none'}
         onValueChange={(value) => {
@@ -756,6 +755,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
         <div className="absolute inset-0 z-10 flex flex-col bg-background">
           <div className="flex min-h-0 flex-1">
             <div className="flex w-60 flex-shrink-0 flex-col border-e border-edge">
+              <ScheduledTaskProjectSortMenu show={projects.length > 1} className="flex justify-end px-2 pt-2" />
               <ScrollableOverlay outerClassName="flex-1 min-h-0" className="space-y-0.5 p-2" disableHorizontal>
                 {!hasScopes ? (
                   <div className="px-2 py-2 typography-meta text-muted-foreground">
