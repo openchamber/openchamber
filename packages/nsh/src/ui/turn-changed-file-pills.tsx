@@ -30,7 +30,7 @@ function ChipContent(props: { file: TurnChangedFile; interactive?: boolean; test
   return (
     <View testID={props.testID} class={cx(CHIP, props.interactive && CHIP_HOVER)}>
       <FileTypeIcon filePath={props.file.file} class="h-3.5 w-3.5 shrink-0" />
-      <Text class="max-w-52 truncate text-foreground/80">{getDisplayFileName(props.file.file)}</Text>
+      <Text class="min-w-0 max-w-52 shrink truncate text-foreground/80">{getDisplayFileName(props.file.file)}</Text>
       {props.file.additions !== undefined && props.file.deletions !== undefined ? (
         <DiffCount added={props.file.additions} removed={props.file.deletions} class="text-[12.5px] leading-[18px]" />
       ) : null}
