@@ -1084,8 +1084,8 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
       throw new OpenChamberControlError('worktree.name is required when worktree is provided', 400);
     }
 
-    if (waitForOpenCodeReady) await waitForOpenCodeReady(10_000, 250);
     await assertOpenCodeDirectoryTrusted(resolvedDirectory.directory, isOpenCodeDirectoryTrusted);
+    if (waitForOpenCodeReady) await waitForOpenCodeReady(10_000, 250);
     const projectPath = resolvedDirectory.projectPath ?? resolvedDirectory.directory;
     const verifyPromptedModel = prompt !== null && model !== null && !isAutoModel(model);
     const validatedModel = (prompt || model) && (!verifyPromptedModel || pullRequestInput || worktreeInput)
