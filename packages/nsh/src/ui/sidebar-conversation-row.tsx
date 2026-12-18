@@ -100,7 +100,7 @@ function SidebarMessageMatchesList(props: {
         />
       ) : null}
       {statusText() ? (
-        <Text testID={props.testID ? `${props.testID}-status` : undefined} accessibilityLiveRegion="polite">{statusText()}</Text>
+        <Text testID={props.testID ? `${props.testID}-status` : undefined} accessibilityLiveRegion="polite" class="text-[16px] leading-[24px]">{statusText()}</Text>
       ) : null}
     </View>
   );

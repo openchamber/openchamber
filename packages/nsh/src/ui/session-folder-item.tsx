@@ -127,12 +127,12 @@ export function SessionFolderItem<TSessionNode>(props: SessionFolderItemProps<TS
   const label = () => (
     <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
       <Tooltip testID={partID("name-tooltip")} content={name()} side="top" triggerClass="min-w-0 shrink">
-        <Text testID={partID("name")} class={`truncate text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-medium ${dropTarget() ? "text-primary" : "text-oc-group-label"}`}>
+        <Text testID={partID("name")} class={`min-w-0 shrink truncate text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-medium ${dropTarget() ? "text-primary" : "text-oc-group-label"}`}>
           {name()}
         </Text>
       </Tooltip>
       <Text testID={partID("count")} class="shrink-0 text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground">{`• ${count()}`}</Text>
-      {props.projectLabel ? <Text class="min-w-0 truncate text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground">{props.projectLabel}</Text> : null}
+      {props.projectLabel ? <Text class="min-w-0 shrink truncate text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground">{props.projectLabel}</Text> : null}
       {props.collapsedActivityState ? <CollapsedActivityIndicator state={props.collapsedActivityState} /> : null}
     </View>
   );
@@ -207,10 +207,10 @@ export function SessionFolderItem<TSessionNode>(props: SessionFolderItemProps<TS
               : undefined
           }
           onPress={toggleable ? props.onToggle : undefined}
-          ref={props.droppableRef}
+          ref={(node) => props.droppableRef?.(node)}
           onLayout={props.onHeaderLayout ? ({ bounds }) => props.onHeaderLayout?.({ x: bounds.origin.x, y: bounds.origin.y, width: bounds.size.width, height: bounds.size.height }) : undefined}
           style={{ paddingStart: Number.parseFloat(sessionTreeRowPaddingLeft(props.depth ?? 0)) }}
-          class={`group relative min-w-0 flex-row items-center justify-between gap-1.5 rounded-[6px] py-1 ${dropTarget() ? "bg-primary/10 border border-primary/30" : ""}`}
+          class={`group relative min-w-0 flex-row items-center justify-between gap-1.5 rounded-[6px] py-1 ${dropTarget() ? "bg-primary/10 ring-1 ring-inset ring-primary/30" : ""}`}
         >
           <View class={`min-w-0 flex-1 flex-row items-center gap-0.5 ${reserve}`}>
             {canExpand ? <FileTreeChevron expanded={!props.isCollapsed} /> : <View class="size-3.5 shrink-0" />}

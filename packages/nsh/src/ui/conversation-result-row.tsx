@@ -119,9 +119,9 @@ export function ConversationResultRow(props: ConversationResultRowProps) {
                 testID={id ? `${id}-excerpt-action` : undefined}
                 role="button"
                 onPress={() => props.onOpenExcerpt()}
-                class="min-w-0 flex-1 overflow-hidden hover:text-foreground"
+                class={cx("min-w-0 flex-1 overflow-hidden hover:text-foreground", mobile && "min-h-9 flex-col justify-center pb-1.5")}
               >
-                <Text class={cx("text-start", mobile ? "min-h-9 line-clamp-2 pb-1.5" : "truncate")}>
+                <Text class={cx("text-start", mobile ? "line-clamp-2" : "truncate")}>
                   <Text class="pe-1 font-medium">{t("search.omni.result.authorPrefix", { author: t(authorKey) })}</Text>
                   <MatchHighlight segments={props.excerptSegments ?? [{ text: excerpt.snippet, matched: false }]} />
                 </Text>
@@ -132,7 +132,7 @@ export function ConversationResultRow(props: ConversationResultRowProps) {
                   role="button"
                   onPress={() => props.onShowMoreMatches?.()}
                   accessibilityLabel={t("search.omni.result.moreMatchesAria", { title: result.title })}
-                  class={cx("shrink-0 hover:text-foreground", mobile && "min-h-9 min-w-9")}
+                  class={cx("shrink-0 hover:text-foreground", mobile && "min-h-9 min-w-9 flex-row items-center justify-center")}
                 >
                   <Text class="tabular-nums">{t("search.omni.result.moreMatchesCount", { count: result.moreMatches })}</Text>
                 </View>

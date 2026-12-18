@@ -147,7 +147,7 @@ function ProjectHeaderIdentity(
             class={chevronInSlot && !always && props.revealed ? "opacity-0" : ""}
           />
         </View>
-        <Text testID={props.labelTestID} class={`truncate font-medium text-foreground ${LABEL} ${props.labelClass ?? ""}`}>
+        <Text testID={props.labelTestID} class={`min-w-0 shrink truncate font-medium text-foreground ${LABEL} ${props.labelClass ?? ""}`}>
           {props.projectLabel}
         </Text>
         {hasCollapseControl && props.keepIconWithCollapse ? (

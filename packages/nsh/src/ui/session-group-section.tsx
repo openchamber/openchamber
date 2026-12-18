@@ -347,18 +347,19 @@ export function SessionGroupSection(props: SessionGroupSectionProps) {
     const chevron = <View class="size-3.5 shrink-0 items-center justify-center">{!props.isEmpty ? <FileTreeChevron expanded={!collapsed()} /> : null}</View>;
     const subtitle = () => !group().isMain ? (props.branchSubtitle === undefined ? group().branch !== group().label ? group().branch : null : props.branchSubtitle) : null;
     const label = (
-      <View class="min-w-0 flex-1" testID={part("toggle")} role={props.isEmpty ? undefined : "button"} focusable={!props.isEmpty} accessibilityLabel={props.isEmpty ? undefined : t(collapsed() ? "sessions.sidebar.group.expandAria" : "sessions.sidebar.group.collapseAria", { label: group().label })} accessibilityState={props.isEmpty ? undefined : { expanded: !collapsed() }} onPress={props.isEmpty ? undefined : toggle}>
-        <View class={`min-w-0 flex-row items-center gap-1 ${props.alwaysShowActions ? "pe-7" : "pe-2"}`}>
+      <View class="min-w-0 flex-1 overflow-hidden" testID={part("toggle")} role={props.isEmpty ? undefined : "button"} focusable={!props.isEmpty} accessibilityLabel={props.isEmpty ? undefined : t(collapsed() ? "sessions.sidebar.group.expandAria" : "sessions.sidebar.group.collapseAria", { label: group().label })} accessibilityState={props.isEmpty ? undefined : { expanded: !collapsed() }} onPress={props.isEmpty ? undefined : toggle}>
+        <View class={`min-w-0 flex-row items-center gap-0.5 ${props.alwaysShowActions ? "pe-7" : "pe-2"}`}>
           {group().isMain && !archived() ? chevron : <View class="me-1 size-3.5 shrink-0 items-center justify-center text-muted-foreground">
             {iconSwapped() ? chevron : <Image src={icons[archived() ? "archive" : "worktree"]} class="size-3 shrink-0 tint-current" style={{ tintColor: props.refs?.prColor }} />}
           </View>}
-          <Text class={`min-w-0 truncate text-foreground/92 ${LABEL} ${!group().isMain && !archived() ? "font-medium oc-group-label" : "font-normal"}`}>{group().label}</Text>
+          <Text class={`min-w-0 shrink truncate text-foreground/92 ${LABEL} ${!group().isMain && !archived() ? "font-medium oc-group-label" : "font-normal"}`}>{group().label}</Text>
           {collapsed() ? <CollapsedSessionActivityIndicator nodes={group().sessions} state={props.collapsedActivity} /> : null}
+          {refButton()}
         </View>
         {subtitle() ? (
           <View class="min-w-0 flex-row items-center gap-1.5">
             <Icon name={archived() ? "archive" : "git-branch"} class="size-3.5 shrink-0 text-muted-foreground" />
-            <Text class="min-w-0 truncate text-[11px] font-medium text-muted-foreground">{subtitle()}</Text>
+            <Text class="min-w-0 shrink truncate text-[11px] font-medium text-muted-foreground">{subtitle()}</Text>
           </View>
         ) : null}
       </View>
@@ -368,7 +369,6 @@ export function SessionGroupSection(props: SessionGroupSectionProps) {
     const groupHeader = (
       <View class="min-w-0 flex-1 flex-row items-start gap-1" style={{ paddingStart: SESSION_TREE_BASE_PADDING_PX }}>
         {label}
-        {refButton()}
         {!archived() && directory() ? <DirectoryActionIndicator {...props.directoryIndicator} directory={directory() ?? ""} class="self-center" /> : null}
       </View>
     );
