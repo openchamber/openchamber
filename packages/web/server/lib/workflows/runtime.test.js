@@ -984,9 +984,11 @@ describe('workflow runtime', () => {
     const fresh = await runtime.startSaved({ directory: dataDir, sessionId: null, name: 'test-flow' });
     expect(here.sessionId).toBe('ses_parent');
     expect(fresh.sessionId).toBe('ses_new_test-flow');
-    await waitFor(() => agents.reports.length === 2);
-    const runs = await runtime.listByDirectory({ directories: [dataDir, '/elsewhere'] });
-    expect(runs.map((run) => [run.parentSessionId, run.state]).sort()).toEqual([['ses_new_test-flow', 'completed'], ['ses_parent', 'completed']]);
+    // OpenCode reports Windows folders with backslashes; the app asks with forward slashes.
+    await runtime.startSaved({ directory: dataDir.replaceAll('/', '\\'), scriptDirectory: dataDir, sessionId: 'ses_windows', name: 'test-flow' });
+    await waitFor(() => agents.reports.length === 3);
+    const runs = await runtime.listByDirectory({ directories: [`${dataDir.replaceAll('\\', '/')}/`, '/elsewhere'] });
+    expect(runs.map((run) => [run.parentSessionId, run.state]).sort()).toEqual([['ses_new_test-flow', 'completed'], ['ses_parent', 'completed'], ['ses_windows', 'completed']]);
     // Started by the user's click, yet the session's own run: its report wakes it.
     expect(agents.reports.every((report) => report.body.resume === true)).toBe(true);
   });
