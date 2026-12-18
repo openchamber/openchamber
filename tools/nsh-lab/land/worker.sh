@@ -128,11 +128,17 @@ verify() {
   [[ $parent =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full parent id" >&2; exit 64; }
   logs=$L/logs/$commit
   stage=$L/builds/.stage
-  rm -rf "$logs" "$stage"
+  # Browser profiles and test bundles of earlier runs; the full NSH suite leaves 21 GiB of the latter.
+  rm -rf "$logs" "$stage" "$L/repo/packages/nsh/.nsh/test/build"
+  find "$TMPDIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
   mkdir -p "$logs"
   if (($(free_gib) < 60)); then
     echo "Under 60 GiB free: dropping this worker's native debug cache"
     rm -rf "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug"
+  fi
+  if (($(free_gib) < 40)); then
+    echo "Under 40 GiB free: dropping this worker's Cargo cache, so this run compiles for about seven minutes"
+    rm -rf "$CARGO_TARGET_DIR" "$CARGO_BUILD_BUILD_DIR"
   fi
   (($(free_gib) >= 20)) || { echo "Under 20 GiB free on the worker; nothing was built"; exit 75; }
   cd "$L/repo"

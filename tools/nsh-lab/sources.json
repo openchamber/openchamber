@@ -934,7 +934,7 @@
     },
     "land/README.md": {
       "executable": false,
-      "sha256": "746e1e9424d2dbedd9f5d262b7950c775a830fdef01a8cacc833efa0bdc6c720"
+      "sha256": "fe76944e682b3da68d7543b9ada1f6e84d52133a4a1b3b25227ed1f4e6b7eede"
     },
     "land/land": {
       "executable": true,
@@ -950,7 +950,7 @@
     },
     "land/worker.sh": {
       "executable": true,
-      "sha256": "30034ec7d42544ad6bccb0614d882839c01706cac679d33c119be72b12b0d7df"
+      "sha256": "736680f390aa1c9beeb21f49ccdfec8aa5b8e6384042674c6d8b6409c1023e1b"
     },
     "live/README.md": {
       "executable": false,
