@@ -36,7 +36,7 @@ export const SETTINGS_OPTION_STACK_CLASS = "flex flex-col gap-1.5";
 
 export const SETTINGS_PAGE_TITLE_CLASS = "text-[17px] leading-[1.25] font-semibold tracking-[-0.01em] text-muted-foreground";
 
-export const SETTINGS_SECTION_TITLE_CLASS = "text-[14px] leading-[1.35] font-semibold text-foreground";
+export const SETTINGS_SECTION_TITLE_CLASS = "text-[14px] leading-[1.2] font-semibold text-foreground";
 
 const SETTINGS_GROUP_TITLE_CLASS = "text-[13.5px] leading-[1.2] font-medium text-foreground";
 
