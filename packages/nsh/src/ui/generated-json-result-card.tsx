@@ -104,7 +104,7 @@ export function GeneratedJsonResultCard(props: GeneratedJsonResultCardProps) {
         {result.body ? (
           <View testID={id("request-body")} class="gap-1">
             <Text testID={id("body-label")} class={fieldClass}>{t("chat.generatedResult.pullRequest.bodyLabel")}</Text>
-            <Text testID={id("body-text")} class="whitespace-pre-wrap break-words font-sans text-sm leading-[23px] text-muted-foreground">{result.body}</Text>
+            <Text testID={id("body-text")} class="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-muted-foreground">{result.body}</Text>
           </View>
         ) : null}
       </>
