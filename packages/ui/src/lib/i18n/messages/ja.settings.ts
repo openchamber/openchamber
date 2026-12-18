@@ -2534,6 +2534,8 @@ export const settingsDict = {
   'settings.voice.page.field.ttsChunkedMode': '長い返信で早めに読み上げを開始',
   'settings.voice.page.field.ttsChunkedModeAria': '長い返信で早めに読み上げを開始',
   'settings.voice.page.tooltip.ttsChunked': '長いテキストを文に分割し、合成が終わった順に再生します。再生開始が大幅に早くなります。オフにすると、テキスト全体を 1 回のリクエストで合成します。',
+  'settings.openchamber.visual.section.window': 'ウィンドウ',
+  'settings.openchamber.visual.field.windowTransparency': 'ウィンドウの透過',
   'settings.openchamber.visual.section.colorMode': 'カラーモード',
   'settings.openchamber.visual.section.themes': 'テーマ',
   'settings.openchamber.visual.field.noThemesMatch': '「{query}」に一致するテーマはありません。',

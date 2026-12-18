@@ -2501,6 +2501,8 @@ export const settingsDict = {
   "settings.voice.page.field.ttsChunkedMode": "Починати озвучення довгих відповідей раніше",
   "settings.voice.page.field.ttsChunkedModeAria": "Починати озвучення довгих відповідей раніше",
   "settings.voice.page.tooltip.ttsChunked": "Розділяє довгий текст на речення та відтворює кожне щойно воно синтезоване, тому відтворення починається значно раніше. Вимкніть, щоб синтезувати весь текст одним запитом.",
+  "settings.openchamber.visual.section.window": "Вікно",
+  "settings.openchamber.visual.field.windowTransparency": "Прозорість вікна",
   "settings.openchamber.visual.section.colorMode": "Режим теми",
   "settings.openchamber.visual.section.themes": "Теми",
   "settings.openchamber.visual.field.noThemesMatch": "Немає тем, що відповідають «{query}».",

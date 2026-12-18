@@ -2522,6 +2522,8 @@ export const settingsDict = {
   'settings.voice.page.field.ttsChunkedMode': 'بدء النطق أسرع في الردود الطويلة',
   'settings.voice.page.field.ttsChunkedModeAria': 'بدء النطق أسرع في الردود الطويلة',
   'settings.voice.page.tooltip.ttsChunked': 'يقسّم النص الطويل إلى جمل ويشغّل كل جملة بمجرد توليدها، فيبدأ التشغيل أسرع بكثير. عطّله لتوليد النص كاملًا في طلب واحد.',
+  'settings.openchamber.visual.section.window': 'النافذة',
+  'settings.openchamber.visual.field.windowTransparency': 'شفافية النافذة',
   'settings.openchamber.visual.section.colorMode': 'وضع الألوان',
   'settings.openchamber.visual.section.themes': 'السمات',
   'settings.openchamber.visual.field.noThemesMatch': 'لا توجد سمات تطابق "{query}".',

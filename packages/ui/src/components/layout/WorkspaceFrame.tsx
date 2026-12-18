@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { getElectronRuntime } from '@/lib/desktopRuntime';
+import { useWindowTransparency } from '@/lib/windowTransparency';
 import { cn } from '@/lib/utils';
 
 const markGlassWorkspace = (node: HTMLDivElement | null) => {
@@ -8,14 +9,14 @@ const markGlassWorkspace = (node: HTMLDivElement | null) => {
 
 export function WorkspaceFrame({ children, panelWindow = false }: { children: ReactNode; panelWindow?: boolean }) {
   const shell = getElectronRuntime();
-  const glass = shell?.runtime === 'electron' && (window.__OPENCHAMBER_PLATFORM__ === 'darwin' || shell.acrylic);
+  const glass = useWindowTransparency();
   return (
     <div
       ref={glass ? markGlassWorkspace : undefined}
       data-page-scroll-lock="true"
       className={cn(
         'main-content-safe-area relative flex h-[100dvh]',
-        glass && shell.acrylic && 'oc-acrylic',
+        glass && shell?.acrylic && 'oc-acrylic',
         panelWindow && 'flex-col',
         panelWindow && glass && 'oc-workspace',
         !glass && 'bg-background',

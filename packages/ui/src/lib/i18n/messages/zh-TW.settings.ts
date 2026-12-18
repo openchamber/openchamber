@@ -2368,6 +2368,8 @@ export const settingsDict = {
   'settings.voice.page.field.ttsChunkedMode': '長回覆更快開始朗讀',
   'settings.voice.page.field.ttsChunkedModeAria': '長回覆更快開始朗讀',
   'settings.voice.page.tooltip.ttsChunked': '將長文字拆分為句子，每句合成完畢後立即播放，大幅提前開始播放的時間。關閉後則將整段文字在一次請求中合成。',
+  'settings.openchamber.visual.section.window': '視窗',
+  'settings.openchamber.visual.field.windowTransparency': '視窗透明效果',
   'settings.openchamber.visual.section.colorMode': '顏色模式',
   'settings.openchamber.visual.section.themes': '主題',
   'settings.openchamber.visual.field.noThemesMatch': '沒有符合「{query}」的主題。',

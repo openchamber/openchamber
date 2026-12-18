@@ -66,6 +66,13 @@ reordering the panel on theme and sidebar changes makes window switchers
 discover it as a new window. Resize it to the owner's current frame before
 installing the next set of strips.
 
+When enabling transparency after an opaque launch, match the backing
+alpha of an Electron window created with vibrancy (0.001). Changing the
+renderer background alone leaves an opaque NSWindow between the UI and
+the child panel. Compare the composited sidebar after a live toggle with
+a launch with transparency already on. `capturePage` reports the same
+renderer pixels even when the panel is completely hidden.
+
 Separate panels leave visible seams at the sidebar and rail even when each
 has the owner's frame. Overlapping their blur regions darkens the overlap on
 light desktops. Verify with a display crop of the composited window over
@@ -168,6 +175,13 @@ bounds inward, leaving the top and bottom corner radii over live blur.
 ## Decisions
 
 ### Why macOS uses vibrancy rather than window transparency
+
+`desktopWindowTransparency` belongs to the local shell and defaults to on.
+The early window reads it before choosing a material. Keep platform support
+separate from the preference so an opaque window can enable blur in place.
+After a successful write, every workspace drops its old geometry and changes
+material together. While off, layout events cannot restart either backdrop.
+The renderer uses the solid web theme, including any custom window tint.
 
 AppKit's sidebar material blurs what is behind a main window. The renderer lets it show only through the workspace tint. Both the early window and later windows use the same options. Linux's opt-in alpha channel is a separate feature that lets the theme control individual surfaces.
 

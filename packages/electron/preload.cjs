@@ -83,6 +83,20 @@ if (Number.isFinite(macosMajor) && macosMajor > 0) {
 }
 
 const acrylicWorkspace = process.platform === 'win32' && readArgValue('--openchamber-acrylic') === '1';
+const initialTransparency = readArgValue('--openchamber-window-transparency');
+const transparencyChannel = 'openchamber:window-transparency';
+let transparentWorkspace = initialTransparency !== '0';
+const hasBackdrop = process.isMainFrame && !!initialTransparency && location.protocol !== 'data:' && location.pathname !== '/__splash';
+if (hasBackdrop) {
+  const apply = (enabled) => {
+    if (typeof enabled !== 'boolean' || transparentWorkspace === enabled) return;
+    transparentWorkspace = enabled;
+    window.dispatchEvent(new Event(transparencyChannel));
+  };
+  ipcRenderer.on(transparencyChannel, (_, enabled) => apply(enabled));
+  // Launch arguments survive reloads, including changes made in another window.
+  ipcRenderer.invoke(transparencyChannel).then(apply).catch(() => {});
+}
 contextBridge.exposeInMainWorld('__OPENCHAMBER_ELECTRON__', {
   runtime: 'electron',
   arch: process.arch,
@@ -90,6 +104,8 @@ contextBridge.exposeInMainWorld('__OPENCHAMBER_ELECTRON__', {
   nativeFrame,
   transparentWindow,
   acrylic: acrylicWorkspace,
+  ...(hasBackdrop && { windowTransparency: () => transparentWorkspace }),
+  ...(hasBackdrop && isLocalPage && { setWindowTransparency: enabled => ipcRenderer.invoke(transparencyChannel, enabled) }),
 });
 
 contextBridge.exposeInMainWorld('__OPENCHAMBER_PLATFORM__', process.platform);

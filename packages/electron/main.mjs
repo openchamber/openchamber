@@ -2197,7 +2197,7 @@ const createAllowedBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig
   browserWindow.on('blur', () => {
     state.focusedWindowIds.delete(browserWindow.id);
   });
-  attachWindowEvents(browserWindow, emitToWindow, process.platform, { app, BaseWindow, isLocalSender, log });
+  attachWindowEvents(browserWindow, emitToWindow, process.platform, { app, BaseWindow, isLocalSender, log, readSettingsRoot, mutateSettingsRoot });
 
   if (process.platform === 'darwin') {
     const refreshTrafficLights = () => {

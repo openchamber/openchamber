@@ -2405,6 +2405,8 @@ export const settingsDict = {
   'settings.voice.page.preview.browserVoiceFallback': 'la voix de votre navigateur',
   'settings.voice.page.preview.voiceLine': 'Bonjour! Je m\'appelle {voiceName}. C\'est ainsi que je parle.',
   'settings.voice.page.preview.customServerLine': 'Bonjour! Ceci est un aperçu du serveur TTS personnalisé.',
+  'settings.openchamber.visual.section.window': 'Fenêtre',
+  'settings.openchamber.visual.field.windowTransparency': 'Transparence de la fenêtre',
   'settings.openchamber.visual.section.colorMode': 'Mode couleur',
   'settings.openchamber.visual.section.themes': 'Thèmes',
   'settings.openchamber.visual.field.noThemesMatch': 'Aucun thème ne correspond à « {query} ».',

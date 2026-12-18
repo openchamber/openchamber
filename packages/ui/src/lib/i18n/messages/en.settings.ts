@@ -2551,6 +2551,8 @@ export const settingsDict = {
   'settings.voice.page.field.ttsChunkedMode': 'Start speaking sooner on long replies',
   'settings.voice.page.field.ttsChunkedModeAria': 'Start speaking sooner on long replies',
   'settings.voice.page.tooltip.ttsChunked': 'Split long text into sentences and play each one as soon as it is synthesized, so playback starts much sooner. Turn off to synthesize the whole text in a single request.',
+  'settings.openchamber.visual.section.window': 'Window',
+  'settings.openchamber.visual.field.windowTransparency': 'Window transparency',
   'settings.openchamber.visual.section.colorMode': 'Color mode',
   'settings.openchamber.visual.section.themes': 'Themes',
   'settings.openchamber.visual.field.noThemesMatch': 'No themes match "{query}".',

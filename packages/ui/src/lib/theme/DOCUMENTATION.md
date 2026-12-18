@@ -81,9 +81,14 @@ marks the root directly: a root `:has()` query
 made Chromium restyle the entire document several times per panel toggle.
 The icon rail always shows the workspace. Ignore legacy `parts.iconRail`
 even in states: a separate fill leaves a strip beside rounded panels.
-The sidebar, header and rail share a single flat tint, mixed from the chat
-background and 4% foreground. The default tint covers the blur at 90%
-opacity in light themes and 55% in dark themes. `windowTint` on the theme or a state replaces both color and
+The sidebar, header and rail share a single flat tint. Light themes mix the
+chat background with 4% foreground. Dark themes use the original muted
+sidebar colour. The chat and context cards share the same canvas. Docked
+Work Status mixes in 1% foreground in dark themes and 1.5% in light themes.
+Dark glass uses 50% tint opacity on macOS and 68% on Windows:
+Acrylic passes more desktop colour through. Let bright wallpapers lighten
+the sidebar so the blur remains visible on ordinary backgrounds.
+Light glass stays at 90%. `windowTint` on the theme or a state replaces both color and
 opacity. Without glass, composite it over the default solid fill so the
 sidebar and its sticky headers agree. Never use the tint's alpha to enable
 native transparency. Sticky headers stay transparent and clip the rows beneath them.
@@ -95,7 +100,7 @@ restores the opaque workspace. This is independent of Linux window alpha.
 Chromium composites a translucent filtered backdrop over its sharp source
 ([Chromium 380416865](https://issues.chromium.org/issues/380416865),
 [Electron 39529](https://github.com/electron/electron/issues/39529)). On the
-55% workspace tint this leaves legible sidebar text under menus. Doubling
+translucent workspace this can leave legible sidebar text under menus. Doubling
 the blurred sample's alpha clamps it to opaque without changing its RGB or
 the tint of the popup. Applying it before blur leaves sharp edges. A fully
 clear sample stays clear. The filter lives with the glass workspace, and

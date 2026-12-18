@@ -2501,6 +2501,8 @@ export const settingsDict = {
   'settings.voice.page.field.ttsChunkedMode': '长回复更快开始朗读',
   'settings.voice.page.field.ttsChunkedModeAria': '长回复更快开始朗读',
   'settings.voice.page.tooltip.ttsChunked': '将长文本拆分为句子，每句合成完毕后立即播放，大幅提前开始播放的时间。关闭后则将整段文本在一次请求中合成。',
+  'settings.openchamber.visual.section.window': '窗口',
+  'settings.openchamber.visual.field.windowTransparency': '窗口透明效果',
   'settings.openchamber.visual.section.colorMode': '颜色模式',
   'settings.openchamber.visual.section.themes': '主题',
   'settings.openchamber.visual.field.noThemesMatch': '没有与“{query}”匹配的主题。',

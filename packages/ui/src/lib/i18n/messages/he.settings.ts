@@ -2522,6 +2522,8 @@ export const settingsDict = {
   'settings.voice.page.field.ttsChunkedMode': 'להתחיל לדבר מוקדם יותר בתגובות ארוכות',
   'settings.voice.page.field.ttsChunkedModeAria': 'להתחיל לדבר מוקדם יותר בתגובות ארוכות',
   'settings.voice.page.tooltip.ttsChunked': 'פיצול טקסט ארוך למשפטים והשמעת כל משפט ברגע שהוא מסונתז, כך שההשמעה מתחילה הרבה יותר מהר. כשהאפשרות כבויה, כל הטקסט מסונתז בבקשה אחת.',
+  'settings.openchamber.visual.section.window': 'חלון',
+  'settings.openchamber.visual.field.windowTransparency': 'שקיפות החלון',
   'settings.openchamber.visual.section.colorMode': 'מצב צבע',
   'settings.openchamber.visual.section.themes': 'ערכות נושא',
   'settings.openchamber.visual.field.noThemesMatch': 'אין ערכות נושא שתואמות ל-"{query}".',

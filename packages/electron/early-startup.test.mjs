@@ -39,6 +39,23 @@ const writeSettings = (settings) => {
 
 const mainWindowOptions = () => buildMainWindowOptions({ bounds: null, backgroundColor: '#000000', additionalArguments: [] });
 
+test.each(['darwin', 'win32'])('opaque %s windows start without blur but can enable it live', platform => {
+  setPlatform(platform);
+  const version = spyOn(os, 'release').mockReturnValue('10.0.22621');
+  try {
+    writeSettings({ desktopWindowTransparency: false });
+    const options = mainWindowOptions();
+    expect(options.backgroundColor).toBe('#000000');
+    expect(options.vibrancy).toBeUndefined();
+    expect(options.backgroundMaterial).toBeUndefined();
+    expect(options.webPreferences.additionalArguments).toContain('--openchamber-window-transparency=0');
+    writeSettings({});
+    expect(mainWindowOptions().webPreferences.additionalArguments).toContain('--openchamber-window-transparency=1');
+  } finally {
+    version.mockRestore();
+  }
+});
+
 beforeAll(() => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-early-startup-'));
   process.env.OPENCHAMBER_DATA_DIR = dataDir;

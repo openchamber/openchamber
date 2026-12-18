@@ -2501,6 +2501,8 @@ export const settingsDict = {
   "settings.voice.page.field.ttsChunkedMode": "Empezar a hablar antes en respuestas largas",
   "settings.voice.page.field.ttsChunkedModeAria": "Empezar a hablar antes en respuestas largas",
   "settings.voice.page.tooltip.ttsChunked": "Divide el texto largo en frases y reproduce cada una en cuanto se sintetiza, así la reproducción comienza mucho antes. Desactívalo para sintetizar todo el texto en una sola solicitud.",
+  "settings.openchamber.visual.section.window": "Ventana",
+  "settings.openchamber.visual.field.windowTransparency": "Transparencia de la ventana",
   "settings.openchamber.visual.section.colorMode": "Modo de color",
   "settings.openchamber.visual.section.themes": "Temas",
   "settings.openchamber.visual.field.noThemesMatch": "Ningún tema coincide con «{query}».",

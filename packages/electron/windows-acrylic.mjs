@@ -15,7 +15,7 @@ export function chatBacking(layout, bounds, zoom) {
   return { x: bounds.x + x, y: bounds.y + y, width: w, height: h };
 }
 
-export function attachWindowsAcrylic(win, { BaseWindow, isLocalSender, log }) {
+export function attachWindowsAcrylic(win, { BaseWindow, isLocalSender, log }, enabled = true) {
   const contents = win.webContents;
   if (!supportsAcrylic()) return;
   let glass;
@@ -28,7 +28,7 @@ export function attachWindowsAcrylic(win, { BaseWindow, isLocalSender, log }) {
     if (!glass) return;
     const layers = [backing, glass];
     glass = backing = undefined;
-    if (!win.isDestroyed()) win.setBackgroundMaterial('acrylic');
+    if (enabled && !win.isDestroyed()) win.setBackgroundMaterial('acrylic');
     for (const layer of layers) if (layer && !layer.isDestroyed()) layer.destroy();
   };
   const settle = () => {
@@ -58,14 +58,14 @@ export function attachWindowsAcrylic(win, { BaseWindow, isLocalSender, log }) {
   };
   const schedule = () => {
     reset();
-    if (layout && !failed) timer = setTimeout(settle, 100);
+    if (enabled && layout && !failed) timer = setTimeout(settle, 100);
   };
   const invalidate = () => {
     layout = null;
     reset();
   };
   contents.ipc.on('openchamber:backdrop-layout', (event, next) => {
-    if (failed || event.senderFrame !== contents.mainFrame || !isLocalSender(contents)) return;
+    if (!enabled || failed || event.senderFrame !== contents.mainFrame || !isLocalSender(contents)) return;
     layout = Array.isArray(next) && next.length === 7 ? next : null;
     schedule();
   });
@@ -76,4 +76,11 @@ export function attachWindowsAcrylic(win, { BaseWindow, isLocalSender, log }) {
   for (const event of ['blur', 'hide', 'minimize', 'will-move', 'will-resize', 'enter-full-screen']) win.on(event, reset);
   for (const event of ['focus', 'show', 'restore', 'move', 'resize', 'always-on-top-changed', 'leave-full-screen']) win.on(event, schedule);
   win.once('closed', invalidate);
+  return (next) => {
+    if (enabled === next) return;
+    enabled = next;
+    invalidate();
+    win.setBackgroundMaterial(enabled ? 'acrylic' : 'none');
+    if (enabled) win.setBackgroundColor('#00000000');
+  };
 }

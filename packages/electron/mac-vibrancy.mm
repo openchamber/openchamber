@@ -94,6 +94,11 @@ static napi_value update(napi_env env, napi_callback_info info) {
       }
       addStrip(panel, NSMakeRect(x, size.height - y - height, width, height), radius);
     }
+    // Electron only clears the NSWindow backing at creation with vibrancy.
+    // A later setBackgroundColor clears Chromium but leaves this layer opaque.
+    if (ok && count && owner.backgroundColor.alphaComponent == 1) {
+      owner.backgroundColor = [NSColor colorWithWhite:0 alpha:0.001];
+    }
     if (ok && panel && !panel.parentWindow) {
       [NSNotificationCenter.defaultCenter addObserver:panel selector:@selector(ownerClosed:)
           name:NSWindowWillCloseNotification object:owner];

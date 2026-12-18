@@ -46,7 +46,7 @@ export function backdropStrips(layout, [width, height], zoom) {
   return strips.length && strips.length <= 16 ? new Int32Array(strips.flat()) : null;
 }
 
-export function attachMacVibrancy(win, directory, isLocalSender, log) {
+export function attachMacVibrancy(win, directory, isLocalSender, log, enabled = true) {
   if (process.platform !== 'darwin') return;
   const contents = win.webContents;
   let update;
@@ -57,7 +57,7 @@ export function attachMacVibrancy(win, directory, isLocalSender, log) {
   const reset = () => {
     clearTimeout(timer);
     if (!split || win.isDestroyed()) return;
-    win.setVibrancy('sidebar');
+    if (enabled) win.setVibrancy('sidebar');
     update(win.getNativeWindowHandle(), empty);
     split = false;
   };
@@ -79,14 +79,14 @@ export function attachMacVibrancy(win, directory, isLocalSender, log) {
   };
   const schedule = () => {
     reset();
-    if (layout && !failed) timer = setTimeout(settle, 100);
+    if (enabled && layout && !failed) timer = setTimeout(settle, 100);
   };
   const invalidate = () => {
     layout = null;
     reset();
   };
   contents.ipc.on('openchamber:backdrop-layout', (event, next) => {
-    if (failed || event.senderFrame !== contents.mainFrame || !isLocalSender(contents)) return;
+    if (!enabled || failed || event.senderFrame !== contents.mainFrame || !isLocalSender(contents)) return;
     layout = Array.isArray(next) && next.length <= 22 ? next : null;
     schedule();
   });
@@ -97,4 +97,11 @@ export function attachMacVibrancy(win, directory, isLocalSender, log) {
   for (const event of ['hide', 'minimize', 'enter-full-screen', 'will-resize']) win.on(event, reset);
   for (const event of ['show', 'restore', 'resize', 'leave-full-screen']) win.on(event, schedule);
   win.once('closed', () => clearTimeout(timer));
+  return (next) => {
+    if (enabled === next) return;
+    enabled = next;
+    invalidate();
+    if (enabled) win.setBackgroundColor('#00000000');
+    win.setVibrancy(enabled ? 'sidebar' : null);
+  };
 }

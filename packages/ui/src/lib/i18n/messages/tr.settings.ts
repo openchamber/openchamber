@@ -2384,6 +2384,8 @@ export const settingsDict = {
   'settings.voice.page.field.ttsChunkedMode': 'Uzun yanıtlarda konuşmaya daha erken başla',
   'settings.voice.page.field.ttsChunkedModeAria': 'Uzun yanıtlarda konuşmaya daha erken başla',
   'settings.voice.page.tooltip.ttsChunked': 'Uzun metni cümlelere böler ve her cümle sentezlenir sentezlenmez oynatır; böylece oynatma çok daha erken başlar. Metnin tamamını tek istekte sentezlemek için kapatın.',
+  'settings.openchamber.visual.section.window': 'Pencere',
+  'settings.openchamber.visual.field.windowTransparency': 'Pencere saydamlığı',
   'settings.openchamber.visual.section.colorMode': 'Renk Modu',
   'settings.openchamber.visual.section.themes': 'Temalar',
   'settings.openchamber.visual.field.noThemesMatch': '"{query}" ile eşleşen tema yok.',

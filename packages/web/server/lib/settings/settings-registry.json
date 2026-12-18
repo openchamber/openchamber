@@ -1305,6 +1305,13 @@
       "surfaces": [
         "desktop"
       ]
+    },
+    "desktopWindowTransparency": {
+      "scope": "instance",
+      "owner": "desktop-shell",
+      "surfaces": [
+        "desktop"
+      ]
     }
   }
 }
