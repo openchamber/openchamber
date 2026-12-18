@@ -21,7 +21,7 @@ import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { guestActionsWhere, type GuestActionEntry } from '@/lib/guests/actions';
 import { runGuestAction } from '@/lib/guests/run-action';
 import { INTERNAL_FILE_PATH_TYPE } from '@/components/chat/composer/attachments/dataTransfer';
-import { cn, getRevealLabelKey } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import {
@@ -41,7 +41,7 @@ import { Icon } from "@/components/icon/Icon";
 import { isDesktopLocalOriginActive, openDesktopPath } from '@/lib/desktop';
 import { startFileDownload } from '@/lib/fileDownloadManager';
 import type { FilesAPI } from '@/lib/api/types';
-import { useI18n } from '@/lib/i18n';
+import { useI18n, type I18nKey } from '@/lib/i18n';
 import { isFileTreeDragWithinClickSlop, recordFileTreeDragStart, shouldTreatFileTreeDragEndAsClick } from '../fileTreeDragClick';
 import { getFileTreeMoveTarget, type FileTreeEntry } from '../fileTreeMoveDrag';
 import type { FileNode } from './fileNode';
@@ -70,6 +70,7 @@ interface FileRowProps {
     canDelete: boolean;
     canReveal: boolean;
   };
+  revealLabelKey: I18nKey;
   downloadFile?: FilesAPI['downloadFile'];
   onSelect: (node: FileNode, options?: { pin?: boolean }) => void;
   onToggle: (path: string) => void;
@@ -100,6 +101,7 @@ const FileRow: React.FC<FileRowProps> = ({
   canUpload,
   canMove,
   permissions,
+  revealLabelKey,
   downloadFile,
   onSelect,
   onToggle,
@@ -117,9 +119,8 @@ const FileRow: React.FC<FileRowProps> = ({
   const uploadDirectory = isDir ? node.path : getParentPath(node.path);
   const { canRename, canCreateFile, canCreateFolder, canDelete, canReveal } = permissions;
   const canDownload = !isDir && Boolean(downloadFile);
-  const canRevealPath = canReveal && !isBrowserClient;
   const canUploadHere = isDir && canUpload;
-  const hasMenuActions = canRename || canCreateFile || canCreateFolder || canUploadHere || canDelete || canDownload || canRevealPath;
+  const hasMenuActions = canRename || canCreateFile || canCreateFolder || canUploadHere || canDelete || canDownload || canReveal;
 
   const [contextMenuOpen, setContextMenuOpen] = React.useState(false);
   const [rightClickOpen, setRightClickOpen] = React.useState(false);
@@ -183,12 +184,12 @@ const FileRow: React.FC<FileRowProps> = ({
           <Icon name="download" className="me-2 h-4 w-4" /> {t(isBrowserClient ? 'sidebarFilesTree.menu.download' : 'sidebarFilesTree.menu.save')}
         </Item>
       )}
-      {canRevealPath && (
+      {canReveal && (
         <Item onClick={(e: React.MouseEvent) => { e.stopPropagation(); onRevealPath(node.path); }}>
-          <Icon name="folder-received" className="me-2 h-4 w-4" /> {t(getRevealLabelKey())}
+          <Icon name="folder-received" className="me-2 h-4 w-4" /> {t(revealLabelKey)}
         </Item>
       )}
-      {!isDir && canRevealPath && isDesktopLocalOriginActive() && (
+      {!isDir && canReveal && isDesktopLocalOriginActive() && (
         <Item onClick={(e: React.MouseEvent) => {
           e.stopPropagation();
           void openDesktopPath(node.path).then((opened) => {
@@ -416,6 +417,7 @@ const areFileRowPropsEqual = (prev: FileRowProps, next: FileRowProps): boolean =
   && prev.onSelect === next.onSelect
   && prev.onToggle === next.onToggle
   && prev.onRevealPath === next.onRevealPath
+  && prev.revealLabelKey === next.revealLabelKey
   && prev.onOpenDialog === next.onOpenDialog
   && prev.onSetDropTarget === next.onSetDropTarget
   && prev.onDropFiles === next.onDropFiles
