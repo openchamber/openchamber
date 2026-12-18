@@ -36,7 +36,6 @@ export type JsonToolOutputProps = {
 
 export function JsonToolOutput(props: JsonToolOutputProps) {
   const mode = select(useUIStore, (state) => state.toolJsonViewMode);
-  const textOutput = () => (mode() === "summary" ? unwrapTextBlocks(props.jsonResult.data) : null);
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
 
   const body = () => {
@@ -47,10 +46,23 @@ export function JsonToolOutput(props: JsonToolOutputProps) {
         </View>
       );
     }
-    if (mode() === "summary" && textOutput() === null) return <JsonSummaryView data={props.jsonResult.data} />;
+    if (mode() === "summary") {
+      const text = unwrapTextBlocks(props.jsonResult.data);
+      if (text === null) return <JsonSummaryView data={props.jsonResult.data} />;
+      const normalized = text.replace(/\r\n?/g, "\n").replace(/\n$/, "");
+      return (
+        <View testID={part("code")} selectable class="pe-12">
+          {normalized ? (
+            <Text class="whitespace-pre-wrap break-words font-mono text-[12px] leading-[22px] text-syntax-foreground">
+              {normalized}
+            </Text>
+          ) : null}
+        </View>
+      );
+    }
     return (
       <View testID={part("code")} class={CODE_CLASS}>
-        <HighlightedCode language={mode() === "summary" ? "text" : "json"} code={mode() === "summary" ? textOutput() ?? "" : props.renderedOutput} wrap />
+        <HighlightedCode language="json" code={props.renderedOutput} wrap />
       </View>
     );
   };
