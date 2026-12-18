@@ -136,7 +136,7 @@ export function AssistantMessageActionButtons(props: AssistantMessageActionButto
             disabled: isTransferringReview() || !props.hasCopyableText,
             dimmed: !props.hasCopyableText || isTransferringReview(),
             onPress: () => void transferReview(),
-            icon: isTransferringReview() ? <Icon name="loader-4" class="h-3 w-3 animate-spin" /> : <Icon name="arrow-left-right" class="h-3 w-3" />,
+            icon: isTransferringReview() ? <Icon name="loader-4" class="size-4 animate-spin" /> : <Icon name="arrow-left-right" class="size-4" />,
           })
         : null}
       {fullSurface()
@@ -146,7 +146,7 @@ export function AssistantMessageActionButtons(props: AssistantMessageActionButto
             disabled: isSharing() || !props.hasCopyableText,
             dimmed: !props.hasCopyableText || isSharing(),
             onPress: () => void shareImage(),
-            icon: isSharing() ? <Icon name="loader-4" class="h-3 w-3 animate-spin" /> : <Icon name="image-download" class="h-3 w-3" />,
+            icon: isSharing() ? <Icon name="loader-4" class="size-4 animate-spin" /> : <Icon name="image-download" class="size-4" />,
           })
         : null}
       {fullSurface() && showMessageTTSButtons() && props.hasCopyableText
@@ -156,7 +156,7 @@ export function AssistantMessageActionButtons(props: AssistantMessageActionButto
             tooltip: readAloudTooltip(),
             class: isTTSPlaying() ? "text-primary-text" : "text-muted-foreground hover:text-foreground",
             onPress: toggleTTS,
-            icon: <Icon name="volume-up" class={`h-3 w-3 ${isTTSPlaying() ? "text-primary-text" : ""}`} />,
+            icon: <Icon name="volume-up" class={`size-4 ${isTTSPlaying() ? "text-primary-text" : ""}`} />,
           })
         : null}
       {fullSurface() ? <MessageExtraActionButtons actions={props.extraActions} /> : null}
