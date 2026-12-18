@@ -448,7 +448,7 @@ function ThemeList(props: ThemeListProps) {
       browserScrollbar
       testID={props.testID}
       ref={(ref) => { scroller = ref; }}
-      class="relative max-h-[20.5rem] flex-col overflow-hidden rounded-xl bg-oc-tile"
+      class="relative max-h-[20.5rem] flex-col overflow-hidden rounded-xl bg-oc-tile px-1 py-3"
       style={{ maskImage: mask() }}
       onLayout={({ bounds }) => viewport.set(bounds.size.height)}
       onScroll={({ offset: at, contentSize, size }) => {
@@ -463,7 +463,7 @@ function ThemeList(props: ThemeListProps) {
         props.onPreview(null);
       }}
     >
-      <View class="flex-col px-1 py-3" onLayout={({ bounds }) => contentHeight.set(bounds.size.height)}>
+      <View class="flex-col" onLayout={({ bounds }) => contentHeight.set(bounds.size.height)}>
         {props.themes.length === 0 && props.emptyText ? (
           <Text testID={part("empty")} accessibilityLiveRegion="polite" class={cx("px-2 py-6 text-center text-muted-foreground", LABEL)}>{props.emptyText}</Text>
         ) : null}
