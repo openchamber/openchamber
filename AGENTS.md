@@ -8,7 +8,7 @@ This file contains only always-on repository rules and routing. Detailed workflo
 
 ## Instruction Order
 
-Before planning or starting NSH work, even when resuming from an old handoff, read [tools/nsh-lab/START.md](tools/nsh-lab/START.md) for the current development workflow: private edits, live preview, shared checks and handoff. Use [README.md](tools/nsh-lab/README.md) as a command map when needed.
+Before planning or starting NSH work, even when resuming from an old handoff, read [tools/nsh-lab/START.md](tools/nsh-lab/START.md) for the current development workflow: private edits, live preview, shared checks, and the one command that commits, pushes and publishes a finished change. Use [README.md](tools/nsh-lab/README.md) as a command map when needed.
 
 These steps are mandatory. Before editing, you **MUST**:
 
