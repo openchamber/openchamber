@@ -80,24 +80,26 @@ function StopButton(props: Pick<ReadOnlyPromptBannerProps, "offline" | "onStop" 
 
 export function ReadOnlyPromptBanner(props: ReadOnlyPromptBannerProps) {
   const width = signal(0);
+  const spacing = (pixels: number) => pixels * (props.paddingScale ?? 1);
   const columnPadding = () => {
     const viewport = windowSize().width;
     const inset = viewport >= 1024
       ? Math.min(24, Math.max(16, width() * 0.03))
       : Math.min(16, Math.max(12, viewport * 0.025));
-    return inset * (props.paddingScale ?? 1);
+    return spacing(inset);
   };
   const partID = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
 
   return (
-    <View class="w-full items-center py-3" onLayout={({ bounds }) => width.set(bounds.size.width)}>
+    <View class="w-full items-center" style={{ paddingVertical: spacing(12) }} onLayout={({ bounds }) => width.set(bounds.size.width)}>
       <View class={`w-full ${props.chatWidth === "wider" ? "max-w-[1024px]" : "max-w-[768px]"}`} style={{ paddingHorizontal: columnPadding() }}>
         <View
           testID={props.testID}
-          class="flex-row items-center gap-2 rounded-2xl border border-oc-edge bg-surface-background px-4 py-3 text-[13.5px] leading-[20px] text-muted-foreground antialiased"
+          class="flex-row items-center rounded-2xl border border-oc-edge bg-surface-background text-[13.5px] leading-[20px] text-muted-foreground antialiased"
+          style={{ gap: spacing(8), paddingHorizontal: spacing(16), paddingVertical: spacing(12) }}
         >
           {props.leading ? (
-            <View testID={partID("leading")} class="min-w-0 shrink-0 flex-row items-center gap-1.5">
+            <View testID={partID("leading")} class="min-w-0 shrink-0 flex-row items-center" style={{ gap: spacing(6) }}>
               {props.leading}
             </View>
           ) : null}
