@@ -1,3 +1,23 @@
+## [2.11.0] - 2026-12-18
+
+### New
+
+- Settings: when adding or editing a custom provider, choose Automatic to keep its model list up to date. Requires OpenCode 2.6 or later.
+
+### Improvements
+
+- **Chat:** switching chats is faster, and scrolling is smoother while the agent writes a long reply.
+- Code Mode: see the result of each step as a script runs. Earlier steps stay open while you read them.
+- Chat: arrow keys scroll the chat. Use `Alt+Up` and `Alt+Down` to jump between your messages.
+
+### Fixes
+
+- Chat: switching chats no longer flashes a blank screen or loses your place.
+- Composer: pressing Up while typing no longer replaces your draft. To browse earlier messages, press Up in an empty text box.
+- Chat: Submit and Cancel stay visible when the agent asks a question while working. (thanks to @yulia-ivashko)
+- Skills: typing `$` opens the skill list faster in a new chat or worktree. (thanks to @yulia-ivashko)
+- Windows: you can delete a worktree even if tools opened the same folder as both `Repo` and `repo`.
+
 ## [2.10.2] - 2026-12-16
 
 ### New
