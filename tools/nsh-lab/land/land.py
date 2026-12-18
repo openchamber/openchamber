@@ -51,8 +51,9 @@ def worker(*args, capture=False):
     root = shlex.quote(settings["root"])
     script = git("rev-parse", f"{SOURCE}:{WORKER}")
     body = git("cat-file", "blob", script)
+    # The limit keeps a hung build from holding the turn; a cold build with a changed engine patch fits in it.
     start = (f'set -e; export NSH_LAND_ROOT="$HOME"/{root}; mkdir -p "$NSH_LAND_ROOT/bin"; f="$NSH_LAND_ROOT/bin/{script}"; '
-             f'cat > "$f.$$"; mv "$f.$$" "$f"; exec bash "$f" {shlex.join(args)}')
+             f'cat > "$f.$$"; mv "$f.$$" "$f"; exec timeout -k 30 45m bash "$f" {shlex.join(args)}')
     return subprocess.run([*settings["ssh"], settings["host"], start], input=body.encode() + b"\n",
                           stdout=subprocess.PIPE if capture else None)
 

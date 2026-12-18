@@ -57,7 +57,7 @@ A build that does not open would otherwise be on the branch, and every other age
 
 ### Why only touched tests run
 
-All of `nsh test` takes over 13 minutes and 23 GB. Tests that open the shared harness (`tests/helpers/open-unit.ts`) draw an empty screen on the worker, so a changed test file is compared with its result on the parent commit. A new one has to pass: give it its own small app, as `tests/chat/list-scroll-anchor-app.tsx` does.
+All of `nsh test` had not finished after 13 minutes and 23 GB, and some files never end on the worker. A touched file gets 90 seconds and then counts as failed, and a whole run gets 45 minutes. Tests that open the shared harness (`tests/helpers/open-unit.ts`) draw an empty screen on the worker, so a changed test file is compared with its result on the parent commit. A new one has to pass: give it its own small app, as `tests/chat/list-scroll-anchor-app.tsx` does.
 
 ### Why the real-data preview is a local proxy that only reads
 

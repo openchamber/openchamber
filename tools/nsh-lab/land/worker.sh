@@ -36,12 +36,15 @@ step() {
 # Prints how many tests of an NSH file failed; a file that did not run counts as 1000.
 nsh_failures() {
   local out
-  out=$( (cd packages/nsh && ./scripts/nsh test "${1#packages/nsh/}") 2>&1) || true
+  # A short file first, without a limit: it builds the test runner when Rust changed.
+  (cd packages/nsh && ./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx) > /dev/null 2>&1 || true
+  out=$( (cd packages/nsh && timeout -k 10 90 ./scripts/nsh test "${1#packages/nsh/}") 2>&1) || true
   grep -vE '^(warn|src/|tests/.*shared-modules)' <<< "$out" >&2
   sed -nE 's/.* tests?: [0-9]+ passed, ([0-9]+) failed.*/\1/p' <<< "$out" | tail -1 | grep . || echo 1000
 }
 
-# The whole NSH suite takes over 13 minutes and 23 GB, so a landing runs the test files it touches.
+# The whole NSH suite had not finished after 13 minutes and 23 GB, and some files never end on the
+# worker, so a landing runs the test files it touches, 90 seconds each at most.
 # Tests on the shared harness already fail on the worker, so a file may not fail more than it did
 # on the parent; a new file must pass.
 touched_tests() {
@@ -58,7 +61,7 @@ touched_tests() {
         fi
         if ((now > before)); then echo "FAILED TEST $file: $now failed, $before on the parent"; failed=1; fi
         ;;
-      packages/ui/*.test.ts | packages/ui/*.test.tsx) bun test "./$file" || { echo "FAILED TEST $file"; failed=1; } ;;
+      packages/ui/*.test.ts | packages/ui/*.test.tsx) timeout -k 10 90 bun test "./$file" || { echo "FAILED TEST $file"; failed=1; } ;;
     esac
   done < <(git diff --name-only --diff-filter=AMR "$1" "$commit")
   return "$failed"
