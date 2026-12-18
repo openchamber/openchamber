@@ -3,8 +3,9 @@ import type { JSX } from "nsh";
 
 import type { GuestTone } from "@openchamber/sdk";
 import type { GuestToolCardResult, GuestToolCardView } from "@/lib/guests/tool-presentation";
+import { dominantTextDirection } from "@/lib/i18n/textDirection";
 
-import { t } from "../lib/i18n";
+import { direction, getInlineStartSide, t } from "../lib/i18n";
 import { ChatExternalLink } from "./chat-external-link";
 import { cx } from "./class-names";
 import { FOCUS_FILL } from "./focus";
@@ -133,7 +134,7 @@ function SingleCard(props: { card: GuestToolCardView; opener: GuestCardOpener | 
                   class={cx("max-w-full flex-row items-center gap-1 text-primary hover:underline", FOCUS_FILL, touch && "min-h-9")}
                 >
                   <OpenerIcon icon={props.opener.icon} class="size-3 shrink-0" />
-                  <Text class={cx("truncate", META)}>{card().open?.label}</Text>
+                  <Text class={cx("min-w-0 shrink truncate", META)}>{card().open?.label}</Text>
                 </View>
               ) : null}
               {card().link ? (
@@ -143,7 +144,7 @@ function SingleCard(props: { card: GuestToolCardView; opener: GuestCardOpener | 
                   title={card().link?.url}
                   class="max-w-full flex-row items-center gap-1 text-primary hover:underline"
                 >
-                  <Text class={cx("truncate", META)}>{card().link?.label}</Text>
+                  <Text class={cx("min-w-0 shrink truncate", META)}>{card().link?.label}</Text>
                   <Icon name="external-link" class="size-3 shrink-0" />
                 </ChatExternalLink>
               ) : null}
@@ -163,6 +164,7 @@ function ListRow(props: { row: GuestToolCardView; last: boolean; wide: boolean; 
     return first ? `${first.label}: ${first.value}` : undefined;
   };
   const fieldLeads = () => row().title === null && field() !== undefined;
+  const title = () => fieldLeads() ? field()?.value : row().title;
   const openLabel = () => {
     const open = row().open;
     return open ? `${open.label}: ${row().label ?? row().title ?? field()?.value ?? open.value}` : undefined;
@@ -179,7 +181,12 @@ function ListRow(props: { row: GuestToolCardView; last: boolean; wide: boolean; 
         </View>
       ) : null}
       <View class={cx("min-w-0 flex-1", touch && "min-w-32")} tooltip={fieldLeads() ? fieldTitle() : row().title ?? undefined}>
-        <Text class={cx("truncate text-start text-foreground", META)}>{fieldLeads() ? field()?.value : row().title}</Text>
+        <Text
+          class={cx("truncate text-foreground", META)}
+          style={{ direction: dominantTextDirection(title()?.match(/\p{L}/u)?.[0]), textAlign: getInlineStartSide(direction()) }}
+        >
+          {title()}
+        </Text>
       </View>
       {field() && !fieldLeads() && props.wide ? (
         <View class="max-w-[30%] shrink-0" tooltip={fieldTitle()}>
@@ -204,7 +211,7 @@ function ListRow(props: { row: GuestToolCardView; last: boolean; wide: boolean; 
             )}
           >
             <OpenerIcon icon={props.opener.icon} class="size-3.5 shrink-0" />
-            {touch ? <Text class={cx("min-w-0 truncate", META)}>{row().open?.label}</Text> : null}
+            {touch ? <Text class={cx("min-w-0 shrink truncate", META)}>{row().open?.label}</Text> : null}
           </View>
         </View>
       ) : null}
