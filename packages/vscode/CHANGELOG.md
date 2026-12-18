@@ -65,6 +65,7 @@
 - Chat: a queued message is sent once when two editor tabs are open (thanks to @IbrahimKhan12).
 - Connection: password-protected OpenCode services connect again when the OpenCode CLI starts slowly (thanks to @yulia-ivashko).
 - Chat: a file dropped from the Explorer on Windows is added once (thanks to @yulia-ivashko).
+- Chat: background Code Mode scripts now show their status in the Script row. Expand it to see formatted output with line breaks (thanks to @40960).
 - Chat: a sent prompt stays above its reply, and sending one mid-turn no longer makes the chat jump (thanks to @IbrahimKhan12).
 - Chat: queueing a follow-up keeps your reading position (thanks to @mv2sa).
 - Composer: `#3` followed by Enter sends your message and no longer opens the snippet dialog.
