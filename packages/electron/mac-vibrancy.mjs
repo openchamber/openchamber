@@ -4,6 +4,15 @@ import path from 'node:path';
 const loadAddon = createRequire(import.meta.url);
 const empty = new Int32Array();
 
+export function setMacWindowAppearance(win, directory, source, log) {
+  try {
+    const addon = loadAddon(path.join(directory, 'mac-vibrancy.node'));
+    addon.setAppearance(win.getNativeWindowHandle(), source === 'system' ? 0 : source === 'light' ? 1 : 2);
+  } catch (error) {
+    log.warn('[electron] Using system window appearance:', error.message);
+  }
+}
+
 export function backdropStrips(layout, [width, height], zoom) {
   if (!Array.isArray(layout) || layout.length < 7 || layout.length > 22 || (layout.length - 2) % 5 ||
       !layout.every(Number.isFinite) || Math.abs(layout[0] * zoom - width) > 1 ||
