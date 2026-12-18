@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync }
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parseArgs } from "node:util"
+import { acquireMacHeavyJob } from "../../../scripts/lib/mac-check-coordination.mjs"
 import { startBrowser } from "../../../scripts/verify/browser.mjs"
 import { createGuardReader, describeHostedRequests } from "../../../scripts/verify/guard.mjs"
 import { enterNamespace } from "../../../scripts/verify/namespace.mjs"
@@ -18,6 +19,7 @@ const { values: { keep, headed, measure, view, out, cold } } = parseArgs({ optio
 if (!["chat", "diff", "split"].includes(view)) throw new Error("Choose --view chat, diff or split")
 const log = message => console.error(message)
 const output = data => console.log(JSON.stringify(data))
+using coordination = { [Symbol.dispose]: await acquireMacHeavyJob("react-lab", log) }
 const start = performance.now()
 const elapsed = () => Math.round(performance.now() - start)
 async function time(phase, fn) {

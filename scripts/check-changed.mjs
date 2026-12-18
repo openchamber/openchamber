@@ -387,7 +387,7 @@ async function lint(bun, env) {
   return await finished && passed;
 }
 
-const main = async () => {
+export const runChangedChecks = async ({ queued = false } = {}) => {
   const argv = process.argv.slice(2);
   const base = readBase(argv);
   const ratchetOnly = argv.includes('--ratchet-only');
@@ -435,9 +435,20 @@ const main = async () => {
 
   if (failed.length > 0) {
     console.log(`\n✗ Failed: ${failed.join(', ')}`);
-    process.exit(1);
+    if (!queued) process.exit(1);
+    process.exitCode = 1;
+    return;
   }
   console.log('\n✓ All checks passed.');
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main();
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  if (args.includes('--fast') && !args.includes('--ratchet-only') && process.platform === 'darwin'
+    && !process.env.CI && !process.env.GITHUB_ACTIONS) {
+    const { queueFastCheck } = await import('./lib/fast-queue.mjs');
+    process.exitCode = await queueFastCheck();
+  } else {
+    await runChangedChecks();
+  }
+}

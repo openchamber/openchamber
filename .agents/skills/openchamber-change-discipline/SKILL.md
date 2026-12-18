@@ -90,7 +90,7 @@ Apply root `AGENTS.md`, *Validation*, before choosing commands. The defaults her
 
 Run the applicable pre-commit gate once on the finished diff, right before committing. While iterating, run only focused tests for the behavior you just changed. For wording alone, read the result in context and check placeholders and escaping. Keys, paths and protocol values affect behavior.
 
-When several agents edit one checkout, each can run isolated tests by file or name. The coordinator runs the required shared checks once, serially, on the combined diff so they see everyone's finished work.
+When several agents share a checkout, coordinate edits. Each can run isolated tests by file or name. Where the local fast gate queues itself, each agent needing it invokes it directly on finished changes. The coordinator runs the remaining shared checks once, serially, on the combined diff.
 
 Use a sufficiently long timeout for broad checks.
 

@@ -11,6 +11,7 @@ import { DEFAULT_MODEL, attachKeptStand, startStand, prepareStandTools } from ".
 import { enterNamespace } from "./namespace.mjs"
 import { createGuardReader, describeHostedRequests } from "./guard.mjs"
 import { acquireSlot } from "./slots.mjs"
+import { acquireMacHeavyJob } from "../lib/mac-check-coordination.mjs"
 import { ACTION_NAMES, StepFailure, runStep } from "./steps.mjs"
 import { prioritizeWindowsProcess } from "./windows-priority.mjs"
 
@@ -283,6 +284,7 @@ const main = async () => {
     return 0
   }
   if (process.platform === "linux" && options.attach) throw new Error("--attach does not work on Linux: a kept stand runs in a network namespace of its own")
+  using coordination = { [Symbol.dispose]: await acquireMacHeavyJob("verify") }
   await prepareStandTools()
   const handedOver = await enterNamespace()
   if (handedOver !== null) return handedOver

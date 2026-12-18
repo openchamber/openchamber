@@ -11,6 +11,19 @@ Chrome ask macOS to store a key. Keep `--use-mock-keychain` and
 `--password-store=basic` on isolated automation profiles only. Never point
 `--profile-dir` at a personal profile or save real credentials in a run.
 
+On a local Mac outside CI, captures wait for a running `check:changed --fast`
+before preparing the workload. Fast checks wait through capture and cleanup.
+This includes the whole `profile:compare` run and its nested commands. Stop
+`profile:serve` when finished: it holds the same protection while serving.
+Help, comparison dry runs, iOS target listing and offline analysis can proceed.
+Arrange a quiet window separately for other competing work.
+
+On that Mac, `profile:serve` and `profile:compare` launch each owned server,
+fixture and comparison command under a detached monitor. It takes its own
+lock before starting the child. If the owner dies, the IPC channel closes
+and the monitor stops its process group and identified descendants before
+releasing the lock. An existing fixture reused by port stays with its owner.
+
 ## Commands
 
 | Command | Answers |

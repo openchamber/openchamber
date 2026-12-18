@@ -18,6 +18,7 @@ test('the local fast gate rechecks consumers, changed lint inputs and warnings a
     fs.writeFileSync(path.join(root, file), text);
   };
   for (const file of ['scripts/check-changed.mjs', 'scripts/lib/bun-executable.mjs', 'scripts/lib/fast-gate.mjs',
+    'scripts/lib/fast-queue.mjs', 'scripts/lib/mac-check-coordination.mjs',
     'packages/web/scripts/check-server-types.mjs', 'packages/web/scripts/server-program-boundary.mjs']) {
     fs.cpSync(path.join(repo, file), path.join(root, file));
   }

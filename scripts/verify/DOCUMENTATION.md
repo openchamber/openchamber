@@ -20,6 +20,8 @@ Vite can bind the next available port if its preferred port is occupied. The sta
 
 ## Running it
 
+On a local Mac outside CI, a running `check:changed --fast` delays verification before tool preparation or slot allocation. The runner excludes fast checks through shutdown, including `--keep` and `--attach`. Listing and empty selections return immediately. This coordination leaves both stand slots available to compatible runs.
+
 ```bash
 bun run verify -- --changed                      # the scenarios the change touches (see below)
 bun run verify -- --changed --base A..B --list   # what the commits between A and B select, no run

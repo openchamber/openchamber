@@ -16,6 +16,14 @@
 
 ## Decisions
 
+### Local macOS scheduling
+
+`bun run check:changed -- --fast` enters a per-user queue across checkouts. The queue uses Darwin's user temporary directory even when a stand overrides `TMPDIR`. It serializes checks because the next checkout's peak memory use is unknown. It checks memory pressure and competing processes before launch, reports the blocker and retries automatically. It neither samples CPU or swap nor interrupts a running check for resource use.
+
+`lib/fast-queue.mjs` admits matching requests from the same checkout, command, Node runtime and environment until it closes the socket and starts a fresh worker. The worker reads the current base, working files, configuration and dependencies once admission closes. Callers receive its output and exit status. A later request runs again, even if Git reports no changes. There is no saved check result. Cancelling one caller leaves the check running for the others. The worker inherits the lock so a coordinator crash cannot admit a second check while that worker runs.
+
+`lib/mac-check-coordination.mjs` uses `lockf` on open descriptors. `acquireMacHeavyJob(kind, log, { signal })` registers `verify`, `react-lab` or `profile` before heavy work. Call the returned release function after cleanup in `finally`. These registrations are compatible with each other; the stand slot limit still applies. A waiting fast check releases the gate between attempts so nested stand commands can register. Process inspection also detects recognized builds, captures and older stands already running. Commands without registration can still start after inspection, so arrange a quiet window for sensitive measurements.
+
 ### Why each compiler run has its own build info
 
 Concurrent gates can start from the same successful result. Each uses a private copy, with the same relative paths, then atomically publishes a checksummed record on success. A failed compiler leaves the previous record intact. An unreadable record causes a cold check, and a failed incremental invocation falls back to the ordinary command for diagnostics. The gate never writes to build output directories.

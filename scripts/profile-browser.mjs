@@ -8,6 +8,7 @@ import { homedir, platform } from "node:os"
 import { join, resolve } from "node:path"
 import { createInterface } from "node:readline/promises"
 import process from "node:process"
+import { acquireMacHeavyJob } from "./lib/mac-check-coordination.mjs"
 
 import { projectSessionLoadPerformance } from "./profile-browser-session-load.mjs"
 import { chromeAutomationArgs } from "./perf/cdp.mjs"
@@ -340,6 +341,7 @@ const main = async () => {
     return
   }
 
+  using coordination = { [Symbol.dispose]: await acquireMacHeavyJob("profile") }
   const chrome = resolveChrome(options.chrome)
   const timestamp = new Date().toISOString().replaceAll(":", "-").replaceAll(".", "-")
   const output = resolve(options.output ?? join("artifacts", `browser-profile-${timestamp}`))
