@@ -1,23 +1,17 @@
 import React from 'react';
-import { toast } from '@/components/ui';
-import { copyTextToClipboard } from '@/lib/clipboard';
-import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { guestActionsWhere, type GuestActionEntry } from '@/lib/guests/actions';
-import { runGuestAction } from '@/lib/guests/run-action';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { FileTreeChevron, FileTreeFileMarkers, FileTreeFolderBadge, FileTreeIndentGuides, FileTreeRowEnd } from '../FileTreeRowParts';
 import { fileTreeRowMenuFillClassName, fileTreeRowPaddingLeft, fileTreeRowStateClassName, type FileTreeGitStatus } from '../fileTreeRow';
-import { Icon } from '@/components/icon/Icon';
-import { isDesktopLocalOriginActive, openDesktopPath } from '@/lib/desktop';
-import { startFileDownload } from '@/lib/fileDownloadManager';
 import type { FilesAPI } from '@/lib/api/types';
 import { useI18n, type I18nKey } from '@/lib/i18n';
+import { FileTreeRowMenuItems } from '../FileTreeRowMenuItems';
+import { Icon } from '@/components/icon/Icon';
 import type { FileNode } from './fileViewTypes';
-import { getDisplayPath } from './fileViewPaths';
 
 interface FileRowProps {
   node: FileNode;
@@ -114,108 +108,29 @@ export const FileRow: React.FC<FileRowProps> = ({
   const renderMenuItems = ({
     Item,
     Separator,
+    submenu,
   }: {
     Item: React.ElementType;
     Separator: React.ElementType;
+    submenu: (label: string, icon: React.ComponentProps<typeof Icon>['name'], items: React.ReactNode) => React.ReactNode;
   }) => (
-    <>
-      {canRename && (
-        <Item onClick={(e: React.MouseEvent) => { e.stopPropagation(); onOpenDialog('rename', node); }}>
-          <Icon name="edit" className="me-2 size-4" /> {t('sidebarFilesTree.menu.rename')}
-        </Item>
-      )}
-      <Item onClick={(e: React.MouseEvent) => {
-        e.stopPropagation();
-        void copyTextToClipboard(node.path).then((result) => {
-          if (result.ok) {
-            toast.success(t('sidebarFilesTree.toast.pathCopied'));
-            return;
-          }
-          toast.error(t('sidebarFilesTree.toast.copyFailed'));
-        });
-      }}>
-        <Icon name="link" className="me-2 size-4" /> {t('sidebarFilesTree.menu.copyPath')}
-      </Item>
-      <Item onClick={(e: React.MouseEvent) => {
-        e.stopPropagation();
-        const relativePath = getDisplayPath(root, node.path) || node.path;
-        void copyTextToClipboard(relativePath).then((result) => {
-          if (result.ok) {
-            toast.success(t('filesView.toast.relativePathCopied'));
-            return;
-          }
-          toast.error(t('sidebarFilesTree.toast.copyFailed'));
-        });
-      }}>
-        <Icon name="file-copy-2" className="me-2 size-4" /> {t('filesView.tree.menu.copyRelativePath')}
-      </Item>
-      {!isDir && downloadFile && (
-        <Item onClick={(e: React.MouseEvent) => {
-          e.stopPropagation();
-          void startFileDownload(downloadFile, node.path, root ? { directory: root } : undefined, t);
-        }}>
-          <Icon name="download" className="me-2 size-4" /> {t(isBrowserClient ? 'sidebarFilesTree.menu.download' : 'sidebarFilesTree.menu.save')}
-        </Item>
-      )}
-      {canReveal && (
-        <Item onClick={(e: React.MouseEvent) => { e.stopPropagation(); onRevealPath(node.path); }}>
-          <Icon name="folder-received" className="me-2 size-4" /> {t(revealLabelKey)}
-        </Item>
-      )}
-      {!isDir && canReveal && isDesktopLocalOriginActive() && (
-        <Item onClick={(e: React.MouseEvent) => {
-          e.stopPropagation();
-          void openDesktopPath(node.path).then((opened) => {
-            if (!opened) toast.error(t('sidebarFilesTree.toast.operationFailed'));
-          });
-        }}>
-          <Icon name="external-link" className="me-2 size-4" /> {t('sidebarFilesTree.menu.openInDefaultApp')}
-        </Item>
-      )}
-      {fileActions.length > 0 && <Separator />}
-      {fileActions.map((entry) => (
-        <Item
-          key={`${entry.guest.id}:${entry.action.id}`}
-          onClick={(e: React.MouseEvent) => {
-            e.stopPropagation();
-            void runGuestAction(entry, { kind: 'file', action: entry.action.id, directory: root || null, path: node.path, isDirectory: isDir }, t);
-          }}
-        >
-          <GuestIcon icon={entry.icon} iconSrc={entry.iconSrc} className="me-2 size-4" /> {entry.action.label}
-        </Item>
-      ))}
-      {isDir && (canCreateFile || canCreateFolder || canUploadHere) && (
-        <>
-          <Separator />
-          {canCreateFile && (
-            <Item onClick={(e: React.MouseEvent) => { e.stopPropagation(); onOpenDialog('createFile', node); }}>
-              <Icon name="file-add" className="me-2 size-4" /> {t('sidebarFilesTree.menu.newFile')}
-            </Item>
-          )}
-          {canCreateFolder && (
-            <Item onClick={(e: React.MouseEvent) => { e.stopPropagation(); onOpenDialog('createFolder', node); }}>
-              <Icon name="folder-add" className="me-2 size-4" /> {t('sidebarFilesTree.menu.newFolder')}
-            </Item>
-          )}
-          {canUploadHere && (
-            <Item onClick={(e: React.MouseEvent) => { e.stopPropagation(); onPickFiles(node.path); }}>
-              <Icon name="upload-2" className="me-2 size-4" /> {t('sidebarFilesTree.menu.uploadFiles')}
-            </Item>
-          )}
-        </>
-      )}
-      {canDelete && (
-        <>
-          <Separator />
-          <Item
-            onClick={(e: React.MouseEvent) => { e.stopPropagation(); onOpenDialog('delete', node); }}
-            className="text-destructive focus:text-destructive"
-          >
-            <Icon name="delete-bin" className="me-2 size-4" /> {t('sidebarFilesTree.menu.delete')}
-          </Item>
-        </>
-      )}
-    </>
+    <FileTreeRowMenuItems
+      Item={Item}
+      Separator={Separator}
+      submenu={submenu}
+      node={node}
+      root={root}
+      isBrowserClient={isBrowserClient}
+      permissions={{ canRename, canCreateFile, canCreateFolder, canDelete, canReveal }}
+      revealLabelKey={revealLabelKey}
+      downloadFile={downloadFile}
+      fileActions={fileActions}
+      canUploadHere={canUploadHere}
+      onOpenDialog={onOpenDialog}
+      onRevealPath={onRevealPath}
+      onPickFiles={onPickFiles}
+      t={t}
+    />
   );
 
   return (
@@ -271,14 +186,38 @@ export const FileRow: React.FC<FileRowProps> = ({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" side="bottom" onCloseAutoFocus={() => setContextMenuPath(null)}>
-              {renderMenuItems({ Item: DropdownMenuItem, Separator: DropdownMenuSeparator })}
+              {renderMenuItems({
+                Item: DropdownMenuItem,
+                Separator: DropdownMenuSeparator,
+                submenu: (label, icon, items) => (
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger className="flex items-center gap-2">
+                      <Icon name={icon} className="size-4" />
+                      <span className="typography-ui-label text-foreground">{label}</span>
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent>{items}</DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                ),
+              })}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
       )}
       </ContextMenuTrigger>
       <ContextMenuContent className="min-w-[180px]">
-        {renderMenuItems({ Item: ContextMenuItem, Separator: ContextMenuSeparator })}
+        {renderMenuItems({
+          Item: ContextMenuItem,
+          Separator: ContextMenuSeparator,
+          submenu: (label, icon, items) => (
+            <ContextMenuSub>
+              <ContextMenuSubTrigger className="flex items-center gap-2">
+                <Icon name={icon} className="size-4" />
+                <span className="typography-ui-label text-foreground">{label}</span>
+              </ContextMenuSubTrigger>
+              <ContextMenuSubContent>{items}</ContextMenuSubContent>
+            </ContextMenuSub>
+          ),
+        })}
       </ContextMenuContent>
     </ContextMenu>
   );
