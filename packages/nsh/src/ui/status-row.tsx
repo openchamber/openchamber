@@ -51,7 +51,7 @@ export function StatusRow(props: StatusRowProps) {
           testID={part(props.testID, "pill")}
           class="h-7 max-w-full flex-row items-center gap-2 whitespace-nowrap rounded-full bg-oc-surface-floating text-surface-elevated-foreground ps-1.5 pe-2"
         >
-          <View class="min-w-0 flex-row items-center gap-2 overflow-hidden">{placeholder}</View>
+          <View class="min-w-0 shrink flex-row items-center gap-2 overflow-hidden">{placeholder}</View>
           {props.onBackground ? (
             <BackgroundWorkButton testID={part(props.testID, "background")} onClick={props.onBackground} className="-me-1.5 h-6 w-6" />
           ) : null}
