@@ -125,7 +125,7 @@ function JsonSummarySection(props: ValueProps & { summary: string; preview?: str
           testID={nodeID(props, "chevron")}
           class={`size-3.5 shrink-0 rtl:-scale-x-100 transition-transform duration-150 ${expanded() ? "rotate-90 rtl:-rotate-90" : ""}`}
         />
-        <Text class="min-w-0 truncate font-medium">{label()}</Text>
+        <Text class="min-w-0 shrink truncate font-medium">{label()}</Text>
       </View>
       <If when={expanded()}>
         <View class="relative ms-1 ps-3 pb-1" testID={nodeID(props, "body")}>
@@ -209,7 +209,7 @@ function JsonSummaryValue(props: ValueProps) {
             class={`truncate text-status-info underline underline-offset-2 hover:opacity-80 ${FOCUS_FILL}`}
             openChatLink={props.root.openChatLink}
           >
-            {url}
+            <Text class="min-w-0 shrink truncate">{url}</Text>
           </ChatExternalLink>
         ) : (
           <Text testID={nodeID(props, "value")} class={`min-w-0 break-words ${value === null ? "text-muted-foreground" : "text-foreground"}`}>
