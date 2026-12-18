@@ -373,7 +373,7 @@ export const createWorkflowRuntime = ({
     settleRun,
     deliverReport,
     stopParked,
-    parseBody: (script) => parse(script).body,
+    parseBody: (script) => parseWorkflowScript(script, false),
     now,
     pid,
     readProcessStart,

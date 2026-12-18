@@ -153,6 +153,32 @@ const deferred = () => {
 
 
 describe('workflow durability checkpoints', () => {
+  it('reports unsupported names before approval and maps errors to the submitted source', async () => {
+    const agents = fakeAgentSessions();
+    const { act, store } = await setup(agents);
+    for (const action of ['workflow.check', 'workflow.run', 'workflow.save']) {
+      await expect(act(action, { script: script('const x = "agnet";\nreturn agnet(x)') })).rejects.toThrow(/line 3, column 8.*\n3 \| return agnet/);
+    }
+    await expect(act('workflow.run', { script: script('return fetch(args.url)') })).rejects.toThrow(/Unknown workflow global: fetch/);
+    await expect(act('workflow.check', { script: script('if (args.flag) { const result = 1; }\nreturn result') })).rejects.toThrow(/3 \| return result/);
+    await expect(act('workflow.check', { script: script('const x: number = ;') })).rejects.toThrow(/line 2, column 19/);
+    expect(await store.list()).toEqual([]);
+    expect(agents.started).toEqual([]);
+  });
+
+  it('runs typed scripts, times calls and sends the original failing line to the agent', async () => {
+    const agents = fakeAgentSessions();
+    const { runtime, act, finished } = await setup(agents);
+    const source = script('const value: string = await agent("hello", { id: "first" });\nthrow new Error(value)');
+    await act('workflow.save', { script: source });
+    const { runId } = await act('workflow.run', { name: 'test-flow' });
+    await runtime.approve({ runId });
+    const run = await finished(runId);
+    expect(run.error).toContain('3 | throw new Error(value)');
+    expect(agents.reports[0].body.text).toContain(run.error);
+    expect(run.logs.some(line => /agent\(\) #\d+ first: \d+ ms/.test(line.message))).toBe(true);
+  });
+
   it('sends one decision notice for a replayed request while work continues', async () => {
     const agents = fakeAgentSessions();
     const delivered = new Set();
