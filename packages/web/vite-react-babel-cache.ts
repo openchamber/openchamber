@@ -90,6 +90,7 @@ export function cacheReactBabel(plugins: PluginOption[], { directory, root, setu
   const transform = babelPlugin && 'name' in babelPlugin ? babelPlugin.transform : undefined;
   if (!transform || !('handler' in transform)) return plugins;
   const original = transform.handler;
+  const api = { setup, transformMiss: original };
   let salt: string | null = null;
 
   const cached: typeof original = async function cachedTransform(code, id, options) {
@@ -105,7 +106,7 @@ export function cacheReactBabel(plugins: PluginOption[], { directory, root, setu
       // SAFETY: entries are written below from plugin-react's own result, whose map is Babel's source map.
       return { code: fromStored(hit.code), map: map as SourceMapInput };
     }
-    const result = await original.call(this, code, id, options);
+    const result = await api.transformMiss.call(this, code, id, options);
     if (result === undefined || result === null) {
       writeEntry(directory, file, { skipped: true });
     } else {
@@ -122,6 +123,7 @@ export function cacheReactBabel(plugins: PluginOption[], { directory, root, setu
   const enable: Plugin = {
     name: 'openchamber:react-babel-cache',
     apply: 'serve',
+    api,
     configResolved(config) {
       const versions = toolVersions();
       if (!versions) return;

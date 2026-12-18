@@ -10,8 +10,19 @@
 - Knip's gitignore rules must not match ancestors outside the checkout.
 - The analysis snapshot retains root and workspace dependencies through links. Cleanup removes only the snapshot, including after a failed check.
 - Locale key parity checks the complete runtime dictionaries, including settings and feature spreads, in every gate mode. Type-checking verifies that call sites use keys from the English dictionary.
+- Local macOS `--fast` runs keep one successful server compiler state and one clean-file list per UI or server lint batch in a private temporary directory keyed by the checkout's real path. Removing the directory gives a cold run. CI, other platforms, `--ratchet-only` and the full gate use the ordinary commands.
+- The server boundary, declaration pairs, workspace project references, Electron syntax, changed-file ratchet and size checks run every time. Only the server `tsc` invocation reads build info. It always reloads the project and decides which consumers need checking. Bun checks the complete workspace graph because its `check` command does not write reusable build info.
+- Only file-local oxlint rules may use clean-file lists. Before adding a rule that reads other sources or external configuration, include those inputs in the key or disable reuse for that config. Oxlint selects files every time, including after ignore changes. A warning keeps the file in the next lint run.
 
 ## Decisions
+
+### Why each compiler run has its own build info
+
+Concurrent gates can start from the same successful result. Each uses a private copy, with the same relative paths, then atomically publishes a checksummed record on success. A failed compiler leaves the previous record intact. An unreadable record causes a cold check, and a failed incremental invocation falls back to the ordinary command for diagnostics. The gate never writes to build output directories.
+
+### Why the UI lint script runs separately
+
+Bun's workspace filter runs every other package's lint script. The gate can pass just the changed files and previous warnings to the UI linter when its package script matches the supported command. Server lint uses the same mechanism after its own file discovery and batching. The key includes tool and plugin identities, the config, manifests and lockfile. Local file identities include the path, device, inode, byte length and nanosecond change time, so restoring a file's modification time cannot hide an edit.
 
 ### Why lint scripts resolve Bun before spawning it
 

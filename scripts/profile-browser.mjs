@@ -10,6 +10,7 @@ import { createInterface } from "node:readline/promises"
 import process from "node:process"
 
 import { projectSessionLoadPerformance } from "./profile-browser-session-load.mjs"
+import { chromeAutomationArgs } from "./perf/cdp.mjs"
 
 const HELP = `Usage: bun run profile:browser -- [options]
 
@@ -346,17 +347,7 @@ const main = async () => {
   await mkdir(output, { recursive: true })
   await mkdir(profileDir, { recursive: true })
   const port = await reservePort()
-  const chromeArgs = [
-    `--remote-debugging-port=${port}`,
-    `--user-data-dir=${profileDir}`,
-    "--no-first-run",
-    "--no-default-browser-check",
-    "--disable-background-networking",
-    // Without it a killed run leaves a 1.4 GB app copy in the temp folder (scripts/perf/cdp.mjs).
-    "--disable-features=MacAppCodeSignClone",
-    "about:blank",
-  ]
-  if (options.headless) chromeArgs.unshift("--headless=new", "--disable-gpu")
+  const chromeArgs = chromeAutomationArgs({ profileDir, port, headless: options.headless })
 
   const chromeProcess = spawn(chrome, chromeArgs, { stdio: "ignore" })
   let client
