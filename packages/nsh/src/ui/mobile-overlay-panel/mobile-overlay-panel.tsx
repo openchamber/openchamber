@@ -2,6 +2,7 @@ import { computed, createMotion, keyboardFrame, platform, safeAreaInsets, Text, 
 import type { JSX } from "nsh";
 import { Dialog } from "nsh/base";
 
+import { phoneSurface } from "../../host/phone-surface";
 import { Icon } from "../icon";
 import { InputEscapeAction } from "../input/input";
 import { KeepAliveVisible } from "../keep-alive/keep-alive";
@@ -34,7 +35,7 @@ function CloseButton(props: { label: string; onPress: () => void }) {
       role="button"
       accessibilityLabel={props.label}
       onPress={props.onPress}
-      class="size-9 items-center justify-center rounded-[9px] text-muted-foreground hover:bg-interactive-hover"
+      class="size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-interactive-hover"
     >
       <Icon name="close" class="size-4" />
     </View>
@@ -87,7 +88,7 @@ function Sheet(props: MobileOverlayPanelProps) {
           props.renderHeader(closeButton)
         ) : (
           <View testID="panel-header" class="flex-row items-center justify-between border-b border-oc-edge-muted py-2 ps-4 pe-3">
-            <Text testID="panel-title" role="header" class="text-[16px] leading-[23px] font-semibold text-foreground">{props.title}</Text>
+            <Text testID="panel-title" role="header" class={`${phoneSurface() ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px]"} font-semibold text-foreground`}>{props.title}</Text>
             {closeButton}
           </View>
         )}
