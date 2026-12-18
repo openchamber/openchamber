@@ -1,4 +1,5 @@
 import { readVoiceKey } from '../tts/voice-keys.js';
+import { createHolosEngine } from './local/holos.js';
 import { approvedProviderKey } from '../tts/provider-keys.js';
 import { detectTextLanguage } from '../tts/language-detect.js';
 
@@ -80,6 +81,7 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
     void removeReplacedLocalSttModelDirs(modelsDir, modelId);
   }
   const workerClient = new DictationWorkerClient();
+  let holos: ReturnType<typeof createHolosEngine> | undefined;
   const downloadStates = new Map<string, 'downloading' | 'error'>();
   const downloadErrors = new Map<string, unknown>();
   const downloadPromises = new Map<string, Promise<void>>();
@@ -261,9 +263,9 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
     const models = await Promise.all(
       LOCAL_STT_MODEL_IDS.map((id) => describeModel(id, LOCAL_STT_MODEL_CATALOG)),
     );
-    const ttsModels = await Promise.all(
+    const ttsModels = (await Promise.all(
       LOCAL_TTS_MODEL_IDS.map((id) => describeModel(id, LOCAL_TTS_MODEL_CATALOG)),
-    );
+    )).filter(model => !model.id.startsWith('piper-uk_UA-') || model.installed || model.downloading || model.downloadError);
 
     if (provider === 'openai-compatible') {
       return { provider, available: true, models, ttsModels };
@@ -336,6 +338,16 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
       };
     }
 
+    const spec = getLocalSttModelSpec(modelId);
+    if ('backend' in spec) {
+      if (!spec.files.python) throw new Error('Missing HolosTTS runtime');
+      const spoken = /[a-z]/i.test(text) ? await workerClient.pronounceEnglish(text) : text;
+      if (!holos || holos.closed) {
+        holos = createHolosEngine(path.join(modelsDir, spec.extractedDir), spec.files.python, spec.backend);
+      }
+      const audio = await holos.synthesize(spoken, speakerId, speed);
+      return { audio, format: 'audio/wav', modelId, language: resolvedLanguage };
+    }
     const result = await workerClient.synthesizeSpeech({
       modelsDir,
       modelId,
@@ -365,6 +377,7 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
       return { ok: false, error: 'Model is downloading' };
     }
     const spec = getLocalSttModelSpec(modelId);
+    if ('backend' in spec) holos?.close();
     for (const dir of [spec.extractedDir, ...(spec.replacesDirs ?? [])]) {
       await rm(path.join(modelsDir, dir), { recursive: true, force: true });
     }
@@ -373,6 +386,7 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
   };
 
   const shutdown = () => {
+    holos?.close();
     workerClient.shutdown();
   };
 

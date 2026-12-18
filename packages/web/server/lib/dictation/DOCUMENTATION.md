@@ -5,14 +5,25 @@ text-to-speech. The client streams 16 kHz mono PCM16 chunks (base64) over a
 WebSocket while the user speaks; the server buffers them and transcribes each
 segment exactly once, when the segment is committed.
 
+In conversation mode, the client keeps a short lead-in and sends a separate
+stream per utterance after speech stops. It skips optional transcript correction.
+The client runs Silero VAD v5.1.2 in a single-threaded WASM worker with 512 new
+samples and 64 context samples per inference. The model and MIT license are
+bundled in `packages/ui/src/lib/voice` from
+[Silero VAD](https://github.com/snakers4/silero-vad/tree/v5.1.2).
+The configured recognition and speech providers still handle transcription
+and synthesis. Only local voices can prepare audio before a step finishes.
+
 Transcription is deliberately not incremental. Parakeet is an offline model
 trained on whole utterances, so re-decoding the growing buffer to animate a
 live transcript costs O(n^2) work for a result the final decode replaces. The
 composer shows no text while recording and inserts the full transcript on
 stop.
 
-Local TTS (Kokoro and Piper/VITS via sherpa-onnx OfflineTts, with espeak-ng
-phonemes from `piper-phonemize-node`) runs in the same worker process and is exposed as `POST /api/dictation/tts/speak` (JSON
+Kokoro and Piper/VITS run in the speech worker via sherpa-onnx OfflineTts, with
+espeak-ng phonemes from `piper-phonemize-node`. HolosTTS runs in its own local
+process with a Ukrainian stress dictionary and IPA converter. All three use
+`POST /api/dictation/tts/speak` (JSON
 `{text, speakerId?, speed?, model?, language?, languageSample?}` → WAV bytes; 503 with
 `reasonCode` while the model is downloading). TTS models live in the same
 catalog/downloader as STT models (`local/model-catalog.js`

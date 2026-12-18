@@ -6,6 +6,10 @@
 
 ## Invariants
 
+- Conversation capture starts with a user gesture. Switching from dictation hands off the pending audio and, on the web, the active microphone stream. Browser visibility loss releases the microphone. A native conversation uses the `VoiceConversation` plugin, which owns audio focus and the lock screen exit.
+- The worker reads 32 ms frames. Keep 448 ms of lead-in, require three consecutive speech frames, and wait for three seconds of quiet after the last speech frame. Speech cancels playback and any prepared sentence without aborting agent work. The echo check compares the transcript to the interrupted or recently played sentence.
+- Each uninterrupted capture has its own generation. Pause and End cancel outstanding transcription and playback, and invalidate pending sends. The five-minute utterance limit and four-turn queue bound memory. A failure releases capture and requires an explicit restart.
+
 - In Capacitor mobile, automatic readings require a visible document and a confirmed active app. Replies skipped in the background are consumed locally without taking a cross-window claim. Web, desktop, VS Code, and hosted mobile allow automatic readings in the background.
 - A native mobile background transition invalidates a pending automatic start even if the user returns before preparation completes. Session changes, replacement, and disabling automation also invalidate pending starts on every runtime.
 - Providers call `beforePlayback` after asynchronous preparation and before scheduling audible audio. Once the first chunk starts, foreground changes do not prevent subsequent chunks.
@@ -17,6 +21,10 @@
 - Conversation mode requires an explicit microphone start. Enabling it only permits listening to resume after speech; playback pauses recognition to prevent the microphone from transcribing synthesized speech.
 
 ## Decisions
+
+### Why pronunciation follows cleanup
+
+Conversation and read-aloud share a speech-only copy. Expand numbers, dates and technical names after removing code and links so discarded content cannot influence the language choice. Keep raw provider input and the original message intact. The client needs the words before sentence splitting and echo comparison, including for browser voices that never contact the server. When a short selection contains only measurements or names, use the local voice language or the device language as a hint.
 
 ### Why eligibility is checked at playback
 

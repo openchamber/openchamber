@@ -792,6 +792,7 @@ const withPhoneDictation = async (run: (composer: Composer, finishAudioStop: () 
   const audioStop = new Promise<void>((resolve) => { finishAudioStop = resolve; });
   const audio = {
     start: async () => true,
+    detachStream: () => undefined,
     stop: () => audioStop,
     subscribeLevel: () => () => {},
   };

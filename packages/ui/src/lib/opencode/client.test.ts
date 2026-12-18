@@ -456,6 +456,34 @@ describe("error normalisation", () => {
 })
 
 describe("sendMessage", () => {
+  test("ending a conversation during selection leaves no instruction for the next prompt", async () => {
+    let ended = false
+    await expect(opencodeClient.sendMessage({
+      id: "ses_voice",
+      providerID: "opencode-go",
+      text: "hello",
+      context: [{ text: "Reply briefly to this spoken turn." }],
+      resolveSelection: async () => {
+        ended = true
+        return { agent: "build" }
+      },
+      assertPending: () => { if (ended) throw new Error("Conversation ended") },
+    })).rejects.toThrow("Conversation ended")
+    expect(requests).toHaveLength(0)
+  })
+
+  test("once spoken context is admitted its prompt follows even if capture ends", async () => {
+    responses.push(json({ id: "syn_voice" }), json({ id: "msg_voice" }))
+    await opencodeClient.sendMessage({
+      id: "ses_voice",
+      providerID: "opencode-go",
+      text: "hello",
+      context: [{ text: "Reply briefly to this spoken turn." }],
+      assertPending: () => { if (requests.length) throw new Error("Conversation ended") },
+    })
+    expect(requests.map(r => r.url.pathname)).toEqual(["/api/session/ses_voice/synthetic", "/api/session/ses_voice/prompt"])
+  })
+
   test("switches model and agent, admits context as synthetic messages, then prompts", async () => {
     responses.push(agentList("build", "plan"), noContent(), noContent(), json({ id: "syn_1" }), json({ id: "msg_1" }))
     const id = await opencodeClient.sendMessage({

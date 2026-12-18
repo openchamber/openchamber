@@ -23,4 +23,6 @@
     <string name="enrolment_push_body">Add %1$s to your account?</string>
     <string name="page_push_title">New page</string>
     <string name="page_push_body">%1$s sent you a page</string>
+    <string name="voice_conversation">Voice conversation</string>
+    <string name="voice_end">End conversation</string>
 </resources>

@@ -32,6 +32,9 @@ import { useChatColumnScope } from './column/useChatColumnScope';
 import { useChatColumnControls } from './column/useChatColumnControls';
 import { useChatSearch } from './column/useChatSearch';
 import { useColumnAutoReadAloud } from './column/useColumnAutoReadAloud';
+import { useConversationOwner } from '@/lib/voice/conversation';
+import { useConversationPreview, useConversationSession } from '@/hooks/useConversation';
+import { ConversationProvider } from '@/components/dictation/ConversationProvider';
 import { useColumnHistory } from './column/useColumnHistory';
 import { useSeekLeadConversation } from '@/hooks/useLeadView';
 import { LivePartsVisible } from '@/sync/session-message-hooks';
@@ -112,7 +115,8 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     });
 
     const workspace = React.useContext(MobileWorkspaceContext);
-    const visible = React.useSyncExternalStore(subscribeVisibility, documentVisible) && active && !workspace;
+    const conversation = useConversationOwner(s => pinned ? null : s.owner);
+    const visible = (React.useSyncExternalStore(subscribeVisibility, documentVisible) && active && !workspace) || Boolean(conversation);
     const {
         streamingMessageId,
         activeStreamingPhase,
@@ -126,7 +130,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     useSeekLeadConversation(visible && projection?.hasHuman === false ? currentSessionId : null, effectiveSessionDirectory,
         sessionMessageLoadState.status === 'ready' && !sessionMessageLoadState.error && !sessionMessageLoadState.complete
             ? sessionMessageLoadState.cursor : undefined, messageLoader);
-    const { sessionStatusForCurrent, sessionPermissions, sessionIsWorking } = useColumnSessionActivity({
+    const { sessionStatusForCurrent, sessionPermissions, sessionIsWorking, sessionForms } = useColumnSessionActivity({
         active,
         currentSessionId,
         effectiveSessionDirectory,
@@ -134,7 +138,16 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         sync,
     });
     const lastIdleAt = useSessionSelector(currentSessionId, effectiveSessionDirectory, selectSessionLastIdleAt);
+    const { spaceArchive, promptReadOnly, messageSelectionActive } = useColumnPromptReadOnly({
+        currentSessionId,
+        effectiveSessionDirectory,
+        readOnly,
+    });
+    const blocked = sessionPermissions.length > 0 || sessionForms.length > 0 || promptReadOnly;
+    useConversationPreview(conversation, streamingMessageId, effectiveSessionDirectory);
+    useConversationSession(conversation, currentSessionId, sessionIsWorking, blocked);
     useColumnAutoReadAloud({
+        conversation,
         pinned,
         currentSessionKey,
         ready: hasRenderableSessionSnapshot && sessionMessageLoadState.status === 'ready',
@@ -183,11 +196,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     const messageListRef = React.useRef<MessageListHandle | null>(null);
 
     const hideReturnToParent = pinned && currentSessionId === pinnedOrigin?.sessionId;
-    const { spaceArchive, promptReadOnly, messageSelectionActive } = useColumnPromptReadOnly({
-        currentSessionId,
-        effectiveSessionDirectory,
-        readOnly,
-    });
     useAutoOpenDraft({ autoOpenDraft, liveSessionId, draftOpen });
 
     const { composerOverlayHeight, onStatusOverlayNode } = useStatusOverlayHeight();
@@ -441,6 +449,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                     ) : null}
 
                     <FormDockModeContext.Provider value={resolveFormDockMode(formsInChat, showScrollButton)}>
+                    <ConversationProvider allowed={!pinned && !messageSelectionActive && !blocked}>
                     <ComposerSlot
                         attachComposerSlot={attachComposerSlot}
                         floatingComposer={floatingComposer}
@@ -465,6 +474,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                         active={active}
                         scrollToBottomOnSend={scrollToBottomOnSend}
                     />
+                    </ConversationProvider>
                     </FormDockModeContext.Provider>
 
                     {workStatusOverlayMountable ? (

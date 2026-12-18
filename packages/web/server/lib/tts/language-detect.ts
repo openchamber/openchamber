@@ -128,6 +128,10 @@ export function detectTextLanguage(text: string): DetectedTextLanguage {
 
   const scores = scoreStopwords(words, LATIN_LANGUAGES);
   const marked = pickByMarkers(source, LATIN_MARKERS);
+  if (!marked && !Object.values(scores).some(Boolean) && /[іїєґ]/i.test(source)
+    && words.filter(word => /[а-яіїєґ]/.test(word)).length >= 2) {
+    return { language: 'uk', script: 'cyrillic' };
+  }
   if (marked && (scores[marked] ?? 0) * 2 >= (scores[bestOf(scores, marked)] ?? 0)) {
     return { language: marked, script };
   }

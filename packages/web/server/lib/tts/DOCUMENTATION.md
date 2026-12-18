@@ -150,6 +150,7 @@ The server-side TTS approach bypasses mobile Safari's audio context restrictions
 - The endpoint-path fetch rewrites a string or `URL` input whose pathname ends in the default resource path, and leaves a `Request` untouched: a `Request` carries its own body, which a URL rewrite would drop.
 - Every `STOPWORDS` list in `language-detect.js` has the same length, so scores are comparable across languages.
 - For Cyrillic text the letter markers decide Ukrainian or Russian; function words only settle text that shows neither marker set, and a tie with no Russian-only letter goes to Ukrainian.
+- Long English names can outnumber Ukrainian letters. Keep the Ukrainian voice when at least two Cyrillic words and a Ukrainian marker appear without Latin language markers or function words.
 - `X-Speech-Voice` is percent-encoded: HTTP header values must be printable latin1, Node rejects non-latin1 header content, and macOS voice names can be localized (`Milena (Русский (Россия))`).
 - The startup `say` capability probe is a promise shared with `/api/tts/say/status`; an early status request awaits that result rather than starting another probe.
 - `/api/tts/speak` ignores the historical summarization request fields; the model-backed summarization provider is retired.

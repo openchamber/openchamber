@@ -146,7 +146,7 @@ export function usePlayMessageTTS() {
             }
 
             const shouldUseRaw = ttsInputMode === 'raw' && (isServerProvider || voiceProvider === 'opencode');
-            const sanitizedText = sanitizeForTTS(sourceText);
+            const sanitizedText = sanitizeForTTS(sourceText, voiceProvider === 'local' ? localTtsModelId : undefined);
             const textToSpeak = shouldUseRaw ? sourceText : sanitizedText;
 
             if (voiceProvider === 'opencode') {

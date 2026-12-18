@@ -5,12 +5,36 @@ import { mkdir, rename, rm, stat } from 'fs/promises';
 import path from 'path';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
-import { spawn } from 'child_process';
+import { execFile, spawn } from 'child_process';
+import { promisify } from 'node:util';
+import { holosAssets } from './holos-assets.js';
+import { openTtsVectors } from './holos-voices.js';
 
 import { getLocalSttModelSpec } from './model-catalog.js';
+import { preparePiperModel } from './piper-model.js';
 import type { NodeFetch } from './node-fetch.js';
 
 declare const fetch: NodeFetch;
+
+function holosDownloads(backend: 'mlx' | 'onnx') {
+  const platform = holosAssets[`${process.platform}-${process.arch}`];
+  if (!platform) throw new Error('HolosTTS is unavailable on this platform');
+  const extra = holosAssets[`${process.platform}-${process.arch}-${backend}`];
+  return Object.entries({ ...holosAssets.common, ...platform, ...extra, ...holosAssets[backend] })
+    .map(([name, [url, bytes, sha256]]) => ({ name, url, bytes, sha256 }));
+}
+
+const installHolos = `
+import base64, pathlib, sys, zipfile
+for wheel in pathlib.Path.cwd().glob("*.whl"):
+    with zipfile.ZipFile(wheel) as archive:
+        archive.extractall("runtime")
+    wheel.unlink()
+sys.path.insert(0, "runtime")
+import numpy as np
+values = np.frombuffer(base64.b64decode(sys.argv[1]), dtype="<f4").reshape(3, 256)
+np.savez("voices.npz", names=["tetiana", "mykyta", "oleksa"], values=values)
+`;
 
 export type ModelDownloadProgress = (downloadedBytes: number, totalBytes: number | null) => void;
 
@@ -103,7 +127,7 @@ async function extractTarArchive(archivePath: string, destDir: string) {
   await mkdir(destDir, { recursive: true });
 
   let tarPath = archivePath;
-  if (process.platform === 'win32') {
+  if (process.platform === 'win32' && archivePath.endsWith('.bz2')) {
     const { default: sevenZip } = await import('7zip-bin');
     const decoderPath = sevenZip.path7za.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
     await runArchiveTool(decoderPath, ['x', '-tbzip2', '-y', '-bso0', '-bsp0', archivePath, `-o${destDir}`], (code, stderr) => {
@@ -170,6 +194,64 @@ export async function ensureLocalSttModel({ modelsDir, modelId, onProgress }: En
 
   await rm(modelDir, { recursive: true, force: true }).catch(() => undefined);
 
+  const stagingDir = path.join(modelsDir, `.staging-${spec.extractedDir}-${Date.now()}`);
+  if ('filesUrl' in spec || 'backend' in spec) {
+    const downloads = 'backend' in spec
+      ? holosDownloads(spec.backend)
+      : spec.requiredFiles.map(name => {
+        const file = spec.downloads[name];
+        if (!file) throw new Error(`Missing download details for ${name}`);
+        return { name, url: spec.filesUrl + name, ...file };
+      });
+    const total = downloads.reduce((sum, file) => sum + file.bytes, 0);
+    let completed = 0;
+    try {
+      for (const file of downloads) {
+        const { name } = file;
+        const target = path.join(stagingDir, name);
+        await downloadToFile(file.url, target, bytes => onProgress?.(completed + bytes, total));
+        if ((await stat(target)).size !== file.bytes || await sha256Of(target) !== file.sha256) {
+          throw new Error(`${name} does not match its checksum. Retry the download.`);
+        }
+        completed += file.bytes;
+      }
+      if ('backend' in spec) {
+        await extractTarArchive(path.join(stagingDir, 'python.tar.gz'), stagingDir);
+        await rm(path.join(stagingDir, 'python.tar.gz'));
+        const python = spec.files.python;
+        if (!python) throw new Error('Missing HolosTTS runtime');
+        await promisify(execFile)(path.join(stagingDir, python), ['-I', '-S', '-c', installHolos, openTtsVectors], {
+          cwd: stagingDir, windowsHide: true, timeout: 120000,
+        });
+        if (!await hasRequiredFiles(stagingDir, spec.requiredFiles)) throw new Error('Incomplete HolosTTS installation');
+      }
+      await rename(stagingDir, modelDir);
+    } finally {
+      await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+    return modelDir;
+  }
+  if ('piperUrl' in spec) {
+    const modelPath = path.join(stagingDir, spec.files.model);
+    try {
+      const response = await fetch(`${spec.piperUrl}.json`);
+      if (!response.ok) throw new Error(`Failed to download ${spec.files.model}.json: ${response.status}`);
+      const config = Buffer.from(await response.arrayBuffer());
+      if (createHash('sha256').update(config).digest('hex') !== spec.configSha256) {
+        throw new Error(`${spec.files.model}.json does not match its checksum. Retry the download.`);
+      }
+      await downloadToFile(spec.piperUrl, modelPath, onProgress);
+      if (await sha256Of(modelPath) !== spec.modelSha256) {
+        throw new Error(`${spec.files.model} does not match its checksum. Retry the download.`);
+      }
+      await preparePiperModel(modelPath, path.join(stagingDir, spec.files.tokens), config);
+      await rename(stagingDir, modelDir);
+    } finally {
+      await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+    return modelDir;
+  }
+
   const downloadsDir = path.join(modelsDir, '.downloads');
   const archiveFilename = path.basename(new URL(spec.archiveUrl).pathname);
   const archivePath = path.join(downloadsDir, archiveFilename);
@@ -178,7 +260,6 @@ export async function ensureLocalSttModel({ modelsDir, modelId, onProgress }: En
     await downloadToFile(spec.archiveUrl, archivePath, onProgress);
   }
 
-  const stagingDir = path.join(modelsDir, `.staging-${spec.extractedDir}-${Date.now()}`);
   try {
     if (spec.archiveSha256) {
       const digest = await sha256Of(archivePath);

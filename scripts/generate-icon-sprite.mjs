@@ -24,6 +24,7 @@ const outPath = resolve(repoRoot, "packages/ui/src/components/icon/sprite.ts")
 const customIconData = new Map([
   ...openInAppGlyphs,
   ...leadBotGlyphs,
+  ["phone-hang-up", `<path d="M2 15.8v-3.4C2 10 6.2 7.6 12 7.6s10 2.4 10 4.8v3.4l-5.5-1.1-.6-3a15 15 0 0 0-7.8 0l-.6 3Z" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2"/>`],
   // The OpenChamber glyph from scripts/brand, scaled from its 32 grid to 24.
   // Its brand stroke turns hairline at row size next to Remixicon's 2px
   // lines, so the sprite draws it heavier.

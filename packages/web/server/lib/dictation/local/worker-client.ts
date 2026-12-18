@@ -8,6 +8,7 @@ import { applySherpaLoaderEnv } from './sherpa-loader.js';
 import {
   committedPayloadSchema,
   createSessionResultSchema,
+  pronunciationSchema,
   responseHeadSchema,
   synthesizeResultSchema,
   transcriptPayloadSchema,
@@ -24,6 +25,7 @@ interface PendingRequest {
 }
 
 type WorkerInput =
+  | { type: 'tts.english'; text: string }
   | { type: 'tts.synthesize'; modelsDir: string; modelId: string; text: string; speakerId?: number | undefined; speed?: number | undefined }
   | { type: 'session.create'; sessionId: string; modelDir: string; modelId: string; language?: unknown }
   | { type: 'session.append'; sessionId: string; audio: Buffer }
@@ -83,6 +85,10 @@ export class DictationWorkerClient {
     this.inFlightRequests = 0;
     this.idleTimer = null;
     this.intentionalCloses = new WeakSet();
+  }
+
+  async pronounceEnglish(text: string) {
+    return pronunciationSchema.parse(await this.sendRequest({ type: 'tts.english', text }));
   }
 
   async synthesizeSpeech(params: { modelsDir: string; modelId: string; text: string; speakerId?: number | undefined; speed?: number | undefined }) {

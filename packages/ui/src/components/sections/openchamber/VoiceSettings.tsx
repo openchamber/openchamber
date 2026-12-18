@@ -44,6 +44,7 @@ import type { DictationModelState } from '@/hooks/useLocalSttModels';
 import { OpenCodeModelField, OpenCodeVoiceField } from './OpenCodeVoiceFields';
 import { useOpenCodeVoiceModels } from '@/hooks/useOpenCodeVoiceModels';
 import { z } from 'zod';
+import { installedVoiceOptions, holosPreview } from './installedVoiceOptions';
 
 const KOKORO_VOICE_OPTIONS = [
     { id: 0, label: 'Alloy (af)' },
@@ -60,15 +61,6 @@ const KOKORO_VOICE_OPTIONS = [
 ];
 
 const LOCAL_TTS_MODEL_ID = 'kokoro-en-v0_19';
-
-const KOKORO_MULTI_LANG_MODEL_ID = 'kokoro-multi-lang-v1_1';
-const KOKORO_MULTI_LANG_VOICE_OPTIONS = [
-    { id: 0, label: 'Maple (af)' },
-    { id: 1, label: 'Sol (af)' },
-    { id: 2, label: 'Vale (bf)' },
-    { id: 3, label: 'Xiaoxiao (zf)' },
-    { id: 58, label: 'Yunxi (zm)' },
-];
 
 interface LocalTtsVoiceOption {
     modelId: string;
@@ -138,13 +130,7 @@ const buildLocalTtsVoiceOptions = (models: DictationModelState[]): LocalTtsVoice
     }));
     for (const model of models) {
         if (model.id === LOCAL_TTS_MODEL_ID || !model.installed) continue;
-        if (model.id === KOKORO_MULTI_LANG_MODEL_ID) {
-            for (const voice of KOKORO_MULTI_LANG_VOICE_OPTIONS) {
-                options.push({ modelId: model.id, speakerId: voice.id, label: `${voice.label} · Kokoro zh/en` });
-            }
-            continue;
-        }
-        options.push({ modelId: model.id, speakerId: 0, label: model.description ?? model.id });
+        options.push(...installedVoiceOptions(model));
     }
     return options;
 };
@@ -348,7 +334,10 @@ export const VoiceSettings: React.FC = () => {
         const preview = beginPreview(stopLocalTts);
         const voiceLabel = localTtsVoiceOptions.find((v) => v.modelId === localTtsModelId && v.speakerId === localTtsVoiceId)?.label
             ?? String(localTtsVoiceId);
-        void speakLocalTts(t('settings.voice.page.preview.voiceLine', { voiceName: voiceLabel }), {
+        const sample = localTtsModelId === 'holos-uk-v1'
+            ? holosPreview(localTtsVoiceId)
+            : t('settings.voice.page.preview.voiceLine', { voiceName: voiceLabel });
+        void speakLocalTts(sample, {
             model: localTtsModelId,
             speakerId: localTtsVoiceId,
             speed: useConfigStore.getState().speechRate,

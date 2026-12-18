@@ -17,4 +17,6 @@
     <string name="enrolment_push_body">%1$s をアカウントに追加しますか？</string>
     <string name="page_push_title">新しいページ</string>
     <string name="page_push_body">%1$s さんからページが届きました</string>
+    <string name="voice_conversation">音声会話</string>
+    <string name="voice_end">会話を終了</string>
 </resources>

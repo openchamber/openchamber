@@ -17,4 +17,6 @@
     <string name="enrolment_push_body">Додати %1$s до вашого облікового запису?</string>
     <string name="page_push_title">Нова сторінка</string>
     <string name="page_push_body">%1$s надсилає вам сторінку</string>
+    <string name="voice_conversation">Голосова розмова</string>
+    <string name="voice_end">Завершити розмову</string>
 </resources>

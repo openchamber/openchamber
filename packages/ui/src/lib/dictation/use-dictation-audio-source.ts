@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 export interface DictationAudioSourceConfig {
+    onFrame?: (samples: Int16Array) => void;
     onPcmSegment: (base64Pcm: string) => void;
     onError?: (error: Error) => void;
 }
@@ -9,7 +10,8 @@ export interface DictationAudioSourceConfig {
 export type DictationLevelListener = (level: number) => void;
 
 export interface DictationAudioSource {
-    start: () => Promise<boolean>;
+    start: (stream?: MediaStream) => Promise<boolean>;
+    detachStream: () => MediaStream | undefined;
     stop: () => Promise<void>;
     subscribeLevel: (listener: DictationLevelListener) => () => void;
 }
@@ -68,7 +70,7 @@ const concatInt16 = (a: Int16Array, b: Int16Array): Int16Array => {
     return out;
 };
 
-const int16ToBase64 = (pcm: Int16Array): string => {
+export const int16ToBase64 = (pcm: Int16Array): string => {
     const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
     let binary = '';
     for (let i = 0; i < bytes.length; i++) {
@@ -143,6 +145,8 @@ export function useDictationAudioSource(config: DictationAudioSourceConfig): Dic
     }, []);
 
     const onPcmSegmentRef = useRef(config.onPcmSegment);
+    const frameRef = useRef(config.onFrame);
+    frameRef.current = config.onFrame;
     const onErrorRef = useRef(config.onError);
     useEffect(() => {
         onPcmSegmentRef.current = config.onPcmSegment;
@@ -151,7 +155,7 @@ export function useDictationAudioSource(config: DictationAudioSourceConfig): Dic
 
     const graphRef = useRef<CaptureGraph>(emptyGraph());
 
-    const start = useCallback(async (): Promise<boolean> => {
+    const start = useCallback(async (existing?: MediaStream): Promise<boolean> => {
         if (graphRef.current.started || graphRef.current.context) {
             return false;
         }
@@ -177,14 +181,14 @@ export function useDictationAudioSource(config: DictationAudioSourceConfig): Dic
             const resumed = context.state === 'suspended'
                 ? context.resume().catch(() => undefined)
                 : Promise.resolve();
-            const acquired = navigator.mediaDevices.getUserMedia({
+            const acquired = (existing ? Promise.resolve(existing) : navigator.mediaDevices.getUserMedia({
                 audio: {
                     channelCount: 1,
                     noiseSuppression: true,
                     echoCancellation: true,
                     autoGainControl: true,
                 },
-            }).then((stream) => {
+            })).then((stream) => {
                 graph.stream = stream;
                 return stream;
             });
@@ -195,7 +199,7 @@ export function useDictationAudioSource(config: DictationAudioSourceConfig): Dic
             }
 
             const source = context.createMediaStreamSource(stream);
-            const processor = context.createScriptProcessor(4096, 1, 1);
+            const processor = context.createScriptProcessor(frameRef.current ? 1024 : 4096, 1, 1);
             const gain = context.createGain();
             gain.gain.value = 0;
 
@@ -203,6 +207,18 @@ export function useDictationAudioSource(config: DictationAudioSourceConfig): Dic
             graph.processor = processor;
             graph.gain = gain;
             graph.started = true;
+            if (frameRef.current) {
+                const interrupted = () => {
+                    if (graph.started) onErrorRef.current?.(new Error('Microphone interrupted'));
+                };
+                for (const track of stream.getAudioTracks()) {
+                    track.onended = interrupted;
+                    track.onmute = interrupted;
+                }
+                context.onstatechange = () => {
+                    if (context.state !== 'running') interrupted();
+                };
+            }
 
             processor.onaudioprocess = (event) => {
                 if (!graph.started) {
@@ -218,6 +234,10 @@ export function useDictationAudioSource(config: DictationAudioSourceConfig): Dic
                 emitLevel(Math.min(1, Math.max(0, rms * 2)));
 
                 const next = resampleToPcm16(input, context.sampleRate, OUTPUT_RATE);
+                if (frameRef.current) {
+                    frameRef.current(next);
+                    return;
+                }
                 graph.pending = concatInt16(graph.pending, next);
 
                 while (graph.pending.length >= CHUNK_SAMPLES) {
@@ -281,10 +301,20 @@ export function useDictationAudioSource(config: DictationAudioSourceConfig): Dic
 
     return useMemo(
         () => ({
-            start: async () => {
+            detachStream: () => {
+                const graph = graphRef.current;
+                if (!graph.started || !graph.stream) return;
+                const stream = graph.stream;
+                graph.stream = null;
+                return stream;
+            },
+            start: async (existing?: MediaStream) => {
                 try {
-                    return await start();
+                    const started = await start(existing);
+                    if (!started && existing) stopTracks(existing);
+                    return started;
                 } catch (err) {
+                    if (existing) stopTracks(existing);
                     const normalized = err instanceof Error ? err : new Error(String(err));
                     onErrorRef.current?.(normalized);
                     throw normalized;

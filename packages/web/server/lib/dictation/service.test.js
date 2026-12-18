@@ -31,6 +31,15 @@ describe('dictation model choice', () => {
 
   const activeModel = async (localModel) => (await service.getStatus({ provider: 'local', localModel })).activeModel;
 
+  it('offers one Holos download while preserving installed Ukrainian Piper voices', async () => {
+    const saved = 'piper-uk_UA-oleksa-high';
+    await installModel(modelsDir, saved);
+    const { ttsModels } = await service.getStatus();
+    expect(ttsModels.filter(m => m.id.includes('-uk')).map(m => m.id)).toEqual(['holos-uk-v1', saved]);
+    await service.deleteModel(saved);
+    expect((await service.getStatus()).ttsModels.some(m => m.id === saved)).toBe(false);
+  });
+
   it('uses Parakeet Ultra when nobody picked a model', async () => {
     expect(await activeModel('')).toBe('parakeet-ultra-int8');
   });

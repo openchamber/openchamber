@@ -5,6 +5,7 @@ import {
   SherpaSegmentTranscriptionSession,
 } from './sherpa-recognizer.js';
 import { SherpaTtsEngine } from './sherpa-tts.js';
+import { pronounceEnglish } from './holos-english.js';
 import type { SherpaTtsConfig } from './sherpa-tts.js';
 import { getLocalSttModelDir, getLocalSttModelSpec } from './model-catalog.js';
 import { resolveModelLanguage } from './model-language.js';
@@ -146,6 +147,9 @@ function getTtsEngine(modelsDir: string, modelId: string) {
 async function handleRequest<Raw>(raw: Raw) {
   const message = parseRequest(raw);
   switch (message.type) {
+    case 'tts.english':
+      sendOk(message.requestId, pronounceEnglish(message.text));
+      return;
     case 'tts.synthesize': {
       const engine = getTtsEngine(message.modelsDir, message.modelId);
       const { pcm16, sampleRate } = engine.synthesize(message.text, {

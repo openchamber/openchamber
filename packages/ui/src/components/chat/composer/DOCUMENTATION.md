@@ -469,7 +469,10 @@ right edge lines up with the agent label in the row below. The pill's action
 row is built like the expanded footer (`h-12`, the attach button in
 `composer-mobile-actions` at a 10px inset, mic and Send in a `gap-x-1`
 group), so no icon moves across the swap with 32px buttons or on the 36px
-touch floor. It is drawn by `.oc-action-disc` in `design-system.css`: the
+touch floor. In both rows Send and Queue extend the hit area into the 4px
+gap and 12px of the end padding. It starts at the top of the 48px row and
+ends 3px before its bottom, where the agent picker starts. Stop keeps its
+own bounds. The disc is drawn by `.oc-action-disc` in `design-system.css`: the
 composer's text colour with the glyph cut out in the composer's own fill
 (`--oc-composer-foreground` over `--oc-composer-background`), flat, no ring
 or shadow. Disabled, it is a quiet tone step of the text colour with the

@@ -51,6 +51,9 @@ generic rendering.
 - Every mutation in a multi-request send checks the captured runtime identity.
   A switch after context admission or a cancellation note must stop the remaining
   requests before they reach another server.
+- An expiring send, such as a voice turn, also checks its owner during selection
+  and before the first context or prompt write. Once the context is submitted,
+  ending capture lets the matching prompt follow. Runtime checks stay active.
 - Directory-scoped reads and location eviction name the folder the user is
   working in. An unscoped location request starts or evicts OpenCode's own
   working directory, including its MCP servers.

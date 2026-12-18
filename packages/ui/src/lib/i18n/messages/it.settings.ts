@@ -2347,6 +2347,7 @@ export const settingsDict = {
   'settings.voice.page.stt.model.parakeetV2': "Parakeet v2 (inglese)",
   'settings.voice.page.stt.model.parakeetV3': "Parakeet v3 (25 lingue europee)",
   'settings.voice.page.stt.model.parakeetUltra': "Parakeet Ultra (25 lingue europee)",
+  'settings.voice.page.stt.model.parakeetUkV3': 'Parakeet v3 (ucraino)',
   'settings.voice.page.stt.model.whisperTurbo': "Whisper large-v3 turbo (99 lingue)",
   'settings.voice.page.stt.model.qwen3Asr': "Qwen3-ASR 0.6B (30 lingue)",
   'settings.voice.page.stt.model.whisperTiny': "Whisper tiny (multilingue)",

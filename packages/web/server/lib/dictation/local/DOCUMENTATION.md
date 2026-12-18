@@ -22,6 +22,44 @@ provider selection and readiness.
 
 ## Decisions
 
+### Why Parakeet Ukrainian v3 installs four files
+
+[Yurii Ihnatov's Ukrainian fine-tune](https://huggingface.co/ihnatov-yuri/parakeet-tdt-0.6b-v3-uk)
+of NVIDIA Parakeet TDT 0.6B v3 uses [byte24's int8 ONNX export](https://huggingface.co/byte24/parakeet-tdt-0.6b-v3-uk-int8-sherpa)
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The export ships separate
+files. Pin one revision, verify each file before promotion, and report cumulative bytes.
+Keep Ultra as the default for multilingual speech.
+
+### Why the Ukrainian high voices are converted during installation
+
+Tetiana, Mykyta and Oleksa ship as raw Piper ONNX files with separate JSON
+configs. Sherpa reads the voice and sample rate from ONNX metadata and needs
+the phoneme IDs in `tokens.txt`. The installer verifies both SHA-256 digests
+before appending the metadata and writing the tokens in staging. These pinned
+exports have no conflicting metadata. Check that again before changing the
+revision. The space phoneme produces a line with two leading spaces.
+The worker already supplies espeak-ng data through `piper-phonemize-node`.
+Existing Ukrainian Piper installations remain selectable and removable.
+
+### Why HolosTTS runs separately
+
+Ukrainian auto-selection uses HolosTTS. Its three speakers share one download
+and one process. The model directory contains a private CPython runtime and
+verified wheels, so neither a system Python nor a package manager is required.
+Use MLX on Apple Silicon from macOS 14 (Darwin 23) and CPU ONNX elsewhere. Change the directory version
+when replacing any installed asset. The model is loaded from disk only.
+
+The vectors are means of the first four training recordings per speaker from
+speech-uk's Apache-2.0 OpenTTS datasets ([Tetiana](https://huggingface.co/datasets/speech-uk/opentts-tetiana),
+[Mykyta](https://huggingface.co/datasets/speech-uk/opentts-mykyta),
+[Oleksa](https://huggingface.co/datasets/speech-uk/opentts-oleksa)), encoded
+with patriotyk/HolosTTS VoiceEncoder. Do not download the upstream preset
+voices: their owners did not consent. Stress lookup uses the Ukrainian word
+stress dictionary's first reading for ambiguous words before IPA conversion.
+For Latin words in Ukrainian speech the dictation worker runs English eSpeak
+and maps its sounds to stressed Ukrainian spelling. Keep the native addon in
+that worker. The chat transcript stays unchanged.
+
 ### Why native loading does not promise wrapper constructors
 
 `sherpa-onnx-node` has JavaScript and JSDoc but no declaration entry.

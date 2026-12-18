@@ -30,6 +30,15 @@ const LOCAL_STT_MODELS = [
         languageHint: false,
     },
     {
+        id: 'parakeet-uk-v3-int8',
+        labelKey: 'settings.voice.page.stt.model.parakeetUkV3',
+        badgeKey: null,
+        accuracy: 4,
+        speed: 4,
+        size: '671 MB',
+        languageHint: false,
+    },
+    {
         id: 'parakeet-tdt-0.6b-v3-int8',
         labelKey: 'settings.voice.page.stt.model.parakeetV3',
         badgeKey: null,
@@ -130,7 +139,7 @@ const LocalModelPicker = ({
                                 />
                             </div>
                             <div className="min-w-0 flex-1 space-y-1">
-                                <div className="typography-ui-label truncate text-foreground" title={t(entry.labelKey)}>
+                                <div className="typography-ui-label whitespace-normal break-words text-foreground" title={t(entry.labelKey)}>
                                     {t(entry.labelKey)}
                                 </div>
                                 {entry.badgeKey ? (
