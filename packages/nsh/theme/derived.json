@@ -198,6 +198,10 @@
       "light": "var(--surface-background)",
       "dark": "color-mix(in oklab, var(--surface-elevated) 40%, var(--surface-background))"
     },
+    "oc-action-disc-hover": {
+      "light": "color-mix(in srgb, var(--surface-foreground) 90%, var(--surface-background))",
+      "dark": "color-mix(in srgb, var(--surface-elevated-foreground) 90%, color-mix(in oklab, var(--surface-elevated) 40%, var(--surface-background)))"
+    },
     "oc-action-disc-idle": {
       "light": "color-mix(in srgb, var(--surface-foreground) 7%, var(--surface-background))",
       "dark": "color-mix(in srgb, var(--surface-elevated-foreground) 9%, color-mix(in oklab, var(--surface-elevated) 40%, var(--surface-background)))"
