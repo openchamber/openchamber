@@ -1,0 +1,12 @@
+{
+  "source":"session-search-input","export":"SessionSearchInput","reference":"components/session/SessionSearchInput.tsx","incremental":true,
+  "targets":{"field":"input:not([type=hidden]),textarea"},
+  "states":[
+    {"id":"search-empty","value":"","expect":{"field":{"value":""}},
+      "exercise":[{"type":"focus","id":"field"},{"type":"text","id":"field","text":"Київ test"},{"type":"range","id":"field","range":[5,9]},{"type":"text","id":"field","text":"lab"},{"type":"key","key":"ArrowLeft","code":"ArrowLeft","vk":37,"modifiers":8}],
+      "result":{"field":{"value":"Київ lab","focus":true,"range":[7,8]}}},
+    {"id":"search-filled","value":"design review","expect":{"field":{"value":"design review"}}},
+    {"id":"search-quiet","quiet":true,"value":"review","expect":{"field":{"value":"review"}}},
+    {"id":"search-mobile","mobile":true,"value":"mobile","expect":{"field":{"value":"mobile"}}}
+  ]
+}

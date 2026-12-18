@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Run synthetic capture jobs through the configured capture worker."""
+
+import argparse
+import base64
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+sys.dont_write_bytecode = True
+from remote import (FILE, JOB, KEY, MAX_DOWNLOAD, MAX_FILE, MAX_PLAN, digest, encoded,
+                    matches, read, require, validate_plan)
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent / "integration"))
+from bridge import command_for
+from compose import LabError, session_author
+from machine import config_path, setting
+
+
+def identity():
+    author = session_author()
+    require(author, "Keep the same OpenCode session, or set the same NSH_LAB_AUTHOR in each shell")
+    directory = config_path().parent / ".capture-identities"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    require(not directory.is_symlink() and directory.stat().st_mode & 0o077 == 0, "Identity directory is not private")
+    file = directory / digest(author.encode())
+    if not file.exists():
+        with tempfile.NamedTemporaryFile(dir=directory) as temporary:
+            temporary.write(secrets.token_hex(32).encode())
+            temporary.flush()
+            try:
+                os.link(temporary.name, file)
+            except FileExistsError:
+                pass
+    require(not file.is_symlink() and file.stat().st_mode & 0o077 == 0, "Capture identity is not private")
+    key = read(file, 64).decode()
+    require(matches(KEY, key), "Capture identity is invalid")
+    return key
+
+
+def plan_file(mode, path):
+    value = json.loads(read(Path(path), MAX_PLAN))
+    validate_plan(mode, value)
+    return value
+
+
+def fetch(response, job, filenames, destination):
+    require(response["job"] == job and set(response["files"]) == set(filenames), "Unexpected worker file response")
+    verified = {}
+    total = 0
+    for name in filenames:
+        item = response["files"][name]
+        data = base64.b64decode(item["base64"], validate=True)
+        total += len(data)
+        require(len(data) == item["size"] <= MAX_FILE and total <= MAX_DOWNLOAD and
+                digest(data) == item["sha256"], "Downloaded artifact SHA-256 mismatch")
+        verified[name] = data
+    target = Path(destination).absolute()
+    target.mkdir(mode=0o700)
+    try:
+        for name, data in verified.items():
+            with (target / name).open("xb") as file:
+                file.write(data)
+    except OSError:
+        shutil.rmtree(target)
+        raise
+    return {"directory": str(target), "files": {name: item["sha256"] for name, item in response["files"].items()}}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    for mode in ("auto", "flow"):
+        sub.add_parser("record-" + mode).add_argument("plan")
+        replay = sub.add_parser("replay-" + mode)
+        replay.add_argument("record")
+        replay.add_argument("sha256")
+        if mode == "auto":
+            replay.add_argument("--runs", type=int, choices=range(2, 6))
+        else:
+            replay.add_argument("--continue", dest="continuation")
+    download = sub.add_parser("fetch")
+    download.add_argument("job")
+    download.add_argument("new_directory")
+    download.add_argument("files", nargs="+")
+    sub.add_parser("discard").add_argument("job")
+    args = parser.parse_args()
+    request = {"action": args.action}
+    if args.action.startswith(("record-", "replay-")):
+        verb, mode = args.action.split("-")
+        if verb == "record":
+            request["plan"] = plan_file(mode, args.plan)
+        else:
+            require(matches(JOB, args.record) and matches(KEY, args.sha256))
+            request |= {"record": args.record, "sha256": args.sha256}
+            if getattr(args, "runs", None):
+                request["runs"] = args.runs
+            if getattr(args, "continuation", None):
+                request["continue"] = plan_file(mode, args.continuation)
+    else:
+        require(matches(JOB, args.job))
+        request["job"] = args.job
+        if args.action == "fetch":
+            require(1 <= len(args.files) <= 12 and all(matches(FILE, file) for file in args.files)
+                    and len(set(args.files)) == len(args.files), "Fetch exact frame or report filenames listed by the job")
+            require(not os.path.lexists(args.new_directory) and Path(args.new_directory).parent.is_dir(),
+                    "Fetch needs a new local directory and an existing parent")
+            request["files"] = args.files
+    request["key"] = identity()
+    command = command_for(setting("capture", "ssh"), setting("capture", "root") + "/capture/remote.py", [])
+    result = subprocess.run(command, input=encoded(request), stdout=subprocess.PIPE, check=False)
+    require(result.returncode in (0, 1, 2) and result.stdout and
+            len(result.stdout) <= MAX_DOWNLOAD * 2, "Capture route returned no valid response")
+    response = json.loads(result.stdout)
+    if args.action == "fetch" and result.returncode == 0:
+        response = fetch(response, args.job, args.files, args.new_directory)
+    print(json.dumps(response, indent=2))
+    return result.returncode
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        sys.exit(main())
+    except (ValueError, OSError, LabError, KeyError, TypeError, RecursionError) as error:
+        print(json.dumps({"error": str(error) if type(error) in (ValueError, LabError)
+                          else "Invalid or unavailable local capture input"}), file=sys.stderr)
+        sys.exit(2)

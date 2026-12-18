@@ -1,0 +1,358 @@
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -132,6 +132,20 @@
+     /// view (default true).
+     #[prop(default = true)]
+     pub table_scrollbar: Prop<bool>,
++    /// Enable fitted and expanded presentation for top-level tables.
++    #[prop(default)]
++    pub table_expand: Prop<bool>,
++    /// Width available to a top-level table expanded outside the prose column.
++    /// Zero keeps tables at the document width.
++    #[prop(default)]
++    pub table_expand_width: Prop<f32>,
++    /// Expanded table keys, owned by the caller for this document.
++    #[prop(default)]
++    pub expanded_table_keys: Prop<Vec<SharedString>>,
++    #[prop(default)]
++    pub table_expand_label: Prop<SharedString>,
++    #[prop(default)]
++    pub table_fit_label: Prop<SharedString>,
+     /// Whether a settled table shares the view's available width among
+     /// wrapping columns (default true). Off, each column sizes independently
+     /// up to the view's width and the table can scroll sideways. Provisional
+@@ -301,6 +315,9 @@
+ /// The events of a [`TextView`].
+ #[derive(Debug, Clone, PartialEq, Event)]
+ pub enum TextViewEvent {
++    /// Toggle this table's expansion in the caller's document state.
++    #[args(key, expanded)]
++    TableExpansionChange(SharedString, bool),
+     /// A link was pressed: its URL (`#anchor` for a heading of the
+     /// document, `#footnote-<label>` for a footnote). Nothing opens it
+     /// unless `links` is `"open"`: the app decides.
+@@ -1028,6 +1045,11 @@
+     code_line_numbers: bool,
+     code_wrap: bool,
+     table_scrollbar: bool,
++    table_expand: bool,
++    table_expand_width: Prop<f32>,
++    expanded_table_keys: Prop<Vec<SharedString>>,
++    table_expand_label: Prop<SharedString>,
++    table_fit_label: Prop<SharedString>,
+     table_cell_wrap: bool,
+     table_word_floor: bool,
+     unbroken_code: u32,
+@@ -1108,6 +1130,11 @@
+             code_line_numbers: props.code_block_line_numbers.get(),
+             code_wrap: props.code_block_wrap.get(),
+             table_scrollbar: props.table_scrollbar.get(),
++            table_expand: props.table_expand.get(),
++            table_expand_width: props.table_expand_width.clone(),
++            expanded_table_keys: props.expanded_table_keys.clone(),
++            table_expand_label: props.table_expand_label.clone(),
++            table_fit_label: props.table_fit_label.clone(),
+             table_cell_wrap: props.table_cell_wrap.get(),
+             table_word_floor: props.table_word_floor.get(),
+             unbroken_code: props.unbroken_code.get(),
+@@ -2756,6 +2783,16 @@
+             })
+             .collect();
+         let tracks = grid_tracks(&floors);
++        let natural_width = (self.table_expand && !self.streaming && fit && self.list_depth.get() == 0 && !self.in_quote.get())
++            .then(|| {
++                (0..columns)
++                    .map(|column| {
++                        let cells = std::iter::once(&table.head).chain(&table.rows);
++                        let cells = cells.filter_map(|row| at(row, column).map(|index| &row[index]));
++                        column_floor(cells, false, false) * TABLE_SIZE
++                    })
++                    .sum::<f32>()
++            });
+         let mut grid = Vec::with_capacity((columns + 1) * (last_row + 1));
+         // Row 0 is the header's, when there is one.
+         let headless = usize::from(table.head.is_empty());
+@@ -2798,6 +2835,7 @@
+             actions,
+             grid,
+             fit,
++            natural_width.map(|width| (SharedString::from(key.to_owned()), width)),
+         )
+     }
+ 
+@@ -2872,6 +2910,7 @@
+             None,
+             vec![rows],
+             true,
++            None,
+         )
+     }
+ 
+@@ -2965,6 +3004,7 @@
+         actions: Option<View>,
+         grid: Vec<AnyElement>,
+         fit: bool,
++        expansion: Option<(SharedString, f32)>,
+     ) -> AnyElement {
+         // As wide as the view, never narrower than the floors: past them,
+         // the scroll view moves it.
+@@ -2984,13 +3024,75 @@
+             .flex_col()
+             .text_size(px(TABLE_SIZE))
+             .line_height(px(TABLE_SIZE * TABLE_LINE));
+-        let table = self.part(table, Part::Table).child(actions).child(
+-            self.part(
+-                scroll().horizontal().scrollbar(self.table_scrollbar),
+-                Part::TableScroll,
+-            )
+-            .child(grid),
++        let mut scroll = self.part(
++            scroll().horizontal().scrollbar(self.table_scrollbar),
++            Part::TableScroll,
+         );
++        let reads = reads.into_reactive();
++        let actions = if let Some((key, natural_width)) = expansion {
++            let measured = signal(0.0f32);
++            let expanded_tables = self.expanded_table_keys.clone();
++            let expanded = {
++                let key = key.clone();
++                computed(move || expanded_tables.with(|tables| tables.contains(&key)))
++            };
++            let width = self.table_expand_width.clone();
++            let can_expand = computed(move || {
++                let fitted = measured.get();
++                fitted > 0.0 && width.get() > fitted + 48.0 && natural_width > fitted + 1.0
++            });
++            let shown = computed(move || can_expand.get() && expanded.get());
++            let width = self.table_expand_width.clone();
++            let chosen_width = computed(move || if shown.get() { width.get() } else { measured.get() });
++            let left_to_right = reads.clone();
++            scroll = scroll
++                .w(move || {
++                    let chosen = chosen_width.get();
++                    if chosen > 0.0 {
++                        Length::from(px(chosen))
++                    } else {
++                        Length::Auto
++                    }
++                })
++                .translate_x(move || {
++                    let direction = if left_to_right.get() == LayoutDirection::Rtl { -1.0 } else { 1.0 };
++                    DefiniteLength::from(px(direction * (measured.get() - chosen_width.get()).min(0.0) / 2.0))
++                });
++            let expand_label = self.table_expand_label.clone();
++            let fit_label = self.table_fit_label.clone();
++            let scope = self.scope;
++            let toggle = dynamic(move || can_expand.get().then(|| {
++                let expand_label = expand_label.clone();
++                let fit_label = fit_label.clone();
++                let key = key.clone();
++                view()
++                    .role(AccessibilityRole::Button)
++                    .label(move || if shown.get() { fit_label.get() } else { expand_label.get() })
++                    .accessibility_state(move || AccessibilityState {
++                        pressed: Some(if shown.get() { nsh_core::Checked::True } else { nsh_core::Checked::False }),
++                        ..AccessibilityState::default()
++                    })
++                    .on_press(move || {
++                        scope.emit(TextViewEvent::TableExpansionChange(key.clone(), !shown.get()));
++                    })
++                    .w(px(24.0))
++                    .h(px(24.0))
++                    .items_center()
++                    .justify_center()
++                    .rounded(px(5.0))
++                    .hover(|s| s.bg(theme().foreground.opacity(0.08)))
++                    .child(text("↔").text_size(px(16.0)).text_color(move || theme().foreground))
++            }));
++            Some(view().w_full().flex_row().items_center().justify_end().gap(px(4.0))
++                .child(toggle)
++                .child(actions.map(|actions| actions.w(Length::Auto)))
++                .on_layout(move |bounds: &Bounds<Points>| measured.set(bounds.size.width.0)))
++        } else {
++            actions
++        };
++        let table = self.part(table, Part::Table);
++        let table = if self.table_expand { table.w_full().min_w(px(0.0)) } else { table };
++        let table = table.child(actions).child(scroll.child(grid));
+         // A table narrower than the view is at the side it reads from.
+         view()
+             .flex_col()
+diff --git a/packages/nsh/src/chat/Transcript.tsx b/packages/nsh/src/chat/Transcript.tsx
+--- a/packages/nsh/src/chat/Transcript.tsx
++++ b/packages/nsh/src/chat/Transcript.tsx
+@@ -16,7 +16,7 @@
+ import { PageRow } from "./PageRow";
+ import type { Row } from "./rows";
+ import type { PromptContext } from "./message-contexts";
+-import { FoldRow, FooterRow, GroupRow, ReasoningRow, TextRow, ToolRow, UserRow } from "./TranscriptRows";
++import { FoldRow, FooterRow, GroupRow, ReasoningRow, TextRow, ToolRow, UserRow, type TranscriptTableExpansion } from "./TranscriptRows";
+ import type { LiveUiBlocks } from "./live-ui-block";
+ import { createUiBlockAnswers } from "./ui-block-answers";
+ 
+@@ -38,6 +38,7 @@
+ const SCROLLED_OFF_TOP = 1;
+ const PAGE_NOTE_GAP = 12;
+ const NO_CONTEXTS: readonly PromptContext[] = [];
++const NO_EXPANDED_TABLES: string[] = [];
+ 
+ export type TranscriptView = {
+   endPosition: () => Promise<ListPosition | null>;
+@@ -78,6 +79,8 @@
+   selectionMenu?: boolean;
+   /** The phone transcript: assistant answers take the mobile web's 16/26 prose. */
+   phone?: boolean;
++  /** The main desktop transcript lets a wide native table use the whole chat viewport. */
++  expandTables?: boolean;
+   /** The classes of each row's full-width backdrop: the chat's background unless the host draws its own surface. */
+   rowClass?: string;
+   testID?: string;
+@@ -85,6 +88,21 @@
+   isPromptSelected?: (messageId: string) => boolean;
+   renderActions?: (row: Accessor<Extract<Row, { kind: "user" | "footer" }>>, visible: Accessor<boolean>) => JSX.Element;
+ }) {
++  const viewportWidth = signal(0);
++  const expandedTables = signal(new Map<string, string[]>());
++  const tableExpansion: TranscriptTableExpansion = {
++    width: () => Math.max(0, viewportWidth() - (props.gutterPx?.() ?? 24) * 2 - 2),
++    keys: (partId) => expandedTables().get(partId) ?? NO_EXPANDED_TABLES,
++    set: (partId, key, expanded) => expandedTables.update((previous) => {
++      const keys = previous.get(partId) ?? NO_EXPANDED_TABLES;
++      if (keys.includes(key) === expanded) return previous;
++      const next = new Map(previous);
++      const updated = expanded ? [...keys, key] : keys.filter((value) => value !== key);
++      if (updated.length) next.set(partId, updated);
++      else next.delete(partId);
++      return next;
++    }),
++  };
+   // Prompts pin only with React's stickyUserHeader setting (off by default, turnItem.ts): pinned
+   // always, the first prompt sat over the end of the first reply and hid it.
+   const stickyPrompts = select(useUIStore, (state) => state.stickyUserHeader === true);
+@@ -318,6 +336,7 @@
+   // at 1x and keep LCD text (patches/nsh/web-compositor-scroll.md).
+   return (
+     <List
++      onLayout={props.expandTables ? ({ bounds }) => viewportWidth.set(bounds.size.width) : undefined}
+       ref={(node: ListRef) => {
+         list = node;
+         props.onView?.(view);
+@@ -382,7 +401,7 @@
+               <ToolRow row={r} directory={() => store.session()?.directory ?? ""} onToggle={() => store.toggle(r())} />
+             )}</If>
+             <If when={asReasoning(row())}>{(r) => <ReasoningRow row={r} onToggle={() => store.toggle(r())} />}</If>
+-            <If when={asText(row())}>{(r) => <TextRow row={r} phone={props.phone} search={store.search} onSelect={store.select} selectionMenu={selectionMenu} uiBlocks={uiBlocks} />}</If>
++            <If when={asText(row())}>{(r) => <TextRow row={r} phone={props.phone} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} onSelect={store.select} selectionMenu={selectionMenu} uiBlocks={uiBlocks} />}</If>
+             <If when={asPage(row())}>{(r) => (
+               <Each
+                 of={[{ key: JSON.stringify([pageRuntimeGeneration(), store.session()?.id, r().key]), row: r() }]}
+diff --git a/packages/nsh/src/chat/TranscriptRows.tsx b/packages/nsh/src/chat/TranscriptRows.tsx
+--- a/packages/nsh/src/chat/TranscriptRows.tsx
++++ b/packages/nsh/src/chat/TranscriptRows.tsx
+@@ -50,11 +50,18 @@
+ 
+ const NO_TERMS: string[] = [];
+ 
++export type TranscriptTableExpansion = {
++  width: () => number;
++  keys: (partId: string) => string[];
++  set: (partId: string, key: string, expanded: boolean) => void;
++};
++
+ function ChatPartText(props: {
+   partId: string;
+   variant: "user" | "assistant" | "reasoning";
+   /** The phone transcript's larger assistant prose. */
+   phone?: boolean;
++  tableExpansion?: TranscriptTableExpansion;
+   search?: PartSearchStore;
+   clip?: () => ViewRef | undefined;
+   onSelect?: (text: string, rect: TextSelectionRect) => void;
+@@ -97,6 +104,12 @@
+       codeCopyLabel={t("markdownRenderer.code.actions.copyTitle")}
+       codeCopiedLabel={t("markdownRenderer.code.actions.copiedTitle")}
+       tableCellWrap={tableCellWrap()}
++      tableExpand={props.tableExpansion !== undefined}
++      tableExpandWidth={props.tableExpansion?.width() ?? 0}
++      expandedTableKeys={props.tableExpansion?.keys(props.partId) ?? NO_TERMS}
++      tableExpandLabel={t("markdownRenderer.table.actions.expandTitle")}
++      tableFitLabel={t("markdownRenderer.table.actions.fitMessageWidthTitle")}
++      onTableExpansionChange={({ key, expanded }) => props.tableExpansion?.set(props.partId, key, expanded)}
+       onCodeWrapChange={({ wrap }) => setCodeBlockLineWrap(wrap)}
+       onTableCellWrapChange={({ wrap }) => setTableCellWrap(wrap)}
+       onSelectionChange={({ text, left, top, width, height }) => props.onSelect?.(text, { left, top, width, height })}
+@@ -589,6 +602,7 @@
+   row: () => Of<"text">;
+   /** The phone transcript: the answer takes the mobile web's 16/26 prose. */
+   phone?: boolean;
++  tableExpansion?: TranscriptTableExpansion;
+   search?: PartSearchStore;
+   onSelect: (text: string) => void;
+   /** Mounts React's TextSelectionMenu over the answer's text: Comment, Ask, Add to chat. */
+@@ -617,6 +631,7 @@
+         partId={props.row().partId}
+         variant="assistant"
+         phone={props.phone === true}
++        tableExpansion={props.row().depth === 0 ? props.tableExpansion : undefined}
+         search={props.search}
+         uiBlocks={props.uiBlocks ? { blocks: props.uiBlocks, settled: () => !props.row().live } : undefined}
+         onSelect={(text, rect) => {
+diff --git a/packages/nsh/src/app/chat/ChatColumn.tsx b/packages/nsh/src/app/chat/ChatColumn.tsx
+--- a/packages/nsh/src/app/chat/ChatColumn.tsx
++++ b/packages/nsh/src/app/chat/ChatColumn.tsx
+@@ -789,6 +789,7 @@
+               <Transcript
+                 onUserScroll={takeEntryViewport}
+                 store={transcript}
++                expandTables={!phoneSurface()}
+                 gutterPx={phoneSurface() ? () => Math.max(12, Math.min(16, windowSize().width * 0.025)) : undefined}
+                 contextsOf={contextsOf}
+                 initialScrollAtEnd={!opensAtRemembered}
+diff --git a/packages/nsh/ext/openchamber-native/src/transcript/view.rs b/packages/nsh/ext/openchamber-native/src/transcript/view.rs
+--- a/packages/nsh/ext/openchamber-native/src/transcript/view.rs
++++ b/packages/nsh/ext/openchamber-native/src/transcript/view.rs
+@@ -87,6 +87,16 @@
+     /// change (`onTableCellWrapChange`).
+     #[prop(default = true)]
+     pub table_cell_wrap: Prop<bool>,
++    #[prop(default)]
++    pub table_expand: Prop<bool>,
++    #[prop(default)]
++    pub table_expand_width: Prop<f32>,
++    #[prop(default)]
++    pub expanded_table_keys: Prop<Vec<SharedString>>,
++    #[prop(default)]
++    pub table_expand_label: Prop<SharedString>,
++    #[prop(default)]
++    pub table_fit_label: Prop<SharedString>,
+     /// The terms of the chat's search, lowercase: their matches in the
+     /// text are marked (React's `::highlight(oc-chat-search)`); none marks
+     /// nothing.
+@@ -241,6 +251,9 @@
+     /// A table's cell wrap toggle was pressed: the setting it asks for.
+     #[args(wrap)]
+     TableCellWrapChange(bool),
++    /// The reader changed a table's presentation for this part.
++    #[args(key, expanded)]
++    TableExpansionChange(SharedString, bool),
+     /// Where the search's current match is laid out in the part: the top of
+     /// its line from the part's top, and the line's height.
+     #[args(top, height)]
+@@ -340,6 +353,16 @@
+         .pressable_codes(move || props.pressable_codes.get())
+         .on_code_press(move |event: &TextViewCodePressEvent| cx.emit(PartTextEvent::CodePress(event.clone())))
+         .table_cell_wrap(move || props.table_cell_wrap.get())
++        .table_expand(move || props.table_expand.get())
++        .table_expand_width(move || props.table_expand_width.get())
++        .expanded_table_keys(move || props.expanded_table_keys.get())
++        .on_table_expansion_change(move |event: &nsh_base::text_view::TextViewEvent| {
++            if let nsh_base::text_view::TextViewEvent::TableExpansionChange(key, expanded) = event {
++                cx.emit(PartTextEvent::TableExpansionChange(key.clone(), *expanded));
++            }
++        })
++        .table_expand_label(move || props.table_expand_label.get())
++        .table_fit_label(move || props.table_fit_label.get())
+         .table_word_floor(true)
+         .unbroken_code(32u32)
+         .defer_table_actions_while_streaming(true)

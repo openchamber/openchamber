@@ -1,0 +1,6 @@
+[
+  {"action":"click","selector":"[data-session-search-input] input"},
+  {"action":"type","text":"Red"},
+  {"action":"expect","selector":"[data-sidebar-conversation]","text":"Synthetic result: Red"},
+  {"action":"capture","id":"next-search","target":{"selector":"[data-sidebar-conversation]"}}
+]

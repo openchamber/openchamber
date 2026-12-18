@@ -1,0 +1,67 @@
+#!/bin/bash
+set -eu
+export PATH=/usr/bin:/bin
+unset LAB_GUARDED PYTHONPATH PYTHONHOME
+root=$(cd "$(dirname "$0")" && pwd)
+umask 077
+if [[ ${1:-} == save ]]; then
+  shift
+  exec /usr/bin/python3 -EsB "$root/save_frame.py" "$@"
+fi
+if [[ -z ${NSH_LAB_CONFIG+x} ]]; then
+  export NSH_LAB_CONFIG="$HOME/.config/nsh-lab/machine.json"
+fi
+state=$(/usr/bin/python3 -EsB "$root/paths.py") || exit 2
+mkdir -p -- "$state"
+if [[ -n ${NSH_LAB_RUN:-} && ( ${1:-} == build || ${1:-} == window ) ]]; then
+  /usr/bin/python3 -EsB "$root/paths.py" check || exit 2
+fi
+if [[ ${1:-} == window || ${1:-} == window-controls ]]; then
+  script=window.py
+  if [[ $1 == window-controls ]]; then script=gtk_controls.py; fi
+  shift
+  scratch=$(mktemp -d "$state/display-XXXXXXXX")
+  trap 'rm -rf -- "$scratch"' EXIT
+  envs=()
+  for name in NSH_LAB_CONFIG NSH_LAB_SOURCE NSH_LAB_RUN NSH_LAB_CANDIDATE NSH_LAB_VERIFIED_MANIFEST; do
+    if [[ ${!name+x} ]]; then envs+=("$name=${!name}"); fi
+  done
+  exec 8>"$state/.lock"
+  flock -n 8 || exit 2
+  systemd-run --user --quiet --wait --pipe --collect --working-directory="$PWD" \
+    -p Nice=15 -p CPUQuota=400% -p MemoryMax=8G -p MemorySwapMax=0 -p RuntimeMaxSec=360 \
+    /usr/bin/env -i PATH=/usr/bin:/bin HOME="$scratch" TMPDIR="$scratch" LANG=C.UTF-8 "${envs[@]}" \
+    /usr/bin/xvfb-run -a -s "-screen 0 1440x960x24 -nolisten tcp" /usr/bin/dbus-run-session -- /usr/bin/python3 -EsB "$root/$script" "$@" \
+    >"$scratch/output" 2>"$scratch/diagnostics" || { tail -12 "$scratch/diagnostics" >&2; grep -E "Traceback|Error:|^publish|^/home" "$scratch/output" | tail -7 >&2; exit 2; }
+  grep '^{"evidence":' "$scratch/output" || exit 2
+  exit 0
+fi
+if [[ ${1:-} == bench || ${1:-} == transfer || ${1:-} == dynamic ]]; then
+  case "$1" in
+    bench) script=bench.py ;;
+    transfer) script=transfer_probe.py ;;
+    dynamic) script=dynamic_probe.py ;;
+  esac
+  cd "$state"
+  shift
+  exec flock -n .lock systemd-run --user --quiet --wait --pipe --collect \
+    -p Nice=15 -p CPUQuota=400% -p MemoryMax=8G -p MemorySwapMax=0 -p RuntimeMaxSec=2700 \
+    --setenv=LAB_GUARDED=1 "--setenv=NSH_LAB_CONFIG=$NSH_LAB_CONFIG" /usr/bin/python3 -EsB "$root/$script" "$@"
+fi
+if [[ ${1:-} == build ]]; then
+  shift
+  envs=()
+  for name in NSH_LAB_CONFIG NSH_NATIVE_OWNER NSH_LAB_SOURCE NSH_LAB_RUN NSH_LAB_BASE NSH_LAB_CANDIDATE NSH_LAB_VERIFIED_MANIFEST NSH_LAB_BASE_SOURCE NSH_LAB_CHANGED_PATHS; do
+    if [[ ${!name+x} ]]; then envs+=("--setenv=$name=${!name}"); fi
+  done
+  rc=0
+  systemd-run --user --quiet --wait --pipe --collect --working-directory="$PWD" \
+    -p Nice=15 -p CPUQuota=400% -p MemoryMax=8G -p MemorySwapMax=0 -p RuntimeMaxSec=660 \
+    --setenv=LAB_GUARDED=1 "${envs[@]}" /usr/bin/python3 -EsB "$root/guard.py" "$@" || rc=$?
+  if [[ $rc != 0 ]]; then
+    if [[ $rc == 42 && -n ${NSH_LAB_RUN:-} && -s $NSH_LAB_RUN/failure-id ]]; then exit 1; fi
+    exit 2
+  fi
+  exit 0
+fi
+exec /usr/bin/python3 -EsB "$root/native.py" "$@"

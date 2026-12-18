@@ -1,0 +1,83 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+root=$(cd "$(dirname "$0")" && pwd)
+case ${1:-check} in
+  -h|--help|help)
+    cat <<'EOF'
+gallery [check | pairs | compare | canvas | bench | capture STATE [light|dark] | capture /path/input.json | serve | rebuild]
+  check: regression against sealed NSH and semantic actions, all four components
+  pairs: run the fixture registry only
+  exercise NAME: verify a fixture in both themes without a sealed baseline or coverage
+  find [QUERY] [--json|--all]: search sealed fixtures and BB screen metadata
+  import UNIT[:ID] ...: run synthetic pairs in an isolated workspace
+  sweep [excluded-unit ...]: lazy synthetic batch on VM1, short receipts only
+  canvas: A/B the same four visible search states with and without realm reuse
+  rebuild: rebuild both static references on VM1 after adding fixture modules
+  compare: include the sealed full app using an in-memory API
+  bench: warm navigation and TSX edit-to-visible samples
+  capture: save a single pair from a state id or a captured input
+  serve: interactive gallery on loopback, port 48769. Ctrl+C stops it.
+  Examples: gallery capture permission-dock-several dark
+            gallery capture dock-open light
+EOF
+    exit ;;
+  check|compare|pairs|bench|capture|canvas|exercise|serve|sweep|continue|find|import|rebuild) ;;
+  *) echo 'Unknown gallery action. See --help.' >&2; exit 2 ;;
+esac
+command=${1:-check}
+case $command in
+  check|compare|pairs|bench|capture|canvas|exercise)
+    if [[ $(uname) != Darwin ]]; then
+      export NSH_LAB_RUN=${NSH_LAB_RUN:-"$root/evidence"}
+      python3 -B -c 'import pathlib,sys
+if pathlib.Path(sys.argv[1]).resolve().is_relative_to(pathlib.Path(sys.argv[2]).resolve()):
+    print("Refusing golden output", file=sys.stderr)
+    sys.exit(2)' "$NSH_LAB_RUN" "$root/golden"
+      lab=$root
+      while [[ $lab != / && ! -f $lab/integration/machine.py ]]; do lab=$(dirname "$lab"); done
+      [[ $lab != / ]] || exit 2
+      case $command in
+        check|compare|pairs) python3 -B "$lab/integration/receipts.py" gallery ;;
+        *) python3 -B "$lab/integration/receipts.py" gallery keep ;;
+      esac
+    fi ;;
+esac
+if [[ ${GALLERY_RECORD+x} ]]; then echo 'Recording is disabled' >&2; exit 2; fi
+if [[ $(uname) = Darwin ]]; then
+  [[ -z ${NSH_LAB_SOURCE:-} ]] || { echo 'Use lab gallery --remote --from-run PREVIEW_RUN check for a local candidate.' >&2; exit 2; }
+  if [[ ${1:-} = capture && ${2:-} = *.json && -f $2 ]]; then
+    exec python3 -B "$root/remote" lab capture - < "$2"
+  fi
+  exec python3 -B "$root/remote" lab "$@"
+fi
+cd "$root"
+source src/machine.sh
+gallery_base
+if [[ $command = sweep || $command = continue ]]; then
+  [[ -z ${NSH_LAB_SOURCE:-} ]] || exit 2
+  task=(src/import-pairs --wide)
+  if [[ $command = continue ]]; then task=(src/continue); fi
+  exec systemd-run --user --scope -q -p CPUQuota=240% -p MemoryMax=6500M -p MemoryHigh=5G -p MemorySwapMax=0 -p CPUWeight=10 -p IOWeight=10 nice -n 14 ionice -c3 env NODE_OPTIONS=--max-old-space-size=3800 bash "${task[@]}" "${@:2}"
+fi
+if [[ $command = find || $command = import ]]; then
+  [[ -z ${NSH_LAB_SOURCE:-} ]] || exit 2
+  if [[ $command = find ]]; then exec node --disable-warning=ExperimentalWarning src/discover.mjs "$@"; fi
+  exec bash src/import-pairs "${@:2}"
+fi
+if [[ $command != rebuild ]]; then node src/resources.mjs "$command" || exit 2; fi
+if [[ -n ${NSH_LAB_SOURCE:-} || $command = bench || $command = serve || $command = canvas ]]; then
+  [[ ${NSH_LAB_BASE:-ad80162f} = ad80162f || $NSH_LAB_BASE = ad80162f4a9542c5c01107b6ef5556d1a036c0e0 ]] || { echo 'Expected ad80162f' >&2; exit 2; }
+  tmp=$(mktemp -d "$root/run-XXXXXXXX")
+  trap 'find "$tmp" -type d -exec chmod u+w {} +; rm -rf -- "$tmp"' EXIT
+  export GALLERY_WORK=$tmp/work GALLERY_BUNDLE=$tmp/bundle
+  [[ ${NSH_LAB_SOURCE:-/} = /* ]] || exit 2
+  bash src/stage "${NSH_LAB_SOURCE:-$root/base-ad80162f}" "$GALLERY_WORK" || exit 2
+fi
+case "$command" in
+  rebuild) bash src/rebuild || exit 2 ;;
+  check|compare|bench|capture|pairs|canvas|exercise)
+    node src/check.mjs "$@" || { [[ $? = 1 && -s "$NSH_LAB_RUN/failure-id" ]] && exit 1; exit 2; } ;;
+  serve) node src/server.mjs ;;
+  *) echo 'Unknown gallery action. See --help.' >&2; exit 2 ;;
+esac

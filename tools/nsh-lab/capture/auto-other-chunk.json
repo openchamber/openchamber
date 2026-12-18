@@ -1,0 +1,7 @@
+[
+  [
+    {"action":"key","key":"Settings"},
+    {"action":"click","selector":"[data-settings-view] button:has(use[href=\"#oc-slash-commands-2\"])"},
+    {"action":"capture","id":"settings-search","target":{"component":"SettingsSidebarSearch"}}
+  ]
+]

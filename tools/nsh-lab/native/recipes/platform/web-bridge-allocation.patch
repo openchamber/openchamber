@@ -1,0 +1,1775 @@
+diff --git a/crates/nsh-platform-web/src/browser/values.rs b/crates/nsh-platform-web/src/browser/values.rs
+--- a/crates/nsh-platform-web/src/browser/values.rs
++++ b/crates/nsh-platform-web/src/browser/values.rs
+@@ -9,12 +9,23 @@
+ #[link(wasm_import_module = "nsh_browser")]
+ unsafe extern "C" {
+     fn value(op: u32, a: u32, b: u32, c: u32, number: f64) -> f64;
++    fn value_handle(op: u32, a: u32, b: u32, c: u32) -> u32;
++    fn trace_edge(kind: u32, owner: u32, generation: u32, id: u32);
+ }
+ 
+ pub(super) fn invoke(op: u32, a: u32, b: u32, c: u32, number: f64) -> f64 {
+     // SAFETY: the player installs the matching import. Pointers supplied
+     // by callers name live slices for this synchronous invocation only.
+-    unsafe { value(op, a, b, c, number) }
++    unsafe {
++        match op {
++            8 | 9 | 14 | 16 | 17 | 21..=24 | 32 | 39 | 45 | 47 => value_handle(op, a, b, c) as f64,
++            46 => {
++                trace_edge(a, b, c, number as u32);
++                0.0
++            }
++            _ => value(op, a, b, c, number),
++        }
++    }
+ }
+ 
+ #[derive(Debug)]
+diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -2665,80 +2665,185 @@
+ 	const NUMBER_KEY_GENERATIONS = 2 ** 21;
+ 	const { setTimeout: collectLater, clearTimeout: cancelCollect } = globalThis;
+ 	const pageNow = globalThis.performance.now.bind(globalThis.performance);
++	// Wasm export arities are fixed. Keep common exports on fixed argument
++	// lanes; uncommon wide exports keep the general forwarding path.
++	const exportInvokers = [
++		fn => fn(),
++		(fn, a) => fn(a),
++		(fn, a, b) => fn(a, b),
++		(fn, a, b, c) => fn(a, b, c),
++		(fn, a, b, c, d) => fn(a, b, c, d),
++		(fn, a, b, c, d, e) => fn(a, b, c, d, e),
++		(fn, a, b, c, d, e, f) => fn(a, b, c, d, e, f),
++		(fn, a, b, c, d, e, f, g) => fn(a, b, c, d, e, f, g),
++		(fn, a, b, c, d, e, f, g, h) => fn(a, b, c, d, e, f, g, h),
++	];
++
++	function wrapExport(fn, getValues) {
++		const invoke = exportInvokers[fn.length];
++		if (!invoke) return function () {
++			const values = getValues();
++			if (!values || values.closed) return Reflect.apply(fn, undefined, arguments);
++			const outer = values.enter();
++			try { return Reflect.apply(fn, undefined, arguments); }
++			finally { values.leave(outer); }
++		};
++		return (a, b, c, d, e, f, g, h) => {
++			const values = getValues();
++			if (!values || values.closed) return invoke(fn, a, b, c, d, e, f, g, h);
++			const outer = values.enter();
++			try { return invoke(fn, a, b, c, d, e, f, g, h); }
++			finally { values.leave(outer); }
++		};
++	}
++
++	function bindBrowserExports(wasm, getValues) {
++		const bound = Object.create(null);
++		for (const [name, value] of Object.entries(wasm)) {
++			bound[name] = typeof value === "function" && name !== "nsh_browser_trace" ? wrapExport(value, getValues) : value;
++		}
++		return bound;
++	}
++
++	// Op 49 keeps one work buffer per active pack. A getter may enter Wasm
++	// again while its outer object is only partly written.
++	class PrimitivePack {
++		constructor(encoder) {
++			this.encoder = encoder;
++			this.bytes = new Uint8Array(1024);
++			this.view = new DataView(this.bytes.buffer);
++			this.id = -1;
++			this.mode = 0;
++			this.end = 0;
++			this.count = 0;
++		}
++		room(end) {
++			if (this.bytes.length >= end) return;
++			const next = new Uint8Array(Math.max(end, this.bytes.length * 2));
++			next.set(this.bytes);
++			this.bytes = next;
++			this.view = new DataView(next.buffer);
++		}
++		string(value) {
++			const end = this.end, length = value.length;
++			this.room(end + 4 + length * 3);
++			let i = 0;
++			for (; i < length; i++) {
++				const code = value.charCodeAt(i);
++				if (code > 0x7f) break;
++				this.bytes[end + 4 + i] = code;
++			}
++			const written = i === length ? length
++				: i + this.encoder.encodeInto(value.slice(i), this.bytes.subarray(end + 4 + i)).written;
++			this.view.setUint32(end, written, true);
++			this.end = end + 4 + written;
++		}
++		item(value) {
++			this.room(this.end + 9);
++			if (typeof value === "boolean") {
++				this.bytes[this.end++] = value ? 2 : 1;
++			} else if (typeof value === "number") {
++				this.bytes[this.end++] = 3;
++				this.view.setFloat64(this.end, value, true);
++				this.end += 8;
++			} else if (typeof value === "string") {
++				this.bytes[this.end++] = 4;
++				this.string(value);
++			} else if (value !== null && typeof value === "object" && Object.prototype.toString.call(value) === "[object Date]") {
++				this.bytes[this.end++] = 5;
++				this.view.setFloat64(this.end, Date.prototype.getTime.call(value), true);
++				this.end += 8;
++			} else {
++				this.bytes[this.end++] = 0;
++			}
++			this.count++;
++		}
++		pack(value, entries) {
++			this.end = 4;
++			this.count = 0;
++			if (!entries) {
++				for (let i = 0; i < value.length; i++) this.item(value[i]);
++			} else if (value !== null && (typeof value === "object" || typeof value === "function")) {
++				for (const key of Object.keys(value)) {
++					this.string(key);
++					this.item(value[key]);
++				}
++			}
++			this.view.setUint32(0, this.count, true);
++		}
++	}
++
+ 	var Values = class {
+ 		constructor() {
+-			this.slots = [
+-				void 0,
+-				null,
+-				false,
+-				true
+-			].map((value) => ({
+-				value,
+-				refs: Infinity,
+-				generation: 0
+-			}));
++			this.slots = [undefined, null, false, true].map(value => ({ value, refs: Infinity, generation: 0 }));
+ 			this.freeSlots = [];
++			// Slots whose generations were used up, back in `freeSlots` at the next
++			// accounting.
+ 			this.resting = [];
+ 			this.closed = false;
+ 			this.error = null;
+ 			this.hasError = false;
+-			this.nodes = /* @__PURE__ */ new Map();
+-			this.nodeIds = /* @__PURE__ */ new WeakMap();
+-			this.instances = /* @__PURE__ */ new WeakMap();
+-			this.identities = /* @__PURE__ */ new WeakMap();
+-			this.symbols = /* @__PURE__ */ new Map();
++			this.nodes = new Map();
++			this.nodeIds = new WeakMap();
++			this.instances = new WeakMap();
++			this.identities = new WeakMap();
++			this.symbols = new Map();
+ 			this.nextIdentity = 1;
+ 			this.wrap = null;
+ 			this.makeFunction = null;
+-			this.classPeers = /* @__PURE__ */ new Map();
+-			this.accessors = /* @__PURE__ */ new Map();
+-			this.signals = /* @__PURE__ */ new WeakSet();
+-			this.memos = /* @__PURE__ */ new WeakSet();
+-			this.mirrors = /* @__PURE__ */ new WeakMap();
++			this.classPeers = new Map();
++			this.accessors = new Map();
++			this.signals = new WeakSet();
++			this.memos = new WeakSet();
++			this.mirrors = new WeakMap();
++			this.mirrorRefs = [];
++			this.nextMirrorRefs = [];
++			this.mirrorCount = 0;
++			this.collectEpoch = 0;
++			this.edges = new Uint32Array(256);
++			this.edgeEnd = 0;
++			this.tracing = false;
++			this.temporaryHandles = [];
++			this.temporaryEnd = 0;
+ 			this.depth = 0;
++			// Some slot holds its value weakly since the last accounting.
+ 			this.weakened = false;
+ 			this.collectTimer = 0;
+ 			this.lastCollect = 0;
++			// How long the last accounting took, in ms.
+ 			this.lastCollectCost = 0;
++			this.collectDue = () => {
++				this.collectTimer = 0;
++				if (this.closed) return;
++				if (this.depth > 0) this.schedule();
++				else this.collect(this.trace);
++			};
+ 		}
+ 		put(value) {
+ 			if (this.closed) throw new Error("the app was disposed");
+-			if (value === void 0) return 0;
++			if (value === undefined) return 0;
+ 			if (value === null) return 1;
+ 			if (value === false) return 2;
+ 			if (value === true) return 3;
+ 			const index = this.freeSlots.pop() ?? this.slots.length;
+ 			if (index >= INDEX_MASK) throw new RangeError("too many retained browser values");
+ 			let slot = this.slots[index];
+-			if (slot === void 0) {
+-				slot = {
+-					value: void 0,
+-					refs: 0,
+-					generation: 0,
+-					symbol: void 0,
+-					node: 0,
+-					weak: void 0
+-				};
++			if (slot === undefined) {
++				slot = { value: undefined, refs: 0, generation: 0, symbol: undefined, node: 0, weak: undefined, traceEpoch: 0, traceCount: 0 };
+ 				this.slots[index] = slot;
+ 			}
+ 			const type = typeof value;
+ 			let symbol;
+ 			if (type === "symbol") {
+ 				symbol = this.symbols.get(value);
+-				if (!symbol) {
+-					symbol = {
+-						id: this.nextIdentity++,
+-						refs: 0
+-					};
+-					this.symbols.set(value, symbol);
+-				}
++				if (!symbol) { symbol = { id: this.nextIdentity++, refs: 0 }; this.symbols.set(value, symbol); }
+ 				symbol.refs++;
+ 			}
+ 			slot.value = value;
+ 			slot.refs = 1;
+ 			slot.symbol = symbol;
+ 			slot.node = type === "object" || type === "function" ? this.nodeIds.get(value) ?? 0 : 0;
+-			return (slot.generation << INDEX_BITS | index) >>> 0;
++			return ((slot.generation << INDEX_BITS) | index) >>> 0;
+ 		}
+ 		slot(id) {
+ 			if (this.closed) throw new Error("the app was disposed");
+@@ -2755,19 +2860,25 @@
+ 		}
+ 		boundary(body, trace) {
+ 			if (this.closed) return body();
++			this.trace ??= trace;
++			const outer = this.enter();
++			try { return body(); }
++			finally { this.leave(outer); }
++		}
++		enter() {
+ 			const outer = this.depth++ === 0;
+ 			if (outer) this.promote();
++			return outer;
++		}
++		leave(outer) {
+ 			try {
+-				return body();
+-			} finally {
+-				try {
+-					if (outer && !this.closed) {
+-						this.after?.();
+-						this.schedule(trace);
+-					}
+-				} finally {
+-					this.depth--;
+-				}
++				if (outer && !this.closed) {
++					this.after?.();
++					this.schedule();
++				}
++			}
++			finally {
++				this.depth--;
+ 			}
+ 		}
+ 		promote() {
+@@ -2778,67 +2889,120 @@
+ 		collectDelay(now) {
+ 			return Math.max(0, this.lastCollect + Math.max(COLLECT_MS, COLLECT_COST_RATIO * this.lastCollectCost) - now);
+ 		}
+-		schedule(trace) {
+-			this.trace ??= trace;
+-			if (this.collectTimer) return;
++		schedule() {
++			if (!this.trace || this.collectTimer) return;
+ 			const wait = this.collectDelay(pageNow());
+-			this.collectTimer = collectLater(() => {
+-				this.collectTimer = 0;
+-				if (this.closed) return;
+-				if (this.depth > 0) return this.schedule(trace);
+-				this.collect(trace);
+-			}, wait);
+-		}
++			this.collectTimer = collectLater(this.collectDue, wait);
++		}
++		// The key of accessor `owner` at `generation` in `accessors`: a number
++		// while one is exact. Accounting looks one up per edge Rust reports, and a
++		// string key cost a concatenation and a hash each: most of an accounting's
++		// time, which grew with the app.
+ 		accessorKey(owner, generation) {
+ 			return generation < NUMBER_KEY_GENERATIONS ? generation * 4294967296 + owner : `${owner}:${generation}`;
+ 		}
+ 		collect(trace) {
++			if (this.closed || this.depth) return;
+ 			this.lastCollect = pageNow();
+ 			this.depth++;
+ 			try {
++				// Promote before touching any mirrors from the preceding accounting.
+ 				this.promote();
+-				this.edges = [];
+-				trace();
+-				const mirrors = /* @__PURE__ */ new WeakMap(), counts = /* @__PURE__ */ new Map();
+-				for (const [kind, owner, generation, id] of this.edges) {
++				this.edgeEnd = 0;
++				this.tracing = true;
++				try { trace(); } finally { this.tracing = false; }
++				const epoch = ++this.collectEpoch;
++				this.updateMirrors(epoch);
++				for (let i = 4; i < this.slots.length; i++) {
++					const slot = this.slots[i];
++					if (!slot || !slot.refs || slot.value === undefined) continue;
++					if (slot.traceEpoch === epoch && slot.traceCount === slot.refs) {
++						slot.weak ??= new WeakRef(slot.value);
++						slot.value = undefined;
++						this.weakened = true;
++					} else {
++						// An unreported/shared Rust reference remains a strong root.
++						slot.weak = undefined;
++					}
++				}
++			} finally {
++				// No call into Wasm runs now, so no frame holds a released id.
++				for (let i = 0; i < this.resting.length; i++) this.freeSlots.push(this.resting[i]);
++				this.resting.length = 0;
++				this.depth--;
++				this.lastCollectCost = pageNow() - this.lastCollect;
++			}
++		}
++		// A bucket is strongly reachable only through its WeakMap key (the peer).
++		// The sweep vectors hold weak references so they do not keep callbacks alive.
++		updateMirrors(epoch) {
++			const previous = this.mirrorRefs, next = this.nextMirrorRefs;
++			const edges = this.edges;
++			let used = 0;
++			try {
++				for (let i = 0; i < this.edgeEnd; i += 4) {
++					const kind = edges[i], owner = edges[i + 1], generation = edges[i + 2];
+ 					const peer = (kind === 0 ? this.classPeers.get(owner) : kind === 2 ? this.nodes.get(owner) : this.accessors.get(this.accessorKey(owner, generation)))?.deref();
+ 					if (!peer) continue;
+-					const slot = this.slot(id);
+-					if (slot.refs === Infinity || slot.weak && slot.value === void 0) continue;
++					const slot = this.slot(edges[i + 3]);
+ 					const value = slot.value;
+ 					if ((typeof value !== "object" || value === null) && typeof value !== "function") continue;
+-					let held = mirrors.get(peer);
+-					if (!held) mirrors.set(peer, held = []);
+-					held.push(value);
+-					counts.set(id, (counts.get(id) ?? 0) + 1);
+-				}
+-				for (let i = 4; i < this.slots.length; i++) {
+-					const slot = this.slots[i];
+-					if (!slot || !slot.refs) continue;
+-					const id = (slot.generation << INDEX_BITS | i) >>> 0;
+-					if (slot.value !== void 0 && counts.get(id) === slot.refs) {
+-						slot.weak = new WeakRef(slot.value);
+-						slot.value = void 0;
+-						this.weakened = true;
+-					} else if (slot.value !== void 0) slot.weak = void 0;
+-				}
+-				this.mirrors = mirrors;
+-				this.edges = null;
++					let bucket = this.mirrors.get(peer);
++					if (!bucket) {
++						bucket = { values: [], used: 0, epoch: 0, ref: null, peer: new WeakRef(peer) };
++						bucket.ref = new WeakRef(bucket);
++						this.mirrors.set(peer, bucket);
++					}
++					if (bucket.epoch !== epoch) {
++						bucket.epoch = epoch;
++						bucket.used = 0;
++						next[used++] = bucket.ref;
++					}
++					bucket.values[bucket.used++] = value;
++					if (slot.traceEpoch !== epoch) {
++						slot.traceEpoch = epoch;
++						slot.traceCount = 0;
++					}
++					slot.traceCount++;
++				}
+ 			} finally {
+-				if (this.resting.length) {
+-					this.freeSlots.push(...this.resting);
+-					this.resting.length = 0;
+-				}
+-				this.depth--;
+-				this.lastCollectCost = pageNow() - this.lastCollect;
+-			}
+-		}
+-		reconcile() {
+-			if (this.trace && !this.closed) this.schedule(this.trace);
+-		}
++				for (let i = 0; i < this.mirrorCount; i++) {
++					const bucket = previous[i].deref();
++					if (bucket && bucket.epoch !== epoch) {
++						const peer = bucket.peer.deref();
++						if (peer) this.mirrors.delete(peer);
++						for (let j = 0; j < bucket.used; j++) bucket.values[j] = undefined;
++						bucket.used = 0;
++					}
++					previous[i] = undefined;
++				}
++				for (let i = 0; i < used; i++) {
++					const bucket = next[i].deref();
++					if (bucket) for (let j = bucket.used; j < bucket.values.length; j++) bucket.values[j] = undefined;
++				}
++				this.mirrorRefs = next;
++				this.nextMirrorRefs = previous;
++				this.mirrorCount = used;
++			}
++		}
++		traceEdge(kind, owner, generation, id) {
++			if (!this.tracing) return;
++			const at = this.edgeEnd;
++			if (at === this.edges.length) {
++				const edges = new Uint32Array(at * 2);
++				edges.set(this.edges);
++				this.edges = edges;
++			}
++			this.edges[at] = kind;
++			this.edges[at + 1] = owner;
++			this.edges[at + 2] = generation;
++			this.edges[at + 3] = id;
++			this.edgeEnd = at + 4;
++		}
++		reconcile() { if (!this.closed) this.schedule(); }
+ 		bind(wasm) {
+ 			this.trace = () => wasm.nsh_browser_trace();
+-			return Object.fromEntries(Object.entries(wasm).map(([name, value]) => [name, typeof value === "function" && name !== "nsh_browser_trace" ? (...args) => this.boundary(() => value(...args), () => wasm.nsh_browser_trace()) : value]));
++			return bindBrowserExports(wasm, () => this);
+ 		}
+ 		retain(id) {
+ 			id >>>= 0;
+@@ -2864,12 +3028,31 @@
+ 			}
+ 		}
+ 		with(values, body) {
+-			const ids = [];
++			const start = this.temporaryEnd;
+ 			try {
+-				for (const value of values) ids.push(this.put(value));
+-				return body(ids);
++				for (let i = 0; i < values.length; i++) this.pushTemporary(values[i]);
++				return body(this.temporaryHandles, start, this.temporaryEnd);
+ 			} finally {
+-				for (let i = ids.length - 1; i >= 0; i--) this.release(ids[i]);
++				this.releaseTemporaries(start);
++			}
++		}
++		pushTemporary(value) {
++			const id = this.put(value);
++			this.temporaryHandles[this.temporaryEnd++] = id;
++			return id;
++		}
++		releaseTemporaries(start) {
++			try {
++				while (this.temporaryEnd > start) this.release(this.temporaryHandles[--this.temporaryEnd]);
++			} finally { this.temporaryEnd = start; }
++		}
++		call(wasmCall, op, args) {
++			const outer = this.enter();
++			const start = this.temporaryEnd;
++			try { return this.result(wasmCall(op, this.pushTemporary(args))); }
++			finally {
++				try { this.releaseTemporaries(start); }
++				finally { this.leave(outer); }
+ 			}
+ 		}
+ 		result(id) {
+@@ -2896,15 +3079,19 @@
+ 			this.nodes.clear();
+ 			this.classPeers.clear();
+ 			this.accessors.clear();
+-			this.mirrors = /* @__PURE__ */ new WeakMap();
+-			this.nodeIds = /* @__PURE__ */ new WeakMap();
+-			this.instances = /* @__PURE__ */ new WeakMap();
++			this.mirrors = new WeakMap();
++			this.mirrorRefs.length = 0;
++			this.nextMirrorRefs.length = 0;
++			this.temporaryHandles.length = 0;
++			this.edges = null;
++			this.nodeIds = new WeakMap();
++			this.instances = new WeakMap();
+ 			this.wrap = null;
+ 			this.makeFunction = null;
+ 			this.settle = null;
+ 			this.after = null;
+-			this.identities = /* @__PURE__ */ new WeakMap();
+-			this.symbols = /* @__PURE__ */ new Map();
++			this.identities = new WeakMap();
++			this.symbols = new Map();
+ 			this.error = null;
+ 			this.hasError = false;
+ 		}
+@@ -2914,77 +3101,97 @@
+ 		imports(memory) {
+ 			const encoder = new TextEncoder();
+ 			const decoder = new TextDecoder();
+-			const bytes = (ptr, length) => new Uint8Array(memory().buffer, ptr >>> 0, length >>> 0);
++			let heap;
++			const memoryBytes = () => {
++				const buffer = memory().buffer;
++				if (heap?.buffer !== buffer) heap = new Uint8Array(buffer);
++				return heap;
++			};
++			const bytes = (ptr, length) => {
++				const heap = memoryBytes();
++				if (ptr + length > heap.length) throw new RangeError("browser value bytes exceed Wasm memory");
++				return heap.subarray(ptr, ptr + length);
++			};
+ 			const text = (ptr, length) => decoder.decode(bytes(ptr, length));
++			const encode = (value, ptr, length) => {
++				const heap = memoryBytes();
++				if (ptr + length > heap.length) throw new RangeError("browser value bytes exceed Wasm memory");
++				if (typeof value === "string") {
++					let i = 0;
++					const end = Math.min(value.length, length);
++					for (; i < end; i++) {
++						const code = value.charCodeAt(i);
++						if (code > 0x7f) break;
++						heap[ptr + i] = code;
++					}
++					if (i === end) return end === value.length ? i : -1;
++				}
++				const { read, written } = encoder.encodeInto(value, heap.subarray(ptr, ptr + length));
++				return read === value.length ? written : -1;
++			};
++			// Rust repeatedly reads the same short property keys. Cache the decoded
++			// strings, checking their bytes because a pointer can be reused.
+ 			const keys = new Array(64);
+ 			const propertyKey = (ptr, length) => {
+-				const input = bytes(ptr, length);
+-				if (length > 32) return decoder.decode(input);
+-				const bucket = (ptr ^ ptr >>> 6 ^ length) & 63;
++				if (length > 32) return text(ptr, length);
++				const heap = memoryBytes();
++				if (ptr + length > heap.length) throw new RangeError("browser property key exceeds Wasm memory");
++				const bucket = (ptr ^ (ptr >>> 6) ^ length) & 63;
+ 				const saved = keys[bucket];
+ 				if (saved?.ptr === ptr && saved.bytes.length === length) {
+ 					let i = 0;
+-					while (i < length && input[i] === saved.bytes[i]) i++;
++					while (i < length && heap[ptr + i] === saved.bytes[i]) i++;
+ 					if (i === length) return saved.key;
+ 				}
+-				const key = decoder.decode(input);
+-				keys[bucket] = {
+-					ptr,
+-					bytes: input.slice(),
+-					key
+-				};
++				const copy = heap.slice(ptr, ptr + length);
++				const key = decoder.decode(copy);
++				keys[bucket] = { ptr, bytes: copy, key };
+ 				return key;
+ 			};
+-			let scratch = /* @__PURE__ */ new Uint8Array(1024), view = new DataView(scratch.buffer);
+-			let packed = -1, packedMode = 0, packedLength = 0, packing = false;
+-			const room = (n) => {
+-				if (scratch.length >= n) return;
+-				const next = new Uint8Array(Math.max(n, scratch.length * 2));
+-				next.set(scratch);
+-				scratch = next;
+-				view = new DataView(next.buffer);
++			const descriptor = { value: undefined, writable: true, enumerable: true, configurable: true };
++			const setField = (target, key, value) => {
++				const previous = descriptor.value;
++				descriptor.value = value;
++				// ToPropertyKey may run user code before the descriptor is read.
++				try { Object.defineProperty(target, key, descriptor); }
++				finally { descriptor.value = previous; }
+ 			};
+-			const pack = (v, entries) => {
+-				let at = 4, count = 0;
+-				const str = (s) => {
+-					const n = s.length;
+-					room(at + 4 + n * 3);
+-					let i = 0;
+-					for (; i < n; i++) {
+-						const code = s.charCodeAt(i);
+-						if (code > 127) break;
+-						scratch[at + 4 + i] = code;
++			const valueHandle = (op, a, b, c) => {
++				try {
++					switch (op) {
++						case 8: return this.put(this.get(a)[b >>> 0]) | 0;
++						case 9: return this.put(this.get(a)?.[propertyKey(b >>> 0, c >>> 0)]) | 0;
++						case 14: return this.slot(a).node | 0;
++						case 16: this.retain(a); return a | 0;
++						case 17: this.release(a); return 0;
++						case 21: return this.put([]) | 0;
++						case 22: this.get(a)[b >>> 0] = this.get(c); return 0;
++						case 23: return this.put({}) | 0;
++						case 24: setField(this.get(a), this.get(b), this.get(c)); return 0;
++						case 32: return this.get(a) === this.get(b) ? 1 : 0;
++						case 39: return this.put(this.makeNode(a >>> 0, b !== 0)) | 0;
++						case 45: return this.hasError ? 1 : 0;
++						case 47: {
++							const weak = this.slot(a).weak;
++							return !weak || weak.deref() !== undefined ? 1 : 0;
++						}
++						default: throw new Error(`unknown browser handle operation ${op}`);
+ 					}
+-					const written = i === n ? n : i + encoder.encodeInto(s.slice(i), scratch.subarray(at + 4 + i)).written;
+-					view.setUint32(at, written, true);
+-					at += 4 + written;
+-				};
+-				const item = (x) => {
+-					room(at + 9);
+-					if (typeof x === "boolean") scratch[at++] = x ? 2 : 1;
+-					else if (typeof x === "number") {
+-						scratch[at] = 3;
+-						view.setFloat64(at + 1, x, true);
+-						at += 9;
+-					} else if (typeof x === "string") {
+-						scratch[at++] = 4;
+-						str(x);
+-					} else if (x !== null && typeof x === "object" && Object.prototype.toString.call(x) === "[object Date]") {
+-						scratch[at] = 5;
+-						view.setFloat64(at + 1, Date.prototype.getTime.call(x), true);
+-						at += 9;
+-					} else scratch[at++] = 0;
+-					count++;
+-				};
+-				if (!entries) for (let i = 0; i < v.length; i++) item(v[i]);
+-				else if (v !== null && (typeof v === "object" || typeof v === "function")) for (const key of Object.keys(v)) {
+-					str(key);
+-					item(v[key]);
+-				}
+-				view.setUint32(0, count, true);
+-				return at;
++				} catch (error) {
++					this.error = error;
++					this.hasError = true;
++					return -1;
++				}
+ 			};
+-			return { value: (op, a, b, c, number) => {
++			const packs = [new PrimitivePack(encoder)];
++			let packDepth = 0;
++			return {
++				value_handle: valueHandle,
++				trace_edge: (kind, owner, generation, id) => this.traceEdge(kind, owner, generation, id),
++				value: (op, a, b, c, number) => {
++				// Wasm passes Rust u32 arguments as signed i32; normalize them once at
++				// the boundary so high-bit handles, IDs, lengths, and pointers (> 2 GiB)
++				// never arrive negative.
+ 				a >>>= 0;
+ 				b >>>= 0;
+ 				c >>>= 0;
+@@ -2992,7 +3199,7 @@
+ 					switch (op) {
+ 						case 0: {
+ 							const v = this.get(a);
+-							if (v === void 0) return 0;
++							if (v === undefined) return 0;
+ 							if (v === null) return 1;
+ 							if (typeof v === "boolean") return 2;
+ 							if (typeof v === "number") return 3;
+@@ -3003,185 +3210,102 @@
+ 						}
+ 						case 1: return typeof this.get(a) === "boolean" ? Number(this.get(a)) : NaN;
+ 						case 2: return typeof this.get(a) === "number" ? this.get(a) : NaN;
+-						case 3: {
+-							const v = this.get(a);
+-							return typeof v === "string" ? v.length : NaN;
+-						}
+-						case 4: {
+-							const v = this.get(a), { read, written } = encoder.encodeInto(v, bytes(b, c));
+-							return read === v.length ? written : -1;
+-						}
++						case 3: { const v = this.get(a); return typeof v === "string" ? v.length : NaN; }
++						// Encodes straight into Rust's buffer; -1 when it is too small.
++						case 4: return encode(this.get(a), b, c);
+ 						case 5: return ArrayBuffer.isView(this.get(a)) && Object.prototype.toString.call(this.get(a)) === "[object Uint8Array]" ? this.get(a).byteLength : NaN;
+-						case 6:
+-							bytes(b, c).set(this.get(a));
+-							return 0;
++						case 6: bytes(b, c).set(this.get(a)); return 0;
+ 						case 7: return Array.isArray(this.get(a)) ? this.get(a).length : NaN;
+-						case 8: return this.put(this.get(a)[b]);
+-						case 9: return this.put(this.get(a)?.[propertyKey(b, c)]);
+ 						case 10: return this.put(Object.keys(this.get(a)));
+-						case 11: try {
+-							return Date.prototype.getTime.call(this.get(a));
+-						} catch {
+-							return NaN;
+-						}
++						case 11: { try { return Date.prototype.getTime.call(this.get(a)); } catch { return NaN; } }
+ 						case 12: return this.put(JSON.stringify(this.get(a)));
+ 						case 13: {
+ 							const value = this.get(a);
+ 							let description;
+-							try {
+-								description = JSON.stringify(value);
+-							} catch {
+-								description = String(value);
+-							}
++							try { description = JSON.stringify(value); } catch { description = String(value); }
+ 							return this.put(description ?? String(value));
+ 						}
+-						case 14: return this.slot(a).node ?? 0;
+ 						case 15: return this.put(this.nodes.get(a)?.deref() ?? null);
+-						case 16: return this.retain(a);
+-						case 17:
+-							this.release(a);
+-							return 0;
+ 						case 18: return this.put(number);
+ 						case 19: return this.put(text(b, c));
+ 						case 20: return this.put(bytes(b, c).slice());
+-						case 21: return this.put([]);
+-						case 22:
+-							this.get(a)[b] = this.get(c);
+-							return 0;
+-						case 23: return this.put({});
+-						case 24:
+-							Object.defineProperty(this.get(a), this.get(b), {
+-								value: this.get(c),
+-								writable: true,
+-								enumerable: true,
+-								configurable: true
+-							});
+-							return 0;
+ 						case 25: return this.put(new Date(number));
+ 						case 26: return this.put(Reflect.apply(this.get(a), this.get(b), this.get(c)));
+-						case 27: {
+-							const error = this.error;
+-							this.error = null;
+-							this.hasError = false;
+-							return this.put(error);
+-						}
++						case 27: { const error = this.error; this.error = null; this.hasError = false; return this.put(error); }
+ 						case 28: return this.put(this.wrap(a, b));
+ 						case 29: return this.instances.get(this.get(a)) ?? 0;
+ 						case 48: return this.put(this.makeFunction(a));
+-						case 31:
+-							if (!this.hasError) {
+-								this.error = new TypeError(text(b, c));
+-								this.hasError = true;
+-							}
+-							return EXCEPTION;
+-						case 32: return Number(this.get(a) === this.get(b));
++						case 31: if (!this.hasError) { this.error = new TypeError(text(b, c)); this.hasError = true; } return EXCEPTION;
+ 						case 33: {
+ 							const v = this.get(a);
+ 							if (typeof v === "symbol") return this.slot(a).symbol.id;
+ 							if ((typeof v !== "object" || v === null) && typeof v !== "function") return a;
+ 							let identity = this.identities.get(v);
+-							if (identity === void 0) {
+-								identity = this.nextIdentity++;
+-								this.identities.set(v, identity);
+-							}
++							if (identity === undefined) { identity = this.nextIdentity++; this.identities.set(v, identity); }
+ 							return identity;
+ 						}
+-						case 34:
+-							this.attach(this.get(a), b);
+-							return 0;
+-						case 35:
+-							this.settle(b, this.get(a));
+-							return 0;
++						case 34: this.attach(this.get(a), b); return 0;
++						case 35: this.settle(b, this.get(a)); return 0;
+ 						case 36: {
+-							const ErrorType = {
+-								Error,
+-								TypeError,
+-								RangeError
+-							}[this.get(a)] ?? Error;
++							const type = this.get(a);
++							const ErrorType = type === "TypeError" ? TypeError : type === "RangeError" ? RangeError : Error;
+ 							return this.put(new ErrorType(this.get(b)));
+ 						}
+-						case 37:
+-							this.error = this.get(a);
+-							this.hasError = true;
+-							return EXCEPTION;
++						case 37: this.error = this.get(a); this.hasError = true; return EXCEPTION;
+ 						case 38: {
+ 							let message = "browser value operation failed";
+ 							try {
+ 								const error = this.error;
+ 								if (typeof error === "string") message = error;
+ 								else if (typeof error?.message === "string") message = error.message;
+-							} catch {}
++							} catch { /* Preserve the original exception, including hostile getters. */ }
+ 							return this.put(message);
+ 						}
+-						case 39: return this.put(this.makeNode(a, b !== 0));
+-						case 42: {
+-							const error = this.hasError ? this.error : new Error(text(b, c));
+-							this.error = null;
+-							this.hasError = false;
+-							this.report(error);
+-							return 0;
+-						}
+-						case 41: return this.put(new File([this.get(a)], this.get(b), {
+-							type: this.get(c),
+-							lastModified: Number.isNaN(number) ? Date.now() : number
+-						}));
++						case 42: { const error = this.hasError ? this.error : new Error(text(b, c)); this.error = null; this.hasError = false; this.report(error); return 0; }
++						case 41: return this.put(new File([this.get(a)], this.get(b), { type: this.get(c), lastModified: Number.isNaN(number) ? Date.now() : number }));
++						// A `Blob` of the bytes `a` of MIME type `b` (`OffscreenCanvas.convertToBlob`'s).
+ 						case 51: return this.put(new Blob([this.get(a)], { type: this.get(b) }));
+ 						case 52: return this.put(this.rustSignal(this.get(a)));
+ 						case 43: return this.put(String(this.get(a)));
+-						case 45: return Number(this.hasError);
+-						case 46:
+-							this.edges?.push([
+-								a,
+-								b,
+-								c,
+-								number >>> 0
+-							]);
+-							return 0;
+-						case 50: {
+-							const keys = Object.keys(this.get(a));
+-							return this.put(keys.some((k) => k.includes("\0")) ? null : keys.join("\0"));
+-						}
++						case 46: this.traceEdge(a, b, c, number >>> 0); return 0;
++						// An object's keys as one string, apart by NUL (null when a key
++						// holds one): a row of many fields crosses once.
++						case 50: { const keys = Object.keys(this.get(a)); return this.put(keys.some(k => k.includes("\0")) ? null : keys.join("\0")); }
+ 						case 49: {
+ 							const v = this.get(a);
+ 							if (!number && !Array.isArray(v)) return NaN;
+-							const outer = packing ? [scratch, view] : null;
+-							if (outer) {
+-								scratch = /* @__PURE__ */ new Uint8Array(1024);
+-								view = new DataView(scratch.buffer);
+-								packed = -1;
+-							}
++							const level = packDepth++;
++							const pack = packs[level] ??= new PrimitivePack(encoder);
+ 							try {
+-								if (packed !== a || packedMode !== number) {
+-									packed = -1;
+-									packing = true;
+-									packedLength = pack(v, number);
+-									packed = a;
+-									packedMode = number;
++								// Preserve the outer packing for its size retry. Nested
++								// packing uses its own workspace and does not cache a retry.
++								if (level || pack.id !== a || pack.mode !== number) {
++									pack.id = -1;
++									pack.pack(v, number);
++									pack.id = a;
++									pack.mode = number;
+ 								}
+-								if (packedLength > c) return -packedLength;
+-								bytes(b, packedLength).set(scratch.subarray(0, packedLength));
+-								packed = -1;
+-								return packedLength;
++								if (pack.end > c) return -pack.end;
++								const output = memoryBytes();
++								if (b + pack.end > output.length) throw new RangeError("packed value exceeds Wasm memory");
++								for (let i = 0; i < pack.end; i++) output[b + i] = pack.bytes[i];
++								pack.id = -1;
++								return pack.end;
+ 							} finally {
+-								packing = !!outer;
+-								if (outer) {
+-									[scratch, view] = outer;
+-									packed = -1;
+-								}
++								if (level) pack.id = -1;
++								packDepth--;
+ 							}
+ 						}
+-						case 47: {
+-							const slot = this.slot(a);
+-							return Number(!slot.weak || slot.weak.deref() !== void 0);
+-						}
+-						default: throw new Error(`unknown browser value operation ${op}`);
++						// Older Wasm packages and the standalone value tests use the
++						// original entry; keep its unsigned result representation.
++						default: return valueHandle(op, a, b, c) >>> 0;
+ 					}
+ 				} catch (error) {
+ 					this.error = error;
+ 					this.hasError = true;
+ 					return EXCEPTION;
+ 				}
+-			} };
++			}};
+ 		}
+ 	};
+ 
+diff --git a/crates/nsh-platform-web/web/browser/reactive.test.mjs b/crates/nsh-platform-web/web/browser/reactive.test.mjs
+--- a/crates/nsh-platform-web/web/browser/reactive.test.mjs
++++ b/crates/nsh-platform-web/web/browser/reactive.test.mjs
+@@ -133,7 +133,11 @@
+     (imports[entry.module] ??= {})[entry.name] = () => 0;
+     assert.doesNotMatch(entry.name, /rquickjs/);
+   }
+-  imports.nsh_browser = { value: (...args) => { valueCalls++; return bridge.value(...args); } };
++  imports.nsh_browser = {
++    value: (...args) => { valueCalls++; return bridge.value(...args); },
++    value_handle: (...args) => { valueCalls++; return bridge.value_handle(...args); },
++    trace_edge: (...args) => { valueCalls++; bridge.trace_edge(...args); },
++  };
+   const raw = (await WebAssembly.instantiate(module, imports)).exports;
+   // As `nsh.js` does: link every part, standard module and feature the runtime kept.
+   for (const name of Object.keys(raw)) if (/^nsh_(part|std|feature)_/.test(name)) raw[name]();
+@@ -143,7 +147,7 @@
+     const wasm = values.bind(raw);
+     wasm.nsh_browser_initialize();
+     let live = true;
+-    const invoke = (op, args) => values.boundary(() => values.with([args], ([id]) => values.result(wasm.nsh_browser_call(op, id))), () => raw.nsh_browser_trace());
++    const invoke = (op, args) => values.call(raw.nsh_browser_call, op, args);
+     const api = createReactive(invoke, () => live, values);
+     const dom = createDom(invoke, values, api, () => live, () => {});
+     const components = createComponents(invoke, values, api, dom);
+@@ -1970,8 +1974,8 @@
+     assert.equal(values.mirrors.get(headParent), undefined);
+     assert.equal(values.mirrors.get(midParent), undefined);
+     assert.equal(values.mirrors.get(tailParent), undefined);
+-    assert.equal(values.mirrors.get(root)?.includes(midParent), false);
+-    assert.equal(values.mirrors.get(root)?.includes(beforeSib2), true);
++    assert.equal(values.mirrors.get(root)?.values.includes(midParent), false);
++    assert.equal(values.mirrors.get(root)?.values.includes(beforeSib2), true);
+     invoke(302, [root, mChild2, sib2]);
+     invoke(302, [root, mChild1, mChild2]);
+     assert.equal(contains(root, mChild1), true);
+diff --git a/crates/nsh-platform-web/web/browser/runtime.js b/crates/nsh-platform-web/web/browser/runtime.js
+--- a/crates/nsh-platform-web/web/browser/runtime.js
++++ b/crates/nsh-platform-web/web/browser/runtime.js
+@@ -1,4 +1,5 @@
+ import { createWebPage } from "./page.js";
++import { bindBrowserExports } from "./values.js";
+ 
+ // A module given as source text, as a blob URL. Its source map is named by
+ // URL (`sourceMapURL`), which DevTools loads only when it is open; a map
+@@ -81,23 +82,23 @@
+ }
+ 
+ export function createBrowserHost(player) {
+-  let current, pageRealmUsed = false;
++  let current, wasmCall, pageRealmUsed = false;
++  const getValues = () => current?.values;
+   return {
+     // The web views' bridge, loaded by URL (`op_web`).
+     webBridge: new URL("./web-bridge.js", import.meta.url).href,
+     bind(wasm) {
+-      return Object.fromEntries(Object.entries(wasm).map(([name, value]) => [name,
+-        typeof value === "function" && name !== "nsh_browser_trace"
+-          ? (...args) => {
+-            const app = current;
+-            return app?.values ? app.values.boundary(() => value(...args), () => wasm.nsh_browser_trace()) : value(...args);
+-          } : value,
+-      ]));
+-    },
+-    imports: { value: (...args) => {
+-      if (!current) throw new Error("the browser host was not initialized");
+-      return current.imports.value(...args);
+-    } },
++      wasmCall = wasm.nsh_browser_call;
++      return bindBrowserExports(wasm, getValues);
++    },
++    imports: {
++      value: (op, a, b, c, number) => {
++        if (!current) throw new Error("the browser host was not initialized");
++        return current.imports.value(op, a, b, c, number);
++      },
++      value_handle: (op, a, b, c) => current.imports.value_handle(op, a, b, c),
++      trace_edge: (kind, owner, generation, id) => current.imports.trace_edge(kind, owner, generation, id),
++    },
+     // `owned`: blob URLs that go with the app. `nativeExports`
+     // (`{ specifier: [name] }`): what the app imports by name from native
+     // modules (a published app's, `web::native_exports`). Their modules
+@@ -119,7 +120,7 @@
+       const active = () => running;
+       const call = (op, args) => {
+         if (!active()) throw new Error("the app was disposed");
+-        return values.boundary(() => values.with([args], ([id]) => values.result(player.wasm.nsh_browser_call(op, id))), values.trace);
++        return values.call(wasmCall, op, args);
+       };
+       const requestPump = () => { if (active()) player.requestPump(); };
+       const report = error => { try { player.showError(error?.stack ?? String(error)); } catch { console.error(error); } };
+diff --git a/crates/nsh-platform-web/web/browser/values.js b/crates/nsh-platform-web/web/browser/values.js
+--- a/crates/nsh-platform-web/web/browser/values.js
++++ b/crates/nsh-platform-web/web/browser/values.js
+@@ -27,6 +27,114 @@
+ const { setTimeout: collectLater, clearTimeout: cancelCollect } = globalThis;
+ const pageNow = globalThis.performance.now.bind(globalThis.performance);
+ 
++// Wasm export arities are fixed. Keep common exports on fixed argument
++// lanes; uncommon wide exports keep the general forwarding path.
++const exportInvokers = [
++  fn => fn(),
++  (fn, a) => fn(a),
++  (fn, a, b) => fn(a, b),
++  (fn, a, b, c) => fn(a, b, c),
++  (fn, a, b, c, d) => fn(a, b, c, d),
++  (fn, a, b, c, d, e) => fn(a, b, c, d, e),
++  (fn, a, b, c, d, e, f) => fn(a, b, c, d, e, f),
++  (fn, a, b, c, d, e, f, g) => fn(a, b, c, d, e, f, g),
++  (fn, a, b, c, d, e, f, g, h) => fn(a, b, c, d, e, f, g, h),
++];
++
++function wrapExport(fn, getValues) {
++  const invoke = exportInvokers[fn.length];
++  if (!invoke) return function () {
++    const values = getValues();
++    if (!values || values.closed) return Reflect.apply(fn, undefined, arguments);
++    const outer = values.enter();
++    try { return Reflect.apply(fn, undefined, arguments); }
++    finally { values.leave(outer); }
++  };
++  return (a, b, c, d, e, f, g, h) => {
++    const values = getValues();
++    if (!values || values.closed) return invoke(fn, a, b, c, d, e, f, g, h);
++    const outer = values.enter();
++    try { return invoke(fn, a, b, c, d, e, f, g, h); }
++    finally { values.leave(outer); }
++  };
++}
++
++export function bindBrowserExports(wasm, getValues) {
++  const bound = Object.create(null);
++  for (const [name, value] of Object.entries(wasm)) {
++    bound[name] = typeof value === "function" && name !== "nsh_browser_trace" ? wrapExport(value, getValues) : value;
++  }
++  return bound;
++}
++
++// Op 49 keeps one work buffer per active pack. A getter may enter Wasm
++// again while its outer object is only partly written.
++class PrimitivePack {
++  constructor(encoder) {
++    this.encoder = encoder;
++    this.bytes = new Uint8Array(1024);
++    this.view = new DataView(this.bytes.buffer);
++    this.id = -1;
++    this.mode = 0;
++    this.end = 0;
++    this.count = 0;
++  }
++  room(end) {
++    if (this.bytes.length >= end) return;
++    const next = new Uint8Array(Math.max(end, this.bytes.length * 2));
++    next.set(this.bytes);
++    this.bytes = next;
++    this.view = new DataView(next.buffer);
++  }
++  string(value) {
++    const end = this.end, length = value.length;
++    this.room(end + 4 + length * 3);
++    let i = 0;
++    for (; i < length; i++) {
++      const code = value.charCodeAt(i);
++      if (code > 0x7f) break;
++      this.bytes[end + 4 + i] = code;
++    }
++    const written = i === length ? length
++      : i + this.encoder.encodeInto(value.slice(i), this.bytes.subarray(end + 4 + i)).written;
++    this.view.setUint32(end, written, true);
++    this.end = end + 4 + written;
++  }
++  item(value) {
++    this.room(this.end + 9);
++    if (typeof value === "boolean") {
++      this.bytes[this.end++] = value ? 2 : 1;
++    } else if (typeof value === "number") {
++      this.bytes[this.end++] = 3;
++      this.view.setFloat64(this.end, value, true);
++      this.end += 8;
++    } else if (typeof value === "string") {
++      this.bytes[this.end++] = 4;
++      this.string(value);
++    } else if (value !== null && typeof value === "object" && Object.prototype.toString.call(value) === "[object Date]") {
++      this.bytes[this.end++] = 5;
++      this.view.setFloat64(this.end, Date.prototype.getTime.call(value), true);
++      this.end += 8;
++    } else {
++      this.bytes[this.end++] = 0;
++    }
++    this.count++;
++  }
++  pack(value, entries) {
++    this.end = 4;
++    this.count = 0;
++    if (!entries) {
++      for (let i = 0; i < value.length; i++) this.item(value[i]);
++    } else if (value !== null && (typeof value === "object" || typeof value === "function")) {
++      for (const key of Object.keys(value)) {
++        this.string(key);
++        this.item(value[key]);
++      }
++    }
++    this.view.setUint32(0, this.count, true);
++  }
++}
++
+ export class Values {
+   constructor() {
+     this.slots = [undefined, null, false, true].map(value => ({ value, refs: Infinity, generation: 0 }));
+@@ -50,6 +158,15 @@
+     this.signals = new WeakSet();
+     this.memos = new WeakSet();
+     this.mirrors = new WeakMap();
++    this.mirrorRefs = [];
++    this.nextMirrorRefs = [];
++    this.mirrorCount = 0;
++    this.collectEpoch = 0;
++    this.edges = new Uint32Array(256);
++    this.edgeEnd = 0;
++    this.tracing = false;
++    this.temporaryHandles = [];
++    this.temporaryEnd = 0;
+     this.depth = 0;
+     // Some slot holds its value weakly since the last accounting.
+     this.weakened = false;
+@@ -57,6 +174,12 @@
+     this.lastCollect = 0;
+     // How long the last accounting took, in ms.
+     this.lastCollectCost = 0;
++    this.collectDue = () => {
++      this.collectTimer = 0;
++      if (this.closed) return;
++      if (this.depth > 0) this.schedule();
++      else this.collect(this.trace);
++    };
+   }
+   put(value) {
+     if (this.closed) throw new Error("the app was disposed");
+@@ -68,7 +191,7 @@
+     if (index >= INDEX_MASK) throw new RangeError("too many retained browser values");
+     let slot = this.slots[index];
+     if (slot === undefined) {
+-      slot = { value: undefined, refs: 0, generation: 0, symbol: undefined, node: 0, weak: undefined };
++      slot = { value: undefined, refs: 0, generation: 0, symbol: undefined, node: 0, weak: undefined, traceEpoch: 0, traceCount: 0 };
+       this.slots[index] = slot;
+     }
+     const type = typeof value;
+@@ -106,16 +229,25 @@
+   // Until then promoted values stay strong, which only keeps them longer.
+   boundary(body, trace) {
+     if (this.closed) return body();
++    this.trace ??= trace;
++    const outer = this.enter();
++    try { return body(); }
++    finally { this.leave(outer); }
++  }
++  enter() {
+     const outer = this.depth++ === 0;
+     if (outer) this.promote();
+-    try { return body(); }
++    return outer;
++  }
++  leave(outer) {
++    try {
++      if (outer && !this.closed) {
++        this.after?.();
++        this.schedule();
++      }
++    }
+     finally {
+-      try {
+-        if (outer && !this.closed) {
+-          this.after?.();
+-          this.schedule(trace);
+-        }
+-      } finally { this.depth--; }
++      this.depth--;
+     }
+   }
+   promote() {
+@@ -129,16 +261,10 @@
+   collectDelay(now) {
+     return Math.max(0, this.lastCollect + Math.max(COLLECT_MS, COLLECT_COST_RATIO * this.lastCollectCost) - now);
+   }
+-  schedule(trace) {
+-    this.trace ??= trace;
+-    if (this.collectTimer) return;
++  schedule() {
++    if (!this.trace || this.collectTimer) return;
+     const wait = this.collectDelay(pageNow());
+-    this.collectTimer = collectLater(() => {
+-      this.collectTimer = 0;
+-      if (this.closed) return;
+-      if (this.depth > 0) return this.schedule(trace);
+-      this.collect(trace);
+-    }, wait);
++    this.collectTimer = collectLater(this.collectDue, wait);
+   }
+   // The key of accessor `owner` at `generation` in `accessors`: a number
+   // while one is exact. Accounting looks one up per edge Rust reports, and a
+@@ -150,55 +276,107 @@
+   // Conservative reference accounting: a value only Rust's references from
+   // collectable peers hold is held weakly, through those peers.
+   collect(trace) {
++    if (this.closed || this.depth) return;
+     this.lastCollect = pageNow();
+     this.depth++;
+     try {
+-      // Weak values are held through the mirrors this replaces.
++      // Promote before touching any mirrors from the preceding accounting.
+       this.promote();
+-      this.edges = [];
+-      trace();
+-      const mirrors = new WeakMap(), counts = new Map();
+-      for (const [kind, owner, generation, id] of this.edges) {
++      this.edgeEnd = 0;
++      this.tracing = true;
++      try { trace(); } finally { this.tracing = false; }
++      const epoch = ++this.collectEpoch;
++      this.updateMirrors(epoch);
++      for (let i = 4; i < this.slots.length; i++) {
++        const slot = this.slots[i];
++        if (!slot || !slot.refs || slot.value === undefined) continue;
++        if (slot.traceEpoch === epoch && slot.traceCount === slot.refs) {
++          slot.weak ??= new WeakRef(slot.value);
++          slot.value = undefined;
++          this.weakened = true;
++        } else {
++          // An unreported/shared Rust reference remains a strong root.
++          slot.weak = undefined;
++        }
++      }
++    } finally {
++      // No call into Wasm runs now, so no frame holds a released id.
++      for (let i = 0; i < this.resting.length; i++) this.freeSlots.push(this.resting[i]);
++      this.resting.length = 0;
++      this.depth--;
++      this.lastCollectCost = pageNow() - this.lastCollect;
++    }
++  }
++  // A bucket is strongly reachable only through its WeakMap key (the peer).
++  // The sweep vectors hold weak references so they do not keep callbacks alive.
++  updateMirrors(epoch) {
++    const previous = this.mirrorRefs, next = this.nextMirrorRefs;
++    const edges = this.edges;
++    let used = 0;
++    try {
++      for (let i = 0; i < this.edgeEnd; i += 4) {
++        const kind = edges[i], owner = edges[i + 1], generation = edges[i + 2];
+         const peer = (kind === 0 ? this.classPeers.get(owner) : kind === 2 ? this.nodes.get(owner) : this.accessors.get(this.accessorKey(owner, generation)))?.deref();
+         if (!peer) continue;
+-        const slot = this.slot(id);
+-        if (slot.refs === Infinity || (slot.weak && slot.value === undefined)) continue;
++        const slot = this.slot(edges[i + 3]);
+         const value = slot.value;
+         if ((typeof value !== "object" || value === null) && typeof value !== "function") continue;
+-        let held = mirrors.get(peer);
+-        if (!held) mirrors.set(peer, held = []);
+-        held.push(value);
+-        counts.set(id, (counts.get(id) ?? 0) + 1);
+-      }
+-      for (let i = 4; i < this.slots.length; i++) {
+-        const slot = this.slots[i];
+-        if (!slot || !slot.refs) continue;
+-        const id = ((slot.generation << INDEX_BITS) | i) >>> 0;
+-        if (slot.value !== undefined && counts.get(id) === slot.refs) {
+-          slot.weak = new WeakRef(slot.value);
+-          slot.value = undefined;
+-          this.weakened = true;
+-        } else if (slot.value !== undefined) {
+-          // An unreported/shared Rust reference remains a strong root.
+-          slot.weak = undefined;
+-        }
+-      }
+-      this.mirrors = mirrors;
+-      this.edges = null;
++        let bucket = this.mirrors.get(peer);
++        if (!bucket) {
++          bucket = { values: [], used: 0, epoch: 0, ref: null, peer: new WeakRef(peer) };
++          bucket.ref = new WeakRef(bucket);
++          this.mirrors.set(peer, bucket);
++        }
++        if (bucket.epoch !== epoch) {
++          bucket.epoch = epoch;
++          bucket.used = 0;
++          next[used++] = bucket.ref;
++        }
++        bucket.values[bucket.used++] = value;
++        if (slot.traceEpoch !== epoch) {
++          slot.traceEpoch = epoch;
++          slot.traceCount = 0;
++        }
++        slot.traceCount++;
++      }
+     } finally {
+-      // No call into Wasm runs now, so no frame holds a released id.
+-      if (this.resting.length) { this.freeSlots.push(...this.resting); this.resting.length = 0; }
+-      this.depth--;
+-      this.lastCollectCost = pageNow() - this.lastCollect;
+-    }
+-  }
+-  reconcile() { if (this.trace && !this.closed) this.schedule(this.trace); }
++      for (let i = 0; i < this.mirrorCount; i++) {
++        const bucket = previous[i].deref();
++        if (bucket && bucket.epoch !== epoch) {
++          const peer = bucket.peer.deref();
++          if (peer) this.mirrors.delete(peer);
++          for (let j = 0; j < bucket.used; j++) bucket.values[j] = undefined;
++          bucket.used = 0;
++        }
++        previous[i] = undefined;
++      }
++      for (let i = 0; i < used; i++) {
++        const bucket = next[i].deref();
++        if (bucket) for (let j = bucket.used; j < bucket.values.length; j++) bucket.values[j] = undefined;
++      }
++      this.mirrorRefs = next;
++      this.nextMirrorRefs = previous;
++      this.mirrorCount = used;
++    }
++  }
++  traceEdge(kind, owner, generation, id) {
++    if (!this.tracing) return;
++    const at = this.edgeEnd;
++    if (at === this.edges.length) {
++      const edges = new Uint32Array(at * 2);
++      edges.set(this.edges);
++      this.edges = edges;
++    }
++    this.edges[at] = kind;
++    this.edges[at + 1] = owner;
++    this.edges[at + 2] = generation;
++    this.edges[at + 3] = id;
++    this.edgeEnd = at + 4;
++  }
++  reconcile() { if (!this.closed) this.schedule(); }
+   bind(wasm) {
+     this.trace = () => wasm.nsh_browser_trace();
+-    return Object.fromEntries(Object.entries(wasm).map(([name, value]) => [name,
+-      typeof value === "function" && name !== "nsh_browser_trace"
+-        ? (...args) => this.boundary(() => value(...args), () => wasm.nsh_browser_trace()) : value,
+-    ]));
++    return bindBrowserExports(wasm, () => this);
+   }
+   retain(id) { id >>>= 0; this.slot(id).refs++; return id; }
+   release(id) {
+@@ -227,12 +405,31 @@
+     }
+   }
+   with(values, body) {
+-    const ids = [];
++    const start = this.temporaryEnd;
+     try {
+-      for (const value of values) ids.push(this.put(value));
+-      return body(ids);
++      for (let i = 0; i < values.length; i++) this.pushTemporary(values[i]);
++      return body(this.temporaryHandles, start, this.temporaryEnd);
+     } finally {
+-      for (let i = ids.length - 1; i >= 0; i--) this.release(ids[i]);
++      this.releaseTemporaries(start);
++    }
++  }
++  pushTemporary(value) {
++    const id = this.put(value);
++    this.temporaryHandles[this.temporaryEnd++] = id;
++    return id;
++  }
++  releaseTemporaries(start) {
++    try {
++      while (this.temporaryEnd > start) this.release(this.temporaryHandles[--this.temporaryEnd]);
++    } finally { this.temporaryEnd = start; }
++  }
++  call(wasmCall, op, args) {
++    const outer = this.enter();
++    const start = this.temporaryEnd;
++    try { return this.result(wasmCall(op, this.pushTemporary(args))); }
++    finally {
++      try { this.releaseTemporaries(start); }
++      finally { this.leave(outer); }
+     }
+   }
+   result(id) {
+@@ -256,6 +453,10 @@
+     this.classPeers.clear();
+     this.accessors.clear();
+     this.mirrors = new WeakMap();
++    this.mirrorRefs.length = 0;
++    this.nextMirrorRefs.length = 0;
++    this.temporaryHandles.length = 0;
++    this.edges = null;
+     this.nodeIds = new WeakMap();
+     this.instances = new WeakMap();
+     this.wrap = null;
+@@ -272,71 +473,94 @@
+   imports(memory) {
+     const encoder = new TextEncoder();
+     const decoder = new TextDecoder();
+-    const bytes = (ptr, length) => new Uint8Array(memory().buffer, ptr >>> 0, length >>> 0);
++    let heap;
++    const memoryBytes = () => {
++      const buffer = memory().buffer;
++      if (heap?.buffer !== buffer) heap = new Uint8Array(buffer);
++      return heap;
++    };
++    const bytes = (ptr, length) => {
++      const heap = memoryBytes();
++      if (ptr + length > heap.length) throw new RangeError("browser value bytes exceed Wasm memory");
++      return heap.subarray(ptr, ptr + length);
++    };
+     const text = (ptr, length) => decoder.decode(bytes(ptr, length));
++    const encode = (value, ptr, length) => {
++      const heap = memoryBytes();
++      if (ptr + length > heap.length) throw new RangeError("browser value bytes exceed Wasm memory");
++      if (typeof value === "string") {
++        let i = 0;
++        const end = Math.min(value.length, length);
++        for (; i < end; i++) {
++          const code = value.charCodeAt(i);
++          if (code > 0x7f) break;
++          heap[ptr + i] = code;
++        }
++        if (i === end) return end === value.length ? i : -1;
++      }
++      const { read, written } = encoder.encodeInto(value, heap.subarray(ptr, ptr + length));
++      return read === value.length ? written : -1;
++    };
+     // Rust repeatedly reads the same short property keys. Cache the decoded
+     // strings, checking their bytes because a pointer can be reused.
+     const keys = new Array(64);
+     const propertyKey = (ptr, length) => {
+-      const input = bytes(ptr, length);
+-      if (length > 32) return decoder.decode(input);
++      if (length > 32) return text(ptr, length);
++      const heap = memoryBytes();
++      if (ptr + length > heap.length) throw new RangeError("browser property key exceeds Wasm memory");
+       const bucket = (ptr ^ (ptr >>> 6) ^ length) & 63;
+       const saved = keys[bucket];
+       if (saved?.ptr === ptr && saved.bytes.length === length) {
+         let i = 0;
+-        while (i < length && input[i] === saved.bytes[i]) i++;
++        while (i < length && heap[ptr + i] === saved.bytes[i]) i++;
+         if (i === length) return saved.key;
+       }
+-      const key = decoder.decode(input);
+-      keys[bucket] = { ptr, bytes: input.slice(), key };
++      const copy = heap.slice(ptr, ptr + length);
++      const key = decoder.decode(copy);
++      keys[bucket] = { ptr, bytes: copy, key };
+       return key;
+     };
+-    // Op 49 packs an array's items (or an object's fields) into `scratch`
+-    // for one copy into Rust's buffer (`unpack` in values.rs reads it); a
+-    // buffer too small gets the size asked for, and the packing is kept for
+-    // the retry.
+-    let scratch = new Uint8Array(1024), view = new DataView(scratch.buffer);
+-    let packed = -1, packedMode = 0, packedLength = 0, packing = false;
+-    const room = n => {
+-      if (scratch.length >= n) return;
+-      const next = new Uint8Array(Math.max(n, scratch.length * 2));
+-      next.set(scratch);
+-      scratch = next;
+-      view = new DataView(next.buffer);
++    const descriptor = { value: undefined, writable: true, enumerable: true, configurable: true };
++    const setField = (target, key, value) => {
++      const previous = descriptor.value;
++      descriptor.value = value;
++      // ToPropertyKey may run user code before the descriptor is read.
++      try { Object.defineProperty(target, key, descriptor); }
++      finally { descriptor.value = previous; }
+     };
+-    const pack = (v, entries) => {
+-      let at = 4, count = 0;
+-      const str = s => {
+-        const n = s.length;
+-        room(at + 4 + n * 3);
+-        // Cells are short and mostly ASCII: copied by hand they skip a view
+-        // and a call per string.
+-        let i = 0;
+-        for (; i < n; i++) {
+-          const code = s.charCodeAt(i);
+-          if (code > 0x7f) break;
+-          scratch[at + 4 + i] = code;
+-        }
+-        const written = i === n ? n : i + encoder.encodeInto(s.slice(i), scratch.subarray(at + 4 + i)).written;
+-        view.setUint32(at, written, true);
+-        at += 4 + written;
+-      };
+-      const item = x => {
+-        room(at + 9);
+-        if (typeof x === "boolean") scratch[at++] = x ? 2 : 1;
+-        else if (typeof x === "number") { scratch[at] = 3; view.setFloat64(at + 1, x, true); at += 9; }
+-        else if (typeof x === "string") { scratch[at++] = 4; str(x); }
+-        else if (x !== null && typeof x === "object" && Object.prototype.toString.call(x) === "[object Date]") {
+-          scratch[at] = 5; view.setFloat64(at + 1, Date.prototype.getTime.call(x), true); at += 9;
+-        } else scratch[at++] = 0;
+-        count++;
+-      };
+-      if (!entries) for (let i = 0; i < v.length; i++) item(v[i]);
+-      else if (v !== null && (typeof v === "object" || typeof v === "function")) for (const key of Object.keys(v)) { str(key); item(v[key]); }
+-      view.setUint32(0, count, true);
+-      return at;
++    const valueHandle = (op, a, b, c) => {
++      try {
++        switch (op) {
++          case 8: return this.put(this.get(a)[b >>> 0]) | 0;
++          case 9: return this.put(this.get(a)?.[propertyKey(b >>> 0, c >>> 0)]) | 0;
++          case 14: return this.slot(a).node | 0;
++          case 16: this.retain(a); return a | 0;
++          case 17: this.release(a); return 0;
++          case 21: return this.put([]) | 0;
++          case 22: this.get(a)[b >>> 0] = this.get(c); return 0;
++          case 23: return this.put({}) | 0;
++          case 24: setField(this.get(a), this.get(b), this.get(c)); return 0;
++          case 32: return this.get(a) === this.get(b) ? 1 : 0;
++          case 39: return this.put(this.makeNode(a >>> 0, b !== 0)) | 0;
++          case 45: return this.hasError ? 1 : 0;
++          case 47: {
++            const weak = this.slot(a).weak;
++            return !weak || weak.deref() !== undefined ? 1 : 0;
++          }
++          default: throw new Error(`unknown browser handle operation ${op}`);
++        }
++      } catch (error) {
++        this.error = error;
++        this.hasError = true;
++        return -1;
++      }
+     };
+-    return { value: (op, a, b, c, number) => {
++    const packs = [new PrimitivePack(encoder)];
++    let packDepth = 0;
++    return {
++      value_handle: valueHandle,
++      trace_edge: (kind, owner, generation, id) => this.traceEdge(kind, owner, generation, id),
++      value: (op, a, b, c, number) => {
+       // Wasm passes Rust u32 arguments as signed i32; normalize them once at
+       // the boundary so high-bit handles, IDs, lengths, and pointers (> 2 GiB)
+       // never arrive negative.
+@@ -360,12 +584,10 @@
+           case 2: return typeof this.get(a) === "number" ? this.get(a) : NaN;
+           case 3: { const v = this.get(a); return typeof v === "string" ? v.length : NaN; }
+           // Encodes straight into Rust's buffer; -1 when it is too small.
+-          case 4: { const v = this.get(a), { read, written } = encoder.encodeInto(v, bytes(b, c)); return read === v.length ? written : -1; }
++          case 4: return encode(this.get(a), b, c);
+           case 5: return ArrayBuffer.isView(this.get(a)) && Object.prototype.toString.call(this.get(a)) === "[object Uint8Array]" ? this.get(a).byteLength : NaN;
+           case 6: bytes(b, c).set(this.get(a)); return 0;
+           case 7: return Array.isArray(this.get(a)) ? this.get(a).length : NaN;
+-          case 8: return this.put(this.get(a)[b]);
+-          case 9: return this.put(this.get(a)?.[propertyKey(b, c)]);
+           case 10: return this.put(Object.keys(this.get(a)));
+           case 11: { try { return Date.prototype.getTime.call(this.get(a)); } catch { return NaN; } }
+           case 12: return this.put(JSON.stringify(this.get(a)));
+@@ -375,17 +597,10 @@
+             try { description = JSON.stringify(value); } catch { description = String(value); }
+             return this.put(description ?? String(value));
+           }
+-          case 14: return this.slot(a).node ?? 0;
+           case 15: return this.put(this.nodes.get(a)?.deref() ?? null);
+-          case 16: return this.retain(a);
+-          case 17: this.release(a); return 0;
+           case 18: return this.put(number);
+           case 19: return this.put(text(b, c));
+           case 20: return this.put(bytes(b, c).slice());
+-          case 21: return this.put([]);
+-          case 22: this.get(a)[b] = this.get(c); return 0;
+-          case 23: return this.put({});
+-          case 24: Object.defineProperty(this.get(a), this.get(b), { value: this.get(c), writable: true, enumerable: true, configurable: true }); return 0;
+           case 25: return this.put(new Date(number));
+           case 26: return this.put(Reflect.apply(this.get(a), this.get(b), this.get(c)));
+           case 27: { const error = this.error; this.error = null; this.hasError = false; return this.put(error); }
+@@ -393,7 +608,6 @@
+           case 29: return this.instances.get(this.get(a)) ?? 0;
+           case 48: return this.put(this.makeFunction(a));
+           case 31: if (!this.hasError) { this.error = new TypeError(text(b, c)); this.hasError = true; } return EXCEPTION;
+-          case 32: return Number(this.get(a) === this.get(b));
+           case 33: {
+             const v = this.get(a);
+             if (typeof v === "symbol") return this.slot(a).symbol.id;
+@@ -404,7 +618,11 @@
+           }
+           case 34: this.attach(this.get(a), b); return 0;
+           case 35: this.settle(b, this.get(a)); return 0;
+-          case 36: { const ErrorType = { Error, TypeError, RangeError }[this.get(a)] ?? Error; return this.put(new ErrorType(this.get(b))); }
++          case 36: {
++            const type = this.get(a);
++            const ErrorType = type === "TypeError" ? TypeError : type === "RangeError" ? RangeError : Error;
++            return this.put(new ErrorType(this.get(b)));
++          }
+           case 37: this.error = this.get(a); this.hasError = true; return EXCEPTION;
+           case 38: {
+             let message = "browser value operation failed";
+@@ -415,42 +633,44 @@
+             } catch { /* Preserve the original exception, including hostile getters. */ }
+             return this.put(message);
+           }
+-          case 39: return this.put(this.makeNode(a, b !== 0));
+           case 42: { const error = this.hasError ? this.error : new Error(text(b, c)); this.error = null; this.hasError = false; this.report(error); return 0; }
+           case 41: return this.put(new File([this.get(a)], this.get(b), { type: this.get(c), lastModified: Number.isNaN(number) ? Date.now() : number }));
+           // A `Blob` of the bytes `a` of MIME type `b` (`OffscreenCanvas.convertToBlob`'s).
+           case 51: return this.put(new Blob([this.get(a)], { type: this.get(b) }));
+           case 52: return this.put(this.rustSignal(this.get(a)));
+           case 43: return this.put(String(this.get(a)));
+-          case 45: return Number(this.hasError);
+-          case 46: this.edges?.push([a, b, c, number >>> 0]); return 0;
++          case 46: this.traceEdge(a, b, c, number >>> 0); return 0;
+           // An object's keys as one string, apart by NUL (null when a key
+           // holds one): a row of many fields crosses once.
+           case 50: { const keys = Object.keys(this.get(a)); return this.put(keys.some(k => k.includes("\0")) ? null : keys.join("\0")); }
+           case 49: {
+             const v = this.get(a);
+             if (!number && !Array.isArray(v)) return NaN;
+-            // A getter that reads a table again while one is packed gets a
+-            // buffer of its own, and keeps no packing for a retry.
+-            const outer = packing ? [scratch, view] : null;
+-            if (outer) { scratch = new Uint8Array(1024); view = new DataView(scratch.buffer); packed = -1; }
++            const level = packDepth++;
++            const pack = packs[level] ??= new PrimitivePack(encoder);
+             try {
+-              if (packed !== a || packedMode !== number) {
+-                packed = -1; packing = true;
+-                packedLength = pack(v, number);
+-                packed = a; packedMode = number;
++              // Preserve the outer packing for its size retry. Nested
++              // packing uses its own workspace and does not cache a retry.
++              if (level || pack.id !== a || pack.mode !== number) {
++                pack.id = -1;
++                pack.pack(v, number);
++                pack.id = a;
++                pack.mode = number;
+               }
+-              if (packedLength > c) return -packedLength;
+-              bytes(b, packedLength).set(scratch.subarray(0, packedLength));
+-              packed = -1;
+-              return packedLength;
++              if (pack.end > c) return -pack.end;
++              const output = memoryBytes();
++              if (b + pack.end > output.length) throw new RangeError("packed value exceeds Wasm memory");
++              for (let i = 0; i < pack.end; i++) output[b + i] = pack.bytes[i];
++              pack.id = -1;
++              return pack.end;
+             } finally {
+-              packing = !!outer;
+-              if (outer) { [scratch, view] = outer; packed = -1; }
++              if (level) pack.id = -1;
++              packDepth--;
+             }
+           }
+-          case 47: { const slot = this.slot(a); return Number(!slot.weak || slot.weak.deref() !== undefined); }
+-          default: throw new Error(`unknown browser value operation ${op}`);
++          // Older Wasm packages and the standalone value tests use the
++          // original entry; keep its unsigned result representation.
++          default: return valueHandle(op, a, b, c) >>> 0;
+         }
+       } catch (error) {
+         this.error = error;
+diff --git a/crates/nsh-platform-web/web/browser/values.test.mjs b/crates/nsh-platform-web/web/browser/values.test.mjs
+--- a/crates/nsh-platform-web/web/browser/values.test.mjs
++++ b/crates/nsh-platform-web/web/browser/values.test.mjs
+@@ -21,13 +21,64 @@
+ 
+ test("call frames release temporaries even when reentrant calls throw", () => {
+   const values = new Values();
+-  assert.throws(() => values.with([{}, () => {}], outer => {
+-    values.with([values.get(outer[0])], inner => {
+-      assert.equal(values.get(inner[0]), values.get(outer[0]));
++  assert.throws(() => values.with([{}, () => {}], (outer, first, end) => {
++    values.with([values.get(outer[first])], (inner, nestedStart) => {
++      assert.equal(inner, outer);
++      assert.equal(nestedStart, end);
++      assert.equal(values.get(inner[nestedStart]), values.get(outer[first]));
+       throw new Error("callback failed");
+     });
+   }), /callback failed/);
+   assert.equal(values.retained, 0);
++});
++
++test("direct Wasm entries settle once and release nested handles after an exception", () => {
++  const values = new Values();
++  const seen = [];
++  values.after = () => seen.push("settled");
++  const expected = Error("nested failure");
++  const outer = {};
++  const inner = {};
++  const innerCall = (_op, id) => {
++    assert.equal(values.get(id), inner);
++    seen.push("inner");
++    throw expected;
++  };
++  const outerCall = (op, id) => {
++    assert.equal(values.get(id), outer);
++    assert.throws(() => values.call(innerCall, op, inner), error => error === expected);
++    assert.equal(values.get(id), outer);
++    seen.push("outer");
++    return values.retain(id);
++  };
++  assert.equal(values.call(outerCall, 0, outer), outer);
++  assert.deepEqual(seen, ["inner", "outer", "settled"]);
++  assert.equal(values.temporaryEnd, 0);
++  assert.equal(values.retained, 0);
++});
++
++test("accounting reuses trace storage and removes obsolete peer edges", () => {
++  const values = new Values();
++  const peer = {}, owned = {};
++  const slot = values.put(owned);
++  const { trace_edge } = values.imports(() => undefined);
++  values.classPeers.set(0x80000000, new WeakRef(peer));
++  const trace = () => trace_edge(0, 0x80000000 | 0, 0, slot | 0);
++  values.collect(trace);
++  const storage = values.edges;
++  const bucket = values.mirrors.get(peer);
++  const weak = values.slot(slot).weak;
++  assert.equal(bucket.values[0], owned);
++  assert.ok(weak);
++  values.collect(trace);
++  assert.equal(values.edges, storage);
++  assert.equal(values.mirrors.get(peer), bucket);
++  assert.equal(values.slot(slot).weak, weak);
++  values.collect(() => {});
++  assert.equal(values.mirrors.has(peer), false);
++  assert.equal(bucket.values[0], undefined);
++  assert.equal(values.slot(slot).weak, undefined);
++  assert.equal(values.get(slot), owned);
+ });
+ 
+ test("getters preserve thrown errors across the Wasm boundary", () => {
+@@ -73,7 +124,8 @@
+   const bytes = new TextEncoder().encode(text);
+   new Uint8Array(memory.buffer, 70000, bytes.length).set(bytes);
+   assert.equal(values.result(value(19, 0, 70000, bytes.length, 0)), text);
+-  values.with([{}, "__proto__", { polluted: true }], ([object, key, proto]) => {
++  values.with([{}, "__proto__", { polluted: true }], (handles, first) => {
++    const object = handles[first], key = handles[first + 1], proto = handles[first + 2];
+     assert.equal(value(24, object, key, proto, 0), 0);
+     assert.equal(Object.getPrototypeOf(values.get(object)), Object.prototype);
+     assert.equal(values.get(object).__proto__, values.get(proto));
+@@ -121,7 +173,8 @@
+   const memory = new WebAssembly.Memory({ initial: 1 });
+   const { value } = values.imports(() => memory);
+   const foreign = runInNewContext("({ bytes: new Uint8Array([1, 2, 255]), date: new Date(123456) })");
+-  values.with([foreign.bytes, foreign.date, new Uint16Array(2), {}], ([bytes, date, wrong, object]) => {
++  values.with([foreign.bytes, foreign.date, new Uint16Array(2), {}], (handles, first) => {
++    const bytes = handles[first], date = handles[first + 1], wrong = handles[first + 2], object = handles[first + 3];
+     assert.equal(value(5, bytes, 0, 0, 0), 3);
+     value(6, bytes, 0, 3, 0);
+     assert.deepEqual([...new Uint8Array(memory.buffer, 0, 3)], [1, 2, 255]);
+@@ -223,14 +276,13 @@
+   value(35, nodeHandle | 0, highPromise | 0, 0, 0);
+   const wrapped = value(28, highOwner | 0, highGen | 0, 0, 0);
+   const fnHandle = value(48, highFn | 0, 0, 0, 0);
+-  values.edges = [];
+-  value(46, 1, highOwner | 0, highGen | 0, nodeHandle | 0);
++  values.collect(() => value(46, 1, highOwner | 0, highGen | 0, nodeHandle | 0));
+   assert.deepEqual(seen.makeNode, [[highNode, false]]);
+   assert.deepEqual(seen.attach, [highPromise]);
+   assert.deepEqual(seen.settle, [highPromise]);
+   assert.deepEqual(seen.wrap, [[highOwner, highGen]]);
+   assert.deepEqual(seen.makeFunction, [highFn]);
+-  assert.deepEqual(values.edges, [[1, highOwner, highGen, nodeHandle]]);
++  assert.deepEqual([...values.edges.subarray(0, values.edgeEnd)], [1, highOwner, highGen, nodeHandle]);
+ 
+   for (const h of [nodeHandle, lookedUp, wrapped, fnHandle]) values.release(h);
+   // Release puts slot 4 back on the LIFO free list after slot 5..7, so release nodeHandle last to reuse slot 4 (gen >= 2048).

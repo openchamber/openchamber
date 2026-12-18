@@ -1,0 +1,30 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+here=$(cd "$(dirname "$0")" && pwd)
+if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+  cat <<'HELP'
+lab replay [check | strict | control | bench [count] | isolate [count] | proof | restart | scale]
+lab replay run draft|queue|reconnect|activity [events.json] [--disk]
+lab replay check [--scenario /absolute/path/to/scenario.cjs]
+lab replay serve [--seed seed.json] [--site dist] [--disk]
+lab replay real [--site dist]
+lab replay browser [--site sealed-dist]
+lab replay activity-browser --site sealed-dist
+check compares with the sealed baseline. strict and run exit 1 on any divergence.
+HELP
+  exit
+fi
+case ${1-check} in
+  check|strict|control|bench|isolate|proof|restart|scale|run|serve|real|browser|activity-browser) ;;
+  *) echo 'Unknown replay action. See --help.' >&2; exit 2 ;;
+esac
+if [[ -n ${NSH_LAB_RUN:-} ]]; then
+  case ${1-check} in
+    check|proof|strict) python3 -B "$here/../integration/receipts.py" replay ;;
+    *) python3 -B "$here/../integration/receipts.py" replay keep ;;
+  esac
+fi
+proof=$(python3 -B "$here/../integration/machine.py" local proof)
+export PATH="$proof/tools/usr/bin:$PATH"
+exec node -e 'try { require(process.argv[1]) } catch (error) { console.error(error); process.exitCode=2 }' "$here/cli.cjs" "$@"

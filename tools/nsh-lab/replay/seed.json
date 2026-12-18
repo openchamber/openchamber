@@ -1,0 +1,34 @@
+{
+  "routes": {
+    "GET /health": {"ok":true,"opencodeReady":true},
+    "GET /auth/session": {"authenticated":true},
+    "GET /api/config/settings": {"projects":[{"id":"project_replay","path":"/fixture","label":"Replay"}],"activeProjectId":"project_replay","themeMode":"light"},
+    "GET /api/session": {"data":[{"id":"ses_replay0001","title":"Replay fixture","directory":"/fixture","location":{"directory":"/fixture"},"time":{"created":1730000000000,"updated":1730000000000},"agent":"build","model":{"providerID":"fixture","id":"fixture-a"}}],"cursor":{}},
+    "GET /api/session/ses_replay0001": {"location":{"directory":"/fixture"},"data":{"id":"ses_replay0001","title":"Replay fixture","directory":"/fixture","location":{"directory":"/fixture"},"time":{"created":1730000000000,"updated":1730000000000},"agent":"build","model":{"providerID":"fixture","id":"fixture-a"}}},
+    "GET /api/session/ses_replay0001/message": {"location":{"directory":"/fixture"},"data":[{"id":"msg_replay0001","type":"user","text":"Replay marker","time":{"created":1730000000000}}],"cursor":{}},
+    "GET /api/git/worktrees":[],
+    "GET /api/git/status":{"isGitRepository":false,"files":[]},
+    "GET /api/fs/home":{"home":"/fixture"},
+    "GET /api/opencode/health":{"ready":true,"healthy":true},
+    "GET /api/config":[{"type":"document","path":"/fixture/config.json","info":{"model":"fixture/fixture-a","default_agent":"build"}}],
+    "GET /api/config/skills":{"skills":[]},
+    "GET /api/plugin":{"location":{"directory":"/fixture"},"data":[{"id":"fixture","name":"Fixture"}]},
+    "GET /api/provider":{"location":{"directory":"/fixture"},"data":[{"id":"fixture","name":"Fixture"}]},
+    "GET /api/model/default":{"location":{"directory":"/fixture"},"data":{"id":"fixture/fixture-a","modelID":"fixture-a","providerID":"fixture"}},
+    "GET /api/projects/path_L2ZpeHR1cmU/config":{},
+    "GET /api/terminal/sessions":{"sessions":[]},
+    "GET /api/session/ses_replay0001/form":{"data":[]},
+    "GET /api/session/ses_replay0001/permission":{"data":[]},
+    "GET /api/permission":{"data":[]},
+    "GET /api/agent":{"location":{"directory":"/fixture"},"data":[{"id":"build","name":"build","mode":"primary"}]},
+    "GET /api/model":{"location":{"directory":"/fixture"},"data":[{"id":"fixture/fixture-a","modelID":"fixture-a","providerID":"fixture","name":"Fixture A","variants":{},"limit":{"context":128000,"output":4096},"capabilities":{"input":{"text":true},"output":{"text":true}}}]},
+    "GET /api/skill":{"data":[]},
+    "GET /api/command":{"data":[]}
+  },
+  "timeline": [
+    {"at":500,"route":"GET /api/form","body":{"location":{"directory":"/fixture"},"data":[{"id":"form_a","sessionID":"ses_replay0001","title":"Choose a color","fields":[{"key":"color","type":"string","title":"Color","required":true}]}]}},
+    {"at":500,"channel":"wire","body":{"id":"evt_fixture1","type":"form.created","created":1730000000500,"location":{"directory":"/fixture"},"data":{"form":{"id":"form_a","sessionID":"ses_replay0001","title":"Choose a color","fields":[{"key":"color","type":"string","title":"Color","required":true}]}}}},
+    {"at":1000,"route":"GET /api/form","body":{"location":{"directory":"/fixture"},"data":[]}},
+    {"at":1000,"channel":"wire","body":{"id":"evt_fixture2","type":"form.replied","created":1730000001000,"location":{"directory":"/fixture"},"data":{"sessionID":"ses_replay0001","id":"form_a"}}}
+  ]
+}

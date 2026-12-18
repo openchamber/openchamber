@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+root=$PWD
+for dir in "$@"; do [[ $dir =~ ^evidence/discovery/pairs-[a-zA-Z0-9]+$ && -d $dir ]] || exit 2; done
+input=${1:?run folder}
+shift
+out=$(mktemp -d "$PWD/evidence/discovery/pairs-XXXXXXXX")
+echo "Evidence: $out"
+box=$(mktemp -d "$PWD/continue-XXXXXXXX")
+trap 'rm -rf -- "$box"' EXIT
+node src/binding.mjs "$input" "$out" "$@"
+cp "$input"/{sources,identity}.json "$out/"
+cp -r src "$box/"
+ln -s "$root"/{web,work} "$root/$input"/compiled/{bundle,react,selection.json} "$box/"
+cd "$box"
+export GALLERY_IMPORT_OUT=$out
+node src/fast.mjs

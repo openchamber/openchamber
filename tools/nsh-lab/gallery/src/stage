@@ -1,0 +1,22 @@
+#!/bin/bash
+set -euo pipefail
+base=$1
+work=$2
+source "$(dirname "$0")/machine.sh"
+p=$(gallery_setting deps)
+cmp "$p/bun.lock" "$base/bun.lock"
+mkdir -p "$work/packages/"{ui,sdk,nsh}
+cp -r "$base"/packages/nsh/{src,theme,tsconfig.json,nsh.json} "$work/packages/nsh/"
+cp -r "$base"/packages/ui/{src,package.json,tsconfig*.json} "$work/packages/ui/"
+cp -r "$base"/packages/sdk/{src,package.json,tsconfig*.json} "$work/packages/sdk/"
+cp "$base"/{tsconfig.json,postcss.config.js,package.json} "$work/"
+cp -r base-ad80162f/packages/nsh/reference "$work/packages/nsh/"
+chmod -R u+w "$work"
+for d in . packages/{ui,sdk,nsh}; do
+  if [[ -d "$p/$d/node_modules" ]]; then ln -s "$p/$d/node_modules" "$work/$d/"; fi
+done
+cp -r generated/packages/nsh/.nsh "$work/packages/nsh/"
+cp -r generated/packages/nsh/src/lib/i18n/{catalog.generated.ts,catalogs} "$work/packages/nsh/src/lib/i18n/"
+cp "$p/packages/nsh/.nsh/tsconfig.json" "$work/packages/nsh/.nsh/"
+cp src/gallery.tsx "$work/packages/nsh/gallery.tsx"
+node src/catalog.mjs "$work"

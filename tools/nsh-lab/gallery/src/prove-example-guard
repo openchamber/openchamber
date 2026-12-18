@@ -1,0 +1,31 @@
+#!/bin/bash
+set -euo pipefail
+box=$(mktemp -d "$PWD/guard-XXXXXXXX")
+trap 'rm -rf -- "$box"' EXIT
+cp -r examples lab golden "$box/"
+cd "$box"
+mkdir -p src/fixtures logs output
+touch logs/{resources.json,web-files.sha256}
+ln -s "$PWD/golden" alias
+digest(){ find golden -printf '%P %y %s\n' | sort; sha256sum golden/*; }
+check(){
+  local before code=0
+  before=$(digest)
+  bash examples/run examples/switch "$1" >result 2>&1 || code=$?
+  [[ $code = 2 && $(digest) = "$before" && ! -f output/build.log ]] || exit 1
+  grep -qx 'Refusing protected example output' result
+  echo "Blocked: $2"
+}
+check golden direct
+check golden/new/child descendant
+check alias symlink
+check alias/new/child symlink-descendant
+ln -s ../golden output/switch
+check output fixture-link
+rm output/switch
+ln -s ../golden/build.log output/build.log
+check output log-link
+rm output/build.log
+mkdir output/switch
+ln -s ../../golden/check-dock-open-dark.json output/switch/exercise.json
+check output nested-file-link

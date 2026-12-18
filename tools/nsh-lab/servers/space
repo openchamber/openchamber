@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+import sys,os,json,hashlib,re,subprocess as sp
+from pathlib import Path
+sys.dont_write_bytecode=True
+here=Path(__file__).resolve().parent
+sys.path.insert(0,str(here))
+from paths import client, host_mounts, receive, remote, service_options, state, unit
+def valid(cmd):
+    return (isinstance(cmd,list) and 1<=len(cmd)<=3 and all(type(x)==str for x in cmd) and
+        (cmd in (['new'],['new','short']) or
+         (len(cmd)>=2 and re.fullmatch('box-[0-9a-f]{12}',cmd[1]) and
+          ((len(cmd)==2 and cmd[0] in ('status','list','restart','stop','destroy','migrate','assets','kill-runner')) or
+           (len(cmd)==3 and cmd[0] in ('add','delete','get') and re.fullmatch('s[0-2][0-9]',cmd[2]))))))
+def fail():
+    print('{"error":"invalid, unavailable or not owned"}')
+    sys.exit(2)
+if client():
+    cmd=sys.argv[1:]
+    if not valid(cmd):fail()
+    from compose import session_author
+    author=session_author()
+    if not author:fail()
+    payload=json.dumps([hashlib.sha256(('servers:'+author).encode()).hexdigest(),cmd]).encode()
+    sys.exit(sp.run(remote('space',[]),input=payload).returncode)
+
+import run as r,time,shutil,socket,tempfile,sqlite3,contextlib,fcntl,secrets,signal
+os.umask(0o077)
+storage=state()
+os.chdir(storage)
+root=storage/'active'
+props=['-p','CPUQuota=70%','-p','MemoryMax=1050M','-p','MemorySwapMax=0','-p','CPUWeight=5','-p','IOWeight=5',
+       *service_options(),'-p','Nice=17']
+def lock():
+    f=os.open(storage,os.O_RDONLY)
+    fcntl.flock(f,fcntl.LOCK_EX)
+    return f
+def remove(folder):
+    if folder==root:
+        for d,_,_ in os.walk(root/'server'):os.chmod(d,0o700)
+    if (folder/'work/work').exists():(folder/'work/work').chmod(0o700)
+    if folder.exists():shutil.rmtree(folder)
+def cleanup(folder):
+    fd=lock()
+    try:
+        remove(folder)
+        if root.exists() and not list(root.glob('box-*')):remove(root)
+    finally:os.close(fd)
+def seed():
+    with tempfile.TemporaryDirectory(dir=storage) as td:
+        tmp=Path(td)
+        r.sources(tmp)
+        r.seed_data(tmp,{})
+        (tmp/'seal').write_text(json.dumps(r.digest(tmp/'seed')))
+        tmp.rename(root)
+def database(folder,undo):
+    path=folder/'upper'/r.db
+    assert path.is_file() and not path.is_symlink()
+    mid='20261206082423_codemode_repl_metadata'
+    with contextlib.closing(sqlite3.connect(path)) as c:
+        assert c.execute('pragma integrity_check').fetchone()==('ok',)
+        assert c.execute('select count(*) from codemode_repl_session').fetchone()==(0,)
+        assert c.execute('select count(*) from migration where id=?',(mid,)).fetchone()==(1,)
+        def columns():return {row[1] for row in c.execute('pragma table_info(codemode_repl_session)')}
+        assert 'metadata' in columns() and not columns()&{'mode_key','binding_names'}
+        if undo:
+            c.execute('begin immediate')
+            c.execute('alter table codemode_repl_session drop column metadata')
+            c.execute('alter table codemode_repl_session add column mode_key text')
+            c.execute('alter table codemode_repl_session add column binding_names text')
+            c.execute('delete from migration where id=?',(mid,))
+            c.commit()
+            assert 'metadata' not in columns() and columns()>={'mode_key','binding_names'}
+    return mid
+def encode(obj):return json.dumps(obj,separators=(',',':')).encode()+b'\n'
+def runner(folder,ttl):
+    r.stage=root/'server'
+    s=r.Server(folder,'overlay',600)
+    owner=(folder/'owner').read_text()
+    deadline=time.monotonic()+ttl
+    idle=12
+    last=0
+    startup={}
+    def active():return bool(s.p and s.p.poll() is None)
+    def boot():
+        nonlocal startup
+        startup=s.boot()
+    def execute(cmd):
+        nonlocal last
+        op=cmd[0]
+        reply={'box':folder.name}
+        if op=='stop':s.close()
+        elif op not in ('status','destroy','kill-runner'):
+            if op=='restart':s.close()
+            if not active():boot()
+            values=s.send('list')
+            if op=='migrate':
+                s.close()
+                mid=database(folder,True)
+                boot()
+                assert s.send('list')==values
+                s.close()
+                database(folder,False)
+                reply.update(migration=mid,metadataRestored=True,oldColumnsRemoved=True,sessionsPreserved=True)
+            elif op=='assets':
+                reply['runtime']=s.send('assets')
+                reply['runtime']['bindings']={str(p.relative_to(r.deps)):hashlib.sha256(p.read_bytes()).hexdigest()
+                    for p in [r.deps/'bun.lock',r.deps/'packages/web/server/built-in-extensions/registry.json',
+                              r.deps/'packages/account-core/package.json',r.deps/'packages/sdk/package.json']}
+                reply['runtime']['builtins']=r.digest(r.deps/'packages/web/server/built-in-extensions')
+                reply['runtime']['accountCore']=r.digest(r.deps/'packages/account-core/dist')
+                reply['runtime']['sdk']=r.digest(r.deps/'packages/sdk/dist')
+            elif len(cmd)==3:
+                name=cmd[2]
+                if op=='add' and name not in values:
+                    sid=s.send('add',name)
+                    values=s.send('list')
+                    assert values[name]==sid
+                elif op=='delete' and name in values:
+                    s.send('delete',values[name])
+                    values=s.send('list')
+                    assert name not in values
+                reply['session']={'alias':name,'id':values.get(name)}
+            if op=='list':reply['sessions']=values
+            last=time.monotonic()
+        reply.update(live=active(),idleSeconds=idle,ttlRemaining=max(0,round(deadline-time.monotonic(),2)),
+                     seedKiB=r.size(root/'seed'),upperKiB=r.size(folder),startup=startup,
+                     runner=os.getpid(),unit=unit(folder.name)+'.service')
+        if op in ('kill-runner','destroy'):
+            reply['seedIntact']=json.loads((root/'seal').read_text())==r.digest(root/'seed')
+            reply['group']=Path('/proc/self/cgroup').read_text().strip().split('::')[1]
+            reply['pids']=[int(x) for x in Path('/sys/fs/cgroup'+reply['group']+'/cgroup.procs').read_text().split()]
+        return reply
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.bind(str(folder.relative_to(storage)/'control'))
+        sock.listen(4)
+        try:
+            while time.monotonic()<deadline:
+                if active() and time.monotonic()-last>=idle:s.close()
+                sock.settimeout(max(.01,min(deadline-time.monotonic(),last+idle-time.monotonic() if active() else ttl)))
+                try:client,_=sock.accept()
+                except TimeoutError:continue
+                with client:
+                    client.settimeout(10)
+                    try:token,cmd=receive(client)
+                    except (OSError,ValueError,TypeError):continue
+                    if not valid(cmd) or cmd[0]=='new' or cmd[1]!=folder.name or not isinstance(token,str) or not token.isascii() or not secrets.compare_digest(token,owner):
+                        client.sendall(encode(None));continue
+                    try:result=execute(cmd)
+                    except Exception:
+                        s.close()
+                        result=None
+                    with contextlib.suppress(BrokenPipeError):client.sendall(encode(result))
+                    if cmd[0]=='kill-runner':os.kill(os.getpid(),signal.SIGKILL)
+                    if cmd[0]=='destroy':break
+        finally:s.close()
+def create(token,short):
+    fd=lock()
+    try:
+        if shutil.disk_usage(storage).free<12*1024**3 or len(list(root.glob('box-*')))>=2:fail()
+        if root.exists() and not list(root.glob('box-*')):remove(root)
+        if not root.exists():
+            sp.run(['systemd-run','--user','--wait','--collect','-q',*props,'python3','-I','./space','seed'],cwd=here,check=True)
+        folder=root/('box-'+secrets.token_hex(6))
+        try:
+            r.clone(root/'seed',folder,'overlay')
+            (folder/'owner').write_text(token)
+            stop=f'ExecStopPost=/usr/bin/python3 -I -B ./space clean {folder.name}'
+            ttl=30 if short else 900
+            sp.run(['systemd-run','--user','-q','--collect','--unit='+unit(folder.name),*props,
+                    '-p',stop,'-p',f'RuntimeMaxSec={ttl+60}','python3','-I','./space','runner',folder.name,str(ttl)],cwd=here,check=True)
+        except BaseException:
+            remove(folder)
+            if not list(root.glob('box-*')):remove(root)
+            raise
+        return folder
+    finally:os.close(fd)
+def main():
+    if sys.argv[1:]==['seed']:return seed()
+    if len(sys.argv)>2 and re.fullmatch('box-[0-9a-f]{12}',sys.argv[2]):
+        folder=root/sys.argv[2]
+        if sys.argv[1]=='clean':return cleanup(folder)
+        if sys.argv[1]=='runner':return runner(folder,int(sys.argv[3]))
+    token,cmd=json.loads(sys.stdin.buffer.read(1024))
+    if not valid(cmd) or not re.fullmatch('[0-9a-f]{64}',token):fail()
+    fresh=cmd[0]=='new'
+    if fresh:
+        folder=create(token,len(cmd)>1)
+        cmd=['status',folder.name]
+    else:folder=root/cmd[1]
+    if not secrets.compare_digest((folder/'owner').read_text(),token):fail()
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(50)
+        for i in range(101):
+            try:sock.connect(str(folder.relative_to(storage)/'control'));break
+            except FileNotFoundError:
+                if not fresh or i==100:raise
+                time.sleep(.03)
+        sock.sendall(encode([token,cmd]))
+        result=receive(sock)
+        if result is None:fail()
+    if cmd[0] in ('destroy','kill-runner'):
+        group=Path('/sys/fs/cgroup'+result.pop('group'))
+        pids=result.pop('pids')
+        for _ in range(300):
+            if not folder.exists() and not group.exists() and not any(Path(f'/proc/{p}').exists() for p in pids):break
+            time.sleep(.05)
+        else:fail()
+        if result['live']:
+            ns=result['startup']['mountNamespace']
+            namespaces=sp.check_output(['lsns','-n','-t','mnt','-o','NS'],text=True).split()
+            if ns[5:-1] in namespaces or host_mounts(folder):fail()
+            result['privateMountGone']=True
+        result.update(live=False,removed=True,cgroupGone=True,exitedProcesses=len(pids),
+                      privateRemainingKiB=0,sharedRemainingKiB=r.size(root/'seed') if (root/'seed').exists() else 0)
+    print(json.dumps(result))
+if __name__=='__main__':
+    if len(sys.argv)>1:main()
+    else:
+        try:main()
+        except Exception:fail()

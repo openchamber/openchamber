@@ -1,0 +1,115 @@
+--- a/crates/nsh-js/src/dom.rs
++++ b/crates/nsh-js/src/dom.rs
+@@ -2216,10 +2216,15 @@
+     argc: c_int,
+     argv: *mut JsValue,
+ ) -> JsValue {
+-    let mut data = [arg(argc, argv, 0), arg(argc, argv, 1), arg(argc, argv, 2)];
++    let mut data = [
++        arg(argc, argv, 0),
++        arg(argc, argv, 1),
++        arg(argc, argv, 2),
++        arg(argc, argv, 3),
++    ];
+     // SAFETY: the function keeps dups of `data`.
+     let func =
+-        unsafe { qjs::JS_NewCFunctionData(cx, Some(bind_prop_run), 1, 0, 3, data.as_mut_ptr()) };
++        unsafe { qjs::JS_NewCFunctionData(cx, Some(bind_prop_run), 1, (argc >= 4).into(), 4, data.as_mut_ptr()) };
+     let r = reactive::render_effect(cx, func);
+     unsafe { qjs::JS_FreeValue(cx, r) };
+     reactive::finish_value(cx, UNDEFINED)
+@@ -2231,13 +2236,19 @@
+     _this: JsValue,
+     argc: c_int,
+     argv: *mut JsValue,
+-    _magic: c_int,
++    magic: c_int,
+     data: *mut JsValue,
+ ) -> JsValue {
+-    // SAFETY: three data values (`bind_prop`).
++    // SAFETY: four data values (`bind_prop`).
+     let (node, name, get) = unsafe { (*data, *data.add(1), *data.add(2)) };
+     let prev = arg(argc, argv, 0);
+-    let next = unsafe { qjs::JS_Call(cx, get, UNDEFINED, 0, ptr::null_mut()) };
++    let next = unsafe {
++        if magic == 0 {
++            qjs::JS_Call(cx, get, UNDEFINED, 0, ptr::null_mut())
++        } else {
++            forwarded_value(cx, get, *data.add(3))
++        }
++    };
+     if unsafe { qjs::JS_IsException(next) } {
+         return next;
+     }
+@@ -3412,6 +3423,63 @@
+ 
+ // --- Components and control flow ------------------------------------------------
+ 
++/// Reads a forwarded property with the source as its receiver.
++unsafe fn forwarded_value(cx: *mut JsContext, source: JsValue, key: JsValue) -> JsValue {
++    unsafe {
++        let atom = qjs::JS_ValueToAtom(cx, key);
++        if atom == qjs::JS_ATOM_NULL {
++            return qjs::JS_EXCEPTION;
++        }
++        let value = qjs::JS_GetProperty(cx, source, atom);
++        qjs::JS_FreeAtom(cx, atom);
++        value
++    }
++}
++
++unsafe extern "C" fn forward_prop_get(
++    cx: *mut JsContext,
++    _this: JsValue,
++    _argc: c_int,
++    _argv: *mut JsValue,
++    _magic: c_int,
++    data: *mut JsValue,
++) -> JsValue {
++    unsafe { forwarded_value(cx, *data, *data.add(1)) }
++}
++
++/// One enumerable alias; neither construction nor merge reads the source.
++unsafe extern "C" fn forward_prop(
++    cx: *mut JsContext,
++    _this: JsValue,
++    argc: c_int,
++    argv: *mut JsValue,
++) -> JsValue {
++    unsafe {
++        let atom = qjs::JS_ValueToAtom(cx, arg(argc, argv, 2));
++        if atom == qjs::JS_ATOM_NULL {
++            return qjs::JS_EXCEPTION;
++        }
++        let mut data = [arg(argc, argv, 0), arg(argc, argv, 1)];
++        let getter = qjs::JS_NewCFunctionData(cx, Some(forward_prop_get), 0, 0, 2, data.as_mut_ptr());
++        let target = qjs::JS_NewObject(cx);
++        let result = if qjs::JS_IsException(getter) || qjs::JS_IsException(target) {
++            -1
++        } else {
++            qjs::JS_DefineProperty(cx, target, atom, UNDEFINED, getter, UNDEFINED,
++                (qjs::JS_PROP_HAS_GET | qjs::JS_PROP_HAS_ENUMERABLE | qjs::JS_PROP_ENUMERABLE |
++                 qjs::JS_PROP_HAS_CONFIGURABLE | qjs::JS_PROP_CONFIGURABLE | qjs::JS_PROP_THROW) as c_int)
++        };
++        qjs::JS_FreeValue(cx, getter);
++        qjs::JS_FreeAtom(cx, atom);
++        if result < 0 {
++            qjs::JS_FreeValue(cx, target);
++            qjs::JS_EXCEPTION
++        } else {
++            target
++        }
++    }
++}
++
+ /// `merge(...sources)`: a new object with the own enumerable properties of
+ /// each source, later ones winning; getters stay getters (props spread
+ /// into a component stay live).
+@@ -5734,6 +5802,7 @@
+     ("cond", Export::Function(cond, 3), Ts::Internal),
+     ("each", Export::Function(each, 3), Ts::Internal),
+     ("merge", Export::Function(merge, 2), Ts::Internal),
++    ("forwardProp", Export::Function(forward_prop, 3), Ts::Internal),
+     ("list", Export::Function(crate::list::list, 1), Ts::Internal),
+     ("setup", Export::Function(setup, 4), Ts::Internal),
+     (

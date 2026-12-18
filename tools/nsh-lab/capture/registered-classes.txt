@@ -1,0 +1,11 @@
+not-sr-only -inset-1 isolation-auto !block inline-table table-caption table-column
+table-column-group table-footer-group table-header-group table-row-group h-84 h-120
+flex-grow translate-none scale-3d touch-pinch-zoom space-y-reverse space-x-reverse
+divide-x divide-y-reverse self-end rounded-s rounded-ss rounded-e rounded-se rounded-ee
+rounded-es rounded-t rounded-l rounded-tl rounded-r rounded-tr rounded-b rounded-br
+rounded-bl border-bs border-be border-r border-l bg-gray-200 bg-repeat mask-no-clip
+mask-repeat text-justify text-clip text-gray-500 text-gray-600 text-muted !italic
+not-italic diagonal-fractions lining-nums oldstyle-nums proportional-nums slashed-zero
+stacked-fractions normal-nums no-underline antialiased subpixel-antialiased inset-ring
+drop-shadow backdrop-grayscale backdrop-invert backdrop-sepia divide-x-reverse
+dark:bg-gray-700 dark:text-gray-400

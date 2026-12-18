@@ -1,0 +1,62 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+if [[ $(uname) = Darwin ]]; then
+  exec python3 -B remote causes "$@"
+fi
+if [[ -z ${CAUSE_SCOPE:-} ]]; then
+  exec systemd-run --user --scope -q -p CPUQuota=95% -p MemoryMax=2800M -p MemoryHigh=2300M -p MemorySwapMax=0 -p CPUWeight=5 -p IOWeight=5 nice -n 18 ionice -c3 env CAUSE_SCOPE=1 ./causes "$@"
+fi
+case ${1:-help} in
+  prove|verify)
+    source src/machine.sh
+    gallery_base
+    gallery_build
+    deps=$(gallery_setting deps)
+    [[ $(df -Pk . | awk 'NR==2{print $4}') -gt 10485760 ]]
+    mkdir -p evidence/causes
+    export CAUSE_OUT=$(mktemp -d "$PWD/evidence/causes/run-XXXXXXXX")
+    echo "$CAUSE_OUT"
+    box=$(mktemp -d "$PWD/causes-XXXXXXXX")
+    trap 'find "$box" -type d -exec chmod u+w {} +; rm -rf -- "$box"' EXIT
+    root=$PWD
+    unset CAUSE_VERIFY GALLERY_WORK GALLERY_BUNDLE GALLERY_IMPORT_OUT
+    node --input-type=module -e 'import {check} from "./src/binding.mjs";import {snapshot} from "./src/identity.mjs";if(!check(process.env.GALLERY_BUILD,snapshot()))throw Error("Stale input")'
+    cp -r src "$box/"
+    if [[ $1 = verify ]]; then
+      shift
+      export CAUSE_VERIFY=1
+      node src/causes/plan.mjs "$box" "$@"
+    fi
+    ln -s "$root"/{base-ad80162f,generated,web} "$box/"
+    cd "$box"
+    bash src/stage "$PWD/base-ad80162f" "$PWD/work"
+    for pkg in account-core web; do
+      mkdir "work/packages/$pkg"
+      cp -r "base-ad80162f/packages/$pkg"/{src,tsconfig*.json,package.json} "work/packages/$pkg/"
+      dep="$deps/packages/$pkg/node_modules"
+      if [[ -d $dep ]]; then ln -s "$dep" "work/packages/$pkg/"; fi
+    done
+    ln -s "$PWD/base-ad80162f/packages/web/server" work/packages/web/server
+    cp -r base-ad80162f/packages/nsh/harness work/packages/nsh/
+    chmod -R u+w work/packages/nsh/harness
+    if [[ -z ${CAUSE_VERIFY:-} ]]; then
+      node -e 'const all=require(process.argv[1]);require("fs").writeFileSync("selection.json",JSON.stringify(all.filter(g=>["form-dock","permission-dock","behavior-page","agents-page"].includes(g.unit))))' "$root/$GALLERY_BUILD/compiled/selection.json"
+    else
+      mkdir work/packages/nsh/units
+      cp -r base-ad80162f/packages/nsh/units/{font-artifact,theme-backdrop,use-reference-image-preview,git-settings,markdown-media,media-artifact,tunnel-settings,walkthrough-hunk-run} work/packages/nsh/units/
+    fi
+    node src/generate.mjs
+    node src/causes/experiment.mjs 2>"$CAUSE_OUT/errors.log" || { head -8 "$CAUSE_OUT/errors.log" | cut -c1-210; exit 1; }
+    cd "$root"
+    if [[ -n ${CAUSE_VERIFY:-} ]]; then
+      node src/causes/report.mjs "$CAUSE_OUT/observations.jsonl" --local
+      exit 0
+    fi
+    node src/causes/report.mjs "$CAUSE_OUT/observations.jsonl" --score
+    node src/causes/check.mjs "$CAUSE_OUT" >"$CAUSE_OUT/checks.json"
+    ;;
+  report) shift; exec node src/causes/report.mjs "$@" ;;
+  *) echo 'Usage: ./causes verify OVERLAY [--manifest FILE --paths FILE] UNIT:STATE ... | ./causes prove | ./causes report MANIFEST.jsonl [--capture] [--json]' ;;
+esac

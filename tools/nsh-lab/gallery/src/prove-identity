@@ -1,0 +1,36 @@
+#!/bin/bash
+set -euo pipefail
+root=$PWD
+dir=${1:?evidence folder}
+box=$(mktemp -d "$PWD/id-XXXXXXXX")
+trap 'find "$box" -type d -exec chmod u+w {} +; rm -rf -- "$box"' EXIT
+cp "$dir/identity.json" "$box/"
+ln -s "$root"/{src,generated} "$box/"
+cd "$box"
+ln -s "$root/evidence" evidence
+# Directory traversal intentionally ignores nested symlinks. Use disposable
+# copies of source and runtime trees instead of modifying any shared bytes.
+cp -r "$root/web" .
+for p in ui/src nsh/src nsh/harness nsh/reference sdk/src account-core/src web/src; do
+  mkdir -p "base-ad80162f/packages/$(dirname "$p")"
+  cp -r "$root/base-ad80162f/packages/$p" "base-ad80162f/packages/$p"
+done
+ln -s "$root/base-ad80162f/packages/nsh/units" base-ad80162f/packages/nsh/units
+ln -s "$root/base-ad80162f/packages/web/server" base-ad80162f/packages/web/server
+cp "$root/base-ad80162f"/{postcss.config.js,bun.lock} base-ad80162f/
+cp "$root/base-ad80162f/packages/nsh/nsh.json" base-ad80162f/packages/nsh/
+chmod -R u+w base-ad80162f web
+verify(){
+  node --input-type=module -e 'import {validate,snapshot} from "./src/identity.mjs";console.log(validate(".",snapshot())?"current":"stale")'
+}
+[[ $(verify) = current ]]
+for f in base-ad80162f/packages/nsh/src/ui/timeline-dialog.tsx base-ad80162f/packages/ui/src/components/chat/TimelineDialog.tsx base-ad80162f/packages/nsh/src/ui/scrollable-overlay.tsx web/*/*.wasm; do
+  size=$(stat -c %s "$f")
+  printf x >> "$f"
+  [[ $(verify) = stale ]]
+  truncate -s "$size" "$f"
+  echo "Stale: ${f##*/}"
+  [[ $f != *.wasm ]] || break
+done
+[[ $(verify) = current ]]
+echo 'Restored: current'

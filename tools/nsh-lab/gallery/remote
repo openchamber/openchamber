@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Forward only gallery entry points. Generate the search input from the proof tree."""
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+
+here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent / "integration"))
+from machine import setting
+from bridge import command_for
+from ssh_session import session_command
+sys.path.insert(0, str(here / "src"))
+from metadata import LIMIT, store, validate
+
+
+def command(role, args, forward=False):
+    options = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+               "-o", "UpdateHostKeys=no", "-o", "ControlPath=none"]
+    if forward:
+        options += ["-t", "-o", "ExitOnForwardFailure=yes", "-L", "127.0.0.1:48769:127.0.0.1:48769"]
+        return [*options, "--", setting(role, "ssh"), shlex.join(args)]
+    return session_command(options, setting(role, "ssh"), shlex.join(args))
+
+
+def main(action, *args):
+    gallery = setting("gallery", "root") + "/gallery"
+    if action == "metadata" and not args:
+        script = here / "src/screen-meta.py"
+        reader = setting("bb", "root") + "/integration/machine.py"
+        proof = subprocess.check_output(command_for(setting("bb", "ssh"), reader, ["local", "proof"]), text=True).rstrip("\n")
+        if not Path(proof).is_absolute() or not proof.isprintable():
+            raise ValueError("Invalid proof root")
+        data = subprocess.check_output(command("bb", ["python3", "-B", "-", proof + "/inputs/minute-loop"]),
+                                       input=script.read_bytes())
+        validate(data)
+        return subprocess.run(command_for(setting("gallery", "ssh"), gallery + "/remote", ["store"]), input=data).returncode
+    if action == "store" and not args and here == Path(gallery):
+        store(sys.stdin.buffer.read(LIMIT + 1), here / "src")
+        return 0
+    if action not in ("lab", "causes"):
+        raise SystemExit("Expected metadata, lab or causes")
+    strict = "1" if os.environ.get("GALLERY_STRICT") == "1" else "0"
+    build = ["GALLERY_BUILD=" + os.environ["GALLERY_BUILD"]] if "GALLERY_BUILD" in os.environ else []
+    return subprocess.call(command("gallery", ["env", "GALLERY_STRICT=" + strict, *build, gallery + "/" + action, *args],
+                                   action == "lab" and args[:1] == ("serve",)))
+
+
+if __name__ == "__main__":
+    sys.exit(main(*sys.argv[1:]))

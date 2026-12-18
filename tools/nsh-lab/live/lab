@@ -1,0 +1,327 @@
+#!/usr/bin/env python3
+"""Foreground lab runner and local clients for a private live session on BB."""
+import argparse
+import fcntl
+import re
+import hashlib
+import secrets
+import hmac
+import stat
+import struct
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+import sys
+sys.dont_write_bytecode=True
+import time
+
+root = Path(__file__).resolve().parent
+parser = argparse.ArgumentParser(description=__doc__)
+commands = parser.add_subparsers(dest='command', required=True)
+commands.add_parser('host')
+commands.add_parser('stop-host')
+commands.add_parser('host-status')
+commands.add_parser('preflight')
+commands.add_parser('request').add_argument('--request-id',required=True)
+view=commands.add_parser('view')
+view.add_argument('--version',type=int,required=True)
+view.add_argument('--candidate',required=True)
+view.add_argument('--origin',required=True)
+touch=commands.add_parser('touch')
+touch.add_argument('--version',type=int,required=True)
+touch.add_argument('--candidate',required=True)
+touch.add_argument('--generation',required=True)
+touch.add_argument('--origin',required=True)
+custom=commands.add_parser('validate')
+custom.add_argument('--scenario',required=True)
+trial=commands.add_parser('trial')
+trial.add_argument('--scenario',required=True)
+for verb in ['prove', 'serve', 'edit', 'status', 'shot', 'click', 'type', 'park', 'resume', 'dispose']:
+    cmd = commands.add_parser(verb)
+    if verb in ('prove', 'serve'):
+        cmd.add_argument('--versions', type=int, choices=range(1, 21), default=1)
+        if verb == 'prove':
+            cmd.add_argument('--edits', type=int, default=20)
+            cmd.add_argument('--baseline', action='store_true')
+            cmd.add_argument('--one-of-many',action='store_true')
+            cmd.add_argument('--check', action='append', default=[], metavar='NAME=EXECUTABLE')
+        else:
+            cmd.add_argument('--file', action='append', help='Instrument this relative NSH TSX file. Repeat for more.')
+            cmd.add_argument('--idle-seconds', type=int, default=1200)
+            cmd.add_argument('--park-seconds', type=int, default=60)
+            cmd.add_argument('--lazy', action='store_true')
+            cmd.add_argument('--shared',action='store_true')
+            cmd.add_argument('--scenario')
+    elif verb != 'status':
+        cmd.add_argument('--version', type=int, required=verb != 'dispose')
+    if verb == 'resume':
+        cmd.add_argument('--recover-thaw')
+        cmd.add_argument('--confirm-home')
+    if verb == 'edit':
+        cmd.add_argument('--request-id',default=os.getenv('NSH_LAB_REQUEST_ID'))
+        cmd.add_argument('--file', required=True)
+        cmd.add_argument('--from', dest='input', help='Read full replacement source from file or - for stdin')
+        cmd.add_argument('--revision', type=int, required=True)
+        cmd.add_argument('--reload', action='store_true', help='Allow a new document if incompatible. Unsaved input, selection and focus can be lost.')
+    if verb == 'click':
+        cmd.add_argument('--selector', required=True)
+    if verb in ('click','type'):
+        cmd.add_argument('--generation',required=True)
+        cmd.add_argument('--revision',type=int,required=True)
+    if verb == 'type':
+        cmd.add_argument('--text', required=True)
+
+validator = not sys.argv[1:] or sys.argv[1]=='validate'
+args = parser.parse_args(sys.argv[1:] or ['prove', '--edits', '1'])
+sys.path.insert(0, str(root.parent / 'integration'))
+from machine import setting
+if not (Path(setting('local','proof'))/'tools/usr/bin/node').is_file():
+    parser.error('Run bootstrap/bootstrap.py verify on the live host.')
+os.umask(0o077)
+source = Path(os.getenv('NSH_LAB_SOURCE') or setting('local','base')).resolve()
+run = Path(os.getenv('NSH_LAB_RUN', root / 'active')).resolve()
+if args.command in ('prove','trial') and 'NSH_LAB_RUN' not in os.environ:
+    run = root / 'runs' / f'{time.time_ns()}-{os.getpid()}'
+if run.is_relative_to(source):
+    parser.error('Receipts must be outside the source')
+control = run / 'live.json'
+stamp=run/'live-owner'
+def owner():
+    return os.environ.get('NSH_LAB_LIVE_OWNER') or (stamp.read_text() if stamp.exists() else None)
+def binding():
+    if control.is_symlink() or stamp.is_symlink():
+        parser.error('Invalid live metadata')
+    marker=json.loads(control.read_text())
+    if marker.get('run')!=str(run) or marker.get('source')!=str(source) or marker.get('candidate')!=os.getenv('NSH_LAB_CANDIDATE','') or not marker.get('owner') or marker['owner']!=owner():
+        parser.error('Wrong live run, owner or candidate')
+    info=Path(marker['socket']).lstat()
+    if not stat.S_ISSOCK(info.st_mode) or info.st_uid!=os.getuid():
+        parser.error('Invalid live socket')
+    return marker
+if args.command in ('host','stop-host','host-status','preflight'):
+    from shared import host
+    sys.exit(host(root,args.command))
+if args.command in ('request','edit') and args.request_id is not None:
+    if not re.fullmatch(r'[a-fA-F0-9]{32}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}',args.request_id):
+        parser.error('Expected UUID')
+    args.request_id=args.request_id.lower()
+if args.command=='request':
+    receipt=run/'requests'/f'{args.request_id}.json'
+    if not receipt.is_file():
+        print(json.dumps({'status':'unknown','requestId':args.request_id}))
+        sys.exit(0)
+    saved=json.loads(receipt.read_text())
+    if saved['candidate']!=os.getenv('NSH_LAB_CANDIDATE','') or saved['run']!=str(run):
+        parser.error('Wrong request owner')
+    if saved['status']=='pending':
+        current=json.loads(control.read_text()) if control.exists() else {}
+        active=False
+        if current.get('owner')==saved['owner'] and current.get('run')==str(run):
+            with socket.socket(socket.AF_UNIX) as probe:
+                probe.settimeout(2)
+                try:
+                    probe.connect(current['socket'])
+                    active=True
+                except (ConnectionRefusedError,FileNotFoundError):pass
+        if not active:
+            saved=json.loads(receipt.read_text())
+            if saved['status']=='pending':saved['status']='interrupted'
+    print(json.dumps(saved))
+    sys.exit(0)
+if args.command in ('serve','prove','validate','trial'):
+    if validator:
+        from receipts import claim
+        try:
+            claim('live', os.environ['NSH_LAB_RUN'], invalidate=False)
+        except (KeyError, OSError, ValueError, TypeError) as error:
+            parser.error(f'Invalid live check: {error}')
+    run.mkdir(parents=True,exist_ok=True)
+    lock = os.open(run,os.O_RDONLY|os.O_DIRECTORY)
+    try:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    except BlockingIOError:
+        parser.error('Run already owned')
+    if control.exists():
+        marker=json.loads(control.read_text())
+        if marker.get('run')!=str(run) or marker.get('owner')!=stamp.read_text():
+            parser.error('Refusing foreign marker')
+        with socket.socket(socket.AF_UNIX) as probe:
+            try: probe.connect(marker['socket'])
+            except (FileNotFoundError,ConnectionRefusedError): control.unlink()
+            else: parser.error('Live instance already running')
+    if validator:
+        try:
+            claim('live', os.environ['NSH_LAB_RUN'])
+        except (KeyError, OSError, ValueError, TypeError) as error:
+            parser.error(f'Invalid live check: {error}')
+    if not source.is_dir():
+        parser.error('Missing source')
+if args.command=='trial':
+    os.environ.update(NSH_LAB_RUN=str(run), NSH_LAB_SOURCE=str(source))
+    (run/'expect.json').write_bytes(Path(args.scenario).read_bytes())
+    sys.exit(subprocess.call(['/bin/bash',str(root/'isolate'),'trial']))
+if validator:
+    if not os.getenv('NSH_LAB_RUN') or not os.getenv('NSH_LAB_CANDIDATE'):
+        parser.error('Validator needs NSH_LAB_RUN and NSH_LAB_CANDIDATE. For interactive use: lab live prove.')
+    targets={'packages/nsh/src/ui/form-dock.tsx':('title','Questions'),
+             'packages/nsh/src/ui/form-field-control.tsx':('label','Retry limit')}
+    checked=[]
+    expected={}
+    if os.getenv('NSH_LAB_BASE_SOURCE') and os.getenv('NSH_LAB_CHANGED_PATHS'):
+        base=Path(os.environ['NSH_LAB_BASE_SOURCE'])
+        changed=json.loads(Path(os.environ['NSH_LAB_CHANGED_PATHS']).read_text())
+        for path,(var,original) in targets.items():
+            if path not in changed or not (base/path).is_file() or not (source/path).is_file():
+                continue
+            old=(base/path).read_bytes().decode()
+            new=(source/path).read_bytes().decode()
+            anchor='{'+var+'}</Text>'
+            if old.count(anchor)!=1:
+                continue
+            before,after=old.split(anchor)
+            suffix='</Text>'+after
+            if not new.startswith(before) or not new.endswith(suffix):
+                continue
+            expr=new[len(before):-len(suffix)]
+            match=re.fullmatch(r'\{"([A-Za-z0-9 :!_-]{1,50})" \+ '+var+r'\}',expr)
+            if match and match[1].strip():
+                expected[var]=match[1]+original
+                checked.append(path)
+    scope='live-form-dock-and-field'
+    command='validate'
+    if args.command=='validate' or os.getenv('NSH_LAB_SCENARIO'):
+        try:
+            spec=json.loads(Path(getattr(args,'scenario',None) or os.environ['NSH_LAB_SCENARIO']).read_text())
+            scope=spec['scope']
+            assert isinstance(scope,str) and 0<len(scope.strip())<=160
+            path=spec['path']
+            assert re.fullmatch(r'packages/nsh/src/(?:[\w-]+/)*[\w.-]+\.tsx',path)
+            assert os.getenv('NSH_LAB_BASE_SOURCE') and os.getenv('NSH_LAB_CHANGED_PATHS')
+            original=(base/path).read_bytes().decode()
+            modified=(source/path).read_bytes().decode()
+            spec['baseSource']=str(base)
+            spec['hash']=hashlib.sha256(modified.encode()).hexdigest()
+            spec['baseHash']=hashlib.sha256(original.encode()).hexdigest()
+            old,new=spec['replace']
+            assert isinstance(old,str) and isinstance(new,str) and old!=new and old
+            exact=path in changed and original.count(old)==1 and original.replace(old,new)==modified
+            checked=[path] if exact else []
+            expected=spec
+            command='custom'
+        except (KeyError,AssertionError,TypeError,ValueError,OSError) as e:
+            parser.error(f'Invalid scenario or unavailable baseline: {e}')
+    (run/'expect.json').write_text(json.dumps(expected))
+    result = subprocess.run(['/bin/bash',str(root/'isolate'),command])
+    def publish(name, text):
+        with tempfile.NamedTemporaryFile('w', dir=run, delete=False) as tmp:
+            tmp.write(text + '\n')
+        os.replace(tmp.name,run/name)
+    if result.returncode==1 and (run/'scenario-failed').is_file():
+        publish('failure-id',(run/'scenario-failed').read_text().strip())
+        sys.exit(1)
+    if result.returncode or not (run/'scenario-passed').is_file():
+        sys.exit(2)
+    publish('coverage.json',json.dumps(dict(schema=1,candidate=os.environ['NSH_LAB_CANDIDATE'],
+        scope=scope,paths=checked)))
+    sys.exit(0)
+if args.command in ('serve', 'prove'):
+    if control.exists():
+        parser.error(f'Already serving this run: {run}')
+    argv = [args.command, '--versions', str(args.versions)]
+    if args.command == 'prove':
+        if not 1 <= args.edits <= 1000:
+            parser.error('--edits must be 1 through 1000')
+        argv += ['--edits', str(args.edits)]
+        if args.baseline:
+            argv.append('--baseline')
+        if args.one_of_many:
+            argv.append('--one-of-many')
+        for check in args.check:
+            name, sep, executable = check.partition('=')
+            if not sep or not name or not name.replace('-', '').replace('_', '').isalnum():
+                parser.error('Expected --check NAME=EXECUTABLE')
+            argv += ['--check', name + '=' + str(Path(executable).resolve(strict=True))]
+    else:
+        os.environ.setdefault('NSH_LAB_LIVE_OWNER',secrets.token_hex(32))
+        stamp.write_text(os.environ['NSH_LAB_LIVE_OWNER'])
+        if not 1 <= args.idle_seconds <= 14400:
+            parser.error('Idle timeout must be between 1 and 14400 seconds')
+        argv += ['--idle-seconds', str(args.idle_seconds)]
+        if args.park_seconds < 0:
+            parser.error('Invalid park timeout')
+        argv += ['--park-seconds',str(args.park_seconds)]
+        if args.lazy:
+            argv.append('--lazy')
+        if args.scenario:
+            spec=json.loads(Path(args.scenario).read_text())
+            args.file=list(dict.fromkeys([*(args.file or []),spec['path']]))
+            args.scenario=spec
+            (run/'scenario.json').write_text(json.dumps(spec))
+            argv.append('--scenario')
+        if args.shared:
+            from shared import attach
+            sys.exit(attach(root,run,source,args))
+        for file in args.file or []:
+            argv += ['--file', file]
+    os.environ.update(NSH_LAB_RUN=str(run), NSH_LAB_SOURCE=str(source))
+    sys.exit(subprocess.call(['/bin/bash',str(root/'isolate'),*argv]))
+
+if not control.is_file():
+    parser.error(f'No live session for {run}. Start serve in another terminal.')
+request = vars(args)
+if args.command in ('view','touch'):
+    if args.candidate!=os.getenv('NSH_LAB_CANDIDATE') or not re.fullmatch('[0-9a-f]{64}',args.candidate):
+        parser.error('Wrong preview candidate')
+    if not re.fullmatch(r'http://127\.0\.0\.1:[1-9]\d{0,4}',args.origin) or int(args.origin.split(':')[-1])>65535:
+        parser.error('Expected exact http://127.0.0.1:PORT')
+if args.command=='view':
+    manifest=run.parent.parent/'verified-manifest.json'
+    data=manifest.read_bytes()
+    if hashlib.sha256(data).hexdigest()!=args.candidate:parser.error('Unverified preview')
+    entries=json.loads(data)
+    changed=json.loads((run.parent.parent/'result.json').read_text())['changed_paths']
+    request['digests']={k:entries[k][1] for k in changed}
+if args.command == 'edit':
+    file = Path(args.file)
+    if file.is_absolute() or '..' in file.parts:
+        parser.error('Supply a source-relative path')
+    if args.input == '-':
+        request['source'] = sys.stdin.read()
+    else:
+        request['source'] = (Path(args.input) if args.input else source / file).read_bytes().decode()
+with socket.socket(socket.AF_UNIX) as client:
+    client.settimeout(180)
+    expected_lease = os.environ.get('NSH_LAB_EXPECTED_WORK_LEASE')
+    if expected_lease is not None:
+        from lease_client import bound_exchange, checked_binding
+        if args.command not in ('edit', 'shot', 'status') and not (
+                args.command == 'resume' and args.version == 1 and args.recover_thaw):
+            parser.error('Invalid bound work command')
+        try:
+            marker = checked_binding(control, json.loads(expected_lease), source=source, run=run,
+                                     candidate=os.getenv('NSH_LAB_CANDIDATE'), owner=owner())
+            result = bound_exchange(client, marker, request)
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            parser.error(str(error))
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        sys.exit(0 if result.get('ok') else 1)
+    marker=binding()
+    client.connect(marker['socket'])
+    stream=client.makefile('rb')
+    if struct.unpack('3i',client.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))[1]!=os.getuid():
+        parser.error('Wrong live socket user')
+    identity={k:marker[k] for k in ('run','candidate')}
+    identity['challenge']=secrets.token_hex(32)
+    client.sendall(json.dumps(identity).encode()+b'\n')
+    def mac(role):
+        return hmac.new(marker['owner'].encode(),(role+identity['challenge']).encode(),'sha256').hexdigest()
+    if not hmac.compare_digest(json.loads(stream.readline() or b'{}').get('proof',''),mac('server')):
+        parser.error('Invalid live handshake')
+    request['proof']=mac('client')
+    client.sendall(json.dumps(request).encode()+b'\n')
+    result = json.loads(stream.readline())
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    sys.exit(0 if result.get('ok') else 1)

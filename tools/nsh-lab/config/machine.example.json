@@ -1,0 +1,43 @@
+{
+  "local": "client",
+  "machines": {
+    "client": {"root": "/opt/nsh-lab"},
+    "bb": {
+      "ssh": "lab-bb", "root": "/opt/nsh-lab", "proof": "/opt/nsh-proof", "base": "/opt/nsh-base",
+      "proofSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "nativeState": "/opt/native-state", "gtkFrame": "/opt/fixtures/gtk.png",
+      "gtkDependencies": "/opt/fixtures/gtk-dependencies.json", "workReference": "/opt/work-reference",
+      "stage": "/opt/nsh-stage"
+    },
+    "gallery": {
+      "ssh": "lab-gallery", "root": "/opt/nsh-lab", "proof": "/opt/nsh-proof", "base": "/opt/nsh-base",
+      "deps": "/opt/nsh-proof/inputs/seal-chat/proofs/ref-ad80162f",
+      "bundle": "/opt/nsh-proof/inputs/minute-loop/live_bundle", "chrome": "/opt/nsh-proof/tools/opt/google/chrome/chrome"
+    },
+    "replay": {
+      "ssh": "lab-replay", "root": "/opt/nsh-lab", "proof": "/opt/nsh-proof", "base": "/opt/nsh-base",
+      "deps": "/opt/nsh-proof/inputs/seal-chat/proofs/ref-ad80162f",
+      "chrome": "/opt/nsh-proof/tools/opt/google/chrome/chrome", "drive": "/opt/drive/bin/opencode",
+      "nativeState": "/opt/native-state"
+    },
+    "native": {
+      "ssh": "lab-native", "root": "/opt/nsh-lab", "proof": "/opt/nsh-proof", "base": "/opt/nsh-base",
+      "nativeState": "/opt/native-state", "gtkFrame": "/opt/fixtures/gtk.png",
+      "gtkDependencies": "/opt/fixtures/gtk-dependencies.json"
+    },
+    "windows": {
+      "ssh": "lab-windows", "root": "C:/nsh-lab", "proof": "C:/nsh-proof", "base": "C:/nsh-base",
+      "nativeState": "C:/native-state", "rustup": "C:/rustup", "gitBin": "C:/Program Files/Git/bin",
+      "msvc": "C:/BuildTools/VC/Tools/MSVC/14.44.35207", "kits": "C:/Kits/10/Lib/10.0.26100.0",
+      "vsDevCmd": "C:/BuildTools/Common7/Tools/VsDevCmd.bat"
+    },
+    "capture": {
+      "ssh": "lab-capture", "root": "/opt/nsh-lab", "proof": "/opt/nsh-proof", "base": "/opt/nsh-base",
+      "chrome": "/opt/nsh-proof/tools/opt/google/chrome/chrome", "reactRef": "/opt/react-reference"
+    },
+    "servers": {
+      "ssh": "lab-servers", "root": "/opt/nsh-lab", "proof": "/opt/nsh-proof", "base": "/opt/nsh-base",
+      "reactRef": "/opt/react-reference"
+    }
+  }
+}

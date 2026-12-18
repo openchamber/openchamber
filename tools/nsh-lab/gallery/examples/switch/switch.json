@@ -1,0 +1,10 @@
+{
+  "source":"switch","export":"Switch","reference":"components/ui/switch.tsx",
+  "targets":{"toggle":"[role=switch]"},
+  "states":[
+    {"id":"switch-off","checked":false,"expect":{"toggle":{"checked":"false"}},
+     "exercise":[{"type":"click","id":"toggle"}],"result":{"toggle":{"checked":"true"}}},
+    {"id":"switch-on","checked":true,"expect":{"toggle":{"checked":"true"}},
+     "exercise":[{"type":"click","id":"toggle"}],"result":{"toggle":{"checked":"false"}}}
+  ]
+}

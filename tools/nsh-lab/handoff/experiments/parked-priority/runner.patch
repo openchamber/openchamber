@@ -1,0 +1,16 @@
+--- a/handoff/work-load-50.py
++++ b/handoff/work-load-50.py
+@@ -548,6 +548,13 @@
+                 if not guard(current, baseline):
+                     raise RuntimeError("resource guard refused the pre-barrier sample")
+             release = time.monotonic()
++            if os.environ.get("NSH_LAB_TRIAL_BARRIER") == "1":
++                from compose import atomic_write, encoded
++
++                assert residency == "parked" and (LAB / "live/trial.mjs").is_file()
++                marker = LAB / "live/host/trial-barrier.json"
++                assert not marker.exists() and not marker.is_symlink()
++                atomic_write(marker, encoded({"wave": root.name, "releaseNs": round(release * 1e9)}))
+             if residency == "frozen" and release - first_start + 90 >= frozen_park_seconds:
+                 raise RuntimeError("insufficient frozen park margin at barrier release")
+             record("barrier", {"event": "release", "at": release})

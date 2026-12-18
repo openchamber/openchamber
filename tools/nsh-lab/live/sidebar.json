@@ -1,0 +1,12 @@
+{
+  "scope": "sidebar-context-title",
+  "path": "packages/nsh/src/ui/work-status-context-section.tsx",
+  "replace": ["title={t(\"chat.workStatus.section.contextBreakdown\")}", "title=\"Sources in use\""],
+  "actions": [
+    {"expect":{"text":"Session","x":[990,1300]}},
+    {"click":{"text":"Turn stats","x":[990,1300]}}
+  ],
+  "before": {"selector":"[data-testid='context-panel'] [role='group'][aria-label='Work status'] [role='button'] > div:nth-child(2) > span","text":"Context sources","x":[990,1300],"y":[50,310]},
+  "after": {"selector":"[data-testid='context-panel'] [role='group'][aria-label='Work status'] [role='button'] > div:nth-child(2) > span","text":"Sources in use","x":[990,1300],"y":[50,310]},
+  "change": "text"
+}

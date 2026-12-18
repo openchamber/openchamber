@@ -1,0 +1,25 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+field() { python3 ../integration/machine.py bb "$1"; }
+host=$(field ssh)
+live=$(field root)/live
+proof=$(field proof)
+options=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ControlPath=none)
+case "${1:-}" in
+  put)
+    shift
+    exec scp "${options[@]}" -- "$@" "$host:$live/"
+    ;;
+  stage)
+    stage=$(field stage)
+    [[ $stage = /* && $stage/live != "$live" && /$stage/ != */../* ]] || exit 2
+    exec scp "${options[@]}" -- *.mjs *.ts lab isolate setup.sh stand.sh validate.sh exercise.py shared.py \
+      boundary.py lease_client.py runtime-manifest.json sidebar.json sidebar.sh "$host:$stage/live/"
+    ;;
+esac
+{
+  printf 'set -eu\nP=%q\nL=%q\n' "$proof" "$live"
+  printf '%s\n' 'W="$P/inputs/seal-final/archive/ad80162f/web/OpenChamber NSH Test"' 'cd "$L"'
+  cat
+} | ssh "${options[@]}" -- "$host" 'bash -s'

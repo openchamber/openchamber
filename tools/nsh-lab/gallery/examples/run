@@ -1,0 +1,41 @@
+#!/bin/bash
+# Run a fixture folder in an independent copy. No baseline or promotion.
+set -euo pipefail
+root=$(cd "$(dirname "$(realpath "$0")")/.." && pwd -P)
+fixture=$(cd "${1:?fixture folder}" && pwd)
+out=$(realpath -m "${2:?output folder}")
+golden=$(realpath -m "$root/golden")
+reject(){ echo 'Refusing protected example output' >&2; exit 2; }
+safe(){
+  local resolved
+  resolved=$(realpath -m -- "$1") || reject
+  case "$resolved/" in "$golden/"*) reject;; esac
+}
+safe "$out"
+safe "$out/build.log"
+[[ ! -L "$out/build.log" && ( ! -e "$out/build.log" || ( -f "$out/build.log" && $(stat -c %h "$out/build.log") = 1 ) ) ]] || reject
+for spec in "$fixture"/*.json; do
+  name=$(basename "$spec" .json)
+  [[ $name =~ ^[a-zA-Z0-9_-]+$ ]] || reject
+  dest="$out/$name"
+  safe "$dest"
+  [[ ! -L "$dest" ]] || reject
+  if [[ -e "$dest" ]]; then
+    [[ -d "$dest" ]] || reject
+    unsafe=$(find "$dest" \( -type l -o \( -type f -links +1 \) \) -print -quit) || reject
+    [[ -z $unsafe ]] || reject
+  fi
+done
+box=$(mktemp -d "$root/example-XXXXXXXX")
+trap 'rm -rf -- "$box"' EXIT
+cp -r "$root"/{src,lab} "$box/"
+cp "$fixture"/*.{json,nsh.tsx,react.tsx} "$box/src/fixtures/"
+cd "$box"
+mkdir logs
+cp "$root"/logs/{web-files.sha256,resources.json} logs/
+ln -s "$root"/{base-ad80162f,generated,web} .
+mkdir -p "$out"
+bash src/prepare >"$out/build.log" 2>&1 || { tail -20 "$out/build.log"; exit 2; }
+for spec in "$fixture"/*.json; do
+  NSH_LAB_RUN="$out/$(basename "$spec" .json)" ./lab exercise "$(basename "$spec" .json)"
+done

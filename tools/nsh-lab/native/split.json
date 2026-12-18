@@ -1,0 +1,17 @@
+{
+  "width": 300, "height": 120,
+  "steps": [
+    [
+      {"id":2,"parent":1,"style":{"width":300,"height":120,"flexDirection":"row"}},
+      {"id":3,"parent":2,"style":{"width":200,"height":120}},
+      {"id":4,"parent":2,"style":{"width":200,"height":120}}
+    ],
+    [{"id":2,"style":{"width":240,"height":120,"flexDirection":"row"}}],
+    []
+  ],
+  "expect":[
+    {"frames":{"3":[0,0,150,120],"4":[150,0,150,120]}},
+    {"frames":{"3":[0,0,120,120],"4":[120,0,120,120]}},
+    {"mounts":0}
+  ]
+}

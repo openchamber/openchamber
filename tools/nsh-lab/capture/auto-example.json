@@ -1,0 +1,14 @@
+[
+  [
+    {"action":"focus","selector":"[data-session-search-input] input"},
+    {"action":"type","text":"Blue"},
+    {"action":"searchResponse","text":"Blue"},
+    {"action":"capture","id":"sidebar-empty","target":{"component":"SidebarSearchEmptyState"}}
+  ],
+  [
+    {"action":"emit"},
+    {"action":"focus","selector":".chat-input-column.absolute textarea"},
+    {"action":"type","text":"Red"},
+    {"action":"capture","id":"form-field","target":{"selector":".chat-input-column.absolute textarea"}}
+  ]
+]

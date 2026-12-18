@@ -1,0 +1,22 @@
+{
+  "width":390,"height":844,
+  "steps":[
+    [
+      {"id":2,"parent":1,"style":{"width":390,"height":844,"flexDirection":"column"}},
+      {"id":3,"parent":2,"style":{"flexGrow":1}},
+      {"id":4,"parent":2,"style":{"height":64,"padding":12,"flexDirection":"row"}},
+      {"id":5,"parent":4,"text":"Type a message","style":{"width":320,"height":40}},
+      {"id":6,"parent":4,"style":{"width":40,"height":40}}
+    ],
+    [
+      {"id":4,"style":{"height":96,"padding":12,"flexDirection":"row"}},
+      {"id":5,"text":"Draft restored","style":{"width":320,"height":72}}
+    ],
+    []
+  ],
+  "expect":[
+    {"frames":{"3":[0,0,390,780],"4":[0,780,390,64],"6":[332,12,40,40]},"textChanges":{"5":"Type a message"}},
+    {"frames":{"3":[0,0,390,748],"4":[0,748,390,96],"5":[12,12,320,72]},"textChanges":{"5":"Draft restored"}},
+    {"mounts":0,"textChanges":{}}
+  ]
+}

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+source_dir=$(cd "$(dirname "$0")" && pwd -P)
+local_path() {
+  python3 -B "$source_dir/../integration/machine.py" local "$1"
+}
+base=$(local_path base)
+deps=$(local_path reactRef)
+proof=$(local_path proof)
+[[ "$deps" = /* && "/$deps/" != */../* && -d "$deps/node_modules" ]]
+root=$(local_path root)
+[[ "$source_dir" == "$root/capture" ]]
+instance=$(printf %s "$root" | sha256sum | cut -c1-24)
+state="$proof/nsh-lab/capture/$instance"
+[[ $(realpath -m "$state") == "$state" ]]
+case "${CAPTURE_AUTO:-0}" in
+  0) site=site ;;
+  1) site=site-auto ;;
+  *) exit 2 ;;
+esac
+mkdir -p "$state"
+[[ ! -L "$state" && ! -e "$state/$site" && ! -L "$state/$site" ]]
+scratch=$(mktemp -d "$state/.build-XXXXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+cd "$scratch"
+mkdir -p work/packages/{web,ui,sdk}
+cp "$base"/{package.json,postcss.config.js,tsconfig.json} work/
+for p in web ui sdk; do
+  cp -r "$base/packages/$p"/{src,package.json,tsconfig*.json} "work/packages/$p/"
+  chmod -R u+w "work/packages/$p/src"
+  ln -s "$deps/packages/$p/node_modules" "work/packages/$p/node_modules"
+done
+ln -s "$deps/node_modules" work/node_modules
+cp -r "$base/packages/web"/{public,server} work/packages/web/
+chmod -R u+w work/packages/web/{public,server}
+# Keep the registered build's Tailwind utilities independent of prior build outputs.
+if [[ "$site" == site ]]; then
+  cp "$source_dir/registered-classes.txt" work/packages/ui/src/capture-classes.ts
+fi
+node --max-old-space-size="${CAPTURE_BUILD_HEAP:-8192}" "$source_dir/build.mjs"
+node "$source_dir/seal.cjs"
+mv -T -- site "$state/$site"

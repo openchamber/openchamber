@@ -1,0 +1,177 @@
+--- a/crates/nsh-bundler/src/jsx.rs
++++ b/crates/nsh-bundler/src/jsx.rs
+@@ -109,6 +109,7 @@
+     "insert",
+     "prop",
+     "bindProp",
++    "forwardProp",
+     "spread",
+     "component",
+     "cond",
+@@ -577,6 +578,26 @@
+                 let flags = self.scoping.symbol_flags(symbol);
+                 !flags.is_const_variable() && !flags.is_import()
+             })
++    }
++
++    /// Direct reads from a non-reassigned, initialized function-scoped binding
++    /// can pass the receiver ahead of the lazy read. Leave lexical/import
++    /// bindings to the reader so a TDZ or cycle fails at the usual point.
++    fn direct_prop(&self, e: &Expression<'_>) -> Option<(String, String)> {
++        let Expression::StaticMemberExpression(member) = e.without_parentheses() else {
++            return None;
++        };
++        if member.optional {
++            return None;
++        }
++        let Expression::Identifier(receiver) = member.object.without_parentheses() else {
++            return None;
++        };
++        let reference = self.scoping.get_reference(receiver.reference_id.get()?);
++        let symbol = reference.symbol_id()?;
++        let flags = self.scoping.symbol_flags(symbol);
++        (flags.is_function_scoped_declaration() && !self.scoping.symbol_is_mutated(symbol))
++            .then(|| (receiver.name.to_string(), member.property.name.to_string()))
+     }
+ 
+     /// The binding `name` names here, if any: (whether it is the module's
+@@ -950,6 +971,11 @@
+         } else {
+             is_dynamic(&e)
+         };
++        if dynamic && let Some((receiver, source)) = self.direct_prop(&e) {
++            let bind = self.use_helper("bindProp");
++            body.push_str(&format!("{bind}({v}, {}, {receiver}, {});", quote(name), quote(&source)));
++            return;
++        }
+         let hole = g.hole(e);
+         if dynamic {
+             let bind = self.use_helper("bindProp");
+@@ -1099,6 +1125,8 @@
+     fn component(&mut self, el: JSXElement<'a>, callee: &str, g: &mut Gen<'a>) -> String {
+         let mut parts: Vec<String> = Vec::new();
+         let mut props: Vec<String> = Vec::new();
++        let mut ordinary_inline = true;
++        let mut has_forwarded = false;
+         let opening = el.opening_element.unbox();
+         for attr in opening.attributes {
+             match attr {
+@@ -1124,6 +1152,17 @@
+                                         }
+                                         Err(other) => e = other,
+                                     }
++                                }
++                                if name != "ref" && let Some((receiver, source)) = self.direct_prop(&e) {
++                                    if !props.is_empty() {
++                                        parts.push(format!("{{ {} }}", props.join(", ")));
++                                        props.clear();
++                                    }
++                                    let forward = self.use_helper("forwardProp");
++                                    parts.push(format!("{forward}({receiver}, {}, {})", quote(&source), quote(&name)));
++                                    ordinary_inline = false;
++                                    has_forwarded = true;
++                                    continue;
+                                 }
+                                 let dynamic = is_dynamic(&e);
+                                 let hole = g.hole(e);
+@@ -1152,6 +1191,7 @@
+                         props.clear();
+                     }
+                     parts.push(g.hole(e));
++                    ordinary_inline = false;
+                 }
+             }
+         }
+@@ -1165,25 +1205,42 @@
+         } else {
+             Mode::Getter
+         };
++        let static_children = el.children.iter().all(|child| match child {
++            JSXChild::Text(_) => true,
++            JSXChild::ExpressionContainer(child) => matches!(
++                child.expression,
++                JSXExpression::StringLiteral(_)
++                    | JSXExpression::NumericLiteral(_)
++                    | JSXExpression::BooleanLiteral(_)
++                    | JSXExpression::NullLiteral(_)
++                    | JSXExpression::EmptyExpression(_)
++            ),
++            _ => false,
++        });
+         let values = self.children(el.children, g, mode);
+         if !values.is_empty() {
+             let value = match values.as_slice() {
+                 [one] => one.clone(),
+                 many => format!("[{}]", many.join(", ")),
+             };
+-            props.push(format!("get children() {{ return {value}; }}"));
++            props.push(if static_children {
++                format!("children: {value}")
++            } else {
++                format!("get children() {{ return {value}; }}")
++            });
+         }
+         if !props.is_empty() || parts.is_empty() {
+             parts.push(format!("{{ {} }}", props.join(", ")));
+         }
+-        let props = if parts.len() == 1 {
++        let props = if parts.len() == 1 && !has_forwarded {
+             parts.pop().expect("one")
+         } else {
+             let merge = self.use_helper("merge");
+             format!("{merge}({})", parts.join(", "))
+         };
+         let component = self.use_helper("component");
+-        format!("{component}({callee}, {props})")
++        let trusted = if ordinary_inline { ", true" } else { "" };
++        format!("{component}({callee}, {props}{trusted})")
+     }
+ 
+     /// The attributes of a control flow element, by name (each once).
+@@ -1560,13 +1617,13 @@
+             .unwrap(),
+         );
+         assert!(
+-            code.contains(r#"_$component(Text, { get children() { return "mine"; } })"#),
+-            "{code}"
+-        );
+-        assert!(code.contains("_$component(If, { when: true })"), "{code}");
++            code.contains(r#"_$component(Text, { children: "mine" }, true)"#),
++            "{code}"
++        );
++        assert!(code.contains("_$component(If, { when: true }, true)"), "{code}");
+         assert!(code.contains(r#"_$element("text")"#), "{code}");
+         // A primitive used as a value is a component.
+-        assert!(code.contains("_$component(C, {})"), "{code}");
++        assert!(code.contains("_$component(C, {}, true)"), "{code}");
+         assert!(
+             code.contains(r#"import { View, Text } from "nsh";"#),
+             "{code}"
+@@ -1686,6 +1743,27 @@
+             .unwrap(),
+         );
+         assert!(code.contains("get children() { return s(); }"), "{code}");
++    }
++
++    #[test]
++    fn direct_props_preserve_descriptor_provenance() {
++        let code = flat(&compile(r#"import { View } from "nsh";
++            declare const Card: any, dynamic: () => object;
++            export function Row(props: { name: string }) {
++                return <View testID={props.name}><Card name={props.name} /></View>;
++            }
++            export const inline = <Card name="plain" />;
++            export const spread = <Card {...dynamic()} />;
++            export function Reassigned(props: { name: string }) {
++                const result = <View testID={props.name} />;
++                props = { name: "changed" };
++                return result;
++            }"#).unwrap());
++        assert!(code.contains(r#""testID", props, "name")"#), "{code}");
++        assert!(code.contains(r#"_$merge(_$forwardProp(props, "name", "name"))"#), "{code}");
++        assert!(code.contains(r#"_$component(Card, { name: "plain" }, true)"#), "{code}");
++        assert!(code.contains("_$component(Card, dynamic())"), "{code}");
++        assert!(code.contains(r#""testID", () => props.name)"#), "{code}");
+     }
+ 
+     #[test]

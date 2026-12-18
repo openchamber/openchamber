@@ -1,0 +1,5 @@
+{
+  "schema": 1,
+  "entry": "host.mjs",
+  "support": ["lab", "lease_client.py", "shared.py", "identity.mjs", "runtime-manifest.json", "isolate", "boundary.py", "setup.sh", "stand.sh", "runtime.ts"]
+}

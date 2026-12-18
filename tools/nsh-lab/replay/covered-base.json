@@ -1,0 +1,16 @@
+{
+  "packages/nsh/src/chat/live-drafts.ts": "1f2e35bb2540d99a18fe8950c25bd734d0c232b95c53cc8689a0b0acf92b3921",
+  "packages/ui/src/components/chat/composer/state/useComposerDraft.ts": "9c7fdc8670e4b02082cc30083419e779dffe630e4473027f9b40738da17c5d16",
+  "packages/ui/src/components/chat/composer/state/composerText.ts": "62e236668c160a091304120a2cf0f1c42aa5a9e7b3be654f7d34a851fb62282c",
+  "packages/ui/src/lib/chatDraftPersistence.ts": "5efff3e81e847e346ba288138547e1e05df0f814da07591c8afbe63b42a73897",
+  "packages/nsh/src/app/composer/live-forms.ts": "fcc645d1a14a54fc3b5b68f27aea035dd7afa7707ce2aeed66067542402916aa",
+  "packages/ui/src/lib/opencode/events.ts": "56b1a4eddd37d27a4c8ea3b07e499c00b828466fad605da0b11f382ac3ee83f2",
+  "packages/ui/src/sync/scoped-blocking-requests.ts": "779b2c4def6c2b520376900074cc8d08694354d115b482571b2cec39285e1d89",
+  "packages/ui/src/sync/directory-recovery-snapshots.ts": "1e86c100ed3ed416d291f54a28d384f48beba649cccb2795179824e192ac5f24",
+  "packages/ui/src/sync/event-reducer.ts": "d94abc191c20214b39734d2ef05a364694842422576f847c066551c1005625e5",
+  "packages/ui/src/components/chat/composer/input/useComposerSendActions.ts": "02b621251119da819e8e54034198fd18f812e1d88e93befa44bd5bb1fe3d0a65",
+  "packages/ui/src/stores/messageQueueStore.ts": "691bc4e45546ef74504c2e28aa2a33039c46c3ded5d84a3bffabc53636339902",
+  "packages/web/server/lib/message-queue/routes.ts": "2807180c3ed612075033987434ed2e967f24a71da898b5a4dbf3a1b18caebb2e",
+  "packages/web/server/lib/message-queue/runtime.ts": "5847c5973d0b16eed162c3403ce718779db80749d40dd9078914cdbe0cc22dea",
+  "packages/nsh/src/state/sync-bridge.ts": "5d86fda685187896fc5fd26d7d732121db5c6ec577d58955b8117d989ff25bd2"
+}

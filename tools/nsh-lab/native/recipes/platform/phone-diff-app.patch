@@ -1,0 +1,28 @@
+--- a/packages/nsh/src/ui/pierre-diff-viewer.tsx
++++ b/packages/nsh/src/ui/pierre-diff-viewer.tsx
+@@ -15,6 +15,7 @@
+ import { editorCodeLineHeight } from "@/lib/editorCodeMetrics";
+ import { useUIStore } from "@/stores/useUIStore";
+ 
++import { phoneSurface } from "../host/phone-surface";
+ import { t } from "../lib/i18n";
+ import { memo, select } from "../state/bind";
+ import { DiffCommentsContext } from "./diff-comments";
+@@ -506,6 +507,7 @@
+       fontSize={fontSize()}
+       lineHeight={lineHeight()}
+       softWrap={props.wrapLines === true}
++      softWrapUnicode={phoneSurface()}
+       classes={DIFF_CLASSES}
+       renderSeparator={renderSeparator}
+       renderHunkActions={hunkActions() ? renderHunkActions : undefined}
+--- /dev/null
++++ b/packages/nsh/patches/nsh/diff-phone-soft-wrap.d.ts
+@@ -0,0 +1,7 @@
++import "nsh/base";
++
++declare module "nsh/base" {
++  interface DiffViewProps {
++    softWrapUnicode?: boolean;
++  }
++}

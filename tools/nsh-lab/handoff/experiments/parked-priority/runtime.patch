@@ -1,0 +1,330 @@
+--- a/live/compiler.mjs
++++ b/live/compiler.mjs
+@@ -212,7 +212,15 @@
+ }
+ async function compile(entry,metadata,out) {
+   try {
+-    await exec(helper,[entry,metadata,out],{cwd:path.dirname(entry),timeout:60000,maxBuffer:2**22})
++    const options={cwd:path.dirname(entry),timeout:60000,maxBuffer:2**22}
++    if(entry.endsWith('/patch.tsx')){
++      const file=entry+'.cpu'
++      await exec('/usr/bin/time',['-o',file,'-f','%U %S',helper,entry,metadata,out],options)
++      const [user,system]=fs.readFileSync(file,'utf8').trim().split(' ').map(Number)
++      assert(Number.isFinite(user+system))
++      return {...JSON.parse(fs.readFileSync(`${out}/bundle.json`)),child:{user,system}}
++    }
++    await exec(helper,[entry,metadata,out],options)
+   } catch(e) {
+     const message=e.stderr?.match(/plain: (.*)/)?.[1] ?? e.message
+     throw Error(message.slice(0,1000))
+@@ -310,7 +318,9 @@
+       const result=await compile(`${dir}/patch.tsx`,this.metadata,`${dir}/out`)
+       assert.equal(result.chunks.length,0)
+       const code=factory(fs.readFileSync(`${dir}/out/bundle.js`,'utf8'))
+-      return {code,bundleMs:result.bundleMs,cells:edits.length,bytes:Buffer.byteLength(code),hash:sha(code)}
++      const patch={code,bundleMs:result.bundleMs,cells:edits.length,bytes:Buffer.byteLength(code),hash:sha(code)}
++      Object.defineProperty(patch,'child',{value:result.child})
++      return patch
+     } finally { fs.rmSync(dir,{recursive:true,force:true}) }
+   }
+ }
+--- a/live/control.mjs
++++ b/live/control.mjs
+@@ -1,4 +1,5 @@
+ import fs from 'node:fs'
++import {mark,observed,request as trialRequest} from './trial.mjs'
+ import net from 'node:net'
+ import {output as defaultOutput} from './engine.mjs'
+ import {randomUUID,createHmac,createHash} from 'node:crypto'
+@@ -109,12 +110,14 @@
+   })
+   async function checked(v,frame){
+     const version=await describe(v)
++    let proof
+     if(v.recovered){
+-      const proof=await engine.verifyRecovered(v)
++      proof=await engine.verifyRecovered(v)
+       if(frame&&frame.seq!==proof.seq)throw Error('Input changed during capture. Request a fresh frame.')
+       if(frame&&(frame.changes!==proof.changes||frame.mounts!==proof.mounts))return null
+       version.state=proof.current
+     }
++    observed(v,version,proof)
+     return version
+   }
+   async function handle(r) {
+@@ -209,7 +212,9 @@
+         try{
+           for(let n=0;n<2;n++){
+             const frame=v.recovered&&await engine.verifyRecovered(v)
++            mark('capture',{n})
+             await v.p.shot(file,output)
++            mark('captured',{n})
+             const version=await checked(v,frame)
+             if(version)return {path,version}
+             fs.rmSync(path,{force:true})
+@@ -301,7 +306,7 @@
+           }
+           if(lease.run&&request.command==='resume'&&request.recover_thaw!=null&&expectedWorkRevision===undefined)
+             throw Error('Thaw recovery requires the original work lease')
+-          result=await apply(request)
++          result=await trialRequest(engine,request,client,()=>apply(request))
+           if(result.ok&&!['view','status','touch'].includes(request.command))idle(true)
+         }
+         catch(e){result={ok:false,error:e.message}}
+--- a/live/engine.mjs
++++ b/live/engine.mjs
+@@ -6,6 +6,7 @@
+ import {publication,site,fixture,forms,removeFixture} from './site.mjs'
+ import {openForm,fill,state,verify,hot,checkpoint,restore,select,recoverThaw,coldRead,cleanColdFailure} from './form.mjs'
+ import {chrome} from './browser.mjs'
++import {prioritize,delta,mark} from './trial.mjs'
+ import {admitCatalogPage} from './catalog-readiness.mjs'
+ 
+ const exec=promisify(execFile)
+@@ -290,25 +291,33 @@
+     v.locked=true
+     const phases={},start=now()
+     try {
++      const queued=mark('queue')
++      await prioritize(v,()=>this.canWarm&&v.build===this.build&&this.hasSpare?.())
+       const shell=this.canWarm&&v.build===this.build&&(this.takeShell?.()??this.warm)
+       phases.prewarmed=!!shell
+       try{
+-        await this.restorePage(v,shell,phases,start)
++        await this.restorePage(v,shell,phases,start,queued)
+       }catch(e){
+         if(!shell||phases.actionsStarted)throw e
+         phases.coldRetry=true
+         phases.failedWarmMs=now()-start
+-        await this.restorePage(v,null,phases,start)
+-      }
+-    }finally{v.locked=false}
+-  }
+-  async restorePage(v,shell,phases,start){
++        await this.restorePage(v,null,phases,start,mark('queue',{retry:true}))
++      }
++    }finally{v.locked=false;mark('resumed',{phases,ready:!!v.p&&!v.quarantine})}
++  }
++  async restorePage(v,shell,phases,start,queued){
+     const i=v.i
+     let p,web,recovered,readiness,releaseCatalog
+-    const queued=now()
++    const release=()=>{
++      if(!releaseCatalog)return
++      mark('catalog-release',{retry:!!phases.coldRetry})
++      releaseCatalog()
++      releaseCatalog=null
++    }
+     try{
+       if(this.shared)releaseCatalog=await admitCatalogPage()
+-      const queueMs=now()-queued
++      const admitted=this.shared?mark('admitted',{warm:!!shell,retry:!!phases.coldRetry}):queued
++      const queueMs=(admitted-queued)/1e6
+       if(shell){
+         this.warm=null
+         ;({p,web}=await shell)
+@@ -322,7 +331,9 @@
+         p=await this.browser.page(web.origin,v.parked.saved,this.contexts)
+       }
+       phases.context=now()-start
++      mark('context')
+       assert.equal((await openForm(p,web,i,v.session,shell?v.parked.saved:null,phases)).formId,v.formId)
++      mark('opened')
+       if(readiness){
+         const began=now()
+         const ready=await readiness.wait(p.state.errors,queueMs)
+@@ -330,19 +341,20 @@
+         phases.catalogQueue=queueMs
+         assert.deepEqual(p.state.errors,[])
+         if(!ready)throw Error('Native catalog was not ready before restoring the draft')
+-        releaseCatalog()
++        release()
+       }
+       const loaded=now()
+       let realmRevision=0
+       for(const [file,record] of v.files) {
+         const b=v.base.get(file)
+         if(record.digest===b.digest)continue
+-        const patch=await this.compiler.delta(b,b,record)
++        const patch=await delta(this.compiler,b,b,record,'reapply')
+         if(patch.noop)continue
+         assert(patch.code,patch.reload)
+         await hot(p,realmRevision++,patch.code)
+       }
+       phases.reapply=now()-loaded
++      mark('reapplied')
+       const beginRestore=now()
+       if(this.actions?.length)phases.actionsStarted=true
+       await this.prepareScreen(p)
+@@ -390,7 +402,7 @@
+       if(!shell||phases.actionsStarted)await cleanup
+       throw e
+     }finally{
+-      releaseCatalog?.()
++      release()
+     }
+   }
+   async edit(i,file,source,{revision,reload=false,ordinary=false}={}) {
+@@ -407,7 +419,7 @@
+       const record=incremental(base,v.files.get(file),source)
+       const parsed=now()
+       const result={i,file,revision:v.revision+1,sourceHash:record.digest,parseMs:parsed-start,incremental:!!record.incremental}
+-      const patch=ordinary ? {reload:'Ordinary full build'} : await this.compiler.delta(base,v.files.get(file),record)
++      const patch=ordinary ? {reload:'Ordinary full build'} : await delta(this.compiler,base,v.files.get(file),record,'edit')
+       const proof=v.recovered&&await this.verifyRecovered(v)
+       if(patch.noop){
+         if(record.digest===v.files.get(file).digest)return {...result,revision:v.revision,mode:'unchanged'}
+@@ -456,11 +468,13 @@
+       } else {
+         const compiled=now()
+         const {code,...receipt}=patch
++        mark('apply')
+         if(!await hot(v.p,v.realmRevision,code,this.onApplied,proof)){
+           await this.verifyRecovered(v)
+           throw Error('New input before apply. Retry the edit.')
+         }
+         v.realmRevision++
++        mark('applied')
+         v.revision=result.revision
+         v.files.set(file,record)
+         if(v.recovered)Object.assign(v.recovered,{revision:v.revision,realmRevision:v.realmRevision})
+--- a/live/host.mjs
++++ b/live/host.mjs
+@@ -8,6 +8,7 @@
+ import {defaults,inspect} from './compiler.mjs'
+ import {serve} from './control.mjs'
+ import {memory,cpu} from './scale.mjs'
++import {startTrial,departed} from './trial.mjs'
+ 
+ const service=`${output}/service.sock`
+ const root=process.env.NSH_LAB_SOURCE
+@@ -23,6 +24,7 @@
+   return id
+ }
+ verifyRuntime()
++startTrial()
+ await Promise.all([import('./custom.mjs'),import('./view.mjs')])
+ let spare=null,preparing=false,stopping=false,retryAfter=0
+ const info=()=>({host,leases:leases.size,spare:!!spare,versions:[...leases.values()].reduce((n,e)=>n+e.versions.size,0),cpu:cpu(),memory:memory()})
+@@ -91,7 +93,7 @@
+     const build=files.size===main.files.size?main.build:await main.compile(files,true)
+     engine.inputHashes=Object.fromEntries(r.changes.map(file=>[file,initialFiles.get(file).digest]))
+     Object.assign(engine,{build,files,initialFiles,shared:true,out:run,browser:main.browser,compiler:main.compiler,
+-      takeShell:build===main.build?takeShell:null,compile:main.compile.bind(main),identify:i=>`${id}-${i}`,actions:args.scenario?.actions,
++      hasSpare:()=>!!spare&&build===main.build,takeShell:build===main.build?takeShell:null,compile:main.compile.bind(main),identify:i=>`${id}-${i}`,actions:args.scenario?.actions,
+       meta:{candidate,source,base:receipt.base.label,host,build:path.basename(build.dir),mode:r.mode}})
+     fs.writeFileSync(`${run}/base.json`,JSON.stringify(engine.meta))
+     const admission=await Promise.allSettled(Array.from({length:args.versions},(_,i)=>args.lazy?engine.reserve(i+1):engine.open(i+1)))
+@@ -102,6 +104,7 @@
+     }})
+   }finally{
+     try{
++      departed(engine)
+       await engine.cleanup({host,run,browser:main.browser,build:main.build})
+     }finally{
+       leases.delete(run)
+--- /dev/null
++++ b/live/trial.mjs
+@@ -0,0 +1,102 @@
++import fs from 'node:fs'
++import {AsyncLocalStorage} from 'node:async_hooks'
++import {createHash} from 'node:crypto'
++
++const clock=()=>Number(process.hrtime.bigint())
++const scope=new AsyncLocalStorage()
++const waiting=[]
++let arm,log,leader,activated=false,decided=false
++const marker=()=>`${process.env.NSH_LAB_RUN}/trial-barrier.json`
++const hash=s=>createHash('sha256').update(s).digest('hex')
++export function startTrial(){
++  arm=fs.readFileSync(`${import.meta.dirname}/../arm`,'utf8').trim()
++  if(!['baseline','warm-first-12'].includes(arm))throw Error('Missing comparison arm')
++  if(fs.existsSync(marker()))throw Error('Remove the previous trial barrier before starting the host')
++  log=fs.openSync(`${process.env.NSH_LAB_RUN}/trial.jsonl`,'ax',0o600)
++  mark('host',{arm,identity:process.env.NSH_LAB_LIVE_OWNER,priorityMs:12000})
++}
++export function mark(event,data={}){
++  const ns=clock()
++  if(log===undefined)return ns
++  const ctx=scope.getStore()
++  fs.writeSync(log,JSON.stringify({ns,event,session:ctx?.v.session.id,command:ctx?.command,...data})+'\n')
++  return ns
++}
++export function observed(v,version,proof){
++  const s=version.state
++  mark('checked',{session:v.session.id,revision:v.revision,form:v.formId,parked:version.parked,
++    frozen:version.frozen,quarantined:version.quarantined,generation:version.generation,context:version.context,
++    selection:s?.selection,focused:s?.focused,sameRealm:s?.sameRealm,sameInput:s?.sameInput,
++    valueHash:typeof s?.value==='string'?hash(s.value):null,files:version.files,
++    verified:!!proof,seq:proof?.seq,mounts:proof?.mounts,changes:proof?.changes})
++}
++function release(v,reason){
++  if(!leader||leader.v!==v)return
++  clearTimeout(leader.timer)
++  const {deadline}=leader
++  leader=null
++  mark('release',{session:v.session.id,reason,deadline})
++  for(const next of waiting.splice(0))next()
++}
++export async function request(engine,r,client,run){
++  const v=engine.versions.get(r.version??1)
++  if(!v||log===undefined)return run()
++  return scope.run({v,command:r.command,client},async()=>{
++    const lost=()=>release(v,'disconnect')
++    client.once('close',lost)
++    try{
++      mark('request',{revision:v.revision,parked:!!v.parked})
++      const result=await run()
++      if(!result.ok||r.command==='dispose')release(v,result.ok?'dispose':'error')
++      else if(r.command==='shot')release(v,'verifiedPNG')
++      mark('reply',{revision:v.revision,ok:result.ok})
++      return result
++    }catch(error){
++      release(v,'failure')
++      throw error
++    }finally{client.off('close',lost)}
++  })
++}
++export function departed(engine){
++  if(leader&&engine.versions.get(leader.v.i)===leader.v)release(leader.v,'lease-ended')
++}
++export async function prioritize(v,canTake){
++  const ctx=scope.getStore()
++  if(!ctx||ctx.command!=='edit')return
++  if(!activated){
++    let data
++    try{data=JSON.parse(fs.readFileSync(marker(),'utf8'))}
++    catch(error){if(error.code==='ENOENT')return;throw error}
++    if(!Number.isSafeInteger(data.releaseNs)||data.releaseNs>clock()||typeof data.wave!=='string')
++      throw Error('Invalid trial barrier')
++    activated=true
++    mark('activation',{wave:data.wave,releaseNs:data.releaseNs,arm})
++  }
++  if(arm==='baseline')return
++  if(leader&&clock()>=leader.deadline)release(leader.v,'deadline')
++  if(!decided){
++    decided=true
++    if(!canTake()||ctx.client.destroyed)return
++    const deadline=clock()+12e9
++    const expire=()=>{
++      const remaining=deadline-clock()
++      if(remaining>0)leader.timer=setTimeout(expire,Math.ceil(remaining/1e6))
++      else release(v,'deadline')
++    }
++    leader={v,deadline,timer:setTimeout(expire,12000)}
++    mark('priority',{deadline})
++  }else if(leader&&leader.v!==v){
++    mark('follower-wait')
++    await new Promise(resolve=>waiting.push(resolve))
++    mark('follower-released')
++  }
++}
++export async function delta(compiler,base,prev,record,phase){
++  const begin=clock(),cpu=process.cpuUsage()
++  const task=compiler.delta(base,prev,record)
++  const synchronous=process.cpuUsage(cpu)
++  mark('dispatch',{phase,begin,synchronous,digest:record.digest})
++  const patch=await task
++  mark('compiled',{phase,begin,bundleMs:patch.bundleMs,bytes:patch.bytes,hash:patch.hash,child:patch.child})
++  return patch
++}

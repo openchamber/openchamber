@@ -1,0 +1,42 @@
+--- a/crates/nsh-bundler/src/jsx.rs
++++ b/crates/nsh-bundler/src/jsx.rs
+@@ -1165,13 +1165,29 @@
+         } else {
+             Mode::Getter
+         };
++        let static_children = el.children.iter().all(|child| match child {
++            JSXChild::Text(_) => true,
++            JSXChild::ExpressionContainer(child) => matches!(
++                child.expression,
++                JSXExpression::StringLiteral(_)
++                    | JSXExpression::NumericLiteral(_)
++                    | JSXExpression::BooleanLiteral(_)
++                    | JSXExpression::NullLiteral(_)
++                    | JSXExpression::EmptyExpression(_)
++            ),
++            _ => false,
++        });
+         let values = self.children(el.children, g, mode);
+         if !values.is_empty() {
+             let value = match values.as_slice() {
+                 [one] => one.clone(),
+                 many => format!("[{}]", many.join(", ")),
+             };
+-            props.push(format!("get children() {{ return {value}; }}"));
++            props.push(if static_children {
++                format!("children: {value}")
++            } else {
++                format!("get children() {{ return {value}; }}")
++            });
+         }
+         if !props.is_empty() || parts.is_empty() {
+             parts.push(format!("{{ {} }}", props.join(", ")));
+@@ -1560,7 +1576,7 @@
+             .unwrap(),
+         );
+         assert!(
+-            code.contains(r#"_$component(Text, { get children() { return "mine"; } })"#),
++            code.contains(r#"_$component(Text, { children: "mine" })"#),
+             "{code}"
+         );
+         assert!(code.contains("_$component(If, { when: true })"), "{code}");

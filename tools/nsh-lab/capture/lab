@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd -P)
+case "${1:-}" in
+  guards) shift; script=guards.cjs ;;
+  semantics-proof) shift; script=semantics-proof.cjs ;;
+  *) script=cli.cjs ;;
+esac
+[[ $(uname -s) == Linux && $EUID != 0 && -x /usr/bin/bwrap && ! -u /usr/bin/bwrap ]] || {
+  echo 'Capture requires an unprivileged Linux user and non-setuid Bubblewrap' >&2
+  exit 2
+}
+exec python3 -IB "$here/isolate.py" "$script" "$@"

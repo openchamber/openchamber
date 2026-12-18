@@ -1,0 +1,45 @@
+{
+  "draft": [
+    {"at":0,"op":"edit","text":"review @helper","mentions":["helper"]},
+    {"at":420,"op":"edit","text":"review @helper now","mentions":["helper"]},
+    {"at":919,"op":"tick"},
+    {"at":920,"op":"tick"},
+    {"at":924,"op":"send"},
+    {"at":932,"op":"edit","text":"next thought"},
+    {"at":941,"op":"fail"},
+    {"at":1450,"op":"tick"},
+    {"at":1451,"op":"edit","text":"closing"},
+    {"at":1452,"op":"flush"},
+    {"at":1455,"op":"edit","text":"stale write"},
+    {"at":1456,"op":"delete"},
+    {"at":2000,"op":"tick"}
+  ],
+  "reconnect": [
+    {"at":0,"op":"reply","forms":[{"sessionID":"ses_replay","id":"form_a","title":"Choose a color"}]},
+    {"at":10,"op":"reconnect"},
+    {"at":11,"op":"event","event":{"type":"form.replied","location":{"directory":"/fixture"},"data":{"sessionID":"ses_replay","id":"form_a"}}},
+    {"at":13,"op":"reply","forms":[{"sessionID":"ses_replay","id":"form_a","title":"Choose a color"}]},
+    {"at":14,"op":"event","event":{"type":"form.created","location":{"directory":"/fixture"},"data":{"form":{"sessionID":"ses_child","id":"form_b","title":"Pick a file"}}}},
+    {"at":15,"op":"reply","retry":true,"forms":[]},
+    {"at":16,"op":"reply","retry":true,"forms":[{"sessionID":"ses_child","id":"form_b","title":"Pick a file"}]},
+    {"at":17,"op":"reconnect"},
+    {"at":20,"op":"error"},
+    {"at":23,"op":"reconnect"},
+    {"at":24,"op":"reply","forms":[{"sessionID":"ses_child","id":"form_b","title":"Updated file"},{"sessionID":"ses_other","id":"form_x","title":"Unrelated"}]},
+    {"at":30,"op":"event","event":{"type":"form.cancelled","location":{"directory":"/fixture"},"data":{"sessionID":"ses_child","id":"form_b"}}}
+  ],
+  "queue": [
+    {"at":0,"op":"edit","text":"start"},
+    {"at":5,"op":"primary"},
+    {"at":10,"op":"phase","value":"busy"},
+    {"at":12,"op":"edit","text":"follow up"},
+    {"at":15,"op":"primary"},
+    {"at":17,"op":"model","value":"fixture-b"},
+    {"at":19,"op":"edit","text":"another follow up"},
+    {"at":20,"op":"primary"},
+    {"at":21,"op":"stale","index":0},
+    {"at":30,"op":"pop"},
+    {"at":35,"op":"stale","index":0},
+    {"at":600,"op":"tick"}
+  ]
+}

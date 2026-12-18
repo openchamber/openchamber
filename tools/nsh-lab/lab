@@ -1,0 +1,40 @@
+#!/bin/sh
+set -eu
+export PYTHONDONTWRITEBYTECODE=1
+if [ "$(uname -s)" = Darwin ]; then
+    python=/usr/bin/python3
+else
+    python=python3
+fi
+root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+case "${1:-}" in
+    transport)
+        shift
+        exec "$python" "$root/integration/ssh_session.py" "$@"
+        ;;
+    shared|machines|work|group)
+        exec "$python" "$root/integration/front.py" "$@"
+        ;;
+    live|gallery|replay|native)
+        area=$1
+        shift
+        if [ "${1:-}" = --remote ]; then
+            shift
+            exec "$python" "$root/integration/bridge.py" route "$area" "$@"
+        fi
+        if [ "${1:-}" = --from-run ] && [ "$(uname -s)" = Darwin ]; then
+            exec "$python" "$root/integration/front.py" adapter "$area" "$@"
+        fi
+        if [ ! -x "$root/$area/lab" ]; then
+            printf 'No %s adapter at %s/%s/lab\n' "$area" "$root" "$area" >&2
+            exit 2
+        fi
+        if [ "${1:-}" = --from-run ]; then
+            exec "$python" "$root/integration/compose.py" _adapter "$area" "$@"
+        fi
+        exec "$root/$area/lab" "$@"
+        ;;
+    *)
+        exec "$python" "$root/integration/compose.py" "$@"
+        ;;
+esac

@@ -1,0 +1,93 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+if [[ ${1:-} != --inside ]]; then
+  [[ $(id -u) != 0 && $(id -g) != 0 ]] || exit 2
+  lab=$(python3 ../integration/machine.py local root)
+  python3 -B "$lab/bootstrap/bootstrap.py" verify-live | jq -es 'length == 1 and .[0].ok == true and .[0].scope == "verify-live"' >/dev/null
+  root=$(python3 ../integration/machine.py local proof)
+  base=$(python3 ../integration/machine.py local base)
+  source=${NSH_LAB_SOURCE:-$base}
+  run=${NSH_LAB_RUN:-$PWD/runs/$(date -u +%Y%m%dT%H%M%SZ)-$$}
+  mkdir -p "$run"
+  run=$(realpath "$run")
+  printf 'Receipts: %s\n' "$run"
+  exec /usr/bin/setpriv --no-new-privs /usr/bin/bwrap \
+    --unshare-user --uid "$(id -u)" --gid "$(id -g)" --unshare-pid --unshare-net --unshare-ipc \
+    --die-with-parent --new-session --cap-drop ALL --bind / / --proc /proc --dev /dev \
+    --symlink "$PWD" /dev/nsh-live \
+    --ro-bind "$root" "$root" --ro-bind "$base" "$base" --chdir "$PWD" --clearenv \
+    --setenv PATH /usr/bin:/bin --setenv LANG C.UTF-8 --setenv PROOF_RUN "$run" \
+    --setenv NSH_LAB_SOURCE "$source" --setenv NSH_LAB_BASE "${NSH_LAB_BASE:-ad80162f}" \
+    --setenv NSH_LAB_CANDIDATE "${NSH_LAB_CANDIDATE:-}" --setenv NSH_LAB_LIVE_OWNER "${NSH_LAB_LIVE_OWNER:-}" \
+    --setenv NSH_PROOF "$root" -- /bin/bash ./isolate --inside "$(id -u)" "$(id -g)" \
+    "$(readlink /proc/self/ns/net)" "$(readlink /proc/self/ns/pid)" "$@"
+fi
+python3 -IB ./boundary.py inside "$2" "$3" "$4" "$5"
+shift 5
+if [[ ${1:-} == host ]];then
+  exec 9>"$PROOF_RUN/resident.lock"
+  flock -n 9 || exit 2
+fi
+: "${NSH_PROOF:?missing proof root}"
+export NSH_LAB_BUN="$NSH_PROOF/tools/.bun/bin/bun"
+export PATH="$NSH_PROOF/tools/usr/bin:/usr/bin:/bin"
+export RAYON_NUM_THREADS=4 TOKIO_WORKER_THREADS=2
+run=$PROOF_RUN
+scratch=$(mktemp -d "$PWD/scratch.XXXXXXXX")
+export SCRATCH=$scratch TMPDIR=$scratch
+export PROOF_RUN=$scratch
+export NSH_LAB_RUN=$run
+kit=$NSH_PROOF/inputs/seal-chat/proofs-ad80162f/main13b
+pids=()
+cleanup() {
+  trap - EXIT HUP INT TERM
+  for pid in "${pids[@]}"; do kill -TERM "$pid" 2>/dev/null || :; done
+  for pid in "${pids[@]}"; do wait "$pid" 2>/dev/null || :; done
+  find "$scratch" -type d ! -perm -u+w -exec chmod u+w {} +
+  rm -rf -- "$scratch"
+  test ! -e "$scratch"
+  echo 'Private scratch removed.' >>"$run/load.txt"
+}
+trap cleanup EXIT
+trap 'exit 143' HUP INT TERM
+test "$(awk '/MemAvailable:/{print $2}' /proc/meminfo)" -gt 12582912
+test "$(df --output=avail -k . | tail -1)" -gt 15728640
+uptime >"$run/load.txt"
+free -h >>"$run/load.txt"
+df -h . >>"$run/load.txt"
+bash ./stand.sh >"$run/launch.log" 2>&1 &
+pids+=("$!")
+until [[ -s $scratch/host/READY ]]; do
+  if ! kill -0 "${pids[0]}" 2>/dev/null || (( SECONDS > 130 )); then
+    tail "$run/launch.log"
+    exit 2
+  fi
+  sleep .15
+done
+export PROJECT="$scratch/host/synthetic/NSH-Lab" STAND=47967
+python3 -IB ./boundary.py ready "$scratch"
+export HOME=$scratch/browser
+mkdir "$HOME"
+# Chrome puts SingletonSocket under TMPDIR. The private /dev alias keeps
+# its Unix socket path short while all writes stay on the lab filesystem.
+TMPDIR="/dev/nsh-live/${scratch##*/}" "$NSH_PROOF/tools/opt/google/chrome/chrome" --headless --no-sandbox --disable-dev-shm-usage \
+  --disable-background-networking --disable-renderer-backgrounding \
+  --disable-backgrounding-occluded-windows --no-first-run --disable-features=MacAppCodeSignClone \
+  --remote-debugging-address=127.0.0.1 --remote-debugging-port=0 --user-data-dir="$HOME/profile" \
+  about:blank >"$run/chrome.log" 2>&1 &
+pids+=("$!")
+until [[ -s $HOME/profile/DevToolsActivePort ]]; do
+  kill -0 "${pids[1]}"
+  (( SECONDS < 150 ))
+  sleep .05
+done
+export CDP=$(head -1 "$HOME/profile/DevToolsActivePort")
+if [[ ${1:-} == host ]];then
+  node host.mjs &
+else
+  node run.mjs "$@" &
+fi
+pids+=("$!")
+wait "${pids[-1]}"

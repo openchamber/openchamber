@@ -1,0 +1,191 @@
+--- a/crates/nsh-base/src/diff/geometry.rs
++++ b/crates/nsh-base/src/diff/geometry.rs
+@@ -90,7 +90,12 @@
+ /// edge between graphemes; never inside a grapheme, nor after the
+ /// indentation alone, and whitespace past the edge hangs there rather than
+ /// starting a line. The first is 0.
++#[cfg(test)]
+ pub(crate) fn wrap_starts(text: &str, columns: usize) -> Vec<usize> {
++    wrap_starts_with_breaks(text, columns, false)
++}
++
++pub(crate) fn wrap_starts_with_breaks(text: &str, columns: usize, unicode_breaks: bool) -> Vec<usize> {
+     let columns = columns.max(1);
+     let mut starts = vec![0];
+     let lead = text.len() - text.trim_start_matches([' ', '\t']).len();
+@@ -101,6 +106,7 @@
+     // whitespace past the indentation. Other lines look for theirs when a
+     // line overflows: most fit, and pay nothing for it.
+     let mut break_at: Option<usize> = None;
++    let mut opportunities = None;
+     // By char, not grapheme: segmenting every line that wraps costs more
+     // than the rest of wrapping it. Graphemes matter only where a line
+     // overflows.
+@@ -120,11 +126,28 @@
+                 // One grapheme wider than the line: it stays whole.
+                 break;
+             }
+-            let found = if ascii {
++            let preferred = if ascii {
+                 break_at.filter(|b| *b > line_start)
+             } else {
+                 text_break(text, line_start, 0, line_start.max(lead), edge, true)
+             };
++            let found = preferred.or_else(|| {
++                if !unicode_breaks {
++                    return None;
++                }
++                let breaks = opportunities.get_or_insert_with(|| {
++                    unicode_linebreak::linebreaks(text)
++                        .map(|(offset, _)| offset)
++                        .collect::<Vec<_>>()
++                });
++                let end = breaks.partition_point(|&offset| offset <= edge);
++                breaks[..end]
++                    .iter()
++                    .rev()
++                    .copied()
++                    .take_while(|&offset| offset > line_start.max(lead))
++                    .find(|&offset| ascii || grapheme_start(text, line_start, offset) == offset)
++            });
+             let start = found.unwrap_or(edge);
+             starts.push(start);
+             count = text[start..at].chars().map(char_columns).sum();
+@@ -132,6 +155,11 @@
+             break_at = None;
+         }
+         count += width;
++        // The syntax-highlighted web diff can break between generic type
++        // arguments and call arguments without splitting the next token.
++        if ascii && unicode_breaks && c == '(' && at > lead && text.as_bytes()[at - 1] == b'>' {
++            break_at = Some(at);
++        }
+         if ascii && blank && at + 1 > lead {
+             break_at = Some(at + 1);
+         }
+@@ -155,12 +183,17 @@
+ }
+ 
+ /// How many lines `text` (tabs expanded) wraps into at `columns`.
++#[cfg(test)]
+ pub(crate) fn wrapped_lines(text: &str, columns: usize) -> usize {
++    wrapped_lines_with_breaks(text, columns, false)
++}
++
++pub(crate) fn wrapped_lines_with_breaks(text: &str, columns: usize, unicode_breaks: bool) -> usize {
+     // Most lines fit: a byte is at least a character.
+     if text.len() <= columns {
+         return 1;
+     }
+-    wrap_starts(text, columns).len()
++    wrap_starts_with_breaks(text, columns, unicode_breaks).len()
+ }
+ 
+ /// `spans` cut into the wrapped lines that start at `starts` (byte offsets
+@@ -277,6 +310,13 @@
+     }
+ 
+     #[test]
++    fn punctuation_mode_wraps_before_the_call_arguments() {
++        let text = "request<Conversation[]>(\"/conversations\", { signal })";
++        let starts = wrap_starts_with_breaks(text, 33, true);
++        assert_eq!(&text[..starts[1]], "request<Conversation[]>");
++    }
++
++    #[test]
+     fn graphemes_stay_whole() {
+         // A thumbs up with a skin tone modifier is one grapheme (of the
+         // modifier's columns too): it wraps whole, even past the edge.
+--- a/crates/nsh-base/src/diff/mod.rs
++++ b/crates/nsh-base/src/diff/mod.rs
+@@ -404,6 +404,9 @@
+     /// sideways; a split row is as tall as its taller side.
+     #[prop(default)]
+     pub soft_wrap: Prop<bool>,
++    /// Use Unicode line-break opportunities in wrapped code, including between punctuation.
++    #[prop(default)]
++    pub soft_wrap_unicode: Prop<bool>,
+     /// Extra space around the diff content in its scroll view (e.g. `top` to
+     /// scroll under a translucent header, `bottom` for controls floating over
+     /// the diff, `left`/`right` for horizontal margins).
+--- a/crates/nsh-base/src/diff/controller.rs
++++ b/crates/nsh-base/src/diff/controller.rs
+@@ -217,6 +217,7 @@
+     pub(crate) text_box: Points,
+     /// Columns a line wraps at, `None` while lines do not wrap.
+     pub(crate) wrap_columns: Option<usize>,
++    pub(crate) wrap_unicode: bool,
+     /// Each row's wrapped lines.
+     row_lines: Vec<u32>,
+     /// The app's annotations.
+@@ -258,6 +259,7 @@
+             split: true,
+             text_box: Points::ZERO,
+             wrap_columns: None,
++            wrap_unicode: false,
+             row_lines: Vec::new(),
+             annotations: Vec::new(),
+             placed: Vec::new(),
+@@ -363,6 +365,7 @@
+         };
+         self.wrap_columns =
+             wrap_columns(props.soft_wrap.get_untracked(), self.text_box, self.column);
++        self.wrap_unicode = props.soft_wrap_unicode.get_untracked();
+         self.measure_rows();
+     }
+ 
+@@ -377,7 +380,7 @@
+             let columns = columns.unwrap_or(usize::MAX);
+             let count = |side: &Side, line: Option<usize>| {
+                 line.map_or(1, |l| {
+-                    geometry::wrapped_lines(&expand_tabs(side.line(l)), columns)
++                    geometry::wrapped_lines_with_breaks(&expand_tabs(side.line(l)), columns, self.wrap_unicode)
+                 })
+             };
+             self.rows
+@@ -1014,6 +1017,7 @@
+             dv.props.context_lines.get();
+             dv.props.expand_all.get();
+             dv.props.soft_wrap.get();
++            dv.props.soft_wrap_unicode.get();
+             dv.props.render_file_header.get();
+             dv.st.borrow_mut().relayout(&dv.props);
+             dv.bump();
+--- a/crates/nsh-base/src/diff/view.rs
++++ b/crates/nsh-base/src/diff/view.rs
+@@ -714,7 +714,7 @@
+             let lines = match wrap.st.borrow().wrap_columns {
+                 Some(columns) => {
+                     let joined: String = spans.iter().map(|s| s.text.as_str()).collect();
+-                    let starts = geometry::wrap_starts(&joined, columns);
++                    let starts = geometry::wrap_starts_with_breaks(&joined, columns, wrap.st.borrow().wrap_unicode);
+                     geometry::wrap_spans(spans, &starts)
+                 }
+                 None => vec![spans],
+--- a/crates/nsh-base/src/diff/position.rs
++++ b/crates/nsh-base/src/diff/position.rs
+@@ -10,7 +10,6 @@
+ use super::{
+     DiffExpand, DiffLayout, DiffPosition, DiffSide,
+     controller::{Dv, Jump, expand_tabs, line_at},
+-    geometry::wrap_starts,
+     layout::Row,
+     marks::expanded_units,
+     view::PAD,
+@@ -172,7 +171,7 @@
+         };
+         let shown = expand_tabs(text);
+         let starts = match st.wrap_columns {
+-            Some(columns) => wrap_starts(&shown, columns),
++            Some(columns) => super::geometry::wrap_starts_with_breaks(&shown, columns, st.wrap_unicode),
+             None => vec![0],
+         };
+         let (wrapped, range) = place(text, &starts, position.column, position.end_column);
+@@ -199,6 +198,7 @@
+ 
+ #[cfg(test)]
+ mod tests {
++    use super::super::geometry::wrap_starts;
+     use super::*;
+     use crate::diff::{
+         geometry::Geometry,

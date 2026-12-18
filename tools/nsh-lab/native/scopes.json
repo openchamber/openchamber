@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "area": "native",
+  "scopes": {
+    "core-scene": {"paths": [], "sha256": {}},
+    "core-default-axis": {
+      "paths": [
+        "packages/nsh/patches/nsh/series",
+        "packages/nsh/patches/nsh/variant.patch"
+      ],
+      "sha256": {
+        "packages/nsh/patches/nsh/series": ["c7a15ab6fc949cacbd5c704787e9556caea2eb4855708d05494b9e82b0a9055b"],
+        "packages/nsh/patches/nsh/variant.patch": [
+          "737b661ce309f1a655e2cc64784deae9ff2e2b33963bf4991522a8fabe627bca",
+          "fc2a5bef6b459fdff839f6013da76f5c93805057ab4da2cac05de446ca14f49f",
+          "b32e365b49a8751e783e4cc729c599bef43ec9c08fb7ee88ed26bee9cbb6db59"
+        ]
+      }
+    },
+    "core-split-shrink": {
+      "paths": ["packages/nsh/patches/nsh/0020-logical-border-width-keeps-class-color.patch"],
+      "sha256": {
+        "packages/nsh/patches/nsh/series": ["a71a9d7473beb615f3b70637c1923d01fbbf8b48afd9b6bbc576a3a5f5705198"],
+        "packages/nsh/patches/nsh/0020-logical-border-width-keeps-class-color.patch": ["d3e5876d6cea335b81c6928132df8dbe3dce282792fd1a24a9bde0a1f7dc652b"]
+      }
+    }
+  }
+}

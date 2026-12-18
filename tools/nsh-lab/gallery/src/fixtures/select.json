@@ -1,0 +1,14 @@
+{
+  "source":"select","export":"Select","reference":"components/ui/select.tsx",
+  "sides":["nsh_part_select","nsh_part_menu"],
+  "targets":{"trigger":"[data-testid=select-value]","option":"[data-testid=select-value-item-ollama]","menu":"[data-testid=select-open-item-lmstudio]"},
+  "states":[
+    {"id":"select-value","value":"openai","expect":{"trigger":{"text":"OpenAI"}},
+      "exercise":[{"type":"click","id":"trigger"},{"type":"click","id":"option"}],
+      "result":{"trigger":{"text":"Ollama","expanded":"false"}}},
+    {"id":"select-empty","placeholder":"Choose a provider","expect":{"root":{"text":"Choose a provider"}}},
+    {"id":"select-disabled","disabled":true,"value":"anthropic","expect":{"root":{"text":"Anthropic"}}},
+    {"id":"select-invalid","invalid":true,"value":"ollama","expect":{"root":{"text":"Ollama"}}},
+    {"id":"select-open","open":true,"value":"anthropic","expect":{"menu":{"text":"LM Studio"}}}
+  ]
+}

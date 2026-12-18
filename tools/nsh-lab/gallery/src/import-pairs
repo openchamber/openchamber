@@ -1,0 +1,45 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+source src/machine.sh
+deps=$(gallery_setting deps)
+node src/resources.mjs check
+box=$(mktemp -d "$PWD/import-XXXXXXXX")
+trap 'find "$box" -type d -exec chmod u+w {} +; rm -rf -- "$box"' EXIT
+mkdir -p evidence/discovery
+out=$(mktemp -d "$PWD/evidence/discovery/pairs-XXXXXXXX")
+if [[ $1 = --wide ]]; then
+  export GALLERY_WIDE=1
+  if [[ -n ${GALLERY_UNTIL:-} ]]; then [[ $GALLERY_UNTIL =~ ^[0-9]+$ ]] || exit 2; fi
+fi
+echo "Evidence: $out"
+export GALLERY_IMPORT_OUT="$out"
+GALLERY_SEAL=$(node src/identity.mjs snapshot)
+export GALLERY_SEAL
+node --disable-warning=ExperimentalWarning src/import.mjs "$box" "$@"
+cp -r src "$box/"
+ln -s "$PWD"/{base-ad80162f,web,generated} "$box/"
+cd "$box"
+bash src/stage "$PWD/base-ad80162f" "$PWD/work"
+ln -s "$PWD/work/packages/ui/node_modules" work/packages/nsh/reference/react/node_modules
+cp -r base-ad80162f/packages/nsh/harness work/packages/nsh/
+mkdir work/packages/nsh/units
+cp -r base-ad80162f/packages/nsh/units/{font-artifact,theme-backdrop,use-reference-image-preview,git-settings,markdown-media,media-artifact,tunnel-settings,walkthrough-hunk-run} work/packages/nsh/units/
+for pkg in account-core web; do
+  mkdir "work/packages/$pkg"
+  cp -r "base-ad80162f/packages/$pkg"/{src,tsconfig*.json,package.json} "work/packages/$pkg/"
+  dep="$deps/packages/$pkg/node_modules"
+  if [[ -d $dep ]]; then ln -s "$dep" "work/packages/$pkg/"; fi
+done
+ln -s "$PWD/base-ad80162f/packages/web/server" work/packages/web/server
+ln -s "$PWD/base-ad80162f/packages/web/public" work/packages/web/public
+chmod -R u+w work/packages/nsh/harness
+node src/generate.mjs
+node src/build.mjs >"$out/build.log" 2>&1 || { grep -E 'failed|resolve|Error|not exported|ENOENT' "$out/build.log" | cut -c1-220 | head -6; exit 2; }
+node src/identity.mjs build
+if [[ ${GALLERY_DEBUG:-} = 1 ]]; then cp bundle/sidebar-files-tree*.js "$out/" || true; fi
+if [[ ${GALLERY_WIDE:-} = 1 ]]; then
+  mkdir "$out/compiled"
+  cp -r bundle react selection.json "$out/compiled/"
+  node src/fast.mjs
+else node src/render-import.mjs; fi

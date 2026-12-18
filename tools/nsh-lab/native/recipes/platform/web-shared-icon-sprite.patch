@@ -1,0 +1,241 @@
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -2141,6 +2141,10 @@
+     /// ([`crate::mount::ImageOptions::current_color`]).
+     #[prop(js = "svgCurrentColor", internal)]
+     SvgCurrentColor(bool),
++    /// Reuse a packaged monochrome SVG as a symbol on web. Ordinary
++    /// image loading is the fallback on other platforms and for other sources.
++    #[prop(js = "sharedIcon", on = IMAGE)]
++    SharedIcon(bool),
+ }
+ 
+ /// A behavior property of a scroll view or list.
+diff --git a/crates/nsh-core/src/mount.rs b/crates/nsh-core/src/mount.rs
+--- a/crates/nsh-core/src/mount.rs
++++ b/crates/nsh-core/src/mount.rs
+@@ -863,6 +863,8 @@
+ /// How an image is shown, besides its source.
+ #[derive(Debug, Clone, PartialEq, Default)]
+ pub struct ImageOptions {
++    /// Reuse a packaged monochrome SVG as a symbol on web.
++    pub shared_icon: bool,
+     /// `placeholder`: shown until the image loads (and if it fails).
+     pub placeholder: Option<ImageSource>,
+     /// `blurRadius` in points (0: sharp).
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -614,6 +614,7 @@
+     /// An `svg()` the platform draws as an image: its mount item carries the
+     /// text color ([`crate::mount::ImageOptions::current_color`]).
+     svg_current_color: bool,
++    shared_icon: bool,
+ }
+ 
+ /// A style most nodes leave at its default: stored only once set to
+@@ -7663,6 +7664,7 @@
+                         ImageProp::BlurRadius(r) => image.options.blur_radius = r.max(Points::ZERO),
+                         ImageProp::FadeDuration(ms) => image.options.fade_ms = ms,
+                         ImageProp::SvgCurrentColor(on) => image.svg_current_color = on,
++                        ImageProp::SharedIcon(on) => image.shared_icon = on,
+                     }
+                     flags |= dirty::IMAGE;
+                 }
+@@ -11528,6 +11530,7 @@
+                         fade_ms: image.options.fade_ms,
+                         position: node.view_style.object_position,
+                         current_color: image.svg_current_color.then(|| self.resolved_paint(key).1),
++                        shared_icon: image.shared_icon,
+                     },
+                 });
+             }
+diff --git a/crates/nsh-platform-web/src/encode.rs b/crates/nsh-platform-web/src/encode.rs
+--- a/crates/nsh-platform-web/src/encode.rs
++++ b/crates/nsh-platform-web/src/encode.rs
+@@ -1454,8 +1454,11 @@
+                 // CSS's `object-position`; empty for the center.
+                 .str(&object_position(options.position))
+                 // `svg()`'s text color, for its `currentColor`.
+-                .opt_str(options.current_color.map(css_color).as_deref())
+-                .end();
++                .opt_str(options.current_color.map(css_color).as_deref());
++            if options.shared_icon {
++                out.bool(true);
++            }
++            out.end();
+         }
+         MountItem::ScrollConfig {
+             id,
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -980,6 +980,9 @@
+ 
+ /** The class of CSS text `text` (as the engine names them), defined when
+  * new; `weight` repeats it in the selector, over the views' style classes. */
++const SVG_NS = "http://www.w3.org/2000/svg";
++let nextIconSprite = 0;
++
+ function cssClass(text, weight = 2) {
+   let h = 0x811c9dc5;
+   for (const b of encoder.encode(text)) h = Math.imul(h ^ b, 0x01000193);
+@@ -5362,10 +5365,24 @@
+    * `blob:` URLs arrive as bytes (`image_bytes`) and show from browser URLs
+    * (`inlineUrl`).
+    */
+-  op_img([, id, uri, mode, placeholder, blur, fade, position, color]) {
++  op_img([, id, uri, mode, placeholder, blur, fade, position, color, sharedIcon]) {
+     const el = this.view(id);
+     if (!el?._img) return;
+     const img = el._img;
++    const path = uri?.startsWith("asset:/") && uri.slice("asset:/".length).replace(/^\/+/, "");
++    if (sharedIcon && path && Object.hasOwn(this.assets ?? {}, path) && path.endsWith(".svg")
++        && !placeholder && !blur && !fade && !position && !color && ["contain", "cover", "fill"].includes(mode)) {
++      this.showSharedIcon(el, this.assets[path], mode, () => {
++        this.op_img([, id, uri, mode, placeholder, blur, fade, position, color, false]);
++      });
++      return;
++    }
++    if (el._sharedIcon) {
++      el._sharedIcon = null;
++      el._iconView?.remove();
++      el._iconView = null;
++      el.append(img);
++    }
+     el._fit = mode;
+     el._position = position || "";
+     // The image's and the placeholder's classes (`nsh-hidden` is their state).
+@@ -5435,7 +5452,93 @@
+     this.setImageSource(img, uri, src);
+     // Only an image that had to load fades in (the native backends').
+     if (img.complete) img.style.opacity = "";
++    this.applyTint(el);
++  }
++
++  /** Resolve each opted-in packaged icon once. Copy only its monochrome
++   * geometry into the page; the fetched SVG document is never inserted. */
++  sharedIconSymbol(src) {
++    const symbols = this.iconSymbols ??= new Map();
++    let pending = symbols.get(src);
++    if (pending) return pending;
++    pending = (async () => {
++      const response = await fetch(src);
++      if (!response.ok) return null;
++      const source = await response.text();
++      if (source.length > 4096) return null;
++      const svg = new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
++      if (svg.namespaceURI !== SVG_NS || svg.localName !== "svg" || svg.getAttribute("viewBox") !== "0 0 24 24"
++          || svg.getAttribute("width") !== "24" || svg.getAttribute("height") !== "24"
++          || [...svg.attributes].some(attr => !["xmlns", "width", "height", "viewBox"].includes(attr.name))) return null;
++      const path = svg.firstElementChild;
++      if (svg.children.length !== 1 || path?.namespaceURI !== SVG_NS || path.localName !== "path"
++          || path.children.length || path.getAttribute("fill") !== "#000"
++          || [...path.attributes].some(attr => attr.namespaceURI || !["d", "fill", "fill-rule", "clip-rule"].includes(attr.name))) return null;
++      if (!path.hasAttribute("d")) return null;
++      if (!this.iconSprite) {
++        const sprite = document.createElementNS(SVG_NS, "svg");
++        sprite.setAttribute("aria-hidden", "true");
++        sprite.setAttribute("width", "0");
++        sprite.setAttribute("height", "0");
++        sprite.style.position = "absolute";
++        this.root.append(sprite);
++        this.iconSprite = sprite;
++        this.iconSpriteId = ++nextIconSprite;
++        this.iconSymbolCount = 0;
++      }
++      const symbol = document.createElementNS(SVG_NS, "symbol");
++      const id = `nsh-icon-${this.iconSpriteId}-${++this.iconSymbolCount}`;
++      symbol.setAttribute("id", id);
++      symbol.setAttribute("viewBox", "0 0 24 24");
++      const drawable = document.createElementNS(SVG_NS, "path");
++      drawable.setAttribute("fill", "currentColor");
++      for (const name of ["d", "fill-rule", "clip-rule"]) {
++        if (path.hasAttribute(name)) drawable.setAttribute(name, path.getAttribute(name));
++      }
++      symbol.append(drawable);
++      this.iconSprite.append(symbol);
++      return id;
++    })().catch(() => null);
++    symbols.set(src, pending);
++    return pending;
++  }
++
++  showSharedIcon(el, src, fit, fallback) {
++    const aspect = fit === "fill" ? "none" : `xMidYMid ${fit === "cover" ? "slice" : "meet"}`;
++    if (el._sharedIcon?.src === src) {
++      el._sharedIcon.aspect = aspect;
++      el._iconView?.setAttribute("preserveAspectRatio", aspect);
++      return;
++    }
++    const request = { src, aspect };
++    el._sharedIcon = request;
++    el._img.removeAttribute("src");
++    el._img.remove();
++    el._src = null;
++    el._srcKey = null;
++    el._iconView?.remove();
++    el._iconView = null;
+     this.applyTint(el);
++    this.sharedIconSymbol(src).then(symbol => {
++      if (this.view(el._id) !== el || el._sharedIcon !== request) return;
++      if (!symbol) {
++        fallback();
++        return;
++      }
++      const svg = document.createElementNS(SVG_NS, "svg");
++      svg.setAttribute("aria-hidden", "true");
++      svg.setAttribute("class", "nsh-fill");
++      svg.setAttribute("viewBox", "0 0 24 24");
++      svg.setAttribute("preserveAspectRatio", request.aspect);
++      const use = document.createElementNS(SVG_NS, "use");
++      use.setAttribute("href", `#${symbol}`);
++      use.setAttribute("width", "24");
++      use.setAttribute("height", "24");
++      svg.append(use);
++      el.append(svg);
++      el._iconView = svg;
++      this.applyTint(el);
++    });
+   }
+ 
+   /** `src`, an SVG, with its `currentColor` painted `color`: its URL,
+@@ -5491,6 +5594,11 @@
+ 
+   applyTint(el) {
+     if (!el._img) return;
++    if (el._sharedIcon) {
++      swapClass(el, "_tintClass", null);
++      if (el._iconView) el._iconView.style.color = el._tint || "#000";
++      return;
++    }
+     if (el._tint && el._src) {
+       el._img.classList.add("nsh-hidden");
+       const fit = el._fit;
+diff --git a/packages/nsh/src/ui/icon.tsx b/packages/nsh/src/ui/icon.tsx
+--- a/packages/nsh/src/ui/icon.tsx
++++ b/packages/nsh/src/ui/icon.tsx
+@@ -6,6 +6,15 @@
+ 
+ export type { IconName };
+ 
++declare module "nsh/types" {
++  interface ImageProps {
++    /** Reuse a packaged monochrome SVG as a shared symbol on web. */
++    sharedIcon?: boolean;
++  }
++}
++
++const sharedIcons = new Set<IconName>(["arrow-right-s", "more", "file-copy"]);
++
+ export type IconProps = {
+   name: IconName;
+   class?: string;
+@@ -15,5 +24,5 @@
+ 
+ export function Icon(props: IconProps) {
+   useButtonIcon();
+-  return <Image testID={props.testID} accessibilityElementsHidden={props.accessibilityElementsHidden} src={icons[props.name]} class={`shrink-0 size-4 tint-current ${props.class ?? ""}`} />;
++  return <Image testID={props.testID} accessibilityElementsHidden={props.accessibilityElementsHidden} src={icons[props.name]} sharedIcon={sharedIcons.has(props.name)} class={`shrink-0 size-4 tint-current ${props.class ?? ""}`} />;
+ }

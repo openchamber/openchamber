@@ -1,0 +1,7 @@
+#!/bin/bash
+set -euo pipefail
+node src/catalog.mjs work
+cp src/gallery.tsx work/packages/nsh/gallery.tsx
+cp src/reference.tsx work/packages/nsh/reference/react/main.tsx
+node src/build.mjs
+node src/resources.mjs record

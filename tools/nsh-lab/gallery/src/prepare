@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source src/machine.sh
+gallery_base
+p=$(gallery_setting deps)
+bundle=$(gallery_setting bundle)
+mkdir -p evidence
+cmp "$p/bun.lock" base-ad80162f/bun.lock
+echo 'ab629b80a10086afbe0e496ee65cee15cc13fa2590423662a1f001f28af2f5f4  logs/web-files.sha256' | sha256sum -c
+manifest=$PWD/logs/web-files.sha256
+(cd 'web/OpenChamber NSH Test' && sha256sum -c --quiet "$manifest")
+[[ ! -e work ]] || { echo 'Existing work folder. Move it aside to re-prepare.' >&2; exit 2; }
+bash src/stage "$PWD/base-ad80162f" "$PWD/work"
+sha256sum base-ad80162f/bun.lock base-ad80162f/packages/nsh/src/ui/{form,permission}-dock.tsx base-ad80162f/packages/ui/src/components/chat/{Form,Permission}Dock.tsx logs/web-files.sha256 work/packages/nsh/.nsh/rust-describe/description.json "$bundle" > evidence/sources.sha256
+cp src/reference.tsx work/packages/nsh/reference/react/main.tsx
+bash src/rebuild

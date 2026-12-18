@@ -1,0 +1,25 @@
+#!/bin/bash
+set -euo pipefail
+box=$(mktemp -d "$PWD/seal-XXXXXXXX")
+trap 'rm -rf -- "$box"' EXIT
+cp -r src golden lab "$box/"
+ln -s "$PWD"/{react,web,generated,logs,work,bundle,base-ad80162f} "$box/"
+cd "$box"
+digest(){ sha256sum golden/* | sha256sum; }
+reject(){
+  local before=$(digest) code=0
+  "$@" >output.log 2>&1 || code=$?
+  [[ $code = 2 && $before = "$(digest)" ]] || { tail -10 output.log;exit 1; }
+  grep -m1 -E '^Error: Golden seal mismatch|^Recording is disabled|^Refusing golden output' output.log
+}
+node src/resources.mjs check
+reject env GALLERY_RECORD=sealed ./lab check
+reject env NSH_LAB_RUN="$box/golden" ./lab capture dock-open dark
+for ext in json png; do
+  file=golden/check-dock-open-dark.$ext
+  cp "$file" backup
+  printf x >>"$file"
+  reject ./lab check
+  mv backup "$file"
+done
+node src/resources.mjs check
