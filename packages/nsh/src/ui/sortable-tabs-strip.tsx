@@ -182,6 +182,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
     const closeLabel = () => item().closeLabel ?? props.closeLabel(item().label);
     const moving = () => drag()?.id === id() ? drag()?.offset : undefined;
     const intrinsic = () => scrollable() || (pill() && selected() && props.inactiveTabsIconOnly);
+    const minFit = () => !scrollable() && pill() && !intrinsic() && !touch;
     const hovered = signal(false);
     let downAt = 0;
     let touchMoved = false;
@@ -224,7 +225,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
 
     return (
       <View
-        class={`relative min-w-0 flex-row items-center ${intrinsic() ? "shrink-0" : "flex-1 basis-0"}`}
+        class={`relative ${minFit() ? "" : "min-w-0"} flex-row items-center ${intrinsic() ? "shrink-0" : "flex-1 basis-0"}`}
         onLayout={({ bounds }) => {
           const { x } = bounds.origin;
           const { width } = bounds.size;
@@ -240,7 +241,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
         style={{ transform: moving() === undefined ? undefined : [{ translateX: moving() ?? 0 }], opacity: moving() === undefined ? 1 : 0.5 }}
       >
         <View
-          class={`${intrinsic() ? "shrink-0" : "flex-1 basis-0"} min-w-0`}
+          class={`${intrinsic() ? "shrink-0" : "flex-1 basis-0"} ${minFit() ? "" : "min-w-0"}`}
           {...(props.onReorder ? pan.panHandlers : {})}
           onTouchStart={() => {
             downAt = Date.now();
