@@ -2889,6 +2889,7 @@ export const dict: LocaleDictionary = {
   'voice.chat.mute': 'Dempen',
   'voice.chat.resume': 'Hervatten',
   'voice.chat.end': 'Einde',
+  'voice.chat.switchHere': 'Hier praten',
   'chat.dictation.start': 'Dictaat starten',
   'chat.dictation.overlayAria': 'Dictaat',
   'chat.dictation.downloadingModel': 'Spraakmodel downloaden...',

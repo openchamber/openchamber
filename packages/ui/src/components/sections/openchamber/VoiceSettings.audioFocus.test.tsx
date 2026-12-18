@@ -8,6 +8,8 @@ Object.assign(globalThis, {
     window: dom,
     document: dom.document,
     HTMLElement: dom.HTMLElement,
+    Element: dom.Element,
+    Node: dom.Node,
     IS_REACT_ACT_ENVIRONMENT: true,
 });
 
@@ -32,7 +34,6 @@ mock.module('@/lib/i18n', () => ({
     useI18n: () => ({ t: (key: string) => key }),
     isRightToLeft: () => false,
 }));
-mock.module('@/hooks/useLocalTTS', () => ({ useLocalTTS: () => ({}) }));
 mock.module('@/lib/voice/browserVoiceService', () => ({ browserVoiceService: { waitForVoices: async () => [] } }));
 mock.module('@/stores/useSmallModelStore', () => ({ useSmallModelStore: () => ({}), selectSmallModelAvailability: () => false }));
 mock.module('@/stores/useUIStore', () => ({ useUIStore: () => ({}) }));
@@ -44,7 +45,9 @@ mock.module('@/components/ui/select', () => ({
     SelectTrigger: () => null, SelectValue: () => null, SelectSeparator: () => null,
 }));
 const Wrapper = ({ children }: PropsWithChildren) => <div>{children}</div>;
+mock.module('@/components/sections/shared/SettingsInfoHint', () => ({ SettingsInfoHint: () => null }));
 mock.module('@/components/sections/shared/SettingsSection', () => ({
+    SettingsGroupTitle: Wrapper, SettingsNewBadge: () => null,
     SettingsSection: Wrapper, SettingsFieldRow: Wrapper, SettingsStackedField: Wrapper,
     SettingsCheckboxRow: () => null, SettingsChipGroup: () => null,
     SETTINGS_NUMBER_INPUT_CLASS: '', SETTINGS_SELECT_ROW_TRIGGER_CLASS: '', SETTINGS_CONTROL_CLUSTER_CLASS: '',

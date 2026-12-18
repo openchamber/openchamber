@@ -2750,6 +2750,7 @@ export const dict: Record<I18nKey, string> = {
   'voice.chat.mute': 'كتم',
   'voice.chat.resume': 'استئناف',
   'voice.chat.end': 'إنهاء',
+  'voice.chat.switchHere': 'تحدث هنا',
   'chat.dictation.start': 'بدء الإملاء',
   'chat.dictation.overlayAria': 'الإملاء',
   'chat.dictation.downloadingModel': 'جارٍ تنزيل نموذج الكلام…',

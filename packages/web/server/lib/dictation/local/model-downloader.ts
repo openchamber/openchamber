@@ -8,6 +8,7 @@ import { pipeline } from 'stream/promises';
 import { execFile, spawn } from 'child_process';
 import { promisify } from 'node:util';
 import { holosAssets } from './holos-assets.js';
+import { speechAssets } from './speech-assets.js';
 import { openTtsVectors } from './holos-voices.js';
 
 import { getLocalSttModelSpec } from './model-catalog.js';
@@ -16,21 +17,54 @@ import type { NodeFetch } from './node-fetch.js';
 
 declare const fetch: NodeFetch;
 
-function holosDownloads(backend: 'mlx' | 'onnx') {
-  const platform = holosAssets[`${process.platform}-${process.arch}`];
-  if (!platform) throw new Error('HolosTTS is unavailable on this platform');
-  const extra = holosAssets[`${process.platform}-${process.arch}-${backend}`];
-  return Object.entries({ ...holosAssets.common, ...platform, ...extra, ...holosAssets[backend] })
+export function speechDownloadBytes(id: string) {
+  const spec = getLocalSttModelSpec(id);
+  if (!('backend' in spec || 'bundle' in spec)) return undefined;
+  try {
+    return speechDownloads(spec).reduce((sum, file) => sum + file.bytes, 0);
+  } catch {
+    return undefined;
+  }
+}
+
+function speechDownloads(spec: ReturnType<typeof getLocalSttModelSpec>) {
+  const host = `${process.platform}-${process.arch}`;
+  const platform = holosAssets[host];
+  const files: Record<string, [string, number, string]> = {};
+  if ('bundle' in spec) Object.assign(files, speechAssets[spec.bundle]);
+  if ('backend' in spec || ('bundle' in spec && spec.bundle !== 'kokoro')) {
+    if (!platform) throw new Error('Speech runtime unavailable on this platform');
+    const backend = 'backend' in spec ? spec.backend : spec.bundle === 'qwenMlx' ? 'mlx' : 'onnx';
+    Object.assign(files, platform, holosAssets[`${host}-${backend}`]);
+    if ('backend' in spec) {
+      Object.assign(files, holosAssets.common, holosAssets[backend]);
+    } else {
+      delete files['marisa-trie.whl'];
+      if (backend === 'onnx') {
+        for (const [key, asset] of Object.entries(holosAssets.onnx ?? {})) {
+          if (key.startsWith('dep')) files[key] = asset;
+        }
+      }
+      if (spec.bundle === 'qwenOnnx') {
+        const tokenizer = Object.entries(speechAssets.tokenizer).find(([name]) => name === host)?.[1];
+        if (!tokenizer) throw new Error('Qwen tokenizer unavailable on this platform');
+        files['tokenizers.whl'] = tokenizer;
+      }
+    }
+  }
+  return Object.entries(files)
     .map(([name, [url, bytes, sha256]]) => ({ name, url, bytes, sha256 }));
 }
 
-const installHolos = `
+const installRuntime = `
 import base64, pathlib, sys, zipfile
 for wheel in pathlib.Path.cwd().glob("*.whl"):
     with zipfile.ZipFile(wheel) as archive:
         archive.extractall("runtime")
     wheel.unlink()
 sys.path.insert(0, "runtime")
+if not sys.argv[1]:
+    sys.exit(0)
 import numpy as np
 values = np.frombuffer(base64.b64decode(sys.argv[1]), dtype="<f4").reshape(3, 256)
 np.savez("voices.npz", names=["tetiana", "mykyta", "oleksa"], values=values)
@@ -195,9 +229,9 @@ export async function ensureLocalSttModel({ modelsDir, modelId, onProgress }: En
   await rm(modelDir, { recursive: true, force: true }).catch(() => undefined);
 
   const stagingDir = path.join(modelsDir, `.staging-${spec.extractedDir}-${Date.now()}`);
-  if ('filesUrl' in spec || 'backend' in spec) {
-    const downloads = 'backend' in spec
-      ? holosDownloads(spec.backend)
+  if ('filesUrl' in spec || 'backend' in spec || 'bundle' in spec) {
+    const downloads = !('filesUrl' in spec)
+      ? speechDownloads(spec)
       : spec.requiredFiles.map(name => {
         const file = spec.downloads[name];
         if (!file) throw new Error(`Missing download details for ${name}`);
@@ -215,16 +249,16 @@ export async function ensureLocalSttModel({ modelsDir, modelId, onProgress }: En
         }
         completed += file.bytes;
       }
-      if ('backend' in spec) {
+      if ('backend' in spec || ('bundle' in spec && spec.bundle !== 'kokoro')) {
         await extractTarArchive(path.join(stagingDir, 'python.tar.gz'), stagingDir);
         await rm(path.join(stagingDir, 'python.tar.gz'));
         const python = spec.files.python;
-        if (!python) throw new Error('Missing HolosTTS runtime');
-        await promisify(execFile)(path.join(stagingDir, python), ['-I', '-S', '-c', installHolos, openTtsVectors], {
+        if (!python) throw new Error('Missing speech runtime');
+        await promisify(execFile)(path.join(stagingDir, python), ['-I', '-S', '-c', installRuntime, 'backend' in spec ? openTtsVectors : ''], {
           cwd: stagingDir, windowsHide: true, timeout: 120000,
         });
-        if (!await hasRequiredFiles(stagingDir, spec.requiredFiles)) throw new Error('Incomplete HolosTTS installation');
       }
+      if (!await hasRequiredFiles(stagingDir, spec.requiredFiles)) throw new Error('Incomplete speech model installation');
       await rename(stagingDir, modelDir);
     } finally {
       await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);

@@ -105,6 +105,7 @@ export const useColumnMessages = ({
         streamingMessageId: projection?.background ? null : streamingMessageId,
         activeStreamingPhase: projection?.background ? null : activeStreamingPhase,
         projection,
+        published,
         allMessages,
         hasRenderableSessionSnapshot,
         sessionMessages,

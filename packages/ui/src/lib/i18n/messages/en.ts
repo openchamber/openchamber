@@ -2888,6 +2888,7 @@ export const dict = {
   'voice.chat.mute': 'Mute',
   'voice.chat.resume': 'Resume',
   'voice.chat.end': 'End',
+  'voice.chat.switchHere': 'Talk here',
   'chat.dictation.start': 'Start dictation',
   'chat.dictation.overlayAria': 'Dictation',
   'chat.dictation.downloadingModel': 'Downloading speech model...',

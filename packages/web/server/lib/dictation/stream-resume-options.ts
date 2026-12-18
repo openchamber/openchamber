@@ -3,6 +3,7 @@ import type { DictationStartOptions } from './stream-manager.js';
 const RESUME_OPTION_FIELDS = [
   'provider',
   'localModel',
+  'localVocabulary',
   'openaiModel',
   'openaiBaseUrl',
   'openaiEndpointPath',
@@ -31,6 +32,7 @@ export function resumeOptionsOf(startOptions: DictationStartOptions) {
   return {
     provider: startOptions.provider === 'openai-compatible' || startOptions.provider === 'opencode' ? startOptions.provider : 'local',
     localModel: startOptions.localModel ?? null,
+    localVocabulary: startOptions.localVocabulary ?? null,
     openaiModel: compatible?.model ?? null,
     openaiBaseUrl: compatible?.baseUrl ?? null,
     openaiEndpointPath: compatible?.endpointPath ?? null,

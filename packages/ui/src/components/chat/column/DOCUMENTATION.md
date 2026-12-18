@@ -124,9 +124,9 @@ Automatic speech uses the reply message ID so its message button shows playback 
 
 ### Voice conversations
 
-The primary column keeps the transcript live while the user looks at files or diffs. The microphone belongs to the composer and the selected session. A new chat adopts the session ID minted for its first voice turn. Navigation to another session or runtime ends the conversation. Permissions and forms pause capture. Only Stop agent aborts work.
+The primary column keeps the voice session live while the user looks at files, diffs or another chat. A background conversation retains its own history, activity, permissions, forms and reply stream. Only the explicit transfer action changes the recipient, between turns. A new chat adopts the session ID minted for its first voice turn. Leaving an unsubmitted draft or switching runtimes ends capture. Permissions and forms in the voice session pause capture. Only Stop agent aborts work.
 
-Voice turns send plain prompts with a per-turn synthetic style instruction and use steering during work. They bypass draft submission, including its attachments and goal. The column matches the final reply to the last spoken user message and shares the automatic reading claim. Local synthesis can prepare the first sentence during streaming. Only a completed stop step can play because a text delta may still lead to tool calls.
+Voice turns send plain prompts with a per-turn synthetic style instruction and use steering during work. They bypass draft submission, including its attachments and goal. Both foreground and background columns feed the voice session the same transcript as the selected view. Lead Chat exposes direct replies and published results, while Activity includes background steps. Switching to Chat drops hidden speech by matching the actual text parts, since a visible card can share a message ID with hidden text. Local synthesis can prepare the first sentence during streaming.
 
 ### Why retain timelines by session ID and not the full session key
 

@@ -13,6 +13,7 @@ export interface DictationStartOptions {
   provider?: unknown;
   language?: unknown;
   localModel?: unknown;
+  localVocabulary?: unknown;
   openaiCompatible?: unknown;
   opencode?: unknown;
   correct?: unknown;
