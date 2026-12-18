@@ -16,6 +16,9 @@
 mod attachments;
 mod choices;
 mod discover;
+mod history_cache;
+mod history_tail;
+mod history_page;
 mod machines;
 mod permissions;
 pub(crate) mod live;
@@ -32,15 +35,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::mpsc::Sender;
 
 use nsh_core::prelude::*;
 // `std`'s clocks panic in a page; NSH's work there and are `std`'s elsewhere.
 use nsh_core::time::Instant;
 use opencode_kit::client::{Incoming, Server};
-#[cfg(not(target_arch = "wasm32"))]
-use opencode_kit::client::Request;
 use opencode_kit::model::{self, Message, SessionInfo, Transcript as KitTranscript};
 use serde_json::Value;
 use tokio::sync::Notify;
@@ -48,6 +47,8 @@ use tokio::sync::Notify;
 pub use attachments::PromptAttachment;
 pub use machines::Machines;
 use rows::Row;
+use history_page::{PageError, read_page, read_page_retrying};
+use history_tail::{Coverage, CursorUpdate, ReadPlan, Window, needs_read};
 pub use text::MessageText;
 pub use workspace::Workspace;
 use timing::Timing;
@@ -134,6 +135,12 @@ pub struct OpenTranscript {
     pub session: String,
     /// Its messages have been read.
     pub loaded: bool,
+    /// A persisted preview is visible while authoritative history is pending.
+    pub cache_only: bool,
+    /// The first read failed for good, and nothing is shown.
+    pub failed: bool,
+    /// The server answered that this session no longer exists.
+    pub missing: bool,
     /// The server has another page before the loaded history.
     pub has_older: bool,
     /// A request for that page is in flight.
@@ -156,9 +163,7 @@ struct Store {
     server: Server,
     project: String,
     project_revision: u64,
-    /// opencode-kit's request worker, used for the side session's history.
-    #[cfg(not(target_arch = "wasm32"))]
-    requests: Sender<Request>,
+    history_cache: history_cache::HistoryCache,
     transcript: Option<KitTranscript>,
     revert: Option<String>,
     /// A boundary which Kit omits (e.g. a context carrier) cuts at the
@@ -180,6 +185,7 @@ struct Store {
     /// back until whole text arrives. `None` while nothing is caught up.
     gapped: Option<HashSet<String>>,
     texts: HashMap<String, Signal<SharedString>>,
+    text_owner: Option<Owner>,
     titles: HashMap<String, String>,
     timing: Timing,
     /// A session list read is in flight; another was asked for meanwhile.
@@ -187,23 +193,39 @@ struct Store {
     relist: bool,
     /// The session followed beside the open one, for a floating panel.
     side: Option<Side>,
+    side_revision: u64,
+    side_requested: u64,
 }
 
 #[derive(Default)]
 struct HistoryPaging {
+    coverage: Coverage,
+    revert_pending: bool,
     older_cursor: Option<String>,
+    preview_ids: HashSet<String>,
+    failure: Option<PageError>,
     loading_older: bool,
     tail_requested: u64,
     tail_applied: u64,
+    missing_part_read_at: Option<Instant>,
 }
 
 /// A session the engine follows beside the open one (a /btw fork the
-/// composer's panel shows): its history and events, without the open
-/// session's revert and diagnostics state.
+/// composer's panel shows): its history, events and revert state are scoped
+/// independently from the open session.
+#[derive(Default)]
 struct Side {
+    coverage: Coverage,
+    history_ready: bool,
+    tail_applied: u64,
+    missing_part_read_at: Option<Instant>,
     transcript: KitTranscript,
     /// As [`Store::gapped`], for the side session's steps.
     gapped: Option<HashSet<String>>,
+    revert: Option<String>,
+    revert_revision: u64,
+    discarded: HashSet<String>,
+    reload: Option<HashSet<String>>,
 }
 
 thread_local! {
@@ -299,6 +321,25 @@ impl Data {
         open(id);
     }
 
+    /// The settled end of a session held in memory, for the next visit's first paint.
+    pub fn cacheable_history(session: String, _cx: &mut ModuleCx) -> history_cache::CacheableHistory {
+        with_store(|store| store.cacheable_history(&session)).unwrap_or_default()
+    }
+
+    /// Shows what `cacheable_history` kept while the first read is out.
+    pub fn seed_cached_history(session: String, bytes: Vec<u8>, _cx: &mut ModuleCx) -> bool {
+        let wanted = |store: &Store| !store.history_ready && store.revert.is_none()
+            && store.transcript.as_ref().is_some_and(|t| t.session == session && t.messages.is_empty());
+        if with_store(|store| wanted(store)) != Some(true) { return false; }
+        let Some(messages) = model::preview::decode(&bytes).filter(|messages| !messages.is_empty()) else { return false };
+        with_store(|store| {
+            store.paging.preview_ids = messages.iter().map(|message| message.id().to_owned()).collect();
+            if let Some(transcript) = store.transcript.as_mut() { transcript.merge(messages); }
+        });
+        Drain { changed_from: Some(0), ..Drain::default() }.publish();
+        true
+    }
+
     /// Prepends one older page to the open session. Duplicate clicks and
     /// requests for a session that has already been left do nothing.
     pub async fn load_older(session: String) -> Result<(), String> {
@@ -314,7 +355,8 @@ impl Data {
 
     /// Stops following the side session and empties its store.
     pub fn close_side(_cx: &mut ModuleCx) {
-        with_store(|store| store.side = None);
+        with_store(|store| store.select_side_history(None));
+        history_cache::schedule_expiry();
         permissions::refresh(permissions::Slot::Side, true);
         crate::transcript::store::store_of(crate::transcript::store::Slot::Side).borrow_mut().close();
     }
@@ -460,27 +502,21 @@ impl Data {
     }
 }
 
-/// The text signal of message `id`, made on first use. Made with no owner:
-/// it outlives the row that first asked, as the store does.
+/// Legacy diagnostic row text, scoped to the current open transcript.
 pub(crate) fn text_signal(id: &str) -> Signal<SharedString> {
-    let existing = with_store(|store| store.texts.get(id).copied()).flatten();
-    if let Some(signal) = existing {
-        return signal;
-    }
-    let made = Owner::detached().run(|| signal(SharedString::default()));
-    let text = with_store(|store| {
-        store
-            .transcript
-            .as_ref()
+    with_store(|store| {
+        if let Some(text) = store.texts.get(id) {
+            return *text;
+        }
+        let initial = store.transcript.as_ref()
             .and_then(|t| t.messages.iter().find(|m| m.id() == id))
-            .map(rows::text)
-    })
-    .flatten();
-    if let Some(text) = text {
-        made.set(SharedString::from(text));
-    }
-    with_store(|store| store.texts.insert(id.to_owned(), made));
-    made
+            .map(|message| SharedString::from(rows::text(message)))
+            .unwrap_or_default();
+        let owner = store.text_owner.get_or_insert_with(Owner::detached);
+        let made = owner.run(|| signal(initial));
+        store.texts.insert(id.to_owned(), made);
+        made
+    }).unwrap_or_else(|| signal(SharedString::default()))
 }
 
 fn connect_to(server: Option<String>, project: Option<String>, token: Option<String>, sidecar: bool) {
@@ -518,15 +554,13 @@ fn connect_to(server: Option<String>, project: Option<String>, token: Option<Str
             notify.notify_one();
         })
     };
-    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
-    let (requests, _writes, inbox) = opencode_kit::client::connect(client.clone(), wake);
+    let (_requests, _writes, inbox) = opencode_kit::client::connect(client.clone(), wake);
     STORE.with(|store| {
         *store.borrow_mut() = Some(Store {
             server: client,
             project,
             project_revision: 0,
-            #[cfg(not(target_arch = "wasm32"))]
-            requests,
+            history_cache: Default::default(),
             transcript: None,
             revert: None,
             revert_cut: None,
@@ -540,11 +574,14 @@ fn connect_to(server: Option<String>, project: Option<String>, token: Option<Str
             directories: HashMap::new(),
             gapped: None,
             texts: HashMap::new(),
+            text_owner: None,
             titles: HashMap::new(),
             timing: Timing::default(),
             listing: false,
             relist: false,
             side: None,
+            side_revision: 0,
+            side_requested: 0,
         })
     });
     list_sessions();
@@ -572,7 +609,10 @@ fn register(id: String, directory: String) {
         return;
     }
     if !directory.is_empty() {
-        with_store(|store| store.directories.insert(id, directory));
+        with_store(|store| {
+            store.directories.insert(id, directory);
+            store.prune_history_cache(Instant::now());
+        });
     }
     list_sessions();
 }
@@ -589,11 +629,15 @@ fn set_open_transcript(next: OpenTranscript) {
 fn publish_open_transcript() {
     if let Some(Some(open)) = with_store(|store| {
         let session = store.transcript.as_ref()?.session.clone();
-        let loaded = store.history_ready && store.revert_checked;
+        let authoritative = store.history_ready && store.revert_checked;
+        let cache_only = !store.paging.preview_ids.is_empty();
         Some(OpenTranscript {
             session,
-            loaded,
-            has_older: loaded && store.paging.older_cursor.is_some() && store.revert_reload.is_none(),
+            loaded: authoritative || cache_only,
+            cache_only,
+            failed: !authoritative && store.paging.failure.is_some(),
+            missing: store.paging.failure.as_ref().is_some_and(|error| error.missing),
+            has_older: authoritative && store.paging.older_cursor.is_some() && store.revert_reload.is_none(),
             loading_older: store.paging.loading_older,
         })
     }) {
@@ -601,45 +645,70 @@ fn publish_open_transcript() {
     }
 }
 
-/// Opens session `id`: its rows empty until the first page read lands.
+/// The workspace sidebar also knows sessions outside the selected data project's list.
+fn remember_history_directory(id: &str) {
+    let missing = with_store(|store| store.directories.get(id).is_none_or(String::is_empty));
+    if missing == Some(true) && let Some(directory) = workspace::loaded_session_directory(id) {
+        with_store(|store| store.directories.insert(id.to_owned(), directory));
+    }
+}
+
+/// Publishes retained history in the same turn as the session selection.
 fn open(id: String) {
-    with_store(|store| {
-        store.transcript = Some(KitTranscript { session: id.clone(), ..KitTranscript::default() });
-        store.revert = None;
-        store.revert_cut = None;
-        store.revert_revision += 1;
-        store.history_ready = false;
-        store.revert_checked = false;
-        store.discarded_messages.clear();
-        store.revert_reload = None;
-        store.history_revision += 1;
-        store.paging = HistoryPaging::default();
-        store.gapped = None;
+    remember_history_directory(&id);
+    let selected = with_store(|store| {
+        let switched = store.transcript.as_ref().is_none_or(|t| t.session != id);
+        let warm = store.select_main_history(id.clone());
+        let previous_texts = if switched {
+            store.texts.clear();
+            store.text_owner.take()
+        } else {
+            None
+        };
+        let read = needs_read(warm && store.revert_checked, &store.paging.coverage)
+            || store.paging.revert_pending || store.revert_reload.is_some();
+        (warm, read, previous_texts)
     });
-    set_open_transcript(OpenTranscript { session: id.clone(), ..OpenTranscript::default() });
-    global::<TranscriptState>().set(TranscriptState { session: id, rows: Vec::new(), loaded: false });
-    reread_open_session();
-    refresh_open_revert(false);
+    let (warm, read) = if let Some((warm, read, previous_texts)) = selected {
+        if let Some(owner) = previous_texts {
+            nsh_core::element::after_render(move || owner.dispose());
+        }
+        Drain { changed_from: Some(0), ..Drain::default() }.publish();
+        history_cache::schedule_expiry();
+        (warm, read)
+    } else {
+        set_open_transcript(OpenTranscript { session: id.clone(), ..OpenTranscript::default() });
+        global::<TranscriptState>().set(TranscriptState { session: id, rows: Vec::new(), loaded: false });
+        (false, false)
+    };
+    if read {
+        reread_open_session();
+        refresh_open_revert(warm);
+    }
     permissions::refresh(permissions::Slot::Open, true);
 }
 
-/// Follows `id` beside the open session; its rows fill once the page read
-/// lands. Following the session already followed reads it again.
+/// Follows `id` beside the open session and refreshes its latest messages.
 fn follow_side(id: String) {
     if id.is_empty() {
         return;
     }
-    let sent = with_store(|store| {
-        if store.side.as_ref().is_none_or(|side| side.transcript.session != id) {
-            store.side = Some(Side { transcript: KitTranscript { session: id.clone(), ..KitTranscript::default() }, gapped: None });
-        }
-        request_side_history(store, id)
+    remember_history_directory(&id);
+    let read = with_store(|store| {
+        let already_followed = store.side.as_ref().is_some_and(|side| side.transcript.session == id);
+        store.select_side_history(Some(id));
+        // The panel's explicit refetch calls followSide again for the same ID.
+        already_followed || store.side.as_ref().is_some_and(|side| needs_read(side.history_ready, &side.coverage))
     });
+    history_cache::schedule_expiry();
+    live::mirror_side(0);
+    if read == Some(true) {
+        reread_side();
+    } else {
+        refresh_side_revert();
+    }
     permissions::refresh(permissions::Slot::Side, true);
     bump_side_forms();
-    if sent == Some(false) {
-        fail("the connection is closed");
-    }
 }
 
 thread_local! {
@@ -659,24 +728,67 @@ fn form_session(data: &Value) -> Option<&str> {
     data["sessionID"].as_str().or_else(|| data.pointer("/form/sessionID").and_then(Value::as_str))
 }
 
-/// Reads the side session's latest messages again.
+/// Read through the same page path on both platforms. The Kit request
+/// worker's side answer carries only a session ID: it cannot distinguish
+/// A → B → A or close → reopen while a request for A is still in flight.
+fn refresh_side_revert() {
+    let Some((server, session, visit, revision)) = with_store(|store| {
+        let side = store.side.as_mut()?;
+        side.revert_revision += 1;
+        Some((store.server.clone(), side.transcript.session.clone(), store.side_revision, side.revert_revision))
+    }).flatten() else { return };
+    spawn(async move {
+        let path = format!("/api/session/{}", encode(&session));
+        let Ok(value) = hub_get(&server, &path).await else { return };
+        let info = value.get("data").unwrap_or(&value);
+        if info["id"].as_str() != Some(session.as_str()) { return; }
+        let marker = info.pointer("/revert/messageID").or_else(|| info.pointer("/revert/messageId"))
+            .and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_owned);
+        let changed = with_store(|store| {
+            if store.side_revision != visit { return false; }
+            let Some(side) = store.side.as_mut().filter(|side| side.revert_revision == revision) else { return false };
+            if side.revert == marker { return false; }
+            side.revert = marker;
+            true
+        });
+        if changed == Some(true) { live::mirror_side(0); }
+    });
+}
+
 fn reread_side() {
-    with_store(|store| {
-        if let Some(side) = &store.side {
-            let _ = request_side_history(store, side.transcript.session.clone());
+    refresh_side_revert();
+    let Some((server, id, revision, ticket, plan)) = with_store(|store| {
+        let side = store.side.as_ref()?;
+        let id = side.transcript.session.clone();
+        let plan = ReadPlan::new(&side.transcript, side.history_ready, &side.coverage);
+        store.side_requested += 1;
+        Some((store.server.clone(), id, store.side_revision, store.side_requested, plan))
+    }).flatten() else { return };
+    spawn(async move {
+        let result = history_tail::read_window(server, &id, &plan, || {
+            with_store(|store| store.side_revision == revision && store.side_requested == ticket) == Some(true)
+        }).await;
+        let applied = with_store(|store| store.apply_side_window(&id, revision, ticket, plan, result));
+        match applied {
+            Some(Ok(true)) => live::mirror_side(0),
+            Some(Err(error)) => fail(error),
+            _ => {}
         }
     });
 }
 
-const TAIL_PAGE_SIZE: usize = 80;
+const TAIL_PAGE_SIZE: usize = 100;
 const OLDER_PAGE_SIZE: usize = 100;
 
 fn history_path(session: &str, before: Option<&str>) -> String {
-    let session = encode(session);
     match before {
-        Some(cursor) => format!("/api/session/{session}/message?limit={OLDER_PAGE_SIZE}&cursor={}", encode(cursor)),
-        None => format!("/api/session/{session}/message?limit={TAIL_PAGE_SIZE}&order=desc"),
+        Some(cursor) => page_path(session, OLDER_PAGE_SIZE, cursor),
+        None => format!("/api/session/{}/message?limit={TAIL_PAGE_SIZE}&order=desc", encode(session)),
     }
+}
+
+fn page_path(session: &str, limit: usize, cursor: &str) -> String {
+    format!("/api/session/{}/message?limit={limit}&cursor={}", encode(session), encode(cursor))
 }
 
 fn older_cursor(page: &model::WireMessagePage, limit: usize) -> Option<String> {
@@ -685,56 +797,39 @@ fn older_cursor(page: &model::WireMessagePage, limit: usize) -> Option<String> {
     (page.stubs.len() >= limit).then(|| page.next_cursor.clone()).flatten().filter(|cursor| !cursor.is_empty())
 }
 
-/// Asks for session `id`'s latest messages, which arrive as `Incoming::Messages`
-/// through the drain; false when the connection is closed.
-#[cfg(not(target_arch = "wasm32"))]
-fn request_side_history(store: &Store, id: String) -> bool {
-    store.requests.send(Request::Session(id)).is_ok()
-}
+const HISTORY_TURN_ALIGNMENT_EXTRA_PAGES: usize = 2;
 
-/// In a page opencode-kit's request worker never runs (rune-core serves its queue
-/// only when pumped, and NSH does not pump), and its blocking client cannot read
-/// the streamed message page. The page's own fetch reads it instead and hands it
-/// to the same drain.
-#[cfg(target_arch = "wasm32")]
-fn request_side_history(store: &Store, id: String) -> bool {
-    thread_local! {
-        static ASKED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-        static APPLIED: RefCell<HashMap<String, u64>> = RefCell::new(HashMap::new());
+async fn read_aligned_older_history(
+    server: Server, session: &str, cursor: &str, revision: u64,
+) -> Result<model::WireMessagePage, PageError> {
+    let is_current = || with_store(|store| store.is_open_history(session, revision)).unwrap_or(false);
+    let mut page = read_page_retrying(&server, &history_path(session, Some(cursor)), &is_current).await?;
+    let mut visited = HashSet::from([cursor.to_owned()]);
+    let mut extra = 0;
+    loop {
+        let Some(next) = older_cursor(&page, OLDER_PAGE_SIZE) else {
+            page.next_cursor = None;
+            return Ok(page);
+        };
+        if !visited.insert(next.clone()) || page.stubs.is_empty() {
+            return Err("Session history pagination made no progress".into());
+        }
+        if !is_current() || page.messages.is_empty() || matches!(page.messages.first(), Some(Message::User { .. }))
+            || (extra >= HISTORY_TURN_ALIGNMENT_EXTRA_PAGES && page.messages.iter().any(|message| matches!(message, Message::User { .. })))
+        {
+            return Ok(page);
+        }
+        let mut older = read_page_retrying(&server, &history_path(session, Some(&next)), &is_current).await?;
+        let continuation = older_cursor(&older, OLDER_PAGE_SIZE);
+        if older.messages.is_empty() && continuation.is_some() {
+            return Err("Session history pagination made no progress".into());
+        }
+        older.messages.append(&mut page.messages);
+        page.stubs.append(&mut older.stubs);
+        page.messages = older.messages;
+        page.next_cursor = continuation;
+        extra += 1;
     }
-    let server = store.server.clone();
-    let ticket = ASKED.with(|asked| {
-        asked.set(asked.get() + 1);
-        asked.get()
-    });
-    spawn(async move {
-        let read = read_page(server, history_path(&id, None)).await;
-        // The worker reads one page at a time; these reads overlap, and a page
-        // older than one already merged would turn finished steps back.
-        let current = APPLIED.with(|applied| {
-            let mut applied = applied.borrow_mut();
-            let last = applied.entry(id.clone()).or_default();
-            if *last > ticket {
-                return false;
-            }
-            if read.is_ok() {
-                *last = ticket;
-            }
-            true
-        });
-        if !current {
-            return;
-        }
-        match read {
-            Ok(page) => {
-                let mut drained = Drain::default();
-                drained.side_page(&id, page.messages);
-                drained.publish();
-            }
-            Err(error) => fail(error),
-        }
-    });
-    true
 }
 
 async fn load_older_history(session: String) -> Result<(), String> {
@@ -751,11 +846,14 @@ async fn load_older_history(session: String) -> Result<(), String> {
     }).flatten() else { return Ok(()) };
 
     publish_open_transcript();
-    let result = read_page(server, history_path(&session, Some(&cursor))).await;
+    let result = read_aligned_older_history(server, &session, &cursor, revision).await;
     let Some(result) = with_store(|store| {
-        if store.history_revision != revision { return None; }
+        if !store.is_open_history(&session, revision) {
+            store.release_detached_page(&session, result.as_ref().ok());
+            return None;
+        }
         store.paging.loading_older = false;
-        Some(result.and_then(|page| store.prepend_history(page, &cursor)))
+        Some(result.map_err(String::from).and_then(|page| store.prepend_history(page, &cursor)))
     }).flatten() else { return Ok(()) };
     if matches!(result, Ok(true)) {
         Drain { changed_from: Some(0), prepended: true, ..Drain::default() }.publish();
@@ -875,26 +973,6 @@ async fn start_session(server: Server, directory: String, metadata: Option<Value
     Ok(info)
 }
 
-/// Reads a page of a session's messages at `path`, as opencode-kit's request
-/// worker does.
-#[cfg(not(target_arch = "wasm32"))]
-async fn read_page(server: Server, path: String) -> Result<model::WireMessagePage, String> {
-    off_thread(move || server.read_message_page(&path, true, false)).await?.map(|(page, _)| page).map_err(|e| e.to_string())
-}
-
-/// In a page the browser's own `fetch` (`page_fetch`): opencode-kit's blocking
-/// client refuses a message page outside task work, which NSH never runs.
-#[cfg(target_arch = "wasm32")]
-async fn read_page(server: Server, path: String) -> Result<model::WireMessagePage, String> {
-    let headers = [("X-OpenCode-Capabilities".to_owned(), opencode_kit::client::MEDIA_CAPABILITY.to_owned())];
-    let url = format!("{}{path}", server.base);
-    let answer = page_fetch::send(&server, "GET", &url, &headers, None, std::time::Duration::from_secs(30), 32 << 20).await?;
-    if !answer.ok() {
-        return Err(format!("Could not read the session's messages (HTTP {})", answer.status));
-    }
-    model::parse_wire_page(&answer.body).map_err(|error| error.to_string())
-}
-
 fn fail(error: impl Into<String>) {
     global::<Status>().update(|s| s.error = error.into());
 }
@@ -981,8 +1059,11 @@ fn finish_project_sessions(revision: u64, read: Result<Vec<SessionInfo>, String>
             with_store(|store| {
                 store.titles = list.iter().map(|info| (info.id.to_string(), info.title.to_string())).collect();
                 for info in &list {
-                    store.directories.insert(info.id.to_string(), info.directory.to_string());
+                    if !info.directory.is_empty() {
+                        store.directories.insert(info.id.to_string(), info.directory.to_string());
+                    }
                 }
+                store.prune_history_cache(Instant::now());
             });
             // A global notifies on every write, and each write converts the whole list for TSX:
             // a read that changed nothing (a relist on a session's step) writes nothing.
@@ -1056,17 +1137,16 @@ async fn pump(inbox: Receiver<Incoming>, notify: Arc<Notify>) {
         let woken = WOKEN_AT.swap(0, Ordering::AcqRel);
         let started = Instant::now();
         let mut drained = Drain::default();
-        loop {
+        let disconnected = loop {
             match inbox.try_recv() {
                 Ok(incoming) => drained.take(incoming),
-                Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    global::<Status>().update(|s| s.state = "down".into());
-                    return;
-                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => break true,
             }
-        }
+        };
         drained.publish();
+        if drained.recover_open { reread_open_session(); }
+        if drained.recover_side { reread_side(); }
         for directory in drained.session_directories {
             workspace::session_directory_changed(directory);
         }
@@ -1079,10 +1159,40 @@ async fn pump(inbox: Receiver<Incoming>, notify: Arc<Notify>) {
                 with_store(|store| store.timing.record(wait_ns, apply_ns, render_ns, deltas));
             });
         }
+        if disconnected {
+            global::<Status>().update(|s| s.state = "down".into());
+            return;
+        }
+        if drained.recover {
+            recover_after_gap();
+        }
         if drained.relist {
             list_sessions();
         }
     }
+}
+
+/// Events are missing from here on. A read that is already out still lands:
+/// the reconnect asks for a newer one.
+fn mark_stream_gap() {
+    with_store(|store| {
+        store.mark_parked_gap(None);
+        if let Some(transcript) = &store.transcript {
+            store.paging.coverage.mark_gap(transcript, &mut store.gapped);
+        }
+        if let Some(side) = &mut store.side {
+            side.coverage.mark_gap(&side.transcript, &mut side.gapped);
+        }
+    });
+}
+
+fn recover_after_gap() {
+    reread_open_session();
+    reread_side();
+    refresh_open_revert(true);
+    permissions::refresh(permissions::Slot::Open, false);
+    permissions::refresh(permissions::Slot::Side, false);
+    bump_side_forms();
 }
 
 /// What one drain of the inbox changed.
@@ -1098,7 +1208,10 @@ struct Drain {
     side_changed_from: Option<usize>,
     /// The session list needs reading again.
     relist: bool,
+    recover: bool,
     session_directories: BTreeSet<String>,
+    recover_open: bool,
+    recover_side: bool,
 }
 
 impl Drain {
@@ -1111,61 +1224,61 @@ impl Drain {
                 });
                 machines::read_global();
                 if matches!(incoming, Incoming::Reconnected) {
+                    mark_stream_gap();
+                    self.recover = true;
                     self.relist = true;
-                    reread_open_session();
-                    reread_side();
-                    refresh_open_revert(true);
-                    permissions::refresh(permissions::Slot::Open, false);
-                    permissions::refresh(permissions::Slot::Side, false);
-                    bump_side_forms();
                 }
             }
             Incoming::StreamDown(e) | Incoming::Unanswered(e) => {
-                with_store(|store| {
-                    if store.gapped.is_none()
-                        && let Some(t) = &store.transcript
-                    {
-                        store.gapped = Some(t.open_steps());
-                    }
-                    if let Some(side) = store.side.as_mut()
-                        && side.gapped.is_none()
-                    {
-                        side.gapped = Some(side.transcript.open_steps());
-                    }
-                });
+                mark_stream_gap();
                 global::<Status>().update(|s| {
                     s.state = "down".into();
                     s.error = e.to_string();
                 });
             }
             Incoming::Failed(e) => fail(e.to_string()),
-            Incoming::Messages { session, messages } => self.side_page(&session, messages),
             Incoming::Event { ty, data } => self.event(&ty, &data),
             _ => {}
         }
     }
 
-    fn side_page(&mut self, session: &str, messages: Vec<Message>) {
-        let side = with_store(|store| {
-            let side = store.side.as_mut().filter(|side| side.transcript.session == session)?;
-            match side.gapped.as_mut() {
-                Some(gapped) => {
-                    side.transcript.merge_caught(messages, gapped);
-                    if gapped.is_empty() {
-                        side.gapped = None;
-                    }
-                }
-                None => side.transcript.merge(messages),
-            }
-            Some(())
-        })
-        .flatten();
-        if side.is_some() {
-            self.side_changed_from = Some(0);
-        }
-    }
-
     fn event(&mut self, ty: &str, data: &Value) {
+        let state = &data[if ty == "openchamber:space-stream" { "status" } else { "state" }];
+        if matches!(ty, "openchamber:node-stream" | "openchamber:space-stream")
+            && (state == "gap" || (state == "connected" && data["wasReady"] == true))
+        {
+            let (kind, field) = if ty == "openchamber:node-stream" { ("node", "nodeId") } else { ("space", "spaceId") };
+            if let Some(id) = data[field].as_str().filter(|id| !id.is_empty()) {
+                let prefix = format!("/{kind}s/{id}");
+                let (open, side) = with_store(|store| {
+                    let matches = |session: &String| {
+                        let path = store.directories.get(session).unwrap_or(&store.project);
+                        path.strip_prefix(&prefix).is_some_and(|rest| rest.is_empty() || rest.starts_with('/') || rest == "@settings")
+                    };
+                    let open = store.transcript.as_ref().is_some_and(|t| matches(&t.session));
+                    let side = store.side.as_ref().is_some_and(|slot| matches(&slot.transcript.session));
+                    let parked: Vec<_> = store.directories.keys().filter(|id| matches(id)).cloned().collect();
+                    for id in parked { store.mark_parked_gap(Some(&id)); }
+                    if open && let Some(t) = &store.transcript {
+                        store.paging.coverage.mark_gap(t, &mut store.gapped);
+                    }
+                    if side && let Some(slot) = &mut store.side {
+                        slot.coverage.mark_gap(&slot.transcript, &mut slot.gapped);
+                    }
+                    (open, side)
+                }).unwrap_or_default();
+                if open {
+                    reread_open_session();
+                    refresh_open_revert(true);
+                    permissions::refresh(permissions::Slot::Open, false);
+                }
+                if side {
+                    reread_side();
+                    permissions::refresh(permissions::Slot::Side, false);
+                    bump_side_forms();
+                }
+            }
+        }
         permissions::event(ty, data);
         machines::event(ty, data);
         if ty.starts_with("form.")
@@ -1195,10 +1308,28 @@ impl Drain {
                 workspace::invalidate_pending_session_reads();
             }
         }
-        if matches!(ty, "session.execution.started" | "session.inbox.delivered") {
+        let session = data["sessionID"].as_str();
+        if let Some(id) = session
+            && (KitTranscript::may_apply(ty) || matches!(ty,
+                "session.execution.started" | "session.inbox.delivered" | "session.revert.staged" | "session.revert.cleared"))
+        {
+            with_store(|store| store.mark_parked_gap(Some(id)));
+        }
+        if matches!(ty, "session.execution.started" | "session.inbox.delivered")
+            && session.is_some_and(|id| with_store(|store| store.transcript.as_ref().is_some_and(|t| t.session == id)) == Some(true))
+        {
             reread_open_session();
         }
+        if matches!(ty, "session.deleted" | "session.revert.committed")
+            && let Some(id) = data["sessionID"].as_str()
+        {
+            with_store(|store| store.invalidate_parked_history(id));
+        }
         if matches!(ty, "session.revert.staged" | "session.revert.cleared" | "session.revert.committed") {
+            if with_store(|store| store.apply_side_revert(ty, data)) == Some(true) {
+                self.side_changed_from = Some(0);
+                self.recover_side |= ty == "session.revert.committed";
+            }
             if with_store(|store| store.apply_revert(ty, data)) == Some(true) {
                 self.changed_from = Some(0);
                 if ty == "session.revert.staged" {
@@ -1210,12 +1341,14 @@ impl Drain {
         } else if KitTranscript::may_apply(ty) {
             let (at, reread) = with_store(|store| {
                 let Some(t) = store.transcript.as_mut() else { return (None, false) };
-                apply_event(t, &mut store.gapped, ty, data)
+                if ["assistantMessageID", "messageID"].into_iter().any(|key| data[key].as_str().is_some_and(|id| store.discarded_messages.contains(id) || store.revert_reload.as_ref().is_some_and(|ids| ids.contains(id)))) {
+                    return (None, false);
+                }
+                let (at, reread) = apply_event(t, &mut store.gapped, ty, data);
+                (at, reread && admit_materialization_read(&mut store.paging.missing_part_read_at, ty, Instant::now()))
             })
             .unwrap_or((None, false));
-            if reread {
-                reread_open_session();
-            }
+            self.recover_open |= reread;
             if let Some(at) = at {
                 if ty == "session.text.delta" {
                     self.deltas += 1;
@@ -1224,12 +1357,14 @@ impl Drain {
             }
             let (at, reread) = with_store(|store| {
                 let Some(side) = store.side.as_mut() else { return (None, false) };
-                apply_event(&mut side.transcript, &mut side.gapped, ty, data)
+                if ["assistantMessageID", "messageID"].into_iter().any(|key| data[key].as_str().is_some_and(|id| side.discarded.contains(id) || side.reload.as_ref().is_some_and(|ids| ids.contains(id)))) {
+                    return (None, false);
+                }
+                let (at, reread) = apply_event(&mut side.transcript, &mut side.gapped, ty, data);
+                (at, reread && admit_materialization_read(&mut side.missing_part_read_at, ty, Instant::now()))
             })
             .unwrap_or((None, false));
-            if reread {
-                reread_side();
-            }
+            self.recover_side |= reread;
             if let Some(at) = at {
                 self.side_changed_from = Some(self.side_changed_from.map_or(at, |from| from.min(at)));
             }
@@ -1258,7 +1393,7 @@ impl Drain {
             live::mirror_side(from);
         }
         let Some(from) = self.changed_from.take() else { return };
-        let Some((from, rows, texts, loaded)) = with_store(|store| {
+        let Some((session, from, rows, texts, loaded)) = with_store(|store| {
             let t = store.transcript.as_ref()?;
             let end = visible_end(&t.messages, store.revert.as_deref(), store.revert_cut.as_deref());
             let (from, rows) = rows::project_suffix(&t.messages[..end], from.min(end));
@@ -1266,7 +1401,7 @@ impl Drain {
                 .iter()
                 .filter_map(|m| store.texts.get(m.id()).map(|s| (*s, rows::text(m))))
                 .collect();
-            Some((from, rows, texts, store.history_ready && store.revert_checked))
+            Some((t.session.clone(), from, rows, texts, store.history_ready && store.revert_checked))
         })
         .flatten() else {
             return;
@@ -1275,8 +1410,9 @@ impl Drain {
             // A global notifies on every write: write the rows only when
             // they differ, so a token that changes no row reaches no TSX.
             let state = global::<TranscriptState>();
-            if state.with_untracked(|t| t.rows.get(from..) != Some(rows.as_slice()) || t.loaded != loaded) {
+            if state.with_untracked(|t| t.session != session || t.rows.get(from..) != Some(rows.as_slice()) || t.loaded != loaded) {
                 state.update(|t| {
+                    t.session = session;
                     t.rows.truncate(from);
                     t.rows.extend(rows);
                     t.loaded = loaded;
@@ -1311,6 +1447,146 @@ fn projected_revert_cut(page: &model::WireMessagePage, id: &str) -> Option<Strin
 }
 
 impl Store {
+    fn is_open_history(&self, session: &str, revision: u64) -> bool {
+        self.history_revision == revision && self.transcript.as_ref().is_some_and(|t| t.session == session)
+    }
+
+    fn main_read_plan(&self) -> Option<ReadPlan> {
+        Some(ReadPlan::new(self.transcript.as_ref()?, self.history_ready, &self.paging.coverage))
+    }
+
+    fn drop_persisted_preview(&mut self) -> bool {
+        let cached = std::mem::take(&mut self.paging.preview_ids);
+        if cached.is_empty() { return false; }
+        if let Some(transcript) = self.transcript.as_mut() {
+            transcript.messages.retain(|message| !cached.contains(message.id()));
+        }
+        true
+    }
+
+    fn apply_open_window(
+        &mut self,
+        session: &str,
+        revision: u64,
+        ticket: u64,
+        plan: ReadPlan,
+        result: Result<Window, PageError>,
+    ) -> Result<bool, PageError> {
+        if !self.is_open_history(session, revision) {
+            self.release_detached_messages(session, result.as_ref().ok().map(|window| window.messages.as_slice()));
+            return Ok(false);
+        }
+        // A busy session asks again before its first page lands: show that page anyway.
+        if (self.history_ready && self.paging.tail_requested > ticket) || self.paging.tail_applied >= ticket {
+            return Ok(false);
+        }
+        let window = result.inspect_err(|error| self.paging.failure = Some(error.clone()))?;
+        self.paging.failure = None;
+        self.drop_persisted_preview();
+        self.paging.tail_applied = ticket;
+        if self.revert_reload.is_some() {
+            self.paging.older_cursor = window.cursor;
+            let reconciled = self.reconcile_committed_history(session, revision, window.messages);
+            if reconciled {
+                self.paging.coverage = Coverage::Fresh;
+            }
+            Ok(reconciled)
+        } else {
+            self.commit_open_window(plan, window);
+            Ok(true)
+        }
+    }
+
+    fn apply_side_revert(&mut self, ty: &str, data: &Value) -> bool {
+        let Some(side) = self.side.as_mut().filter(|side| data["sessionID"].as_str() == Some(side.transcript.session.as_str())) else { return false };
+        match ty {
+            "session.revert.staged" => {
+                let Some(marker) = data.pointer("/revert/messageID").and_then(Value::as_str) else { return false };
+                side.revert = Some(marker.to_owned());
+            }
+            "session.revert.cleared" => side.revert = None,
+            "session.revert.committed" => {
+                let Some(to) = data["to"].as_str() else { return false };
+                self.side_revision += 1;
+                if let Some(at) = revert_index(&side.transcript.messages, to, None) {
+                    side.discarded.extend(side.transcript.messages[at..].iter().map(|message| message.id().to_owned()));
+                    if side.transcript.apply_from(ty, data, now_ms()).is_none() { side.transcript.messages.truncate(at); }
+                } else {
+                    side.reload.get_or_insert_with(HashSet::new).extend(side.transcript.messages.iter().map(|message| message.id().to_owned()));
+                    if side.revert.as_deref() == Some(to) { side.transcript.messages.clear(); }
+                }
+                side.discarded.insert(to.to_owned());
+                side.revert = None;
+                side.gapped = None;
+            }
+            _ => return false,
+        }
+        side.revert_revision += 1;
+        true
+    }
+
+    fn commit_open_window(&mut self, plan: ReadPlan, window: Window) {
+        let Some(transcript) = self.transcript.as_mut() else { return };
+        let (cursor, dropped) = plan.commit(transcript, &mut self.gapped, &self.discarded_messages, window);
+        if let CursorUpdate::Replace(cursor) = cursor {
+            self.paging.older_cursor = cursor;
+            if self.history_ready {
+                // An older request started at the previous cursor must not prepend
+                // a disconnected window after the fresh tail replaces coverage.
+                self.history_revision += 1;
+                self.paging.loading_older = false;
+            }
+        }
+        self.history_ready = true;
+        self.paging.coverage = Coverage::Fresh;
+        self.release_user_extras(dropped);
+    }
+
+    fn apply_side_window(
+        &mut self,
+        session: &str,
+        revision: u64,
+        ticket: u64,
+        plan: ReadPlan,
+        result: Result<Window, PageError>,
+    ) -> Result<bool, PageError> {
+        if self.side_revision != revision {
+            self.release_detached_messages(session, result.as_ref().ok().map(|window| window.messages.as_slice()));
+            return Ok(false);
+        }
+        let Some(side) = self.side.as_mut().filter(|side| side.transcript.session == session) else {
+            return Ok(false);
+        };
+        if self.side_requested > ticket || side.tail_applied >= ticket {
+            return Ok(false);
+        }
+        let window = result?;
+        side.tail_applied = ticket;
+        if let Some(mut obsolete) = side.reload.take() {
+            for message in &window.messages { obsolete.remove(message.id()); }
+            side.discarded.extend(obsolete);
+            side.transcript.messages.retain(|message| !side.discarded.contains(message.id()));
+        }
+        let (_, dropped) = plan.commit(&mut side.transcript, &mut side.gapped, &side.discarded, window);
+        side.history_ready = true;
+        side.coverage = Coverage::Fresh;
+        self.release_user_extras(dropped);
+        Ok(true)
+    }
+
+    #[cfg(test)]
+    fn apply_open_tail(&mut self, session: &str, revision: u64, ticket: u64, result: Result<model::WireMessagePage, PageError>) -> Result<bool, PageError> {
+        let plan = self.main_read_plan().unwrap();
+        self.apply_open_window(session, revision, ticket, plan, result.map(Window::from_tail))
+    }
+
+    #[cfg(test)]
+    fn apply_side_history(&mut self, session: &str, revision: u64, ticket: u64, result: Result<model::WireMessagePage, PageError>) -> Result<bool, PageError> {
+        let side = self.side.as_ref().unwrap();
+        let plan = ReadPlan::new(&side.transcript, side.history_ready, &side.coverage);
+        self.apply_side_window(session, revision, ticket, plan, result.map(Window::from_tail))
+    }
+
     fn prepend_history(&mut self, page: model::WireMessagePage, cursor: &str) -> Result<bool, String> {
         let next = older_cursor(&page, OLDER_PAGE_SIZE);
         if next.as_deref() == Some(cursor) {
@@ -1333,23 +1609,11 @@ impl Store {
         Ok(changed)
     }
 
+    #[cfg(test)]
     fn merge_tail(&mut self, page: model::WireMessagePage) {
-        if !self.history_ready {
-            self.paging.older_cursor = older_cursor(&page, TAIL_PAGE_SIZE);
+        if let Some(plan) = self.main_read_plan() {
+            self.commit_open_window(plan, Window::from_tail(page));
         }
-        let Some(transcript) = self.transcript.as_mut() else { return };
-        let mut messages = page.messages;
-        messages.retain(|message| !self.discarded_messages.contains(message.id()));
-        match self.gapped.as_mut() {
-            Some(gapped) => {
-                transcript.merge_caught(messages, gapped);
-                if gapped.is_empty() {
-                    self.gapped = None;
-                }
-            }
-            None => transcript.merge(messages),
-        }
-        self.history_ready = true;
     }
 
     fn apply_revert(&mut self, ty: &str, data: &Value) -> bool {
@@ -1379,6 +1643,10 @@ impl Store {
                 } else {
                     self.revert_reload.get_or_insert_with(HashSet::new)
                         .extend(transcript.messages.iter().map(|message| message.id().to_owned()));
+                    if self.revert.as_deref() == Some(to) {
+                        transcript.messages.clear();
+                        self.gapped = None;
+                    }
                 }
                 if self.revert_reload.is_some() {
                     self.history_revision += 1;
@@ -1390,6 +1658,7 @@ impl Store {
         };
         self.revert_revision += 1;
         self.revert_checked = true;
+        self.paging.revert_pending = false;
         if self.revert != next {
             self.revert_cut = None;
         }
@@ -1419,6 +1688,7 @@ fn refresh_open_revert(reconnected: bool) {
     let Some((server, session, revision, previous)) = with_store(|store| {
         let session = store.transcript.as_ref()?.session.clone();
         store.revert_revision += 1;
+        store.paging.revert_pending = true;
         Some((store.server.clone(), session, store.revert_revision, store.revert.clone()))
     }).flatten() else { return };
     spawn(async move {
@@ -1447,6 +1717,9 @@ fn refresh_open_revert(reconnected: bool) {
         .await;
         let changed = with_store(|store| {
             if store.revert_revision != revision {
+                if let Ok((_, _, page)) = &fetched {
+                    store.release_detached_page(&session, page.as_ref());
+                }
                 return false;
             }
             let Some(transcript) = store.transcript.as_mut().filter(|t| t.session == session) else { return false };
@@ -1455,7 +1728,9 @@ fn refresh_open_revert(reconnected: bool) {
             if id != session {
                 return !was_checked;
             }
-            let cut = page.as_ref().zip(marker.as_deref()).and_then(|(page, id)| projected_revert_cut(page, id));
+            store.paging.revert_pending = false;
+            let cut = page.as_ref().zip(marker.as_deref()).and_then(|(page, id)| projected_revert_cut(page, id))
+                .or_else(|| (marker.is_some() && marker == store.revert).then(|| store.revert_cut.clone()).flatten());
             let changed = !was_checked || store.revert != marker || store.revert_cut != cut;
             if let Some(page) = page.filter(|_| marker.is_none() && store.revert.is_some()) {
                 let fresh: HashSet<&str> = page.messages.iter().map(Message::id).collect();
@@ -1479,6 +1754,16 @@ fn refresh_open_revert(reconnected: bool) {
     });
 }
 
+/// Missing parts share a session-scoped recovery cooldown, like React's
+/// materialization requests. A completed step after a gap can still force a read.
+fn admit_materialization_read(previous: &mut Option<Instant>, ty: &str, now: Instant) -> bool {
+    if !ty.ends_with(".delta") { return true; }
+    const COOLDOWN: std::time::Duration = std::time::Duration::from_secs(5);
+    if previous.is_some_and(|at| now.saturating_duration_since(at) < COOLDOWN) { return false; }
+    *previous = Some(now);
+    true
+}
+
 fn apply_event(
     transcript: &mut KitTranscript,
     gap: &mut Option<HashSet<String>>,
@@ -1487,6 +1772,26 @@ fn apply_event(
 ) -> (Option<usize>, bool) {
     if data["sessionID"].as_str() != Some(transcript.session.as_str()) {
         return (None, false);
+    }
+    let text = ty == "session.text.delta";
+    let reasoning = ty == "session.reasoning.delta";
+    let raw_tool = ty == "session.tool.input.delta";
+    if (text || reasoning || raw_tool) && let Some(id) = data["assistantMessageID"].as_str() {
+        let owner = transcript.messages.iter().rev().find_map(|message| match message {
+            Message::Assistant(step) if step.id == id => Some(step),
+            _ => None,
+        });
+        let ordinal = data["ordinal"].as_u64().and_then(|value| usize::try_from(value).ok());
+        let has_part = owner.is_some_and(|step| {
+            if raw_tool {
+                return data["id"].as_str().is_some_and(|id| step.parts.iter().any(|part| matches!(part, model::Part::Tool(tool) if &*tool.id == id)));
+            }
+            let is_kind = |part: &model::Part| if text { matches!(part, model::Part::Text { .. }) } else { matches!(part, model::Part::Reasoning { .. }) };
+            ordinal.map_or_else(|| step.parts.last().is_some_and(is_kind), |ordinal| step.parts.iter().filter(|part| is_kind(part)).nth(ordinal).is_some())
+        });
+        if !has_part {
+            return (None, true);
+        }
     }
     let Some(gapped) = gap else {
         return (transcript.apply_from(ty, data, now_ms()), false);
@@ -1499,30 +1804,40 @@ fn apply_event(
 }
 
 fn reread_open_session() {
-    let Some((server, session, revision, ticket)) = with_store(|store| {
+    let Some((server, session, revision, ticket, plan)) = with_store(|store| {
         let session = store.transcript.as_ref()?.session.clone();
+        let plan = store.main_read_plan()?;
         store.paging.tail_requested += 1;
-        Some((store.server.clone(), session, store.history_revision, store.paging.tail_requested))
+        store.paging.failure = None;
+        Some((store.server.clone(), session, store.history_revision, store.paging.tail_requested, plan))
     }).flatten() else { return };
+    publish_open_transcript();
     spawn(async move {
-        let result = read_page(server, history_path(&session, None)).await;
-        let changed = with_store(|store| -> Result<bool, String> {
-            if store.history_revision != revision || store.paging.tail_applied > ticket {
-                return Ok(false);
+        let current = || with_store(|store| store.is_open_history(&session, revision)
+            && store.paging.tail_requested == ticket) == Some(true);
+        let mut result = history_tail::read_window(server.clone(), &session, &plan, current).await;
+        for seconds in [1, 2, 4, 8, 16, 30] {
+            let Err(error) = &result else { break };
+            if !current() { return; }
+            if error.missing {
+                if with_store(Store::drop_persisted_preview) == Some(true) {
+                    Drain { changed_from: Some(0), ..Drain::default() }.publish();
+                }
+                break;
             }
-            let page = result?;
-            store.paging.tail_applied = ticket;
-            if store.revert_reload.is_some() {
-                store.paging.older_cursor = older_cursor(&page, TAIL_PAGE_SIZE);
-                Ok(store.reconcile_committed_history(&session, revision, page.messages))
-            } else {
-                store.merge_tail(page);
-                Ok(true)
-            }
-        });
+            // Only rows from the last visit keep asking: without them the reader gets a button.
+            if with_store(|store| store.paging.preview_ids.is_empty()) != Some(false) { break; }
+            timer(std::time::Duration::from_secs(seconds)).await;
+            if !current() { return; }
+            result = history_tail::read_window(server.clone(), &session, &plan, current).await;
+        }
+        let changed = with_store(|store| store.apply_open_window(&session, revision, ticket, plan, result));
         match changed {
             Some(Ok(true)) => Drain { changed_from: Some(0), ..Drain::default() }.publish(),
-            Some(Err(error)) => fail(error),
+            Some(Err(error)) => {
+                publish_open_transcript();
+                fail(error);
+            }
             _ => {}
         }
     });
@@ -1530,13 +1845,14 @@ fn reread_open_session() {
 
 #[cfg(test)]
 mod tests {
+    use super::history_page::PageError;
+    use super::history_tail::{Coverage, CursorUpdate, ReadPlan, Window, needs_read};
     use super::{
-        Drain, HistoryPaging, KitTranscript, OLDER_PAGE_SIZE, OpenTranscript, STORE, Server, Store, TAIL_PAGE_SIZE, apply_event, follow_side, form_session, history_path, projected_revert_cut, revert_index, rows,
+        Drain, HistoryPaging, Instant, KitTranscript, OLDER_PAGE_SIZE, OpenTranscript, STORE, Server, Store, TAIL_PAGE_SIZE, admit_materialization_read, apply_event, form_session, history_path, projected_revert_cut, revert_index, rows,
         set_open_transcript, visible_end, with_store,
     };
     use crate::transcript::source::SideSource;
     use crate::transcript::store::{Slot, store_of};
-    use opencode_kit::client::Request;
     use nsh_core::prelude::*;
     use opencode_kit::model::{Message, MessageStub, MessageStubKind, WireMessagePage};
     use serde_json::json;
@@ -1545,8 +1861,7 @@ mod tests {
     fn only_the_current_project_selection_can_publish_its_session_list() {
         let runtime = nsh_core::element::Runtime::default();
         let _entered = runtime.enter();
-        let (requests, _) = std::sync::mpsc::channel();
-        let mut store = store_with_open("open", requests);
+        let mut store = store_with_open("open");
         store.listing = true;
         let first_revision = store.project_revision;
         STORE.with(|slot| *slot.borrow_mut() = Some(store));
@@ -1615,20 +1930,20 @@ mod tests {
     }
 
     #[test]
-    fn unresolved_commit_keeps_old_rows_until_an_authoritative_page_replaces_them() {
+    fn unresolved_commit_respects_a_matching_staged_marker() {
+        for matching in [true, false] {
         let user = |id: &str| Message::User { id: id.into(), text: String::new() };
-        let (requests, _) = std::sync::mpsc::channel();
         let mut store = Store {
             server: Server::anonymous("http://127.0.0.1:1"),
             project: String::new(),
             project_revision: 0,
-            requests,
+            history_cache: Default::default(),
             transcript: Some(KitTranscript {
                 session: "open".into(),
                 messages: vec![user("kept"), user("discarded")],
                 ..KitTranscript::default()
             }),
-            revert: Some("missing-marker".into()),
+            revert: Some(if matching { "missing-marker" } else { "other-marker" }.into()),
             revert_cut: None,
             revert_revision: 0,
             history_ready: true,
@@ -1640,22 +1955,26 @@ mod tests {
             directories: Default::default(),
             gapped: None,
             texts: Default::default(),
+            text_owner: None,
             titles: Default::default(),
             timing: Default::default(),
             listing: false,
             relist: false,
             side: None,
+            side_revision: 0,
+            side_requested: 0,
         };
         assert!(store.apply_revert("session.revert.committed", &json!({"sessionID": "open", "to": "missing-marker"})));
         let transcript = store.transcript.as_mut().unwrap();
-        assert_eq!(transcript.messages.iter().map(Message::id).collect::<Vec<_>>(), ["kept", "discarded"]);
+        assert_eq!(transcript.messages.iter().map(Message::id).collect::<Vec<_>>(), if matching { vec![] } else { vec!["kept", "discarded"] });
         transcript.messages.push(user("new-streaming-message"));
 
         assert!(!store.reconcile_committed_history("open", 0, vec![]));
-        assert!(store.reconcile_committed_history("open", 1, vec![user("kept")]));
+        assert!(store.reconcile_committed_history("open", 2, vec![user("kept")]));
         let transcript = store.transcript.as_ref().unwrap();
         assert_eq!(transcript.messages.iter().map(Message::id).collect::<Vec<_>>(), ["kept", "new-streaming-message"]);
         assert!(store.discarded_messages.contains("discarded"));
+        }
     }
 
     #[test]
@@ -1703,12 +2022,12 @@ mod tests {
         );
     }
 
-    fn store_with_open(session: &str, requests: std::sync::mpsc::Sender<Request>) -> Store {
+    fn store_with_open(session: &str) -> Store {
         Store {
             server: Server::anonymous("http://127.0.0.1:1"),
             project: "/p".into(),
             project_revision: 0,
-            requests,
+            history_cache: Default::default(),
             transcript: Some(KitTranscript { session: session.into(), ..KitTranscript::default() }),
             revert: None,
             revert_cut: None,
@@ -1722,12 +2041,136 @@ mod tests {
             directories: Default::default(),
             gapped: None,
             texts: Default::default(),
+            text_owner: None,
             titles: Default::default(),
             timing: Default::default(),
             listing: false,
             relist: false,
             side: None,
+            side_revision: 0,
+            side_requested: 0,
         }
+    }
+
+    fn user_page(id: &str) -> WireMessagePage {
+        WireMessagePage {
+            messages: vec![Message::User { id: id.into(), text: id.into() }],
+            ..WireMessagePage::default()
+        }
+    }
+
+    #[test]
+    fn returning_restores_loaded_history_and_cursor_without_reusing_inflight_reads() {
+        let mut store = store_with_open("a");
+        store.merge_tail(user_page("tail"));
+        store.prepend_history(user_page("older"), "previous").unwrap();
+        store.paging.older_cursor = Some("next".into());
+        store.paging.loading_older = true;
+        store.revert = Some("tail".into());
+        store.discarded_messages.insert("rolled_back".into());
+        let before = store.history_revision;
+        let revert_before = store.revert_revision;
+        assert!(!store.select_main_history("b".into()));
+        assert!(store.select_main_history("a".into()));
+
+        assert!(store.history_ready && store.revert_checked);
+        assert_eq!(store.paging.older_cursor.as_deref(), Some("next"));
+        assert!(!store.paging.loading_older);
+        assert_eq!(store.revert.as_deref(), Some("tail"));
+        assert!(store.discarded_messages.contains("rolled_back"));
+        assert!(store.revert_revision > revert_before);
+        assert!(!store.is_open_history("a", before));
+        assert_eq!(store.apply_open_tail("a", before, 9, Ok(user_page("stale"))), Ok(false));
+        assert_eq!(store.apply_open_tail("a", before, 10, Err(PageError::other("stale error"))), Ok(false));
+        let current = store.history_revision;
+        assert!(store.apply_open_tail("a", current, 1, Err(PageError::other("offline"))).is_err());
+        let mut tail = user_page("tail");
+        tail.stubs = vec![MessageStub { id: "tail".into(), kind: MessageStubKind::Prompt, created: 0 }; TAIL_PAGE_SIZE];
+        tail.next_cursor = Some("fresh".into());
+        assert_eq!(store.apply_open_tail("a", current, 2, Ok(tail)), Ok(true));
+        assert_eq!(store.apply_open_tail("a", current, 1, Ok(user_page("out_of_order"))), Ok(false));
+        let messages = &store.transcript.as_ref().unwrap().messages;
+        assert_eq!(messages.iter().map(Message::id).collect::<Vec<_>>(), ["older", "tail"]);
+        assert_eq!(store.paging.older_cursor.as_deref(), Some("next"));
+    }
+
+    #[test]
+    fn ready_history_skips_a_read_until_its_parked_session_misses_an_event() {
+        let mut store = store_with_open("a");
+        store.merge_tail(user_page("old"));
+        assert!(!store.select_main_history("b".into()));
+        store.mark_parked_gap(Some("unrelated"));
+        assert!(store.select_main_history("a".into()));
+        assert!(!super::needs_read(store.history_ready, &store.paging.coverage));
+
+        assert!(!store.select_main_history("b".into()));
+        store.mark_parked_gap(Some("a"));
+        assert!(store.select_main_history("a".into()));
+        assert!(super::needs_read(store.history_ready, &store.paging.coverage));
+        assert!(matches!(&store.paging.coverage, super::Coverage::Gap(Some(id)) if id == "old"));
+        assert_eq!(store.transcript.as_ref().unwrap().messages[0].id(), "old");
+        let revision = store.history_revision;
+        assert!(store.apply_open_tail("a", revision, 1, Err(PageError::other("offline"))).is_err());
+        assert!(super::needs_read(store.history_ready, &store.paging.coverage));
+    }
+
+    #[test]
+    fn unjoined_fresh_tail_replaces_the_old_cursor_and_rejects_an_older_read() {
+        let mut store = store_with_open("open");
+        store.merge_tail(user_page("old"));
+        store.paging.older_cursor = Some("old cursor".into());
+        store.paging.loading_older = true;
+        let revision = store.history_revision;
+        let plan = store.main_read_plan().unwrap();
+        store.prepend_history(user_page("arrived via older"), "old cursor").unwrap();
+        let transcript = store.transcript.as_mut().unwrap();
+        transcript.messages.push(Message::User { id: "live arrival".into(), text: String::new() });
+        let mut tail = user_page("new");
+        tail.stubs = vec![MessageStub { id: "new".into(), kind: MessageStubKind::Prompt, created: 0 }; TAIL_PAGE_SIZE];
+        tail.next_cursor = Some("new cursor".into());
+        assert_eq!(store.apply_open_window("open", revision, 1, plan, Ok(super::Window::from_tail(tail))), Ok(true));
+        assert_eq!(store.paging.older_cursor.as_deref(), Some("new cursor"));
+        assert!(!store.paging.loading_older);
+        assert!(!store.is_open_history("open", revision));
+        let messages = &store.transcript.as_ref().unwrap().messages;
+        assert_eq!(messages.iter().map(Message::id).collect::<Vec<_>>(), ["new", "live arrival"]);
+    }
+
+    #[test]
+    fn evicted_history_drops_kit_extras_and_late_tail_cannot_restore_it() {
+        let mut store = store_with_open("evicted_session");
+        let old_revision = store.history_revision;
+        let id = "msg_history_cache_eviction_test";
+        super::model::set_user_created(id, 1);
+        store.merge_tail(user_page(id));
+        for next in 0..=20 {
+            assert!(!store.select_main_history(format!("session_{next}")));
+            store.merge_tail(WireMessagePage::default());
+            store.revert_checked = true;
+        }
+        assert_eq!(super::model::user_created(id), None);
+        assert!(!store.select_main_history("evicted_session".into()));
+        assert_eq!(store.apply_open_tail("evicted_session", old_revision, 1, Ok(user_page(id))), Ok(false));
+        assert!(store.transcript.as_ref().unwrap().messages.is_empty());
+    }
+
+    #[test]
+    fn side_close_and_return_restore_history_and_reject_the_old_visit() {
+        let mut store = store_with_open("main");
+        store.select_side_history(Some("fork".into()));
+        let before = store.side_revision;
+        assert_eq!(store.apply_side_history("fork", before, 1, Ok(user_page("fork_prompt"))), Ok(true));
+        store.select_side_history(None);
+        store.select_side_history(Some("fork".into()));
+        assert_eq!(store.apply_side_history("fork", before, 9, Ok(user_page("stale"))), Ok(false));
+        assert_eq!(store.apply_side_history("fork", before, 10, Err(PageError::other("stale"))), Ok(false));
+        let current = store.side_revision;
+        assert_eq!(store.apply_side_history("fork", current, 11, Ok(user_page("fork_prompt"))), Ok(true));
+        assert_eq!(store.apply_side_history("fork", current, 10, Ok(user_page("older request"))), Ok(false));
+        let side = store.side.as_ref().unwrap();
+        assert!(side.history_ready);
+        assert_eq!(side.transcript.messages.iter().map(Message::id).collect::<Vec<_>>(), ["fork_prompt"]);
+        assert_eq!(store.transcript.as_ref().unwrap().session, "main");
     }
 
     #[test]
@@ -1735,6 +2178,31 @@ mod tests {
         assert_eq!(form_session(&json!({"form": {"id": "frm_1", "sessionID": "ses_fork"}})), Some("ses_fork"));
         assert_eq!(form_session(&json!({"sessionID": "ses_fork", "formID": "frm_1"})), Some("ses_fork"));
         assert_eq!(form_session(&json!({"formID": "frm_1"})), None);
+    }
+
+    #[test]
+    fn missing_part_reads_share_a_cooldown_but_a_terminal_step_can_recover() {
+        let mut previous = None;
+        let at = Instant::now();
+        assert!(admit_materialization_read(&mut previous, "session.tool.input.delta", at));
+        assert!(!admit_materialization_read(&mut previous, "session.text.delta", at));
+        assert!(admit_materialization_read(&mut previous, "session.step.ended", at));
+        assert!(admit_materialization_read(&mut previous, "session.text.delta", at + std::time::Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn side_rollback_rejects_late_pages_and_keeps_open_history() {
+        let mut store = store_with_open("main");
+        store.merge_tail(user_page("main_prompt"));
+        store.select_side_history(Some("side".into()));
+        let revision = store.side_revision;
+        assert_eq!(store.apply_side_history("side", revision, 1, Ok(user_page("side_a"))), Ok(true));
+        assert_eq!(store.apply_side_history("side", revision, 2, Ok(user_page("side_b"))), Ok(true));
+        assert!(store.apply_side_revert("session.revert.committed", &json!({"sessionID":"side", "to":"side_b"})));
+        assert_eq!(store.apply_side_history("side", revision, 3, Ok(user_page("side_b"))), Ok(false));
+        assert!(store.side.as_ref().unwrap().discarded.contains("side_b"));
+        assert!(!store.side.as_ref().unwrap().transcript.contains_id("side_b"));
+        assert!(store.transcript.as_ref().unwrap().contains_id("main_prompt"));
     }
 
     #[test]
@@ -1746,16 +2214,19 @@ mod tests {
     }
 
     fn check_side_session_isolation() {
-        let (requests, asked) = std::sync::mpsc::channel();
-        STORE.with(|store| *store.borrow_mut() = Some(store_with_open("open", requests)));
+        STORE.with(|store| *store.borrow_mut() = Some(store_with_open("open")));
 
-        follow_side("fork".into());
-        assert!(matches!(asked.try_recv(), Ok(Request::Session(id)) if id == "fork"));
+        with_store(|store| store.select_side_history(Some("fork".into())));
         store_of(Slot::Side).borrow_mut().open(&SideSource).unwrap();
         assert_eq!(store_of(Slot::Side).borrow().session().unwrap().id.as_ref(), "fork");
 
         let mut drain = Drain::default();
-        drain.side_page("fork", vec![Message::User { id: "msg_q".into(), text: "Why?".into() }]);
+        let applied = with_store(|store| store.apply_side_history("fork", store.side_revision, 1, Ok(WireMessagePage {
+            messages: vec![Message::User { id: "msg_q".into(), text: "Why?".into() }],
+            ..WireMessagePage::default()
+        })));
+        assert_eq!(applied, Some(Ok(true)));
+        drain.side_changed_from = Some(0);
         let mut step = |ty: &str, extra: serde_json::Value| {
             let mut data = json!({"sessionID": "fork", "assistantMessageID": "msg_a"});
             data.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
@@ -1789,8 +2260,7 @@ mod tests {
 
     #[test]
     fn paging_prepends_once_and_preserves_live_messages_and_the_older_cursor_across_tail_refresh() {
-        let (requests, _) = std::sync::mpsc::channel();
-        let mut store = store_with_open("open", requests);
+        let mut store = store_with_open("open");
         store.history_ready = false;
         let page = |records, cursor: &str, items: &[(&str, &str)]| WireMessagePage {
             messages: items.iter().map(|&(id, text)| Message::User { id: id.into(), text: text.into() }).collect(),

@@ -933,7 +933,6 @@ pub(super) fn invalidate_pending_session_reads() {
     READS.with_borrow_mut(Reads::invalidate_pending_session_reads);
 }
 
-#[cfg(target_arch = "wasm32")]
 pub(super) fn loaded_session_directory(session: &str) -> Option<String> {
     let find = |entries: &[DirectorySessions]| {
         entries.iter().find(|entry| entry.items.iter().any(|row| row.id == session)).map(|entry| entry.directory.clone())

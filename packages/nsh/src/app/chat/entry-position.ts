@@ -1,0 +1,187 @@
+import type { Accessor } from "nsh";
+
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { beginSessionVisit, endSessionVisitSoon, readVisitBaseline } from "@/sync/session-unread";
+
+import { markMessageFocusShown, peekMessageFocus, settleMessageFocus } from "../../chat/message-focus";
+import {
+  opensAtUnreadStart,
+  readSessionScrollPosition,
+  rememberOutgoingSessionScrollPosition,
+  sessionScrollKey,
+  UNREAD_REPLY_TOP_GAP,
+  visitBaseline,
+} from "../../chat/open-position";
+import type { RowAnchor } from "../../chat/open-position";
+import type { TranscriptView } from "../../chat/Transcript";
+import { phoneSurface } from "../../host/phone-surface";
+import { t } from "../../lib/i18n";
+import type { createTranscriptStore } from "../../stores/transcript";
+import { toast } from "../../ui/toast";
+import { unreadReplyStart } from "../../ui/unread-reply-start";
+import type { ChatData } from "./chat-data";
+
+const REMEMBERED_OLDER_PAGES = 3;
+const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+type Entry = { sessionId: string; key: string; decided: boolean; since: number | undefined; taken?: boolean; older?: "reading" | "read" };
+type MessageLink = NonNullable<ReturnType<typeof peekMessageFocus>>;
+
+export function createEntryPosition(input: {
+  data: ChatData;
+  transcript: ReturnType<typeof createTranscriptStore>;
+  sessionId: () => string | null;
+  directory: () => string | null;
+  view: () => TranscriptView | null;
+  hasLayout: Accessor<boolean>;
+  hasOlder: Accessor<boolean>;
+  loaded: Accessor<boolean>;
+}) {
+  const { data, transcript, hasOlder } = input;
+  let entry: Entry | null = null;
+  let linkShowing: MessageLink | null = null;
+  let olderRequest: { sessionId: string; result: Promise<void> } | null = null;
+
+  const leave = () => {
+    if (!entry) return;
+    endSessionVisitSoon(entry.sessionId);
+    const view = input.view();
+    if (entry.decided && view) rememberOutgoingSessionScrollPosition(entry.key, view.atEnd(), view.anchor());
+  };
+
+  const loadOlder = (sessionId: string): Promise<void> => {
+    if (olderRequest?.sessionId === sessionId) return olderRequest.result;
+    if (!data.loadOlder) return Promise.resolve();
+    const request = { sessionId, result: data.loadOlder(sessionId).finally(() => {
+      if (olderRequest === request) olderRequest = null;
+    }) };
+    olderRequest = request;
+    return request.result;
+  };
+
+  const loadOlderUntil = async (isShown: () => boolean, maxPages: number, isCurrent: () => boolean): Promise<boolean> => {
+    const sessionId = input.sessionId();
+    for (let pages = 0; isCurrent(); pages += 1) {
+      if (isShown()) return true;
+      if (!sessionId || pages >= maxPages || !hasOlder()) return false;
+      const first = transcript.firstMessageId();
+      try {
+        await loadOlder(sessionId);
+      } catch (error) {
+        console.warn("[history] Could not load older messages:", error);
+        return false;
+      }
+      await nextFrame();
+      if (transcript.firstMessageId() === first) return isCurrent() && isShown();
+    }
+    return false;
+  };
+
+  const showLinkedMessage = async (link: MessageLink, current: Entry) => {
+    const { messageId } = link;
+    const isCurrent = () => linkShowing === link && entry === current && input.sessionId() === current.sessionId
+      && peekMessageFocus(current.sessionId) === link;
+    const isShown = () => messageId !== null && transcript.rowOfMessage(messageId) >= 0;
+    let found = isShown();
+    if (!found && messageId !== null) {
+      const state = await data.checkMessage?.(current.sessionId, messageId, input.directory()) ?? "unknown";
+      const maxPages = link.source === "link" || state === "exists" ? Infinity : REMEMBERED_OLDER_PAGES;
+      found = state !== "missing" && await loadOlderUntil(isShown, maxPages, isCurrent);
+    }
+    if (!isCurrent()) return;
+    const view = input.view();
+    const rowKey = found && messageId !== null ? transcript.rows()[transcript.rowOfMessage(messageId)]?.key : undefined;
+    if (rowKey !== undefined && messageId !== null && view) {
+      view.holdAnchor({ rowKey, messageId, offsetTop: UNREAD_REPLY_TOP_GAP });
+      markMessageFocusShown(link);
+    } else if (link.source === "guest") {
+      transcript.scrollToEnd();
+    } else {
+      toast.info(t("chat.messageLink.notFound"));
+    }
+    current.decided = true;
+    settleMessageFocus(link);
+  };
+
+  const openLink = (link: MessageLink, current: Entry, cacheOnly: boolean) => {
+    if (linkShowing === link || (cacheOnly && link.messageId !== null && transcript.rowOfMessage(link.messageId) < 0)) return;
+    linkShowing = link;
+    current.taken = true;
+    void showLinkedMessage(link, current).finally(() => {
+      if (linkShowing === link) linkShowing = null;
+    });
+  };
+
+  const readBackTo = (remembered: RowAnchor, current: Entry) => {
+    current.older = "reading";
+    const isCurrent = () => entry === current && !current.taken && !current.decided;
+    void loadOlderUntil(() => transcript.indexOfAnchor(remembered) >= 0, REMEMBERED_OLDER_PAGES, isCurrent).then(() => {
+      current.older = "read";
+      if (isCurrent()) show();
+    });
+  };
+
+  const show = () => {
+    const current = entry;
+    const view = input.view();
+    if (!current || !view || current.sessionId !== input.sessionId() || !input.hasLayout() || !input.loaded()) return;
+    const cacheOnly = data.opened().cacheOnly === true;
+    const link = peekMessageFocus(current.sessionId);
+    if (link) {
+      openLink(link, current, cacheOnly);
+      return;
+    }
+    if (transcript.rows().length === 0 || current.decided) return;
+    const row = data.sessions().find((candidate) => candidate.id === current.sessionId);
+    const working = transcript.busy() || row?.busy === true;
+    const unread = unreadReplyStart(transcript.unreadReply(current.since, working), transcript.indexOfRowKey);
+    const remembered = readSessionScrollPosition(current.key);
+    if (unread) {
+      current.decided = true;
+      void view.endPosition().then((end) => {
+        if (entry !== current || current.taken) return;
+        if (opensAtUnreadStart(unread.index, end)) view.scrollToRow(unread.index, UNREAD_REPLY_TOP_GAP);
+        else if (remembered && transcript.indexOfAnchor(remembered) >= 0) view.holdAnchor(remembered);
+      });
+      return;
+    }
+    const found = remembered !== null && transcript.indexOfAnchor(remembered) >= 0;
+    if (remembered && !found) {
+      if (current.older === "reading") return;
+      if (cacheOnly) {
+        void view.endPosition();
+        return;
+      }
+      if (!current.older && hasOlder() && !phoneSurface()) {
+        readBackTo(remembered, current);
+        return;
+      }
+    }
+    current.decided = true;
+    if (remembered && found) view.holdAnchor(remembered);
+    else void view.endPosition();
+  };
+
+  return {
+    sessionId: () => entry?.sessionId ?? null,
+    enter(sessionId: string) {
+      leave();
+      beginSessionVisit(sessionId);
+      const recorded = useGlobalSessionsStore.getState().entityById.has(sessionId) ? { baseline: readVisitBaseline(sessionId) } : null;
+      const row = data.sessions().find((candidate) => candidate.id === sessionId);
+      entry = { sessionId, key: sessionScrollKey(sessionId, input.directory()), decided: false, since: visitBaseline(recorded, row) };
+    },
+    close() {
+      leave();
+      entry = null;
+    },
+    takeViewport() {
+      if (!entry) return;
+      entry.decided = true;
+      entry.taken = true;
+      if (linkShowing) settleMessageFocus(linkShowing);
+    },
+    show,
+    loadOlder,
+  };
+}

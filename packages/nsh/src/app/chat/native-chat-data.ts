@@ -6,7 +6,8 @@ import { fetchGoalObjectiveContent, writeGoalObjectiveFile } from "@/lib/goalObj
 import { composeForkSessionMessage } from "@/lib/messages/executionMeta";
 import { flattenAssistantTextParts } from "@/lib/messages/messageText";
 import { traitsOf } from "@/lib/locations/traits";
-import { opencodeClient } from "@/lib/opencode/client";
+import { isOpencodeNotFound, opencodeClient } from "@/lib/opencode/client";
+import { isLocationNotFoundError } from "@/lib/opencode/location-errors";
 import { findMessagePageItem } from "@/lib/opencode/messagePaging";
 import type { FilePart, Message, Part, Session } from "@/lib/opencode/model";
 import { applyForkInheritance } from "@/lib/sessionForkInheritance";
@@ -24,13 +25,14 @@ import { forkAtTranscriptCut, transcriptCutAfterMessage, transcriptCutForMessage
 import { loadContextRecords } from "../../chat/message-contexts";
 import { sessions as listed, status, transcript as live } from "../../sources/desktop-data";
 import { liveSource } from "../../sources/live-source";
-import { contextCarriersForMessage, patchSessionMetadata, restoreContextPartsToInput, runRevertOperation, setContextObligatoryMessage } from "../../state/native-session-actions";
+import { contextCarriersForMessage, patchSessionMetadata, reconcileExternallyDeletedSession, restoreContextPartsToInput, runRevertOperation, setContextObligatoryMessage } from "../../state/native-session-actions";
 import { readSessionDescendants } from "../../state/read-session-descendants";
 import { captureRuntimeInstance, getRuntimeApiBaseUrl, getRuntimeKey } from "../../state/runtime-switch";
 import { dataUrlOf } from "../../ui/composer/attachments";
 import { defaultGoalBudget, sessionGoalIntro, setSessionGoal } from "../goals/goal-actions";
 import type { ChatData, ListedSession } from "./chat-data";
 import { answerForkProject } from "./chat-data";
+import { persistedTranscript } from "./persisted-transcript";
 
 const byDirectory = await Workspace.sessions();
 
@@ -173,7 +175,27 @@ export function createNativeChatData(): ChatData {
     },
     sessions: listedSessions,
     openSession: (sessionId) => Data.openSession(sessionId),
+    persisted: persistedTranscript,
     loadOlder: (sessionId) => Data.loadOlder(sessionId),
+    checkMessage: async (sessionId, messageId, directory) => {
+      try {
+        await opencodeClient.getSessionMessage(sessionId, messageId, directory ?? undefined);
+        return "exists";
+      } catch (error) {
+        return isOpencodeNotFound(error) ? "missing" : "unknown";
+      }
+    },
+    sessionMissing: async (sessionId, directory) => {
+      const runtimeKey = getRuntimeKey();
+      try {
+        await opencodeClient.getSession(sessionId, directory);
+      } catch (error) {
+        if (!(error instanceof Error) || !isOpencodeNotFound(error) || isLocationNotFoundError(error) || getRuntimeKey() !== runtimeKey) return;
+        persistedTranscript.forget(sessionId);
+        reconcileExternallyDeletedSession({ runtimeKey, directory, sessionId });
+        await Workspace.refreshSessions(directory);
+      }
+    },
     abort: (sessionId) => Data.abort(sessionId),
     source: liveSource(),
     contexts: loadContextRecords,

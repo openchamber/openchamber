@@ -12,9 +12,10 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import type { LoadContexts } from "../../chat/message-contexts";
 import type { TranscriptSource } from "../../sources/transcript-source";
 import type { ForkSessionExecution } from "../../ui/fork-session-dialog";
+import type { persistedTranscript } from "./persisted-transcript";
 import type { WorkStatusSources } from "./work-status-sections";
 
-export type OpenedSession = { session: string; loaded: boolean; hasOlder?: boolean; loadingOlder?: boolean };
+export type OpenedSession = { session: string; loaded: boolean; cacheOnly?: boolean; failed?: boolean; missing?: boolean; hasOlder?: boolean; loadingOlder?: boolean };
 
 export type ListedSession = SessionRow & { parentId?: string | null; directory?: string };
 
@@ -23,7 +24,10 @@ export type ChatData = {
   connectionError: Accessor<string | null>;
   sessions: Accessor<readonly ListedSession[]>;
   openSession: (sessionId: string) => void;
+  persisted?: typeof persistedTranscript;
   loadOlder?: (sessionId: string) => Promise<void>;
+  checkMessage?: (sessionId: string, messageId: string, directory: string | null) => Promise<"exists" | "missing" | "unknown">;
+  sessionMissing?: (sessionId: string, directory: string) => Promise<void>;
   abort: (sessionId: string) => Promise<void>;
   source: TranscriptSource;
   contexts?: LoadContexts;

@@ -385,6 +385,7 @@ export function createTranscriptStore(source: TranscriptSource) {
       scrollRequest.set({ index: row });
       return true;
     },
+    firstMessageId: () => messages[0]?.id ?? null,
     /** The message's first row, opening its folded turn when needed; -1 when the message is not loaded or has no row. */
     rowOfMessage(id: string): number {
       const at = index.get(id);

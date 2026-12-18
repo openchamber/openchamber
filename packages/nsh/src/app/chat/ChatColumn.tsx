@@ -22,18 +22,14 @@ import { useGitStore, useIsGitRepo } from "@/stores/useGitStore";
 import { useSnippetsStore } from "@/stores/useSnippetsStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { dismissLeadSuggestions, sendLeadReply } from "@/sync/session-lead";
-import { beginSessionVisit, endSessionVisitSoon, readVisitBaseline } from "@/sync/session-unread";
 
 import {
-  opensAtUnreadStart,
   readSessionScrollPosition,
-  rememberOutgoingSessionScrollPosition,
   sessionScrollKey,
   UNREAD_REPLY_TOP_GAP,
-  visitBaseline,
 } from "../../chat/open-position";
 import { createMessageContexts } from "../../chat/message-contexts";
-import { isLinkIdentifier, markMessageFocusShown, peekMessageFocus, settleMessageFocus, subscribeMessageFocus } from "../../chat/message-focus";
+import { isLinkIdentifier, subscribeMessageFocus } from "../../chat/message-focus";
 import { useProjectContextStore } from "../../chat/project-context";
 import { TAIL_RESERVE, Transcript, type TranscriptView } from "../../chat/Transcript";
 import type { Row } from "../../chat/rows";
@@ -75,12 +71,13 @@ import { SaveProjectPlanDialog } from "../../ui/save-project-plan-dialog";
 import { SnippetQuickCreateDialog } from "../../ui/snippet-quick-create-dialog";
 import { TimelineDialog } from "../../ui/timeline-dialog";
 import { toast } from "../../ui/toast";
-import { unreadReplyStart } from "../../ui/unread-reply-start";
 import { openParallelComposer } from "../composer/parallel-run";
 import { answerRunActions } from "../multirun/real-modules";
 import { answerForkProject, resolveParentSession, resolvePromptSession } from "./chat-data";
 import type { ChatData } from "./chat-data";
+import { createEntryPosition } from "./entry-position";
 import { createPromptNavigation } from "./prompt-navigation";
+import { createSessionLoadState, keepSavedHistory } from "./saved-history";
 import { createWorkStatusCard } from "./work-status-card";
 import { phoneSurface } from "../../host/phone-surface";
 
@@ -140,8 +137,6 @@ const loadSearchHits: SearchResults = async ({ query, sessionId, signal }): Prom
 };
 
 const digestRules = { empty: EMPTY_DIGEST_DRAFT, isDecided, keepDigestItems, sendsOnLastChoice };
-
-const REMEMBERED_OLDER_PAGES = 10;
 
 export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   const data = props.data;
@@ -239,99 +234,29 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
 
   let view: TranscriptView | null = null;
   let composer: ViewRef | null = null;
-  // `decided` turns true once the entry's position is resolved: until then the scroll
-  // position is the open's, not the reader's, and is not remembered on leaving.
-  let entry: { sessionId: string; key: string; decided: boolean; since: number | undefined; taken?: boolean; olderPages?: number; loadingOlder?: boolean } | null = null;
-
-  const enterEntry = (sessionId: string) => {
-    beginSessionVisit(sessionId);
-    const recorded = useGlobalSessionsStore.getState().entityById.has(sessionId) ? { baseline: readVisitBaseline(sessionId) } : null;
-    const row = data.sessions().find((candidate) => candidate.id === sessionId);
-    entry = { sessionId, key: sessionScrollKey(sessionId, props.directory), decided: false, since: visitBaseline(recorded, row) };
-  };
-
-  const leaveEntry = () => {
-    if (!entry) return;
-    endSessionVisitSoon(entry.sessionId);
-    if (!entry.decided || !view) return;
-    rememberOutgoingSessionScrollPosition(entry.key, view.atEnd(), view.anchor());
-  };
-
-  const showEntryPosition = () => {
-    const current = entry;
-    const shownView = view;
-    if (!current || !shownView || current.sessionId !== props.sessionId
-      || !timelineHasLayout() || !loaded() || transcript.rows().length === 0) return;
-    const link = peekMessageFocus(current.sessionId);
-    if (link) {
-      current.decided = true;
-      current.taken = true;
-      const row = link.messageId === null ? -1 : transcript.rowOfMessage(link.messageId);
-      if (row >= 0) {
-        // React gives linked messages the same clearance below the top fade as unread replies.
-        transcript.scrollToRowAt(row, UNREAD_REPLY_TOP_GAP);
-        markMessageFocusShown(link);
-      } else {
-        transcript.scrollToEnd();
-      }
-      settleMessageFocus(link);
-      return;
-    }
-    if (current.decided) return;
-    const row = data.sessions().find((candidate) => candidate.id === current.sessionId);
-    const working = transcript.busy() || row?.busy === true;
-    const unread = unreadReplyStart(transcript.unreadReply(current.since, working), transcript.indexOfRowKey);
-    const remembered = readSessionScrollPosition(current.key);
-    if (unread) {
-      current.decided = true;
-      void shownView.endPosition().then((end) => {
-        if (entry !== current || current.taken) return;
-        if (opensAtUnreadStart(unread.index, end)) shownView.scrollToRow(unread.index, UNREAD_REPLY_TOP_GAP);
-        else if (remembered && transcript.indexOfAnchor(remembered) >= 0) shownView.holdAnchor(remembered);
-      });
-      return;
-    }
-    const index = remembered ? transcript.indexOfAnchor(remembered) : -1;
-    if (current.loadingOlder) return;
-    const reload = data.loadOlder;
-    if (remembered && index < 0 && reload && data.opened().hasOlder === true && (current.olderPages ?? 0) < REMEMBERED_OLDER_PAGES) {
-      current.olderPages = (current.olderPages ?? 0) + 1;
-      current.loadingOlder = true;
-      void reload(current.sessionId).catch(() => undefined).then(() => {
-        current.loadingOlder = false;
-        if (entry === current && !current.taken && !current.decided) showEntryPosition();
-      });
-      return;
-    }
-    current.decided = true;
-    if (remembered && index >= 0) shownView.holdAnchor(remembered);
-    else void shownView.endPosition();
-  };
-
-  // React's useChatTimelineScroll takeViewport: a pending entry position no longer applies.
-  const takeEntryViewport = () => {
-    if (!entry) return;
-    entry.decided = true;
-    // A pending unread-reply measurement (showEntryPosition) must not move the view afterwards.
-    entry.taken = true;
-  };
+  const entry = createEntryPosition({
+    data, transcript, hasOlder, loaded,
+    sessionId: () => props.sessionId,
+    directory: () => props.directory,
+    view: () => view,
+    hasLayout: timelineHasLayout,
+  });
 
   // A local send or an explicit jump takes precedence over a pending unread measurement.
   const resumeLatest = () => {
-    takeEntryViewport();
+    entry.takeViewport();
     transcript.scrollToEnd();
   };
 
-  const loadOlder = data.loadOlder;
-  const history = loadOlder ? {
+  const history = data.loadOlder ? {
     hasOlder,
     loading: loadingOlder,
     testID: part("load-older"),
     loadOlder: () => {
       const sessionId = props.sessionId;
       if (!sessionId || !hasOlder() || loadingOlder()) return;
-      takeEntryViewport();
-      void loadOlder(sessionId).catch((error) => console.warn("[history] Could not load older messages:", error));
+      entry.takeViewport();
+      void entry.loadOlder(sessionId).catch((error) => console.warn("[history] Could not load older messages:", error));
     },
   } : undefined;
 
@@ -390,7 +315,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     });
     return (
       <Transcript
-        onUserScroll={takeEntryViewport}
+        onUserScroll={entry.takeViewport}
         store={transcript}
         phone={phoneSurface()}
         expandTables={!phoneSurface()}
@@ -429,12 +354,11 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
 
   transcript.follow();
   cleanup(() => {
-    leaveEntry();
-    // A pending entry scroll (showEntryPosition's then) must not reach a disposed store.
-    entry = null;
+    entry.close();
     transcript.dispose();
   });
 
+  keepSavedHistory({ data, transcript, opened, loaded, sessionId: () => props.sessionId, directory: () => props.directory });
   effect(() => {
     const sessionId = props.sessionId;
     if (sessionId && untracked(opened) !== sessionId) untracked(() => data.openSession(sessionId));
@@ -444,18 +368,19 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     if (!current || current !== props.sessionId || current === shown) return;
     shown = current;
     untracked(() => {
-      leaveEntry();
-      enterEntry(current);
+      entry.enter(current);
       view?.resetPosition();
       transcript.open();
     });
   });
   effect(() => {
-    if (!timelineHasLayout() || !loaded() || transcript.rows().length === 0) return;
-    const frame = requestAnimationFrame(() => untracked(showEntryPosition));
+    transcript.rows();
+    data.opened().cacheOnly;
+    if (!timelineHasLayout() || !loaded()) return;
+    const frame = requestAnimationFrame(() => untracked(entry.show));
     return () => cancelAnimationFrame(frame);
   });
-  effect(() => subscribeMessageFocus(() => untracked(showEntryPosition)));
+  effect(() => subscribeMessageFocus(() => untracked(entry.show)));
   effect(() => {
     if (!hasSession() && props.onAutoOpenDraft && !data.connectionError()) untracked(() => props.onAutoOpenDraft?.());
   });
@@ -492,6 +417,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     };
   });
 
+  const load = createSessionLoadState({ data, loaded, sessionId: () => props.sessionId });
   const placeholder = memo(() => resolveSessionPlaceholder({
     testID: part("placeholder"),
     draftOpen: false,
@@ -500,16 +426,11 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     isDesktopExpandedInput: expandedInput(),
     isSessionHydrating: !loaded(),
     messageCount: empty() ? 0 : 1,
-    showsCachedRows: false,
+    showsCachedRows: data.opened().cacheOnly === true,
     sessionIsWorking: working(),
     spaceStopped: false,
     effectiveSessionDirectory: props.directory ?? undefined,
-    loadStatus: loaded() ? "ready" : "loading",
-    authSessionExpired: false,
-    retrySessionLoad: () => {
-      const sessionId = props.sessionId;
-      if (sessionId) data.openSession(sessionId);
-    },
+    ...load(),
   }));
   const showsPlaceholder = memo(() => placeholder() !== null && placeholder() !== undefined);
   let firstFrameReported = false;
@@ -553,7 +474,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     const runtimeBase = getRuntimeApiBaseUrl();
     return { sessionId, directory, actions, isCurrent: () => runtimeIsCurrent()
       && getRuntimeApiBaseUrl() === runtimeBase && props.sessionId === sessionId
-      && props.directory === directory && entry?.sessionId === sessionId };
+      && props.directory === directory && entry.sessionId() === sessionId };
   };
   const forkFromTimeline = async (sessionId: string, messageId: string) => {
     const scope = actionScope();
@@ -904,7 +825,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
                   scrollNode={searchScrollNode}
                   searchResults={loadSearchHits}
                   focusRequest={search()?.request ?? 0}
-                  onTakeViewport={takeEntryViewport}
+                  onTakeViewport={entry.takeViewport}
                   onClose={() => search.set(null)}
                 />
               </View>
