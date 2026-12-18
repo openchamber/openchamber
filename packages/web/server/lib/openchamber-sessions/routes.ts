@@ -30,7 +30,7 @@ import { worktreeSetupOf } from '../projects/worktree-setup.js';
 import { createArchiveStore } from './archive-store.js';
 import { createOpenCodeSessionArchive, createSessionArchive, registerArchivedSessionDeleteRoute } from './session-archive.js';
 import { applyForkInheritance, listForkMessages } from './fork-inheritance.js';
-import { createOpenCodeClient as defaultCreateOpenCodeClient } from './opencode-client.js';
+import { assertOpenCodeDirectoryTrusted, createOpenCodeClient as defaultCreateOpenCodeClient, type DirectoryTrustCheck } from './opencode-client.js';
 import { createSessionMetadataStore, createOpenCodeSessionMetadata, isSessionNotFound, type SessionMetadata, type MetadataDecider } from './session-metadata-store.js';
 import { compareAndSetSessionMetadata, registerConditionalMetadataRoute, setSessionMetadata } from './session-metadata-route.js';
 import { createSession, type CreateSessionOptions } from './create-session.js';
@@ -144,7 +144,7 @@ export interface SessionServiceDependencies {
   validateWorktreeDirectory?: typeof validateWorktreeDirectoryDefault;
   resolveAutoSelection?: ReturnType<typeof createRoutingRuntime>['resolveAutoSelection'] | null;
   isAutoReady?: (() => Promise<boolean>) | null;
-  readProjectSetup?: ((projectID: string) => Promise<WorktreeSetupInput>) | null;
+  readProjectSetup?: ((projectID: string) => Promise<WorktreeSetupInput>) | null; isOpenCodeDirectoryTrusted?: DirectoryTrustCheck | null;
 }
 
 export interface SessionCreatedEvent {
@@ -607,7 +607,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     validateWorktreeDirectory = validateWorktreeDirectoryDefault,
     resolveAutoSelection = null,
     isAutoReady = null,
-    readProjectSetup = null,
+    readProjectSetup = null, isOpenCodeDirectoryTrusted = null,
   } = dependencies;
 
   if ((!injectedArchiveStore || !injectedSessionMetadataStore) && !dataDir) {
@@ -1085,7 +1085,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     }
 
     if (waitForOpenCodeReady) await waitForOpenCodeReady(10_000, 250);
-
+    await assertOpenCodeDirectoryTrusted(resolvedDirectory.directory, isOpenCodeDirectoryTrusted);
     const projectPath = resolvedDirectory.projectPath ?? resolvedDirectory.directory;
     const verifyPromptedModel = prompt !== null && model !== null && !isAutoModel(model);
     const validatedModel = (prompt || model) && (!verifyPromptedModel || pullRequestInput || worktreeInput)
@@ -1152,6 +1152,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
       if (setupStillRunning) {
         throw new OpenChamberControlError(`The project's setup commands are still running in ${checkoutRoot}, so no session started there. Retry in that folder once they finish`, 503);
       }
+      if (sessionDirectory !== resolvedDirectory.directory) await assertOpenCodeDirectoryTrusted(sessionDirectory, isOpenCodeDirectoryTrusted);
       client = clientFor(sessionDirectory);
       const promptedModel = verifyPromptedModel
         ? await validateRequestedSelection({
@@ -1309,14 +1310,9 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
         throw new OpenChamberControlError(resolvedDirectory.error, resolvedDirectory.status || 400);
       }
       directory = resolvedDirectory.directory;
+      await assertOpenCodeDirectoryTrusted(directory, isOpenCodeDirectoryTrusted);
       if (waitForOpenCodeReady) await waitForOpenCodeReady(10_000, 250);
-
-      await validateRequestedSelection({
-        directory,
-        requestedModel,
-        requestedAgent: asNonEmptyString(payload.agent),
-        requestedVariant: asNonEmptyString(payload.variant),
-      });
+      await validateRequestedSelection({ directory, requestedModel, requestedAgent: asNonEmptyString(payload.agent), requestedVariant: asNonEmptyString(payload.variant) });
 
       const baseUrl = openCodeBaseUrl();
       const authHeaders = getOpenCodeAuthHeaders();
