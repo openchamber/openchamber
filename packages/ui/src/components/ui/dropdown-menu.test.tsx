@@ -254,6 +254,15 @@ test('a context submenu gives the caller ref and the overlay scrollbar the popup
       </ContextMenuContent>
     </ContextMenu>
   );
+  const resizes = new Map<Element, (() => void)[]>();
+  globalThis.ResizeObserver = class implements ResizeObserver {
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe(target: Element) {
+      resizes.set(target, [...(resizes.get(target) ?? []), () => this.callback([], this)]);
+    }
+    unobserve() {}
+    disconnect() {}
+  };
   await act(async () => root.render(<Menu subOpen />));
   const popup = document.querySelector<HTMLElement>('[data-slot="dropdown-menu-sub-content"]');
   expect(popup !== null).toBe(true);
@@ -262,7 +271,9 @@ test('a context submenu gives the caller ref and the overlay scrollbar the popup
   expect(calls[0] === popup).toBe(true);
   // PopupOverlayScrollbar sizes its frame from the scroller; without one the frame keeps no inline size.
   const frame = popup!.parentElement!.querySelector('.pointer-events-none.absolute');
-  expect(frame?.getAttribute('style') ?? '').toContain('width');
+  Object.defineProperty(popup, 'offsetWidth', { value: 175 });
+  await act(async () => { resizes.get(popup!)?.forEach(resize => resize()); });
+  expect(frame?.getAttribute('style') ?? '').toContain('width: 175px');
 
   await act(async () => root.render(<Menu subOpen={false} />));
   await act(async () => { await dom.happyDOM.waitUntilComplete(); });

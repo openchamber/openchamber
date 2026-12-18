@@ -28,7 +28,7 @@ interface UseContextPanelSpringParams {
   sizeFromDragRef: React.RefObject<boolean>;
 }
 
-export interface ContextPanelSpringHandle {
+interface ContextPanelSpringHandle {
   stopFlight: (releaseHold?: boolean) => void;
   snapForDragStart: (size: number) => void;
   snapAfterDrag: (finalSize: number, open: boolean) => void;

@@ -1261,7 +1261,7 @@ describe('workflow runtime', () => {
     await waitFor(() => agents.reports.length === 2);
 
     const status = await act('workflow.status', { runId });
-    expect(status).toMatchObject({ state: 'failed', error: 'early' });
+    expect(status).toMatchObject({ state: 'failed', error: "early (line 3, column 25)\n3 | if (a === 'stop') throw new Error('early')" });
     expect(status.agents.filter((agent) => agent.state === 'completed').map((agent) => agent.label).sort()).toEqual(['A', 'B', 'C']);
   });
 
@@ -1559,7 +1559,7 @@ describe('durable workflow runs', () => {
       return status.questions.length === 1 ? status : null;
     });
     await runtime.answer({ runId, key: waiting.questions[0].key, note: 'yes' });
-    expect(await finished(runId)).toMatchObject({ state: 'failed', error: 'flaky failed' });
+    expect(await finished(runId)).toMatchObject({ state: 'failed', error: "flaky failed (line 6, column 31)\n6 | if (out === null) throw new Error('flaky failed')" });
 
     await runtime.resume({ runId });
     await waitFor(async () => (await act('workflow.status', { runId })).state === 'completed');

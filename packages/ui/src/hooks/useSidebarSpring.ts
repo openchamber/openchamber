@@ -15,7 +15,7 @@ interface UseSidebarSpringParams {
   onSettledClosed: () => void;
 }
 
-export interface SidebarSpringHandle {
+interface SidebarSpringHandle {
   snapForDragStart: (width: number) => void;
 }
 

@@ -104,7 +104,7 @@ export class PanelSpring {
   }
 }
 
-export type FrameJob = (dt: number) => boolean;
+type FrameJob = (dt: number) => boolean;
 
 interface FrameEntry {
   job: FrameJob;
@@ -113,7 +113,7 @@ interface FrameEntry {
   next: FrameEntry | undefined;
 }
 
-export type FrameSchedule = (callback: (time: number) => void) => () => void;
+type FrameSchedule = (callback: (time: number) => void) => () => void;
 
 export const createFrameLoop = (schedule: FrameSchedule = onNextFrame) => {
   let head: FrameEntry | undefined;

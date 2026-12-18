@@ -58,6 +58,7 @@ const location = { directory: DIRECTORY, project: { id: 'project', directory: DI
 const responseFor = (input: RequestInfo | URL) => {
   const path = new URL(input instanceof Request ? input.url : input.toString(), 'http://localhost/').pathname;
   if (path === '/api/config/settings') return Response.json({ projects: [{ id: 'project', path: DIRECTORY }] });
+  if (path === '/api/fs/git-dirs') return Response.json({ repositories: [], complete: true });
   if (path === '/api/config/skills') {
     const url = new URL(input instanceof Request ? input.url : input.toString(), 'http://localhost/');
     const directory = url.searchParams.get('directory') ?? '';
@@ -146,7 +147,11 @@ const { setOptimisticRefs } = await import('@/sync/session-actions');
 
 const sdk = OpenCode.make({ baseUrl: 'https://sync.test', fetch: async (request) => responseFor(request) });
 // SAFETY: Same minimal offline runtime as sibling composer integration tests.
-const runtimeAPIs = { runtime: { platform: 'web', isDesktop: false, isVSCode: false }, sourceControl: {} } as RuntimeAPIs;
+const runtimeAPIs = {
+  runtime: { platform: 'web', isDesktop: false, isVSCode: false },
+  sourceControl: {},
+  git: { checkIsGitRepository: async (_directory: string): Promise<boolean> => false },
+} as RuntimeAPIs;
 const session = (id: string, title: string, archived = false): Session => ({
   id, title, directory: DIRECTORY, projectID: 'project', cost: 0,
   tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
@@ -817,6 +822,11 @@ test('voice stays with the original session and waits for actual microphone inpu
   useConfigStore.setState({ dictationEnabled: true, sttLocalModel: '', sttProvider: 'local' });
   try {
     await withComposer(async ({ sessionId, container }) => {
+      const store = getSyncChildStores().ensureChild(DIRECTORY, { bootstrap: false });
+      await act(async () => {
+        store.setState({ session: [session(sessionId, 'Composer session')], sessionTotal: 1 });
+        useSelectionStore.getState().pickSessionModel(sessionId, 'provider', 'model');
+      });
       const form = container.querySelector('form')!;
       await act(async () => window.dispatchEvent(new CustomEvent('openchamber:dictation-toggle', { detail: { composer: form, startOnly: true } })));
       const owner = () => useConversationOwner.getState().owner;
@@ -836,8 +846,8 @@ test('voice stays with the original session and waits for actual microphone inpu
       expect(transfer?.disabled).toBe(false);
       expect(transfer?.closest('.oc-dictation-overlay')).toBeTruthy();
       const destination = transfer?.previousElementSibling;
-      expect(destination?.textContent).toBe('Session:Untitled Session');
-      expect(destination?.getAttribute('aria-label')).toBe('Open session: Untitled Session');
+      expect(destination?.textContent).toBe('Session:Composer session');
+      expect(destination?.getAttribute('aria-label')).toBe('Open session: Composer session');
       await act(async () => { frame(1); frame(1); frame(1); });
       expect(transfer?.disabled).toBe(true);
       await act(async () => {
@@ -849,8 +859,6 @@ test('voice stays with the original session and waits for actual microphone inpu
       expect(restart.mock.calls[0][2].localVocabulary).toBe('');
       expect(useSessionUIStore.getState().currentSessionId).toBe(other);
       const { browserVoiceService } = await import('@/lib/voice/browserVoiceService');
-      const { getSyncChildStores } = await import('@/sync/sync-refs');
-      const store = getSyncChildStores().getChild(DIRECTORY)!;
       const spoken: string[] = [];
       let finish: (() => void) | undefined;
       const speech = spyOn(browserVoiceService, 'speakText').mockImplementation(async (text, _language, end) => {

@@ -71,9 +71,10 @@ test('a failing referenced build still reports independent errors and global tes
       });
       const output = result.stdout + result.stderr;
       assert.ok(result.status > 0, output);
-      assert.equal(output.match(/TS2322/g)?.length, 3, output);
-      assert.match(output, /alone\.ts/);
-      assert.match(output, /input\.test\.ts/);
+      const diagnostics = output.split(/\r?\n/).filter((line) => !line.startsWith('::error') && line.includes('TS2322'));
+      assert.equal(diagnostics.length, 3, output);
+      assert.equal(diagnostics.filter((line) => line.includes('alone.ts')).length, 1, output);
+      assert.equal(diagnostics.filter((line) => line.includes('input.test.ts')).length, 2, output);
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

@@ -1,7 +1,6 @@
 import { create } from 'zustand';
 
-export const voiceTabs = ['voice', 'recognition', 'speech'] as const;
-type VoiceTab = typeof voiceTabs[number];
+type VoiceTab = 'voice' | 'recognition' | 'speech';
 export const useVoiceTab = create<{ tab: VoiceTab; setTab: (tab: VoiceTab) => void }>(set => ({
     tab: 'voice',
     setTab: tab => set({ tab }),
