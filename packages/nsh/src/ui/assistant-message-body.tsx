@@ -83,10 +83,10 @@ const noop = () => undefined;
 const noopAsync = async () => undefined;
 const inlineActions = "mt-2 mb-1 flex-row items-center gap-1.5";
 
-export function ErrorContent(props: Pick<AssistantMessageBodyProps, "errorMessage" | "errorResponseBody" | "testID"> & Partial<Pick<AssistantMessageBodyProps, "onShowPopup">>) {
+export function ErrorContent(props: Pick<AssistantMessageBodyProps, "errorMessage" | "errorResponseBody" | "testID"> & Partial<Pick<AssistantMessageBodyProps, "onShowPopup">> & { afterText?: boolean }) {
   return (
     <FadeInOnReveal>
-      <View testID={props.testID ? `${props.testID}-error` : undefined} class="relative mt-3 max-w-full rounded-2xl bg-status-info/10 px-4 py-3">
+      <View testID={props.testID ? `${props.testID}-error` : undefined} class={`relative max-w-full rounded-2xl bg-status-info-background px-4 py-3 ${props.afterText ? "mt-2" : "mt-3"}`}>
         <View class="flex-row items-center gap-3">
           <Icon name="information" class="size-4 shrink-0 text-status-info" />
           <View class="min-w-0 flex-1">
@@ -128,6 +128,24 @@ export function AssistantMessageBody(props: AssistantMessageBodyProps) {
   const splitActions = select(useUIStore, (state) => state.showSplitAssistantMessageActions);
   const ttsEnabled = select(useConfigStore, (state) => state.showMessageTTSButtons);
   const standalone = () => splitActions() && canCopy() && !peek() && !hasFooter();
+  const continuationSpacing = () => {
+    const from = props.slice?.from;
+    if (!from?.offset) return "";
+    const first = visibleParts().find((entry) => entry.id === from.partId);
+    if (first?.type !== "text") return "";
+    const text = first.text.slice(from.offset);
+    if (isInvisibleText(text)) return "";
+    return /^ {0,3}#{1,6} /.test(text) ? "pt-5" : "pt-[10.4px]";
+  };
+  const errorFollowsText = () => {
+    const parts = visibleParts();
+    const from = props.slice?.from;
+    const start = from ? parts.findIndex((entry) => entry.id === from.partId) : 0;
+    if (start < 0 || standalone()) return false;
+    const last = parts.slice(start).findLast((entry) => entry.type !== "file");
+    if (last?.type !== "text") return false;
+    return !from || last.id !== from.partId || !isInvisibleText(last.text.slice(from.offset));
+  };
   const lastText = () => standalone() ? visibleParts().findLastIndex(({ type }) => type === "text") : -1;
   const onCopyFooter = () => props.onCopyTurn ?? props.onCopyMessage;
   const messageButtons = () => (
@@ -169,9 +187,9 @@ export function AssistantMessageBody(props: AssistantMessageBodyProps) {
             sourceSessionId={props.sessionId ?? null} worktreeProjectDirectory={props.sessionProjectRef?.path ?? null}
             submitting={props.fork.submitting} onConfirm={props.fork.onConfirm} />
         ) : null}
-        <View class="overflow-hidden text-foreground/90">
+        <View class={`overflow-hidden text-foreground/90 ${continuationSpacing()}`}>
           {renderedParts()}
-          {props.errorMessage && isSliceEnd() ? <ErrorContent errorMessage={props.errorMessage} errorResponseBody={props.errorResponseBody} onShowPopup={props.onShowPopup} testID={props.testID} /> : null}
+          {props.errorMessage && isSliceEnd() ? <ErrorContent errorMessage={props.errorMessage} errorResponseBody={props.errorResponseBody} onShowPopup={props.onShowPopup} testID={props.testID} afterText={errorFollowsText()} /> : null}
         </View>
         {isSliceEnd() ? <MessageFilesDisplay files={props.parts} onShowPopup={props.onShowPopup} /> : null}
         {standalone() && isSliceEnd() && lastText() < 0 ? <View class={inlineActions}>{messageButtons()}</View> : null}
