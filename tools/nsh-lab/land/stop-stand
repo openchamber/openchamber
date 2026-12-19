@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Stop the `opencode serve` processes a test stand left behind: `stop-stand FOLDER [...]`.
+"""Stop the `opencode serve` and scripted model processes a test stand left behind: `stop-stand FOLDER [...]`.
 
 A stand's server starts OpenCode outside its own process group, so killing the stand leaves OpenCode
-running. Each one keeps inotify instances; when the account runs out, every new OpenCode hangs.
+running. The scripted model (`fixture-provider.mjs`) stays the same way. Each one keeps inotify instances; when the account runs out, every new OpenCode hangs.
 Only a process whose HOME lies in one of the folders is stopped. Stop the stand itself first.
 --orphans leaves alone the ones whose parent still runs.
 """
@@ -19,12 +19,14 @@ def servers(folders, orphans):
     for process in Path("/proc").glob("[0-9]*"):
         with contextlib.suppress(OSError):
             words = (process / "cmdline").read_bytes().split(b"\0")
-            if b"serve" not in words or not any(Path(os.fsdecode(word)).name == "opencode" for word in words[:2]):
+            opencode = b"serve" in words and any(Path(os.fsdecode(word)).name == "opencode" for word in words[:2])
+            if not opencode and not any(word.endswith(b"/scripts/perf/fixture-provider.mjs") for word in words[:3]):
                 continue
             home = next((Path(os.fsdecode(item[5:])) for item in (process / "environ").read_bytes().split(b"\0")
                          if item.startswith(b"HOME=")), None)
             fields = (process / "stat").read_text().rsplit(")", 1)[1].split()
-            if home and any(folder in home.parents or folder == home for folder in folders) and (not orphans or fields[1] == "1"):
+            place = home if opencode else Path(os.fsdecode(next(word for word in words if word.endswith(b"fixture-provider.mjs"))))
+            if place and any(folder in place.parents or folder == place for folder in folders) and (not orphans or fields[1] == "1"):
                 yield int(process.name), fields[19]
 
 
@@ -40,7 +42,7 @@ def main():
         for process, _ in found:
             with contextlib.suppress(ProcessLookupError):
                 os.kill(process, number)
-                print(f"stopped OpenCode {process}")
+                print(f"stopped {process}")
         for _ in range(30):
             if not any(item in found for item in servers(folders, orphans)):
                 break

@@ -982,7 +982,7 @@
     },
     "land/stop-stand": {
       "executable": true,
-      "sha256": "3911523db25186781297fa105b24445fda476bd83d9ffb9d43656529a51f6b9b"
+      "sha256": "4751667f349fcaedd2982df6d3b9da97f2019e8c009a38d16cf44693cbb5e779"
     },
     "land/worker.sh": {
       "executable": true,
