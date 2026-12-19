@@ -337,7 +337,7 @@ export function createGitHubAccounts({ createOctokit, events, fetch: fetchImpl, 
     try {
       return await status({ instance });
     } catch (error) {
-      if (!(error instanceof Error) || !hasFailureFields(error) || error.kind !== 'temporarily-unavailable') throw error;
+      if (!hasFailureFields(error) || error.kind !== 'temporarily-unavailable' || !(error instanceof Error)) throw error;
       return { provider: 'github', instance, status: 'temporarily-unavailable', connected: false, accounts: [], message: error.message };
     }
   };
