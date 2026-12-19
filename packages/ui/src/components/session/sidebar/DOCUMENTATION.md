@@ -1835,9 +1835,16 @@ rest it is as quiet as the button was.
   block of rows right under it, those rows are clipped above a moving boundary
   and every row after them slides with it. A closed block is drawn as inert
   ghost rows at its old place until the motion ends; rows sliding in from past
-  the virtual range stay mounted meanwhile. The block also fades: closing rows
-  are gone by 60% of the motion, and an opening row comes up as the boundary
-  uncovers it, solid once half of it shows. Clipped at full strength, a
+  the virtual range stay mounted meanwhile. Both cover only the rows on screen
+  when the header is clicked. They used to reach a viewport above and two below,
+  which mounted more rows than a still list ever shows, each with its own menus
+  and tooltips. Nothing is prepared past the viewport, so a scroll during the
+  motion ends it at once and the list shows its final rows: kept running, it
+  left a blank strip where closing rows were never drawn, and rows mounted by
+  the scroll overlapped the ones still sliding. A scroll event that leaves the
+  position unchanged does not end it. The block also
+  fades: closing rows are gone by 60% of the motion, and an opening row comes
+  up as the boundary uncovers it, solid once half of it shows. Clipped at full strength, a
   closing row stayed legible until the rows sliding up cut through it, which
   read as old content lingering over the new. An opening fade on a clock of
   its own (clear for the first 20%) left the first rows under the header
