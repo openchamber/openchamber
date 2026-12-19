@@ -8,6 +8,7 @@ import { WorkStatusSubagentsSection } from './WorkStatusSubagentsSection';
 import { WorkStatusWorkflowsSection } from './WorkStatusWorkflowsSection';
 import { WorkStatusTasksSection } from './WorkStatusTasksSection';
 import { WorkStatusMcpSection } from './WorkStatusMcpSection';
+import { WorkStatusOpenDecisionsSection } from './WorkStatusOpenDecisionsSection';
 import { WorkStatusPinnedSection } from './WorkStatusPinnedSection';
 import { WorkStatusContextSection } from './WorkStatusContextSection';
 import { WorkStatusExtensionSection } from './WorkStatusExtensionSection';
@@ -35,6 +36,7 @@ export const WorkStatusSectionList: React.FC<{
     tasks: <WorkStatusTasksSection sessionId={sessionId} />,
     workflows: <WorkStatusWorkflowsSection sessionId={sessionId} directory={directory} />,
     mcp: <WorkStatusMcpSection sessionId={sessionId} directory={directory} />,
+    openDecisions: <WorkStatusOpenDecisionsSection sessionId={sessionId} directory={directory} visible={visible} />,
     pinned: <WorkStatusPinnedSection sessionId={sessionId} directory={directory} />,
     contextSources: <WorkStatusContextSection sessionId={sessionId} directory={directory} visible={visible} />,
   } satisfies Record<Exclude<WorkStatusSectionId, 'session' | 'repository'>, React.ReactNode>;

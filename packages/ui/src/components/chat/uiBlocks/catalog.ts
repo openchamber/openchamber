@@ -607,6 +607,23 @@ export function answeringFrame(root: BlockValue, extensions: ExtensionBlocks): s
   return found;
 }
 
+export const asksSomethingOf = (root: BlockValue, extensions: ExtensionBlocks): boolean => (
+  blockFields(root).length > 0 || blockButtonCount(root) > 0 || answeringFrame(root, extensions) !== null
+);
+
+export function askingTitle(root: BlockValue, extensions: ExtensionBlocks): string | null {
+  let title: string | null = null;
+  let found = false;
+  eachNode(root, (node, cardTitle) => {
+    if (found) return;
+    const field = fieldOf(node);
+    if (!field && node.typeName !== 'Button' && !extensions.get(node.typeName)?.answers) return;
+    found = true;
+    title = cardTitle.trim() || (field ? (field.label !== field.name ? field.label : field.name) : null);
+  });
+  return title;
+}
+
 export type BlockPath = string;
 export const blockPath = (parent: BlockPath, index: number): BlockPath => (parent ? `${parent}/${index}` : String(index));
 

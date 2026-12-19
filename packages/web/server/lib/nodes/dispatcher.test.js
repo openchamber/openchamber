@@ -60,8 +60,10 @@ const conflicts = new Set();
 const onHub = new Set();
 const confirmed = new Map();
 
+const bounded = [];
 const requester = {
-  request: (_nodeId, { method, path, headers, body }) => new Promise((resolve, reject) => {
+  request: (_nodeId, { method, path, headers, body, signal }) => new Promise((resolve, reject) => {
+    if (signal) bounded.push(path);
     const request = http.request({ host: '127.0.0.1', port: machineServer.address().port, method, path, headers }, (response) => {
       resolve({ status: response.statusCode, headers: response.headers, body: response });
     });
@@ -119,6 +121,14 @@ const send = async (path, { method = 'GET', headers = {}, body } = {}) => {
 const key = (machinePath, nodeId = NODE) => nodeKeyOf(nodeId, machinePath);
 
 describe('routing', () => {
+  it('bounds the open pages snapshot of a machine and no other read', async () => {
+    bounded.length = 0;
+    const directory = encodeURIComponent(key('/Users/me/project'));
+    await send(`/api/openchamber/render/later?directory=${directory}&sessionId=ses_1`);
+    await send(`/api/file/list?directory=${directory}`);
+    expect(bounded).toEqual([expect.stringMatching(/^\/api\/openchamber\/render\/later\?/)]);
+  });
+
   it('leaves a request that names no machine to the host', async () => {
     const answer = await send('/api/session?directory=/Users/me/project');
     expect(answer.status).toBe(299);

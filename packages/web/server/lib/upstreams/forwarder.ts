@@ -181,6 +181,7 @@ export interface ForwardOptions {
   body?: Buffer | null;
   adaptJson?: ((payload: JsonValue) => JsonValue) | null;
   rewriteAnswer?: (() => Transform) | null;
+  timeoutMs?: number | undefined;
 }
 
 interface ForwardTarget {
@@ -373,6 +374,12 @@ export function createUpstreamForwarder({ connections = null, requester = null, 
     finish('done');
   };
 
+  const boundedRead = (res: Response, timeoutMs: number) => {
+    const clientGone = new AbortController();
+    res.on('close', () => { if (!res.writableFinished) clientGone.abort(); });
+    return AbortSignal.any([clientGone.signal, AbortSignal.timeout(timeoutMs)]);
+  };
+
   const settleOnce = <Outcome,>(resolve: (value: Outcome) => void, reject: (error: Error) => void) => {
     let settled = false;
     const settle = <Value,>(fn: (value: Value) => void) => (value: Value) => {
@@ -433,7 +440,19 @@ export function createUpstreamForwarder({ connections = null, requester = null, 
     }
     const body = replaced ?? (hasBody(req) ? req : null);
     const { finish, fail } = settleOnce<ForwardOutcome>(resolve, reject);
-    sender.request(id, { method: req.method ?? 'GET', path: `${innerPath}${search}`, headers, body }).then(async (answer) => {
+    const signal = options.timeoutMs ? boundedRead(res, options.timeoutMs) : undefined;
+    signal?.addEventListener('abort', () => {
+      if (res.destroyed) finish('done');
+      else fail(policy.errors.timedOut());
+    }, { once: true });
+    const request = { method: req.method ?? 'GET', path: `${innerPath}${search}`, headers, body };
+    sender.request(id, signal ? { ...request, signal } : request).then(async (answer) => {
+      if (signal?.aborted) {
+        answer.body.on('error', () => undefined);
+        answer.body.destroy();
+        return;
+      }
+      signal?.addEventListener('abort', () => answer.body.destroy(), { once: true });
       try {
         const credentialAccepted = answer.status === 401 && Boolean(await auth.accepts?.(id, credential));
         deliver({ statusCode: answer.status, headers: answer.headers, body: answer.body, credentialAccepted }, res, innerPath, options, finish, fail);

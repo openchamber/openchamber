@@ -21,13 +21,33 @@ export const laterPagesUpdatedEventSchema = z.object({
 
 export type LaterPagesUpdatedEvent = z.infer<typeof laterPagesUpdatedEventSchema>;
 
+type LaterPagesRead = 'loading' | 'loaded' | 'failed';
+
 type LaterPagesState = {
   bySession: ReadonlyMap<string, readonly LaterPage[]>;
+  host: LaterPagesRead;
+  machine: ReadonlyMap<string, LaterPagesRead>;
 };
 
 const NONE: ReadonlyMap<string, readonly LaterPage[]> = new Map();
+const NO_READS: ReadonlyMap<string, LaterPagesRead> = new Map();
+const NO_PAGES: readonly LaterPage[] = [];
 
-const useLaterPagesStore = create<LaterPagesState>(() => ({ bySession: NONE }));
+const useLaterPagesStore = create<LaterPagesState>(() => ({ bySession: NONE, host: 'loading', machine: NO_READS }));
+
+export const setLaterPagesHostRead = (read: LaterPagesRead): void => {
+  if (read === 'loading' && useLaterPagesStore.getState().host === 'loaded') return;
+  useLaterPagesStore.setState({ host: read });
+};
+
+export const setLaterPagesMachineRead = (sessionID: string, read: LaterPagesRead | null): void => {
+  const current = useLaterPagesStore.getState().machine;
+  if (current.get(sessionID) === (read ?? undefined) || (read === 'loading' && current.get(sessionID) === 'loaded')) return;
+  const next = new Map(current);
+  if (read) next.set(sessionID, read);
+  else next.delete(sessionID);
+  useLaterPagesStore.setState({ machine: next.size === 0 ? NO_READS : next });
+};
 
 const appliedRevisions = new Map<string, number>();
 const remoteSessions = new Set<string>();
@@ -67,9 +87,18 @@ export const useLaterPage = (sessionID: string, callID: string): LaterPage | und
   useLaterPagesStore((state) => (sessionID ? state.bySession.get(sessionID)?.find((page) => page.callID === callID) : undefined))
 );
 
+export const useLaterPages = (sessionID: string): readonly LaterPage[] => (
+  useLaterPagesStore((state) => (sessionID ? state.bySession.get(sessionID) : undefined) ?? NO_PAGES)
+);
+
+export const useLaterPagesRead = (sessionID: string, machine: boolean): LaterPagesRead => (
+  useLaterPagesStore((state) => (machine ? state.machine.get(sessionID) ?? 'loading' : state.host))
+);
+
 export const resetLaterPagesForRuntimeSwitch = (): void => {
   remoteSessions.clear();
   appliedRevisions.clear();
   snapshotRevision = -1;
+  useLaterPagesStore.setState({ host: 'loading', machine: NO_READS });
   publish(new Map());
 };

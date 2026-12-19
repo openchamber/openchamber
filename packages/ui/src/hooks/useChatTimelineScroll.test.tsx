@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { useChatTimelineScroll, type TimelineListHandle } from './useChatTimelineScroll';
-import { requestGuestSessionFocus, requestMessageFocus, releaseMessageFocusOutside } from '@/lib/router/messageFocus';
+import { peekMessageFocus, readMessageFocusInFlight, requestGuestSessionFocus, requestMessageFocus, releaseMessageFocusOutside } from '@/lib/router/messageFocus';
 import { dispatchNavigationRelease, dispatchPageWaiting, dispatchTabStep } from '@/components/chat/lib/scroll/timelineScrollIntent';
 import { isWaitingPageRevealPending, releaseWaitingPageRevealOutside, revealWaitingPage } from '@/sync/request-reveal';
 import { KeepAlive } from '@/components/ui/KeepAlive';
@@ -26,7 +26,7 @@ let contentLength: number;
 let lastRowBottom: number | null;
 let working: boolean;
 let dom: Window;
-let alignAnchor: (anchor: MessageViewportAnchor) => 'aligned' | 'missing';
+let alignAnchor: (anchor: MessageViewportAnchor) => 'aligned' | 'moved' | 'missing';
 const descriptors = new Map<string, PropertyDescriptor | undefined>();
 
 function Harness() {
@@ -350,6 +350,54 @@ test('a missing extension anchor opens the end while an ordinary message link re
     expect(writes).toBe(before + 1);
     expect(missing).toBe(1);
     expect(loads).toBe(0);
+});
+
+test('a message whose row never comes into place clears the jump and reports it', async () => {
+    await render('visible'); await frame();
+    let seen = 0;
+    alignAnchor = () => (seen++ === 0 ? 'moved' : 'missing');
+    act(() => requestMessageFocus('session', 'lost-message'));
+    expect(readMessageFocusInFlight('session')).toBe('lost-message');
+    for (let i = 0; i < 179; i++) await frame();
+    expect(missing).toBe(0);
+    await frame();
+    expect(missing).toBe(1);
+    expect(peekMessageFocus('session')).toBeNull();
+    expect(readMessageFocusInFlight('session')).toBeNull();
+});
+
+test('a row that is gone for a moment while the list takes new rows does not end the jump', async () => {
+    await render('visible'); await frame();
+    const results: ('aligned' | 'moved' | 'missing')[] = ['moved', 'missing', 'missing'];
+    let step = 0;
+    alignAnchor = () => {
+        const result = results[step++] ?? 'aligned';
+        if (result === 'aligned') node.scrollTop = 200;
+        return result;
+    };
+    act(() => requestMessageFocus('session', 'old-message'));
+    for (let i = 0; i < 6; i++) await frame();
+    expect(node.scrollTop).toBe(200);
+    expect(readMessageFocusInFlight('session')).toBeNull();
+    expect(missing).toBe(0);
+});
+
+test('a message found in the history but absent from the list reports the failure', async () => {
+    loadLinkedHistory = async () => true;
+    await render('visible'); await frame();
+    await act(async () => requestMessageFocus('session', 'old-message'));
+    expect(missing).toBe(1);
+    expect(peekMessageFocus('session')).toBeNull();
+});
+
+test('sending a message ends a jump that is still loading history, without a failure notice', async () => {
+    loadLinkedHistory = () => new Promise(() => undefined);
+    await render('visible'); await frame();
+    await act(async () => requestMessageFocus('session', 'old-message'));
+    expect(readMessageFocusInFlight('session')).toBe('old-message');
+    act(() => scroll.scrollToBottomOnSend());
+    expect(readMessageFocusInFlight('session')).toBeNull();
+    expect(missing).toBe(0);
 });
 
 test('an unanchored extension open replaces an in-flight anchor', async () => {

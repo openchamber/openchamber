@@ -7,6 +7,7 @@ export interface UpstreamStreamRequest {
   path: string;
   headers: OutgoingHttpHeaders;
   body: Readable | Buffer | null;
+  signal?: AbortSignal;
 }
 
 export interface UpstreamStreamAnswer {
