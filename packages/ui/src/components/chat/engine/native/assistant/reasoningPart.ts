@@ -1,4 +1,5 @@
 import { busyDotPhase } from '@/components/ui/busyDotPhase';
+import { createShimmerSlot } from '@/components/ui/shimmer';
 import { subscribeDurationTicker } from '@/hooks/useDurationTicker';
 import { REASONING_BODY_EXIT_MS, type ReasoningScroll } from '@/hooks/useReasoningBody';
 import type { ReasoningPart } from '@/lib/opencode/model';
@@ -59,6 +60,7 @@ export function createReasoningPart(messageId: string, partId: string) {
     let drawnSummary: string | undefined;
     let liveDots: HTMLSpanElement[] | undefined;
     let unsubscribeClock: (() => void) | undefined;
+    const shimmer = createShimmerSlot();
     let body: { host: HTMLElement; handle: IslandHandle; props: Parameters<typeof renderReasoningIsland>[0] } | undefined;
     let cancelExit: (() => void) | undefined;
     const savedScroll: ReasoningScroll = { followEnd: true, top: 0 };
@@ -106,7 +108,9 @@ export function createReasoningPart(messageId: string, partId: string) {
     }
 
     function syncClock() {
-        if (!visible || !streaming || context.toolRows?.clockPaused) {
+        const live = visible && streaming && !context.toolRows?.clockPaused;
+        shimmer(live ? titleText : undefined);
+        if (!live) {
             unsubscribeClock?.();
             unsubscribeClock = undefined;
         } else {
@@ -211,6 +215,7 @@ export function createReasoningPart(messageId: string, partId: string) {
         dispose() {
             unsubscribeReveal();
             unsubscribeClock?.();
+            shimmer(undefined);
             header.removeEventListener('click', toggle);
             header.removeEventListener('keydown', keydown);
             removeBody();

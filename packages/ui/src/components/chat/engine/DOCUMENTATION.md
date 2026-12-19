@@ -193,6 +193,17 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
    for their own message and part ids; then it commits the islands.
 6. A new `env` or context (settings, i18n, device change) reaches every built
    view through `setEnvironment`, again followed by one commit.
+7. A hidden list (`KeepAlive` mode `hidden`) disconnects, and a disconnected
+   list runs no layout effects, so a turn that settles meanwhile cannot reach
+   its rows. `useTranscriptList` calls `renderer.setSuspended(true)` on
+   disconnect: every built view renders again with a context whose
+   `toolRows.clockPaused` is true, and a running row releases its clock-driven
+   work (the shimmer slots, the reasoning dots, the tool duration tickers).
+   When the list is shown again React runs the hook's layout effects in
+   declaration order, so `setSuspended(false)` comes after the effects that
+   applied an `env`, rows or context changed while the list was hidden. It
+   runs before `connect()` and renders every built view again with the real
+   context.
 
 ## Islands
 
@@ -573,3 +584,21 @@ scrolling a long session (93 ms/s on an M5, 238 ms/s at 4x CPU throttle),
 and scrolling cost more CPU than the React list it replaced. Rows sit in
 normal flow, so the list finds the window edges by binary search over row
 positions, a few dozen geometry reads per frame however long the history is.
+
+### Why suspending the list renders every built row again
+
+On reveal React runs the hook's rows effect before the connect effect, so rows
+that changed while the list was hidden are rendered with the paused context and
+`setSuspended(false)` has to replace it. On hide, a running row can sit
+anywhere in the list: a shell or a background task stays `running` after the
+model has moved on. Re-rendering only the live tail and the live fold head left
+such a row on its 20 Hz clock while the list was hidden, and left it paused
+after the list was shown. The renderer cannot ask a view whether its output
+reads `clockPaused`: tool rows, the reasoning part, turn folds and notice
+disclosures all do.
+
+`setSuspended` therefore renders every built view on each change of the flag,
+the same pass `setEnvironment` makes for a new `env`. The cost is one `update`
+per built row, bounded by the build window. A predicate naming the views that
+read the flag would fail silently for the next one, and a pause store that the
+views subscribe to would change each of them.

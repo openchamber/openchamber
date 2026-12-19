@@ -1,5 +1,6 @@
 import React from 'react';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
+import { createShimmerSlot } from '@/components/ui/shimmer';
 import { getFileTypeIconHref } from '@/lib/fileTypeIcons';
 import type { GuestToolRule } from '@/lib/guests/tool-presentation';
 import { cn } from '@/lib/utils';
@@ -83,15 +84,21 @@ export function shellCallLabel() {
 }
 
 export function busyTitle(node: HTMLSpanElement) {
+    const shimmer = createShimmerSlot();
     let active = false;
     let started: number | undefined;
     let cancelDelay: (() => void) | undefined;
     let busy = false;
+    let paused = false;
     let baseClass = '';
-    const sync = () => syncClass(node, cn('transition-opacity duration-200', busy && 'opacity-70', baseClass));
+    const sync = () => {
+        syncClass(node, cn('transition-opacity duration-200', busy && 'opacity-70', baseClass));
+        shimmer(busy && !paused ? node : undefined);
+    };
     return {
-        update(nextActive: boolean, nextBaseClass: string, minimum: number) {
+        update(nextActive: boolean, nextBaseClass: string, minimum: number, nextPaused = false) {
             baseClass = nextBaseClass;
+            paused = nextPaused;
             if (nextActive !== active) {
                 active = nextActive;
                 cancelDelay?.();
@@ -113,7 +120,10 @@ export function busyTitle(node: HTMLSpanElement) {
             }
             sync();
         },
-        dispose: () => cancelDelay?.(),
+        dispose() {
+            cancelDelay?.();
+            shimmer(undefined);
+        },
     };
 }
 

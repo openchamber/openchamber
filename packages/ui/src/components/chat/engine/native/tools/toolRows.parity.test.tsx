@@ -163,7 +163,7 @@ test('native tool rows match React markup and keep tool interactions on their or
         const directory = useEffectiveDirectory();
         const device = useDeviceInfo();
         const runtime = React.useContext(RuntimeAPIContext);
-        const toolRows = useNativeToolRowsEnvironment(directory);
+        const toolRows = useNativeToolRowsEnvironment('session-parity', directory);
         const showToolFileIcons = useUIStore((state) => state.showToolFileIcons);
         collected = {
             islands: hub, i18n, directory, device, sessionId: 'session-parity',

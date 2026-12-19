@@ -666,6 +666,111 @@ the same frames (`busy-dots-timer`) measured no cheaper; at one or two changes
 a second a timer drops below the animation's floor (`blink-timer`,
 `caret-timer` in the table above).
 
+A shimmering label (`components/ui/shimmer.ts`) clips a gradient to its text and
+moves it with a `background-position-x` write on every 50 ms tick of the shared
+clock, so each tick recalculates style and draws one frame. The table pools two
+runs of four interleaved passes each, 8 s at two elements, headed under Xvfb, every
+pass in a different variant order, and gives the median over the eight passes with
+the range. It lists the renderer and GPU processes, because the `all` column
+ranged from 0.4 to 5.5 on the two variants that animate nothing. Absolute
+percentages depend on the state of the machine: an earlier run on the same machine
+read 0.56% renderer for the 4 Hz label and 2.12% for the 20 Hz one, where these
+runs read 2.25% and 8.3%. Compare variants inside one run:
+
+| Variant | Frames/sec | Style recalcs/sec | Renderer CPU % | GPU process CPU % |
+|---|---|---|---|---|
+| `none` (still page) | 0.1 | 0 | 0.12 (0-0.48) | 0.12 (0-0.25) |
+| `shimmer-static` (a clipped label, no writes) | 0.1 | 0 | 0.06 (0-0.25) | 0.12 (0-0.25) |
+| `shimmer-timer` (4 Hz, the old 250 ms beat) | 4.1 | 4 | 2.25 (1.75-3.37) | 1.19 (0.87-1.37) |
+| `shimmer-timer-20` (20 Hz, the shipped rate) | 20.1 | 20.4 | 8.3 (7.24-9.61) | 4.93 (4.24-5.25) |
+| `shimmer-timer-30` | 30.5 | 31.1 | 11.3 (8.24-12.3) | 6.18 (4.37-6.72) |
+| `shimmer-raf` (`requestAnimationFrame`) | 60.1 | 62.2 | 17.84 (12.62-18.74) | 7.8 (5.37-8.12) |
+| `shimmer-css` (keyframes on `background-position`) | 60.1 | 62.2 | 17.85 (16.37-20.08) | 7.93 (7.25-8) |
+| `spinner-timer` (a stepped spinner, 4 Hz) | 4.1 | 4 | 1.69 (1.5-2.5) | 1.12 (1-1.25) |
+| `spinner-timer-10` (a rotating spinner at 10 Hz) | 10 | 10 | 3.8 (3.12-4.99) | 2.5 (2.25-2.62) |
+| `spinner-shimmer-timer-20` (a 10 Hz spinner and the label together) | 20.1 | 20.4 | 9.74 (8.74-11.24) | 5.24 (4.87-5.49) |
+
+Cost rises with the frames drawn a second, though less than in proportion. A 20 Hz
+label costs 8.3 points of renderer CPU and 4.9 of GPU process CPU against 2.25 and
+1.2 at 4 Hz, about 3.7 times the renderer cost, and shrinks the step from 15 px to
+3 px on a 75 px label. A rotating spinner at 10 Hz costs about 2 points more renderer CPU than
+the 4 Hz spinner, 3.8 against 1.7, outside the spread of the passes. Beside a 20 Hz
+label it adds about 1.4 points, 9.74 against 8.3, with the ranges overlapping,
+because both change in the same frames. A keyframe animation of the same property
+draws as many frames as a `requestAnimationFrame` loop and costs the same, about
+twice the renderer cost of the 20 Hz timer. Painted text costs nothing while it
+stands still: a clipped label with no writes measures 0.06% renderer against 0.12%
+for a still page, both inside the noise. Software GL does the raster in the
+renderer, so the GPU column is CPU time in the GPU process and says nothing about
+GPU load. When the machine's Chromium flags file forces Wayland, start the run
+with `env -u WAYLAND_DISPLAY XDG_CONFIG_HOME=<an empty directory>` so the window
+opens on the Xvfb display.
+
+One run on a machine with an RTX 4060 Ti, headed on a Wayland desktop with GPU
+compositing and GPU rasterization enabled and sampled with `nvidia-smi` and
+`/proc`, measured the shipped rates on a real GPU. The 20 Hz label with the busy
+mark of that time, a rotating spinner at 10 Hz, added about 9 points of one core
+across the renderer, GPU and main processes. The progress glyph that replaced the
+spinner was not run there. A 60 fps control animation on an idle page cost 14 to 15
+points.
+Whole-GPU load and power read the same with the label and mark on and off, 39% and
+37.8 W against 39% and 37.9 W. The window was on a workspace that no monitor was
+showing, so the compositor's share is unmeasured and the equal GPU readings do not
+show what the shimmer costs on screen. A frame check in the page read 60 fps at
+both ends of the run, which shows the page's frame loop ran. Per-process shader
+load from `nvidia-smi pmon` read 3% on and 0% off. It swung between processes from
+one second to the next while the GPU process CPU held steady, so it ranks nothing.
+
+The progress glyph on session rows (`components/ui/progress-glyph.tsx`) lights
+one more of eight dots every 100 ms. Each step writes one attribute, the `d` of
+a single path, and an SVG attribute write invalidates layout where a rotating
+spinner's `transform` does not. It was measured against the spinner it
+replaced, on a bare page and on a document of 5000 static rows (`--filler
+5000`): eight launches of two variants each, in alternating order, 8 s at two
+elements, headed under Xvfb. Each cell is the median over its four launches
+with the range:
+
+| Variant | Static rows | Frames/sec | Layouts/sec | Main busy % | Renderer CPU % | GPU process CPU % |
+|---|---|---|---|---|---|---|
+| `spinner-timer-10` (a rotating spinner) | 0 | 10.1 | 0 | 0.57 (0.54-0.62) | 1.93 (1.74-2.12) | 1.25 (1.12-1.37) |
+| `glyph-timer-10` (the progress glyph) | 0 | 10.1 | 10.1 | 0.71 (0.47-0.86) | 1.94 (1.25-2.86) | 1.37 (0.87-1.75) |
+| `spinner-timer-10` | 5000 | 10.1 | 0 | 0.67 (0.45-0.67) | 2.12 (1.25-2.37) | 1.38 (0.87-1.62) |
+| `glyph-timer-10` | 5000 | 10.1 | 10.2 | 0.72 (0.64-0.86) | 2.00 (1.62-2.37) | 1.19 (1-1.37) |
+
+Within a launch the glyph read a median 0.12 renderer points below the spinner,
+from 0.49 below to 0.99 above over the eight launches, and 0.12 main-thread busy
+points above it. At this rate the two cost the same within what the method
+resolves, and the glyph's cost does not grow with the document: 1.94 renderer
+points on a bare page against 2.00 on 5000 rows, 0.71 main-thread busy points
+against 0.72, and 0.68 ms of style recalculation a second against 0.66, with the
+layouts holding at 10 a second.
+
+Beside the 20 Hz label the glyph adds cost. Eight launches of the pair on a
+bare page, `shimmer-timer-20` against `glyph-shimmer-timer-20`, read a median
+1.55 more renderer points (3.69 against 5.62), 0.54 more main-thread busy points
+and 0.44 more GPU process points with the glyph, positive in every launch. The
+pooled table above has a rotating spinner adding about 1.4 renderer points in
+the same position. The label alone read 3.69 here against 8.3 there, so quote
+only a difference inside one run.
+
+A first run of four passes over all the variants on a bare page read 2.37 for the
+glyph against 1.62 for the spinner, the ranges overlapping (1.5-3.62 and
+1.37-2.25). In that run, toggling the opacity of eight dots, writing only the
+dots that changed, instead of rewriting one path read the same, 2.44 renderer
+points and 10 layouts a second. The variant was dropped, and the glyph keeps
+two nodes and static markup.
+
+A variant's position in a launch can move its reading. In the glyph runs the
+third variant measured read 1 to 5 renderer points high whichever variant it
+was. A control of four `none` runs on 5000 rows read 0.12, 0, 2.37 and 0.12
+renderer percent in order, and 0, 0.01, 0.36 and 0.01 main-thread busy percent,
+with nothing animating. The cause is not established, so the table above reads
+only the first two positions of launches of two variants and alternates their
+order.
+
+Not measured: Windows, macOS, a phone, VS Code, the compositor's share on
+screen, and React's per-tick cost, because the fixture is plain JavaScript.
+
 VS Code uses `steps(30)` over 1.5 seconds specifically to reduce CPU usage.
 Local repeated 32-element runs showed median main-thread busy 0.04% smooth vs
 0.02% stepped, but these tiny values are environment-sensitive and the

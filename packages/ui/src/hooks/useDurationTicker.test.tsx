@@ -3,7 +3,7 @@ import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
-import { useDurationTickerNow, useMinuteTickerNow, useSpinnerPhase, useWaitingBlink } from './useDurationTicker';
+import { subscribeClockTick, useDurationTickerNow, useMinuteTickerNow, useSpinnerPhase, useWaitingBlink } from './useDurationTicker';
 
 let root: Root | null = null;
 let host: HTMLElement;
@@ -17,7 +17,11 @@ const Counter: React.FC = () => <span data-id="counter">{useDurationTickerNow(tr
 
 const SpinnerProbe: React.FC = () => <span data-id="spinner">{useSpinnerPhase(true, 8)}</span>;
 
+const FastSpinnerProbe: React.FC = () => <span data-id="fast">{useSpinnerPhase(true, 8, true)}</span>;
+
 const classOf = (id: string) => host.querySelector(`[data-id="${id}"]`)?.className ?? null;
+
+const textOf = (id: string) => host.querySelector(`[data-id="${id}"]`)?.textContent;
 
 const render = (element: React.ReactElement) => act(async () => root?.render(element));
 
@@ -112,6 +116,61 @@ test('waiting indicators and live counters share one 1 s timer', async () => {
   await render(<><Indicator id="blink" /><Indicator id="other" /><Counter /></>);
   expect(setInterval.mock.calls.length).toBe(1);
   expect(setInterval.mock.calls[0]?.[1]).toBe(1000);
+  setInterval.mockRestore();
+});
+
+test('a fast spinner steps ten times a second from a 100 ms timer while blinks keep their 1 s rhythm', async () => {
+  const setInterval = spyOn(window, 'setInterval');
+  await render(<><FastSpinnerProbe /><Indicator id="blink" /></>);
+  expect(textOf('fast')).toBe('0');
+
+  await advance(300);
+  expect(textOf('fast')).toBe('3');
+  expect(classOf('blink')).toBe('');
+
+  await advance(700);
+  expect(textOf('fast')).toBe('2');
+  expect(classOf('blink')).toBe('waiting-dim');
+  expect(setInterval.mock.calls.map((call) => call[1])).toEqual([100]);
+  setInterval.mockRestore();
+});
+
+test('a fast and a regular spinner share one 50 ms timer and each keeps its own step rate', async () => {
+  const setInterval = spyOn(window, 'setInterval');
+  await render(<><FastSpinnerProbe /><SpinnerProbe /></>);
+
+  await advance(500);
+  expect([textOf('fast'), textOf('spinner')]).toEqual(['5', '2']);
+  await advance(500);
+  expect([textOf('fast'), textOf('spinner')]).toEqual(['2', '4']);
+  expect(setInterval.mock.calls.map((call) => call[1])).toEqual([100, 50]);
+  setInterval.mockRestore();
+});
+
+test('a per-tick subscriber runs the timer at 50 ms, leaves other rhythms alone and hands the timer back', async () => {
+  const setInterval = spyOn(window, 'setInterval');
+  let ticks = 0;
+  await render(<><SpinnerProbe /><Indicator id="blink" /></>);
+  const stop = subscribeClockTick(() => {
+    ticks += 1;
+  });
+  // One call on subscribing, then one every 50 ms.
+  expect(ticks).toBe(1);
+
+  await advance(1000);
+  expect(ticks).toBe(21);
+  expect(textOf('spinner')).toBe('4');
+  expect(classOf('blink')).toBe('waiting-dim');
+
+  stop();
+  await advance(250);
+  expect(ticks).toBe(21);
+  expect(textOf('spinner')).toBe('5');
+  expect(classOf('blink')).toBe('waiting-dim');
+
+  await advance(750);
+  expect(classOf('blink')).toBe('');
+  expect(setInterval.mock.calls.map((call) => call[1])).toEqual([250, 50, 250]);
   setInterval.mockRestore();
 });
 

@@ -198,7 +198,7 @@ async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'de
     await act(async () => {
         root.render(
             <RuntimeAPIContext.Provider value={getRegisteredRuntimeAPIs() ?? runtime}>
-                <SyncProvider sdk={sdk} directory="">
+                <SyncProvider sdk={sdk} directory="/project">
                     <ThemeSystemContext.Provider value={themeContext}>
                         <I18nProvider>
                             <ChatColumnSessionContext.Provider value={{ sessionId, directory: directory ?? null }}>

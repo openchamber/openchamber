@@ -19,6 +19,7 @@ This module owns turn headers, activity-fold presentation and motion, prompt nav
 - Picking a prompt suppresses hover reopening until the pointer leaves the corner. Pointer departure leaves a keyboard-opened panel available until selection, Escape, or focus leaving the panel; focus moving between the search field and the list stays inside it.
 - The navigator overlay lets pointer events through outside its indicator and panel so unused navigation space cannot block the transcript.
 - The scroll pill shares the composer's input column and replaces the hidden status row away from the live edge. Its background-work action remains a sibling of the scroll button so the actions remain separate buttons, and both status presentations share the action label and shortcut.
+- Under the animated indicators setting the working label in the status row and in the scroll pill shimmers and is followed by the session's elapsed time (`WorkingPillTimer`, a thin leaf over `SessionActivityDuration`, so it adds no clock of its own). With the setting off the leaf renders nothing and both presentations stay as they were. In the status row the timer is a sibling of the placeholder, outside its `role="status"` region, so a number that changes every second is never announced. The status row sits inside `PauseClock`, so its timer stops while the reader is scrolled away; the scroll pill is the presentation shown then, so its timer keeps running. While a permission waits for an answer, the status row keeps its label still and drops the timer: nothing is working. Both presentations stop with the transcript when the chat leaves the screen (`ChatContainer`'s `onScreen`: a page or a mobile workspace covers it, or the document is hidden).
 - The pill's desktop height includes its border and matches the 28 px status row. Minimum height permits the mobile 36 px touch-target floor to grow the pill, and the flexible arrow container keeps a bare widened button's icon centered. The status label keeps a 20 px line box because truncation at 16 px clips tall font descenders.
 
 ## Decisions
@@ -53,7 +54,11 @@ Hovering is a pointer gesture; stealing focus would interrupt wherever the user 
 
 ### Why mirror status text and not reuse status-row animation
 
-The scroll pill keeps a compact one-line status presentation because the status row's animation machinery does not fit its 28 px height.
+The scroll pill keeps a compact one-line status presentation because the status row's animation machinery does not fit its 28 px height. Its label takes the shimmer through the shared `ShimmerText` leaf and nothing else from the status row.
+
+### Why tie the pill timer to the animated indicators setting
+
+The setting already decides whether the working surfaces move, and it is off by default. Showing the elapsed time with it leaves the default pill and its width as they were, where an unconditional timer would widen every working pill for everyone. The sidebar rows keep their own timer rule.
 
 ### Why delay the background-work tooltip and not show it immediately
 

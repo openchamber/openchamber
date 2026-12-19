@@ -1,6 +1,6 @@
 import React, { act } from 'react';
 import { readFileSync } from 'node:fs';
-import { afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test';
 import { createRoot, type Root } from 'react-dom/client';
 import { OpenCode } from '@opencode/client';
 import { Window } from 'happy-dom';
@@ -12,6 +12,7 @@ import type { WorkflowRun } from '@/lib/workflows/model';
 import { I18nProvider } from '@/lib/i18n';
 import { getDefaultTheme } from '@/lib/theme/themes';
 import type { AssistantMessage, Part, ToolPart } from '@/lib/opencode/model';
+import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { SyncProvider } from '@/sync/sync-context';
 import { ChatColumnSessionContext } from '../../../chatColumnSession';
@@ -27,6 +28,7 @@ import { dropTooltipWiring } from '../testing/parity';
 import { IslandHost } from '../IslandHost';
 import { TranscriptSelectionMenu } from '../TranscriptSelectionMenu';
 import { IslandHub } from '../islandHub';
+import { NativeRowRenderer } from '../nativeRowRenderer';
 import { useNativeContext } from '../useNativeContext';
 import { RowView } from './rowView';
 
@@ -162,14 +164,15 @@ function CaptureContext() {
 }
 
 type DrawOptions = { expansion?: boolean; onToggle?: (id: string) => void; conversationOnlyRewind?: boolean | null };
+const rowEnvironment = (options: DrawOptions = {}, streamingTailKey: string | null = null): TimelineRowContextValue => ({
+    turnExpansion: new Map(options.expansion === undefined ? [] : [['prompt', options.expansion]]),
+    onToggleTurnActivity: options.onToggle ?? noop, shouldAnimateUserMessage: () => false, onUserAnimationConsumed: noop,
+    streamingTailKey, liveTail: createLiveTailStore(), sessionIsWorking: false,
+    activeStreamingMessageId: null, activeStreamingPhase: null,
+});
 async function drawRows(rows: RenderRow[], options: DrawOptions = {}) {
     conversationOnlyRewind = options.conversationOnlyRewind === null ? undefined : options.conversationOnlyRewind ?? true;
-    const env: TimelineRowContextValue = {
-        turnExpansion: new Map(options.expansion === undefined ? [] : [['prompt', options.expansion]]),
-        onToggleTurnActivity: options.onToggle ?? noop, shouldAnimateUserMessage: () => false, onUserAnimationConsumed: noop,
-        streamingTailKey: null, liveTail: createLiveTailStore(), sessionIsWorking: false,
-        activeStreamingMessageId: null, activeStreamingPhase: null,
-    };
+    const env = rowEnvironment(options);
     await act(async () => root.render(
         <RuntimeAPIContext.Provider value={runtime}>
             <SyncProvider sdk={sdk} directory={directory}>
@@ -479,4 +482,138 @@ test('the Activity summary keeps its file counts through settlement and reopenin
     }
     await drawRows(rowsOf(entryOf([progress, { ...final, parts: [...final.parts] }]), true), { expansion: true });
     expect(header()?.getAttribute('aria-expanded')).toBe('true');
+});
+
+const runningShell = {
+    name: 'a running shell row that is not the live tail',
+    row: (): RenderRow => {
+        const message: ChatMessageEntry = {
+            info: { id: 'shell', sessionID: sessionId, role: 'assistant', agent: 'build', providerID: 'provider', modelID: 'model', time: { created } },
+            parts: [{ type: 'tool', tool: 'shell', id: 'shell-run', callID: 'shell-run', sessionID: sessionId, messageID: 'shell', state: {
+                status: 'running', input: { command: 'sleep 600', description: 'Sleeping' }, time: { start: created },
+            } }],
+        };
+        return { kind: 'ungrouped', key: 'msg:shell', entry: { kind: 'ungrouped', key: 'msg:shell', message } };
+    },
+    env: () => rowEnvironment({}, 'msg:later'),
+};
+
+const liveScenarios = [
+    {
+        name: 'the live fold head',
+        row: (): RenderRow => {
+            const fold = rowsOf(entryOf([step(0), step(1)]), undefined, true).find((row) => row.kind === 'turn-fold');
+            if (!fold) throw new Error('Expected a live fold row');
+            return fold;
+        },
+        env: () => rowEnvironment(),
+    },
+    {
+        name: 'a streaming reasoning title',
+        row: (): RenderRow => {
+            const message: ChatMessageEntry = {
+                info: { id: 'think', sessionID: sessionId, role: 'assistant', agent: 'build', providerID: 'provider', modelID: 'model', time: { created } },
+                parts: [{ type: 'reasoning', id: 'think-reasoning', sessionID: sessionId, messageID: 'think', text: 'Weighing the options.', time: { start: created } }],
+            };
+            return { kind: 'ungrouped', key: 'msg:think', entry: { kind: 'ungrouped', key: 'msg:think', message } };
+        },
+        env: (): TimelineRowContextValue => ({
+            ...rowEnvironment({}, 'msg:think'), sessionIsWorking: true, activeStreamingMessageId: 'think', activeStreamingPhase: 'streaming',
+        }),
+    },
+    runningShell,
+];
+
+async function mountLive(scenario: (typeof liveScenarios)[number], animatedIndicators = true) {
+    const animated = useSessionDisplayStore.getState().animatedActivityIndicators;
+    useSessionDisplayStore.setState({ animatedActivityIndicators: animatedIndicators });
+    await drawRows([]);
+    const context = readContext?.();
+    if (!context) throw new Error('Test context did not mount');
+    const renderer = new NativeRowRenderer(hub, scenario.env(), context);
+    const node = document.createElement('div');
+    native.append(node);
+    return {
+        renderer,
+        context,
+        slot: { key: 'live', row: scenario.row(), node },
+        marks: () => node.querySelectorAll('[data-oc-shimmer]').length,
+        async release() {
+            await act(async () => renderer.dispose());
+            useSessionDisplayStore.setState({ animatedActivityIndicators: animated });
+        },
+    };
+}
+
+for (const scenario of liveScenarios) {
+    test(`${scenario.name} stops shimmering and beating while its transcript is hidden, and resumes when shown`, async () => {
+        const live = await mountLive(scenario);
+        const setInterval = spyOn(window, 'setInterval');
+        const clearInterval = spyOn(window, 'clearInterval');
+        const running = () => setInterval.mock.calls.length - clearInterval.mock.calls.length;
+        try {
+            await act(async () => {
+                live.renderer.build(live.slot);
+                live.renderer.commit();
+            });
+            expect(live.marks()).toBe(1);
+            expect(running()).toBe(1);
+            await act(async () => live.renderer.setSuspended(true));
+            expect(live.marks()).toBe(0);
+            expect(running()).toBe(0);
+            await act(async () => live.renderer.setSuspended(false));
+            expect(live.marks()).toBe(1);
+            expect(running()).toBe(1);
+        } finally {
+            setInterval.mockRestore();
+            clearInterval.mockRestore();
+            await live.release();
+        }
+    });
+
+    test(`${scenario.name} stays paused through a new row, an update and a new context while its transcript is hidden`, async () => {
+        const live = await mountLive(scenario);
+        try {
+            await act(async () => live.renderer.setSuspended(true));
+            await act(async () => {
+                live.renderer.build(live.slot);
+                live.renderer.commit();
+            });
+            expect(live.marks()).toBe(0);
+            await act(async () => {
+                live.renderer.update({ ...live.slot, row: scenario.row() });
+                live.renderer.commit();
+            });
+            expect(live.marks()).toBe(0);
+            await act(async () => live.renderer.setEnvironment(scenario.env(), { ...live.context }));
+            expect(live.marks()).toBe(0);
+            await act(async () => live.renderer.setSuspended(false));
+            expect(live.marks()).toBe(1);
+        } finally {
+            await live.release();
+        }
+    });
+}
+
+test(`${runningShell.name} releases its duration ticker while its transcript is hidden, with animated indicators off`, async () => {
+    const live = await mountLive(runningShell, false);
+    const setInterval = spyOn(window, 'setInterval');
+    const clearInterval = spyOn(window, 'clearInterval');
+    const running = () => setInterval.mock.calls.length - clearInterval.mock.calls.length;
+    try {
+        await act(async () => {
+            live.renderer.build(live.slot);
+            live.renderer.commit();
+        });
+        expect(live.marks()).toBe(0);
+        expect(running()).toBe(1);
+        await act(async () => live.renderer.setSuspended(true));
+        expect(running()).toBe(0);
+        await act(async () => live.renderer.setSuspended(false));
+        expect(running()).toBe(1);
+    } finally {
+        setInterval.mockRestore();
+        clearInterval.mockRestore();
+        await live.release();
+    }
 });

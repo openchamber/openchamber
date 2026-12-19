@@ -3,6 +3,7 @@ import { useI18n, type Locale } from '@/lib/i18n';
 import { agentStatusSignature, type AgentStatus } from '@/lib/agentStatus';
 import { useAgentStatusLabel } from '@/hooks/useAgentStatusLabel';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
+import { ShimmerText } from '@/components/ui/shimmer-text';
 import { formatRetryCountdown, toRetryTargetTimestamp } from '@/lib/retryCountdown';
 
 interface WorkingPlaceholderProps {
@@ -206,7 +207,7 @@ export function WorkingPlaceholder({
       data-waiting={displayedPermission ? 'true' : undefined}
     >
       {providerLogo}
-      <span className="text-[0.8125rem] leading-4">{label}</span>
+      <ShimmerText still={displayedPermission || isWaitingForPermission} className="text-[0.8125rem] leading-4">{label}</ShimmerText>
     </div>
   );
 }

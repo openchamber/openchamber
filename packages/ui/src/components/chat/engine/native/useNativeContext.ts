@@ -16,7 +16,7 @@ import { useServerCapability } from '@/lib/opencode/useServerCapability';
 export const useNativeContext = (hub: IslandHub, sessionId: string, directory: string | undefined): NativeContext => {
     const i18n = useI18n();
     const device = useDeviceInfo();
-    const toolRows = useNativeToolRowsEnvironment(directory);
+    const toolRows = useNativeToolRowsEnvironment(sessionId, directory);
     const user = useNativeUserEnvironment(directory);
     const assistant = useNativeAssistantEnvironment(sessionId);
     const notices = useNoticeEnvironment();
