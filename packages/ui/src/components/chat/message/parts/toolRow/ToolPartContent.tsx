@@ -14,6 +14,7 @@ import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { useI18n } from '@/lib/i18n';
 import { useChatTranscriptDirectory } from '@/components/chat/chatColumnSession';
 import { dispatchRowExpand } from '@/components/chat/lib/scroll/timelineScrollIntent';
+import { shellTitleFromCallInput } from '@/lib/opencode/background-shell';
 import { isEditTool, isPatchTool, isShellTool, isSubagentTool, subagentAgent, isWriteTool, normalizeToolName } from '@/lib/opencode/tools';
 import { scriptPresentation } from './scriptPresentation';
 import { Reveal } from './ScriptBody';
@@ -28,6 +29,8 @@ import { useDeferredExpandedContent } from '@/hooks/useDeferredExpandedContent';
 import { parseDiffStats, parseWriteLineCount } from './toolChangeSummary';
 import { getToolDescriptionPath, toolDisplayName, getToolDescription, describeOpenChamberRow, describeOpencodeRow } from './toolDescriptions';
 import { SHELL_TOKEN_CLASS, tokenizeShellCommand } from './shellCommandPreview';
+import { ShellCallLabel } from './ShellCallLabel';
+import { SHELL_DESCRIBED_NAME_CLASS } from './shellCallLabelClasses';
 import { OpenSubtaskButton } from './OpenSubtaskButton';
 import { renderAnimatedPathWithIcon } from './toolPathRendering';
 import { ToolRowBody } from './ToolRowBody';
@@ -35,6 +38,7 @@ import { useToolRowTiming } from './useToolRowTiming';
 import { useToolRowOpenActions } from './useToolRowOpenActions';
 
 const optionalDescription = z.string().optional();
+const TOOL_SHELL_TITLE_STYLE: React.CSSProperties = { color: 'var(--tools-title)' };
 
 const renderShellCommandTokens = (command: string): React.ReactNode => (
     tokenizeShellCommand(command).map((token, index) => (
@@ -139,6 +143,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         }
         return null;
     }, [descriptionPath, guestSubtitle, normalizedPartTool, input]);
+    const shellTitle = isShellTool(normalizedPartTool) && !guestSubtitle ? shellTitleFromCallInput(input) : undefined;
     const runtime = React.useContext(RuntimeAPIContext);
     const { openApplyPatchFile, handleMainRowClick, handleMainKeyDown, quickOpenTarget, handleQuickOpen } = useToolRowOpenActions({
         part,
@@ -252,7 +257,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                 <MinDurationShineText
                                     active={Boolean(isActive && !isError)}
                                     minDurationMs={300}
-                                    className={cn(TOOL_ROW_TITLE_CLASS, 'flex-shrink-0')}
+                                    className={cn(TOOL_ROW_TITLE_CLASS, 'flex-shrink-0', shellTitle && SHELL_DESCRIBED_NAME_CLASS)}
                                     style={titleStyle}
                                     title={displayName}
                                 >
@@ -313,6 +318,18 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                             {!justificationText && description && (
                                 descriptionPath && description === descriptionPath ? (
                                     renderAnimatedPathWithIcon(descriptionPath, animateTailText, false, showToolFileIcons)
+                                ) : shellTitle ? (
+                                    <ShellCallLabel
+                                        title={shellTitle}
+                                        command={description}
+                                        tooltip
+                                        open={isExpanded}
+                                        animate={animateTailText}
+                                        className={TOOL_ROW_DESCRIPTION_CLASS}
+                                        titleStyle={TOOL_SHELL_TITLE_STYLE}
+                                    >
+                                        {renderShellCommandTokens(description)}
+                                    </ShellCallLabel>
                                 ) : (
                                     <Text
                                         variant={animateTailText ? 'generate-effect' : 'static'}

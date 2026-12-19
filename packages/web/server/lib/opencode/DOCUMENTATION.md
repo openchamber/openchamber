@@ -1969,6 +1969,26 @@ VS Code reuses `sharedOpenCodeServiceEnvironment` to remove the same instance
 credentials and config overrides from its detached daemon launch. It owns its
 own lifecycle and does not call the web server's service replacement code.
 
+### Shell descriptions (`shell-description-plugin.ts`)
+
+OpenCode's shell tool has no field for what a command does, so this always-on
+plugin adds an optional `description` to its input and asks the model for it in
+the user's language. The text travels in the saved tool call; the UI shows it on
+shell rows and in the background commands strip.
+
+- The plugin extends the tool's own Effect schema through `mapFields`, reusing
+  the optional string of `workdir`: a plugin folder has no dependencies to build
+  a schema with. `execute` stays untouched, because OpenCode replaces the tool's
+  durable phases as soon as a plugin wraps it.
+- It must never cost a command. A tool whose schema it cannot extend stays as it
+  was, and an `execute.before` hook drops a `description` that is not text, which
+  would otherwise fail the call's validation. OpenCode reads the shell's inputs by
+  name, so the field reaches neither the command nor a permission rule.
+- Code Mode has its own shell input schema, which stays without the field.
+- Managed OpenCode loads it as its own plugin folder, the external bridge calls
+  the same helpers while it is active, and the VS Code extension writes the folder
+  into its managed config (`packages/vscode/src/plugin-switches.ts`).
+
 ### External local OpenCode plugin bridge (`external-plugin-bridge.ts`)
 
 When OpenChamber connects to an externally started local OpenCode server (such
@@ -1978,7 +1998,7 @@ does not spawn OpenCode and cannot pass `OPENCODE_CONFIG` or callback env vars.
 - **Ownership:** `external-plugin-bridge.ts` materializes one stable plugin
   folder at `<dataDir>/plugins/openchamber/` combining OpenChamber's agent tools,
   limit-failover `retry` hook, `prompt`/compaction hooks, the
-  `permission.evaluate` hook, and `session-title` transforms, plus an atomic `<dataDir>/runtime-bridge.json` file (mode `0600`)
+  `permission.evaluate` hook, `session-title` transforms and the shell `description` input, plus an atomic `<dataDir>/runtime-bridge.json` file (mode `0600`)
   holding `{ version, pid, instance, url, token, failoverEnabled, tools }`.
   `instance` is the start identity of `pid` (`readProcessInstance` in
   `../scheduled-tasks/process-instance.ts`).

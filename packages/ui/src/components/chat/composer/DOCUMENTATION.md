@@ -518,24 +518,64 @@ composer's right edge as from its bottom edge.
 
 `BackgroundShellsStrip` lists the commands that went to the background (not the ones
 a turn is waiting for, see `background` in `sync/background-shells.ts`) of
-the session and of its
-subagents at any depth (`sessionsInTree` over the global sessions store, a
-subagent missing from it keeps its commands out), each with its command,
-elapsed time and Stop through `opencodeClient.stopBackgroundShells`, the same
-flow as the command's row in the chat. One command is one row; several
-collapse into a count that expands in place, collapsed again on a session
-switch, and the count row carries Stop all. Stop all sends one call per owning
-session, so each agent gets one note for all of its commands and their
-completions arrive together; a stopping row stays disabled until OpenCode
-reports its command ended, and a failed call makes its commands stoppable again. A command its chat row is stopping from the foreground (`foregroundShellStop.ts`) appears here once its call moved to the background; its Stop stays disabled and Stop all leaves it out, so the agent gets one note; Stop all itself is disabled while every listed command is being stopped, and comes back when such a stop fails. It shows whether the session runs or idles, and hides in BTW and
-new-session drafts. The elapsed text is a leaf on the shared one-second
-ticker, and the tree is compared as a string, so neither the tick nor
-session-list updates re-render the composer. Images the session and its
-subagents generate in the background (`sync/background-images.ts`) join the
-same strip as rows with the image's name, its full path and model in a
-tooltip, and the elapsed time, but no Stop: OpenCode has no route that
-cancels an image job, so Stop all stops the commands only and hides when
-there are none. A count that includes an image reads "In the background".
+the session and of its subagents at any depth (`sessionsInTree` over the global
+sessions store, a subagent missing from it keeps its commands out). A command
+row shows the description its shell call carried, with the command in the space
+left beside it (`ShellCallLabel`, shared with the chat's shell rows); a command
+without a description is its own label, unshortened, folder change and absolute
+paths included. The index reads the description from the call's
+`input.description`, keyed by the `callID` in the shell's metadata: live tool
+transitions and parts supply it while the session runs, a loaded transcript
+supplies it for a command restored from `/api/shell`. A command row is a
+disclosure with `aria-expanded` and `aria-controls`: open, it shows the whole
+description, the full command and the live output, read through `useShellOutput`
+from the owning shell's directory, so subagent commands open their own output
+too. The output scrolls in a `ToolScrollableSection`: it opens at the newest
+line, follows it, and stays put for a reader who scrolled up. The list scrolls
+inside a share of the window height, taller while a row is open, so any number
+of open rows leaves the composer in view and every Stop reachable; opening a row
+brings it into view. `scripts/perf/background-shells-strip.browser.test.mjs`
+checks this in a real browser. Stop is a sibling button and leaves the row open.
+Each command is one row with its elapsed time and Stop through
+`opencodeClient.stopBackgroundShells`, the same flow as the command's row in
+the chat. Several collapse into a count that expands in place, collapsed again
+on a session switch, and the count row carries Stop all. Stop all sends one
+call per owning session, so each agent gets one note for all of its commands
+and their completions arrive together; a stopping row stays disabled until
+OpenCode reports its command ended, and a failed call makes its commands
+stoppable again. A command its chat row is stopping from the foreground
+(`foregroundShellStop.ts`) appears here once its call moved to the background;
+its Stop stays disabled and Stop all leaves it out, so the agent gets one
+note; Stop all itself is disabled while every listed command is being stopped,
+and comes back when such a stop fails. It shows whether the session runs or
+idles, and hides in BTW and new-session drafts. The elapsed text is a leaf on
+the shared one-second ticker, and the tree is compared as a string, so neither
+the tick nor session-list updates re-render the composer. Titles and live
+output are not read for a collapsed row or a hidden list. Images the session
+and its subagents generate in the background (`sync/background-images.ts`)
+join the same strip as plain, non-expandable rows with the image's name, its
+full path and model in a tooltip, and the elapsed time, but no Stop: OpenCode
+has no route that cancels an image job, so Stop all stops the commands only
+and hides when there are none. A count that includes an image reads "In the
+background", and expanding a command in a mixed list leaves the image rows in
+place.
+
+### Why a command row takes the shell call description and opens output in place
+
+The shell service exposes only the command and the call id, and OpenCode sets
+a shell job's title to the command, so the tool call's `description` is the only
+human summary. OpenCode's shell tool has no such field; our plugin adds it
+(`packages/web/server/lib/opencode/DOCUMENTATION.md`, *Shell descriptions*). A
+model may still leave it out, and then the row keeps the raw command instead of
+inventing a summary or calling a model for one.
+Capturing it in the background-shell index from events and loaded parts keeps
+the composer out of transcript subscriptions, and matching by session id and
+call id serves subagent shells without loading the child's chat. A title-only
+update is historical data and does not count as a shell liveness event against
+an in-flight list read. Reusing `useShellOutput` only while a row is open
+avoids polling for collapsed rows and reuses the existing backoff, while the
+owning shell's directory makes a subagent's output reachable from the parent
+session's strip.
 
 The "looks done" hint (`SessionDoneHintRow`) and the review offer
 (`SessionReviewHintRow`, "Changes are ready to look over") take the same

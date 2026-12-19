@@ -26,6 +26,18 @@ const shell = (id: string, sessionID: string, command: string, startedAt = Date.
 
 const startEvent = (value: RunningShell): SyncEvent => ({ type: 'shell.started', properties: { shell: value } });
 
+const calledShell = (sessionID: string, callID: string, input: { command: string; background?: boolean; workdir?: string; description?: string }): SyncEvent => ({
+  type: 'message.tool.transition',
+  properties: {
+    sessionID,
+    messageID: 'msg_1',
+    partID: callID,
+    transition: { kind: 'called', input, executed: true, start: 1 },
+  },
+});
+
+const shellOutput = (output: string, cursor: number) => ({ output, cursor, skipped: false });
+
 /** Starts commands whose calls went to the background. */
 const start = (...shells: RunningShell[]) => act(async () => {
   applyBackgroundShellEvents('/repo', shells.flatMap((value): SyncEvent[] => [
@@ -118,6 +130,182 @@ describe('BackgroundShellsStrip', () => {
     expect(host.textContent).toContain('bun run dev --port 5391');
     expect(host.textContent).toContain('1m 5s');
     expect(button('Stop')).toBeDefined();
+  });
+
+  test('a command a list has not titled shows its raw command and opens it with its live output', async () => {
+    const read = spyOn(opencodeClient, 'readShellOutput').mockResolvedValue(shellOutput('server ready\n', 13));
+    try {
+      const value: RunningShell = { ...shell('sh_dev', 'ses_root', 'bun run dev --port 5391'), callID: 'call_sh_dev' };
+      await start(value);
+      await act(async () => {
+        applyBackgroundShellEvents('/repo', [calledShell('ses_root', 'call_sh_dev', { command: value.command, background: true, workdir: '/repo' })]);
+      });
+      expect(host.textContent).toContain('bun run dev --port 5391');
+      const row = host.querySelector<HTMLButtonElement>('button[aria-expanded]');
+      expect(row?.tagName).toBe('BUTTON');
+      expect(row?.getAttribute('aria-expanded')).toBe('false');
+      expect(row?.getAttribute('aria-controls')).toBeNull();
+
+      await act(async () => {
+        row?.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(row?.getAttribute('aria-expanded')).toBe('true');
+      const panelId = row?.getAttribute('aria-controls');
+      const panel = document.getElementById(panelId ?? '');
+      expect(panel?.textContent).toContain('bun run dev --port 5391');
+      expect(panel?.textContent).toContain('server ready');
+      expect(read.mock.calls[0]).toEqual(['sh_dev', '/repo', undefined]);
+      expect(button('Stop')).toBeDefined();
+
+      await act(async () => row?.click());
+      expect(row?.getAttribute('aria-expanded')).toBe('false');
+      expect(row?.getAttribute('aria-controls')).toBeNull();
+      expect(document.getElementById(panelId ?? '')).toBeNull();
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  test('a command without a description keeps its own text: its folder change and absolute path stay', async () => {
+    const command = 'cd /repo && /repo/node_modules/.bin/vite --host';
+    await start(shell('sh_raw', 'ses_root', command));
+    expect(host.querySelector('button[aria-expanded]')?.textContent).toBe(command);
+  });
+
+  test('open output drops terminal control codes', async () => {
+    const read = spyOn(opencodeClient, 'readShellOutput').mockResolvedValue(shellOutput('\u001B[32mready\u001B[39m in 10%\r\u001B[2Kready in 300 ms\n', 40));
+    try {
+      await start(shell('sh_dev', 'ses_root', 'vite'));
+      const row = host.querySelector<HTMLButtonElement>('button[aria-expanded]');
+      await act(async () => {
+        row?.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const lines = [...document.getElementById(row?.getAttribute('aria-controls') ?? '')?.querySelectorAll('pre') ?? []];
+      expect(lines.at(-1)?.textContent).toBe('ready in 300 ms');
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  test('a titled command shows its description beside its command, and the command alone in the open panel', async () => {
+    const read = spyOn(opencodeClient, 'readShellOutput').mockResolvedValue(shellOutput('ready\n', 6));
+    try {
+      const command = '\n\nbun run build --watch\n--configuration production';
+      const value: RunningShell = { ...shell('sh_build', 'ses_root', command), callID: 'call_sh_build' };
+      await start(value);
+      await act(async () => {
+        applyBackgroundShellEvents('/repo', [calledShell('ses_root', 'call_sh_build', { command, description: 'Build the app' })]);
+      });
+      const row = host.querySelector<HTMLButtonElement>('button[aria-expanded]');
+      expect(row?.querySelector('[dir="auto"]')?.textContent).toBe('Build the app');
+      expect(row?.querySelector('[dir="ltr"]')?.textContent).toBe(command);
+      expect(row?.textContent?.startsWith('Build the app ')).toBe(true);
+      expect(button('Stop')).toBeDefined();
+
+      await act(async () => {
+        row?.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const panel = document.getElementById(row?.getAttribute('aria-controls') ?? '');
+      expect(row?.textContent).toBe('Build the app');
+      expect(panel?.textContent).toContain('\n\nbun run build --watch\n--configuration production');
+      expect(panel?.textContent).toContain('ready');
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  test('a titled subagent row keeps its command preview, marker, elapsed time and Stop alongside long text', async () => {
+    const read = spyOn(opencodeClient, 'readShellOutput').mockResolvedValue(shellOutput('', 0));
+    const command = 'bun run build --watch --configuration production';
+    const title = 'Build the production bundle and watch every change';
+    try {
+      const value: RunningShell = {
+        ...shell('sh_long', 'ses_child', command, Date.now() - 65_000),
+        callID: 'call_sh_long',
+      };
+      await start(value);
+      await act(async () => {
+        applyBackgroundShellEvents('/repo', [calledShell('ses_child', 'call_sh_long', { command, description: title })]);
+      });
+      const row = host.querySelector<HTMLButtonElement>('button[aria-expanded]');
+      expect(row?.querySelector('[dir="auto"]')?.textContent).toBe(title);
+      expect(row?.querySelector('[dir="ltr"]')?.textContent).toBe(command);
+      expect(row?.textContent).toContain(`${title} ${command}`);
+      expect(row?.textContent).toContain('subagent');
+      expect(host.textContent).toContain('1m 5s');
+      expect(button('Stop')).toBeDefined();
+
+      await act(async () => {
+        row?.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const panel = document.getElementById(row?.getAttribute('aria-controls') ?? '');
+      expect(row?.textContent).toContain(title);
+      expect(panel?.textContent).toContain(command);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  test('a subagent command opens its live output from its own directory', async () => {
+    const read = spyOn(opencodeClient, 'readShellOutput').mockResolvedValue(shellOutput('child output\n', 13));
+    try {
+      await act(async () => {
+        applyBackgroundShellEvents('/child-repo', [
+          startEvent(shell('sh_child', 'ses_child', 'bun test')),
+          {
+            type: 'message.tool.transition',
+            properties: {
+              sessionID: 'ses_child',
+              messageID: 'msg_1',
+              partID: 'call_sh_child',
+              transition: { kind: 'success', output: '', metadata: { status: 'running', shellID: 'sh_child' }, executed: true, end: Date.now() },
+            },
+          },
+        ]);
+      });
+      expect(host.textContent).toContain('subagent');
+      const row = host.querySelector<HTMLButtonElement>('button[aria-expanded]');
+      await act(async () => {
+        row?.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(read.mock.calls[0]).toEqual(['sh_child', '/child-repo', undefined]);
+      expect(host.textContent).toContain('child output');
+      expect(button('Stop')).toBeDefined();
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  test('Stop stays separate from the row toggle and leaves the row open', async () => {
+    const read = spyOn(opencodeClient, 'readShellOutput').mockResolvedValue(shellOutput('ready\n', 6));
+    const stop = spyOn(opencodeClient, 'stopBackgroundShells').mockResolvedValue(undefined);
+    try {
+      await start(shell('sh_dev', 'ses_root', 'bun run dev'));
+      const row = host.querySelector<HTMLButtonElement>('button[aria-expanded]');
+      await act(async () => {
+        row?.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(host.textContent).toContain('ready');
+      await act(async () => button('Stop')?.click());
+      expect(row?.getAttribute('aria-expanded')).toBe('true');
+      expect(host.textContent).toContain('ready');
+      expect(button('Stop')?.disabled).toBe(true);
+    } finally {
+      read.mockRestore();
+      stop.mockRestore();
+    }
   });
 
   test('several commands collapse into a count that expands in place', async () => {
@@ -292,5 +480,32 @@ describe('BackgroundShellsStrip', () => {
     await act(async () => button('Stop all')?.click());
     expect(stop.mock.calls.map(([input]) => input.shells.map((item) => item.shellID))).toEqual([['sh_1']]);
     stop.mockRestore();
+  });
+
+  test('a shell row expands in place inside a mixed list while the image row stays as it was', async () => {
+    const read = spyOn(opencodeClient, 'readShellOutput').mockResolvedValue(shellOutput('dev ready\n', 10));
+    try {
+      await start(shell('sh_1', 'ses_root', 'bun run dev'));
+      await startImage('image_1', 'ses_child', '/tmp/images/hero');
+      const header = buttons().find((item) => item.textContent === 'In the background: 2');
+      await act(async () => header?.click());
+      expect(header?.getAttribute('aria-expanded')).toBe('true');
+      expect(host.textContent).toContain('Generating an image');
+      const row = [...host.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')].find((item) => item !== header);
+      expect(row).toBeDefined();
+
+      await act(async () => {
+        row?.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(read.mock.calls[0]).toEqual(['sh_1', '/repo', undefined]);
+      expect(document.getElementById(row?.getAttribute('aria-controls') ?? '')?.textContent).toContain('dev ready');
+      expect(host.textContent).toContain('Generating an image');
+      expect(header?.getAttribute('aria-expanded')).toBe('true');
+      expect(button('Stop all')).toBeDefined();
+    } finally {
+      read.mockRestore();
+    }
   });
 });

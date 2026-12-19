@@ -985,6 +985,17 @@ node --test scripts/perf/session-goal-row.browser.test.mjs
 OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/session-goal-row.browser.test.mjs
 ```
 
+## Background commands strip regression
+
+`background-shells-strip.browser.test.mjs` renders the real `BackgroundShellsStrip` above a stand-in composer with the UI stylesheet in an isolated Vite fixture; only the shell output read is stubbed. It opens an output longer than its viewport and checks that it starts at the newest line, follows appended lines, keeps its place after a wheel scroll up and follows again from the end. At 900×420 and 390×520 (with the phone stylesheet) it opens five rows with 60-line commands and checks that the composer stays on screen and that every row and Stop can be scrolled to and hit. It also checks that a command without room beside its description leaves the row whole, and that the open row shows the description without covering the command. It stays on loopback and stops what it started.
+
+```bash
+node --test scripts/perf/background-shells-strip.browser.test.mjs
+OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/background-shells-strip.browser.test.mjs
+```
+
+It skips without Chrome and fails on an explicit invalid Chrome path.
+
 ## Rendered page layout regression
 
 `html-render-page-fit.browser.test.mjs` builds the real rendered-page document through `buildHtmlRenderDocument` in an isolated Vite fixture that has its own optimizer cache, and compares the document root's `scrollWidth` with its `clientWidth` inside frames 420, 720 and 960 px wide. A page whose pictures carry a `1px` border at `width: 100%`, and one with a bare embedded frame, must not scroll sideways; a page with a 1200 px block still must, because a page wider than its frame keeps its scrollbar (#4949). Like the two tests above, it stays on loopback and stops what it started.
