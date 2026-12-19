@@ -52,10 +52,15 @@ export const answerRootOfSelection = (range: Range): HTMLElement | null => {
 };
 
 export const rangeWithinOwner = (owner: HTMLElement, range: Range): Range => {
-  if (owner.contains(range.endContainer) || !addsNothingAfter(owner, range)) return range;
+  if (owner.contains(renderedDiffHost(range.endContainer) ?? range.endContainer) || !addsNothingAfter(owner, range)) return range;
   const within = range.cloneRange();
   const footer = owner.querySelector('[data-message-footer]');
   if (footer && !footer.contains(range.startContainer)) within.setEndBefore(footer);
   else within.setEnd(owner, owner.childNodes.length);
   return within;
+};
+
+export const ownedSelectionRange = (container: HTMLElement, selected: Range, answerSelection: boolean): Range | null => {
+  const owner = answerSelection ? answerRootOfSelection(selected) : ownsSelection(container, selected) ? container : null;
+  return owner && container.contains(owner) ? rangeWithinOwner(owner, selected) : null;
 };

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
-import { answerRootOfSelection, ownsSelection, rangeWithinOwner } from './selectionOwner';
+import { answerRootOfSelection, ownedSelectionRange, ownsSelection, rangeWithinOwner } from './selectionOwner';
 
 describe('ownsSelection', () => {
     let restore: () => void;
@@ -74,6 +74,22 @@ describe('ownsSelection', () => {
         document.getElementById('picture')?.remove();
         expect(answerRootOfSelection(replyTo('footer', 0).range)).not.toBeNull();
         expect(answerRootOfSelection(replyTo('footer', 1).range)).toBeNull();
+    });
+
+    test('a line selected inside a rendered diff of the answer stays selected', () => {
+        const answer = document.getElementById('answer');
+        if (!answer) throw new Error('fixture element missing');
+        const card = document.createElement('div');
+        card.innerHTML = '<div data-streamdown="code-block-body" data-language="diff"><diffs-container></diffs-container></div>';
+        answer.prepend(card);
+        const shadow = card.querySelector('diffs-container')?.attachShadow({ mode: 'open' });
+        if (!shadow) throw new Error('Expected a diff host');
+        shadow.innerHTML = '<div>selected line</div><div>next line</div>';
+        const range = document.createRange();
+        range.setStart(shadow.childNodes[0], 0);
+        range.setEnd(shadow.childNodes[1], 0);
+        expect(ownedSelectionRange(answer, range, true)?.toString()).toBe('selected line');
+        card.remove();
     });
 
     test('the quote of a triple click stops before the answer footer', () => {
