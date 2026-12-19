@@ -366,7 +366,7 @@
     "@vscode/vsce": "^4.0.0",
     "concurrently": "^10.0.0",
     "esbuild": "^0.28.0",
-    "typescript": "~7.0.2",
+    "typescript": "~7.1.0",
     "vite": "^7.3.2"
   },
   "dependencies": {

@@ -134,7 +134,10 @@ export function babelSnapshot({ scope, cold, log, checkout = checkoutRoot, paren
       try {
         if (success && staged) {
           if (provenance && identify().suffix !== provenance.suffix) throw new Error("Babel inputs changed during the run")
-          renameSync(pending, join(root, `ready-${Date.now()}-${randomUUID()}${provenance?.suffix ?? ""}`))
+          // Names sort by time, so two runs ending in one millisecond need distinct stamps.
+          const newest = Number(ready(root).at(-1)?.split("-")[1] ?? 0)
+          const stamp = Math.max(Date.now(), newest + 1)
+          renameSync(pending, join(root, `ready-${stamp}-${randomUUID()}${provenance?.suffix ?? ""}`))
           // All writers keep the same newest complete generation.
           for (const name of ready(root).slice(0, -1)) rmSync(join(root, name), { recursive: true, force: true })
         }

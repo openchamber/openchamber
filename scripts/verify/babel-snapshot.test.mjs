@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -26,7 +26,7 @@ const local = (name, run) => test(name, { skip: process.getuid?.() === undefined
     return existsSync(file(home)) ? readFileSync(file(home), "utf8") : null
   }
   const root = () => join(parent, readdirSync(parent).find(name => name.startsWith("openchamber-babel-")))
-  run({ checkout, directory, start, stage, read, file, root })
+  run({ t, checkout, directory, start, stage, read, file, root })
 })
 
 if (process.platform === "darwin") local("only registered worktrees inherit matching main checkout sources and tools", ({ checkout, directory, start, stage, read, file }) => {
@@ -119,14 +119,20 @@ local("only a successful local run in this checkout can seed a fresh private hom
   assert.equal(start({ env: { GITHUB_ACTIONS: "true" } }), undefined)
 })
 
-local("overlapping runs cannot expose pending or failed writes", ({ stage, read, root }) => {
+local("overlapping runs cannot expose pending or failed writes", ({ t, stage, read, root }) => {
+  const now = Date.now()
+  t.mock.method(Date, "now", () => now)
   const first = stage('{"code":"first"}')
   const second = stage('{"code":"second"}')
   first.finish(true)
+  // The highest possible id: only the stamp can put a later run after this one.
+  const published = readdirSync(root()).find(name => name.startsWith("ready-"))
+  renameSync(join(root(), published), join(root(), `ready-${now}-ffffffff-ffff-ffff-ffff-ffffffffffff`))
   assert.equal(read(), '{"code":"first"}')
   second.finish(false)
   assert.equal(read(), '{"code":"first"}')
   const third = stage('{"code":"third"}')
+  assert.equal(read(), '{"code":"first"}')
   third.finish(true)
   assert.equal(readdirSync(root()).length, 1)
   assert.equal(read(), '{"code":"third"}')
