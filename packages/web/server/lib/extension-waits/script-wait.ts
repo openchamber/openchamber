@@ -26,6 +26,7 @@ export const SCRIPT = {
     'The script may call tools.<ns>.<tool>(...) and fetch, and reads `state`: what it returned as { state } last time, null at first.',
     'Return a non-empty string, or { wake: "..." }, to wake this session with that text; return nothing, or { state }, to keep waiting.',
     'A run that throws ends the wait with its error, so catch the errors you expect. Tools whose permission asks the user cannot run in a script.',
+    'Script waits cannot show chat cards. If openchamber_workflow is available, only workflow.status, workflow.result, workflow.list and workflow.check work here. For other workflow actions, render, secrets or image generation, return {wake: "reason"} and call the tool in chat.',
     'Each run has 30 seconds and 32 KiB of output. Pool already reports questions and completion. Example for your own pool: wake when proof is done with work still queued. Replace POOL_ID and proof. Use only the requested condition, not an assumed stall threshold.',
     `const r = JSON.parse(await tools.openchamber({action:"pool.status",parameters:{poolId:"POOL_ID"}}));
 if (!r.ok) throw Error(r.error.message);

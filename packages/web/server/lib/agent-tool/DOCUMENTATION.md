@@ -272,8 +272,11 @@ both settings are `false`.
   their direct schemas. `openchamber_render`, `openchamber_secret`,
   `openchamber_image` and `openchamber_workflow` use Code Mode on hosts with
   nested chat cards (`card-tools.ts`). Other hosts keep direct calls. A
-  script without a visible row, including a background check, is refused
-  before the callback. Only the host can mark a call as visible. The result
+  script without a visible row, including a background check, can call
+  `workflow.status`, `workflow.result`, `workflow.list` and `workflow.check`
+  through the usual session-scoped callback. These reads need no card.
+  All other actions of the four tools require a visible row before the
+  callback. Only the host can mark a call as visible. The result
   adds saved image paths or the proposed run ID to the row; no secret value
   or command output goes into card metadata. `openchamber_workflow_answer`
   and `openchamber_report` stay direct for the reasons in their entries above.

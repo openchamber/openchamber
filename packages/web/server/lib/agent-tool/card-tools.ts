@@ -6,11 +6,19 @@ const cards = {
   openchamber_workflow: 'Check, run and manage multi-agent workflows',
 };
 
+const workflowReads = ['status', 'result', 'list', 'check'].flatMap((action) => [action, `workflow.${action}`]);
+
+const cardGuard = (name: string) => {
+  if (!Object.hasOwn(cards, name)) return '';
+  const needsCard = name === 'openchamber_workflow'
+    ? ` && !${JSON.stringify(workflowReads)}.includes(typeof input?.action === "string" ? input.action.trim() : "")`
+    : '';
+  return `if (context.codemode && !context.openchamberChatCard${needsCard}) throw new Error("${name} needs a visible chat card for this action. Script waits cannot show cards. Return {wake: 'reason'} and call it in chat, directly if offered or in a fresh execute.")`;
+};
+
 export const cardTool = (name: string, codeMode: boolean) => ({
   mode: Object.hasOwn(cards, name) ? support : String(codeMode),
-  guard: Object.hasOwn(cards, name)
-    ? `if (context.codemode && !context.openchamberChatCard) throw new Error("This call needs a visible chat card. Call the tool directly if offered, or use a fresh execute in the chat.")`
-    : '',
+  guard: cardGuard(name),
   result: name === 'openchamber_workflow'
     ? ', ...(context.openchamberChatCard && result.ok && args.action === "workflow.run" ? { runId: result.data?.runId } : {})'
     : name === 'openchamber_image'

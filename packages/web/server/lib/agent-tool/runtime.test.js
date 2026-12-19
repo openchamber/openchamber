@@ -1555,6 +1555,32 @@ describe('managed agent tool runtime', () => {
     }
   });
 
+  it('lets a script wait read workflows as its session while changes still need a card', async () => {
+    const { runtime, dataDir } = await createRuntime({
+      executeAction: async (action, input, directory, options) => ({ session: options.contextSessionId }),
+    });
+    const env = await prepareManagedEnv(runtime, { includeWorkflow: true });
+    const { openchamber_workflow: workflow } = await loadTools(dataDir, 'workflow-wait');
+    const context = { codemode: true, sessionID: 'ses_owner', progress: async () => {} };
+    vi.stubEnv('OPENCHAMBER_AGENT_TOOL_URL', env.OPENCHAMBER_AGENT_TOOL_URL);
+    vi.stubEnv('OPENCHAMBER_AGENT_TOOL_TOKEN', env.OPENCHAMBER_AGENT_TOOL_TOKEN);
+    vi.stubGlobal('fetch', async (_url, init) => Response.json(await runtime.execute(JSON.parse(init.body))));
+    try {
+      for (const action of ['workflow.status', 'workflow.result', 'workflow.list', 'workflow.check', 'status']) {
+        const result = await workflow.execute({ action }, context);
+        expect(JSON.parse(result.content)).toMatchObject({ ok: true, data: { session: 'ses_owner' } });
+      }
+      for (const action of ['workflow.run', 'run', 'workflow.advance', 'workflow.stop', 'workflow.resume', 'workflow.save']) {
+        await expect(workflow.execute({ action }, context)).rejects.toThrow('visible chat card');
+      }
+      const result = await workflow.execute({ action: 'workflow.run' }, { ...context, openchamberChatCard: true });
+      expect(JSON.parse(result.content).ok).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('keeps render direct on a host without nested cards', async () => {
     const { runtime, dataDir } = await createRuntime();
     await prepareManagedEnv(runtime, { includeControl: true, includeSchedule: true, includeWeb: true, includeMemory: true, includeKnowledge: true, includeNotify: true, includeRender: true });
