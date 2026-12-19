@@ -38,6 +38,11 @@
       "description": "@lydell/node-pty must equal the version @opencode/core pins (prepare-opencode-server.mjs refuses any other); lift it with the OpenCode bump",
       "matchPackageNames": ["@lydell/node-pty"],
       "enabled": false
+    },
+    {
+      "description": "streamdown carries our patch (bun-patches/streamdown@*.patch) with exports the chat imports; a version bump drops the patch and breaks the build. Lift it by porting the patch",
+      "matchPackageNames": ["streamdown"],
+      "enabled": false
     }
   ]
 }

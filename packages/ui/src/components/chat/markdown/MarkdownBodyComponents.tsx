@@ -1,3 +1,4 @@
+import React from 'react';
 import { defaultComponents, type Components } from 'streamdown';
 import { Icon } from '@/components/icon/Icon';
 import { z } from 'zod';
@@ -65,6 +66,9 @@ export const MarkdownBodyParagraph: typeof MarkdownParagraph = (props) => {
 
 export const MarkdownStrong: NonNullable<Components['strong']> = ({ node: _node, ...props }) => <strong {...props} />;
 export const MarkdownListItem: NonNullable<Components['li']> = ({ node: _node, ...props }) => <li dir="auto" {...props} />;
+export const MarkdownPre: NonNullable<Components['pre']> = ({ children }) => (
+  React.isValidElement<{ 'data-block'?: string }>(children) ? React.cloneElement(children, { 'data-block': 'true' }) : children
+);
 export const MarkdownSummary: NonNullable<Components['summary']> = ({ node: _node, children, ...props }) => (
   <summary {...props}>
     <span data-oc-disclosure-icon="" aria-hidden="true"><Icon name="arrow-right-s" className="size-3.5" /></span>

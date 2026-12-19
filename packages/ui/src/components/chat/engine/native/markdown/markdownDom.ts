@@ -12,8 +12,8 @@ const STREAMDOWN_TAGS = new Map<string, [kind: string, className: string]>([
   ['h4', ['heading-4', 'mt-6 mb-2 font-semibold text-lg']],
   ['h5', ['heading-5', 'mt-6 mb-2 font-semibold text-base']],
   ['h6', ['heading-6', 'mt-6 mb-2 font-semibold text-sm']],
-  ['ol', ['ordered-list', 'list-inside list-decimal whitespace-normal [li_&]:pl-6']],
-  ['ul', ['unordered-list', 'list-inside list-disc whitespace-normal [li_&]:pl-6']],
+  ['ol', ['ordered-list', 'list-inside list-decimal whitespace-normal [li_&]:ps-6']],
+  ['ul', ['unordered-list', 'list-inside list-disc whitespace-normal [li_&]:ps-6']],
   ['hr', ['horizontal-rule', 'my-6 border-border']],
   ['sup', ['superscript', 'text-sm']],
   ['sub', ['subscript', 'text-sm']],
@@ -47,7 +47,9 @@ function createHastElement(node: HastElement, namespace: string): Element {
   writeHastProperties(element, node.properties);
   const streamdown = STREAMDOWN_TAGS.get(node.tagName);
   if (streamdown && namespace === HTML) {
-    element.setAttribute('class', cn(streamdown[1], element.getAttribute('class')));
+    const own = element.getAttribute('class');
+    const base = own === 'sr-only' ? streamdown[1].replace('mt-6 mb-2 ', '') : streamdown[1];
+    element.setAttribute('class', cn(base, own));
     element.setAttribute('data-streamdown', streamdown[0]);
   }
   if (node.tagName === 'p' && !node.children.some((child) => child.type === 'element' && child.tagName === 'code')) {

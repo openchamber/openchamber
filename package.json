@@ -210,6 +210,6 @@
     "@codemirror/view@6.44.3": "bun-patches/@codemirror%2Fview@6.44.3.patch",
     "happy-dom@21.0.4": "bun-patches/happy-dom@21.0.4.patch",
     "zod@4.6.7": "bun-patches/zod@4.6.7.patch",
-    "streamdown@2.7.1": "bun-patches/streamdown@2.7.1.patch"
+    "streamdown@2.8.3": "bun-patches/streamdown@2.8.3.patch"
   }
 }
