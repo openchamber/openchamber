@@ -35,11 +35,11 @@ SLOTS = LAND.parent / "nsh-slots"
 # Cargo keeps this path in what it compiles, so it stays the same for every build. Each one mounts its own.
 MOUNT = SLOTS / "1"
 LAYERS, KEYS, RUNS, REQUESTS, BASE = (SLOTS / name for name in ("layers", "keys", "runs", "requests", "base"))
-PLACES, MOST_PLACES = 5, 20
-# The stands on the worker take most of its memory, and one build takes up to 6 GiB. Past the limit Linux
-# stops a build instead of the whole machine.
+PLACES, MOST_PLACES = 3, 20
+# The stands on the worker take most of its memory, and a build takes 6 GiB while it links the web runtime.
+# Past the limit Linux stops a build instead of the whole machine. No MemoryHigh: it slows builds to a halt.
 FREE_MEMORY_GIB = 9
-MEMORY_LIMITS = ("MemoryHigh=17G", "MemoryMax=20G", "MemorySwapMax=1G")
+MEMORY_LIMITS = ("MemoryHigh=infinity", "MemoryMax=28G", "MemorySwapMax=1G")
 KEEP_KEYS, LOW_DISK_GIB = 8, 40
 STEP_LIMIT = 30 * 60
 MOUNT_AND_RUN = '''mount -t overlay overlay -o "volatile,lowerdir=$1,upperdir=$2/files,workdir=$2/work" "$3" &&

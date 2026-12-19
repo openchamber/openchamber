@@ -934,11 +934,11 @@
     },
     "land/README.md": {
       "executable": false,
-      "sha256": "494e983dd1fde452ecf458fa3148d571812e7eb8823ed1a24e300557f43e5b40"
+      "sha256": "4e9791243bdd614475694e282210b2f05ab5b9a99afae521504dab63c2ce8d76"
     },
     "land/build": {
       "executable": true,
-      "sha256": "618d22e9c4e51e3c4b352423f9815d9525429bfcace56b43132d7b04afcb6756"
+      "sha256": "f982ae30476946fb84b49ec785e24fb8db3ed3c10cce8db5af7f15148f118f0c"
     },
     "land/build_test.py": {
       "executable": true,
