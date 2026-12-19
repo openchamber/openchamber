@@ -32,12 +32,15 @@ In an NSH browser, the same action reads through the connected runtime and hands
 - The visible source editor reads its Git baseline through the active runtime. Its gutter uses the loaded file's draft and the selected repository's status entry; switching files, repositories or runtimes invalidates the marks.
 - `useFileAssets` gets a host with packages/ui's `useTableDelimiter`, `useHtmlPreviewUrl`, `useRawAssetUrl`, `runtimeFetch`, `readAssetBlob`, `runtimeAssetsNeedFetch`, `isRelayModeActive`, `openDesktopPath`, `isDesktopLocalOriginActive`, `fileViewPaths`, `sessionEvents.requestGitRefresh` and the document export module.
 - The toolbar gets its mode toggle, find, outline, go to line, symbols and wrap actions, the file actions menu and the path copy from `buildFileModeActions.ts`, `buildFileSourceActions.ts` and `buildFileActions.ts` in `ported/components/views/files/view/` (React's builders, typed for NSH's `ToolbarAction`) and `useFileClipboard.tsx` (React's hook, copying through `Clipboard.writeText`).
+- The toolbar's save button for an extension canvas or a diagram runs React's `useFileSaveButtons`; the text save button names the effective save shortcut.
+- `createFileEditorSupport` is made once per mounted editor: Git marks, the JSON check, opening a relative import with Mod held, and keeping a preview tab once its text is edited (the source editor calls `onUserEdit` on each change the user makes, never for text the app sets).
+- The source editor and the Markdown preview are each made once per file, and the unsaved changes dialog once per view. The bindings change on every edit and focus move, and a view built again for each would lose its focus, its Find marks, or never finish fading in.
+- Find and the outline in a Markdown preview (`ui/markdown-find.ts`) count and mark matches in the text the preview shows, not in the Markdown source, through `TextView`'s `search` (`patches/nsh/0020-text-view-search.patch`). The count walks the texts in the order the engine numbers its matches, skips custom nodes and runs where lowercasing changes a character's length, as the engine does. A heading is found as the n-th match of its first text, marked without a colour, and a mark scrolls the view only once, even when a late image moves its line. A query's count and index stay shown until the next count is ready.
 - Files changed on disk or by an agent arrive through `state/file-events-bridge.ts`, which does what React's `sync-event-dispatch` does: it wakes the watched open file, names changed folders to the tree, and asks for a Git refresh. The native side leaves tool output out of these events.
 
 Not wired yet:
 
-- The toolbar's read aloud action and the save buttons: `useFileReadAloud` and `useFileSaveButtons` have no NSH units yet.
-- The editor's JSON check and import navigation (`createFileEditorSupport`) and the editor's code metrics: `useFileEditorExtensions` gets `editorSupport: null` and `editorCode: null`.
+- The toolbar's read aloud action: `useFileReadAloud` needs speech playback (`useMessageTTS`), which the NSH app does not have yet.
 - Saving a downloaded file on NSH mobile. The runtime files API leaves out `downloadFile` there because the NSH Capacitor shim has no `FileShare` plugin.
 - HTML preview annotation (native: React annotates through an iframe bridge and Electron page capture) and saving an export as a download when the runtime cannot upload (`saveDownload` needs a native save dialog).
 

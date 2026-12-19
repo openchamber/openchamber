@@ -160,7 +160,7 @@ export function MobileFullscreenSurface(props: MobileFullscreenSurfaceProps) {
   const shown = computed(() => props.open);
   return (
     <Dialog
-      open={props.open}
+      open={shown()}
       animation="none"
       closeOnEscape={false}
       closeOnBackdropPress={false}

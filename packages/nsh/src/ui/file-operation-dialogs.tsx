@@ -1,4 +1,4 @@
-import { effect, keymap, platform, signal, View } from "nsh";
+import { computed, effect, keymap, platform, signal, View } from "nsh";
 import type { InputRef } from "nsh";
 import type { FormEvent } from "react";
 
@@ -40,7 +40,7 @@ function description(dialog: DialogsProps["activeDialog"], data: DialogsProps["d
 
 export function Dialogs(props: DialogsProps) {
   const deleting = () => props.activeDialog === "delete";
-  const hasInput = () => props.activeDialog !== null && !deleting();
+  const hasInput = computed(() => props.activeDialog !== null && !deleting());
   const inputFocused = signal(false);
   const submit = () => { void props.onDialogSubmit(); };
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;

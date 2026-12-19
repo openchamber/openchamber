@@ -117,7 +117,7 @@ export function MobileOverlayPanel(props: MobileOverlayPanelProps) {
   return (
     <Dialog
       testID={props.testID}
-      open={open()}
+      open={shown()}
       animation="none"
       accessibilityLabel={props.title}
       onOpenChange={(event) => {

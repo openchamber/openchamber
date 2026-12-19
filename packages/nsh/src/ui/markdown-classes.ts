@@ -1,0 +1,84 @@
+import type { TextViewClasses } from "nsh/base";
+
+import { cx } from "./class-names";
+
+export type MarkdownVariant = "assistant" | "tool" | "reasoning";
+
+const HEADING = "font-semibold text-foreground mt-[9.6px] first:mt-0";
+
+const BLOCK_SPACING = "my-[10.4px] first:mt-0 last:mb-0";
+
+export const PROSE = {
+  assistant: "text-[14px] leading-[23px]",
+  tool: "text-[12.5px] leading-[20px]",
+  reasoning: "text-[12.5px] leading-[20px]",
+} satisfies Record<MarkdownVariant, string>;
+
+export const PROSE_COLOR = {
+  assistant: "text-markdown-prose",
+  tool: "text-markdown-prose",
+  reasoning: "text-surface-muted-foreground",
+} satisfies Record<MarkdownVariant, string>;
+
+const EMPHASIS_COLOR = {
+  assistant: { strong: "text-markdown-bold", emphasis: "text-markdown-italic", strikethrough: "text-markdown-strikethrough", link: "text-markdown-link hover:text-markdown-link-hover", quote: "text-markdown-blockquote" },
+  tool: { strong: "text-markdown-bold", emphasis: "text-markdown-italic", strikethrough: "text-markdown-strikethrough", link: "text-markdown-link hover:text-markdown-link-hover", quote: "text-markdown-blockquote" },
+  reasoning: { strong: "text-surface-muted-foreground", emphasis: "text-surface-muted-foreground", strikethrough: "text-surface-muted-foreground", link: "text-surface-muted-foreground hover:text-surface-foreground", quote: "" },
+} satisfies Record<MarkdownVariant, Record<"strong" | "emphasis" | "strikethrough" | "link" | "quote", string>>;
+
+const CODE_BLOCK_TYPE = { desktop: "text-[12px] leading-[23px]", phone: "text-[14px] leading-[26px]" };
+
+export const FIND_CLASSES = { searchMatch: "bg-status-warning/30 text-surface-foreground", searchMatchCurrent: "bg-status-warning/60 text-surface-foreground" };
+export const QUIET_FIND_CLASSES = { searchMatch: "bg-transparent", searchMatchCurrent: "bg-transparent text-foreground" };
+
+export function markdownClasses(variant: MarkdownVariant, phone = false, linkClassName?: string): TextViewClasses {
+  const tight = variant !== "assistant";
+  const codeType = phone ? CODE_BLOCK_TYPE.phone : CODE_BLOCK_TYPE.desktop;
+  const color = EMPHASIS_COLOR[variant];
+  const heading = variant === "reasoning" ? `${HEADING} text-surface-muted-foreground` : HEADING;
+  const prose = phone && variant === "assistant" ? "text-[16px] leading-[26px]" : PROSE[variant];
+  const inlineCodeType = variant === "tool" ? "text-[12.5px] leading-[15.625px]" : "text-[12px] leading-[15px]";
+  return {
+    root: cx("min-w-0 w-full gap-[10.4px]", prose, PROSE_COLOR[variant]),
+    paragraph: tight ? "mb-0" : undefined,
+    heading1: cx(heading, "text-[20px] leading-[26px] tracking-normal"),
+    heading2: cx(heading, "text-[18px] leading-[23.4px] tracking-normal"),
+    heading3: cx(heading, "text-[16px] leading-[20.8px] tracking-normal"),
+    heading4: cx(heading, "text-[14px] leading-[18.2px] tracking-normal"),
+    heading5: cx(heading, "text-[14px] leading-[18.2px] tracking-normal"),
+    heading6: cx(heading, "text-[14px] leading-[18.2px] tracking-normal"),
+    list: "gap-[4px]",
+    listItem: PROSE_COLOR[variant],
+    listMarker: phone ? "text-current" : "text-markdown-list-marker",
+    taskMarker: "-ms-[1.5px] size-[13px] rounded-[2px] border-foreground/19 bg-foreground/[0.04] dark:bg-foreground/15",
+    taskMarkerChecked: "bg-foreground/10 dark:bg-foreground/45",
+    taskCheckmark: "border-black/75",
+    blockquote: cx("first:mt-[10.4px] border-s-2 border-markdown-blockquote-border ps-[12.8px]", color.quote),
+    alert: cx("flex-col gap-[10.4px] rounded-none border-0 border-s-2 bg-transparent ps-[12.8px] pe-0 py-0", variant !== "reasoning" && "text-foreground"),
+    alertIcon: "my-[3.5px]",
+    alertNote: "border-status-info",
+    alertTip: "border-status-success",
+    alertImportant: "border-status-info",
+    alertWarning: "border-status-warning",
+    alertCaution: "border-status-error",
+    code: cx("rounded-[6px] bg-markdown-inline-code-chip px-[5.6px] py-[1.6px] font-mono text-markdown-inline-code", inlineCodeType),
+    codeLink: cx("font-mono text-markdown-link underline hover:text-markdown-link-hover", inlineCodeType),
+    codeBlock: "rounded-[16px] border border-border/80 bg-surface-elevated",
+    codeBlockHeader: "h-8 border-b border-border/70 ps-3 pe-1.5",
+    codeBlockAction: "rounded-[5px]",
+    codeBlockLanguage: "font-mono text-[13px] leading-[17.33px] text-surface-foreground",
+    codeBlockCode: cx("font-mono px-3 py-2.5 text-foreground", codeType),
+    codeBlockLineNumbers: "w-11 border-e border-border/70",
+    codeBlockLineNumber: cx("font-mono mt-2.5 pe-3 text-markdown-code-line-number", codeType),
+    strong: cx(variant === "reasoning" ? "font-normal" : "font-semibold", color.strong),
+    emphasis: cx("italic", color.emphasis),
+    strikethrough: cx("line-through", color.strikethrough),
+    link: cx("no-underline", linkClassName ?? color.link),
+    table: BLOCK_SPACING,
+    tableCell: cx(PROSE_COLOR[variant], "px-3 py-2"),
+    tableHeaderCell: "px-3 py-2 font-semibold text-foreground",
+    rule: "my-6 first:mt-0 last:mb-0 border-markdown-hr",
+    summary: "py-1.5 font-medium",
+    details: "my-3 first:mt-0 last:mb-0 min-w-0",
+  };
+}

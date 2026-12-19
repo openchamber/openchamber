@@ -31,11 +31,14 @@ import { readAssetBlob, runtimeAssetsNeedFetch } from "@/lib/runtime-asset";
 import { runtimeFetch } from "@/lib/runtime-fetch";
 import { syncScheduledTaskLoops } from "@/lib/scheduledTasksApi";
 import { sessionEvents } from "@/lib/sessionEvents";
+import { formatShortcutForDisplay } from "@/lib/shortcuts/bindings";
+import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import { watchFileOnScreen } from "@/lib/watchedFiles";
 import { useEnterpriseMode } from "@/stores/useEnterprisePolicyStore";
 import { useFilesViewTabsStore } from "@/stores/useFilesViewTabsStore";
 import { useEffectiveGitDirectory, useGitStatus, useGitStore } from "@/stores/useGitStore";
 import { useOpenInAppsStore } from "@/stores/useOpenInAppsStore";
+import { useUIStore } from "@/stores/useUIStore";
 
 import { buildFileActions } from "../../ported/components/views/files/view/buildFileActions";
 import { buildFileModeActions } from "../../ported/components/views/files/view/buildFileModeActions";
@@ -61,14 +64,16 @@ import { useFileOpening } from "../../ported/components/views/files/view/useFile
 import { useFileOperations } from "../../ported/components/views/files/view/useFileOperations";
 import { useFileDiagram, useFilePreviewModes, useFileViewModes } from "../../ported/components/views/files/view/useFilePreviewModes";
 import { useFileDraft, useFileSaving } from "../../ported/components/views/files/view/useFileSaving";
+import { useFileSaveButtons } from "../../ported/components/views/files/view/useFileSaveButtons";
 import { useFileScope } from "../../ported/components/views/files/view/useFileScope";
 import { useFileSearch } from "../../ported/components/views/files/view/useFileSearch";
 import { useFileTabs } from "../../ported/components/views/files/view/useFileTabs";
 import { useFileThemes } from "../../ported/components/views/files/view/useFileThemes";
 import { useFileUploads } from "../../ported/components/views/files/view/useFileUploads";
 import { useHook } from "../../state/hooks/use-hook";
-import { createFileGitGutter } from "../../ui/code-mirror-editor/file-editor-support";
+import { createFileEditorSupport } from "../../ui/code-mirror-editor/file-editor-support";
 import type { FilesViewBindings } from "../../ui/files-view";
+import { toast } from "../../ui/toast";
 import { createDeferredCanvasRemount } from "./canvas-remount";
 import { RegisterFileTabClose } from "./tab-close";
 import type { FileEditorView } from "../../ui/use-file-comments";
@@ -187,6 +192,7 @@ function useFilesViewHooks(
     canvasState, diagram, draft, fileDocument, fileKinds, fileSaving, markdownPreview, scope, tabs, viewModes, files,
     isMobile, t, modules: previewModesModules,
   });
+  const saveButtons = useFileSaveButtons({ canvasState, diagram, filePreviewModes, fileSaving, tabs });
   useFileKeybinds({
     canvasState: { canvasFocusRef }, editor, fileSaving, markdownPreview,
     isMarkdownPreview: () => fileKinds.isMarkdown && filePreviewModes.getMdViewMode() === "preview", isMobile,
@@ -204,7 +210,7 @@ function useFilesViewHooks(
   });
   const mobileKeyboard = useFileMobileKeyboard({ editor, isMobile });
   useFileEditorKeybinds({ editor, fileKinds, viewModes, isMobile });
-  const fileEditorExtensions = useFileEditorExtensions({ editor, fileLanguage, tabs, editorSupport: null, editorCode: null, isMobile });
+  const fileEditorExtensions = useFileEditorExtensions({ editor, fileLanguage, tabs, isMobile });
   const gitDirectory = useEffectiveGitDirectory(scope.currentDirectory || null);
   const sourcePath = visible && fileKinds.sourceEditorShown && fileDocument.loadedFilePath === tabs.selectedFile?.path
     ? fileDocument.loadedFilePath : null;
@@ -219,7 +225,7 @@ function useFilesViewHooks(
     t, clipboard,
     files, runtime, isMobile, alwaysShowActions, guestActions, isBrowserClient, themes, scope, layout, tabs, viewModes,
     fileDocument, draft, diagram, editor, markdownPreview, closeState, externalActions, fileDirectory, operations, search,
-    fileSaving, fileOpening, fileFreshness, fileClosing, fileKinds, filePreviewModes, imageFullscreen, imageNavigation,
+    fileSaving, saveButtons, fileOpening, fileFreshness, fileClosing, fileKinds, filePreviewModes, imageFullscreen, imageNavigation,
     navigationMask, mobileKeyboard, fileEditorExtensions, git, gitDirectory, gitGutter, sourcePath,
   };
 }
@@ -241,7 +247,7 @@ export function createFilesViewBindings(options: FilesViewBindingsOptions) {
   const remount = createDeferredCanvasRemount(options.canvasState);
   const hooks = useHook(() => useFilesViewHooks(options, options.visible(), canvasFocusRef, remount));
   const gutterTheme = computed(() => hooks().themes.currentTheme);
-  const gutterDecorations = createFileGitGutter({
+  const editorSupport = createFileEditorSupport({
     path: computed(() => hooks().sourcePath),
     projectDirectory: computed(() => hooks().scope.currentDirectory),
     gitDirectory: computed(() => hooks().gitDirectory),
@@ -264,6 +270,21 @@ export function createFilesViewBindings(options: FilesViewBindingsOptions) {
         .find((file) => file.path === target.relativePath);
       return !!entry && (entry.index === "?" || entry.index === "A" || entry.working_dir === "?");
     },
+    panelRoot: computed(() => hooks().scope.panelRoot),
+    view: () => hooks().editor.editorViewRef.current ?? undefined,
+    listDirectory: async (directory) => {
+      try {
+        const listing = await hooks().files.listDirectory(directory);
+        return new Map(listing.entries.map((entry) => [entry.name, entry.isDirectory]));
+      } catch {
+        return null;
+      }
+    },
+    openFile: (panelRoot, path) => useUIStore.getState().openContextFile(panelRoot, path),
+    reportImport: ({ status }, path) => {
+      toast.error(hooks().t(status === "missing" ? "filesView.editor.importNotFound" : "filesView.editor.importLookupFailed", { path }));
+    },
+    jsonSyntaxMessage: () => hooks().t("filesView.editor.jsonSyntaxError"),
   });
   const registerClose = RegisterFileTabClose();
   if (registerClose) cleanup(registerClose((paths, close) => hooks().fileClosing.closeFiles(paths, close)));
@@ -306,6 +327,8 @@ export function createFilesViewBindings(options: FilesViewBindingsOptions) {
         modeActions,
         sourceActions: buildFileSourceActions({ draft, editor, fileKinds, markdownPreview, modeActions, viewModes, isMobile: h.isMobile, t: h.t }),
         clipboard: h.clipboard,
+        saveButtons: h.saveButtons,
+        saveShortcut: formatShortcutForDisplay(getEffectiveShortcutCombo("save_file", draft.shortcutOverrides)),
         fileActions: (context) => buildFileActions({ ...context, clipboard: h.clipboard, fileKinds, tabs, files, isMobile: h.isMobile, t: h.t }),
       },
       artifacts: { draft, fileSaving, fileDocument, fileFreshness, fileKinds, imageFullscreen, imageNavigation, layout: h.layout, tabs, viewModes, files },
@@ -331,7 +354,13 @@ export function createFilesViewBindings(options: FilesViewBindingsOptions) {
         draft, fileSaving, editor, fileComments, fileDocument, fileKinds, mobileKeyboard, navigationMask,
         fileEditorExtensions: {
           ...fileEditorExtensions,
-          editorExtensions: { ...fileEditorExtensions.editorExtensions, decorations: gutterDecorations() },
+          editorExtensions: {
+            ...fileEditorExtensions.editorExtensions,
+            decorations: editorSupport.decorations(),
+            diagnostics: editorSupport.diagnostics(),
+            onDefinitionRequest: editorSupport.onDefinitionRequest,
+            onUserEdit: editorSupport.onUserEdit,
+          },
         },
       }),
       extension: (fileCanvas) => ({ fileCanvas, fileKinds }),

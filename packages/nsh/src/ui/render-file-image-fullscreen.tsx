@@ -1,4 +1,4 @@
-import { effect, keymap, safeAreaInsets, View } from "nsh";
+import { computed, effect, keymap, safeAreaInsets, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { Dialog } from "nsh/base";
 import type { FileNode } from "@/components/views/files/view/fileViewTypes";
@@ -44,15 +44,16 @@ function FileImageFullscreen({ args }: { args: FileImageFullscreenArgs }) {
   const exit = { active: true, toggle: close };
   const bar = () => args.barClass ?? BAR_CLASS;
   const file = () => args.tabs.selectedFile;
+  const open = computed(() => args.imageFullscreen.open);
   effect(() => {
-    if (!args.imageFullscreen.open) return;
+    if (!open()) return;
     return keymap.bind(args.closeTabShortcut ?? "mod+w", close, { when: "always" });
   });
 
   return (
     <Dialog
       testID={args.testID}
-      open={args.imageFullscreen.open}
+      open={open()}
       onOpenChange={({ open }) => { if (!open) close(); }}
       onClose={() => args.imageFullscreen.dockedToggle?.()?.focus()}
       role="dialog"

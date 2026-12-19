@@ -45,6 +45,7 @@ globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => 
     if (target === FOLDER) return json(JSON.stringify({ error: EISDIR }), 500);
     return json(JSON.stringify({ error: "missing" }), 404);
   }
+  if (parsed.pathname === "/api/fs/list") return json(JSON.stringify({ path: target, entries: target === DIRECTORY ? ROOT_ENTRIES : [] }));
   if (parsed.pathname === "/api/fs/stat") {
     const known = target === FILE || target === SECOND_FILE || target === SOURCE_FILE;
     return json(JSON.stringify({ path: target, isFile: known, size: target === SOURCE_FILE ? SOURCE_TEXT.length : FILE_TEXT.length, mtimeMs: 1 }));

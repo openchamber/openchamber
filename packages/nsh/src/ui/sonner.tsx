@@ -236,10 +236,7 @@ export function Toaster(props: ToasterProps) {
         placement={ANCHOR[position()]}
         style={{ width: WIDTH, maxWidth: "100%" }}
         onExpandedChange={({ expanded }) => setToasterExpanded(toaster, expanded)}
-        onCancel={() => {
-          const newest = toaster.shown().filter((entry) => entry.status !== "ending").at(-1);
-          if (newest) dismissToast(newest.id, props.id);
-        }}
+        closeOnEscape={false}
       >
         <Each of={toaster.shown()} key={(entry: ToastEntry) => entry.id}>
           {(entry) => {

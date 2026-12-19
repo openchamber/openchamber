@@ -1,4 +1,4 @@
-import { context, effect, signal, Text, untracked, View } from "nsh";
+import { computed, context, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX, ViewProps, ViewRef } from "nsh";
 import { Dialog as BaseDialog } from "nsh/base";
 import { DialogFocusScopeContext, initialFocusTarget } from "./focus-scope";
@@ -33,7 +33,8 @@ type DialogSurface = {
 export const DialogRootContext = context<DialogRoot | null>(null);
 const SurfaceContext = context<DialogSurface>({ sheet: false, setTitle: () => {}, setDescription: () => {} });
 
-export function dialogRoot(open: () => boolean, setOpen: (open: boolean) => void): DialogRoot {
+export function dialogRoot(readOpen: () => boolean, setOpen: (open: boolean) => void): DialogRoot {
+  const open = computed(readOpen);
   const parent = DialogRootContext();
   const openNested = signal(0);
   effect(() => {

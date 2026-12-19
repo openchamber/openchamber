@@ -95,7 +95,8 @@ export function FilesScreen(props: FilesScreenProps) {
       normalizeContextPanelDirectoryKey(directory), target, { allowOutsideRoot: !draft && isSameUpstream(target, directory) },
     ));
   });
-  const hasEditorFile = () => tabs().some((tab) => tab.mode === "file" && Boolean(tab.targetPath));
+  const hasEditorFile = memo(() => tabs().some((tab) => tab.mode === "file" && Boolean(tab.targetPath)));
+  const editorColumn = memo(() => hasEditorFile() || !treeVisible());
   const showsEditor = () => hasEditorFile() && (editorVisible() || !treeVisible());
   const spaceBlocked = memo(() => space().preparing || space().folderGone);
   const treeShown = () => treeVisible() && zoneOpen() && fileActive() && !spaceBlocked();
@@ -192,7 +193,7 @@ export function FilesScreen(props: FilesScreenProps) {
         </View>
       ) : (
         <>
-          {hasEditorFile() || !treeVisible() ? (
+          {editorColumn() ? (
             <View class={cx("h-full min-w-0 flex-1", hasEditorFile() && !showsEditor() && "hidden")}>
               {hasEditorFile() ? (
                 <BoundEditor testID={id("editor")} directory={panelDirectory()} visible={zoneOpen() && fileActive() && showsEditor()} onCloseFile={closeFile} />

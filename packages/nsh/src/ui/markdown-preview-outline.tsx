@@ -1,4 +1,4 @@
-import { cleanup, effect, keymap, signal, Text, View, windowSize } from "nsh";
+import { cleanup, computed, effect, keymap, signal, Text, View, windowSize } from "nsh";
 import type { CommandRef } from "nsh/base";
 
 import { Command } from "./command";
@@ -22,7 +22,8 @@ export type MarkdownPreviewOutlineProps = {
 };
 
 export function MarkdownPreviewOutline(props: MarkdownPreviewOutlineProps) {
-  return () => props.open ? (
+  const open = computed(() => props.open);
+  return () => open() ? (
     <OpenOutline
       testID={props.testID}
       class={props.class}
@@ -107,6 +108,7 @@ function OpenOutline(props: Omit<MarkdownPreviewOutlineProps, "open">) {
         <Command
           ref={(ref) => { command = ref; }}
           testID={props.testID ? `${props.testID}-command` : undefined}
+          fitContent
           loop
           autoFocus
           shouldFilter={false}

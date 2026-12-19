@@ -8,7 +8,7 @@ const callList = z.array(z.string());
 const calls = (app: App): string[] => callList.parse(JSON.parse(app.storage()[CALLS_KEY] ?? "[]"));
 
 const EDITOR = "id:files-editor-source-editor";
-const SYMBOLS = "id:files-editor-source-symbols-command";
+const SYMBOLS = "id:files-editor-source-symbols-command-root";
 const openFiles = (params: Record<string, string> = {}) =>
   open("./files-app.tsx", { platform: "macos", width: 900, height: 800, host: { params } });
 

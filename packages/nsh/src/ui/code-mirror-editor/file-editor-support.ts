@@ -30,6 +30,7 @@ type Options = {
   /** The context panel directory owning the file's tab. */
   panelRoot: () => string;
   text: () => string;
+  colors?: () => GitGutterColors;
   view: () => EditorRef | undefined;
   listDirectory: ListDirectoryNames;
   openFile: (panelRoot: string, path: string) => void;
@@ -40,9 +41,7 @@ type Options = {
 const editorText = (value: string) => value.replace(/\r\n/g, "\n");
 
 type GitGutterColors = Partial<Record<keyof typeof GUTTER, string>>;
-type GitGutterOptions = Pick<Options, "path" | "projectDirectory" | "gitDirectory" | "gitStatusKey" | "isNewInGit" | "git" | "text"> & {
-  colors?: () => GitGutterColors;
-};
+type GitGutterOptions = Pick<Options, "path" | "projectDirectory" | "gitDirectory" | "gitStatusKey" | "isNewInGit" | "git" | "text" | "colors">;
 
 function positionAt(text: string, offset: number): EditorPosition {
   const before = text.slice(0, offset);

@@ -13,7 +13,7 @@ import { renderFileDiscardDialog } from "./render-file-discard-dialog";
 import { renderFileExtensionNotice } from "./render-file-extension-notice";
 import { renderFileHtmlPreview } from "./render-file-html-preview";
 import { renderFileImageFullscreen } from "./render-file-image-fullscreen";
-import { renderFileMarkdownPreview } from "./render-file-markdown-preview";
+import { FileMarkdownPreview, renderFileMarkdownPreview } from "./render-file-markdown-preview";
 import { FileSourceEditor, renderFileSourceEditor } from "./render-file-source-editor";
 import { renderFileTreePanel } from "./render-file-tree-panel";
 import { FileViewerShell } from "./render-file-viewer";
@@ -156,6 +156,10 @@ function BoundFilesView(props: FilesViewProps & { bindings: FilesViewBindings })
     void sourceKey();
     return <FileSourceEditor args={sourceArgs} />;
   });
+  const markdownPreview = computed(() => {
+    void sourceKey();
+    return <FileMarkdownPreview args={() => ({ ...b().markdown, fileComments: comments, filePreviewRendering: preview, t: translate, testID: id("markdown") })} />;
+  });
   const contentOptions = () => ({
     ...b().content,
     artifacts: artifacts(),
@@ -163,18 +167,36 @@ function BoundFilesView(props: FilesViewProps & { bindings: FilesViewBindings })
     fileCanvas: canvas,
     filePreviewRendering: { renderShikiFileView: preview.renderShikiFileView, showCanvas: preview.showCanvas() },
     htmlContent: () => renderFileHtmlPreview({ ...b().html(assets()), t: translate, testID: id("html") }),
-    markdownContent: () => renderFileMarkdownPreview({ ...b().markdown, fileComments: comments, filePreviewRendering: preview, t: translate, testID: id("markdown") }),
+    markdownContent: () => markdownPreview(),
     sourceEditor: () => sourceEditor(),
     testID: id("content"),
   });
   const branch = computed(() => fileContentBranch(contentOptions()));
-  const content = computed(() => branch() === "source" ? sourceEditor() : renderFileContent(contentOptions()));
+  const content = computed(() => branch() === "source" ? sourceEditor() : branch() === "markdown" ? markdownPreview() : renderFileContent(contentOptions()));
   const hasFile = computed(() => Boolean(b().content.tabs.selectedFile));
+  const discard = () => b().discard({ visible: visible(), isMobile: mobile(), onCloseFile: props.onCloseFile });
+  const discardDialog = renderFileDiscardDialog({
+    get closeState() { return discard().closeState; },
+    get draft() { return discard().draft; },
+    get fileClosing() { return discard().fileClosing; },
+    get testID() { return id("discard"); },
+  });
+  const fullscreen = () => b().imageFullscreen(artifacts());
+  const imageFullscreen = renderFileImageFullscreen({
+    get artifacts() { return fullscreen().artifacts; },
+    get fileDocument() { return fullscreen().fileDocument; },
+    get imageFullscreen() { return fullscreen().imageFullscreen; },
+    get tabs() { return fullscreen().tabs; },
+    get closeTabShortcut() { return fullscreen().closeTabShortcut; },
+    get barClass() { return imageBarClass(); },
+    get testID() { return id("image-fullscreen"); },
+    t,
+  });
   const viewerShell = (
     <FileViewerShell
       commentPanel={() => comments.wholeFileCommentPanel}
       content={content}
-      discardDialog={() => renderFileDiscardDialog({ ...b().discard({ visible: visible(), isMobile: mobile(), onCloseFile: props.onCloseFile }) })}
+      discardDialog={() => discardDialog}
       extensionNotice={() => renderFileExtensionNotice({ ...b().extension(canvas), t })}
       hasFile={hasFile}
       toolbar={() => toolbar().renderFileToolbar()}
@@ -207,7 +229,7 @@ function BoundFilesView(props: FilesViewProps & { bindings: FilesViewBindings })
         backdropClass={b().dialogs.backdropClass}
         testID={b().dialogs.testID ?? id("dialogs")}
       />
-      {renderFileImageFullscreen({ ...b().imageFullscreen(artifacts()), t, barClass: imageBarClass(), testID: id("image-fullscreen") })}
+      {imageFullscreen}
       {b().uploadElements}
       {comments.codeSelectionComment.menu}
       {mobile() && !mobilePageContent() ? tree() : viewerSlot}

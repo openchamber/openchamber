@@ -1,4 +1,4 @@
-import { cleanup, createAnimatedValue, effect, signal, Text, View } from "nsh";
+import { cleanup, computed, createAnimatedValue, effect, signal, Text, View } from "nsh";
 import type { JSX, Point, ViewRef } from "nsh";
 
 import { getRelativePathLabel } from "@/components/layout/contextPanelPaths";
@@ -148,7 +148,7 @@ export function ContextPanel(props: ContextPanelProps) {
   const rtl = () => (props.layoutDirection ?? direction()) === "rtl";
   const center = () => props.variant === "center";
   const vertical = () => center() || zone() === "bottom";
-  const open = () => Boolean(props.open && props.activeTab && !(vertical() && props.chatCovered));
+  const open = computed(() => Boolean(props.open && props.activeTab && !(vertical() && props.chatCovered)));
   const treeOnly = () => !vertical() && props.activeTab?.mode === "file" && !props.fileVisibility?.editor;
   const expanded = () => open() && props.expanded === true && !treeOnly() && !props.variant;
   const workStatusWidth = () => zone() === "right" && !props.chatCovered ? props.workStatus?.columnWidth ?? 0 : 0;
@@ -227,7 +227,7 @@ export function ContextPanel(props: ContextPanelProps) {
       ? t("contextRail.surface.plugin")
       : translate(CONTEXT_SURFACES.find((surface) => surface.mode === current)?.labelKey ?? "contextPanel.mode.context"));
   };
-  const multiInstance = () => MULTI_INSTANCE_MODES.has(mode() ?? "");
+  const multiInstance = computed(() => MULTI_INSTANCE_MODES.has(mode() ?? ""));
   const toolbar = createContextPanelHeaderSlot();
   const headerSlot = () => !multiInstance() && !props.headerToolbar && mode() !== "subagents" ? toolbar : null;
   const modeTabs = () => props.tabs?.filter(({ tab }) => tab.mode === mode()) ?? [];

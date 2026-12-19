@@ -35,6 +35,7 @@ export type InputProps = {
   onKeyPress?: (event: { key: string }) => void;
   captureKeys?: BaseInputProps["captureKeys"];
   onKeyDown?: BaseInputProps["onKeyDown"];
+  submitBehavior?: BaseInputProps["submitBehavior"];
 };
 
 const SIZE = {
@@ -134,6 +135,7 @@ export function Input(props: InputProps) {
         onKeyPress={(event) => props.onKeyPress?.(event)}
         captureKeys={props.captureKeys}
         onKeyDown={props.onKeyDown}
+        submitBehavior={props.submitBehavior}
         onFocus={() => {
           report.onFocus();
           props.onFocus?.();

@@ -175,7 +175,7 @@ describe("Dialog", () => {
       await app.waitUntil(() => probeCount(app, "focus:outside-blur") === 1);
       await app.keyboard.press("escape");
       await app.waitFor("id:focus-confirm", { state: "gone" });
-      expect(app.value("id:focus-outside >> role:textbox")).toBe("draft");
+      expect(app.value("id:focus-outside")).toBe("draft");
     });
 
     test("a dialog with a text field focuses the field, not the button before it", async () => {
@@ -184,7 +184,7 @@ describe("Dialog", () => {
       await app.waitFor("id:focus-form");
       await app.wait(50);
       await app.keyboard.press("x");
-      expect(app.value("id:focus-form-name >> role:textbox")).toBe("x");
+      expect(app.value("id:focus-form-name")).toBe("x");
       expect(probeCount(app, "focus:help")).toBe(0);
     });
 

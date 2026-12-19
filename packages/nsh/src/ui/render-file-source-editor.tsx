@@ -99,7 +99,10 @@ export function FileSourceEditor(props: { args: () => RenderFileSourceEditorArgs
           positionKey={filePositionKey}
           detached={!a().visible}
           value={a().draft.draftContent}
-          onChange={(next: string) => a().fileSaving.editDraft(next)}
+          onChange={(next: string) => {
+            options().onUserEdit?.();
+            a().fileSaving.editDraft(next);
+          }}
           readOnly={!a().fileKinds.canEdit}
           fontSize={fontSize()}
           lineHeight={editorCodeLineHeight(fontSize())}

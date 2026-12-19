@@ -1,6 +1,6 @@
 import "../../src/host/install";
 
-import { cleanup, host, mount, Storage, Text, View } from "nsh";
+import { cleanup, host, mount, signal, Storage, Text, View } from "nsh";
 import { Application, Window } from "nsh/desktop";
 
 import { setComposerFocusForwarder } from "@/components/chat/composer/editor/dom";
@@ -23,6 +23,7 @@ import { bridgeI18n } from "../../src/state/i18n-bridge";
 import { bridgeRuntimeAPIs } from "../../src/state/runtime-apis-bridge";
 import { bridgeSync } from "../../src/state/sync-bridge";
 import { useHook } from "../../src/state/hooks/use-hook";
+import { Input } from "../../src/ui/input/input";
 import { renderFileDiscardDialog } from "../../src/ui/render-file-discard-dialog";
 import { useFileCanvasState } from "../../src/ui/use-file-canvas";
 import { takeComposerContext } from "../../src/app/composer/composer-context";
@@ -64,6 +65,8 @@ if (surface === "file" || surface === "file-draft" || surface === "file-canvas")
       if (pendingClose) call(`confirm-close:${pendingClose.paths.join(",")}`);
     });
   }
+} else if (surface === "file-preview") {
+  ui.openContextFile(key, FILE_A, { preview: true });
 } else if (surface === "sizing") {
   useUIStore.setState({ isSidebarOpen: true, isMobile: false, sidebarWidth: 360, contextZoneSizes: { right: 640 } });
   ui.openContextSurface(key, "git");
@@ -147,6 +150,14 @@ function CanvasCloseFixture() {
   });
 }
 
+function TypingFixture() {
+  const text = signal("");
+  return <Input testID="body-field" label="File" value={text()} onChange={(next) => {
+    text.set(next);
+    for (const tab of useUIStore.getState().contextPanelByDirectory[key]?.tabs ?? []) ui.pinContextPanelTab(key, tab.id);
+  }} />;
+}
+
 function Panel(props: { availableSize?: number }) {
   return (
     <ContextPanelScreen
@@ -154,7 +165,7 @@ function Panel(props: { availableSize?: number }) {
       availableSize={props.availableSize}
       git={<Text testID="body-git">Git body</Text>}
       terminal={<Text testID="body-terminal">Terminal body</Text>}
-      files={surface === "file-canvas" ? <CanvasCloseFixture /> : <Text testID="body-files">Files body</Text>}
+      files={surface === "file-preview" ? <TypingFixture /> : surface === "file-canvas" ? <CanvasCloseFixture /> : <Text testID="body-files">Files body</Text>}
       diff={(pane) => <Text testID="body-diff">{`Diff body ${pane.tab().diffScope ?? ""} ${pane.visible() ? "shown" : "hidden"}`}</Text>}
       walkthrough={(pane) => <Text testID="body-walkthrough">{`Walkthrough body ${pane.directory()}`}</Text>}
     />

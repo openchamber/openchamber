@@ -1,7 +1,7 @@
 import { cleanup, colorScheme, computed, effect, ErrorBoundary, Image, openUrl, pixelRatio, signal, Text, untracked, Video, View } from "nsh";
 import type { JSX, Signal } from "nsh";
 import { TextView } from "nsh/base";
-import type { TextViewBlock, TextViewClasses, TextViewCodeBlockLinks, TextViewCodePressEvent, TextViewCustomNode, TextViewDocument, TextViewImage, TextViewImageContext, TextViewImageNearEvent, TextViewInline, TextViewLinkPressEvent, TextViewRef } from "nsh/base";
+import type { TextViewBlock, TextViewCodeBlockLinks, TextViewCodePressEvent, TextViewCustomNode, TextViewDocument, TextViewImage, TextViewImageContext, TextViewImageNearEvent, TextViewInline, TextViewLinkPressEvent, TextViewRef } from "nsh/base";
 
 import type { Frontmatter } from "@/components/chat/markdown/frontmatter";
 import type { MarkdownDocumentAssets } from "@/components/chat/markdown/MarkdownMediaContext";
@@ -25,7 +25,10 @@ import { cx } from "./class-names";
 import { FadeInOnReveal } from "./fade-in-on-reveal";
 import { FrontmatterProperties } from "./frontmatter-properties";
 import { Icon } from "./icon";
+import { FIND_CLASSES, markdownClasses, PROSE, PROSE_COLOR, QUIET_FIND_CLASSES } from "./markdown-classes";
+import type { MarkdownVariant } from "./markdown-classes";
 import { createMarkdownFileReferences } from "./markdown-file-references";
+import type { MarkdownFind } from "./markdown-find";
 import { fenceExtensions, renderFence } from "./markdown-fences";
 import { MarkdownFileReferencesContext } from "./markdown-link";
 import { createMarkdownMediaOwner } from "./markdown-media-owner";
@@ -37,7 +40,7 @@ export type MarkdownMediaReaders = Omit<Parameters<typeof createMarkdownMediaOwn
 /** What the file references read and do in the runtime (`checkFileReference`, `lookupFilesByName`, `useOpenMarkdownFile` in React); the host gives them. */
 export type MarkdownFileReaders = Omit<Parameters<typeof createMarkdownFileReferences>[0], "directory" | "isCurrent">;
 
-export type MarkdownVariant = "assistant" | "tool" | "reasoning";
+export type { MarkdownVariant } from "./markdown-classes";
 
 export type MarkdownRendererProps = {
   content: string;
@@ -97,6 +100,7 @@ export type MarkdownContentProps = {
   mediaReaders?: MarkdownMediaReaders;
   /** The runtime side of file references in links. Absent: links open as links, no file opens in the app. */
   fileReaders?: MarkdownFileReaders;
+  find?: MarkdownFind;
   testID?: string;
 };
 
@@ -109,91 +113,6 @@ export type SimpleMarkdownRendererProps = Omit<
   hostsDiagramPreview?: boolean;
   parsedFrontmatter?: { frontmatter: Frontmatter | null; body: string };
 };
-
-// TextView's own block gap is 11.25px (0.75 of its 15pt text); React's
-// .markdown-content leaves 10.4px, set on the root below. Headings need 20px
-// above them.
-const HEADING = "font-semibold text-foreground mt-[9.6px] first:mt-0";
-
-const BLOCK_SPACING = "my-[10.4px] first:mt-0 last:mb-0";
-
-const PROSE = {
-  assistant: "text-[14px] leading-[23px]",
-  tool: "text-[12.5px] leading-[20px]",
-  reasoning: "text-[12.5px] leading-[20px]",
-} satisfies Record<MarkdownVariant, string>;
-
-const PROSE_COLOR = {
-  assistant: "text-markdown-prose",
-  tool: "text-markdown-prose",
-  reasoning: "text-surface-muted-foreground",
-} satisfies Record<MarkdownVariant, string>;
-
-const EMPHASIS_COLOR = {
-  assistant: { strong: "text-markdown-bold", emphasis: "text-markdown-italic", strikethrough: "text-markdown-strikethrough", link: "text-markdown-link hover:text-markdown-link-hover", quote: "text-markdown-blockquote" },
-  tool: { strong: "text-markdown-bold", emphasis: "text-markdown-italic", strikethrough: "text-markdown-strikethrough", link: "text-markdown-link hover:text-markdown-link-hover", quote: "text-markdown-blockquote" },
-  reasoning: { strong: "text-surface-muted-foreground", emphasis: "text-surface-muted-foreground", strikethrough: "text-surface-muted-foreground", link: "text-surface-muted-foreground hover:text-surface-foreground", quote: "" },
-} satisfies Record<MarkdownVariant, Record<"strong" | "emphasis" | "strikethrough" | "link" | "quote", string>>;
-
-// React's mobile.css raises --text-code to 0.875rem on a phone, and a code block's line height follows it.
-const CODE_BLOCK_TYPE = { desktop: "text-[12px] leading-[23px]", phone: "text-[14px] leading-[26px]" };
-
-function markdownClasses(variant: MarkdownVariant, phone = false, linkClassName?: string): TextViewClasses {
-  const tight = variant !== "assistant";
-  const codeType = phone ? CODE_BLOCK_TYPE.phone : CODE_BLOCK_TYPE.desktop;
-  const color = EMPHASIS_COLOR[variant];
-  const heading = variant === "reasoning" ? `${HEADING} text-surface-muted-foreground` : HEADING;
-  const prose = phone && variant === "assistant" ? "text-[16px] leading-[26px]" : PROSE[variant];
-  const inlineCodeType = variant === "tool" ? "text-[12.5px] leading-[15.625px]" : "text-[12px] leading-[15px]";
-  return {
-    root: cx("min-w-0 w-full gap-[10.4px]", prose, PROSE_COLOR[variant]),
-    paragraph: tight ? "mb-0" : undefined,
-    heading1: cx(heading, "text-[20px] leading-[26px] tracking-normal"),
-    heading2: cx(heading, "text-[18px] leading-[23.4px] tracking-normal"),
-    heading3: cx(heading, "text-[16px] leading-[20.8px] tracking-normal"),
-    heading4: cx(heading, "text-[14px] leading-[18.2px] tracking-normal"),
-    heading5: cx(heading, "text-[14px] leading-[18.2px] tracking-normal"),
-    heading6: cx(heading, "text-[14px] leading-[18.2px] tracking-normal"),
-    // React's .markdown-content li + li: 0.25rem, over TextView's 3.75px.
-    list: "gap-[4px]",
-    listItem: PROSE_COLOR[variant],
-    // React paints ::marker with currentColor; the grey token is a desktop-only tone.
-    listMarker: phone ? "text-current" : "text-markdown-list-marker",
-    // React's native disabled box is filled in both themes: #F7F6F5 empty and #EAEAE9 done in light,
-    // #3B3B3B and #757575 in dark, with a dark mark on the done one.
-    taskMarker: "-ms-[1.5px] size-[13px] rounded-[2px] border-foreground/19 bg-foreground/[0.04] dark:bg-foreground/15",
-    taskMarkerChecked: "bg-foreground/10 dark:bg-foreground/45",
-    taskCheckmark: "border-black/75",
-    blockquote: cx("first:mt-[10.4px] border-s-2 border-markdown-blockquote-border ps-[12.8px]", color.quote),
-    alert: cx("flex-col gap-[10.4px] rounded-none border-0 border-s-2 bg-transparent ps-[12.8px] pe-0 py-0", variant !== "reasoning" && "text-foreground"),
-    alertIcon: "my-[3.5px]",
-    alertNote: "border-status-info",
-    alertTip: "border-status-success",
-    alertImportant: "border-status-info",
-    alertWarning: "border-status-warning",
-    alertCaution: "border-status-error",
-    code: cx("rounded-[6px] bg-markdown-inline-code-chip px-[5.6px] py-[1.6px] font-mono text-markdown-inline-code", inlineCodeType),
-    // React's MarkdownInlineCode on a confirmed file (`data-openchamber-file-link`): a link, no chip.
-    codeLink: cx("font-mono text-markdown-link underline hover:text-markdown-link-hover", inlineCodeType),
-    codeBlock: "rounded-[16px] border border-border/80 bg-surface-elevated",
-    codeBlockHeader: "h-8 border-b border-border/70 ps-3 pe-1.5",
-    codeBlockAction: "rounded-[5px]",
-    codeBlockLanguage: "font-mono text-[13px] leading-[17.33px] text-surface-foreground",
-    codeBlockCode: cx("font-mono px-3 py-2.5 text-foreground", codeType),
-    codeBlockLineNumbers: "w-11 border-e border-border/70",
-    codeBlockLineNumber: cx("font-mono mt-2.5 pe-3 text-markdown-code-line-number", codeType),
-    strong: cx(variant === "reasoning" ? "font-normal" : "font-semibold", color.strong),
-    emphasis: cx("italic", color.emphasis),
-    strikethrough: cx("line-through", color.strikethrough),
-    link: cx("no-underline", linkClassName ?? color.link),
-    table: BLOCK_SPACING,
-    tableCell: cx(PROSE_COLOR[variant], "px-3 py-2"),
-    tableHeaderCell: "px-3 py-2 font-semibold text-foreground",
-    rule: "my-6 first:mt-0 last:mb-0 border-markdown-hr",
-    summary: "py-1.5 font-medium",
-    details: "my-3 first:mt-0 last:mb-0 min-w-0",
-  };
-}
 
 // React's limit of path tokens confirmed per code block outside VS Code (`confirmCodePaths`).
 const CODE_PATH_LIMIT = 80;
@@ -683,6 +602,15 @@ export function MarkdownContent(props: MarkdownContentProps) {
     return blocks ? { ...parsed, blocks } : null;
   });
 
+  const shownDocument = computed((): TextViewDocument =>
+    mediaDocumentBlocks() ?? TextView.parse(markdownText(), markdownOptions(), [...extensions()]));
+  effect(() => props.find?.attach(shownDocument));
+  const findMark = () => {
+    const mark = props.find?.mark();
+    return mark ? { terms: mark.terms, current: mark.current } : undefined;
+  };
+  const findClasses = () => props.find?.mark()?.quiet ? QUIET_FIND_CLASSES : FIND_CLASSES;
+
   // React's presentation file references: made per directory, used once the document settles (fileNavigation).
   const filesKey = computed(() =>
     (props.enableFileReferences ?? true) && !purpose() && props.fileReaders && props.directory ? props.directory : "");
@@ -763,7 +691,12 @@ export function MarkdownContent(props: MarkdownContentProps) {
                   options={markdownOptions()}
                   extensions={[...extensions()]}
                   renderCustom={(node: TextViewCustomNode) => renderCustom(node, media)}
-                  classes={markdownClasses(variant(), phoneSurface(), props.linkClassName)}
+                  classes={{ ...markdownClasses(variant(), phoneSurface(), props.linkClassName), ...findClasses() }}
+                  search={findMark()}
+                  onSearchMatchLayout={({ top, height }) => {
+                    const node = untracked(view)?.node;
+                    if (node) props.find?.report(node, top, height);
+                  }}
                   selectable={!purpose()}
                   links={files || props.onLinkPress || props.documentAssets ? "report" : "open"}
                   onLinkPress={(event: TextViewLinkPressEvent) => pressLink(files, event)}
@@ -901,6 +834,7 @@ export function SimpleMarkdownRenderer(props: SimpleMarkdownRendererProps) {
         repositoryLinks={props.repositoryLinks}
         emojiShortcodes={props.emojiShortcodes}
         windowed={props.windowed}
+        find={props.find}
         uiBlocks={props.uiBlocks}
         svgFences={props.svgFences}
         literalText={props.literalText}

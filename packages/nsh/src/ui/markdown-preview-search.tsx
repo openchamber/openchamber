@@ -1,4 +1,5 @@
-import { cleanup, effect, keymap, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, keymap, signal, Text, untracked, View } from "nsh";
+import type { InputRef } from "nsh";
 
 import { t } from "../lib/i18n";
 import { Button } from "./button";
@@ -20,10 +21,11 @@ export type MarkdownPreviewSearchProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   focusNonce: number;
+  onClosed?: () => void;
   className?: string;
   findMatches?: (query: string) => number;
   onMatchChange?: (match: MarkdownPreviewMatch | null) => void;
-  contentVersion?: number;
+  contentVersion?: number | string;
   holdBlocks?: () => () => void;
   testID?: string;
 };
@@ -48,9 +50,12 @@ function FindBarButton(props: { label: string; icon: IconName; onPress: () => vo
 
 export function MarkdownPreviewSearch(props: MarkdownPreviewSearchProps) {
   const query = signal("");
+  const searched = signal("");
   const total = signal(0);
   const index = signal(0);
   const focused = signal(false);
+  const open = computed(() => props.open);
+  let input: InputRef | null = null;
   let timer: number | null = null;
 
   const cancelPendingSearch = () => {
@@ -60,6 +65,7 @@ export function MarkdownPreviewSearch(props: MarkdownPreviewSearchProps) {
 
   const runSearch = (nextQuery: string, keepIndex = false) => {
     const nextTotal = props.findMatches?.(nextQuery) ?? 0;
+    searched.set(nextQuery);
     total.set(nextTotal);
     index.set(!keepIndex || nextTotal === 0 ? 0 : Math.min(index(), nextTotal - 1));
   };
@@ -75,7 +81,7 @@ export function MarkdownPreviewSearch(props: MarkdownPreviewSearchProps) {
   cleanup(cancelPendingSearch);
 
   effect(() => {
-    if (!props.open) return;
+    if (!open()) return;
     const release = untracked(() => {
       const hold = props.holdBlocks?.();
       runSearch(query(), true);
@@ -90,27 +96,43 @@ export function MarkdownPreviewSearch(props: MarkdownPreviewSearchProps) {
   let seenVersion = untracked(() => props.contentVersion);
   effect(() => {
     const version = props.contentVersion;
-    const open = props.open;
+    const shown = open();
     untracked(() => {
       if (version === seenVersion) return;
       seenVersion = version;
-      if (!open || !query().trim()) return;
+      if (!shown || !query().trim()) return;
       scheduleSearch(query(), true);
     });
   });
 
   effect(() => {
-    const match = props.open ? { query: query(), total: total(), index: index() } : null;
+    const match = open() ? { query: searched(), total: total(), index: index() } : null;
     untracked(() => props.onMatchChange?.(match));
   });
   cleanup(() => props.onMatchChange?.(null));
 
+  let seenNonce = untracked(() => props.focusNonce);
+  effect(() => {
+    const nonce = props.focusNonce;
+    const shown = open();
+    untracked(() => {
+      if (nonce === seenNonce) return;
+      seenNonce = nonce;
+      if (!shown || !input) return;
+      input.focus();
+      input.setSelection(0, query().length);
+    });
+  });
+
   const goToNext = () => index.set(total() === 0 ? 0 : (index() + 1) % total());
   const goToPrevious = () => index.set(total() === 0 ? 0 : (index() - 1 + total()) % total());
-  const close = () => props.onOpenChange(false);
+  const close = () => {
+    props.onOpenChange(false);
+    props.onClosed?.();
+  };
 
   effect(() => {
-    if (focused()) return keymap.bind("shift+enter", goToPrevious, { when: "always", overFocused: true });
+    if (focused()) return keymap.bind("shift+enter", goToPrevious, { when: "always", forFocus: true, overFocused: true, repeat: true });
   });
 
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
@@ -123,7 +145,7 @@ export function MarkdownPreviewSearch(props: MarkdownPreviewSearchProps) {
 
   return (
     <>
-      {props.open ? (
+      {open() ? (
         <View
           testID={props.testID}
           class={cx(
@@ -137,6 +159,7 @@ export function MarkdownPreviewSearch(props: MarkdownPreviewSearchProps) {
               testID={part("input")}
               size="compact"
               autoFocus
+              inputRef={(node) => { input = node; }}
               value={query()}
               placeholder={t("filesView.preview.find.placeholder")}
               label={t("filesView.preview.find.placeholder")}
@@ -148,6 +171,7 @@ export function MarkdownPreviewSearch(props: MarkdownPreviewSearchProps) {
                 query.set(next);
                 scheduleSearch(next);
               }}
+              submitBehavior="submit"
               onSubmit={goToNext}
             />
           </InputEscapeAction.Provider>

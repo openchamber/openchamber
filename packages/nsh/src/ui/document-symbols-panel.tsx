@@ -111,6 +111,7 @@ export function DocumentSymbolsPanel(props: DocumentSymbolsPanelProps) {
         <Command
           testID={props.testID ? `${props.testID}-command` : undefined}
           ref={(ref) => { command = ref; }}
+          fitContent
           loop
           autoFocus
           shouldFilter={false}

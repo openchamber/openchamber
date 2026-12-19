@@ -112,6 +112,13 @@ describe("ContextPanelScreen", () => {
     expect(app.texts()).toContain("beta.ts");
   });
 
+  test("typing in a file keeps the focus while its preview tab turns into a kept one", async () => {
+    const app = await openPanel("file-preview");
+    await app.type("id:body-field", "a");
+    for (const letter of ["b", "c"]) await app.keyboard.press(letter);
+    expect(app.value("id:body-field")).toBe("abc");
+  });
+
   test("selecting and closing a file tab call the UI store's tab actions", async () => {
     const app = await openPanel("file");
     const [first, second] = tabIds(app);

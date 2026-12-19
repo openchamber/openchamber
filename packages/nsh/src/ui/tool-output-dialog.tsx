@@ -1,4 +1,4 @@
-import { effect, keymap, signal, Text, untracked, View } from "nsh";
+import { computed, effect, keymap, signal, Text, untracked, View } from "nsh";
 import { z } from "zod";
 import type { JSX } from "nsh";
 import { Dialog as BaseDialog } from "nsh/base";
@@ -202,9 +202,11 @@ function ImagePreviewDialog(props: PreviewProps & { downloadImage?: ToolOutputDi
     </View>
   );
 
+  const open = computed(() => props.popup.open);
+
   return (
     <BaseDialog
-      open={props.popup.open}
+      open={open()}
       animation="fade"
       accessibilityLabel={title()}
       onOpenChange={({ open }) => props.onOpenChange(open)}
@@ -350,9 +352,11 @@ function MermaidPreviewDialog(props: PreviewProps & { runtimeFetch?: ToolOutputD
     return { width: Math.round(maxWidth), height: Math.round(Math.max(160, maxHeight - MERMAID_DIALOG_HEADER_HEIGHT)) };
   };
 
+  const open = computed(() => props.popup.open);
+
   return (
     <BaseDialog
-      open={props.popup.open}
+      open={open()}
       animation="fade"
       accessibilityLabel={props.popup.title}
       onOpenChange={({ open }) => props.onOpenChange(open)}

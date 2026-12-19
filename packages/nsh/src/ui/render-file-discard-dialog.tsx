@@ -1,4 +1,4 @@
-import { platform, Scroll, Text, View } from "nsh";
+import { computed, platform, Scroll, Text, View } from "nsh";
 
 import type { renderFileDiscardDialog as reactRenderFileDiscardDialog } from "@/components/views/files/view/renderFileDiscardDialog";
 
@@ -23,8 +23,8 @@ const SAVE_CLASS = "border-status-success-border bg-file-discard-save text-statu
 export function renderFileDiscardDialog(props: FileDiscardDialogProps) {
   const confirmDiscardOpen = () => props.closeState?.confirmDiscardOpen ?? false;
   const pendingClose = () => props.fileClosing?.askedDraftClose ?? null;
-  const closingDrafts = () => !confirmDiscardOpen() && pendingClose() !== null;
-  const cancelCanvas = () => confirmDiscardOpen() ? props.fileClosing?.cancelCanvasAction : undefined;
+  const closingDrafts = computed(() => !confirmDiscardOpen() && pendingClose() !== null);
+  const cancelCanvas = computed(() => confirmDiscardOpen() ? props.fileClosing?.cancelCanvasAction : undefined);
   const paths = () => pendingClose()?.paths ?? [];
   const saveDisabled = () => (closingDrafts() ? props.fileClosing?.savingDrafts : props.draft?.isSaving) ?? false;
   const translate = () => props.t ?? t;
