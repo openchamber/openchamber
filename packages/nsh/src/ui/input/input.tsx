@@ -43,10 +43,10 @@ const SIZE = {
   compact: "h-7",
 } satisfies Record<InputSize, string>;
 
-// React's field fill is --surface-elevated (components/ui/input.tsx: bg-[var(--surface-elevated)]), the same
-// in both themes; field-bg sits a shade darker in dark, which is what made every NSH field read darker there.
+// React paints --surface-elevated and, in dark, half the canvas over it (design-system.css, .dark .oc-raised.oc-field).
+// field-bg is that result.
 export const FIELD_SURFACE =
-  "group relative rounded-[7px] bg-surface-elevated text-surface-elevated-foreground shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] hover:bg-field-bg-hover focus-within:hover:bg-surface-elevated";
+  "group relative rounded-[7px] bg-field-bg text-surface-elevated-foreground shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] hover:bg-field-bg-hover focus-within:hover:bg-field-bg";
 
 function fieldEdgeClass(invalid: boolean | undefined) {
   return invalid
