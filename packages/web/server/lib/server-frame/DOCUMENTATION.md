@@ -181,3 +181,6 @@ The repository credential helper is compared with `originalUrl` without its quer
 The pipeline binds the OpenChamber listener and publishes its active port
 before starting managed OpenCode. The managed custom tool therefore receives
 an authoritative loopback callback URL even when OpenChamber binds port `0`.
+The external plugin's bridge is published as soon as the listener binds
+(`../opencode/DOCUMENTATION.md`, *Why the external plugin's bridge file is
+written before the skills are collected*).

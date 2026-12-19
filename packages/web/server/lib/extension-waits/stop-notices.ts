@@ -1,7 +1,8 @@
 import { WAITS_STOP_PATH, WAITS_WIRE_VERSION } from '@openchamber/sdk';
 import type { JsonValue, WaitContribution } from '@openchamber/sdk';
 
-import type { PublicWait, StopWaitInput } from './runtime.js';
+import type { PublicWait } from './public-wait.js';
+import type { StopWaitInput } from './runtime.js';
 import type { Wait } from './wait-file.js';
 
 type StopProvider = { waits: WaitContribution[] };

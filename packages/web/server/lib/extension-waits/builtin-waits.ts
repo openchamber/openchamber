@@ -16,6 +16,7 @@ import {
   scriptsUnsupported,
   supportsScripts,
 } from './script-wait.js';
+import { scriptHistoryOf } from './script-history.js';
 import type { ScriptAutomationRequest } from './script-wait.js';
 import type { StartWaitInput } from './runtime.js';
 import type { Wait } from './wait-file.js';
@@ -175,7 +176,10 @@ export function createBuiltInWaits({ request, owner, storedWaits, isSessionArchi
     if (!isCurrent(wait) || wait.wake) return;
     if (check.kind === 'fired') wait.wake = { outcome: 'fired', summary: check.summary, messageID: null };
     else if (check.kind === 'ended') endWait(wait, check.reason);
-    else wait.nextCheckAt = now() + scriptPollMs(wait);
+    else {
+      wait.nextCheckAt = now() + scriptPollMs(wait);
+      wait.state = { automationID, ...scriptHistoryOf(wait.state), ...scriptHistoryOf(check) };
+    }
   };
 
   const markTimers = (due: Wait[]) => {

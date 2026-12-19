@@ -35,4 +35,14 @@ describe('checkScriptAutomation', () => {
     expect(await checkScriptAutomation(async () => { throw Object.assign(new Error('gone'), { status: 404 }); }, 'aut_1'))
       .toMatchObject({ kind: 'ended', reason: expect.stringContaining('deleted') });
   });
+
+  it('carries the run history on a waiting answer, and drops what it cannot read', async () => {
+    expect(await checkScriptAutomation(answering({ status: 'active', runCount: 12, lastRunAt: 1_700_000_000_000 }), 'aut_1'))
+      .toEqual({ kind: 'waiting', runCount: 12, lastRunAt: 1_700_000_000_000 });
+    expect(await checkScriptAutomation(answering({ status: 'active', runCount: 0 }), 'aut_1'))
+      .toEqual({ kind: 'waiting', runCount: 0 });
+    expect(await checkScriptAutomation(answering({ status: 'active', runCount: 'many', lastRunAt: 'yesterday' }), 'aut_1'))
+      .toEqual({ kind: 'waiting' });
+    expect(await checkScriptAutomation(answering({ status: 'active' }), 'aut_1')).toEqual({ kind: 'waiting' });
+  });
 });

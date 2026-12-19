@@ -3,7 +3,9 @@ import { z } from 'zod';
 import { WAIT_SUMMARY_MAX } from '@openchamber/sdk';
 
 import { isOpenCodeOlderThan } from '../opencode/compatibility.js';
+import { scriptHistoryOf } from './script-history.js';
 import type { JsonValue } from '../shared/json-values.js';
+import type { ScriptHistory } from './script-history.js';
 
 export const SCRIPT_SOURCE = 'script';
 export const SCRIPT_CODE_MAX = 8_000;
@@ -130,7 +132,9 @@ export const createScriptAutomation = async (request: ScriptAutomationRequest, i
   return parsed.data.id;
 };
 
-export type ScriptCheck = { kind: 'waiting' } | { kind: 'fired'; summary: string } | { kind: 'ended'; reason: string };
+export type ScriptCheck = ({ kind: 'waiting' } & ScriptHistory)
+  | { kind: 'fired'; summary: string }
+  | { kind: 'ended'; reason: string };
 
 const failedReason = (text: string | undefined) => clip(`the script failed: ${text?.trim() || 'it gave no error text'}`, REASON_MAX);
 
@@ -147,7 +151,7 @@ export const checkScriptAutomation = async (request: ScriptAutomationRequest, au
   const { status, lastOutcome, lastOutput, state } = automation.data;
   if (state?.error !== undefined) return { kind: 'ended', reason: failedReason(state.error) };
   if (lastOutcome === 'failed') return { kind: 'ended', reason: failedReason(lastOutput) };
-  if (status !== 'done') return { kind: 'waiting' };
+  if (status !== 'done') return { kind: 'waiting', ...scriptHistoryOf(answer) };
   const wake = state?.wake?.trim();
   return wake ? { kind: 'fired', summary: clip(wake, WAIT_SUMMARY_MAX) } : { kind: 'ended', reason: 'its time ran out without the script waking the session' };
 };

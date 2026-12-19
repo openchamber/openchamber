@@ -300,6 +300,124 @@ describe('external-plugin-bridge', () => {
     }
   });
 
+  it('replaces a stale bridge and gives the plugin its tools while the skills are still being collected', async () => {
+    const dataDir = await createTempDir('oc-ext-early-write-');
+    const bridgePath = path.join(dataDir, EXTERNAL_BRIDGE_FILE_NAME);
+    const readBridgeFile = async () => JSON.parse(await fs.readFile(bridgePath, 'utf8'));
+    const skill = (id) => ({ id, name: id, path: `/skills/${id}.md`, content: `# ${id}` });
+    // This pid, held earlier by another process: nothing it advertised is ours.
+    await fs.writeFile(bridgePath, JSON.stringify({
+      version: 1, pid: process.pid, instance: 'linux:00000000-0000-0000-0000-000000000000:1',
+      url: 'http://127.0.0.1:1/old', token: 'old-token', tools: { control: true },
+      skills: [skill('former-owner')], commands: [{ name: 'former', description: 'former', template: 'former' }],
+    }));
+    let collection = Promise.withResolvers();
+    const runtime = createExternalPluginBridgeRuntime({
+      fsPromises: fs,
+      path,
+      dataDir,
+      readSettings: () => ({ agentControlToolEnabled: true }),
+      ensureCredentials: () => ({ url: 'http://127.0.0.1:41234/api/openchamber/agent-tool', token: 'live-token' }),
+      isExternalLocal: () => true,
+      collectSkillsAndCommands: () => collection.promise,
+    });
+    const pluginDir = await runtime.materializePlugin();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const mod = await import(`${path.join(pluginDir, 'index.js')}?t=${Date.now()}`);
+    const mock = createMockPluginContext();
+    const cleanup = await mod.default.setup(mock.ctx);
+    try {
+      expect(mock.runToolTransform().added).toEqual({});
+
+      const first = runtime.syncBridge();
+      await vi.waitFor(() => expect(mock.runToolTransform().added).toHaveProperty('openchamber'));
+      await vi.waitFor(() => expect(runtime.readActiveToken()).toBe('live-token'));
+      expect(runtime.isActive()).toBe(true);
+      expect(await readBridgeFile()).toMatchObject({ token: 'live-token', skills: [], commands: [] });
+      collection.resolve({ skills: [skill('first')], commands: [] });
+      await first;
+      expect((await readBridgeFile()).skills).toEqual([skill('first')]);
+
+      // A later sync keeps what this process advertised until the new set is in.
+      collection = Promise.withResolvers();
+      await fs.rm(bridgePath);
+      const second = runtime.syncBridge();
+      await vi.waitFor(async () => expect((await readBridgeFile()).skills).toEqual([skill('first')]));
+      collection.resolve({ skills: [skill('second')], commands: [] });
+      await second;
+      expect((await readBridgeFile()).skills).toEqual([skill('second')]);
+    } finally {
+      await cleanup?.();
+      warn.mockRestore();
+    }
+  });
+
+  it('stays active on the published connection when writing the collected skills fails', async () => {
+    const dataDir = await createTempDir('oc-ext-second-write-');
+    const bridgePath = path.join(dataDir, EXTERNAL_BRIDGE_FILE_NAME);
+    let bridgeWrites = 0;
+    const runtime = createExternalPluginBridgeRuntime({
+      fsPromises: {
+        ...fs,
+        rename: async (from, to) => {
+          if (to === bridgePath && (bridgeWrites += 1) === 2) throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+          await fs.rename(from, to);
+        },
+      },
+      path,
+      dataDir,
+      readSettings: () => ({}),
+      ensureCredentials: () => ({ url: 'http://127.0.0.1:41234/api/openchamber/agent-tool', token: 'live-token' }),
+      isExternalLocal: () => true,
+      collectSkillsAndCommands: async () => ({ skills: [{ id: 's', name: 's', path: '/s.md', content: 's' }], commands: [] }),
+    });
+
+    await expect(runtime.syncBridge()).rejects.toThrow('no space left');
+    expect(JSON.parse(await fs.readFile(bridgePath, 'utf8'))).toMatchObject({ token: 'live-token', skills: [] });
+    expect(runtime.isActive()).toBe(true);
+    expect(runtime.readActiveToken()).toBe('live-token');
+  });
+
+  it('says why it is dormant at setup, and stays silent when the dormancy is deliberate', async () => {
+    const dataDir = await createTempDir('oc-ext-dormant-warn-');
+    const runtime = createExternalPluginBridgeRuntime({
+      fsPromises: fs,
+      path,
+      dataDir,
+      pid: 99999999,
+      readSettings: () => ({ agentControlToolEnabled: true }),
+      ensureCredentials: () => ({ url: 'http://127.0.0.1:41234/api/openchamber/agent-tool', token: 'tok' }),
+      isExternalLocal: () => true,
+    });
+    const pluginDir = await runtime.materializePlugin();
+    await runtime.syncBridge();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const mod = await import(`${path.join(pluginDir, 'index.js')}?t=${Date.now()}`);
+      const mock = createMockPluginContext([]);
+      const cleanup = await mod.default.setup(mock.ctx);
+      try {
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('plugin dormant at setup'));
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('dead pid'));
+      } finally {
+        await cleanup?.();
+      }
+      warn.mockClear();
+      process.env.OPENCHAMBER_AGENT_TOOL_URL = 'http://127.0.0.1:1/agent-tool';
+      const deliberate = await import(`${path.join(pluginDir, 'index.js')}?t=${Date.now() + 1}`);
+      const deliberateMock = createMockPluginContext([]);
+      const deliberateCleanup = await deliberate.default.setup(deliberateMock.ctx);
+      try {
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        await deliberateCleanup?.();
+      }
+    } finally {
+      warn.mockRestore();
+      delete process.env.OPENCHAMBER_AGENT_TOOL_URL;
+    }
+  });
+
   it('proves to the OpenChamber holding its token, and only to it, that it is loaded in a location', async () => {
     const dataDir = await createTempDir('oc-ext-proof-');
     const runtime = createExternalPluginBridgeRuntime({
