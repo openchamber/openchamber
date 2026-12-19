@@ -590,7 +590,10 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
       >
         <div className="mx-auto flex w-full max-w-[380px] flex-1 flex-col">
           {leadConnection || pendingConnection ? (
-            <header className="flex items-center gap-2 px-1 pb-4 pt-2">
+            <header
+              className="flex items-center gap-2 px-1 pb-4 pt-2"
+              style={{ paddingLeft: 'max(0.25rem, calc(var(--oc-window-controls-left, 0px) - max(1rem, (100vw - 380px) / 2)))' }}
+            >
               {logo(24)}
               <span className="typography-ui-label font-semibold">OpenChamber</span>
             </header>

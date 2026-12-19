@@ -184,6 +184,8 @@ let pushSealPublicJwkV2: String = {
 /// capacitorDidLoad() runs after that swap but before loadWebView() starts the initial page load.
 class BridgeViewController: CAPBridgeViewController {
     private var keyboardObservers: [NSObjectProtocol] = []
+    private var pageLoadObserver: NSKeyValueObservation?
+    private var windowControlsInsets = UIEdgeInsets.zero
 
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
@@ -207,6 +209,7 @@ class BridgeViewController: CAPBridgeViewController {
             WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         )
         observeHardwareKeyboard()
+        observeWindowControls()
         // App-local plugin: iOS Shortcuts / Siri new-session requests (ShortcutRequests.swift).
         bridge?.registerPluginInstance(ShortcutRequestsPlugin())
         bridge?.registerPluginInstance(RuntimeWebSocketPlugin())
@@ -251,6 +254,15 @@ class BridgeViewController: CAPBridgeViewController {
         }
     }
 
+    /// The status bar plugin lowers the web view by the status bar's height minus its own top
+    /// inset after every resize. A windowed iPad app lies below the status bar, so that left
+    /// an empty strip above the page.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard traitCollection.userInterfaceIdiom == .pad, let bounds = view.superview?.bounds, view.frame != bounds else { return }
+        view.frame = bounds
+    }
+
     /// Re-read GameController and push the current answer to the web layer.
     /// Also called when the app returns to the foreground — a keyboard can be
     /// attached or detached while backgrounded, with no notification delivered.
@@ -279,10 +291,78 @@ class BridgeViewController: CAPBridgeViewController {
         """)
     }
 
+    /// iPadOS draws the window buttons of a windowed app over its top corner and reports them
+    /// only through the corner-adapted safe area, which CSS cannot read. The page gets the
+    /// room they take on each side as `--oc-window-controls-left/right`; its top rows step
+    /// aside by it. Both are 0 in full screen and on iPhone.
+    private func observeWindowControls() {
+        guard #available(iOS 26.0, *), traitCollection.userInterfaceIdiom == .pad, let webView else { return }
+        let probe = WindowControlsProbe { [weak self] in self?.updateWindowControlsInsets() }
+        probe.isHidden = true
+        probe.translatesAutoresizingMaskIntoConstraints = false
+        webView.addSubview(probe)
+        let region = webView.layoutGuide(for: .safeArea(cornerAdaptation: .horizontal))
+        NSLayoutConstraint.activate([
+            probe.leadingAnchor.constraint(equalTo: region.leadingAnchor),
+            probe.trailingAnchor.constraint(equalTo: region.trailingAnchor),
+            probe.topAnchor.constraint(equalTo: region.topAnchor),
+            probe.bottomAnchor.constraint(equalTo: region.bottomAnchor),
+        ])
+        // A loaded or reloaded page starts without the values.
+        pageLoadObserver = webView.observe(\.isLoading) { [weak self] webView, _ in
+            if !webView.isLoading { self?.publishWindowControlsInsets() }
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private func updateWindowControlsInsets() {
+        guard let webView else { return }
+        let adapted = webView.edgeInsets(for: .safeArea(cornerAdaptation: .horizontal))
+        let plain = webView.safeAreaInsets
+        // The horizontal region also avoids the rounded corners of the window and the screen.
+        // Only the buttons lower the top of the vertical one, and they take the wider side.
+        let vertical = webView.edgeInsets(for: .safeArea(cornerAdaptation: .vertical))
+        let left = adapted.left - plain.left
+        let right = adapted.right - plain.right
+        var insets = UIEdgeInsets.zero
+        if vertical.top > plain.top {
+            if left >= right { insets.left = left } else { insets.right = right }
+        }
+        guard insets != windowControlsInsets else { return }
+        windowControlsInsets = insets
+        publishWindowControlsInsets()
+    }
+
+    private func publishWindowControlsInsets() {
+        webView?.evaluateJavaScript("""
+        document.documentElement.style.setProperty('--oc-window-controls-left', '\(windowControlsInsets.left)px');
+        document.documentElement.style.setProperty('--oc-window-controls-right', '\(windowControlsInsets.right)px');
+        """)
+    }
+
     deinit {
         for observer in keyboardObservers {
             NotificationCenter.default.removeObserver(observer)
         }
+    }
+}
+
+/// Follows a layout region through constraints, so it lays out whenever the region changes,
+/// also when the window buttons come or go without the window changing size.
+private final class WindowControlsProbe: UIView {
+    private let onLayout: () -> Void
+
+    init(onLayout: @escaping () -> Void) {
+        self.onLayout = onLayout
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        onLayout()
     }
 }
 

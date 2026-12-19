@@ -27,6 +27,25 @@ The simulator build uses `cap copy ios` to update bundled web assets without reg
 
 `ios-sim-dev.mjs` resolves the package-local `serve-sim` executable even when invoked outside `bun run`, where the package bin directory is absent from PATH.
 
+## iPad window buttons
+
+### Ownership
+
+`BridgeViewController` (`AppDelegate.swift`) measures the buttons iPadOS draws over a windowed app and sets `--oc-window-controls-left/right` on the page's root. Which rows step aside is the web layer's (`packages/ui/src/apps/DOCUMENTATION.md`).
+
+### Invariants
+
+- Both values are 0 in full screen. On iPhone, and before iPadOS 26, they are never set and the page falls back to 0.
+- The web view fills its window. The status bar plugin lowers it after every resize by the status bar's height minus its own top inset, which in a window below the status bar left an empty strip over the page, so `viewDidLayoutSubviews` puts it back.
+
+### Why two corner-adapted regions and not the horizontal one alone
+
+The horizontal safe area also avoids rounded corners: 9 pt on both sides of an 11-inch iPad in full screen, where no buttons show. Only the buttons push the top of the vertical region down, so a lowered top says they are there and the horizontal region says how wide they are. `UIWindowScene.isFullScreen` answers only on Mac Catalyst.
+
+### Why a constrained probe view and not a layout callback
+
+In a window as large as the screen the buttons come and go without the web view changing size, so `viewDidLayoutSubviews` does not run. A hidden view pinned to the region lays out whenever the region changes.
+
 ## Android keyboard and window insets
 
 ### Ownership
