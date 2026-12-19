@@ -101,6 +101,11 @@ own their contracts in `project-context/DOCUMENTATION.md` and
   says a project has no tasks. The selected project is kept in view by
   `useRevealInScroller`: `scrollIntoView` also shifted the clipped page sideways in
   a narrow window.
+- That page swaps its project column for the phone's sheet picker when the page
+  itself is narrower than 42rem, the width the Archive page uses too. A container
+  query decides, so opening the sidebar changes both in the same frame; a measured
+  width would paint the old layout first. The column stays mounted while hidden
+  and keeps its search.
 - Moving a task writes its destination copy before deleting its source. A failed
   source deletion leaves 2 copies and reports them, preserving at least 1 task.
   After a mutation, refresh targets the scope currently on screen.

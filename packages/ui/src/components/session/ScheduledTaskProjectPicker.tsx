@@ -49,7 +49,7 @@ export function ScheduledTaskProjectColumn({ scopes, counts, countsSettled, sele
   const { scrollerRef, rowRef } = useRevealInScroller([selectedID, selectedHasTasks, countsSettled, query].join('\n'));
 
   return (
-    <div className="flex w-60 flex-shrink-0 flex-col border-e border-edge">
+    <div className="hidden w-60 flex-shrink-0 flex-col border-e border-edge @min-[42rem]:flex">
       {searchable ? (
         <div className="px-2 pt-2">
           <SessionSearchInput
@@ -105,8 +105,10 @@ export function ScheduledTaskProjectColumn({ scopes, counts, countsSettled, sele
   );
 }
 
-export function ScheduledTaskProjectSheetPicker({ scopes, counts, selectedID, onSelect }: PickerProps) {
+export function ScheduledTaskProjectSheetPicker({ layout, scopes, counts, selectedID, onSelect }: PickerProps & { layout: 'page' | 'mobile' }) {
   const { t } = useI18n();
+  const onPage = layout === 'page';
+  const triggerRef = React.useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState('');
   const label = t('sessions.scheduledTasks.dialog.project.label');
@@ -117,6 +119,7 @@ export function ScheduledTaskProjectSheetPicker({ scopes, counts, selectedID, on
   const close = () => {
     setOpen(false);
     setQuery('');
+    triggerRef.current?.focus();
   };
   const rowsOf = (rows: readonly ScheduledTaskScope[]) => rows.map((scope) => (
     <MobileSheetRow
@@ -133,15 +136,16 @@ export function ScheduledTaskProjectSheetPicker({ scopes, counts, selectedID, on
   ));
 
   return (
-    <div className="flex flex-col items-start gap-1">
-      <span className="typography-meta text-muted-foreground">{label}</span>
+    <div className={cn('flex flex-col items-start gap-1', onPage && 'min-w-0 flex-1 basis-40 @min-[42rem]:hidden')}>
+      {onPage ? null : <span className="typography-meta text-muted-foreground">{label}</span>}
       <button
+        ref={triggerRef}
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={scopes.length === 0}
         onClick={() => setOpen(true)}
-        className={cn(dropdownTriggerVariants({ size: 'touch' }), 'w-full min-w-0')}
+        className={cn(dropdownTriggerVariants({ size: onPage ? 'default' : 'touch' }), 'w-full min-w-0')}
       >
         <span className="sr-only">{label}</span>
         <span className="flex min-w-0 flex-1">
@@ -153,7 +157,7 @@ export function ScheduledTaskProjectSheetPicker({ scopes, counts, selectedID, on
         open={open}
         title={label}
         onClose={close}
-        subheader={<MobileSheetSearch value={query} onChange={setQuery} placeholder={t('chat.chatInput.draftPicker.searchProjects')} />}
+        subheader={<MobileSheetSearch autoFocus={onPage} value={query} onChange={setQuery} placeholder={t('chat.chatInput.draftPicker.searchProjects')} />}
       >
         {found ? groups.map((group) => (group.kind === 'plain' ? (
           <React.Fragment key={group.kind}>{rowsOf(group.scopes)}</React.Fragment>

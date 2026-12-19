@@ -689,7 +689,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
         <div className="flex h-full min-h-0 flex-col">
           <ScrollableOverlay outerClassName="min-h-0 flex-1" className="space-y-4 px-4 py-4" disableHorizontal>
             <p className="typography-meta text-muted-foreground">{t('sessions.scheduledTasks.dialog.description')}</p>
-            <ScheduledTaskProjectSheetPicker scopes={scopes} counts={counts} selectedID={selectedProjectID} onSelect={selectProject} />
+            <ScheduledTaskProjectSheetPicker layout="mobile" scopes={scopes} counts={counts} selectedID={selectedProjectID} onSelect={selectProject} />
             {tasksList}
           </ScrollableOverlay>
           <div
@@ -700,14 +700,15 @@ export function ScheduledTasksView({ layout, onLeave }: {
           </div>
         </div>
       ) : (
-        <div className="absolute inset-0 z-10 flex flex-col bg-background">
+        <div className="@container absolute inset-0 z-10 flex flex-col bg-background">
           <div className="flex min-h-0 flex-1">
             <ScheduledTaskProjectColumn scopes={scopes} counts={counts} countsSettled={countsSettled} selectedID={selectedProjectID} onSelect={selectProject} />
             <div className="flex min-w-0 flex-1 flex-col">
-              <div className="flex items-center px-6 pt-3">
+              <div className="flex flex-wrap items-center gap-2 px-6 pt-3">
+                <ScheduledTaskProjectSheetPicker layout="page" scopes={scopes} counts={counts} selectedID={selectedProjectID} onSelect={selectProject} />
                 {newTaskButton()}
               </div>
-              <ScrollableOverlay outerClassName="min-h-0 flex-1" className="px-6 py-4" disableHorizontal>
+              <ScrollableOverlay outerClassName="min-h-0 flex-1 overlay-scrollbar-wrapper--no-gutter" className="px-6 py-4" disableHorizontal>
                 <div className="mx-auto w-full max-w-3xl">
                   {tasksList}
                 </div>

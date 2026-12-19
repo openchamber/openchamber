@@ -71,9 +71,10 @@ interface MobileSheetSearchProps {
   onChange: (value: string) => void;
   placeholder: string;
   actions?: React.ReactNode;
+  autoFocus?: boolean;
 }
 
-export const MobileSheetSearch: React.FC<MobileSheetSearchProps> = ({ value, onChange, placeholder, actions }) => (
+export const MobileSheetSearch: React.FC<MobileSheetSearchProps> = ({ value, onChange, placeholder, actions, autoFocus }) => (
   <div className="flex items-center gap-1 border-b border-edge-muted px-2 py-1">
     <div className="relative min-w-0 flex-1">
       <Icon name="search" className="absolute inset-s-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -83,6 +84,7 @@ export const MobileSheetSearch: React.FC<MobileSheetSearchProps> = ({ value, onC
         onChange={(event) => onChange(event.target.value)}
         aria-label={placeholder}
         placeholder={placeholder}
+        autoFocus={autoFocus}
         className={PICKER_SEARCH_INPUT_CLASS}
       />
     </div>
