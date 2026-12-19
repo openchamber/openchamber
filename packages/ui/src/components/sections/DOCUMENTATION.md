@@ -505,6 +505,20 @@ the list again on every visit and after every credential write, a read
 started earlier never replaces a later one, and a snapshot from another
 runtime is ignored.
 
+### Why the model row keeps two IDs
+
+The picker uses the `models` map key. Several keys can route to the same
+provider `modelID`, so only the key must be unique. The row shows the key as
+Model ID and keeps a different `modelID` in form state without a field for it
+(a maintainer decision), so renaming the key leaves the mapping alone. An entry
+whose two IDs match has no separate mapping: editing its Model ID changes both,
+which is how a user corrects the ID sent to the provider. A save names the old
+key in `renamedFrom`, so the server moves the stored fields the form does not
+show. The config is written before the API key, so once that write succeeds the
+open form takes the written keys as the saved ones: repeating the old
+`renamedFrom` after a failed key write could read a new model that took the
+freed key.
+
 ### Why an edit keeps the stored provider adapter
 
 Two adapters can implement the same API protocol and still load through different OpenCode paths. Replacing a bundled adapter with the form's AI SDK default during an unrelated edit changes the provider the user configured.

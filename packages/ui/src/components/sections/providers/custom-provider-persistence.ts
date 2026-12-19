@@ -24,6 +24,7 @@ type PersistenceTarget = {
 
 type PersistenceFeedback = {
   t: ReturnType<typeof useI18n>['t'];
+  onConfigWritten: () => void;
   onKeyFailure: () => void;
   onSaved: (finishAttempt: () => void) => void;
   setCustomProviderIcon: ReturnType<typeof useUIStore.getState>['setCustomProviderIcon'];
@@ -33,7 +34,7 @@ type PersistenceFeedback = {
 export async function persistCustomProvider(
   plan: CustomProviderPersistPlan,
   { directory, remote, current, resolveScope }: PersistenceTarget,
-  { t, onKeyFailure, onSaved, setCustomProviderIcon, applyLogoPlan }: PersistenceFeedback,
+  { t, onConfigWritten, onKeyFailure, onSaved, setCustomProviderIcon, applyLogoPlan }: PersistenceFeedback,
 ) {
   const keyRequest = buildIntegrationKeyRequest(plan);
   const upsertBody = buildProviderUpsertRequest(plan, { scope: resolveScope() });
@@ -54,6 +55,7 @@ export async function persistCustomProvider(
     throw new Error(payload?.error || t('settings.providers.page.toast.customProviderSaveFailed'));
   }
   if (!current()) return;
+  onConfigWritten();
   if (keyRequest && !remote) {
     try {
       await storeCustomProviderKey(directory, keyRequest);
