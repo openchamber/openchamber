@@ -148,6 +148,10 @@ The form encoder owns omission so every exchange and refresh caller follows the 
 
 ## Decisions
 
+### Why extension fields use a separate patch
+
+`PATCH /api/guests/:id/settings` takes one `{ id, value, secret }` from an enabled, approved extension's Settings page. The existing integration `PUT` replaces its public fields as a group. Separate keys in the same locked guest auth entry keep either form from replacing the other's edits. A stored secret stays marked even if a package update reuses its id for a public field. The update must agree with the current field's secrecy too, so a stale password form cannot publish a credential. Only the service reads both kinds of value.
+
 ### Why a separate mounted key on headless servers
 
 The service can restart without a user present. A process-only fallback would silently lose secrets on restart and a key beside the data would be copied with the encrypted records. `OPENCHAMBER_PLUGIN_KEY_FILE` selects [encrypted service storage](../../../README.md#plugin-secrets-on-a-server) explicitly. Each record has a random nonce. AES-GCM authenticates the guest, installation, field and record version. A version prefix identifies the key that owns the record. A missing or changed mount never falls back to another backend or replaces protected records. Deletion of unreachable versions stays pending until that backend returns.

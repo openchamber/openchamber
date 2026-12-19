@@ -295,6 +295,7 @@ export const inspectGuestPackage = async (packageRoot: string, { openchamberVers
   if (parsed.manifest.contributes.capabilities?.length) {
     guest.capabilities = [...parsed.manifest.contributes.capabilities];
   }
+  if (parsed.manifest.contributes.settings) guest.settings = parsed.manifest.contributes.settings;
   if (parsed.manifest.contributes.integration) {
     guest.integration = parsed.manifest.contributes.integration;
   }
@@ -499,6 +500,7 @@ export const toPublicGuest = (guest: GuestRecord, toolLinkSettings: Record<strin
   if (attach === 'dialog' && guest.attachEntry) {
     row.attachEntry = guest.attachEntry;
   }
+  if (guest.settings) row.settings = guest.settings;
   if (guest.integration) {
     row.integration = toPublicIntegration(guest.integration);
   }

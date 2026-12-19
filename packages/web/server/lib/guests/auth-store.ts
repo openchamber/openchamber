@@ -14,6 +14,9 @@ const guestAuthEntrySchema = z.object({
   expiresAt: z.number().int().positive().nullable().optional(),
   account: z.string().max(200).optional(),
   settings: z.record(z.string().regex(SETTING_KEY), z.string().max(2000)).optional(),
+  extensionSettings: z.record(z.string().regex(SETTING_KEY), z.object({
+    value: z.string().max(2000), secret: z.boolean(),
+  })).optional(),
   authorizedAt: z.number().int().positive().optional(),
   target: z.object({
     apiOrigin: z.string().min(1),
@@ -127,6 +130,7 @@ export const patchGuestAuth = (guestId: string, patch: AuthPatch, persistPath: s
     && !next.clientSecret
     && !next.accessToken
     && !next.refreshToken
+    && !next.extensionSettings
     && (!next.settings || Object.keys(next.settings).length === 0);
   if (empty) {
     delete guests[guestId];

@@ -72,6 +72,7 @@ import {
   startGuestOauth,
 } from '@/lib/guests/oauth';
 import { useGuestOauthStore } from '@/lib/guests/oauth-store';
+import { useGuestSettings } from '@/lib/guests/useGuestSettings';
 import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { useGuestTracker } from '@/lib/guests/useGuestTracker';
 import { guestSessionLinkEffects, promptGuestSession, startGuestSession } from '@/lib/guests/start-session';
@@ -179,6 +180,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   const catalogStatus = useGuestsStore((state) => state.status);
   const guestEnabled = guest ? isGuestActive(guest) : true;
   const oauthStatus = useGuestOauthStore((state) => state.byId[guestId]);
+  const settings = useGuestSettings(guest, surface);
   const setOauthStatus = useGuestOauthStore((state) => state.setStatus);
   const refreshOauth = useGuestOauthStore((state) => state.refresh);
   const tracker = useGuestTracker(guest, guestId, oauthStatus?.connection);
@@ -216,13 +218,13 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     session: baseSessionSnapshot,
     surface: headless && guest?.backgroundEntry ? 'background' : surface,
     connection,
-    settings: oauthStatus?.settings ?? {},
+    settings,
     item,
     ...(block ? { block: block.call } : {}),
     popover: popoverHost?.context ?? popover,
     features: buildGuestReadyFeatures({ surface, headless, isPopover, hasStorageId: Boolean(guest?.storageId), hasStatusControls: Boolean(onStatusControls) }),
     device,
-  }), [block, connection, device, theme, directory, guest?.backgroundEntry, guest?.storageId, headless, isPopover, item, locale, oauthStatus, onStatusControls, popover, popoverHost, baseSessionSnapshot, surface]);
+  }), [block, connection, device, theme, directory, guest?.backgroundEntry, guest?.storageId, headless, isPopover, item, locale, settings, onStatusControls, popover, popoverHost, baseSessionSnapshot, surface]);
   const hostState = React.useMemo<HostReadyContext>(() => ({ ...ready, session: sessionSnapshot }), [ready, sessionSnapshot]);
 
   const fileEditorEntry = surface === 'file' && fileEditor
@@ -241,6 +243,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
         : surface === 'dialog' && guest.attachEntry ? guest.attachEntry : guest.entry ?? null
     : null);
   const { src, srcDoc, status: frameStatus, retry: retryFrame, recoverExpiredNavigation, acknowledgeHandshake } = useGuestFrameUrl({
+    requiresSettings: Boolean(guest?.settings),
     guestId, entry: guestEntry, instanceKey: frameKey, enabled: guestEnabled, origins: approvedOrigins, reuseDocument: surface === 'block' || headless,
   });
   const readyRef = React.useRef(hostState);
@@ -405,14 +408,6 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   React.useLayoutEffect(() => {
     if (!popoverHost && !popover) closeActivePopover('owner');
   }, [closeActivePopover, directory, frameKey, popover, popoverHost]);
-
-  const hasIntegration = Boolean(guest?.integration);
-  React.useEffect(() => {
-    if (!guest || !hasIntegration) {
-      return;
-    }
-    void refreshOauth(guest.id);
-  }, [guest?.id, guest?.revision, hasIntegration, refreshOauth]);
 
   React.useEffect(() => {
     tracker.refresh();

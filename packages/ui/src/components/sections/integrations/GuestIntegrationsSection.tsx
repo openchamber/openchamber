@@ -138,7 +138,9 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
       return true;
     }
     reportSettingsSaveState('saving');
-    const saved = await saveGuestSettings(guest.id, next);
+    const saved = await saveGuestSettings(guest.id, Object.fromEntries(
+      declared.filter(({ id }) => Object.hasOwn(next, id)).map(({ id }) => [id, next[id]]),
+    ));
     if (!isCurrent()) return false;
     if (!saved) {
       reportSettingsSaveState('error');

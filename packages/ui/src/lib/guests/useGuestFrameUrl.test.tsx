@@ -16,11 +16,12 @@ describe('guest frame URL lifecycle', () => {
   let holdNextMint = false;
   let legacyServer = false;
   let finishHeldMint: ((response: Response) => void) | undefined;
+  let finishSettings: ((response: Response) => void) | undefined;
   let state: ReturnType<typeof useGuestFrameUrl> | undefined;
   const previousGlobals = new Map<string, PropertyDescriptor | undefined>();
   let restoreFetch = () => {};
   let restoreClock = () => {};
-  const initial: { guestId: string; entry: string; instanceKey: string; enabled: boolean; origins: readonly string[] } = { guestId: 'dev-tools', entry: 'panel/index.html', instanceKey: 'v1', enabled: true, origins: [] };
+  const initial: Parameters<typeof useGuestFrameUrl>[0] = { guestId: 'dev-tools', entry: 'panel/index.html', instanceKey: 'v1', enabled: true, origins: [] };
 
   const Probe = (props: typeof initial) => {
     state = useGuestFrameUrl(props);
@@ -57,6 +58,7 @@ describe('guest frame URL lifecycle', () => {
     // there and mints the guest-scoped query token instead. The lifecycle is
     // the same for both, so one credential name serves either.
     const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (input, options) => {
+      if (String(input).endsWith('/oauth/status')) return new Promise<Response>((resolve) => { finishSettings = resolve; });
       expect(options?.method).toBe('POST');
       if (String(input).includes('/api/guests/dev-tools/frame-grant')) {
         if (legacyServer) return new Response('', { status: 404 });
@@ -87,6 +89,30 @@ describe('guest frame URL lifecycle', () => {
       else Reflect.deleteProperty(globalThis, key);
     }
     previousGlobals.clear();
+  });
+
+  test('a settings declaration change leaves an open editor intact until its instance changes', async () => {
+    const editor = { ...initial, entry: 'editor.html' };
+    await render(editor);
+    const documentUrl = current().src;
+    await render({ ...editor, requiresSettings: true });
+    expect(current().src).toBe(documentUrl);
+    expect(mintCount).toBe(1);
+    await render({ ...editor, requiresSettings: true, instanceKey: 'reopened' });
+    expect(current().src).toBe('');
+    await act(async () => { finishSettings?.(Response.json({ connected: false, account: '', hasClient: false, settings: {} })); });
+    expect(current().src).toContain('test-cred-2');
+  });
+
+  test('a background frame waits for settings and can retry a failed read', async () => {
+    await render({ ...initial, entry: 'background.html', requiresSettings: true });
+    expect(current().src).toBe('');
+    await act(async () => { finishSettings?.(new Response('', { status: 503 })); });
+    expect(current().status).toBe('error');
+    await act(async () => { current().retry(); });
+    expect(current().src).toBe('');
+    await act(async () => { finishSettings?.(Response.json({ connected: false, account: '', hasClient: false, settings: { view: 'list' } })); });
+    expect(current().status).toBe('ready');
   });
 
   test('expiry alone never reloads a healthy panel; a later navigation gets fresh scoped auth', async () => {

@@ -11,6 +11,7 @@ export {
   sourceControlServiceLoginSchema,
 } from './parse.ts';
 export type { ManifestDocument } from './parse.ts';
+export { guestSettingsSectionsSchema } from './settings-schemas.ts';
 export { guestBlockArgNamesSchema } from './block-contribution-schema.ts';
 export { guestToolCardSchema, guestToolInputCodeSchema, guestToolsSchema } from './tool-presentation-schemas.ts';
 export { guestStorageRequestSchema, guestStorageResultSchema, guestWorkspaceSnapshotSchema, guestProjectIconSchema } from './workspace-schemas.ts';

@@ -31,7 +31,7 @@ Non è una callback di montaggio da eseguire una volta sola. Monta la UI e regis
 | `surface` | `panel` sulla barra laterale, `dialog` nella finestra di allegato, `page` a schermo intero, `status` nel pannello Stato del lavoro, `file` come editor di file in File, `block` in un blocco UI nella chat |
 | `item` | ciò per cui è stata aperta questa superficie, o `null`: l'elemento allegato su cui l'utente ha cliccato (gli stessi campi che hai passato ad `attach`, incluso `data`), un messaggio (`kind: "message"`) o una sessione (`kind: "session"`) da una delle azioni che hai dichiarato. Un link che rivendichi con `contributes.links` dà `kind: "link"`, e il pulsante di apertura di una delle tue schede strumento dà `kind: "tool"`. Vedi [Azioni](/it/sdk/#azioni-comandi-e-badge). |
 | `connection` | `{ connected, account }` per la tua integrazione |
-| `settings` | i valori dei campi che hai dichiarato in `integration.settings` |
+| `settings` | Campi pubblici di `contributes.settings`, `integration.settings` |
 | `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`, `tablet` o `desktop`; `coarse` o `fine`; i margini dell'area sicura in px; i px coperti dalla tastiera a schermo. Viene inviato di nuovo quando uno di questi cambia, ad esempio con una rotazione o la tastiera. Gli host più vecchi lo omettono. Vedi [Sul telefono](/it/sdk/#sul-telefono). |
 
 I token di accesso non compaiono mai qui né nel risultato di una `request`.
@@ -39,6 +39,8 @@ I token di accesso non compaiono mai qui né nel risultato di una `request`.
 `ready.session` e `onSession` forniscono anche le letture opzionali `context` e `tokens`. `context: { tokens, limit } | null` è il riempimento della finestra di contesto dopo l'ultimo passo dell'assistente, con `limit: null` quando la finestra del modello è sconosciuta. Diventa `null` dopo una compattazione fino alla successiva risposta misurata. `tokens: { prompt, output, reasoning, cacheRead, cacheWrite, cacheHitPercent } | null` contiene l'utilizzo cumulativo della sessione. `prompt` include l'input non in cache più le letture e scritture della cache, e `cacheHitPercent` è `null` quando non ci sono token di prompt. Entrambe le letture sono `null` finché non si possono misurare; gli host più vecchi le omettono. Le modifiche arrivano tramite `onSession`.
 
 `onDirectory`, `onSession`, `onSessionLifecycle`, `onConnection`, `onSettings` e `onItem` riproducono l'ultimo valore se ti iscrivi in ritardo, poi continuano a scattare a ogni cambiamento.
+
+Dichiara `contributes.settings` per mostrare le opzioni in Impostazioni → Estensioni senza integrazione. Ogni sezione ha `title` e `fields`. Ogni campo ha `id`, `label` e `type`: `text`, `boolean` o `select` con `options` fisse. `onSettings` restituisce stringhe. Solo il servizio legge il testo con `secret: true`.
 
 `theme.tokens` include `primaryText`, `successText`, `warningText`, `errorText` e `infoText`. Questi campi obbligatori contengono colori del testo calcolati dall'host per sfondi neutri e per i controlli colorati del UI kit, non per riempimenti pieni. `applyHostReady` li applica a ogni snapshot. Le variabili CSS sono descritte in [UI kit](/it/sdk/ui/).
 
@@ -382,7 +384,7 @@ Per portare le richieste dell'agente altrove, ad esempio in un'app di chat, aggi
 
 `setInstructions` richiede `contributes.instructions` e aggiunge contenuto a ciò che leggono gli agenti, in una cartella o, con `null`, ovunque.
 
-`emit` raggiunge i tuoi frame aperti tramite `host.onServiceEvent`, così un pannello smette di fare polling. Nulla viene riprodotto, quindi un frame che si apre più tardi legge prima lo stato attuale. `readSettings` dà al servizio le impostazioni dell'integrazione, compresi i campi `secret`, e `needsConfiguration` mostra un messaggio sulla scheda dell'estensione.
+`emit` raggiunge i tuoi frame aperti tramite `host.onServiceEvent`, così un pannello smette di fare polling. Nulla viene riprodotto, quindi un frame che si apre più tardi legge prima lo stato attuale. `readSettings` dà al servizio le impostazioni dell'estensione e dell'integrazione, compresi i campi `secret`, e `needsConfiguration` mostra un messaggio sulla scheda dell'estensione.
 
 ## Funzionare senza che nessuno chieda nulla
 

@@ -31,7 +31,7 @@ Não é um callback de montagem única. Monte a UI e registre as assinaturas uma
 | `surface` | `panel` na barra lateral, `dialog` na janela de anexar, `page` em tela cheia, `status` no painel Status do trabalho, `file` como editor de arquivos em Arquivos, `block` em um bloco de UI no chat |
 | `item` | para que esta superfície foi aberta, ou `null`: o item anexado em que o usuário clicou (os mesmos campos que você passou para `attach`, incluindo `data`), uma mensagem (`kind: "message"`) ou uma sessão (`kind: "session"`) vinda de uma das suas ações declaradas. Um link que você reivindica com `contributes.links` dá `kind: "link"`, e o botão de abrir de um dos seus cards de ferramenta dá `kind: "tool"`. Veja [Ações](/pt-br/sdk/#ações-comandos-e-o-selo). |
 | `connection` | `{ connected, account }` da sua integração |
-| `settings` | os valores dos campos que você declarou em `integration.settings` |
+| `settings` | Campos públicos de `contributes.settings`, `integration.settings` |
 | `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`, `tablet` ou `desktop`; `coarse` ou `fine`; as margens da área segura em px; os px que o teclado na tela cobre. Enviado de novo quando algo muda, como ao girar ou com o teclado. Hosts mais antigos o omitem. Veja [No celular](/pt-br/sdk/#no-celular). |
 
 Tokens de acesso nunca aparecem aqui nem no resultado de um `request`.
@@ -39,6 +39,8 @@ Tokens de acesso nunca aparecem aqui nem no resultado de um `request`.
 `ready.session` e `onSession` também fornecem as leituras opcionais `context` e `tokens`. `context: { tokens, limit } | null` é o preenchimento da janela de contexto após a última etapa do assistente, com `limit: null` quando a janela do modelo é desconhecida. Após uma compactação, ele vira `null` até a próxima resposta medida. `tokens: { prompt, output, reasoning, cacheRead, cacheWrite, cacheHitPercent } | null` contém o uso acumulado da sessão. `prompt` inclui a entrada sem cache mais as leituras e gravações de cache, e `cacheHitPercent` é `null` quando não há tokens de prompt. As duas leituras são `null` antes de poderem ser medidas; hosts mais antigos as omitem. As mudanças chegam por `onSession`.
 
 `onDirectory`, `onSession`, `onSessionLifecycle`, `onConnection`, `onSettings` e `onItem` repetem o último valor quando você assina tarde, e depois continuam disparando conforme ele muda.
+
+Declare `contributes.settings` para mostrar opções em Configurações → Extensões sem integração. Cada seção tem `title` e `fields`. Cada campo tem `id`, `label` e `type`: `text`, `boolean` ou `select` com `options` fixas. `onSettings` retorna strings. Só o serviço lê o texto com `secret: true`.
 
 `theme.tokens` inclui `primaryText`, `successText`, `warningText`, `errorText` e `infoText`. Esses campos obrigatórios contêm cores de texto calculadas pelo host para fundos neutros e para os controles com tons suaves do kit de UI, não para preenchimentos sólidos. `applyHostReady` as aplica a cada snapshot. Veja [Kit de UI](/pt-br/sdk/ui/) para as variáveis CSS.
 
@@ -382,7 +384,7 @@ Para levar os pedidos do agente para outro lugar, como um app de chat, adicione 
 
 `setInstructions` precisa de `contributes.instructions` e complementa o que os agentes leem, em uma pasta ou, com `null`, em todo lugar.
 
-`emit` chega aos seus frames abertos por meio de `host.onServiceEvent`, então um painel para de fazer polling. Nada é reenviado, por isso um frame que abre depois lê primeiro o estado atual. `readSettings` dá ao serviço as configurações da integração, incluindo os campos `secret`, e `needsConfiguration` mostra uma mensagem no card da extensão.
+`emit` chega aos seus frames abertos por meio de `host.onServiceEvent`, então um painel para de fazer polling. Nada é reenviado, por isso um frame que abre depois lê primeiro o estado atual. `readSettings` dá ao serviço as configurações da extensão e da integração, incluindo os campos `secret`, e `needsConfiguration` mostra uma mensagem no card da extensão.
 
 ## Rodar sem ninguém pedir
 

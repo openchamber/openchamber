@@ -31,7 +31,7 @@ const host = connectHost();
 | `surface` | レールは `panel`、添付ウィンドウは `dialog`、全画面は `page`、Work Status パネルは `status`、Files のファイルエディターは `file`、チャットの UI ブロック内は `block` |
 | `item` | この画面が何のために開かれたか、または `null`。ユーザーがクリックした添付済みの項目(`attach` に渡したのと同じフィールド、`data` を含む)、または宣言したアクションから来たメッセージ(`kind: "message"`)かセッション(`kind: "session"`)。`contributes.links` で受け持つリンクからは `kind: "link"`、あなたのツールカードの開くボタンからは `kind: "tool"` になります。[アクション](/ja/sdk/#アクションコマンドバッジ) を参照。 |
 | `connection` | あなたの連携の `{ connected, account }` |
-| `settings` | `integration.settings` で宣言した入力欄の値 |
+| `settings` | 公開フィールド： `contributes.settings`, `integration.settings` |
 | `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`、`tablet`、`desktop`、`coarse` か `fine`、px 単位の安全領域、画面キーボードが覆う px。回転やキーボードなどで変わると再送されます。古いホストでは含まれません。[スマートフォンでは](/ja/sdk/#スマートフォンでは)を参照してください。 |
 
 アクセストークンはここにも `request` の結果にも決して現れません。
@@ -39,6 +39,8 @@ const host = connectHost();
 `ready.session` と `onSession` には、オプションの `context` と `tokens` も含まれます。`context: { tokens, limit } | null` は直近のアシスタントのステップ後のコンテキスト使用量で、モデルの上限が不明な場合は `limit` が `null` です。圧縮後は次の計測まで `context` が `null` になります。`tokens: { prompt, output, reasoning, cacheRead, cacheWrite, cacheHitPercent } | null` はセッション全体の累積トークン数です。`prompt` にはキャッシュされていない入力に加え、キャッシュの読み書きが含まれます。プロンプトトークンがない場合、`cacheHitPercent` は `null` です。未計測時はどちらも `null` で、古いホストではフィールドが省略されます。変更は `onSession` で通知されます。
 
 `onDirectory`、`onSession`、`onSessionLifecycle`、`onConnection`、`onSettings`、`onItem` は、遅れて購読しても最新の値を再送し、その後は変化のたびに発火し続けます。
+
+`contributes.settings` を宣言すると、連携なしで「設定 → 拡張機能」にオプションを表示できます。各セクションに `title` と `fields`、各フィールドに `id`、`label`、`type` を指定します。型は `text`、`boolean`、固定の `options` を持つ `select` です。`onSettings` は文字列を返します。`secret: true` のテキストを読めるのはサービスだけです。
 
 `theme.tokens` には `primaryText`、`successText`、`warningText`、`errorText`、`infoText` が含まれます。これらは必須フィールドで、ホストが計算した文字色を持ちます。ニュートラルな背景や UI キットの淡い色付きコントロール用で、濃い単色の塗りつぶし用ではありません。`applyHostReady` はスナップショットごとにこれらを適用します。CSS 変数については [UI キット](/ja/sdk/ui/)を参照してください。
 
@@ -382,7 +384,7 @@ await host.emit('deploy-finished', { id: 42 });
 
 `setInstructions` には `contributes.instructions` が必要で、エージェントが読む内容に、1 つのフォルダー単位で、または `null` を渡してすべての場所に追加します。
 
-`emit` は `host.onServiceEvent` を通じて開いているフレームに届くので、パネルはポーリングをやめられます。再送はないため、あとから開いたフレームは最初に現在の状態を読み取ります。`readSettings` はインテグレーションの設定を `secret` フィールドも含めてサービスに渡し、`needsConfiguration` は拡張機能のカードにメッセージを表示します。
+`emit` は `host.onServiceEvent` を通じて開いているフレームに届くので、パネルはポーリングをやめられます。再送はないため、あとから開いたフレームは最初に現在の状態を読み取ります。`readSettings` は拡張機能とインテグレーションの設定を `secret` フィールドも含めてサービスに渡し、`needsConfiguration` は拡張機能のカードにメッセージを表示します。
 
 ## 誰からも呼ばれなくても動かす
 

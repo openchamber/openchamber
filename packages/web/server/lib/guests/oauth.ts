@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { extensionSettingsOf } from './settings.js';
 
 import {
   GUEST_ACCOUNT_MAX,
@@ -182,7 +183,8 @@ export const encodeBasicCredential = (username: string, token: string) => Buffer
 
 export const guestRedirectUri = (origin: string, guestId: string) => `${origin.replace(/\/+$/, '')}/api/guests/${guestId}/oauth/callback`;
 
-export const toPublicGuestAuth = (entry: GuestAuthEntry | null | undefined, integration: Integration) => {
+export const toPublicGuestAuth = (entry: GuestAuthEntry | null | undefined, integration: Integration, sections?: GuestRecord['settings']) => {
+  const extension = extensionSettingsOf(entry, sections);
   const stored = entry?.settings ?? {};
   const declared = integration?.settings ?? [];
   const secretIds = new Set(declared.filter((field) => field.secret).map((field) => field.id));
@@ -191,8 +193,8 @@ export const toPublicGuestAuth = (entry: GuestAuthEntry | null | undefined, inte
     connected: Boolean(entry?.accessToken),
     account: entry?.account ?? '',
     hasClient: integration ? Boolean(usableClientCredentials(entry, integration).clientId) : Boolean(entry?.clientId),
-    settings: Object.fromEntries(Object.entries(stored).filter(([key]) => publicIds.has(key))),
-    secretsSet: Object.keys(stored).filter((key) => secretIds.has(key) && stored[key]),
+    settings: { ...Object.fromEntries(Object.entries(stored).filter(([key]) => publicIds.has(key))), ...extension.settings },
+    secretsSet: [...Object.keys(stored).filter((key) => secretIds.has(key) && stored[key]), ...Object.keys(extension.secrets)],
   };
 };
 

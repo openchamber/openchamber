@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 
 import { I18nProvider } from '@/lib/i18n';
+import { toast } from '@/components/ui';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useGuestsStore } from '@/lib/guests/store';
 import type { InstalledGuest } from '@/lib/guests/types';
@@ -32,6 +33,8 @@ describe('built-in extension settings', () => {
   let catalog: InstalledGuest[];
   let unreadableRows: Array<typeof newer>;
   let requests: string[];
+  let pendingSave: Promise<void> | undefined;
+  let statusFails = false;
   let restoreFetch = () => {};
   const globals = new Map<string, PropertyDescriptor | undefined>();
 
@@ -53,6 +56,9 @@ describe('built-in extension settings', () => {
     catalog = [builtIn, installed];
     unreadableRows = [];
     requests = [];
+    pendingSave = undefined;
+    statusFails = false;
+    const settings: Record<string, string> = {};
     useGuestsStore.getState().resetForRuntimeSwitch(getRuntimeKey());
     const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const path = new URL(String(input), 'http://localhost').pathname;
@@ -68,7 +74,13 @@ describe('built-in extension settings', () => {
         catalog = catalog.map((guest) => guest.id === builtIn.id ? { ...guest, enabled: payload.enabled } : guest);
         return Response.json({});
       }
-      if (path.endsWith('/oauth/status')) return Response.json({ connected: false, account: '', hasClient: false, settings: {}, redirectUri: '' });
+      if (path.endsWith('/settings') && init?.method === 'PATCH') {
+        await pendingSave;
+        const { id, value } = JSON.parse(String(init.body));
+        settings[id] = value;
+      }
+      if (statusFails && path.endsWith('/oauth/status')) return new Response('', { status: 503 });
+      if (path.endsWith('/oauth/status') || path.endsWith('/settings')) return Response.json({ connected: false, account: '', hasClient: false, settings, redirectUri: '' });
       if (path === '/api/git/identities') return Response.json([]);
       return Response.json({ connected: false, userName: '', userEmail: '', sshCommand: null });
     });
@@ -185,5 +197,70 @@ describe('built-in extension settings', () => {
     expect(previousInput?.isConnected).toBe(false);
     expect(getSettingsSaveState()).toBe('idle');
     expect(container.querySelector('input[type="password"]')).toBeNull();
+  });
+
+  test('an extension without an account can change an option and reopen its page', async () => {
+    catalog = [{ ...installed, integration: undefined, settings: [{ title: 'Board', fields: [
+      { type: 'boolean', id: 'compact', label: 'Compact cards' },
+      { type: 'text', id: 'token', label: 'Token', secret: true },
+    ] }] }];
+    const open = async () => {
+      await render(<ExtensionsPage />);
+      const card = [...container.querySelectorAll('button')].find((entry) => entry.textContent?.includes('Third-party'));
+      if (!card) throw new Error('Missing extension');
+      await act(async () => { card.click(); });
+    };
+    await open();
+    expect(container.querySelector('input[aria-label="Token"]')?.getAttribute('type')).toBe('password');
+    const compact = () => container.querySelector<HTMLElement>('[role="button"][aria-pressed]');
+    await act(async () => { compact()?.click(); });
+    expect(requests).toContain('PATCH /api/guests/third-party/settings');
+    await render(null);
+    useGuestOauthStore.getState().resetForRuntimeSwitch();
+    await open();
+    expect(compact()?.getAttribute('aria-pressed')).toBe('true');
+    let finish: (() => void) | undefined;
+    pendingSave = new Promise<void>((resolve) => { finish = resolve; });
+    await act(async () => { compact()?.click(); });
+    await act(async () => { compact()?.click(); });
+    await act(async () => { finish?.(); });
+    expect(compact()?.getAttribute('aria-pressed')).toBe('true');
+    expect(requests.filter((request) => request.startsWith('PATCH '))).toHaveLength(3);
+  });
+
+  test('a failed settings read is announced once and leaves every section disabled', async () => {
+    statusFails = true;
+    catalog = [{ ...installed, integration: undefined, settings: [
+      { title: 'Board', fields: [{ type: 'text', id: 'title', label: 'Title' }] },
+      { title: 'Access', fields: [{ type: 'text', id: 'token', label: 'Token', secret: true }] },
+    ] }];
+    await render(<ExtensionsPage />);
+    await act(async () => { [...container.querySelectorAll('button')].find((entry) => entry.textContent?.includes('Third-party'))?.click(); });
+    expect(container.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    for (const label of ['Title', 'Token']) {
+      expect(container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)?.disabled).toBe(true);
+    }
+  });
+
+  test('switching instances reports an option that was still waiting to save', async () => {
+    catalog = [{ ...installed, integration: undefined, settings: [{ title: 'Board', fields: [{ type: 'boolean', id: 'compact', label: 'Compact cards' }] }] }];
+    await render(<ExtensionsPage />);
+    await act(async () => { [...container.querySelectorAll('button')].find((entry) => entry.textContent?.includes('Third-party'))?.click(); });
+    let finish: (() => void) | undefined;
+    pendingSave = new Promise<void>((resolve) => { finish = resolve; });
+    const compact = () => container.querySelector<HTMLElement>('[role="button"][aria-pressed]');
+    await act(async () => { compact()?.click(); });
+    await act(async () => { compact()?.click(); });
+    const error = spyOn(toast, 'error').mockImplementation(() => '');
+    try {
+      await act(async () => {
+        switchRuntimeEndpoint({ apiBaseUrl: 'https://next.example', runtimeKey: 'next' });
+        useGuestOauthStore.getState().resetForRuntimeSwitch();
+        useGuestsStore.getState().resetForRuntimeSwitch('next');
+      });
+      await act(async () => { finish?.(); });
+      expect(error.mock.calls).toEqual([['Could not save Compact cards settings.']]);
+      expect(requests.filter((request) => request.startsWith('PATCH '))).toHaveLength(1);
+    } finally { error.mockRestore(); }
   });
 });

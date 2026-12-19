@@ -31,7 +31,7 @@ No es un callback de montaje único. Monta la UI y registra suscripciones una ve
 | `surface` | `panel` en la barra lateral, `dialog` en la ventana de adjuntar, `page` a pantalla completa, `status` en el panel Work Status, `file` como editor de archivos en Files, `block` en un bloque de UI del chat |
 | `item` | para qué se abrió esta superficie, o `null`: el elemento adjunto en el que el usuario hizo clic (los mismos campos que pasaste a `attach`, incluido `data`), un mensaje (`kind: "message"`) o una sesión (`kind: "session"`) desde una de tus acciones declaradas. Un enlace que reclamas con `contributes.links` da `kind: "link"`, y el botón para abrir de una de tus tarjetas de herramienta da `kind: "tool"`. Ver [Acciones](/es/sdk/#acciones-comandos-y-la-insignia). |
 | `connection` | `{ connected, account }` de tu integración |
-| `settings` | los valores de los campos que declaraste en `integration.settings` |
+| `settings` | Campos públicos de `contributes.settings`, `integration.settings` |
 | `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`, `tablet` o `desktop`; `coarse` o `fine`; los márgenes del área segura en px; los px que cubre el teclado en pantalla. Se envía de nuevo cuando algo cambia, como al girar o con el teclado. Los hosts anteriores lo omiten. Consulta [En el teléfono](/es/sdk/#en-el-teléfono). |
 
 Los tokens de acceso nunca aparecen aquí ni en el resultado de un `request`.
@@ -39,6 +39,8 @@ Los tokens de acceso nunca aparecen aquí ni en el resultado de un `request`.
 `ready.session` y `onSession` también incluyen los campos opcionales `context` y `tokens`. `context: { tokens, limit } | null` muestra la ocupación de la ventana de contexto tras el último paso del asistente; `limit` es `null` si se desconoce el límite del modelo. Después de compactar, `context` sigue siendo `null` hasta una nueva medición. `tokens: { prompt, output, reasoning, cacheRead, cacheWrite, cacheHitPercent } | null` contiene los totales acumulados de la sesión. `prompt` incluye la entrada sin caché y las lecturas y escrituras de caché. `cacheHitPercent` es `null` si no hay tokens de prompt. Ambos valores son `null` antes de conocerse; los hosts antiguos omiten los campos. Los cambios llegan por `onSession`.
 
 `onDirectory`, `onSession`, `onSessionLifecycle`, `onConnection`, `onSettings` y `onItem` reproducen el último valor si te suscribes tarde, y luego siguen disparándose cada vez que cambia.
+
+Declara `contributes.settings` para mostrar opciones en Ajustes → Extensiones sin una integración. Cada sección tiene `title` y `fields`. Cada campo tiene `id`, `label` y `type`: `text`, `boolean` o `select` con `options` fijas. `onSettings` devuelve cadenas. Solo el servicio puede leer el texto con `secret: true`.
 
 `theme.tokens` incluye `primaryText`, `successText`, `warningText`, `errorText` e `infoText`. Estos campos obligatorios contienen colores de texto calculados por el host para fondos neutros y controles con tintes suaves del UI kit, no para rellenos de color sólido. `applyHostReady` los aplica en cada instantánea. Consulta [Kit de UI](/es/sdk/ui/) para las variables CSS.
 
@@ -382,7 +384,7 @@ Para llevar las solicitudes del agente a otro sitio, como una app de chat, añad
 
 `setInstructions` necesita `contributes.instructions` y añade contenido a lo que leen los agentes, en una carpeta o, con `null`, en todas partes.
 
-`emit` llega a tus frames abiertos mediante `host.onServiceEvent`, así un panel deja de hacer sondeos. Nada se reenvía, por lo que un frame que se abre más tarde lee primero el estado actual. `readSettings` da al servicio la configuración de la integración, incluidos los campos `secret`, y `needsConfiguration` muestra un mensaje en la tarjeta de la extensión.
+`emit` llega a tus frames abiertos mediante `host.onServiceEvent`, así un panel deja de hacer sondeos. Nada se reenvía, por lo que un frame que se abre más tarde lee primero el estado actual. `readSettings` da al servicio la configuración de la extensión y de la integración, incluidos los campos `secret`, y `needsConfiguration` muestra un mensaje en la tarjeta de la extensión.
 
 ## Ejecución sin que nadie lo pida
 
