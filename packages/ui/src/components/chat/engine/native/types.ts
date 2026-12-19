@@ -41,6 +41,7 @@ export type NativeContext = {
         readonly themeVariant: 'light' | 'dark';
         readonly resolvePresentation: (name: string) => GuestToolRule | null;
         readonly clockPaused?: boolean;
+        readonly callsAwaitingPermission?: ReadonlySet<string>;
     };
 };
 

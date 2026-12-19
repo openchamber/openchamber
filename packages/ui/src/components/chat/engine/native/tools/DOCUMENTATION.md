@@ -18,7 +18,9 @@ expanded body uses the same React component as the React transcript.
   indicators setting is on. `busyTitle` owns the slot, so static and
   expandable rows share it, and the slot is released when the row stops
   running or errors, when the row is disposed, and while the transcript is
-  suspended (`toolRows.clockPaused`).
+  suspended (`toolRows.clockPaused`). A call whose permission is pending keeps
+  its title still (`toolRows.callsAwaitingPermission`); a row that groups calls
+  shimmers while any of them runs without waiting.
 - The message expansion cache lives outside either renderer. A row announces
   `openchamber:row-expand` before changing its expanded state.
 - An expanded body restored from cache mounts immediately. A newly opened body
