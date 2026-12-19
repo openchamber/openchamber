@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { projectActionsTabStates } from "../../src/ui/project-actions-tab.states";
 import reactDark from "../../units/project-actions-tab/react.dark.layout.json";
@@ -25,7 +26,7 @@ describe("ProjectActionsTab", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("project-actions-tab");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("shared actions come first, then personal ones, each with its command", async () => {

@@ -57,7 +57,7 @@ describe("command palette groups", () => {
       { id: "open-settings", title: "Open settings", icon: "settings-3", onSelect: () => selected.push("open-settings") },
       { id: "open-archive", title: "Open archive", icon: "archive", secondary: true, onSelect: () => selected.push("open-archive") },
     ],
-    settingsSlugs: [],
+    settingsPages: [],
     activeSessions: [session("s1", ROOT_TITLE, 30), session("s3", SECOND_TITLE, 20)],
     archivedSessions: [],
     projects: PROJECTS,

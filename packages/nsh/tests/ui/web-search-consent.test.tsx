@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { WEB_SEARCH_CONSENT_OFFLINE_PARAM, webSearchConsentStates } from "../../src/ui/web-search-consent.states";
 import reactDark from "../../units/web-search-consent/react.dark.layout.json";
@@ -29,7 +30,7 @@ describe("WebSearchConsent", () => {
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("the choice step names its three answers and the provider step its providers", async () => {

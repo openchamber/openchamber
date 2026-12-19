@@ -1,9 +1,9 @@
 import { Scroll, Text, View } from "nsh";
 import { PopupOverlayScrollbar } from "../../src/ui/attached-overlay-scrollbar/attached-overlay-scrollbar";
-import { alwaysShowScrollbars } from "../../src/ui/overlay-scrollbar/overlay-scrollbar";
+import { useUIStore } from "@/stores/useUIStore";
 
 export function AttachedOverlayScrollbarFixture() {
-  alwaysShowScrollbars.set(true);
+  useUIStore.setState({ alwaysShowScrollbars: true });
   return (
     <View testID="fixture" class="self-start p-4 bg-background">
       <PopupOverlayScrollbar class="w-52 h-48" barTestID="bar" thumbTestID="thumb" renderTarget={bindings => (

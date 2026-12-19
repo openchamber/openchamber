@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { onboardingScreenStates } from "../../src/ui/onboarding-screen.states";
 import reactDark from "../../units/onboarding-screen/react.dark.layout.json";
@@ -17,7 +18,7 @@ describe("OnboardingScreen", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("onboarding-screen");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("every mode opens a screen", async () => {

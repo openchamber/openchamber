@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { sessionRowTooltipBodyStates } from "../../src/ui/session-row-tooltip-body.states";
 import reactDark from "../../units/session-row-tooltip-body/react.dark.layout.json";
@@ -35,7 +36,7 @@ describe("SessionRowTooltipBody", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("session-row-tooltip-body");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("shows only the lines it has: a space branch, a machine, a recap", async () => {

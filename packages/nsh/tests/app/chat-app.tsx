@@ -14,10 +14,12 @@ import { createWorkStatusHost, registerWorkStatusHost } from "../../src/ported/c
 import type { ChatData, ListedSession, OpenedSession } from "../../src/app/chat/chat-data";
 import type { SessionRecord, WorkStatusSources } from "../../src/app/chat/work-status-sections";
 import { bridgeI18n } from "../../src/state/i18n-bridge";
+import { installComposerSync } from "./composer-sync";
 import { Button } from "../../src/ui/button";
 import { Input } from "../../src/ui/input/input";
 
 const DIRECTORY = "/work/app";
+installComposerSync(DIRECTORY);
 const scenario = String(host.params.case ?? "session");
 
 const sessions: ListedSession[] = [
@@ -200,7 +202,12 @@ if (lateData) setTimeout(presetWorkStatusStores, LATE_DATA_MS);
 if (scenario === "timeline" || scenario === "timeline-long" || scenario === "timeline-streaming") useUIStore.getState().setTimelineDialogOpen(true);
 // The wider chat setting: React's message column widens with it; this column's rows stay 768.
 if (scenario === "prompts-wider") useUIStore.setState({ chatWidth: "wider" });
-if (scenario === "message-actions") useConfigStore.setState({ currentProviderId: "fake", currentModelId: "fake-model" });
+if (scenario === "message-actions") useConfigStore.setState({
+  currentProviderId: "fake",
+  currentModelId: "fake-model",
+  loadProviders: async () => undefined,
+  loadAgents: async () => true,
+});
 useUIStore.getState().setAllowPromptingSubagentSessions(scenario !== "subagent-busy");
 useUIStore.subscribe((state, previous) => {
   if (state.isTimelineDialogOpen !== previous.isTimelineDialogOpen) probe(`ui.timeline:${state.isTimelineDialogOpen}`)();

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { t } from "../../src/lib/i18n";
 import {
@@ -33,7 +34,7 @@ describe("ProjectActionsDialog", () => {
     const app = await openUnit("project-actions-dialog");
     await app.waitFor(row("lint"));
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("it observes runs while open and lists the actions with run or stop names", async () => {

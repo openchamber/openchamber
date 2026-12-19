@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { literal } from "../helpers/selector";
 
 import { DEMO_SELECTED_PATH, localSetupScreenStates } from "../../src/ui/local-setup-screen.states";
 import interactions from "../../units/local-setup-screen/interactions.json";
@@ -136,7 +137,7 @@ describe("LocalSetupScreen", () => {
     ] as const) {
       expect(app.accessibility(id(BASE, part))).toMatchObject({ role, name, disabled });
     }
-    const field = app.accessibility(`${id(BASE, "path")} >> label:${pathLabel}`);
+    const field = app.accessibility(`${id(BASE, "path")} >> label:${literal(pathLabel)}`);
     expect(field).toMatchObject({ name: pathLabel, disabled: false });
     if (field?.role) expect(field.role).toBe("textbox");
     await expect(app.press(id(BASE, "browse"))).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { referenceCommentsSectionStates } from "../../src/ui/reference-comments-section.states";
 import reactDark from "../../units/reference-comments-section/react.dark.layout.json";
@@ -31,7 +32,7 @@ describe("ReferenceCommentsSection", () => {
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("each render branch draws its own line", async () => {

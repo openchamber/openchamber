@@ -9,7 +9,7 @@ const openChat = (scenario: string, width = 1280) =>
 describe("the chat screen", () => {
   test("opens the selected session in the data layer and shows its transcript", async () => {
     const app = await openChat("session");
-    await app.waitUntil(() => app.texts().some((text) => text.startsWith("Worked")), { timeout: 5000 });
+    await app.waitUntil(() => app.texts().includes("Read File"), { timeout: 5000 });
     expect(probeCount(app, "data.openSession:child")).toBe(1);
     expect(probeCount(app, "source.subscribe")).toBe(1);
     expect(app.count("id:transcript")).toBe(1);
@@ -40,7 +40,7 @@ describe("the chat screen", () => {
     const app = await openChat("message-actions");
     await app.hover("id:transcript-row-u:m1");
     await app.press("id:transcript-row-u:m1 >> label:More actions");
-    await app.press("label:Pin into context (survives compaction)");
+    await app.press("label:Pin into context (survives compaction) >> nth=0");
     await app.waitUntil(() => probeCount(app, "message.pin:child:m1:true") === 1);
     await app.hover("id:transcript-row-u:m1");
     await app.press("id:transcript-row-u:m1 >> label:More actions");

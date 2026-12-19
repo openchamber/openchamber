@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { memorySectionStates } from "../../src/ui/memory-section.states";
 import reactDark from "../../units/memory-section/react.dark.layout.json";
@@ -30,7 +31,7 @@ describe("MemorySection", () => {
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("lists the project's memories with their badges and counts per scope", async () => {

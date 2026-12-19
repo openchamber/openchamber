@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { changesTreeRowsStates } from "../../src/ui/changes-tree-rows.states";
 import reactDark from "../../units/changes-tree-rows/react.dark.layout.json";
@@ -31,7 +32,7 @@ describe("ChangesTreeRows", () => {
     const app = await openUnit("changes-tree-rows");
     const texts = app.texts();
     expect(reactLight.nodes.some((node: { text?: string | null }) => Boolean(node.text))).toBe(true);
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a file row opens its diff once and names the change; the current one is highlighted", async () => {

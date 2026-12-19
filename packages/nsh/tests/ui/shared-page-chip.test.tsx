@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { t, template } from "../../src/lib/i18n";
 import { sharedPageChipStates } from "../../src/ui/shared-page-chip.states";
@@ -25,7 +26,7 @@ describe("SharedPageChip", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("shared-page-chip");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("before the page opens the chip names the host; a failed registration says so", async () => {

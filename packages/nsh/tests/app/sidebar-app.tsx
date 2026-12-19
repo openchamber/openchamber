@@ -1,3 +1,4 @@
+import { installScreenProviders } from "./screen-providers";
 import { host, mount, signal, Text, View } from "nsh";
 import type { ArchivedSessions, GitByDirectory, OpencodeProjects } from "openchamber-native";
 
@@ -190,4 +191,5 @@ function App() {
   );
 }
 
+installScreenProviders("/work/alpha");
 mount(App);

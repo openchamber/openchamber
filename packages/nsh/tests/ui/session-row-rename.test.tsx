@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 import type { App } from "nsh/test";
 
 import { sessionRowRenameStates } from "../../src/ui/session-row-rename.states";
@@ -40,7 +41,7 @@ describe("SessionRowRename", () => {
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("the field is named Rename and the buttons say what they do", async () => {

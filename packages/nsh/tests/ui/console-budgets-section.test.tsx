@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { currentIntlLocale, t } from "../../src/lib/i18n";
 import { NumberFormat } from "../../src/lib/i18n/intl";
@@ -32,7 +33,7 @@ describe("ConsoleBudgetsSection", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("console-budgets-section");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("each budget kind is named as React names it", async () => {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { childDirectory, rowDirectory, rowID, sessionNodeItemStates } from "../../src/ui/session-node-item.states";
 import { TOOLTIP_DELAY } from "../../src/ui/tooltip";
@@ -27,7 +28,7 @@ describe("SessionNodeItem", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("session-node-item");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("hover and keyboard focus fade the row's facts where its actions show, so they never overlap", async () => {

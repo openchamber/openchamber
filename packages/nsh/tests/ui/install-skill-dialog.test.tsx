@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { literal } from "../helpers/selector";
 import type { App } from "nsh/test";
 
 import type { SkillsInstallRequest } from "@/lib/api/skills-catalog";
@@ -132,7 +133,7 @@ describe("InstallSkillDialog", () => {
     await app.press(id("project"));
     await app.waitFor(id("project-item-proj-app"));
     expect(app.accessibility("role:option[app]")).toMatchObject({ role: "option", name: "app", disabled: false, selected: false });
-    expect(app.accessibility("role:option[/Users/dev/docs]")?.selected).toBe(true);
+    expect(app.accessibility(`role:option[${literal("/Users/dev/docs")}]`)?.selected).toBe(true);
     await app.press(id("project-item-proj-app"));
     expectControl(app, "project", "combobox", "app");
     await app.press(id("install"));

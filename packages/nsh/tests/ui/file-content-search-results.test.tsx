@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { fileContentSearchResultsStates, resultRowIds } from "../../src/ui/file-content-search-results.states";
 import reactDark from "../../units/file-content-search-results/react.dark.layout.json";
@@ -30,7 +31,7 @@ describe("FileContentSearchResults", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("file-content-search-results");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("says there are no matches only for a search that finished", async () => {

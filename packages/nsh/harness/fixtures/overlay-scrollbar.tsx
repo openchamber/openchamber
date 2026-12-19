@@ -1,7 +1,8 @@
 import { signal, Text, View } from "nsh";
 import type { ScrollRef } from "nsh";
 
-import { alwaysShowScrollbars, OverlayScroll } from "../../src/ui/overlay-scrollbar/overlay-scrollbar";
+import { useUIStore } from "@/stores/useUIStore";
+import { OverlayScroll } from "../../src/ui/overlay-scrollbar/overlay-scrollbar";
 import { COLUMN_WIDTH, overlayScrollStates, ROW_HEIGHT } from "../../src/ui/overlay-scrollbar/overlay-scrollbar.states";
 import type { OverlayScrollState } from "../../src/ui/overlay-scrollbar/overlay-scrollbar.states";
 import { probe } from "../probe";
@@ -20,7 +21,7 @@ function Rows(props: { state: OverlayScrollState; prefix?: string }) {
 }
 
 export function OverlayScrollbarFixture() {
-  alwaysShowScrollbars.set(true);
+  useUIStore.setState({ alwaysShowScrollbars: true });
   return (
     <View testID="fixture" class="self-start w-[940px] flex-row flex-wrap items-start gap-4 p-4 bg-background antialiased">
       {overlayScrollStates.map((state) => (
@@ -43,7 +44,7 @@ export function OverlayScrollbarFixture() {
 }
 
 export function OverlayScrollbarLiveFixture() {
-  alwaysShowScrollbars.set(false);
+  useUIStore.setState({ alwaysShowScrollbars: false });
   const state = overlayScrollStates[0];
   const suppressed = signal(false);
   let scroll: ScrollRef | undefined;
@@ -72,7 +73,7 @@ export function OverlayScrollbarLiveFixture() {
         </OverlayScroll>
       </View>
       <View testID="program-scroll" role="button" accessibilityLabel="Scroll by program" onPress={() => scroll?.scrollTo({ y: 200 })} class="h-8 w-40" />
-      <View testID="toggle-always" role="button" accessibilityLabel="Always" onPress={() => alwaysShowScrollbars.set(!alwaysShowScrollbars())} class="h-8 w-40" />
+      <View testID="toggle-always" role="button" accessibilityLabel="Always" onPress={() => useUIStore.setState((state) => ({ alwaysShowScrollbars: !state.alwaysShowScrollbars }))} class="h-8 w-40" />
     </View>
   );
 }

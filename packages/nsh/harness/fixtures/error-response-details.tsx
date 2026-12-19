@@ -7,7 +7,7 @@ import {
   errorResponseDetailsStates,
   type ErrorResponseDetailsState,
 } from "../../src/ui/error-response-details.states";
-import { alwaysShowScrollbars } from "../../src/ui/overlay-scrollbar/overlay-scrollbar";
+import { useUIStore } from "@/stores/useUIStore";
 import { probe } from "../probe";
 
 function ResponseCase(props: { state: ErrorResponseDetailsState; interactive: boolean }) {
@@ -42,9 +42,9 @@ export function ErrorResponseDetailsFixture() {
   const states = selected ? errorResponseDetailsStates.filter(({ id }) => id === selected) : errorResponseDetailsStates;
   const { caseWidth, columns, gap, padding } = errorResponseDetailsLayout;
   const columnCount = selected ? 1 : columns;
-  const previous = alwaysShowScrollbars();
-  alwaysShowScrollbars.set(!interactive);
-  cleanup(() => alwaysShowScrollbars.set(previous));
+  const previous = useUIStore.getState().alwaysShowScrollbars;
+  useUIStore.setState({ alwaysShowScrollbars: !interactive });
+  cleanup(() => useUIStore.setState({ alwaysShowScrollbars: previous }));
 
   return (
     <View

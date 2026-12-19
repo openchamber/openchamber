@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 import type { App } from "nsh/test";
 
 import { workflowQuestionBlockFailure, workflowQuestionBlockInteractionStates, workflowQuestionBlockStates, workflowQuestionBlockToastID } from "../../src/ui/workflow-question-block.states";
@@ -60,7 +61,7 @@ describe("WorkflowQuestionBlock", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("workflow-question-block");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("names every question and control, and filters out closed and answered questions", async () => {

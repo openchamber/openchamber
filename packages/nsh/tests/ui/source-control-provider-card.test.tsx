@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { sourceControlProviderCardStates } from "../../src/ui/source-control-provider-card.states";
 import reactDark from "../../units/source-control-provider-card/react.dark.layout.json";
@@ -28,7 +29,7 @@ describe("SourceControlProviderCard", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("source-control-provider-card");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("an unconnected provider names itself and says it is not connected", async () => {

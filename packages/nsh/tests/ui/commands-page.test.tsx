@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { commandsPageStates } from "../../src/ui/commands-page.states";
 import reactDark from "../../units/commands-page/react.dark.layout.json";
@@ -31,7 +32,7 @@ describe("CommandsPage", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("commands-page");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("an existing command shows its name as the title and fills the form from it", async () => {

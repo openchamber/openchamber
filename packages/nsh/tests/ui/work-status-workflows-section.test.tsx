@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import {
   workflowRowIds,
@@ -38,7 +39,7 @@ describe("WorkStatusWorkflowsSection", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("work-status-workflows-section");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("runs are listed newest first, and the summary counts the open ones", async () => {

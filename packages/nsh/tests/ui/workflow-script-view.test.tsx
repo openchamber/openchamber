@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { fixtureCode, workflowScriptViewStates } from "../../src/ui/workflow-script-view.states";
 import reactDark from "../../units/workflow-script-view/react.dark.layout.json";
@@ -25,7 +26,7 @@ describe("WorkflowScriptView", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("workflow-script-view");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("load errors leave out the script, and the loaded file keeps its saved status", async () => {

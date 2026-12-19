@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { changesPanelStates } from "../../src/ui/changes-panel.states";
 import reactDark from "../../units/changes-panel/react.dark.layout.json";
@@ -31,7 +32,7 @@ describe("ChangesPanel", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("changes-panel");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a header per group, then its files, then Revert all", async () => {

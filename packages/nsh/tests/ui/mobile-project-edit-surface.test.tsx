@@ -1,4 +1,6 @@
 import { describe, expect, test } from "nsh/test";
+import { literal } from "../helpers/selector";
+import { expectReactText } from "../helpers/react-text";
 
 import { mobileProjectEditSurfaceStates } from "../../src/ui/mobile-project-edit-surface.states";
 import reactDark from "../../units/mobile-project-edit-surface/react.dark.layout.json";
@@ -32,7 +34,7 @@ describe("MobileProjectEditSurface", () => {
   test("shows React's texts", async () => {
     const app = await openState("default");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("does not show a closed surface or save when the project name is blank", async () => {
@@ -100,7 +102,7 @@ describe("MobileProjectEditSurface", () => {
     const app = await openState("worktrees");
     expect(app.count(`${target("worktrees", "worktree-0")} >> text:feature`)).toBe(1);
     expect(app.count(`${target("worktrees", "worktree-1")} >> text:Docs`)).toBe(1);
-    expect(app.count(`${target("worktrees", "worktree-2")} >> text:/projects/worktrees/worktrees/notes`)).toBe(1);
+    expect(app.count(`${target("worktrees", "worktree-2")} >> text:${literal("/projects/worktrees/worktrees/notes")}`)).toBe(1);
     expect(app.accessibility(target("worktrees", "worktree-0-delete"))?.role).toBe("button");
     await app.press(target("worktrees", "worktree-0-delete"));
     await app.waitFor("text:Delete worktree?");

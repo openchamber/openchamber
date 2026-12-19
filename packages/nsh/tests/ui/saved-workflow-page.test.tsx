@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { savedWorkflowPageStates } from "../../src/ui/saved-workflow-page.states";
 import reactDark from "../../units/saved-workflow-page/react.dark.layout.json";
@@ -28,7 +29,7 @@ describe("SavedWorkflowPage", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("saved-workflow-page");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("lists the first five runs, then shows the rest on request", async () => {

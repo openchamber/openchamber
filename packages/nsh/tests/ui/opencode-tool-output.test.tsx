@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { literal } from "../helpers/selector";
 import type { App } from "nsh/test";
 
 import { opencodeToolOutputStates } from "../../src/ui/opencode-tool-output.states";
@@ -10,7 +11,7 @@ const unit = "opencode-tool-output";
 const rawLabel = "Show the raw answer";
 const rename = opencodeToolOutputStates[0];
 const id = (name: string) => `id:${unit}-${name}`;
-const textIn = (app: App, state: string, text: string) => app.count(`${id(state)} >> text:${text}`) > 0;
+const textIn = (app: App, state: string, text: string) => app.count(`${id(state)} >> text:${literal(text)}`) > 0;
 const viewport = { height: 3600 };
 
 type ReferenceNode = {

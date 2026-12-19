@@ -9,7 +9,7 @@ import { useUIStore } from "@/stores/useUIStore";
 
 import { MultirunScreen } from "../../src/app/multirun/MultirunScreen";
 import type { MultirunModules } from "../../src/app/multirun/MultirunScreen";
-import { bridgeI18n } from "../../src/state/i18n-bridge";
+import { installScreenProviders } from "./screen-providers";
 import { RUN, RUN_FRAME, RUN_KEY, RUN_PROMPT, RUN_SESSIONS } from "../../src/ui/run-overview.states";
 import { MULTIRUN_CALLS_KEY } from "./multirun-keys";
 
@@ -80,7 +80,7 @@ const modules: MultirunModules = {
   isSessionUnread: () => false,
 };
 
-bridgeI18n();
+installScreenProviders(RUN_SESSIONS[0].directory);
 useConfigStore.setState({ currentProviderId: "anthropic", currentModelId: "claude-sonnet" });
 useUIStore.setState({ runOverviewKey: RUN_KEY });
 

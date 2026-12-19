@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { skillsPageStates } from "../../src/ui/skills-page.states";
 import reactDark from "../../units/skills-page/react.dark.layout.json";
@@ -33,7 +34,7 @@ describe("SkillsPage", () => {
     const app = await openState("installed");
     await app.waitFor(target("installed", "instructions"));
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("refresh preserves the newest text while autosave drains and a late read never replaces a new draft", async () => {

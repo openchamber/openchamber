@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { transcriptFormsStates } from "../../src/ui/transcript-forms.states";
 import reactDark from "../../units/transcript-forms/react.dark.layout.json";
@@ -28,7 +29,7 @@ describe("TranscriptForms", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("transcript-forms");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("the chat announces each scoped pending form once and draws recovered forms after pending forms", async () => {

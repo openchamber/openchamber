@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { t } from "../../src/lib/i18n";
 import { fileAttachmentStates } from "../../src/ui/file-attachment.states";
@@ -34,7 +35,7 @@ describe("FileAttachment", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("file-attachment");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a text chip opens its popup once", async () => {

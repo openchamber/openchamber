@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 import type { App } from "nsh/test";
 
 import { assistantTurnFooterStates } from "../../src/ui/assistant-turn-footer.states";
@@ -43,7 +44,7 @@ describe("AssistantTurnFooter", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("assistant-turn-footer");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("the facts show the model, its effort, the agent and the duration", async () => {

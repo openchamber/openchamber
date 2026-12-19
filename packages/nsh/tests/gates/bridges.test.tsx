@@ -161,6 +161,7 @@ describe("packages/ui hooks behind the i18n, sync, projects and runtime API gate
         return { status: 200, headers: [], body: [] };
       },
     } });
+    requests.length = 0;
     await app.press("id:probe-route");
     await app.waitUntil(() => Boolean(text(app, "route-probe")));
     expect(text(app, "route-probe")).toBe("rejected,rejected");
@@ -175,6 +176,7 @@ describe("packages/ui hooks behind the i18n, sync, projects and runtime API gate
         return { status: 200, headers: [], body: [] };
       },
     } });
+    requests.length = 0;
     await app.press("id:probe-abort");
     await app.waitUntil(() => Boolean(text(app, "route-probe")));
     expect(text(app, "route-probe")).toBe("AbortError");

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { fileTreeFallbackListStates } from "../../src/ui/file-tree-fallback-list.states";
 import reactDark from "../../units/file-tree-fallback-list/react.dark.layout.json";
@@ -28,7 +29,7 @@ describe("FileTreeFallbackList", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("file-tree-fallback-list");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("each state says what it is waiting for", async () => {

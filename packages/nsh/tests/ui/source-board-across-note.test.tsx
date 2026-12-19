@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { literal } from "../helpers/selector";
 import type { App } from "nsh/test";
 
 import { sourceBoardAcrossNoteStates } from "../../src/ui/source-board-across-note.states";
@@ -28,7 +29,7 @@ const reasons = [
 function expectRows(app: App, state: string, rows: readonly (readonly [string, string])[]) {
   for (const [index, [name, reason]] of rows.entries()) {
     const row = selector(id(`${state}-row-${index}`));
-    expect(app.count(`${row}-name >> text:${name}`)).toBe(1);
+    expect(app.count(`${row}-name >> text:${literal(name)}`)).toBe(1);
     expect(app.count(`${row}-reason >> text:${reason}`)).toBe(1);
     expect(app.accessibility(row)?.role ?? null).toBeNull();
   }
@@ -52,7 +53,7 @@ describe("SourceBoardAcrossNote", () => {
         expect({ id: node.testID, height: app.layout(selector(node.testID))?.height, fill: fill(app, node.testID) }).toEqual({
           id: node.testID, height: node.bounds.height, fill: node.background,
         });
-        if (node.text) expect(app.count(`${selector(node.testID)} >> text:${node.text}`)).toBe(1);
+        if (node.text) expect(app.count(`${selector(node.testID)} >> text:${literal(node.text)}`)).toBe(1);
       }
       expect(visible(app, id("empty"))).toBe(false);
       expect(visible(app, id("single-label"))).toBe(false);

@@ -375,7 +375,19 @@ def start_pages(place):
 
 
 def runner(place, args, tip, native):
-    env = [f"NSH_TEST_TIP={tip}", f"NSH_TEST_NATIVE={int(native)}", f"NSH_TEST_CHANGES={place.folder}/changes.json"]
+    changes = place.folder / "changes.json"
+    env = [f"NSH_TEST_TIP={tip}", f"NSH_TEST_NATIVE={int(native)}", f"NSH_TEST_CHANGES={changes}"]
+    # The launcher sources this script. Include the launcher in selection without
+    # changing the exact Git paths passed in NSH_TEST_CHANGES.
+    paths = json.loads(changes.read_text())
+    if "packages/nsh/scripts/nsh-patches.sh" in paths and ("--record" in args or "--affected" in args):
+        selection = place.folder / "selection.json"
+        build.write(selection, json.dumps([*paths, "packages/nsh/scripts/nsh"]))
+        args = list(args)
+        if "--changes" in args:
+            args[args.index("--changes") + 1] = str(selection)
+        else:
+            args += ["--changes", str(selection)]
     return place.run(shlex.join([*env, "python3", "-B", "tools/nsh-lab/loop/tests/run.py", *args]))
 
 
@@ -470,7 +482,7 @@ def seal(commit):
             reuse(git, commit, stage)
             shutil.rmtree(stage / "template", ignore_errors=True)
             place.quiet("template", f"python3 -B {KIT}/literals.py {TOOLS}/live_bundle {stage}/template", NSH)
-            if (ROOT / "layouts").exists():
+            if (ROOT / "layouts").exists() and not has_runner(commit):
                 # Measured React layouts that hundreds of component tests import and Git does not hold.
                 units = stage / "files/repo/packages/nsh/units"
                 units.mkdir(parents=True, exist_ok=True)
@@ -500,6 +512,7 @@ def sweep():
                 place.stop()
     with build.locked(ROOT / "publish.lock"):
         if (TIPS / "current").exists():
+            schedule_record()
             prune_tips(current_tip())
     build.clean_up()
     desired = ROOT / "desired"
@@ -513,13 +526,71 @@ def sweep():
 
 
 def prune_tips(commit):
-    used = set()
+    used = {task.parent.name for task in TIPS.glob("*/record.json")}
     for state in [*WORK.glob("*/state.json"), *ROOT.glob("saved/*/*/state.json")]:
         with contextlib.suppress(FileNotFoundError):
             used.add(json.loads(state.read_text())["tip"])
     for old in TIPS.iterdir():
         if old.is_dir() and re.fullmatch(r"[a-f0-9]{40}", old.name) and old.name not in used | {commit}:
             subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", str(old)], check=True)
+
+
+def baseline(commit):
+    return ROOT / "test-results" / f"{commit}.json.gz"
+
+
+def has_runner(commit):
+    return subprocess.run(["git", "-C", LAND / "repo", "cat-file", "-e", f"{commit}:tools/nsh-lab/loop/tests/run.py"],
+                          stderr=subprocess.DEVNULL).returncode == 0
+
+
+def schedule_record():
+    """Called under publish.lock. Only the head can run, even after a reboot."""
+    for task in sorted(TIPS.glob("*/record.json"), key=lambda path: json.loads(path.read_text())["queued"]):
+        commit = task.parent.name
+        if baseline(commit).exists():
+            task.unlink()
+            continue
+        job = json.loads(task.read_text())
+        if time.time() < job.get("retry", 0) or shutil.disk_usage(ROOT).free < 46 * 2**30:
+            return
+        name = f"nsh-record-{commit}"
+        if not subprocess.run(["systemctl", "--user", "is-active", "--quiet", f"nsh-loop-record_{commit}_command"], env=user_env()).returncode:
+            return
+        if subprocess.run(["systemctl", "--user", "is-active", "--quiet", name], env=user_env()).returncode:
+            unit(name, "-p", f"StandardOutput=append:{ROOT}/record-{commit}.log",
+                 "-p", "StandardError=inherit", sys.executable, "-B", str(KIT / "worker.py"), "record", commit)
+        return
+
+
+def record(commit):
+    task = TIPS / commit / "record.json"
+    name = f"record_{commit}"
+    with build.locked(ROOT / "record.lock"), build.locked(WORK / f".{name}.lock"):
+        with build.locked(ROOT / "publish.lock"):
+            if not task.exists() or baseline(commit).exists():
+                return 0
+            job = json.loads(task.read_text())
+            previous = job["previous"]
+            job["attempts"] += 1
+            job["retry"] = time.time() + min(3600, 60 * 2 ** min(job["attempts"], 6))
+            build.write(task, json.dumps(job))
+        place = Place(WORK / name, name)
+        if place.folder.exists():
+            place.close()
+        if baseline(commit).exists():
+            return 0
+        try:
+            place = open_place(name, commit)
+            changes = subprocess.check_output(["git", "-C", LAND / "repo", "diff", "--no-renames", "--name-only", "-z", previous, commit])
+            build.write(place.folder / "changes.json", json.dumps(os.fsdecode(changes).split("\0")[:-1]))
+            if runner(place, ["--record", commit, "--changes", str(place.folder / "changes.json")], previous, False) or not baseline(commit).exists():
+                sys.exit(f"No complete baseline for {commit}. See the report above.")
+        finally:
+            place.close()
+        with build.locked(ROOT / "publish.lock"):
+            schedule_record()
+    return 0
 
 
 def publish_tip(commit, stage):
@@ -530,10 +601,11 @@ def publish_tip(commit, stage):
         if not (TIPS / commit / "tip.json").exists():
             sys.exit("The sealed tip is missing")
         previous = current_tip() if (TIPS / "current").exists() else commit
+        task = TIPS / commit / "record.json"
+        if has_runner(commit) and not task.exists() and not baseline(commit).exists():
+            build.write(task, json.dumps({"previous": previous, "queued": time.time_ns(), "attempts": 0}))
         build.write(TIPS / "current", commit)
-        if previous != commit and (KIT / "tests/run.py").exists():
-            unit(f"nsh-record-{commit}", "-p", f"StandardOutput=truncate:{ROOT}/record-{commit}.log",
-                 "-p", "StandardError=inherit", sys.executable, "-B", str(KIT / "worker.py"), "record", commit, previous)
+        schedule_record()
         prune_tips(commit)
 
 
@@ -553,16 +625,7 @@ def main():
         seal(arguments[1])
         return 0
     if arguments[0] == "record":
-        commit, previous = arguments[1:]
-        name = f"record-{commit}"
-        with build.locked(WORK / f".{name}.lock"):
-            place = open_place(name, commit)
-            try:
-                changes = subprocess.check_output(["git", "-C", LAND / "repo", "diff", "--no-renames", "--name-only", "-z", previous, commit])
-                build.write(place.folder / "changes.json", json.dumps(os.fsdecode(changes).split("\0")[:-1]))
-                return runner(place, ["--record", commit, "--changes", str(place.folder / "changes.json")], previous, False)
-            finally:
-                place.close()
+        return record(arguments[1])
     name, verb, rest = arguments[0], arguments[1], arguments[2:]
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,70}|(?:before|bisect|replay|pair)_[a-f0-9]{32}", name) or name in ("tip", "seal"):
         sys.exit("Use a checkout folder with a short name in small letters, digits and dashes")

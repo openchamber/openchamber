@@ -9,7 +9,7 @@ import { useComposerGitStatus } from "@/components/chat/composer/input/useCompos
 import { useIsVSCodeRuntime, useRuntimeAPIs } from "@/hooks/useRuntimeAPIs";
 import { useGitStore } from "@/stores/useGitStore";
 import { useThemeSystem } from "@/contexts/useThemeSystem";
-import { deliverOwnerOpenchamberControlEvent, followOwnerOpenchamberControlStream } from "@/lib/openchamberEvents";
+import { deliverOwnerOpenchamberControlEvent, followOwnerOpenchamberControlStream } from "@/lib/ownerControlStream";
 import { settingsClientId } from "@/lib/settings/surface";
 import { getDefaultTheme } from "@/lib/theme/themes";
 import type { Theme } from "@/types/theme";

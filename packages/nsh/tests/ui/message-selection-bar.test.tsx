@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { MESSAGE_SELECTION_RECORDING_ID, messageSelectionBarStates } from "../../src/ui/message-selection-bar.states";
 import reactDark from "../../units/message-selection-bar/react.dark.layout.json";
@@ -27,7 +28,7 @@ describe("MessageSelectionBar", () => {
     const app = await openUnit("message-selection-bar");
     const texts = app.texts();
     expect(reactLight.nodes.some((node: { text?: string | null }) => Boolean(node.text))).toBe(true);
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("counts the selection, or says nothing is selected and disables both exports", async () => {

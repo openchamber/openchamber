@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { connectedDevicesListStates } from "../../src/ui/connected-devices-list.states";
 import interactions from "../../units/connected-devices-list/interactions.json";
@@ -51,7 +52,7 @@ describe("ConnectedDevicesList", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("connected-devices-list");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("names every action and omits unusable, expired, revoked, and exchanged access", async () => {

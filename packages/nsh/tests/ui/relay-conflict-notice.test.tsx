@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 import type { App } from "nsh/test";
 
 import { relayConflictNoticeInteractionStates as scenes, relayConflictNoticeStates } from "../../src/ui/relay-conflict-notice.states";
@@ -78,7 +79,7 @@ describe("RelayConflictNotice", () => {
   test("shows React's texts", async () => {
     const app = await openNotice();
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("polls after 30 seconds and keeps the last notice when the next read fails", async () => {

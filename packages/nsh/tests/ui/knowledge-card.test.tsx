@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { knowledgeCardStates } from "../../src/ui/knowledge-card.states";
 import reactDark from "../../units/knowledge-card/react.dark.layout.json";
@@ -27,7 +28,7 @@ describe("KnowledgeCard", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("knowledge-card");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("the card is a button named by its label, selected when it is the open entry", async () => {

@@ -1,4 +1,5 @@
 import { describe, expect, open, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { t } from "../../src/lib/i18n";
 import { settingsCardsStates } from "../../src/ui/settings-cards.states";
@@ -37,7 +38,7 @@ describe("SettingsCards", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("settings-cards");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a card is at least 132 points tall", async () => {

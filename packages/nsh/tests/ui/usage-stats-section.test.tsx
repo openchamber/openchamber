@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { usageStatsSectionStates } from "../../src/ui/usage-stats-section.states";
 import reactDark from "../../units/usage-stats-section/react.dark.layout.json";
@@ -27,6 +28,6 @@ describe("Section", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("usage-stats-section");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 });

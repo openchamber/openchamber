@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { inlineDiffViewerStates } from "../../src/ui/inline-diff-viewer.states";
 import reactDark from "../../units/inline-diff-viewer/react.dark.layout.json";
@@ -28,7 +29,7 @@ describe("InlineDiffViewer", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("inline-diff-viewer");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a binary file says its content cannot be viewed", async () => {

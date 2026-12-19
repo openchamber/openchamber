@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { browserToolbarStates } from "../../src/ui/browser-toolbar.states";
 import reactDark from "../../units/browser-toolbar/react.dark.layout.json";
@@ -30,7 +31,7 @@ describe("BrowserToolbar", () => {
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("navigation buttons are named, call once, and take no press when they cannot go", async () => {

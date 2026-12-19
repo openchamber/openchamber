@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { walkthroughBlockerStates } from "../../src/ui/walkthrough-blocker.states";
 import reactDark from "../../units/walkthrough-blocker/react.dark.layout.json";
@@ -26,7 +27,7 @@ describe("WalkthroughBlocker", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("walkthrough-blocker");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text && node.testID?.startsWith("walkthrough-blocker")) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text && node.testID?.startsWith("walkthrough-blocker")) expectReactText(texts, node.text);
   });
 
   test("Refresh shows only for an empty diff, generated files and an old server, and retries once", async () => {

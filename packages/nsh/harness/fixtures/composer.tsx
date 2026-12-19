@@ -1,8 +1,12 @@
+import "../../src/host/install";
 import { host, platform, signal, Storage, Text, View } from "nsh";
 import { TextProbe } from "openchamber-native";
 import type { ImeStep } from "openchamber-native";
 
 import { Composer } from "../../src/ui/composer/Composer";
+import type { PasteChoice } from "../../src/ui/composer/editor-files";
+import { LargeTextPasteChoice } from "../../src/ui/large-text-paste-choice";
+import { Toaster } from "../../src/ui/sonner";
 import type { ComposerApi, ComposerMessage } from "../../src/ui/composer/Composer";
 import type { Attachment } from "../../src/ui/composer/attachments";
 import {
@@ -29,6 +33,7 @@ export function ComposerFixture() {
   const sent: ComposerMessage[] = [];
   const dictating = signal(false);
   const expanded = signal(false);
+  const offer = signal<PasteChoice | null>(null);
   const compositions: (string | null)[] = [];
   let arrivals: Arrival[] = [];
   let dictationInsert: ((text: string) => void) | undefined;
@@ -93,7 +98,13 @@ export function ComposerFixture() {
         </View>
       </View>
       <View class={`w-full px-10 pb-4 ${expanded() ? "flex-1 pt-6" : ""}`}>
+        <If when={offer()}>
+          {(choice) => <LargeTextPasteChoice testID="paste-offer" kind={choice().kind} takeFocus
+            onChoose={(action, chosen) => choice().resolve(action, chosen)}
+            onTypeThrough={(text) => choice().resolve("inline", true, text)} />}
+        </If>
         <Composer
+          onLargePasteOfferChange={(choice) => offer.set(choice)}
           bare={host.params.bare === "true"}
           textOnly={host.params.textOnly === "1"}
           files={fixtureFiles}
@@ -102,7 +113,10 @@ export function ComposerFixture() {
           snippets={fixtureSnippets}
           agents={fixtureAgents}
           sessions={fixtureSessions}
-          history={() => ({ values: host.params.history === "none" ? [] : fixtureHistory, identity: "fixture" })}
+          history={() => ({
+            values: [...(host.params.history === "none" ? [] : fixtureHistory.map((text) => ({ text, attachments: [] }))), ...sent],
+            identity: "fixture",
+          })}
           onExpandedChange={(next) => expanded.set(next)}
           onDecorations={
             host.params.decorations === "record"
@@ -133,6 +147,7 @@ export function ComposerFixture() {
           }}
         />
       </View>
+      <Toaster />
     </View>
   );
 }

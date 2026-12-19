@@ -1,4 +1,5 @@
 import "../../src/host/install";
+import { installScreenProviders } from "./screen-providers";
 
 import { mount, signal, Text, View } from "nsh";
 import type { ArchivedSessions, GitByDirectory, OpencodeProjects } from "openchamber-native";
@@ -13,6 +14,7 @@ import { MobileShellView } from "../../src/app/mobile-shell/MobileShellView";
 import type { SidebarNative } from "../../src/app/sidebar";
 import type { SidebarSessionRow, SidebarSessions } from "../../src/app/sidebar/native-source";
 
+installScreenProviders("/work/alpha");
 const PROJECTS: ProjectEntry[] = [
   { id: "p1", path: "/work/alpha", label: "Alpha" },
   { id: "p2", path: "/work/beta", label: "" },
@@ -61,7 +63,7 @@ function App() {
   });
   useSessionUIStore.setState({
     currentSessionId: "a1",
-    newSessionDraft: undefined,
+    newSessionDraft: { ...useSessionUIStore.getState().newSessionDraft, open: false },
     openNewSessionDraft: (options) => note(`store:draft:${options?.selectedProjectId ?? options?.directoryOverride ?? "-"}`),
     setCurrentSession: async (id: string | null) => {
       note(`store:select:${String(id)}`);

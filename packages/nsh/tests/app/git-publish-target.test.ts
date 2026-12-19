@@ -1,6 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 
-import { obviousPublishTargets } from "@/components/views/git/useGitPublishChooser";
+import { obviousPublishTargets } from "@/components/views/git/gitPublishTargets";
 import type { GitStatus } from "@/lib/api/types";
 import type { GitPublishContext } from "@/lib/boundGitNetworkOperation";
 

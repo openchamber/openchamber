@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { literal } from "../helpers/selector";
 
 import { diffPreviewStates, writePreviewStates } from "../../src/ui/chat-diff-preview.states";
 import reactDark from "../../units/chat-diff-preview/react.dark.layout.json";
@@ -66,7 +67,7 @@ describe("chat diff and write previews", () => {
   test("shows highlighted text literally and keeps empty and trailing write rows", async () => {
     const app = await openUnit("chat-diff-preview");
     expect(app.texts()).toContain("// <draft> & review");
-    expect(app.spanStyle("id:chat-diff-preview-write-highlighted-row-1-code >> text:// <draft> & review")).toMatchObject({
+    expect(app.spanStyle(`id:chat-diff-preview-write-highlighted-row-1-code >> text:${literal("// <draft> & review")}`)).toMatchObject({
       fontSize: 12,
       lineHeight: 18,
     });

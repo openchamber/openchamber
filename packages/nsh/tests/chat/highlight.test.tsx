@@ -2,6 +2,7 @@ import { expect, open, test } from "nsh/test";
 import type { App } from "nsh/test";
 
 import theme from "../../theme/themes/openchamber.theme.json";
+import { literal } from "../helpers/selector";
 
 type Scheme = "light" | "dark";
 
@@ -22,7 +23,7 @@ const look = (scheme: Scheme, token: keyof typeof theme.cssVars.light, bold = fa
 });
 
 const styleOf = (app: App, text: string) => {
-  const style = app.spanStyle(`text:${text}`);
+  const style = app.spanStyle(`text:${literal(text)}`);
   return { color: style.color, fontWeight: style.fontWeight };
 };
 
@@ -47,7 +48,7 @@ for (const scheme of ["light", "dark"] as const) {
     const app = await openChat(scheme);
     const doc = "/** Exponential backoff with full jitter, so clients that failed together do not retry together. */";
     await app.waitUntil(() => shows(app, "Exponential backoff"), { timeout: 5000 });
-    await app.waitUntil(() => app.spanStyle(`text:${doc}`).color === theme.cssVars[scheme]["syntax-comment-doc"], { timeout: 5000 });
+    await app.waitUntil(() => app.spanStyle(`text:${literal(doc)}`).color === theme.cssVars[scheme]["syntax-comment-doc"], { timeout: 5000 });
     expect(styleOf(app, doc)).toEqual(look(scheme, "syntax-comment-doc"));
     expect(styleOf(app, "// A cancelled request is the caller's decision, not a failure to retry.")).toEqual(look(scheme, "syntax-comment"));
   });

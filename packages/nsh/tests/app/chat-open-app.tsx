@@ -9,11 +9,14 @@ import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { markSessionUnreadSeen } from "@/sync/session-unread";
 
 import { ChatColumn } from "../../src/app/chat/ChatColumn";
+import { bridgeI18n } from "../../src/state/i18n-bridge";
+import { installComposerSync } from "./composer-sync";
 import type { ChatData, ListedSession, OpenedSession } from "../../src/app/chat/chat-data";
 import { Button } from "../../src/ui/button";
 import { LONG_TURN_STEPS, OPEN_CASES, TURNS, turnCompleted, type OpenCase } from "./chat-open-keys";
 
 const DIRECTORY = "/work/app";
+installComposerSync(DIRECTORY);
 const OTHER_DIRECTORY = "/work/elsewhere";
 // The test build's AppRoot makes a new chat column for each session, and its rows come over HTTP after it mounts.
 const rebuild = host.params.column === "rebuild";
@@ -143,4 +146,5 @@ function ChatOpenApp() {
   );
 }
 
+bridgeI18n();
 mount(ChatOpenApp);

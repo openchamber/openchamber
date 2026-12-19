@@ -1,0 +1,176 @@
+"""Drive the same native test host and bundler as NSH 0.9.0, one process and scratch directory per file."""
+
+import asyncio
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+
+ROOT = Path.cwd()
+NSH = ROOT / "packages/nsh"
+HOST = Path(os.environ.get("CARGO_TARGET_DIR", NSH / ".nsh/target")) / "debug/nsh-app-openchamber-native-test"
+TOOLS = Path(os.environ.get("LOOP_WORK", ROOT)).parent.parent / "tools"
+COMPILER = Path(os.environ.get("NSH_TEST_BUNDLER", TOOLS / "test_bundle"))
+HARNESS = NSH / "harness/Harness.tsx"
+I18N = {
+    "directory-action-indicator", "mobile-session-list", "notification-settings", "right-sidebar-tabs",
+    "session-bulk-actions", "session-sidebar", "session-work-settings", "main-layout", "mobile-walkthrough-screen",
+    "open-chamber-page", "session-goal-checker-field", "session-project-collection",
+    "draft-welcome", "mobile-sessions-sheet", "parallel-composer-strip", "run-overview", "session-placeholder",
+    "vs-code-layout", "render-composer-form",
+}
+HOST_APIS = {"knowledge-composer", "plans-section", "project-notes-todo-panel", "todos-section",
+             "composer-draft-targets", "render-composer-form", "error-response-details", "attached-overlay-scrollbar",
+             "overlay-scrollbar", "notes-section"}
+PAGES = {
+    "session-project-collection-bulk": ["session-project-collection"],
+    "session-bulk-actions-keys": ["session-bulk-actions"],
+    "pages-header-tooltip": ["session-sidebar-header-presentation"],
+    "settings-forms-refresh": ["settings-view-refresh", "environment-variables-editor", "guest-integrations-section"],
+    "commands-agent-selector-dots": ["commands-agent-selector"],
+    "extension-install": ["extensions-page"],
+    "open-chamber-page-layout": ["open-chamber-page"],
+    "walkthrough-blocker-text": ["walkthrough-blocker"],
+    "walkthrough-view-source": ["walkthrough-view"],
+    "screens": ["screens"],
+    "date-time-open": ["date-time"],
+    "number-input-mobile": ["number-input"],
+    "primitives-a-completion": ["about-logo", "about-dialog", "attached-overlay-scrollbar",
+                                "action-toolbar", "context-usage-display", "code-mirror-editor", "command-palette"],
+    "nsh-driver-input-click": ["session-search-input"],
+}
+
+
+def harness(file, work, dependencies):
+    """Keep the harness wrapper and only its relevant registrations. Most units have never been in its map."""
+    dependencies.add(HARNESS)
+    source = HARNESS.read_text()
+    unit = file.name.split(".")[0]
+    imports, rows = [], []
+    pages = PAGES.get(unit, [unit])
+    src = os.path.relpath(NSH / "src", work)
+    if HOST_APIS.union(I18N).intersection(pages):
+        imports.append(f'import "{src}/host/install";')
+    if {"mobile-session-list", "mobile-sessions-sheet", "session-placeholder", "parallel-composer-strip",
+        "run-overview", "vs-code-layout", "draft-welcome", "render-composer-form"}.intersection(pages):
+        tests = os.path.relpath(NSH / "tests/app", work)
+        imports.append(f'import {{ installScreenProviders }} from "{tests}/screen-providers"; installScreenProviders("/work/app");')
+    elif I18N.intersection(pages):
+        imports.append(f'import {{ bridgeI18n }} from "{src}/state/i18n-bridge"; bridgeI18n();')
+    for name in pages:
+        path = NSH / "harness/fixtures" / f"{name}.tsx"
+        if not path.exists():
+            return HARNESS
+        registration = NSH / "units" / name / "registration.md"
+        block = source
+        dependencies.add(registration)
+        exported = re.findall(r"export (?:function|const) (\w+Fixture)\b", path.read_text())
+        for block in (source, registration.read_text().split("reference/react")[0] if registration.exists() else ""):
+            entries = re.findall(rf'import {{([^}}]+)}} from "\./fixtures/{re.escape(name)}"', block)
+            symbols = [symbol.strip() for entry in entries for symbol in entry.split(",") if symbol.strip()]
+            matches = [line for line in block.splitlines() if line.strip().startswith(("[", "...")) and
+                       any(re.search(rf"\b{symbol}\b", line) for symbol in symbols)]
+            if matches:
+                for names, module in re.findall(r'import {([^}]+)} from "(\.\./src/[^"]+)"', block):
+                    if any(re.search(rf"\b{symbol.strip()}\b", line) for symbol in names.split(",")
+                           if symbol.strip() for line in matches):
+                        imports.append(f'import {{ {names} }} from "{os.path.relpath(HARNESS.parent / module, work)}";')
+                break
+        if not matches and len(exported) == 1:
+            symbols = exported
+            matches = [f'["{name}", {symbols[0]}],']
+        if not matches:
+            return HARNESS
+        imports.append(f'import {{ {", ".join(symbols)} }} from "{os.path.relpath(path, work)}";')
+        rows.extend(matches)
+    entry = work / "Harness.tsx"
+    entry.write_text('\n'.join(['import { Text, View, host, mount } from "nsh";', *dict.fromkeys(imports),
+                                "const fixtures = new Map([", *rows, "]);", source[source.index("function Harness()"):]]))
+    return entry
+
+
+async def spawn(*args, **kwargs):
+    return await asyncio.create_subprocess_exec(*args, cwd=NSH, stdin=asyncio.subprocess.PIPE,
+                                                stdout=asyncio.subprocess.DEVNULL if args[0] == HOST else asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                                                limit=16 << 20, **kwargs)
+
+
+async def stop(child):
+    if child.returncode is None:
+        child.kill()
+    await child.communicate()
+
+
+async def build(event, file, work, dependencies):
+    entry = Path(event["entry"]).resolve()
+    dependencies.add(entry)
+    if entry == HARNESS:
+        entry = harness(file, work, dependencies)
+    if entry.is_dir():
+        config = entry / "nsh.json"
+        dependencies.add(config)
+        entry /= json.loads(config.read_text()).get("entry", "App.tsx") if config.exists() else "App.tsx"
+    command = {**event, "entry": str(entry), "id": 1, "out": str(work / event["kind"])}
+    child = await spawn(COMPILER, ".nsh/rust-describe/description.json",
+                        env={**os.environ, "RAYON_NUM_THREADS": "2", "TOKIO_WORKER_THREADS": "2"})
+    try:
+        output, error = await child.communicate(json.dumps(command).encode() + b"\n")
+    finally:
+        await stop(child)
+    if child.returncode or not output:
+        raise RuntimeError(f"bundler exited {child.returncode}: {error.decode(errors='replace')}")
+    answer = json.loads(output)
+    dependencies.update(Path(path) for path in answer["watch"] if not Path(path).is_relative_to(work))
+    return answer["reply"]
+
+
+async def execute(file, work, results, dependencies, logs):
+    request = dict(protocol=5, bytecode_version="quickjs-ng-0.16.2+0fdea21/bc28/le", files=[str(file)],
+                   work_dir=str(work), filter=None, trace=False, verbose=False, page_host=None)
+    host = await spawn(HOST, json.dumps(request))
+    try:
+        async for line in host.stderr:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                logs.append(line.decode(errors="replace"))
+                continue
+            if not isinstance(event, dict) or "nsh_test" not in event:
+                logs.append(line.decode(errors="replace"))
+                continue
+            kind = event["nsh_test"]
+            if kind == "build":
+                reply = await build(event, file, work, dependencies)
+                host.stdin.write(json.dumps(reply).encode() + b"\n")
+                await host.stdin.drain()
+            elif kind == "result":
+                result = event["result"]
+                if result["failure"] and logs:
+                    result["logs"] = logs.copy()
+                results.append(result)
+                logs.clear()
+            elif kind == "failed":
+                raise RuntimeError(event["message"])
+            elif kind == "log":
+                logs.append(event["message"])
+        if await host.wait():
+            raise RuntimeError(f"native runner exited {host.returncode}")
+        if not results:
+            raise RuntimeError("no tests registered")
+    finally:
+        await stop(host)
+
+
+async def run(file, timeout):
+    results, dependencies, logs = [], {file}, []
+    with tempfile.TemporaryDirectory(dir=NSH / ".nsh") as scratch:
+        try:
+            async with asyncio.timeout(timeout):
+                await execute(file, Path(scratch), results, dependencies, logs)
+        except Exception as error:
+            message = f"file exceeded {timeout}s" if isinstance(error, TimeoutError) else str(error) or repr(error)
+            if logs:
+                message += "\n" + "\n".join(logs)
+            results.append(dict(name="[file]", status="Failed", failure={"message": message}, logs=logs))
+    return results, sorted(str(path.relative_to(ROOT)) for path in dependencies if path.is_relative_to(ROOT))

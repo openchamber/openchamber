@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { sharedPageCardStates } from "../../src/ui/shared-page-card.states";
 import reactDark from "../../units/shared-page-card/react.dark.layout.json";
@@ -29,7 +30,7 @@ describe("SharedPageCard", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("shared-page-card");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a ready page offers Open and lists its recipients", async () => {

@@ -1,6 +1,8 @@
 import { cleanup, host, keymap, Storage, View, type Accessor } from "nsh";
 
 import { snapshot, type ReadableStore } from "../../src/state/bind";
+import { directoryAction } from "../../src/chat/contracts/directory-action";
+import { useTerminalStore } from "@/stores/useTerminalStore";
 import { DirectoryActionIndicator } from "../../src/ui/directory-action-indicator";
 import {
   directoryActionIndicatorFixture as fixture,
@@ -25,7 +27,8 @@ type Props = {
   terminal: ReadableStore<TerminalRecords>;
 };
 
-export function DirectoryActionIndicatorFixture(props: Props) {
+export function DirectoryActionIndicatorFixture() {
+  const props: Props = { directoryAction, terminal: useTerminalStore };
   const scale = host.params.scale === "500";
   let projectTab = "";
   let next = 0;

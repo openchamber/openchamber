@@ -1,3 +1,4 @@
+import { installScreenProviders } from "./screen-providers";
 import { mount, Storage, Text, View } from "nsh";
 
 import { useDirectoryStore } from "@/stores/useDirectoryStore";
@@ -11,6 +12,7 @@ import { AppShell } from "../../src/app/shell";
 import { select } from "../../src/state/bind";
 import { registerMenuActions } from "../../src/testbuild/menu-actions";
 import { DIRECTORY, OTHER_DIRECTORY, SESSION, SWITCHES_KEY } from "./menu-actions-keys";
+installScreenProviders(DIRECTORY);
 
 // SAFETY: the shell and the panel read only id, title and directory of a session.
 useGlobalSessionsStore.setState({ activeSessions: [{ id: SESSION, title: "Chat", directory: DIRECTORY, time: { created: 1, updated: 1 } }] as never, archivedSessions: [] });

@@ -56,7 +56,7 @@ function CommandAutocompleteFrame({ state }: { state: CommandAutocompleteState }
             guestCommands={GUESTS}
             style={state.style}
             searchQuery={interactive ? value().slice(1) : state.query}
-            ref={handle}
+            ref={(value) => { handle.current = value; }}
             onClose={onClose}
             onCommandSelect={onSelect}
           />

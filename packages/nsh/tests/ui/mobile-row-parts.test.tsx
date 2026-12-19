@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { mobileRowPartsStates } from "../../src/ui/mobile-row-parts.states";
 import reactDark from "../../units/mobile-row-parts/react.dark.layout.json";
@@ -30,7 +31,7 @@ describe("mobileRowParts", () => {
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a chevron names what it expands, says whether it is expanded, and toggles once", async () => {

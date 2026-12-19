@@ -3,7 +3,8 @@ import { cleanup, signal, untracked, View } from "nsh";
 
 import { label, locale, showLocale, t } from "../../src/lib/i18n";
 import { Button } from "../../src/ui/button";
-import { alwaysShowScrollbars, OverlayScroll } from "../../src/ui/overlay-scrollbar/overlay-scrollbar";
+import { useUIStore } from "@/stores/useUIStore";
+import { OverlayScroll } from "../../src/ui/overlay-scrollbar/overlay-scrollbar";
 import { Toaster } from "../../src/ui/sonner";
 import { useCodeSelectionComment } from "../../src/ui/use-code-selection-comment";
 import type { CodeSelectionComments, CodeSelectionCommentSnapshot } from "../../src/ui/use-code-selection-comment";
@@ -120,9 +121,9 @@ function SelectionCase(props: { state: State; index: number }) {
 }
 
 export function CodeSelectionCommentFixture() {
-  const previous = untracked(alwaysShowScrollbars);
-  alwaysShowScrollbars.set(true);
-  cleanup(() => alwaysShowScrollbars.set(previous));
+  const previous = useUIStore.getState().alwaysShowScrollbars;
+  useUIStore.setState({ alwaysShowScrollbars: true });
+  cleanup(() => useUIStore.setState({ alwaysShowScrollbars: previous }));
   return (
     <View testID="fixture" class="relative bg-background text-foreground antialiased" style={selectionFixtureSize}>
       {codeSelectionCases.map((state, index) => <SelectionCase state={state} index={index} />)}

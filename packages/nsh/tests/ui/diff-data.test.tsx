@@ -25,7 +25,7 @@ import {
   toWorkingFileEntry,
 } from "../../src/ui/diff-data";
 import { diffDataStates } from "../../src/ui/diff-data.states";
-import { diffRows } from "../../src/ui/pierre-diff-viewer.model";
+import { diffPatch, diffViewSource, lineMap, trailingLines } from "../../src/ui/pierre-diff-viewer.model";
 import reactDark from "../../units/diff-data/react.dark.layout.json";
 import reactLight from "../../units/diff-data/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
@@ -123,14 +123,12 @@ describe("diff data", () => {
       const data = createTextDiffDataFromPatch(PATH, patch, mode);
       expect(data).toMatchObject({ original: "", modified: "", patch, contextMode: mode });
       if (!data.fileDiff) throw new Error("the patch was not read");
-      const rows = diffRows(data.fileDiff, false, new Set(), false);
-      expect(rows.flatMap((row) => row.kind === "line" ? [[row.cell.side, row.cell.oldNumber, row.cell.newNumber, row.cell.text]] : [])).toEqual([
-        ["context", 10, 10, "ten"], ["deletions", 11, undefined, "eleven"], ["additions", undefined, 11, "eleven changed"],
-        ["additions", undefined, 12, "unrelated"], ["context", 12, 13, "twelve"],
-        ["context", 40, 41, "forty"], ["deletions", 41, undefined, "old"], ["additions", undefined, 42, "new"],
-      ]);
-      const pairs = diffRows(data.fileDiff, true, new Set(), false);
-      expect(pairs.some((row) => row.kind === "pair" && row.left?.text === "old" && row.right?.text === "new")).toBe(true);
+      const source = diffViewSource(data.original, data.modified, data.fileDiff);
+      expect(source.kind).toBe("patch");
+      expect(diffPatch(data.fileDiff)).toBe(patch.slice(patch.indexOf("@@")).replace("@@ scope", "@@"));
+      const map = lineMap(source);
+      expect([0, 1, 2, 3, 4].map((i) => map.numberOf("deletions", i))).toEqual([10, 11, 12, 40, 41]);
+      expect([0, 1, 2, 3, 4, 5].map((i) => map.numberOf("additions", i))).toEqual([10, 11, 12, 13, 41, 42]);
     }
   });
 
@@ -143,12 +141,13 @@ describe("diff data", () => {
     const { fileDiff } = createTextDiffDataFromPatch(PATH, patch, "full");
     if (!fileDiff) throw new Error("the patch was not read");
     expect(fileDiff.isPartial).toBe(false);
-    const rows = diffRows(fileDiff, false, new Set(), false);
-    expect(rows[0]).toMatchObject({ kind: "gap", hidden: 7 });
-    expect(rows[rows.length - 1]).toMatchObject({ kind: "trailing", hidden: 7 });
-    const opened = diffRows(fileDiff, false, new Set([0]), true);
-    expect(opened[0]).toMatchObject({ kind: "line", cell: { oldNumber: 1, newNumber: 1, text: "line 1" } });
-    expect(opened[opened.length - 1]).toMatchObject({ kind: "line", cell: { oldNumber: 21, newNumber: 21, text: "line 20" } });
+    expect(fileDiff.hunks[0].collapsedBefore).toBe(7);
+    expect(trailingLines(fileDiff)).toBe(7);
+    const source = diffViewSource("", "", fileDiff);
+    expect(source).toMatchObject({ kind: "texts", expandAll: false });
+    if (source.kind !== "texts") throw new Error("expected full source for expansion");
+    expect(source.newValue.split("\n")[0]).toBe("line 1");
+    expect(source.newValue.split("\n")[20]).toBe("line 20");
   });
 
   test("added, deleted and renamed files read as React reads them", () => {
@@ -158,7 +157,7 @@ describe("diff data", () => {
     for (const mode of ["patch", "full"] as const) {
       const removed = createTextDiffDataFromPatch(PATH, removedPatch, mode).fileDiff;
       if (!removed) throw new Error("the patch was not read");
-      expect(diffRows(removed, false, new Set(), false).map((row) => row.kind === "line" ? row.cell.text : row.kind)).toEqual(["one", "two"]);
+      expect(diffPatch(removed)).toContain("\n-one\n-two\n");
     }
     const renamed = createTextDiffDataFromPatch(PATH, "diff --git a/src/old.ts b/src/a.ts\nsimilarity index 100%\nrename from src/old.ts\nrename to src/a.ts\n", "patch");
     expect(renamed.fileDiff?.hunks).toEqual([]);

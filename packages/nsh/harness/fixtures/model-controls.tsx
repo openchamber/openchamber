@@ -7,11 +7,12 @@ import { useUIStore } from "@/stores/useUIStore";
 import { ModelControls } from "../../src/ui/model-controls";
 import { MODEL_CONTROLS_FRAME, modelControlsSeed, modelControlsStates } from "../../src/ui/model-controls.states";
 import { probe } from "../probe";
+import { fixtureCatalog } from "../model-catalog";
 
 const UNLOADED = { isReady: false, isLoaded: false, isUnavailable: false };
 
 export function ModelControlsFixture() {
-  useConfigStore.setState(JSON.parse(JSON.stringify(modelControlsSeed)));
+  useConfigStore.setState(JSON.parse(JSON.stringify({ ...modelControlsSeed, providers: fixtureCatalog(modelControlsSeed.providers) })));
   const active = useConfigStore.getState();
   useConfigStore.setState({
     directoryScoped: {

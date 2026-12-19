@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import {
   toolResultPartsActionsStates,
@@ -47,7 +48,7 @@ describe("ToolResultParts", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("tool-result-parts");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a warning without text draws nothing", async () => {

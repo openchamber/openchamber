@@ -5,7 +5,9 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { ReceivedPagesSurface, SubagentsSurface, WorkflowsSurface } from "../../src/app/surfaces";
 import { openReceivedPageTab, renameReceivedPageTab } from "../../src/app/surfaces/received-tabs";
+import { installScreenProviders } from "./screen-providers";
 import { DIRECTORY, RECEIVED, SESSION, TABS_KEY } from "./surfaces-keys";
+installScreenProviders(DIRECTORY);
 
 useSessionUIStore.setState({ currentSessionId: SESSION, currentSessionDirectory: DIRECTORY });
 const flags = host.params.workflows !== "off";

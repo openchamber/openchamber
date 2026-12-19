@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { REVIEW_PENDING_STATE } from "../../harness/fixtures/review-submit-button";
 import { reviewSubmitStates } from "../../src/ui/review-submit-button.states";
@@ -32,7 +33,7 @@ describe("ReviewSubmitForm and ReviewSubmitButton", () => {
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a host with reviews keeps sending and the verdicts", async () => {

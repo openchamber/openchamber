@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { literal } from "../helpers/selector";
 
 import { folderGonePaneStates } from "../../src/ui/folder-gone-pane.states";
 import interactions from "../../units/folder-gone-pane/interactions.json";
@@ -76,7 +77,7 @@ describe("FolderGonePane", () => {
         const overBody = step.hover === `${from}-body`;
         if (overBody && state?.props.directory) {
           expect(app.shows(hint)).toBe(true);
-          expect(app.shows(`${hint} >> text:${state.props.directory}`)).toBe(true);
+          expect(app.shows(`${hint} >> text:${literal(state.props.directory)}`)).toBe(true);
         } else {
           expect(app.shows(hint)).toBe(false);
         }

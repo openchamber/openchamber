@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { signInsHereTooStates } from "../../src/ui/sign-ins-here-too.states";
 import reactDark from "../../units/sign-ins-here-too/react.dark.layout.json";
@@ -30,7 +31,7 @@ describe("SignInsHereToo", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("sign-ins-here-too");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("keeps the standard host out of the title, and names or counts the other machines", async () => {

@@ -1,0 +1,28 @@
+# NSH headless tests on BB
+
+From a landing copy, run `loop test` for affected tests, `loop test tests/ui/button.test.tsx` for one file or `loop test --all` for a full run. Paths may also start with `packages/nsh/`. The test process exits unsuccessfully for new failures. A `KNOWN` line includes the failure from the sealed commit; a change to the test name, message or stack counts as a new failure. With no baseline all failures count.
+
+The printed `Report:` directory on BB contains `results.json.gz` with dependencies, timings and logs for failed tests. During an incomplete run, `results.partial.jsonl` contains one line per completed file. These live outside the overlay in `nsh-loop/test-reports/COPY/RUN/`, so a tip change or `loop close` leaves them intact.
+
+React captures are versioned in `packages/nsh/tools/test-layouts/react.jsonl.xz`. The runner restores them on first use. For a fresh checkout outside the loop, run `python3 packages/nsh/tools/test-layouts/unpack.py` before invoking NSH. The archive contains one measured React layout per line, including light and dark samples. An existing capture with different data causes a conflict; resolve it before recording a baseline.
+
+Each test file has its own native test host, bytecode and source maps. NSH's test protocol requests a bundle for the test and for the apps it opens. For the shared harness we generate a smaller registry from its imports and the unit's `registration.md`. Tests using several fixtures may need an entry in `PAGES` in `engine.py`. The original harness supplies the wrapper. The host is the native test executable prepared at seal or by `NSH_TEST_NATIVE=1`. File timeout, startup and bundle errors are failures even if the file already reported some passing cases.
+
+## Worker setup
+
+Use the same NSH 0.9.0 workspace, Rust toolchain, cached crates and build slice as the live bundler. On BB, with Cargo on PATH:
+
+```sh
+systemd-run --user --scope --slice=nshbuilds.slice bash tools/nsh-lab/loop/tests/install.sh \
+  "$HOME/oc-workers/nsh-proof/jobs/live-stand-helper/engine" "$HOME/oc-workers/nsh-loop/tools"
+```
+
+Reinstall after changing `test_bundle.rs`. This builds a helper against NSH's existing crates in a temporary workspace. It uses the bytecode version, UI registry and test protocol of this pin. Upgrade the helper and `engine.py` together with the native host.
+
+## Baselines
+
+`NSH_TEST_TIP` identifies the sealed base by its full commit ID. `NSH_TEST_CHANGES` points to a JSON array of repository-relative paths, including removed files. The selector uses what the bundler read in the previous run, including apps, plus harness registrations, new tests and files that could not complete. Native or runner changes invalidate the full suite. Paths read through runtime file I/O must be covered separately in `baseline.py`.
+
+Only the seal should run `python3 -B tools/nsh-lab/loop/tests/run.py --record SHA --changes PATH`. It carries forward unaffected files from the previous tip, drops removed files and atomically publishes the complete report under `nsh-loop/test-results/SHA.json.gz`. Omit `--changes` for a full recomputation. Use `NSH_TEST_BASELINES` for isolated experiments. A failed assertion in a seal is available for comparison; a host failure always stays red.
+
+Run `python3 -B tools/nsh-lab/loop/tests/test_baseline.py` to check selection and comparisons locally.

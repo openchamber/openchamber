@@ -9,12 +9,17 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { ComposerHost } from "../../src/app/composer/ComposerHost";
 import { modelControlsSeed } from "../../src/ui/model-controls.states";
+import { fixtureCatalog } from "../../harness/model-catalog";
 import { select } from "../../src/state/bind";
-import { bridgeI18n } from "../../src/state/i18n-bridge";
+import { installScreenProviders } from "./screen-providers";
+import { bridgeThemes } from "../../src/state/theme-bridge";
 
 const PROJECT = "/work/app";
 
-useConfigStore.setState(JSON.parse(JSON.stringify(modelControlsSeed)));
+useConfigStore.setState(JSON.parse(JSON.stringify({
+  ...modelControlsSeed,
+  providers: fixtureCatalog(modelControlsSeed.providers),
+})));
 useUIStore.setState({
   isMobile: false,
   isModelSelectorOpen: false,
@@ -30,7 +35,8 @@ useSessionUIStore.setState((state) => ({
 const ui = select(useUIStore, (state) =>
   `${state.settingsPage}:${state.isSettingsDialogOpen}:${state.settingsProvidersConnectRequested}:${state.isModelSelectorOpen}`);
 
-bridgeI18n();
+installScreenProviders(PROJECT);
+bridgeThemes();
 mount(() => (
   <View class="flex-1 bg-background px-6">
     <ComposerHost sessionId={null} directory={PROJECT} draft testID="composer-host" />

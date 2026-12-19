@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { t } from "../../src/lib/i18n";
 import {
@@ -47,7 +48,7 @@ describe("OpenChamberToolsSettings", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("open-chamber-tools-settings");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("every tool is a switch named by its label, checked as the store says", async () => {

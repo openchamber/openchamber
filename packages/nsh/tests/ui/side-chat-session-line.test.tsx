@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { sideChatSessionLineStates } from "../../src/ui/side-chat-session-line.states";
 import reactDark from "../../units/side-chat-session-line/react.dark.layout.json";
@@ -27,7 +28,7 @@ describe("SideChatSessionLine", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("side-chat-session-line");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("the line names the project, then the agent and model after a separator", async () => {

@@ -3,14 +3,20 @@ import type { App, OpenOptions } from "nsh/test";
 
 import { PROBE_KEY } from "../../harness/probe";
 
-export function openUnit(unit: string, options: Omit<OpenOptions, "host"> = {}, params: Record<string, string> = {}): Promise<App> {
-  return open("../../harness/Harness.tsx", {
+export async function openUnit(unit: string, options: Omit<OpenOptions, "host"> = {}, params: Record<string, string> = {}): Promise<App> {
+  const app = await open("../../harness/Harness.tsx", {
     platform: "macos",
     width: 1280,
     height: 800,
     ...options,
     host: { params: { ...params, unit } },
   });
+  // Headless layout queries omit offscreen rows. Keep explicit viewport tests at their requested size.
+  if (options.height === undefined && options.width === undefined && app.count("id:fixture") === 1) {
+    const frame = app.layout("id:fixture");
+    if (frame && frame.height > 800) await app.setViewport(1280, Math.ceil(frame.height));
+  }
+  return app;
 }
 
 export function probeCount(app: App, name: string): number {

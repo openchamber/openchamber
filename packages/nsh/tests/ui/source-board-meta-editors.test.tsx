@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { sourceBoardMetaEditorsStates } from "../../src/ui/source-board-meta-editors.states";
 import reactDark from "../../units/source-board-meta-editors/react.dark.layout.json";
@@ -25,7 +26,7 @@ describe("SourceBoardMetaEditors", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("source-board-meta-editors");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("labels read None without any, and every labels row offers its picker", async () => {

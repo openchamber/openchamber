@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { isolatedSpacesSettingsStates } from "../../src/ui/isolated-spaces-settings.states";
 import reactDark from "../../units/isolated-spaces-settings/react.dark.layout.json";
@@ -30,7 +31,7 @@ describe("IsolatedSpacesSettings", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("isolated-spaces-settings");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("turns on once, reports the save and does not reset disabled-space state", async () => {

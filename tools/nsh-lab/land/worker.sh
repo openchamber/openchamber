@@ -39,7 +39,7 @@ step() {
   printf 'ok %s %ss\n' "$name" "$((SECONDS - start))"
 }
 
-# Writes to $logs/tests.<when>/ how many tests of each NSH file failed; a file that did not run counts as 1000.
+# Older checkouts have no per-test baseline. Require a complete summary on both sides.
 nsh_failures() {
   local when=$1 out=$logs/tests.$1 file log failed
   shift
@@ -49,16 +49,110 @@ nsh_failures() {
   # One at a time: files that run together overwrite each other's bundles and fail at random.
   for file in "$@"; do
     log=$out/${file//\//_}
-    (cd packages/nsh && timeout -k 10 90 ./scripts/nsh test "${file#packages/nsh/}") > "$log.log" 2>&1 || true
+    local rc=0
+    (cd packages/nsh && timeout -k 10 90 ./scripts/nsh test "${file#packages/nsh/}") > "$log.log" 2>&1 || rc=$?
     failed=$(sed -nE 's/.* tests?: [0-9]+ passed, ([0-9]+) failed.*/\1/p' "$log.log" | tail -1)
-    echo "${failed:-1000}" > "$log.failed"
+    if [[ -z $failed || $rc -gt 1 ]]; then
+      echo "FAILED TEST $file: no complete result on $when"
+      tail -12 "$log.log"
+      return 1
+    fi
+    echo "$failed" > "$log.failed"
     echo "== $file ($when)"
     grep -vE '^(warn|src/|tests/.*shared-modules)' "$log.log" || true
   done
 }
 
-# The whole NSH suite had not finished after 13 minutes and 23 GB, and some files never end on the
-# worker, so a landing runs the test files it touches, 90 seconds each at most.
+# Keep the per-file landing rule when tests change their assertions or move
+# stack frames. A missing test host or incomplete report always fails the gate.
+run_files() {
+  local when=$1 tip=$2 loop=${L%/*}/nsh-loop rc=0
+  shift 2
+  # git clean removes generated unit layouts but leaves the ignored digest.
+  rm -f packages/nsh/.nsh/react-layouts.digest || return 1
+  NSH_TEST_TIP="$tip" NSH_TEST_NATIVE=1 NSH_TEST_CHANGES="$logs/changes.json" \
+    NSH_TEST_BUNDLER="$loop/tools/test_bundle" NSH_TEST_BASELINES="$loop/test-results" NSH_TEST_REPORTS="$logs/$when" \
+    python3 -B tools/nsh-lab/loop/tests/run.py "$@" > "$logs/$when.log" 2>&1 || rc=$?
+  tail -12 "$logs/$when.log"
+  ((rc <= 1)) && grep -Eq '^[0-9]+ files in [0-9.]+s:' "$logs/$when.log"
+}
+
+sealed_tests() {
+  local parent=$1 loop=${L%/*}/nsh-loop file existing=() failed=0
+  local baseline=$loop/test-results/$parent.json.gz
+  shift
+  git diff --no-renames --name-only -z "$parent" "$commit" |
+    python3 -c 'import json, os, sys; json.dump(os.fsdecode(sys.stdin.buffer.read()).split("\0")[:-1], sys.stdout)' > "$logs/changes.json" || return 1
+  run_files reports "$parent" "$@" || return 1
+  if [[ ! -s $baseline ]]; then
+    for file in "$@"; do
+      if git cat-file -e "$parent:$file" 2>/dev/null; then existing+=("$file"); fi
+    done
+    baseline=-
+    if ((${#existing[@]})); then
+      git checkout -q -f --detach "$parent" || return 1
+      # On the first landing the parent has neither the driver nor the archived layouts.
+      if [[ ! -f tools/nsh-lab/loop/tests/run.py ]]; then
+        git restore --source="$commit" --worktree -- tools/nsh-lab/loop/tests packages/nsh/tools/test-layouts || failed=1
+        if [[ ! -f packages/nsh/tests/app/screen-providers.ts ]]; then
+          git restore --source="$commit" --worktree -- packages/nsh/tests/app/screen-providers.ts || failed=1
+        fi
+      fi
+      run_files parent "$parent" "${existing[@]}" || failed=1
+      git checkout -q -f --detach "$commit" || return 1
+      ((failed == 0)) || return 1
+      local summaries=("$logs"/parent/*/*/results.json.gz)
+      ((${#summaries[@]} == 1)) || return 1
+      baseline=${summaries[0]}
+    fi
+  fi
+  python3 - "$baseline" "$logs/reports" "$parent" "$commit" "$@" <<'PY'
+import gzip, json, subprocess, sys
+from collections import Counter
+from pathlib import Path
+
+baseline, reports, parent, commit, *files = sys.argv[1:]
+report, = Path(reports).glob("*/*/results.json.gz")
+previous = {}
+if baseline != "-":
+    with gzip.open(baseline) as source:
+        previous = json.load(source)
+with gzip.open(report) as source:
+    current = json.load(source)
+if set(current) != set(files):
+    sys.exit("Missing or unexpected files in the landing report")
+failed = False
+def active(rows):
+    return sum(item["status"] not in ("Skipped", "Todo") for item in rows)
+
+for file in files:
+    results = current[file]["results"]
+    old = previous.get(file, {}).get("results", [])
+    # A previously unbuildable file has no known failures. Require a green run.
+    if any(item["name"] == "[file]" for item in old):
+        old = []
+    missing = Counter(row["name"] for row in old if row["status"] not in ("Skipped", "Todo"))
+    missing.subtract(row["name"] for row in results if row["status"] not in ("Skipped", "Todo"))
+    if +missing:
+        diff = subprocess.check_output(["git", "diff", "-U0", parent, commit, "--", file], text=True)
+        removed = [line for line in diff.splitlines() if line.startswith("-") and not line.startswith("---")]
+        for name in missing.elements():
+            title = name.split(" › ")[-1]
+            if not any(quote + title + quote in line for line in removed for quote in ("'", '"', "`")):
+                print(f"FAILED TEST {file}: missing case {name}")
+                failed = True
+    before = sum(item["status"] == "Failed" for item in old)
+    now = sum(item["status"] == "Failed" for item in results)
+    if active(results) < active(old):
+        print(f"FAILED TEST {file}: ran {active(results)} cases, {active(old)} on the parent")
+        failed = True
+    if not results or any(item["name"] == "[file]" for item in results) or now > before:
+        print(f"FAILED TEST {file}: {now} failed, {before} on the parent")
+        failed = True
+sys.exit(int(failed))
+PY
+}
+
 # Tests on the shared harness already fail on the worker, so a file may not fail more than it did
 # on the parent; a new file must pass.
 touched_tests() {
@@ -70,14 +164,18 @@ touched_tests() {
     esac
   done < <(git diff --name-only --diff-filter=AMR "$1" "$commit")
   ((${#nsh[@]})) || return "$failed"
-  nsh_failures now "${nsh[@]}"
+  if [[ -f tools/nsh-lab/loop/tests/run.py ]]; then
+    sealed_tests "$1" "${nsh[@]}" || return 1
+    return "$failed"
+  fi
+  nsh_failures now "${nsh[@]}" || return 1
   for file in "${nsh[@]}"; do
     now=$(< "$logs/tests.now/${file//\//_}.failed")
     if ((now)) && git cat-file -e "$1:$file" 2>/dev/null; then again+=("$file"); fi
   done
   if ((${#again[@]})); then
     git checkout -q -f --detach "$1"
-    nsh_failures parent "${again[@]}"
+    nsh_failures parent "${again[@]}" || failed=1
     git checkout -q -f --detach "$commit"
   fi
   for file in "${nsh[@]}"; do

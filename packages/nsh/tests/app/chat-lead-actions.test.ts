@@ -1,7 +1,8 @@
 import { describe, expect, test } from "nsh/test";
 
 import type { Session } from "@/lib/opencode/model";
-import { commitStagedRevert, findLiveSession, mirrorSessionIntoLiveStores } from "@/sync/session-actions";
+import { commitStagedRevert, findLiveSession } from "@/sync/session-actions";
+import { mirrorSessionIntoLiveStores } from "@/sync/live-session-writes";
 
 describe("the lead digest's session-actions steps without action refs", () => {
   const session: Session = {
@@ -11,7 +12,7 @@ describe("the lead digest's session-actions steps without action refs", () => {
   };
 
   test("sendLeadReply's commitStagedRevert finds no staged revert and resolves", async () => {
-    await expect(commitStagedRevert("ses_lead", "/work/app")).resolves.toBeUndefined();
+    expect(await commitStagedRevert("ses_lead", "/work/app")).toBe(undefined);
   });
 
   test("patchSessionMetadata's mirror into the live stores is a no-op", () => {

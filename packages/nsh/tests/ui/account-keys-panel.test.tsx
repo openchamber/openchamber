@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { t } from "../../src/lib/i18n";
 import { accountKeysPanelStates } from "../../src/ui/account-keys-panel.states";
@@ -31,7 +32,7 @@ describe("AccountKeysPanel", () => {
     const app = await openUnit("account-keys-panel");
     const texts = app.texts();
     expect(reactLight.nodes.some((node: { text?: string | null }) => Boolean(node.text))).toBe(true);
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("an account the storage has not listed, or one still checking, says it is checking", async () => {

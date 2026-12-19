@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { receivedPagePanelStates } from "../../src/ui/received-page-panel.states";
 import reactDark from "../../units/received-page-panel/react.dark.layout.json";
@@ -29,7 +30,7 @@ describe("ReceivedPagePanel", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("received-page-panel");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a wide panel adds to chat with a button, a narrow one through its menu", async () => {

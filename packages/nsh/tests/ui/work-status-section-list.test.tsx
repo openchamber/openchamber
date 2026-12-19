@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { workStatusSectionListStates } from "../../src/ui/work-status-section-list.states";
 import reactDark from "../../units/work-status-section-list/react.dark.layout.json";
@@ -25,7 +26,7 @@ describe("WorkStatusSectionList", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("work-status-section-list");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("section order keeps an extension on either side of a primary section", async () => {

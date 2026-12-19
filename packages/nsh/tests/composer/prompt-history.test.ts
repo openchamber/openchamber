@@ -10,9 +10,9 @@ const value = (text: string): HistoryDraft => ({ text, attachments: [] });
 test("a host's history steps older from the newest and back to the draft, as React's useMessageHistory", () => {
   const values = [value("first"), value("second")];
   const history = new DraftHistory(() => ({ values, identity: "s1" }));
-  expect(history.canStep("")).toBe(true);
+  expect(history.hasEntries()).toBe(true);
   expect(history.step(-1, value(""))?.text).toBe("second");
-  expect(history.canStep("second")).toBe(true);
+  expect(history.browsing()).toBe(true);
   expect(history.step(-1, value("second"))?.text).toBe("first");
   expect(history.step(-1, value("first"))).toBe(null);
   expect(history.step(1, value("first"))?.text).toBe("second");
@@ -32,13 +32,13 @@ test("a new identity starts over at the newest entry", () => {
   const history = new DraftHistory(() => ({ values: [value(identity)], identity }));
   expect(history.step(-1, value(""))?.text).toBe("s1");
   identity = "s2";
-  expect(history.canStep("s1")).toBe(false);
+  expect(history.browsing()).toBe(false);
   expect(history.step(-1, value(""))?.text).toBe("s2");
 });
 
 test("without a host the history holds the drafts sent from the composer", () => {
   const history = new DraftHistory();
-  expect(history.canStep("")).toBe(false);
+  expect(history.hasEntries()).toBe(false);
   history.sent(value("sent once"));
   expect(history.step(-1, value(""))?.text).toBe("sent once");
 });

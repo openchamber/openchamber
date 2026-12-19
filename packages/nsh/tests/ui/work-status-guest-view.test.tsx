@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { GUEST_VIEW_REFUSED } from "../../harness/fixtures/work-status-guest-view";
 import { workStatusGuestViewStates } from "../../src/ui/work-status-guest-view.states";
@@ -31,7 +32,7 @@ describe("GuestStatusViewBody", () => {
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("says it is reading before the first answer, and why when the service fails", async () => {

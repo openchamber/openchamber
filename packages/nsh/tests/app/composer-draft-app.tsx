@@ -9,8 +9,12 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { ComposerHost } from "../../src/app/composer/ComposerHost";
 import { DraftColumn } from "../../src/app/draft/DraftColumn";
 import { select } from "../../src/state/bind";
+import { installScreenProviders } from "./screen-providers";
+import { bridgeThemes } from "../../src/state/theme-bridge";
 
 const PROJECT = "/work/app";
+installScreenProviders(PROJECT);
+bridgeThemes();
 
 useProjectsStore.setState({ projects: [{ id: "p1", path: PROJECT, label: "App" }, { id: "p2", path: "/work/other", label: "Other" }], activeProjectId: "p1" });
 useUIStore.setState({ permissionDefaultMode: "ask" });

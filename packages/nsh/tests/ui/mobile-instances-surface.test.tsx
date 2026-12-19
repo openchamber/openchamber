@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { mobileInstancesSurfaceStates } from "../../src/ui/mobile-instances-surface.states";
 import reactDark from "../../units/mobile-instances-surface/react.dark.layout.json";
@@ -29,7 +30,7 @@ describe("MobileInstancesSurface", () => {
     await app.waitUntil(() => app.shows(`text:${manual}`));
     const texts = app.texts();
     expect(texts).toContain(firstRunDescription);
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("the manual form offers Save machine in instances mode and Escape closes it without connecting or deleting", async () => {

@@ -13,9 +13,10 @@ import { bridgeI18n } from "../../src/state/i18n-bridge";
 import { Button } from "../../src/ui/button";
 import { ModelControls } from "../../src/ui/model-controls";
 import { modelControlsSeed } from "../../src/ui/model-controls.states";
+import { fixtureCatalog } from "../../harness/model-catalog";
 
 bridgeI18n();
-useConfigStore.setState(JSON.parse(JSON.stringify(modelControlsSeed)));
+useConfigStore.setState(JSON.parse(JSON.stringify({ ...modelControlsSeed, providers: fixtureCatalog(modelControlsSeed.providers) })));
 const active = useConfigStore.getState();
 useConfigStore.setState({
   directoryScoped: {

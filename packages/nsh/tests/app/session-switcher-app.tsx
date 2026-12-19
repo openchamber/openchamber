@@ -9,7 +9,9 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { CommandPalette, SessionSwitcher, type SwitcherNative } from "../../src/app/session-switcher";
 import type { SidebarSessions } from "../../src/app/sidebar/native-source";
+import { installScreenProviders } from "./screen-providers";
 import { BRANCH, CALLS_KEY, CHILD_TITLE, DIRECTORY, PROJECT_LABEL, ROOT_TITLE, SECOND_TITLE } from "./session-switcher-keys";
+installScreenProviders(DIRECTORY);
 
 const calls: string[] = [];
 const call = (entry: string) => {

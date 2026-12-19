@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { t } from "../../src/lib/i18n";
 import { usageHistorySectionStates } from "../../src/ui/usage-history-section.states";
@@ -33,7 +34,7 @@ describe("UsageHistorySection", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("usage-history-section");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a range with spending shows the daily cost caption, the totals and a row per provider", async () => {

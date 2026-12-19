@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 import type { App } from "nsh/test";
 
 import {
@@ -44,7 +45,7 @@ describe("SettingsTargetPicker", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("settings-target-picker");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("the picker names the chosen machine: this computer, a paired machine, or loading while its mark is pending", async () => {

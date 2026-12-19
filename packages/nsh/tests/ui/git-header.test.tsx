@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { t } from "../../src/lib/i18n";
 import { gitHeaderStates } from "../../src/ui/git-header.states";
@@ -29,7 +30,7 @@ describe("GitHeader", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("git-header");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("the room left in the docked Git header keeps review actions as icons", async () => {

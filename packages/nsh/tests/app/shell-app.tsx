@@ -11,6 +11,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { AppShell } from "../../src/app/shell";
 import { bridgeI18n } from "../../src/state/i18n-bridge";
 import { bridgeSync } from "../../src/state/sync-bridge";
+import { bridgeRuntimeAPIs } from "../../src/state/runtime-apis-bridge";
 import { setup } from "../../src/ui/project-settings-panel.states";
 import { CALLS_KEY, DIRECTORY, PROJECT_LABEL, SESSION_A, SESSION_B, TITLE_A, TITLE_B } from "./shell-keys";
 
@@ -22,6 +23,7 @@ const call = (entry: string) => {
 
 const session = (id: string, title: string) => ({ id, title, directory: DIRECTORY, time: { created: 1, updated: 1 } });
 
+bridgeRuntimeAPIs();
 bridgeSync({
   directory: () => DIRECTORY,
   sessions: () => ({ entries: [] }),

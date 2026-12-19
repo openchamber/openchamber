@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import type { JsonValue } from "@/lib/opencode/model";
 import {
@@ -41,7 +42,7 @@ describe("ToolRenderers views", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("tool-renderers");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("grep groups matches by file and counts them, singular for one", async () => {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { referencePickerRowStates } from "../../src/ui/reference-picker-row.states";
 import reactDark from "../../units/reference-picker-row/react.dark.layout.json";
@@ -27,7 +28,7 @@ describe("ReferencePickerRow", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("reference-picker-row");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a row is an option, selected while highlighted", async () => {

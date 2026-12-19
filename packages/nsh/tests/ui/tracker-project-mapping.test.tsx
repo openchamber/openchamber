@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { literal } from "../helpers/selector";
 
 import { trackerSettingsCopy } from "@/components/sections/integrations/trackerSettingsCopy";
 
@@ -50,7 +51,7 @@ describe("TrackerProjectMapping", () => {
     const app = await openUnit("tracker-project-mapping");
     await app.waitUntil(() => app.shows(`id:${MAPPED}`));
     expect(app.shows(`id:${MAPPED}-default >> text:OpenChamber`)).toBe(true);
-    expect(app.shows("id:tracker-project-mapping-unknown-default-default >> text:/Users/dev/old/checkout")).toBe(true);
+    expect(app.shows(`id:tracker-project-mapping-unknown-default-default >> text:${literal("/Users/dev/old/checkout")}`)).toBe(true);
     const none = template(linear.defaultProjectNone);
     expect(app.shows(`id:tracker-project-mapping-no-default-default >> text:${none}`)).toBe(true);
   });
@@ -62,7 +63,7 @@ describe("TrackerProjectMapping", () => {
     expect(app.texts()).toContain("Website");
     expect(app.count(`id:${MAPPED}-container-c4`)).toBe(0);
     expect(app.shows(`id:${MAPPED}-container-c2 >> text:${template(linear.containerUseDefault)}`)).toBe(true);
-    expect(app.shows(`id:${MAPPED}-container-c3 >> text:/Users/dev/projects/archived-ops`)).toBe(true);
+    expect(app.shows(`id:${MAPPED}-container-c3 >> text:${literal("/Users/dev/projects/archived-ops")}`)).toBe(true);
     expect(app.accessibility(`id:${MAPPED}-container-c1`)?.label).toBe(
       t(linear.containerAria, { team: "OC", provider: "Linear" }),
     );

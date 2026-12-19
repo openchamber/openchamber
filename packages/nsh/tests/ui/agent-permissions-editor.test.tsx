@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { BUILTIN_ACTIONS, OPENCHAMBER_ACTIONS, parseRules, serializeRules, type PermissionModel } from "@/components/sections/agents/agentPermissionModel";
 import type { PermissionRule } from "@/stores/useAgentsStore";
@@ -45,7 +46,7 @@ describe("AgentPermissionsEditor", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("agent-permissions-editor");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a pending read shows the loading line and a failed read offers a retry that reads again", async () => {

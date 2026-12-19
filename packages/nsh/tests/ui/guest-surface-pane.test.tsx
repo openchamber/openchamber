@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { guestSurfacePaneStates } from "../../src/ui/guest-surface-pane.states";
 import reactDark from "../../units/guest-surface-pane/react.dark.layout.json";
@@ -27,7 +28,7 @@ describe("GuestSurfacePane", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("guest-surface-pane");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a guest missing from the store draws nothing", async () => {

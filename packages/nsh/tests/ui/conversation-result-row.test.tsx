@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { conversationResultRowStates } from "../../src/ui/conversation-result-row.states";
 import reactDark from "../../units/conversation-result-row/react.dark.layout.json";
@@ -28,7 +29,7 @@ describe("ConversationResultRow", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("conversation-result-row");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("each of the row's three actions calls its own handler once", async () => {

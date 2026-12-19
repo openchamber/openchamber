@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { useMobileWorkingChangesStates } from "../../src/ui/use-mobile-working-changes.states";
 import reactDark from "../../units/use-mobile-working-changes/react.dark.layout.json";
@@ -28,7 +29,7 @@ describe("useMobileWorkingChanges", () => {
     const texts = app.texts();
     const expected = reactLight.nodes.filter((node: { text: string | null }) => node.text);
     expect(expected.length).toBeGreaterThan(0);
-    for (const node of expected) expect(texts).toContain(node.text);
+    for (const node of expected) expectReactText(texts, node.text);
   });
 
   test("one repository shows no row and no name; one inside a folder is named; several are listed and named in results", async () => {

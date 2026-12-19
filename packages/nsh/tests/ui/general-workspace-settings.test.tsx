@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { generalWorkspaceSettingsStates } from "../../src/ui/general-workspace-settings.states";
 import reactDark from "../../units/general-workspace-settings/react.dark.layout.json";
@@ -25,7 +26,7 @@ describe("GeneralWorkspaceSettings", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("general-workspace-settings");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("the sections follow React's order: panels, files and editor, terminal, transport, privacy", async () => {

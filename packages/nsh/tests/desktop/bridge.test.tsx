@@ -76,7 +76,7 @@ describe("desktop bridge: windows", () => {
   test("a command this build does not carry out fails as an unknown command", async () => {
     const app = await open();
     await app.waitFor("id:desktop-main");
-    expect(await invoke(app, "desktop_ssh_connect", { id: "x" })).toMatchObject({ ok: false, error: "Unknown desktop command: desktop_ssh_connect" });
+    expect(await invoke(app, "desktop_unknown_test_command", {})).toMatchObject({ ok: false, error: "Unknown desktop command: desktop_unknown_test_command" });
   });
 });
 

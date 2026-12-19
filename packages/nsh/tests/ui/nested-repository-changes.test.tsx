@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { t } from "../../src/lib/i18n";
 import { diffFailure, directory, failure, filePath, imagePath, oldImagePath } from "../../src/ui/nested-repository-changes.states";
@@ -22,7 +23,7 @@ describe("NestedRepositoryChanges", () => {
         expect(app.layout(`id:${id}`)?.height).toBe(node.bounds.height);
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(node.background);
       }
-      for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
+      for (const node of react.nodes) if (node.text) expectReactText(app.texts(), node.text);
     });
   }
 

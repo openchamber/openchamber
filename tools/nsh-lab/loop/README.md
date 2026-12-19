@@ -70,7 +70,7 @@ Here React opens the row smoothly and NSH jumps. Another area: `motion(label, ac
 
 `worker.py seal COMMIT` prepares the branch tip once: installed, generated, compiled, with React built from the same commit and the chats seeded. Every landing starts it by itself after the preview is out, and a newer landing replaces a seal that still runs; its log is `nsh-loop/seal.log`. Until it ends, `loop` works on the tip before. That is safe: your files are compared with that tip and sent whole, so your page always shows exactly your copy.
 
-About a thousand component tests import React's measured layouts, `units/*/react.*.layout.json`, which Git does not hold. `nsh-loop/layouts` on the worker has them, and every seal copies them in. `scripts/reference/ref.mjs` measures missing ones.
+The [runner](tests/README.md) restores the versioned React layouts. Each seal queues a clean overlay to publish `test-results/COMMIT.json.gz` in the background. Records run in order so the next one can reuse results from the previous tip. Until publication, name individual files to avoid a full run. The worker keeps pending tips and retries failed records during a sweep, with increasing delays up to one hour. Check `record-COMMIT.log` on BB if a record keeps failing. Later records wait for a complete baseline. Interactive work continues.
 
 Your place is an overlay over the sealed tip, at the one path Cargo remembers. It starts in a second and holds only what differs. It closes itself after two idle hours; the next command opens it again. Pages, server and commands all run under the memory limit that builds share.
 

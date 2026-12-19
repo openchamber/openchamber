@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { t } from "../../src/lib/i18n";
 import reactDark from "../../units/provider-instance-accounts/react.dark.layout.json";
@@ -31,7 +32,7 @@ describe("ProviderInstanceAccounts", () => {
     const app = await openAccounts();
     await app.waitFor(`id:${CHOOSER}-connect-device`);
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("the instance shows without its scheme, and a disconnected one says so", async () => {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { workStatusPinnedSectionStates } from "../../src/ui/work-status-pinned-section.states";
 import reactDark from "../../units/work-status-pinned-section/react.dark.layout.json";
@@ -29,7 +30,7 @@ describe("WorkStatusPinnedSection", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("work-status-pinned-section");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a section titled Pinned messages lists each pin's first text, Markdown stripped", async () => {

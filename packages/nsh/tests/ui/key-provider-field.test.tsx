@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { keyProviderFieldStates } from "../../src/ui/key-provider-field.states";
 import reactDark from "../../units/key-provider-field/react.dark.layout.json";
@@ -27,7 +28,7 @@ describe("KeyProviderField", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("key-provider-field");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a failed provider list says so and offers Retry once per press", async () => {

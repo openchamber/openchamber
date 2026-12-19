@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { providerApiKeyFormStates } from "../../src/ui/provider-api-key-form.states";
 import reactDark from "../../units/provider-api-key-form/react.dark.layout.json";
@@ -29,7 +30,7 @@ describe("ProviderApiKeyForm", () => {
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("the key field is named and Save key is a button", async () => {

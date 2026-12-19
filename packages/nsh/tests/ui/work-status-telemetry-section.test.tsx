@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { TELEMETRY_LIVE_ID, telemetryRowKeys, workStatusTelemetrySectionStates } from "../../src/ui/work-status-telemetry-section.states";
 import reactDark from "../../units/work-status-telemetry-section/react.dark.layout.json";
@@ -31,7 +32,7 @@ describe("WorkStatusTelemetrySection", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("work-status-telemetry-section");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a free turn shows response speed and time in its heading, and its actual token values", async () => {

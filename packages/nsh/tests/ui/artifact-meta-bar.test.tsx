@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { artifactMetaBarStates } from "../../src/ui/artifact-meta-bar.states";
 import reactDark from "../../units/artifact-meta-bar/react.dark.layout.json";
@@ -27,6 +28,6 @@ describe("ArtifactMetaBar", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("artifact-meta-bar");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 });

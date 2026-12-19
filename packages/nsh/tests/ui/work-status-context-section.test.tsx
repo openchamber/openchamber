@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { t } from "../../src/lib/i18n";
 import { workStatusContextSectionStates } from "../../src/ui/work-status-context-section.states";
@@ -38,7 +39,7 @@ describe("WorkStatusContextSection", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("work-status-context-section");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("with no context sources the section is not drawn", async () => {

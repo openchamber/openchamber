@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { readOnlyPromptBannerStates } from "../../src/ui/read-only-prompt-banner.states";
 import reactDark from "../../units/read-only-prompt-banner/react.dark.layout.json";
@@ -29,7 +30,7 @@ describe("ReadOnlyPromptBanner", () => {
   test("shows React's texts", async () => {
     const app = await open();
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("Stop and the supplied action have button labels and each runs once", async () => {

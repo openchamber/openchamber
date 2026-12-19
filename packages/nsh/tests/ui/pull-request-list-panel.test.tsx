@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { t } from "../../src/lib/i18n";
 import { pullRequestListPanelStates } from "../../src/ui/pull-request-list-panel.states";
@@ -29,7 +30,7 @@ describe("PullRequestListPanel", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("pull-request-list-panel");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a row selects its pull request once, and the selected one is marked", async () => {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { openChamberToolOutputStates } from "../../src/ui/open-chamber-tool-output.states";
 import reactDark from "../../units/open-chamber-tool-output/react.dark.layout.json";
@@ -27,7 +28,7 @@ describe("OpenChamberToolOutput", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("open-chamber-tool-output");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("each action renders its own body, with the raw toggle where React shows one", async () => {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { skillsSidebarStates } from "../../src/ui/skills-sidebar.states";
 import reactDark from "../../units/skills-sidebar/react.dark.layout.json";
@@ -26,7 +27,7 @@ describe("SkillsSidebar", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("skills-sidebar");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("keeps empty, disabled, blocked, and unmatched skills distinct", async () => {

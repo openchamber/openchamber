@@ -8,6 +8,7 @@ import type { ModelSelectorReadiness } from "../../src/ui/model-selector";
 import { modelSelectorProviders, modelSelectorStatesOf } from "../../src/ui/model-selector.states";
 import type { ModelSelectorFixtureKind, ModelSelectorState } from "../../src/ui/model-selector.states";
 import { probe } from "../probe";
+import { fixtureCatalog } from "../model-catalog";
 
 const READINESS = {
   ready: { isReady: true, isUnavailable: false },
@@ -18,7 +19,7 @@ const READINESS = {
 
 function seedStores(kind: ModelSelectorFixtureKind) {
   const loaded = kind === "ready" || kind === "mobile";
-  const catalog: ProviderWithModelList[] = JSON.parse(JSON.stringify(modelSelectorProviders.map((provider) => ({ ...provider, env: [], options: {}, source: "config" }))));
+  const catalog: ProviderWithModelList[] = JSON.parse(JSON.stringify(fixtureCatalog(modelSelectorProviders).map((provider) => ({ ...provider, env: [], options: {}, source: "config" }))));
   const providers: ProviderWithModelList[] = loaded ? catalog : [];
   useConfigStore.setState({ providers, providersLoaded: loaded, lastDisconnectReason: kind === "unavailable" ? "init_error" : null });
   useUIStore.setState({ isMobile: kind === "mobile" });

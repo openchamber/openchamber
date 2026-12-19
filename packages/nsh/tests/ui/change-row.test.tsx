@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { changeRowStates } from "../../src/ui/change-row.states";
 import reactDark from "../../units/change-row/react.dark.layout.json";
@@ -27,7 +28,7 @@ describe("ChangeRow", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("change-row");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a press on the row opens the diff once", async () => {

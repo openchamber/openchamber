@@ -77,27 +77,31 @@ describe("Composer", () => {
   test("a size warning from the previous draft does not appear after Send", async () => {
     const oldFile = { status: "tooLarge", name: "old-draft.bin", type: "application/octet-stream", size: 21 * 1024 * 1024, file: null };
     let finishOldPick: (() => void) | undefined;
+    let started!: () => void;
+    const picking = new Promise<void>((resolve) => { started = resolve; });
     const app = await openUnit("composer", {
       modules: { nsh: { "Picker.pickFiles": () => {
         if (finishOldPick) return [{ ...oldFile, name: "current-draft.bin" }];
         return new Promise((resolve) => {
           finishOldPick = () => resolve([oldFile]);
+          started();
         });
       } } },
     });
     await app.type(INPUT, "Send the original draft");
-    await app.press("id:attach");
-    await app.waitUntil(() => finishOldPick !== undefined);
+    const press = app.press("id:attach");
+    await picking;
     await app.press("id:send");
     await app.waitUntil(() => sent(app).length === 1);
     finishOldPick?.();
+    await press;
     await app.wait(0);
-    expect(app.shows("id:composer-notice")).toBe(false);
+    expect(app.texts().some((text) => text.includes("old-draft.bin"))).toBe(false);
     await app.press("id:attach");
-    await app.waitUntil(() => app.texts().includes("current-draft.bin is too large to attach"));
+    await app.waitUntil(() => app.texts().some((text) => text.startsWith("current-draft.bin is too large to attach")));
     expect(sent(app).map((message) => message.text)).toEqual(["Send the original draft"]);
     expect(app.value(INPUT)).toBe("");
-    expect(app.texts()).not.toContain("old-draft.bin is too large to attach");
+    expect(app.texts().some((text) => text.includes("old-draft.bin"))).toBe(false);
   });
 
   test("Shift+Enter and Option+Enter add a line, Cmd+Enter sends", async () => {
@@ -254,15 +258,14 @@ describe("Composer", () => {
     expect(sent(app)[0].attachments).toEqual([]);
   });
 
-  test("a long paste goes in as text and can become an attachment", async () => {
+  test("a long paste waits for a choice and can become an attachment", async () => {
     const app = await openUnit("composer");
     const long = Array.from({ length: 40 }, (_, i) => `log line ${i}`).join("\n");
     await app.type(INPUT, "see ");
     await app.paste(INPUT, { text: long });
-    expect(app.value(INPUT)).toBe(`see ${long}`);
+    expect(app.value(INPUT)).toBe("see ");
     expect(app.shows("id:paste-offer")).toBe(true);
-    if (headless(app)) return;
-    await app.press("id:paste-attach");
+    await app.press("id:paste-offer-attach");
     expect(app.value(INPUT)).toBe("see [pasted-context-1.txt]");
     await app.keyboard.press("enter");
     expect(sent(app)[0].attachments.map((a) => [a.filename, a.source, a.size])).toEqual([
@@ -277,8 +280,8 @@ describe("Composer", () => {
     await app.keyboard.press("mod+up");
     const long = `prefix ${"x".repeat(2500)}`;
     await app.paste(INPUT, { text: long });
-    expect(app.value(INPUT)).toBe(`${long}prefix suffix`);
-    await app.press("id:paste-attach");
+    expect(app.value(INPUT)).toBe("prefix suffix");
+    await app.press("id:paste-offer-attach");
     expect(app.value(INPUT)).toBe("[pasted-context-1.txt]prefix suffix");
   });
 
@@ -286,15 +289,15 @@ describe("Composer", () => {
     const app = await openUnit("composer");
     await app.paste(INPUT, { text: "x".repeat(2500) });
     expect(app.shows("id:paste-offer")).toBe(true);
-    await app.type(INPUT, "!");
+    await app.keyboard.press("space");
     expect(app.shows("id:paste-offer")).toBe(false);
+    expect(app.value(INPUT)).toBe(`${"x".repeat(2500)} `);
   });
 
   test("a dropped path the platform cannot read leaves no chip and says so", async () => {
     const app = await openUnit("composer");
     await app.dropFiles("id:composer-box", ["file:///no/such/file.png"]);
-    await app.waitFor("id:composer-notice");
-    expect(app.texts()).toContain("file.png could not be read");
+    await app.waitUntil(() => app.texts().includes("Failed to attach file.png"));
     expect(app.value(INPUT)).toBe("");
   });
 

@@ -115,7 +115,7 @@ describe("the composer's prompt history", () => {
     const app = await openComposer();
     await app.waitFor(INPUT);
     await app.paste(INPUT, { text: Array.from({ length: 40 }, (_, line) => `log line ${line}`).join("\n") });
-    await app.waitFor("id:paste-offer");
+    await app.waitFor("id:composer-form-paste-choice");
     await app.keyboard.press("mod+up");
     expect(app.count(PANEL)).toBe(0);
   });

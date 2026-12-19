@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { t } from "../../src/lib/i18n";
 import { APPLY_PATCH_OPEN_DIFF_LABEL_KEY, applyPatchFileButtonsStates } from "../../src/ui/apply-patch-file-buttons.states";
@@ -31,7 +32,7 @@ describe("ApplyPatchFileButtons", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("apply-patch-file-buttons");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("one labelled button per file that still exists, paths relative to the project", async () => {

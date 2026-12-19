@@ -15,8 +15,12 @@ import { MiniChatView } from "../../src/app/mini-chat/MiniChatView";
 import type { SwitcherNative } from "../../src/app/session-switcher";
 import type { SidebarSessions } from "../../src/app/sidebar/native-source";
 import { Button } from "../../src/ui/button";
+import { bridgeI18n } from "../../src/state/i18n-bridge";
+import { installComposerSync } from "./composer-sync";
 
 const DIRECTORY = "/work/app";
+installComposerSync(DIRECTORY);
+bridgeI18n();
 const scenario = String(host.params.case ?? "session");
 
 const sessions: ListedSession[] = [

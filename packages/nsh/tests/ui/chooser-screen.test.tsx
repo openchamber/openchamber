@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { literal } from "../helpers/selector";
 
 import { t } from "../../src/lib/i18n";
 
@@ -110,8 +111,8 @@ describe("ChooserScreen", () => {
     await app.press("id:chooser-linux-advanced-summary");
     await app.press("id:chooser-local-advanced-summary");
     await app.press("id:chooser-windows-advanced-summary");
-    expect(app.count("id:chooser-linux-binary >> text:/home/you/.opencode/bin/opencode")).toBe(1);
-    expect(app.count("id:chooser-local-binary >> text:/Users/you/.opencode/bin/opencode")).toBe(1);
+    expect(app.count(`id:chooser-linux-binary >> text:${literal("/home/you/.opencode/bin/opencode")}`)).toBe(1);
+    expect(app.count(`id:chooser-local-binary >> text:${literal("/Users/you/.opencode/bin/opencode")}`)).toBe(1);
     expect(app.count("id:chooser-windows-binary >> text:C:\\Users\\you\\AppData\\Roaming\\npm\\opencode.cmd")).toBe(1);
   });
 

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { formatGoalTokens } from "@/lib/sessionGoalMetadata";
 
@@ -47,7 +48,7 @@ describe("CustomProviderModelDiscovery", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("custom-provider-model-discovery");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("every new model starts selected; one already added stays checked and disabled", async () => {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { workflowRunCardStates } from "../../src/ui/workflow-run-card.states";
 import reactDark from "../../units/workflow-run-card/react.dark.layout.json";
@@ -28,7 +29,7 @@ describe("WorkflowRunCard", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("workflow-run-card");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("without a run the card says whether it is loading, failed or gone", async () => {

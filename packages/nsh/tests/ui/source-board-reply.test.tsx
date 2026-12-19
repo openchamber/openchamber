@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { sourceBoardReplyStates, sourceBoardTrackerReplyStates } from "../../src/ui/source-board-reply.states";
 import reactDark from "../../units/source-board-reply/react.dark.layout.json";
@@ -31,7 +32,7 @@ describe("SourceBoardReply", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("source-board-reply");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("an issue offers only Comment, disabled while the reply is empty", async () => {

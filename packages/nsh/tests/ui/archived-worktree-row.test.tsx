@@ -1,5 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
+import { literal } from "../helpers/selector";
 
 import { archivedWorktreeRowStates } from "../../src/ui/archived-worktree-row.states";
 import interactions from "../../units/archived-worktree-row/interactions.json";
@@ -107,7 +108,7 @@ describe("ArchivedWorktreeRow", () => {
     await app.waitFor(`id:${base}`);
     const path = "/workspace/worktrees/release";
     await app.hover(`id:${base}-label`);
-    await app.waitFor(`text:${path}`);
+    await app.waitFor(`text:${literal(path)}`);
     await app.hover(`id:${touch}-label`);
     await app.waitUntil(() => !app.texts().includes(path));
     await app.wait(600);

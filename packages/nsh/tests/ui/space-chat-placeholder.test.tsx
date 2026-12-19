@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { spaceChatPlaceholderStates } from "../../src/ui/space-chat-placeholder.states";
 import reactDark from "../../units/space-chat-placeholder/react.dark.layout.json";
@@ -31,7 +32,7 @@ describe("SpaceChatPlaceholder", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("space-chat-placeholder");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("a stopped space offers Start, which starts it once", async () => {

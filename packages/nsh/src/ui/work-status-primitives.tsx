@@ -121,7 +121,7 @@ export type WorkStatusCollapsibleSectionProps = {
 export function WorkStatusCollapsibleSection(props: WorkStatusCollapsibleSectionProps) {
   return () => {
     const touch = props.touch === true;
-    const actionLayout = props.actionLayout ?? "inline";
+    const actionLayout = () => props.actionLayout ?? "inline";
     const stored = useUIStore((state) => state.workStatusExpandedSections[props.id]);
     const expanded = stored ?? props.defaultExpanded ?? false;
     const hasSummary = props.summary !== undefined && props.summary !== null;
@@ -135,7 +135,7 @@ export function WorkStatusCollapsibleSection(props: WorkStatusCollapsibleSection
       <View testID={props.testID} class="flex-col">
         <View
           testID={part(props.testID, "heading")}
-          class={cx("flex-row items-center gap-1", touch ? "mb-1.5 min-h-9 ps-2.5" : "mb-0.5", actionLayout === "inline" && !touch && "h-6")}
+          class={cx("flex-row items-center gap-1", touch ? "mb-1.5 min-h-9 ps-2.5" : "mb-0.5", actionLayout() === "inline" && !touch && "h-6")}
         >
           <View
             testID={part(props.testID, "toggle")}
@@ -188,9 +188,9 @@ export function WorkStatusCollapsibleSection(props: WorkStatusCollapsibleSection
               </View>
             ) : null}
           </View>
-          {actionLayout === "inline" ? props.action : null}
+          {() => actionLayout() === "inline" ? props.action : null}
         </View>
-        {actionLayout === "below" ? props.action : null}
+        {() => actionLayout() === "below" ? props.action : null}
         {touch
           ? expanded
             ? <TouchCard testID={part(props.testID, "card")}>{props.children}</TouchCard>

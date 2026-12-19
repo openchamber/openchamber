@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { inlineCommentInputStates } from "../../src/ui/inline-comment-input.states";
 import reactDark from "../../units/inline-comment-input/react.dark.layout.json";
@@ -29,7 +30,7 @@ describe("InlineCommentInput", () => {
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("the toolbar names the file and the line, the range or the whole file", async () => {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { gitViewStates } from "../../src/ui/git-view.states";
 import reactDark from "../../units/git-view/react.dark.layout.json";
@@ -24,7 +25,7 @@ describe("GitView", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("git-view", { width: 480, height: 2400 });
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("retry replaces the worktree error with repository checking", async () => {

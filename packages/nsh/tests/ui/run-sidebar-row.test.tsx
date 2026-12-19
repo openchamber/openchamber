@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { expectReactText } from "../helpers/react-text";
 
 import { runSidebarRowStates } from "../../src/ui/run-sidebar-row.states";
 import reactDark from "../../units/run-sidebar-row/react.dark.layout.json";
@@ -25,7 +26,7 @@ describe("RunSidebarRow", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("run-sidebar-row");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
   });
 
   test("the row opens the run, once, and is named for it", async () => {

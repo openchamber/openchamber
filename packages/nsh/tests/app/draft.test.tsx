@@ -61,7 +61,8 @@ describe("DraftScreen", () => {
     await app.waitUntil(() => probe(app, "draft") === "project:p1:/work/app");
     expect(app.accessibility("id:draft-welcome-project")?.role).not.toBe("button");
     expect(app.count("id:draft-welcome-heading-button")).toBe(0);
-    await app.press("id:draft-welcome-project");
+    expect(app.count("id:draft-welcome-project")).toBe(1);
+    await expect(app.press("id:draft-welcome-project")).rejects.toThrow("no pressable view matches");
     expect(probe(app, "draft")).toBe("project:p1:/work/app");
     expect(probe(app, "started")).toBe("0");
   });

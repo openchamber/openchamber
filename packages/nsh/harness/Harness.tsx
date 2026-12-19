@@ -346,6 +346,7 @@ const fixtures = new Map([
   ["session-sidebar-header-presentation", SessionSidebarActivityHeaderFixture],
   ["session-bulk-actions", SessionBulkActionsFixture],
   ["session-project-collection-wiring", SessionProjectCollectionFixture],
+  ["session-project-collection", SessionProjectCollectionFixture],
   ["plain-text-line-direction", PlainTextLineDirectionFixture],
   ["render-file-discard-dialog", FileDiscardDialogFixture],
   ["render-markdown-for-export", RenderMarkdownForExportFixture],

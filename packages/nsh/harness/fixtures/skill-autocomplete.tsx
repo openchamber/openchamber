@@ -68,7 +68,7 @@ function Frame(props: { state: SkillAutocompleteState }) {
         )}
         {open() && (!interactive || anchor()) && (
           <SkillAutocomplete
-            ref={ref}
+            ref={(value) => { ref.current = value; }}
             testID={id}
             anchor={interactive ? anchor() : undefined}
             style={below ? { top: 48, bottom: "auto", maxHeight: 120 } : interactive ? { width } : undefined}
