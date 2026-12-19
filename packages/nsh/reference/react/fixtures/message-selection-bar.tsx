@@ -4,6 +4,7 @@ import { OpenCode } from "@opencode/client";
 import { MessageSelectionBar } from "@/components/chat/messageSelection/MessageSelectionBar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { RuntimeAPIContext } from "@/contexts/runtimeAPIContext";
+import { ThemeSystemProvider } from "@/contexts/ThemeSystemContext";
 import { ComposerRecordingSlotContext, publishComposerRecording } from "@/lib/dictation/composerRecording";
 import { I18nProvider } from "@/lib/i18n";
 import { useMessageSelectionStore } from "@/stores/useMessageSelectionStore";
@@ -51,7 +52,7 @@ export function MessageSelectionBarFixture() {
   return (
     <SyncProvider sdk={sdk} directory="/repo">
       <I18nProvider>
-        <TooltipProvider>
+        <ThemeSystemProvider><TooltipProvider>
           <RuntimeAPIContext.Provider value={api}>
             <PortalsInFixture />
             <Tagger apply={tagParts} />
@@ -67,7 +68,7 @@ export function MessageSelectionBarFixture() {
               ))}
             </div>
           </RuntimeAPIContext.Provider>
-        </TooltipProvider>
+        </TooltipProvider></ThemeSystemProvider>
       </I18nProvider>
     </SyncProvider>
   );

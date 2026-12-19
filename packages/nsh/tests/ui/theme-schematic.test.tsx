@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { resolveSchematicColors } from "../../src/ui/theme-schematic-art";
@@ -18,7 +19,7 @@ describe("ThemeSchematic", () => {
         if (!expected) throw new Error(`Missing React preview: ${id}`);
         expect(app.count(`id:${id}`)).toBe(1);
         const layout = app.layout(`id:${id}`);
-        expect({ id, width: layout?.width, height: layout?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, width: layout?.width, height: layout?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, width: expected.bounds.width, height: expected.bounds.height, fill: expected.background,
         });
       }

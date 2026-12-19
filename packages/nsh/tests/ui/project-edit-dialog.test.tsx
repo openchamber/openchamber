@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -50,11 +51,11 @@ describe("ProjectEditDialog", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect(expected).toBeDefined();
         if (!expected) continue;
-        expect({
+        expectReactBox({
           id,
           height: app.layout(byId(id))?.height,
           fill: app.viewStyle(byId(id))?.backgroundColor ?? null,
-        }).toEqual({ id, height: expected.bounds.height, fill: expected.background });
+        }, { id, height: expected.bounds.height, fill: expected.background });
       }
     });
   }

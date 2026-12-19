@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -31,8 +32,8 @@ describe("UserMessageBody", () => {
             continue;
           }
           compared++;
-          expect({ target, height: app.layout(`id:${target}`)?.height, fill: app.viewStyle(`id:${target}`)?.backgroundColor ?? null }).toEqual({
-            target, height: expected.bounds.height, fill: expected.background,
+          expectReactBox({ id: expected?.testID, target, height: app.layout(`id:${target}`)?.height, fill: app.viewStyle(`id:${target}`)?.backgroundColor ?? null }, {
+            id: expected?.testID, target, height: expected.bounds.height, fill: expected.background,
           });
         }
       }

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -35,7 +36,7 @@ describe("CommandAutocomplete", () => {
           expect({ id, shown: app.count(selector(id)) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expect({ id, height: app.layout(selector(id))?.height, fill: app.viewStyle(selector(id))?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(selector(id))?.height, fill: app.viewStyle(selector(id))?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

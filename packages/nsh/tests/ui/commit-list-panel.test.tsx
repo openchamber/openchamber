@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -51,7 +52,7 @@ describe("CommitListPanel", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }
@@ -107,7 +108,7 @@ describe("CommitListPanel", () => {
 
   test("search by subject hides the divider and pagination; clearing restores the list", async () => {
     const app = await openUnit("commit-list-panel");
-    expect(app.accessibility("label:Search commits...")?.name).toBe("Search commits...");
+    expect(app.accessibility(`id:${base} >> label:Search commits...`)?.name).toBe("Search commits...");
     await play(app, "filtered");
     expect(app.shows(id(baseRow))).toBe(true);
     for (const hidden of [headRow, `${base}-divider`, `${base}-more`]) expect(app.shows(id(hidden))).toBe(false);

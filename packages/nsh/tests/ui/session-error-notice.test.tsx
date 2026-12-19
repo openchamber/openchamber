@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { findRecordedTurnError, readLastMessageState, scheduleUnansweredRechecks } from "@/components/chat/sessionErrorNoticeState";
@@ -41,7 +42,7 @@ describe("SessionErrorNotice", () => {
         if (!expected) throw new Error(`Missing React notice for ${id}`);
         const bounds = app.layout(`id:${id}`);
         expect(bounds).not.toBeNull();
-        expect(Math.abs((bounds?.height ?? 0) - expected.bounds.height)).toBeLessThanOrEqual(1);
+        expectReactBox({ id: expected?.testID, height: bounds?.height }, { id: expected?.testID, height: expected.bounds.height });
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected.background);
       }
     });

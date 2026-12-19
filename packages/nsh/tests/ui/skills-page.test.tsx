@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
@@ -23,8 +24,8 @@ describe("SkillsPage", () => {
         await app.waitFor(selector);
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === `${id("installed")}-${part}`);
         if (!expected) throw new Error(`Missing React layout for ${part}`);
-        expect({ part, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
-          part, height: expected.bounds.height, fill: expected.background,
+        expectReactBox({ id: expected?.testID, part, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
+          id: expected?.testID, part, height: expected.bounds.height, fill: expected.background,
         });
       }
     });

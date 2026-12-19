@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { accountStorageSectionStates, waitingSetupID } from "../../src/ui/account-storage-section.states";
@@ -14,7 +15,7 @@ describe("AccountStorageSection", () => {
       for (const { id } of states) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id)!;
         expect(expected).toBeDefined();
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

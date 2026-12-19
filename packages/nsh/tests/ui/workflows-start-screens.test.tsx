@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -80,7 +81,7 @@ describe("Workflow start screens", () => {
         const expected = reference[scheme].nodes.find((node: LayoutNode) => node.testID === id);
         if (!expected) throw new Error(`Missing React layout for ${id}`);
         expect(app.count(`id:${id}`)).toBe(1);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

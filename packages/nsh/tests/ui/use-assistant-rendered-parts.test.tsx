@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { assistantPartSamples } from "../../src/ui/use-assistant-rendered-parts.states";
@@ -14,8 +15,7 @@ describe("useAssistantRenderedParts", () => {
       for (const { id } of assistantPartSamples) {
         const expected = reference.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`Missing React assistant parts fixture ${id}`);
-        expect({ height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null })
-          .toEqual({ height: expected.bounds.height, fill: expected.background });
+        expectReactBox({ id: expected?.testID, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id: expected?.testID, height: expected.bounds.height, fill: expected.background });
       }
     });
   }

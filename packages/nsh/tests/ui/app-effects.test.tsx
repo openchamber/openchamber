@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { appEffectsStates } from "../../src/ui/app-effects.states";
@@ -13,7 +14,7 @@ describe("SyncAppEffects", () => {
         const id = `${state}-frame`;
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect({ id, inReact: expected !== undefined }).toEqual({ id, inReact: true });
-        expect({ id, height: app.layout(`id:${id}`)?.height }).toEqual({ id, height: expected?.bounds.height });
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height }, { id, height: expected?.bounds.height });
       }
       expect(app.texts()).toEqual([]);
     });

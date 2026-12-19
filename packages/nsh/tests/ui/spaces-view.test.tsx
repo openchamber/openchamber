@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -16,7 +17,7 @@ describe("SpacesView", () => {
       const node = react.nodes.find((node: { testID: string | null }) => node.testID === id("base"));
       expect(node).toBeDefined();
       if (!node) return;
-      expect(app.layout(`id:${id("base")}`)?.height).toBe(node.bounds.height);
+      expectReactBox({ id: id("base"), height: app.layout(`id:${id("base")}`)?.height }, { id: id("base"), height: node.bounds.height });
       expect(app.viewStyle(`id:${id("base")}`)?.backgroundColor ?? null).toBe(node.background);
       for (const item of react.nodes) if (item.text) expect(app.texts()).toContain(item.text);
     });

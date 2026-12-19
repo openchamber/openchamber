@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { USE_PROJECT_STATE_PARAM, useProjectOnMachineDialogStates } from "../../src/ui/use-project-on-machine-dialog.states";
@@ -20,7 +21,7 @@ describe("UseProjectOnMachineDialog", () => {
         expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
         return;
       }
-      expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+      expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
         id, height: expected.bounds.height, fill: expected.background,
       });
     });

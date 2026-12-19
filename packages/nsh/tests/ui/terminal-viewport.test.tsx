@@ -136,10 +136,10 @@ describe("TerminalViewport", () => {
     await opened(tracked, "narrow");
     await tracked.keyboard.press("escape");
     await gone(tracked, "narrow");
-    await tracked.rightClick("label:Terminal input");
+    await tracked.rightClick(id("narrow"));
     expect(tracked.shows(id("narrow", "-paste"))).toBe(false);
     await tracked.keyboard.down("shift");
-    await tracked.rightClick("label:Terminal input");
+    await tracked.rightClick(id("narrow"));
     await tracked.keyboard.up("shift");
     await opened(tracked, "narrow");
   });

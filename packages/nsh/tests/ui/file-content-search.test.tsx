@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import idleLight from "../../units/file-search/react.light.layout.json";
@@ -92,7 +93,7 @@ for (const [unit, scheme, reference] of [
     for (const node of reference.nodes) {
       const selector = `id:${node.testID}`;
       const box = app.layout(selector);
-      expect({ id: node.testID, width: box?.width, height: box?.height }).toEqual({ id: node.testID, width: node.bounds.width, height: node.bounds.height });
+      expectReactBox({ id: node.testID, width: box?.width, height: box?.height }, { id: node.testID, width: node.bounds.width, height: node.bounds.height });
       expect(app.viewStyle(selector)?.backgroundColor ?? null).toBe(node.background);
     }
   });

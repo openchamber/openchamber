@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -41,8 +42,8 @@ describe("CrossfadeZoneHeaders", () => {
           if (nodeID !== id && nodeID !== `${id}-frame`
             && (expected.bounds.y + expected.bounds.height <= viewport.y || expected.bounds.y >= viewport.y + viewport.height)) continue;
           const selector = `id:${nodeID}`;
-          expect({ nodeID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
-            nodeID, height: expected.bounds.height, fill: expected.background,
+          expectReactBox({ id: expected?.testID, nodeID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
+            id: expected?.testID, nodeID, height: expected.bounds.height, fill: expected.background,
           });
           expect({ nodeID, aligned: Math.abs((yFrom(app, nodeID, "fixture") ?? Infinity) - expected.bounds.y) <= 1 }).toEqual({
             nodeID, aligned: true,

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -27,11 +28,11 @@ function expectHeightAndFill(app: App, reference: readonly ReferenceNode[], id: 
   if (!expected) throw new Error(`React did not capture ${id}`);
   const selector = `id:${id}`;
   expect(app.count(selector)).toBe(1);
-  expect({
+  expectReactBox({
     id,
     height: app.layout(selector)?.height,
     fill: app.viewStyle(selector)?.backgroundColor ?? null,
-  }).toEqual({ id, height: expected.bounds.height, fill: expected.background });
+  }, { id, height: expected.bounds.height, fill: expected.background });
 }
 
 const outcomes = new Map([

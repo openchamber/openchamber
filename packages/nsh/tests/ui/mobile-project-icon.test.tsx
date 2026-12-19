@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { resolveMobileProjectIconTint } from "../../src/ui/mobile-project-icon";
@@ -20,8 +21,8 @@ describe("MobileProjectIcon", () => {
           if (!expected) throw new Error(`Missing React layout for ${part}`);
           await app.waitFor(`id:${part}`);
           expect(app.count(`id:${part}`)).toBe(1);
-          expect({ part, height: app.layout(`id:${part}`)?.height, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }).toEqual({
-            part, height: expected.bounds.height, fill: expected.background,
+          expectReactBox({ id: expected?.testID, part, height: app.layout(`id:${part}`)?.height, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, {
+            id: expected?.testID, part, height: expected.bounds.height, fill: expected.background,
           });
         }
       }

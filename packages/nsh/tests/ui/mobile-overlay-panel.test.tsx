@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { openUnit, probeCount } from "../helpers/open-unit";
@@ -65,7 +66,7 @@ describe("MobileOverlayPanel", () => {
       await app.wait(ENTER_DELAY_MS + ENTER_DURATION_MS + 50);
       for (const node of reference[scheme].nodes) {
         const layout = app.layout(`id:${node.testID}`);
-        expect({ id: node.testID, height: layout?.height }).toEqual({ id: node.testID, height: node.bounds.height });
+        expectReactBox({ id: node.testID, height: layout?.height }, { id: node.testID, height: node.bounds.height });
         expect({ id: node.testID, fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null }).toEqual({ id: node.testID, fill: node.background });
       }
     });

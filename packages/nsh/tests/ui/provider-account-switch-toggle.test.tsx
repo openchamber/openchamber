@@ -26,13 +26,15 @@ async function openToggle(colorScheme: "light" | "dark" = "light") {
   return app;
 }
 
+const nativeID = (target: string) => target.replace(/-info$/, "-info-trigger").replace(/-info-tooltip$/, "-info-popup");
+
 async function play(app: App, name: string) {
   const interaction = interactions.find((entry) => entry.id === id(name));
   if (!interaction) throw new Error(`Unknown interaction: ${name}`);
   for (const step of interaction.steps) {
-    if ("press" in step && step.press !== undefined) await app.press(`id:${step.press}`);
-    else if ("hover" in step) await app.hover(`id:${step.hover}`);
-    else if ("waitFor" in step && step.waitFor !== undefined) await app.waitFor(`id:${step.waitFor}`);
+    if ("press" in step && step.press !== undefined) await app.press(`id:${nativeID(step.press)}`);
+    else if ("hover" in step && step.hover) await app.hover(`id:${nativeID(step.hover)}`);
+    else if ("waitFor" in step && step.waitFor !== undefined) await app.waitFor(`id:${nativeID(step.waitFor)}`);
     else if ("key" in step && step.key !== undefined) {
       const key = step.key === " " ? "space" : step.key === "Enter" ? "return" : step.key.toLowerCase();
       await app.keyboard.press(key);
@@ -54,7 +56,7 @@ describe("ProviderAccountSwitchToggle", () => {
       for (const node of nodes) {
         if (node.text) expect(app.texts()).toContain(node.text);
       }
-      expectHeightsAndFills(app, { nodes });
+      expectHeightsAndFills(app, { nodes: nodes.map(node => ({ ...node, testID: nativeID(node.testID) })) });
     });
 
     test(`the checkbox hover takes React's fill in ${scheme}`, async () => {
@@ -75,7 +77,7 @@ describe("ProviderAccountSwitchToggle", () => {
       expect(row).toMatchObject({ role: "button", disabled, pressed: checked });
       expect(row?.name).toContain(label);
       expect(app.accessibility(`id:${state.id}-checkbox`)).toMatchObject({ role: "checkbox", name: label, disabled, checked });
-      expect(app.accessibility(`id:${state.id}-info`)).toMatchObject({ role: "button", name: infoLabel, disabled: false });
+      expect(app.accessibility(`id:${state.id}-info-trigger`)).toMatchObject({ role: "button", name: infoLabel, disabled: false });
     }
   });
 
@@ -148,8 +150,8 @@ describe("ProviderAccountSwitchToggle", () => {
     test(`${action} opens the right explanation without changing the setting`, async () => {
       const app = await openToggle();
       await play(app, action);
-      expect(app.shows(`id:${id(`${target}-info-tooltip`)} >> text:${text}`)).toBe(true);
-      expect(app.accessibility(`id:${id(`${target}-info`)}`)?.expanded).toBe(true);
+      expect(app.shows(`id:${id(`${target}-info-popup`)} >> text:${text}`)).toBe(true);
+      expect(app.accessibility(`id:${id(`${target}-info-trigger`)}`)?.expanded).toBe(true);
       expect(probeCount(app, `${id(target)}:true`)).toBe(0);
       expect(probeCount(app, `${id(target)}:false`)).toBe(0);
     });
@@ -159,8 +161,8 @@ describe("ProviderAccountSwitchToggle", () => {
     test(`${action} dismisses the explanation`, async () => {
       const app = await openToggle();
       await play(app, action);
-      await app.waitFor(`id:${id("off-info-tooltip")}`, { state: "gone" });
-      expect(app.accessibility(`id:${id("off-info")}`)?.expanded).toBe(false);
+      await app.waitFor(`id:${id("off-info-popup")}`, { state: "gone" });
+      expect(app.accessibility(`id:${id("off-info-trigger")}`)?.expanded).toBe(false);
       expect(probeCount(app, `${id("off")}:true`)).toBe(0);
       expect(probeCount(app, `${id("on")}:false`)).toBe(action === "info-outside" ? 1 : 0);
     });

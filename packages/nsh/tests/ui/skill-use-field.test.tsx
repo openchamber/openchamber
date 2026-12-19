@@ -17,7 +17,10 @@ const tips = {
   off: "Off: agents can't use this skill. Its files stay as they are.",
 };
 const unit = "skill-use-field";
-const a11y = (app: App, id: string) => app.accessibility(`id:${id}`);
+const a11y = (app: App, id: string) => {
+  const group = id.replace(/-(auto|manual|off)$/, "-choices");
+  return app.accessibility(group === id ? `id:${id}` : `id:${group} >> id:${id}`);
+};
 
 function openEnglish(state?: string) {
   return openUnit(unit, { clock: {} }, { locale: "en", state: state ?? "" });
@@ -41,10 +44,14 @@ function expectWrites(app: App, from: string, written: { manual?: boolean; enabl
 
 async function play(app: App, steps: typeof interactions[number]["steps"]) {
   for (const step of steps) {
-    if ("press" in step && step.press) await app.press(`id:${step.press}`);
+    if ("press" in step && step.press) await app.press(`id:${step.press.replace(/-hint-trigger$/, "-trigger")}`);
     else if ("hover" in step && step.hover) await app.hover(`id:${step.hover}`);
     else if ("key" in step && step.key) await app.keyboard.press(step.key.toLowerCase());
-    else if (step.waitFor) await app.waitFor(`id:${step.waitFor}`);
+    else if (step.waitFor) {
+      const part = skillUseFieldOptions.find((option) => step.waitFor?.endsWith(`-${option}-tooltip`));
+      if (part) await app.waitFor(`text:${tips[part]}`);
+      else await app.waitFor(`id:${step.waitFor.replace(/-info-tooltip$/, "-info-popup")}`);
+    }
   }
 }
 
@@ -118,16 +125,16 @@ describe("SkillUseField", () => {
     const from = `${unit}-auto`;
     const app = await openUnit(unit, { platform: "ios", clock: {} }, { locale: "en", state: from });
     await app.longPress(`id:${from}-manual`);
-    await app.waitFor(`id:${from}-manual-tooltip`);
+    await app.waitFor(`text:${tips.manual}`);
     expect(app.texts()).toContain(tips.manual);
     expectSelection(app, from, "auto");
     expectWrites(app, from);
-    await app.waitUntil(() => !app.shows(`id:${from}-manual-tooltip`));
+    await app.waitUntil(() => !app.shows(`text:${tips.manual}`));
     await app.press(`id:${from}-info`);
-    await app.waitFor(`id:${from}-info-tooltip`);
+    await app.waitFor(`id:${from}-info-popup`);
     expect(a11y(app, `${from}-info`)?.expanded).toBe(true);
     await app.press(`id:${from}-info`);
-    await app.waitUntil(() => !app.shows(`id:${from}-info-tooltip`));
+    await app.waitUntil(() => !app.shows(`id:${from}-info-popup`));
     expect(a11y(app, `${from}-info`)?.expanded).toBe(false);
     expectWrites(app, from);
   });
@@ -175,14 +182,14 @@ describe("SkillUseField", () => {
           expectWrites(app, from, { enabled: true });
           break;
         case "skill-use-field-locked-hint-outside-press":
-          await app.waitUntil(() => !app.shows(`id:${from}-manual-tooltip`));
+          await app.waitUntil(() => !app.shows(`text:${tips.manual}`));
           expectSelection(app, from, "auto");
           expectWrites(app, from);
           break;
         case "skill-use-field-info-toggle-closed":
         case "skill-use-field-info-escape":
         case "skill-use-field-info-outside-press":
-          await app.waitUntil(() => !app.shows(`id:${from}-info-tooltip`));
+          await app.waitUntil(() => !app.shows(`id:${from}-info-popup`));
           expect(a11y(app, `${from}-info`)?.expanded).toBe(false);
           expectWrites(app, from);
           break;

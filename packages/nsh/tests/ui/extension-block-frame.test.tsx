@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { EXTENSION_BLOCK_LONG_ANSWER, EXTENSION_BLOCK_RESIZED_HEIGHT, extensionBlockFrameStates } from "../../src/ui/extension-block-frame.states";
@@ -19,7 +20,7 @@ describe("ExtensionBlockFrame", () => {
       for (const { id } of extensionBlockFrameStates) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`React did not capture ${id}`);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

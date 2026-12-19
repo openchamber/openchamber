@@ -1,5 +1,7 @@
+import { useMobileChangesNavigation } from "@/hooks/useMobileChangesNavigation";
 import { host, signal, View } from "nsh";
 
+import { useHook } from "../../src/state/hooks/use-hook";
 import { MobileChangesSurface } from "../../src/ui/mobile-changes-surface";
 import type { MobileChangesModel } from "../../src/ui/mobile-changes-surface";
 import { changesID, changesInputs, fixtureDiff, fixtureHeight, mobileChangesSurfaceStates } from "../../src/ui/mobile-changes-surface.states";
@@ -12,8 +14,24 @@ function ChangesFrame({ state }: { state: ChangesState }) {
   const reviewed = signal<ReadonlySet<string>>(new Set());
   const loaded = signal(false);
   const record = (name: string, ...args: unknown[]) => probe(`${id}:${name}:${JSON.stringify(args)}`)();
+  const navigation = props.initialDiff ? useHook(() => useMobileChangesNavigation({
+    ownerKey: props.rootDirectory,
+    initialDiff: props.initialDiff,
+    visible: !props.closing,
+  })) : null;
+  const unreviewed = signal(false);
   const model: MobileChangesModel = {
     isGitRepo, loadingStatus: state.scenario === "checking", status: isGitRepo ? status : null,
+    get navigation() {
+      if (!navigation) return undefined;
+      const { mode, route, changeMode, setRoute, turnFileRequest } = navigation();
+      return {
+        mode, route, changeMode, setRoute,
+        turnPending: turnFileRequest !== null,
+        unreviewedOnly: unreviewed(),
+        setUnreviewedOnly: unreviewed.set,
+      };
+    },
     onModeChange: (mode) => record("mode", mode),
     onRetryDiscovery: () => record("discover", props.rootDirectory),
     onActivate: (target) => record("activate", target),

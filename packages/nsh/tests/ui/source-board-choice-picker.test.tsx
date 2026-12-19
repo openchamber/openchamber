@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -38,7 +39,7 @@ describe("SourceBoardChoicePicker", () => {
       for (const id of ids) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect(expected?.testID).toBe(id);
-        expect({ id, height: app.layout(byID(id))?.height, fill: app.viewStyle(byID(id))?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(byID(id))?.height, fill: app.viewStyle(byID(id))?.backgroundColor ?? null }, {
           id, height: expected?.bounds.height, fill: expected?.background,
         });
       }

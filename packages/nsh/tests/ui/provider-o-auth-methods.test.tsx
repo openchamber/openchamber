@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { FAILED_MESSAGE, providerOAuthMethodsStates } from "../../src/ui/provider-o-auth-methods.states";
@@ -16,7 +17,7 @@ describe("ProviderOAuthMethods", () => {
       for (const { id: stateID } of states) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === stateID);
         if (!expected) continue;
-        expect({ id: stateID, height: app.layout(`id:${stateID}`)?.height, fill: app.viewStyle(`id:${stateID}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id: stateID, height: app.layout(`id:${stateID}`)?.height, fill: app.viewStyle(`id:${stateID}`)?.backgroundColor ?? null }, {
           id: stateID, height: expected.bounds.height, fill: expected.background,
         });
       }

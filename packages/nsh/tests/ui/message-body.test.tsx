@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import reactDark from "../../units/message-body/react.dark.layout.json";
@@ -15,8 +16,7 @@ describe("MessageBody", () => {
       const layout = react.nodes.find((node: { testID: string | null }) => node.testID === id);
       if (!layout) throw new Error(`Missing React layout for ${id}`);
       expect(app.count(`id:${id}`)).toBe(1);
-      expect({ height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null })
-        .toEqual({ height: layout.bounds.height, fill: layout.background });
+      expectReactBox({ id: layout?.testID, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id: layout?.testID, height: layout.bounds.height, fill: layout.background });
       expect(app.texts()).toContain("Show the current project.");
     });
   }

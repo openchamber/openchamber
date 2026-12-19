@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -195,7 +196,7 @@ describe("DropdownMenu", () => {
       for (const node of reference[scheme].nodes) {
         if (POPUPS.has(node.testID)) continue;
         const layout = app.layout(`id:${node.testID}`);
-        expect({ id: node.testID, height: layout?.height }).toEqual({ id: node.testID, height: node.bounds.height });
+        expectReactBox({ id: node.testID, height: layout?.height }, { id: node.testID, height: node.bounds.height });
         if (!SUBMENU_ITEMS.has(node.testID)) expect({ id: node.testID, y: layout?.y }).toEqual({ id: node.testID, y: node.bounds.y });
         expect({ id: node.testID, fill: fill(app, node.testID) }).toEqual({ id: node.testID, fill: node.background });
       }

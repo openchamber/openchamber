@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -12,8 +13,8 @@ describe("UsageStatsView", () => {
       const app = await openUnit("usage-stats-view", { colorScheme: scheme });
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === "usage-view");
       if (!expected) return;
-      expect({ height: app.layout("id:usage-view")?.height, fill: app.viewStyle("id:usage-view")?.backgroundColor ?? null }).toEqual({
-        height: expected.bounds.height, fill: expected.background,
+      expectReactBox({ id: expected?.testID, height: app.layout("id:usage-view")?.height, fill: app.viewStyle("id:usage-view")?.backgroundColor ?? null }, {
+        id: expected?.testID, height: expected.bounds.height, fill: expected.background,
       });
     });
   }

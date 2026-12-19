@@ -1,3 +1,5 @@
+import { expectReactText } from "../helpers/react-text";
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -18,10 +20,10 @@ describe("ProjectNotesTodoPanel", () => {
         const node = react.nodes.find((item: { testID: string | null }) => item.testID === id);
         expect(node).toBeDefined();
         if (!node) continue;
-        expect(app.layout(`id:${id}`)?.height).toBe(node.bounds.height);
+        expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: node.bounds.height });
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(node.background);
       }
-      for (const item of react.nodes) if (item.text) expect(app.texts()).toContain(item.text);
+      for (const item of react.nodes) if (item.text) expectReactText(app.texts(), item.text);
     });
   }
 

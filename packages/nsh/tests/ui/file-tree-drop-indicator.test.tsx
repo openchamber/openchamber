@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { fileTreeDropIndicatorStates } from "../../src/ui/file-tree-drop-indicator.states";
@@ -25,11 +26,11 @@ describe("FileTreeDropIndicator", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expect({
+        expectReactBox({
           id,
           height: app.layout(`id:${id}`)?.height,
           fill: premultipliedFill(app.viewStyle(`id:${id}`)?.backgroundColor ?? null),
-        }).toEqual({
+        }, {
           id, height: expected.bounds.height, fill: premultipliedFill(expected.background),
         });
       }

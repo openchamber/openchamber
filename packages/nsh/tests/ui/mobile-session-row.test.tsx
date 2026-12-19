@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -22,7 +23,7 @@ describe("MobileSessionRow", () => {
         const expected = reference.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`Missing React row ${id}`);
         expect(app.count(`id:${id}`)).toBe(1);
-        expect(bounds(app, id).height).toBe(expected.bounds.height);
+        expectReactBox({ id: expected?.testID, height: bounds(app, id).height }, { id: expected?.testID, height: expected.bounds.height });
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected.background);
         if (swipe !== "renaming") {
           const title = reference.nodes.find((node: { testID: string | null }) => node.testID === `${id}-title`);

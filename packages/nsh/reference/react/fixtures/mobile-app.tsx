@@ -49,6 +49,7 @@ function Scene({ state }: { state: MobileFixture }) {
     initializeRuntimeEndpoint({ apiBaseUrl: path, runtimeKey: `fixture-${state.name}` });
     window.fetch = async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+      if (url.pathname.endsWith("/event")) return new Response(new ReadableStream(), { headers: { "content-type": "text/event-stream" } });
       if (url.pathname === "/health" || url.pathname === "/auth/session") {
         if (state.waiting || (state.endpoint && !state.connected)) return new Promise<Response>(() => {});
         return state.connected ? Response.json({ ok: true, authenticated: true }) : Response.json({ error: "Offline" }, { status: 503 });
@@ -111,7 +112,7 @@ function Scene({ state }: { state: MobileFixture }) {
   return <div data-testid={`${ID}-frame`} dir={state.rtl ? "rtl" : "ltr"} style={{ width: state.width, height: state.height, display: "flex", flexDirection: "column" }}>
     {state.connected || state.reconnecting ? <div style={{ display: "flex", gap: 4 }}>
       <Button size="xs" data-testid={`${ID}-sessions`} onClick={() => app.current?.querySelector<HTMLButtonElement>(`button[aria-label="${t("mobile.sessions.openSheetAria")}"]`)?.click()}>Open sessions</Button>
-      <Button size="xs" data-testid={`${ID}-workspace`} onClick={() => openMobileWorkspace({ tab: "files" })}>Open workspace</Button>
+      <Button size="xs" data-testid={`${ID}-open-workspace`} onClick={() => openMobileWorkspace({ tab: "files" })}>Open workspace</Button>
       <Button size="xs" data-testid={`${ID}-settings`} onClick={() => useUIStore.getState().setSettingsDialogOpen(true)}>Open settings</Button>
     </div> : null}
     <div ref={app} style={{ flex: 1, minHeight: 0 }}>{ready ? <MobileApp apis={api} /> : null}</div>

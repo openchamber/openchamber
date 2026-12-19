@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import reactDark from "../../units/browser-pane/react.dark.layout.json";
@@ -11,7 +12,7 @@ describe("BrowserPane", () => {
       const app = await openUnit("browser-pane", { colorScheme: scheme });
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === `${BROWSER_PANE_ID}-frame`);
       if (!expected) return;
-      expect(app.layout(`id:${BROWSER_PANE_ID}-frame`)?.height).toBe(expected.bounds.height);
+      expectReactBox({ id: expected?.testID, height: app.layout(`id:${BROWSER_PANE_ID}-frame`)?.height }, { id: expected?.testID, height: expected.bounds.height });
     });
   }
 

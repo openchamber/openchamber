@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -46,7 +47,7 @@ describe("TerminalTabRenameDialog", () => {
         const testID = `${base}${suffix}`;
         const expected = nodes.find((node) => node.testID === testID);
         if (!expected) throw new Error(`React reference is missing ${testID}`);
-        expect({ testID, height: app.layout(id(testID))?.height, fill: app.viewStyle(id(testID))?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ testID, height: app.layout(id(testID))?.height, fill: app.viewStyle(id(testID))?.backgroundColor ?? null }, {
           testID, height: expected.bounds.height, fill: expected.background,
         });
         if (expected.text && suffix !== "-field" && suffix !== "-close") expect(texts).toContain(expected.text);

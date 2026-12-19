@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -15,7 +16,7 @@ describe("AgentsSidebar", () => {
       for (const id of ["agents-mixed", "agents-mixed-header", "agents-mixed-create", "agents-mixed-agent-build", "agents-mixed-agent-review", "agents-mixed-enable-older"]) {
         const node = react.nodes.find((entry: { testID: string | null }) => entry.testID === id);
         if (!node) throw new Error(`Missing React measurement for ${id}`);
-        expect({ height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({ height: node.bounds.height, fill: node.background });
+        expectReactBox({ id: node?.testID, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id: node?.testID, height: node.bounds.height, fill: node.background });
       }
       for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
     });

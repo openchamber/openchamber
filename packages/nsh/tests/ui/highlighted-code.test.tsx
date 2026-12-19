@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { highlightedCodeStates } from "../../src/ui/highlighted-code.states";
@@ -14,7 +15,7 @@ describe("HighlightedCode", () => {
       for (const { id } of highlightedCodeStates) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect({ id, tagged: expected !== undefined }).toEqual({ id, tagged: true });
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id,
           height: expected!.bounds.height,
           fill: expected!.background,

@@ -38,7 +38,7 @@ describe("SessionSwitcherDropdown", () => {
         const expected = referenceNode(scheme, part);
         const actual = app.layout(id(part));
         if (!actual) throw new Error(`NSH fixture is missing ${part}`);
-        expect(Math.abs(actual.height - expected.bounds.height) <= 1).toBe(true);
+        expect(Math.abs(actual.height - expected.bounds.height) < 1).toBe(true);
         expect(Math.abs(actual.width - expected.bounds.width) <= 1).toBe(true);
         expect(fill(app, part)).toBe(expected.background);
       }

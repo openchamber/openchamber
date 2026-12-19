@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { pluginPaneStates } from "../../src/ui/plugin-pane.states";
@@ -20,7 +21,7 @@ describe("PluginPane", () => {
             continue;
           }
           compared++;
-          expect({ testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
             testID,
             height: expected.bounds.height,
             fill: expected.background,

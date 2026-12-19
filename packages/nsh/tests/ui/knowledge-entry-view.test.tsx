@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -46,7 +47,7 @@ describe("KnowledgeEntryView", () => {
           const expected = nodes.find((node) => node.testID === part);
           expect(expected).toBeDefined();
           expect(app.count(`id:${part}`)).toBe(1);
-          expect({ id: part, height: app.layout(`id:${part}`)?.height, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id: part, height: app.layout(`id:${part}`)?.height, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, {
             id: part, height: expected?.bounds.height, fill: expected?.background,
           });
         }

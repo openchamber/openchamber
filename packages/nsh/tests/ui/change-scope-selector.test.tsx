@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -66,8 +67,8 @@ describe("ChangeScopeSelector", () => {
         for (const name of [state.id, `${state.id}-frame`]) {
           const expected = referenceNodes(scheme).find((node) => node.testID === name);
           if (!expected) throw new Error(`Missing React reference node: ${name}`);
-          expect({ name, height: app.layout(id(name))?.height, fill: fill(app, name) }).toEqual({
-            name, height: expected.bounds.height, fill: expected.background,
+          expectReactBox({ id: expected?.testID, name, height: app.layout(id(name))?.height, fill: fill(app, name) }, {
+            id: expected?.testID, name, height: expected.bounds.height, fill: expected.background,
           });
           if (expected.text) expect(app.texts()).toContain(expected.text);
         }

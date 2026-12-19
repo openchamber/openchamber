@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { PROBE_KEY } from "../../harness/probe";
@@ -17,7 +18,7 @@ describe("VoiceSettings", () => {
       for (const reference of references) {
         const state = reference.testID ?? "voice-settings-off";
         const app = await openUnit("voice-settings", { colorScheme }, { state });
-        expect(app.layout(`id:${state}`)?.height).toBe(reference.bounds.height);
+        expectReactBox({ id: state, height: app.layout(`id:${state}`)?.height }, { id: state, height: reference.bounds.height });
         expect(app.viewStyle(`id:${state}`)?.backgroundColor ?? null).toBe(reference.background);
       }
     });

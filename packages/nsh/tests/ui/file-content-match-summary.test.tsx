@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { fileContentMatchSummaryStates } from "../../src/ui/file-content-match-summary.states";
@@ -25,7 +26,7 @@ describe("FileContentMatchSummary", () => {
           const expected = nodes.find((node) => node.testID === testID);
           expect(expected?.testID).toBe(testID);
           expect(app.count(selector)).toBe(1);
-          expect(app.layout(selector)?.height).toBe(expected?.bounds.height);
+          expectReactBox({ id: expected?.testID, height: app.layout(selector)?.height }, { id: expected?.testID, height: expected?.bounds.height });
           expect(app.viewStyle(selector)?.backgroundColor ?? null).toBe(expected?.background);
           if (expected?.text) expect(texts).toContain(expected.text);
         }
@@ -38,16 +39,17 @@ describe("FileContentMatchSummary", () => {
       const cut = "id:file-content-match-summary-cut-start";
       const preview = `${base}-preview`;
       const plain = app.spanStyle(`${preview} >> text:return`);
-      const matched = app.spanStyle(`${preview} >> text:needle`);
+      const matched = app.spanStyle(`${preview} >> text:needle >> nth=0`);
+      expect(app.spanStyle(`${preview} >> text:needle >> nth=1`).backgroundColor).toBe(matched.backgroundColor);
 
       expect(app.texts()).toContain("return needle + needle;");
       expect(app.texts()).toContain("…cache.get(key) ?? fallback;");
-      expect(matched.color).toBe(app.spanStyle(`${base}-name`).color);
-      expect(plain.color).toBe(app.spanStyle(`${base}-line`).color);
+      expect(matched.color).toBe(app.spanStyle(`${base}-name >> text:search.ts`).color);
+      expect(plain.color).toBe(app.spanStyle(`${base}-line >> text:42`).color);
       expect(plain.backgroundColor ?? null).toBeNull();
       expect(matched.backgroundColor).toBe(scheme === "light" ? "#b3501840" : "#db7c4840");
       expect(app.spanStyle(`${cut}-preview >> text:fallback`).backgroundColor).toBe(matched.backgroundColor);
-      expect(app.spanStyle("id:file-content-match-summary-root-file-preview").backgroundColor ?? null).toBeNull();
+      expect(app.spanStyle("id:file-content-match-summary-root-file-preview >> text:Project documentation").backgroundColor ?? null).toBeNull();
     });
   }
 

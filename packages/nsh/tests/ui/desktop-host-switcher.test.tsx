@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { desktopHostSwitcherStates } from "../../src/ui/desktop-host-switcher.states";
@@ -19,7 +20,7 @@ describe("DesktopHostSwitcherDialog", () => {
           const testID = `${state}${part}`;
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);
           if (!expected) continue;
-          expect({ testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
             testID, height: expected.bounds.height, fill: expected.background,
           });
         }

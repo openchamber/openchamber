@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { sessionActivityDurationStates } from "../../src/ui/session-activity-duration.states";
@@ -30,7 +31,7 @@ describe("SessionActivityDuration", () => {
         expect(expected).toBeDefined();
         if (!expected) continue;
         expect(app.count(selector)).toBe(1);
-        expect({ id, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
         expect(expected.text).toBeTruthy();

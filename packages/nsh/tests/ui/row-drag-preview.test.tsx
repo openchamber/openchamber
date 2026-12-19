@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { rowDragPreviewStates } from "../../src/ui/row-drag-preview.states";
@@ -26,8 +27,7 @@ describe("RowDragPreview", () => {
         for (const part of [id, `${id}-copy`, `${id}-tint`]) {
           const expected = referenceNode(react.nodes, part);
           const selector = `id:${part}`;
-          expect({ id: part, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null })
-            .toEqual({ id: part, height: expected.bounds.height, fill: expected.background });
+          expectReactBox({ id: part, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id: part, height: expected.bounds.height, fill: expected.background });
         }
       }
     });

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -83,7 +84,7 @@ describe("ThinkingPill", () => {
       for (const id of ids) {
         const expected = referenceNode(react.nodes, id);
         if (!expected) throw new Error(`React did not render ${id}`);
-        expect({ id, height: app.layout(selector(id))?.height, fill: fill(app, id) }).toEqual({
+        expectReactBox({ id, height: app.layout(selector(id))?.height, fill: fill(app, id) }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
         if (expected.text) expect(app.texts()).toContain(expected.text);

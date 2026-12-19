@@ -38,7 +38,7 @@ describe("OutboundProxySettings", () => {
           expect(expected?.testID).toBe(id);
           expect(app.count(`id:${id}`)).toBe(1);
           const height = app.layout(`id:${id}`)?.height ?? NaN;
-          expect(Math.abs(height - (expected?.bounds.height ?? NaN))).toBeLessThanOrEqual(1);
+          expect(Math.abs(height - (expected?.bounds.height ?? NaN))).toBeLessThan(1);
           expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected?.background);
           if (expected?.text) expect(texts).toContain(expected.text);
         }

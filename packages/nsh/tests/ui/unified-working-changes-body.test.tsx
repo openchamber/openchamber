@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 import { workingEntryKey } from "@/components/views/git/workingEntry";
 
@@ -19,7 +20,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
       expect(node).toBeDefined();
       const actual = app.layout(`id:${id}`);
       expect(actual).not.toBeNull();
-      expect(actual?.height).toBe(node?.bounds.height);
+      expectReactBox({ id: node?.testID, height: actual?.height }, { id: node?.testID, height: node?.bounds.height });
     }
   });
 }

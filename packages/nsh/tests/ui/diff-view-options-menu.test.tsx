@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -35,7 +36,7 @@ describe("DiffViewOptionsMenu", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`Missing React options trigger: ${id}`);
         expect(app.count(`id:${id}`)).toBe(1);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

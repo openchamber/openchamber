@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { toolPartDiffPreviewStates } from "../../src/ui/tool-part-diff-preview.states";
@@ -39,7 +40,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
     for (const node of reference.nodes) {
       const selector = `id:${node.testID}`;
       expect({ id: node.testID, count: app.count(selector) }).toEqual({ id: node.testID, count: 1 });
-      expect({ id: node.testID, height: app.layout(selector)?.height }).toEqual({
+      expectReactBox({ id: node.testID, height: app.layout(selector)?.height }, {
         id: node.testID,
         height: node.bounds.height,
       });

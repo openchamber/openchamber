@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
@@ -18,11 +19,11 @@ describe("MobileSessionMetadataButton", () => {
         for (const testID of parts) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);
           if (!expected) throw new Error(`The React fixture did not render ${testID}`);
-          expect({
+          expectReactBox({
             testID,
             height: app.layout(`id:${testID}`)?.height,
             fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null,
-          }).toEqual({ testID, height: expected.bounds.height, fill: expected.background });
+          }, { testID, height: expected.bounds.height, fill: expected.background });
         }
       }
     });

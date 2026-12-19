@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { usageProgressBarStates } from "../../src/ui/usage-progress-bar.states";
@@ -21,11 +22,11 @@ describe("UsageProgressBar", () => {
         for (const part of [id, `${id}-fill`]) {
           const expected = nodes.find((node) => node.testID === part);
           if (!expected) throw new Error(`Missing React reference node: ${part}`);
-          expect({
+          expectReactBox({
             id: part,
             height: app.layout(`id:${part}`)?.height,
             fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null,
-          }).toEqual({ id: part, height: expected.bounds.height, fill: expected.background });
+          }, { id: part, height: expected.bounds.height, fill: expected.background });
         }
       }
     });

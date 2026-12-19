@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { OpenOptions } from "nsh/test";
 
@@ -35,7 +36,7 @@ describe("RepositoryConfigurationDialog", () => {
       for (const id of [wide, ...["backdrop", "header", "title", "description", "footer", "close", "settings", "close-icon", "trigger"].map((part) => `${wide}-${part}`)]) {
         const node = nodes.find((part) => part.testID === id);
         expect(node).toBeDefined();
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: node?.bounds.height, fill: node?.background,
         });
       }

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -16,7 +17,7 @@ describe("OpenChamberPage", () => {
       const node = react.nodes.find((item: { testID: string | null }) => item.testID === root);
       expect(node).toBeDefined();
       if (!node) return;
-      expect(app.layout(`id:${root}`)?.height).toBe(node.bounds.height);
+      expectReactBox({ id: root, height: app.layout(`id:${root}`)?.height }, { id: root, height: node.bounds.height });
       expect(app.viewStyle(`id:${root}`)?.backgroundColor ?? null).toBe(node.background);
       for (const item of react.nodes) if (item.text && item.text !== t("settings.page.git.title")) expect(app.texts()).toContain(item.text);
     });

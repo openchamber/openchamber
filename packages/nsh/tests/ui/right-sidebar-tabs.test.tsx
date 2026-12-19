@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { rawPlan } from "../../src/ui/right-sidebar-tabs.states";
@@ -17,7 +18,7 @@ for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as co
       if (!node) throw new Error(`React did not draw ${id}`);
       const actual = app.layout(`id:${id}`);
       expect(actual).not.toBeNull();
-      expect(actual?.height).toBe(node.bounds.height);
+      expectReactBox({ id: node?.testID, height: actual?.height }, { id: node?.testID, height: node.bounds.height });
       expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(node.background);
     }
   });

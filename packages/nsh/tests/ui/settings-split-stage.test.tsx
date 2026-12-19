@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { settingsSplitStageStates, settingsSplitStageTranslatedText } from "../../src/ui/settings-split-stage.states";
@@ -17,11 +18,11 @@ describe("SettingsSplitStage", () => {
       for (const { id } of settingsSplitStageStates) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`React did not capture ${id}`);
-        expect({
+        expectReactBox({
           id,
           height: app.layout(`id:${id}`)?.height,
           fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null,
-        }).toEqual({
+        }, {
           id,
           height: expected.bounds.height,
           fill: expected.background,

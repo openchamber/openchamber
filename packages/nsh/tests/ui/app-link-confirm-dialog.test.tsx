@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { appLinkConfirmDialogStates, appLinkConfirmFixtureRequest } from "../../src/ui/app-link-confirm-dialog.states";
@@ -31,7 +32,7 @@ describe("AppLinkConfirmDialog", () => {
         const layout = app.layout(`id:${node.testID}`);
         expect(app.count(`id:${node.testID}`)).toBe(1);
         expect(layout).not.toBeNull();
-        expect(Math.abs((layout?.height ?? 0) - node.bounds.height)).toBeLessThanOrEqual(1);
+        expectReactBox({ id: node?.testID, height: layout?.height }, { id: node?.testID, height: node.bounds.height });
         expect({ id: node.testID, fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null }).toEqual({
           id: node.testID, fill: node.background,
         });

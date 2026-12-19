@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -54,7 +55,7 @@ describe("PhoneDeviceRequests", () => {
           const expected = nodes.find((node) => node.testID === target);
           expect(expected).toBeDefined();
           expect(app.count(`id:${target}`)).toBe(1);
-          expect(app.layout(`id:${target}`)?.height).toBe(expected?.bounds.height);
+          expectReactBox({ id: target, height: app.layout(`id:${target}`)?.height }, { id: target, height: expected?.bounds.height });
           expect(app.viewStyle(`id:${target}`)?.backgroundColor ?? null).toBe(expected?.background);
         }
       }

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { sessionReadMenuItemStates, sessionReadShortcutStates } from "../../src/ui/session-read-menu-item.states";
@@ -38,7 +39,7 @@ describe("SessionReadMenuItem", () => {
       for (const id of visible) {
         const expected = nodes.find((node) => node.testID === id);
         expect(expected?.testID).toBe(id);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected?.bounds.height, fill: expected?.background,
         });
         expect(expected?.text).toBeTruthy();

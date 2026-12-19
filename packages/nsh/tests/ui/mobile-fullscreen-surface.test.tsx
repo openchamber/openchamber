@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { mobileFullscreenSurfaceStates } from "../../src/ui/mobile-fullscreen-surface.states";
@@ -32,7 +33,7 @@ describe("MobileFullscreenSurface", () => {
       expect(react.nodes.some((node: ReferenceRow) => node.testID === fullscreen)).toBe(true);
       expect(react.nodes.some((node: ReferenceRow) => node.testID === `${fullscreen}-title` && Boolean(node.text))).toBe(true);
       for (const node of react.nodes) {
-        expect({ id: node.testID, height: app.layout(`id:${node.testID}`)?.height, fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id: node.testID, height: app.layout(`id:${node.testID}`)?.height, fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null }, {
           id: node.testID, height: node.bounds.height, fill: node.background,
         });
       }

@@ -55,7 +55,10 @@ describe("MachineWorkDialogs", () => {
         if (state.locale === "ar") {
           expect(app.accessibility("role:dialog")?.name).toContain(state.props.open.label);
           expect(app.texts()).toContain(rtlEmptyMachines);
-          expect(app.accessibility(button("إغلاق"))).toMatchObject({ role: "button", name: "إغلاق", disabled: false });
+          expect(app.count(button("إغلاق"))).toBe(2);
+          for (const index of [0, 1]) {
+            expect(app.accessibility(`${button("إغلاق")} >> nth=${index}`)).toMatchObject({ role: "button", name: "إغلاق", disabled: false });
+          }
         } else {
           expect(app.accessibility(dialog(projectTitle))?.name).toBe(projectTitle);
           expect(app.texts()).toContain(emptyMachines);
@@ -107,8 +110,8 @@ describe("MachineWorkDialogs", () => {
     await expect(app.press(button("Move"))).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     expect(closeCount(app)).toBe(0);
     expect(app.texts()).toContain(moveRequest.title);
-    expect(app.accessibility(button("Close"))).toMatchObject({ role: "button", name: "Close", disabled: false });
-    await app.press(button("Close"));
+    expect(app.accessibility("id:move-session-close")).toMatchObject({ role: "button", name: "Close", disabled: false });
+    await app.press("id:move-session-close");
     await app.waitFor(dialog(moveTitle), { state: "gone" });
     expect(closeCount(app)).toBe(1);
   });

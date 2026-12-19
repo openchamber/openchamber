@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -53,11 +54,11 @@ describe("FileTreeSearchField", () => {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);
           if (!expected) throw new Error(`Missing React file search fixture ${testID}`);
           const paintID = part === "-input" ? `${id}-surface` : testID;
-          expect({
+          expectReactBox({
             testID,
             height: app.layout(`id:${testID}`)?.height,
             fill: app.viewStyle(`id:${paintID}`)?.backgroundColor ?? null,
-          }).toEqual({ testID, height: expected.bounds.height, fill: expected.background });
+          }, { testID, height: expected.bounds.height, fill: expected.background });
         }
       }
     });
@@ -71,8 +72,8 @@ describe("FileTreeSearchField", () => {
 
   test("names every available control and leaves unavailable actions out of the focus order", async () => {
     const app = await openField();
-    expect(app.accessibility("label:Пошук файлів...")).toMatchObject({ role: "textbox", name: "Пошук файлів..." });
-    expect(app.accessibility("label:Пошук у файлах...")).toMatchObject({ role: "textbox", name: "Пошук у файлах..." });
+    expect(app.accessibility(selector("names", "input"))).toMatchObject({ role: "textbox", name: "Пошук файлів..." });
+    expect(app.accessibility(selector("contents", "input"))).toMatchObject({ role: "textbox", name: "Пошук у файлах..." });
     expect(app.accessibility(selector("names", "mode"))).toMatchObject({ role: "button", name: "Режим пошуку" });
     expect(app.accessibility(selector("contents-query", "regex"))).toMatchObject({
       role: "button", name: "Використовувати регулярний вираз", pressed: "false",

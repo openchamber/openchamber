@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { findCurrentRowIndex } from "@/apps/mobileSidebar/mobileCurrentRow";
@@ -22,7 +23,7 @@ for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as co
         if (!expected) throw new Error(`React did not draw ${id}`);
         const layout = app.layout(`id:${id}`);
         expect(layout).not.toBeNull();
-        expect(layout?.height).toBe(expected.bounds.height);
+        expectReactBox({ id: expected?.testID, height: layout?.height }, { id: expected?.testID, height: expected.bounds.height });
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected.background);
       }
     }

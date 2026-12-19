@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, open, test } from "nsh/test";
 
 import { inlineCommentCardStates } from "../../src/ui/inline-comment-card.states";
@@ -26,7 +27,7 @@ describe("InlineCommentCard", () => {
         expect(expected).toBeDefined();
         const box = app.layout(selector(id));
         expect(box).not.toBeNull();
-        expect(Math.abs((box?.height ?? 0) - expected.bounds.height)).toBeLessThanOrEqual(1);
+        expectReactBox({ id: expected?.testID, height: box?.height }, { id: expected?.testID, height: expected.bounds.height });
         expect(app.viewStyle(selector(id))?.backgroundColor ?? null).toBe(expected.background);
       }
     });

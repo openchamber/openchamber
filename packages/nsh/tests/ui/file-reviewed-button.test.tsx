@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { fileReviewedButtonStates, longReviewShortcut, reviewShortcut } from "../../src/ui/file-reviewed-button.states";
@@ -19,12 +20,12 @@ describe("FileReviewedButton", () => {
         for (const testID of [id, `${id}-frame`]) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);
           expect(expected).toBeDefined();
-          expect({
+          expectReactBox({
             testID,
             count: app.count(`id:${testID}`),
             height: app.layout(`id:${testID}`)?.height,
             fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null,
-          }).toEqual({ testID, count: 1, height: expected?.bounds.height, fill: expected?.background });
+          }, { testID, count: 1, height: expected?.bounds.height, fill: expected?.background });
         }
       }
     });

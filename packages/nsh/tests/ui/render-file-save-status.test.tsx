@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -13,7 +14,7 @@ describe("renderFileSaveStatus", () => {
       for (const state of fileSaveStates) {
         const expectedFrame = react.nodes.find((node: { testID: string | null }) => node.testID === `${state.id}-frame`);
         if (!expectedFrame) throw new Error(`Missing React fixture frame for ${state.id}`);
-        expect(app.layout(`id:${state.id}-frame`)?.height).toBe(expectedFrame.bounds.height);
+        expectReactBox({ id: expectedFrame?.testID, height: app.layout(`id:${state.id}-frame`)?.height }, { id: expectedFrame?.testID, height: expectedFrame.bounds.height });
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === state.id);
         if (state.branch === "empty") {
           expect(expected).toBeUndefined();
@@ -21,7 +22,7 @@ describe("renderFileSaveStatus", () => {
           continue;
         }
         if (!expected) throw new Error(`Missing React status for ${state.id}`);
-        expect({ height: app.layout(`id:${state.id}`)?.height, fill: app.viewStyle(`id:${state.id}`)?.backgroundColor ?? null }).toEqual({ height: expected.bounds.height, fill: expected.background });
+        expectReactBox({ id: expected?.testID, height: app.layout(`id:${state.id}`)?.height, fill: app.viewStyle(`id:${state.id}`)?.backgroundColor ?? null }, { id: expected?.testID, height: expected.bounds.height, fill: expected.background });
       }
       for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
     });

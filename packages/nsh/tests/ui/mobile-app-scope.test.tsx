@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { mobileAppScopeStates } from "../../src/ui/mobile-app-scope.states";
@@ -18,7 +19,7 @@ describe("MobileAppScope", () => {
         for (const part of parts) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === part);
           expect(expected).toBeDefined();
-          expect({ id: part, height: app.layout(`id:${part}`)?.height, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id: part, height: app.layout(`id:${part}`)?.height, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, {
             id: part, height: expected?.bounds.height, fill: expected?.background,
           });
         }

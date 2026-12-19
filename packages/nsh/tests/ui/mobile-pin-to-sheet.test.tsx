@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 import { DEFAULT_PIN_LIST } from "@/lib/sidebarSections";
@@ -31,11 +32,11 @@ async function openState(state: MobilePinToSheetState, colorScheme: "light" | "d
 }
 
 function expectBox(app: App, id: string, expected: ReferenceNode) {
-  expect({
+  expectReactBox({
     id,
     height: app.layout(`id:${id}`)?.height,
     fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null,
-  }).toEqual({ id, height: expected.bounds.height, fill: expected.background });
+  }, { id, height: expected.bounds.height, fill: expected.background });
 }
 
 const expectedCalls = {

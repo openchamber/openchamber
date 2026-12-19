@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { literal } from "../helpers/selector";
 
@@ -25,7 +26,7 @@ describe("TrackerProjectMapping", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }
@@ -79,7 +80,7 @@ describe("TrackerProjectMapping", () => {
     const app = await openUnit("tracker-project-mapping");
     await app.waitUntil(() => app.shows(`id:${MAPPED}`));
     await app.press(`id:${MAPPED}-default`);
-    await app.press("text:Marketing site redesign with the new pricing pages");
+    await app.press("role:option[Marketing site redesign with the new pricing pages]");
     await app.waitUntil(() => probeCount(app, `${MAPPED}:save-state:saved`) === 1);
     expect(probeCount(app, `${MAPPED}:set:/Users/dev/projects/a-very-long-project-folder-name-for-the-marketing-site-redesign:c1=/Users/dev/projects/openchamber,c3=/Users/dev/projects/archived-ops`)).toBe(1);
     expect(probeCount(app, `${MAPPED}:save-state:saving`)).toBe(1);
@@ -89,7 +90,7 @@ describe("TrackerProjectMapping", () => {
     const app = await openUnit("tracker-project-mapping");
     await app.waitUntil(() => app.shows(`id:${MAPPED}`));
     await app.press(`id:${MAPPED}-container-c1`);
-    await app.press(`text:${template(linear.containerUseDefault)}`);
+    await app.press(`role:option[${template(linear.containerUseDefault)}]`);
     await app.waitUntil(() => probeCount(app, `${MAPPED}:save-state:saved`) === 1);
     expect(probeCount(app, `${MAPPED}:set:/Users/dev/projects/openchamber:c3=/Users/dev/projects/archived-ops`)).toBe(1);
   });
@@ -98,7 +99,7 @@ describe("TrackerProjectMapping", () => {
     const app = await openUnit("tracker-project-mapping", {}, { save: "fail" });
     await app.waitUntil(() => app.shows(`id:${MAPPED}`));
     await app.press(`id:${MAPPED}-default`);
-    await app.press(`text:${template(linear.defaultProjectNone)}`);
+    await app.press(`role:option[${template(linear.defaultProjectNone)}]`);
     await app.waitUntil(() => probeCount(app, `${MAPPED}:save-state:error`) === 1);
     expect(app.shows(`id:${MAPPED}-default >> text:OpenChamber`)).toBe(true);
   });

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import reactDark from "../../units/main-layout/react.dark.layout.json";
@@ -14,7 +15,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     const app = await openUnit("main-layout", { colorScheme, width: 1160, height: 740 });
     const node = reference.nodes.find((item: { testID: string | null }) => item.testID === "main-layout");
     expect(!!node).toBe(true);
-    expect(app.layout("id:main-layout")?.height).toBe(node?.bounds.height);
+    expectReactBox({ id: node?.testID, height: app.layout("id:main-layout")?.height }, { id: node?.testID, height: node?.bounds.height });
     expect(app.viewStyle("id:main-layout")?.backgroundColor).toBe(node?.background);
     expect(reference.nodes.some((item: { text?: string }) => item.text === "Select session")).toBe(true);
     expect(app.texts()).toContain("Select session");

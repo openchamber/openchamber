@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { mcpSkillsCheckboxStates } from "../../src/ui/mcp-skills-checkbox.states";
@@ -43,11 +44,11 @@ describe("McpSkillsCheckbox", () => {
         for (const part of parts) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === part);
           if (!expected) throw new Error(`Missing React reference node: ${part}`);
-          expect({
+          expectReactBox({
             id: part,
             height: app.layout(`id:${part}`)?.height,
             fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null,
-          }).toEqual({ id: part, height: expected.bounds.height, fill: expected.background });
+          }, { id: part, height: expected.bounds.height, fill: expected.background });
         }
       }
       const texts = app.texts();

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { getToolDisplayName } from "../../src/ui/permission-tool-presentation";
@@ -23,11 +24,11 @@ describe("Permission tool presentation", () => {
           const expected = nodes.find((node) => node.testID === testID);
           const native = app.layout(`id:${testID}`);
           if (!expected || !native) throw new Error(`Expected ${testID} in both fixtures`);
-          expect({
+          expectReactBox({
             testID,
             height: native.height,
             fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null,
-          }).toEqual({ testID, height: expected.bounds.height, fill: expected.background });
+          }, { testID, height: expected.bounds.height, fill: expected.background });
           if (testID.endsWith("-icon")) expect(native.width).toBe(expected.bounds.width);
         }
       }

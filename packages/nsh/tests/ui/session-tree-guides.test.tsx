@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { sessionTreeGuideStates } from "../../src/ui/session-tree-guides.states";
@@ -72,7 +73,7 @@ describe("SessionTreeGuides", () => {
         expect(layout).not.toBe(null);
         if (!layout) continue;
         if (node.text !== null) {
-          expect({ id: node.testID, y: layout.y, height: layout.height }).toEqual({
+          expectReactBox({ id: node.testID, y: layout.y, height: layout.height }, {
             id: node.testID,
             y: node.bounds.y,
             height: node.bounds.height,

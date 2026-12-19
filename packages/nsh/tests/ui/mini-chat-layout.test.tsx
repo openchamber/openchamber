@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -16,7 +17,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     const app = await openUnit("mini-chat-layout", { colorScheme });
     const node = reference.nodes.find((item: { testID: string | null }) => item.testID === "mini-chat-layout");
     expect(!!node).toBe(true);
-    expect(app.layout("id:mini-chat-layout")?.height).toBe(node?.bounds.height);
+    expectReactBox({ id: node?.testID, height: app.layout("id:mini-chat-layout")?.height }, { id: node?.testID, height: node?.bounds.height });
     expect(app.viewStyle("id:mini-chat-layout")?.backgroundColor ?? null).toBe(node?.background ?? null);
     const label = t("miniChat.unavailable.title");
     expect(reference.nodes.some((item: { text?: string }) => item.text === label)).toBe(true);

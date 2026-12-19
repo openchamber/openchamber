@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -55,7 +56,7 @@ describe("SavedSecretsList", () => {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);
           if (!expected) throw new Error(`Missing React layout for ${testID}`);
           const selector = `id:${testID}`;
-          expect({ testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
             testID, height: expected.bounds.height, fill: expected.background,
           });
         }

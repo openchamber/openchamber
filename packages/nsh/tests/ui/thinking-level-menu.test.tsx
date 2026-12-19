@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -26,7 +27,7 @@ describe("ThinkingLevelMenu", () => {
       for (const node of react.nodes) {
         if (!node.testID?.startsWith(UNIT)) continue;
         const selector = `id:${node.testID}`;
-        expect({ id: node.testID, height: app.layout(selector)?.height, fill: fill(app, selector) }).toEqual({
+        expectReactBox({ id: node.testID, height: app.layout(selector)?.height, fill: fill(app, selector) }, {
           id: node.testID, height: node.bounds.height, fill: node.background,
         });
       }

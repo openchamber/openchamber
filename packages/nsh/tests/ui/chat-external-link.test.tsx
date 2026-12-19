@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { chatExternalLinkStates } from "../../src/ui/chat-external-link.states";
@@ -14,7 +15,7 @@ describe("ChatExternalLink", () => {
       for (const { id } of chatExternalLinkStates) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect({ id, tagged: expected !== undefined }).toEqual({ id, tagged: true });
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id,
           height: expected!.bounds.height,
           fill: expected!.background,

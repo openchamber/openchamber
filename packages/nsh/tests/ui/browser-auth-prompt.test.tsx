@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -45,7 +46,7 @@ describe("BrowserAuthPrompt", () => {
           if (!expected) continue;
           const height = app.layout(selector(part))?.height;
           expect(height).toBeDefined();
-          expect(Math.abs((height ?? 0) - expected.bounds.height)).toBeLessThanOrEqual(1);
+          expectReactBox({ id: expected?.testID, height: height }, { id: expected?.testID, height: expected.bounds.height });
           const fill = app.viewStyle(selector(part))?.backgroundColor ?? null;
           expect(premultipliedFill(fill)).toEqual(premultipliedFill(expected.background));
         }

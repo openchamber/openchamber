@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
@@ -13,8 +14,8 @@ describe("WorkStatusUsageSection", () => {
       const app = await openUnit(ID, { colorScheme: scheme });
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === ID);
       if (!expected) return;
-      expect({ height: app.layout(`id:${ID}`)?.height, fill: app.viewStyle(`id:${ID}`)?.backgroundColor ?? null }).toEqual({
-        height: expected.bounds.height, fill: expected.background,
+      expectReactBox({ id: expected?.testID, height: app.layout(`id:${ID}`)?.height, fill: app.viewStyle(`id:${ID}`)?.backgroundColor ?? null }, {
+        id: expected?.testID, height: expected.bounds.height, fill: expected.background,
       });
     });
   }

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, open, test } from "nsh/test";
 
 import { openUnit, probeCount } from "../helpers/open-unit";
@@ -68,10 +69,13 @@ describe("MobileSheetList", () => {
       const app = await openUnit("mobile-sheet-list", { colorScheme: scheme });
       for (const expected of reference[scheme].nodes) {
         const layout = app.layout(`id:${expected.testID}`);
-        const y = (layout?.y ?? 0) - (app.layout("id:fixture")?.y ?? 0);
-        expect({ id: expected.testID, y: Math.abs(y - expected.bounds.y) <= 1, height: layout?.height }).toEqual({
+        const origin = app.layout("id:fixture");
+        const y = layout && origin ? layout.y - origin.y : undefined;
+        if (y === undefined || Math.abs(y - expected.bounds.y) > 1) {
+          expect({ id: expected.testID, y }).toEqual({ id: expected.testID, y: expected.bounds.y });
+        }
+        expectReactBox({ id: expected.testID, height: layout?.height }, {
           id: expected.testID,
-          y: true,
           height: expected.bounds.height,
         });
         expect({ id: expected.testID, fill: app.viewStyle(`id:${expected.testID}`)?.backgroundColor ?? null }).toEqual({

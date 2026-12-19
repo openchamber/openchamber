@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -128,7 +129,7 @@ describe("SearchInMenu", () => {
         expect(expected).toBeDefined();
         const layout = app.layout(`id:${id}`);
         expect(layout).not.toBeNull();
-        expect({ id, height: layout?.height, width: layout?.width, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: layout?.height, width: layout?.width, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected?.bounds.height, width: expected?.bounds.width, fill: expected?.background,
         });
       }

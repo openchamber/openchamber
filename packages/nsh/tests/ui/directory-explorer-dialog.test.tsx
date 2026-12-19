@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -19,7 +20,7 @@ describe("DirectoryExplorerDialog", () => {
       expect(nodes.length).toBeGreaterThan(0);
       expect(nodes.some((node: { testID?: string | null }) => node.testID === ID)).toBe(true);
       for (const node of nodes) {
-        expect({ id: node.testID, height: app.layout(`id:${node.testID}`)?.height, fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id: node.testID, height: app.layout(`id:${node.testID}`)?.height, fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null }, {
           id: node.testID, height: node.bounds.height, fill: node.background,
         });
       }

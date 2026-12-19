@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -32,7 +33,7 @@ describe("Sidebar", () => {
         }
         const native = app.layout(`id:${id}`);
         if (!expected || !native) throw new Error(`Expected ${id} in both fixtures`);
-        expect({ id, height: native.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: native.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

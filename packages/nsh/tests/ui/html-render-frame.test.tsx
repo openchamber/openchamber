@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { clampFrameHeight } from "../../src/ui/html-render-frame";
@@ -17,7 +18,7 @@ describe("ShownPage", () => {
       for (const part of ["frame", "document"]) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === `${FRAME_UNIT}-${part}`);
         expect(expected).toBeDefined();
-        expect({ height: app.layout(id(part))?.height, fill: app.viewStyle(id(part))?.backgroundColor ?? null }).toEqual({ height: expected?.bounds.height, fill: expected?.background });
+        expectReactBox({ id: expected?.testID, height: app.layout(id(part))?.height, fill: app.viewStyle(id(part))?.backgroundColor ?? null }, { id: expected?.testID, height: expected?.bounds.height, fill: expected?.background });
       }
       expect(app.texts()).toContain(PAGE_TEXT);
     });

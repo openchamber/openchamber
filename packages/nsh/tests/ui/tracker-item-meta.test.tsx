@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { relatedTrackerItemStates, trackerItemMetaStates } from "../../src/ui/tracker-item-meta.states";
@@ -37,7 +38,7 @@ describe("TrackerItemMeta", () => {
         for (const part of [id, `${id}-frame`]) {
           const selector = `id:${part}`;
           const expected = referenceNode(nodes, part);
-          expect({ id: part, count: app.count(selector), height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id: part, count: app.count(selector), height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
             id: part, count: 1, height: expected.bounds.height, fill: expected.background,
           });
         }

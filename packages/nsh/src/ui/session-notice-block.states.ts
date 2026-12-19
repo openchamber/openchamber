@@ -139,7 +139,7 @@ export const reportStates: readonly ReportState[] = [
   { id: "report-unknown", report: message("report-unknown", {}, "No report"), absent: true },
   report("report-completed", { ...child, state: "completed" }, "openchamber-session", (t) =>
     ({ icon: "chat-ai-3", title: t("chat.dispatchedSession.completed", { title: NAME_SLOT }), name: child.title, failed: false })),
-  report("report-waiting", { ...child, state: "completed", status: "waiting" }, "openchamber-session", (t) =>
+  report("report-waiting", { ...child, state: "completed", status: "waiting", wakesLead: true }, "openchamber-session", (t) =>
     ({ icon: "time", title: t("chat.dispatchedSession.waiting", { title: NAME_SLOT }), name: child.title, failed: false })),
   report("report-decision", { ...child, state: "completed", status: "needs-decision" }, "openchamber-session", (t) =>
     ({ icon: "question", title: t("chat.dispatchedSession.needsDecision", { title: NAME_SLOT }), name: child.title, failed: false })),

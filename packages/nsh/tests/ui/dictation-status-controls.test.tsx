@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { dictationStatusControlsStates } from "../../src/ui/dictation-status-controls.states";
@@ -18,7 +19,7 @@ describe("DictationStatusControls", () => {
           expect({ id: stateID, shown: app.count(`id:${stateID}`) }).toEqual({ id: stateID, shown: 0 });
           continue;
         }
-        expect({ id: stateID, height: app.layout(`id:${stateID}`)?.height, fill: app.viewStyle(`id:${stateID}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id: stateID, height: app.layout(`id:${stateID}`)?.height, fill: app.viewStyle(`id:${stateID}`)?.backgroundColor ?? null }, {
           id: stateID, height: expected.bounds.height, fill: expected.background,
         });
       }

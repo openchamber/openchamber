@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { steerWaitOutlineStates } from "../../src/ui/steer-wait-outline.states";
@@ -17,8 +18,8 @@ describe("SteerWaitOutline", () => {
           const selector = `id:${target}`;
           if (!expected) throw new Error(`Missing React layout for ${target}`);
           expect(app.count(selector)).toBe(1);
-          expect({ target, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
-            target, height: expected.bounds.height, fill: expected.background,
+          expectReactBox({ id: expected?.testID, target, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
+            id: expected?.testID, target, height: expected.bounds.height, fill: expected.background,
           });
         }
         if (collapsed) {

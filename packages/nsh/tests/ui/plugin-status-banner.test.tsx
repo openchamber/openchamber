@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -45,9 +46,9 @@ describe("PluginStatusBanner", () => {
             expect({ testID, shown: app.count(selector) }).toEqual({ testID, shown: 0 });
             continue;
           }
-          expect({
+          expectReactBox({
             testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null,
-          }).toEqual({ testID, height: expected.bounds.height, fill: expected.background });
+          }, { testID, height: expected.bounds.height, fill: expected.background });
         }
       }
     });

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { openUnit } from "../helpers/open-unit";
@@ -44,7 +45,7 @@ describe("MatchHighlight", () => {
     test(`every text has the React height (${scheme})`, async () => {
       const app = await openUnit("match-highlight", { colorScheme: scheme });
       for (const node of reference[scheme].nodes) {
-        expect({ id: node.testID, height: app.layout(`id:${node.testID}`)?.height }).toEqual({ id: node.testID, height: node.bounds.height });
+        expectReactBox({ id: node.testID, height: app.layout(`id:${node.testID}`)?.height }, { id: node.testID, height: node.bounds.height });
       }
     });
   }

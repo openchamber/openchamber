@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { LineDirectionMark, markPlainTextLineDirections, splitMarkedPlainTextLines, withLineDirectionMarks } from "../../src/ui/plain-text-line-direction";
@@ -79,7 +80,7 @@ describe("plain text line direction", () => {
           const expected = react.nodes.find((node: { testID: string }) => node.testID === testID);
           expect(expected).toBeDefined();
           expect(app.count(`id:${testID}`)).toBe(1);
-          expect(app.layout(`id:${testID}`)?.height).toBe(expected?.bounds.height);
+          expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height }, { id: testID, height: expected?.bounds.height });
           expect(app.viewStyle(`id:${testID}`)?.backgroundColor ?? null).toBe(expected?.background);
           if (expected?.text) expect(texts).toContain(expected.text);
         }

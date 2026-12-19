@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { chatContainerStates } from "../../src/ui/chat-container.states";
@@ -19,8 +20,8 @@ describe("ChatContainer", () => {
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
       if (!expected) throw new Error(`React fixture did not draw ${id}`);
       expect(app.count(`id:${id}`)).toBe(1);
-      expect({ height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
-        height: expected.bounds.height, fill: expected.background,
+      expectReactBox({ id: expected?.testID, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+        id: expected?.testID, height: expected.bounds.height, fill: expected.background,
       });
     });
   }

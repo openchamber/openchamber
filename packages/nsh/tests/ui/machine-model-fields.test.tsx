@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -47,8 +48,8 @@ describe("MachineModelFields", () => {
         for (const target of ids) {
           const expected = nodes.find((node) => node.testID === target);
           expect({ target, inReact: !!expected }).toEqual({ target, inReact: true });
-          expect({ target, height: app.layout(`id:${target}`)?.height, fill: app.viewStyle(`id:${target}`)?.backgroundColor ?? null }).toEqual({
-            target, height: expected?.bounds.height, fill: expected?.background,
+          expectReactBox({ id: expected?.testID, target, height: app.layout(`id:${target}`)?.height, fill: app.viewStyle(`id:${target}`)?.backgroundColor ?? null }, {
+            id: expected?.testID, target, height: expected?.bounds.height, fill: expected?.background,
           });
         }
       }

@@ -70,11 +70,12 @@ function App() {
     });
   });
 
+  const { rowRef, onRowLayout, onAreaLayout } = result();
   return (
     <View class="items-start">
-      <View style={{ width: area() }} onLayout={(event) => result().onAreaLayout(event)}>
+      <View style={{ width: area() }} onLayout={onAreaLayout}>
         {attached() ? <View testID="row" class="h-5" style={{ width: measuresChatArea ? 1 : area() }}
-          ref={result().rowRef} onLayout={(event) => result().onRowLayout(event)} /> : null}
+          ref={rowRef} onLayout={onRowLayout} /> : null}
       </View>
       <Text testID="result">{`${result().visible}:${result().fits}:${result().roomy}:${result().roomyBesidePanel}`}</Text>
       <Button id="attach" onPress={() => attached.set(true)} />

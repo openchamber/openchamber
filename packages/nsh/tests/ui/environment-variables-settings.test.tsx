@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import reactDark from "../../units/environment-variables-settings/react.dark.layout.json";
@@ -11,7 +12,7 @@ describe("EnvironmentVariablesSettings", () => {
       const app = await openUnit("environment-variables-settings", { colorScheme: scheme });
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === ENVIRONMENT_SETTINGS_ID);
       if (!expected) return;
-      expect(app.layout(`id:${ENVIRONMENT_SETTINGS_ID}`)?.height).toBe(expected.bounds.height);
+      expectReactBox({ id: ENVIRONMENT_SETTINGS_ID, height: app.layout(`id:${ENVIRONMENT_SETTINGS_ID}`)?.height }, { id: ENVIRONMENT_SETTINGS_ID, height: expected.bounds.height });
     });
   }
 

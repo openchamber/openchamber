@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -64,7 +65,7 @@ describe("MobileWorkspaceTabsSettings", () => {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === part);
           expect(expected).toBeDefined();
           expect(app.count(`id:${part}`)).toBe(1);
-          expect(app.layout(`id:${part}`)?.height).toBe(expected?.bounds.height);
+          expectReactBox({ id: part, height: app.layout(`id:${part}`)?.height }, { id: part, height: expected?.bounds.height });
           expect(app.viewStyle(`id:${part}`)?.backgroundColor ?? null).toBe(expected?.background);
           if (expected?.text) expect(texts).toContain(expected.text);
         }

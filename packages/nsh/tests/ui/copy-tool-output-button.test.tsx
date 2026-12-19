@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { copyToolOutputButtonStates } from "../../src/ui/copy-tool-output-button.states";
@@ -17,7 +18,7 @@ describe("CopyToolOutputButton", () => {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID)!;
           expect({ testID, tagged: expected !== undefined }).toEqual({ testID, tagged: true });
           const layout = app.layout(`id:${testID}`);
-          expect({ testID, width: layout?.width, height: layout?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ testID, width: layout?.width, height: layout?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
             testID,
             width: expected.bounds.width,
             height: expected.bounds.height,

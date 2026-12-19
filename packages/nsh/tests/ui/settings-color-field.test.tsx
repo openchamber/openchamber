@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { COLOR_PRESETS } from "@/lib/colorPresets";
@@ -27,7 +28,7 @@ describe("SettingsColorField", () => {
       for (const node of react.nodes) {
         if (!node.testID?.startsWith(UNIT)) continue;
         const target = selector(node.testID);
-        expect({ id: node.testID, height: app.layout(target)?.height, fill: app.viewStyle(target)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id: node.testID, height: app.layout(target)?.height, fill: app.viewStyle(target)?.backgroundColor ?? null }, {
           id: node.testID, height: node.bounds.height, fill: node.background,
         });
       }

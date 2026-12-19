@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
@@ -24,7 +25,7 @@ describe("ProjectActionsDialog", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) continue;
         compared += 1;
-        expect({ id, height: app.layout(`id:${id}`)?.height }).toEqual({ id, height: expected.bounds.height });
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height }, { id, height: expected.bounds.height });
       }
       expect(compared).toBeGreaterThan(0);
     });

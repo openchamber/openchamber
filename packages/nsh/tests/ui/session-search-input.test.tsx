@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { SESSION_SEARCH_EXTERNAL_VALUE, SESSION_SEARCH_LIVE_ID, sessionSearchInputStates } from "../../src/ui/session-search-input.states";
@@ -34,7 +35,7 @@ describe("SessionSearchInput", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`React layout is missing ${id}`);
         expect(app.count(`id:${id}`)).toBe(1);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

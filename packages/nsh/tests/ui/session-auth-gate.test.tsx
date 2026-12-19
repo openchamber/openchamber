@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -17,7 +18,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
       const testID = `${authID(kind)}-frame`;
       const node = reference.nodes.find((entry: { testID: string }) => entry.testID === testID);
       expect({ testID, found: Boolean(node) }).toEqual({ testID, found: true });
-      expect(app.layout(`id:${testID}`)?.height).toBe(node?.bounds.height);
+      expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height }, { id: testID, height: node?.bounds.height });
       expect(app.viewStyle(`id:${testID}`)?.backgroundColor ?? null).toBe(node?.background ?? null);
     }
     expect(reference.nodes.some((node: { text?: string }) => Boolean(node.text))).toBe(true);

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -49,11 +50,11 @@ describe("SaveProjectPlanDialog", () => {
       expect(react.nodes.some((node) => node.testID === base.id)).toBe(true);
       for (const node of react.nodes) {
         const selector = byId(node.testID);
-        expect({
+        expectReactBox({
           id: node.testID,
           height: app.layout(selector)?.height,
           fill: app.viewStyle(selector)?.backgroundColor ?? null,
-        }).toEqual({ id: node.testID, height: node.bounds.height, fill: node.background });
+        }, { id: node.testID, height: node.bounds.height, fill: node.background });
         if (node.text) expect(app.texts()).toContain(node.text);
       }
     });

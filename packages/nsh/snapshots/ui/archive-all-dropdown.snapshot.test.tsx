@@ -9,7 +9,7 @@ for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as co
   test(`archive-all-dropdown fixture, ${scheme}`, async () => {
     const app = await openUnit("archive-all-dropdown", { platform: "linux", colorScheme: scheme }, { reportPlatform: "true" });
     await app.waitFor("id:archive-all-dropdown-narrow-confirm");
-    await app.waitFor("id:archive-all-dropdown-rtl-tooltip");
+    expect(app.shows("id:archive-all-dropdown-rtl-tooltip")).toBe(false);
     const fixture = app.layout("id:fixture");
     expect(fixture).not.toBeNull();
     if (!fixture || headless(app)) return;

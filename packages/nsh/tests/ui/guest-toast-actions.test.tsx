@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { guestToastActionsStates } from "../../src/ui/guest-toast-actions.states";
@@ -23,7 +24,7 @@ describe("GuestToastActions", () => {
       for (const node of react.nodes) {
         const id = node.testID;
         const query = `id:${id}`;
-        expect({ id, height: app.layout(query)?.height, fill: app.viewStyle(query)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(query)?.height, fill: app.viewStyle(query)?.backgroundColor ?? null }, {
           id, height: node.bounds.height, fill: node.background,
         });
         if (node.text) expect(texts).toContain(node.text);

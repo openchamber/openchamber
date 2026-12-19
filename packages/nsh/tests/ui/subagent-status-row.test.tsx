@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -37,7 +38,7 @@ describe("SubagentStatusRow", () => {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);
           if (!expected) throw new Error(`React did not render ${testID}`);
           expect(app.count(`id:${testID}`)).toBe(1);
-          expect({ id: testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
             id: testID, height: expected.bounds.height, fill: expected.background,
           });
         }

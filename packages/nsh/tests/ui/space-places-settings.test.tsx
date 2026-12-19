@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { nextDiskReadDelay } from "@/components/sections/openchamber/spacePlacesDisk";
@@ -22,7 +23,7 @@ for (const [scheme, fixture] of [["light", reactLight], ["dark", reactDark]] as 
       if (!expected) throw new Error(`React did not draw ${id}`);
       const actual = app.layout(`id:${id}`);
       expect(actual).not.toBeNull();
-      expect(actual?.height).toBe(expected.bounds.height);
+      expectReactBox({ id: expected?.testID, height: actual?.height }, { id: expected?.testID, height: expected.bounds.height });
       expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected.background);
     }
     expect(app.texts()).toContain("The space image is downloaded.");

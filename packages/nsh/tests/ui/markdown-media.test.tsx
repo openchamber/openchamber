@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { PHOTO, REMOTE, SELECTED, WIDE, markdownMediaStates } from "../../src/ui/markdown-media.states";
@@ -25,10 +26,10 @@ describe("Markdown media", () => {
       expect(nodes.length).toBeGreaterThan(markdownMediaStates.length);
       for (const { testID, bounds, background } of nodes) {
         await app.waitUntil(() => app.layout(`id:${testID}`) !== null);
-        expect({
+        expectReactBox({
           id: testID, height: app.layout(`id:${testID}`)?.height,
           fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null,
-        }).toEqual({ id: testID, height: bounds.height, fill: background });
+        }, { id: testID, height: bounds.height, fill: background });
       }
     });
   }

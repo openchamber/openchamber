@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { configUpdateOverlayStates } from "../../src/ui/config-update-overlay.states";
@@ -35,7 +36,7 @@ describe("ConfigUpdateOverlay", () => {
         }
         expect(app.count(`id:${id}`)).toBe(1);
         const overlay = app.layout(`id:${id}`);
-        expect(overlay?.height).toBe(expected?.bounds.height);
+        expectReactBox({ id: expected?.testID, height: overlay?.height }, { id: expected?.testID, height: expected?.bounds.height });
         expect({ x: overlay?.x, y: overlay?.y, width: overlay?.width }).toEqual({ x: frame?.x, y: frame?.y, width });
         expect(canvasChannels(app.viewStyle(`id:${id}`)?.backgroundColor)).toEqual(canvasChannels(expected?.background));
       }

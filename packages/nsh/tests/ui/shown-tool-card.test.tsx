@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import reactDark from "../../units/shown-tool-card/react.dark.layout.json";
@@ -12,7 +13,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
     const react = reference.nodes.find((node: { testID: string | null }) => node.testID === "workflow");
     const native = app.layout("id:workflow");
     if (!react || !native) throw new Error("Expected the actual workflow card in both fixtures");
-    expect(native.height).toBe(react.bounds.height);
+    expectReactBox({ id: react?.testID, height: native.height }, { id: react?.testID, height: react.bounds.height });
     expect(native.width).toBe(react.bounds.width);
     expect(app.viewStyle("id:workflow")?.backgroundColor ?? null).toBe(react.background);
   });

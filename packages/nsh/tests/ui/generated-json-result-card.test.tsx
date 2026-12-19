@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -36,12 +37,12 @@ describe("GeneratedJsonResultCard", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect(expected).toBeDefined();
         if (!expected) throw new Error(`React did not render ${id}`);
-        expect({
+        expectReactBox({
           id,
           count: app.count(`id:${id}`),
           height: app.layout(`id:${id}`)?.height,
           fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null,
-        }).toEqual({ id, count: 1, height: Math.ceil(expected.bounds.height), fill: expected.background });
+        }, { id, count: 1, height: expected.bounds.height, fill: expected.background });
       }
 
       const texts = app.texts();

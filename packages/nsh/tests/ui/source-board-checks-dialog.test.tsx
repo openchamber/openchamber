@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -18,7 +19,7 @@ describe("SourceBoardChecksDialog", () => {
       const node = react.nodes.find((item: { testID: string | null }) => item.testID === selected);
       expect(node).toBeDefined();
       if (!node) return;
-      expect(app.layout(`id:${selected}`)?.height).toBe(node.bounds.height);
+      expectReactBox({ id: selected, height: app.layout(`id:${selected}`)?.height }, { id: selected, height: node.bounds.height });
       expect(app.viewStyle(`id:${selected}`)?.backgroundColor ?? null).toBe(node.background);
       for (const item of react.nodes) if (item.text) expect(app.texts()).toContain(item.text);
     });

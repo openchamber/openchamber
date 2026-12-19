@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import reactDark from "../../units/use-inline-picker/react.dark.layout.json";
@@ -13,7 +14,7 @@ describe("useInlinePicker", () => {
       const app = await openUnit(unit, { colorScheme: scheme });
       for (const id of ["use-inline-picker-field", "use-inline-picker-field-rtl"]) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
-        expect({ id, height: app.layout(`id:${id}`)?.height }).toEqual({ id, height: expected?.bounds.height });
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height }, { id, height: expected?.bounds.height });
         expect(app.count(`id:${id}-picker`)).toBe(0);
       }
     });

@@ -1,7 +1,10 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
 import { CONTEXT_SURFACES } from "@/lib/surfaces/registry";
+import { dict as german } from "@/lib/i18n/messages/de";
+import { dict as arabic } from "@/lib/i18n/messages/ar";
 
 import { t, template } from "../../src/lib/i18n";
 import {
@@ -13,21 +16,35 @@ import reactDark from "../../units/context-rail-surfaces-dialog/react.dark.layou
 import reactLight from "../../units/context-rail-surfaces-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
-const row = (id: string) => `id:${CONTEXT_RAIL_SETTINGS_PREFIX}${id}`;
-const handle = (id: string) => `${row(id)}-reorder`;
+function labelFor(id: string, locale = "en") {
+  if (id === "plugin:git-graph") return "Git graph";
+  const surface = CONTEXT_SURFACES.find((item) => item.id === id);
+  if (!surface) throw new Error(`Unknown surface: ${id}`);
+  const key = surface.labelKey;
+  return (locale === "de" ? german[key] : locale === "ar" ? arabic[key] : undefined) ?? template(key);
+}
+const row = (id: string, locale = "en") => `role:button[${labelFor(id, locale)}]`;
+const handle = (id: string) => `role:button[${t("contextRail.configure.reorder", { label: labelFor(id) })}]`;
+function selectorFor(id: string) {
+  if (!id.startsWith(CONTEXT_RAIL_SETTINGS_PREFIX)) return `id:${id}`;
+  const surface = id.slice(CONTEXT_RAIL_SETTINGS_PREFIX.length);
+  if (surface.endsWith("-reorder")) return handle(surface.slice(0, -8));
+  if (surface.endsWith("-checkbox")) return `role:checkbox[${labelFor(surface.slice(0, -9))}]`;
+  return row(surface);
+}
 const movedContext = ["git", "pr", "walkthrough", "context", ...defaultRailOrder.slice(4)];
 
 async function play(app: App, interaction: string, afterKey?: (key: string) => void) {
   const scenario = interactions.find(({ id }) => id === `${unit}-${interaction}`);
   if (!scenario) throw new Error(`Unknown interaction: ${interaction}`);
   for (const step of scenario.steps) {
-    if ("press" in step && step.press) await app.press(`id:${step.press}`);
-    if ("hover" in step && step.hover) await app.hover(`id:${step.hover}`);
+    if ("press" in step && step.press) await app.press(selectorFor(step.press));
+    if ("hover" in step && step.hover) await app.hover(selectorFor(step.hover));
     if ("key" in step && step.key) {
       await app.keyboard.press(step.key === "ArrowDown" ? "down" : step.key.toLowerCase());
       afterKey?.(step.key);
     }
-    if ("waitFor" in step && step.waitFor) await app.waitFor(`id:${step.waitFor}`);
+    if ("waitFor" in step && step.waitFor) await app.waitFor(selectorFor(step.waitFor));
   }
 }
 
@@ -46,8 +63,8 @@ describe("ContextRailSurfacesDialog", () => {
       }
       const texts = app.texts();
       for (const expected of nodes) {
-        const selector = `id:${expected.testID}`;
-        expect({ id: expected.testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
+        const selector = selectorFor(expected.testID);
+        expectReactBox({ id: expected.testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
           id: expected.testID, height: expected.bounds.height, fill: expected.background,
         });
         if (expected.text) expect(texts).toContain(expected.text);
@@ -71,7 +88,7 @@ describe("ContextRailSurfacesDialog", () => {
         if (!state.phone) {
           expect(app.count(`id:${state.id}-footer`)).toBe(state.hidden.length > 0 ? 1 : 0);
           expect(app.count(`id:${state.id}-warning`)).toBe(shown.every((id) => state.hidden.includes(id)) ? 1 : 0);
-          for (const id of shown) expect(app.count(row(id))).toBe(1);
+          for (const id of shown) expect(app.count(row(id, state.locale))).toBe(1);
         }
       });
     }
@@ -93,7 +110,7 @@ describe("ContextRailSurfacesDialog", () => {
     const app = await openUnit(narrow.id, { width: narrow.width, height: narrow.height });
     await app.waitFor(`id:${narrow.id}-title`);
     expect(app.accessibility("role:dialog")?.name).toBe("Leisten-Panels");
-    expect(app.accessibility(row("plugin:git-graph"))?.name).toBe(narrow.guests[0]?.name);
+    expect(app.accessibility(`role:button[${narrow.guests[0]?.name}]`)?.name).toBe(narrow.guests[0]?.name);
     const rtl = await openUnit(`${unit}-rtl`);
     await rtl.waitFor(`id:${unit}-rtl-title`);
     expect(rtl.accessibility("role:dialog")?.name).toBe("لوحات الشريط");

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -40,10 +41,10 @@ describe("HeaderProjectControls", () => {
           const expected = nodes.find((node) => node.testID === testID);
           if (!expected) throw new Error(`Missing React measurement for ${testID}`);
           expect(app.count(`id:${testID}`)).toBe(1);
-          expect({
-            height: app.layout(`id:${testID}`)?.height,
+          expectReactBox({
+            id: expected?.testID, height: app.layout(`id:${testID}`)?.height,
             fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null,
-          }).toEqual({ height: expected.bounds.height, fill: expected.background });
+          }, { id: expected?.testID, height: expected.bounds.height, fill: expected.background });
         }
       }
     });

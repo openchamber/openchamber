@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import {
@@ -31,7 +32,7 @@ describe("OpenCodePluginBanner", () => {
             expect(app.count(`id:${testID}`)).toBe(0);
             continue;
           }
-          expect({ id: testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
             id: testID, height: expected?.bounds.height, fill: expected?.background,
           });
         }

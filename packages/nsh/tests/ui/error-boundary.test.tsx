@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { openUnit, probeCount } from "../helpers/open-unit";
@@ -80,7 +81,7 @@ describe("ErrorBoundary", () => {
         for (const node of reference[unit][scheme].nodes) {
           const layout = app.layout(`id:${node.testID}`);
           const sized = SIZED.includes(node.testID);
-          expect({ id: node.testID, height: layout?.height, width: sized ? layout?.width : null }).toEqual({
+          expectReactBox({ id: node.testID, height: layout?.height, width: sized ? layout?.width : null }, {
             id: node.testID,
             height: node.bounds.height,
             width: sized ? node.bounds.width : null,

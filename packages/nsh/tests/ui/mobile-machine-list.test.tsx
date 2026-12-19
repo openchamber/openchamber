@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import reactDark from "../../units/mobile-machine-list/react.dark.layout.json";
@@ -13,8 +14,7 @@ describe("MobileMachines", () => {
       for (const id of ["phone-machines", "phone-machines-desktop", "phone-machines-refused", "phone-machines-hub-pair"]) {
         const node = reference.nodes.find((item: { testID: string | null }) => item.testID === id);
         if (!node) throw new Error(`Missing React phone machine fixture ${id}`);
-        expect({ height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null })
-          .toEqual({ height: node.bounds.height, fill: node.background });
+        expectReactBox({ id: node?.testID, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id: node?.testID, height: node.bounds.height, fill: node.background });
       }
       expect(app.texts()).toContain("Development Mac");
     });

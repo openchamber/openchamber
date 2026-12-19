@@ -91,9 +91,9 @@ describe("DockerSetupNotice", () => {
 
   test("darkens the details label on hover and bounds a long output without dropping text", async () => {
     const app = await english();
-    const before = app.spanStyle("text:Show details").color;
+    const before = app.spanStyle(`${select("failure-details-details")} >> text:Show details`).color;
     await play(app, "details-hover");
-    expect(app.spanStyle("text:Show details").color).not.toBe(before);
+    expect(app.spanStyle(`${select("failure-details-details")} >> text:Show details`).color).not.toBe(before);
     await play(app, "long-output");
     expect(app.layout(select("failed-desktop-output"))?.height).toBe(160);
     expect(app.texts()).toContain(LONG_FAILURE_OUTPUT);

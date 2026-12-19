@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { COMMANDS_UNIT, CUSTOM, PROJECT } from "../../src/ui/commands-sidebar.states";
@@ -17,7 +18,7 @@ describe("CommandsSidebar", () => {
       for (const suffix of ["release", "init", "create"]) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === `${COMMANDS_UNIT}-${suffix}`);
         expect(expected).toBeDefined();
-        expect({ height: app.layout(id(suffix))?.height, fill: app.viewStyle(id(suffix))?.backgroundColor ?? null }).toEqual({ height: expected?.bounds.height, fill: expected?.background });
+        expectReactBox({ id: expected?.testID, height: app.layout(id(suffix))?.height, fill: app.viewStyle(id(suffix))?.backgroundColor ?? null }, { id: expected?.testID, height: expected?.bounds.height, fill: expected?.background });
       }
       const texts = react.nodes.filter((node: { text: string | null }) => node.text);
       expect(texts.length).toBeGreaterThan(0);

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { receivedPageCardStates } from "../../src/ui/received-page-card.states";
@@ -36,7 +37,7 @@ describe("ReceivedPageCard", () => {
         const selector = `id:${node.testID}`;
         const actual = app.layout(selector);
         expect({ id: node.testID, count: app.count(selector) }).toEqual({ id: node.testID, count: 1 });
-        expect(Math.abs((actual?.height ?? Infinity) - node.bounds.height)).toBeLessThanOrEqual(1);
+        expectReactBox({ id: node?.testID, height: actual?.height }, { id: node?.testID, height: node.bounds.height });
         expect(app.viewStyle(selector)?.backgroundColor ?? null).toBe(node.background);
         if (node.text) expect(texts).toContain(node.text);
       }

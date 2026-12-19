@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { copyMessageLinkButtonStates } from "../../src/ui/copy-message-link-button.states";
@@ -24,8 +25,8 @@ describe("CopyMessageLinkButton", () => {
           if (!expected) throw new Error(`Missing React layout for ${part}`);
           const selector = `id:${part}`;
           expect(app.count(selector)).toBe(1);
-          expect({ part, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
-            part, height: expected.bounds.height, fill: expected.background,
+          expectReactBox({ id: expected?.testID, part, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
+            id: expected?.testID, part, height: expected.bounds.height, fill: expected.background,
           });
         }
         expect(app.accessibility(`id:${id}`)).toMatchObject({ role: "button", name: label, disabled: false });

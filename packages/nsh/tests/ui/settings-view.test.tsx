@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -14,7 +15,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     const app = await openUnit("settings-view", { colorScheme });
     const node = reference.nodes.find((item: { testID: string | null }) => item.testID === "settings-view-frame");
     expect(!!node).toBe(true);
-    expect(app.layout("id:settings-view-frame")?.height).toBe(node?.bounds.height);
+    expectReactBox({ id: node?.testID, height: app.layout("id:settings-view-frame")?.height }, { id: node?.testID, height: node?.bounds.height });
     expect(app.viewStyle("id:settings-view-frame")?.backgroundColor ?? null).toBe(node?.background ?? null);
     const label = t("settings.page.about.title");
     expect(reference.nodes.some((item: { text?: string }) => item.text === label)).toBe(true);

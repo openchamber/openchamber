@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -43,7 +44,7 @@ describe("FileTreeCrudDialog", () => {
         expect(dialogPresent).toBe(Boolean(fileTreeCrudDialogState(state).props.activeDialog));
         for (const node of react.nodes) {
           if (!node.testID || (node.testID !== state && !node.testID.startsWith(`${state}-`))) continue;
-          expect({ id: node.testID, height: app.layout(id(node.testID))?.height, fill: app.viewStyle(id(node.testID))?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id: node.testID, height: app.layout(id(node.testID))?.height, fill: app.viewStyle(id(node.testID))?.backgroundColor ?? null }, {
             id: node.testID, height: node.bounds.height, fill: node.background,
           });
           if (node.text) expect(texts).toContain(node.text);

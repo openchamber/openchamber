@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -41,7 +42,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       const expectedFrame = nodes.get(state.id);
       if (!expectedFrame) throw new Error(`Reference is missing ${state.id}`);
       expect(app.count(`id:${state.id}`)).toBe(1);
-      expect(app.layout(`id:${state.id}`)?.height).toBe(expectedFrame.bounds.height);
+      expectReactBox({ id: state.id, height: app.layout(`id:${state.id}`)?.height }, { id: state.id, height: expectedFrame.bounds.height });
       expect(app.viewStyle(`id:${state.id}`)?.backgroundColor ?? null).toBe(expectedFrame.background);
 
       for (const row of state.rows) {
@@ -52,14 +53,14 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
         if (!box) throw new Error(`Fixture is missing ${id}`);
         expect(Math.abs(box.y - fixture.y - expected.bounds.y)).toBeLessThanOrEqual(1);
         const disabled = state.disabled.includes(row);
-        expect({
+        expectReactBox({
           id,
           count: app.count(`id:${id}`),
           height: box.height,
           fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null,
           enabled: app.enabled(`id:${id}`),
           opacity: app.viewStyle(`id:${id}`)?.opacity,
-        }).toEqual({ id, count: 1, height: expected.bounds.height, fill: expected.background, enabled: !disabled, opacity: disabled ? 0.5 : 1 });
+        }, { id, count: 1, height: expected.bounds.height, fill: expected.background, enabled: !disabled, opacity: disabled ? 0.5 : 1 });
         const control = app.accessibility(`id:${id}`);
         expect(control).toMatchObject({ role: "button", name: expected.text });
         expect(Boolean(control?.disabled)).toBe(disabled);

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import reactDark from "../../units/settings-window/react.dark.layout.json";
@@ -13,7 +14,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
     const react = reference.nodes.find((node: { testID: string | null }) => node.testID === unit);
     const native = app.layout(`id:${unit}`);
     if (!react || !native) throw new Error("Expected the settings popup in both fixtures");
-    expect(native.height).toBe(react.bounds.height);
+    expectReactBox({ id: react?.testID, height: native.height }, { id: react?.testID, height: react.bounds.height });
     expect(native.width).toBe(react.bounds.width);
     expect(app.viewStyle(`id:${unit}`)?.backgroundColor ?? null).toBe(react.background);
     expect(app.accessibility(dialog)).toMatchObject({ role: "dialog", description: "OpenChamber settings window." });

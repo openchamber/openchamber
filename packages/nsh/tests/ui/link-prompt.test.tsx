@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { linkPromptStates } from "../../src/ui/link-prompt.states";
@@ -30,7 +31,7 @@ describe("LinkPrompt", () => {
       for (const { id } of linkPromptStates) {
         const expected = react.nodes.find((node: ReferenceNode) => node.testID === id);
         expect(expected?.testID).toBe(id);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected?.bounds.height, fill: expected?.background,
         });
       }

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { projectActionsProviderStates, scopeLocalDirectory, scopeProject, scopeRemoteDirectory } from "../../src/ui/project-actions-provider.states";
@@ -18,7 +19,7 @@ describe("ProjectActionsProvider", () => {
           continue;
         }
         if (!expected) throw new Error(`Missing React project actions fixture ${id}`);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

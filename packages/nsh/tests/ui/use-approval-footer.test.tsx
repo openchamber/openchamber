@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { approvalFooterInputs } from "../../src/ui/approval-footer-inputs";
@@ -39,11 +40,11 @@ describe("useApprovalFooter", () => {
       const compare = (id: string) => {
         const expected = nodes.find((node) => node.testID === id);
         if (!expected) throw new Error(`Missing React layout node: ${id}`);
-        expect({
+        expectReactBox({
           id,
           height: app.layout(`id:${id}`)?.height,
           fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null,
-        }).toEqual({ id, height: expected.bounds.height, fill: expected.background });
+        }, { id, height: expected.bounds.height, fill: expected.background });
       };
       for (const { id, footer } of approvalFooterStates) {
         compare(`${id}-frame`);

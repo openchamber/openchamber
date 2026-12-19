@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 import type { App } from "nsh/test";
@@ -33,7 +34,7 @@ describe("AssistantTurnFooter", () => {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === part);
           if (!expected) throw new Error(`Missing React layout for ${part}`);
           expect(app.count(`id:${part}`)).toBe(1);
-          expect({ id: part, height: app.layout(`id:${part}`)?.height, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id: part, height: app.layout(`id:${part}`)?.height, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, {
             id: part, height: expected.bounds.height, fill: expected.background,
           });
         }

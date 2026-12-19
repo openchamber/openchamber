@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { FILE, ROOT, SPACE, TARGET, UNIT } from "../../src/ui/context-surface-panes.states";
@@ -17,8 +18,8 @@ describe("ContextSurfacePanes", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === `${UNIT}-${part}`);
         expect(expected).toBeDefined();
         const bounds = app.layout(id(part));
-        expect({ width: bounds?.width, height: bounds?.height, fill: app.viewStyle(id(part))?.backgroundColor ?? null }).toEqual({
-          width: expected?.bounds.width, height: expected?.bounds.height, fill: expected?.background,
+        expectReactBox({ id: expected?.testID, width: bounds?.width, height: bounds?.height, fill: app.viewStyle(id(part))?.backgroundColor ?? null }, {
+          id: expected?.testID, width: expected?.bounds.width, height: expected?.bounds.height, fill: expected?.background,
         });
       }
       expect(app.texts()).toContain("No file open");

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { chatQuoteHighlightLayerStates, COMMENT, highlightID, MESSAGE_ID, QUOTE_TEXT } from "../../src/ui/chat-quote-highlight-layer.states";
@@ -14,7 +15,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
       const testID = highlightID(id);
       const node = reference.nodes.find((entry: { testID: string }) => entry.testID === testID);
       expect({ testID, found: !!node }).toEqual({ testID, found: true });
-      expect(app.layout(`id:${testID}`)?.height).toBe(node?.bounds.height);
+      expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height }, { id: testID, height: node?.bounds.height });
       expect(app.viewStyle(`id:${testID}`)?.backgroundColor ?? null).toBe(node?.background ?? null);
     }
     expect(reference.nodes.some((node: { text?: string }) => Boolean(node.text))).toBe(true);

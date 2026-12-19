@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { LARGE_DIFF_CHANGED_LINES } from "@/components/views/diffView/diffContextLines";
@@ -70,8 +71,7 @@ describe("formatDiffTotals", () => {
         const selector = `id:${id}`;
         const row = app.layout(selector);
         const height = row?.height ?? (text === null ? 0 : null);
-        expect({ id, height, fill: app.viewStyle(selector)?.backgroundColor ?? null })
-          .toEqual({ id, height: expected.bounds.height, fill: expected.background });
+        expectReactBox({ id, height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id, height: expected.bounds.height, fill: expected.background });
         expect(expected.text).toBe(text);
         if (text) {
           expect(expected.bounds.height).toBeGreaterThan(0);

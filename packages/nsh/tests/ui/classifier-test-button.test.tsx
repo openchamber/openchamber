@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { classifierTestButtonDirectory, classifierTestButtonStates } from "../../src/ui/classifier-test-button.states";
@@ -51,7 +52,7 @@ describe("ClassifierTestButton", () => {
           const expected = referenceNode(react.nodes, testID);
           const layout = app.layout(`id:${testID}`);
           const style = app.viewStyle(`id:${testID}`);
-          expect({ testID, height: layout?.height, fill: style?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ testID, height: layout?.height, fill: style?.backgroundColor ?? null }, {
             testID, height: expected.bounds.height, fill: expected.background,
           });
           if (testID.endsWith("-button")) expect(style?.opacity).toBe(expected.opacity);

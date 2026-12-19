@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { highlightTree, tagHighlighter, tags } from "@lezer/highlight";
 import { describe, expect, test } from "nsh/test";
@@ -94,7 +95,7 @@ describe("NoteEditor", () => {
           const expected = react.nodes.find((node: ReferenceNode) => node.testID === testID);
           const selector = `id:${testID}`;
           expect({ testID, reference: Boolean(expected), count: app.count(selector) }).toEqual({ testID, reference: true, count: 1 });
-          expect({ testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
             testID, height: expected?.bounds.height, fill: expected?.background,
           });
         }

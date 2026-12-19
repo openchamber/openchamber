@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { workflowsNavigatorStates } from "../../src/ui/workflows-navigator.states";
@@ -20,7 +21,7 @@ describe("WorkflowsNavigator", () => {
       }
       for (const node of react.nodes) {
         if (!node.testID || ![...ids].some((state) => node.testID?.startsWith(state))) continue;
-        expect({ id: node.testID, height: app.layout(`id:${node.testID}`)?.height }).toEqual({ id: node.testID, height: node.bounds.height });
+        expectReactBox({ id: node.testID, height: app.layout(`id:${node.testID}`)?.height }, { id: node.testID, height: node.bounds.height });
       }
     });
   }

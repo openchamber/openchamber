@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { providersPageStates } from "../../src/ui/providers-page.states";
@@ -17,8 +18,8 @@ describe("ProvidersPage", () => {
         if (!expected) throw new Error(`Missing React layout for ${id}`);
         const selector = `id:${id}`;
         await app.waitFor(selector);
-        expect({ height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
-          height: expected.bounds.height, fill: expected.background,
+        expectReactBox({ id: expected?.testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
+          id: expected?.testID, height: expected.bounds.height, fill: expected.background,
         });
       }
       for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);

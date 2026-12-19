@@ -34,7 +34,9 @@ describe("PromptOriginLink", () => {
         const app = await openUnit(unit, { colorScheme: scheme });
         await app.waitFor(`id:${from}`);
         const referenceNode = reference.nodes.find((node) => node.testID === from);
-        const styleBefore = headless(app) ? app.spanStyle(`id:${from}`) : null;
+        if (!referenceNode?.text) throw new Error(`Missing React link text: ${from}`);
+        const span = `id:${from} >> text:${referenceNode.text}`;
+        const styleBefore = headless(app) ? app.spanStyle(span) : null;
         if (styleBefore) expect(styleBefore.underline).toBe(false);
         let openedSession: string | undefined;
         for (const step of steps) {
@@ -52,7 +54,7 @@ describe("PromptOriginLink", () => {
           expect(probeCount(app, "open:saved:null")).toBe(0);
           expect(probeCount(app, "open:unknown:null")).toBe(0);
           if (styleBefore) {
-            expect(app.spanStyle(`id:${from}`)).toMatchObject({
+            expect(app.spanStyle(span)).toMatchObject({
               underline: true,
               color: referenceNode?.states.hover.color,
             });

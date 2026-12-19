@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { scheduledTaskLoadError, scheduledTaskLoopFile, scheduledTaskSession, scheduledTasksDialogStates } from "../../src/ui/scheduled-tasks-dialog.states";
@@ -22,7 +23,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
         const selector = `id:${testID}`;
         const rendered = app.layout(selector);
         expect(rendered).not.toBeNull();
-        expect(rendered?.height).toBe(node.bounds.height);
+        expectReactBox({ id: node?.testID, height: rendered?.height }, { id: node?.testID, height: node.bounds.height });
         expect(app.viewStyle(selector)?.backgroundColor ?? null).toBe(node.background);
       }
     }

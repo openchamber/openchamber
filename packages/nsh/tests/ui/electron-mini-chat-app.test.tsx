@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { miniId } from "../../src/ui/electron-mini-chat-app.states";
@@ -16,8 +17,7 @@ describe("ElectronMiniChatApp", () => {
       const id = "electron-mini-chat-app";
       const expected = reference.nodes.find((node: { testID: string | null }) => node.testID === id);
       if (!expected) throw new Error(`Missing React Mini Chat fixture ${id}`);
-      expect({ height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null })
-        .toEqual({ height: expected.bounds.height, fill: expected.background });
+      expectReactBox({ id: expected?.testID, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id: expected?.testID, height: expected.bounds.height, fill: expected.background });
       expect(app.shows(composer)).toBe(true);
       expect(app.texts()).toContain("Mini Chat fixture");
     });

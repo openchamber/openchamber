@@ -1,13 +1,14 @@
 import { host, View } from "nsh";
-import { t as catalogText } from "nsh/i18n";
+import { addTranslations, t as catalogText } from "nsh/i18n";
 
-import { loadLocale, t } from "../../src/lib/i18n";
+import { t } from "../../src/lib/i18n";
+import ar from "../../src/lib/i18n/catalogs/ar.json";
 import { SidebarRefLinks } from "../../src/ui/sidebar-ref-links";
 import { completedStatusKey, referenceItems, sidebarRefLinksStates } from "../../src/ui/sidebar-ref-links.states";
 import { probe } from "../probe";
 
 export function SidebarRefLinksFixture() {
-  void loadLocale("ar");
+  addTranslations({ ar });
   const openTrackerItem = host.params.externalFallback === "true" ? undefined
     : (...args: [string, string | null, object]) => probe(JSON.stringify(args))();
   return (

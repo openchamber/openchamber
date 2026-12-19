@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { quickSessionActionFixtureStates } from "../../src/ui/quick-session-action.states";
@@ -20,7 +21,7 @@ describe("QuickSessionAction", () => {
         for (const part of [id, `${id}-icon`]) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === part);
           expect(expected).toBeDefined();
-          expect(app.layout(selector(part))?.height).toBe(expected?.bounds.height);
+          expectReactBox({ id: expected?.testID, height: app.layout(selector(part))?.height }, { id: expected?.testID, height: expected?.bounds.height });
           expect(app.viewStyle(selector(part))?.backgroundColor ?? null).toBe(expected?.background ?? null);
         }
         expect(app.accessibility(selector(id))).toMatchObject({

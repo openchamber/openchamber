@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { nodePlanViewStates } from "../../src/ui/node-plan-view.states";
@@ -33,9 +34,9 @@ describe("NodePlanView", () => {
         }
 
         expect(viewport.bounds.height).toBe(height);
-        expect(app.layout(`id:${id}`)?.height).toBe(viewport.bounds.height);
+        expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: viewport.bounds.height });
         if (id !== "node-plan-view-narrow") {
-          expect(app.layout(`id:${id}-content`)?.height).toBe(pre.bounds.height);
+          expectReactBox({ id: pre?.testID, height: app.layout(`id:${id}-content`)?.height }, { id: pre?.testID, height: pre.bounds.height });
         } else {
           expect(app.layout(`id:${id}-content`)?.height).toBeGreaterThan(32 + 2 * 21);
         }

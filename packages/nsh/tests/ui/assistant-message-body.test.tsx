@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { assistantMessageBodyStates, assistantMessageText } from "../../src/ui/assistant-message-body.states";
@@ -19,7 +20,7 @@ for (const [colorScheme, react] of [["light", reactLight], ["dark", reactDark]] 
     const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
     if (!expected) throw new Error(`Missing React layout for ${id}`);
     expect(app.count(`id:${id}`)).toBe(1);
-    expect(app.layout(`id:${id}`)?.height).toBe(expected.bounds.height);
+    expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected.bounds.height });
     expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected.background);
     expect(app.texts()).toContain(assistantMessageText);
     for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);

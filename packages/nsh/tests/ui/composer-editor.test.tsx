@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { composerEditorStates } from "../../src/ui/composer-editor.states";
@@ -15,7 +16,7 @@ describe("ComposerEditor", () => {
       for (const { id } of composerEditorStates) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect({ id, tagged: expected !== undefined }).toEqual({ id, tagged: true });
-        expect({ id, height: app.layout(`id:${id}`)?.height }).toEqual({ id, height: expected!.bounds.height });
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height }, { id, height: expected!.bounds.height });
       }
     });
   }

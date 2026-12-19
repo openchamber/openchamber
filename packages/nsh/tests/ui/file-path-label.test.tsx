@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { filePathLabelStates } from "../../src/ui/file-path-label.states";
@@ -16,7 +17,7 @@ describe("FilePathLabel", () => {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);
           if (!expected) throw new Error(`React layout is missing ${testID}`);
           const selector = `id:${testID}`;
-          expect({ testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
             testID, height: expected.bounds.height, fill: expected.background,
           });
         }

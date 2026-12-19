@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { buildCodeMirrorCommentWidgets } from "../../src/ui/code-mirror-comment-widgets";
@@ -57,7 +58,7 @@ describe("buildCodeMirrorCommentWidgets", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect({ id, inReference: expected !== undefined }).toEqual({ id, inReference: true });
         if (!expected) continue;
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

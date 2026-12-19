@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { createDiagramSession } from "../../src/ui/diagram-editor-session";
@@ -58,11 +59,11 @@ describe("DiagramEditor", () => {
           expect({ testID, found: expected !== undefined }).toEqual({ testID, found: true });
           if (!expected) continue;
           expect(app.count(`id:${testID}`)).toBe(1);
-          expect({
+          expectReactBox({
             testID,
             height: app.layout(`id:${testID}`)?.height,
             fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null,
-          }).toEqual({ testID, height: expected.bounds.height, fill: expected.background });
+          }, { testID, height: expected.bounds.height, fill: expected.background });
         }
       }
       for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
@@ -20,7 +21,7 @@ describe("useMobileWorkingChanges", () => {
         return { id, height: app.layout(`id:${id}`)?.height, expected: expected?.bounds.height };
       });
       expect(compared.length).toBe(useMobileWorkingChangesStates.length);
-      for (const entry of compared) expect({ id: entry.id, height: entry.height }).toEqual({ id: entry.id, height: entry.expected });
+      for (const entry of compared) expectReactBox({ id: entry.id, height: entry.height }, { id: entry.id, height: entry.expected });
     });
   }
 

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -31,12 +32,12 @@ describe("CommandOutput", () => {
         for (const testID of [id, `${id}-frame`, `${id}-copy`]) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);
           expect({ testID, referenceExists: expected !== undefined }).toEqual({ testID, referenceExists: true });
-          expect({
+          expectReactBox({
             testID,
             count: app.count(`id:${testID}`),
             height: app.layout(`id:${testID}`)?.height,
             fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null,
-          }).toEqual({ testID, count: 1, height: expected?.bounds.height, fill: expected?.background });
+          }, { testID, count: 1, height: expected?.bounds.height, fill: expected?.background });
         }
       }
     });

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { jiraSite, statusOrder, trackerStatusFixtures } from "../../src/ui/source-board-tracker-status.states";
@@ -19,8 +20,7 @@ describe("SourceBoardTrackerStatus", () => {
           expect(app.shows(`id:${id}`)).toBe(false);
         } else {
           if (!expected) throw new Error(`Missing React workflow fixture ${id}`);
-          expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null })
-            .toEqual({ id, height: expected.bounds.height, fill: expected.background });
+          expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, height: expected.bounds.height, fill: expected.background });
         }
       }
     });

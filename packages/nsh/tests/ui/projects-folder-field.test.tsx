@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { AccessibilityNode, App } from "nsh/test";
 
@@ -53,11 +54,11 @@ describe("ProjectsFolderField", () => {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);
           if (!expected) throw new Error(`React reference is missing ${testID}`);
           const selector = `id:${testID}`;
-          expect({
+          expectReactBox({
             testID,
             height: app.layout(selector)?.height,
             fill: app.viewStyle(selector)?.backgroundColor ?? null,
-          }).toEqual({ testID, height: expected.bounds.height, fill: expected.background });
+          }, { testID, height: expected.bounds.height, fill: expected.background });
         }
       }
 

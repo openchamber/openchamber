@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { literal } from "../helpers/selector";
 import type { App } from "nsh/test";
@@ -33,9 +34,9 @@ describe("OpencodeToolOutput", () => {
       for (const expected of measured) {
         const selector = `id:${expected.testID}`;
         expect(app.count(selector)).toBe(1);
-        expect({
+        expectReactBox({
           id: expected.testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null,
-        }).toEqual({ id: expected.testID, height: expected.bounds.height, fill: expected.background });
+        }, { id: expected.testID, height: expected.bounds.height, fill: expected.background });
       }
     });
   }

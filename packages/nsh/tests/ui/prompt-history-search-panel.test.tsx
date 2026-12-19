@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -23,7 +24,7 @@ const selectedText = (app: App, id: string): string => {
 };
 
 const focusLive = async (app: App) => {
-  await app.press(`id:${LIVE}-input`);
+  await app.type(`id:${LIVE}-input`, "");
 };
 
 describe("PromptHistorySearchPanel", () => {
@@ -35,7 +36,7 @@ describe("PromptHistorySearchPanel", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === `${id}-panel`);
         if (!expected) continue;
         compared += 1;
-        expect({ id, height: app.layout(`id:${id}-panel`)?.height }).toEqual({ id, height: expected.bounds.height });
+        expectReactBox({ id, height: app.layout(`id:${id}-panel`)?.height }, { id, height: expected.bounds.height });
       }
       expect(compared).toBe(IDS.length);
     });
@@ -60,7 +61,7 @@ describe("PromptHistorySearchPanel", () => {
     expect(rows(app, "prompt-history-search-panel-query")).toBe(1);
     expect(rows(app, "prompt-history-search-panel-several")).toBe(3);
     expect(selectedText(app, "prompt-history-search-panel-several")).toContain("newest full text prompt");
-    await app.press("id:prompt-history-search-panel-several-input");
+    await app.type("id:prompt-history-search-panel-several-input", "");
     await app.keyboard.press("enter");
     expect(probeCount(app, "prompt-history-search-panel-several:pick:newest full text prompt")).toBe(1);
   });
@@ -123,7 +124,7 @@ describe("PromptHistorySearchPanel", () => {
 
   test("Enter with no result picks nothing", async () => {
     const app = await openUnit("prompt-history-search-panel");
-    await app.press("id:prompt-history-search-panel-no-matches-input");
+    await app.type("id:prompt-history-search-panel-no-matches-input", "");
     await app.keyboard.press("enter");
     expect(app.storage()["__probe__"] ?? "").not.toContain("prompt-history-search-panel-no-matches:pick");
   });
@@ -155,7 +156,7 @@ describe("PromptHistorySearchPanel", () => {
     await focusLive(app);
     await app.keyboard.press("escape");
     expect(probeCount(app, `${LIVE}:close:dismiss`)).toBe(2);
-    await app.press("id:prompt-history-search-panel-query-input");
+    await app.type("id:prompt-history-search-panel-query-input", "");
     expect(probeCount(app, `${LIVE}:close:blur`)).toBeGreaterThan(0);
   });
 

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -52,8 +53,7 @@ describe("UsageLimitResetButton", () => {
         const expected = nodes.find((node) => node.testID === testID);
         if (!expected) throw new Error(`No React button in ${testID}`);
         const selector = `id:${testID}`;
-        expect({ testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null })
-          .toEqual({ testID, height: expected.bounds.height, fill: expected.background });
+        expectReactBox({ testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { testID, height: expected.bounds.height, fill: expected.background });
       }
       const texts = app.texts();
       for (const node of nodes) if (node.text) expect(texts).toContain(node.text);

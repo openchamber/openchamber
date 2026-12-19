@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { CHILD, CHILD_DIRECTORY, PARENT, SESSION_TREE } from "../../src/ui/session-tree-item.states";
@@ -15,7 +16,7 @@ describe("SessionTreeItem", () => {
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === SESSION_TREE);
       expect(expected).toBeDefined();
       const selector = `id:${SESSION_TREE}`;
-      expect({ height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({ height: expected?.bounds.height, fill: expected?.background });
+      expectReactBox({ id: expected?.testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id: expected?.testID, height: expected?.bounds.height, fill: expected?.background });
       expect(react.nodes.some((node: { text: string | null }) => node.text === PARENT)).toBe(true);
       expect(app.texts()).toContain(PARENT);
     });
@@ -64,14 +65,14 @@ describe("SessionTreeItem", () => {
     await app.press("label:Archive");
     expect(app.texts()).toContain("Archive session?");
     expect(probeCount(app, "remove:false:ses_parent:ses_child,ses_workflow")).toBe(0);
-    await app.press("label:Archive");
+    await app.press("role:dialog >> role:button[Archive]");
     expect(probeCount(app, "remove:false:ses_parent:ses_child,ses_workflow")).toBe(1);
   });
 
   test("archive confirmation belongs to the pinned occurrence and stays closed when it is mounted again", async () => {
     const app = await open("duplicate");
     expect(app.count(id("pinned"))).toBe(1);
-    await app.press("label:Archive");
+    await app.press(`${id("pinned")} >> label:Archive`);
     expect(app.texts()).toContain("Archive session?");
     await app.keyboard.press("mod+j");
     expect(app.count(id("pinned"))).toBe(0);

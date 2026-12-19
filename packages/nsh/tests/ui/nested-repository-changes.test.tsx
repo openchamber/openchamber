@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
@@ -20,7 +21,7 @@ describe("NestedRepositoryChanges", () => {
         const node = react.nodes.find((item: { testID: string | null }) => item.testID === id);
         expect(node).toBeDefined();
         if (!node) continue;
-        expect(app.layout(`id:${id}`)?.height).toBe(node.bounds.height);
+        expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: node.bounds.height });
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(node.background);
       }
       for (const node of react.nodes) if (node.text) expectReactText(app.texts(), node.text);

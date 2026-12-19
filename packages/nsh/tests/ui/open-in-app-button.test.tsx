@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -49,7 +50,7 @@ describe("OpenInAppButton", () => {
         expect(expected).toBeDefined();
         const layout = app.layout(selector(state));
         expect(layout).not.toBeNull();
-        expect(layout?.height).toBe(expected?.bounds.height);
+        expectReactBox({ id: expected?.testID, height: layout?.height }, { id: expected?.testID, height: expected?.bounds.height });
         expect(layout?.width).toBe(expected?.bounds.width);
         expect(app.viewStyle(selector(state))?.backgroundColor ?? null).toBe(expected?.background);
       }

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { guestPanelContentStates } from "../../src/ui/guest-panel-content.states";
@@ -20,7 +21,7 @@ describe("GuestPanelContent", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         const native = app.layout(`id:${id}`);
         if (!expected || !native) throw new Error(`Expected ${id} in both fixtures`);
-        expect({ id, height: native.height, width: native.width, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: native.height, width: native.width, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, width: expected.bounds.width, fill: expected.background,
         });
       }

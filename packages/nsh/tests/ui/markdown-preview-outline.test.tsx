@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -17,7 +18,7 @@ const OPEN = `${UNIT}-open`;
 const LATE = `${UNIT}-late`;
 const SEARCH_NAME = t("filesView.preview.outline.placeholder");
 const COMMAND = `id:${OPEN}-command-root`;
-const SEARCH = `${COMMAND} >> label:${SEARCH_NAME}`;
+const SEARCH = `${COMMAND} >> label:${SEARCH_NAME} >> nth=0`;
 const row = (state: string, index: number) => `id:${state}-command-${index}`;
 const option = (text: string) => `${COMMAND} >> role:option[${text}]`;
 const openFixture = () => openUnit(UNIT);
@@ -69,12 +70,12 @@ describe("MarkdownPreviewOutline", () => {
         if (!props.open) continue;
 
         const [expected] = panels;
-        expect({
+        expectReactBox({
           id,
           width: box(app, `id:${id}`).width,
           height: box(app, `id:${id}`).height,
           fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null,
-        }).toEqual({
+        }, {
           id,
           width: expected.bounds.width,
           height: expected.bounds.height,
@@ -135,7 +136,7 @@ describe("MarkdownPreviewOutline", () => {
     const switcher = `id:${UNIT}-rtl-locale`;
     await app.press(`${switcher}-en`);
     await app.waitFor(`${switcher}-he`);
-    expect(app.value(`id:${UNIT}-rtl-command-root >> label:מעבר לכותרת…`)).toBe("");
+    expect(app.value(`id:${UNIT}-rtl-command-root >> label:מעבר לכותרת… >> nth=0`)).toBe("");
     expect(app.texts()).toContain("אין כותרות במסמך זה");
   });
 
@@ -187,7 +188,7 @@ describe("MarkdownPreviewOutline", () => {
     ["cmd+down", 3], ["cmd+up", 0],
   ] as const) {
     test(`${key} moves the active option and Return selects it from the autofocused search`, async () => {
-      const app = await openFixture();
+      const app = await openUnit(UNIT, {}, { state: OPEN });
       const activeFill = app.viewStyle(row(OPEN, 0))?.backgroundColor;
       await app.keyboard.press(key);
       expectHighlight(app, index, activeFill);
@@ -197,7 +198,7 @@ describe("MarkdownPreviewOutline", () => {
   }
 
   test("Home returns to the first option and Down loops from the last", async () => {
-    const app = await openFixture();
+    const app = await openUnit(UNIT, {}, { state: OPEN });
     const activeFill = app.viewStyle(row(OPEN, 0))?.backgroundColor;
     await app.keyboard.press("end");
     await app.keyboard.press("down");
@@ -209,7 +210,7 @@ describe("MarkdownPreviewOutline", () => {
   });
 
   test("hover highlights the row and leaves the search focused for Return", async () => {
-    const app = await openFixture();
+    const app = await openUnit(UNIT, {}, { state: OPEN });
     const activeFill = app.viewStyle(row(OPEN, 0))?.backgroundColor;
     await app.hover(row(OPEN, 3));
     expectHighlight(app, 3, activeFill);

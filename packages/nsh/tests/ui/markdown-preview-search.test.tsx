@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { countPreviewMatches, markdownPreviewSearchStates } from "../../src/ui/markdown-preview-search.states";
@@ -20,7 +21,7 @@ describe("MarkdownPreviewSearch", () => {
           expect({ id: state, shown: app.count(`id:${state}`) }).toEqual({ id: state, shown: 0 });
           continue;
         }
-        expect({ id: state, height: app.layout(`id:${state}`)?.height, fill: app.viewStyle(`id:${state}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id: state, height: app.layout(`id:${state}`)?.height, fill: app.viewStyle(`id:${state}`)?.backgroundColor ?? null }, {
           id: state, height: expected.bounds.height, fill: expected.background,
         });
       }

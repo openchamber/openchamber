@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { AccessibilityNode, App } from "nsh/test";
 
@@ -12,7 +13,7 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 
 const UNIT = "document-symbols-panel";
 const OPEN = `${UNIT}-open`;
-const search = (label = t("filesView.symbols.placeholder")) => `id:${OPEN}-command-root >> label:${label}`;
+const search = (label = t("filesView.symbols.placeholder")) => `id:${OPEN}-command-root >> label:${label} >> nth=0`;
 const markdown = documentSymbolsPanelDocuments.markdown.symbols;
 const row = (state: string, from: number) => `id:${state}-command-${from}`;
 const selectCalls = (app: App) => (app.storage()[PROBE_KEY] ?? "").split("\n").filter((call) => call.startsWith(`${OPEN}:select:`));
@@ -57,7 +58,7 @@ describe("DocumentSymbolsPanel", () => {
           continue;
         }
         if (!expected) throw new Error(`React layout is missing open state ${id}`);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
         const texts = react.nodes.filter((node: { testID: string | null; text: string | null }) => node.testID?.startsWith(`${id}-command-`) && node.text);

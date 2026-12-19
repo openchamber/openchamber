@@ -5,6 +5,7 @@ import { ModelEffortMenu } from "@/components/multirun/ModelEffortMenu";
 import { I18nProvider, useI18nStore } from "@/lib/i18n";
 import { dict as ar } from "@/lib/i18n/messages/ar";
 import { useConfigStore } from "@/stores/useConfigStore";
+import { createEmptyDirectoryScopedConfig } from "@/stores/config/directorySnapshots";
 
 import { effortMenuFixtureStates, effortMenuProviders } from "../../../src/ui/model-effort-menu.states";
 
@@ -63,14 +64,18 @@ export function ModelEffortMenuFixture() {
   const states = effortMenuFixtureStates(state);
   const language = states.length === 1 ? states[0]?.locale : undefined;
   useLayoutEffect(() => {
-    const previous = useConfigStore.getState().providers;
-    useConfigStore.setState({ providers: effortMenuProviders });
+    const { providers, directoryScoped } = useConfigStore.getState();
+    const catalog = createEmptyDirectoryScopedConfig(effortMenuProviders, []);
+    useConfigStore.setState({
+      providers: effortMenuProviders,
+      directoryScoped: { ...directoryScoped, "/": { ...catalog, providersLoaded: true } },
+    });
     setReady(true);
     const selectState = () => setState(readState());
     window.addEventListener("hashchange", selectState);
     return () => {
       window.removeEventListener("hashchange", selectState);
-      useConfigStore.setState({ providers: previous });
+      useConfigStore.setState({ providers, directoryScoped });
     };
   }, []);
   useLayoutEffect(() => {

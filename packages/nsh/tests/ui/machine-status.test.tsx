@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import dictionary from "../../src/lib/i18n/catalogs/uk.json";
@@ -20,8 +21,7 @@ for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as co
         expect({ testID, reference: expected !== undefined, count: app.count(selector) })
           .toEqual({ testID, reference: present, count: Number(present) });
         if (!present || !expected) continue;
-        expect({ testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null })
-          .toEqual({ testID, height: expected.bounds.height, fill: expected.background });
+        expectReactBox({ testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { testID, height: expected.bounds.height, fill: expected.background });
         if (part === "line" && message) {
           expect(expected.text).toBe(dictionary[message]);
           expect(app.spanStyle(`${selector} >> text:${dictionary[message]}`).color).toBe(expected.color);

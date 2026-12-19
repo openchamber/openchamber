@@ -17,7 +17,7 @@ describe("MarkdownUiBlock", () => {
         if (!layout) throw new Error(`NSH fixture has no layout for ${id}`);
         expect({
           id,
-          heightMatches: Math.abs(layout.height - expected.bounds.height) <= 1,
+          heightMatches: Math.abs(layout.height - expected.bounds.height) < 1,
           fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null,
         }).toEqual({
           id, heightMatches: true, fill: expected.background,

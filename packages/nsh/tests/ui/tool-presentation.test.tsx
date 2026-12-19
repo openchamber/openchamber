@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { resolveToolIcon } from "../../src/ui/tool-presentation";
@@ -18,7 +19,7 @@ describe("toolPresentation", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expect({ id, width: app.layout(`id:${id}`)?.width, height: app.layout(`id:${id}`)?.height }).toEqual({
+        expectReactBox({ id, width: app.layout(`id:${id}`)?.width, height: app.layout(`id:${id}`)?.height }, {
           id, width: expected.bounds.width, height: expected.bounds.height,
         });
       }

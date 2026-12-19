@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -20,7 +21,7 @@ describe("whole-file comments", () => {
       for (const { id } of wholeFileCases) {
         const row: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => node.testID === id);
         expect(row).toBeDefined();
-        expect(app.layout(`id:${id}`)?.height).toBe(row?.bounds.height);
+        expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: row?.bounds.height });
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(row?.background);
       }
       const unavailable = t("review.threadsUnavailable");

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -41,7 +42,7 @@ describe("ReviewFlowDialog", () => {
         const expected = nodes.find((node) => node.testID === id);
         expect(expected?.bounds.height ?? 0).toBeGreaterThan(0);
         expect(app.count(`id:${id}`)).toBe(1);
-        expect(app.layout(`id:${id}`)?.height).toBe(expected?.bounds.height);
+        expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected?.bounds.height });
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected?.background);
         if (expected?.text) expect(texts).toContain(expected.text);
       }

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -31,7 +32,7 @@ describe("PlanConflictDialog", () => {
       }
       for (const node of react.nodes) {
         const selector = view(node.testID);
-        expect({ id: node.testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id: node.testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
           id: node.testID, height: node.bounds.height, fill: node.background,
         });
       }

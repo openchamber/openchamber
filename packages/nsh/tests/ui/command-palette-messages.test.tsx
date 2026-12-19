@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { AccessibilityNode, App } from "nsh/test";
 
@@ -65,7 +66,7 @@ describe("MessageHitItem", () => {
         const expected = nodes.find((node) => node.testID === id);
         if (!expected) throw new Error(`React reference is missing ${id}`);
         expect(app.count(`id:${id}`)).toBe(1);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

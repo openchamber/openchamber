@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -18,8 +19,8 @@ describe("RunOverview", () => {
         expect(app.count("id:run-overview-missing")).toBe(0);
         return;
       }
-      expect({ height: app.layout("id:run-overview-missing")?.height, fill: app.viewStyle("id:run-overview-missing")?.backgroundColor ?? null }).toEqual({
-        height: expected.bounds.height, fill: expected.background,
+      expectReactBox({ id: expected?.testID, height: app.layout("id:run-overview-missing")?.height, fill: app.viewStyle("id:run-overview-missing")?.backgroundColor ?? null }, {
+        id: expected?.testID, height: expected.bounds.height, fill: expected.background,
       });
     });
   }

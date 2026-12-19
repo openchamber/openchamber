@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -26,11 +27,11 @@ describe("SessionDoneHintRow", () => {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit(unit, { colorScheme: scheme });
       for (const node of react.nodes) {
-        expect({
+        expectReactBox({
           id: node.testID,
           height: app.layout(`id:${node.testID}`)?.height,
           fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null,
-        }).toEqual({
+        }, {
           id: node.testID,
           height: node.bounds.height,
           fill: node.background,

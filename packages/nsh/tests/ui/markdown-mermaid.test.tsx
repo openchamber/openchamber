@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -46,7 +47,7 @@ describe("MarkdownMermaid", () => {
         for (const part of [id, `${id}-frame`, `${id}-block`]) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === part);
           expect(expected).toBeDefined();
-          expect({ id: part, height: app.layout(`id:${part}`)?.height, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id: part, height: app.layout(`id:${part}`)?.height, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, {
             id: part, height: expected?.bounds.height, fill: expected?.background,
           });
         }

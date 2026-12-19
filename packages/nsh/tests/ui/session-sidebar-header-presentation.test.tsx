@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { ARABIC_SECTION_LABEL, HEADER_UNIT, LONG_SECTION_LABEL, sessionSidebarHeaderPresentationStates } from "../../src/ui/session-sidebar-header-presentation.states";
@@ -33,12 +34,12 @@ describe("Session sidebar header presentation", () => {
         for (const testID of required) {
           const reference = nodes.find((node) => node.testID === testID);
           expect(reference).toBeDefined();
-          expect({
+          expectReactBox({
             testID,
             height: app.layout(`id:${testID}`)?.height,
             fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null,
             opacity: app.viewStyle(`id:${testID}`)?.effectiveOpacity,
-          }).toEqual({
+          }, {
             testID,
             height: reference?.bounds.height,
             fill: reference?.background,

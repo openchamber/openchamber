@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -39,7 +40,7 @@ describe("AddPluginDialog", () => {
       const app = await openUnit(unit, { colorScheme: scheme });
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === unit);
       expect(expected).toBeDefined();
-      expect(app.layout(popup)?.height).toBe(expected?.bounds.height);
+      expectReactBox({ id: expected?.testID, height: app.layout(popup)?.height }, { id: expected?.testID, height: expected?.bounds.height });
       expect(app.viewStyle(popup)?.backgroundColor ?? null).toBe(expected?.background);
       for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
     });

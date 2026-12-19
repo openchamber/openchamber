@@ -55,7 +55,7 @@ describe("MotionTuningPanel", () => {
       });
     }
     for (const label of ["Duration 0.24s", "Bounce 0.08", "Duration 0.2s", "Bounce 0", "Popup fade out 110ms"]) {
-      expect(app.accessibility(`label:${label}`)).toMatchObject({ role: "adjustable", label, disabled: false });
+      expect(app.accessibility(`id:${defaults}-frame >> role:adjustable[${label}]`)).toMatchObject({ role: "adjustable", label, disabled: false });
     }
     expect(app.count(`id:${closed}-reset`)).toBe(0);
     expect(app.count(`id:${closed}-close`)).toBe(0);

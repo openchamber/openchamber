@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -33,7 +34,7 @@ describe("TakeOverWorktreeItem", () => {
         const frame = `${id}-frame`;
         const expectedFrame = react.nodes.find((node: { testID: string | null }) => node.testID === frame);
         expect(expectedFrame).toBeDefined();
-        expect(app.layout(`id:${frame}`)?.height).toBe(expectedFrame?.bounds.height);
+        expectReactBox({ id: frame, height: app.layout(`id:${frame}`)?.height }, { id: frame, height: expectedFrame?.bounds.height });
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (count === 0) {
           expect(expected).toBeUndefined();
@@ -42,7 +43,7 @@ describe("TakeOverWorktreeItem", () => {
         }
         expect(expected).toBeDefined();
         expect(app.count(`id:${id}`)).toBe(1);
-        expect(app.layout(`id:${id}`)?.height).toBe(expected?.bounds.height);
+        expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected?.bounds.height });
         expect(fill(app, id)).toBe(expected?.background);
         expect(app.texts()).toContain(label(count));
         expect(app.accessibility(`id:${id}`)).toMatchObject({ role: "menuitem", name: label(count) });

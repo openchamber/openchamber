@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { returnToParentButtonStates } from "../../src/ui/return-to-parent-button.states";
@@ -22,7 +23,7 @@ describe("ReturnToParentButton", () => {
           continue;
         }
         expect(expected).toBeDefined();
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected?.bounds.height, fill: expected?.background,
         });
       }

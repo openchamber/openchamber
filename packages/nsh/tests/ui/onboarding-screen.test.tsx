@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
@@ -11,7 +12,7 @@ describe("OnboardingScreen", () => {
     test(`the default screen fills the frame as React's does, ${scheme}`, async () => {
       const app = await openUnit("onboarding-screen", { colorScheme: scheme });
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === "onboarding-chooser");
-      expect(app.layout("id:onboarding-chooser")?.height).toBe(expected?.bounds.height);
+      expectReactBox({ id: expected?.testID, height: app.layout("id:onboarding-chooser")?.height }, { id: expected?.testID, height: expected?.bounds.height });
     });
   }
 

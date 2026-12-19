@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -44,8 +45,7 @@ describe("NewPinListDialog", () => {
       for (const id of ids) {
         const node = react.nodes.find((entry: { testID: string | null }) => entry.testID === id);
         if (!node) throw new Error(`Missing React measurement for ${id}`);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null })
-          .toEqual({ id, height: node.bounds.height, fill: node.background });
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, height: node.bounds.height, fill: node.background });
       }
       const texts = app.texts();
       for (const node of react.nodes) {

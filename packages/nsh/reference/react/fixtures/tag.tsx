@@ -19,8 +19,9 @@ export function Tagger({ apply }: { apply: (root: HTMLElement) => void }) {
       observer.observe(root, { childList: true, subtree: true });
     };
     const observer = new MutationObserver(run);
-    run();
-    return () => observer.disconnect();
+    let mounted = true;
+    queueMicrotask(() => { if (mounted) run(); });
+    return () => { mounted = false; observer.disconnect(); };
   }, [apply]);
   return null;
 }

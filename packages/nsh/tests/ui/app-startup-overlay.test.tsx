@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -30,7 +31,7 @@ function expectLayout(app: App, reference: Reference, id: string) {
   if (!expected) throw new Error(`React did not capture ${id}`);
   const selector = `id:${id}`;
   expect(app.count(selector)).toBe(1);
-  expect({ id, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
+  expectReactBox({ id, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
     id, height: expected.bounds.height, fill: expected.background,
   });
   if (expected.text) expect(app.accessibility(selector)?.name).toBe(expected.text);

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -51,7 +52,7 @@ describe("FileTreeToolbar", () => {
         for (const target of targets) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === target);
           if (!expected) throw new Error(`Missing React layout node for ${target}`);
-          expect({ id: target, height: app.layout(`id:${target}`)?.height, fill: app.viewStyle(`id:${target}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id: target, height: app.layout(`id:${target}`)?.height, fill: app.viewStyle(`id:${target}`)?.backgroundColor ?? null }, {
             id: target, height: expected.bounds.height, fill: expected.background,
           });
         }

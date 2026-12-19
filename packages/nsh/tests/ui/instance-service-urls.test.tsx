@@ -70,7 +70,8 @@ describe("InstanceServiceUrls", () => {
       const target = `id:${scenario.from}-${service.key}`;
       const other = service === application ? tunnel : application;
       const rests = app.viewStyle(target)?.backgroundColor ?? null;
-      const color = app.spanStyle(`${target}-url`).color;
+      const span = `${target}-url >> text:${service.url}`;
+      const color = app.spanStyle(span).color;
       for (const step of scenario.steps) {
         if ("press" in step) await app.press(`id:${step.press}`);
         else if ("hover" in step) await app.hover(`id:${step.hover}`);
@@ -83,7 +84,7 @@ describe("InstanceServiceUrls", () => {
       expect(probeCount(app, `${scenario.from}:${other.url}`)).toBe(0);
       if ("hover" in last) {
         await app.waitUntil(() => app.texts().includes(service.title));
-        expect(app.spanStyle(`${target}-url`).color).not.toBe(color);
+        expect(app.spanStyle(span).color).not.toBe(color);
         expect(app.viewStyle(target)?.backgroundColor ?? null).toBe(rests);
       }
       if ("key" in last && last.key === "Tab") {

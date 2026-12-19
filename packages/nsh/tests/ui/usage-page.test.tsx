@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -16,7 +17,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     const app = await openUnit("usage-page", { colorScheme });
     const node = reference.nodes.find((item: { testID: string | null }) => item.testID === "usage-page-frame");
     expect(!!node).toBe(true);
-    expect(app.layout("id:usage-page-frame")?.height).toBe(node?.bounds.height);
+    expectReactBox({ id: node?.testID, height: app.layout("id:usage-page-frame")?.height }, { id: node?.testID, height: node?.bounds.height });
     expect(app.viewStyle("id:usage-page-frame")?.backgroundColor ?? null).toBe(node?.background ?? null);
     for (const label of ["Personal Go key", "Acme Console"]) {
       expect(reference.nodes.some((item: { text?: string }) => item.text?.includes(label))).toBe(true);

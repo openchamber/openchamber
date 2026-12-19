@@ -47,8 +47,8 @@ describe("NestedRepoResolutionStates", () => {
     const app = await openResolution();
     for (const [name, title] of Object.entries(titleByState)) {
       const state = `${unit}-${name}`;
-      expect(app.shows(`id:${state}-title >> text:${title}`)).toBe(true);
-      if (title === notRepo) expect(app.shows(`id:${state}-description >> text:${description}`)).toBe(true);
+      expect(app.accessibility(`id:${state}-title`)?.name).toBe(title);
+      if (title === notRepo) expect(app.accessibility(`id:${state}-description`)?.name).toBe(description);
       else expect(app.count(`id:${state}-description`)).toBe(0);
 
       if (title === failure) {
@@ -64,7 +64,7 @@ describe("NestedRepoResolutionStates", () => {
     const initialize = `id:${unit}-initialize-initialize`;
     const footer = `id:${unit}-initialize-footer`;
     expect(app.accessibility(initialize)).toMatchObject({ role: "button", name: "Git initialisieren", disabled: false });
-    expect(app.shows(`${footer} >> text:Worktree-Funktionen sind in diesem Arbeitsbereichsmodus nicht verfügbar.`)).toBe(true);
+    expect(app.accessibility(footer)?.name).toBe("Worktree-Funktionen sind in diesem Arbeitsbereichsmodus nicht verfügbar.");
     expect(app.layout(footer)!.y).toBeGreaterThan(app.layout(initialize)!.y);
     for (const { id } of nestedRepoResolutionRows.flat()) {
       if (id !== `${unit}-initialize`) {
@@ -118,11 +118,11 @@ describe("NestedRepoResolutionStates", () => {
         }
 
         expect(probeCount(app, `${from}:retry`)).toBe(1);
-        expect(app.shows(`id:${from}-title >> text:${failure}`)).toBe(true);
+        expect(app.accessibility(`id:${from}-title`)?.name).toBe(failure);
         expect(app.enabled(button)).toBe(true);
         const untouched = `${unit}-${from.endsWith("-rtl") ? "failed" : "rtl"}`;
         expect(probeCount(app, `${untouched}:retry`)).toBe(0);
-        expect(app.shows(`id:${untouched}-title >> text:${failure}`)).toBe(true);
+        expect(app.accessibility(`id:${untouched}-title`)?.name).toBe(failure);
       });
     }
   }

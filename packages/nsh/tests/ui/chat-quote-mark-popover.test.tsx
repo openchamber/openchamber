@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { chatQuoteMarkPopoverStates } from "../../src/ui/chat-quote-mark-popover.states";
@@ -13,7 +14,7 @@ describe("ChatQuoteMarkPopover", () => {
         const part = app.count(`id:${id}-editor`) ? `${id}-editor` : `${id}-viewer`;
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) continue;
-        expect({ id, height: app.layout(`id:${part}`)?.height }).toEqual({ id, height: expected.bounds.height });
+        expectReactBox({ id, height: app.layout(`id:${part}`)?.height }, { id, height: expected.bounds.height });
       }
     });
   }

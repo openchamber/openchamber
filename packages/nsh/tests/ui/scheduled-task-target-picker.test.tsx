@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -28,7 +29,7 @@ describe("ScheduledTaskTargetPicker", () => {
         const label = react.nodes.find((node: { testID: string | null }) => node.testID === `${id}-label`);
         expect(expected).toBeDefined();
         expect(label?.text).toBeTruthy();
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected?.bounds.height, fill: expected?.background,
         });
         expect(app.accessibility(`id:${id}`)?.name).toBe(label?.text);

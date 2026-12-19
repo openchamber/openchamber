@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -22,7 +23,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       const expected = reference.nodes.find((node: { testID: string | null }) => node.testID === id);
       expect(expected).toBeDefined();
       expect(app.count(`id:${id}`)).toBe(1);
-      expect(app.layout(`id:${id}`)?.height).toBe(expected?.bounds.height);
+      expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected?.bounds.height });
       expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected?.background);
     }
     expect(app.texts()).toContain("Browse integrations");

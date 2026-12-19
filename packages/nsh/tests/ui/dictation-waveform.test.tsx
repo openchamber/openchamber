@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { BAR_PITCH, BAR_WIDTH, barCapacity, barHeight } from "../../src/ui/dictation-waveform";
@@ -18,7 +19,7 @@ describe("DictationWaveform", () => {
         if (!expected) continue;
         compared += 1;
         const box = app.layout(`id:${id}`);
-        expect({ id, width: box?.width, height: box?.height }).toEqual({ id, width: expected.bounds.width, height: expected.bounds.height });
+        expectReactBox({ id, width: box?.width, height: box?.height }, { id, width: expected.bounds.width, height: expected.bounds.height });
       }
       expect(compared).toBe(states.length);
     });

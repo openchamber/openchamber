@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import reactDark from "../../units/review-scope-accordion/react.dark.layout.json";
@@ -18,8 +19,7 @@ describe("ReviewScopeAccordion", () => {
       ]) {
         const node = react.nodes.find((entry: { testID: string | null }) => entry.testID === id);
         if (!node) throw new Error(`Missing React review fixture ${id}`);
-        expect({ height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null })
-          .toEqual({ height: node.bounds.height, fill: node.background });
+        expectReactBox({ id: node?.testID, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id: node?.testID, height: node.bounds.height, fill: node.background });
       }
     });
   }

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -35,8 +36,7 @@ describe("WorkflowResultView", () => {
       const texts = app.texts().join("").replace(/\s+/g, "");
       for (const { testID, bounds, background, text } of nodes) {
         if (testID?.startsWith(`${unit}-`)) {
-          expect({ id: testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null })
-            .toEqual({ id: testID, height: bounds.height, fill: background });
+          expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, { id: testID, height: bounds.height, fill: background });
         }
         if (text?.trim()) expect(texts).toContain(text.replace(/\s+/g, ""));
       }

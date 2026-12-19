@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { settingsPageLayoutMobileStates, settingsPageLayoutStates } from "../../src/ui/settings-page-layout.states";
@@ -12,19 +13,15 @@ describe("SettingsPageLayout", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("settings-page-layout", { colorScheme: scheme });
-      let compared = 0;
       for (const { id } of states) {
-        const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
-        if (!expected) {
-          expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
-          continue;
-        }
-        compared += 1;
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        const frame = react.nodes.findIndex((node) => node.testID === `${id}-frame`);
+        if (frame < 0) throw new Error(`Missing React frame: ${id}`);
+        const expected = react.nodes[frame + 1];
+        expect(expected?.testID).toBe(id);
+        expectReactBox({ id, height: app.layout(`id:${id}-frame >> id:${id}`)?.height, fill: app.viewStyle(`id:${id}-frame >> id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }
-      expect(compared).toBe(states.length);
     });
   }
 

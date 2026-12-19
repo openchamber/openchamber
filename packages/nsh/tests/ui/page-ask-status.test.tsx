@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { pageAskStatusStates } from "../../src/ui/page-ask-status.states";
@@ -29,7 +30,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       }
       const selector = `id:${node.testID}`;
       const layout = app.layout(selector);
-      expect({ id: node.testID, y: layout?.y, height: layout?.height }).toEqual({
+      expectReactBox({ id: node.testID, y: layout?.y, height: layout?.height }, {
         id: node.testID, y: node.bounds.y, height: node.bounds.height,
       });
       if (!node.testID.endsWith("-suffix")) expect(layout?.x).toBe(node.bounds.x);

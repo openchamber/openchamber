@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -26,7 +27,7 @@ describe("GitIdentityEditorDialog", () => {
         const triggerId = `${id}-trigger`;
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === triggerId);
         if (!expected) throw new Error(`React layout is missing ${triggerId}`);
-        expect({ id: triggerId, height: app.layout(`id:${triggerId}`)?.height }).toEqual({ id: triggerId, height: expected.bounds.height });
+        expectReactBox({ id: triggerId, height: app.layout(`id:${triggerId}`)?.height }, { id: triggerId, height: expected.bounds.height });
       }
     });
   }

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { diffFileA, diffFileB, diffFileNavigationStates } from "../../src/ui/diff-file-navigation.states";
@@ -17,7 +18,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       const expectedFrame = reference.nodes.find((node: { testID: string | null }) => node.testID === frame);
       expect(expectedFrame).toBeDefined();
       expect(app.count(`id:${frame}`)).toBe(1);
-      expect(app.layout(`id:${frame}`)?.height).toBe(expectedFrame?.bounds.height);
+      expectReactBox({ id: frame, height: app.layout(`id:${frame}`)?.height }, { id: frame, height: expectedFrame?.bounds.height });
       const expected = reference.nodes.find((node: { testID: string | null }) => node.testID === state.id);
       if (state.kind === "list" && state.empty) {
         expect(expected).toBeUndefined();
@@ -26,7 +27,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       }
       expect(expected).toBeDefined();
       expect(app.count(`id:${state.id}`)).toBe(1);
-      expect(app.layout(`id:${state.id}`)?.height).toBe(expected?.bounds.height);
+      expectReactBox({ id: state.id, height: app.layout(`id:${state.id}`)?.height }, { id: state.id, height: expected?.bounds.height });
       expect(app.viewStyle(`id:${state.id}`)?.backgroundColor ?? null).toBe(expected?.background);
     }
     expect(app.texts()).toContain("deep/assets");

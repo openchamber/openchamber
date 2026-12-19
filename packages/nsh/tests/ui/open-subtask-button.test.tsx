@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -22,8 +23,8 @@ describe("OpenSubtaskButton", () => {
         for (const testID of [id, `${id}-frame`]) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);
           expect(expected).toBeDefined();
-          expect({ height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }).toEqual({
-            height: expected?.bounds.height, fill: expected?.background,
+          expectReactBox({ id: expected?.testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
+            id: expected?.testID, height: expected?.bounds.height, fill: expected?.background,
           });
         }
       }

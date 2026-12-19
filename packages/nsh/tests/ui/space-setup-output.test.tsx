@@ -58,7 +58,7 @@ describe("SpaceSetupOutputDialog", () => {
       for (const node of nodes) {
         const selector = sel(node.testID);
         const layout = app.layout(selector);
-        expect({ id: node.testID, heightMatches: Math.abs((layout?.height ?? -1000) - node.bounds.height) <= 1 }).toEqual({
+        expect({ id: node.testID, heightMatches: Math.abs((layout?.height ?? -1000) - node.bounds.height) < 1 }).toEqual({
           id: node.testID, heightMatches: true,
         });
         expect({ id: node.testID, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -42,7 +43,7 @@ describe("ReceivedPageFrame", () => {
           if (!expected) throw new Error(`React did not draw ${testID}`);
           const layout = app.layout(`id:${testID}`);
           expect(layout).not.toBeNull();
-          expect(Math.abs((layout?.height ?? -1) - expected.bounds.height)).toBeLessThanOrEqual(1);
+          expectReactBox({ id: expected?.testID, height: layout?.height }, { id: expected?.testID, height: expected.bounds.height });
           expect(app.viewStyle(`id:${testID}`)?.backgroundColor ?? null).toBe(expected.background);
           if (expected.text && (part === "draft-label" || part === "send" || part === "edit")) expect(app.texts()).toContain(expected.text);
         }

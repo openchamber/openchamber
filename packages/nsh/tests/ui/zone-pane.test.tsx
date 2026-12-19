@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { zonePaneStates } from "../../src/ui/zone-pane.states";
@@ -18,11 +19,11 @@ describe("ZonePane", () => {
       for (const { id } of zonePaneStates) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`React did not render ${id}`);
-        expect({
+        expectReactBox({
           id,
           height: app.layout(`id:${id}`)?.height,
           fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null,
-        }).toEqual({ id, height: expected.bounds.height, fill: expected.background });
+        }, { id, height: expected.bounds.height, fill: expected.background });
       }
     });
   }

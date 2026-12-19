@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import reactDark from "../../units/workflow-run-view/react.dark.layout.json";
@@ -13,7 +14,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     const app = await openUnit(unit, { colorScheme });
     const node = reference.nodes.find((entry: { testID: string | null }) => entry.testID === "run-view");
     expect(node).toBeDefined();
-    expect(app.layout("id:run-view")?.height).toBe(node?.bounds.height);
+    expectReactBox({ id: node?.testID, height: app.layout("id:run-view")?.height }, { id: node?.testID, height: node?.bounds.height });
     expect(app.viewStyle("id:run-view")?.backgroundColor ?? null).toBe(node?.background);
   });
 }

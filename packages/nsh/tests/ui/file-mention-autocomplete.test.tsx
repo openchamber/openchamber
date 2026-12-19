@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
@@ -22,7 +23,7 @@ describe("FileMentionAutocomplete", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }
@@ -119,15 +120,17 @@ describe("FileMentionAutocomplete", () => {
   });
 
   test("rows of the last answer stay while the next query searches, then give way to its answer", async () => {
-    const app = await openUnit(UNIT);
-    await app.wait(SETTLE_MS);
+    const app = await openUnit(UNIT, {}, { holdSearch: "true" });
     const id = "file-mention-typed";
     const label = (index: number) => app.accessibility(`id:${id}-row-${index}-label`)?.label;
+    await app.waitUntil(() => Array.from({ length: 12 }, (_, index) => label(index)).includes("src/components/chat/ChatInput.tsx"));
     const before = Array.from({ length: 12 }, (_, index) => label(index));
     expect(before).toContain("src/components/chat/ChatInput.tsx");
     await app.type(`id:${id}-query`, "x");
+    await app.waitUntil(() => probeCount(app, `${id}:pending`) > 0);
     expect(app.count(`id:${id}-loading`)).toBe(0);
     expect(Array.from({ length: 12 }, (_, index) => label(index))).toContain("src/components/chat/ChatInput.tsx");
+    await app.press(`id:${id}-release`);
     await app.waitUntil(() => app.count(`id:${id}-empty`) === 1);
     expect(app.count(`id:${id}-row-0`)).toBe(0);
   });

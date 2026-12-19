@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -25,7 +26,7 @@ describe("files view toolbar", () => {
           continue;
         }
         expect(row).toBeDefined();
-        expect(app.layout(`id:${id}`)?.height).toBe(row?.bounds.height);
+        expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: row?.bounds.height });
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(row?.background);
       }
       const saving = t("filesView.editor.saving");

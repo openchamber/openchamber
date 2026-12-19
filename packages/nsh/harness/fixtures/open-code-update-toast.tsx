@@ -31,6 +31,14 @@ function readStatusCase(value: string): UpgradeStatusBody | undefined {
 }
 
 export function OpenCodeUpdateToastFixture() {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    if (String(input) === "/api/config/settings" && (!init?.method || init.method === "GET")) {
+      return new Response("{}", { headers: { "content-type": "application/json" } });
+    }
+    return originalFetch(input, init);
+  };
+  cleanup(() => { globalThis.fetch = originalFetch; });
   const state = selectUpdateToastState(String(host.params.state ?? host.params.unit));
   const statusCase = readStatusCase(String(host.params.statusCase ?? ""));
   const clocked = host.params.initialCheck === "true";

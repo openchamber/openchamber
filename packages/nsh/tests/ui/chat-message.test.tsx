@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { answerText, promptText } from "../../src/ui/chat-message.states";
@@ -15,7 +16,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     expect(node).toBeDefined();
     const actual = app.layout("id:chat-message-bubble");
     expect(actual).not.toBeNull();
-    expect(actual?.height).toBe(node?.bounds.height);
+    expectReactBox({ id: node?.testID, height: actual?.height }, { id: node?.testID, height: node?.bounds.height });
     expect(actual?.width).toBe(node?.bounds.width);
     expect(app.viewStyle("id:chat-message-bubble")?.backgroundColor).toBe(node?.background);
   });

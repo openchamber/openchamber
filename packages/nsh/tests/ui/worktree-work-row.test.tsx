@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { deployUrl, machineBranch, machineTitle, markedGroup, worktreeWorkRowStates } from "../../src/ui/worktree-work-row.states";
@@ -16,7 +17,7 @@ describe("WorktreeWorkRow", () => {
       for (const id of worktreeWorkRowStates.flatMap((state) => [state.id, `${state.id}-box`, `${state.id}-open`])) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`React did not render ${id}`);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

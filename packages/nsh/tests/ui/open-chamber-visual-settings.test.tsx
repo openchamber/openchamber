@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { visualSettingStates } from "../../src/ui/open-chamber-visual-settings.states";
@@ -14,8 +15,7 @@ describe("OpenChamberVisualSettings", () => {
       for (const { id } of visualSettingStates) {
         const expected = reference.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`Missing React appearance fixture ${id}`);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null })
-          .toEqual({ id, height: expected.bounds.height, fill: expected.background });
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, height: expected.bounds.height, fill: expected.background });
       }
     });
   }

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import {
@@ -26,7 +27,7 @@ describe("useBranchPush", () => {
         const expected = react.nodes.find((node: ReferenceNode) => node.testID === id);
         expect(expected).toBeDefined();
         expect(app.count(`id:${id}`)).toBe(1);
-        expect(app.layout(`id:${id}`)?.height).toBe(expected?.bounds.height);
+        expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected?.bounds.height });
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected?.background);
         if (id.endsWith("-push") || id.endsWith("-review") || id.endsWith("-language-en")) {
           expect(expected?.text).toBeTruthy();

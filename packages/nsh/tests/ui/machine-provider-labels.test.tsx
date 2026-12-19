@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import reactDark from "../../units/machine-provider-labels/react.dark.layout.json";
@@ -16,7 +17,7 @@ describe("MachineProviderLabels", () => {
       await app.waitFor(`id:${ID}-name`);
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === ID);
       if (!expected) return;
-      expect(app.layout(`id:${ID}`)?.height).toBe(expected.bounds.height);
+      expectReactBox({ id: ID, height: app.layout(`id:${ID}`)?.height }, { id: ID, height: expected.bounds.height });
     });
   }
 

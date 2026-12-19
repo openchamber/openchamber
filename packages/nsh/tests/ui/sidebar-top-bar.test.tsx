@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { sidebarTopBarStates } from "../../src/ui/sidebar-top-bar.states";
@@ -23,8 +24,8 @@ describe("SidebarTopBar", () => {
           const actual = app.layout(`id:${part}`);
           expect(expected).toBeDefined();
           expect(actual).not.toBeNull();
-          expect({ part, height: actual?.height, width: actual?.width, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }).toEqual({
-            part, height: expected?.bounds.height, width: expected?.bounds.width, fill: expected?.background,
+          expectReactBox({ id: expected?.testID, part, height: actual?.height, width: actual?.width, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, {
+            id: expected?.testID, part, height: expected?.bounds.height, width: expected?.bounds.width, fill: expected?.background,
           });
         }
       }

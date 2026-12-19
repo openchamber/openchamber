@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { comparisonCommits, commitComparisonSelectorStates } from "../../src/ui/commit-comparison-selector.states";
@@ -7,7 +8,7 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 
 const unit = "commit-comparison-selector";
 const states = commitComparisonSelectorStates;
-const search = "label:Search commits...";
+const search = "label:Search commits... >> nth=0";
 const [first, second] = comparisonCommits;
 const trigger = (id: string) => `id:${id}`;
 const row = (id: string, hash: string) => `id:${id}-commits-${hash}`;
@@ -19,7 +20,7 @@ describe("CommitComparisonSelector", () => {
       for (const { testID, bounds, background } of react.nodes) {
         if (!testID) continue;
         const selector = `id:${testID}`;
-        expect({ id: testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id: testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
           id: testID, height: bounds.height, fill: background,
         });
       }

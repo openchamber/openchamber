@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { DEFAULTS_SETTINGS_ID, SESSION_CONTEXT_SETTINGS_ID } from "../../src/ui/defaults-settings.states";
@@ -13,7 +14,7 @@ describe("DefaultsSettings", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) continue;
         await app.waitFor(`id:${id}`);
-        expect({ id, height: app.layout(`id:${id}`)?.height }).toEqual({ id, height: expected.bounds.height });
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height }, { id, height: expected.bounds.height });
       }
     });
   }

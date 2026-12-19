@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { noticeStates, noticeUrl, reportStates } from "../../src/ui/session-notice-block.states";
@@ -20,8 +21,7 @@ describe("Session notices and reports", () => {
         }
         if (!expected) throw new Error(`Missing React state ${state.id}`);
         const selector = `id:${state.id}`;
-        expect({ id: state.id, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null })
-          .toEqual({ id: state.id, height: expected.bounds.height, fill: expected.background });
+        expectReactBox({ id: state.id, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id: state.id, height: expected.bounds.height, fill: expected.background });
       }
     });
   }

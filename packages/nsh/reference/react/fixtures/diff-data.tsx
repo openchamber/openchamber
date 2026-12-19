@@ -1,4 +1,4 @@
-import { formatDiffTotals } from "@/components/views/diffView/diffData";
+import { formatDiffTotals } from "@/components/views/diffView/diffTotals";
 import { I18nProvider, useI18n } from "@/lib/i18n";
 
 import { diffDataStates } from "../../../src/ui/diff-data.states";

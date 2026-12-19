@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import reactDark from "../../units/work-status-primitives/react.dark.layout.json";
@@ -15,7 +16,7 @@ describe("WorkStatusPrimitives", () => {
         if (!node.testID?.startsWith("wsp-")) continue;
         compared++;
         expect({ id: node.testID, shown: app.count(`id:${node.testID}`) }).toEqual({ id: node.testID, shown: 1 });
-        expect({ id: node.testID, height: app.layout(`id:${node.testID}`)?.height, fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id: node.testID, height: app.layout(`id:${node.testID}`)?.height, fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null }, {
           id: node.testID,
           height: node.bounds.height,
           fill: node.background,

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { prChecksValueStates } from "../../src/ui/pr-checks-value.states";
@@ -17,7 +18,7 @@ describe("PrChecksValue", () => {
         const dot = react.nodes.find((node: { testID: string | null }) => node.testID === `${id}-dot`);
         if (!row || !dot) continue;
         compared += 1;
-        expect({ id, height: app.layout(`id:${id}`)?.height, dot: app.viewStyle(`id:${id}-dot`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, dot: app.viewStyle(`id:${id}-dot`)?.backgroundColor ?? null }, {
           id, height: row.bounds.height, dot: dot.background,
         });
       }

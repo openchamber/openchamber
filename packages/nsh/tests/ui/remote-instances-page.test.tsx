@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -14,7 +15,7 @@ describe("RemoteInstancesPage", () => {
       const id = "remote-direct-machines-add";
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
       if (!expected) throw new Error(`Missing React layout for ${id}`);
-      expect({ height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({ height: expected.bounds.height, fill: expected.background });
+      expectReactBox({ id: expected?.testID, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id: expected?.testID, height: expected.bounds.height, fill: expected.background });
       expect(app.texts()).toContain(t("settings.machines.add.short"));
     });
   }

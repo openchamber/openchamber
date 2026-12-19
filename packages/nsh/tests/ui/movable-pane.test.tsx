@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -53,14 +54,14 @@ describe("MovablePane", () => {
         if (!expected) throw new Error(`React did not draw ${id}`);
         const layout = app.layout(`id:${id}`);
         const root = app.layout("id:fixture");
-        expect({
+        expectReactBox({
           id,
           x: layout && root && layout.x - root.x,
           y: layout && root && layout.y - root.y,
           width: layout?.width,
           height: layout?.height,
           fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null,
-        }).toEqual({
+        }, {
           id, x: expected.bounds.x, y: expected.bounds.y, width: expected.bounds.width, height: expected.bounds.height, fill: expected.background,
         });
       }

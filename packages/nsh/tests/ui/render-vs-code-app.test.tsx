@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { UNIT } from "../../src/ui/render-vs-code-app.states";
@@ -16,8 +17,8 @@ describe("renderVSCodeApp", () => {
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === UNIT);
       expect(expected).toBeDefined();
       const bounds = app.layout(`id:${UNIT}`);
-      expect({ height: bounds?.height, width: bounds?.width, fill: app.viewStyle(`id:${UNIT}`)?.backgroundColor ?? null }).toEqual({
-        height: expected?.bounds.height, width: expected?.bounds.width, fill: expected?.background,
+      expectReactBox({ id: expected?.testID, height: bounds?.height, width: bounds?.width, fill: app.viewStyle(`id:${UNIT}`)?.backgroundColor ?? null }, {
+        id: expected?.testID, height: expected?.bounds.height, width: expected?.bounds.width, fill: expected?.background,
       });
       expect(react.nodes.some((node: { text: string | null }) => node.text === "Update OpenCode")).toBe(true);
       expect(app.texts()).toContain("Update OpenCode");

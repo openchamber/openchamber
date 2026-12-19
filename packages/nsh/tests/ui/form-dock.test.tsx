@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -16,7 +17,7 @@ describe("FormDock", () => {
       for (const id of ids) {
         const node = react.nodes.find((candidate: { testID: string | null }) => candidate.testID === id);
         if (!node) throw new Error(`No React layout for ${id}`);
-        expect({ height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({ height: node.bounds.height, fill: node.background });
+        expectReactBox({ id: node?.testID, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id: node?.testID, height: node.bounds.height, fill: node.background });
       }
       const texts = app.texts();
       for (const entry of react.nodes) if (entry.text) expect(texts).toContain(entry.text);

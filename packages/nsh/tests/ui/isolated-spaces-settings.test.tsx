@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
@@ -21,8 +22,8 @@ describe("IsolatedSpacesSettings", () => {
       for (const selector of ["controls", "enabled"]) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === `${id("disabled")}-${selector}`);
         if (!expected) throw new Error(`Missing React layout for ${selector}`);
-        expect({ height: app.layout(target("disabled", selector))?.height, fill: app.viewStyle(target("disabled", selector))?.backgroundColor ?? null }).toEqual({
-          height: expected.bounds.height, fill: expected.background,
+        expectReactBox({ id: expected?.testID, height: app.layout(target("disabled", selector))?.height, fill: app.viewStyle(target("disabled", selector))?.backgroundColor ?? null }, {
+          id: expected?.testID, height: expected.bounds.height, fill: expected.background,
         });
       }
     });

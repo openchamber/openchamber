@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import {
@@ -38,7 +39,7 @@ describe("ChatView", () => {
       for (const { id } of chatViewStates) {
         const expected = referenceNode(react.nodes, id);
         expect(app.count(`id:${id}`)).toBe(1);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
         if (expected.text) expect(texts).toContain(compact(expected.text));

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { backgroundWorkButtonStates } from "../../src/ui/background-work-button.states";
@@ -26,7 +27,7 @@ describe("BackgroundWorkButton", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect(expected).toBeDefined();
         const bounds = app.layout(selector(id));
-        expect({ id, width: bounds?.width, height: bounds?.height, fill: app.viewStyle(selector(id))?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, width: bounds?.width, height: bounds?.height, fill: app.viewStyle(selector(id))?.backgroundColor ?? null }, {
           id, width: expected?.bounds.width, height: expected?.bounds.height, fill: expected?.background,
         });
       }

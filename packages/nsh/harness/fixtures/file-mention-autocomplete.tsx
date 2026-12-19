@@ -1,4 +1,4 @@
-import { cleanup, keymap, signal, View } from "nsh";
+import { cleanup, host, keymap, signal, View } from "nsh";
 import { Input } from "nsh/base";
 import type { ProjectFileSearchHit } from "@/lib/opencode/client";
 
@@ -35,6 +35,9 @@ const KEYS = { down: "ArrowDown", up: "ArrowUp", return: "Enter", tab: "Tab", es
 function StateMention(props: { state: FileMentionAutocompleteState }) {
   const { id, listsSessions, typed } = props.state;
   const query = signal(props.state.searchQuery);
+  const hold = typed && host.params.holdSearch === "true";
+  let release: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
   return (
     <View class="relative h-10 w-full">
       {typed ? (
@@ -54,13 +57,20 @@ function StateMention(props: { state: FileMentionAutocompleteState }) {
         directory={FILE_MENTION_DIRECTORY}
         subagents={subagents}
         projectTabs={fileMentionProjectTabs}
-        searchFiles={searchFiles}
+        searchFiles={hold ? async (...args) => {
+          if (args[1] !== props.state.searchQuery) {
+            probe(`${id}:pending`)();
+            await pending;
+          }
+          return searchFiles(...args);
+        } : searchFiles}
         sessions={listsSessions ? fileMentionSessions : undefined}
         onFileSelect={(file) => probe(`${id}:file:${file.relativePath}`)()}
         onAgentSelect={(name) => probe(`${id}:agent:${name}`)()}
         onSessionSelect={listsSessions ? (session) => probe(`${id}:session:${session.id}`)() : undefined}
         onClose={probe(`${id}:close`)}
       />
+      {hold ? <View testID={`${id}-release`} role="button" class="absolute end-0 top-0 h-5 w-5" onPress={() => release()} /> : null}
     </View>
   );
 }

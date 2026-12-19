@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { sessionDialogCase, sessionDialogInput } from "../../src/ui/session-dialogs.states";
@@ -17,7 +18,7 @@ describe("SessionDialogs", () => {
         if (!react) throw new Error(`Missing React node ${id}`);
         const native = app.layout(`id:${id}`);
         if (!native) throw new Error(`Missing native node ${id}`);
-        expect(native.height).toBe(react.bounds.height);
+        expectReactBox({ id: react?.testID, height: native.height }, { id: react?.testID, height: react.bounds.height });
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(react.background);
       }
       for (const node of reference.nodes) if (node.text) expect(app.texts()).toContain(node.text);

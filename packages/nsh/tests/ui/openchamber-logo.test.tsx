@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, open, test } from "nsh/test";
 
 import { openUnit } from "../helpers/open-unit";
@@ -52,7 +53,7 @@ describe("OpenChamberLogo", () => {
       const app = await openUnit("openchamber-logo", { colorScheme: scheme });
       for (const node of reference[scheme].nodes) {
         const layout = app.layout(`id:${node.testID}`);
-        expect({ id: node.testID, width: layout?.width, height: layout?.height }).toEqual({
+        expectReactBox({ id: node.testID, width: layout?.width, height: layout?.height }, {
           id: node.testID,
           width: node.bounds.width,
           height: node.bounds.height,

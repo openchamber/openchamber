@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { activityStates, contextStates } from "../../src/ui/subagent-live.states";
@@ -21,9 +22,9 @@ describe("SubagentLive", () => {
             expect({ testID, shown: app.count(`id:${testID}`) }).toEqual({ testID, shown: 0 });
             continue;
           }
-          expect({
+          expectReactBox({
             testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null,
-          }).toEqual({ testID, height: expected.bounds.height, fill: expected.background });
+          }, { testID, height: expected.bounds.height, fill: expected.background });
         }
       }
     });

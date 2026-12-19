@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { blockLineStates } from "../../src/ui/block-line.states";
@@ -25,7 +26,7 @@ describe("BlockLine and BlockBody", () => {
         if (!node) throw new Error(`Missing React layout for ${id}`);
         const at = selector(id);
         expect(app.count(at)).toBe(1);
-        expect(app.layout(at)?.height).toBe(node.bounds.height);
+        expectReactBox({ id: node?.testID, height: app.layout(at)?.height }, { id: node?.testID, height: node.bounds.height });
         expect(app.viewStyle(at)?.backgroundColor ?? null).toBe(node.background);
       };
 

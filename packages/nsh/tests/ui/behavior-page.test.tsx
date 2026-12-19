@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -19,7 +20,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     for (const id of [BASE, `${BASE}-prompt-field`, `${BASE}-style-field`, `${BASE}-preset`]) {
       const node = reference.nodes.find((item: { testID: string | null }) => item.testID === id);
       expect({ id, found: !!node }).toEqual({ id, found: true });
-      expect(app.layout(`id:${id}`)?.height).toBe(node?.bounds.height);
+      expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: node?.bounds.height });
       expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(node?.background ?? null);
     }
     const text = t("settings.behavior.page.section.systemPrompt");

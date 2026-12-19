@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -19,7 +20,7 @@ describe("Workflows panel", () => {
       for (const id of [`${unit}-wide`, `${unit}-wide-lead`]) {
         const expected: ReferenceRow | undefined = reference.nodes.find((row: ReferenceRow) => row.testID === id);
         expect(expected).toBeDefined();
-        expect(app.layout(`id:${id}`)?.height).toBe(expected?.bounds.height);
+        expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected?.bounds.height });
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected?.background);
       }
       const title = workflowsPanelSaved.name;

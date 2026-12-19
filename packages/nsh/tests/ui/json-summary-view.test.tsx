@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -26,7 +27,7 @@ describe("JsonSummaryView", () => {
         const expected = reference.nodes.find((node: { testID: string }) => node.testID === id);
         expect(expected).toBeDefined();
         expect(app.count(selector(id))).toBe(1);
-        expect(app.layout(selector(id))?.height).toBe(expected?.bounds.height);
+        expectReactBox({ id: expected?.testID, height: app.layout(selector(id))?.height }, { id: expected?.testID, height: expected?.bounds.height });
         expect(app.viewStyle(selector(id))?.backgroundColor ?? null).toBe(expected?.background);
       }
       const texts = app.texts();

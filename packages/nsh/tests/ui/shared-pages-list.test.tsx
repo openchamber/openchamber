@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { receivedPage, sharedPagesListStates, waitingPage } from "../../src/ui/shared-pages-list.states";
@@ -32,7 +33,7 @@ describe("SharedPagesList", () => {
         for (const testID of testIDs) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);
           if (!expected) throw new Error(`React did not render ${testID}`);
-          expect({ testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
             testID, height: expected.bounds.height, fill: expected.background,
           });
         }

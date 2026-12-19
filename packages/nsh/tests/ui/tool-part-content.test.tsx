@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { toolRowStates } from "../../src/ui/tool-part-content.states";
@@ -14,8 +15,7 @@ describe("ToolPartContent", () => {
       for (const { id } of toolRowStates) {
         const expected = reference.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`Missing React tool fixture ${id}`);
-        expect({ height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null })
-          .toEqual({ height: expected.bounds.height, fill: expected.background });
+        expectReactBox({ id: expected?.testID, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id: expected?.testID, height: expected.bounds.height, fill: expected.background });
       }
       expect(app.texts()).toContain("Review release notes");
       expect(app.texts()).toContain("long-example-name.ts");

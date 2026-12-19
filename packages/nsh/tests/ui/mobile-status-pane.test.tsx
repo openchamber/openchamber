@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { DIRECTORY, MOBILE_STATUS, SESSION, TASK } from "../../src/ui/mobile-status-pane.states";
@@ -16,8 +17,8 @@ describe("MobileStatusPane", () => {
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === MOBILE_STATUS);
       expect(expected).toBeDefined();
       const frame = app.layout(`id:${MOBILE_STATUS}`);
-      expect({ height: frame?.height, width: frame?.width, fill: app.viewStyle(`id:${MOBILE_STATUS}`)?.backgroundColor ?? null }).toEqual({
-        height: expected?.bounds.height, width: expected?.bounds.width, fill: expected?.background,
+      expectReactBox({ id: expected?.testID, height: frame?.height, width: frame?.width, fill: app.viewStyle(`id:${MOBILE_STATUS}`)?.backgroundColor ?? null }, {
+        id: expected?.testID, height: expected?.bounds.height, width: expected?.bounds.width, fill: expected?.background,
       });
       expect(react.nodes.some((node: { text: string | null }) => node.text === TASK)).toBe(true);
       expect(app.texts()).toContain(TASK);

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { sessionMentionChipButtonStates } from "../../src/ui/session-mention-chip-button.states";
@@ -15,7 +16,7 @@ describe("SessionMentionChipButton", () => {
         for (const testID of [id, `${id}-icon`, `${id}-label`]) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);
           expect({ testID, tagged: expected !== undefined }).toEqual({ testID, tagged: true });
-          expect({ testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
             testID,
             height: expected!.bounds.height,
             fill: expected!.background,

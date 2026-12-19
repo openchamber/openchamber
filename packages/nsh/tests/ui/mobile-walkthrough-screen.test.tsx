@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import reactDark from "../../units/mobile-walkthrough-screen/react.dark.layout.json";
@@ -13,7 +14,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       const expected = reference.nodes.find((node: { testID: string | null }) => node.testID === testID);
       expect(expected).toBeDefined();
       expect(app.count(`id:${testID}`)).toBe(1);
-      expect(app.layout(`id:${testID}`)?.height).toBe(expected?.bounds.height);
+      expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height }, { id: testID, height: expected?.bounds.height });
       expect(app.viewStyle(`id:${testID}`)?.backgroundColor ?? null).toBe(expected?.background);
     }
     expect(app.texts()).toContain("Client state");

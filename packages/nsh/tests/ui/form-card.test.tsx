@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -15,7 +16,7 @@ describe("FormCard", () => {
       for (const id of ["card-in-chat", "card-in-chat-header", "card-in-chat-footer", "card-in-chat-submit", "card-in-chat-cancel"]) {
         const node = react.nodes.find((candidate: { testID: string | null }) => candidate.testID === id);
         if (!node) throw new Error(`No React measurement for ${id}`);
-        expect({ height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({ height: node.bounds.height, fill: node.background });
+        expectReactBox({ id: node?.testID, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id: node?.testID, height: node.bounds.height, fill: node.background });
       }
       const actual = app.texts();
       for (const node of react.nodes) if (node.text) expect(actual).toContain(node.text);

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { fieldDictationHostStates, heldTranscript } from "../../src/ui/field-dictation-host.states";
@@ -21,8 +22,7 @@ describe("FieldDictationHost", () => {
       for (const node of react.nodes) {
         const id = node.testID;
         if (!id?.startsWith("field-dictation-host-")) continue;
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null })
-          .toEqual({ id, height: node.bounds.height, fill: node.background });
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, height: node.bounds.height, fill: node.background });
       }
     });
   }

@@ -23,7 +23,7 @@ const look = (scheme: Scheme, token: keyof typeof theme.cssVars.light, bold = fa
 });
 
 const styleOf = (app: App, text: string) => {
-  const style = app.spanStyle(`text:${literal(text)}`);
+  const style = app.spanStyle(text === "fi" ? "text:/\\bfi$/" : `text:${literal(text)}`);
   return { color: style.color, fontWeight: style.fontWeight };
 };
 

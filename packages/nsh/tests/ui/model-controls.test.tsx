@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { MODEL_CONTROLS_FRAME, modelControlsStates } from "../../src/ui/model-controls.states";
@@ -21,7 +22,7 @@ describe("ModelControls", () => {
             expect({ testID, shown: app.count(`id:${testID}`) }).toEqual({ testID, shown: 0 });
             continue;
           }
-          expect({ testID, height: app.layout(`id:${testID}`)?.height }).toEqual({ testID, height: expected.bounds.height });
+          expectReactBox({ testID, height: app.layout(`id:${testID}`)?.height }, { testID, height: expected.bounds.height });
         }
       }
     });

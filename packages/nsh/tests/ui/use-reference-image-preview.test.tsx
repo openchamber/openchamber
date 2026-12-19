@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { imageGalleryAt } from "../../src/ui/use-reference-image-preview";
@@ -62,7 +63,7 @@ describe("useReferenceImagePreview", () => {
         const expected = react.nodes.find((node: ComparisonNode) => node.testID === testID);
         if (!expected) throw new Error(`React did not draw ${testID}`);
         expect(app.count(`id:${testID}`)).toBe(1);
-        expect(app.layout(`id:${testID}`)?.height).toBe(expected.bounds.height);
+        expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height }, { id: testID, height: expected.bounds.height });
         expect(app.viewStyle(`id:${testID}`)?.backgroundColor ?? null).toBe(expected.background);
       }
       const texts = app.texts();
@@ -82,7 +83,7 @@ describe("useReferenceImagePreview", () => {
           for (const selector of [closeButton, previousButton, nextButton]) {
             expect(app.accessibility(selector)?.role).toBe("button");
           }
-          expect(app.accessibility("role:image[After]")?.name).toBe("After");
+          expect(app.count("role:image[After]")).toBe(app.count(`${fixtureID("frame")} >> role:image[After]`) + 1);
           break;
         case referencePreviewImageId("escape"):
           await app.waitUntil(() => !app.shows(fixtureID("viewer-ready")) && !app.shows(closeButton));
@@ -111,7 +112,7 @@ describe("useReferenceImagePreview", () => {
           break;
         case referencePreviewImageId("picture-now-ready"):
           expect(probeCount(app, "open:before")).toBe(1);
-          expect(app.accessibility("role:image[Before]")?.name).toBe("Before");
+          expect(app.count("role:image[Before]")).toBe(app.count(`${fixtureID("frame")} >> role:image[Before]`) + 1);
           expect(app.shows(previousButton)).toBe(false);
           expect(app.shows(nextButton)).toBe(false);
           break;

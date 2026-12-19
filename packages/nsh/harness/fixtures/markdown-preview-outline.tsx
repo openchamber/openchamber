@@ -1,4 +1,4 @@
-import { signal, View } from "nsh";
+import { host, signal, View } from "nsh";
 import type { ViewRef } from "nsh";
 
 import { label, locale, showLocale, t } from "../../src/lib/i18n";
@@ -89,7 +89,7 @@ function Frame({ id, width, height, direction, props }: MarkdownPreviewOutlineSt
 export function MarkdownPreviewOutlineFixture() {
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground antialiased">
-      {markdownPreviewOutlineStates.map((state) => <Frame {...state} />)}
+      {markdownPreviewOutlineStates.filter(state => !host.params.state || state.id === host.params.state).map((state) => <Frame {...state} />)}
     </View>
   );
 }

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -19,7 +20,7 @@ describe("ProviderFormFields", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }
@@ -53,16 +54,16 @@ describe("ProviderFormFields", () => {
   test("choosing an option reports it once; choosing Other clears the value and shows a text field", async () => {
     const app = await openUnit("provider-form-fields");
     await app.press(`id:${SELECT}-region-select`);
-    await app.press("text:EU West");
+    await app.press("role:option[EU West]");
     expect(probeCount(app, `${SELECT}:change:region:eu-west-1`)).toBe(1);
     await app.press(`id:${SELECT}-region-select`);
-    await app.press(`text:${t("settings.providers.page.auth.field.other")}`);
+    await app.press(`role:option[${t("settings.providers.page.auth.field.other")}]`);
     expect(probeCount(app, `${SELECT}:change:region:`)).toBe(1);
     expect(app.shows(`id:${SELECT}-region-other`)).toBe(true);
     await app.type(`id:${SELECT}-region-other`, "ap");
     expect(probeCount(app, `${SELECT}:change:region:ap`)).toBe(1);
     await app.press(`id:${SELECT}-region-select`);
-    await app.press("text:US East · Virginia");
+    await app.press("role:option[US East · Virginia]");
     expect(app.count(`id:${SELECT}-region-other`)).toBe(0);
   });
 

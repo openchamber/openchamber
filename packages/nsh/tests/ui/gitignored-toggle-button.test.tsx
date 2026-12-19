@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { gitignoredToggleButtonStates } from "../../src/ui/gitignored-toggle-button.states";
@@ -23,7 +24,7 @@ describe("GitignoredToggleButton", () => {
         const app = await openUnit(unit, { colorScheme: scheme }, { state: id });
         const button = `id:${id}`;
         await app.waitFor(button);
-        expect({ id, height: app.layout(button)?.height }).toEqual({ id, height: expected.bounds.height });
+        expectReactBox({ id, height: app.layout(button)?.height }, { id, height: expected.bounds.height });
         const fill = app.viewStyle(button)?.backgroundColor ?? null;
         if (props.showGitignored) {
           expect(fill).not.toBe(expected.background);

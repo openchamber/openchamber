@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -50,9 +51,9 @@ describe("SortableSidebarSection", () => {
         for (const testID of ids) {
           const expected = react.nodes.find((node: { testID: string }) => node.testID === testID);
           if (!expected) throw new Error(`Missing React reference for ${testID}`);
-          expect({
+          expectReactBox({
             testID, height: app.layout(id(testID))?.height, fill: app.viewStyle(id(testID))?.backgroundColor ?? null,
-          }).toEqual({ testID, height: expected.bounds.height, fill: expected.background });
+          }, { testID, height: expected.bounds.height, fill: expected.background });
         }
       }
     });

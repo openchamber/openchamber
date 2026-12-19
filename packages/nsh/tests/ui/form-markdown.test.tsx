@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { formMarkdownStates, verbatimQuestion } from "../../src/ui/form-markdown.states";
@@ -13,7 +14,7 @@ describe("FormMarkdown", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`Missing React fixture state: ${id}`);
         const selector = `id:${id}`;
-        expect({ id, count: app.count(selector), height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, count: app.count(selector), height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
           id, count: 1, height: expected.bounds.height, fill: expected.background,
         });
       }

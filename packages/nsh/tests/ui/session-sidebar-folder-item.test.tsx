@@ -1,3 +1,5 @@
+import { expectReactText } from "../helpers/react-text";
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { sessionSidebarFolderItemStates, sessionSidebarFolderItemUnit as unit } from "../../src/ui/session-sidebar-folder-item.states";
@@ -24,7 +26,7 @@ describe("SessionSidebarFolderItem", () => {
         const expected = react.nodes.find((node: ReferenceNode) => node.testID === id);
         if (!expected) throw new Error(`React did not capture ${id}`);
         expect(app.count(selector(id))).toBe(1);
-        expect({ id, height: app.layout(selector(id))?.height, fill: app.viewStyle(selector(id))?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(selector(id))?.height, fill: app.viewStyle(selector(id))?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }
@@ -38,7 +40,7 @@ describe("SessionSidebarFolderItem", () => {
     const labels = expected.flatMap((node) => node.text ? [node.text] : []);
     expect(labels).toContain("Folder");
     expect(labels).toContain("Child session");
-    for (const label of labels) expect(texts).toContain(label);
+    for (const label of labels) expectReactText(texts, label);
   });
 
   test("virtual folders show only the relevant hidden-session activity without mounting the descendants", async () => {

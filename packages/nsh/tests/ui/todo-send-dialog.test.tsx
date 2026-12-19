@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { todoSendDialogStates } from "../../src/ui/todo-send-dialog.states";
@@ -16,7 +17,7 @@ describe("TodoSendDialog", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);
         expect({ testID, inReact: expected !== undefined }).toEqual({ testID, inReact: true });
         if (!expected) continue;
-        expect({ testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
           testID, height: expected.bounds.height, fill: expected.background,
         });
       }

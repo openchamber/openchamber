@@ -38,7 +38,7 @@ export function MachineWorkDialogsFixture() {
               </>
             ) : null}
           </View>
-          <MachineWorkDialogs open={open()} closeMachineWorkDialog={() => {
+          <MachineWorkDialogs open={open()} moveSessionToMachineDialogProps={{ testID: "move-session" }} closeMachineWorkDialog={() => {
             probe("close")();
             open.set(null);
           }} />

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { LEAD_BOT_KEYS, LEAD_COLOR_KEYS } from "@/lib/leadAvatar";
@@ -33,7 +34,7 @@ describe("LeadAppearanceHost", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         const actual = app.layout(`id:${id}`);
         if (!expected || !actual) throw new Error(`Missing ${id} from ${expected ? "NSH" : "React"}`);
-        expect(Math.abs(actual.height - expected.bounds.height)).toBeLessThanOrEqual(1);
+        expectReactBox({ id: expected?.testID, height: actual.height }, { id: expected?.testID, height: expected.bounds.height });
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected.background);
       }
       const actual = app.texts();

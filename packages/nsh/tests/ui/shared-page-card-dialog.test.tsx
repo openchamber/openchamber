@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { sharedPageCardDialogState, sharedPageCardDialogStates } from "../../src/ui/shared-page-card-dialog.states";
@@ -27,7 +28,7 @@ describe("SharedPageCardDialog", () => {
       for (const id of [base, `${base}-close`, `${base}-backdrop`, `${base}-open`]) {
         const node = react.nodes.find((entry: { testID: string | null }) => entry.testID === id);
         expect(node).toBeDefined();
-        expect(app.layout(`id:${id}`)?.height).toBe(node?.bounds.height);
+        expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: node?.bounds.height });
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(node?.background);
         if (node?.text && id === `${base}-open`) expect(app.texts()).toContain(node.text);
       }

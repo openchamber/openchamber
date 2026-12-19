@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { markdownRendererPendingStates, markdownRendererReadyText, markdownRendererStates } from "../../src/ui/markdown-renderer.states";
@@ -17,7 +18,7 @@ describe("MarkdownRenderer", () => {
         expect(expected).toBeDefined();
         const actual = app.layout(`id:${id}`);
         expect(actual).not.toBeNull();
-        expect({ id, height: actual?.height, width: actual?.width, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: actual?.height, width: actual?.width, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected?.bounds.height, width: expected?.bounds.width, fill: expected?.background,
         });
       }

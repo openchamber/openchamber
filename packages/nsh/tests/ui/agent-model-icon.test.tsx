@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { agentModelIconStates } from "../../src/ui/agent-model-icon.states";
@@ -14,10 +15,10 @@ describe("AgentModelIcon", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`React layout is missing ${id}`);
         const icon = app.layout(selector);
-        expect({
+        expectReactBox({
           id, count: app.count(selector), width: icon?.width, height: icon?.height,
           fill: app.viewStyle(selector)?.backgroundColor ?? null,
-        }).toEqual({
+        }, {
           id, count: 1, width: expected.bounds.width, height: expected.bounds.height, fill: expected.background,
         });
       }

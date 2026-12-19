@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -59,7 +60,7 @@ describe("SpaceApplyButton", () => {
         expect(Boolean(expected)).toBe(props.isSpaceApplicable === true);
         expect(app.count(byId(id))).toBe(expected ? 1 : 0);
         if (!expected) continue;
-        expect(app.layout(byId(id))?.height).toBe(expected.bounds.height);
+        expectReactBox({ id: expected?.testID, height: app.layout(byId(id))?.height }, { id: expected?.testID, height: expected.bounds.height });
         expect(app.viewStyle(byId(id))?.backgroundColor ?? null).toBe(expected.background);
       }
       expect(app.texts()).toContain(applyButtonLabel);

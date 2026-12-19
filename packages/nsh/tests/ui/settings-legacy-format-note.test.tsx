@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { settingsLegacyFormatNoteStates } from "../../src/ui/settings-legacy-format-note.states";
@@ -64,7 +65,7 @@ describe("SettingsLegacyFormatNote", () => {
       const note = reference.nodes.find((node) => node.testID === wide)!;
       const icon = reference.nodes.find((node) => node.testID === `${wide}-icon`)!;
       expect(app.spanStyle(`id:${wide} >> text:${english}`).color).toBe(note.color);
-      expect(app.layout(`id:${wide}-icon`)?.height).toBe(icon.bounds.height);
+      expectReactBox({ id: icon?.testID, height: app.layout(`id:${wide}-icon`)?.height }, { id: icon?.testID, height: icon.bounds.height });
       const opacity = app.viewStyle(`id:${wide}-icon`)?.effectiveOpacity ?? Number.NaN;
       expect(Math.abs(opacity - icon.effectiveOpacity)).toBeLessThan(0.001);
 

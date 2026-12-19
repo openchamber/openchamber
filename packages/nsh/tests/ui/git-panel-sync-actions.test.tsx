@@ -9,7 +9,8 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectReferenceBoxes } from "../helpers/react-reference";
 
 const unit = "git-panel-sync-actions";
-const selector = (id: string) => `id:${id}`;
+const nativeID = (id: string) => id.replace(/-trigger(?=-tooltip$|$)/, "-more").replace(/-remove-(.+)-tooltip$/, "-remove-tooltip-$1");
+const selector = (id: string) => id.endsWith("-menu") ? "role:menu" : `id:${nativeID(id)}`;
 const part = (state: string, control: string) => selector(`${unit}-${state}-${control}`);
 const keys = new Map([
   ["Tab", "tab"],
@@ -70,7 +71,7 @@ describe("GitPanelSyncActions", () => {
         expect(ids).toContain(`${id}-primary`);
         expect(ids).toContain(`${id}-trigger`);
       }
-      expectReferenceBoxes(app, react);
+      expectReferenceBoxes(app, { nodes: react.nodes.map((node) => ({ ...node, testID: nativeID(node.testID) })) });
     });
   }
 

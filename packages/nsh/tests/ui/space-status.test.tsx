@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { PROBE_KEY } from "../../harness/probe";
@@ -32,8 +33,7 @@ describe("Space status", () => {
       const texts = app.texts();
       const match = (id: string) => {
         const expected = node(react, id);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null })
-          .toEqual({ id, height: expected.bounds.height, fill: expected.background });
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, height: expected.bounds.height, fill: expected.background });
         if (expected.text) expect(texts).toContain(expected.text);
         return expected;
       };

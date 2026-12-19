@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { laneStatusIconStates } from "../../src/ui/lane-status-icon.states";
@@ -28,7 +29,7 @@ describe("LaneStatusIcon", () => {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === part);
           if (!expected) throw new Error(`Missing React layout for ${part}`);
           const box = app.layout(`id:${part}`);
-          expect({ id: part, height: box?.height, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id: part, height: box?.height, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, {
             id: part, height: expected.bounds.height, fill: expected.background,
           });
         }

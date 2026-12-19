@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { openUnit, probeCount } from "../helpers/open-unit";
@@ -60,7 +61,7 @@ describe("HelpDialog", () => {
         const layout = app.layout(`id:${node.testID}`);
         const sized = !TEXT_DRIVEN.test(node.testID);
         const tall = !WRAPS_HEADLESS.test(node.testID);
-        expect({ id: node.testID, height: tall ? layout?.height : null, width: sized ? layout?.width : null }).toEqual({
+        expectReactBox({ id: node.testID, height: tall ? layout?.height : null, width: sized ? layout?.width : null }, {
           id: node.testID,
           height: tall ? node.bounds.height : null,
           width: sized ? node.bounds.width : null,

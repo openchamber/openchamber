@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -126,7 +127,7 @@ for (const scheme of ["light", "dark"] as const) {
     const app = await openUnit("json-tree", { colorScheme: scheme });
     for (const node of reference[scheme].nodes) {
       const layout = app.layout(`id:${node.testID}`);
-      expect({ id: node.testID, height: layout?.height }).toEqual({ id: node.testID, height: node.bounds.height });
+      expectReactBox({ id: node.testID, height: layout?.height }, { id: node.testID, height: node.bounds.height });
       if (node.text !== null) continue;
       const style = app.viewStyle(`id:${node.testID}`);
       expect({ id: node.testID, fill: style?.backgroundColor ?? null }).toEqual({ id: node.testID, fill: node.background });

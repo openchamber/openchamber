@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import reactDark from "../../units/session-project-collection/react.dark.layout.json";
@@ -13,7 +14,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       const expected = reference.nodes.find((node: { testID: string | null }) => node.testID === `collection-${name}`);
       expect(expected).toBeDefined();
       expect(app.count(id(name))).toBe(1);
-      expect(app.layout(id(name))?.height).toBe(expected?.bounds.height);
+      expectReactBox({ id: expected?.testID, height: app.layout(id(name))?.height }, { id: expected?.testID, height: expected?.bounds.height });
       expect(app.viewStyle(id(name))?.backgroundColor ?? null).toBe(expected?.background);
     }
     expect(app.texts()).toContain("Review the fixture");

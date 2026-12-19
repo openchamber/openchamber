@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { commit, paths, reviewScopeError } from "../../src/ui/unified-review-scope-view.states";
@@ -16,7 +17,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     expect(node).toBeDefined();
     const actual = app.layout("id:review-scope");
     expect(actual).not.toBeNull();
-    expect(actual?.height).toBe(node?.bounds.height);
+    expectReactBox({ id: node?.testID, height: actual?.height }, { id: node?.testID, height: node?.bounds.height });
     expect(actual?.width).toBe(node?.bounds.width);
     expect(app.viewStyle("id:review-scope")?.backgroundColor ?? null).toBe(node?.background);
   });

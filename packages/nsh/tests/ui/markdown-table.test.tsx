@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -45,7 +46,7 @@ describe("MarkdownTable", () => {
         if (node.testID?.startsWith("markdown-table-")) {
           const layout = app.layout(selector(node.testID));
           expect({ id: node.testID, measured: layout !== null }).toEqual({ id: node.testID, measured: true });
-          expect(Math.abs((layout?.height ?? Infinity) - node.bounds.height)).toBeLessThanOrEqual(1);
+          expectReactBox({ id: node?.testID, height: layout?.height }, { id: node?.testID, height: node.bounds.height });
           expect(app.viewStyle(selector(node.testID))?.backgroundColor ?? null).toBe(node.background);
         }
         if (node.text) expect(texts).toContain(node.text);

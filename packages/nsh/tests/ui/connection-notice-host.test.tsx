@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { connectionNoticeEditor, connectionNoticeHostStates } from "../../src/ui/connection-notice-host.states";
@@ -23,7 +24,7 @@ describe("ConnectionNoticeHost", () => {
         expect(expected).toBeDefined();
         expect(app.count(`id:${id}`)).toBe(1);
         expect(app.layout(`id:${id}`)?.width).toBe(expected?.bounds.width);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected?.bounds.height, fill: expected?.background,
         });
       }

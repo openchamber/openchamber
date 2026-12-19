@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { createEmojiInlinePicker, emojiInlinePicker } from "../../src/ui/emoji-inline-picker";
@@ -17,7 +18,7 @@ describe("emojiInlinePicker", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === `${id}-frame`);
         if (!expected) continue;
         compared += 1;
-        expect({ id, height: app.layout(`id:${id}-frame`)?.height }).toEqual({ id, height: expected.bounds.height });
+        expectReactBox({ id, height: app.layout(`id:${id}-frame`)?.height }, { id, height: expected.bounds.height });
       }
       expect(compared).toBe(states.length);
     });

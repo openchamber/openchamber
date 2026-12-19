@@ -156,7 +156,7 @@ describe("OpenCodeTrustDialog", () => {
         for (const node of expected) {
           const target = selector(node.testID);
           const actual = app.layout(target);
-          expect({ id: node.testID, heightMatches: Math.abs((actual?.height ?? -1000) - node.bounds.height) <= 1 }).toEqual({
+          expect({ id: node.testID, heightMatches: Math.abs((actual?.height ?? -1000) - node.bounds.height) < 1 }).toEqual({
             id: node.testID, heightMatches: true,
           });
           expect(app.viewStyle(target)?.backgroundColor ?? null).toBe(node.background);

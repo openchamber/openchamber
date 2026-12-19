@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { fadeInOnRevealStates } from "../../src/ui/fade-in-on-reveal.states";
@@ -27,11 +28,11 @@ describe("FadeInOnReveal", () => {
           if (!expected) throw new Error(`Missing React reference node: ${testID}`);
           const selector = `id:${testID}`;
           expect(app.count(selector)).toBe(1);
-          expect({
+          expectReactBox({
             testID,
             height: app.layout(selector)?.height,
             fill: app.viewStyle(selector)?.backgroundColor ?? null,
-          }).toEqual({ testID, height: expected.bounds.height, fill: expected.background });
+          }, { testID, height: expected.bounds.height, fill: expected.background });
           if (testID === label) {
             expect(expected.text).toBe(text);
             expect(app.texts()).toContain(expected.text);

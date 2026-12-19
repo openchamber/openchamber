@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { hunkActionsStates } from "../../src/ui/hunk-actions.states";
@@ -37,7 +38,7 @@ describe("HunkActions", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect(expected).toBeDefined();
         if (!expected) continue;
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

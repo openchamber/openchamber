@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -37,7 +38,7 @@ describe("PreviewDomainField", () => {
         for (const target of ids) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === target);
           if (!expected) throw new Error(`Missing React layout for ${target}`);
-          expect({ id: target, height: app.layout(selector(target))?.height, fill: app.viewStyle(selector(target))?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id: target, height: app.layout(selector(target))?.height, fill: app.viewStyle(selector(target))?.backgroundColor ?? null }, {
             id: target, height: expected.bounds.height, fill: expected.background,
           });
         }

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { safetyCodeFeedbackId, safetyCodeSectionStates } from "../../src/ui/safety-code-section.states";
@@ -31,7 +32,7 @@ describe("SafetyCodeSection", () => {
           const selector = `id:${testID}`;
           const layout = app.layout(selector);
           if (!layout) throw new Error(`NSH layout is missing ${testID}`);
-          expect(Math.abs(layout.height - expected.bounds.height)).toBeLessThanOrEqual(1);
+          expectReactBox({ id: expected?.testID, height: layout.height }, { id: expected?.testID, height: expected.bounds.height });
           expect(app.viewStyle(selector)?.backgroundColor ?? null).toBe(expected.background);
         }
       }

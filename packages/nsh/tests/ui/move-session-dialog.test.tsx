@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { MOVE_SOURCE, MOVE_TARGET } from "../../src/ui/move-session-dialog.states";
@@ -16,7 +17,7 @@ describe("MoveSessionDialog", () => {
         if (!react) throw new Error(`Missing React node ${id}`);
         const native = app.layout(`id:${id}`);
         if (!native) throw new Error(`Missing native node ${id}`);
-        expect(native.height).toBe(react.bounds.height);
+        expectReactBox({ id: react?.testID, height: native.height }, { id: react?.testID, height: react.bounds.height });
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(react.background);
       }
       expect(app.texts()).toContain("Move session");

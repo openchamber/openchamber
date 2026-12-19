@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { PROBE_KEY } from "../../harness/probe";
@@ -15,7 +16,7 @@ describe("RowsSnapshot", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === frameID);
         if (!expected) throw new Error(`Missing React layout node for ${frameID}`);
         const layout = app.layout(`id:${frameID}`);
-        expect(layout?.height).toBe(expected.bounds.height);
+        expectReactBox({ id: expected?.testID, height: layout?.height }, { id: expected?.testID, height: expected.bounds.height });
         expect(layout?.width).toBe(expected.bounds.width);
         expect(app.viewStyle(`id:${frameID}`)?.backgroundColor ?? null).toBe(expected.background);
         expect(app.count(`id:${id}`)).toBe(0);

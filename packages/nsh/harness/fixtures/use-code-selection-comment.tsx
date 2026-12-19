@@ -29,9 +29,8 @@ function SelectionCase(props: { state: State; index: number }) {
   } : null;
   const scope = signal("visible");
   const snapshot = signal<CodeSelectionCommentSnapshot | null>(null);
-  const initialText = signal(state.text ?? "");
   let attachment: { notify: () => void } | undefined;
-  let hasText = Boolean(state.text);
+  let hasText = false;
   let firstAttach = true;
   const publish = (next: CodeSelectionCommentSnapshot | null) => {
     snapshot.set(next);
@@ -52,7 +51,7 @@ function SelectionCase(props: { state: State; index: number }) {
         }
       };
     },
-    getSnapshot: snapshot,
+    getSnapshot: () => untracked(snapshot),
     setMenu() {},
     setHasCommentText(text) {
       hasText = text;
@@ -61,7 +60,6 @@ function SelectionCase(props: { state: State; index: number }) {
       const current = untracked(snapshot);
       if (!current || current.commentMode) return;
       probe(`${id}-opened`)();
-      initialText.set("");
       publish({ ...current, commentMode: true });
     },
     hide() {

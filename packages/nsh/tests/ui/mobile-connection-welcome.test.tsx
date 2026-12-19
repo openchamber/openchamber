@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { AccessibilityNode } from "nsh/test";
 
@@ -40,7 +41,7 @@ describe("MobileConnectionWelcome", () => {
         const expected = nodes.find((node) => node.testID === id);
         if (!expected?.text) throw new Error(`No React reference text for ${id}`);
         expect(app.count(`id:${id}`)).toBe(1);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
         expect(app.shows(`id:${id} >> text:وكلاؤك، أينما كنت.`)).toBe(true);

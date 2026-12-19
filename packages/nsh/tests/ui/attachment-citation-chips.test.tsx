@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { joinChipPunctuation, withAttachmentChips } from "../../src/ui/attachment-citation-chips";
@@ -30,7 +31,7 @@ describe("withAttachmentChips", () => {
             id: part, reference: true, native: true,
           });
           if (!expected || !actual) throw new Error(`Missing layout node: ${part}`);
-          expect(Math.abs(actual.height - expected.bounds.height)).toBeLessThanOrEqual(1);
+          expectReactBox({ id: expected?.testID, height: actual.height }, { id: expected?.testID, height: expected.bounds.height });
           expect(app.viewStyle(`id:${part}`)?.backgroundColor ?? null).toBe(expected.background);
           if (expected.text?.trim()) expect(texts).toContain(normalize(expected.text));
         }

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { projectRepositorySectionStates } from "../../src/ui/project-repository-section.states";
@@ -18,8 +19,8 @@ describe("ProjectRepositorySection", () => {
           expect({ part, react: Number(Boolean(expected)), native: app.count(selector) }).toEqual({ part, react: count, native: count });
           if (!expected) continue;
 
-          expect({ part, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
-            part, height: expected.bounds.height, fill: expected.background,
+          expectReactBox({ id: expected?.testID, part, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
+            id: expected?.testID, part, height: expected.bounds.height, fill: expected.background,
           });
         }
       }

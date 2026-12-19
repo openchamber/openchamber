@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { operatorChildWorkflowApprovalsStates } from "../../src/ui/operator-child-workflow-approvals.states";
@@ -26,7 +27,7 @@ describe("OperatorChildWorkflowApprovals", () => {
         for (const tag of tags) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === tag);
           if (!expected) throw new Error(`Missing React layout node: ${tag}`);
-          expect({ id: tag, height: app.layout(`id:${tag}`)?.height, fill: app.viewStyle(`id:${tag}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id: tag, height: app.layout(`id:${tag}`)?.height, fill: app.viewStyle(`id:${tag}`)?.backgroundColor ?? null }, {
             id: tag, height: expected.bounds.height, fill: expected.background,
           });
         }

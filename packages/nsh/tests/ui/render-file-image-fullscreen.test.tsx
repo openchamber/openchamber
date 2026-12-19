@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import reactDark from "../../units/render-file-image-fullscreen/react.dark.layout.json";
@@ -14,7 +15,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     const node = reference.nodes.find((item: { testID: string | null }) => item.testID === "image-fullscreen");
     expect(node).toBeDefined();
     expect(app.layout(dialog)?.width).toBe(node?.bounds.width);
-    expect(app.layout(dialog)?.height).toBe(node?.bounds.height);
+    expectReactBox({ id: node?.testID, height: app.layout(dialog)?.height }, { id: node?.testID, height: node?.bounds.height });
     expect(app.viewStyle(dialog)?.backgroundColor ?? null).toBe(node?.background);
   });
 }

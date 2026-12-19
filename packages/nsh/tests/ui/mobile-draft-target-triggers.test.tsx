@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -24,7 +25,7 @@ describe("mobile draft target triggers", () => {
         for (const part of parts) {
           const row: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => node.testID === part);
           expect(row).toBeDefined();
-          expect(app.layout(`id:${part}`)?.height).toBe(row?.bounds.height);
+          expectReactBox({ id: part, height: app.layout(`id:${part}`)?.height }, { id: part, height: row?.bounds.height });
           expect(app.viewStyle(`id:${part}`)?.backgroundColor ?? null).toBe(row?.background);
         }
       }

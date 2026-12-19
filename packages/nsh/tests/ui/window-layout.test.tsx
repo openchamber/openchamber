@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import reactDark from "../../units/window-layout/react.dark.layout.json";
@@ -11,7 +12,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
     const native = app.layout("id:main-layout");
     if (!react || !native) throw new Error("Expected the workspace layout in both fixtures");
     expect(native.width).toBe(react.bounds.width);
-    expect(native.height).toBe(react.bounds.height);
+    expectReactBox({ id: react?.testID, height: native.height }, { id: react?.testID, height: react.bounds.height });
     expect(app.viewStyle("id:main-layout")?.backgroundColor ?? null).toBe(react.background);
   });
 }

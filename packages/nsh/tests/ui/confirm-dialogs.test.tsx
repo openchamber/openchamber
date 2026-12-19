@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -59,7 +60,7 @@ describe("Sidebar confirmation dialogs", () => {
       for (const testID of [unit, ...["backdrop", "header", "title", "description", "footer", "never-ask", "actions", "cancel", "confirm", "open"].map((part) => `${unit}-${part}`)]) {
         const expected = nodes.find((node) => node.testID === testID);
         if (!expected) throw new Error(`React capture lacks ${testID}`);
-        expect({ id: testID, height: app.layout(id(testID))?.height, fill: app.viewStyle(id(testID))?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id: testID, height: app.layout(id(testID))?.height, fill: app.viewStyle(id(testID))?.backgroundColor ?? null }, {
           id: testID, height: expected.bounds.height, fill: expected.background,
         });
         if (expected.text) expect(texts).toContain(expected.text);
@@ -98,7 +99,7 @@ describe("Sidebar confirmation dialogs", () => {
         expect(app.accessibility(id(`${unit}-never-ask`))).toMatchObject({
           role: "button",
           name: state.locale ? "عدم السؤال مجددًا" : "Never ask",
-          pressed: state.showDeletionDialog === false,
+          pressed: String(state.showDeletionDialog === false),
         });
         expect(app.enabled(id(`${unit}-never-ask`))).toBe(true);
       }
@@ -114,7 +115,7 @@ describe("Sidebar confirmation dialogs", () => {
       const styles = () => ({
         cancel: app.viewStyle(id(`${unit}-cancel`))?.backgroundColor,
         confirm: app.viewStyle(id(`${unit}-confirm`))?.backgroundColor,
-        toggle: app.spanStyle(id(`${unit}-never-ask`)).color,
+        toggle: app.spanStyle(`${id(`${unit}-never-ask`)} >> text:${stateFor(unit).locale ? "عدم السؤال مجددًا" : "Never ask"}`).color,
       });
       const resting = interaction.id.endsWith("-hover") ? styles() : null;
       await play(app, interaction.steps);
@@ -131,7 +132,7 @@ describe("Sidebar confirmation dialogs", () => {
       expect(probeCount(app, `${unit}:preference:false`)).toBe(checked ? 1 : 0);
       expect(probeCount(app, `${unit}:preference:true`)).toBe(unchecked ? 1 : 0);
       if (checked || unchecked) {
-        expect(app.accessibility(id(`${unit}-never-ask`))?.pressed).toBe(checked);
+        expect(app.accessibility(id(`${unit}-never-ask`))?.pressed).toBe(String(checked));
       }
       if (dismissed || (confirmed && !stateFor(unit).keepOpenOnConfirm)) {
         await app.waitUntil(() => !renders(app, unit));

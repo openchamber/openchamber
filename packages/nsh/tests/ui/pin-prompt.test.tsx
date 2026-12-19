@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -32,8 +33,8 @@ describe("PinPrompt", () => {
         for (const tag of [id, `${id}-field`, `${id}-status`]) {
           const expected = react.nodes.find((node: LayoutNode) => node.testID === tag);
           if (!expected) throw new Error(`Missing React reference for ${tag}`);
-          expect({ tag, height: app.layout(`id:${tag}`)?.height, fill: app.viewStyle(`id:${tag}`)?.backgroundColor ?? null }).toEqual({
-            tag, height: expected.bounds.height, fill: expected.background,
+          expectReactBox({ id: expected?.testID, tag, height: app.layout(`id:${tag}`)?.height, fill: app.viewStyle(`id:${tag}`)?.backgroundColor ?? null }, {
+            id: expected?.testID, tag, height: expected.bounds.height, fill: expected.background,
           });
         }
       }

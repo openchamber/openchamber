@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import reactDark from "../../units/btw-panel/react.dark.layout.json";
@@ -11,7 +12,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       const react = reference.nodes.find((node: { testID: string | null }) => node.testID === id);
       const native = app.layout(`id:${id}`);
       if (!react || !native) throw new Error(`Expected ${id} in both fixtures`);
-      expect(native.height).toBe(react.bounds.height);
+      expectReactBox({ id: react?.testID, height: native.height }, { id: react?.testID, height: react.bounds.height });
       expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(react.background);
     }
     expect(app.texts()).toContain("Ask your question");

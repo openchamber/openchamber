@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -35,7 +36,7 @@ describe("SidebarConversationRow", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === stateID);
         if (!expected) throw new Error(`Missing React layout for ${stateID}`);
         expect(app.count(`id:${stateID}`)).toBe(1);
-        expect({ id: stateID, height: app.layout(`id:${stateID}`)?.height, fill: app.viewStyle(`id:${stateID}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id: stateID, height: app.layout(`id:${stateID}`)?.height, fill: app.viewStyle(`id:${stateID}`)?.backgroundColor ?? null }, {
           id: stateID, height: expected.bounds.height, fill: expected.background,
         });
       }

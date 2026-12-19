@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { toolRowBodyError, toolRowBodyStates } from "../../src/ui/tool-row-body.states";
@@ -25,7 +26,7 @@ describe("ToolRowBody", () => {
         for (const testID of ids) {
           const node = react.nodes.find((candidate: { testID: string | null }) => candidate.testID === testID);
           expect(node?.testID).toBe(testID);
-          expect(app.layout(`id:${testID}`)?.height).toBe(node?.bounds.height);
+          expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height }, { id: testID, height: node?.bounds.height });
           expect(app.viewStyle(`id:${testID}`)?.backgroundColor ?? null).toBe(node?.background);
         }
       }

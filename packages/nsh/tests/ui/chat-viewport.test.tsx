@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -19,7 +20,7 @@ describe("chat viewport", () => {
       for (const part of ["transcript", "transcript-history-header", "transcript-tail", "transcript-fade-end"]) {
         const expected: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => `id:${node.testID}` === target(part));
         expect(expected).toBeDefined();
-        expect(app.layout(target(part))?.height).toBe(expected?.bounds.height);
+        expectReactBox({ id: expected?.testID, height: app.layout(target(part))?.height }, { id: expected?.testID, height: expected?.bounds.height });
         expect(app.viewStyle(target(part))?.backgroundColor ?? null).toBe(expected?.background);
       }
       const prompt = "Review release notes 1";

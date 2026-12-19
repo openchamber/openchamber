@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { LONG_BRANCH, multirunBranchSelectorStates } from "../../src/ui/multirun-branch-selector.states";
@@ -21,7 +22,7 @@ describe("BranchSelector (multirun)", () => {
         const trigger = `id:${stateID}`;
         expect(app.count(trigger)).toBe(1);
         const style = app.viewStyle(trigger);
-        expect({ id: stateID, height: app.layout(trigger)?.height, fill: style?.backgroundColor ?? null, opacity: style?.effectiveOpacity }).toEqual({
+        expectReactBox({ id: stateID, height: app.layout(trigger)?.height, fill: style?.backgroundColor ?? null, opacity: style?.effectiveOpacity }, {
           id: stateID, height: expected.bounds.height, fill: expected.background, opacity: expected.effectiveOpacity,
         });
         expect(app.spanStyle(trigger).color).toBe(expected.color);

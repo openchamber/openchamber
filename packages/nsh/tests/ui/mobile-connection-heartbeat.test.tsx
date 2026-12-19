@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { heartbeatLifecycleId, mobileConnectionHeartbeatStates } from "../../src/ui/mobile-connection-heartbeat.states";
@@ -19,7 +20,7 @@ describe("MobileConnectionHeartbeat", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect(expected).toBeDefined();
         const layout = app.layout(`id:${id}`);
-        expect({ id, width: layout?.width, height: layout?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, width: layout?.width, height: layout?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, width: expected?.bounds.width, height: expected?.bounds.height, fill: expected?.background,
         });
       }
@@ -34,7 +35,11 @@ describe("MobileConnectionHeartbeat", () => {
     for (const node of reactLight.nodes) {
       if (node.text) expect(texts.map((text) => text.trim())).toContain(node.text.trim());
     }
-    expect(app.accessibility(RESPONSE_TIME)?.name).toBe("Response time 42 ms");
+    const answered = states.filter((state) => state.latency === 42);
+    expect(app.count(RESPONSE_TIME)).toBe(answered.length);
+    for (const index of answered.keys()) {
+      expect(app.accessibility(`${RESPONSE_TIME} >> nth=${index}`)?.name).toBe("Response time 42 ms");
+    }
   });
 
   test("an initially inactive app has a quiet trace with neither a latency nor a timeout verdict", async () => {

@@ -1,4 +1,8 @@
 import { useLayoutEffect } from "react";
+import { OpenCode } from "@opencode/client";
+import { SyncProvider } from "@/sync/sync-context";
+import { ThemeSystemProvider } from "@/contexts/ThemeSystemContext";
+import { TooltipProvider } from "@/components/ui/tooltip";
 
 import { ChatSurfaceProvider } from "@/components/chat/ChatSurfaceContext";
 import { SessionNoticeBlock, SessionReportBlock } from "@/components/chat/message/SessionNoticeBlock";
@@ -53,6 +57,16 @@ function FixtureContent() {
   );
 }
 
+const sdk = OpenCode.make({ baseUrl: "http://localhost", fetch: () => new Promise<Response>(() => {}) });
+
 export function SessionReportBlockFixture() {
-  return <I18nProvider><ChatSurfaceProvider mode="mini-chat"><FixtureContent /></ChatSurfaceProvider></I18nProvider>;
+  return (
+    <SyncProvider sdk={sdk} directory="/repo">
+      <I18nProvider>
+        <ThemeSystemProvider>
+          <TooltipProvider><ChatSurfaceProvider mode="mini-chat"><FixtureContent /></ChatSurfaceProvider></TooltipProvider>
+        </ThemeSystemProvider>
+      </I18nProvider>
+    </SyncProvider>
+  );
 }

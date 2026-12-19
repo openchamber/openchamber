@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -37,11 +38,11 @@ describe("TableArtifact", () => {
         const expected = reference.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect(expected).toBeDefined();
         expect(app.count(target)).toBe(1);
-        expect(app.layout(target)?.height).toBe(expected?.bounds.height);
+        expectReactBox({ id: expected?.testID, height: app.layout(target)?.height }, { id: expected?.testID, height: expected?.bounds.height });
         expect(app.viewStyle(target)?.backgroundColor ?? null).toBe(expected?.background);
         const meta = reference.nodes.find((node: { testID: string | null }) => node.testID === `${id}-meta`);
         expect(meta).toBeDefined();
-        expect(app.layout(`${target}-meta`)?.height).toBe(meta?.bounds.height);
+        expectReactBox({ id: meta?.testID, height: app.layout(`${target}-meta`)?.height }, { id: meta?.testID, height: meta?.bounds.height });
         expect(app.viewStyle(`${target}-meta`)?.backgroundColor ?? null).toBe(meta?.background);
       }
       const texts = reference.nodes.flatMap((node: { text?: string }) => node.text ? [node.text] : []);

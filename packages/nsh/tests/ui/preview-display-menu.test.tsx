@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -26,7 +27,7 @@ describe("PreviewDisplayMenu", () => {
       }
       const nodes: readonly ReferenceNode[] = react.nodes;
       for (const node of nodes) {
-        expect({ testID: node.testID, height: app.layout(id(node.testID))?.height, fill: app.viewStyle(id(node.testID))?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ testID: node.testID, height: app.layout(id(node.testID))?.height, fill: app.viewStyle(id(node.testID))?.backgroundColor ?? null }, {
           testID: node.testID, height: node.bounds.height, fill: node.background,
         });
         if (node.text) expect(app.texts()).toContain(node.text);

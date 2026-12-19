@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { mcpAdvancedSharingFieldsStates } from "../../src/ui/mcp-advanced-sharing-fields.states";
@@ -22,7 +23,7 @@ describe("McpAdvancedSharingFields", () => {
             continue;
           }
           compared++;
-          expect({ testID, height: app.layout(`id:${testID}`)?.height }).toEqual({ testID, height: expected.bounds.height });
+          expectReactBox({ testID, height: app.layout(`id:${testID}`)?.height }, { testID, height: expected.bounds.height });
         }
       }
       expect(compared > 0).toBe(true);

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -18,7 +19,7 @@ describe("Pull request view", () => {
       for (const part of ["empty", "empty-title", "empty-hint"]) {
         const expected: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => node.testID === `${unit}-${part}`);
         expect(expected).toBeDefined();
-        expect(app.layout(target(part))?.height).toBe(expected?.bounds.height);
+        expectReactBox({ id: expected?.testID, height: app.layout(target(part))?.height }, { id: expected?.testID, height: expected?.bounds.height });
         expect(app.viewStyle(target(part))?.backgroundColor ?? null).toBe(expected?.background);
       }
       for (const text of [t("gitView.pullRequest.title"), t("gitView.pullRequest.createHint")]) {

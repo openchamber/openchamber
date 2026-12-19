@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -83,7 +84,7 @@ describe("SelectionApprovalButton", () => {
         const expected = referenceNode(scheme, id);
         const layout = app.layout(`id:${id}`);
         if (!layout) throw new Error(`Missing button: ${id}`);
-        expect(Math.abs(layout.height - expected.bounds.height)).toBeLessThanOrEqual(1);
+        expectReactBox({ id: expected?.testID, height: layout.height }, { id: expected?.testID, height: expected.bounds.height });
         expect(canvasColor(app.viewStyle(`id:${id}`)?.backgroundColor ?? null)).toEqual(canvasColor(expected.background));
         expect(expected.text !== null).toBe(mobile);
       }

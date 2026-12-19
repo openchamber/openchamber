@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { transcriptCorrectionRowStates, type TranscriptCorrectionRowState } from "../../src/ui/transcript-correction-row.states";
@@ -7,6 +8,7 @@ import reactLight from "../../units/transcript-correction-row/react.light.layout
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const PREFIX = "transcript-correction-row";
+const selector = (id: string) => `id:${id.replace(/-info$/, "-info-trigger").replace(/-hint$/, "-info-popup")}`;
 const OFF = `${PREFIX}-off`;
 const LABEL = "Fix misheard words";
 const LINK = "Small model settings";
@@ -29,9 +31,9 @@ describe("TranscriptCorrectionRow", () => {
       for (const id of [`${OFF}-frame`, OFF, `${OFF}-checkbox`, `${OFF}-info`]) {
         const expected = nodes.find((node) => node.testID === id);
         expect(expected).toBeDefined();
-        expect(app.count(`id:${id}`)).toBe(1);
-        expect(app.layout(`id:${id}`)?.height).toBe(expected?.bounds.height);
-        expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected?.background);
+        expect(app.count(selector(id))).toBe(1);
+        expectReactBox({ id, height: app.layout(selector(id))?.height }, { id, height: expected?.bounds.height });
+        expect(app.viewStyle(selector(id))?.backgroundColor ?? null).toBe(expected?.background);
       }
       const textNodes = nodes.flatMap((node) => node.text ? [node.text] : []);
       expect(textNodes).toContain(LABEL);
@@ -45,11 +47,11 @@ describe("TranscriptCorrectionRow", () => {
       const app = await openUnit(state.id);
       const on = state.props.sttCorrectTranscript;
       await app.waitFor(`id:${state.id}`);
-      const row = app.accessibility(`id:${state.id}`);
+      const row = app.accessibility(`id:${state.id}${on ? "-row" : ""}`);
       expect(row).toMatchObject({ role: "button", pressed: String(on), disabled: false });
       expect(row?.name).toContain(state.locale === "ar" ? "تصحيح الكلمات المسموعة خطأً" : LABEL);
       expect(app.accessibility(`id:${state.id}-checkbox`)).toMatchObject({ role: "checkbox", name: "", checked: String(on), disabled: false });
-      expect(app.accessibility(`id:${state.id}-info`)).toMatchObject({
+      expect(app.accessibility(`id:${state.id}-info-trigger`)).toMatchObject({
         role: "button",
         name: state.locale === "ar" ? "مزيد من المعلومات" : INFO,
         expanded: false,
@@ -83,25 +85,25 @@ describe("TranscriptCorrectionRow", () => {
       const hintOpen = ["info-hover", "info-press", "info-key"].includes(action);
 
       for (const step of steps) {
-        if ("press" in step && step.press !== undefined) await app.press(`id:${step.press}`);
-        if ("hover" in step && step.hover !== undefined) await app.hover(`id:${step.hover}`);
+        if ("press" in step && step.press !== undefined) await app.press(selector(step.press === from && checkedAtStart ? `${from}-row` : step.press));
+        if ("hover" in step && step.hover !== undefined) await app.hover(selector(step.hover));
         if ("key" in step && step.key !== undefined) {
           await app.keyboard.press(step.key === "Enter" ? "return" : step.key.toLowerCase());
         }
-        if ("waitFor" in step && step.waitFor !== undefined) await app.waitFor(`id:${step.waitFor}`);
+        if ("waitFor" in step && step.waitFor !== undefined) await app.waitFor(selector(step.waitFor));
       }
 
       const checked = enables || (checkedAtStart && !disables);
       expect(app.accessibility(`id:${from}-checkbox`)?.checked).toBe(String(checked));
-      expect(app.accessibility(`id:${from}`)?.pressed).toBe(String(checked));
+      expect(app.accessibility(`id:${from}${checked ? "-row" : ""}`)?.pressed).toBe(String(checked));
       expect(app.count(`id:${from}-model`)).toBe(checked ? 1 : 0);
       expect(probeCount(app, "correction:true")).toBe(enables ? 1 : 0);
       expect(probeCount(app, "correction:false")).toBe(disables ? 1 : 0);
       expect(probeCount(app, "ensure:null")).toBe(checkedAtStart || enables ? 1 : 0);
       expect(probeCount(app, JUMP)).toBe(navigates ? 1 : 0);
 
-      await app.waitUntil(() => app.count(`id:${from}-hint`) === (hintOpen ? 1 : 0));
-      expect(app.accessibility(`id:${from}-info`)?.expanded).toBe(hintOpen);
+      await app.waitUntil(() => app.count(`id:${from}-info-popup`) === (hintOpen ? 1 : 0));
+      expect(app.accessibility(`id:${from}-info-trigger`)?.expanded).toBe(hintOpen);
       if (hintOpen) {
         expect(app.texts().some((text) => text.includes("The dictated text goes to the Small Model's provider"))).toBe(true);
       }
@@ -110,12 +112,12 @@ describe("TranscriptCorrectionRow", () => {
 
   test("a tap opens or closes the info hint without toggling correction", async () => {
     const app = await openUnit(OFF, { platform: "ios", clock: {} });
-    await app.press(`id:${OFF}-info`);
-    await app.waitFor(`id:${OFF}-hint`);
-    expect(app.accessibility(`id:${OFF}-info`)?.expanded).toBe(true);
-    await app.press(`id:${OFF}-info`);
-    await app.waitUntil(() => app.count(`id:${OFF}-hint`) === 0);
-    expect(app.accessibility(`id:${OFF}-info`)?.expanded).toBe(false);
+    await app.press(`id:${OFF}-info-trigger`);
+    await app.waitFor(`id:${OFF}-info-popup`);
+    expect(app.accessibility(`id:${OFF}-info-trigger`)?.expanded).toBe(true);
+    await app.press(`id:${OFF}-info-trigger`);
+    await app.waitUntil(() => app.count(`id:${OFF}-info-popup`) === 0);
+    expect(app.accessibility(`id:${OFF}-info-trigger`)?.expanded).toBe(false);
     expect(app.accessibility(`id:${OFF}-checkbox`)?.checked).toBe("false");
     expect(probeCount(app, "correction:true")).toBe(0);
     expect(probeCount(app, "correction:false")).toBe(0);

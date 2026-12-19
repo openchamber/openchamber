@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { leadAvatarIconStates } from "../../src/ui/lead-avatar-icon.states";
@@ -15,9 +16,9 @@ describe("LeadAvatarIcon", () => {
           expect({ testID, inReference: Boolean(expected), mounted: app.count(`id:${testID}`) }).toEqual({
             testID, inReference: true, mounted: 1,
           });
-          expect({
+          expectReactBox({
             testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null,
-          }).toEqual({ testID, height: expected?.bounds.height, fill: expected?.background });
+          }, { testID, height: expected?.bounds.height, fill: expected?.background });
         }
       }
     });

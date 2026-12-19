@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { openUnit } from "../helpers/open-unit";
@@ -34,7 +35,7 @@ describe("DiffCount", () => {
     test(`every state has the React height and font (${scheme})`, async () => {
       const app = await openUnit("diff-count", { colorScheme: scheme });
       for (const node of reference[scheme].nodes.filter((entry) => entry.bounds.height > 0)) {
-        expect({ id: node.testID, height: app.layout(`id:${node.testID}`)?.height }).toEqual({ id: node.testID, height: node.bounds.height });
+        expectReactBox({ id: node.testID, height: app.layout(`id:${node.testID}`)?.height }, { id: node.testID, height: node.bounds.height });
       }
     });
   }

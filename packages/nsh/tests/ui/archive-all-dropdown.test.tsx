@@ -43,7 +43,7 @@ function openFixture(options: Parameters<typeof openUnit>[1] = {}) {
 
 async function ready(app: App) {
   await app.waitFor(selector(`${narrow}-confirm`));
-  await app.waitFor(selector(`${rtl}-tooltip`));
+  expect(app.shows(selector(`${rtl}-tooltip`))).toBe(false);
 }
 
 function expectTrigger(app: App, id: string, expanded: boolean) {
@@ -80,17 +80,24 @@ describe("ArchiveAllDropdown", () => {
         `${narrow}-confirm`, `${narrow}-cancel`, `${rtl}-tooltip`,
       ];
       for (const id of ids) expect(reference.nodes.some((node) => node.testID === id)).toBe(true);
-      expectReferenceBoxes(app, reference);
+      expectReferenceBoxes(app, reference, [`${rtl}-tooltip`]);
       expectTrigger(app, base, false);
       expectTrigger(app, rtl, false);
       expectTrigger(app, narrow, true);
       expectItems(app, narrow);
       expect(app.shows(selector(`${base}-confirm`))).toBe(false);
       expect(app.shows(selector(`${base}-tooltip`))).toBe(false);
+      const menuTexts = app.texts();
+      await app.press(selector(`${narrow}-cancel`));
+      await app.hover(selector(rtl));
+      await app.clock?.runFor(550);
+      await app.waitFor(selector(`${rtl}-tooltip`));
+      expectReferenceBoxes(app, { nodes: reference.nodes.filter((node) => node.testID === `${rtl}-tooltip`) });
+      const texts = [...menuTexts, ...app.texts()];
       for (const node of reference.nodes) {
-        if (node.text) expect(app.texts()).toContain(node.text);
+        if (node.text) expect(texts).toContain(node.text);
       }
-      for (const text of [confirmName, cancelName, triggerName]) expect(app.texts()).toContain(text);
+      for (const text of [confirmName, cancelName, triggerName]) expect(texts).toContain(text);
     });
   }
 

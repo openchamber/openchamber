@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { jsonToolOutputStates } from "../../src/ui/json-tool-output.states";
@@ -12,7 +13,7 @@ describe("JsonToolOutput", () => {
       for (const { id } of jsonToolOutputStates) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) continue;
-        expect({ id, height: app.layout(`id:${id}`)?.height }).toEqual({ id, height: expected.bounds.height });
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height }, { id, height: expected.bounds.height });
       }
     });
   }

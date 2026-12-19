@@ -29,7 +29,7 @@ describe("MarkdownContent", () => {
         const expected = react.nodes.find((node: ReferenceNode) => node.testID === id);
         const height = app.layout(`id:${id}`)?.height;
         if (!expected || height === undefined) throw new Error(`Missing layout for ${id}`);
-        expect({ id, heightMatches: Math.abs(height - expected.bounds.height) <= 1 }).toEqual({ id, heightMatches: true });
+        expect({ id, heightMatches: Math.abs(height - expected.bounds.height) < 1 }).toEqual({ id, heightMatches: true });
         expect({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({ id, fill: expected.background });
       }
     });

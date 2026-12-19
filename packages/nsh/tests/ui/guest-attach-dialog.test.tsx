@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import reactDark from "../../units/guest-attach-dialog/react.dark.layout.json";
@@ -12,8 +13,8 @@ describe("GuestAttachDialog", () => {
       const app = await openUnit("guest-attach-dialog", { colorScheme: scheme }, { state: ID });
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === ID);
       if (!expected) return;
-      expect({ height: app.layout(`id:${ID}`)?.height, fill: app.viewStyle(`id:${ID}`)?.backgroundColor ?? null }).toEqual({
-        height: expected.bounds.height, fill: expected.background,
+      expectReactBox({ id: expected?.testID, height: app.layout(`id:${ID}`)?.height, fill: app.viewStyle(`id:${ID}`)?.backgroundColor ?? null }, {
+        id: expected?.testID, height: expected.bounds.height, fill: expected.background,
       });
     });
   }

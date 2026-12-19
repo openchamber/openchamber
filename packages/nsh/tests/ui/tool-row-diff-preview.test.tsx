@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { diffPreviewStates } from "../../src/ui/tool-row-diff-preview.states";
@@ -24,11 +25,11 @@ describe("DiffPreview", () => {
         const expected = nodes.find((node) => node.testID === id);
         if (!expected) throw new Error(`Missing React layout for ${id}`);
         const selector = `id:${id}`;
-        expect({
+        expectReactBox({
           id,
           height: app.layout(selector)?.height,
           fill: app.viewStyle(selector)?.backgroundColor ?? null,
-        }).toEqual({ id, height: expected.bounds.height, fill: expected.background });
+        }, { id, height: expected.bounds.height, fill: expected.background });
         if (expected.text) expect(app.texts()).toContain(expected.text);
       }
     });

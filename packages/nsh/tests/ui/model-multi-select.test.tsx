@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -20,7 +21,7 @@ describe("ModelMultiSelect", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }
@@ -81,10 +82,10 @@ describe("ModelMultiSelect", () => {
   test("choosing a variant updates that model, choosing Default clears it", async () => {
     const app = await openUnit("model-multi-select");
     await app.press(`id:${CHIPS}-variant-0`);
-    await app.press("text:max");
+    await app.press("role:option[max]");
     expect(probeCount(app, `${CHIPS}:onUpdate:0:claude-sonnet:max`)).toBe(1);
     await app.press(`id:${CHIPS}-variant-2`);
-    await app.press(`text:${t("multirun.modelMultiSelect.variant.default")}`);
+    await app.press(`role:option[${t("multirun.modelMultiSelect.variant.default")}]`);
     expect(probeCount(app, `${CHIPS}:onUpdate:2:gpt-mini:default`)).toBe(1);
   });
 

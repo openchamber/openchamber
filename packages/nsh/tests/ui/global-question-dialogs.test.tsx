@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { globalQuestionDialogsStates } from "../../src/ui/global-question-dialogs.states";
@@ -12,7 +13,7 @@ describe("GlobalQuestionDialogs", () => {
       for (const { id } of globalQuestionDialogsStates) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect({ id, found: !!expected }).toEqual({ id, found: true });
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected?.bounds.height, fill: expected?.background,
         });
       }

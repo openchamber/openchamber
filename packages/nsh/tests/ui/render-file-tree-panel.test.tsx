@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -25,7 +26,7 @@ describe("file tree panel", () => {
         for (const key of [id, `${id}-new-file`, `${id}-search`]) {
           const row: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => node.testID === key);
           expect(row).toBeDefined();
-          expect(app.layout(`id:${key}`)?.height).toBe(row?.bounds.height);
+          expectReactBox({ id: key, height: app.layout(`id:${key}`)?.height }, { id: key, height: row?.bounds.height });
         }
         const row: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => node.testID === id);
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(row?.background);

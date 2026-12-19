@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { fixturePlans, fixtureProject, plansSectionStates, progressStates } from "../../src/ui/plans-section.states";
@@ -14,8 +15,7 @@ describe("PlansSection", () => {
       for (const { id } of [...plansSectionStates, ...progressStates]) {
         const expected = reference.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`Missing React reference for ${id}`);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null })
-          .toEqual({ id, height: expected.bounds.height, fill: expected.background });
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, height: expected.bounds.height, fill: expected.background });
       }
     });
   }

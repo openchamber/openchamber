@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -26,11 +27,11 @@ type Reference = {
 function checkLayout(app: App, react: Reference) {
   for (const expected of react.nodes) {
     const selector = id(expected.testID);
-    expect({
+    expectReactBox({
       id: expected.testID,
       height: app.layout(selector)?.height,
       fill: app.viewStyle(selector)?.backgroundColor ?? null,
-    }).toEqual({
+    }, {
       id: expected.testID,
       height: expected.bounds.height,
       fill: expected.background,

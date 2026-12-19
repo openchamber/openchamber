@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { PLAN_TARGET } from "../../src/ui/plan-view.states";
@@ -17,7 +18,7 @@ describe("PlanView", () => {
         if (!expected) throw new Error(`Missing React node ${id}`);
         const native = app.layout(`id:${id}`);
         if (!native) throw new Error(`Missing native node ${id}`);
-        expect(native.height).toBe(expected.bounds.height);
+        expectReactBox({ id: expected?.testID, height: native.height }, { id: expected?.testID, height: expected.bounds.height });
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected.background);
       }
       expect(app.texts()).toContain("Original");

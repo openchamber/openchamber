@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -55,7 +56,7 @@ describe("PullRequestFilterButton", () => {
         const expected = nodes.find((entry) => entry.testID === frame);
         expect(expected).toBeDefined();
         expect(app.count(id(frame))).toBe(1);
-        expect(app.layout(id(frame))?.height).toBe(expected?.bounds.height);
+        expectReactBox({ id: expected?.testID, height: app.layout(id(frame))?.height }, { id: expected?.testID, height: expected?.bounds.height });
         expect(app.viewStyle(id(frame))?.backgroundColor ?? null).toBe(expected?.background);
       }
     });

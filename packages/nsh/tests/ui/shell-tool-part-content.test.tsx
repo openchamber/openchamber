@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -17,7 +18,7 @@ describe("Shell tool content", () => {
       for (const name of ["collapsed", "live", "interrupted"]) {
         const expected: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => node.testID === `${unit}-${name}`);
         expect(expected).toBeDefined();
-        expect(app.layout(target(name))?.height).toBe(expected?.bounds.height);
+        expectReactBox({ id: expected?.testID, height: app.layout(target(name))?.height }, { id: expected?.testID, height: expected?.bounds.height });
         expect(app.viewStyle(target(name))?.backgroundColor ?? null).toBe(expected?.background);
       }
       expect(reference.nodes.some((node: ReferenceRow) => node.text?.includes(shellFixtureOutput))).toBe(true);

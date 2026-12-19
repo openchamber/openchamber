@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { openUnit, probeCount } from "../helpers/open-unit";
@@ -50,7 +51,7 @@ describe("Input", () => {
       const app = await openUnit("input", { colorScheme: scheme });
       for (const node of reference[scheme].nodes) {
         const layout = app.layout(`id:${node.testID}`);
-        expect({ id: node.testID, height: layout?.height, width: layout?.width }).toEqual({
+        expectReactBox({ id: node.testID, height: layout?.height, width: layout?.width }, {
           id: node.testID,
           height: node.bounds.height,
           width: node.bounds.width,

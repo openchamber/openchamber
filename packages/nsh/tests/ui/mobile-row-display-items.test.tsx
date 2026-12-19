@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -55,7 +56,7 @@ describe("MobileRowDisplayItems", () => {
           const height = app.layout(`id:${item}`)?.height;
           if (id === base) {
             const expected = reference(row);
-            expect(height).toBe(expected.bounds.height);
+            expectReactBox({ id: expected?.testID, height: height }, { id: expected?.testID, height: expected.bounds.height });
             expect(fill(app, item)).toBe(expected.background);
           } else {
             expect(height).toBeGreaterThanOrEqual(40);

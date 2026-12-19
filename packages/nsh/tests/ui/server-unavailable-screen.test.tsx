@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import reactDark from "../../units/server-unavailable-screen/react.dark.layout.json";
@@ -14,7 +15,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     const node = reference.nodes.find((item: { testID: string | null }) => item.testID === "unavailable-dialog");
     expect(node).toBeDefined();
     expect(app.layout(id("dialog"))?.width).toBe(node?.bounds.width);
-    expect(app.layout(id("dialog"))?.height).toBe(node?.bounds.height);
+    expectReactBox({ id: node?.testID, height: app.layout(id("dialog"))?.height }, { id: node?.testID, height: node?.bounds.height });
     expect(app.viewStyle(id("dialog"))?.backgroundColor ?? null).toBe(node?.background);
   });
 }

@@ -1,3 +1,5 @@
+import { expectReactText } from "../helpers/react-text";
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { PROBE_KEY } from "../../harness/probe";
@@ -19,7 +21,7 @@ describe("MobileWorkflowsPanel", () => {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === part);
           if (!expected) throw new Error(`React did not render ${part}`);
           expect(app.count(`id:${part}`)).toBe(1);
-          expect({ id: part, height: app.layout(`id:${part}`)?.height, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id: part, height: app.layout(`id:${part}`)?.height, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }, {
             id: part, height: expected.bounds.height, fill: expected.background,
           });
         }
@@ -42,7 +44,7 @@ describe("MobileWorkflowsPanel", () => {
     const texts = app.texts();
     const referenceTexts = reactLight.nodes.flatMap((node: { text?: string | null }) => node.text ? [node.text] : []);
     expect(referenceTexts.length).toBeGreaterThan(0);
-    for (const text of referenceTexts) expect(texts).toContain(text);
+    for (const text of referenceTexts) expectReactText(texts, text);
   });
 
   for (const interaction of interactions) {

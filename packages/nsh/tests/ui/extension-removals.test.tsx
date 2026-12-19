@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -51,7 +52,7 @@ describe("ExtensionRemovals", () => {
           const expected = react.nodes.find((node: { testID: string }) => node.testID === testID);
           const actual = app.layout(`id:${testID}`);
           expect({ testID, reference: Boolean(expected), native: Boolean(actual) }).toEqual({ testID, reference: true, native: true });
-          expect(Math.abs((actual?.height ?? 0) - expected.bounds.height)).toBeLessThanOrEqual(1);
+          expectReactBox({ id: expected?.testID, height: actual?.height }, { id: expected?.testID, height: expected.bounds.height });
           expect(app.viewStyle(`id:${testID}`)?.backgroundColor ?? null).toBe(expected.background);
         }
       }

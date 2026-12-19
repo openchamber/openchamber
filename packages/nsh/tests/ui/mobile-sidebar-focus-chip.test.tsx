@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { mobileSidebarFocusChipStates } from "../../src/ui/mobile-sidebar-focus-chip.states";
@@ -57,7 +58,7 @@ describe("MobileSidebarFocusChip", () => {
           continue;
         }
         expect(expected).toBeDefined();
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected?.bounds.height, fill: expected?.background,
         });
         expect(app.accessibility(`id:${id}`)).toMatchObject({ role: "button", name: frenchLabel, disabled: false });

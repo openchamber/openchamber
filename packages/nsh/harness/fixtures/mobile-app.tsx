@@ -39,7 +39,7 @@ function Scene({ state }: { state: MobileFixture }) {
   return <View testID={`${ID}-frame`} style={{ width: state.width, height: state.height, direction: state.rtl ? "rtl" : "ltr" }}>
     {state.connected || state.reconnecting ? <View class="flex-row gap-1">
       <Button testID={`${ID}-sessions`} label="Open sessions" size="xs" onPress={() => navigation?.openSessions()} />
-      <Button testID={`${ID}-workspace`} label="Open workspace" size="xs" onPress={() => navigation?.openWorkspace()} />
+      <Button testID={`${ID}-open-workspace`} label="Open workspace" size="xs" onPress={() => navigation?.openWorkspace()} />
       <Button testID={`${ID}-settings`} label="Open settings" size="xs" onPress={() => navigation?.openSettings("nav")} />
     </View> : null}
     <View class="min-h-0 flex-1"><MobileApp testID={ID} apis={api} layout={state.layout} host={runtime}

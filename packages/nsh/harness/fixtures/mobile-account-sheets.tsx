@@ -59,12 +59,12 @@ export function MobileAccountSheetsFixture() {
       {ask()?.blocked ? <View testID={ids.blocked} class="h-px w-px" /> : null}
       <MobileAccountSheets
         keysSheet={{
-          prompt: prompt(),
+          get prompt() { return prompt(); },
           cancelAccountKeysPrompt: () => prompt()?.finish(false),
           testID: ids.keys,
         }}
         notificationsAsk={{
-          ask: ask(),
+          get ask() { return ask(); },
           setNotificationsAsk,
           declinePhoneNotificationsAsk: probe("ask:decline"),
           turnOnPhoneNotifications,

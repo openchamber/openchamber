@@ -14,7 +14,7 @@ const NEW_NAME = `${BASE}-new-name`;
 const CONFIRM = `${BASE}-confirm`;
 const CANCEL = `${BASE}-cancel`;
 const MENU = `${BASE}-root`;
-const SEARCH = `id:${MENU} >> label:Search branches...`;
+const SEARCH = `id:${MENU} >> label:Search branches... >> nth=0`;
 const node = (id: string) => `id:${id}`;
 
 async function preview(state: string) {
@@ -226,7 +226,7 @@ describe("BranchSelector", () => {
     expectControl(app, node("panel-close"), "button", "Close");
     expectControl(app, node(`${mobile}-local-feature/review`), "button", "feature/review");
     expect(app.accessibility(node(`${mobile}-panel`))?.name).toBe("Current branch");
-    expect(app.accessibility(`id:${mobile}-search >> label:Search branches...`)?.name).toBe("Search branches...");
+    expect(app.accessibility(`id:${mobile}-search >> label:Search branches... >> nth=0`)?.name).toBe("Search branches...");
     await app.press(node("panel-close"));
     await app.waitUntil(() => !app.shows(node("panel-close")));
     expect(probeCount(app, `${mobile}:checkout`)).toBe(0);

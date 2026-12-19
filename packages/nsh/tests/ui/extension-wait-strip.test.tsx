@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { extensionWaitStripStates } from "../../src/ui/extension-wait-strip.states";
@@ -23,7 +24,7 @@ describe("ExtensionWaitStrip", () => {
             expect(app.count(selector)).toBe(0);
             continue;
           }
-          expect({ id: part, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id: part, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
             id: part, height: expected.bounds.height, fill: expected.background,
           });
         }

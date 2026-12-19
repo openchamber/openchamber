@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { zoneDropOverlayStates, zoneDropProbe } from "../../src/ui/zone-drop-overlay.states";
@@ -36,7 +37,7 @@ describe("ZoneDropOverlay", () => {
         const expected = nodes.find((node) => node.testID === id);
         expect(expected?.bounds.height).toBeGreaterThan(0);
         expect(app.count(`id:${id}`)).toBe(1);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: paintedFill(app.viewStyle(`id:${id}`)?.backgroundColor) }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: paintedFill(app.viewStyle(`id:${id}`)?.backgroundColor) }, {
           id, height: expected?.bounds.height, fill: paintedFill(expected?.background),
         });
         if (expected?.text) expect(app.texts()).toContain(expected.text);

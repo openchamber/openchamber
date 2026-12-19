@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -17,7 +18,7 @@ describe("Application startup", () => {
       for (const part of ["diagnostics", "diagnostics-title", "diagnostics-description"]) {
         const expected: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => node.testID === `app-${part}`);
         expect(expected).toBeDefined();
-        expect(app.layout(target(part))?.height).toBe(expected?.bounds.height);
+        expectReactBox({ id: expected?.testID, height: app.layout(target(part))?.height }, { id: expected?.testID, height: expected?.bounds.height });
         expect(app.viewStyle(target(part))?.backgroundColor ?? null).toBe(expected?.background);
       }
       const title = t("startup.initRecovery.title");

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import reactDark from "../../units/workflow-agents-view/react.dark.layout.json";
@@ -13,7 +14,7 @@ describe("WorkflowAgentsView", () => {
       const app = await openUnit("workflow-agents-view", { colorScheme: scheme });
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === ID);
       if (!expected) return;
-      expect(app.layout(`id:${ID}`)?.height).toBe(expected.bounds.height);
+      expectReactBox({ id: ID, height: app.layout(`id:${ID}`)?.height }, { id: ID, height: expected.bounds.height });
     });
   }
 

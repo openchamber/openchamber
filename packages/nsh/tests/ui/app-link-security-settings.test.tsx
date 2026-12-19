@@ -35,7 +35,7 @@ describe("AppLinkSecuritySettings", () => {
       for (const node of reference.nodes) {
         const selector = `id:${node.testID}`;
         const height = app.layout(selector)?.height;
-        expect({ id: node.testID, heightMatches: height !== undefined && Math.abs(height - node.bounds.height) <= 1 })
+        expect({ id: node.testID, heightMatches: height !== undefined && Math.abs(height - node.bounds.height) < 1 })
           .toEqual({ id: node.testID, heightMatches: true });
         expect(app.viewStyle(selector)?.backgroundColor ?? null).toBe(node.background);
         if (node.text) expect(app.texts()).toContain(node.text);

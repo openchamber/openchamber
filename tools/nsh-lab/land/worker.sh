@@ -91,6 +91,7 @@ sealed_tests() {
     baseline=-
     if ((${#existing[@]})); then
       git checkout -q -f --detach "$parent" || return 1
+      git clean -fdq -- 'packages/nsh/units/*/react.*.layout.json' || return 1
       # On the first landing the parent has neither the driver nor the archived layouts.
       if [[ ! -f tools/nsh-lab/loop/tests/run.py ]]; then
         git restore --source="$commit" --worktree -- tools/nsh-lab/loop/tests packages/nsh/tools/test-layouts || failed=1

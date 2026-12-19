@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { workingPlaceholderStates } from "../../src/ui/working-placeholder.states";
@@ -23,7 +24,7 @@ describe("WorkingPlaceholder", () => {
       const texts = app.texts();
       for (const { id, visible, logo } of workingPlaceholderStates) {
         const frame = nodes.find((node) => node.testID === `${id}-frame`);
-        expect(frame?.bounds.height).toBe(app.layout(`id:${id}-frame`)?.height);
+        expectReactBox({ id: frame?.testID, height: app.layout(`id:${id}-frame`)?.height }, { id: frame?.testID, height: frame?.bounds.height });
 
         const expected = nodes.find((node) => node.testID === id);
         const selector = `id:${id}`;
@@ -31,7 +32,7 @@ describe("WorkingPlaceholder", () => {
         expect(app.count(selector)).toBe(visible ? 1 : 0);
         if (!expected) continue;
 
-        expect({ id, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
         expect(expected.text).toBeTruthy();
@@ -42,7 +43,7 @@ describe("WorkingPlaceholder", () => {
         expect(Boolean(expectedLogo)).toBe(Boolean(logo));
         expect(app.count(`${selector}-logo`)).toBe(logo ? 1 : 0);
         if (expectedLogo) {
-          expect(app.layout(`${selector}-logo`)?.height).toBe(expectedLogo.bounds.height);
+          expectReactBox({ id: expectedLogo?.testID, height: app.layout(`${selector}-logo`)?.height }, { id: expectedLogo?.testID, height: expectedLogo.bounds.height });
           expect(app.viewStyle(`${selector}-logo`)?.backgroundColor ?? null).toBe(expectedLogo.background);
         }
       }

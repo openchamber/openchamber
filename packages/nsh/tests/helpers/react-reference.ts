@@ -1,3 +1,4 @@
+import { expectReactBox } from "./react-box";
 import { expect } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -16,10 +17,12 @@ export function expectReferenceBoxes(app: App, reference: ReferenceDump, skip: r
   for (const node of reference.nodes) {
     if (skip.includes(node.testID)) continue;
     const layout = app.layout(`id:${node.testID}`);
-    expect({ id: node.testID, height: layout?.height }).toEqual({ id: node.testID, height: node.bounds.height });
+    expectReactBox({ id: node.testID, height: layout?.height }, { id: node.testID, height: node.bounds.height });
     const style = app.viewStyle(`id:${node.testID}`);
     expect({ id: node.testID, fill: style?.backgroundColor ?? null }).toEqual({ id: node.testID, fill: node.background });
-    expect({ id: node.testID, opacity: style?.effectiveOpacity }).toEqual({ id: node.testID, opacity: node.effectiveOpacity });
+    expect({ id: node.testID, opacity: style?.effectiveOpacity }).toEqual({
+      id: node.testID, opacity: Math.fround(node.effectiveOpacity),
+    });
   }
 }
 

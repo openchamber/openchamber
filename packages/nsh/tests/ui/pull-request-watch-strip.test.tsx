@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { pullRequestWatchStripStates } from "../../src/ui/pull-request-watch-strip.states";
@@ -28,7 +29,7 @@ describe("PullRequestWatchStrip", () => {
       for (const node of react.nodes) {
         const selector = `id:${node.testID}`;
         if (!node.testID || node.testID.endsWith("-label")) continue;
-        expect({ id: node.testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id: node.testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
           id: node.testID, height: node.bounds.height, fill: node.background,
         });
       }

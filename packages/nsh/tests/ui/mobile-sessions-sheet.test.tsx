@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import reactDark from "../../units/mobile-sessions-sheet/react.dark.layout.json";
@@ -14,7 +15,7 @@ for (const [theme, reference] of [["light", reactLight], ["dark", reactDark]] as
       const expected = reference.nodes.find((node: { testID: string | null }) => node.testID === `mobile-sessions-${name}`);
       expect(expected).toBeDefined();
       expect(app.count(id(name))).toBe(1);
-      expect(app.layout(id(name))?.height).toBe(expected?.bounds.height);
+      expectReactBox({ id: expected?.testID, height: app.layout(id(name))?.height }, { id: expected?.testID, height: expected?.bounds.height });
       expect(app.viewStyle(id(name))?.backgroundColor ?? null).toBe(expected?.background);
     }
   });

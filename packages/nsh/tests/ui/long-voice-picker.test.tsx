@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { longVoicePickerStates } from "../../src/ui/long-voice-picker.states";
@@ -16,7 +17,7 @@ describe("LongVoicePicker", () => {
       for (const { id: state } of states) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === `${state}-trigger`);
         if (!expected) continue;
-        expect({ id: state, height: app.layout(`id:${state}-trigger`)?.height, fill: app.viewStyle(`id:${state}-trigger`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id: state, height: app.layout(`id:${state}-trigger`)?.height, fill: app.viewStyle(`id:${state}-trigger`)?.backgroundColor ?? null }, {
           id: state, height: expected.bounds.height, fill: expected.background,
         });
       }

@@ -94,7 +94,7 @@ describe("appearanceCommands", () => {
 
   test("the search is named, and both appearance commands are enabled options named by their titles", async () => {
     const app = await openUnit(APPEARANCE_UNIT, {}, { state: base });
-    expect(app.accessibility(`id:${base}-root >> label:Command Palette`)?.name).toBe("Command Palette");
+    expect(app.accessibility(`id:${base}-root >> label:Command Palette >> nth=0`)?.name).toBe("Command Palette");
     expect(app.accessibility("role:listbox")?.name).toBe("Command Palette");
     for (const label of labels) {
       expect(app.accessibility(`role:option[${label}]`)).toMatchObject({ role: "option", name: label, disabled: false });

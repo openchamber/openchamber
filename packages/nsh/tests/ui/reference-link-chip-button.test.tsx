@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { fixtureDirectory, referenceLinkChipButtonStates } from "../../src/ui/reference-link-chip-button.states";
@@ -30,7 +31,7 @@ describe("ReferenceLinkChipButton", () => {
         const node = react.nodes.find((candidate: { testID: string | null }) => candidate.testID === id);
         const layout = app.layout(`id:${id}`);
         if (!node || !layout) throw new Error(`Missing reference or NSH layout for ${id}`);
-        expect(Math.abs(layout.height - node.bounds.height)).toBeLessThanOrEqual(1);
+        expectReactBox({ id: node?.testID, height: layout.height }, { id: node?.testID, height: node.bounds.height });
         expect(premultipliedColor(app.viewStyle(`id:${id}`)?.backgroundColor ?? null)).toEqual(
           premultipliedColor(node.background),
         );

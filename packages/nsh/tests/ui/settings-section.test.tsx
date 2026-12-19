@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -54,14 +55,14 @@ describe("SettingsSection", () => {
       for (const { id } of states) {
         const frame = react.nodes.find((node: { testID: string | null }) => node.testID === `${id}-frame`);
         expect({ id, frame: frame !== undefined }).toEqual({ id, frame: true });
-        expect({ id, frameHeight: app.layout(`id:${id}-frame`)?.height }).toEqual({ id, frameHeight: frame!.bounds.height });
+        expectReactBox({ id: `${id}-frame`, height: app.layout(`id:${id}-frame`)?.height }, { id: `${id}-frame`, height: frame!.bounds.height });
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
         compared++;
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id,
           height: expected.bounds.height,
           fill: expected.background,

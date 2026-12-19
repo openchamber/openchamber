@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -86,7 +87,7 @@ describe("EnrolmentRequest", () => {
       for (const { id } of enrolmentRequestStates) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect(expected).toBeDefined();
-        expect({ id, height: app.layout(byId(id))?.height, fill: app.viewStyle(byId(id))?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(byId(id))?.height, fill: app.viewStyle(byId(id))?.backgroundColor ?? null }, {
           id, height: expected?.bounds.height, fill: expected?.background,
         });
       }
@@ -181,8 +182,8 @@ describe("EnrolmentRequest", () => {
     ]) {
       expect(app.accessibility(byId(id))).toMatchObject({ role: "button", name });
     }
-    expect(app.accessibility("label:Код, показаний на Atlas")?.name).toBe("Код, показаний на Atlas");
-    expect(app.accessibility("label:Код, показаний на Новий пристрій")?.name).toBe("Код, показаний на Новий пристрій");
+    expect(app.accessibility(`${byId(base)} >> label:Код, показаний на Atlas`)?.name).toBe("Код, показаний на Atlas");
+    expect(app.accessibility("id:enrolment-request-no-scan >> label:Код, показаний на Новий пристрій")?.name).toBe("Код, показаний на Новий пристрій");
     expect(app.shows(byId(`${choose}-code`))).toBe(false);
     expect(app.shows(byId("enrolment-request-no-scan-scan"))).toBe(false);
     expect(app.shows(byId("enrolment-request-lost-match"))).toBe(false);

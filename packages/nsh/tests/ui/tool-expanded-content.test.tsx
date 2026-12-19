@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { toolDirectory, toolExpandedContentStates } from "../../src/ui/tool-expanded-content.states";
@@ -15,8 +16,7 @@ describe("ToolExpandedContent", () => {
         const expected = reference.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`Missing React tool fixture ${id}`);
         const selector = `id:${id}`;
-        expect({ id, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null })
-          .toEqual({ id, height: expected.bounds.height, fill: expected.background });
+        expectReactBox({ id, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id, height: expected.bounds.height, fill: expected.background });
       }
     });
   }

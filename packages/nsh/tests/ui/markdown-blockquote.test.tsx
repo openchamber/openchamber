@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { markdownBlockquoteStates } from "../../src/ui/markdown-blockquote.states";
@@ -19,7 +20,7 @@ describe("MarkdownBlockquote", () => {
           if (!layout) throw new Error(`NSH layout is missing ${part}`);
           expect({ id: part, count: app.count(selector), fill: app.viewStyle(selector)?.backgroundColor ?? null })
             .toEqual({ id: part, count: 1, fill: expected.background });
-          expect(Math.abs(layout.height - expected.bounds.height)).toBeLessThanOrEqual(1);
+          expectReactBox({ id: expected?.testID, height: layout.height }, { id: expected?.testID, height: expected.bounds.height });
           if (expected.text) {
             expect(app.spanStyle(`${selector} >> text:${expected.text}`)).toMatchObject({
               color: expected.color, fontSize: expected.font.size, fontWeight: expected.font.weight,

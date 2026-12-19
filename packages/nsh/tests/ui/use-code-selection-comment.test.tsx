@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -11,17 +12,28 @@ import reactLight from "../../units/use-code-selection-comment/react.light.layou
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const unit = "use-code-selection-comment";
-const selector = (id: string) => `id:${selectionTestID(id)}`;
+function target(id: string) {
+  if (id.endsWith("-input")) {
+    const parent = id.slice(0, -6);
+    const state = codeSelectionCases.find(item => selectionTestID(item.id) === parent);
+    if (!state?.quote) throw new Error(`Missing selection for ${parent}`);
+    return `id:${parent} >> label:${selectionFilePath(state)} • Lines ${state.quote.startLine}-${state.quote.endLine}`;
+  }
+  if (id.endsWith("-attach")) return `id:${id.slice(0, -7)} >> role:button[Comment]`;
+  if (id.endsWith("-cancel")) return `id:${id.slice(0, -7)} >> role:button[Cancel]`;
+  return `id:${id.replace(/-comment$/, "-button")}`;
+}
+const selector = (id: string) => target(selectionTestID(id));
 
 async function play(app: App, name: string) {
   const action = interactions.find(({ id }) => id === selectionTestID(name));
   if (!action) throw new Error(`Unknown selection interaction: ${name}`);
   for (const step of action.steps) {
-    if ("press" in step && step.press) await app.press(`id:${step.press}`);
-    if ("hover" in step && step.hover) await app.hover(`id:${step.hover}`);
-    if ("type" in step && step.type && step.text !== undefined) await app.type(`id:${step.type}`, step.text);
+    if ("press" in step && step.press) await app.press(target(step.press));
+    if ("hover" in step && step.hover) await app.hover(target(step.hover));
+    if ("type" in step && step.type && step.text !== undefined) await app.type(target(step.type), step.text);
     if ("key" in step && step.key) await app.keyboard.press(step.key.toLowerCase());
-    if ("waitFor" in step && step.waitFor) await app.waitFor(`id:${step.waitFor}`);
+    if ("waitFor" in step && step.waitFor) await app.waitFor(target(step.waitFor));
   }
 }
 
@@ -53,15 +65,15 @@ describe("useCodeSelectionComment", () => {
         for (const testID of visibleIDs) {
           const expected = react.nodes.find((node: { testID: string }) => node.testID === testID);
           if (!expected) throw new Error(`React did not render ${testID}`);
-          const target = `id:${testID}`;
-          expect({ testID, height: app.layout(target)?.height, fill: app.viewStyle(target)?.backgroundColor ?? null }).toEqual({
+          const query = target(testID);
+          expectReactBox({ testID, height: app.layout(query)?.height, fill: app.viewStyle(query)?.backgroundColor ?? null }, {
             testID, height: expected.bounds.height, fill: expected.background,
           });
           if (expected.text) expect(app.texts()).toContain(expected.text);
         }
         if (!shown) {
           expect(app.count(selector(`${state.id}-comment`))).toBe(0);
-          expect(app.count(selector(`${state.id}-input`))).toBe(0);
+          expect(app.count(selector(state.id))).toBe(0);
         }
       }
     });
@@ -102,6 +114,7 @@ describe("useCodeSelectionComment", () => {
     await expect(app.press(selector("open-attach"))).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     expect(probeCount(app, selectionTestID("open-attach"))).toBe(0);
     expect(app.shows(selector("open-cancel"))).toBe(false);
+    await app.type(selector("refused-input"), "keep me");
     await play(app, "refused-save");
     expectDraft(app, "refused", "keep me");
     expect(app.value(selector("refused-input"))).toBe("keep me");
@@ -181,12 +194,15 @@ describe("useCodeSelectionComment", () => {
 
   test("the RTL field retains its text when the labels are translated", async () => {
     const app = await openUnit(unit);
+    const rtl = codeSelectionCases.find(({ id }) => id === "rtl");
+    if (!rtl?.text) throw new Error("Missing RTL selection");
+    await app.type(selector("rtl-input"), rtl.text);
     const previousLabel = app.accessibility(selector("rtl-cancel"))?.label;
     expect(previousLabel).toBe("Cancel");
     await play(app, "translated");
-    const translatedLabel = app.accessibility(selector("rtl-cancel"))?.label;
+    const translatedLabel = app.accessibility(`${selector("rtl")} >> role:button[إلغاء]`)?.label;
     expect(translatedLabel).toBeTruthy();
     expect(translatedLabel).not.toBe(previousLabel);
-    expect(app.value(selector("rtl-input"))).toBe(codeSelectionCases.find(({ id }) => id === "rtl")?.text);
+    expect(app.value(`${selector("rtl")} >> label:${selectionFilePath(rtl)} • الأسطر 1-1`)).toBe(rtl.text);
   });
 });

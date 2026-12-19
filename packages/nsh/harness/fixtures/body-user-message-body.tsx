@@ -27,12 +27,12 @@ const formatTimestamp = (timestamp: number, preference: TimeFormatPreference) =>
 };
 
 const readContextPart = (part: Part) => userMessageContexts.get(part.id) ?? null;
-const contextPartsPastCollapse = (parts: Part[]) => new Set(parts.filter((part) => userMessageCollapsedPartIds.has(part.id)));
 const attachmentBasename = (value: string) => value.split("/").pop() ?? value;
 
 function StateFrame(props: { state: UserMessageBodyState }) {
   const { id, width, direction, options } = props.state;
   const base = userMessageProps(options);
+  const collapsed = new Set(base.parts.filter((part) => userMessageCollapsedPartIds.has(part.id)));
   const handlers = new Set(userMessageHandlers(options));
   return (
     <View testID={`${id}-frame`} style={{ width, direction }}>
@@ -49,7 +49,7 @@ function StateFrame(props: { state: UserMessageBodyState }) {
         onRevert={handlers.has("revert") ? probe(`${id}:revert`) : undefined}
         extraActions={options.extra ? [{ ...userMessageExtraAction, icon: <Icon name="file-copy" class="h-4 w-4" />, onSelect: probe(`${id}:extra`) }] : undefined}
         readContextPart={readContextPart}
-        contextPartsPastCollapse={contextPartsPastCollapse}
+        contextPartsPastCollapse={() => collapsed}
         contextPartClipsWhenCollapsed={() => false}
         attachmentBasename={attachmentBasename}
         formatTimestampForDisplay={formatTimestamp}

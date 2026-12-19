@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { desktopConnectionRecoveryStates, desktopRecoveryID } from "../../src/ui/desktop-connection-recovery.states";
@@ -26,7 +27,7 @@ describe("DesktopConnectionRecovery", () => {
             expect({ testID, count: app.count(`id:${testID}`) }).toEqual({ testID, count: 0 });
             continue;
           }
-          expect({ testID, height: app.layout(`id:${testID}`)?.height }).toEqual({ testID, height: expected.bounds.height });
+          expectReactBox({ testID, height: app.layout(`id:${testID}`)?.height }, { testID, height: expected.bounds.height });
           if (suffix !== "-address") {
             expect({ testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }).toEqual({ testID, fill: expected.background });
           }

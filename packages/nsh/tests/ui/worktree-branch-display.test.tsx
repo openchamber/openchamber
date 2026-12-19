@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { worktreeBranchDisplayStates } from "../../src/ui/worktree-branch-display.states";
@@ -36,11 +37,11 @@ describe("WorktreeBranchDisplay", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expect({
+        expectReactBox({
           id,
           height: app.layout(`id:${id}`)?.height,
           fill: canvasBytes(app.viewStyle(`id:${id}`)?.backgroundColor ?? null),
-        }).toEqual({
+        }, {
           id, height: expected.bounds.height, fill: canvasBytes(expected.background),
         });
       }

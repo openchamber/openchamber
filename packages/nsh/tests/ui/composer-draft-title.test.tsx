@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { composerDraftTitleStates } from "../../src/ui/composer-draft-title.states";
@@ -23,7 +24,7 @@ describe("renderDraftTitle", () => {
         const expected = reference.nodes.find((node: ReferenceNode) => node.testID === id);
         expect(expected).toBeDefined();
         expect(app.count(`id:${id}`)).toBe(1);
-        expect(app.layout(`id:${id}`)?.height).toBe(expected?.bounds.height);
+        expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected?.bounds.height });
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected?.background);
       }
       const texts = app.texts().map((text) => text.trim());

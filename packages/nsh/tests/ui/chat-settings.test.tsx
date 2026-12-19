@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { CHAT_SETTINGS_STATE_PARAM } from "../../src/ui/chat-settings.states";
@@ -15,7 +16,7 @@ describe("ChatSettings", () => {
       const id = "chat-settings-messages-frame";
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
       if (!expected) return;
-      expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+      expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
         id, height: expected.bounds.height, fill: expected.background,
       });
     });

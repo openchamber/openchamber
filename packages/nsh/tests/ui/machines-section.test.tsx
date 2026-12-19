@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -16,7 +17,7 @@ describe("MachinesSection", () => {
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === "machines-section-base");
       expect(expected).toBeDefined();
       if (!expected) return;
-      expect(app.layout("id:machines-section-base")?.height).toBe(expected.bounds.height);
+      expectReactBox({ id: expected?.testID, height: app.layout("id:machines-section-base")?.height }, { id: expected?.testID, height: expected.bounds.height });
       expect(app.viewStyle("id:machines-section-base")?.backgroundColor ?? null).toBe(expected.background);
       for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
     });

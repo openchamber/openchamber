@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -21,7 +22,7 @@ describe("mobile sidebar section rows", () => {
         const row: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => node.testID === id);
         const actual = app.layout(`id:${id}`);
         expect(row).toBeDefined();
-        expect(actual?.height).toBe(row?.bounds.height);
+        expectReactBox({ id: row?.testID, height: actual?.height }, { id: row?.testID, height: row?.bounds.height });
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(row?.background);
         if (row?.text) expect(app.texts().join(" ")).toContain(row.text.trim());
       }

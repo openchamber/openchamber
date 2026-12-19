@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { reasoningBodyStates } from "../../src/ui/reasoning-body.states";
@@ -14,7 +15,7 @@ describe("ReasoningBody", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect({ id, inReact: expected !== undefined }).toEqual({ id, inReact: true });
         if (!expected) continue;
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

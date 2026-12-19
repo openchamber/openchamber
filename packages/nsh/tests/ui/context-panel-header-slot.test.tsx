@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { contextPanelHeaderSlotStates, headerSlotControls } from "../../src/ui/context-panel-header-slot.states";
@@ -16,8 +17,8 @@ describe("ContextPanelHeaderSlotProvider", () => {
           const selector = `id:${testID}`;
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);
           expect(expected).toBeDefined();
-          expect({ y: app.layout(selector)?.y, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
-            y: expected?.bounds.y, height: expected?.bounds.height, fill: expected?.background,
+          expectReactBox({ id: expected?.testID, y: app.layout(selector)?.y, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
+            id: expected?.testID, y: expected?.bounds.y, height: expected?.bounds.height, fill: expected?.background,
           });
         }
       }

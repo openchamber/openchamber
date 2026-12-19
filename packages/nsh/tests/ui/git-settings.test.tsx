@@ -47,7 +47,7 @@ describe("GitSettings", () => {
           const selector = `id:${testID}`;
           expect(app.count(selector)).toBe(1);
           const height = app.layout(selector)?.height ?? 0;
-          expect({ testID, matchesHeight: Math.abs(height - node.bounds.height) <= 1 }).toEqual({ testID, matchesHeight: true });
+          expect({ testID, matchesHeight: Math.abs(height - node.bounds.height) < 1 }).toEqual({ testID, matchesHeight: true });
           expect(app.viewStyle(selector)?.backgroundColor ?? null).toBe(node.background);
         }
       }
@@ -74,14 +74,16 @@ describe("GitSettings", () => {
     test(`initial preferences in ${state.id}`, async () => {
       const app = await openUnit(state.id);
       await app.waitUntil(() => probeCount(app, "read") === 1);
-      expect(app.count(`id:${state.id}-frame`)).toBe(1);
       if (state.load === "pending") {
+        expect(app.count("id:fixture")).toBe(1);
+        expect(app.shows(`id:${state.id}-frame`)).toBe(false);
         expect(app.count(`id:${state.id}`)).toBe(0);
         await expect(app.press(`id:${state.id}-gitmoji-control`)).rejects.toMatchObject({ code: "ERR_NSH_TEST_NOT_FOUND" });
         expect(probeCount(app, "gitmoji:true")).toBe(0);
         return;
       }
       await app.waitFor(`id:${state.id}-gitignored-control`);
+      expect(app.count(`id:${state.id}-frame`)).toBe(1);
       const loaded = state.load === "failed" ? {} : state.load;
       expectPreferences(
         app,
@@ -148,7 +150,7 @@ describe("GitSettings", () => {
           return;
         }
         const [part, event, checked] = result;
-        const write = `write:${JSON.stringify(writes.get(event))}`;
+        const write = `write:${JSON.stringify({ homeDirectory: "/", ...writes.get(event) })}`;
         const saveState = from === "git-settings-save-failed" ? "save:error" : "save:idle";
         await app.waitUntil(() => probeCount(app, saveState) === 1);
         expect(probeCount(app, write)).toBe(1);

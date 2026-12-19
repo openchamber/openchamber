@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -35,11 +36,11 @@ describe("ReplyUiBlock", () => {
       for (const { id } of replyUiBlockStates) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`Missing reference frame: ${id}`);
-        expect({
+        expectReactBox({
           id,
           height: app.layout(`id:${id}`)?.height,
           fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null,
-        }).toEqual({ id, height: expected.bounds.height, fill: expected.background });
+        }, { id, height: expected.bounds.height, fill: expected.background });
       }
     });
   }

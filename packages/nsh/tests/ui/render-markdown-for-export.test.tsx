@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { TextViewBlock } from "nsh/base";
 
@@ -30,7 +31,7 @@ describe("renderMarkdownForExport", () => {
           const expected = reference.nodes.find((node) => node.testID === testID);
           if (!expected) throw new Error(`React layout is missing ${testID}`);
           expect(app.count(`id:${testID}`)).toBe(1);
-          expect(app.layout(`id:${testID}`)?.height).toBe(expected.bounds.height);
+          expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height }, { id: testID, height: expected.bounds.height });
           expect(app.viewStyle(`id:${testID}`)?.backgroundColor ?? null).toBe(expected.background);
           if (expected.text) expect(app.texts()).toContain(expected.text);
         }

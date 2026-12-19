@@ -22,7 +22,7 @@ describe("ReceivedPageSender", () => {
           const selector = `id:${testID}`;
           const actual = app.layout(selector);
           if (!expected || !actual) throw new Error(`Missing ${testID} in ${expected ? "NSH" : "React"}`);
-          expect({ testID, heightWithinOnePoint: Math.abs(actual.height - expected.bounds.height) <= 1 }).toEqual({
+          expect({ testID, heightWithinOnePoint: Math.abs(actual.height - expected.bounds.height) < 1 }).toEqual({
             testID, heightWithinOnePoint: true,
           });
           expect(app.viewStyle(selector)?.backgroundColor ?? null).toBe(expected.background);

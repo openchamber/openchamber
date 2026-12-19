@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -46,7 +47,7 @@ describe("HandToLeadMenu", () => {
       await app.waitUntil(() => app.shows(id(OPEN)));
       for (const node of react.nodes) {
         if (!node.testID || node.testID === "fixture") continue;
-        expect({ id: node.testID, height: app.layout(id(node.testID))?.height, fill: fill(app, node.testID) }).toEqual({
+        expectReactBox({ id: node.testID, height: app.layout(id(node.testID))?.height, fill: fill(app, node.testID) }, {
           id: node.testID,
           height: node.bounds.height,
           fill: node.background,

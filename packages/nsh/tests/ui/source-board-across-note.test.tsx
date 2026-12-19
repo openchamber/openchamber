@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { literal } from "../helpers/selector";
 import type { App } from "nsh/test";
@@ -50,7 +51,7 @@ describe("SourceBoardAcrossNote", () => {
       ]);
       expect(react.nodes.map((node: { testID: string }) => node.testID).sort()).toEqual(matrix.sort());
       for (const node of react.nodes) {
-        expect({ id: node.testID, height: app.layout(selector(node.testID))?.height, fill: fill(app, node.testID) }).toEqual({
+        expectReactBox({ id: node.testID, height: app.layout(selector(node.testID))?.height, fill: fill(app, node.testID) }, {
           id: node.testID, height: node.bounds.height, fill: node.background,
         });
         if (node.text) expect(app.count(`${selector(node.testID)} >> text:${literal(node.text)}`)).toBe(1);

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -19,7 +20,7 @@ describe("SessionProjectScroller", () => {
       expect(expected).toBeDefined();
       expect(actual).toBeDefined();
       if (!expected || !actual) return;
-      expect(actual.height).toBe(expected.bounds.height);
+      expectReactBox({ id: expected?.testID, height: actual.height }, { id: expected?.testID, height: expected.bounds.height });
       expect(actual.width).toBe(expected.bounds.width);
       expect(app.viewStyle(`id:${id("base")}`)?.backgroundColor ?? null).toBe(expected.background);
       expect(app.texts()).toContain(t("sessions.sidebar.sections.empty"));

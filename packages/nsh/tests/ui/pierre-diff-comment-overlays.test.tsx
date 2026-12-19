@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -19,7 +20,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
       for (const testID of [id, ...ids.map((annotation) => `${id}-slot-${annotation}`)]) {
         const node = reference.nodes.find((entry: { testID: string }) => entry.testID === testID);
         expect({ testID, found: !!node }).toEqual({ testID, found: true });
-        expect({ testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
           testID, height: node?.bounds.height, fill: node?.background ?? null,
         });
       }
@@ -48,12 +49,13 @@ test("editing a draft suppresses the new-selection field and sends the deletion-
 
 test("edit and delete act on the selected draft and leave the other card mounted", async () => {
   const app = await open("saved");
-  const edit = `label:${t("inlineComment.actions.editComment")}`;
-  const remove = `label:${t("inlineComment.actions.deleteComment")}`;
+  const edit = `${draftID("saved")} >> label:${t("inlineComment.actions.editComment")}`;
+  const remove = `${draftID("saved")} >> label:${t("inlineComment.actions.deleteComment")}`;
   expect(app.accessibility(edit)).toMatchObject({ role: "button" });
   await app.press(edit);
   expect(probeCount(app, `${overlayID("saved")}:edit:saved`)).toBe(1);
-  expect(app.accessibility(`label:${FILE}`)?.name).toBe(FILE);
+  const label = `${FILE} • ${t("inlineComment.range.lines", { start: 4, end: 7 })}`;
+  expect(app.accessibility(`label:${label}`)?.name).toBe(label);
   await app.press(`label:${t("inlineComment.actions.cancel")}`);
   expect(probeCount(app, `${overlayID("saved")}:cancel`)).toBe(1);
   await app.press(remove);

@@ -12,7 +12,7 @@ import { expectHeightsAndFills, expectHoverFill } from "../helpers/reference-a";
 const unit = "new-worktree-branch-picker";
 const searchLabel = t("session.newWorktree.searchBranches");
 const desktopSearch = "id:branch-empty-command-root";
-const desktopInput = `${desktopSearch} >> label:${searchLabel}`;
+const desktopInput = `${desktopSearch} >> label:${searchLabel} >> nth=0`;
 const firstMatch = "id:branch-empty-command-feature/one";
 const secondMatch = "id:branch-empty-command-feature/two";
 
@@ -277,10 +277,10 @@ describe("NewWorktreeBranchPicker", () => {
     await openPicker(app, "branch-mobile", true);
     const dialog = "id:branch-mobile-dialog";
     const search = "id:branch-mobile-search";
-    const input = `${search} >> label:${searchLabel}`;
+    const input = `${search} >> label:${searchLabel} >> nth=0`;
     expect(app.accessibility(dialog)).toMatchObject({ role: "dialog", name: t("session.newWorktree.selectSourceBranch") });
     expect(app.accessibility("id:panel-close")).toMatchObject({ role: "button", name: t("dialog.common.actions.close"), disabled: false });
-    expect(app.accessibility(`label:${searchLabel}`)).toMatchObject({ name: searchLabel, disabled: false });
+    expect(app.accessibility(`label:${searchLabel} >> nth=0`)).toMatchObject({ name: searchLabel, disabled: false });
     expect(app.accessibility("id:branch-mobile-row-feature/one")).toMatchObject({ role: "button", name: "feature/one", disabled: false });
     assertHighlight(app, "id:branch-mobile-row-feature/one-surface", "id:branch-mobile-row-feature/two-surface");
     await app.keyboard.press("f");
@@ -302,6 +302,6 @@ describe("NewWorktreeBranchPicker", () => {
     await app.waitFor("id:branch-rtl");
     expect(app.accessibility("id:branch-rtl")?.name).toBe("اختر فرعًا…");
     await openPicker(app, "branch-rtl");
-    expect(app.accessibility("label:البحث في الفروع…")).not.toBeNull();
+    expect(app.accessibility("label:البحث في الفروع… >> nth=0")).not.toBeNull();
   });
 });

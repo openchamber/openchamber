@@ -1,3 +1,4 @@
+import "../../src/host/install";
 import { cleanup, host, platform, signal, View } from "nsh";
 
 import { getSettingsSaveState, invalidateSettingsCache, subscribeToSettingsSaveState, updateDesktopSettings } from "@/lib/persistence";
@@ -36,7 +37,7 @@ function GitSettingsFrames({ frames }: { frames: readonly GitSettingsState[] }) 
     },
   });
   let active = true;
-  void import("../../src/host/install").then(async () => {
+  void Promise.resolve().then(async () => {
     if (state.locale !== "en") await showLocale(state.locale);
     if (!active) return;
     if (host.params.reportPlatform === "true") probe(`platform:${platform.os}`)();

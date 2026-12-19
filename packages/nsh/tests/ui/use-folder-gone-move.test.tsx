@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { folderGoneChild, folderGoneMoveStates, folderGoneRoot, goneCheckout, goneRemote } from "../../src/ui/use-folder-gone-move.states";
@@ -16,7 +17,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       const frame = reference.nodes.find((node: { testID: string | null }) => node.testID === `${base}-frame`);
       expect(frame).toBeDefined();
       expect(app.count(`id:${base}-frame`)).toBe(1);
-      expect(app.layout(`id:${base}-frame`)?.height).toBe(frame?.bounds.height);
+      expectReactBox({ id: frame?.testID, height: app.layout(`id:${base}-frame`)?.height }, { id: frame?.testID, height: frame?.bounds.height });
       const expected = reference.nodes.find((node: { testID: string | null }) => node.testID === `${base}-action`);
       if (state.id === "unknown" || state.id === "no-session") {
         expect(expected).toBeUndefined();
@@ -25,7 +26,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       }
       expect(expected).toBeDefined();
       expect(app.count(action(state.id))).toBe(1);
-      expect(app.layout(action(state.id))?.height).toBe(expected?.bounds.height);
+      expectReactBox({ id: expected?.testID, height: app.layout(action(state.id))?.height }, { id: expected?.testID, height: expected?.bounds.height });
       expect(app.viewStyle(action(state.id))?.backgroundColor ?? null).toBe(expected?.background);
     }
     expect(app.texts()).toContain("Move session");

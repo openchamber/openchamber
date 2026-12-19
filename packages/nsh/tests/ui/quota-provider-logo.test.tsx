@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { quotaProviderLogoStates } from "../../src/ui/quota-provider-logo.states";
@@ -13,7 +14,7 @@ describe("QuotaProviderLogo", () => {
         expect(app.count(`id:${id}`)).toBe(1);
         const reference = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect({ id, height: reference?.bounds.height }).toEqual({ id, height });
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: reference?.bounds.height, fill: reference?.background,
         });
       }

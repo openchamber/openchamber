@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -70,13 +71,13 @@ function expectReference(app: App, reference: typeof desktopLtrInitialLight, rtl
     });
 
     if (text === null) {
-      expect({
+      expectReactBox({
         testID,
         x: Math.abs(layout.x - root.x - bounds.x) <= (bounds.x % 1 ? 0.5 : 0),
         y: layout.y - root.y,
         width: Math.abs(layout.width - bounds.width) <= (bounds.width % 1 ? 0.5 : 0),
         height: layout.height,
-      }).toEqual({ testID, x: true, y: bounds.y, width: true, height: bounds.height });
+      }, { testID, x: true, y: bounds.y, width: true, height: bounds.height });
       continue;
     }
 
@@ -90,7 +91,7 @@ function expectReference(app: App, reference: typeof desktopLtrInitialLight, rtl
       lineHeight: paragraph.lineHeight,
     }).toEqual({ testID, color, size: font.size, weight: font.weight, lineHeight: font.lineHeight });
     expect(Math.abs(layout.y - root.y - bounds.y)).toBeLessThanOrEqual(1);
-    expect(Math.abs(layout.height - bounds.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(layout.height - bounds.height)).toBeLessThan(1);
 
     const left = layout.x - root.x;
     const right = left + layout.width;

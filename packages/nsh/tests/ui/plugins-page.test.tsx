@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { fixtureContent, fixturePluginEntry, fixturePluginFile, fixtureProjectEntry } from "../../src/ui/plugins-page.states";
@@ -15,7 +16,7 @@ for (const [theme, reference] of [["light", reactLight], ["dark", reactDark]] as
       const node = reference.nodes.find((item: { testID: string | null }) => item.testID === `plugins-page-${name}`);
       expect(node).toBeDefined();
       expect(app.count(id(name))).toBe(1);
-      expect(app.layout(id(name))?.height).toBe(node?.bounds.height);
+      expectReactBox({ id: node?.testID, height: app.layout(id(name))?.height }, { id: node?.testID, height: node?.bounds.height });
       expect(app.viewStyle(id(name))?.backgroundColor ?? null).toBe(node?.background);
     }
     expect(app.value(id("options-field"))).toBe(JSON.stringify(fixturePluginEntry.options, null, 2));

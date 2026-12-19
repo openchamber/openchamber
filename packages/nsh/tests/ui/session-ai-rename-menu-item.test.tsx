@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -38,7 +39,7 @@ describe("SessionAiRenameMenuItem", () => {
         const expected = nodes.find((node) => node.testID === id);
         expect(expected?.bounds.height ?? 0).toBeGreaterThan(0);
         expect(app.count(target(id))).toBe(1);
-        expect(app.layout(target(id))?.height).toBe(expected?.bounds.height);
+        expectReactBox({ id: expected?.testID, height: app.layout(target(id))?.height }, { id: expected?.testID, height: expected?.bounds.height });
         expect(fill(app, id)).toBe(expected?.background);
       }
       const texts = nodes.flatMap((node) => node.text ? [node.text] : []);

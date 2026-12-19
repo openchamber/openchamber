@@ -208,7 +208,7 @@
         "press": "mobile-app-state-phone"
       },
       {
-        "focus": "mobile-app-workspace"
+        "focus": "mobile-app-open-workspace"
       },
       {
         "key": "Enter"
@@ -235,7 +235,7 @@
         "press": "mobile-app-state-one-panel"
       },
       {
-        "press": "mobile-app-workspace"
+        "press": "mobile-app-open-workspace"
       }
     ]
   },
@@ -247,7 +247,7 @@
         "press": "mobile-app-state-two-panels"
       },
       {
-        "press": "mobile-app-workspace"
+        "press": "mobile-app-open-workspace"
       }
     ]
   },

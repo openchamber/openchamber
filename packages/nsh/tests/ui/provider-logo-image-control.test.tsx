@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App, PickFile } from "nsh/test";
 
@@ -39,13 +40,13 @@ describe("ProviderLogoImageControl", () => {
             expect({ part, shown: app.count(`id:${part}`) }).toEqual({ part, shown: 0 });
             continue;
           }
-          expect({
-            part,
+          expectReactBox({
+            id: expected?.testID, part,
             height: app.layout(`id:${part}`)?.height,
             fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null,
             opacity: app.viewStyle(`id:${part}`)?.effectiveOpacity,
-          }).toEqual({
-            part, height: expected.bounds.height, fill: expected.background, opacity: expected.effectiveOpacity,
+          }, {
+            id: expected?.testID, part, height: expected.bounds.height, fill: expected.background, opacity: expected.effectiveOpacity,
           });
         }
       }

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { openUnit, probeCount } from "../helpers/open-unit";
@@ -113,7 +114,7 @@ describe("MemoryDebugPanel", () => {
           const layout = app.layout(`id:${node.testID}`);
           const sized = !TEXT_DRIVEN.test(node.testID);
           const widthOff = sized ? Math.abs((layout?.width ?? 0) - node.bounds.width) > 1 : false;
-          expect({ id: node.testID, height: layout?.height, widthOff }).toEqual({ id: node.testID, height: node.bounds.height, widthOff: false });
+          expectReactBox({ id: node.testID, height: layout?.height, widthOff }, { id: node.testID, height: node.bounds.height, widthOff: false });
           const style = app.viewStyle(`id:${node.testID}`);
           expect({ id: node.testID, fill: style?.backgroundColor ?? null }).toEqual({ id: node.testID, fill: node.background });
         }

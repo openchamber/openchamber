@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -20,7 +21,7 @@ describe("SourceBoardView", () => {
       if (!expected) return;
       const actual = app.layout(`id:${target}`);
       expect(actual).toBeDefined();
-      expect(actual?.height).toBe(expected.bounds.height);
+      expectReactBox({ id: expected?.testID, height: actual?.height }, { id: expected?.testID, height: expected.bounds.height });
       expect(actual?.width).toBe(expected.bounds.width);
       expect(app.viewStyle(`id:${target}`)?.backgroundColor ?? null).toBe(expected.background);
       expect(app.texts()).toContain(t("sourceBoard.empty.noProjects"));

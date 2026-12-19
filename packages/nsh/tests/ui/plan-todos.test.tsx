@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -10,7 +11,7 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 const BASE = "plan-todos-open";
 const TRIGGER = `id:${BASE}-trigger`;
 const LIST = `id:${BASE}-list`;
-const TITLE = `id:${BASE}-title`;
+const TITLE = `id:${BASE}-title >> text:${planTodosFixtureTitle}`;
 const REVIEW = `${BASE}-row-review`;
 const DRAFT = `${BASE}-row-draft`;
 const PUBLISH = `${BASE}-row-publish`;
@@ -38,7 +39,7 @@ function expectSave(app: App, stateId: string, todoId: string, completed: boolea
 function expectCompletedReview(app: App) {
   expect(app.accessibility(`id:${REVIEW}-check`)).toMatchObject({ checked: "true", name: 'Позначити "Перевірити зміни" як незавершене' });
   expect(app.shows(`id:${REVIEW}-lock`)).toBe(false);
-  expect(app.spanStyle(`id:${REVIEW}-text`).lineThrough).toBe(true);
+  expect(app.spanStyle(`id:${REVIEW}-text >> text:Перевірити зміни`).lineThrough).toBe(true);
   expect(app.accessibility(TRIGGER)?.name).toBe(`${planTodosFixtureTitle} 2/3`);
   expectSave(app, BASE, "review", true, [["draft", true], ["api", false], ["assets", false], ["publish", false], ["review", true]]);
 }
@@ -75,7 +76,7 @@ describe("PlanTodos", () => {
         for (const [part, node] of reference) {
           if (part !== id && !part.startsWith(`${id}-`)) continue;
           const selector = `id:${part}`;
-          expect(Math.abs((app.layout(selector)?.height ?? Infinity) - node.bounds.height)).toBeLessThanOrEqual(1);
+          expectReactBox({ id: node?.testID, height: app.layout(selector)?.height }, { id: node?.testID, height: node.bounds.height });
           expect(app.viewStyle(selector)?.backgroundColor ?? null).toBe(node.background);
           if (!node.text) continue;
           if (part.endsWith("-lock")) expect(app.accessibility(selector)?.name).toBe(node.text);
@@ -175,7 +176,7 @@ describe("PlanTodos", () => {
           break;
         case "plan-todos-reopen":
           expect(app.accessibility(`id:${DRAFT}-check`)?.checked).toBe("false");
-          expect(app.spanStyle(`id:${DRAFT}-text`).lineThrough).toBe(false);
+          expect(app.spanStyle(`id:${DRAFT}-text >> text:Підготувати чернетку`).lineThrough).toBe(false);
           expect(app.accessibility(`id:${PUBLISH}-lock`)?.name).toBe("Чекає на: Підготувати чернетку");
           expect(app.accessibility(TRIGGER)?.name).toBe(`${planTodosFixtureTitle} 0/3`);
           expectSave(app, BASE, "draft", false, [["review", false], ["api", false], ["assets", false], ["publish", false], ["draft", false]]);

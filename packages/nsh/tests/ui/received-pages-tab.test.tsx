@@ -1,3 +1,5 @@
+import { expectReactText } from "../helpers/react-text";
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { first, RECEIVED_UNIT } from "../../src/ui/received-pages-tab.states";
@@ -17,11 +19,11 @@ describe("ReceivedPagesTab", () => {
       for (const testID of [RECEIVED_UNIT, `${RECEIVED_UNIT}-list-release`, `${RECEIVED_UNIT}-list-rollout`]) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);
         expect(expected).toBeDefined();
-        expect({ height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }).toEqual({ height: expected?.bounds.height, fill: expected?.background });
+        expectReactBox({ id: expected?.testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, { id: expected?.testID, height: expected?.bounds.height, fill: expected?.background });
       }
       const texts = react.nodes.filter((node: { text: string | null }) => node.text);
       expect(texts.length).toBeGreaterThan(0);
-      for (const node of texts) expect(app.texts()).toContain(node.text);
+      for (const node of texts) expectReactText(app.texts(), node.text);
     });
   }
 

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { directUrl, primary, relay } from "../../src/ui/mobile-connections-view.states";
@@ -15,7 +16,7 @@ for (const [colorScheme, reference] of [["light", light], ["dark", dark]] as con
       await app.waitFor(`id:${id}`);
       const node = reference.nodes.find((candidate: ReferenceNode) => candidate.testID === id);
       if (!node) throw new Error(`React did not render ${id}`);
-      expect(app.layout(`id:${id}`)?.height).toBe(node.bounds.height);
+      expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: node.bounds.height });
       expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(node.background);
     }
   });

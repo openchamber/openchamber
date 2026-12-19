@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { FILE, FILES_UNIT, READ_ERROR } from "../../src/ui/files-view.states";
@@ -14,7 +15,7 @@ describe("FilesView", () => {
       const app = await openUnit(FILES_UNIT, { colorScheme: scheme });
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === FILES_UNIT);
       expect(expected).toBeDefined();
-      expect({ height: app.layout(`id:${FILES_UNIT}`)?.height, fill: app.viewStyle(`id:${FILES_UNIT}`)?.backgroundColor ?? null }).toEqual({ height: expected?.bounds.height, fill: expected?.background });
+      expectReactBox({ id: expected?.testID, height: app.layout(`id:${FILES_UNIT}`)?.height, fill: app.viewStyle(`id:${FILES_UNIT}`)?.backgroundColor ?? null }, { id: expected?.testID, height: expected?.bounds.height, fill: expected?.background });
       const texts = react.nodes.filter((node: { text: string | null }) => node.text);
       expect(texts.length).toBeGreaterThan(0);
       for (const node of texts) expect(app.texts()).toContain(node.text);

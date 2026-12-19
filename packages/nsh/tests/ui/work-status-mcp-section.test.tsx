@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import reactDark from "../../units/work-status-mcp-section/react.dark.layout.json";
@@ -12,7 +13,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     const app = await openUnit(unit, { colorScheme });
     const section = reference.nodes.find((node: { testID: string | null }) => node.testID === "mcp-section");
     expect(section).toBeDefined();
-    expect(app.layout("id:mcp-section")?.height).toBe(section?.bounds.height);
+    expectReactBox({ id: section?.testID, height: app.layout("id:mcp-section")?.height }, { id: section?.testID, height: section?.bounds.height });
     expect(app.viewStyle("id:mcp-section")?.backgroundColor ?? null).toBe(section?.background);
   });
 }

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { prepareMarkdownDiffPatch } from "../../src/ui/markdown-diff-preview";
@@ -37,8 +38,7 @@ describe("MarkdownDiffPreview", () => {
           expect({ part, referenceCount: reference.length }).toEqual({ part, referenceCount: 1 });
           const [expected] = reference;
           const selector = `id:${part}`;
-          expect({ part, count: app.count(selector), height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null })
-            .toEqual({ part, count: 1, height: expected.bounds.height, fill: expected.background });
+          expectReactBox({ id: expected?.testID, part, count: app.count(selector), height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { id: expected?.testID, part, count: 1, height: expected.bounds.height, fill: expected.background });
           if (expected.text) expect(texts).toContain(expected.text);
         }
       }

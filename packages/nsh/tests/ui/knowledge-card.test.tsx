@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
@@ -18,7 +19,7 @@ describe("KnowledgeCard", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }
@@ -42,7 +43,7 @@ describe("KnowledgeCard", () => {
 
   test("a press on the card opens it once", async () => {
     const app = await openUnit("knowledge-card");
-    await app.press("text:Tag, build, upload, then announce.");
+    await app.press("id:knowledge-card-base >> text:Tag, build, upload, then announce.");
     expect(probeCount(app, "knowledge-card-base:onOpen")).toBe(1);
   });
 

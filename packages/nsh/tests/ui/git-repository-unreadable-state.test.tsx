@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { gitRepositoryUnreadableStateStates } from "../../src/ui/git-repository-unreadable-state.states";
@@ -20,12 +21,12 @@ describe("GitRepositoryUnreadableState", () => {
         for (const testID of [id, `${id}-diagnostic-frame`, `${id}-retry`]) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);
           const style = app.viewStyle(`id:${testID}`);
-          expect({
+          expectReactBox({
             testID,
             height: app.layout(`id:${testID}`)?.height,
             fill: style?.backgroundColor ?? null,
             opacity: style?.effectiveOpacity,
-          }).toEqual({
+          }, {
             testID,
             height: expected?.bounds.height,
             fill: expected?.background,

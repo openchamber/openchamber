@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { DEFAULT_TABLE_ROW_CAP } from "@/components/views/files/previews/delimitedText";
@@ -21,7 +22,7 @@ describe("data file artifact", () => {
       for (const { id } of dataFileArtifactCases()) {
         const expected: ReferenceRow | undefined = reference.nodes.find((node: ReferenceRow) => node.testID === id);
         expect(expected).toBeDefined();
-        expect(app.layout(`id:${id}`)?.height).toBe(expected?.bounds.height);
+        expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected?.bounds.height });
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(expected?.background);
       }
       const unreadable = t("filesView.artifact.data.unreadable");

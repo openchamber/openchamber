@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -43,9 +44,9 @@ describe("PasskeySettings", () => {
       for (const { id } of passkeySettingsStates) {
         const expected = reference[scheme].nodes.find((node: { testID: string | null }) => node.testID === id);
         expect(expected).toBeDefined();
-        expect({
+        expectReactBox({
           id, height: app.layout(selector(id))?.height, fill: app.viewStyle(selector(id))?.backgroundColor ?? null,
-        }).toEqual({ id, height: Math.round(expected.bounds.height), fill: expected.background });
+        }, { id, height: expected.bounds.height, fill: expected.background });
       }
     });
 

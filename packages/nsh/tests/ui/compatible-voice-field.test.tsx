@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -43,7 +44,7 @@ describe("CompatibleVoiceField", () => {
           expect({ testID, present: expected !== undefined }).toEqual({ testID, present: true });
           expect(app.count(`id:${testID}`)).toBe(1);
           if (!expected) continue;
-          expect({ id: testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
             id: testID, height: expected.bounds.height, fill: expected.background,
           });
         }

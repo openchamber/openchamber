@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -114,7 +115,7 @@ describe("NumberInput", () => {
         const app = await openUnit(unit, { colorScheme: scheme });
         for (const node of reference[unit][scheme].nodes) {
           const layout = app.layout(`id:${node.testID}`);
-          expect({ id: node.testID, height: layout?.height, width: layout?.width }).toEqual({
+          expectReactBox({ id: node.testID, height: layout?.height, width: layout?.width }, {
             id: node.testID,
             height: node.bounds.height,
             width: node.bounds.width,

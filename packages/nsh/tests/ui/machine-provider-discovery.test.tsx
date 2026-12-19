@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { OpenOptions } from "nsh/test";
 
@@ -50,7 +51,7 @@ describe("MachineProviderDiscovery", () => {
           if (!expected) throw new Error(`React fixture did not render ${testID}`);
           expect(app.count(selector)).toBe(1);
           expect({ testID, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({ testID, fill: expected.background });
-          expect(Math.abs(app.layout(selector)!.height - expected.bounds.height)).toBeLessThanOrEqual(1);
+          expectReactBox({ id: expected?.testID, height: app.layout(selector)!.height }, { id: expected?.testID, height: expected.bounds.height });
           if (expected.text) expect(app.texts()).toContain(expected.text);
         }
       }

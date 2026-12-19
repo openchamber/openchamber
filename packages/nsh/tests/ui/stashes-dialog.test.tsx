@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -36,7 +37,7 @@ describe("StashesDialog", () => {
         const app = await openState(id, scheme);
         for (const node of nodes) {
           await app.waitFor(selector(node.testID));
-          expect({ id: node.testID, height: app.layout(selector(node.testID))?.height, fill: app.viewStyle(selector(node.testID))?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id: node.testID, height: app.layout(selector(node.testID))?.height, fill: app.viewStyle(selector(node.testID))?.backgroundColor ?? null }, {
             id: node.testID, height: node.bounds.height, fill: node.background,
           });
           if (node.text && node.testID !== id) expect(app.texts()).toContain(node.text);

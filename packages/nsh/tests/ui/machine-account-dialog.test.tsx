@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -56,8 +57,7 @@ describe("MachineAccountDialog", () => {
       for (const { id } of machineAccountDialogStates) {
         const expected = react.nodes.find((node) => node.testID === id);
         expect(expected?.testID).toBe(id);
-        expect({ id, height: app.layout(selector(id))?.height, fill: app.viewStyle(selector(id))?.backgroundColor ?? null })
-          .toEqual({ id, height: expected?.bounds.height, fill: expected?.background });
+        expectReactBox({ id, height: app.layout(selector(id))?.height, fill: app.viewStyle(selector(id))?.backgroundColor ?? null }, { id, height: expected?.bounds.height, fill: expected?.background });
       }
     });
   }

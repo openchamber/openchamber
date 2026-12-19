@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import {
@@ -34,7 +35,7 @@ describe("DraftAttachmentNotes", () => {
         if (headless(app) && id === narrow) {
           expect(height).toBeGreaterThan(app.layout(`id:${wide}`)!.height);
         } else {
-          expect({ id, height }).toEqual({ id, height: expected.bounds.height });
+          expectReactBox({ id, height }, { id, height: expected.bounds.height });
         }
         expect({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
           id, fill: expected.background,

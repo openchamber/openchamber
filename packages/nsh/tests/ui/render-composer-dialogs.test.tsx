@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { composerDialogsGuest, composerDialogsTracker } from "../../src/ui/render-composer-dialogs.states";
@@ -19,8 +20,8 @@ describe("renderComposerDialogs", () => {
         if (!expected) throw new Error(`Missing React layout for ${id}`);
         const selector = `id:${id}`;
         await app.waitFor(selector);
-        expect({ height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({
-          height: expected.bounds.height, fill: expected.background,
+        expectReactBox({ id: expected?.testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
+          id: expected?.testID, height: expected.bounds.height, fill: expected.background,
         });
       }
     });

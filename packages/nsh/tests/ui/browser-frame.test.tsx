@@ -1,5 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
+import { expectReactBox } from "../helpers/react-box";
 
 import { BROWSER_FRAME_LATE_LOAD_MS, BROWSER_FRAME_WAIT_MS, browserFrameStates } from "../../src/ui/browser-frame.states";
 import reactDark from "../../units/browser-frame/react.dark.layout.json";
@@ -26,9 +27,8 @@ describe("BrowserFrame", () => {
           if (!expected) continue;
 
           const height = app.layout(selector)?.height;
-          const tolerance = Number.isInteger(expected.bounds.height) ? 0 : 0.5;
-          expect({ testID, heightMatches: height !== undefined && Math.abs(height - expected.bounds.height) <= tolerance })
-            .toEqual({ testID, heightMatches: true });
+
+          expectReactBox({ testID, height }, { testID, height: expected.bounds.height });
           const style = app.viewStyle(selector);
           expect({ testID, fill: style?.backgroundColor ?? null }).toEqual({ testID, fill: expected.background });
           expect({ testID, opacity: Number(style?.effectiveOpacity?.toFixed(3)) })

@@ -124,7 +124,7 @@ test("a project's new session opens a draft for that project and its folder, as 
   const app = await open("./sidebar-app.tsx");
   await app.press("id:seed");
   await app.waitFor("text:Alpha");
-  await app.press("label:New session");
+  await app.press("label:New session >> nth=0");
   expect(line(app.texts(), "log:")).toContain("store:draft:p1:false|host:new:p1:/work/alpha");
 });
 

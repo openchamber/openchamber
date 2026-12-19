@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { literal } from "../helpers/selector";
 
@@ -36,8 +37,8 @@ describe("LocalSetupScreen", () => {
         for (const node of nodes) {
           const target = `id:${node.testID}`;
           if (node.testID === state.id || node.testID === `${state.id}-frame` || node.testID === `${state.id}-check`) {
-            expect({ height: app.layout(target)?.height, fill: app.viewStyle(target)?.backgroundColor ?? null }).toEqual({
-              height: node.bounds.height, fill: node.background,
+            expectReactBox({ id: node?.testID, height: app.layout(target)?.height, fill: app.viewStyle(target)?.backgroundColor ?? null }, {
+              id: node?.testID, height: node.bounds.height, fill: node.background,
             });
           }
           if (node.text) expect(text).toContain(node.text);

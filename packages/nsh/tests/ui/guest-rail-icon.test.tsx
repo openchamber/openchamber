@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { cssMaskUrl, GUEST_RAIL_ICON_MASK_SIZE } from "@/components/layout/guestRailIconMask";
@@ -17,7 +18,7 @@ describe("guest rail icons", () => {
         expect(app.count(`id:${id}`)).toBe(1);
         expect(app.count(`id:${id}-artwork`)).toBe(masked ? 1 : 0);
         if (masked) expect(expected.background).toBe(expected.color);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: masked ? null : expected.background,
         });
       }

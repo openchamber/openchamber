@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -60,7 +61,7 @@ describe("ExternalOpenCodePluginBanner", () => {
         }
         expect(expected).toBeDefined();
         expect(app.count(`id:${id}`)).toBe(1);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: canvasFill(app.viewStyle(`id:${id}`)?.backgroundColor) }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: canvasFill(app.viewStyle(`id:${id}`)?.backgroundColor) }, {
           id, height: expected?.bounds.height, fill: canvasFill(expected?.background),
         });
       }

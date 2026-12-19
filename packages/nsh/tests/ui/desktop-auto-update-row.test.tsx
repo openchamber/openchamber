@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -110,7 +111,7 @@ describe("DesktopAutoUpdateRow", () => {
           expect({ testID, reference: Boolean(expected) }).toEqual({ testID, reference: isVisible(props) });
           expect(app.count(`id:${testID}`)).toBe(isVisible(props) ? 1 : 0);
           if (!expected) continue;
-          expect({ testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
             testID, height: expected.bounds.height, fill: expected.background,
           });
         }

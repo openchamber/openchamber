@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { modelSelectorStates } from "../../src/ui/model-selector.states";
@@ -17,7 +18,7 @@ describe("ModelSelector", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === `${id}-trigger`);
         if (!expected) continue;
         compared += 1;
-        expect({ id, height: app.layout(trigger(id))?.height, fill: app.viewStyle(trigger(id))?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(trigger(id))?.height, fill: app.viewStyle(trigger(id))?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

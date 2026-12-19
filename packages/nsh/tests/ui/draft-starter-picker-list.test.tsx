@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { draftStarterPickerListStates, fixtureMoveTarget, pickerFixturePrefix } from "../../src/ui/draft-starter-picker-list.states";
@@ -28,7 +29,7 @@ describe("StarterPickerList", () => {
       for (const expected of react.nodes) {
         const id: string | null = expected.testID;
         if (!id?.startsWith(`${pickerFixturePrefix}-`)) continue;
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

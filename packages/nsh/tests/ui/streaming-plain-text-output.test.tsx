@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { streamingPlainTextOutputStates } from "../../src/ui/streaming-plain-text-output.states";
@@ -13,11 +14,11 @@ describe("StreamingPlainTextOutput", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`React fixture is missing ${id}`);
         const selector = `id:${id}`;
-        expect({
+        expectReactBox({
           id,
           height: app.layout(selector)?.height,
           fill: app.viewStyle(selector)?.backgroundColor ?? null,
-        }).toEqual({
+        }, {
           id,
           height: expected.bounds.height,
           fill: expected.background,

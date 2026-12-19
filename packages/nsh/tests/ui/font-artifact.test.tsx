@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { fontArtifactStates } from "../../src/ui/font-artifact.states";
@@ -25,11 +26,11 @@ describe("FontArtifact", () => {
         for (const part of ids) {
           const expected = react.nodes.find((node: ReferenceNode) => node.testID === part);
           expect(expected).toBeDefined();
-          expect({
+          expectReactBox({
             id: part,
             height: app.layout(`id:${part}`)?.height,
             fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null,
-          }).toEqual({ id: part, height: expected.bounds.height, fill: expected.background });
+          }, { id: part, height: expected.bounds.height, fill: expected.background });
         }
       }
     });

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { mcpRuntimeStatusBadgeStates } from "../../src/ui/mcp-runtime-status-badge.states";
@@ -16,7 +17,7 @@ for (const scheme of ["light", "dark"] as const) {
     for (const { id } of mcpRuntimeStatusBadgeStates) {
       const row = nodes.find((node) => node.testID === `${id}-row`);
       const rowLayout = app.layout(`id:${id}-row`);
-      expect({ id, height: rowLayout?.height ?? 0 }).toEqual({ id, height: row?.bounds.height });
+      expectReactBox({ id: `${id}-row`, height: rowLayout?.height ?? 0 }, { id: `${id}-row`, height: row?.bounds.height });
 
       const expected = nodes.find((node) => node.testID === id);
       const selector = `id:${id}`;
@@ -28,7 +29,7 @@ for (const scheme of ["light", "dark"] as const) {
       const label = `${selector} >> text:${expected.text}`;
       expect(app.shows(label)).toBe(true);
       const layout = app.layout(selector);
-      expect({ id, y: layout?.y, height: layout?.height, hidden: layout?.hidden }).toEqual({
+      expectReactBox({ id, y: layout?.y, height: layout?.height, hidden: layout?.hidden }, {
         id, y: expected.bounds.y, height: expected.bounds.height, hidden: false,
       });
       expect({ id, color: app.spanStyle(label).color, fill: app.viewStyle(selector)?.backgroundColor ?? null }).toEqual({

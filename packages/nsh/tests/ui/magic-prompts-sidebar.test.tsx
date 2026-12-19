@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { defaultMagicPromptId, magicPromptGroups } from "../../src/ui/magic-prompts-sidebar-items";
@@ -71,7 +72,7 @@ describe("MagicPromptsSidebar", () => {
           const expected = reference(scheme, nodeId);
           const actual = app.layout(selector(nodeId));
           expect({ id: nodeId, shown: actual !== null }).toEqual({ id: nodeId, shown: true });
-          expect(Math.abs((actual?.height ?? 0) - expected.bounds.height)).toBeLessThanOrEqual(1);
+          expectReactBox({ id: expected?.testID, height: actual?.height }, { id: expected?.testID, height: expected.bounds.height });
           expect({ id: nodeId, fill: fill(app, nodeId) }).toEqual({ id: nodeId, fill: expected.background });
           if (expected.text) expect(app.texts()).toContain(expected.text);
         }

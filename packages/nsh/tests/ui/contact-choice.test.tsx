@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -43,7 +44,7 @@ describe("ContactChoice", () => {
           const expected = react.nodes.find((node: ReferenceNode) => node.testID === part);
           if (!expected) throw new Error(`Missing reference for ${part}`);
           const actual = app.layout(`id:${part}`);
-          expect(Math.abs((actual?.height ?? Number.NaN) - expected.bounds.height)).toBeLessThanOrEqual(1);
+          expectReactBox({ id: expected?.testID, height: actual?.height }, { id: expected?.testID, height: expected.bounds.height });
           expect({ id: part, fill: app.viewStyle(`id:${part}`)?.backgroundColor ?? null }).toEqual({
             id: part, fill: expected.background,
           });

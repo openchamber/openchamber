@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { MOBILE_FILES_NO_DIRECTORY_ID, MOBILE_FILES_PREPARING_ID, MOBILE_FILES_ROOT, MOBILE_FILES_TRANSLATED_ID, mobileFilesSurfaceStates } from "../../src/ui/mobile-files-surface.states";
@@ -27,7 +28,7 @@ describe("MobileFilesSurface", () => {
         expect(app.layout(`id:${id}-frame`)?.width).toBe(width);
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) throw new Error(`Missing React layout for ${id}`);
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

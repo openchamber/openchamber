@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import {
@@ -33,11 +34,11 @@ describe("DiffStickyScrollbar", () => {
         for (const visibleID of visibleIDs) {
           const expected = nodes.find((node) => node.testID === visibleID);
           if (!expected) throw new Error(`React did not draw ${visibleID}`);
-          expect({
+          expectReactBox({
             id: visibleID,
             height: app.layout(`id:${visibleID}`)?.height,
             fill: app.viewStyle(`id:${visibleID}`)?.backgroundColor ?? null,
-          }).toEqual({ id: visibleID, height: expected.bounds.height, fill: expected.background });
+          }, { id: visibleID, height: expected.bounds.height, fill: expected.background });
         }
         if (!tracks.length) {
           expect(nodes.some((node) => node.testID === id)).toBe(false);

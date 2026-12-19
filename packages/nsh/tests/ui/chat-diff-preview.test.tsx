@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { literal } from "../helpers/selector";
 
@@ -35,11 +36,11 @@ describe("chat diff and write previews", () => {
       expect(nodes.some((node) => node.textBounds !== null)).toBe(true);
       for (const node of nodes) {
         const selector = `id:${node.testID}`;
-        expect({
+        expectReactBox({
           id: node.testID,
           height: app.layout(selector)?.height,
           fill: premultipliedFill(app.viewStyle(selector)?.backgroundColor ?? null),
-        }).toEqual({
+        }, {
           id: node.testID, height: node.bounds.height, fill: premultipliedFill(node.background),
         });
         if (node.text && node.textBounds) expect(texts).toContain(node.text);

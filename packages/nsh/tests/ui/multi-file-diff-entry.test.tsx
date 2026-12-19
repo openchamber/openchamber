@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
@@ -17,8 +18,8 @@ describe("MultiFileDiffEntry", () => {
         const header = `${id}-header`;
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === header);
         if (!expected) throw new Error(`Missing React layout for ${header}`);
-        expect({ header, height: app.layout(`id:${header}`)?.height, fill: app.viewStyle(`id:${header}`)?.backgroundColor ?? null }).toEqual({
-          header, height: expected.bounds.height, fill: expected.background,
+        expectReactBox({ id: expected?.testID, header, height: app.layout(`id:${header}`)?.height, fill: app.viewStyle(`id:${header}`)?.backgroundColor ?? null }, {
+          id: expected?.testID, header, height: expected.bounds.height, fill: expected.background,
         });
       }
     });

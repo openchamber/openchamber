@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -35,7 +36,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
         const node = nodes.find((entry) => entry.testID === id);
         expect(node).toBeDefined();
         expect(app.count(selector(id))).toBe(1);
-        expect({ id, height: app.layout(selector(id))?.height, fill: app.viewStyle(selector(id))?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(selector(id))?.height, fill: app.viewStyle(selector(id))?.backgroundColor ?? null }, {
           id, height: node?.bounds.height, fill: node?.background,
         });
       }

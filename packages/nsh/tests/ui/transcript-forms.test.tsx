@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
@@ -19,8 +20,7 @@ describe("TranscriptForms", () => {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === target);
           if (!expected) throw new Error(`Missing React layout for ${target}`);
           expect(app.count(`id:${target}`)).toBe(1);
-          expect({ height: app.layout(`id:${target}`)?.height, fill: app.viewStyle(`id:${target}`)?.backgroundColor ?? null })
-            .toEqual({ height: expected.bounds.height, fill: expected.background });
+          expectReactBox({ id: expected?.testID, height: app.layout(`id:${target}`)?.height, fill: app.viewStyle(`id:${target}`)?.backgroundColor ?? null }, { id: expected?.testID, height: expected.bounds.height, fill: expected.background });
         }
       }
     });

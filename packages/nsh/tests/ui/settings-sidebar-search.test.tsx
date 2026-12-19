@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -40,7 +41,7 @@ describe("SettingsSidebarSearch", () => {
       for (const expected of react.nodes) {
         const id = expected.testID;
         if (!id) continue;
-        expect({ id, height: app.layout(locator(id))?.height, fill: app.viewStyle(locator(id))?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(locator(id))?.height, fill: app.viewStyle(locator(id))?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -60,7 +61,7 @@ describe("OutdatedServerNotice", () => {
           if (!expected) throw new Error(`React did not draw ${testID}`);
           const selector = `id:${testID}`;
           const style = app.viewStyle(selector);
-          expect({ testID, height: app.layout(selector)?.height, fill: style?.backgroundColor ?? null, opacity: style?.effectiveOpacity }).toEqual({
+          expectReactBox({ testID, height: app.layout(selector)?.height, fill: style?.backgroundColor ?? null, opacity: style?.effectiveOpacity }, {
             testID, height: expected.bounds.height, fill: expected.background, opacity: expected.effectiveOpacity,
           });
         }

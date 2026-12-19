@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { NOTE_BODY, NOTES_UNIT, PROJECT } from "../../src/ui/notes-section.states";
@@ -17,8 +18,7 @@ describe("NotesSection", () => {
       for (const part of ["release", "review", "manual"]) {
         const reference = react.nodes.find((node: { testID: string | null }) => node.testID === `${NOTES_UNIT}-${part}`);
         expect(reference).toBeDefined();
-        expect({ height: app.layout(id(part))?.height, fill: app.viewStyle(id(part))?.backgroundColor ?? null })
-          .toEqual({ height: reference?.bounds.height, fill: reference?.background });
+        expectReactBox({ id: reference?.testID, height: app.layout(id(part))?.height, fill: app.viewStyle(id(part))?.backgroundColor ?? null }, { id: reference?.testID, height: reference?.bounds.height, fill: reference?.background });
       }
       const texts = react.nodes.filter((node: { text: string | null }) => node.text);
       expect(texts.length).toBeGreaterThan(0);

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { pullRequestPanelContentStates } from "../../src/ui/pull-request-panel-content.states";
@@ -26,10 +27,10 @@ describe("PullRequestPanelContent", () => {
         if (!expected) throw new Error(`Missing reference frame: ${id}`);
         const selector = `id:${id}`;
         const layout = app.layout(selector);
-        expect({
+        expectReactBox({
           id, count: app.count(selector), width: layout?.width, height: layout?.height,
           fill: app.viewStyle(selector)?.backgroundColor ?? null,
-        }).toEqual({
+        }, {
           id, count: 1, width: expected.bounds.width, height: expected.bounds.height, fill: expected.background,
         });
       }

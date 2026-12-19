@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { MCP_DRAFT_OAUTH_UNSET } from "@/components/sections/mcp/mcpDraft";
@@ -22,7 +23,7 @@ describe("MCP settings grid", () => {
       for (const { id } of mcpGridCases()) {
         const row: ReferenceRow | undefined = reference.nodes.find((candidate: ReferenceRow) => candidate.testID === id);
         expect(row).toBeDefined();
-        expect(app.layout(`id:${id}`)?.height).toBe(row?.bounds.height);
+        expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: row?.bounds.height });
         expect(app.viewStyle(`id:${id}`)?.backgroundColor ?? null).toBe(row?.background);
       }
       const empty = t("settings.mcp.grid.empty");

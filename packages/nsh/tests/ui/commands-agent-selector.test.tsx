@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -31,7 +32,7 @@ describe("Commands AgentSelector", () => {
           expect(app.count(id(state.id))).toBe(0);
           continue;
         }
-        expect({ state: state.id, height: app.layout(id(state.id))?.height, fill: fill(app, state.id) }).toEqual({
+        expectReactBox({ state: state.id, height: app.layout(id(state.id))?.height, fill: fill(app, state.id) }, {
           state: state.id, height: expected.bounds.height, fill: expected.background,
         });
       }

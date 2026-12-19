@@ -13,7 +13,6 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectHeightsAndFills, expectHoverFill } from "../helpers/reference-a";
 
 const selector = (id: string) => `id:${id}`;
-const tooltip = selector(ids.tooltip);
 
 const english = {
   title: "Finished worktrees",
@@ -31,7 +30,20 @@ const arabic = {
   info: "تزيل الأرشفة مجلد شجرة العمل، ويبقى فرعها وتغييراتها وجلساتها في الأرشيف جاهزة للاستعادة. لا يُؤرشف شيء ما دام وكيل يعمل فيها.",
 };
 
+function controls(copy: typeof english) {
+  return (id: string): string => {
+    if (id === ids.hint) return `role:button[${copy.hint}]`;
+    if (id === ids.tooltip) return `text:${copy.info}`;
+    if (id === ids.done || id === ids.merged) return `role:button[${id === ids.done ? copy.done : copy.merged}]`;
+    if (id === ids.doneCheckbox || id === ids.mergedCheckbox) {
+      return `role:button[${id === ids.doneCheckbox ? copy.done : copy.merged}] >> role:checkbox`;
+    }
+    return selector(id);
+  };
+}
+
 function expectRow(app: App, row: string, checkbox: string, label: string, checked: boolean) {
+  const selector = controls(label === arabic.done || label === arabic.merged ? arabic : english);
   expect(app.accessibility(selector(row))).toMatchObject({ role: "button", name: label, pressed: String(checked) });
   const box = app.accessibility(selector(checkbox));
   expect(box).toMatchObject({ role: "checkbox", checked: String(checked) });
@@ -89,16 +101,18 @@ describe("FinishedWorktreesSettings", () => {
       const frame = selector(`${state.id}-frame`);
       await app.waitFor(frame);
       const copy = state.locale === "ar" ? arabic : english;
+      const target = controls(copy);
+      const tooltip = target(ids.tooltip);
       expect(app.layout(frame)?.width).toBe(state.width);
       expect(app.texts()).toContain(copy.title);
       expectRow(app, ids.done, ids.doneCheckbox, copy.done, state.worktreeArchiveOnDoneEnabled);
       expectRow(app, ids.merged, ids.mergedCheckbox, copy.merged, state.mergedWorktreeCleanupEnabled);
-      expect(app.accessibility(selector(ids.hint))).toMatchObject({ role: "button", name: copy.hint, expanded: false });
+      expect(app.accessibility(target(ids.hint))).toMatchObject({ role: "button", name: copy.hint, expanded: false });
       expect(app.shows(tooltip)).toBe(false);
       expectCalls(app, [0, 0], [0, 0]);
 
-      const row = app.layout(selector(ids.done))!;
-      const box = app.layout(selector(ids.doneCheckbox))!;
+      const row = app.layout(target(ids.done))!;
+      const box = app.layout(target(ids.doneCheckbox))!;
       const inset = state.direction === "rtl" ? row.x + row.width - box.x - box.width : box.x - row.x;
       expect(inset).toBe(0);
     });
@@ -108,6 +122,9 @@ describe("FinishedWorktreesSettings", () => {
     const name = interaction.id.slice(unit.length + 1);
     test(`plays ${name}`, async () => {
       const app = await openUnit(interaction.from, { clock: {} });
+      const copy = interaction.from === `${unit}-rtl` ? arabic : english;
+      const selector = controls(copy);
+      const tooltip = selector(ids.tooltip);
       await app.waitFor(selector(`${interaction.from}-frame`));
       const outcome = outcomes.get(name);
       if (!outcome) throw new Error(`Missing expected outcome for ${interaction.id}`);
@@ -129,7 +146,6 @@ describe("FinishedWorktreesSettings", () => {
           expect(app.accessibility(selector(ids.hint))?.expanded).toBe(true);
         }
       }
-      const copy = interaction.from === `${unit}-rtl` ? arabic : english;
       expectRow(app, ids.done, ids.doneCheckbox, copy.done, done);
       expectRow(app, ids.merged, ids.mergedCheckbox, copy.merged, merged);
       expectCalls(app, doneCalls, mergedCalls);
@@ -143,6 +159,8 @@ describe("FinishedWorktreesSettings", () => {
   }
 
   test("a touch opens and closes the info hint", async () => {
+    const selector = controls(english);
+    const tooltip = selector(ids.tooltip);
     const app = await openUnit(unit, { platform: "ios", clock: {} });
     await app.press(selector(ids.hint));
     await app.waitFor(tooltip);

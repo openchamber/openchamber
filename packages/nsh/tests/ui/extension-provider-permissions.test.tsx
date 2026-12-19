@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { extensionProviderPermissionsStates } from "../../src/ui/extension-provider-permissions.states";
@@ -47,7 +48,7 @@ describe("ExtensionProviderPermissions", () => {
       for (const { id } of extensionProviderPermissionsStates) {
         const frame = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect(frame).toBeDefined();
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: frame?.bounds.height, fill: frame?.background,
         });
       }

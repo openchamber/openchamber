@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import dark from "../../units/long-error-text/react.dark.layout.json";
@@ -24,7 +25,7 @@ for (const [scheme, reference] of [["light", light], ["dark", dark]] as const) {
       }
       if (node.testID.endsWith("-toggle")) {
         const toggle = app.layout(selector)!;
-        expect(toggle.height).toBe(node.bounds.height);
+        expectReactBox({ id: node?.testID, height: toggle.height }, { id: node?.testID, height: node.bounds.height });
         expect(toggle.y + toggle.height).toBeLessThanOrEqual(viewportHeight);
         expect(toggle.clipped).toBe(false);
         expect(app.accessibility(selector)).toMatchObject({

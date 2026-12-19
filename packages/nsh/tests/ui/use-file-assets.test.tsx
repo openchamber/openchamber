@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { useFileAssetsStates } from "../../src/ui/use-file-assets.states";
@@ -13,8 +14,8 @@ describe("useFileAssets", () => {
       const app = await openUnit("use-file-assets", { colorScheme: scheme });
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === "use-file-assets");
       if (!expected) return;
-      expect({ height: app.layout("id:use-file-assets")?.height, fill: app.viewStyle("id:use-file-assets")?.backgroundColor ?? null }).toEqual({
-        height: expected.bounds.height, fill: expected.background,
+      expectReactBox({ id: expected?.testID, height: app.layout("id:use-file-assets")?.height, fill: app.viewStyle("id:use-file-assets")?.backgroundColor ?? null }, {
+        id: expected?.testID, height: expected.bounds.height, fill: expected.background,
       });
     });
   }

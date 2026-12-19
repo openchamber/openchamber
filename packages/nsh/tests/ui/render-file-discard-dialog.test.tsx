@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -53,7 +54,7 @@ describe("renderFileDiscardDialog", () => {
           for (const action of ["save", "discard"]) {
             const reference = nodes.find((node) => node.testID === `${initial.id}-${action}`);
             const target = selector(state.id, action);
-            expect(app.layout(target)?.height).toBe(reference?.bounds.height);
+            expectReactBox({ id: reference?.testID, height: app.layout(target)?.height }, { id: reference?.testID, height: reference?.bounds.height });
             expect(app.viewStyle(target)?.backgroundColor).toBe(reference?.background);
           }
         } else {
@@ -61,7 +62,7 @@ describe("renderFileDiscardDialog", () => {
         }
         for (const part of parts) {
           const target = selector(part.testID);
-          expect({ id: part.testID, height: app.layout(target)?.height, fill: app.viewStyle(target)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id: part.testID, height: app.layout(target)?.height, fill: app.viewStyle(target)?.backgroundColor ?? null }, {
             id: part.testID, height: part.bounds.height, fill: part.background,
           });
           if (part.text) expect(app.texts()).toContain(part.text);

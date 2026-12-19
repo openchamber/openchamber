@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { deviceFlowCodeStates } from "../../src/ui/device-flow-code.states";
@@ -43,7 +44,7 @@ describe("DeviceFlowCode", () => {
           const expected = referenceNode(react.nodes, part);
           const actual = app.layout(`id:${part}`);
           if (!actual) throw new Error(`DeviceFlowCode did not render ${part}`);
-          expect(Math.abs(actual.height - expected.bounds.height)).toBeLessThanOrEqual(1);
+          expectReactBox({ id: expected?.testID, height: actual.height }, { id: expected?.testID, height: expected.bounds.height });
           expect(app.viewStyle(`id:${part}`)?.backgroundColor ?? null).toBe(expected.background);
         }
       }

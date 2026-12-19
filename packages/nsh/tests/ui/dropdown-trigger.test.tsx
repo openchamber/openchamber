@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { openUnit, probeCount } from "../helpers/open-unit";
@@ -29,7 +30,7 @@ describe("DropdownTrigger", () => {
       const app = await openUnit("dropdown-trigger", { colorScheme: scheme });
       for (const node of reference[scheme].nodes) {
         const layout = app.layout(`id:${node.testID}`);
-        expect({ id: node.testID, height: layout?.height }).toEqual({ id: node.testID, height: node.bounds.height });
+        expectReactBox({ id: node.testID, height: layout?.height }, { id: node.testID, height: node.bounds.height });
         const style = app.viewStyle(`id:${node.testID}`);
         expect({ id: node.testID, fill: style?.backgroundColor ?? null }).toEqual({ id: node.testID, fill: node.background });
       }

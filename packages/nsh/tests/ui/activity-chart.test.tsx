@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
@@ -26,7 +27,7 @@ describe("ActivityChart", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }
@@ -69,13 +70,13 @@ describe("ActivityChart", () => {
 
   test("tokens that are loading show their progress", async () => {
     const app = await openUnit("activity-chart", {}, { tokens: "loading" });
-    await app.press(`text:${t("usageStats.activity.byTokens")}`);
+    await app.press(`id:activity-daily >> text:${t("usageStats.activity.byTokens")}`);
     expect(app.texts().some((text) => text === t("usageStats.activity.tokensProgress", { loaded: "0", total: "14" }))).toBe(true);
   });
 
   test("failed token buckets say how many failed and retry once", async () => {
     const app = await openUnit("activity-chart", {}, { tokens: "failed" });
-    await app.press(`text:${t("usageStats.activity.byTokens")}`);
+    await app.press(`id:activity-daily >> text:${t("usageStats.activity.byTokens")}`);
     await app.waitFor("id:activity-daily-retry");
     await app.press("id:activity-daily-retry");
     expect(probeCount(app, "retry")).toBe(1);
@@ -129,7 +130,7 @@ describe("ActivityChart", () => {
   test("on iOS a chart made again keeps quiet about a message it already spoke, and speaks it when it comes back", async () => {
     const app = await openUnit("activity-chart", { platform: "ios" }, { tokens: "loading", trace: "renders" });
     const spoken = `announce:${t("usageStats.activity.tokensProgress", { loaded: "0", total: "14" })}`;
-    await app.press(`text:${t("usageStats.activity.byTokens")}`);
+    await app.press(`id:activity-daily >> text:${t("usageStats.activity.byTokens")}`);
     await app.waitUntil(() => probeCount(app, spoken) === 1);
 
     for (let press = 0; press < 2; press += 1) {
@@ -140,14 +141,14 @@ describe("ActivityChart", () => {
       expect(probeCount(app, spoken)).toBe(1);
     }
 
-    await app.press(`text:${t("usageStats.activity.bySteps")}`);
-    await app.press(`text:${t("usageStats.activity.byTokens")}`);
+    await app.press(`id:activity-daily >> text:${t("usageStats.activity.bySteps")}`);
+    await app.press(`id:activity-daily >> text:${t("usageStats.activity.byTokens")}`);
     await app.waitUntil(() => probeCount(app, spoken) === 2);
   });
 
   test("on iOS, failed token buckets announce the partial count", async () => {
     const app = await openUnit("activity-chart", { platform: "ios" }, { tokens: "failed" });
-    await app.press(`text:${t("usageStats.activity.byTokens")}`);
+    await app.press(`id:activity-daily >> text:${t("usageStats.activity.byTokens")}`);
     const partial = t("usageStats.activity.tokensPartial", { failed: "4", total: "14" });
     await app.waitUntil(() => probeCount(app, `announce:${partial}`) === 1);
     expect(probeCount(app, `announce:${partial}`)).toBe(1);
@@ -155,7 +156,7 @@ describe("ActivityChart", () => {
 
   test("where the platform speaks live regions itself, nothing is announced twice", async () => {
     const app = await openUnit("activity-chart", {}, { tokens: "failed" });
-    await app.press(`text:${t("usageStats.activity.byTokens")}`);
+    await app.press(`id:activity-daily >> text:${t("usageStats.activity.byTokens")}`);
     await app.waitFor("id:activity-daily-retry");
     expect((app.storage()[PROBE_KEY] ?? "").includes("announce:")).toBe(false);
   });

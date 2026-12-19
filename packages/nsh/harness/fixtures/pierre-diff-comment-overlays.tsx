@@ -35,7 +35,7 @@ function OverlayFrame({ state }: { state: typeof pierreDiffCommentOverlaysStates
                 return true;
               }}
               onCancel={() => { close(); probe(`${name}:cancel`)(); }}
-              onEdit={(draft) => { editing.set(draft.id); text.set(draft.text); probe(`${name}:edit:${draft.id}`)(); }}
+              onEdit={(draft) => { text.set(draft.text); editing.set(draft.id); probe(`${name}:edit:${draft.id}`)(); }}
               onDelete={(draft) => { saved.set(saved().filter((item) => item.id !== draft.id)); probe(`${name}:delete:${draft.id}`)(); }}
               review={review}
               reviewItems={reviewItems}

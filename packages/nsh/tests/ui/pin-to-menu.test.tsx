@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -66,7 +67,7 @@ describe("PinToMenu", () => {
         for (const part of parts) {
           await app.waitFor(selector(part));
           const expected = referenceNode(scheme, part);
-          expect({ id: part, height: app.layout(selector(part))?.height, fill: fill(app, part) }).toEqual({
+          expectReactBox({ id: part, height: app.layout(selector(part))?.height, fill: fill(app, part) }, {
             id: part, height: expected.bounds.height, fill: expected.background,
           });
         }

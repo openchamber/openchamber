@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -92,7 +93,7 @@ describe("WorkflowRunDialog", () => {
           const testID = `${id}-${part}`;
           const node = reference.nodes.find((entry) => entry.testID === testID);
           if (!node) throw new Error(`React did not capture ${testID} in ${scheme}`);
-          expect({ testID, height: app.layout(`id:${testID}`)?.height }).toEqual({ testID, height: node.bounds.height });
+          expectReactBox({ testID, height: app.layout(`id:${testID}`)?.height }, { testID, height: node.bounds.height });
           expect({ testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }).toEqual({ testID, fill: node.background });
           if (part === "title" || part === "cancel" || part === "confirm" || part.startsWith("note-")) {
             expect(node.text).toBeTruthy();

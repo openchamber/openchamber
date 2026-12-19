@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { toolScrollableTextOutputStates } from "../../src/ui/tool-scrollable-text-output.states";
@@ -14,7 +15,7 @@ for (const [colorScheme, react] of [["light", reactLight], ["dark", reactDark]] 
       const frame = `${id}-frame`;
       const expected = react.nodes.find((node: { testID: string | null }) => node.testID === frame);
       expect(expected).toBeDefined();
-      expect(app.layout(`id:${frame}`)?.height).toBe(expected?.bounds.height);
+      expectReactBox({ id: frame, height: app.layout(`id:${frame}`)?.height }, { id: frame, height: expected?.bounds.height });
       expect(app.viewStyle(`id:${frame}`)?.backgroundColor ?? null).toBe(expected?.background);
     }
   });

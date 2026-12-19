@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { mcpCommandTextareaStates } from "../../src/ui/mcp-command-textarea.states";
@@ -22,8 +23,8 @@ describe("CommandTextarea", () => {
             expect({ name, shown: app.count(`id:${name}`) }).toEqual({ name, shown: 0 });
             continue;
           }
-          expect({ name, height: app.layout(`id:${name}`)?.height, fill: app.viewStyle(`id:${name}`)?.backgroundColor ?? null }).toEqual({
-            name, height: expected.bounds.height, fill: expected.background,
+          expectReactBox({ id: expected?.testID, name, height: app.layout(`id:${name}`)?.height, fill: app.viewStyle(`id:${name}`)?.backgroundColor ?? null }, {
+            id: expected?.testID, name, height: expected.bounds.height, fill: expected.background,
           });
         }
       }

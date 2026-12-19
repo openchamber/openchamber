@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { guestToolTableStates, longGuestToolValue } from "../../src/ui/guest-tool-table.states";
@@ -26,7 +27,7 @@ describe("GuestToolTable", () => {
         for (const part of [id, `${id}-tile`]) {
           const expected = react.nodes.find((node: ReferenceNode) => node.testID === part);
           expect(expected).toBeDefined();
-          expect(app.layout(`id:${part}`)?.height).toBe(expected?.bounds.height);
+          expectReactBox({ id: part, height: app.layout(`id:${part}`)?.height }, { id: part, height: expected?.bounds.height });
           expect(app.viewStyle(`id:${part}`)?.backgroundColor ?? null).toBe(expected?.background);
         }
       }

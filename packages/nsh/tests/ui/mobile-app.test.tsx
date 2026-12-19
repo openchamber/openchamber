@@ -1,4 +1,5 @@
 import { expect, test } from "nsh/test";
+import { PROBE_KEY } from "../../harness/probe";
 
 import { MOBILE_APP_ID, MOBILE_FIXTURE_MACHINE } from "../../src/ui/mobile-app.states";
 import dark from "../../units/mobile-app/react.dark.layout.json";
@@ -55,21 +56,26 @@ test("reconnecting retains the chat shell and does not return to the splash", as
 });
 
 test("one-panel layout closes the sidebar for the workspace and Back restores it", async () => {
-  const app = await state("one-panel");
+  const app = await openUnit(MOBILE_APP_ID, { width: 1280, height: 1100, clock: {} }, { state: "one-panel" });
+  const lastInsets = () => app.storage()[PROBE_KEY]?.split("\n").filter(call => call.startsWith("insets:")).at(-1);
   expect(app.layout(part("sidebar"))?.width).toBe(320);
-  await app.press(part("workspace"));
-  expect(app.layout(part("sidebar"))?.width).toBe(0);
+  await app.press(part("open-workspace"));
+  await app.clock?.runFor(200);
+  expect(lastInsets()).toBe("insets:0:380");
+  expect(app.shows(part("sidebar"))).toBe(false);
   expect(app.layout(part("workspace"))?.width).toBe(380);
   expect(probeCount(app, "panel:left:false")).toBe(1);
   expect(probeCount(app, "panel:right:true")).toBe(1);
   await app.keyboard.press("f6");
-  expect(app.layout(part("workspace"))?.width).toBe(0);
+  await app.clock?.runFor(200);
+  expect(lastInsets()).toBe("insets:320:0");
+  expect(app.shows(part("workspace"))).toBe(false);
   expect(app.layout(part("sidebar"))?.width).toBe(320);
 });
 
 test("roomy tablets can keep both panels visible", async () => {
   const app = await state("two-panels");
-  await app.press(part("workspace"));
+  await app.press(part("open-workspace"));
   expect(app.layout(part("sidebar"))?.width).toBe(320);
   expect(app.layout(part("workspace"))?.width).toBe(380);
   expect(probeCount(app, "insets:320:380")).toBe(1);

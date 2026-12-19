@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { contextFileTabDraftsStates, markID, rowID } from "../../src/ui/use-context-file-tab-drafts.states";
@@ -24,9 +25,9 @@ for (const scheme of ["light", "dark"] as const) {
           expect({ testID, count: app.count(`id:${testID}`) }).toEqual({ testID, count: 0 });
           continue;
         }
-        expect({
+        expectReactBox({
           testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null,
-        }).toEqual({ testID, height: expected.bounds.height, fill: expected.background });
+        }, { testID, height: expected.bounds.height, fill: expected.background });
       }
     }
     const texts = app.texts();

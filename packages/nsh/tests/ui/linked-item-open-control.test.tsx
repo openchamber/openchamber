@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { linkedItemOpenControlStates } from "../../src/ui/linked-item-open-control.states";
@@ -17,9 +18,9 @@ describe("LinkedItemOpenControl", () => {
         const expected = react.nodes.find((node: { testID: string | null; bounds: { height: number }; background: string | null; effectiveOpacity: number }) => node.testID === id);
         if (!expected) throw new Error(`Missing React layout node: ${id}`);
         const style = app.viewStyle(`id:${id}`);
-        expect({
+        expectReactBox({
           id, height: app.layout(`id:${id}`)?.height, fill: style?.backgroundColor ?? null, opacity: style?.effectiveOpacity,
-        }).toEqual({
+        }, {
           id, height: expected.bounds.height, fill: expected.background, opacity: expected.effectiveOpacity,
         });
       }

@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { modelPickerSectionRailStates } from "../../src/ui/model-picker-section-rail.states";
@@ -19,7 +20,7 @@ describe("ModelPickerSectionRail", () => {
           const testID = node.testID;
           if (!testID || testID.endsWith("-frame")) continue;
           compared += 1;
-          expect({ testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
             testID, height: node.bounds.height, fill: node.background,
           });
         }

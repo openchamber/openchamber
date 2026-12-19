@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { checkout, folderMissingStates, missingRemote } from "../../src/ui/session-folder-missing-row.states";
@@ -14,7 +15,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       const row = reference.nodes.find((node: { testID: string | null }) => node.testID === `folder-missing-${state.id}`);
       expect(row).toBeDefined();
       expect(app.count(id(state.id))).toBe(1);
-      expect(app.layout(id(state.id))?.height).toBe(row?.bounds.height);
+      expectReactBox({ id: row?.testID, height: app.layout(id(state.id))?.height }, { id: row?.testID, height: row?.bounds.height });
       expect(app.viewStyle(id(state.id))?.backgroundColor ?? null).toBe(row?.background);
     }
     expect(app.texts()).toContain("Folder lost-worktree no longer exists");

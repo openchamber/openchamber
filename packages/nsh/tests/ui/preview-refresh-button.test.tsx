@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { PREVIEW_REFRESH_DURATION, previewRefreshButtonStates } from "../../src/ui/preview-refresh-button.states";
@@ -26,7 +27,7 @@ describe("PreviewRefreshButton", () => {
         for (const id of [buttonID, `${buttonID}-trigger`, `${buttonID}-frame`]) {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
           expect(expected).toBeDefined();
-          expect({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }).toEqual({
+          expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
             id, height: expected?.bounds.height, fill: expected?.background,
           });
         }

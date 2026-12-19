@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -25,7 +26,7 @@ describe("renderFileOpenInApps", () => {
           expect({ id: triggerId, shown: app.count(`id:${triggerId}`) }).toEqual({ id: triggerId, shown: 0 });
           continue;
         }
-        expect({ id: triggerId, height: app.layout(`id:${triggerId}`)?.height }).toEqual({ id: triggerId, height: expected.bounds.height });
+        expectReactBox({ id: triggerId, height: app.layout(`id:${triggerId}`)?.height }, { id: triggerId, height: expected.bounds.height });
       }
     });
   }

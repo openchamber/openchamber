@@ -1,3 +1,4 @@
+import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { pinFieldStates } from "../../src/ui/pin-field.states";
@@ -24,11 +25,11 @@ describe("PinField", () => {
           expect(expected).toBeDefined();
           expect(app.count(`id:${testID}`)).toBe(1);
           if (!expected) continue;
-          expect({
+          expectReactBox({
             id: testID,
             height: app.layout(`id:${testID}`)?.height,
             fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null,
-          }).toEqual({ id: testID, height: expected.bounds.height, fill: expected.background });
+          }, { id: testID, height: expected.bounds.height, fill: expected.background });
         }
       }
       const texts = app.texts();
