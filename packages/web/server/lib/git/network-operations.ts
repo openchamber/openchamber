@@ -16,6 +16,7 @@ import { createNetworkOperationRegistry, expectedHydrationStatus, isSafeDisplayE
 import { createGitRedactor, redactGitText } from './redaction.js';
 import { createGitlinksStream, SUBMODULE_DISCOVERY_LIMITS } from './submodule-discovery.js';
 import { scanLfsPublication } from './lfs-publication-scan.js';
+import { createAuxiliaryTransfers, type AuxiliaryPlan } from './auxiliary-transfer.js';
 import { createLfsFileScanner, discoverLfs, resolveLfsPushConfig, LFS_CLIENT_MISSING_ERROR, LFS_DISCOVERY_LIMITS, SAFE_FILTERS } from './lfs-discovery.js';
 import { checkoutAuxiliaryOf, hydrationError, hydrationFailure, parseHydrationSubmodules, resolveHydrationSubmodule, withDerivedFromRemote } from './hydration-results.js';
 import { fingerprintRemoteUrl, redactRemoteUrl } from '../source-control/url-redaction.js';
@@ -1000,7 +1001,7 @@ export function createNetworkOperations({
         throw operationError('REMOTE_CHANGED', 'Git auxiliary endpoint grant changed', 409);
       }
     }
-    const auxiliaryPlan: TransportPlan & { rawEndpoint: string; auxiliaryKind: 'submodule' | 'lfs' } = {
+    const auxiliaryPlan: AuxiliaryPlan = {
       operationId: hydrationPlan.operationId,
       directory: hydrationPlan.directory,
       rawEndpoint,
@@ -1018,41 +1019,11 @@ export function createNetworkOperations({
     return { authority, auxiliaryPlan, context, foundAfterPlanning };
   };
 
-  const auxiliaryTransfer = async (transfer: Awaited<ReturnType<typeof auxiliaryTransport>>, hydrationPlan: HydrationPlan, controls: ExecutionControls, args: string[], context: TransportContext, deadline: number, { ownAudit = false }: { ownAudit?: boolean } = {}) => {
-    const execute = () => commandResult(transfer.auxiliaryPlan, controls, args, context, deadline, { transfer: true });
-    if (!auditStore || !(transfer.foundAfterPlanning || ownAudit)) return execute();
-    const { authority, auxiliaryPlan } = transfer;
-    const endpointFingerprint = fingerprintRemoteUrl(auxiliaryPlan.rawEndpoint);
-    const kind = auxiliaryPlan.auxiliaryKind;
-    const recordId = `git:${hydrationPlan.operationId}:auxiliary:${crypto.randomUUID()}`;
-    const claimed = await awaitPhase(() => auditStore.plan({
-      id: recordId, initiator: 'user', executorKind: 'openchamber-server-git', runtime: occupied(runtimeIdentity),
-      repositoryId: hydrationPlan.repositoryAuthority?.repositoryId ?? null, providerAccountId: null,
-      target: { kind: 'git-network', operation: 'checkout-hydration', remotes: [], auxiliaries: [{ kind, endpointFingerprint }] },
-      transportReference: { kind: 'auxiliary', entries: [{ kind, endpointFingerprint, transport: auditTransportPart(authority) }] },
-    }), controls, deadline);
-    if (claimed?.status === 'existing') throw operationError('UNKNOWN', 'Git auxiliary audit identity is already in use', 409);
-    let failure: unknown;
-    try {
-      await awaitMutation(() => auditStore.start(recordId), controls, deadline);
-      const current = await currentAuxiliaryAuthority(hydrationPlan, kind, auxiliaryPlan.rawEndpoint, controls, deadline, auxiliaryPlan.lfsDerivedFromRemote);
-      if (!sameAuxiliaryAuthority(authority, current)) throw operationError('REMOTE_CHANGED', 'Git auxiliary endpoint grant changed', 409);
-      return await execute();
-    } catch (error) {
-      failure = error;
-      throw error;
-    } finally {
-      try {
-        await awaitPhase(() => auditStore.finish(recordId, {
-          state: failure ? errorFields(failure).cancelled || errorFields(failure).timedOut ? 'cancelled' : 'failed' : 'succeeded',
-          errorCode: failure ? hydrationError(failure).error.code : null,
-          steps: failure ? ['validated'] : ['validated', 'transferred'],
-        }), undefined, Date.now() + CLEANUP_TIMEOUT_MS);
-      } catch {
-        if (!failure) rethrow(operationError('UNKNOWN', 'Git auxiliary audit completion failed', 500));
-      }
-    }
-  };
+  const { auxiliaryTransfer, fetchLfsObjects } = createAuxiliaryTransfers({
+    auditStore, runtimeIdentity, cleanupTimeoutMs: CLEANUP_TIMEOUT_MS,
+    auditTransportPart: (authority) => auditTransportPart(authority),
+    currentAuxiliaryAuthority, sameAuxiliaryAuthority, commandResult, run,
+  });
 
   const prepareHydrationPlans = async (plans: AuditPlans, deadline: number): Promise<AuditPlans> => {
     if (plans.internalPlan.target?.operation !== 'checkout-hydration') return plans;
@@ -1444,10 +1415,9 @@ export function createNetworkOperations({
           const transfer = await auxiliaryTransport(childPlan(directory), 'lfs', rawEndpoint, controls, deadline, foundAfterPlanning, source === 'git-remote' ? parentEndpoint : undefined);
           if (transfer.authority.transportMode === 'managed') await controls.markStepCompleted('authenticated');
           try {
+            const sshRemote = transfer.authority.transportMode === 'system' && source === 'git-remote' ? parentEndpoint : undefined;
             const context = { ...transfer.context, env: { ...transfer.context.env, GIT_LFS_SKIP_SMUDGE: '1' } };
-            await auxiliaryTransfer(transfer, hydrationPlan, controls, [
-              '-c', `lfs.url=${rawEndpoint}`, 'lfs', 'fetch', parentRemoteName, 'HEAD',
-            ], context, deadline);
+            await fetchLfsObjects({ transfer, hydrationPlan, controls, remoteName: parentRemoteName, sshRemote, context, deadline });
             await controls.markStepCompleted('transferred');
             await commandResult(transfer.auxiliaryPlan, controls, [
               '-c', `lfs.url=${rawEndpoint}`, ...(discovery.cleanFilter ? ['-c', `filter.lfs.clean=${discovery.cleanFilter}`] : []), 'lfs', 'checkout',
