@@ -86,6 +86,7 @@ import { createServerUtilsRuntime } from './lib/server-frame/server-utils-runtim
 import { createMcpOAuthSignIn } from './lib/opencode/mcp-oauth.js';
 import { getMcpConfig, listMcpConfigs, updateMcpConfig } from './lib/opencode/mcp.js';
 import { createOpenCodeTrust } from './lib/opencode-trust/index.js';
+import { registerMcpUpdateTrustGate } from './lib/opencode-trust/mcp-update-gate.js';
 import { registerSessionProjectRoutes } from './lib/projects/session-directory.js';
 import { guardOpenCodeFetch } from './lib/opencode-trust/fetch-guard.js';
 import { createStaticRoutesRuntime } from './lib/server-frame/static-routes-runtime.js';
@@ -2703,15 +2704,10 @@ async function main(options: WebUiServerOptions = {}) {
     resolveSessionDirectory: async (sessionID) => (await openCodeSessionClient().session.get({ sessionID })).location.directory,
     moveSession: (sessionID, directory) => openCodeSessionClient().session.move({ sessionID, directory }),
     emitWorktreeChanged: ({ directories, at }) => {
-      for (const client of uiOpenChamberEventClients) {
-        try {
-          writeSseEvent(client, { type: 'openchamber:worktree-changed', properties: { directories, at } });
-        } catch {
-          uiOpenChamberEventClients.delete(client);
-        }
-      }
+      writeToUiSseClients({ type: 'openchamber:worktree-changed', properties: { directories, at } });
     },
   });
+  registerMcpUpdateTrustGate(app, { resolveOptionalProjectDirectory, openCodeTrust });
   await featureRoutesRuntime.registerRoutes(app, {
     settingsRuntime, magicPromptRuntime,
     environmentStore, environmentRuntime,

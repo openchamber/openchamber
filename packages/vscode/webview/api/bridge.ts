@@ -44,19 +44,22 @@ interface BridgeResponse {
   code?: string;
   status?: number;
   directory?: string;
+  activation?: boolean;
 }
 
 export class BridgeRequestError extends Error {
   readonly code: string | undefined;
   readonly status: number | undefined;
   readonly directory: string | undefined;
+  readonly activation: boolean;
 
-  constructor(message: string, code: string | undefined, status?: number, directory?: string) {
+  constructor(message: string, code: string | undefined, status?: number, directory?: string, activation = false) {
     super(message);
     this.name = 'BridgeRequestError';
     this.code = code;
     this.status = status !== undefined && Number.isInteger(status) && status >= 400 && status <= 599 ? status : undefined;
     this.directory = directory || undefined;
+    this.activation = activation;
   }
 }
 
@@ -64,12 +67,14 @@ interface BridgeErrorBody {
   error: string;
   code?: string;
   directory?: string;
+  activation?: boolean;
 }
 
 export function bridgeRequestErrorResponse(error: BridgeRequestError): Response {
   const body: BridgeErrorBody = { error: error.message };
   if (error.code) body.code = error.code;
   if (error.directory) body.directory = error.directory;
+  if (error.activation) body.activation = true;
   return new Response(JSON.stringify(body), {
     status: error.status ?? 500,
     headers: { 'Content-Type': 'application/json' },
@@ -125,6 +130,7 @@ onHostMessage((event: MessageEvent<BridgeResponse>) => {
         response.code,
         response.status,
         response.directory,
+        response.activation,
       ));
     }
   }

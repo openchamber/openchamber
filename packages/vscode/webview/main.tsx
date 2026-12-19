@@ -31,6 +31,7 @@ import { BRIDGE_JSON_PUT_ROUTES } from './bridgeJsonPutRoutes';
 import { handleProviderBridgeRequest } from './providerBridgeRoutes';
 import { handleFsBridgeRequest } from './fsBridgeRoutes';
 import { jsonResponse } from './jsonResponse';
+import { mcpBridgeResponse } from './mcpBridgeRoute';
 import { parsePluginRegistrySpecs } from './pluginRegistrySpecs';
 
 type ConnectionStatus = 'connecting' | 'connected' | 'error' | 'disconnected';
@@ -715,32 +716,14 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     }
   }
 
-  if (pathname === '/api/config/mcp') {
-    const verb = method;
-    const body = await extractJsonBody(input, init, method);
-    const directory = getRequestDirectoryHint(url, input, init);
-    try {
-      const data = await sendBridgeMessage('api:config/mcp', { method: verb, body, directory });
-      return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return new Response(JSON.stringify({ error: message }), { status: 500, headers: { 'Content-Type': 'application/json' } });
-    }
-  }
-
-  if (pathname.startsWith('/api/config/mcp/')) {
+  if (pathname === '/api/config/mcp' || pathname.startsWith('/api/config/mcp/')) {
     const encodedName = pathname.slice('/api/config/mcp/'.length);
-    const name = decodeURIComponent(encodedName);
-    const verb = method;
-    const body = await extractJsonBody(input, init, method);
-    const directory = getRequestDirectoryHint(url, input, init);
-    try {
-      const data = await sendBridgeMessage('api:config/mcp', { method: verb, name, body, directory });
-      return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return new Response(JSON.stringify({ error: message }), { status: 500, headers: { 'Content-Type': 'application/json' } });
-    }
+    return mcpBridgeResponse({
+      method,
+      name: encodedName ? decodeURIComponent(encodedName) : undefined,
+      body: await extractJsonBody(input, init, method),
+      directory: getRequestDirectoryHint(url, input, init),
+    });
   }
 
   if (pathname === '/api/config/snippets') {

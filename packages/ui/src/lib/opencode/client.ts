@@ -25,7 +25,7 @@ import type { ContextPartMetadata } from "@/lib/messages/contextParts"
 import { getRuntimeUrlResolver } from "@/lib/runtime-url"
 import { runtimeFetch } from "@/lib/runtime-fetch"
 import { captureRuntimeCleanup } from "@/lib/runtime-cleanup"
-import { clearOpenCodeTrustPause, forgetOpenCodeTrustDeclines, isDeliberateOpenCodeRequest, openCodeTrustRefusalDirectory, requestOpenCodeTrust } from "@/lib/opencodeTrust"
+import { forgetOpenCodeTrustDeclines } from "@/lib/opencodeTrust"
 import { isRelayModeActive } from "@/lib/relay/runtime-tunnel"
 import { traitsOf } from "@/lib/locations/traits"
 import { isSpaceDirectoryStopped, spaceProjectDirectoryOf } from "@/lib/spaces/spaces-store"
@@ -36,6 +36,8 @@ import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry"
 import { markStartupTrace } from "@/lib/startupTrace"
 import { assertProviderCircuitClosed, recordProviderError, recordProviderSuccess } from "./provider-tracker"
 import { captureSendRuntime, inSessionSendOrder, noteSentMessage, resendWhileUndelivered, stopPendingResends } from "./prompt-resend"
+import { createFolderTrustFetch } from "./folder-trust-fetch"
+import { requestMethodOf, requestUrlOf } from "./request-target"
 import { runtimeRoutingFailureOf, validateRuntimeResponse } from "./runtime-routing"
 import { normalizePath } from "@/lib/pathNormalization"
 import { PART_SHELLS_HEADER, PART_SHELLS_VERSION } from "./toolContentShells"
@@ -92,7 +94,6 @@ const CONFIG_CACHE_TTL_MS = 10_000
 const OPENCODE_HEALTH_TIMEOUT_MS = 4_000
 const DEFAULT_SESSION_PAGE_LIMIT = 100
 const SHELL_OUTPUT_TAIL_BYTES = 64 * 1024
-const OPENS_LOCATION = /\/api\/(?:agent|provider|config)$/
 
 
 // external: https://github.com/anomalyco/opencode/tree/v2.3.0/packages/client The generated client throws declared tagged error bodies without their HTTP status.
@@ -271,14 +272,6 @@ type RuntimeOpencodeClientConfig = {
 
 const toOpencodeClientRoot = (baseUrl: string): string => baseUrl.replace(/\/api\/*$/, "") || "/"
 
-const requestUrlOf = (input: string | URL | Request): URL => (
-  input instanceof URL ? input : new URL(input instanceof Request ? input.url : input)
-)
-
-const requestMethodOf = (input: string | URL | Request, init?: RequestInit): string => (
-  String(init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase()
-)
-
 export const createRuntimeOpencodeClient = (config: RuntimeOpencodeClientConfig): OpenCodeClient => {
   const requestTimeoutMs = config.requestTimeoutMs ?? OPENCODE_REQUEST_TIMEOUT_MS
   const send = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -342,20 +335,7 @@ export const createRuntimeOpencodeClient = (config: RuntimeOpencodeClientConfig)
   return OpenCode.make({
     baseUrl: toOpencodeClientRoot(config.baseUrl),
     headers: directoryHeaders(config.directory),
-    fetch: async (input: string | URL | Request, init?: RequestInit) => {
-      const retryInput = input instanceof Request ? input.clone() : input
-      const response = await send(input, init)
-      if (response.ok && config.directory && OPENS_LOCATION.test(requestUrlOf(input).pathname)) {
-        clearOpenCodeTrustPause(config.directory)
-      }
-      const directory = await openCodeTrustRefusalDirectory(response)
-      if (!directory) return response
-      const deliberate = isDeliberateOpenCodeRequest(requestMethodOf(input, init), requestUrlOf(input).pathname)
-      const trusted = await requestOpenCodeTrust(directory, { deliberate, alias: config.directory ?? undefined })
-      if (!trusted) return response
-      void response.body?.cancel().catch(() => undefined)
-      return send(retryInput, init)
-    },
+    fetch: createFolderTrustFetch(send, config.directory),
   })
 }
 

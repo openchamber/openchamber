@@ -4,6 +4,7 @@ import { handleStandardGitBridgeMessage } from './bridge-git-runtime';
 import { handleSmallModelBridgeMessage, readOpenCodeSmallModelCatalog } from './bridge-small-model-runtime';
 import { handleFsBridgeMessage } from './bridge-fs-runtime';
 import { handleConfigBridgeMessage } from './bridge-config-runtime';
+import { withMcpWriteTrust } from './bridge-mcp-trust-runtime';
 import { handleExperimentalFlagBridgeMessage } from './bridge-experimental-flag-runtime';
 import { handleSystemBridgeMessage } from './bridge-system-runtime';
 import { handleProxyBridgeMessage } from './bridge-proxy-runtime';
@@ -56,6 +57,7 @@ export interface BridgeResponse {
   code?: string;
   status?: number;
   directory?: string;
+  activation?: boolean;
 }
 
 export interface BridgeContext {
@@ -122,7 +124,7 @@ export async function handleBridgeMessage(message: BridgeRequest, ctx?: BridgeCo
     if (fsResponse) {
       return fsResponse;
     }
-    const configResponse = await handleConfigBridgeMessage(
+    const configResponse = await withMcpWriteTrust({ id, type, payload }, ctx, openCodeTrust, () => handleConfigBridgeMessage(
       { id, type, payload },
       ctx,
       {
@@ -133,7 +135,7 @@ export async function handleBridgeMessage(message: BridgeRequest, ctx?: BridgeCo
         loadSkillBody,
         clientReloadDelayMs: CLIENT_RELOAD_DELAY_MS,
       },
-    );
+    ));
     if (configResponse) {
       return type === 'api:config/settings:get' ? withSetAsideSettingsFiles(configResponse) : configResponse;
     }

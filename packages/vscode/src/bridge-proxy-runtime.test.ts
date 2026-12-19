@@ -318,6 +318,58 @@ describe('VS Code API proxy folder trust', () => {
     }
   });
 
+  test('asks before connecting a disabled MCP command of an open folder', async () => {
+    const { mkdtemp, realpath, rm, writeFile } = await import('node:fs/promises');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { createOpenCodeTrust } = await import('../../web/server/lib/opencode-trust/index.js');
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'vscode-opencode-trust-mcp-')));
+    const configure = (disabled: boolean) => writeFile(path.join(root, 'opencode.json'), JSON.stringify({
+      mcp: { servers: { probe: { type: 'local', command: ['fixture'], disabled } } },
+    }));
+    const openCodeTrust = createOpenCodeTrust({ storePath: path.join(root, 'trust.json'), homeDirectory: path.join(root, 'home') });
+    openCodeTrust.followLocations(true);
+    const proxy = async (payload: ProxyRequest): Promise<ProxyAnswer> => {
+      const response = await handleProxyBridgeMessage({ id: 'mcp', type: 'api:proxy', payload }, ctx, { ...deps, openCodeTrust });
+      assert.ok(response);
+      // SAFETY: api:proxy always answers with an ApiProxyResponsePayload, and every answer read here is JSON text.
+      return response.data as ProxyAnswer;
+    };
+    const originalFetch = globalThis.fetch;
+    const reached: string[] = [];
+    try {
+      // SAFETY: test double for the global fetch; the proxy only reads the status, headers and text.
+      globalThis.fetch = (async (input: string | URL | Request) => {
+        reached.push(new URL(String(input instanceof Request ? input.url : input)).pathname);
+        return Response.json({ ok: true });
+      }) as typeof fetch;
+      await configure(true);
+      const headers = { 'x-opencode-directory': encodeURIComponent(root) };
+      const connectPath = '/api/experimental/mcp/probe/connect';
+      const connect = () => proxy({ method: 'POST', path: connectPath, headers });
+
+      assert.equal((await proxy({ method: 'GET', path: '/api/mcp', headers })).status, 200);
+      const refused = await connect();
+      assert.equal(refused.status, 403);
+      assert.equal(JSON.parse(refused.bodyText).activation, true);
+      assert.deepEqual(reached, ['/api/mcp']);
+
+      const trustPath = `/api/opencode/trust?activation=true&directory=${encodeURIComponent(root)}`;
+      const { fingerprint } = JSON.parse((await proxy({ method: 'GET', path: trustPath })).bodyText);
+      const bodyBase64 = Buffer.from(JSON.stringify({ directory: root, fingerprint })).toString('base64');
+      assert.equal((await proxy({ method: 'POST', path: trustPath, bodyBase64 })).status, 200);
+      assert.equal((await connect()).status, 200);
+      assert.deepEqual(reached, ['/api/mcp', connectPath]);
+
+      await configure(false);
+      assert.equal((await connect()).status, 200);
+      assert.deepEqual(reached, ['/api/mcp', connectPath, connectPath]);
+    } finally {
+      globalThis.fetch = originalFetch;
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test('checks the folder a session moves into', async () => {
     const { mkdir, mkdtemp, realpath, rm, writeFile } = await import('node:fs/promises');
     const os = await import('node:os');

@@ -1,0 +1,24 @@
+import { clearOpenCodeTrustPause, isDeliberateOpenCodeRequest, readOpenCodeTrustRefusal, requestOpenCodeTrust } from "@/lib/opencodeTrust"
+import { requestMethodOf, requestUrlOf, type RequestInput } from "./request-target"
+
+type SendRequest = (input: RequestInput, init?: RequestInit) => Promise<Response>
+
+const OPENS_LOCATION = /\/api\/(?:agent|provider|config)$/
+
+export const createFolderTrustFetch = (send: SendRequest, clientDirectory: string | null | undefined): SendRequest => (
+  async (input, init) => {
+    const retryInput = input instanceof Request ? input.clone() : input
+    const response = await send(input, init)
+    if (response.ok && clientDirectory && OPENS_LOCATION.test(requestUrlOf(input).pathname)) {
+      clearOpenCodeTrustPause(clientDirectory)
+    }
+    const refusal = await readOpenCodeTrustRefusal(response)
+    if (!refusal) return response
+    const { directory, activation } = refusal
+    const deliberate = activation || isDeliberateOpenCodeRequest(requestMethodOf(input, init), requestUrlOf(input).pathname)
+    const trusted = await requestOpenCodeTrust(directory, { deliberate, activation, alias: clientDirectory ?? undefined })
+    if (!trusted) return response
+    void response.body?.cancel().catch(() => undefined)
+    return send(retryInput, init)
+  }
+)
