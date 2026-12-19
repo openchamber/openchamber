@@ -63,8 +63,8 @@ export function ReasoningBody(props: ReasoningBodyProps) {
           ref={(node) => {
             scroller = node;
           }}
-          outerClass={props.maxHeightClassName ?? "max-h-80"}
-          class="p-0"
+          fillContainer={false}
+          class={`p-0 ${props.maxHeightClassName ?? "max-h-80"}`}
           useScrollShadow
           scrollShadowSize={36}
           onScroll={(event) => {

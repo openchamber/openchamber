@@ -39,7 +39,7 @@ function State(props: { state: ReasoningBodyState }) {
         onToggle={onToggle}
         variant={props.state.variant}
         maxHeightClassName={props.state.maxHeightClassName}
-        actions={values.withActions ? <Text testID={`${id}-copy`}>Copy</Text> : undefined}
+        actions={values.withActions ? <Text testID={`${id}-copy`} class="text-[16px] leading-6">Copy</Text> : undefined}
       />
     </View>
   );
