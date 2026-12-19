@@ -40,6 +40,7 @@ interface RouteFailure {
   status?: unknown;
   message?: unknown;
   model?: unknown;
+  directory?: unknown;
   requiredChars?: unknown;
   availableChars?: unknown;
 }
@@ -47,7 +48,7 @@ interface RouteFailure {
 type WalkthroughModule = typeof import('./index.js');
 type PullRequestModule = typeof import('./pull-request.js');
 
-interface WalkthroughErrorResponse extends Pick<RouteFailure, 'code' | 'model' | 'requiredChars' | 'availableChars'> {
+interface WalkthroughErrorResponse extends Pick<RouteFailure, 'code' | 'model' | 'directory' | 'requiredChars' | 'availableChars'> {
   error: RouteFailure['message'];
 }
 
@@ -127,6 +128,7 @@ export function registerWalkthroughRoutes(app: Application, { getWalkthroughServ
     };
     if (error?.code) body.code = error.code;
     if (error?.model) body.model = error.model;
+    if (error?.code === 'trust-required') body.directory = error.directory;
     if (Number.isFinite(error?.requiredChars)) body.requiredChars = error?.requiredChars;
     if (Number.isFinite(error?.availableChars)) body.availableChars = error?.availableChars;
     res.status(statusCode).json(body);

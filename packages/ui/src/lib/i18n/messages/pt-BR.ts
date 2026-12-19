@@ -1670,6 +1670,8 @@ export const dict: Record<I18nKey, string> = {
   "walkthrough.export.menuAria": "Exportar percurso",
   "walkthrough.blocked.noModel.title": "Nenhum modelo pequeno disponível",
   "walkthrough.blocked.noModel.description": "Entre em um provedor de modelos para gerar uma revisão.",
+  "walkthrough.blocked.trustRequired.title": "Confiança na pasta necessária",
+  "walkthrough.blocked.trustRequired.description": "O OpenChamber não pode ler modelos em {directory} até você confiar na configuração dele. Confie na pasta e tente novamente.",
   "walkthrough.blocked.emptyDiff.title": "Nada para revisar",
   "walkthrough.blocked.emptyDiff.description": "Ainda não há mudanças neste escopo.",
   "walkthrough.blocked.contextTooSmall.title": "Este diff é grande demais para o modelo atual",

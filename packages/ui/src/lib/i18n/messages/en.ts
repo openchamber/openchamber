@@ -1679,6 +1679,8 @@ export const dict = {
   'walkthrough.export.menuAria': 'Export walkthrough',
   'walkthrough.blocked.noModel.title': 'No small model available',
   'walkthrough.blocked.noModel.description': 'Sign in to a model provider to generate a review.',
+  'walkthrough.blocked.trustRequired.title': 'Folder trust required',
+  'walkthrough.blocked.trustRequired.description': 'OpenChamber cannot read models in {directory} until you trust its configuration. Trust the folder, then check again.',
   'walkthrough.blocked.emptyDiff.title': 'Nothing to review',
   'walkthrough.blocked.emptyDiff.description': 'There are no changes in this scope yet.',
   'walkthrough.blocked.contextTooSmall.title': 'This diff is too large for the current model',

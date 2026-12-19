@@ -1553,6 +1553,8 @@ export const dict = {
   'walkthrough.export.menuAria': 'İnceleme turunu dışa aktar',
   'walkthrough.blocked.noModel.title': 'Kullanılabilir küçük model yok',
   'walkthrough.blocked.noModel.description': 'Bir inceleme oluşturmak için bir model provider\'ına giriş yap.',
+  'walkthrough.blocked.trustRequired.title': 'Klasör güveni gerekli',
+  'walkthrough.blocked.trustRequired.description': 'OpenChamber, {directory} yapılandırmasına güvenene kadar modelleri okuyamaz. Klasöre güvenin ve tekrar kontrol edin.',
   'walkthrough.blocked.emptyDiff.title': 'İncelenecek bir şey yok',
   'walkthrough.blocked.emptyDiff.description': 'Bu kapsamda henüz değişiklik yok.',
   'walkthrough.blocked.contextTooSmall.title': 'Bu diff, geçerli model için çok büyük',
