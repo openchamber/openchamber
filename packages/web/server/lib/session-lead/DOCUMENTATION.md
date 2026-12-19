@@ -86,7 +86,7 @@ entries (`../session-knowledge/`), the control service routes the actions
 
 The summary describes the lead's current directions, results and decisions.
 Worker excerpts provide context, not the current state. A fingerprint of the
-lead's input at generation time and the fact cursor travel with the summary.
+lead's input and summary language at generation time and the fact cursor travel with the summary.
 `summaryOutdated` marks the last success if either changed, a source is stale or
 an older summary lacks a fingerprint. `refresh.needed` compares the same inputs
 and requires something to summarize. Incomplete sources prevent a start.

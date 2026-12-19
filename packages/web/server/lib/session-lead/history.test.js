@@ -686,4 +686,69 @@ describe('lead history', () => {
     expect(strategy.withAdvice(owner, 'goal')).toBe('goal');
     team.disconnect();
   });
+
+  it('summarizes in the requested or persisted UI locale and marks the summary outdated on a locale switch', async () => {
+    let at = HOUR;
+    let persistedLocale = 'zh-CN';
+    const directions = createDirections({ journal });
+    const generate = vi.fn()
+      .mockResolvedValueOnce({ text: 'Build is waiting' })
+      .mockResolvedValueOnce({ text: '等待构建完成' });
+    const overview = createLeadOverview({ journal, ...sources, readDirections: directions.read, generate, now: () => at });
+    directions.save(owner, undefined, [{ id: 'chat', title: '对话', line: '等待构建完成' }], 1);
+
+    const english = await overview.refreshOverview(owner, '/repo', undefined, 'en');
+    expect(generate).toHaveBeenLastCalledWith(expect.objectContaining({
+      system: expect.stringContaining('in English'),
+    }));
+    expect(english).toMatchObject({ summary: 'Build is waiting', summaryOutdated: false, refresh: { needed: false } });
+    expect(overview.overview(owner)).toMatchObject({ summaryOutdated: false, refresh: { needed: false } });
+
+    expect(overview.overview(owner, undefined, undefined, 'zh-CN')).toMatchObject({
+      summary: 'Build is waiting',
+      summaryOutdated: true,
+      refresh: { needed: true, nextAllowedAt: at + 900_000 },
+    });
+
+    at += HOUR;
+    const chinese = await overview.refreshOverview(owner, '/repo', undefined, 'zh-CN');
+    expect(generate).toHaveBeenLastCalledWith(expect.objectContaining({
+      system: expect.stringContaining('in Simplified Chinese'),
+    }));
+    expect(chinese).toMatchObject({ summary: '等待构建完成', summaryOutdated: false, refresh: { needed: false } });
+    expect(overview.overview(owner, undefined, undefined, 'en')).toMatchObject({
+      summary: '等待构建完成',
+      summaryOutdated: true,
+      refresh: { needed: true },
+    });
+
+    const server = createSessionLeadServer({
+      dataDir, createError, listPools: () => [], readWatch: () => [], isQuiet: () => false,
+      entries: () => [{ id: owner, created: 1, leadDirectory: '/repo' }], complete: () => true, ready: async () => true,
+      indexed: (id) => id === owner ? { id: owner, created: 1, leadDirectory: '/repo' } : null,
+      resolveSessionDirectory: async () => '/repo',
+      readSessionMetadata: async () => ({ openchamber: { lead: { at: 1 } } }),
+      buildOpenCodeUrl: (route) => `http://localhost${route}`, getOpenCodeAuthHeaders: () => ({}),
+      listLeads: async () => [{ id: owner, directory: '/repo' }], pendingRequests: () => ({}),
+      readInstanceSettings: async () => ({ leadsAutoCompact: false, locale: persistedLocale }),
+    });
+    try {
+      expect(await server.actions.execute('lead.overview', { sessionId: owner }, null)).toMatchObject({
+        summary: '等待构建完成',
+        summaryOutdated: false,
+        refresh: { needed: false },
+      });
+      persistedLocale = 'ja';
+      expect(await server.actions.execute('lead.overview', { sessionId: owner }, null)).toMatchObject({
+        summaryOutdated: true,
+        refresh: { needed: true },
+      });
+      expect(await server.actions.execute('lead.overview', { sessionId: owner, locale: 'zh-CN' }, null)).toMatchObject({
+        summaryOutdated: false,
+        refresh: { needed: false },
+      });
+    } finally {
+      server.stop();
+    }
+  });
 });

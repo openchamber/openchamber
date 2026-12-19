@@ -52,7 +52,7 @@ interface SessionLeadServerOptions extends OverviewSources, TeamSources, Pick<Se
   syncBriefEntry: (sessionId: string, directory: string, brief: string) => Promise<boolean>;
   executeControl: ReturnType<typeof createOpenChamberControlService>['execute'];
   readWorkflowSettings: () => Promise<WorkflowApprovalSettings | null>;
-  readInstanceSettings: () => Promise<{ leadsAutoCompact?: unknown }>;
+  readInstanceSettings: () => Promise<{ leadsAutoCompact?: unknown; locale?: unknown }>;
   createError: LeadActionDependencies['createError'];
   registerResult: Parameters<typeof LeadHandoverFactory>[0]['registerResult'];
 }
@@ -244,14 +244,17 @@ export const createSessionLeadServer = ({
     }
   };
 
-  const projection = (id: string, digest?: LeadDigest, before?: number, compact = false, directionId?: string) => {
+  const resolveLocale = async (locale?: string) =>
+    asNonEmptyString(locale) ?? asNonEmptyString((await readInstanceSettings?.().catch(() => null))?.locale) ?? undefined;
+
+  const projection = (id: string, digest?: LeadDigest, before?: number, compact = false, directionId?: string, locale?: string) => {
     if (!complete() || !roster.hasSnapshot()) waitingForIndex.add(id);
     if (directionId) {
       const pools = overview.poolInput(id).pools;
       const detail = directions.project(id, digest, pools, 0, roster.live(id), roster.known, team.continuing, team.background, { compact: false, directionId });
       return { direction: detail.directions[0] ?? null };
     }
-    const snapshot = overview.overview(id, before, digest);
+    const snapshot = overview.overview(id, before, digest, locale);
     return {
       ...snapshot, strategy: strategy.state(id),
       ...directions.project(id, digest, snapshot.pools, snapshot.activeMs, roster.live(id), roster.known, team.continuing, team.background, { compact }),
@@ -261,15 +264,19 @@ export const createSessionLeadServer = ({
     directions, changedOverview: overviewChanged,
     changedBrief: sessionId => broadcast?.({ type: 'openchamber:lead-brief-changed', properties: { sessionId } }),
     answerAdmitted,
-    journal, overview: projection, readPool,
-    refreshOverview: async (id, directory, digest, compact) => {
-      await overview.ensureSummary(id, directory, digest);
-      return projection(id, digest, undefined, compact);
+    journal,
+    overview: async (id, digest, before, compact, directionId, locale) =>
+      projection(id, digest, before, compact, directionId, directionId ? undefined : await resolveLocale(locale)),
+    readPool,
+    refreshOverview: async (id, directory, digest, compact, locale) => {
+      const resolved = await resolveLocale(locale);
+      await overview.ensureSummary(id, directory, digest, resolved);
+      return projection(id, digest, undefined, compact, undefined, resolved);
     },
-    strategy: async (id, directory, enabled, digest, compact) => {
+    strategy: async (id, directory, enabled, digest, compact, locale) => {
       strategy.toggle(id, enabled);
       if (!enabled) await syncKnowledge(id, directory);
-      return projection(id, digest, undefined, compact);
+      return projection(id, digest, undefined, compact, undefined, await resolveLocale(locale));
     },
     getSession: async (sessionId) => {
       const directory = await resolveSessionDirectory(sessionId) ?? '';
