@@ -2,10 +2,12 @@ import { computed, effect, platform, signal, untracked, View, windowSize } from 
 
 import type { ProjectSettingsTab } from "@/components/sections/projects/projectSettingsTabs";
 import type { ProjectIdentitySaveData } from "@/components/sections/projects/useProjectIdentityForm";
+import { useProjectSetup } from "@/components/sections/projects/useProjectSetup";
 import type { ProjectEntry } from "@/lib/api/types";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { direction, t } from "../lib/i18n";
+import { useHook } from "../state/hooks/use-hook";
 import { Dialog, DialogContent } from "./dialog/dialog";
 import { Icon } from "./icon";
 import { ProjectSettingsPanel } from "./project-settings-panel";
@@ -31,6 +33,8 @@ export function ProjectEditDialog(props: ProjectEditDialogProps) {
     useUIStore.getState().setWorktreesPageProjectId(id);
   };
 
+  const setupRef = computed(() => ({ id: props.project?.id ?? "", path: props.project?.path ?? "" }));
+  const setup = useHook(() => useProjectSetup(setupRef()));
   const sheet = platform.idiom === "phone";
   const showPanel = computed(() => props.open && props.project !== null);
   const panel = () => {
@@ -45,6 +49,7 @@ export function ProjectEditDialog(props: ProjectEditDialogProps) {
         tab={tab()}
         onTabChange={(next: ProjectSettingsTab) => tab.set(next)}
         onOpenWorktrees={props.project?.id ? openWorktrees : undefined}
+        setupState={setup()}
         testID={props.testID ? `${props.testID}-panel` : undefined}
       />
     );

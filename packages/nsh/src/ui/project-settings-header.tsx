@@ -281,7 +281,7 @@ export function ProjectSettingsHeader(props: ProjectSettingsHeaderProps) {
             placeholder={t("settings.projects.page.field.projectNamePlaceholder")}
             label={t("settings.projects.page.field.projectName")}
             class="-ms-2 w-full max-w-[384px] rounded-[7px] bg-transparent px-2 hover:bg-interactive-hover hover:inset-ring-[0.5px] hover:inset-ring-foreground/16 dark:hover:inset-ring-foreground/14 focus-within:bg-transparent! focus-within:inset-ring! focus-within:inset-ring-foreground/26! hover:shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] focus-within:shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:hover:shadow-[inset_0_0.5px_0_0_color-mix(in_srgb,var(--foreground)_8%,transparent),0_1px_2px_rgba(0,0,0,0.4)] dark:focus-within:shadow-[inset_0_0.5px_0_0_color-mix(in_srgb,var(--foreground)_8%,transparent),0_1px_2px_rgba(0,0,0,0.4)]"
-            inputClass="text-[14px] font-semibold leading-[17px]"
+            inputClass="text-start text-[14px] font-semibold leading-[17px]"
           />
           <Text
             testID={part(id, "path")}

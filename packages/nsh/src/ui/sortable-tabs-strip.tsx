@@ -96,6 +96,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
     return active && !pill() && !active.icon && active.closable !== false && props.onClose ? closeSize() + 4 : 0;
   };
   const boxes = signal(new Map<string, TabBox>());
+  const intrinsicWidths = signal(new Map<string, number>());
   const viewport = signal(0);
   const content = signal(0);
   const offset = signal(0);
@@ -115,6 +116,13 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
     if (next !== offset()) scroll?.scrollTo({ x: next, animated: false });
   }
 
+  let labelsKey = "";
+  effect(() => {
+    const key = props.items.map((item) => `${item.id}\u0000${item.labelFolder ?? ""}/${item.label}`).join("\u0001");
+    if (key === labelsKey) return;
+    labelsKey = key;
+    if (intrinsicWidths().size) intrinsicWidths.set(new Map());
+  });
   effect(() => {
     const box = activeBox();
     const width = viewport();
@@ -183,6 +191,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
     const moving = () => drag()?.id === id() ? drag()?.offset : undefined;
     const intrinsic = () => scrollable() || (pill() && selected() && props.inactiveTabsIconOnly);
     const minFit = () => !scrollable() && pill() && !intrinsic() && !touch;
+    const fittedWidth = () => minFit() ? intrinsicWidths().get(id()) : undefined;
     const hovered = signal(false);
     let downAt = 0;
     let touchMoved = false;
@@ -225,10 +234,13 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
 
     return (
       <View
-        class={`relative ${minFit() ? "" : "min-w-0"} flex-row items-center ${intrinsic() ? "shrink-0" : "flex-1 basis-0"}`}
+        class={`relative min-w-0 flex-row items-center ${intrinsic() ? "shrink-0" : minFit() && fittedWidth() === undefined ? "shrink-0" : "flex-1 basis-0"}`}
         onLayout={({ bounds }) => {
           const { x } = bounds.origin;
           const { width } = bounds.size;
+          if (minFit() && fittedWidth() === undefined && width > 0) {
+            intrinsicWidths.set(new Map(intrinsicWidths()).set(id(), width));
+          }
           const current = boxes().get(id());
           if (current?.x !== x || current.width !== width) boxes.set(new Map(boxes()).set(id(), { x, width }));
         }}
@@ -238,7 +250,12 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
           if (event.button === "middle" && closable()) close();
         }}
         onContextMenu={props.onTabContextMenu && !touch ? (event) => props.onTabContextMenu?.(id(), event.pagePosition) : undefined}
-        style={{ transform: moving() === undefined ? undefined : [{ translateX: moving() ?? 0 }], opacity: moving() === undefined ? 1 : 0.5 }}
+        style={{
+          width: minFit() && fittedWidth() === undefined ? "max-content" : undefined,
+          minWidth: fittedWidth(),
+          transform: moving() === undefined ? undefined : [{ translateX: moving() ?? 0 }],
+          opacity: moving() === undefined ? 1 : 0.5,
+        }}
       >
         <View
           class={`${intrinsic() ? "shrink-0" : "flex-1 basis-0"} ${minFit() ? "" : "min-w-0"}`}

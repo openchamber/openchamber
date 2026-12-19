@@ -34,7 +34,10 @@ export type SessionErrorNoticeProps = {
 };
 
 const UNANSWERED_AFTER_MS = 5_000;
-const scheduler = { setTimeout, clearTimeout };
+const scheduler = {
+  setTimeout: (callback: () => void, ms: number) => setTimeout(callback, ms),
+  clearTimeout: (handle: ReturnType<typeof setTimeout>) => clearTimeout(handle),
+};
 const meta = "text-[12.5px] leading-[18px]";
 
 export function SessionErrorNotice(props: SessionErrorNoticeProps) {

@@ -227,7 +227,7 @@ export function LocalSetupScreen(props: LocalSetupScreenProps) {
         <View class="items-center">
           <View
             testID={part("command")}
-            class={`max-w-full rounded-[9px] border border-border bg-background/60 backdrop-blur-sm px-5 py-3 font-mono ${SMALL}`}
+            class={`rounded-[9px] border border-border bg-background/60 backdrop-blur-sm px-5 py-3 font-mono ${SMALL}`}
             style={{ width: isCopied() ? undefined : command().length * 8.43 + 70 }}
           >
             {isCopied() ? (

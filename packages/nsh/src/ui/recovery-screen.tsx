@@ -2,6 +2,7 @@ import { effect, signal } from "nsh";
 
 import type { RecoveryVariant, ServerUpdateState } from "@/components/onboarding/DesktopConnectionRecovery";
 import { resolveRecoveryNextStep } from "@/components/onboarding/desktopRecoveryRouting";
+import { redactSensitiveUrl } from "@/lib/desktopHosts";
 import type { desktopHostsGet, desktopHostsSet, desktopHostUpdateServer, waitForDesktopHostUpdated } from "@/lib/desktopHosts";
 
 import { DesktopConnectionRecovery } from "./desktop-connection-recovery";
@@ -122,6 +123,13 @@ export function RecoveryScreen(props: RecoveryScreenProps) {
 
   const localAvailable = () => props.localAvailable !== false;
 
+  const descriptionHost = () => {
+    const label = props.hostLabel?.trim();
+    if (label) return redactSensitiveUrl(label);
+    return props.hostUrl ? redactSensitiveUrl(props.hostUrl) : undefined;
+  };
+  const redactedHostUrl = () => props.hostUrl ? redactSensitiveUrl(props.hostUrl) : undefined;
+
   const switchToLocal = () => {
     void persistFirstChoice("local").then(() => {
       if (desktop()) void restart();
@@ -145,6 +153,8 @@ export function RecoveryScreen(props: RecoveryScreenProps) {
       variant={props.variant}
       hostLabel={props.hostLabel}
       hostUrl={props.hostUrl}
+      descriptionHost={descriptionHost()}
+      redactedHostUrl={redactedHostUrl()}
       onRetry={() => void handleRecoveryRetry()}
       onUseLocal={localAvailable() ? () => void handleRecoveryUseLocal() : undefined}
       onUseRemote={handleRecoveryUseRemote}

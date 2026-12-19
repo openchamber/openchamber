@@ -54,6 +54,7 @@ const part = (root: string | undefined, name: string) => root ? `${root}-${name}
 export function AuthShell(props: ShellProps) {
   return (
     <View testID={props.testID} class="relative min-h-0 w-full flex-1 items-center justify-center overflow-hidden bg-background text-foreground">
+      <View class="pointer-events-none absolute inset-0" accessibilityElementsHidden style={{ backgroundImage: "radial-gradient(120% 140% at 50% -20%, var(--surface-overlay) 0%, transparent 68%)", opacity: 0.55 }} />
       <View class="pointer-events-none absolute inset-0 bg-surface-subtle/22" accessibilityElementsHidden />
       <View class="relative z-10 w-full flex-row justify-center px-4 py-12 sm:px-6">
         {props.children}
@@ -75,18 +76,18 @@ function ErrorScreen(props: { rateLimited: boolean; retryAfter?: number; showHos
   const minutes = () => props.retryAfter ? Math.ceil(props.retryAfter / 60) : 1;
   return (
     <AuthShell testID={props.testID}>
-      <View class="w-full max-w-xs flex-col items-center gap-6 text-center">
+      <View class="flex-col items-center gap-6 text-center">
         <View class="gap-2">
           <Text role="header" accessibilityLevel={1} class="text-[14px] leading-[20px] font-semibold text-destructive">
             {t(props.rateLimited ? "sessionAuth.error.rateLimitTitle" : "sessionAuth.error.networkTitle")}
           </Text>
-          <Text class={`${META} text-center text-muted-foreground`}>
+          <Text class={`max-w-xs ${META} text-center text-muted-foreground`}>
             {props.rateLimited
               ? t(minutes() > 1 ? "sessionAuth.error.rateLimitDescriptionPlural" : "sessionAuth.error.rateLimitDescriptionSingle", { minutes: minutes() })
               : t("sessionAuth.error.networkDescription")}
           </Text>
         </View>
-        <Button testID={part(props.testID, "retry")} class="w-full" label={t("sessionAuth.error.retry")} onPress={props.onRetry} />
+        <Button testID={part(props.testID, "retry")} class="w-full max-w-xs" label={t("sessionAuth.error.retry")} onPress={props.onRetry} />
         {!props.rateLimited && props.showHostSwitcher ? <HostSwitcher /> : null}
       </View>
     </AuthShell>

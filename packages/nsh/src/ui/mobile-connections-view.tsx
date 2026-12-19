@@ -304,12 +304,12 @@ export function MobileConnectionsView(props: MobileConnectionsViewProps) {
     <View class="min-h-0 flex-1">
       <View class="items-start gap-3 px-2" style={{ paddingTop: windowSize().height * 0.1 }}>
         {logo(44)}
-        <Text role="header" class="text-3xl font-normal tracking-tight text-foreground">{t("mobile.connect.firstRun.title")}</Text>
+        <Text role="header" class="text-balance text-3xl font-normal tracking-tight text-foreground">{t("mobile.connect.firstRun.title")}</Text>
         <Text class={`${LABEL} text-muted-foreground`}>{t("mobile.connect.firstRun.description")}</Text>
       </View>
       <View class="mt-auto gap-3 pt-6">
         {notice()}
-        {!form() ? <View class="items-center">{errorLine()}</View> : null}
+        {!form() && error() ? <View class="items-center">{errorLine()}</View> : null}
         <View class="flex-row gap-2">
           {props.scanConnectionQr ? (
             <View role="button" testID={id("scan")} disabled={scanDisabled()} accessibilityState={{ disabled: scanDisabled() }}
@@ -370,9 +370,22 @@ export function MobileConnectionsView(props: MobileConnectionsViewProps) {
   const otherList = (connections: MobileSavedConnection[]) => connections.length ? (
     <MobileSheetSection title={t("mobile.connect.saved.other")}>
       {connections.map((connection) => (
-        <MobileSheetRow label={connection.label} testID={id(`connect-${connection.id}`)} rowTestID={id(`row-${connection.id}`)} disabled={busy()}
-          meta={connectingId() === connection.id ? t("mobile.connect.connecting") : address(connection)}
-          action={more(connection)} onPress={() => void connect(connection)} />
+        <MobileSheetRow
+          testID={id(`connect-${connection.id}`)}
+          rowTestID={id(`row-${connection.id}`)}
+          disabled={busy()}
+          accessibilityLabel={connection.label}
+          action={more(connection)}
+          onPress={() => void connect(connection)}
+          content={
+            <View class="min-w-0 flex-1 flex-col py-1.5">
+              <Text class="min-w-0 truncate" style={{ writingDirection: "auto" }}>{connection.label}</Text>
+              <Text class="min-w-0 truncate text-[12px] leading-[17px] font-normal text-muted-foreground">
+                {connectingId() === connection.id ? t("mobile.connect.connecting") : address(connection)}
+              </Text>
+            </View>
+          }
+        />
       ))}
     </MobileSheetSection>
   ) : null;

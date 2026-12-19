@@ -162,7 +162,7 @@ export function ProjectSettingsPanel(props: ProjectSettingsPanelProps) {
       );
     }
     return (
-      <View testID={props.testID} class="min-h-0 flex-1">
+      <View testID={props.testID} class="min-h-0 flex-1 flex-col @container">
         <View class={compact() ? "shrink-0 gap-6 px-4 pb-5 pt-6" : "shrink-0 gap-6 px-6 pb-5 pt-8"}>
           {header()}
           {strip()}

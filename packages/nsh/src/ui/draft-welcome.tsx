@@ -9,7 +9,7 @@ import { DraftPresetChips } from "./draft-preset-chips";
 import { DraftProjectName } from "./draft-project-name";
 
 const PROJECT_PLACEHOLDER = "{project}";
-const HEADING = "w-full text-center text-[30px] leading-[36px] font-normal tracking-tight text-foreground";
+const HEADING = "w-full text-balance text-center text-[30px] leading-[36px] font-normal tracking-tight text-foreground";
 
 type Starter = { submitText: string; ref: { type: "command" | "skill" } };
 
@@ -32,7 +32,7 @@ const renderDraftTitle = (heading: string, projectLabel: string | null, testID: 
     <View class={`flex-row flex-wrap items-baseline justify-center ${HEADING}`}>
       {/* The spaces beside the project are margins (a quarter of the 30px heading), not characters:
           NSH does not measure a text's edge spaces, so "in" and the project ran together. */}
-      <Text class={/\s$/.test(heading.slice(0, projectIndex)) ? "me-[7.5px]" : undefined}>{heading.slice(0, projectIndex).trimEnd()}</Text>
+      <Text class={`min-w-0 shrink ${/\s$/.test(heading.slice(0, projectIndex)) ? "me-[7.5px]" : ""}`}>{heading.slice(0, projectIndex).trimEnd()}</Text>
       <DraftProjectName
         testID={testID}
         label={isolateInsertedText(projectLabel, hasRightToLeftText(heading))}
