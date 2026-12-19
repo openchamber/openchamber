@@ -369,12 +369,24 @@ button,
   background-color: color-mix(in srgb, var(--interactive-selection) 35%, transparent);
 }
 
-/* Chat quotes waiting in the composer stay marked in their message, tinted
-   like a text selection. The hovered or just-revealed one is painted in both
-   layers, so the translucent fills stack into a stronger mark. */
-::highlight(oc-chat-quote),
+/* Chat quotes waiting in the composer stay marked in their message with a
+   primary-accent underline and a light accent tint. The hovered or just-revealed
+   one is painted in both layers, so the translucent fills stack into a stronger
+   mark with a heavier underline. */
+::highlight(oc-chat-quote) {
+  background-color: color-mix(in srgb, var(--primary-base) 16%, transparent);
+  text-decoration-line: underline;
+  text-decoration-color: var(--primary-base);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+}
+
 ::highlight(oc-chat-quote-focus) {
-  background-color: var(--oc-text-selection);
+  background-color: color-mix(in srgb, var(--primary-base) 27%, transparent);
+  text-decoration-line: underline;
+  text-decoration-color: var(--primary-base);
+  text-decoration-thickness: 3px;
+  text-underline-offset: 2px;
 }
 
 /* In-conversation search (chat/search): every occurrence tinted, the current

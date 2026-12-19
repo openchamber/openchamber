@@ -228,6 +228,15 @@ describe('i18n dictionaries', () => {
     }
   });
 
+  test('chat quote jump action is translated in every locale', () => {
+    const key = 'chat.message.context.jumpToUserMessage';
+    expect(enDict[key]).toBe('Jump to the user message');
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      expect(dictionary[key]).toBeTruthy();
+      if (locale !== 'en') expect(dictionary[key]).not.toBe(enDict[key]);
+    }
+  });
+
   test('steered message waiting label is translated without ellipses in every locale', () => {
     const key = 'chat.messageBody.status.waitingForAgent';
     expect(enDict[key]).toBe('Waiting for the agent');

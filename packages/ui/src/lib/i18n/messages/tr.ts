@@ -3812,6 +3812,7 @@ export const dict = {
   'chat.message.context.codeCommentFile': '{file} hakkında yorum',
   'chat.message.context.chatQuote': 'Önceki bir mesajdan alıntı',
   'chat.message.context.showQuoteSource': 'Orijinal mesajda göster',
+  'chat.message.context.jumpToUserMessage': 'Kullanıcı mesajına git',
   'chat.message.context.fileQuote': '{file} dosyasından seçim',
   'chat.chatInput.chatQuoteContextRemove': 'Sohbet alıntılarını kaldır',
   'chat.chatInput.contextPreview.edit': 'Yorumu düzenle',

@@ -250,6 +250,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.message.context.codeCommentFile': 'تعليق على {file}',
   'chat.message.context.chatQuote': 'مقتبس من رسالة سابقة',
   'chat.message.context.showQuoteSource': 'إظهار في الرسالة الأصلية',
+  'chat.message.context.jumpToUserMessage': 'الانتقال إلى رسالة المستخدم',
   'chat.message.context.fileQuote': 'تحديد من {file}',
   'chat.chatInput.chatQuoteContextRemove': 'إزالة اقتباسات المحادثة',
   'chat.chatInput.contextPreview.edit': 'تعديل التعليق',

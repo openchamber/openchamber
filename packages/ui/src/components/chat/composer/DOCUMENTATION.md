@@ -859,7 +859,8 @@ wrapper all the same.
 Context waiting for the next message (review comments, quotes, annotations,
 terminal selections, PR context) lists as rows inside the box, right above
 the input (`ComposerContextRows`), one row per item in the
-order it was added. A row reads like the sent message will: the quote's first
+order it was added. A quote of a chat message starts with its number in
+place of the icon other rows carry (see *Chat quote highlights*). The rest reads like the sent message will: the quote's first
 line, or where it came from, behind the accent bar, then the comment. A click
 opens the row in place with the whole quote and, on desktop, the comment field;
 Enter or a click elsewhere saves, Escape drops the edit. On mobile the click
@@ -2754,20 +2755,33 @@ context part's metadata. `message/ChatQuoteHighlightLayer.tsx` (one per
 `ChatContainer`, fed by the column's `hooks/chatQuoteHighlightStore.ts`) uses it
 to paint with the CSS Custom Highlight API. The store lives outside React state
 and the layer holds all hover and popover state, so none of it re-renders the
-chat column. The
-markdown DOM is never modified. While quotes wait as composer rows they stay
-marked in their messages; the one under the pointer in the composer is drawn
-stronger. Resting the mouse on a mark, or tapping it on touch, opens
-`message/ChatQuoteMarkPopover.tsx` with the comment, edit (the selection
-menu's input) and remove; the publisher's callbacks write the draft. Clicking
-a quote in an open composer row, the arrow on a folded row, or the quote on a
-sent card (the quote itself is the link, since the original shows it whole) scrolls to it
-through the timeline controller and flashes it. Ranges are
-re-resolved by text and context whenever the marked message re-renders or
-remounts. Offsets only break ties. Quotes sent before anchors existed are
-found only when their text appears once in the message.
+chat column. The markdown DOM is never modified. Ranges are re-resolved by text
+and context whenever the marked message re-renders or remounts. Offsets only
+break ties. Quotes sent before anchors existed are found only when their text
+appears once in the message.
 
-A quote taken inside a page the agent showed (`openchamber_render`) has `page: { partId }` in its anchor: its text stream is the page's body, measured and re-found inside the page's frame. The layer does not paint those marks; it publishes them, asks for reveals and hears clicks through `message/pageQuoteBridge.ts` (see `message/parts/DOCUMENTATION.md`).
+Two publishers feed the store:
+
+- **Drafts** (`ComposerContextRows`). Quotes waiting in the composer are
+  numbered 1..N in row order, and the same number stands on the row, next to
+  the quoted text and in the popover. A draft with no message id attaches
+  without a number, since there is no place in the reply to show it. The quote
+  under the pointer in the composer is drawn stronger.
+- **Sent quotes** (`timeline/useSentQuoteMarks.ts`). They stay underlined with
+  no number. The marks come from the prompts of the rows the list already
+  shows, so quotes stored in `synthetic` records count and a streaming reply
+  does not read the transcript again. A side question's list publishes nothing.
+
+Resting the mouse on a mark or a number opens `message/ChatQuoteMarkPopover.tsx`;
+a click or tap on a number or on a sent quote does it at once, as a tap on a
+draft's text does. For a draft it holds the comment, edit (the selection menu's
+input) and remove, and the publisher's callbacks write the draft. For a sent
+quote it holds the comment and a jump to the prompt that carried it. Clicking
+a quote in an open composer row, the arrow on a folded row, or the quote on a
+sent card (the quote itself is the link, since the original shows it whole)
+scrolls to it through the timeline controller and flashes it.
+
+A quote taken inside a page the agent showed (`openchamber_render`) has `page: { partId }` in its anchor: its text stream is the page's body, measured and re-found inside the page's frame. The layer does not paint those marks or their numbers; it publishes them, asks for reveals and hears clicks through `message/pageQuoteBridge.ts` (see `message/parts/DOCUMENTATION.md`).
 
 The selection menu's quick replies attach a normal `chat-quote` draft to the
 column's published comment scope, including an expanded BTW composer. Each

@@ -249,6 +249,7 @@ export const dict = {
   'chat.message.context.codeCommentFile': 'הערה על {file}',
   'chat.message.context.chatQuote': 'ציטוט מהודעה קודמת',
   'chat.message.context.showQuoteSource': 'הצג בהודעה המקורית',
+  'chat.message.context.jumpToUserMessage': 'מעבר להודעת המשתמש',
   'chat.message.context.fileQuote': 'בחירה מתוך {file}',
   'chat.chatInput.chatQuoteContextRemove': 'הסר ציטוטים מהצ\'אט',
   'chat.chatInput.contextPreview.edit': 'ערוך הערה',

@@ -13,7 +13,7 @@ import {
 } from './pageQuoteBridge';
 
 const anchor = { text: 'bold', prefix: 'Use ', suffix: ' text', start: 4 };
-const mark = (id: string) => ({ id, anchor, focused: false });
+const mark = (id: string) => ({ id, anchor, focused: false, readOnly: true });
 
 const handle = (partId: string, log: string[]): PageFrameHandle => ({
     partId,

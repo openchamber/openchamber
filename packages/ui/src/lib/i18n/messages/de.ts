@@ -3536,6 +3536,7 @@ export const dict = {
   'chat.message.context.codeCommentFile': 'Kommentar zu {file}',
   'chat.message.context.chatQuote': 'Zitat aus einer früheren Nachricht',
   'chat.message.context.showQuoteSource': 'In der ursprünglichen Nachricht zeigen',
+  'chat.message.context.jumpToUserMessage': 'Zur Benutzernachricht springen',
   'chat.message.context.fileQuote': 'Auswahl aus {file}',
   'chat.chatInput.chatQuoteContextRemove': 'Chat-Zitate entfernen',
   'chat.chatInput.contextPreview.edit': 'Kommentar bearbeiten',

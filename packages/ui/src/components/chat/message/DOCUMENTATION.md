@@ -20,8 +20,16 @@ turn projection and scroll-follow policy.
   Markdown. Each column publishes and removes only its own marks; named browser
   highlights merge all owners because several columns can share a document.
 - The highlight layer owns hover, popover and scroll-follow state so highlight
-  activity does not re-render the chat column. Streaming mutation observation
-  covers marked messages and row mounting, avoiding unrelated live text.
+  activity does not re-render the chat column.
+- A draft quote's number stands in an overlay inside the chat scroller, in
+  content coordinates, so it scrolls with the text and needs no scroll work.
+  `quoteCapsulePlacer.ts` picks a place free of text near the quote's first
+  line and stays inside the quoted message's height and column.
+- A change in the transcript costs what it can affect. A change in a marked
+  message re-resolves its quotes. Any other change reads one line box per
+  number, and the numbers are placed again only when one of those lines moved.
+  Placing measures text only near the quotes (`REACH`), never the whole
+  transcript.
 - Revealing a quote uses the timeline controller to release live follow and
   mount virtualized rows. Page frames and lazy Markdown can appear later, so
   resolution waits for them. Long answers advance through their mounted slices
@@ -251,6 +259,14 @@ The card wasted most of a phone screen and its round arrows covered the picture'
 ### Why the system's long-press menu stays on over the picture
 
 On a phone people save and share a picture with a long press. The viewer leaves `-webkit-touch-callout` alone on the picture and keeps the global touch rules off it; a long press that the system turns into its menu cancels the pan or swipe in progress, through the `touchcancel` it sends. This is safe only because protected pictures are shown from loaded bytes. Android's WebView shows no such menu, so in the Android app Download and Share are the way.
+
+### Why quote numbers stand in an overlay and look for a free place
+
+A number inside the Markdown would split its text nodes and change selection,
+copy and the offsets quotes are found by. At a fixed offset above the quote it
+covered the line above, which then could not be selected or clicked. A block
+with no free place at all gets the place that covers the least text, so a
+number is never dropped.
 
 ### Why selection overlays use text rectangles and not whole Range boxes
 

@@ -364,6 +364,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.message.context.codeCommentFile': '{file}에 대한 댓글',
   'chat.message.context.chatQuote': '이전 메시지에서 인용',
   'chat.message.context.showQuoteSource': '원본 메시지에서 보기',
+  'chat.message.context.jumpToUserMessage': '사용자 메시지로 이동',
   'chat.message.context.fileQuote': '{file}에서 선택한 부분',
   'chat.chatInput.chatQuoteContextRemove': '채팅 인용 제거',
   'chat.chatInput.contextPreview.edit': '댓글 편집',

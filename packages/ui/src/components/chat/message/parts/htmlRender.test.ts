@@ -260,6 +260,7 @@ describe('htmlRenderTheme', () => {
             const { appearance, variables } = htmlRenderTheme(theme, fonts);
             expect(appearance).toBe(dark ? 'dark' : 'light');
             expect(variables['--chart-1']).toBe(theme.colors.primary.base);
+            expect(variables['--oc-quote-mark']).toBe(theme.colors.primary.base);
             const series = [2, 3, 4, 5, 6].map((index) => variables[`--chart-${index}`]);
             expect(series).toEqual(dark
                 ? ['#60a5fa', '#2dd4bf', '#a78bfa', '#f472b6', '#a3e635']
