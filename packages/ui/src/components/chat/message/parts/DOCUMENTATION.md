@@ -1017,6 +1017,11 @@ native, unusable-patch and long-diagnostic cases.
   every visible change once, even in a fragment shorter or longer than its hunk
   ranges. Code starting with `--` or `++` looks like a file header there, so the
   ranges only decide which of the two a line pair is; they never limit the count.
+  `readDiffLines` (`diffLines.ts`) makes that decision for the counts, for the
+  line quick open goes to and for where the expanded diff starts the next file.
+  A pair naming one file (`a/x` and `b/x`, the same absolute path, or
+  `/dev/null`) is always a header, so a hunk one
+  line short of its ranges does not take in the next file.
   The Worked line stays stricter: it gives no count from a hunk cut short and
   ignores rows past the ranges (`lib/turns/liveActivitySummary.ts`).
 - Unknown change counts suppress totals instead of becoming zero. A locally
