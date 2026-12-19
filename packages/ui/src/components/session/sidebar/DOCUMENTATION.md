@@ -262,8 +262,10 @@ the machine's own Git status through the hub (`hooks/useMachineBranch.ts`, which
 once per folder and shows nothing for a detached head or a folder that never
 answered). A one-line zone row puts the server icon in the row's lead slot,
 named in its tooltip ("Machine: <name>"). A chevron or a lead's avatar wins the
-lead slot; the place icon then moves to the row's end marks, so it never
-disappears. A two-line row reads "server, project, branch", never the
+lead slot; the place icon then stands right after it, so on every row it is the
+last thing before the title. The row's end marks are no place for it: they fade
+under the hover actions, so its tooltip could not be reached there. Such a
+title starts one icon further in than its siblings. A two-line row reads "server, project, branch", never the
 machine's name as text. The phone shows the same icon among a one-line row's
 end marks. The phone lists the same rows
 (see The phone). VS Code excludes
