@@ -14,7 +14,7 @@
     },
     "START.md": {
       "executable": false,
-      "sha256": "fdb1dc72150d0977cf612fb6696a3b68725fc953956d685bec8a2c7d129b2d80"
+      "sha256": "2515f1bcc093e6adc164e8383d70fdc591f3a20ad0e239d709e17815bd71126f"
     },
     "bootstrap/README.md": {
       "executable": false,
@@ -934,15 +934,15 @@
     },
     "land/README.md": {
       "executable": false,
-      "sha256": "da2cb1b5ad87cce00f18c86031b524264283001da41a260c267fc073ea7e9c42"
+      "sha256": "5c208fe56c5aac918f713282279fe122e3ac6e91e18bf254e6f10a7d30df4fe4"
     },
     "land/build": {
       "executable": true,
-      "sha256": "b570f5cb1abc21a483d74e40d189aa4e6f9cb49033399beb74977348fc2d78ce"
+      "sha256": "632fb66825aaa1d724f806d94b39dd666f8deceac588316fbfe8c9a7dec1ff2d"
     },
     "land/build_test.py": {
       "executable": true,
-      "sha256": "4afaa93cf54cbb69bbcf3e1b42753f403549363837617fa7846cba9798a616c4"
+      "sha256": "2792c836e53c0a01f95ad252ec0763a955789a3db835deda21ffbacb1319db11"
     },
     "land/disk_sweep.py": {
       "executable": false,

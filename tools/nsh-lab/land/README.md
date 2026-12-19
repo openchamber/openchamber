@@ -65,17 +65,25 @@ A systemd user timer, `nsh-disk-sweep.timer`, runs it every five minutes with th
 
 `python3 -B tools/nsh-lab/land/disk_sweep_test.py` tests it.
 
-## Build slots
+## Builds outside a landing
 
-`build` gives agents a warm build outside the landing. `~/oc-workers/nsh-slots/1` to `3` each hold one checkout path and one Cargo cache. A build copies its source there by content, so unchanged files stay unchanged for Cargo, and waits in order when all are busy. It prefers a slot that last built the same Rust. `nsh-slots/builds.jsonl` has the wait and the time of every step. Each landing installs `build`, `stop-stand` and `disk_sweep.py` from the branch tip.
+`build` gives agents a warm build without a cache of their own. Every build gets a private overlay mount at `~/oc-workers/nsh-slots/1`: the shared cache below, read-only, and an empty folder on top. It copies its source there by content, so unchanged files stay unchanged for Cargo, and what it writes is thrown away. The one exception: the first build of some Rust keeps its folder as a layer, and later builds of the same Rust mount it too. Others with that Rust wait for the first one instead of compiling it beside it.
 
-A landing gets ten times the CPU weight of one login session. The slots share the weight of the worker's user services.
+Three builds run at once, the rest wait in order. A build also waits while less than 9 GiB of memory is available. Type checks run one at a time: after a change in `packages/ui` one takes 6 GiB. All builds together get at most 20 GiB (`nshbuilds.slice`); past that Linux stops a build and not the worker. Starting the same build again, after a lost connection for example, replaces the first one. Layers of the eight Rust versions used last stay, of two when under 40 GiB is free. `nsh-slots/builds.jsonl` has the wait, the compiled steps and the time of every step.
+
+The disk sweep must leave this folder alone: `--keep nsh-slots` in its arguments. It deletes caches by their Cargo locks, and a build locks them through its mount.
+
+The mount needs `sudo` without a password on the worker; everything after it runs as the normal user. `build --base SRC` makes the shared cache from nothing, on a new worker or when dependencies moved so far that every build compiles them again. It takes about twenty minutes, and running builds keep the old one.
+
+`build_test.py` runs `build` with a stand-in compiler. It needs Linux, so run it on the worker after every change to `build`.
+
+Each landing installs `build`, `stop-stand` and `disk_sweep.py` from the branch tip. A landing gets ten times the CPU weight of one login session; all builds share the weight of the worker's user services.
 
 ## Decisions
 
-### Why fixed slots and not a compiler cache
+### Why a shared cache under each build, and not slots or a compiler cache
 
-Cargo and the final web link depend on the path of the checkout, so every new folder compiled the engine and linked it again, minutes on one core. A cache of compiled crates does not keep that link. A fixed path does.
+Cargo and the final web link depend on the path of the checkout, so every new folder compiled the engine and linked it again, minutes on one core. A cache of compiled crates does not keep that link. A fixed path does. Three slots with such a path and a cache each were tried first: each grew to 20 GiB, agents with different Rust pushed each other's cache out, and 22 builds waited 20 minutes while the CPU was half idle. With a mount all builds share one path and one copy of the cache. Six at once then took all 48 GiB of memory in two minutes and the worker stopped answering, hence the limits above.
 
 ### Why a sweep and not one shared build cache
 

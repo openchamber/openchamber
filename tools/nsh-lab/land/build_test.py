@@ -1,60 +1,152 @@
 #!/usr/bin/env python3
-"""Which slot a build takes, and that two builds never share one. Run: python3 -B build_test.py"""
+"""Runs `build` with a stand-in compiler. Needs Linux and sudo without a password: run it on the worker.
 
-import importlib.machinery
-import importlib.util
+  python3 -B build_test.py
+"""
+
+import json
+import os
 from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
 import tempfile
-import threading
+import time
 import unittest
 
-loader = importlib.machinery.SourceFileLoader("build", str(Path(__file__).with_name("build")))
-build = importlib.util.module_from_spec(importlib.util.spec_from_loader("build", loader))
-loader.exec_module(build)
+HERE = Path(__file__).resolve().parent
+# Compiles ext/ once per content, like Cargo. `slow` in a source makes it take long.
+NSH = """#!/bin/bash
+set -e
+rust=$(cat ext/lib.rs | sha256sum | cut -c1-12); out="$CARGO_BUILD_BUILD_DIR/$1-$rust"
+if [ ! -e "$out" ]; then echo "$1 $(cat ext/lib.rs)" >> "$COMPILED"; sleep 1; echo compiled > "$out"; fi
+if grep -q slow src/app.tsx; then echo $$ > "$COMPILED.pid"; sleep 60; fi
+if grep -q broken src/app.tsx; then echo "type error"; exit 1; fi
+if [ "$1" = package ]; then mkdir -p "$5"; cp src/app.tsx "$5/"; ls src > "$5/files"; fi
+echo "1 passed, 0 failed"
+"""
+BUN = """#!/bin/bash
+if [ "$1" = install ]; then mkdir -p node_modules/.bin; printf '#!/bin/sh\\necho start >> "$TYPES"; sleep 0.3; echo end >> "$TYPES"\\n' > node_modules/.bin/tsc; chmod +x node_modules/.bin/tsc; fi
+"""
 
 
-class Slots(unittest.TestCase):
+@unittest.skipUnless(sys.platform == "linux", "needs overlay mounts")
+class Builds(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
-        build.SLOTS, build.COUNT, build.WAIT_FOR_SAME_RUST = self.root / "slots", 2, 0
+        self.root = Path(tempfile.mkdtemp(dir=Path.home()))
+        self.addCleanup(lambda: subprocess.run(["sudo", "-n", "rm", "-rf", str(self.root)], check=True))
+        land = self.root / "land"
+        (land / "bin").mkdir(parents=True)
+        shutil.copy(HERE / "build", land / "build")
+        (land / "bin/bun").write_text(BUN)
+        (land / "bin/bun").chmod(0o755)
+        self.compiled = self.root / "compiled"
+        self.compiled.touch()
+        (land / "env.sh").write_text(f'export PATH="{land}/bin:$PATH" COMPILED={self.compiled} TYPES={self.root}/types\n')
+        code, text = self.build(self.source("first"), "--base")
+        self.assertEqual(code, 0, text)
+        self.compiled.write_text("")
 
-    def test_the_slot_with_the_same_rust_comes_first(self):
-        with build.take_slot("a") as (first, _), build.take_slot("b") as (second, _):
-            (first / "rust-key").write_text("a")
-            (second / "rust-key").write_text("b")
-        for key, slot in (("a", first), ("b", second), ("a", first)):
-            with build.take_slot(key) as (taken, _):
-                self.assertEqual(taken, slot)
+    def source(self, name, app="app", rust="one"):
+        source = self.root / name
+        for file, text in {"bun.lock": "", "package.json": "{}", "packages/nsh/nsh.json": "{}", "packages/nsh/nsh-rust.lock": "",
+                           "packages/nsh/scripts/nsh": NSH, "packages/nsh/ext/lib.rs": rust, "packages/nsh/src/app.tsx": app,
+                           "packages/nsh/ext/ghostty-term/build.rs": ""}.items():
+            (source / file).parent.mkdir(parents=True, exist_ok=True)
+            (source / file).write_text(text)
+        (source / "packages/nsh/scripts/nsh").chmod(0o755)
+        return source
 
-    def test_a_build_waits_while_all_slots_are_busy(self):
-        taken = threading.Event()
+    def start(self, source, *args):
+        return subprocess.Popen([sys.executable, str(self.root / "land/build"), str(source), *args], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, env={**os.environ, "NSH_BUILD_SCOPE": "1"})
 
-        def third():
-            with build.take_slot("c"):
-                taken.set()
+    def build(self, source, *args):
+        process = self.start(source, *args)
+        text = process.communicate()[0]
+        return process.returncode, text
 
-        with build.take_slot("a") as (first, _):
-            with build.take_slot("b") as (second, _):
-                self.assertNotEqual(first, second)
-                waiter = threading.Thread(target=third)
-                waiter.start()
-                self.assertFalse(taken.wait(1.5))
-            self.assertTrue(taken.wait(10))
-        waiter.join()
+    def package(self, source):
+        out = source.with_name(source.name + "-out")
+        code, text = self.build(source, "--out", str(out), "package")
+        self.assertEqual(code, 0, text)
+        return (out / "app.tsx").read_text(), (out / "files").read_text().split()
 
-    def test_only_rust_changes_the_key(self):
-        package = self.root / "src/packages/nsh"
-        for name in ("ext/term/src/lib.rs", "src/app.tsx", "patches/nsh/a.md"):
-            (package / name).parent.mkdir(parents=True, exist_ok=True)
-            (package / name).write_text("one")
-        before = build.rust_key(self.root / "src")
-        (package / "src/app.tsx").write_text("two")
-        (package / "patches/nsh/a.md").write_text("two")
-        self.assertEqual(build.rust_key(self.root / "src"), before)
-        (package / "ext/term/src/lib.rs").write_text("two")
-        self.assertNotEqual(build.rust_key(self.root / "src"), before)
+    def test_a_change_without_rust_compiles_nothing(self):
+        self.assertEqual(self.package(self.source("a", app="mine"))[0], "mine")
+        self.assertEqual(self.compiled.read_text(), "")
+
+    def test_new_rust_compiles_once_for_everybody_who_has_it(self):
+        sources = [self.source(f"s{number}", app=f"app {number}", rust="two") for number in range(3)]
+        outs = [self.root / f"o{number}" for number in range(3)]
+        running = [self.start(source, "--out", str(out), "package") for source, out in zip(sources, outs)]
+        self.assertEqual([process.communicate() and process.returncode for process in running], [0, 0, 0])
+        self.assertEqual([(out / "app.tsx").read_text() for out in outs], ["app 0", "app 1", "app 2"])
+        self.assertEqual(self.compiled.read_text(), "package two\n")
+
+    def test_nothing_of_another_build_stays(self):
+        other = self.source("other", rust="two")
+        (other / "packages/nsh/src/theirs.tsx").write_text("theirs")
+        self.assertEqual(self.package(other)[1], ["app.tsx", "theirs.tsx"])
+        self.assertEqual(self.package(self.source("mine", rust="two"))[1], ["app.tsx"])
+
+    def test_a_broken_change_fails_and_leaves_its_compiled_rust(self):
+        code, text = self.build(self.source("bad", app="broken", rust="two"), "check")
+        self.assertEqual(code, 1, text)
+        self.assertIn("type error", text)
+        self.assertEqual(self.build(self.source("good", rust="two"), "check")[0], 0)
+        self.assertEqual(self.compiled.read_text(), "check two\n")
+
+    def stopped(self, number):
+        process = self.start(self.source("slow", app="slow"), "check")
+        pid = Path(f"{self.compiled}.pid")
+        while not pid.exists():
+            time.sleep(0.1)
+        process.send_signal(number)
+        process.communicate(timeout=20)
+        for _ in range(50):
+            if not Path(f"/proc/{pid.read_text().strip()}").exists():
+                return
+            time.sleep(0.1)
+        self.fail("the compiler still runs")
+
+    def test_a_stopped_build_stops_its_compiler(self):
+        self.stopped(signal.SIGTERM)
+
+    def test_a_killed_build_stops_its_compiler(self):
+        self.stopped(signal.SIGKILL)
+        self.assertEqual(self.package(self.source("a", app="mine"))[0], "mine")
+
+    def test_the_same_build_started_again_replaces_the_first(self):
+        source = self.source("slow", app="slow")
+        first = self.start(source, "check")
+        pid = Path(f"{self.compiled}.pid")
+        while not pid.exists():
+            time.sleep(0.1)
+        (source / "packages/nsh/src/app.tsx").write_text("quick")
+        code, text = self.build(source, "check")
+        self.assertEqual(code, 0, text)
+        first.communicate(timeout=20)
+        self.assertEqual(first.returncode, 130)
+
+    def test_type_checks_run_one_at_a_time(self):
+        running = [self.start(self.source(f"t{number}"), "types") for number in range(3)]
+        for process in running:
+            text = process.communicate()[0]
+            self.assertEqual(process.returncode, 0, text)
+        words = (self.root / "types").read_text().split()
+        self.assertGreaterEqual(len(words), 12)
+        self.assertEqual(words, ["start", "end"] * (len(words) // 2))
+
+    def test_layers_nobody_uses_are_deleted(self):
+        for number in range(10):
+            self.assertEqual(self.build(self.source("s", rust=f"r{number}"), "check")[0], 0)
+        slots = self.root / "nsh-slots"
+        kept = {layer for path in (slots / "keys").glob("[!.]*") for layer in json.loads(path.read_text())["layers"]} | {"empty", (slots / "base").read_text()}
+        self.assertEqual({path.name for path in (slots / "layers").iterdir()}, kept)
+        self.assertLessEqual(len(kept), 10)
+        self.assertEqual(list((slots / "runs").iterdir()), [])
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a checkout on the worker in a warm slot instead of a cold cache of your own.
+"""Build a checkout on the worker on a warm cache instead of a cold cache of your own.
 
   build SRC [--out DIR] STEP ...     steps, in order: check, types, package, test=FILE
 
@@ -7,9 +7,11 @@ SRC is a folder with the repository's files on this machine; it is copied, never
 puts what `nsh package --target web` makes into --out. A step prints `ok NAME 12s` or `FAILED NAME`
 with the end of its log. `types` always runs `check` first.
 
-Why slots: the web runtime ends in a link over the whole engine that takes minutes on one core, and
-Cargo repeats it for every checkout path. A slot is one fixed path with a warm cache, so a change
-without Rust in it does not compile any. Builds wait in order for one of a few slots.
+Why a layer: the web runtime ends in a link over the whole engine that takes minutes on one core, and
+Cargo repeats it for every checkout path. Here every build sees the same path, a warm Cargo cache below
+it, and writes only its own difference on top. What it compiled stays for the next build of the same Rust.
+
+  build --base SRC                   make a new warm cache from SRC, from nothing
 """
 
 import argparse
@@ -23,15 +25,25 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
+import threading
 import time
+import uuid
 
 LAND = Path(__file__).resolve().parent
 SLOTS = LAND.parent / "nsh-slots"
+# Cargo keeps this path in what it compiles, so it stays the same for every build. Each one mounts its own.
+MOUNT = SLOTS / "1"
+LAYERS, KEYS, RUNS, REQUESTS, BASE = (SLOTS / name for name in ("layers", "keys", "runs", "requests", "base"))
 COUNT = int(os.environ.get("NSH_BUILD_SLOTS", "3"))
-# A slot with the same Rust answers in under a minute, another one compiles for several.
-WAIT_FOR_SAME_RUST = 150
+# The stands on the worker take most of its memory, and one build takes up to 6 GiB. Past the limit Linux
+# stops a build instead of the whole machine.
+FREE_MEMORY_GIB = 9
+MEMORY_LIMITS = ("MemoryHigh=17G", "MemoryMax=20G", "MemorySwapMax=1G")
+KEEP_KEYS, LOW_DISK_GIB = 8, 40
 STEP_LIMIT = 30 * 60
-DEBUG_CAP_GIB = 16
+MOUNT_AND_RUN = '''mount -t overlay overlay -o "volatile,lowerdir=$1,upperdir=$2/files,workdir=$2/work" "$3" &&
+exec setpriv --reuid "$4" --regid "$5" --init-groups "${@:6}"'''
 
 
 def rust_key(source):
@@ -47,54 +59,196 @@ def rust_key(source):
     return digest.hexdigest()
 
 
-def slot_key(slot):
-    with contextlib.suppress(FileNotFoundError):
-        return (slot / "rust-key").read_text()
-    return ""
+@contextlib.contextmanager
+def locked(path, how=fcntl.LOCK_EX):
+    """Yields whether the lock was taken; with LOCK_NB it may not be."""
+    with path.open("a") as lock:
+        try:
+            fcntl.flock(lock, how)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
 
 
-def last_used(slot):
+def read_key(key):
+    """The layers of this Rust, newest first, and the steps they hold the compiled code of."""
     with contextlib.suppress(FileNotFoundError):
-        return (slot / "lock").stat().st_mtime
+        return json.loads((KEYS / key).read_text())
+    return {"layers": [], "steps": []}
+
+
+def write(path, text):
+    part = path.with_name(f".{path.name}.{uuid.uuid4().hex}")
+    part.write_text(text)
+    part.replace(path)
+
+
+def kind(step):
+    return step.split("=")[0]
+
+
+@contextlib.contextmanager
+def only_one_compiles(key, steps):
+    """Builds of the same new Rust wait for the first one and then use what it compiled."""
+    needed = {kind(step) for step in steps} - {"types"}
+    if needed <= set(read_key(key)["steps"]):
+        yield
+        return
+    with (KEYS / f".{key}.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Another build compiles the same Rust; waiting for its result", flush=True)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        if needed <= set(read_key(key)["steps"]):
+            fcntl.flock(lock, fcntl.LOCK_UN)
+        yield
+
+
+def free_memory():
+    for line in Path("/proc/meminfo").read_text().splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1]) / 2**20
     return 0
 
 
 @contextlib.contextmanager
-def take_slot(key):
-    SLOTS.mkdir(exist_ok=True)
-    slots = [SLOTS / str(number) for number in range(1, COUNT + 1)]
-    for slot in slots:
-        slot.mkdir(exist_ok=True)
-    started = time.time()
-    # The kernel wakes the waiters of this lock in the order they came; the first in line looks for a slot.
+def take_place():
+    # The kernel wakes the waiters of this lock in the order they came; the first in line looks for a place.
     with (SLOTS / "queue.lock").open("a") as queue:
         try:
             fcntl.flock(queue, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            print("Waiting for a build slot", flush=True)
+            print("Waiting in line for a place to build", flush=True)
             fcntl.flock(queue, fcntl.LOCK_EX)
-        first = time.time()
-        while True:
-            same_rust = any(slot_key(slot) == key for slot in slots)
-            for slot in sorted(slots, key=lambda slot: (slot_key(slot) != key, last_used(slot))):
-                if same_rust and slot_key(slot) != key and time.time() - first < WAIT_FOR_SAME_RUST:
-                    continue
-                lock = (slot / "lock").open("a")
+        place = None
+        while not place:
+            held = []
+            for number in range(COUNT):
+                lock = (SLOTS / f"place-{number}").open("a")
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    held.append(lock)
                 except BlockingIOError:
                     lock.close()
-                    continue
-                break
-            else:
+            if held and (len(held) == COUNT or free_memory() >= FREE_MEMORY_GIB):
+                place = held.pop()
+            for lock in held:
+                lock.close()
+            if not place:
                 time.sleep(1)
-                continue
-            break
-    os.utime(slot / "lock")
     try:
-        yield slot, time.time() - started
+        yield
     finally:
-        lock.close()
+        place.close()
+
+
+@contextlib.contextmanager
+def hold(layers):
+    """Nobody deletes these layers meanwhile."""
+    locks = [(LAYERS / layer / "lock").open("a") for layer in layers]
+    try:
+        for lock in locks:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+        yield
+    finally:
+        for lock in locks:
+            lock.close()
+
+
+def mounted(below, run, command):
+    """Runs the command with the layers and a new one on top at MOUNT, seen by nobody else."""
+    lower = ":".join(str(LAYERS / layer / "files") for layer in below)
+    process = subprocess.Popen(
+        ["sudo", "-n", "unshare", "-m", "--propagation", "private", "bash", "-c", MOUNT_AND_RUN, "_",
+         lower, str(run), str(MOUNT), str(os.getuid()), str(os.getgid()), *command], stdin=subprocess.PIPE)
+    try:
+        return process.wait()
+    finally:
+        # The command stops itself when this closes, also when this process is killed.
+        process.stdin.close()
+        process.wait()
+
+
+def clean_up():
+    """Forgets the Rust nobody built for longest, and deletes the layers and runs that nothing uses."""
+    with locked(SLOTS / "index.lock"):
+        keys = sorted((path for path in KEYS.iterdir() if not path.name.startswith(".")), key=lambda path: path.stat().st_mtime, reverse=True)
+        keep = KEEP_KEYS if shutil.disk_usage(SLOTS).free >= LOW_DISK_GIB * 2**30 else 2
+        for path in keys[keep:]:
+            path.unlink()
+        used = {"empty", BASE.read_text() if BASE.exists() else ""} | {layer for path in keys[:keep] for layer in json.loads(path.read_text())["layers"]}
+        for folder in [path for path in LAYERS.iterdir() if path.name not in used] + list(RUNS.iterdir()):
+            with locked(folder / "lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
+                if free:
+                    subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", str(folder)], check=False)
+
+
+@contextlib.contextmanager
+def instead_of_the_same_build(arguments, source):
+    """A lost SSH connection leaves its build running here; the author's second try replaces it."""
+    path = REQUESTS / hashlib.sha256(json.dumps([str(source), arguments]).encode()).hexdigest()[:24]
+    with locked(SLOTS / "requests.lock"), contextlib.suppress(FileNotFoundError, ProcessLookupError, ValueError):
+        before = int(path.read_text())
+        if str(source) in Path(f"/proc/{before}/cmdline").read_text():
+            print("The same build was already here; this one replaces it", flush=True)
+            os.kill(before, signal.SIGTERM)
+    write(path, str(os.getpid()))
+    try:
+        yield
+    finally:
+        with locked(SLOTS / "requests.lock"), contextlib.suppress(FileNotFoundError):
+            if path.read_text() == str(os.getpid()):
+                path.unlink()
+
+
+def prepare_folders():
+    for folder in (MOUNT, LAYERS / "empty/files", KEYS, RUNS, REQUESTS):
+        folder.mkdir(parents=True, exist_ok=True)
+
+
+def build(source, out, steps, new_base):
+    key = rust_key(source)
+    started = time.time()
+    with only_one_compiles(key, steps), take_place():
+        with locked(SLOTS / "index.lock"):
+            known = {"layers": [], "steps": []} if new_base else read_key(key)
+            if known["layers"]:
+                os.utime(KEYS / key)
+            below = known["layers"] or [BASE.read_text() if not new_base else "empty"]
+            run = RUNS / uuid.uuid4().hex
+            for folder in ("files", "work"):
+                (run / folder).mkdir(parents=True)
+            own = (run / "lock").open("a")
+            fcntl.flock(own, fcntl.LOCK_SH)
+            holding = hold(below)
+            holding.__enter__()
+        waited = round(time.time() - started)
+        missing = sorted({kind(step) for step in steps} - {"types"} - set(known["steps"]))
+        print(f"Building after {waited}s" + (f"; nobody built this Rust yet for {', '.join(missing)}, so that compiles for a few minutes" if missing else ""), flush=True)
+        try:
+            code = mounted(below, run, [
+                sys.executable, str(Path(__file__).resolve()), "--mounted", json.dumps([str(run), *(str(LAYERS / layer) for layer in below)]), str(source), *(["--out", str(out)] if out else []), *steps])
+            report = run / "files/report.json"
+            result = json.loads(report.read_text()) if report.exists() else {"steps": [], "times": {}}
+            with locked(SLOTS / "index.lock"):
+                if set(result["steps"]) - set(known["steps"]):
+                    layer = f"{key[:12]}-{uuid.uuid4().hex[:8]}"
+                    (LAYERS / layer).mkdir()
+                    (run / "files").rename(LAYERS / layer / "files")
+                    (LAYERS / layer / "lock").touch()
+                    if new_base and not code:
+                        write(BASE, layer)
+                    write(KEYS / key, json.dumps({"layers": [layer, *below], "steps": sorted({*known["steps"], *result["steps"]})}))
+                with (SLOTS / "builds.jsonl").open("a") as history:
+                    history.write(json.dumps({"at": started, "source": str(source), "waited": waited, "compiled": missing,
+                                              "failed": code, "times": result["times"]}) + "\n")
+        finally:
+            holding.__exit__(None, None, None)
+            own.close()
+    clean_up()
+    return code
 
 
 def environment(slot):
@@ -119,6 +273,7 @@ class Failed(Exception):
 class Builder:
     def __init__(self, slot, env):
         self.slot, self.env, self.repo, self.times = slot, env, slot / "repo", {}
+        self.steps = []
         shutil.rmtree(slot / "logs", ignore_errors=True)
         (slot / "logs").mkdir()
 
@@ -149,6 +304,11 @@ class Builder:
             print(f"ok {shown or name} {seconds}s", flush=True)
         return log
 
+    def types(self, name, *command, cwd="", quiet=False):
+        """Checking packages/ui takes 6 GiB, so one build at a time does it."""
+        with locked(SLOTS / "types.lock"):
+            self.run(name, *command, cwd=cwd, quiet=quiet)
+
     def copy(self, source):
         self.repo.mkdir(exist_ok=True)
         # By content and without times: Cargo compiles again what has a new time, so an equal file keeps its own.
@@ -162,6 +322,8 @@ class Builder:
             self.run("install", "bun", "install", "--frozen-lockfile", "--ignore-scripts")
             done.write_text(lock)
         self.run("packages", "bash", "-c", "bun run --cwd packages/sdk build && bun run --cwd packages/account-core build", quiet=True)
+        # Every `nsh` command does this too, and then finds it done.
+        self.types("ui-declarations", "bash", "-c", "node_modules/.bin/tsc -b packages/ui/tsconfig.build.json || true", quiet=True)
         # `nsh` makes its own Cargo locks from this one, and only when they are missing.
         rust, seen = hashlib.sha256((self.repo / "packages/nsh/nsh-rust.lock").read_bytes()).hexdigest(), self.slot / "rust-lock"
         if not seen.exists() or seen.read_text() != rust:
@@ -174,10 +336,12 @@ class Builder:
             (self.slot / "nsh/ghostty" / commit).mkdir(parents=True, exist_ok=True)
 
     def step(self, step, out):
+        if step != "types":
+            self.steps.append(kind(step))
         if step == "check":
             self.run("native-check", "./scripts/nsh", "check", cwd="packages/nsh")
         elif step == "types":
-            self.run("types", "../../node_modules/.bin/tsc", "--noEmit", "-p", "tsconfig.json", cwd="packages/nsh")
+            self.types("types", "../../node_modules/.bin/tsc", "--noEmit", "-p", "tsconfig.json", cwd="packages/nsh")
         elif step == "package":
             stage = self.slot / "stage"
             shutil.rmtree(stage, ignore_errors=True)
@@ -191,65 +355,78 @@ class Builder:
             print("\n".join(log.read_text(errors="replace").splitlines()[-3:]), flush=True)
 
 
-def trim(slot):
-    debug = slot / "build/debug"
-    if debug.exists():
-        size = int(subprocess.run(["du", "-xsBG", str(debug)], stdout=subprocess.PIPE).stdout.split(b"G")[0])
-        if size > DEBUG_CAP_GIB:
-            shutil.rmtree(debug, ignore_errors=True)
-    shutil.rmtree(slot / "repo/packages/nsh/.nsh/test/build", ignore_errors=True)
+def build_mounted(mounts, source, out, steps):
+    """The part that runs inside the mount."""
+    def stop_with_the_caller():
+        os.read(0, 1)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    threading.Thread(target=stop_with_the_caller, daemon=True).start()
+    # The caller may be killed first; what is mounted here must stay until this ends.
+    locks = [open(Path(folder) / "lock", "a") for folder in mounts]
+    for lock in locks:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+    builder, code = Builder(MOUNT, environment(MOUNT)), 0
+    try:
+        builder.copy(source)
+        builder.prepare()
+        for step in steps:
+            builder.step(step, out)
+    except Failed:
+        code = 1
+    for folder in ("tmp", "stage", "repo/packages/nsh/.nsh/test/build"):
+        shutil.rmtree(MOUNT / folder, ignore_errors=True)
+    write(MOUNT / "report.json", json.dumps({"steps": builder.steps, "times": builder.times}))
+    return code
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("source", type=Path)
     parser.add_argument("--out", type=Path)
-    parser.add_argument("steps", nargs="+", metavar="STEP")
-    args = parser.parse_args()
-    # The type check reads declarations that `nsh check` writes; without it they are the last build's.
-    if "types" in args.steps:
-        args.steps = ["check", *(step for step in args.steps if step != "check")]
-    source = args.source.resolve()
-    if not (source / "packages/nsh/nsh.json").is_file():
-        parser.error(f"{source} has no packages/nsh")
-    if SLOTS in source.parents:
-        parser.error("build your own folder, not a slot")
-    for step in args.steps:
-        if step not in ("check", "types", "package") and not step.startswith("test="):
-            parser.error(f"unknown step {step}")
-    if "package" in args.steps and not args.out:
-        parser.error("package needs --out")
-    if "NSH_BUILD_SCOPE" not in os.environ:
-        # All slots together weigh as much as one login session, so a landing and the previews stay ahead of them.
-        scope = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", "CPUWeight=100"]
-        env = {**os.environ, "NSH_BUILD_SCOPE": "1", "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
-        command = [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]
-        if subprocess.run([*scope, "true"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
-            command = [*scope, *command]
-        os.execvpe(command[0], command, env)
+    parser.add_argument("--base", action="store_true")
+    parser.add_argument("--mounted", help=argparse.SUPPRESS)
+    parser.add_argument("steps", nargs="*", metavar="STEP")
+    args = parser.parse_intermixed_args()
     for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(number, lambda *_: sys.exit(130))
     os.umask(0o022)
-    key = rust_key(source)
-    with take_slot(key) as (slot, waited):
-        warm = slot_key(slot) == key
-        print(f"Slot {slot.name} after {waited:.0f}s" + ("" if warm else "; its Rust differs, so this one compiles for a few minutes"), flush=True)
-        (slot / "rust-key").unlink(missing_ok=True)
-        started, builder, code = time.time(), Builder(slot, environment(slot)), 0
-        try:
-            builder.copy(source)
-            builder.prepare()
-            for step in args.steps:
-                builder.step(step, args.out and args.out.resolve())
-        except Failed:
-            code = 1
-        finally:
-            if warm or ("package" in builder.times and not code):
-                (slot / "rust-key").write_text(key)
-            with (SLOTS / "builds.jsonl").open("a") as history:
-                history.write(json.dumps({"at": started, "source": str(source), "slot": slot.name, "waited": round(waited),
-                                          "warm": warm, "failed": code, "times": builder.times}) + "\n")
-            trim(slot)
+    source, out = args.source.resolve(), args.out and args.out.resolve()
+    if args.mounted:
+        sys.exit(build_mounted(json.loads(args.mounted), source, out, args.steps))
+    if args.base:
+        args.steps, out = ["check", "package", "test=tests/chat/list-scroll-anchor.test.tsx"], Path(tempfile.mkdtemp())
+    # The type check reads declarations that `nsh check` writes; without it they are the last build's.
+    if "types" in args.steps:
+        args.steps = ["check", *(step for step in args.steps if step != "check")]
+    if not args.steps:
+        parser.error("name a step: check, types, package or test=FILE")
+    if not (source / "packages/nsh/nsh.json").is_file():
+        parser.error(f"{source} has no packages/nsh")
+    if SLOTS in source.parents:
+        parser.error("build your own folder, not one in nsh-slots")
+    for step in args.steps:
+        if step not in ("check", "types", "package") and not step.startswith("test="):
+            parser.error(f"unknown step {step}")
+    if "package" in args.steps and not out:
+        parser.error("package needs --out")
+    if "NSH_BUILD_SCOPE" not in os.environ:
+        # All builds share one limit, and a landing and the previews stay ahead of them.
+        scope = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--slice=nshbuilds.slice"]
+        env = {**os.environ, "NSH_BUILD_SCOPE": "1", "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
+        command = [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]
+        subprocess.run(["systemctl", "--user", "set-property", "--runtime", "nshbuilds.slice", "CPUWeight=100", *MEMORY_LIMITS],
+                       env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        if subprocess.run([*scope, "true"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            command = [*scope, *command]
+        os.execvpe(command[0], command, env)
+    prepare_folders()
+    if not BASE.exists() and not args.base:
+        sys.exit("There is no warm cache here yet. Make one first: build --base SRC")
+    with instead_of_the_same_build(sys.argv[1:], source):
+        code = build(source, out, args.steps, args.base)
+    if args.base:
+        shutil.rmtree(out, ignore_errors=True)
     sys.exit(code)
 
 
