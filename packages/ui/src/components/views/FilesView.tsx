@@ -69,7 +69,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFil
   const markdownPreview = useFileMarkdownPreview();
   const closeState = useFileCloseState();
   const navigationRequests = useFileNavigationRequests();
-  const externalActions = useFileExternalActions({ scope, tabs, files, t });
+  const externalActions = useFileExternalActions({ scope });
   const fileComments = useFileComments({ draft, editor, fileDocument, tabs, isMobile, visible });
   const fileDirectory = useFileDirectory({ fileDocument, layout, scope, tabs, files });
   const uploads = useFileUploads({ fileDirectory, scope });
@@ -135,7 +135,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFil
   });
   const fileToolbar = useFileToolbar({
     fileAssets, draft, fileKinds, canvasState, viewModes, diagram, editor, fileDocument, filePreviewModes,
-    externalActions, fileSaving, markdownPreview, tabs, fileComments, files, isMobile, runtime, t,
+    externalActions, operations, fileSaving, markdownPreview, tabs, fileComments, files, isMobile, runtime, t,
   });
   const fileCanvas = useFileCanvas({
     canvasState, draft, fileAssets, fileDocument, fileKinds, filePreviewModes, filePreviewRendering, fileSaving,

@@ -9,7 +9,8 @@ import { type useFileAssets } from './useFileAssets';
 import { useFileClipboard } from './useFileClipboard';
 import { useFileReadAloud } from './useFileReadAloud';
 import { useFileSaveButtons } from './useFileSaveButtons';
-import { renderFileOpenInApps } from './renderFileOpenInApps';
+import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
+import { FileOpenInAppsMenuItems } from '../FileOpenInAppsMenuItems';
 import { buildFileModeActions } from './buildFileModeActions';
 import { buildFileSourceActions } from './buildFileSourceActions';
 import { renderFileSaveStatus } from './renderFileSaveStatus';
@@ -17,6 +18,7 @@ import { type useFileCanvasState } from './useFileCanvas';
 import { type useFileEditor } from './useFileEditorExtensions';
 import { type useFileDocument } from './useFileDocument';
 import { type useFileExternalActions } from './useFileExternalActions';
+import { type useFileOperations } from './useFileOperations';
 import { type useFileMarkdownPreview } from './useFileMarkdownPreview';
 import { type useFileTabs } from './useFileTabs';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
@@ -24,7 +26,7 @@ import { useI18n } from '@/lib/i18n';
 import { buildFileActions } from './buildFileActions';
 import { renderFileToolbarPath } from './renderFileToolbarPath';
 
-export function useFileToolbar({ fileAssets, draft, fileKinds, canvasState, viewModes, diagram, editor, fileDocument, filePreviewModes, externalActions, fileSaving, markdownPreview, tabs, fileComments, files, isMobile, runtime, t }: {
+export function useFileToolbar({ fileAssets, draft, fileKinds, canvasState, viewModes, diagram, editor, fileDocument, filePreviewModes, externalActions, fileSaving, markdownPreview, tabs, fileComments, files, isMobile, operations, runtime, t }: {
   fileAssets: Pick<ReturnType<typeof useFileAssets>, 'annotateWhenLoadedRef' | 'canAnnotateHtmlPreview' | 'exportDocument' | 'htmlPreviewAnnotation'>;
   draft: Pick<ReturnType<typeof useFileDraft>, 'autoSaveEnabled' | 'autoSaveStatus' | 'isSaving' | 'setAutoSaveEnabled' | 'shortcutOverrides'>;
   fileKinds: Pick<ReturnType<typeof useFileKinds>, 'binaryCanvas' | 'canCopy' | 'canCopyPath' | 'canEdit' | 'canUseShikiFileView' | 'displaySelectedPath' | 'hasCanvas' | 'isDrawio' | 'isHtml' | 'isJson' | 'isMarkdown' | 'isMermaid' | 'isNotebook' | 'isSelectedSvg' | 'isTable' | 'isTableView' | 'isTextFile' | 'sourceEditorShown'>;
@@ -34,14 +36,15 @@ export function useFileToolbar({ fileAssets, draft, fileKinds, canvasState, view
   editor: Pick<ReturnType<typeof useFileEditor>, 'editorViewRef' | 'handleToolbarDropdownOpenChange' | 'isGoToLineOpen' | 'isSearchOpen' | 'isSymbolsOpen' | 'setIsGoToLineOpen' | 'setIsSearchOpen' | 'setIsSymbolsOpen' | 'setWrapLines' | 'wrapLines'>;
   fileDocument: Pick<ReturnType<typeof useFileDocument>, 'fileContent'>;
   filePreviewModes: Pick<ReturnType<typeof useFilePreviewModes>, 'getHtmlViewMode' | 'getMdViewMode' | 'saveCanvasViewMode' | 'saveDiagramXml' | 'saveDrawioViewMode' | 'saveHtmlViewMode' | 'saveJsonViewMode' | 'saveMdViewMode' | 'saveMermaidViewMode' | 'saveSvgViewMode' | 'saveTableViewMode' | 'saveTextViewMode'>;
-  externalActions: Pick<ReturnType<typeof useFileExternalActions>, 'handleOpenInApp' | 'loadOpenInApps' | 'onThisComputer' | 'openInApps' | 'openInCacheStale'>;
+  externalActions: Pick<ReturnType<typeof useFileExternalActions>, 'onThisComputer' | 'canReveal' | 'revealLabelKey' | 'handleRevealPath'>;
+  operations: Pick<ReturnType<typeof useFileOperations>, 'canRename' | 'canDelete' | 'handleOpenDialog'>;
   fileSaving: Pick<ReturnType<typeof useFileSaving>, 'isDirty' | 'saveDraft'>;
   markdownPreview: Pick<ReturnType<typeof useFileMarkdownPreview>, 'mdPreviewFindOpen' | 'mdPreviewOutlineOpen' | 'setMdPreviewFindFocusNonce' | 'setMdPreviewFindOpen' | 'setMdPreviewOutlineOpen'>;
-  tabs: Pick<ReturnType<typeof useFileTabs>, 'selectedFile' | 'selectedFileReadOptions'>;
+  tabs: Pick<ReturnType<typeof useFileTabs>, 'selectedFile' | 'selectedFileIsOutsideWorkspace' | 'selectedFileReadOptions'>;
   fileComments: Pick<ReturnType<typeof useFileComments>, 'wholeFileComment'>;
-  files: ReturnType<typeof useRuntimeAPIs>['files'];
+  files: Pick<ReturnType<typeof useRuntimeAPIs>['files'], 'downloadFile'>;
   isMobile: boolean;
-  runtime: ReturnType<typeof useRuntimeAPIs>['runtime'];
+  runtime: Pick<ReturnType<typeof useRuntimeAPIs>['runtime'], 'isVSCode'>;
   t: ReturnType<typeof useI18n>['t'];
 }) {
   const { annotateWhenLoadedRef, canAnnotateHtmlPreview, htmlPreviewAnnotation } = fileAssets;
@@ -66,7 +69,7 @@ export function useFileToolbar({ fileAssets, draft, fileKinds, canvasState, view
       return null;
     }
 
-    const openInAppMenuItems = externalActions.onThisComputer ? renderFileOpenInApps({ externalActions, tabs, t }).openInAppMenuItems : null;
+    const openInAppMenuItems = externalActions.onThisComputer ? <FileOpenInAppsMenuItems Item={DropdownMenuItem} Separator={DropdownMenuSeparator} path={selectedFile.path} /> : null;
     const modeActions = buildFileModeActions({ fileKinds, filePreviewModes, viewModes, t });
     const { hasSourceEditor, modeAction } = modeActions;
     const sourceActions = buildFileSourceActions({ draft, editor, fileKinds, markdownPreview, modeActions, readAloud, viewModes, isMobile, t });
@@ -99,8 +102,8 @@ export function useFileToolbar({ fileAssets, draft, fileKinds, canvasState, view
       pressed: wholeFileComment.isOpen,
       onSelect: wholeFileComment.toggle,
     };
-    const fileActions = buildFileActions({
-      clipboard, fileAssets, fileKinds, tabs, copyPathLabel, files, isMobile, openInAppMenuItems, pathLabelCopies, t,
+    const { byKind: fileKindActions, general: fileActions } = buildFileActions({
+      clipboard, fileAssets, fileKinds, tabs, files, isMobile, openInAppMenuItems, reveal: externalActions, operations, t,
     });
 
     const autoSaveAction: ToolbarAction | null = canEdit && isTextFile ? {
@@ -129,7 +132,7 @@ export function useFileToolbar({ fileAssets, draft, fileKinds, canvasState, view
           [modeAction, annotateAction],
           [searchAction, outlineAction, commentAction],
         ]}
-        menuOnly={[goToLineAction, symbolsAction, wrapAction, readAloudAction, ...fileActions, autoSaveAction]}
+        menuGroups={[[goToLineAction, symbolsAction, wrapAction, readAloudAction, ...fileKindActions, autoSaveAction], fileActions]}
         fold
         onMenuOpenChange={handleToolbarDropdownOpenChange}
       />

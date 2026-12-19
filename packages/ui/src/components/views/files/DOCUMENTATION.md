@@ -188,6 +188,17 @@ so a tooltip per button would keep a root per file. `DelegatedTooltip`
 carrying `data-row-tooltip`. The sidebar tree keeps a tooltip per row because it
 mounts only the rows in view.
 
+### Why both file trees build their row menu from one component
+
+The tree in the Files tab (`layout/sidebarFilesTree`) and the tree on mobile
+(`view/FileRow.tsx`) mount rows differently, but a row's menu is the same list
+of actions in the same order. Each tree used to build its own list, and they
+drifted: mobile listed Copy relative path and the Files tab did not. Both now
+render `FileTreeRowMenuItems`, which takes the item, separator and submenu
+elements of the menu library the tree opened (a dropdown for the row's button,
+a context menu for right-click), and the tree's own callbacks for rename,
+delete and upload. The actions that need a desktop app decide inside it.
+
 ### Why the end lane paints the row's colour under a mask
 
 The fade has to cover the name with exactly the colour of the row behind it,
@@ -195,6 +206,17 @@ which is a translucent hover or selection fill over the pane. Fading the
 fill and the pane colour as separate gradients darkened the middle of the
 fade on a selected row. The lane paints the composed colour solid and a mask
 fades it in as a whole.
+
+### Why Reveal in Finder asks the server and not the app's own computer
+
+Revealing opens the file manager on the machine that runs the server, so
+`hooks/useFileReveal.ts` offers it only when that is also the computer the app
+runs on: not a browser client, not a `/nodes/…` or `/spaces/…` location, and in
+the desktop app neither an SSH-forwarded runtime nor a connection to another
+machine. The server also reports whether it has a file manager (`GET
+`/api/fs/reveal`), as the project list already asks it: a server without one
+would answer with an error, so the item stays hidden and its label names the
+manager the server reports rather than the one the app's own system would use.
 
 ## Opening and closing a folder
 
