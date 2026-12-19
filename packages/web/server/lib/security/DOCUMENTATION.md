@@ -22,6 +22,8 @@ HTTP and WebSocket consumers. `../ui-auth` owns credentials and session cookies;
   it, so omission and an untrusted browser origin have different meanings.
 - Only development servers trust arbitrary loopback UI ports. Released servers
   cannot let another local dev server or preview act with the user's cookie.
+  The same list holds `openchamber-preview.localhost`, the host the built-in
+  browser loads a dev page from; no other `*.localhost` name is trusted.
 - Packaged origins include desktop, iOS `capacitor://localhost` and Android
   `https://localhost`. Omitting one breaks that client's socket upgrades while
   its SSE traffic can continue.

@@ -455,6 +455,28 @@ describe('core-routes', () => {
     await request(app).post(`${hook}/extra`).set('Sec-Fetch-Site', 'cross-site').expect(403);
   });
 
+  it('accepts writes from the built-in browser preview only on a development server', async () => {
+    const post = (origin, devFlags) => {
+      vi.stubEnv('OPENCHAMBER_ALLOW_DEV_ORIGINS', '');
+      vi.stubEnv('OPENCHAMBER_ELECTRON_DEV', '');
+      for (const flag of devFlags) vi.stubEnv(flag, '1');
+      const app = express();
+      registerCommonRequestMiddleware(app, { express });
+      app.use((_req, res) => res.sendStatus(204));
+      return request(app).post('/api/terminal/create').set('Host', 'localhost:3000').set('Origin', origin);
+    };
+    const preview = 'http://openchamber-preview.localhost:42889';
+    try {
+      for (const flag of ['OPENCHAMBER_ALLOW_DEV_ORIGINS', 'OPENCHAMBER_ELECTRON_DEV']) {
+        await post(preview, [flag]).expect(204);
+        await post('http://app.localhost:42889', [flag]).expect(403);
+      }
+      await post(preview, []).expect(403);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('requires a verified bearer for untrusted browser writes', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-origin-'));
     try {

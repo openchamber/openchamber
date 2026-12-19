@@ -33,6 +33,7 @@ The hub side of other machines: the registry of machines this server knows, the 
 - `project-name.ts`: the project a notification about a machine's session names (see *Push notifications*).
 - `turn-messages.ts`: the stage of the own event stream that stamps an execution's end with the user message it answered, the window that finds a command's message, and the pending hub admissions a turn's push decision waits for.
 - `answer-rewriter.ts`: the streaming rewrite of directory fields in a machine's answers.
+- `preview-host.ts`: the preview host name, kept free of imports because `../security/request-security.ts` reads it while loading and `preview-listeners.ts` imports that module through `../upstreams/sockets.ts`.
 - `preview-listeners.ts`: the loopback listeners the hub binds for a browser on its own computer to open a machine's dev server.
 - `machine-work.ts`: the hub's part of the control service's actions (see *Delegation*): `target` on `session.create` and `models.search`, `machines.list`, auto machine selection, and the session actions by id that reach a machine's session.
 - `delegation.ts`: `WorkTarget` parsing, the control call to a machine, finding a project's folder there, and starting a delegated session. `delegations.ts`: `<dataDir>/nodes/delegations.json`. `auto.ts`: candidates and their order for auto machine selection. `outbox-reader.ts` and `result-delivery.ts`: collecting a machine's results and delivering them into the hub's sessions. `projection.ts`: nesting a machine's session under its hub parent.

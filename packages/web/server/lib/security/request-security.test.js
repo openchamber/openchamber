@@ -129,6 +129,16 @@ describe('request security runtime', () => {
     expect(allowsLocalDevOrigins({ OPENCHAMBER_ELECTRON_DEV: '1' })).toBe(true);
   });
 
+  test('a development server trusts the preview host of the built-in browser, and no lookalike', () => {
+    const write = (origin) => resolveClientCorsHeaders({ headers: { origin } }, { allowLocalDevOrigins: true });
+    expect(write('http://openchamber-preview.localhost:42889')).not.toBeNull();
+    expect(write('http://app.localhost:42889')).toBeNull();
+    expect(write('http://openchamber-preview.localhost.evil.com:80')).toBeNull();
+    expect(write('http://localhost.evil.com:80')).toBeNull();
+    expect(write('http://openchamber-previewxlocalhost:80')).toBeNull();
+    expect(resolveClientCorsHeaders({ headers: { origin: 'http://openchamber-preview.localhost:42889' } })).toBeNull();
+  });
+
   test('without a UI password, refuses a socket a foreign page opens and keeps non-browser clients', async () => {
     const runtime = createRuntime();
     const allowed = (headers) => isPasswordlessSocketOriginAllowed({ headers, socket: {} }, runtime.isRequestOriginAllowed);
