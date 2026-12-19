@@ -39,7 +39,8 @@ import { createUnsavedPageGuard } from './unsaved-page-guard.mjs';
 import { createDesktopServerService, isServerServiceEnabled, resolveNotifierPath, serverServiceSwitch, serviceAnswers, resolveServiceEntry, serviceBuildId, stopRunningService } from './server-service/desktop.mjs';
 import { createBackgroundServer, createServerServiceCommands } from './server-service/background.mjs';
 import { createMacLoginAgent, reconcileMacLoginItems } from './server-service/login-agent.mjs';
-import { createNativeNotifier, createPermissionRequest, requestPermissionWhilePresent } from './server-service/notifier.mjs';
+import { createPermissionRequest, requestPermissionWhilePresent } from './server-service/notifier.mjs';
+import { createHelperNotifications } from './helper-notifications.mjs';
 import { createNotificationClicks, NOTIFICATION_LINK_TYPE } from './notification-clicks.mjs';
 import { createBackgroundWindowClose, FLUSH_WINDOW_STATE, isLastVisibleMacWindow, requiresDesktopTrayListener, retainWindowRuntimes, targetForWindowReopen, updateWindowRuntime } from './background-window-close.mjs';
 import { createBackgroundWindowNotifications } from './background-window-notifications.mjs';
@@ -1091,15 +1092,13 @@ const activeNotifications = new Set();
 const nativeNotificationClaims = new Map();
 const NATIVE_NOTIFICATION_DEDUPE_TTL_MS = 5000;
 const deliveredNotificationIdsBySession = new Map();
-const macNotifier = process.platform === 'darwin' && app.isPackaged
-  ? createNativeNotifier({ binary: resolveNotifierPath({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, mainDirectory: __dirname }), appId: '', log }) : null;
+const helperNotifications = createHelperNotifications({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, mainDirectory: __dirname, log, onClick: (url) => handleOpenUrl(url) });
 const notificationClicks = createNotificationClicks({ protocol: DEEP_LINK_PROTOCOL });
-const sessionsWithHelperNotifications = new Set();
 let resolveServerHandle = () => {};
 const serverHandleReady = new Promise((resolve) => { resolveServerHandle = resolve; });
 
 const clearSessionNotifications = (sessionId) => {
-  if (sessionsWithHelperNotifications.delete(sessionId)) macNotifier.removeSessions([sessionId]);
+  helperNotifications.clearSession(sessionId);
   const ids = deliveredNotificationIdsBySession.get(sessionId);
   if (!ids) return;
   deliveredNotificationIdsBySession.delete(sessionId);
@@ -1143,7 +1142,7 @@ const maybeShowNativeNotification = (rawInput) => {
     return;
   }
 
-  if (!Notification.isSupported()) {
+  if (!helperNotifications.replacesElectron && !Notification.isSupported()) {
     return;
   }
 
@@ -1180,12 +1179,11 @@ const maybeShowNativeNotification = (rawInput) => {
     release();
   };
 
-  if (macNotifier?.available) {
+  if (helperNotifications.replacesElectron) {
     const tag = readTrimmedString(payload.tag) || null;
     const url = workflowRunDeepLink(payload, DEEP_LINK_PROTOCOL, deepLinkHostForRuntimeKey(runtimeKey))
       ?? notificationClicks.link(notificationId, onClick, { sessionId: sessionId ?? '', hostId: deepLinkHostForRuntimeKey(runtimeKey), messageId: readTrimmedString(payload.messageId) });
-    macNotifier.show({ title, body, sessionId, tag, id: notificationId, url, sound: 'Glass' });
-    if (sessionId) sessionsWithHelperNotifications.add(sessionId);
+    helperNotifications.show({ title, body, sessionId, tag, id: notificationId, url, sound: 'Glass' });
     return;
   }
 
@@ -1305,9 +1303,7 @@ const startServerService = async (serverConfig) => {
     clientToken: localPreflight.ownToken(),
     getRuntimeConfig: localRuntimeConfig,
     onNotification: showLocalNotification,
-    onSessionsNotifiedWithoutMain: (sessionIds) => {
-      if (macNotifier?.available) for (const sessionId of sessionIds) sessionsWithHelperNotifications.add(sessionId);
-    },
+    onSessionsNotifiedWithoutMain: helperNotifications.trackSessions,
     updater: localDesktopUpdater,
     openSshForward: openSshForwardForHub,
     onPortChanged: () => void handleInvoke(null, 'desktop_restart'),
@@ -5230,7 +5226,7 @@ const scheduleCompileCacheSettle = () => {
 };
 
 app.whenReady().then(async () => {
-  requestPermissionWhilePresent({ app, focusedWindow: () => BrowserWindow.getFocusedWindow(), request: createPermissionRequest({ notifier: macNotifier, isEnabled: () => readSettingsRoot().nativeNotificationsEnabled === true, log }) });
+  requestPermissionWhilePresent({ app, focusedWindow: () => BrowserWindow.getFocusedWindow(), request: createPermissionRequest({ notifier: helperNotifications.permissionNotifier, isEnabled: () => readSettingsRoot().nativeNotificationsEnabled === true, log }) });
   if (wasEarlyWindowClosed()) return;
   const loginItemSettings = readLoginItemSettings();
   const isBackgroundStart = shouldStartInBackground(loginItemSettings);
