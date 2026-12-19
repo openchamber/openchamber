@@ -23,6 +23,7 @@ ROOT = Path(os.environ.get("NSH_LAND_HOME", Path.home() / ".openchamber-nsh/land
 REPO = ROOT / "repo"
 BRANCH = "port/nsh"
 TIP = f"refs/remotes/origin/{BRANCH}"
+MAIN = "refs/remotes/origin/main"
 SOURCE = os.environ.get("NSH_LAND_SOURCE", TIP)
 WORKER = "tools/nsh-lab/land/worker.sh"
 QUEUE = ROOT / "queue"
@@ -82,8 +83,8 @@ def fetch():
     return git("rev-parse", TIP)
 
 
-def commit_tree(tree, parent, message):
-    return git("commit-tree", tree, "-p", parent, data=message.encode())
+def commit_tree(tree, parent, message, merged=None):
+    return git("commit-tree", tree, "-p", parent, *(["-p", merged] if merged else []), data=message.encode())
 
 
 def snapshot(copy):
@@ -133,6 +134,40 @@ def read_change(args):
     return base, commit_tree(snapshot(copy), base, "copy")
 
 
+def merged_main(args, base):
+    """The commit of main that the copy merges, committed there or still in progress; None for an ordinary change."""
+    if args.delta:
+        return None
+    copy = Path(args.copy or ".").resolve()
+    if git("ls-files", "--unmerged", cwd=copy):
+        raise Refused("The copy has conflicts that are not resolved: fix them and `git add` the files")
+    parents = [parent for line in git("rev-list", "--merges", "--parents", f"{base}..HEAD", "--not", TIP, cwd=copy).splitlines()
+               for parent in line.split()[2:]]
+    parents += git("rev-parse", "-q", "--verify", "MERGE_HEAD", cwd=copy, check=False).stdout.decode().split()
+    parents = [parent for parent in dict.fromkeys(parents) if git("merge-base", "--is-ancestor", parent, TIP, check=False).returncode]
+    if not parents:
+        return None
+    with (ROOT / "fetch.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        git("fetch", "-q", "origin", f"+refs/heads/main:{MAIN}")
+    for parent in parents:
+        if git("merge-base", "--is-ancestor", parent, MAIN, check=False).returncode:
+            raise Refused(f"{parent[:10]} is not on GitHub's main. A merge may only bring commits of main.")
+    # Merged in several steps: the last one holds the others.
+    return next(parent for parent in parents
+                if not any(git("merge-base", "--is-ancestor", other, parent, check=False).returncode for other in parents))
+
+
+def gate_base(commit, parent):
+    """What the code checks compare with. A merge is compared with the same merge made by git alone, where main wins
+    every conflict; compared with the branch, all of main would count as this author's findings."""
+    parents = git("rev-parse", f"{commit}^@").splitlines()
+    if len(parents) == 1:
+        return parent
+    tree = git("merge-tree", "--write-tree", "--no-messages", "--name-only", "-X", "theirs", *parents, check=False).stdout.decode().split("\n")[0]
+    return commit_tree(tree, parents[1], "what git merges by itself")
+
+
 def rebase(base, change, tip):
     result = git("merge-tree", "--write-tree", "--name-only", "--no-messages", f"--merge-base={base}", tip, change, check=False)
     lines = result.stdout.decode().splitlines()
@@ -144,16 +179,17 @@ def rebase(base, change, tip):
     return lines[0]
 
 
-def send(commit):
+def send(commit, gate):
     settings = config()
-    git("push", "-q", "--force", f"{settings['host']}:{settings['root']}/repo", f"{commit}:refs/land/candidate",
+    git("push", "-q", "--force", f"{settings['host']}:{settings['root']}/repo", f"{commit}:refs/land/candidate", f"{gate}:refs/land/gate",
         env={"GIT_SSH_COMMAND": shlex.join(settings["ssh"])})
 
 
 def verify(commit, parent, output=None):
     """The worker's exit code; its report goes to `output` or to the terminal."""
-    send(commit)
-    return worker("verify", commit, parent, output=output).returncode
+    gate = gate_base(commit, parent)
+    send(commit, gate)
+    return worker("verify", commit, parent, gate, output=output).returncode
 
 
 def screenshot(commit, target):
@@ -192,7 +228,7 @@ class Ticket:
         self.ref = f"refs/land/queue/{name}"
 
     @classmethod
-    def create(cls, base, change, args):
+    def create(cls, base, change, merged, args):
         QUEUE.mkdir(exist_ok=True)
         ticket = cls(f"{time.time_ns()}-{os.getpid()}")
         # The ref keeps git's cleanup away from a change that only the queue knows.
@@ -200,7 +236,7 @@ class Ticket:
         part = ticket.path.with_suffix(".new")
         ticket.hold = part.open("w")
         fcntl.flock(ticket.hold, fcntl.LOCK_EX)
-        json.dump({"base": base, "change": change, "check": args.check, "message": args.message or "check",
+        json.dump({"base": base, "change": change, "merged": merged, "check": args.check, "message": args.message or "check",
                    "source": SOURCE, "at": time.time()}, ticket.hold)
         ticket.hold.flush()
         part.replace(ticket.path)
@@ -213,7 +249,7 @@ class Ticket:
                 try:
                     fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
-                    self.__dict__.update(json.load(file))
+                    self.__dict__.update({"merged": None, **json.load(file)})
                 else:
                     self.remove()
                     return False
@@ -245,15 +281,15 @@ def compose(tickets, tip):
     batch, head = [], tip
     for ticket in tickets:
         cap = min([ticket.state["cap"], *(member.state["cap"] for member, _, _ in batch)])
-        # A check must not pass thanks to somebody else's change, so it goes alone.
-        if len(batch) + 1 > cap or (batch and (ticket.check or batch[0][0].check)):
+        # A check must not pass thanks to somebody else's change, so it goes alone. A merge of main does too.
+        if len(batch) + 1 > cap or (batch and any(one.check or one.merged for one in (ticket, batch[0][0]))):
             continue
         try:
             alone = rebase(ticket.base, ticket.change, tip)
             if alone == git("rev-parse", f"{tip}^{{tree}}"):
                 raise Refused("The branch already has this change")
             paths = git("diff", "--name-only", tip, alone).splitlines()
-            if any(path.startswith("changelog/") for path in paths):
+            if git("diff", "--name-only", ticket.merged or tip, alone, "--", "changelog"):
                 raise Refused("changelog/ is written only on the maintainer's request")
         except Refused as error:
             ticket.answer(False, str(error))
@@ -264,7 +300,7 @@ def compose(tickets, tip):
             continue  # It conflicts with a change of this batch, which may still fail; the next round decides.
         if tree == git("rev-parse", f"{head}^{{tree}}"):
             continue
-        head = commit_tree(tree, head, ticket.message)
+        head = commit_tree(tree, head, ticket.message, ticket.merged)
         batch.append((ticket, head, paths))
     return batch
 
@@ -373,8 +409,9 @@ def submit(args):
         raise Refused("Give -m a conventional subject, for example: fix(nsh): keep the form header on one line")
     fetch()
     base, change = read_change(args)
+    merged = merged_main(args, base)
     rebase(base, change, git("rev-parse", TIP))
-    ticket = Ticket.create(base, change, args)
+    ticket = Ticket.create(base, change, merged, args)
     try:
         gave_up, said = [], None
         print(f"In the queue with {len(waiting()) - 1} other changes")

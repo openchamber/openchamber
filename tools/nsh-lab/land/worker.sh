@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build-worker side of `land`. The client runs the version committed at the branch tip.
-#   worker.sh verify <commit> <parent>   gate, package and smoke one commit; leaves builds/<commit>
+#   worker.sh verify <commit> <parent> [<gate base>]   gate, package and smoke one commit; leaves builds/<commit>
 #   worker.sh publish <commit>           show a verified build in the web preview
 #   worker.sh delta <sha256>             print an accepted lab delta with its file contents
 #   worker.sh status                     what the preview shows, and free disk
@@ -165,8 +165,8 @@ smoke() {
 }
 
 verify() {
-  local parent=$1 build=$L/builds/$commit types site tree failed=0 broken=0 rc tool
-  [[ $parent =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full parent id" >&2; exit 64; }
+  local parent=$1 gate=${2:-$1} build=$L/builds/$commit types site tree failed=0 broken=0 rc tool
+  [[ $parent =~ ^[0-9a-f]{40}$ && $gate =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full parent id" >&2; exit 64; }
   logs=$L/logs/$commit
   stage=$L/builds/.stage
   # Browser profiles and test bundles of earlier runs; the full NSH suite leaves 21 GiB of the latter.
@@ -209,7 +209,7 @@ verify() {
   step packages bash -c 'bun run --cwd packages/sdk build && bun run --cwd packages/account-core build' || exit 1
   # Job control gives each lane its own process group, so a failed gate can stop the build with all it started.
   set -m
-  step check-changed bun run check:changed -- --fast --base "$parent" &
+  step check-changed bun run check:changed -- --fast --base "$gate" &
   checks=$!
   (
     cd packages/nsh
@@ -229,6 +229,12 @@ verify() {
   wait "$lane" || failed=1
   lane=''
   if ((failed)); then exit 1; fi
+  # A merge of main can break a package that neither side changed.
+  if [[ $gate != "$parent" ]]; then
+    step extensions bash -c '! grep -q "\"extensions:build\"" package.json || bun run extensions:build' || exit 1
+    step whole-type-check bun run type-check || exit 1
+    step whole-lint bun run lint || exit 1
+  fi
   step touched-tests touched_tests "$parent" || exit 1
   # `nsh` rewrites the committed Cargo.lock with this host's unused patches.
   git checkout -q -- .
@@ -316,7 +322,7 @@ PY
 }
 
 case $verb in
-  verify) verify "${3:?parent}" ;;
+  verify) verify "${3:?parent}" "${4:-$3}" ;;
   publish) publish ;;
   delta) delta "${2:-}" ;;
   status)

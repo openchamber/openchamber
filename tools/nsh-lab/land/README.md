@@ -14,6 +14,8 @@
 
 A failed gate stops the build at once, and a page has to fail the smoke twice, each time on a fresh stand whose OpenCode still answers. A stand that hangs is replaced and never counts against the change; when none can finish, the same changes go again in the next round. Checks (`land check`) go alone and let waiting submits pass for up to 30 minutes.
 
+A merge of main is made in a copy with `git merge` and lands alone, as a commit with both parents; only commits of GitHub's main may come in that way. Its lint findings are compared with the same merge made by git alone, where main wins every conflict: compared with the branch, everything in main would count as the author's. `type-check` and `lint` then run over the whole repository.
+
 A failed batch lands nothing. Changes whose files the report names go behind the others and are checked alone; the rest go again together. When the report names nobody, or everybody, the batch is halved. A change is refused only after it failed alone.
 
 A warm round takes about a minute and a half whatever the batch touches (TypeScript, `packages/ui`, Rust). A changed engine patch rebuilds the engine crates and takes several minutes more.

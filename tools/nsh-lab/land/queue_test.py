@@ -13,6 +13,7 @@ HERE = Path(__file__).resolve().parent
 # Fails on a file that holds BAD and names it; a file that holds SILENT fails without a name.
 WORKER = r'''set -eu
 echo "$1 ${2:-}" >> "$NSH_LAND_ROOT/calls"
+[ -z "${4:-}" ] || echo "$4" > "$NSH_LAND_ROOT/gate"
 [ "$1" = verify ] || exit 0
 if [ -s "$NSH_LAND_ROOT/hung" ]; then sed -i.bak 1d "$NSH_LAND_ROOT/hung"; echo "The stand hangs"; exit 75; fi
 sleep "$(cat "$NSH_LAND_ROOT/delay" 2>/dev/null || echo 1)"
@@ -79,7 +80,7 @@ class Queue(unittest.TestCase):
         answers = {}
         for name, process in processes.items():
             answers[name] = (process.communicate(timeout=90)[0], process.returncode)
-        self.assertEqual([path.name for path in (self.home / "queue").iterdir() if path.name != "rounds"], [])
+        self.assertEqual([path.name for path in (self.home / "queue").glob("*") if path.name != "rounds"], [])
         return answers
 
     def wait_for_the_worker(self):
@@ -107,6 +108,8 @@ class Queue(unittest.TestCase):
         answers = self.queue({name: "new" for name in "abcd"})
         self.assertEqual([code for _, code in answers.values()], [0] * 4, answers)
         self.assertEqual(self.landed(), ["fix: d", "fix: c", "fix: b", "fix: a"])
+        gate = (self.worker / "gate").read_text().strip()
+        self.assertEqual(gate, self.git("rev-parse", "port/nsh~4", cwd=self.hub).strip())
         self.assertEqual(len(self.calls("verify")), 1)
         tip = self.git("rev-parse", "port/nsh", cwd=self.hub).strip()
         self.assertEqual(self.calls("publish"), [tip])
@@ -172,6 +175,66 @@ class Queue(unittest.TestCase):
         answers = self.queue({"a": "new", "b": "new"})
         self.assertEqual([code for _, code in answers.values()], [0, 0], answers)
         self.assertEqual(len(self.calls("verify")), 3)
+
+    def merging(self, conflict="", resolve=True):
+        """A copy that merges main, which added main.ts and rewrote c.ts."""
+        seed = self.top / "seed"
+        self.git("checkout", "-q", "-b", "main", cwd=seed)
+        (seed / "packages/nsh/src/main.ts").write_text("from main\n")
+        (seed / "packages/nsh/src/c.ts").write_text("c of main\n")
+        self.git("add", "-A", cwd=seed)
+        self.git("commit", "-qm", "main", cwd=seed)
+        self.git("push", "-q", str(self.hub), "main", cwd=seed)
+        subprocess.run([str(self.home / "land"), "copy", "merge"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        copy = self.home / "copies/merge"
+        if conflict:
+            (copy / "packages/nsh/src/c.ts").write_text("c of the branch\n")
+            self.git("commit", "-qam", "fix: c", cwd=copy)
+            self.git("push", "-q", str(self.hub), "HEAD:port/nsh", cwd=copy)
+        self.git("fetch", "-q", "origin", "main", cwd=copy)
+        subprocess.run(["git", "merge", "-q", "--no-commit", "--no-ff", "FETCH_HEAD"], cwd=copy, env=self.env, stdout=subprocess.DEVNULL)
+        if conflict and resolve:
+            (copy / "packages/nsh/src/c.ts").write_text("c of both\n")
+            self.git("add", "-A", cwd=copy)
+        return copy
+
+    def land_merge(self, copy):
+        return subprocess.Popen([str(self.home / "land"), "submit", "-m", "chore: merge main"], cwd=copy, env=self.env, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def test_a_merge_of_main_lands_alone_with_both_parents(self):
+        copy = self.merging(conflict=True)
+        holder = self.hold(5)
+        holder.stdout.readline()
+        answers = self.finish({"merge": self.land_merge(copy), "a": self.submit("a", "new"), "b": self.submit("b", "new")})
+        holder.communicate()
+        self.assertEqual([code for _, code in answers.values()], [0] * 3, answers)
+        self.assertEqual(len(self.calls("verify")), 2)
+        merge = self.git("log", "--format=%H", "--merges", "port/nsh", cwd=self.hub).split()
+        self.assertEqual(len(merge), 1)
+        self.assertEqual(self.git("rev-parse", f"{merge[0]}^2", cwd=self.hub), self.git("rev-parse", "main", cwd=self.hub))
+        self.assertEqual(self.git("show", "port/nsh:packages/nsh/src/c.ts", cwd=self.hub), "c of both\n")
+
+    def test_the_code_checks_of_a_merge_compare_with_what_git_merges(self):
+        answers = self.finish({"merge": self.land_merge(self.merging(conflict=True))})
+        self.assertEqual(answers["merge"][1], 0, answers)
+        gate = (self.worker / "gate").read_text().strip()
+        self.assertEqual(self.git("show", f"{gate}:packages/nsh/src/c.ts", cwd=self.worker / "repo"), "c of main\n")
+        self.assertEqual(self.git("show", f"{gate}:packages/nsh/src/main.ts", cwd=self.worker / "repo"), "from main\n")
+
+    def test_a_merge_with_open_conflicts_or_unpublished_commits_is_refused(self):
+        copy = self.merging(conflict=True, resolve=False)
+        answer = self.finish({"merge": self.land_merge(copy)})["merge"]
+        self.assertIn("conflicts that are not resolved", answer[0])
+        self.git("reset", "-q", "--hard", cwd=copy)
+        self.git("checkout", "-q", "-b", "mine", "HEAD^", cwd=copy)
+        (copy / "packages/nsh/src/private.ts").write_text("private\n")
+        self.git("add", "-A", cwd=copy)
+        self.git("commit", "-qm", "private", cwd=copy)
+        self.git("checkout", "-q", "--detach", "port/nsh", cwd=copy)
+        self.git("merge", "-q", "--no-ff", "-m", "m", "mine", cwd=copy)
+        answer = self.finish({"merge": self.land_merge(copy)})["merge"]
+        self.assertIn("is not on GitHub's main", answer[0])
 
     def test_a_push_from_elsewhere_is_built_upon(self):
         (self.worker / "delay").write_text("4")
