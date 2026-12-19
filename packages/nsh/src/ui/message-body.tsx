@@ -2,6 +2,7 @@ import type { JSX } from "nsh";
 
 import type { MessageBodyProps as ReactProps, MessageExtraAction as ReactExtraAction } from "@/components/chat/message/body/messageBodyProps";
 
+import { formatMessageTimestamp } from "../lib/timeFormat";
 import { AssistantMessageBody } from "./assistant-message-body";
 import { UserMessageBody } from "./body-user-message-body";
 
@@ -20,6 +21,7 @@ export type MessageBodyProps = Omit<ReactProps, "extraActions"> & {
 export function MessageBody(props: MessageBodyProps) {
   return () => props.isUser ? (
     <UserMessageBody
+      formatTimestampForDisplay={formatMessageTimestamp}
       {...props.userBody}
       parts={props.parts}
       isPending={props.isPending}

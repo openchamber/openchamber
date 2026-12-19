@@ -72,7 +72,8 @@ export type UserMessageBodyProps = {
 };
 
 const NO_PARTS: ReadonlySet<Part> = new Set();
-const ICON_BUTTON = "h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:bg-transparent active:bg-transparent focus-visible:bg-transparent focus-visible:ring-2 focus-visible:ring-ring";
+const ICON_BUTTON = "size-[26px] text-muted-foreground bg-transparent hover:text-foreground hover:bg-transparent active:bg-transparent focus-visible:bg-transparent focus-visible:ring-2 focus-visible:ring-ring";
+const ACTION_ICON = "size-[13px]";
 // React reveals on `[@media(hover:none)]`, `has-[:focus-visible]` and `has-[[data-popup-open]]`; NSH has no such
 // variants, so a coarse pointer and focus inside the group reveal it here, and an open menu through `menuOpen`.
 const ACTIONS_REVEAL = "pointer-events-none opacity-0 transition-opacity duration-150 group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-hover/user-actions:pointer-events-auto group-hover/user-actions:opacity-100 group-hover/user-shell:pointer-events-auto group-hover/user-shell:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100";
@@ -224,7 +225,7 @@ export function UserMessageBody(props: UserMessageBodyProps) {
       class="me-1 flex-row items-center gap-1 text-muted-foreground"
       accessibilityLabel={t("contextTooltips.chat.messageTime", { time: timestamp() ?? "" })}
     >
-      <Icon name="time" class="h-3.5 w-3.5" />
+      <Icon name="time" class={ACTION_ICON} />
       <Text class={`${META} tabular-nums text-muted-foreground`}>{timestamp()}</Text>
     </View>
   );
@@ -239,7 +240,7 @@ export function UserMessageBody(props: UserMessageBodyProps) {
         accessibilityLabel={t("chat.messageBody.actions.moreActions")}
         onPress={() => sheetOpen.set(true)}
       >
-        <Icon name="more" class="h-3.5 w-3.5" />
+        <Icon name="more" class={ACTION_ICON} />
       </Button>
       <MobileOverlayPanel
         testID={id("sheet")}
@@ -282,7 +283,7 @@ export function UserMessageBody(props: UserMessageBodyProps) {
             accessibilityLabel={t("chat.messageBody.actions.revertAria")}
             onPress={() => props.onRevert?.()}
           >
-            <Icon name="arrow-go-back" class="h-3 w-3" />
+            <Icon name="arrow-go-back" class={ACTION_ICON} />
           </Button>
         </Tooltip>
       ) : null}
@@ -299,8 +300,8 @@ export function UserMessageBody(props: UserMessageBodyProps) {
             }}
           >
             {props.copiedMessage
-              ? <Icon testID={id("copied-icon")} name="check" class="h-3 w-3 text-status-success" />
-              : <Icon testID={id("copy-icon")} name="file-copy" class="h-3 w-3" />}
+              ? <Icon testID={id("copied-icon")} name="check" class={`${ACTION_ICON} text-status-success`} />
+              : <Icon testID={id("copy-icon")} name="file-copy" class={ACTION_ICON} />}
           </Button>
         </Tooltip>
       ) : null}
@@ -318,7 +319,7 @@ export function UserMessageBody(props: UserMessageBodyProps) {
                 class={ICON_BUTTON}
                 accessibilityLabel={t("chat.messageBody.actions.moreActions")}
               >
-                <Icon name="more" class="h-3 w-3" />
+                <Icon name="more" class={ACTION_ICON} />
               </Button>
             </Tooltip>
           )}
@@ -347,7 +348,7 @@ export function UserMessageBody(props: UserMessageBodyProps) {
       <View
         testID={id("action-buttons")}
         class={cx(
-          "flex-row items-center justify-end gap-1.5 [&_button]:!size-[1.625rem] [&_svg]:!size-[0.8125rem]",
+          "flex-row items-center justify-end gap-1.5",
           showActionsAlways() || menuOpen() ? "pointer-events-auto opacity-100" : ACTIONS_REVEAL,
         )}
       >
