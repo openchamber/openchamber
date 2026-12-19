@@ -14,6 +14,7 @@ export const deviceContextSchema = z.object({
 export const hostFeaturesSchema = z.object({
   deviceStorage: z.literal(true).optional(),
   statusControls: z.literal(true).optional(),
+  statusSummary: z.literal(true).optional(),
   popovers: z.literal(true).optional(),
   lateGenerateResults: z.literal(true).optional(),
   modelPicker: z.literal(true).optional(),

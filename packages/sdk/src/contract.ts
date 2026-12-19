@@ -22,6 +22,7 @@ import type { Envelope, GuestCall } from './wire.ts';
 export type { GuestCall } from './wire.ts';
 export type { SessionSnapshot } from './workspace.ts';
 import type { GuestStatusControl, GuestStatusControlEvent } from './status-controls.ts';
+import type { GuestStatusSummaryFeatures, GuestStatusSummaryMessage } from './status-summary.ts';
 import type { GuestPopoverClosedEvent, GuestPopoverContext, GuestPopoverRequest } from './popover.ts';
 import type { ActionResultPayload, GuestActionItem, GuestItem } from './items.ts';
 import type { GuestTrackerMessage, GuestTrackerResult } from './tracker-reads.ts';
@@ -217,10 +218,11 @@ export type HostReadyContext = {
   item: GuestItem | null;
   block?: GuestBlockCall;
   popover?: GuestPopoverContext;
-  features?: GuestSessionLinkFeatures & GuestModelPickerFeatures & GuestNotifyFeatures & GuestOpenCodePluginOptionsFeatures & GuestPageDirtyFeatures & Partial<Record<
+  features?: GuestSessionLinkFeatures & GuestModelPickerFeatures & GuestNotifyFeatures & GuestOpenCodePluginOptionsFeatures & GuestPageDirtyFeatures & GuestStatusSummaryFeatures & Partial<Record<
     'deviceStorage' | 'statusControls' | 'popovers' | 'lateGenerateResults' | 'microphone' | 'openSessionAnchor' | 'serviceBytes' | 'urlSchemes', true
   >>;
   device?: HostDevice;
+  statusScope?: number;
 };
 
 export const DEVICE_FORM_FACTORS = ['phone', 'tablet', 'desktop'] as const;
@@ -624,6 +626,7 @@ export type GuestMessage =
   | GuestOpenCommitMessage
   | GuestOpenWalkthroughMessage
   | GuestStatusControlsMessage
+  | GuestStatusSummaryMessage
   | GuestPopoverOpenMessage
   | GuestPopoverCloseMessage
   | GuestPopoverAnchorMessage

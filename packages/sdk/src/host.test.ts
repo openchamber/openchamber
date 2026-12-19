@@ -19,6 +19,7 @@ import {
   type SessionSnapshot,
 } from './contract.ts';
 import { GUEST_PAGE_DIRTY_REASON_MAX } from './page-dirty.ts';
+import { GUEST_STATUS_SUMMARY_MAX } from './status-summary.ts';
 import { GUEST_SERVICE_BYTES_MAX, type GuestServiceBytesResult } from './service-bytes.ts';
 import { GUEST_NOTIFY_BODY_MAX, GUEST_NOTIFY_TAG_MAX, GUEST_NOTIFY_TITLE_MAX } from './notify.ts';
 import { GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
@@ -1753,5 +1754,62 @@ describe('reportPageDirty', () => {
     host.dispose();
     host.reportPageDirty({ dirty: false });
     expect(dirtyPosts(frame.posted).map((message) => message.payload)).toEqual([{ dirty: true }, { dirty: true }]);
+  });
+});
+
+describe('setStatusSummary', () => {
+  const statusReady = (features?: HostReadyContext['features'], statusScope = 1): HostMessage => ({
+    ...ready,
+    payload: { ...ready.payload, surface: 'status', features, statusScope },
+  });
+
+  test('refuses setStatusSummary before ready or on hosts without statusSummary without posting', async () => {
+    const frame = createFrame();
+    const host = connectHost({ target: frame, acceptSource: () => true });
+    await expect(host.setStatusSummary('UTC 10:15')).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+    frame.dispatch(new MessageEvent('message', { data: statusReady({}) }));
+    await expect(host.setStatusSummary('UTC 10:15')).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+    expect(frame.posted.map((message) => message.type)).toEqual(['hello']);
+    host.dispose();
+  });
+
+  test('trims valid summaries, normalizes null/undefined/blank to null, and rejects oversized or non-string values locally', async () => {
+    const frame = createFrame();
+    const host = connectHost({ target: frame, acceptSource: () => true });
+    frame.dispatch(new MessageEvent('message', { data: statusReady({ statusSummary: true }) }));
+
+    const maxText = 'x'.repeat(GUEST_STATUS_SUMMARY_MAX);
+    const cases: Array<[string | null | undefined, string | null]> = [
+      ['  UTC 10:15  ', 'UTC 10:15'],
+      [maxText, maxText],
+      [null, null],
+      [undefined, null],
+      ['', null],
+      ['   ', null],
+    ];
+    for (const [input, expected] of cases) {
+      const pending = host.setStatusSummary(input);
+      const posted = frame.posted.at(-1);
+      if (posted?.type !== 'status-summary') throw new Error('Expected status-summary');
+      expect(posted.payload).toEqual({ summary: expected, scope: 1 });
+      frame.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: posted.id, ok: true } }));
+      await pending;
+    }
+
+    const beforeInvalid = frame.posted.length;
+    await expect(host.setStatusSummary('x'.repeat(GUEST_STATUS_SUMMARY_MAX + 1))).rejects.toMatchObject({ code: 'HOST_REJECTED' });
+    for (const value of ['123', '{"toString":null,"valueOf":null}']) {
+      await expect(host.setStatusSummary(JSON.parse(value))).rejects.toMatchObject({ code: 'HOST_REJECTED' });
+    }
+    expect(frame.posted).toHaveLength(beforeInvalid);
+
+    frame.dispatch(new MessageEvent('message', { data: statusReady({ statusSummary: true }, 2) }));
+    const refused = host.setStatusSummary('UTC 10:47');
+    const refusedPosted = frame.posted.at(-1);
+    if (refusedPosted?.type !== 'status-summary') throw new Error('Expected status-summary');
+    expect(refusedPosted.payload).toEqual({ summary: 'UTC 10:47', scope: 2 });
+    frame.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: refusedPosted.id, ok: false, code: 'DISABLED', error: 'Inactive' } }));
+    await expect(refused).rejects.toMatchObject({ code: 'DISABLED', message: 'Inactive' });
+    host.dispose();
   });
 });

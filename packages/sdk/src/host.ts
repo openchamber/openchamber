@@ -1,6 +1,6 @@
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
 import { GUEST_STORAGE_KEY_MAX, GUEST_STORAGE_VALUE_BYTES, type GuestProjectsSnapshot, type GuestWorktreesSnapshot, type GuestSessionsSnapshot, type GuestWorkspaceQuery, type GuestWorkspaceSnapshot, type GuestStorageOptions, type GuestStorageRequest, type GuestStorageResult } from './workspace.ts';
-import { isGuestStatusControls, type GuestStatusControl, type GuestStatusControlEvent } from './status-controls.ts';
+import { isGuestStatusControls, type GuestStatusControl, type GuestStatusControlEvent } from './status-controls.ts'; import { guestStatusSummaryCalls, type GuestStatusSummaryClient } from './status-summary.ts';
 import { guestModelPickerCalls, type GuestModelPickerClient } from './model-picker.ts';
 import { guestNotifyCalls, type GuestNotifyClient } from './notify.ts';
 import { guestOpenCodePluginOptionsCalls, type GuestOpenCodePluginOptionsClient } from './opencode-plugin-client.ts';
@@ -165,7 +165,7 @@ export type HostClient = {
   requestFileSave: () => void;
   reportFileUnsupported: () => void;
   dispose: () => void;
-} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & Partial<GuestOpenCodePluginOptionsClient> & GuestReadClient & GuestLocaleClient & GuestNotifyClient & GuestPageDirtyClient;
+} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & Partial<GuestOpenCodePluginOptionsClient> & GuestReadClient & GuestLocaleClient & GuestNotifyClient & GuestPageDirtyClient & GuestStatusSummaryClient;
 
 // external: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/instanceof#instanceof_and_multiple_realms Event constructors belong to their realm; non-browser runtimes may have none.
 const isKeyEvent = (event: Event): event is KeyboardEvent => 'key' in event && 'metaKey' in event && 'ctrlKey' in event;
@@ -880,7 +880,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     }),
     ...guestSessionLinkCalls(request, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.sessionLinks === true),
     ...guestModelPickerCalls(send, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.modelPicker === true),
-    ...guestNotifyCalls(send, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.notify === true),
+    ...guestNotifyCalls(send, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.notify === true), ...guestStatusSummaryCalls(request, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => (lastReady?.features?.statusSummary === true ? lastReady.statusScope : undefined)),
     ...opencodePluginOptions.calls,
     close: () => request({
       channel: OPENCHAMBER_SDK_CHANNEL,

@@ -6,11 +6,16 @@ export const usePluginPaneActionBinding = (
   actionItem: GuestActionItem | undefined,
   pinnedDirectory: string | undefined,
   pinnedSessionId: string | undefined,
+  statusSessionId?: string | null,
 ) => {
   const { sessionId: selectedSessionId } = useChatSessionSelection();
   const currentSessionId = actionItem && 'sessionId' in actionItem
     ? actionItem.sessionId
-    : pinnedSessionId !== undefined ? pinnedSessionId : selectedSessionId;
+    : pinnedSessionId !== undefined
+      ? pinnedSessionId
+      : statusSessionId !== undefined
+        ? statusSessionId
+        : selectedSessionId;
   const bindingKey = pinnedDirectory !== undefined || pinnedSessionId !== undefined
     ? JSON.stringify([pinnedDirectory ?? null, pinnedSessionId ?? null])
     : null;

@@ -95,6 +95,7 @@ type HostBridgeEffects = {
   pickModel: (current: GuestModelRef | null) => Promise<GuestModelRef | null>;
   storage: (request: GuestStorageRequest) => Promise<GuestStorageResult>;
   setStatusControls: (controls: GuestStatusControl[]) => void;
+  setStatusSummary?: (summary: string | null, scope: number) => void;
   openSession: (sessionId: string, messageId?: string) => void | Promise<void>;
   toast: (request: ToastRequest) => void;
   notify: (request: GuestNotifyRequest) => Promise<GuestNotifyProxyResult>;
@@ -360,6 +361,10 @@ export const answerGuestMessage = async (
     case 'pick-model': return okResult(message.id, { model: await effects.pickModel(message.payload.current ?? null) });
     case 'storage': return okResult(message.id, await effects.storage(message.payload));
     case 'status-controls': effects.setStatusControls(message.payload.controls); return okResult(message.id);
+    case 'status-summary':
+      if (!effects.setStatusSummary) return errorResult(message.id, 'This host does not support status summaries.', 'UNSUPPORTED');
+      effects.setStatusSummary(message.payload.summary, message.payload.scope);
+      return okResult(message.id);
     case 'open-session': await effects.openSession(message.payload.sessionId, message.payload.messageId); return okResult(message.id);
     case 'hello':
     case 'action-result':

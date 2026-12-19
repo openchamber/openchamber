@@ -19,6 +19,7 @@ import {
 import { GUEST_ITEM_TOOL_MAX, isGuestLinkItem, isGuestToolItem } from './open-items.ts';
 import { GUEST_POPOVER_DATA_MAX, isGuestPopoverRequest } from './popover.ts';
 import { GUEST_PAGE_DIRTY_REASON_MAX, normalizePageDirtyReason, normalizePageDirtyState } from './page-dirty.ts';
+import { GUEST_STATUS_SUMMARY_MAX, normalizeGuestStatusSummary } from './status-summary.ts';
 import { GUEST_SERVICE_BYTES_MAX } from './service-bytes.ts';
 import {
   guestMessageSchema,
@@ -1250,5 +1251,65 @@ describe('pageDirtyGuard protocol', () => {
     expect(normalizePageDirtyReason('a'.repeat(GUEST_PAGE_DIRTY_REASON_MAX + 25))?.length).toBe(GUEST_PAGE_DIRTY_REASON_MAX);
     expect(normalizePageDirtyState({ dirty: false, reason: 'ignored' })).toEqual({ dirty: false });
     expect(normalizePageDirtyState({ dirty: true, reason: '   ' })).toEqual({ dirty: true });
+  });
+});
+
+describe('statusSummary protocol', () => {
+  const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION } as const;
+
+  test('ready advertises statusSummary as optional literal true', () => {
+    expect(parseHostMessage({
+      ...envelope,
+      type: 'ready',
+      payload: { ...readyPayload, surface: 'status', features: { statusSummary: true }, statusScope: 2 },
+    })).toMatchObject({ type: 'ready', payload: { features: { statusSummary: true }, statusScope: 2 } });
+    expect(hostMessageSchema.safeParse({
+      ...envelope,
+      type: 'ready',
+      payload: { ...readyPayload, surface: 'status', features: { statusSummary: false } },
+    }).success).toBe(false);
+  });
+
+  test('status-summary accepts trimmed bounded text and null, and drops malformed payloads', () => {
+    const longest = 's'.repeat(GUEST_STATUS_SUMMARY_MAX);
+    expect(parseGuestMessage({ ...envelope, type: 'status-summary', id: 's-1', payload: { summary: '  UTC 10:15  ', scope: 1 } })).toEqual({
+      ...envelope,
+      type: 'status-summary',
+      id: 's-1',
+      payload: { summary: 'UTC 10:15', scope: 1 },
+    });
+    expect(parseGuestMessage({ ...envelope, type: 'status-summary', id: 's-2', payload: { summary: longest, scope: 1 } })).toEqual({
+      ...envelope,
+      type: 'status-summary',
+      id: 's-2',
+      payload: { summary: longest, scope: 1 },
+    });
+    expect(parseGuestMessage({ ...envelope, type: 'status-summary', id: 's-3', payload: { summary: null, scope: 1 } })).toEqual({
+      ...envelope,
+      type: 'status-summary',
+      id: 's-3',
+      payload: { summary: null, scope: 1 },
+    });
+    for (const payload of [
+      { summary: '', scope: 1 },
+      { summary: '   ', scope: 1 },
+      { summary: 's'.repeat(GUEST_STATUS_SUMMARY_MAX + 1), scope: 1 },
+      { summary: 42, scope: 1 },
+      { summary: true, scope: 1 },
+      { scope: 1 },
+      { summary: 'UTC 10:15' },
+      { summary: 'UTC 10:15', scope: 1, extra: true },
+    ]) {
+      expect(guestMessageSchema.safeParse({ ...envelope, type: 'status-summary', id: 's-bad', payload }).success).toBe(false);
+    }
+  });
+
+  test('normalizeGuestStatusSummary trims valid text, maps null/undefined/blank to null, and refuses oversized values', () => {
+    expect(normalizeGuestStatusSummary('  UTC 10:15  ')).toEqual({ ok: true, summary: 'UTC 10:15' });
+    expect(normalizeGuestStatusSummary('s'.repeat(GUEST_STATUS_SUMMARY_MAX))).toEqual({ ok: true, summary: 's'.repeat(GUEST_STATUS_SUMMARY_MAX) });
+    for (const empty of [null, undefined, '', '   ']) {
+      expect(normalizeGuestStatusSummary(empty)).toEqual({ ok: true, summary: null });
+    }
+    expect(normalizeGuestStatusSummary('s'.repeat(GUEST_STATUS_SUMMARY_MAX + 1)).ok).toBe(false);
   });
 });
