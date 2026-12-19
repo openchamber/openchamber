@@ -106,9 +106,9 @@ const run = ({ command, args }) => new Promise((resolve) => {
     clearTimeout(timer);
     resolve({ code: 1, output: `${report()}${error.message}`, dropped, timedOut });
   });
-  child.on('close', (code) => {
+  child.on('close', (code, signal) => {
     clearTimeout(timer);
-    resolve({ code: code ?? 1, output: report(), dropped, timedOut });
+    resolve({ code: code ?? 1, output: `${report()}\n[exited with ${signal ?? `code ${code}`}]`, dropped, timedOut });
   });
 });
 

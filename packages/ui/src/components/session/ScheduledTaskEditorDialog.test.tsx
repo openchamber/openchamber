@@ -46,6 +46,7 @@ const task = (execution: Partial<ScheduledTask['execution']>): ScheduledTask => 
 
 let dom: Window;
 let root: Root;
+let createRoot: typeof import('react-dom/client').createRoot;
 let editor: typeof import('./ScheduledTaskEditorDialog');
 let tasksView: typeof import('./ScheduledTasksDialog');
 let i18n: typeof import('@/lib/i18n');
@@ -85,7 +86,7 @@ beforeEach(async () => {
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   }
   offline = spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 503 }));
-  const { createRoot } = await import('react-dom/client');
+  ({ createRoot } = await import('react-dom/client'));
   editor = await import('./ScheduledTaskEditorDialog');
   tasksView = await import('./ScheduledTasksDialog');
   i18n = await import('@/lib/i18n');
@@ -127,8 +128,20 @@ beforeEach(async () => {
   root = createRoot(host);
 });
 
+// Work React queued outside act outlives the unmount and reads `window` when it runs. This effect is
+// queued behind all of it, so once it runs the globals can go.
+const AfterQueuedWork = ({ done }: { done: () => void }) => {
+  React.useEffect(done, [done]);
+  return null;
+};
+const finishQueuedReactWork = () => new Promise<void>((done) => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+  createRoot(document.createElement('div')).render(<AfterQueuedWork done={done} />);
+});
+
 afterEach(async () => {
   await act(async () => root.unmount());
+  await finishQueuedReactWork();
   offline.mockRestore();
   config.useConfigStore.setState(configBefore, true);
   projects.useProjectsStore.setState(projectsBefore, true);
