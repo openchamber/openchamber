@@ -713,7 +713,7 @@ describe('external-plugin-bridge', () => {
     }
   });
 
-  it('hides openchamber_workflow_answer from ordinary sessions while allowing workflow schema sessions', async () => {
+  it('hides openchamber_workflow_answer from ordinary requests and compactions while allowing workflow schema sessions', async () => {
     const dataDir = await createTempDir('oc-ext-workflow-answer-');
     const runtime = createExternalPluginBridgeRuntime({
       fsPromises: fs,
@@ -730,29 +730,37 @@ describe('external-plugin-bridge', () => {
     const mock = createMockPluginContext();
     const cleanup = await mod.default.setup(mock.ctx);
     try {
-      const contextHook = mock.getRequestHook('context');
-      const ordinaryDraft = { sessionID: 'ses_ordinary', messages: [], tools: { openchamber_workflow_answer: { description: 'x' }, openchamber_workflow: { description: 'y' } } };
-      await contextHook(ordinaryDraft);
-      expect(ordinaryDraft.tools).not.toHaveProperty('openchamber_workflow_answer');
-      expect(ordinaryDraft.tools).toHaveProperty('openchamber_workflow');
+      for (const hookName of ['context', 'compaction', 'generate']) {
+        mock.setSessionPermissions([]);
+        mock.setSessionParentID(undefined);
+        const hook = mock.getRequestHook(hookName);
+        const ordinaryDraft = { sessionID: 'ses_ordinary', messages: [], tools: { openchamber_workflow_answer: { description: 'x' }, openchamber_workflow: { description: 'y' } } };
+        await hook(ordinaryDraft);
+        expect(ordinaryDraft.tools).not.toHaveProperty('openchamber_workflow_answer');
+        expect(ordinaryDraft.tools).toHaveProperty('openchamber_workflow');
 
-      mock.setSessionPermissions([{ action: 'openchamber_workflow_answer', resource: '*', effect: 'allow' }]);
-      const workflowDraft = { sessionID: 'ses_workflow', messages: [], tools: { openchamber_workflow_answer: { description: 'x' }, openchamber_report: { description: 'z' } } };
-      await contextHook(workflowDraft);
-      expect(workflowDraft.tools).toHaveProperty('openchamber_workflow_answer');
-      expect(workflowDraft.tools).not.toHaveProperty('openchamber_report');
+        mock.setSessionPermissions([{ action: 'openchamber_workflow_answer', resource: '*', effect: 'allow' }]);
+        const workflowDraft = { sessionID: 'ses_workflow', messages: [], tools: { openchamber_workflow_answer: { description: 'x' }, openchamber_report: { description: 'z' } } };
+        await hook(workflowDraft);
+        expect(workflowDraft.tools).toHaveProperty('openchamber_workflow_answer');
+        expect(workflowDraft.tools).not.toHaveProperty('openchamber_report');
 
-      // The report tool shows only in a session another agent runs.
-      mock.setSessionPermissions([{ action: 'openchamber_report', resource: '*', effect: 'allow' }]);
-      const childDraft = { sessionID: 'ses_child', messages: [], tools: { openchamber_report: { description: 'z' }, openchamber_workflow_answer: { description: 'x' } } };
-      await contextHook(childDraft);
-      expect(Object.keys(childDraft.tools)).toEqual(['openchamber_report']);
+        // The report tool shows only in a session another agent runs.
+        mock.setSessionPermissions([{ action: 'openchamber_report', resource: '*', effect: 'allow' }]);
+        const childDraft = { sessionID: 'ses_child', messages: [], tools: { openchamber_report: { description: 'z' }, openchamber_workflow_answer: { description: 'x' } } };
+        await hook(childDraft);
+        expect(Object.keys(childDraft.tools)).toEqual(['openchamber_report']);
 
-      // A subagent of that session inherits its allow rule but reports to it, not here.
-      mock.setSessionParentID('ses_child');
-      const subagentDraft = { sessionID: 'ses_sub', messages: [], tools: { openchamber_report: { description: 'z' } } };
-      await contextHook(subagentDraft);
-      expect(subagentDraft.tools).not.toHaveProperty('openchamber_report');
+        // A subagent of that session inherits its allow rule but reports to it, not here.
+        mock.setSessionParentID('ses_child');
+        const subagentDraft = { sessionID: 'ses_sub', messages: [], tools: { openchamber_report: { description: 'z' } } };
+        await hook(subagentDraft);
+        expect(subagentDraft.tools).not.toHaveProperty('openchamber_report');
+
+        const reviewDraft = { sessionID: 'ses_child', agent: 'build', messages: [], tools: { shell: { description: 's' }, review_read: { description: 'r' }, review_submit: { description: 'w' } } };
+        await hook(reviewDraft);
+        expect(Object.keys(reviewDraft.tools)).toEqual(['shell']);
+      }
     } finally {
       await cleanup?.();
     }
