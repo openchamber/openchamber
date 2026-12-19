@@ -65,6 +65,15 @@ Stop every test stand you start on BB, and then what it leaves: its OpenCode run
 
 Never push to `port/nsh` yourself, and never edit the preview's folder on the worker. `$land status` shows the branch tip, what the preview shows, the worker's free disk and the queue. How it works is in [land/README.md](land/README.md).
 
+### The branch now holds main at `aaf3baa8`
+
+It came in with `beda9ec4`. Files moved and dependencies changed, so work started before it goes onto the new tip first:
+
+- **A landing copy without edits** may be older: make a fresh one.
+- **A landing copy with edits:** commit them there, run `git fetch origin && git rebase origin/port/nsh`, resolve, then `submit`. `git merge-base --is-ancestor beda9ec4 HEAD` succeeds when you are on the new tip.
+- **A work folder on BB:** copy the files there again from the rebased checkout, with `rsync --delete`, so that files main removed do not stay. Then build and test again; results from before the merge prove nothing about it.
+- **The lab** still has the sealed base `ad80162f`, from before the merge. What it shows is the old code: make the change in a landing copy, and use the lab only for the look of a screen that main did not touch.
+
 ## First installation
 
 Skip this section if the operator has already given you an installed Mac client and its machine map. Start at [Edit and see a frame](#edit-and-see-a-frame).
