@@ -51,6 +51,18 @@ describe('usage is kept per machine', () => {
     expect(scope(OTHER).results).toEqual([]);
   });
 
+  test('a failed refresh keeps the last figures but takes the latest verdict on the login, with its own source', async () => {
+    const expired = { ...result(0), ok: false, usage: null, error: 'Claude session expired.', loginExpired: 'opencode' };
+    const answers = [{ ...result(30), accountSource: 'claude-code' }, expired, { ...expired, loginExpired: undefined, error: 'Request timed out' }];
+    handle = async () => Response.json(answers.shift());
+    await useQuotaStore.getState().fetchProviderQuota('claude');
+    await useQuotaStore.getState().fetchProviderQuota('claude');
+    expect(scope(null).results[0]).toMatchObject({ loginExpired: 'opencode', accountSource: 'claude-code', usage: { windows: { session: { usedPercent: 30 } } } });
+    await useQuotaStore.getState().fetchProviderQuota('claude');
+    expect(scope(null).results[0].loginExpired).toBeUndefined();
+    expect(scope(null).results[0].usage?.windows.session.usedPercent).toBe(30);
+  });
+
   test('the same provider on two machines is two requests, and one machine\'s failure stays with it', async () => {
     const onMachine = deferred();
     handle = (_url, machine) => (machine === MACHINE ? onMachine.promise : Promise.resolve(Response.json(result(10))));

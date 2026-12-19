@@ -3,6 +3,7 @@ import { ChatViewProvider } from './ChatViewProvider';
 import { SessionEditorPanelProvider } from './SessionEditorPanelProvider';
 import { createOpenCodeManager, type OpenCodeManager } from './opencode';
 import { readMachineSetting } from './machine-settings';
+import { configureClaudeLoginMachine } from './claudeLogin';
 import { configureOpenCodeCredentials, openCodeCredentialSource } from './opencodeAuth';
 import { formatOpenCodeStatusProbes, runOpenCodeStatusProbes } from './opencodeStatusProbes';
 import { guardProjectStartCommandSource, openCodeTrust } from './opencodeTrust';
@@ -146,6 +147,7 @@ export async function activate(context: vscode.ExtensionContext) {
   openCodeManager = createOpenCodeManager(context);
   configureOpenCodeCredentials(openCodeCredentialSource(openCodeManager));
   const manager = openCodeManager;
+  configureClaudeLoginMachine(() => manager.getApiUrl());
   configureProjectStartCommandSource(guardProjectStartCommandSource(openCodeProjectStartCommandSource({
     buildOpenCodeUrl: () => {
       const apiUrl = manager.getApiUrl();

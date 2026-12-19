@@ -22,6 +22,8 @@ export type UsageProviderGroup = {
   rows: UsageLimitRow[];
   /** Provider-level message: a fetch error, or "nothing reported". */
   status: string | null;
+  staleSince: number | null;
+  loginExpired: ProviderResult['loginExpired'] | null;
 };
 
 export function usageRows(
@@ -97,6 +99,8 @@ export const useUsageProviderGroups = (machine: QuotaMachine): UsageProviderGrou
           providers: providerMeta.providers ?? [],
           rows,
           status,
+          staleSince: providerMeta.id === 'claude' && refreshError && result?.usage && rows.length > 0 ? result.fetchedAt : null,
+          loginExpired: result?.loginExpired ?? null,
         };
       });
   }, [dropdownProviderIds, providers, quotaResults, refreshErrors, selectedQuotaModels, t]);

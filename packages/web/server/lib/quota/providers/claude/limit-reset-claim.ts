@@ -5,7 +5,7 @@ import { fetchWithOutboundProxy } from '../../../outbound-proxy.js';
 import { readOpenCodeCredentials } from '../../../opencode/auth.js';
 import { QuotaRouteError } from '../../route-error.js';
 import type { UsageLimitReset } from '../../utils/contracts.js';
-import { findClaudeCredential, isClaudeConnected, readClaudeCredentialContext } from './auth.js';
+import { CLAUDE_ACCESS_EXPIRED_ERROR, CLAUDE_SESSION_EXPIRED_ERROR, claudeAccessState, findClaudeCredential, isClaudeConnected, readClaudeCredentialContext } from './auth.js';
 import type { ClaudeCredential } from './auth.js';
 import { CLAUDE_COOLDOWN, forgetClaudeUsage } from './index.js';
 import { activeCooldown, startCooldown } from '../../utils/cooldown.js';
@@ -16,7 +16,6 @@ const PROFILE_URL = 'https://api.anthropic.com/api/oauth/profile';
 const READ_TIMEOUT_MS = 10_000;
 const CLAIM_TIMEOUT_MS = 25_000;
 const UNSETTLED_CLAIM_MS = 10 * 60_000;
-const SESSION_EXPIRED_ERROR = 'Claude session expired. Open Claude Code to sign in again.';
 
 const profileSchema = z.object({
   organization: z.object({ uuid: z.uuid() }),
@@ -61,7 +60,7 @@ const request = (url: string, credential: ClaudeCredential, timeoutMs: number, b
 });
 
 const answered = async (response: Response, what: string) => {
-  if (response.status === 401 || response.status === 403) throw failed(SESSION_EXPIRED_ERROR);
+  if (response.status === 401 || response.status === 403) throw failed(CLAUDE_SESSION_EXPIRED_ERROR);
   if (response.status === 429) throw failed(RATE_LIMITED_ERROR);
   if (!response.ok) throw failed(`${what}: API error ${response.status}`);
   return response.json();
@@ -72,7 +71,8 @@ const currentCredential = async () => {
   const context = readClaudeCredentialContext();
   const credential = isClaudeConnected(auth) && !context.error ? findClaudeCredential(auth, context) : null;
   if (!credential) throw new QuotaRouteError(400, 'NOT_CONFIGURED', 'Not configured');
-  if (credential.expiresAt !== null && credential.expiresAt > 0 && credential.expiresAt <= Date.now()) throw failed(SESSION_EXPIRED_ERROR);
+  const access = claudeAccessState(credential);
+  if (access !== 'valid') throw failed(access === 'renewable' ? CLAUDE_ACCESS_EXPIRED_ERROR : CLAUDE_SESSION_EXPIRED_ERROR);
   return credential;
 };
 

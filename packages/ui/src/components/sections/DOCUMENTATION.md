@@ -650,6 +650,29 @@ integration sign-in through the shared
 finishes. Without the plugin, or when the integration list cannot be read, it
 shows the `claude auth login` command, which works in both cases.
 
+### Claude Agent sign-in in Providers
+
+The Claude Agent login is Claude Code's own, on the machine OpenCode runs on.
+OpenCode marks its external credential `needs_auth` only in a location where
+its login check ran, so the Settings read (another location) can list it as
+fine while Anthropic refuses the login. `providers/claudeAgentLogin.ts` adds the
+local Claude usage verdict: when that read says `loginExpired: 'claude-code'`
+and OpenCode gave the row no status, the row reads "Not signed in to Claude
+Code" and the card shows its "Sign in again" status. The card's name, "Claude
+Code login (claude auth login)", is the command to run. A refused OpenCode
+Anthropic login (`'opencode'`) says nothing about this row, and neither does
+the verdict on the default Claude home when the provider sets its own
+`settings.configDir`; OpenCode's status there names the command for that home.
+The verdict is the Claude reading the app already holds (Work Status Usage
+keeps it fresh); when it holds none, opening the page reads Claude usage once
+(`hooks/useQuotaReading.ts`).
+
+#### Why the row has no button that runs the command
+
+The login belongs to the machine OpenCode runs on. With a remote or paired
+machine it is unclear which terminal a button would open, so the page names the
+command and the user runs it where OpenCode runs.
+
 ### Policy-blocked MCP servers and skills
 
 OpenCode drops an MCP server or skill an `mcp.use` or `skill.use` deny names

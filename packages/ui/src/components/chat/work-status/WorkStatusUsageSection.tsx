@@ -46,7 +46,9 @@ const UsageProviderFold: React.FC<React.PropsWithChildren<{
   tooltip?: React.ReactNode;
   foldable: boolean;
   className?: string;
-}>> = ({ providerId, label, tooltip, foldable, className, children }) => {
+  onClick?: () => void;
+  ariaLabel?: string;
+}>> = ({ providerId, label, tooltip, foldable, className, onClick, ariaLabel, children }) => {
   const bodyId = React.useId();
   const touch = React.useContext(WorkStatusTouchContext);
   const sectionId = `usage:provider:${providerId}`;
@@ -60,7 +62,8 @@ const UsageProviderFold: React.FC<React.PropsWithChildren<{
         leading={<QuotaProviderLogo providerId={providerId} className="size-[0.8125rem] shrink-0 text-muted-foreground" tint />}
         label={label}
         tooltip={tooltip}
-        onClick={foldable ? () => setExpanded(sectionId, !expanded) : undefined}
+        onClick={foldable ? () => setExpanded(sectionId, !expanded) : onClick}
+        ariaLabel={foldable ? undefined : ariaLabel}
         expanded={foldable ? expanded : undefined}
         controlsId={foldable ? bodyId : undefined}
         value={foldable ? <Icon name={expanded ? 'arrow-down-s' : 'arrow-right-s'} className={cn(touch ? 'size-3.5' : 'size-[0.8125rem]', 'text-muted-foreground rtl:-scale-x-100')} /> : undefined}
@@ -79,13 +82,27 @@ const CompactProviderGroup: React.FC<{
   className?: string;
 }> = ({ group, resetList, displayMode, machine, onResetsSettled, className }) => {
   const { t } = useI18n();
+  const enterpriseLocked = useEnterpriseMode();
   const resets = resetList?.limitResets ?? [];
   const placement = placeLimitResets(group.rows, resets);
   const hasRows = group.rows.length > 0 || placement.unplaced.length > 0;
   const status = hasRows ? null : group.status;
+  const loginExpired = !hasRows && group.loginExpired !== null;
+  const expiredLabel = t('chat.workStatus.usageAccounts.expired');
+  const reconnectLabel = t(enterpriseLocked ? 'settings.providers.accounts.title' : 'chat.workStatus.usageAccounts.reconnect');
+  const reconnectAria = `${expiredLabel} ${reconnectLabel} · ${group.providerName}`;
+  const expiredText = <>{expiredLabel}{' '}<span className="underline underline-offset-2">{reconnectLabel}</span></>;
+  const reconnect = () => openProviderAccounts(group.loginExpired === 'claude-code' ? 'claude-agent' : undefined, machine);
+  const staleSince = hasRows ? group.staleSince : null;
   const source = group.accountSource ? accountSourceNames[group.accountSource] : null;
   const detail = group.accountLabel ?? source;
   const sourceHint = source && t(group.accountLabel ? 'chat.workStatus.usageSource.readFrom' : 'chat.workStatus.usageSource.unknownAccount', { source });
+  const staleHint = staleSince === null ? null : (
+    <span className="flex flex-col gap-0.5">
+      <span>{t('chat.workStatus.usageAccounts.sampledAt', { time: new Date(staleSince).toLocaleString(getCurrentIntlLocale()) })}</span>
+      {group.status ? <span>{group.status}</span> : null}
+    </span>
+  );
   const resetButton = (reset: UsageLimitReset) => (
     <UsageLimitResetButton
       key={`${reset.kind}-${reset.model ?? ''}`}
@@ -102,7 +119,14 @@ const CompactProviderGroup: React.FC<{
       providerId={group.providerId}
       className={className}
       foldable={hasRows}
-      label={status ? (
+      onClick={loginExpired ? reconnect : undefined}
+      ariaLabel={loginExpired ? reconnectAria : undefined}
+      label={loginExpired ? (
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 truncate text-foreground">{group.providerName}</span>
+          <span dir="auto" className="ms-auto max-w-[calc(100%-2rem)] shrink-0 truncate">{expiredText}</span>
+        </span>
+      ) : status ? (
         <span className="flex min-w-0 items-center gap-2">
           <span className="min-w-0 truncate text-foreground">{group.providerName}</span>
           <span dir="auto" className="ms-auto max-w-[calc(100%-2rem)] shrink-0 truncate">{status}</span>
@@ -113,15 +137,27 @@ const CompactProviderGroup: React.FC<{
           {detail ? (
             <span dir="auto" className="min-w-0 shrink-[9999] truncate">{detail}</span>
           ) : null}
+          {staleSince !== null ? (
+            <WorkStatusValue tone="warning">{t('chat.workStatus.usageAccounts.stale')}</WorkStatusValue>
+          ) : null}
         </span>
       )}
-      tooltip={status ?? (sourceHint ? (
+      tooltip={loginExpired ? `${expiredLabel} ${reconnectLabel}` : staleHint ?? status ?? (sourceHint ? (
         <span className="flex flex-col">
           {group.accountLabel ? <span dir="auto">{group.accountLabel}</span> : null}
           <span>{sourceHint}</span>
         </span>
       ) : group.accountLabel || (isExtensionQuotaProviderId(group.providerId) ? group.providerName : undefined))}
     >
+      {group.loginExpired !== null ? (
+        <WorkStatusRow
+          leading={<span aria-hidden className="size-[0.8125rem] shrink-0" />}
+          label={expiredText}
+          onClick={reconnect}
+          ariaLabel={reconnectAria}
+          muted
+        />
+      ) : null}
       <UsageRows
         providerId={group.providerId}
         rows={group.rows}
