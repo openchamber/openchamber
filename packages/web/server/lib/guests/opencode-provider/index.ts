@@ -257,6 +257,7 @@ export const createGuestOpenCodeProvider = ({ currentGuest, buildOpenCodeUrl, ge
     const abort = () => controller.abort();
     request.once('aborted', abort);
     response.once('close', abort);
+    let lastCheck: Promise<void> = Promise.resolve();
     const isApproved = async () => approved(await currentGuest(lease.guestId)) && leases.get(token) === lease && !controller.signal.aborted;
     try {
       if (!await isApproved()) {
@@ -270,13 +271,17 @@ export const createGuestOpenCodeProvider = ({ currentGuest, buildOpenCodeUrl, ge
       }
       const pathname = pathnameOf(url);
       const target = new URL(buildOpenCodeUrl(url, ''));
-      const verifyDelivery = async () => {
+      const checkDelivery = async () => {
         if (!await isApproved()) {
           throw new TransferFailure(403, 'NOT_GRANTED', 'OpenCode access is no longer approved.');
         }
         if (new URL(buildOpenCodeUrl(url, '')).origin !== target.origin) {
           throw new TransferFailure(502, 'OPENCODE_UNAVAILABLE', 'The host-selected OpenCode server changed during the transfer.');
         }
+      };
+      const verifyDelivery = () => {
+        lastCheck = checkDelivery();
+        return lastCheck;
       };
       const headers = { accept: request.headers.accept ?? '*/*', ...getOpenCodeAuthHeaders() };
       const transport = target.protocol === 'https:' ? https : http;
@@ -328,10 +333,11 @@ export const createGuestOpenCodeProvider = ({ currentGuest, buildOpenCodeUrl, ge
       }
     } finally {
       controller.abort();
-      hold(0);
       lease.calls.delete(controller);
       request.off('aborted', abort);
       response.off('close', abort);
+      await lastCheck.catch(() => {});
+      hold(0);
     }
   };
 

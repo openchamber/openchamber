@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import http from 'node:http';
 import { once } from 'node:events';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { gzipSync } from 'node:zlib';
 
 import { OpenCode } from '@opencode/client';
@@ -24,7 +25,7 @@ const listen = async (handler) => {
   return `http://127.0.0.1:${server.address().port}`;
 };
 
-const fixture = async (handler) => {
+const fixture = async (handler, beforeLookup = async () => {}) => {
   const requests = [];
   const source = await listen(async (req, res) => {
     let text = '';
@@ -37,7 +38,10 @@ const fixture = async (handler) => {
   let selected = source;
   let guest = { service: { provides: ['opencode'] }, capabilityGrants: ['service', 'opencode'] };
   const provider = createGuestOpenCodeProvider({
-    currentGuest: async () => guest,
+    currentGuest: async (guestId) => {
+      await beforeLookup(guestId);
+      return guest;
+    },
     buildOpenCodeUrl: (path) => `${selected}${path}`,
     getOpenCodeAuthHeaders: () => ({ Authorization: 'Basic host-secret' }),
   });
@@ -52,9 +56,40 @@ const fixture = async (handler) => {
 };
 
 /** Resolves on the headers with the body unread, so delivery stays pending on the provider's side. */
-const openUnread = (f, path) => new Promise((resolve, reject) => {
-  http.get(`${f.baseUrl}${path}`, { headers: f.headers, agent: false }, resolve).once('error', reject);
+const openUnread = (f, path, headers = f.headers) => new Promise((resolve, reject) => {
+  http.get(`${f.baseUrl}${path}`, { headers, agent: false }, resolve).once('error', reject);
 });
+
+const fullBody = Buffer.alloc(GUEST_REQUEST_RESPONSE_MAX, 0x61);
+
+/**
+ * The system's socket buffers can take a whole unread answer, which ends its delivery. Holding the
+ * access check before a chunk keeps the read open instead, whatever the size of those buffers.
+ */
+const pausableFixture = async (handler) => {
+  const paused = new Map();
+  const pause = (guestId) => paused.set(guestId, { waiting: Promise.withResolvers(), resumed: Promise.withResolvers() });
+  const resume = (guestId) => {
+    paused.get(guestId).resumed.resolve();
+    paused.delete(guestId);
+  };
+  const f = await fixture((req, res) => handler(req, res, pause), async (guestId) => {
+    await nextTurn();
+    paused.get(guestId)?.waiting.resolve();
+    await paused.get(guestId)?.resumed.promise;
+  });
+  const openPaused = async (guestId) => {
+    await f.provider.environmentFor({ guestId, token: guestId });
+    const response = await openUnread(f, '/api/session/ses_full/message', { Authorization: `Bearer ${guestId}` });
+    pause(guestId);
+    return { response, resume: () => resume(guestId) };
+  };
+  const waitsInCheck = async (guestId) => {
+    while (!paused.has(guestId)) await nextTurn();
+    await paused.get(guestId).waiting.promise;
+  };
+  return { ...f, openPaused, resume, waitsInCheck };
+};
 
 const drain = async (response) => {
   let bytes = 0;
@@ -517,22 +552,25 @@ describe('host-selected OpenCode provider', () => {
   });
 
   test('refuses finite reads over the shared buffer allowance and gives the room back', async () => {
-    const body = Buffer.alloc(GUEST_REQUEST_RESPONSE_MAX, 0x61);
-    const f = await fixture((req, res) => {
+    const f = await pausableFixture((req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' });
       if (req.url === '/api/session/active') return res.end('{"data":{}}');
       if (req.url === '/api/session/ses_big') return res.end(Buffer.alloc(GUEST_REQUEST_RESPONSE_MAX + 1));
-      if (req.url === '/api/session/ses_cut') return res.write(body.subarray(1), () => res.socket.destroy());
-      res.end(body);
+      if (req.url === '/api/session/ses_cut') return res.write(fullBody.subarray(1), () => res.socket.destroy());
+      res.end(fullBody);
     });
     const fill = async () => {
       const open = [];
-      for (let index = 0; index < 16; index += 1) open.push(await openUnread(f, '/api/session/ses_full/message'));
-      expect(open.map((response) => response.statusCode)).toEqual(Array(16).fill(200));
+      for (let index = 0; index < 16; index += 1) open.push(await f.openPaused(`reader-${index}`));
+      expect(open.map(({ response }) => response.statusCode)).toEqual(Array(16).fill(200));
       const refused = await fetch(`${f.baseUrl}/api/session/active`, { headers: f.headers });
       expect(refused.status).toBe(503);
       expect((await refused.json()).error.code).toBe('TOO_MANY_READS');
       return open;
+    };
+    const cancel = ({ response, resume }) => {
+      response.destroy();
+      resume();
     };
 
     // Failed reads hold nothing afterwards, or the first fill would not fit.
@@ -540,11 +578,39 @@ describe('host-selected OpenCode provider', () => {
       expect((await fetch(`${f.baseUrl}${path}`, { headers: f.headers })).status).toBe(502);
     }
     const [cancelled, ...rest] = await fill();
-    cancelled.destroy();
-    for (const response of rest) expect(await drain(response)).toEqual({ bytes: body.length, complete: true });
+    cancel(cancelled);
+    for (const { response, resume } of rest) {
+      resume();
+      expect(await drain(response)).toEqual({ bytes: fullBody.length, complete: true });
+    }
     expect((await fetch(`${f.baseUrl}/api/session/active`, { headers: f.headers })).status).toBe(200);
 
-    for (const response of await fill()) response.destroy();
+    for (const read of await fill()) cancel(read);
+  });
+
+  test('keeps the share of a revoked read while its access check still holds the buffer', async () => {
+    const f = await pausableFixture((req, res, pause) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      if (req.url !== '/api/session/ses_held') return res.end(fullBody);
+      pause('revoked');
+      res.write('a');
+    });
+    for (let index = 0; index < 15; index += 1) await f.openPaused(`reader-${index}`);
+    const fullRead = async () => {
+      const response = await fetch(`${f.baseUrl}/api/session/ses_full`, { headers: f.headers });
+      await response.arrayBuffer();
+      return response.status;
+    };
+
+    await f.provider.environmentFor({ guestId: 'revoked', token: 'revoked' });
+    const revoked = fetch(`${f.baseUrl}/api/session/ses_held`, { headers: { Authorization: 'Bearer revoked' } });
+    await f.waitsInCheck('revoked');
+    f.provider.revokeGuest('revoked');
+    expect((await revoked).status).toBe(403);
+    expect(await fullRead()).toBe(503);
+
+    f.resume('revoked');
+    while (await fullRead() !== 200) await nextTurn();
   });
 
   test('answers 502 when upstream disconnects mid-body instead of returning truncated JSON', async () => {
