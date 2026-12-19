@@ -136,7 +136,7 @@
     "tailwindcss": "^4.0.0",
     "tsx": "^4.20.6",
     "tw-animate-css": "^1.3.8",
-    "typescript": "~7.0.2",
+    "typescript": "~7.1.0",
     "vite": "^7.3.2",
     "vite-plugin-pwa": "^2.0.0",
     "vitest": "^4.1.4",
