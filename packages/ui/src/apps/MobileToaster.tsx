@@ -5,8 +5,8 @@ import { Toaster } from '@/components/ui/sonner';
 const TOP_OFFSET = 'calc(var(--oc-safe-area-top, 0px) + var(--oc-visual-viewport-offset-top, 0px) + 16px)';
 const MOBILE_OFFSET = {
   top: TOP_OFFSET,
-  left: 'calc(var(--oc-safe-area-left, 0px) + 16px)',
-  right: 'calc(var(--oc-safe-area-right, 0px) + 16px)',
+  left: 'calc(var(--oc-safe-area-left, 0px) + max(16px, var(--oc-window-controls-left, 0px)))',
+  right: 'calc(var(--oc-safe-area-right, 0px) + max(16px, var(--oc-window-controls-right, 0px)))',
 };
 
 // external: #3763 iOS Safari pans the visual viewport over the keyboard; the toaster offset tracks that pan on its wrapper to avoid restyling the chat.

@@ -153,7 +153,7 @@ export const MobileFullscreenSurface: React.FC<MobileFullscreenSurfaceProps> = (
         'flex flex-col bg-background text-foreground',
         isDialog
           ? 'h-[min(88dvh,860px)] w-full max-w-[720px] overflow-hidden rounded-2xl border border-edge shadow-[0_24px_64px_rgb(0_0_0_/_0.32)]'
-          : 'oc-keyboard-inset-surface oc-bottom-safe-surface oc-side-safe-area fixed inset-0 z-50',
+          : 'oc-keyboard-inset-surface oc-bottom-safe-surface oc-side-safe-area oc-window-top fixed inset-0 z-50',
       )}
       style={isDialog ? {
         opacity: entered ? 1 : 0,
@@ -205,7 +205,7 @@ export const MobileFullscreenSurface: React.FC<MobileFullscreenSurfaceProps> = (
           {trailing ? <div className="flex shrink-0 items-center gap-1.5">{trailing}</div> : null}
         </header>
       ) : null}
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div className={cn('min-h-0 flex-1 overflow-hidden', !headerless && 'oc-below-window-top')}>
         {contentReady ? (
           <div className="h-full" style={{ animation: 'oc-surface-content-in 200ms ease-out' }}>
             {children}

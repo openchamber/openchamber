@@ -538,6 +538,36 @@
   padding-right: var(--oc-safe-area-right, 0px);
 }
 
+/* iPadOS draws the window buttons of a windowed app over its top corner, inside
+   the safe area. The iOS shell publishes the room they take on each side
+   (--oc-window-controls-*, 0 in full screen and on iPhone), and the header row
+   that sits in that corner steps aside. Only such a row may: a surface that
+   reaches the top of the window is .oc-window-top, one column of several drops
+   the corner its neighbour holds, and a header further down
+   (.oc-below-window-top) keeps its plain padding. The buttons are on a
+   physical side, so the padding is too. */
+.oc-header-row {
+  padding-left: max(0.5rem, var(--oc-corner-left, 0px));
+  padding-right: max(0.5rem, var(--oc-corner-right, 0px));
+}
+
+.oc-window-top {
+  --oc-corner-left: var(--oc-window-controls-left, 0px);
+  --oc-corner-right: var(--oc-window-controls-right, 0px);
+}
+
+.oc-window-top-no-start:dir(ltr),
+.oc-window-top-no-end:dir(rtl),
+.oc-below-window-top {
+  --oc-corner-left: 0px;
+}
+
+.oc-window-top-no-start:dir(rtl),
+.oc-window-top-no-end:dir(ltr),
+.oc-below-window-top {
+  --oc-corner-right: 0px;
+}
+
 /* Phone toasts between their two side offsets. Sonner's narrow-screen CSS sizes
    the toast as the viewport minus twice the left offset, so it cannot keep
    clear of an inset on one side only, such as the status bar column of

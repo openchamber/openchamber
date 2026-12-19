@@ -503,7 +503,7 @@ export const ImagePreviewPhone: React.FC<ImagePreviewProps> = ({ popup, editor, 
                         ref={headerRef}
                         data-image-title-row=""
                         inert={chromeHidden}
-                        className={cn('absolute inset-x-0 top-0 bg-background pt-[var(--oc-safe-area-top)]', chromeClass)}
+                        className={cn('oc-window-top absolute inset-x-0 top-0 bg-background pt-[var(--oc-safe-area-top)]', chromeClass)}
                     >
                         <div className={MOBILE_HEADER_CLASS}>
                             <button type="button" className={MOBILE_HEADER_BUTTON_CLASS} aria-label={t('chat.toolOutputDialog.image.closeAria')} onClick={close}>
