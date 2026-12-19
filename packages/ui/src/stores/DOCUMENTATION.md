@@ -1669,6 +1669,7 @@ After meaningful Git/PR store changes, verify manually:
 - Pin intent can precede creation of its tab and remains transient. Moving a tab or sending pins a preview. Multi-run members reuse their shared tab slot without changing its preview state. Apart from that slot, opening, pinning, dragging or moving a tab never closes another pinned tab.
 - Multi-run lanes receive standing project context like ordinary sends. A lane's goal starts before its prompt; goal failure leaves it unstarted, and prompt failure stops that goal because a goal without a turn never settles and blocks auto-fusion. A failed unpopulated checkout is removed with its branch.
 - A folded work has no selectable child rows, so range selection cannot include its hidden sessions. A selected session shown in another scope toggles the same session off.
+- The composer's snippets belong to the server that owns the open chat, the one Settings opens on. The composer reads the session's directory first. A runtime switch, or a chat on another machine, drops the list and retires the reads still running, so a server that does not answer shows no snippets instead of someone else's.
 - Snippet registry authority expires with its directory's load cache because files can change outside this client. Only a complete fresh list can rule out expansion locally. Post-mutation reads bypass pre-mutation requests, and retired callers receive the replacement list. Rename and move update list and editor selection together.
 
 ### Git and linked-item caches

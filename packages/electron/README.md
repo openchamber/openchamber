@@ -130,6 +130,16 @@ receiving the headers of a remote startup host. Main answers with the asking
 window's own headers, so a window opened for another host never receives the
 main window's.
 
+A window can switch to another server in place, without a new document. A later
+reload (an instance update ends with one) then boots on the server the renderer
+last reported, not the one the window was created for
+(`bootRuntimeForWindow` in `background-window-close.mjs`). The globals the
+preload exposes keep the headers of the server the window was created for, so
+the renderer takes its credentials only from main's answer and never falls back
+to them. A window of a paired host has no address until its relay is up. Until
+then main answers with the local server, not the one the app started on, because
+the renderer already sends that host's credentials to the address it gets.
+
 A launch runs one startup. The tray, a second launch, a deep link, a shortcut or
 macOS `activate` can ask for a window while that startup still runs, and
 `openMainWindow` then waits for it. Resolving next to it would call `main()` of

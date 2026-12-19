@@ -67,12 +67,12 @@ export const isRuntimeConfigFrame = (frame) => {
   }
 };
 
-export const readPackagedWindowRuntimeConfig = (frame, senderWindow, state, isServerServiceEnabled) => {
+export const readPackagedWindowRuntimeConfig = (frame, senderWindow, state, isServerServiceEnabled, windowConfig = senderWindow?.__ocRuntimeConfig) => {
   if (!isRuntimeConfigFrame(frame)) return null;
-  const windowConfig = senderWindow?.__ocRuntimeConfig;
+  const fallbackUrl = windowConfig?.relayHostId ? state.sidecarUrl || PACKAGED_UI_ORIGIN : state.apiBaseUrl || state.sidecarUrl || '';
   return {
     localOrigin: state.localOrigin || state.sidecarUrl || '',
-    apiBaseUrl: windowConfig?.apiBaseUrl || state.apiBaseUrl || state.sidecarUrl || '',
+    apiBaseUrl: windowConfig?.apiBaseUrl || fallbackUrl,
     localServerStarted: Boolean(state.sidecarUrl),
     clientToken: windowConfig ? windowConfig.clientToken || '' : state.clientToken || '',
     requestHeaders: sanitizeRuntimeRequestHeaders(windowConfig?.requestHeaders || {}),

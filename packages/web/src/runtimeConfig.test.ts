@@ -5,6 +5,7 @@ vi.mock('@openchamber/ui/lib/runtime-auth', () => ({
   getRuntimeExtraHeadersSync: vi.fn(() => ({})),
   refreshLocalRuntimeUrlAuthToken: vi.fn(() => Promise.resolve()),
   refreshRuntimeUrlAuthToken: vi.fn(() => Promise.resolve()),
+  setRuntimeAuthEndpoint: vi.fn(),
   setRuntimeBearerToken: vi.fn(),
   setRuntimeExtraHeaders: vi.fn(),
 }));
@@ -25,6 +26,7 @@ vi.mock('@openchamber/ui/lib/runtime-url', () => ({ configureRuntimeUrlResolver:
 vi.mock('@openchamber/ui/lib/opencode/client', () => ({ opencodeClient: { reconnectToRuntimeBaseUrl: vi.fn() } }));
 vi.mock('./api', () => ({ createWebAPIs: vi.fn() }));
 
+import { setRuntimeAuthEndpoint } from '@openchamber/ui/lib/runtime-auth';
 import { initializeRuntimeEndpoint } from '@openchamber/ui/lib/runtime-switch';
 import { restoreDesktopRelayRuntime } from '@openchamber/ui/lib/desktopRelayRestore';
 import { createConfiguredWebAPIs, readRuntimeBootstrapConfig } from './runtimeConfig';
@@ -163,9 +165,11 @@ describe('createConfiguredWebAPIs', () => {
     const current = makeWindow();
     current.__OPENCHAMBER_API_BASE_URL__ = 'https://old.example';
     current.__OPENCHAMBER_RUNTIME_KEY__ = 'host:old';
+    current.__OPENCHAMBER_RUNTIME_HEADERS__ = { 'X-Old': 'old-secret' };
     current.__OPENCHAMBER_WINDOW_RUNTIME__ = {
       apiBaseUrl: 'https://switched.example/prefix',
       clientToken: '',
+      requestHeaders: {},
       localOrigin: '',
       relayHostId: '',
       runtimeKey: 'host:switched',
@@ -178,6 +182,10 @@ describe('createConfiguredWebAPIs', () => {
     expect(initializeRuntimeEndpoint).toHaveBeenCalledWith({
       apiBaseUrl: 'https://switched.example/prefix',
       runtimeKey: 'host:switched',
+    });
+    // Naming the endpoint is what stops the fallback to the injected headers of the old server.
+    expect(setRuntimeAuthEndpoint).toHaveBeenCalledWith({
+      apiBaseUrl: 'https://switched.example/prefix', clientToken: '', requestHeaders: {}, runtimeChanged: false,
     });
     expect(restoreDesktopRelayRuntime).not.toHaveBeenCalled();
   });

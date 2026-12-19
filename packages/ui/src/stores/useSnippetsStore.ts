@@ -6,6 +6,7 @@ import { runtimeFetch } from '@/lib/runtime-fetch';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 import { captureSettingsDirectory, settingsTarget, useSettingsTarget } from '@/lib/settings/machine-target';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isSameUpstream } from '@/lib/locations/location';
@@ -51,6 +52,7 @@ interface SnippetsStore {
   previewSnippet: (content: string) => Promise<string>;
   getSnippetByName: (name: string) => Snippet | undefined;
   invalidateRegistry: () => void;
+  resetForRuntimeSwitch: () => void;
 }
 
 const writeFailure = (status: number): SnippetWriteResult => ({ ok: false, reason: status === 409 ? 'taken' : 'failed' });
@@ -73,6 +75,8 @@ const namesKnownSnippet = (text: string, snippets: readonly Snippet[]): boolean 
 
 const getRequestDirectory = (): string | null => {
   try {
+    const sessionDirectory = useSessionUIStore.getState().currentSessionDirectory;
+    if (sessionDirectory?.trim()) return sessionDirectory.trim();
     const currentDirectory = useDirectoryStore.getState().currentDirectory;
     if (currentDirectory?.trim()) return currentDirectory.trim();
     const clientDir = opencodeClient.getDirectory();
@@ -100,8 +104,9 @@ const requestExpansion = async (directory: string | null, body: { text: string }
 function createSnippetsStore(directoryOf: () => string | null, afterWrite?: (directory: string | null) => void, hasCheckout?: () => boolean) {
   let lastLoadedAt = 0;
   let registryGeneration = 0;
-  let loadInFlight: { generation: number; promise: Promise<boolean> } | null = null;
+  let loadInFlight: { generation: number; directory: string | null; promise: Promise<boolean> } | null = null;
   let registryDirectory: string | null | undefined;
+  let listedDirectory: string | null = null;
   const isRegistryCurrent = (directory: string | null) =>
     registryDirectory === directory && Date.now() - lastLoadedAt < SNIPPETS_LOAD_CACHE_TTL_MS;
   const invalidateRegistry = () => {
@@ -121,6 +126,11 @@ function createSnippetsStore(directoryOf: () => string | null, afterWrite?: (dir
       setEditorDraft: (editorDraft) => set({ editorDraft }),
       quickCreate: null,
       invalidateRegistry,
+      resetForRuntimeSwitch: () => {
+        invalidateRegistry();
+        loadInFlight = null;
+        set({ snippets: [], isLoading: false, quickCreate: null });
+      },
 
       setSelectedSnippet: (name) => set((state) => name === state.selectedSnippetName ? state : { selectedSnippetName: name, editorDraft: null }),
       setSnippetDraft: (draft) => set({ snippetDraft: draft }),
@@ -137,11 +147,16 @@ function createSnippetsStore(directoryOf: () => string | null, afterWrite?: (dir
           return false;
         }
         if (get().snippets.length > 0 && isRegistryCurrent(directory)) return true;
-        if (loadInFlight?.generation === registryGeneration) return loadInFlight.promise;
+        if (loadInFlight?.generation === registryGeneration) {
+          if (loadInFlight.directory === directory) return loadInFlight.promise;
+          invalidateRegistry();
+        }
 
         const generation = registryGeneration;
         const request = (async (): Promise<boolean> => {
           set({ isLoading: true });
+          if (!isSameUpstream(listedDirectory, directory)) set({ snippets: [] });
+          listedDirectory = directory;
           try {
             const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
             const response = await runtimeFetch(`/api/config/snippets${queryParams}`, {
@@ -163,7 +178,7 @@ function createSnippetsStore(directoryOf: () => string | null, afterWrite?: (dir
           }
         })();
 
-        const entry = { generation, promise: request };
+        const entry = { generation, directory, promise: request };
         loadInFlight = entry;
         try {
           return await request;
