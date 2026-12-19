@@ -4,7 +4,8 @@ import { Perf } from "openchamber-native";
 
 import { openSessionLink } from "@/lib/router/openSessionFromRoute";
 import { useUIStore } from "@/stores/useUIStore";
-import { useGuestSelectionActions } from "./live-selection";
+import { createTranscriptSelection, liveSelectionMenuProps, useGuestSelectionActions } from "./live-selection";
+import { TextSelectionMenu } from "../ui/text-selection-menu";
 
 import { select } from "../state/bind";
 import { subscribeRuntimeEndpointChanged } from "../state/runtime-switch";
@@ -130,14 +131,11 @@ export function Transcript(props: {
     else void openSessionLink(sessionId, null);
   };
   const guests = props.selectionMenu ? useGuestSelectionActions() : null;
-  const selectionMenu = props.selectionMenu && guests
-    ? {
-      sessionId: () => store.session()?.id ?? null,
-      directory: () => store.session()?.directory || null,
-      messageOf: store.ownerOfPart,
-      guests,
-    }
-    : undefined;
+  const selection = guests ? createTranscriptSelection(store) : undefined;
+  effect(() => {
+    store.session()?.id;
+    untracked(() => selection?.forget());
+  });
   const uiBlockSession = () => store.session()?.id ?? null;
   const uiBlockDirectory = () => store.session()?.directory || null;
   const uiBlocks: LiveUiBlocks = {
@@ -191,6 +189,7 @@ export function Transcript(props: {
     pinned: props.pinEnd,
   });
   cleanup(follow.dispose);
+  const viewport = signal<ListRef | null>(null);
   effect(() => {
     store.busy();
     untracked(follow.runningChanged);
@@ -419,6 +418,7 @@ export function Transcript(props: {
   const onScroll = (event: ScrollEvent) => {
     if (store.rows().length > 0) follow.scrolled({ offset: event.offset.y, content: event.contentSize.height, viewport: event.size.height });
     reportScrolled(event);
+    selection?.scrolled();
     if (history) nearStart.set(event.offset.y < event.size.height * HISTORY_REACH_VIEWPORTS);
     props.onContentHeight?.(event.contentSize.height);
     if (props.onView && store.rows().length > 0) track();
@@ -428,13 +428,27 @@ export function Transcript(props: {
   // The opaque background lets Chromium scroll the list on the compositor
   // at 1x and keep LCD text (patches/nsh/web-compositor-scroll.md).
   return (
+    <>
+    {selection && guests ? (
+      <TextSelectionMenu
+        {...liveSelectionMenuProps(() => store.session()?.id ?? null, () => store.session()?.directory || null)}
+        selectionActions={guests.actions()}
+        runSelectionAction={guests.run}
+        containerRef={viewport}
+        readingKey={selection.answer() ?? ""}
+        textSelection={selection.driver}
+      />
+    ) : null}
+    <View ref={selection?.within} class="min-h-0 flex-1" selectable={selection !== undefined} onSelectionChange={selection?.observe}>
     <List
+      keptIndices={selection?.held()}
       onLayout={({ bounds }) => {
         if (props.expandTables) viewportWidth.set(bounds.size.width);
         follow.grew();
       }}
       ref={(node: ListRef) => {
         list = node;
+        viewport.set(node);
         props.onView?.(view);
       }}
       each={store.list()}
@@ -521,7 +535,7 @@ export function Transcript(props: {
                 sessionID={() => store.session()?.id ?? ""} openSession={props.openSession} onToggle={() => toggle(r(), () => store.toggle(r()))} />
             )}</If>
             <If when={asReasoning(row())}>{(r) => <ReasoningRow row={r} onToggle={() => toggle(r(), () => store.toggle(r()))} />}</If>
-            <If when={asText(row())}>{(r) => <TextRow row={r} phone={props.phone} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} onSelect={store.select} selectionMenu={selectionMenu} uiBlocks={uiBlocks}
+            <If when={asText(row())}>{(r) => <TextRow row={r} phone={props.phone} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} onSelect={selection ? undefined : store.select} selected={selection} uiBlocks={uiBlocks}
               selection={props.selectionOf && r().opensAnswer ? () => props.selectionOf?.({ kind: "answer", turnId: r().turnId }) ?? null : undefined} />}</If>
             <If when={asNotice(row())}>{(r) => <NoticeRow row={r} openSession={openNoticeSession} />}</If>
             <If when={asPage(row())}>{(r) => (
@@ -545,5 +559,7 @@ export function Transcript(props: {
         </View>
       )}
     </List>
+    </View>
+    </>
   );
 }

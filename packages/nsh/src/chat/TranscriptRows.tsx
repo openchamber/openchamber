@@ -39,9 +39,8 @@ import { getToolMetadata } from "@/lib/toolHelpers";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import { getRelativePath } from "@/components/chat/message/parts/toolRow/toolPaths";
 import UserContextPart from "../ui/parts-user-context-part";
-import { TextSelectionMenu } from "../ui/text-selection-menu";
 
-import { createPartSelection, liveSelectionMenuProps, type GuestSelectionActions } from "./live-selection";
+import type { TranscriptSelection } from "./live-selection";
 import type { LiveUiBlocks } from "./live-ui-block";
 import { ChatPartText, type TranscriptTableExpansion } from "./part-text";
 import type { PromptContext } from "./message-contexts";
@@ -636,50 +635,33 @@ export function ReasoningRow(props: { row: () => Of<"reasoning">; onToggle: () =
   );
 }
 
-export type TextRowSelectionMenu = {
-  sessionId: () => string | null;
-  directory: () => string | null;
-  messageOf: (partId: string) => string | undefined;
-  guests: GuestSelectionActions;
-};
-
 export function TextRow(props: {
   row: () => Of<"text">;
   /** The phone transcript: the answer takes the mobile web's 16/26 prose. */
   phone?: boolean;
   tableExpansion?: TranscriptTableExpansion;
   search?: PartSearchStore;
-  onSelect: (text: string) => void;
-  /** Mounts React's TextSelectionMenu over the answer's text: Comment, Ask, Add to chat. */
-  selectionMenu?: TextRowSelectionMenu;
+  onSelect?: (text: string) => void;
   /** Draws the answer's UI blocks (openui-lang fences) and delivers their answers. */
   uiBlocks?: LiveUiBlocks;
   /** The gutter checkbox on the answer's opening text while the transcript selects messages. */
   selection?: () => RowSelection | null;
+  selected?: TranscriptSelection;
 }) {
-  const box = signal<ViewRef | null>(null);
-  const menu = props.selectionMenu;
-  const messageId = () => menu?.messageOf(props.row().partId) ?? null;
-  const selection = menu ? createPartSelection(messageId) : null;
+  const view = signal<ViewRef | null>(null);
+  effect(() => {
+    const node = view();
+    const key = props.row().key;
+    if (node && props.selected?.anchorKey() === key) untracked(() => props.selected?.followAnchor(key, node));
+  });
   const result = computed(() => {
     const row = props.row();
     const source = row.live ? null : NativeTranscript.finalizedResultSource(row.partId);
     return source ? parseGeneratedJsonResult(source) : null;
   });
   return (
-    <View ref={box.set} class="relative my-1" style={indent(props.row().depth)}>
+    <View ref={(node: ViewRef) => view.set(node)} class="relative my-1" style={indent(props.row().depth)}>
       <SelectionMark kind="answer" selection={props.selection} />
-      {menu && selection ? (
-        <TextSelectionMenu
-          {...liveSelectionMenuProps(menu.sessionId, menu.directory)}
-          selectionActions={menu.guests.actions()}
-          runSelectionAction={menu.guests.run}
-          testID={`selection-menu-${props.row().partId}`}
-          containerRef={box}
-          readingKey={messageId() ?? props.row().partId}
-          textSelection={selection.driver}
-        />
-      ) : null}
       <If when={result()} else={
         <ChatPartText
           partId={props.row().partId}
@@ -688,10 +670,7 @@ export function TextRow(props: {
           tableExpansion={props.row().depth === 0 ? props.tableExpansion : undefined}
           search={props.search}
           uiBlocks={props.uiBlocks ? { blocks: props.uiBlocks, settled: () => !props.row().live } : undefined}
-          onSelect={(text, rect) => {
-            props.onSelect(text);
-            selection?.report(text, rect);
-          }}
+          onSelect={props.onSelect}
         />
       }>
         {(value) => <GeneratedJsonResultCard result={value()} testID="generated-json-result" />}
@@ -719,7 +698,7 @@ export function FooterRow(props: { row: () => Of<"footer">; directory?: () => st
           testID={`transcript-turn-${props.row().messageId}`}
         />
       )}</If>
-      <View class="mt-2 mb-1 pb-2">
+      <View class="mt-2 mb-1 select-none pb-2">
         {/* React's footer keeps its changed-files row mounted under the facts row, so its column
             always spends the 1.5 gap on it; with no row here the footer would stand 6px shorter. */}
         <View class="mb-1.5 min-w-0 flex-row items-center gap-3">

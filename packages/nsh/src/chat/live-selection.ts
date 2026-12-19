@@ -1,4 +1,6 @@
 import type { GuestActionItem } from "@openchamber/sdk";
+import { computed, signal, untracked } from "nsh";
+import type { ListProps, ViewRef } from "nsh";
 
 import { focusChatInput } from "@/components/chat/composer/editor/dom";
 import { useGuestActions } from "@/hooks/useGuestSurfaces";
@@ -18,6 +20,7 @@ import { useHook } from "../state/hooks/use-hook";
 import { getRuntimeKey } from "../state/runtime-switch";
 import type { NativeTextSelection, TextSelectionEvent, TextSelectionMenuProps, TextSelectionRect } from "../ui/text-selection-menu";
 import { useProjectContextStore } from "./project-context";
+import type { Row } from "./rows";
 
 /** Copied from React's `components/chat/message/selectionMarkdown` (which reads the DOM): the selection as a fenced Markdown block. */
 export const wrapMarkdownSelectionForChat = (markdown: string): string => {
@@ -54,8 +57,116 @@ export function createPartSelection(messageId: () => string | null) {
     current = text ? { text, rect } : null;
     listener?.({ type: "selection", text, markdownText: text, rect, messageId: messageId() });
   };
-  return { driver, report };
+  const moveTo = (rect: TextSelectionRect) => {
+    if (!current) return;
+    current = { ...current, rect };
+    listener?.({ type: "moved" });
+  };
+  return { driver, report, moveTo };
 }
+
+type SelectionChange = Parameters<NonNullable<ListProps<Row>["onSelectionChange"]>>[0];
+type SelectedTranscript = {
+  rows: () => readonly Row[];
+  indexOfRowKey: (anchor: { rowKey: string }) => number | undefined;
+  messageOfRow: (row: Row) => string | undefined;
+  select: (text: string) => void;
+};
+
+const NO_ROWS: number[] = [];
+const NO_RECT: TextSelectionRect = { left: 0, top: 0, width: 0, height: 0 };
+
+export function createTranscriptSelection(store: SelectedTranscript) {
+  const ends = signal<{ anchor: string; focus: string } | null>(null);
+  const answer = signal<string | null>(null);
+  const menu = createPartSelection(() => untracked(answer));
+  const held = computed(() => {
+    const selected = ends();
+    if (!selected) return NO_ROWS;
+    const first = store.indexOfRowKey({ rowKey: selected.anchor });
+    const last = store.indexOfRowKey({ rowKey: selected.focus });
+    if (first === undefined || last === undefined) return NO_ROWS;
+    const from = Math.min(first, last);
+    return Array.from({ length: Math.abs(last - first) + 1 }, (_row, at) => from + at);
+  });
+  const answerOf = (selected: { anchor: string; focus: string }): string | null => {
+    const messages = [selected.anchor, selected.focus].map((rowKey) => {
+      const row = store.rows()[store.indexOfRowKey({ rowKey }) ?? -1];
+      return row?.kind === "text" ? store.messageOfRow(row) : undefined;
+    });
+    return messages[0] !== undefined && messages[0] === messages[1] ? messages[0] : null;
+  };
+  const anchorKey = computed(() => (answer() === null ? null : ends()?.anchor ?? null));
+  let anchorRow: { key: string; view: ViewRef } | null = null;
+  let reported: TextSelectionRect | null = null;
+  let placed: { view: ViewRef; rect: TextSelectionRect; y: number } | null = null;
+  let reading = 0;
+  let area: ViewRef | null = null;
+  let edges: { top: number; bottom: number } | null = null;
+  const readAnchor = (view: ViewRef, then: (y: number) => void) => {
+    const ticket = ++reading;
+    void Promise.all([view.measure(), area?.measure()]).then(([box, around]) => {
+      if (ticket !== reading) return;
+      edges = around ? { top: around.pagePosition.y, bottom: around.pagePosition.y + around.bounds.size.height } : null;
+      if (box) then(box.pagePosition.y);
+    });
+  };
+  const place = () => {
+    const rect = reported;
+    const row = anchorRow;
+    if (!rect || !row || row.key !== untracked(anchorKey)) return;
+    readAnchor(row.view, (y) => {
+      placed = { view: row.view, rect, y };
+      menu.moveTo(rect);
+    });
+  };
+  const followAnchor = (key: string, view: ViewRef) => {
+    anchorRow = { key, view };
+    place();
+  };
+  const scrolled = () => {
+    const from = placed;
+    if (!from) return;
+    readAnchor(from.view, (y) => menu.moveTo({ ...from.rect, top: from.rect.top + y - from.y }));
+  };
+  const forget = () => {
+    reading += 1;
+    placed = null;
+    reported = null;
+    ends.set(null);
+    answer.set(null);
+    store.select("");
+    menu.report("", NO_RECT);
+  };
+  const observe = ({ text, anchor, focus, dragging, pageBounds }: SelectionChange) => {
+    if (!text) {
+      if (!dragging) forget();
+      return;
+    }
+    const previous = untracked(ends);
+    const start = anchor?.key ?? previous?.anchor ?? focus?.key;
+    const end = focus?.key ?? previous?.focus ?? start;
+    if (start === undefined || end === undefined) return;
+    if (previous?.anchor !== start || previous.focus !== end) ends.set({ anchor: start, focus: end });
+    if (dragging || !pageBounds) return;
+    store.select(text);
+    const owner = untracked(() => answerOf({ anchor: start, focus: end }));
+    answer.set(owner);
+    const { origin, size } = pageBounds;
+    const rect = owner === null ? NO_RECT : { left: origin.x, top: origin.y, width: size.width, height: size.height };
+    menu.report(owner === null ? "" : text, rect);
+    placed = null;
+    reported = owner === null ? null : rect;
+    place();
+  };
+  const driver: NativeTextSelection = { ...menu.driver, boundary: () => edges };
+  const within = (view: ViewRef) => {
+    area = view;
+  };
+  return { driver, answer, held, observe, forget, anchorKey, followAnchor, scrolled, within };
+}
+
+export type TranscriptSelection = ReturnType<typeof createTranscriptSelection>;
 
 /**
  * What React's TextSelectionMenu reads from its stores, for the live transcript: Comment adds a

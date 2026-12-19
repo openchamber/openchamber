@@ -6,7 +6,7 @@ import { Icon } from "./icon";
 
 export function ChatHistoryHeader(props: { shown: boolean; loading: boolean; onLoadOlder: () => void; testID?: string; buttonTestID?: string }) {
   return (
-    <View testID={props.testID} class="h-12 items-center pt-3 pb-1">
+    <View testID={props.testID} class="h-12 select-none items-center pt-3 pb-1">
       {props.shown ? (
         <Button
           testID={props.buttonTestID}

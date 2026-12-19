@@ -1,0 +1,359 @@
+--- a/crates/nsh-platform-web/src/browser/engine.rs
++++ b/crates/nsh-platform-web/src/browser/engine.rs
+@@ -4,6 +4,8 @@
+ use nsh_core::{
+     EventKind, EventPayload, NodeId, Op,
+     element::{JsEvent, JsHost, ThemeTokens, Tokens},
++    js::host::HostInput,
++    selection::ListItemKey,
+ };
+ use nsh_engine::{
+     Environment,
+@@ -79,6 +81,11 @@
+                             events::value(text)?
+                         }
+                         // `onContentSizeChange({ size })`.
++                        (EventKind::SelectionChange, EventPayload::Map(fields))
++                            if fields.iter().any(|(k, _)| *k == "text") =>
++                        {
++                            events::text_selection(fields)?
++                        }
+                         (EventKind::ContentSizeChange, EventPayload::Map(_)) => {
+                             events::wrap("size", events::payload(&self.bindings, payload)?)?
+                         }
+@@ -209,6 +216,32 @@
+                 ])
+             })(),
+         );
++    }
++    fn list_item_key(&self, list: NodeId, index: u32) -> ListItemKey {
++        if self.bindings.stopped.get() {
++            return ListItemKey::Failed;
++        }
++        let listener = self.listener.borrow().clone();
++        let key = (|| {
++            let Some(listener) = listener else {
++                return Ok(Value(0));
++            };
++            let args = Value::array([
++                Value::string("listItemKey")?,
++                Value::array([Value::number(list.into()), Value::number(index.into())])?,
++            ])?;
++            listener.call(&Value(0), &args)
++        })();
++        match key {
++            Ok(key) if key.kind() == 0 => ListItemKey::NotMine,
++            Ok(key) => key
++                .as_string()
++                .map_or(ListItemKey::Failed, ListItemKey::Named),
++            Err(error) => {
++                invoke(42, 0, error.0.as_ptr() as u32, error.0.len() as u32, 0.0);
++                ListItemKey::Failed
++            }
++        }
+     }
+     fn run_posted(&self) {
+         let calls = self.bindings.posts.borrow().take_calls();
+--- a/crates/nsh-platform-web/src/browser/events.rs
++++ b/crates/nsh-platform-web/src/browser/events.rs
+@@ -31,6 +31,26 @@
+     Ok(out)
+ }
+ 
++/// A selectable view's `onSelectionChange`: the ends' keys and offsets as
++/// `anchor` and `focus` objects (`{ key, offset }`), as nsh-js nests them.
++pub(crate) fn text_selection(fields: &[(&'static str, PayloadValue)]) -> Result<Value, PropError> {
++    let ends = nsh_core::selection::ITEM_FIELDS;
++    let out = Value::object()?;
++    for (key, value) in fields {
++        if !ends.iter().any(|(k, o)| key == k || key == o) {
++            out.set(key, &scalar(value)?)?;
++        }
++    }
++    let field = |name: &str| fields.iter().find(|(k, _)| *k == name).map(|(_, v)| v);
++    for ((key, offset), name) in ends.into_iter().zip(["anchor", "focus"]) {
++        if let (Some(key), Some(offset)) = (field(key), field(offset)) {
++            let end = object([("key", scalar(key)?), ("offset", scalar(offset)?)])?;
++            out.set(name, &end)?;
++        }
++    }
++    Ok(out)
++}
++
+ fn object(fields: impl IntoIterator<Item = (&'static str, Value)>) -> Result<Value, PropError> {
+     let out = Value::object()?;
+     for (key, value) in fields {
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -2706,9 +2706,21 @@
+ 			wake();
+ 			if (failure) throw failure.error;
+ 		};
++		const itemKey = (id, index) => {
++			const state = lists.get(id);
++			if (!state) return undefined;
++			return reactive.untracked(() => {
++				const each = state.items();
++				if (index >= sourceLength(each)) return null;
++				const item = sourceItem(each, index), { keyExtractor } = state.props;
++				const key = typeof keyExtractor === "function" ? Reflect.apply(keyExtractor, state.props, [item, index]) : item?.key ?? item?.id ?? index;
++				return typeof key === "string" || typeof key === "number" ? String(key) : null;
++			});
++		};
+ 		return {
+ 			render,
+-			bind
++			bind,
++			itemKey
+ 		};
+ 	}
+ 
+--- a/crates/nsh-platform-web/web/browser/list.js
++++ b/crates/nsh-platform-web/web/browser/list.js
+@@ -321,5 +321,20 @@
+     wake();
+     if (failure) throw failure.error;
+   };
+-  return { render, bind };
++  // What a selection's end names item `index` of list `id` by; undefined
++  // for a list that is not the app's, null for a row without a key.
++  const itemKey = (id, index) => {
++    const state = lists.get(id);
++    if (!state) return undefined;
++    return reactive.untracked(() => {
++      const each = state.items();
++      if (index >= sourceLength(each)) return null;
++      const item = sourceItem(each, index), { keyExtractor } = state.props;
++      const key = typeof keyExtractor === "function"
++        ? Reflect.apply(keyExtractor, state.props, [item, index])
++        : item?.key ?? item?.id ?? index;
++      return typeof key === "string" || typeof key === "number" ? String(key) : null;
++    });
++  };
++  return { render, bind, itemKey };
+ }
+--- a/crates/nsh-platform-web/web/browser/runtime.js
++++ b/crates/nsh-platform-web/web/browser/runtime.js
+@@ -279,6 +279,7 @@
+             case "hostEvent": host?.event(...args); break;
+             case "hostReply": host?.reply(...args); break;
+             case "bindList": lists?.bind(...args); break;
++            case "listItemKey": return lists?.itemKey(...args);
+             case "event": dom.event(...args); break;
+             case "reply": modules?.reply(...args); break;
+             case "component": components.component(...args); break;
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -4007,7 +4007,7 @@
+   /** `el` was placed or added in `parent`: when that is a scroll view's
+    * content, its reading order is set again after the batch. */
+   readingChanged(parent) {
+-    if (!READING_ORDER || !parent) return;
++    if (!parent || !(READING_ORDER || this.selectionHosts)) return;
+     // A sticky cell is in a track among the other cells.
+     const host = parent._list ? parent.parentNode : parent;
+     if (host && (host._kind === "scroll" || host._screenOrder || host.classList.contains("nsh-layer"))) (this.readingHosts ??= new Set()).add(host);
+@@ -4044,10 +4044,70 @@
+         child._readingOrder = order;
+         child.style.readingOrder = String(order);
+       });
++      if (this.selectionHosts?.has(host)) this.orderForSelection(host, kids);
+     }
+     this.readingHosts.clear();
+   }
+ 
++  /** A press that can start a selection in a selectable view: the lists
++   * around it inside that view keep their cells in the rows' order in the
++   * DOM while it selects. A browser selects from one end to the other in
++   * the DOM's order, and recycled cells are not in their rows'. */
++  selectionPress(e) {
++    if (e.type !== "pointerdown") {
++      this.selectPress = null;
++      return;
++    }
++    if (e.button > 0) return;
++    this.selectPress = null;
++    this.selectionHosts = null;
++    if (!this.areaSelects(e.target)) return;
++    this.selectPress = e.target;
++    const area = this.areaOf(e.target);
++    for (let n = e.target; n && n !== area.parentNode; n = n.parentNode) {
++      if (n._kind === "scroll" || n._screenOrder || n.classList.contains("nsh-layer")) (this.selectionHosts ??= new Set()).add(n);
++    }
++    if (!this.selectionHosts) return;
++    for (const host of this.selectionHosts) (this.readingHosts ??= new Set()).add(host);
++    this.orderReading();
++  }
++
++  /** Puts `kids` (a list's cells with their places, sorted) in that order
++   * in the DOM. The cells the press and the selection's ends are in stay
++   * where they are, as a move would end the selection; the others go
++   * around them. Once nothing is selected the list is left as it is. */
++  orderForSelection(host, kids) {
++    const sel = getSelection();
++    if (!this.selectPress && (!sel?.rangeCount || sel.isCollapsed)) {
++      this.selectionHosts.delete(host);
++      if (!this.selectionHosts.size) this.selectionHosts = null;
++      return;
++    }
++    const cells = new Set(kids.map(([, , child]) => child));
++    const stay = new Set();
++    for (let n of [this.selectPress, sel?.anchorNode, sel?.focusNode]) {
++      while (n && n.parentNode !== host) n = n.parentNode;
++      if (n) stay.add(n);
++    }
++    const nextCell = (n) => {
++      do n = n.nextSibling; while (n && !cells.has(n));
++      return n;
++    };
++    let last = host.lastChild;
++    while (last && !cells.has(last)) last = last.previousSibling;
++    const end = last?.nextSibling ?? null;
++    let after = null;
++    for (let i = kids.length - 1; i >= 0; i--) {
++      const child = kids[i][2];
++      if (nextCell(child) !== after && !stay.has(child)) {
++        const before = after ?? end;
++        if (host.moveBefore) host.moveBefore(child, before);
++        else host.insertBefore(child, before);
++      }
++      after = child;
++    }
++  }
++
+   /** The batch is applied: views it removed leave the page, unless they
+    * are inside a modal, screen or view that is animating out, which takes
+    * them along (an app removes the content with its container, and the
+@@ -11973,6 +12033,9 @@
+     root.addEventListener("pointerdown", (e) => this.textDragPointer(e), true);
+     window.addEventListener("pointermove", (e) => this.textDragPointer(e), true);
+     window.addEventListener("pointerup", (e) => this.textDragPointer(e), true);
++    root.addEventListener("pointerdown", (e) => this.selectionPress(e), true);
++    window.addEventListener("pointerup", (e) => this.selectionPress(e), true);
++    window.addEventListener("pointercancel", (e) => this.selectionPress(e), true);
+     // A selectable view's `onSelectionChange`: what a copy would give.
+     document.addEventListener("selectionchange", () => {
+       const editor = document.activeElement?._inline;
+@@ -12681,6 +12744,29 @@
+     return Math.max(0, all - own);
+   }
+ 
++  /** The text view and the UTF-16 offset in it of the selection's anchor
++   * and focus in `area`, for the core to name their list items
++   * (`END_FIELDS`). */
++  selectionEnds(area) {
++    const sel = getSelection();
++    const range = sel.getRangeAt(0);
++    let first = null;
++    let last = null;
++    for (const run of area.querySelectorAll(".nsh-run")) {
++      if (run._start == null || !range.intersectsNode(run) || !this.selectableText(run)) continue;
++      first ??= run;
++      last = run;
++    }
++    if (!first) return null;
++    const at = (run, node, offset, otherwise) =>
++      [run.parentNode._id, run._start + (run.contains(node) ? runOffset(run, node, offset) : otherwise)];
++    const start = at(first, range.startContainer, range.startOffset, 0);
++    const end = at(last, range.endContainer, range.endOffset, last.textContent.length);
++    const backward = sel.anchorNode !== range.startContainer || sel.anchorOffset !== range.startOffset;
++    const [anchor, focus] = backward ? [end, start] : [start, end];
++    return { anchorNode: anchor[0], anchorNodeOffset: anchor[1], focusNode: focus[0], focusNodeOffset: focus[1] };
++  }
++
+   /** The box around the selection's characters in `area` (`[x, y, width,
+    * height]` in the area, from its top left corner, as its layout places
+    * it), or null when they show nowhere: the boxes of the selected parts of
+@@ -12756,6 +12842,7 @@
+     area._selectedBox = key;
+     area._selectedDragging = dragging;
+     const payload = { text, start: text ? this.selectionStart(area) : 0, dragging };
++    if (text) Object.assign(payload, this.selectionEnds(area));
+     if (box) {
+       const [x, y, width, height] = box;
+       payload.bounds = { origin: { x, y }, size: { width, height } };
+--- a/crates/nsh-platform-web/web/selection-browser.test.mjs
++++ b/crates/nsh-platform-web/web/selection-browser.test.mjs
+@@ -136,3 +136,82 @@
+     assert.equal(html.match(/data-result="([^"]*)"/)?.[1], 'passed');
+   } finally { await rm(dir, { recursive: true, force: true }); }
+ });
++
++// A list's recycled cells are in the DOM in the order they were made. A press
++// puts them in their rows' order, so a selection across them covers the rows
++// between its ends; cells recycled while it is held go around it.
++test('a selection across a list\'s recycled cells follows its rows', { skip: !chromium }, async () => {
++  const dir = await mkdtemp(join(tmpdir(), 'nsh-selection-list-browser-'));
++  try {
++    const source = await readFile(new URL('./nsh.js', import.meta.url), 'utf8');
++    const module = 'data:text/javascript;base64,' + Buffer.from(source + '\nexport { Player };').toString('base64');
++    await writeFile(join(dir, 'index.html'), `<!doctype html><meta charset="utf-8"><style>
++      .nsh-run { user-select:text; white-space:pre; }
++      .cell { position:absolute; left:0; width:200px; height:20px; }
++    </style><div id="root"><div id="list" class="nsh-area" style="position:relative;height:400px"></div></div>
++    <script type="module">
++      import { Player } from '${module}';
++      try {
++        const root = document.querySelector('#root');
++        const list = document.querySelector('#list');
++        list._kind = 'scroll';
++        const bind = (cell, row) => {
++          cell._frame = [0, row * 20, 200, 20];
++          cell.style.top = row * 20 + 'px';
++          cell.querySelector('.nsh-run').textContent = 'row ' + row;
++        };
++        const cells = new Map();
++        const make = (row) => {
++          const cell = document.createElement('div');
++          cell.className = 'cell';
++          cell._id = 100 + row;
++          const text = document.createElement('div');
++          text.className = 'nsh-selectable';
++          text._id = 200 + row;
++          const run = document.createElement('span');
++          run.className = 'nsh-run';
++          run._start = 0;
++          text.append(run);
++          cell.append(text);
++          list.append(cell);
++          bind(cell, row);
++          cells.set(row, cell);
++        };
++        for (const row of [3, 4, 0, 5, 1, 2]) make(row);
++        const border = document.createElement('i');
++        list.append(border);
++        const player = Object.create(Player.prototype);
++        player.root = root;
++        const order = () => [...list.querySelectorAll('.nsh-run')].map((run) => run.textContent.slice(4)).join('');
++        const same = (got, want, what) => { if (got !== want) throw Error(what + ': ' + got); };
++        const words = (row) => cells.get(row).querySelector('.nsh-run').firstChild;
++        player.selectionPress({ type: 'pointerdown', button: 0, target: words(1).parentElement });
++        same(order(), '012345', 'the press did not order the rows');
++        same(list.lastChild, border, 'what follows the cells moved');
++        const sel = getSelection();
++        sel.setBaseAndExtent(words(3), 5, words(1), 4);
++        player.selectionPress({ type: 'pointerup', button: 0 });
++        same(player.selectedText(), '1\\nrow 2\\nrow 3', 'the copy');
++        same(JSON.stringify(player.selectionEnds(list)), JSON.stringify({ anchorNode: 203, anchorNodeOffset: 5, focusNode: 201, focusNodeOffset: 4 }), 'the ends');
++        bind(cells.get(0), 6);
++        bind(cells.get(5), 0);
++        player.readingChanged(list);
++        player.orderReading();
++        same(order(), '012346', 'recycled cells');
++        same(player.selectedText(), '1\\nrow 2\\nrow 3', 'the copy after recycling');
++        sel.removeAllRanges();
++        bind(cells.get(4), 9);
++        player.readingHosts.add(list);
++        player.orderReading();
++        same(order(), '012396', 'nothing selected moves nothing');
++        same(player.selectionHosts, null, 'the list is let go');
++        document.body.dataset.result = 'passed';
++      } catch (e) { document.body.dataset.result = 'failed: ' + e.message; }
++    </script>`);
++    const html = execFileSync(chromium, ['--headless', '--no-sandbox', '--disable-dev-shm-usage',
++      '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--virtual-time-budget=1000',
++      '--user-data-dir=' + join(dir, 'profile'), '--dump-dom', pathToFileURL(join(dir, 'index.html')).href],
++      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20000, maxBuffer: 1024 * 1024 });
++    assert.equal(html.match(/data-result="([^"]*)"/)?.[1], 'passed');
++  } finally { await rm(dir, { recursive: true, force: true }); }
++});

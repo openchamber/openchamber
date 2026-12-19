@@ -490,6 +490,7 @@ export function createTranscriptStore(source: TranscriptSource) {
       const at = rows().findIndex((row) => row.key === anchor.rowKey);
       return at < 0 ? undefined : at;
     },
+    messageOfRow,
     anchorAt(index: number, offsetTop: number): RowAnchor | null {
       const row = rows()[index];
       const messageId = row ? messageOfRow(row) : undefined;
