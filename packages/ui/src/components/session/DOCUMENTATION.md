@@ -93,6 +93,31 @@ own their contracts in `project-context/DOCUMENTATION.md` and
   Only the newest request for the scope on screen can replace the list or finish
   its spinner. Task actions retain the scope of the displayed list, and an editor
   retains the task owner captured when it opened. A scope reorder changes neither.
+  A new task's editor keeps the scope selected when it opened, even when another
+  window removes that project and the list moves to another scope: the editor says
+  the project was removed and holds Save, also for a task on the session defaults,
+  so a draft never saves under a project the user did not pick. Its Project field
+  stays while any other scope is left, even a lone Chats, so the draft can move.
+- The editor lists and checks models and agents against the directory the task
+  runs in (`useScheduledTaskCatalog`): the project root or the Chats root for a
+  new session, the target session's own directory for an existing one, which is
+  where the server checks the model. Until that directory is known the editor
+  shows no pickers and borrows nothing from the root.
+- When that directory changes, what the previous one's defaults filled in is
+  replaced. A value the user picked, or a saved one, stays unless the new
+  directory's loaded catalog does not offer it. A catalog that failed to load
+  rules nothing out, cached lists included: the choice stays, Save is released,
+  and the check runs when that catalog loads (`awaitsCatalog`). A task that has not moved is never checked, so opening it
+  keeps a saved agent its project no longer lists.
+- The editor fills in only what it may pin (`resolveDirectoryDefaultSelection`
+  with `toPin`): a named model, because the save endpoint refuses Auto, and an
+  agent the directory's loaded list has. An agent it cannot confirm stays unset.
+  Each choice in the draft is `default` (filled in), `picked`, or `carried`:
+  picked in another directory and not yet checked against this one. Save waits
+  for the first check of a carried choice.
+- The editor's pickers say Unavailable only after the last failure
+  (`useCatalogLoadFailure`). The state stays in the editor and reaches the
+  pickers as `loadFailed`; other users of the same pickers never show it.
 - The Scheduled tasks page lists the projects that have tasks first, each with its
   number of tasks, paused ones included, and keeps the sidebar's order inside both
   groups. The numbers come from one request when the page opens, and every task

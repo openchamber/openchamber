@@ -599,6 +599,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.targetHint': 'Oturum boşta olana kadar ileti kuyruğunda bekler. Varsayılanlar hedef oturumun seçimini korur.',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'Bu projenin oturumları yüklenemedi.',
   'sessions.scheduledTasks.editor.targetRetry': 'Tekrar dene',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': "Sohbetler için modeller ve agent'lar yüklenemedi.",
+  'sessions.scheduledTasks.editor.projectRemoved': "Bu proje kaldırıldığı için modelleri ve agent'ları yüklenemiyor.",
   'sessions.scheduledTasks.editor.targetRequired': 'Bir hedef oturum seçin.',
   'sessions.scheduledTasks.editor.target.search': 'Oturum ara',
   'sessions.scheduledTasks.editor.target.empty': 'Bu projede oturum yok.',

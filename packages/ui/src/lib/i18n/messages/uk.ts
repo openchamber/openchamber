@@ -685,6 +685,8 @@ export const dict: Record<I18nKey, string> = {
   "sessions.scheduledTasks.editor.targetHint": "Очікує в черзі повідомлень, доки сесія стане неактивною. Типові налаштування зберігають вибір цільової сесії.",
   "sessions.scheduledTasks.editor.targetLoadFailed": "Не вдалося завантажити сесії цього проєкту.",
   "sessions.scheduledTasks.editor.targetRetry": "Спробувати ще раз",
+  "sessions.scheduledTasks.editor.chatsCatalogFailed": "Не вдалося завантажити моделі й агентів для Чатів.",
+  "sessions.scheduledTasks.editor.projectRemoved": "Цей проєкт видалено, тому його моделі й агентів не можна завантажити.",
   "sessions.scheduledTasks.editor.targetRequired": "Виберіть цільову сесію.",
   "sessions.scheduledTasks.editor.target.search": "Пошук сесій",
   "sessions.scheduledTasks.editor.target.empty": "У цьому проєкті немає сесій.",

@@ -1,4 +1,6 @@
 import * as React from 'react';
+import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { useI18n } from '@/lib/i18n';
 
@@ -16,6 +18,31 @@ export const FieldLabel: React.FC<{
     </label>
   </div>
 );
+
+export const ScheduledTaskCatalogNotice: React.FC<{
+  projectRemoved: boolean;
+  target: { picked: boolean; load: 'loading' | 'error' | 'ready' } | null;
+  chats: { failed: boolean; retry: () => void };
+}> = ({ projectRemoved, target, chats }) => {
+  const { t } = useI18n();
+  const line = (text: string) => <p className="typography-meta text-muted-foreground">{text}</p>;
+  if (projectRemoved) return line(t('sessions.scheduledTasks.editor.projectRemoved'));
+  if (target && !target.picked) return line(t('sessions.scheduledTasks.editor.targetRequired'));
+  if (target && target.load !== 'loading') return line(t('common.unavailable'));
+  if (!target && chats.failed) {
+    return (
+      <div className="flex items-center gap-2 typography-meta text-muted-foreground">
+        <span>{t('sessions.scheduledTasks.editor.chatsCatalogFailed')}</span>
+        <Button type="button" variant="ghost" size="xs" onClick={chats.retry}>{t('sessions.scheduledTasks.editor.targetRetry')}</Button>
+      </div>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-2 typography-meta text-muted-foreground">
+      <Spinner className="h-3.5 w-3.5" />{t('common.loading')}
+    </span>
+  );
+};
 
 export const ScheduledTaskCheckField: React.FC<{
   value: string;

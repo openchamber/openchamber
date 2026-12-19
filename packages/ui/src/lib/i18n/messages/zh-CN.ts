@@ -676,6 +676,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.targetHint': '在消息队列中等待会话空闲。使用默认值会保留目标会话的选择。',
   'sessions.scheduledTasks.editor.targetLoadFailed': '无法加载此项目的会话。',
   'sessions.scheduledTasks.editor.targetRetry': '重试',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': '无法加载聊天的模型和智能体。',
+  'sessions.scheduledTasks.editor.projectRemoved': '此项目已被移除，无法加载其模型和智能体。',
   'sessions.scheduledTasks.editor.targetRequired': '请选择目标会话。',
   'sessions.scheduledTasks.editor.target.search': '搜索会话',
   'sessions.scheduledTasks.editor.target.empty': '此项目没有会话。',

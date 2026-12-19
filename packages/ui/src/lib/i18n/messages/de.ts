@@ -626,6 +626,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.targetHint': 'Wartet in der Nachrichtenwarteschlange, bis die Sitzung inaktiv ist. Standardwerte beibehalten übernimmt die Auswahl der Zielsitzung.',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'Die Sitzungen dieses Projekts konnten nicht geladen werden.',
   'sessions.scheduledTasks.editor.targetRetry': 'Erneut versuchen',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': 'Die Modelle und Agenten für Chats konnten nicht geladen werden.',
+  'sessions.scheduledTasks.editor.projectRemoved': 'Dieses Projekt wurde entfernt, daher können seine Modelle und Agenten nicht geladen werden.',
   'sessions.scheduledTasks.editor.targetRequired': 'Wählen Sie eine Zielsitzung.',
   'sessions.scheduledTasks.editor.target.search': 'Sitzungen suchen',
   'sessions.scheduledTasks.editor.target.empty': 'Dieses Projekt hat keine Sitzungen.',

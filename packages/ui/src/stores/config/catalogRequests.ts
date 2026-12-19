@@ -12,6 +12,10 @@ export const getConfigLoadKey = (context: ConfigRuntimeContext, directoryKey: st
     JSON.stringify([context.generation, context.runtimeKey, directoryKey])
 );
 
+export const isCatalogLoadInFlight = (resource: 'models' | 'agents', directory: string): boolean => (
+    resource === 'models' ? _inFlightProviders : _inFlightAgents
+).has(getConfigLoadKey(captureConfigRuntimeContext(), toConfigDirectoryKey(directory)));
+
 export const invalidateConfigAgentsLoad = (directory?: string | null): void => {
     const runtimeContext = captureConfigRuntimeContext();
     const directoryKey = toConfigDirectoryKey(directory ?? fromDirectoryKey(useConfigStore.getState().activeDirectoryKey));

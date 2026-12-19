@@ -685,6 +685,8 @@ export const dict: Record<I18nKey, string> = {
   "sessions.scheduledTasks.editor.targetHint": "Espera en la cola de mensajes hasta que la sesión esté inactiva. Los valores predeterminados conservan la selección de la sesión de destino.",
   "sessions.scheduledTasks.editor.targetLoadFailed": "No se pudieron cargar las sesiones de este proyecto.",
   "sessions.scheduledTasks.editor.targetRetry": "Reintentar",
+  "sessions.scheduledTasks.editor.chatsCatalogFailed": "No se pudieron cargar los modelos y agentes de Chats.",
+  "sessions.scheduledTasks.editor.projectRemoved": "Este proyecto se eliminó, así que no se pueden cargar sus modelos ni agentes.",
   "sessions.scheduledTasks.editor.targetRequired": "Selecciona una sesión de destino.",
   "sessions.scheduledTasks.editor.target.search": "Buscar sesiones",
   "sessions.scheduledTasks.editor.target.empty": "Este proyecto no tiene sesiones.",
