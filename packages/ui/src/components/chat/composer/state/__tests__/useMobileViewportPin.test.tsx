@@ -2,6 +2,9 @@ import React, { act } from 'react';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
+import type { ComposerEditorHandle } from '../../editor/ComposerEditor';
+
+const ANDROID_UA = 'Mozilla/5.0 (Linux; Android 14) Chrome/130 Mobile';
 const IPAD_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
 const SCREEN_HEIGHT = 1180;
 // The form's bottom edge in normal flow: the bottom of an iPad portrait screen.
@@ -102,6 +105,77 @@ describe('useMobileViewportPin', () => {
         const pending = [...checks.values()];
         checks.clear();
         pending.forEach((callback) => callback());
+    };
+
+    /**
+     * The full composer's layout: a footer, and a region that holds the rows
+     * above the text and the editor. Heights follow the limits the pin sets.
+     */
+    const mountFullComposer = async (surface: typeof TABLET_SURFACE) => {
+        const { createRoot } = await import('react-dom/client');
+        const { useMobileViewportPin } = await import('../useMobileViewportPin');
+        const FOOTER = 100;
+        const TEXT = 900;
+        const layout = { rowsAbove: 60, boundTop: 56 };
+        let editorBound: number | null = null;
+        let reveals = 0;
+        const scroller = document.createElement('div');
+        const editorHeight = () => Math.min(TEXT, editorBound === null ? 384 : Math.max(24, editorBound));
+        const contentHeight = () => layout.rowsAbove + editorHeight();
+        Object.defineProperty(scroller, 'offsetHeight', { get: editorHeight });
+        const editor: ComposerEditorHandle = {
+            focus() {},
+            blur() {},
+            isFocused: () => true,
+            getValue: () => '',
+            getSettledValue: () => '',
+            waitForPendingInput: async () => 'none',
+            getSelection: () => ({ start: 0, end: 0 }),
+            setSelection() {},
+            selectAll() {},
+            insertText() {},
+            replaceRange() {},
+            caretCoords: () => null,
+            getScrollDOM: () => scroller,
+            setHeightBound: (height) => { editorBound = height; },
+            revealCaret: () => { reveals += 1; },
+        };
+        const editorRef = { current: editor };
+        const formRef = React.createRef<HTMLFormElement>();
+        const rowsRef = React.createRef<HTMLDivElement>();
+        const rowsHeight = () => Math.min(contentHeight(), Number.parseFloat(rowsRef.current?.style.maxHeight || 'Infinity'));
+        const Composer = ({ focused, fullscreen = false }: { focused: boolean; fullscreen?: boolean }) => {
+            useMobileViewportPin({ ...surface, isFocused: focused, isFullscreen: fullscreen, formRef, editorRef });
+            return (
+                <div data-composer-bound ref={(bound) => {
+                    if (bound) bound.getBoundingClientRect = () => new dom.DOMRect(0, layout.boundTop, 390, SCREEN_HEIGHT - layout.boundTop);
+                }}>
+                    <div data-composer-slot ref={(slot) => {
+                        if (slot) slot.getBoundingClientRect = () => new dom.DOMRect(0, 0, 390, 0);
+                    }}>
+                        <form ref={formRef}><div data-composer-rows ref={rowsRef} /></form>
+                    </div>
+                </div>
+            );
+        };
+        const container = document.createElement('div');
+        document.body.append(container);
+        const root = createRoot(container);
+        await act(async () => root.render(<Composer focused={false} />));
+        const form = formRef.current;
+        const rows = rowsRef.current;
+        if (!form || !rows) throw new Error('composer did not mount');
+        Object.defineProperty(rows, 'offsetHeight', { get: rowsHeight });
+        Object.defineProperty(rows, 'scrollHeight', { get: contentHeight });
+        Object.defineProperty(form, 'offsetHeight', { get: () => FOOTER + rowsHeight() });
+        return {
+            form, rows, layout,
+            editorBound: () => editorBound,
+            reveals: () => reveals,
+            bottom: () => Number.parseFloat(form.style.top) + form.offsetHeight,
+            render: (props: { focused: boolean; fullscreen?: boolean }) => act(() => root.render(<Composer {...props} />)),
+            unmount: () => act(() => root.unmount()),
+        };
     };
 
     const mountComposer = async (formHeight = 120, surface = TABLET_SURFACE) => {
@@ -458,5 +532,89 @@ describe('useMobileViewportPin', () => {
         expect(form.style.width).toBe('350px');
         expect(document.activeElement).toBe(editor);
         await unmount();
+    });
+
+    test('fits a long Android prompt and its rows above the keyboard, panned or not', async () => {
+        setup({ maxTouchPoints: 5, standalone: false }, ANDROID_UA);
+        const composer = await mountFullComposer({ isMobile: true, isDraftScreen: false, isFocused: false });
+        await composer.render({ focused: true });
+
+        viewport.height = 355;
+        viewport.dispatchEvent(new Event('resize'));
+        // 355 visible less the 56 above the chat column.
+        expect(composer.form.offsetHeight).toBeLessThanOrEqual(299);
+        expect(composer.bottom()).toBe(355);
+        expect(composer.editorBound()).toBe(299 - 100 - 60 - 4);
+
+        // Panned past the column's top, the whole visual viewport is free.
+        viewport.offsetTop = 489;
+        viewport.dispatchEvent(new Event('scroll'));
+        expect(composer.form.offsetHeight).toBeLessThanOrEqual(355);
+        expect(composer.bottom()).toBe(844);
+        expect(composer.editorBound()).toBe(355 - 100 - 60 - 4);
+        await composer.unmount();
+    });
+
+    test('scrolls the rows and keeps the footer on the keyboard when they do not fit', async () => {
+        setup({ maxTouchPoints: 5, standalone: false }, ANDROID_UA);
+        const composer = await mountFullComposer({ isMobile: true, isDraftScreen: false, isFocused: false });
+        await composer.render({ focused: true });
+
+        viewport.offsetTop = 200;
+        viewport.height = 170;
+        viewport.dispatchEvent(new Event('resize'));
+        expect(composer.form.offsetHeight).toBe(170);
+        expect(composer.bottom()).toBe(370);
+        expect(composer.rows.style.overflowY).toBe('auto');
+        expect(composer.rows.scrollHeight).toBeGreaterThan(composer.rows.offsetHeight);
+
+        // A row that arrives while the region is already full moves the caret.
+        const before = composer.reveals();
+        composer.layout.rowsAbove = 100;
+        viewport.dispatchEvent(new Event('scroll'));
+        expect(composer.reveals()).toBe(before + 1);
+        expect(composer.bottom()).toBe(370);
+
+        // Shorter than the footer: the top leaves the screen, never the footer.
+        viewport.offsetTop = 0;
+        viewport.height = 90;
+        viewport.dispatchEvent(new Event('resize'));
+        expect(composer.bottom()).toBe(90);
+
+        const settled = composer.reveals();
+        viewport.dispatchEvent(new Event('scroll'));
+        expect(composer.reveals()).toBe(settled);
+        await composer.unmount();
+    });
+
+    test('gives the rows and the editor back when the Android pin ends', async () => {
+        setup({ maxTouchPoints: 5, standalone: false }, ANDROID_UA);
+        viewport.height = 355;
+        const composer = await mountFullComposer({ isMobile: true, isDraftScreen: false, isFocused: false });
+        expect(composer.editorBound()).toBeNull();
+        for (const next of [{ focused: false }, { focused: true, fullscreen: true }]) {
+            await composer.render({ focused: true });
+            expect(composer.editorBound()).not.toBeNull();
+            await composer.render(next);
+            expect(composer.editorBound()).toBeNull();
+            expect(composer.rows.style.maxHeight).toBe('');
+            expect(composer.rows.style.overflowY).toBe('');
+        }
+        await composer.unmount();
+    });
+
+    test('leaves the iOS browser draft and the Capacitor composer their own height', async () => {
+        viewport.height = 355;
+        for (const capacitor of [false, true]) {
+            setup({ maxTouchPoints: 5, standalone: false }, capacitor ? ANDROID_UA : IPAD_UA);
+            if (capacitor) Object.assign(dom, { Capacitor: { isNativePlatform: () => true } });
+            const composer = await mountFullComposer({ isMobile: true, isDraftScreen: true, isFocused: false });
+            await composer.render({ focused: true });
+            expect(composer.form.style.position).toBe(capacitor ? '' : 'fixed');
+            expect(composer.editorBound()).toBeNull();
+            expect(composer.rows.style.maxHeight).toBe('');
+            await composer.unmount();
+            if (!capacitor) dom.close();
+        }
     });
 });

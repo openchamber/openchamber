@@ -66,6 +66,8 @@ describe('useComposerPaste large-text choice', () => {
             },
             caretCoords: () => null,
             getScrollDOM: () => null,
+            setHeightBound() {},
+            revealCaret() {},
         };
         editorRef.current = editor;
     });
