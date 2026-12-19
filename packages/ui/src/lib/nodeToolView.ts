@@ -1,11 +1,14 @@
 import { z } from 'zod';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { readWaitingPages, replaceWaitingPages } from '@/sync/global-blocking-requests';
+import { resolveCachedSessionDirectory } from '@/sync/event-routing-index';
 import { applyLaterPages, laterPagesUpdatedEventSchema, laterPagesSnapshotSchema } from '@/sync/later-pages';
 import { canDriveBrowserPage } from './browser/hostCapability';
 import { parseBrowserControlEvent } from './browser/controlEvents';
 import { buildControlStreamQuery, controlStreamSilenceLimitMs } from './controlStreamHeartbeat';
 import { isVSCodeRuntime } from './desktop';
 import { nodeDirectoryKey, nodeIdOfLocation } from './locations/location';
+import { hostSessionStatusSnapshotSchema } from './opencode/session-status';
 import { dispatchToolViewEvent } from './openchamberEvents';
 import { readControlEvents } from './readControlEvents';
 import { runtimeFetch } from './runtime-fetch';
@@ -16,6 +19,7 @@ import { afterDelay } from './timing/afterDelay';
 
 const envelope = z.object({ type: z.string(), properties: z.record(z.string(), z.unknown()) });
 const machinePath = z.string().regex(/^(?:\/|[A-Za-z]:[\\/])/);
+const waitingPages = z.array(z.object({ id: z.string().min(1), title: z.string() }));
 
 const connectToolView = (sessionId: string | null, directory: string | null) => {
     const node = nodeIdOfLocation(directory);
@@ -30,7 +34,14 @@ const connectToolView = (sessionId: string | null, directory: string | null) => 
       const snapshot = laterPagesSnapshotSchema.parse(await result.json());
       if (!signal.aborted) applyLaterPages(snapshot.revision, sessionId, snapshot.pages.filter((p) => p.sessionID === sessionId), true);
     };
-    const receive = (raw: string) => {
+    const machineStatusSchema = hostSessionStatusSnapshotSchema.extend({ machine: z.literal(node) });
+    const loadWaitingPages = (stream: AbortSignal) => readWaitingPages(sessionId, directory, async () => {
+      const result = await runtimeFetch('/api/sessions/status', { directory, signal: stream });
+      if (!result.ok) return null;
+      const snapshot = machineStatusSchema.safeParse(await result.json()).data;
+      return snapshot?.pending && snapshot.complete !== false ? snapshot.pending[sessionId]?.pages ?? [] : null;
+    }, resolveCachedSessionDirectory, stream);
+    const receive = (raw: string, stream: AbortSignal) => {
       let wire: unknown;
       try { wire = JSON.parse(raw); } catch { return; }
       const event = envelope.safeParse(wire).data;
@@ -39,6 +50,9 @@ const connectToolView = (sessionId: string | null, directory: string | null) => 
       if (type === 'openchamber:event-stream-ready') {
         void useWorkflowRunsStore.getState().load(sessionId);
         void loadLater().catch(() => undefined);
+        const pages = waitingPages.safeParse(properties.pages).data;
+        if (pages) replaceWaitingPages(sessionId, directory, pages, resolveCachedSessionDirectory);
+        else void loadWaitingPages(stream);
         return;
       }
       if (type === 'openchamber:heartbeat') { delay = 500; return; }
@@ -91,14 +105,14 @@ const connectToolView = (sessionId: string | null, directory: string | null) => 
         if (result.ok && result.body) await readControlEvents(result.body, attempt.signal, (raw) => {
           cancelTimeout();
           cancelTimeout = afterDelay(controlStreamSilenceLimitMs(), abort);
-          receive(raw);
+          receive(raw, attempt.signal);
         });
         else {
           await result.body?.cancel();
           if (result.status === 403 || result.status === 404) delay = 30_000;
         }
       } catch { if (signal.aborted) return; }
-      finally { cancelTimeout(); signal.removeEventListener('abort', abort); }
+      finally { cancelTimeout(); signal.removeEventListener('abort', abort); attempt.abort(); }
       if (signal.aborted) return;
       cancelRetry = afterDelay(delay, () => { void connect(); });
       delay = Math.min(delay * 2, 30_000);

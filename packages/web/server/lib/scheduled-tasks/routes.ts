@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { controlErrorFields } from '../openchamber-control/error.js';
 import { hubServerIdOfRequest, wantsOwnState, markOwnOriginClient } from '../upstreams/own-origin.js';
 import { registerToolView } from '../nodes/tool-view.js';
+import { areRemoteMachinesBlocked } from '../enterprise-mode.js';
 import type { ControlErrorFields } from '../openchamber-control/error.js';
 import type { Application, Request, Response } from '../shared/http-contracts.js';
 import type { createScheduledTasksRuntime } from './runtime.js';
@@ -20,6 +21,7 @@ export interface ScheduledTaskRouteDependencies extends ScheduledTaskServiceDepe
   scheduledTasksRuntime: ReturnType<typeof createScheduledTasksRuntime>;
   getOpenChamberEventClients: () => Set<ScheduledTaskEventClient>;
   writeSseEvent: ReturnType<typeof createNotificationEmitterRuntime>['writeSseEvent'];
+  readWaitingPages: (sessionId: string) => readonly { id: string; sessionID: string; title: string }[];
   scheduledTaskService?: ReturnType<typeof createScheduledTaskService>;
 }
 
@@ -55,6 +57,7 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
     scheduledTasksRuntime,
     getOpenChamberEventClients,
     writeSseEvent,
+    readWaitingPages,
     scheduledTaskService = createScheduledTaskService(dependencies),
   } = dependencies;
 
@@ -219,6 +222,7 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
   app.get(['/api/openchamber/events', '/api/openchamber/sessions/:toolSession/tool-events'], async (req, res) => {
     const client: ScheduledTaskEventClient = res;
     if (await wantsOwnState(req)) markOwnOriginClient(res);
+    let pages: { id: string; title: string }[] | undefined;
     if (req.params.toolSession !== undefined) {
       const id = asNonEmptyString(req.params.toolSession);
       const hub = hubServerIdOfRequest(req);
@@ -226,6 +230,7 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
         return res.status(403).json({ error: 'A tool view needs a paired hub and a session.' });
       }
       req.once('close', registerToolView(client, id, hub));
+      if (!areRemoteMachinesBlocked()) pages = readWaitingPages(id).map((page) => ({ id: page.id, title: page.title }));
     }
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -245,6 +250,7 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
         properties: {
           connectedAt: Date.now(),
           connectionId: client.openchamberConnectionId,
+          pages,
         },
       });
     } catch {

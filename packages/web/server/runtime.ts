@@ -2807,7 +2807,7 @@ async function main(options: WebUiServerOptions = {}) {
     waitForOpenCodeReady,
     emitSessionCreatedEvent,
     getOpenChamberEventClients: () => uiOpenChamberEventClients,
-    writeSseEvent,
+    writeSseEvent, readWaitingPages: (sessionId) => sessionRuntime.getPendingBlockingRequestsSnapshot()[sessionId]?.pages ?? [],
     globalEventHub: globalMessageStreamHub,
     worktreeBootstrapStore,
     messageQueueRuntime,
