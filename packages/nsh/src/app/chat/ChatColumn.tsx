@@ -321,7 +321,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         expandTables={!phoneSurface()}
         filePanelDirectory={() => props.directory ?? ""}
         openSession={props.openSession}
-        gutterPx={phoneSurface() ? () => Math.max(12, Math.min(16, windowSize().width * 0.025)) : undefined}
+        gutterPx={() => phoneSurface() || windowSize().width < 1024 ? Math.max(12, Math.min(16, windowSize().width * 0.025)) : 24}
         contextsOf={contextsOf}
         initialScrollAtEnd={!opensAtRemembered}
         onAtEndChange={atEnd.set}
