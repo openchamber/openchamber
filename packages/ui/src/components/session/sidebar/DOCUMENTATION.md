@@ -2090,6 +2090,19 @@ other of the project, with a collapsible group of its own, so it is listed
 among them by its latest activity, and the worktree sort, the saved drag
 order (`oc.sessions.groupOrder`) and worktree dragging went with the block.
 
+### Why a row's hover card names the session's own project and not its group's
+
+A child session listed under a lead can run in another registered project.
+Every row in a project group is stamped with the group's `projectId`, so a
+hover card that read it named the lead's project while the session panel
+named the child's. The card reads the row's owner project instead
+(`ownerProjectId`, falling back to `projectId` only where no owner is
+stamped), so a child with no resolved owner shows no project line rather than
+the group's. Restoring the group fallback brings back the wrong name. The
+project icon of a detailed zone row still reads `projectId`: those rows are
+roots, where both agree, and on VS Code the owner index matches a directory
+exactly, so a session in a subdirectory has no owner but keeps its icon.
+
 ### Why the phone draws the desktop's rows and not its own list
 
 The phone had its own list, built in its drawer: Tree and List views, worktree
